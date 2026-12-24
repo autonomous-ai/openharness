@@ -18,6 +18,8 @@ const TEXT_MS = 250
  *  gives up on its request after 15 s, and the answer's own keys take some of them. */
 const ANSWER_WAIT_MS = 5_000
 const ANSWER_RETRY_MS = 100
+// A dialog still there this many looks after the key that submits it was not submitted: a slow repaint gets two (#6158).
+const SUBMIT_LOOKS = 3
 const MAX_STEPS = 14         // hard bound on the drive loop (questions × keys), never spin on a stuck pane
 // The longest answer value a dialog asks for: its longest options joined, with headroom (a reviewed text answer is
 // capped at 1200 bytes). Every sender's answer reaches the core's own loop through answer(), so it is bounded there.
@@ -177,6 +179,8 @@ function joinOne(view: QuestionView, options: QuestionRow[], typeRow: QuestionRo
     typeRow,
     // Named by its asking as the screen's view is. The mark is the hook's words', so it stays as the pane cuts or shows them.
     ...(view.mark === undefined ? {} : { mark: requestMark(JSON.stringify([hook.question, hook.options])) }),
+    // Where the cursor stands is the screen's, not the hook's: the question's own Submit row is pressed by it (#6158).
+    ...(view.atSubmit ? { atSubmit: true as const } : {}),
   }
 }
 
@@ -269,6 +273,7 @@ export function pickAnswer(
  *
  * A question that carries a mark is named so too, with its place in its call, as the call's questions share one asking
  * (#6153). [view] is the dialog as the screen has it, never joined to its hook's words: a daemon started again has none.
+ * One the engine's records can't be known to speak of (inDoubt) is new over a restart: its watcher holds it (heldRequestId).
  */
 export function questionRequestId(sessionId: string, view: QuestionView, asking?: string | null): string {
   if (namedByWords(view)) return `q_${hash(sessionId + fingerprintOf(view))}`
@@ -360,11 +365,13 @@ export type QuestionAnswerResult = { ok: true } | { ok: false; error: QuestionAn
 
 const STALE_CHANGED: QuestionAnswerResult = { ok: false, error: 'STALE_QUESTION', detail: 'That question changed before your answer arrived.' }
 const STALE_GONE: QuestionAnswerResult = { ok: false, error: 'STALE_QUESTION', detail: 'That question is no longer open.' }
+const typedSaid = (keyed: boolean): string => keyed ? 'after a key went in' : 'nothing typed'
 const failed = (detail: string): QuestionAnswerResult => ({ ok: false, error: 'ANSWER_FAILED', detail })
 // Its card stays told under a view scrolled up over it (#6144): its line says why nothing was typed.
 const SCROLLED = failed(DIALOG_LINES.scrolled)
 const KEYS_FAILED = failed('The answer could not be typed into the agent\'s terminal.')
 const STUCK = failed('The question did not take the answer.')
+const TICKS_NOT_TAKEN = failed('The ticks did not take, so nothing was sent.')
 // Nothing was typed: the engine's worker had no room for the step, or was not there to take it.
 const BUSY: QuestionAnswerResult = { ok: false, error: 'ANSWER_BUSY', detail: 'The agent could not take the answer just now. Nothing was typed. Try again.' }
 // An answer to a queued question the drive would not type, or stopped typing (#5520), or to a row answered on the computer
@@ -394,6 +401,8 @@ export interface AskQuestionDeps {
   heldRequestId?: (sessionId: string, view: QuestionView) => string | undefined
   /** The call open in that asking (QuestionWatcherDeps.openCall). */
   openCall?: (sessionId: string) => string | undefined
+  /** Whether it is a question of the model's own (QuestionWatcherDeps.questionOpen). */
+  questionOpen?: (sessionId: string) => boolean
   /** The questions of this session's latest AskUserQuestion hook the watcher keeps (QuestionWatcher.hookQuestions). */
   hookQuestions?: (sessionId: string) => readonly HookQuestion[] | undefined
   /** A key of an answer went into the dialog, whatever came of it, by the same ids as onAnswered (QuestionWatcher.noteKeyed). */
@@ -529,14 +538,15 @@ export class AskQuestionController {
         console.warn(`[question] ${sessionId.slice(0, 8)} answer dropped · ${errorKind(error)}`)
         return failed('The answer could not be prepared. Nothing was typed.')
       }
+      const asked = { requestId, owners, keyed: false }
       const result = queued
         ? await this.driveQueued(terminalTarget, session!, requestId, queued, native)
-        : await this.drive(terminalTarget, answers, this.deps.getSession(sessionId)?.engine ?? 'claude', payload.allowPermissions !== false, { requestId, owners }, reviewed, native)
+        : await this.drive(terminalTarget, answers, this.deps.getSession(sessionId)?.engine ?? 'claude', payload.allowPermissions !== false, asked, reviewed, native)
       this.pending.delete(requestId)
       if (result.ok) for (const owner of owners) this.deps.onAnswered?.(owner, requestId)
       // A queued answer's line is the drive's own, by its code (logQueued).
       if (queued) return result
-      const outcome = result.ok ? 'submitted' : result.error === 'STALE_QUESTION' ? 'refused · STALE_QUESTION, nothing typed' : 'FAILED'
+      const outcome = result.ok ? 'submitted' : result.error === 'STALE_QUESTION' ? `refused · STALE_QUESTION, ${typedSaid(asked.keyed)}` : 'FAILED'
       console.log(`[question] ${sessionId.slice(0, 8)} answered from device · ${outcome} (req=${requestId || 'none'})`)
       return result
     } finally {
@@ -558,7 +568,7 @@ export class AskQuestionController {
     answers: Record<string, string>,
     engine: AgentEngine,
     allowPermissions: boolean,
-    asked: { requestId: string; owners: string[] },
+    asked: { requestId: string; owners: string[]; keyed: boolean },
     reviewed?: QuestionAnswerPayload,
     native?: QuestionControlSession,
   ): Promise<QuestionAnswerResult> {
@@ -566,7 +576,10 @@ export class AskQuestionController {
     const apply = async (step: QuestionStep) => {
       const outcome = await this.applyStep(terminalTarget, engine, step, wait, native)
       // Refused, no key was typed. One that failed may have gone in.
-      if (outcome !== 'refused') for (const owner of asked.owners) this.deps.onKeyed?.(owner, asked.requestId)
+      if (outcome !== 'refused') {
+        asked.keyed = true
+        for (const owner of asked.owners) this.deps.onKeyed?.(owner, asked.requestId)
+      }
       return outcome
     }
     const notEntered = (outcome: Awaited<ReturnType<typeof apply>>): QuestionAnswerResult | null =>
@@ -578,6 +591,9 @@ export class AskQuestionController {
       return ON_COMPUTER
     }
     let submitUncertain = false
+    let looks = 0
+    // The boxes an answer's ticks leave ticked, for the question's own Submit row to be checked against (#6158).
+    let ticks: { question: string; labels: Set<string>; typed?: string } | undefined
     const used = new Set<string>()
     const reviewedComplete = () => !reviewed || used.size === reviewed.expectedQuestions!.length
     let lastQuestion = ''
@@ -586,6 +602,7 @@ export class AskQuestionController {
     let blanks = 0
     let unattached = 0
     let answered = 0
+    let gone = 0
 
     const generation = questionCaptureGeneration(this.deps.getSession(terminalTarget))
     for (let step = 0; step < MAX_STEPS; step++) {
@@ -606,10 +623,35 @@ export class AskQuestionController {
       if (engine === 'claude' && view?.kind === 'question') {
         view = joinHookQuestion(view, this.deps.hookQuestions?.(current.sessionId) ?? []) ?? view
       }
+      // A choice is sent by its own key, Claude Code's boxes to tick by the Enter or the review after them, its form by its
+      // review alone: until that key ours never went in, and another hand ended a dialog that is over or gone (#6158).
+      const form = !!lastAsked?.place
+      const unsent = engine === 'claude' && !submitUncertain && (!!ticks || form)
       if (!view) {
-        // Nothing on screen: either the dialog was already gone, or the last keystroke submitted it.
-        return answered > 0 && reviewedComplete() ? { ok: true } : STALE_GONE
+        // Nothing on screen: either the dialog was already gone, or the last keystroke submitted it. A screen caught mid-
+        // repaint reads as nothing too, so the answer is taken only once nothing is there on two reads in a row (#6158).
+        if (answered === 0 || !reviewedComplete()) return STALE_GONE
+        if (++gone >= 2) return unsent ? STALE_GONE : { ok: true }
+        await wait(STEP_MS)
+        continue
       }
+      // Gone too once another dialog stands in its place: the answer went in, nothing more is typed, and the watcher tells
+      // the one drawn now. Other words are another's after a read with nothing there, every answer used (#6158): without
+      // that read they may be the form's own next. The same words are another's only where the asking our key went into is
+      // known to be over, or they stand at another place of its call (#6153): in doubt they are ours, not taken yet.
+      const now = { asking: this.deps.asking?.(current.sessionId) ?? null, call: this.deps.openCall?.(current.sessionId), place: onScreen?.place }
+      const over = !!lastAsked?.asking && !!now.asking && askingOver(lastAsked.asking, lastAsked.call, now.asking)
+      // Ours unsent, no key goes to what is drawn now once it is another's: the same words once ours is over, other words
+      // where ours was asked alone, a permission always. A form over is looked at again, as in doubt: the records can be a
+      // call late, and its review would stand there untold.
+      if (view.kind === 'question' && view.question && unsent && (view.question === lastQuestion ? over && !form
+        : lastAsked?.place === 0 || (!view.typeRow && !keepsIdByWords(view)))) return STALE_CHANGED
+      if (view.kind === 'question' && view.question && (view.question !== lastQuestion
+        ? gone > 0 && Object.keys(answers).every((key) => used.has(key))
+        : !namedByWords(view) && ((over && !unsent) || (lastAsked?.place && now.place && now.place !== lastAsked.place)))) {
+        return reviewedComplete() ? { ok: true } : STALE_CHANGED
+      }
+      gone = 0
       if (!allowPermissions && view.kind === 'question' && view.permission) return failed('Permission prompts cannot be answered from here.')
       if (view.kind === 'question' && view.partial) {
         // The dialog's top is out of the pane. If we have keyed an answer it has not been taken yet;
@@ -624,12 +666,19 @@ export class AskQuestionController {
         // answered somewhere else — submitting would send answers this person never gave.
         if (answered === 0) return STALE_GONE
         if (!reviewedComplete()) return STALE_CHANGED
-        if (submitUncertain) return failed('The answers could not be submitted.')
+        if (view.unanswered) {
+          console.warn(`[question] ${terminalTarget.slice(0, 8)} a question of the form is not answered — nothing sent`)
+          return failed('A question is not answered, so nothing was sent.')
+        }
+        if (submitUncertain) {
+          if (++looks >= SUBMIT_LOOKS) return failed('The answers could not be submitted.')
+          await wait(STEP_MS)
+          continue
+        }
         const outcome = await apply({ kind: 'review', key: view.submitRow })
-        if (outcome === 'done') return { ok: true }
         if (outcome === 'refused') return BUSY
         if (outcome === 'failed') return failed('The answers could not be submitted.')
-        // Read the pane once more: the review gone is the form submitted.
+        // Read the pane again: the review gone is the form submitted, and one still there is an answer not taken.
         submitUncertain = true
         await wait(STEP_MS)
         continue
@@ -637,17 +686,34 @@ export class AskQuestionController {
       // Mid-repaint the question line can read blank for a capture (see parseQuestionPane). Neither its id
       // nor its text can be checked against a blank, so look again rather than judge the dialog by it.
       if (!view.question) {
-        if (++blanks > 2) return answered > 0 && reviewedComplete() ? { ok: true } : failed('The question could not be read.')
+        if (++blanks > 2) return answered > 0 && reviewedComplete() && !unsent ? { ok: true } : failed('The question could not be read.')
         await wait(STEP_MS)
         continue
       }
       blanks = 0
-      const now = { asking: this.deps.asking?.(current.sessionId) ?? null, call: this.deps.openCall?.(current.sessionId), place: onScreen?.place }
-      // The same words, but the asking our key went into is known to be over, or it is another of its call's questions: the
-      // answer went in, and nothing more is typed. The watcher tells the one drawn now.
-      if (view.question === lastQuestion && !namedByWords(view)
-        && ((lastAsked?.asking && now.asking && askingOver(lastAsked.asking, lastAsked.call, now.asking)) || (lastAsked?.place && now.place && now.place !== lastAsked.place))) {
-        return reviewedComplete() ? { ok: true } : STALE_CHANGED
+      // Our ticks keyed, the cursor on the question's own Submit row: Enter sends the boxes as they stand, so they are read
+      // first and must be the answer's, each of them and no other (#6158).
+      if (view.atSubmit && ticks && ticks.question === view.question && view.question === lastQuestion) {
+        // Claude Code draws typed words in the free-text row's place, ticked: that row is the typed answer, not a box.
+        const wanted = ticks, typedRow = wanted.typed === undefined ? undefined
+          : view.rows.find((row) => row.checked && row.label === wanted.typed!.trim())
+        const shown = view.rows.filter((row) => row.checked && row !== typedRow).map(offeredLabel)
+        ticks = undefined
+        if ((view.typeRow?.checked === true || !!typedRow) !== (wanted.typed !== undefined) || shown.length !== wanted.labels.size || shown.some((label) => !wanted.labels.has(label))) {
+          console.warn(`[question] ${terminalTarget.slice(0, 8)} the boxes on screen are not the answer's — nothing sent`)
+          return TICKS_NOT_TAKEN
+        }
+        const sent = notEntered(await apply({ kind: 'review', key: 'Enter' }))
+        if (sent) return sent
+        submitUncertain = true
+        await wait(STEP_MS)
+        continue
+      }
+      // Our question still there after the Enter that sends it: a slow repaint, until it has had its looks.
+      if (submitUncertain && view.question === lastQuestion) {
+        if (++looks >= SUBMIT_LOOKS) return failed('The answers could not be submitted.')
+        await wait(STEP_MS)
+        continue
       }
       // The same question still showing after we acted on it: give the TUI one more beat to repaint,
       // then treat it as stuck rather than hammering the pane with more keystrokes. Never consume a
@@ -659,7 +725,8 @@ export class AskQuestionController {
       }
       repeats = 0
       lastQuestion = view.question
-      lastAsked = now
+      // The lead's call that settles beside a subagent's dialog says nothing of it.
+      lastAsked = notTheLeads(onScreen, this.deps.questionOpen?.(current.sessionId)) ? { ...now, asking: null, call: undefined } : now
 
       // Is this the question the answer was for? Only the FIRST one needs the id: every later screen is
       // one our own keys advanced to, and must be named by its text (below). A question whose dialog moved
@@ -670,7 +737,7 @@ export class AskQuestionController {
         if (!asked.owners.some((owner) => (onScreen && questionRequestId(owner, onScreen, this.deps.asking?.(owner)) === asked.requestId)
           || this.deps.heldRequestId?.(owner, view) === asked.requestId)) {
           // Just after a start, which asking this is can't be told until its transcript is attached: look again.
-          if (!namedByWords(view) && unattached < UNATTACHED_LOOKS
+          if (!namedByWords(view) && !inDoubt(onScreen) && unattached < UNATTACHED_LOOKS
             && asked.owners.some((owner) => this.deps.asking && this.deps.asking(owner) === undefined)) {
             unattached++
             lastQuestion = ''
@@ -697,7 +764,7 @@ export class AskQuestionController {
         : pickAnswer(answers, view.question, used, { positional, exact: !positional && (view.permission === true || !keepsIdByWords(view)) })
       if (!picked) {
         if (answered > 0 && reviewedComplete()) return { ok: true }
-        console.warn(`[question] ${terminalTarget.slice(0, 8)} no answer names the question of ${view.question.length} chars — nothing typed`)
+        console.warn(`[question] ${terminalTarget.slice(0, 8)} no answer names the question of ${view.question.length} chars — ${typedSaid(asked.keyed)}`)
         return STALE_CHANGED
       }
       used.add(picked.key)
@@ -725,6 +792,8 @@ export class AskQuestionController {
           : (partitionLabels(view.rows, picked.value) ?? picked.value.split(',').map(label => matchRow(view.rows, label.trim())))
             .filter((row): row is QuestionRow => !!row && !row.checked)
         const freeText = !reviewed && !rows.length && view.typeRow ? { row: view.typeRow, text: picked.value } : undefined
+        ticks = { question: view.question, ...(freeText ? { typed: freeText.text } : {}),
+          labels: new Set(reviewed ? labels : [...view.rows.filter((row) => row.checked), ...rows].map(offeredLabel)) }
         const toggled = await enter({ kind: 'multiple', rows, ...(freeText ? { freeText } : {}) })
         if (toggled) return toggled
         continue
@@ -918,6 +987,8 @@ export interface QuestionWatcherDeps {
   asking?: (sessionId: string) => string | null | undefined
   /** The call open in that asking, by its id, where one is known (facets/live.ts `call`). */
   openCall?: (sessionId: string) => string | undefined
+  /** Whether that call is a question of the model's own (facets/live.ts `question`). */
+  questionOpen?: (sessionId: string) => boolean
   /** A dialog is open on screen. Fires ONCE per distinct question (until it changes or closes). `queued`: one asked while
    *  the turn goes on, which holds no message behind it (#5520). */
   onQuestion: (sessionId: string, requestId: string, questions: ShapedQuestion[], detail?: { permission: boolean; dialog: string; queued?: true; command?: string; whole?: boolean }) => void
@@ -1038,10 +1109,9 @@ export function pollsQuestions(engine: AgentEngine): boolean {
 }
 
 /**
- * The OUT half. The obvious source — the transcript's AskUserQuestion `tool_use` line — is useless here:
- * the CLI does not flush that line until the question has been ANSWERED (its JSONL `timestamp` is the
- * message's creation time, not its write time), so a device would only ever learn about a question after
- * it no longer exists. The dialog itself, on the other hand, is on screen the whole time it is waiting.
+ * The OUT half. The transcript's AskUserQuestion `tool_use` line is not the source: Claude Code writes it about as the
+ * dialog is drawn (0.3 s before it on 2.1.337 and 2.1.358, up to 0.1 s after it on 2.1.209), so it says a question was
+ * asked, not what an answer's key would go into now. The dialog itself is on screen the whole time it is waiting.
  *
  * So while a turn is open, and for a while after it or an attach (linger), we read the pane. This also means
  * the question survives an adapter restart and re-announces to a device that attaches mid-question — neither
@@ -1051,8 +1121,11 @@ export class QuestionWatcher {
   /** The waits a hook said whose screen showed no ask, since the daemon started (noteGone). */
   private unreadWaits = 0
   /** The sessions watched; [read]: a read of its pane came since its watch began (dialogShown's first read, #6144).
-   *  [cut]: the question cut at its top the last reads found, and how many in a row (cutShown, #6154). */
-  private readonly watching = new Map<string, { read: boolean; cut?: { view: QuestionView; reads: number } }>()
+   *  [cut]: see Watch (#6154). */
+  private readonly watching = new Map<string, Watch>()
+  /** sessionId → the question last told, by its id, its rows and whether it was told cut (#6154): what a join, a blank read
+   *  and the end of a watch leave, read only while the session holds that id still (toldOf), gone when the id closes. */
+  private readonly toldRows = new Map<string, Told>()
   /** sessionId → the reads left in its window (linger). A watched session not here has a turn open, read until it ends. */
   private readonly readsLeft = new Map<string, number>()
   /** sessionId → the dialog of its announced question as the pane last showed it: what a turn's end leaves drawn. */
@@ -1074,8 +1147,9 @@ export class QuestionWatcher {
   private readonly pendingBaselines = new Map<string, { cancelled: boolean }>()
   private last = new Map<string, string>() // sessionId → fingerprint of the question last seen
   private lastId = new Map<string, string>()  // sessionId → requestId of the announced question
-  /** sessionId → what its id is held by (heldBy), which asking it was told as, and whether a poll since found it gone (missed). */
-  private lastWords = new Map<string, { by: string; asking: string | null; missed?: boolean }>()
+  /** sessionId → what its id is held by (heldBy), which asking it was told as, what makes the ids of a dialog in doubt this
+   *  watch's own (own), whether a poll since found it gone (missed), and whether a key from here went into it (keyed). */
+  private lastWords = new Map<string, { by: string; asking: string | null; own?: string; missed?: boolean; keyed?: boolean }>()
   /** The dialog of the open card, when its command was known whole. */
   private readonly wholeDialog = new Map<string, string>()
   private misses = new Map<string, number>()  // sessionId → consecutive polls with no dialog
@@ -1417,6 +1491,8 @@ export class QuestionWatcher {
     if (!announced || (requestId && requestId !== announced)) return
     this.answered.set(sessionId, announced)
     this.noteKeyed(sessionId, requestId)
+    // One in doubt drawn after that is another: a fork can ask next in the same words, and no record of its lead's says so.
+    if (this.lastWords.get(sessionId)?.own) this.lastWords.delete(sessionId)
     // A question kept past its turn is read no more once its window is spent, and an answer to it can start no turn
     // ("Stop and wait"): one window more of reads sees its dialog go, so every client is told it closed. Still drawn
     // at that window's end, it stays announced and unread, as before (endTurn). A turn's own watch is left alone.
@@ -1724,6 +1800,7 @@ export class QuestionWatcher {
     this.lastId.clear()
     this.idKey.clear()
     this.lastWords.clear()
+    this.toldRows.clear()
     this.wholeDialog.clear()
     this.misses.clear()
   }
@@ -1783,20 +1860,27 @@ export class QuestionWatcher {
    * The id this session's question was announced under, while it is held, when `view` is that question (heldBy): one
    * named by its words, until a miss is confirmed; one named by its asking, while every poll finds it drawn, and past one
    * that missed it (missed) unless the records say another asking. So another call that settles beside it, its session's
-   * bind (#5650) or a device that joins never names it anew, nor a pane resized as a read missed it. Undefined for
-   * anything else.
+   * bind (#5650) or a device that joins never names it anew, nor a pane resized as a read missed it. Told in doubt it is
+   * still in doubt then, so the same one. Undefined for anything else.
    */
   heldRequestId(sessionId: string, view: QuestionView): string | undefined {
     const held = this.lastWords.get(sessionId)
     if (!held || held.by !== heldBy(view)) return undefined
-    const asking = held.missed ? this.deps.asking?.(sessionId) ?? null : null
-    return asking === null || asking === held.asking ? this.lastId.get(sessionId) : undefined
+    if (held.missed || held.keyed) {
+      const asking = this.deps.asking?.(sessionId) ?? null
+      const inDoubtNow = asking === null || (held.own !== undefined && held.asking === null)
+      // In doubt, what is drawn after a read that missed it is still it, and after a key from here another.
+      const another = inDoubtNow ? held.keyed === true : asking !== held.asking
+      if (another) return undefined
+    }
+    return this.lastId.get(sessionId)
   }
 
-  /** A key from here went into a dialog named by its asking: the same words drawn after that are told by which asking they
-   *  are, never by its id held (#6147). One named by its words keeps it. */
+  /** A key from here went into a dialog named by its asking: the same words drawn after that are it only while the records
+   *  say that asking (#6147). One named by its words keeps its id. */
   private letGo(sessionId: string): void {
-    if (this.lastWords.get(sessionId)?.by.startsWith(ASKING_HELD)) this.lastWords.delete(sessionId)
+    const held = this.lastWords.get(sessionId)
+    if (held?.by.startsWith(ASKING_HELD)) held.keyed = true
   }
 
   /**
@@ -1812,11 +1896,12 @@ export class QuestionWatcher {
   /**
    * Which asking the dialog in `view` is, null when that is not known. Undefined: its transcript is not attached yet,
    * so it is left for the next read, UNATTACHED_READS times at most and never at a window's last, then it is not known.
+   * `view` is as the screen has it. One in doubt waits for nothing: no transcript will say it is the lead's.
    */
   private askingOf(sessionId: string, view: QuestionView): string | null | undefined {
     if (namedByWords(view) || !this.deps.asking) return null
-    const asking = this.deps.asking(sessionId)
-    if (asking !== undefined) return asking
+    const asking = notTheLeads(view, this.deps.questionOpen?.(sessionId)) ? null : this.deps.asking(sessionId)
+    if (asking !== undefined || inDoubt(view)) return asking ?? null
     const last = this.last.get(sessionId)
     const waited = last?.startsWith(UNATTACHED) ? Number(last.slice(UNATTACHED.length)) : 0
     if (waited >= UNATTACHED_READS || this.readsLeft.get(sessionId) === 0) return null
@@ -1830,6 +1915,7 @@ export class QuestionWatcher {
     this.unjoined.delete(sessionId)
     this.lastId.delete(sessionId)
     this.lastWords.delete(sessionId)
+    this.toldRows.delete(sessionId)
     this.wholeDialog.delete(sessionId)
     this.misses.delete(sessionId)
     this.shown.delete(sessionId)
@@ -1884,6 +1970,7 @@ export class QuestionWatcher {
       this.lastId.delete(sessionId)
       this.idKey.delete(sessionId)
       this.lastWords.delete(sessionId)
+      this.toldRows.delete(sessionId)
       this.wholeDialog.delete(sessionId)
       // What was known of that question goes with its id: the same dialog drawn again is a question asked again.
       this.answered.delete(sessionId)
@@ -2019,7 +2106,7 @@ export class QuestionWatcher {
       return
     }
     // A read of anything else ends a run of cut ones; the one told stays, for its words to come (cutWords).
-    if (watch?.cut && !this.last.get(sessionId)?.startsWith(CUT_SHOWN)) watch.cut = undefined
+    if (watch) watch.cut = undefined
     if (!view || view.kind !== 'question' || !view.question || view.rows.length === 0) {
       // No question to answer, but a dialog only the person answers, in the terminal: they are waited on all the same.
       if (dialog) {
@@ -2049,7 +2136,7 @@ export class QuestionWatcher {
     this.told.delete(sessionId)
     // The cut question told, read whole now (the pane grew, the agent was opened): its words go out on its id, so every
     // client shows them in its place and nothing rings again (#6154).
-    if (this.cutWords(sessionId, view, watch)) return
+    if (this.cutWords(sessionId, view)) return
     // The question announced, its dialog moved but not its words: the same question, under the same id. Pushed
     // again only when nothing was seen since a reset or an unconfirmed miss, as a new dialog would be.
     const held = this.heldRequestId(sessionId, view)
@@ -2067,10 +2154,12 @@ export class QuestionWatcher {
     if (held) {
       const seen = this.last.has(sessionId)
       this.last.set(sessionId, fingerprint)
-      if (!seen) this.announce(sessionId, held, view, this.lastWords.get(sessionId)?.asking ?? null)
+      if (!seen) this.announce(sessionId, held, view, this.lastWords.get(sessionId)!)
       return
     }
-    const asking = this.askingOf(sessionId, view)
+    // By the dialog as the screen has it: a daemon started again has no hook's words, and must name it the same (#6153).
+    const drawn = onScreen?.kind === 'question' ? onScreen : view
+    const asking = this.askingOf(sessionId, drawn)
     if (asking === undefined) {
       // Not announced yet, it has no close to tell: its wait ends as clear, and scrolled up over meanwhile it is told as
       // that view, as a wait a hook said is (dialogShown).
@@ -2078,10 +2167,8 @@ export class QuestionWatcher {
       return
     }
     this.last.set(sessionId, fingerprint)
-    // By the dialog as the screen has it: a daemon started again has no hook's words, and must name it the same (#6153).
-    const requestId = questionRequestId(sessionId, onScreen?.kind === 'question' ? onScreen : view, asking)
-    // Answered from here and still drawn, its call not settled yet: the same asking, told already.
-    if (same && requestId === this.lastId.get(sessionId)) return
+    const asked = { asking, own: inDoubt(drawn) ? this.lastWords.get(sessionId)?.own ?? randomBytes(4).toString('hex') : undefined }
+    const requestId = askedId(sessionId, drawn, asked)
 
     // A pane-derived question has no tool_use id. The key only has to round-trip through the device and
     // back (the answer is keyed into the pane, not matched to a tool call), so the question's own text
@@ -2090,42 +2177,58 @@ export class QuestionWatcher {
     // (and none the watcher holds for it) means a different dialog, and the answer is refused
     // (STALE_QUESTION) instead of keyed into it.
     if (joined && onScreen?.kind === 'question' && onScreen.partial) console.log(`[question] ${sid(sessionId)} cut dialog announced from its hook question`)
-    this.announce(sessionId, requestId, view, asking)
+    this.announce(sessionId, requestId, view, asked)
   }
 
   /**
    * A question cut at its top that no hook's words made whole (#6154). Told once it stood through a second read, so one
    * being drawn or closing is not, as a dialog to answer on the computer; under a question's id, which its words keep
-   * when they come (cutWords). One told already, whole or cut, stays as it is.
+   * when they come (cutWords). Told cut already, it is told again on its id where a join or a blank read cleared that it
+   * was. Over a question told whole, its rows decide: rows that can be that one's are a scroll of it, which never rings;
+   * rows that can't are the next question, and that one is closed for it (dialogShown).
    */
-  private cutShown(sessionId: string, view: QuestionView, watch: { cut?: { view: QuestionView; reads: number } } | undefined): void {
-    const held = this.lastId.get(sessionId)
-    if (!watch || (held !== undefined && !held.startsWith('d_'))) return
+  private cutShown(sessionId: string, view: QuestionView, watch: Watch | undefined): void {
+    if (!watch) return
+    const held = this.lastId.get(sessionId), told = this.toldOf(sessionId)
+    if (told?.cut && couldBe(view.rows, told.rows, false, told.typeRow)) {
+      if (this.last.get(sessionId) !== CUT_SHOWN) this.dialogShown(sessionId, 'cut', false, told.id)
+      return
+    }
+    if (held !== undefined && !held.startsWith('d_') && (!told || (!told.cut && couldBe(view.rows, told.rows, true, told.typeRow)))) return
     const reads = watch.cut && fingerprintOf(watch.cut.view) === fingerprintOf(view) ? watch.cut.reads + 1 : 1
     watch.cut = { view, reads }
+    if (reads < CUT_READS) return
     // Named as the question it is (#6153): by its words, the same again after a restart while it stays cut, or an approval
     // by its asking.
-    if (reads >= CUT_READS) this.dialogShown(sessionId, 'cut', false, questionRequestId(sessionId, view, this.cutAsking(sessionId, view)))
+    const asked = this.cutAsking(sessionId, view), id = askedId(sessionId, view, asked)
+    this.dialogShown(sessionId, 'cut', false, id)
+    this.toldRows.set(sessionId, { id, rows: view.rows, cut: true, typeRow: view.rows.find((row) => TYPE_ROW.test(row.label))?.number, asked })
   }
 
-  /** Whether [view], whole, is the cut question told (cutShown), its rows in view then the same now: announced on its
-   *  id. Another question after it is not, and is announced as any new one. */
-  private cutWords(sessionId: string, view: QuestionView, watch: { cut?: { view: QuestionView; reads: number } } | undefined): boolean {
-    const cut = watch?.cut?.view, id = this.lastId.get(sessionId)
-    if (!cut || !id || !this.last.get(sessionId)?.startsWith(CUT_SHOWN)) return false
-    watch!.cut = undefined
-    // By number: a whole view drops rows of the engine's own the cut one keeps (Claude Code's Chat about this).
-    const rows = new Map([...view.rows, ...(view.typeRow ? [view.typeRow] : [])].map((row) => [row.number, row.label]))
-    const shared = cut.rows.filter((row) => rows.has(row.number))
-    if (!shared.length || !shared.every((row) => startOf(row.label, rows.get(row.number)!))) return false
+  /** Whether [view], whole, is the cut question told (cutShown), its rows then the same now: announced on its id.
+   *  Another question after it is not, and is announced as any new one. */
+  private cutWords(sessionId: string, view: QuestionView): boolean {
+    const told = this.toldOf(sessionId), own = [...view.rows, ...(view.typeRow ? [view.typeRow] : [])]
+    // One row at least in common: a cut one told with none in view (Claude Code 2.1.339 can draw none) is no question's.
+    if (!told?.cut || !told.rows.some((row) => own.some((mine) => mine.number === row.number))
+      || !couldBe(told.rows, own, true, told.typeRow ?? view.typeRow?.number)) return false
     this.last.set(sessionId, fingerprintOf(view))
-    this.announce(sessionId, id, view, this.cutAsking(sessionId, view))
+    this.announce(sessionId, told.id, view, told.asked)
     return true
   }
 
-  /** The asking a cut question's id and words are held by: none for one named by its words, else as the engine says. */
-  private cutAsking(sessionId: string, view: QuestionView): string | null {
-    return namedByWords(view) ? null : this.deps.asking?.(sessionId) ?? null
+  /** The question last told, while that is the one the session holds still. */
+  private toldOf(sessionId: string): Told | undefined {
+    const told = this.toldRows.get(sessionId)
+    return told && told.id === this.lastId.get(sessionId) ? told : undefined
+  }
+
+  /** What a cut question's id and words are held by, as a whole one's (#6153) by [view] as the screen has it: no asking for
+   *  one named by its words, or one the lead's records can't speak of (notTheLeads); in doubt, a word of this daemon's own
+   *  beside it. A cut question waits for no transcript: it is told after its second read. */
+  private cutAsking(sessionId: string, view: QuestionView): Asked {
+    const asking = namedByWords(view) || notTheLeads(view, this.deps.questionOpen?.(sessionId)) ? null : this.deps.asking?.(sessionId) ?? null
+    return { asking, own: inDoubt(view) ? this.lastWords.get(sessionId)?.own ?? randomBytes(4).toString('hex') : undefined }
   }
 
   /**
@@ -2171,7 +2274,8 @@ export class QuestionWatcher {
     this.told.delete(sessionId)
     const fingerprint = `${DIALOG_SHOWN}${dialog}`
     const last = this.last.get(sessionId)
-    if (last === fingerprint) return
+    // The same kind on another id is another wait: a cut question after the one told cut (#6154).
+    if (last === fingerprint && (id === undefined || id === this.lastId.get(sessionId))) return
     this.last.set(sessionId, fingerprint)
     const requestId = id ?? dialogRequestId(this.idKey.get(sessionId) ?? sessionId, dialog)
     const held = this.lastId.get(sessionId)
@@ -2242,7 +2346,7 @@ export class QuestionWatcher {
     return true
   }
 
-  private announce(sessionId: string, requestId: string, view: QuestionView, asking: string | null): void {
+  private announce(sessionId: string, requestId: string, view: QuestionView, { asking, own }: Asked): void {
     // A question in a dialog's place (#5479): the dialog is closed first, its id never a question's. A question that
     // replaces a question keeps today's way, its new id said over the old.
     const held = this.lastId.get(sessionId)
@@ -2254,7 +2358,9 @@ export class QuestionWatcher {
     // joined, a question kept past its turn is still the one kept, and still read for the window only.
     this.answered.delete(sessionId)
     if (this.kept.get(sessionId) !== requestId) this.kept.delete(sessionId)
-    this.lastWords.set(sessionId, { by: heldBy(view), asking })
+    this.lastWords.set(sessionId, { by: heldBy(view), asking, own })
+    this.toldRows.set(sessionId, { id: requestId, rows: [...view.rows, ...(view.typeRow ? [view.typeRow] : [])], cut: false,
+      typeRow: view.typeRow?.number ?? view.rows.find((row) => TYPE_ROW.test(row.label))?.number, asked: { asking, own } })
     const baseline = this.pendingBaselines.get(sessionId)
     if (baseline) baseline.cancelled = true
     // Counted by engine alone, to see how many approvals lose their yes from afar to a dialog the reader doesn't know.
@@ -2269,6 +2375,53 @@ export class QuestionWatcher {
       // A command's card says its command apart, for a client that shows it alone, the dial (#6063).
       ...(view.command !== undefined ? { command: view.command, whole: view.whole === true } : {}) })
   }
+}
+
+/**
+ * A session's watch (#6144, #6154). [read]: a read of its pane came since it began. [cut]: the question cut at its top the
+ * last reads found, and how many in a row.
+ */
+interface Watch {
+  read: boolean
+  cut?: { view: QuestionView; reads: number }
+}
+
+/** A question told (#6154): its id, the rows it was told with, whether it was told cut, and the number of its row for
+ *  one's own words, which holds whatever is typed in it. */
+interface Told {
+  id: string
+  rows: readonly QuestionRow[]
+  cut: boolean
+  typeRow?: string
+  /** What its id was made of: its words, read whole after, are announced with it. */
+  asked: Asked
+}
+
+/** Which asking a dialog's id and words are held by, and in doubt a word of this daemon's own beside it, so a daemon
+ *  started again names it anew (#6153). */
+interface Asked {
+  asking: string | null
+  own?: string
+}
+
+/** A dialog's id, of the view as the screen has it and what it is asked by. */
+function askedId(sessionId: string, view: QuestionView, { asking, own }: Asked): string {
+  return questionRequestId(sessionId, view, own && asking ? `${own}|${asking}` : asking)
+}
+
+/**
+ * Whether the rows of a cut view [shown] can be [own]'s, by number and words: each number they share says the same. Rows
+ * of [own] read whole are all it has, so any other is the engine's own (Claude Code's Type something and Chat about this,
+ * which a whole view keeps apart or drops); rows of a cut one are those it showed, and a scroll shows others.
+ * [typeRow]'s number, the row for one's own words, says the same whatever is typed in it.
+ */
+function couldBe(shown: readonly QuestionRow[], own: readonly QuestionRow[], ownWhole: boolean, typeRow?: string): boolean {
+  const labels = new Map(own.map((row) => [row.number, row.label]))
+  return shown.every((row) => {
+    if (row.number === typeRow) return true
+    const label = labels.get(row.number)
+    return label !== undefined ? startOf(row.label, label) : !ownWhole || TYPE_ROW.test(row.label) || CHAT_ROW.test(row.label)
+  })
 }
 
 /** Whether [requestId], held, is a question's a scrolled view lies over, not a dialog's (#6144). */
@@ -2375,6 +2528,20 @@ function heldBy(view: QuestionView): string {
  *  (questionPane.ts ownQuestion, exactRows) is named by its asking, as an approval is. */
 function namedByWords(view: QuestionView): boolean {
   return view.mark === undefined && keepsIdByWords(view)
+}
+
+/** Whether nothing says a dialog, as the screen has it, is the lead's own (#6153): Claude Code draws a fork's question word
+ *  for word as its lead's, and a permission has a place, null, only where its heading isn't one known for the lead's. */
+function inDoubt(view: PaneView | undefined): boolean {
+  return view?.kind === 'question' && view.place !== undefined && !view.enterSubmits
+}
+
+/** Whether the lead's records say nothing of a dialog in doubt, and are not asked: of such a permission always, of a
+ *  question while the lead has none of its own open ([questionOpen]), as Claude Code writes its call about as it draws it. */
+function notTheLeads(view: PaneView | undefined, questionOpen = false): boolean {
+  if (view?.kind !== 'question' || !inDoubt(view)) return false
+  const permission = view.place === null && !view.typeRow && !keepsIdByWords(view)
+  return permission || !questionOpen
 }
 
 // A live status group: an elapsed time (`21s`, `30.5s`, `01m30s`, `1h02m`), a token counter (`↓ 82 tok`,

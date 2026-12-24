@@ -59,11 +59,15 @@ export interface QuestionView {
    * A question of an engine whose records say which asking it is carries one of its words, and is named as an approval is (#6153).
    */
   mark?: string
-  /** That question's place among its call's, from 1: 0 for its call's only one, null where the screen doesn't say. */
+  /** That question's place among its call's, from 1: 0 for its call's only one, null where the screen doesn't say. On an
+   *  approval, null where the screen doesn't say it is the lead's own (Claude Code, #6153), and never a number. */
   place?: number | null
   /** The footer says a digit only highlights and Enter commits (`enter to submit answer` — Codex's
    *  request_user_input). Absent where one digit selects and submits, which is every other dialog. */
   enterSubmits?: boolean
+  /** A question with boxes to tick, asked alone, its cursor on its own unnumbered Submit row: Enter there sends the boxes
+   *  as they stand (Claude Code 2.1.339 on, #6158). */
+  atSubmit?: true
   question: string
   rows: QuestionRow[]
   multi: boolean
@@ -81,6 +85,8 @@ export interface QuestionView {
 export interface ReviewView {
   kind: 'review'
   submitRow: string
+  /** Its tab bar draws a question not answered: pressed, the form would go in with a gap (#6158). */
+  unanswered?: true
 }
 
 export type PaneView = QuestionView | ReviewView | null
@@ -146,9 +152,10 @@ export interface QueuedReading {
    *  the newest as the core takes: what tells an answer that went in at once from one that went nowhere. */
   sent: string[]
 }
-/** A dialog found on a pane, where it ends, and the rows whose every wrap its reader proved was at a space, so none
- *  broke a word, a key's neither (`spaced`, lib/paneQuestionMask.ts, #6166). */
-export interface FoundDialog { view: QuestionView | ReviewView; at: number; spaced?: ReadonlySet<string> }
+/** `at`: the line it is anchored on, its footer mostly; `start`: its first row's, where the reader has one. `spaced`: the
+ *  rows whose every wrap its reader proved was at a space, so none broke a word, a key's neither (lib/paneQuestionMask.ts,
+ *  #6166). */
+export interface FoundDialog { view: QuestionView | ReviewView; at: number; start?: number; spaced?: ReadonlySet<string> }
 export interface ScreenReading {
   activity: { label: string; indicator: string } | null
   busy: boolean

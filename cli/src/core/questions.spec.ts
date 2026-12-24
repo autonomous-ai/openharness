@@ -30,7 +30,6 @@ function setup(over: Partial<QuestionDeps> = {}) {
     deviceInput: { setUserAction: vi.fn() },
     waitOver: vi.fn(),
     liveTurn: () => undefined,
-    subagentsRun: () => false,
     ...over,
   }
   return { deps, asking: createQuestions(deps) }
@@ -461,15 +460,13 @@ describe('questions', () => {
     expect(asked(row({ engine: 'codex' }), read({ asking: '7|c1' }))).toBeUndefined()
   })
 
-  // Its reader may have started past the call that launched it: a restart, or Claude Code's compaction (#6147).
-  it('is in doubt which asking it is while a subagent runs, whatever its reader says', () => {
-    const live = { engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, asking: '7|c1' }) } as const
-    const run = new Set(['s1'])
+  // A subagent's own dialog says so on the screen, so what the lead asks is told by the lead's records alone (#6153).
+  it('says which asking it is, and its call, while a subagent runs', () => {
+    const live = { engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, asking: '7|c1', call: 'c2' }) } as const
     const { asking } = setup({ resolve: () => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: 1 }) as RegisteredSession,
-      liveTurn: () => live, subagentsRun: (sessionId) => run.has(sessionId) })
-    expect(given(asking.questionWatcher).asking('a1')).toBeNull()
-    run.clear()
+      liveTurn: () => live })
     expect(given(asking.questionWatcher).asking('a1')).toBe('7|c1')
+    expect(given(asking.questions).openCall('a1')).toBe('c2')
   })
 
   // What tells this turn's own dialog from one left drawn, and an answer taken from another call's end beside it (#6153).
@@ -486,6 +483,19 @@ describe('questions', () => {
     expect(call({})).toBeUndefined()
     expect(call({ asking: '7|c1', turnOpen: false })).toBeUndefined()
     expect(call({ asking: '7|c1' }, false)).toBeUndefined()
+  })
+
+  it('says whether that call is a question of the model\'s own', () => {
+    const open = (turn: object) => {
+      const { asking } = setup({ resolve: () => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: 1 }) as RegisteredSession,
+        liveTurn: () => ({ engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, call: 'c2', ...turn }) }) })
+      const said = given(asking.questionWatcher).questionOpen('a1')
+      expect(given(asking.questions).questionOpen('a1')).toBe(said)
+      return said
+    }
+    expect(open({ asking: '7|c1', question: true })).toBe(true)
+    expect(open({ asking: '7|c1' })).toBe(false)
+    expect(open({ asking: '7|c1', question: true, turnOpen: false })).toBe(false)
   })
 
   it('answers from the hook questions the watcher keeps', () => {

@@ -535,8 +535,10 @@ lib/apiInstructions.spec.ts
 lib/apiModels.spec.ts
 lib/appModels.spec.ts
 lib/appProductUsageReport.spec.ts
+lib/askQuestion.gap.spec.ts
 lib/askQuestion.scrollback.spec.ts
 lib/askQuestion.spec.ts
+lib/askQuestion.ticks.spec.ts
 lib/askShell.spec.ts
 lib/attachTracker.spec.ts
 lib/attachTranscript.real.spec.ts
@@ -739,6 +741,7 @@ lib/ownerCommands.spec.ts
 lib/paneEngineProcess.probe.spec.ts
 lib/paneEngineProcess.spec.ts
 lib/paneQuestionMask.spec.ts
+lib/paneServers.spec.ts
 lib/pasteOnScreen.spec.ts
 lib/pasteText.spec.ts
 lib/pathContainment.spec.ts
@@ -916,6 +919,7 @@ lib/terminalClose.real.spec.ts
 lib/terminalEnvironment.spec.ts
 lib/terminalHandoff.spec.ts
 lib/terminalRuntime.spec.ts
+lib/terminalServerReplaced.spec.ts
 lib/terminalStreamManager.respawn.spec.ts
 lib/terminalStreamManager.spec.ts
 lib/tmux.paneLookup.spec.ts
@@ -939,6 +943,7 @@ lib/tmuxStream.decode.spec.ts
 lib/tmuxStream.failure.spec.ts
 lib/tmuxStream.oldTmux.spec.ts
 lib/tmuxStream.real.spec.ts
+lib/tmuxStream.server.spec.ts
 lib/tmuxStream.spec.ts
 lib/tmuxVersion.spec.ts
 lib/transcriptActivity.spec.ts

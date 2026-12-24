@@ -10,6 +10,7 @@
 import { baseNode } from '../../harnessd/baseNode.js'
 import { matchesLaunchReceipt, type RegisteredSession, type registry } from '../../lib/registry.js'
 import { codeOrLength, sid } from '../../lib/log.js'
+import { paneServers } from '../../lib/paneServers.js'
 import { publishEngine } from '../../lib/paneEngineProcess.js'
 import type { TerminalRuntimeRef } from '../../lib/terminalTypes.js'
 import type { MoveGate } from '../../lib/hostMove/gate.js'
@@ -96,7 +97,9 @@ export function hostMoveDeps(session: RegisteredSession, current: () => boolean,
       const backend = w.createBackend()
       if (!backend) return { ok: false, reason: 'no target host' }
       const made = await backend.create({ ...moveCreateRequest(agentId, { seed, command: w.waitingArgv(), cwd: row.cwd }), current: owns })
-      return made.state === 'succeeded' ? { ok: true, runtime: made.runtime } : { ok: false, reason: made.reason }
+      if (made.state !== 'succeeded') return { ok: false, reason: made.reason }
+      paneServers.made(agentId, made.runtime, made.server)
+      return { ok: true, runtime: made.runtime }
     },
     respawn: (runtime, built) => w.restore.respawn(runtime, built, { current: () => owns() && built.current?.() !== false }),
     prepareResume: async (_row, waiting) => {

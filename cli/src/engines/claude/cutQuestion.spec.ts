@@ -45,6 +45,14 @@ describe('Claude Code 2.1.339 question dialogs', () => {
     expect(viewOf(read)?.partial).toBe(true)
   })
 
+  // Not recorded: no capture hides a thousand lines, so the separator is a guess at how that is written.
+  it('reads it so with over a thousand lines hidden', () => {
+    const huge = readFileSync(new URL('./__fixtures__/question-huge-2.1.339-60x12.txt', import.meta.url), 'utf8')
+    const read = screen.inspect(huge.replace('↑ 26 more', '↑ 1,026 more'))
+    expect(read.messageHold).toBe('question_open')
+    expect(viewOf(read)?.partial).toBe(true)
+  })
+
   // A short pane marks the row that runs off its bottom (`↓ 2. Postgres`): still an option.
   it('reads a row under its scroll marker as an option', () => {
     expect(viewOf(own('question-2opt-2.1.339-60x13.txt'))?.rows.map((row) => row.label)).toEqual(['Redis', 'Postgres'])

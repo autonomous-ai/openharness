@@ -44,6 +44,10 @@ final _cut = {
   'question-codex',
   // A field under its last row.
   'mcp-elicitation-form-2.1.351-60x20',
+  // Claude Code's Submit tab with a question not answered (#6161): answered in the terminal.
+  'gap-at-submit-2.1.339-80x24',
+  'gap-at-submit-2.1.357-80x24',
+  'gap-none-at-submit-2.1.357-80x24',
   // 2.1.358's text field while empty, captured ahead of its reader.
   'mcp-elicitation-form-text-2.1.358-40x24',
   'mcp-elicitation-form-text-2.1.358-80x24',
@@ -137,8 +141,9 @@ void main() {
       }
     }
     // The 125 read before it was asked whether they are whole, #6124's two of Codex's approval under a live line, and
-    // #6144's two of Claude Code's question back at the bottom after a scroll, whole, and eleven of 2.1.358's MCP forms.
-    expect(read, hasLength(140));
+    // #6144's two of Claude Code's question back at the bottom after a scroll, whole, #6158's 36 of Claude Code's tab
+    // bar, its Submit tab and a question's own Submit row, and eleven of 2.1.358's MCP forms.
+    expect(read, hasLength(176));
     expect(cut, _cut);
     expect(blank, _noQuestion);
     // The row that opens a text field is no answer.
@@ -611,7 +616,8 @@ void main() {
         _claude(
           _capture('$_claudeCaptures/mcp-signin-midcall-2.1.351-60x20.txt'),
         ).question,
-        'Ask · MCP\nMCP server "tickets" needs you to sign in to use this tool. Sign in now?',
+        // Its `Ask` line is the name of its tab, no word of the question (#6161).
+        'MCP server "tickets" needs you to sign in to use this tool. Sign in now?',
       );
     });
 

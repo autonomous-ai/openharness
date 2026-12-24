@@ -33,8 +33,6 @@ export interface QuestionDeps {
   sessionTurnOpen: (sessionId: string) => boolean
   /** The live reader of a session's transcript, once it is attached (core/transcripts/normalizers.ts). */
   liveTurn: (sessionId: string) => Pick<LiveState, 'engine' | 'snapshot'> | undefined
-  /** Whether subagents of a session run now, by its hooks (core/turns/turnHooks.ts). */
-  subagentsRun: (sessionId: string) => boolean
   /** Whether anyone could answer right now: a device watching, a window on this computer, or an app away. */
   someoneCanAnswer: () => boolean
   /** Whether an agent's `harness wait` or `watch` follows [agentId] by what is pushed it (core/toolWatches.ts). */
@@ -46,26 +44,30 @@ export interface QuestionDeps {
 }
 
 export function createQuestions({
-  questionControlFor, readQuestion, resolve, terminal, acquireTerminalControl, clients, agentIdFor, sessionTurnOpen, liveTurn, subagentsRun, someoneCanAnswer, followedByTool, deviceInput,
+  questionControlFor, readQuestion, resolve, terminal, acquireTerminalControl, clients, agentIdFor, sessionTurnOpen, liveTurn, someoneCanAnswer, followedByTool, deviceInput,
   waitOver,
 }: QuestionDeps) {
   const { captureTerminal, submitTerminal, keyTerminal } = terminal
   // Which asking a dialog on [id]'s pane is, by its engine's own records (#6147): null when they can't tell, undefined
-  // while its transcript is not attached yet. Only the engines with a reader of their own say it, and not while a
-  // subagent runs: it asks in its lead's pane, and a reader that started after its launch doesn't know of it.
+  // while its transcript is not attached yet. Only the engines with a reader of their own say it. They say it of the lead:
+  // whether a dialog is a subagent's, asked in its lead's pane, is the screen's to say (lib/questionController.ts inDoubt).
   const askingOf = (id: string): string | null | undefined => {
     const session = resolve(id)
     if (!session || session.boundAt === null || !readerEngine(session.engine)) return null
     const live = liveTurn(session.sessionId)
     if (live?.engine !== session.engine) return undefined
     const turn = live.snapshot()
-    return turn.turnOpen && !subagentsRun(session.sessionId) ? turn.asking ?? null : null
+    return turn.turnOpen ? turn.asking ?? null : null
+  }
+  // The turn of the lead's whose asking is told.
+  const askingTurn = (id: string) => {
+    const session = resolve(id)
+    return session && askingOf(id) ? liveTurn(session.sessionId)?.snapshot() : undefined
   }
   // The call it asks for, where that is told: open in the turn's own records.
-  const openCallOf = (id: string): string | undefined => {
-    const session = resolve(id)
-    return session && askingOf(id) ? liveTurn(session.sessionId)?.snapshot().call : undefined
-  }
+  const openCallOf = (id: string): string | undefined => askingTurn(id)?.call
+  // Whether that call is a question of the model's own: with none open, a question of Claude Code's on the pane is a fork's.
+  const questionOpenOf = (id: string): boolean => askingTurn(id)?.question === true
   // AskUserQuestion bridge: mirrors the question to the device's question screen, and keys the device's
   // answer back into the CLI's own terminal dialog.
   const questions = new AskQuestionController({
@@ -81,6 +83,7 @@ export function createQuestions({
     acquireControl: acquireTerminalControl,
     asking: askingOf,
     openCall: openCallOf,
+    questionOpen: questionOpenOf,
     // The watcher keeps a question's id while its words stay, so an answer is checked against that id too.
     // Read when an answer comes, by when the watcher exists.
     heldRequestId: (sessionId, view): string | undefined => questionWatcher.heldRequestId(sessionId, view),
@@ -149,6 +152,7 @@ export function createQuestions({
     isDriving: (sessionId) => questions.isDriving(sessionId),
     asking: askingOf,
     openCall: openCallOf,
+    questionOpen: questionOpenOf,
     onQuestion: (sessionId, requestId, shaped, detail) => {
       deviceInput.setUserAction(agentIdFor(sessionId), true)
       questions.remember(requestId, sessionId)

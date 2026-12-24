@@ -211,6 +211,139 @@ describe('a teammate\'s permission prompt in its lead\'s pane', () => {
 })
 
 /**
+ * Whose permission is drawn, by its heading (#6153): Claude Code writes a subagent's name into it, ` · from the <name>
+ * agent`, and nothing beside the lead's own. One is taken for the lead's only where the row under its frame is, whole, a
+ * heading recorded from the lead; any other says no place (`null`), as a question whose tabs are off the pane does, so it
+ * is told again after a restart rather than taken for another.
+ */
+describe('whose permission it is', () => {
+  const shared = (name: string) => readFileSync(new URL(`../../lib/__fixtures__/${name}`, import.meta.url), 'utf8')
+  const placeOf = (capture: string) => {
+    const { question } = screen.inspect(capture)
+    if (question?.kind !== 'question') throw new Error('no question read')
+    return question.place
+  }
+  /** [capture] with the row under its frame drawn as [heading], and the row under that as [next]. */
+  const headed = (capture: string, heading: string, next?: string) => {
+    const lines = capture.split('\n'), plain = lines.map(line => stripVTControlCharacters(line))
+    const first = plain.findLastIndex(line => /^\s*❯ 1\. /.test(line))
+    const top = plain.slice(0, first).findLastIndex(line => /^[─▔]{6,}\s*$/.test(line))
+    expect(top).toBeGreaterThan(-1)
+    lines[top + 1] = plain[top + 1].replace(/\S.*$/, heading)
+    if (next !== undefined) lines[top + 2] = ` ${next}`
+    return lines.join('\n')
+  }
+  const ORDINARY = own('permission-ordinary-2.1.357-100x30.txt')
+
+  it.each(['100x30', '120x34', '60x20'].map(size => `teammate-permission-2.1.351-${size}.txt`)
+    .concat(['100x30', '80x24'].map(size => `permission-teammate-2.1.357-${size}.txt`))
+    // At 43 columns its heading stands in two columns over two rows; a long name is cut; a workflow's says no `agent`.
+    .concat(['permission-subagent-2.1.358-43x24.txt', 'permission-subagent-long-2.1.358-43x24.txt', 'permission-subagent-long-2.1.358-100x40.txt',
+      'permission-subagent-workflow-2.1.358-100x40.txt']))(
+    'one that names who asks says no place: %s', (name) => {
+      expect(placeOf(own(name))).toBeNull()
+      expect(screenReading(structuredClone(screen.inspect(own(name))))).toBe(true)
+    })
+
+  // In doubt always, the lead's own too: its call can ask more than once.
+  it.each([['a subagent\'s', 'Network request outside of sandbox · from the worker agent'], ['the lead\'s', 'Network request outside of sandbox']])(
+    'the sandbox\'s network request says no place: %s', (_whose, heading) => {
+      expect(placeOf(headed(own('teammate-network-host-lead-2.1.351-100x30.txt'), heading))).toBeNull()
+    })
+
+  it.each(['New tool request', 'Bash command · from the x agent', 'Bash command · something else', 'Bash command ·', 'Bash command from the x agent',
+    'Bash command · from the general-pur…'])('under a heading not recorded from the lead, it says no place: %s', (heading) => {
+    expect(placeOf(headed(ORDINARY, heading))).toBeNull()
+  })
+
+  it.each([['permission-edit-2.1.357-100x30.txt', 'Edit file'], ['permission-create-2.1.357-100x30.txt', 'Create file'],
+    ['permission-notebook-2.1.357-100x30.txt', 'Edit notebook'], ['permission-read-2.1.357-100x30.txt', 'Read file'],
+    ['permission-fetch-2.1.357-100x30.txt', 'Fetch'], ['permission-mcp-2.1.357-100x30.txt', 'Tool use'],
+    ['permission-search-2.1.357-100x30.txt', 'Tool use'], ['permission-powershell-2.1.357-win-100x30.txt', 'PowerShell command'],
+    ['permission-exit-plan-2.1.357-100x30.txt', 'Exit plan mode?'], ['permission-overwrite-2.1.358-100x40.txt', 'Overwrite file'],
+    ['permission-run-workflow-2.1.358-100x40.txt', 'Run a dynamic workflow?'], ['permission-ready-plan-2.1.358-100x40.txt', 'Ready to code?'],
+    ['permission-ordinary-2.1.209-100x40.txt', 'Bash command'], ['permission-notebook-2.1.209-100x40.txt', 'Edit notebook']])('an agent named in it says no place, whatever it asks: %s', (name, heading) => {
+    expect(placeOf(headed(own(name), `${heading} · from the general-purpose agent`))).toBeNull()
+  })
+
+  // Wrapped as words are, a name would leave the lead's heading whole on its row.
+  it.each(['· from the general-purpose agent', 'from the general-purpose agent'])('a name wrapped onto the next row says no place: %s', (next) => {
+    expect(placeOf(headed(ORDINARY, 'Bash command', next))).toBeNull()
+  })
+
+  it.each([
+    ['cut by its pane, a command of six rows', own('permission-rows-cut-2.1.357-100x12.txt')],
+    ['cut by its pane, a long command', own('permission-long-cut-2.1.357-100x12.txt')],
+    ['its frame alone off the pane', ORDINARY.slice(ORDINARY.lastIndexOf('Bash command'))],
+    ['a plan taller than its pane, its question under a frame of its own', shared('permission-claude-plan.txt').slice(shared('permission-claude-plan.txt').lastIndexOf('\n────') + 1)],
+    // Claude Code draws a command's rows behind a gutter: a rule among them is none of the dialog's.
+    ['its command\'s rows drawing a rule of their own', ` │ ${'─'.repeat(90)}\n │ Bash command\n${own('permission-rows-cut-2.1.357-100x12.txt').replace(/^\n+/, '')}`],
+    ['cut by its pane, an earlier dialog of the lead\'s above it', `${ORDINARY.trimEnd()}\n${own('permission-rows-cut-2.1.357-100x12.txt')}`],
+    // Not recorded: the longest cut captured hides 54 lines, so the separator is a guess at how a longer one is written.
+    ['the same with over a thousand lines hidden', `${ORDINARY.trimEnd()}\n${own('permission-rows-cut-2.1.357-100x12.txt').replace('↑ 9 more', '↑ 1,049 more')}`],
+  ])('with its heading off the pane it says no place: %s', (_how, capture) => {
+    expect(placeOf(capture)).toBeNull()
+  })
+
+  it('a plan ready to run whose question its pane wraps says no place', () => {
+    expect(placeOf(own('permission-ready-plan-2.1.209-60x40.txt'))).toBeNull()
+  })
+
+  /** Every heading recorded from the lead, and the captures it is in. What a tool, a server or a file is called stands on the
+   *  rows under it, so each is one fixed row. */
+  const LEADS: Record<string, string[]> = {
+    'Bash command': ['autoblock-2.1.347-100x30', 'autoblock-2.1.347-60x30', 'autoblock-2.1.351-100x30', 'autoblock-2.1.351-60x20', 'autoblock-2.1.351-60x30',
+      'autoblock-2.1.351-80x24', 'autoblock-ticked-2.1.347-100x30', 'autoblock-ticked-2.1.351-100x30', 'permission-breaks-2.1.357-100x30',
+      'permission-described-2.1.357-100x30', 'permission-described-2.1.357-80x24', 'permission-first-drawn-2.1.358-80x24', 'permission-long-2.1.357-100x30',
+      'permission-long-2.1.357-80x24', 'permission-ordinary-2.1.357-100x30', 'permission-ordinary-2.1.357-80x24', 'permission-ordinary-2.1.209-100x40', 'permission-reason-braces-2.1.357-100x30',
+      'permission-reason-quoted-2.1.357-100x30', 'permission-reason-variable-2.1.357-100x30', 'permission-redrawn-2.1.358-80x24', 'permission-rows-2.1.357-100x30',
+      'permission-rows-2.1.357-80x24', 'scrolled-permission-bottom-2.1.358-100x30', 'scrolled-permission-bottom-2.1.358-80x24', 'stop-permission-2.1.358-80x24'],
+    'PowerShell command': ['permission-powershell', 'permission-powershell-described', 'permission-powershell-rows']
+      .flatMap(name => ['100x30', '60x20', '80x24'].map(size => `${name}-2.1.357-win-${size}`)),
+    'Edit file': ['permission-edit-2.1.357-100x30', 'permission-edit-2.1.357-60x20', 'permission-edit-long-2.1.357-80x24', 'permission-edit-path-cut-2.1.357-80x24',
+      'permission-edit-path100-2.1.357-80x24', 'permission-edit-path160-2.1.357-100x30', 'permission-edit-path160-2.1.357-80x24'],
+    'Create file': ['permission-create-2.1.357-100x30', 'permission-create-space-2.1.357-80x24', 'permission-create-space-edge-2.1.357-80x24'],
+    'Overwrite file': ['permission-overwrite-2.1.358-100x40'],
+    // 2.1.209 draws it over a box.
+    'Edit notebook': ['permission-notebook-2.1.357-100x30', 'permission-notebook-2.1.209-100x40'],
+    'Read file': ['permission-read-2.1.357-100x30', 'permission-read-2.1.357-80x24', 'permission-read-path160-2.1.357-100x30', 'permission-read-path160-2.1.357-80x24',
+      'permission-read-path60-2.1.357-80x24'],
+    Fetch: ['permission-fetch-2.1.357-100x30', 'permission-fetch-2.1.357-60x20', 'permission-fetch-long-2.1.357-80x24'],
+    'Tool use': ['permission-mcp-2.1.357-100x30', 'permission-mcp-long-2.1.357-60x20', 'permission-search-2.1.357-100x30'],
+    'Exit plan mode?': ['permission-exit-plan-2.1.357-100x30'],
+    'Ready to code?': ['permission-ready-plan-2.1.358-100x40'],
+    'Run a dynamic workflow?': ['permission-run-workflow-2.1.358-100x40'],
+  }
+  const LEAD = Object.entries(LEADS).flatMap(([heading, names]) => names.map(name => [`${name}.txt`, heading]))
+
+  it('knows every permission of the lead\'s recorded here with its heading on the pane', () => {
+    const names = readdirSync(new URL('./__fixtures__/', import.meta.url))
+      .filter(name => /^(?:permission|autoblock|scrolled-permission-bottom|stop-permission)-(?!teammate-|subagent-|(?:rows|long)-cut-|ready-plan-2\.1\.209-|esc-)/.test(name))
+    expect(LEAD.map(([name]) => name).sort()).toEqual(names.sort())
+  })
+
+  it.each(LEAD)('one of the lead\'s own says nothing of a place: %s, %s', (name, heading) => {
+    expect(headed(own(name), heading).split('\n').map(line => stripVTControlCharacters(line).trimEnd()))
+      .toEqual(own(name).split('\n').map(line => stripVTControlCharacters(line).trimEnd()))
+    expect(placeOf(own(name))).toBeUndefined()
+  })
+
+  // Claude Code 2.1.232's, and its plan ready to run, headed `Ready to code?` over the plan.
+  it.each(['permission-claude.txt', 'permission-claude-edit.txt', 'permission-claude-plan.txt'])('nor does an older one: %s', (name) => {
+    expect(placeOf(shared(name))).toBeUndefined()
+  })
+
+  // 2.1.358 asks nobody for a host its sandbox refused: it says so in a strip over the prompt, which waits on no one.
+  it('the sandbox\'s strip over the prompt is no question', () => {
+    expect(screen.inspect(own('sandbox-strip-2.1.358-100x40.txt'))).toMatchObject({ question: null, dialog: null, messageHold: null, pane: { idle: true } })
+  })
+
+  it.each(['Copy it · from the x agent', 'From the docs, copy the marker'])('the model\'s words under it name no agent: %s', (words) => {
+    expect(placeOf(headed(ORDINARY, 'Bash command', words))).toBeUndefined()
+  })
+})
+
+/**
  * Claude Code 2.1.351's iTerm2-or-tmux choice in the lead's pane (#5640), drawn while the lead's Agent call that opens a
  * teammate waits at `Initializing…`. Real captures (__fixtures__/README.md). Its rows are Claude Code's own words,
  * stacked and numbered by nothing, each over a description of its own, so the answer walks to a row with Down from the

@@ -49,7 +49,6 @@ describe('which asking an approval of Claude Code is', () => {
   const START = '2026-12-24T01:00:00.000Z'
   const call = (id: string, name = 'Bash') => at({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input: { command: 'npm test' } }], stop_reason: 'tool_use' } }, START)
   const result = (id: string, more: object = {}) => at({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] }, ...more }, START)
-  const finished = (id: string) => at({ type: 'user', message: { role: 'user', content: `<task-notification><tool-use-id>${id}</tool-use-id><status>completed</status></task-notification>` } }, START)
   const go = (text = 'go', timestamp: string | undefined = START) => at(prompt(text), timestamp)
   const turnAfter = (...lines: string[]) => {
     const parser = live.create({ engine: 'claude' })
@@ -71,6 +70,14 @@ describe('which asking an approval of Claude Code is', () => {
   it('is known in a turn read from its start with no call settled yet', () => {
     expect(asking(go())).toEqual(expect.any(String))
     expect(asking(go(), call('a'))).toBe(asking(go()))
+  })
+
+  // A fork's question is drawn word for word as its lead's, and its call is written in a transcript of its own (#6153).
+  it('says whether that call is a question of the model\'s own', () => {
+    const asks = (...lines: string[]) => turnAfter(...lines).question
+    expect(asks(go(), call('q', 'AskUserQuestion'))).toBe(true)
+    for (const lines of [[go()], [go(), call('a')], [go(), call('q', 'AskUserQuestion'), result('q')], [go(), call('q', 'AskUserQuestion'), result('q'), call('a')],
+      [go(), call('q', 'AskUserQuestion'), call('a')]]) expect(asks(...lines)).toBeUndefined()
   })
 
   it('says the one call open in it, and none before it, past it, or beside another', () => {
@@ -106,18 +113,29 @@ describe('which asking an approval of Claude Code is', () => {
     expect(asking(go(), call('a'), call('b'), result('a'))).toEqual(expect.any(String))
   })
 
-  it.each(['Agent', 'Task'])('is not told in a turn a subagent worked in (%s): its calls settle in a transcript of its own', (tool) => {
-    expect(asking(go(), call('s', tool))).toBeUndefined()
-    expect(asking(go(), call('s', tool), result('s', { toolUseResult: { status: 'completed', agentId: 'x' } }))).toBeUndefined()
-    expect(asking(go(), call('s', tool), result('s', { toolUseResult: { status: 'completed', agentId: 'x' } }), go('next'))).toEqual(expect.any(String))
+  // What a subagent asks for says so on the screen (engines/claude/screen.ts), so the lead's records are the lead's alone.
+  it.each(['Agent', 'Task'])('is told in a turn a subagent worked in, once its call settled (%s)', (tool) => {
+    expect(turnAfter(go(), call('s', tool))).not.toHaveProperty('asking')
+    expect(turnAfter(go(), call('s', tool))).not.toHaveProperty('call')
+    const worked = asking(go(), call('s', tool), result('s', { toolUseResult: { status: 'completed', agentId: 'x' } }))
+    expect(worked).toEqual(expect.any(String))
+    expect(worked).not.toBe(asking(go()))
     // An error is told as text: it ended too.
-    expect(asking(go(), call('s', tool), result('s', { toolUseResult: 'Error: refused' }), go('next'))).toEqual(expect.any(String))
+    expect(asking(go(), call('s', tool), result('s', { toolUseResult: 'Error: refused' }))).toBe(worked)
   })
 
-  it.each(['async_launched', 'teammate_spawned'])('is not told in a later turn either while one runs on past its call (%s)', (status) => {
+  it.each(['async_launched', 'teammate_spawned'])('is told while one runs on past its call (%s), with no end of it read', (status) => {
     const launched = [go(), call('s', 'Agent'), result('s', { toolUseResult: { status, agentId: 'x' } })]
-    expect(asking(...launched, go('next'))).toBeUndefined()
-    expect(asking(...launched, go('next'), finished('s'))).toBeUndefined()
-    expect(asking(...launched, finished('s'), go('next'))).toEqual(expect.any(String))
+    expect(turnAfter(...launched, call('a'))).toMatchObject({ asking: expect.any(String), call: 'a' })
+    expect(turnAfter(...launched, go('next', '2026-12-24T02:00:00.000Z'), call('a'))).toMatchObject({ asking: expect.any(String), call: 'a' })
+  })
+
+  // A reader started again reads its turn from its start, and nothing of the turns before.
+  it('is the same read from its own turn\'s start as from the launch\'s', () => {
+    const next = [go('next', '2026-12-24T02:00:00.000Z'), call('a'), result('a'), call('b')]
+    const again = turnAfter(...next)
+    expect(again.asking).toEqual(expect.any(String))
+    expect(turnAfter(go(), call('s', 'Agent'), result('s', { toolUseResult: { status: 'async_launched', agentId: 'x' } }), ...next))
+      .toMatchObject({ asking: again.asking, call: 'b' })
   })
 })

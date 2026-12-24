@@ -4,7 +4,7 @@ import { parseEngineQuestionPane, screenFor } from '../engines/screens.js'
 import { parsePermissionPane, stripAnsi } from '../engines/kit/questionPane.js'
 import type { PaneAsk, PaneView, PersonDialog, QuestionView } from '../engines/facets/screen.js'
 import type { RegisteredSession } from './registry.js'
-import { AskQuestionController, QuestionWatcher, dialogRequestId, joinHookQuestion, partitionLabels, partitionTexts, questionRequestId, type AskQuestionDeps, type QuestionAnswerPayload } from './questionController.js'
+import { AskQuestionController, QuestionWatcher, dialogRequestId, joinHookQuestion, partitionLabels, partitionTexts, questionRequestId, type AskQuestionDeps, type QuestionAnswerPayload, type QuestionWatcherDeps } from './questionController.js'
 
 const capture = readFileSync(new URL('./__fixtures__/permission-claude.txt', import.meta.url), 'utf8')
 const view = screenFor('claude').inspect(capture).question
@@ -19,7 +19,8 @@ describe('asynchronous question evidence', () => {
     const question = { kind: 'question' as const, question: 'Drink?', multi: false, typeRow: null,
       rows: [{ number: '1', label: 'Tea', checked: false }, { number: '2', label: 'Coffee', checked: false }] }
     const payload = { agentId: 'agent', answers: { 'Drink?': 'Coffee' }, expectedQuestions: [{ key: 'Drink?', q: 'Drink?', options: ['Tea', 'Coffee'], multi: false }] }
-    const readQuestion = vi.fn(async (): Promise<PaneView> => question).mockResolvedValueOnce(question).mockResolvedValueOnce(null)
+    // Gone after its answer, and still gone at the next read: answered (#6158).
+    const readQuestion = vi.fn(async (): Promise<PaneView> => null).mockResolvedValueOnce(question)
     const controller = new AskQuestionController({ getSession: () => current, questionControlFor, readQuestion, sendKey, sendText,
       acquireControl: () => release, capture: async () => {
         expect(questionControlFor).toHaveBeenCalledOnce()
@@ -232,12 +233,12 @@ describe('asynchronous question evidence', () => {
       const question = { kind: 'question' as const, question: 'Pick?', multi: true, typeRow: null,
         rows: labels.map((label, i) => ({ number: String(i + 1), label, checked: false })) }
       const apply = vi.fn(async (_step: { kind: string, rows?: { label: string }[] }) => true)
-      const readQuestion = vi.fn(async (): Promise<PaneView> => null).mockResolvedValueOnce(question)
+      const readQuestion = vi.fn(async (): Promise<PaneView> => null).mockResolvedValueOnce(question).mockResolvedValueOnce({ kind: 'review', submitRow: '1' })
       const controller = new AskQuestionController({ getSession: () => row(), capture: async () => capture, readQuestion,
         sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true), acquireControl: () => vi.fn(), wait: async () => {},
         questionControlFor: () => ({ apply }) })
       expect(await controller.answer({ agentId: 'agent', answers: { 'Pick?': answer } })).toEqual({ ok: true })
-      expect(apply).toHaveBeenCalledOnce()
+      expect(apply.mock.calls.map(([step]) => step.kind)).toEqual(['multiple', 'review'])
       return apply.mock.calls[0][0].rows?.map(row => row.label)
     }
 
@@ -1640,7 +1641,7 @@ describe('a cut Claude Code dialog and its hook question', () => {
         const { w, onQuestion } = watching(views)
         w.noteHookQuestions('s1', CACHE)
         await tick(w); await tick(w); await tick(w)
-        expect(onQuestion).toHaveBeenCalledExactlyOnceWith('s1', questionRequestId('s1', views[0], ASKING), asked, { permission: false, dialog: LONG })
+        expect(onQuestion).toHaveBeenCalledExactlyOnceWith('s1', expect.any(String), asked, { permission: false, dialog: LONG })
       }
     })
 
@@ -1678,12 +1679,13 @@ describe('a cut question nobody can tell whole (#6154)', () => {
   const session = (engine: RegisteredSession['engine']) => ({ agentId: 'a1', sessionId: 's1', engine, active: true }) as RegisteredSession
   const tick = (w: QuestionWatcher) => (w as unknown as { tick: (id: string) => Promise<void> }).tick('s1')
   /** A watched session whose reads find `views` in turn, then the last one again. */
-  const watching = (views: PaneView[], engine: RegisteredSession['engine'] = 'codex') => {
+  const watching = (views: PaneView[], engine: RegisteredSession['engine'] = 'codex',
+    records: Pick<QuestionWatcherDeps, 'asking' | 'questionOpen'> = {}) => {
     const readPane = vi.fn(async (): Promise<PaneAsk> => ({ question: views.at(-1)!, dialog: null }))
     for (const view of views) readPane.mockResolvedValueOnce({ question: view, dialog: null })
     const onQuestion = vi.fn(), onDialog = vi.fn(), onQuestionGone = vi.fn()
     const w = new QuestionWatcher({ getSession: () => session(engine), capture: async () => 'pane', hasDevice: () => true, readPane,
-      onQuestion, onDialog, onQuestionGone })
+      onQuestion, onDialog, onQuestionGone, ...records })
     ;(w as unknown as { watch: (id: string) => boolean }).watch('s1')
     made.push(w)
     return { w, onQuestion, onDialog, onQuestionGone }
@@ -1724,6 +1726,37 @@ describe('a cut question nobody can tell whole (#6154)', () => {
     expect(again.w.heldRequestId('s1', WHOLE)).toBe(id)
   })
 
+  // As #6153 names a dialog by the screen: one with a mark whose place is drawn may be a subagent's, as Claude Code draws a
+  // fork's question as its lead's. While the lead has no question of its own open, its records say nothing of it; with
+  // one open, the asking is held with a word of the daemon's own, so a restart names it anew.
+  const MARKED = { mark: 'm1', place: 1 }
+  it('a cut question in doubt, the lead with none of its own open: its id is not of the lead\'s asking, and its words keep it', async () => {
+    const records = { asking: () => 'toolu_lead', questionOpen: () => false }
+    const cut = { ...CUT, ...MARKED }, whole = { ...WHOLE, ...MARKED }
+    const { w, onDialog, onQuestion } = watching([cut, cut, whole], 'claude', records)
+    await tick(w); await tick(w)
+    const id = onDialog.mock.calls[0][1]
+    expect(id).not.toBe(questionRequestId('s1', cut, 'toolu_lead'))
+    await tick(w)
+    expect(onQuestion.mock.calls[0][1]).toBe(id)
+    expect(w.heldRequestId('s1', whole)).toBe(id)
+  })
+
+  it('a cut question in doubt, the lead\'s own open: a new id over a restart, and its words keep the one told', async () => {
+    const records = { asking: () => 'toolu_lead', questionOpen: () => true }
+    const cut = { ...CUT, ...MARKED }, whole = { ...WHOLE, ...MARKED }
+    const before = watching([cut, cut, whole], 'claude', records)
+    await tick(before.w); await tick(before.w)
+    const id = before.onDialog.mock.calls[0][1]
+    expect(id).not.toBe(questionRequestId('s1', cut, 'toolu_lead'))
+    await tick(before.w)
+    expect(before.onQuestion.mock.calls[0][1]).toBe(id)
+    expect(before.w.heldRequestId('s1', whole)).toBe(id)
+    const again = watching([cut, cut], 'claude', records)
+    await tick(again.w); await tick(again.w)
+    expect(again.onDialog.mock.calls[0][1]).not.toBe(id)
+  })
+
   // Nothing of the cut card is kept over a restart: drawn whole at the new daemon's first reads, the question is a new
   // one under its own words' id, the one ring more of any question whose id a restart changes.
   it('told cut, the daemon started again, then drawn whole: two alerts in all', async () => {
@@ -1734,6 +1767,101 @@ describe('a cut question nobody can tell whole (#6154)', () => {
     const ids = [...before.onDialog.mock.calls, ...after.onQuestion.mock.calls].map(([, id]) => id)
     expect(ids).toEqual([questionRequestId('s1', CUT), questionRequestId('s1', WHOLE)])
     expect(after.onDialog).not.toHaveBeenCalled()
+  })
+
+  // Builder07's review: that the cut card was told is held on the watch with its id, not in what a join or one blank read
+  // clears. A device that joins is told it again on its id; its words, read whole after, keep it.
+  it('a device that joins while it is cut is told it again on its id, and its words keep it', async () => {
+    const { w, onQuestion, onDialog } = watching([CUT, CUT, CUT, WHOLE])
+    await tick(w); await tick(w)
+    const id = onDialog.mock.calls[0][1]
+    w.reset()
+    await tick(w)
+    expect(told(onDialog)).toEqual([[id, 'cut'], [id, 'cut']])
+    await tick(w)
+    expect(onQuestion).toHaveBeenCalledExactlyOnceWith('s1', id, ASKED, { permission: false, dialog: REGION })
+  })
+
+  it('one blank read between, then its words: on its id still', async () => {
+    const { w, onQuestion, onDialog, onQuestionGone } = watching([CUT, CUT, null, WHOLE])
+    for (let i = 0; i < 4; i++) await tick(w)
+    expect(onQuestion.mock.calls[0][1]).toBe(onDialog.mock.calls[0][1])
+    expect(onQuestionGone).not.toHaveBeenCalled()
+  })
+
+  // Question 1 told whole, answered at the computer, then question 2 of the same ask cut, with no read between: the rows
+  // in view decide it. Rows that can't be question 1's by number and words are another question; rows that could be its
+  // own are a scroll of it, which never rings.
+  const SECOND: QuestionView = { ...CUT, rows: [option('2', 'medium'), option('3', 'large'), option('4', 'Type something.')] }
+  it('question 2 cut after question 1 told whole: question 1 is closed and the cut one told', async () => {
+    const { w, onQuestion, onDialog, onQuestionGone } = watching([WHOLE, SECOND, SECOND])
+    for (let i = 0; i < 3; i++) await tick(w)
+    const first = onQuestion.mock.calls[0][1]
+    expect(onQuestionGone).toHaveBeenCalledExactlyOnceWith('s1', first)
+    expect(told(onDialog)).toEqual([[expect.not.stringMatching(first), 'cut']])
+    // A device that joins is told the cut one, not question 1.
+    w.reset(); await tick(w)
+    expect(onDialog).toHaveBeenCalledTimes(2)
+    expect(onQuestion).toHaveBeenCalledOnce()
+  })
+
+  // Told cut, its rows are only those it showed: a scroll shows others of its own. Another number's other words are another
+  // question; more rows of its own are not.
+  it('question 1 told cut, question 2 cut: question 2 told in its place; question 1 scrolled: nothing', async () => {
+    const OTHER: QuestionView = { ...CUT, rows: [option('3', 'large'), option('4', 'huge'), option('5', 'Type something.')] }
+    const next = watching([CUT, CUT, OTHER, OTHER])
+    for (let i = 0; i < 4; i++) await tick(next.w)
+    const [[, first], [, second]] = next.onDialog.mock.calls
+    expect(second).not.toBe(first)
+    expect(next.onQuestionGone).toHaveBeenCalledExactlyOnceWith('s1', first)
+    const scrolled = watching([CUT, CUT, { ...CUT, rows: [option('2', 'eu-west-1'), ...CUT.rows] }, CUT])
+    for (let i = 0; i < 4; i++) await tick(scrolled.w)
+    expect(scrolled.onDialog).toHaveBeenCalledOnce()
+    expect(scrolled.onQuestionGone).not.toHaveBeenCalled()
+  })
+
+  // Builder07's second read. Words being typed stand in the row for one's own words: its number is that row's,
+  // whatever the words.
+  const typing = (words: string): QuestionView => ({ ...CUT, rows: CUT.rows.map((row) => row.number === '5' ? { ...row, label: words } : row) })
+  it('words typed in its own row over a question told whole or cut ring nothing', async () => {
+    const whole = watching([WHOLE, typing('Mango'), typing('Mango'), typing('Mango and kiwi'), typing('Mango and kiwi')])
+    for (let i = 0; i < 5; i++) await tick(whole.w)
+    expect(whole.onQuestion).toHaveBeenCalledOnce()
+    expect(whole.onDialog).not.toHaveBeenCalled()
+    expect(whole.onQuestionGone).not.toHaveBeenCalled()
+    const cut = watching([CUT, CUT, typing('Mango'), typing('Mango'), typing('Mango and kiwi'), typing('Mango and kiwi')])
+    for (let i = 0; i < 6; i++) await tick(cut.w)
+    expect(cut.onDialog).toHaveBeenCalledOnce()
+    expect(cut.onQuestionGone).not.toHaveBeenCalled()
+  })
+
+  it('read no more, then a device joins: the cut one is told again on its id, and its words keep it', async () => {
+    const { w, onQuestion, onDialog } = watching([CUT, CUT, CUT, WHOLE])
+    await tick(w); await tick(w)
+    const id = onDialog.mock.calls[0][1]
+    // Its slow reads spent: the watch ends, the question stays held.
+    const inner = w as unknown as { unwatch: (s: string) => void; kept: Map<string, string>; lastId: Map<string, string> }
+    inner.unwatch('s1'); inner.kept.set('s1', inner.lastId.get('s1')!)
+    w.reset()
+    await tick(w)
+    expect(told(onDialog)).toEqual([[id, 'cut'], [id, 'cut']])
+    await tick(w)
+    expect(onQuestion).toHaveBeenCalledExactlyOnceWith('s1', id, ASKED, { permission: false, dialog: REGION })
+  })
+
+  it('told cut with no row in view, another question read whole is a new one', async () => {
+    const NEXT: QuestionView = { ...WHOLE, question: 'Which size?', rows: [option('1', 'small'), option('2', 'large')], typeRow: null }
+    const { w, onQuestion, onDialog } = watching([{ ...CUT, rows: [] }, { ...CUT, rows: [] }, NEXT])
+    for (let i = 0; i < 3; i++) await tick(w)
+    expect(onQuestion.mock.calls[0][1]).not.toBe(onDialog.mock.calls[0][1])
+  })
+
+  it('question 1 scrolled so its top is cut: its own rows, so nothing rings', async () => {
+    const { w, onQuestion, onDialog, onQuestionGone } = watching([WHOLE, CUT, CUT, CUT])
+    for (let i = 0; i < 4; i++) await tick(w)
+    expect(onQuestion).toHaveBeenCalledOnce()
+    expect(onDialog).not.toHaveBeenCalled()
+    expect(onQuestionGone).not.toHaveBeenCalled()
   })
 
   it('read whole a moment later, as the pane grows: no notice but the question', async () => {
@@ -2396,28 +2524,33 @@ describe('a question of Claude Code is one asking (#6153)', () => {
   }
 
   /** A daemon over [state]'s pane: its watcher, and the answers wired to it as core/questions.ts wires them. */
-  const daemon = (state: { pane: string; asking: string | null; openCall?: string; keyed?: () => boolean | 'refused' }, hooks: Array<{ question: string; options: string[] }> = []) => {
+  const daemon = (state: { pane: string; asking: string | null | undefined; openCall?: string; keyed?: () => boolean | 'refused' }, hooks: Array<{ question: string; options: string[] }> = []) => {
     vi.useFakeTimers()
     vi.spyOn(console, 'log').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const onQuestion = vi.fn(), onQuestionGone = vi.fn(), failure = vi.fn(() => undefined as 'refused' | undefined)
-    // What a key does to the pane and the records: the dialog closes, unless `keyed` says else.
-    const apply = vi.fn(async (_step: unknown) => {
-      const took = state.keyed ? state.keyed() : (state.pane = '', true)
+    // What a key does to the pane and the records, unless `keyed` says else: the dialog closes, but boxes to tick and a
+    // call's questions go on to the review that sends them.
+    const apply = vi.fn(async (_step: { kind: string }) => {
+      const asked = inspect(state.pane).question
+      const reviewed = asked?.kind === 'question' && !asked.permission && (asked.multi || asked.place !== 0)
+      const took = state.keyed ? state.keyed() : (state.pane = reviewed ? screen('ask-submit-2.1.357-80x24') : '', true)
       failure.mockReturnValue(took === 'refused' ? took : undefined)
       return took === true
     })
-    const watcher = new QuestionWatcher({ getSession: row, capture: async () => state.pane, hasDevice: () => true, asking: () => state.asking, openCall: () => state.openCall,
+    const watcher = new QuestionWatcher({ getSession: row, capture: async () => state.pane, hasDevice: () => true, asking: () => state.asking, openCall: () => state.openCall, questionOpen: () => true,
       readPane: async (_session, pane) => inspect(pane), onQuestion, onQuestionGone })
     const controller = new AskQuestionController({ getSession: row, capture: async () => state.pane, acquireControl: () => () => {}, wait: async () => {},
       readQuestion: async (_session, pane) => inspect(pane).question, sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true),
-      questionControlFor: () => ({ apply, failure }), asking: () => state.asking, openCall: () => state.openCall, heldRequestId: (id, view) => watcher.heldRequestId(id, view),
+      questionControlFor: () => ({ apply, failure }), asking: () => state.asking, openCall: () => state.openCall, questionOpen: () => true, heldRequestId: (id, view) => watcher.heldRequestId(id, view),
       hookQuestions: (id) => watcher.hookQuestions(id), onKeyed: (id, requestId) => watcher.noteKeyed(id, requestId), onAnswered: (id, requestId) => watcher.noteAnswered(id, requestId) })
     const ids = () => onQuestion.mock.calls.map((call) => call[1] as string)
+    // `typed`: the answer's own keys, not its review's.
+    const typed = () => apply.mock.calls.filter(([step]) => step.kind !== 'review').length
     const answer = async (requestId: string, value: string) => {
-      const typed = apply.mock.calls.length
+      const before = typed()
       const result = await controller.answer({ sessionId: 'session', requestId, answers: { [onQuestion.mock.lastCall?.[2][0].key ?? 'any']: value } })
-      return { result, typed: apply.mock.calls.length - typed }
+      return { result, typed: typed() - before }
     }
     if (hooks.length) watcher.noteHookQuestions('session', hooks)
     watcher.start('session')
@@ -2430,7 +2563,6 @@ describe('a question of Claude Code is one asking (#6153)', () => {
     first.watcher.stopAll()
     const again = daemon(after)
     await again.polls(3)
-    again.watcher.stopAll()
     expect([first.ids(), again.ids()].map((ids) => ids.length)).toEqual([1, 1])
     return { told: first.ids()[0], toldAgain: again.ids()[0], first, again }
   }
@@ -2444,37 +2576,34 @@ describe('a question of Claude Code is one asking (#6153)', () => {
     ['with a row that says yes', YES_NO, { question: CACHE, options: ['Yes', 'No'] }],
     ['with its last rows under the pane\'s edge', screen('question-2opt-2.1.339-60x13'), { question: CACHE, options: ['Redis', 'Postgres'] }],
     ['in a call of two', tabbed(1, CACHE, FOUR), { question: CACHE, options: FOUR }],
-  ])('%s, it keeps its id in a daemon started again', async (_name, pane, hook, later = pane) => {
-    const { told, toldAgain, first } = await overRestart({ pane, asking: FIRST }, [hook], { pane: later, asking: FIRST })
+  ])('a question gets a new id over a restart, and an answer to the old one types nothing: %s', async (_name, pane, hook, later = pane) => {
+    const { told, toldAgain, first, again } = await overRestart({ pane, asking: FIRST }, [hook], { pane: later, asking: FIRST })
     expect(first.onQuestion.mock.calls[0][2][0]).toMatchObject({ q: hook.question, options: hook.options })
-    expect(toldAgain).toBe(told)
+    expect(toldAgain).not.toBe(told)
+    expect(await again.answer(told, hook.options[1])).toMatchObject(STALE)
+    expect(await again.answer(toldAgain, hook.options[1])).toEqual({ result: { ok: true }, typed: 1 })
+    again.watcher.stopAll()
   })
 
-  it('the second question of a call open at the restart keeps its own id, and an answer to the first types nothing', async () => {
-    const QUEUE = 'Which queue should the jobs use?', two = [{ question: CACHE, options: FOUR }, { question: QUEUE, options: ['NATS', 'Kafka'] }]
-    const state = { pane: tabbed(1, CACHE, FOUR), asking: FIRST }
-    const before = daemon(state, two)
-    await before.polls(2)
-    // Answered in the terminal: the call goes on to its second question, and nothing settled yet.
-    state.pane = tabbed(2, QUEUE, two[1].options)
-    await before.polls(2)
-    before.watcher.stopAll()
-    const [first, second] = before.ids()
-    expect(before.ids()).toHaveLength(2)
-    expect(second).not.toBe(first)
-    const after = daemon(state)
-    await after.polls(2)
-    expect(after.ids()).toEqual([second])
-    expect(await after.answer(first, 'Kafka')).toMatchObject(STALE)
-    expect(await after.answer(second, 'Kafka')).toMatchObject({ result: { ok: true }, typed: 1 })
-    after.watcher.stopAll()
+  // Held by its whole body, as an approval is: its mark is its hook's words', the same however much of it the pane shows.
+  it('a yes-or-no question keeps its card as a pane one row shorter cuts its top', async () => {
+    const yesNo = (name: string) => screen(name).replace('Redis', 'Yes').replace('Postgres', 'No')
+    const state = { pane: yesNo('question-2opt-2.1.337-60x17'), asking: FIRST }
+    const t = daemon(state, [{ question: CACHE, options: ['Yes', 'No'] }])
+    await t.polls(2)
+    state.pane = yesNo('question-2opt-2.1.337-60x16')
+    expect(read(state.pane).partial).toBe(true)
+    await t.polls(2)
+    expect(t.ids()).toHaveLength(1)
+    expect(await t.answer(t.ids()[0], 'No')).toEqual({ result: { ok: true }, typed: 1 })
+    t.watcher.stopAll()
   })
 
   // Claude Code 2.1.357's own tabs, a real screen for each step (#6158).
   const DRINK = { question: 'Tea or coffee?', options: ['Tea', 'Coffee'] }, WITH = { question: 'Milk or lemon?', options: ['Milk', 'Lemon'] }
   const ASK_FIRST = screen('ask-first-2.1.357-80x24'), ASK_SECOND = screen('ask-second-2.1.357-80x24')
 
-  it('2.1.357: back on the first and on again, the second has its own id back, in a daemon started again too', async () => {
+  it('2.1.357: back on the first and on again, the second has its own id back', async () => {
     const state = { pane: ASK_FIRST, asking: FIRST }
     const before = daemon(state, [DRINK, WITH])
     // Its option carries a ✔ once answered, so the first is another dialog then.
@@ -2482,23 +2611,12 @@ describe('a question of Claude Code is one asking (#6153)', () => {
       state.pane = pane
       await before.polls(2)
     }
-    before.watcher.stopAll()
     const [first, second, again] = before.ids()
     expect(before.ids()).toEqual([first, second, again, second])
     expect(new Set([first, second, again]).size).toBe(3)
-    const after = daemon(state)
-    await after.polls(2)
-    expect(after.ids()).toEqual([second])
-    expect(await after.answer(first, 'Milk')).toMatchObject(STALE)
-    expect(await after.answer(second, 'Milk')).toMatchObject({ result: { ok: true }, typed: 1 })
-    after.watcher.stopAll()
-  })
-
-  it.each(['ask-second-2.1.357-60x24', 'ask-second-light-2.1.357-80x24', 'ask-three-second-2.1.357-80x24', 'ask-four-first-2.1.357-43x24',
-    'ask-four-third-2.1.357-43x24', 'ask-four-fourth-2.1.357-43x24', 'ask-one-2.1.357-80x24', 'ask-one-2.1.357-43x24',
-  ])('2.1.357: %s keeps its id in a daemon started again', async (name) => {
-    const { told, toldAgain } = await overRestart({ pane: screen(name), asking: FIRST }, [])
-    expect(toldAgain).toBe(told)
+    expect(await before.answer(first, 'Milk')).toMatchObject(STALE)
+    expect(await before.answer(second, 'Milk')).toMatchObject({ result: { ok: true }, typed: 1 })
+    before.watcher.stopAll()
   })
 
   // The tabs over it are the call's: the third answered while the second stands open, or the bar wrapped by another width.
@@ -2506,9 +2624,13 @@ describe('a question of Claude Code is one asking (#6153)', () => {
     ['another of its call answered', '  Sweet   Submit', '  Sweet ✔   Submit'],
     ['its bar on two lines', '  Sweet   Submit', '  Sweet\n   Submit'],
   ])('2.1.357: a question keeps its id with %s', async (_name, from, to) => {
-    const pane = screen('ask-three-second-2.1.357-80x24')
-    const { told, toldAgain } = await overRestart({ pane, asking: FIRST }, [], { pane: edit(pane, [from, to]), asking: FIRST })
-    expect(toldAgain).toBe(told)
+    const state = { pane: screen('ask-three-second-2.1.357-80x24'), asking: FIRST }
+    const t = daemon(state)
+    await t.polls(2)
+    state.pane = edit(state.pane, [from, to])
+    await t.polls(2)
+    expect(t.ids()).toHaveLength(1)
+    t.watcher.stopAll()
   })
 
   it('2.1.357: two questions of one call that read alike are two', async () => {
@@ -2536,12 +2658,6 @@ describe('a question of Claude Code is one asking (#6153)', () => {
     }
     one.watcher.stopAll()
     expect(one.ids()).toHaveLength(1)
-    for (const pane of panes) {
-      const again = daemon({ pane, asking: FIRST })
-      await again.polls(2)
-      again.watcher.stopAll()
-      expect(again.ids()).toEqual(one.ids())
-    }
   })
 
   it.each([[true], [false]])('two questions of one call that read alike are two, their words told by the hook: %s', async (told) => {
@@ -2562,12 +2678,6 @@ describe('a question of Claude Code is one asking (#6153)', () => {
     watcher.stopAll()
   })
 
-  it('asked again in the same words while the daemon was down, it is another question', async () => {
-    const { told, toldAgain, again } = await overRestart({ pane: LINE, asking: FIRST }, [{ question: CACHE, options: FOUR }], { pane: LINE, asking: SECOND })
-    expect(toldAgain).not.toBe(told)
-    expect(await again.answer(told, 'Postgres')).toMatchObject(STALE)
-  })
-
   it.each<[string, (t: ReturnType<typeof daemon>, state: { pane: string }) => Promise<void>]>([
     ['it was answered from here', async (t) => { t.watcher.noteAnswered('session', t.ids()[0]) }],
     ['a read missed it', async (t, state) => { state.pane = ''; await t.polls(); state.pane = LINE }],
@@ -2584,35 +2694,27 @@ describe('a question of Claude Code is one asking (#6153)', () => {
     t.watcher.stopAll()
   })
 
-  it('answered from here and still drawn, its call not settled yet, it does not ring again, and the call\'s next question does', async () => {
+  // A fork can ask next in the same words, and no record of its lead's says so (2.1.358).
+  it('once an answer from here went in, the same words drawn next are another question, and so is the call\'s next', async () => {
     const state = { pane: tabbed(1, CACHE, FOUR), asking: FIRST }
     const t = daemon(state, [{ question: CACHE, options: FOUR }, { question: 'Which queue should the jobs use?', options: FOUR }])
     await t.polls(2)
     t.watcher.noteAnswered('session', t.ids()[0])
     await t.polls(3)
-    expect(t.ids()).toHaveLength(1)
+    expect(t.ids()).toHaveLength(2)
     state.pane = tabbed(2, 'Which queue should the jobs use?', FOUR)
     await t.polls(3)
-    expect(t.ids()).toHaveLength(2)
-    expect(t.ids()[1]).not.toBe(t.ids()[0])
+    expect(t.ids()).toHaveLength(3)
+    expect(new Set(t.ids()).size).toBe(3)
     t.watcher.stopAll()
   })
 
-  it('on a pane resized over the restart it is told again, and the old answer types nothing', async () => {
-    const wider = edit(LINE, [CACHE, 'Which cache should the session store use for the binder and the\nrelay, now and next week?'])
-    const { told, toldAgain, again } = await overRestart({ pane: WRAPPED, asking: FIRST }, [{ question: LONG, options: FOUR }], { pane: wider, asking: FIRST })
-    expect(toldAgain).not.toBe(told)
-    expect(await again.answer(told, 'Postgres')).toMatchObject(STALE)
-  })
-
-  it('in doubt it is told again after a restart, and once while it is drawn, through a read that misses it too', async () => {
-    const hooks = [{ question: CACHE, options: FOUR }]
-    const { told, toldAgain } = await overRestart({ pane: LINE, asking: null }, hooks)
-    expect(toldAgain).not.toBe(told)
-    const state = { pane: LINE, asking: null }
-    const t = daemon(state, hooks)
+  it.each([['no record says it', null, null], ['its transcript was attached since', undefined, FIRST]])(
+    'told with no asking known, it is told once while it is drawn, through a read that misses it too: %s', async (_how, asking, later) => {
+    const state: { pane: string; asking: string | null | undefined } = { pane: LINE, asking }
+    const t = daemon(state, [{ question: CACHE, options: FOUR }])
     await t.polls(3)
-    state.pane = ''
+    Object.assign(state, { pane: '', asking: later })
     await t.polls()
     state.pane = LINE
     await t.polls(2)
@@ -2624,8 +2726,6 @@ describe('a question of Claude Code is one asking (#6153)', () => {
   // Its tabs are over the pane's top, so the screen says the call has more than one question and not which this is.
   it('one of a call of several whose tabs the pane cut is in doubt', async () => {
     const TABS_CUT = screen('question-tabs-2.1.339-60x24')
-    const { told, toldAgain } = await overRestart({ pane: TABS_CUT, asking: FIRST }, [{ question: CACHE, options: FOUR }])
-    expect(toldAgain).not.toBe(told)
     // The next of the call may ask in the same last line and labels: only what else it says tells it apart.
     const state = { pane: TABS_CUT, asking: FIRST }
     const t = daemon(state)
@@ -2676,7 +2776,8 @@ describe('a question of Claude Code is one asking (#6153)', () => {
 
   // No record says which asking they are, so their words name them and a restart tells nothing twice.
   it('Claude Code\'s own menu keeps its id by its words over a restart, though its turn is over', async () => {
-    const { told, toldAgain } = await overRestart({ pane: screen('usage-limit-menu-2.1.346-60x20'), asking: null }, [])
+    const { told, toldAgain, again } = await overRestart({ pane: screen('usage-limit-menu-2.1.346-60x20'), asking: null }, [])
+    again.watcher.stopAll()
     expect(toldAgain).toBe(told)
   })
 
@@ -2738,7 +2839,7 @@ describe('a question of Claude Code is one asking (#6153)', () => {
       // The same answer sent twice does its work once.
       expect(await t.answer(t.ids()[0], choice)).toMatchObject(STALE)
       await t.polls(3)
-      expect(t.ids()).toEqual([t.ids()[0], questionRequestId('session', read(pane), SECOND)])
+      expect(t.ids()).toHaveLength(2)
       expect(await t.answer(t.ids()[0], choice)).toMatchObject(STALE)
       state.keyed = undefined
       expect(await t.answer(t.ids()[1], choice)).toEqual(WENT_IN)
@@ -2757,6 +2858,19 @@ describe('a question of Claude Code is one asking (#6153)', () => {
         expect(await t.answer(t.ids()[0], choice)).toEqual(WENT_IN)
         t.watcher.stopAll()
       })
+
+    it('the log says nothing typed only of an answer no key went in for', async () => {
+      const state: State = { pane: MANY, asking: FIRST }
+      const t = await told(state)
+      const said = () => vi.mocked(console.log).mock.lastCall?.[0]
+      expect(await t.answer('q_0a1b2c3d', read(MANY).rows[1].label)).toMatchObject(STALE)
+      expect(said()).toMatch(/refused · STALE_QUESTION, nothing typed \(req=q_0a1b2c3d\)$/)
+      // Its box ticked, another hand ends it before our Submit.
+      state.keyed = () => { state.pane = ''; return true }
+      expect(await t.answer(t.ids()[0], read(MANY).rows[1].label)).toMatchObject({ result: { error: 'STALE_QUESTION' }, typed: 1 })
+      expect(said()).toMatch(/refused · STALE_QUESTION, after a key went in \(req=q_\w+\)$/)
+      t.watcher.stopAll()
+    })
 
     it.each<[string, boolean, string, string | null]>([
       ['the records come after the drive gave up', true, FIRST, SECOND],
@@ -2825,10 +2939,192 @@ describe('a question of Claude Code is one asking (#6153)', () => {
       expect(await t.answer(t.ids()[0], 'Redis')).toEqual(WENT_IN)
       expect(await t.answer(t.ids()[0], 'Redis')).toMatchObject(STALE)
       await t.polls(4)
-      expect(t.ids()).toEqual([t.ids()[0], questionRequestId('session', read(state.pane), FIRST)])
+      expect(t.ids()).toHaveLength(2)
       state.keyed = undefined
       expect(await t.answer(t.ids()[1], 'Postgres')).toEqual(WENT_IN)
       t.watcher.stopAll()
     })
   })
+})
+
+// A permission that names a subagent, or whose heading is off the pane, says no place, and a fork's question is drawn as its
+// lead's would be: the lead's records say nothing of it, and it is told again wherever it can't be known for the one told (#6153).
+describe('a dialog not known for the lead\'s (#6153)', () => {
+  const POLL_MS = 1_500
+  // The lead's turn with `toolu_2` open, the same once that call settled, and its next turn.
+  const FIRST = '1766538000000|toolu_1', SECOND = '1766538000000|toolu_2', NEXT = '1766538009000|'
+  const screen = (name: string) => readFileSync(new URL(`../engines/claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
+  const LEAD = screen('permission-ordinary-2.1.357-100x30'), TALL = screen('permission-rows-cut-2.1.357-100x12')
+  const AGENTS = [['a command', screen('permission-teammate-2.1.357-100x30')], ['the sandbox\'s network request', screen('teammate-network-host-lead-2.1.351-100x30')]]
+  // The questions are a fork's: the lead has no question's call open.
+  const ANYONES = [...AGENTS, ['a question', screen('question-4opt-2.1.337-60x27')], ['boxes to tick', screen('question-multi-2.1.339-60x26')]]
+  const inspect = (pane: string) => screenFor('claude').inspect(pane)
+  /** A daemon over [state]'s pane, its watcher and its answers wired as core/questions.ts wires them. A key closes the
+   *  dialog, unless `keyed` says else; `question`: the lead's open call is a question of its own. */
+  const daemon = (state: { pane: string; asking: string | null | undefined; call?: string; question?: boolean; keyed?: () => void }) => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const onQuestion = vi.fn(), onQuestionGone = vi.fn(), waits = vi.fn(async () => {})
+    const apply = vi.fn(async () => { if (state.keyed) state.keyed(); else state.pane = ''; return true })
+    const records = { asking: () => state.asking, openCall: () => state.call, questionOpen: () => state.question === true }
+    const watcher = new QuestionWatcher({ getSession: row, capture: async () => state.pane, hasDevice: () => true, ...records,
+      readPane: async (_session, pane) => inspect(pane), onQuestion, onQuestionGone })
+    const controller = new AskQuestionController({ getSession: row, capture: async () => state.pane, acquireControl: () => () => {}, wait: waits, ...records,
+      readQuestion: async (_session, pane) => inspect(pane).question, sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true),
+      questionControlFor: () => ({ apply }), heldRequestId: (id, view) => watcher.heldRequestId(id, view),
+      onKeyed: (id, requestId) => watcher.noteKeyed(id, requestId), onAnswered: (id, requestId) => watcher.noteAnswered(id, requestId) })
+    // Its last row, a No: the only one the network request takes from afar.
+    const answer = (requestId: string) => {
+      const { question, rows } = inspect(state.pane).question as QuestionView
+      return controller.answer({ sessionId: 'session', requestId, answers: { [question]: rows.at(-1)!.label } })
+    }
+    const nextTurn = () => { watcher.linger('session', 'turn'); watcher.start('session'); watcher.noteTurnStart('session') }
+    watcher.start('session')
+    return { watcher, onQuestion, onQuestionGone, waits, apply, answer, nextTurn, ids: () => onQuestion.mock.calls.map((call) => call[1] as string),
+      polls: (count = 1) => vi.advanceTimersByTimeAsync(POLL_MS * count) }
+  }
+  type State = Parameters<typeof daemon>[0]
+
+  it.each(ANYONES)('stays open when the lead\'s other call settles: %s', async (_what, pane) => {
+    const state: State = { pane, asking: FIRST, call: 'toolu_2' }
+    const t = daemon(state)
+    await t.polls(2)
+    // Its key is not taken, and the lead's call settles beside it: that is no answer taken.
+    state.keyed = () => { state.asking = SECOND; state.call = undefined }
+    expect(await t.answer(t.ids()[0])).toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'The question did not take the answer.' })
+    expect(t.apply).toHaveBeenCalledOnce()
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    t.watcher.stopAll()
+  })
+
+  it.each(ANYONES)('is not told a second time when the lead\'s other call settles as a read misses it: %s', async (_what, pane) => {
+    const state: State = { pane, asking: FIRST, call: 'toolu_2' }
+    const t = daemon(state)
+    await t.polls(2)
+    Object.assign(state, { pane: '', asking: SECOND, call: undefined })
+    await t.polls()
+    state.pane = pane
+    await t.polls(2)
+    expect(new Set(t.ids()).size).toBe(1)
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    t.watcher.stopAll()
+  })
+
+  // The lead's transcript says nothing of it, so there is nothing to wait for.
+  it.each(ANYONES)('just after a start it is told at the first read, the lead\'s transcript not attached yet: %s', async (_what, pane) => {
+    const t = daemon({ pane, asking: undefined })
+    await t.polls()
+    expect(t.ids()).toHaveLength(1)
+    t.watcher.stopAll()
+  })
+
+  it.each(ANYONES)('just after a start an answer to one told before is refused with no wait, and types nothing: %s', async (_what, pane) => {
+    const t = daemon({ pane, asking: undefined })
+    expect(await t.answer('q_0a1b2c3d')).toMatchObject({ ok: false, error: 'STALE_QUESTION' })
+    expect(t.waits).not.toHaveBeenCalled()
+    expect(t.apply).not.toHaveBeenCalled()
+    t.watcher.stopAll()
+  })
+
+  // What it costs the lead's own where its heading is off the pane: past a read that missed it the card told stays.
+  it('the lead\'s own, taller than its pane, asked again in the same words after a read that missed it, keeps its card and does not ring anew', async () => {
+    const state: State = { pane: TALL, asking: FIRST, call: 'toolu_2' }
+    const t = daemon(state)
+    await t.polls(2)
+    Object.assign(state, { pane: '', asking: SECOND, call: 'toolu_3' })
+    await t.polls()
+    state.pane = TALL
+    await t.polls(2)
+    expect(new Set(t.ids()).size).toBe(1)
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    t.watcher.stopAll()
+  })
+
+  /** The one id [pane] is told under before a restart, and after it, by the daemon started again. */
+  const overRestart = async (pane: string) => {
+    const before = daemon({ pane, asking: FIRST, call: 'toolu_2' })
+    await before.polls(2)
+    before.watcher.stopAll()
+    const again = daemon({ pane, asking: FIRST, call: 'toolu_2' })
+    await again.polls(2)
+    expect([before.ids().length, again.ids().length]).toEqual([1, 1])
+    return { told: before.ids()[0], toldAgain: again.ids()[0], again }
+  }
+
+  it('the lead\'s own keeps its id over a restart while a subagent works', async () => {
+    const { told, toldAgain, again } = await overRestart(LEAD)
+    expect(toldAgain).toBe(told)
+    again.watcher.stopAll()
+  })
+
+  it.each([...AGENTS, ['the lead\'s own, taller than its pane', TALL]])('gets a new id over a restart, and the old one types nothing: %s', async (_what, pane) => {
+    const { told, toldAgain, again } = await overRestart(pane)
+    expect(toldAgain).not.toBe(told)
+    expect(await again.answer(told)).toMatchObject({ ok: false, error: 'STALE_QUESTION' })
+    expect(again.apply).not.toHaveBeenCalled()
+    again.watcher.stopAll()
+  })
+
+  // A message that waited in the queue starts a turn, and what it asks for is drawn before that start is read.
+  it.each([['the lead\'s own, taller than its pane', TALL], ...AGENTS])('drawn as the lead\'s next turn starts, with a call of it open, it is told once: %s', async (_what, pane) => {
+    const state: State = { pane: '', asking: FIRST }
+    const t = daemon(state)
+    await t.polls()
+    t.watcher.linger('session', 'turn')
+    Object.assign(state, { pane, asking: NEXT, call: 'toolu_3' })
+    t.watcher.start('session')
+    t.watcher.noteTurnStart('session')
+    await t.polls(3)
+    expect(t.ids()).toHaveLength(1)
+    t.watcher.stopAll()
+  })
+
+  it.each(AGENTS)('answered as a turn ends and still drawn as the lead\'s next opens a call, it rings once more, then closes: %s', async (_what, pane) => {
+    const state: State = { pane, asking: FIRST, call: 'toolu_2', keyed: () => { state.pane = '' } }
+    const t = daemon(state)
+    await t.polls(2)
+    expect(await t.answer(t.ids()[0])).toEqual({ ok: true })
+    Object.assign(state, { pane, asking: NEXT, call: 'toolu_3' })
+    t.nextTurn()
+    await t.polls(2)
+    expect(t.ids()).toHaveLength(2)
+    expect(t.ids()[1]).not.toBe(t.ids()[0])
+    state.pane = ''
+    await t.polls(2)
+    expect(t.onQuestionGone.mock.calls).toEqual(t.ids().map((id) => ['session', id]))
+    t.watcher.stopAll()
+  })
+
+  it('the lead\'s own, taller than its pane, still drawn after a key from here, gets a new id', async () => {
+    const t = daemon({ pane: TALL, asking: FIRST, call: 'toolu_2', keyed: () => {} })
+    await t.polls(2)
+    expect(await t.answer(t.ids()[0])).toMatchObject({ ok: false, error: 'ANSWER_FAILED' })
+    await t.polls(3)
+    expect(t.ids()).toHaveLength(2)
+    expect(t.ids()[1]).not.toBe(t.ids()[0])
+    t.watcher.stopAll()
+  })
+
+  // A question's place is null where the pane cut its tabs, and it is the lead's own all the same, a row of it a yes or not.
+  it.each([['', (text: string) => text], [', answered yes or no', (text: string) => text.replace('Redis', 'Yes').replace('Postgres', 'No')]])(
+    'a question whose place the pane cut is none%s: told once as its turn starts, and as another once its call settled', async (_what, drawn) => {
+      const pane = drawn(screen('question-tabs-2.1.339-60x24'))
+      expect(screenFor('claude').inspect(pane).question).toMatchObject({ place: null, typeRow: expect.anything() })
+      const state: State = { pane: '', asking: FIRST }
+      const t = daemon(state)
+      await t.polls()
+      t.watcher.linger('session', 'turn')
+      Object.assign(state, { pane, asking: NEXT, call: 'toolu_3', question: true })
+      t.watcher.start('session')
+      t.watcher.noteTurnStart('session')
+      await t.polls(3)
+      expect(t.ids()).toHaveLength(1)
+      Object.assign(state, { pane: '', asking: `${NEXT}toolu_3`, call: 'toolu_4' })
+      await t.polls()
+      state.pane = pane
+      await t.polls(2)
+      expect(new Set(t.ids()).size).toBe(2)
+      t.watcher.stopAll()
+    })
 })

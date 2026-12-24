@@ -246,7 +246,7 @@ function machine(captures: string[], engine?: string): Machine {
 
 const CLOSED = '❯ \n  ⏸ plan mode on (shift+tab to cycle)'
 
-/** The requestId the watcher announces this capture under — what a client echoes back with its answer. */
+/** The requestId this capture's dialog has by its asking alone. The watcher's own of a Claude Code question is another (#6153). */
 const idOf = (capture: string, engine: Parameters<typeof parseEngineQuestionPane>[0] = 'claude'): string =>
   questionRequestId('s1', asQuestion(parseEngineQuestionPane(engine, capture)), ASKING)
 
@@ -267,21 +267,22 @@ describe('AskQuestionController.answer', () => {
   })
 
   it('toggles each selected checkbox then Tabs on, and submits from the review screen', async () => {
-    const h = machine([fixture('multi'), fixture('review')])
+    // The review gone once its row is pressed is the form submitted (#6158).
+    const h = machine([fixture('multi'), fixture('review'), CLOSED])
     const r = await h.controller.answer({ requestId: idOf(fixture('multi')), sessionId: 's1', answers: { 'Which toppings do you want?': 'Cheese, Basil' } })
     expect(r.ok).toBe(true)
     expect(h.keys).toEqual(['1', '3', 'Tab', '1'])
   })
 
   it('fills a multi-question form in order when the answers name each question', async () => {
-    const h = machine([fixture('tabs'), fixture('single'), CLOSED])
+    const h = machine([fixture('tabs'), fixture('single'), fixture('review'), CLOSED])
     const r = await h.controller.answer({
       requestId: idOf(fixture('tabs')),
       sessionId: 's1',
       answers: { 'Which colors do you like?': 'Blue', 'Which drink would you like?': 'Tea' },
     })
     expect(r.ok).toBe(true)
-    expect(h.keys).toEqual(['2', 'Tab', '1'])
+    expect(h.keys).toEqual(['2', 'Tab', '1', '1'])
   })
 
   it('never types into a later question of the form that the answers do not name', async () => {
@@ -432,7 +433,7 @@ describe('positional answers', () => {
   })
 
   it('match the id the watcher announced the dialog under', async () => {
-    // The two sides must compute the SAME id, or every answer would be refused as stale.
+    // The two sides must know the SAME id, or every answer would be refused as stale: the watcher's own, which it holds (#6153).
     const announced: string[] = []
     const w = new QuestionWatcher({
       getSession: () => ({ sessionId: 's1', tmuxPane: '%1', engine: 'claude' } as RegisteredSession),
@@ -441,7 +442,8 @@ describe('positional answers', () => {
       onQuestion: (_s, requestId) => { announced.push(requestId) },
     })
     await (w as unknown as { tick(id: string): Promise<void> }).tick('s1')
-    expect(announced).toEqual([idOf(fixture('single'))])
+    expect(announced).toEqual([w.heldRequestId('s1', asQuestion(parseEngineQuestionPane('claude', fixture('single'))))])
+    expect(announced[0]).toMatch(/^q_/)
   })
 })
 
@@ -1591,12 +1593,12 @@ describe('reviewed device answers', () => {
   })
   it('clears unreviewed checks and keeps comma-containing options intact', async () => {
     const capture = 'Pick formats\n  1. [ ] CSV, UTF-8\n  2. [✔] JSON\n  3. [ ] XML\nEnter to select · ↑/↓ to navigate · Esc to cancel'
-    const h = machine([capture, CLOSED])
+    const h = machine([capture, fixture('review'), CLOSED])
     expect(await h.controller.answer({ agentId: 's1', answers: { formats: 'CSV, UTF-8' },
       selectedLabels: { formats: ['CSV, UTF-8'] }, expectedQuestions: [
         { key: 'formats', q: 'Pick formats', options: ['CSV, UTF-8', 'JSON', 'XML'], multi: true }],
     })).toEqual({ ok: true })
-    expect(h.keys).toEqual(['1', '2', 'Tab'])
+    expect(h.keys).toEqual(['1', '2', 'Tab', '1'])
     expect(h.texts).toEqual([])
   })
 })

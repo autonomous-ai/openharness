@@ -1,13 +1,32 @@
 import { activity, backgroundCommands } from './activity.js'
 import type { EngineScreen, FoundDialog, PaneTakeover, PaneView } from '../facets/screen.js'
 import { claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
-import { askBar, locateQuestionPane, parseRow } from '../kit/questionPane.js'
+import { askBar, claudeTop, isApprovalDialog, locateQuestionPane, offersApproval, parseRow, SCROLLED_RE } from '../kit/questionPane.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
 import { maskPaneView } from '../../lib/paneQuestionMask.js'
 import { SgrCarry } from '../../lib/sgrCarry.js'
 import { composerState } from './composer.js'
 import { policy } from './submissionPolicy.js'
+
+/** Every heading recorded over a permission its lead asks, 2.1.209 to 2.1.358 (__fixtures__/). What a tool, a server, a file
+ *  or a host is called stands on the rows under it. Never `Network request outside of sandbox`: 2.1.209 names no agent there,
+ *  and one call can ask for a host more than once.
+ *  It rests on Claude Code drawing no row of a command or a text at the pane's first column (2.1.209 to 2.1.358). */
+const LEAD_HEADINGS: ReadonlySet<string> = new Set(['Bash command', 'PowerShell command', 'Edit file', 'Create file', 'Overwrite file',
+  'Edit notebook', 'Read file', 'Fetch', 'Tool use', 'Exit plan mode?', 'Ready to code?', 'Run a dynamic workflow?'])
+/** A name after the heading, should a pane wrap it onto the next row. */
+const NAMES_AGENT_RE = /^\s*(?:· |from the )/
+
+/** Whether the permission whose first row is at [start] is known for the lead's own. Claude Code writes a subagent's name into
+ *  its heading (`Bash command · from the worker agent`), so the row under its frame is, whole, a heading of the lead's. One
+ *  cut by its pane, a scroll mark under its rows, shows none: the frame over it is an earlier dialog's. */
+function leadAsks(capture: string, start: number): boolean {
+  const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
+  if (lines.slice(start).some((line) => SCROLLED_RE.test(line))) return false
+  const top = claudeTop(lines, start)
+  return top >= 0 && LEAD_HEADINGS.has(lines[top + 1].trim()) && !NAMES_AGENT_RE.test(lines[top + 2])
+}
 
 export function questionPane(capture: string): PaneView {
   // Claude Code's walked screens first, by their own rows: the shared parser reads numbered rows only, and read auto
@@ -27,7 +46,39 @@ export function questionPane(capture: string): PaneView {
   // A walked screen's title and rows are fixed, none of the pane's words, so there is nothing to mask. Masked, a pane
   // whose widest line was a row, its title and rule pushed out by computer use's apps, cut that row as a broken key
   // (`Deny, and tell Claude what to do…`, 2.1.351, #5640).
-  return walked ? view : maskPaneView(view, capture, questionTab(capture, found.at), found.spaced)
+  if (walked) return view
+  const masked = maskPaneView(view, capture, questionTab(capture, found.at), found.spaced)
+  if (masked?.kind === 'review') return unansweredTab(capture, found.at) ? { ...masked, unanswered: true } : masked
+  if (masked?.kind !== 'question') return masked
+  // The model's own question has a place, or null, by now.
+  if (masked.place === undefined && (isApprovalDialog(masked) || offersApproval(masked.rows))
+    && !(found.start !== undefined && leadAsks(capture, found.start))) return { ...masked, place: null }
+  return masked.multi && onSubmitRow(capture, found.at) ? { ...masked, atSubmit: true } : masked
+}
+
+// A question with boxes to tick, asked alone, draws its Submit as an unnumbered row under its choices, and with the cursor
+// on it the footer asks for Enter (2.1.339 on, __fixtures__/ticks-*): the answer is sent there (#6158).
+const SUBMIT_ROW_RE = /^\s*❯\s+Submit\s*$/ // the cursor as 2.1.339 on draws it, dark and light
+const CONFIRM_FOOTER_RE = /\benter to confirm\b/i // `Enter to confirm` on 2.1.339
+
+/** Whether the tab bar over the review at [at] draws a question unanswered: no ` ✔` on its tab from 2.1.339 (askBar), a `☐`
+ *  until 2.1.337 (__fixtures__/gap-*). A header's own `☐` only keeps the form from going in. */
+function unansweredTab(capture: string, at: number): boolean {
+  const bar = askBar(capture.split('\n'), at)
+  if (bar) return bar.answered.includes(false)
+  const lines = stripAnsi(capture).split('\n')
+  for (let i = Math.min(at, lines.length - 1); i >= 0 && !ruled(lines[i]); i--) {
+    if (/^\s*←.*→\s*$/.test(lines[i])) return lines[i].includes('☐')
+  }
+  return false
+}
+
+/** Whether the cursor stands on that Submit row: the row right over the dialog's footer at [at]. */
+function onSubmitRow(capture: string, at: number): boolean {
+  const lines = stripAnsi(capture).split('\n')
+  if (!CONFIRM_FOOTER_RE.test(lines[at] ?? '')) return false
+  const above = lines.slice(0, at).findLast((line) => line.trim())
+  return above !== undefined && SUBMIT_ROW_RE.test(above)
 }
 
 /** A Claude Code question whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640). */
@@ -119,9 +170,6 @@ const SHOWN_CHOICES: readonly ShownChoice[] = [
     footer: /^\s*enter to confirm · esc to cancel\s*$/, rows: ['Turn on', 'Turn off computer use in all projects', 'Not now'] },
 ]
 
-/** The mark Claude Code draws over a dialog's footer when a short pane hides part of it: `↑ 2 more lines`. */
-const SCROLLED = /^\s*[↑↓] \d+ more lines?\s*$/
-
 /**
  * Claude Code's questions whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640): the teammate
  * setup, auto mode's setup review in its two steps, its offer to become the default, computer use's approval, the
@@ -196,7 +244,7 @@ function walkedRows(lines: string[], choice: WalkedChoice): FoundDialog | null {
   const footer = lines.findLastIndex(line => line.trim())
   if (footer < from || !choice.footer.test(lines[footer])) return null
   let last = footer - 1
-  while (last >= from && (!lines[last].trim() || SCROLLED.test(lines[last]))) last--
+  while (last >= from && (!lines[last].trim() || SCROLLED_RE.test(lines[last]))) last--
   const first = last - choice.rows.length + 1
   if (first < from || lines[first - 1]?.trim()) return null
   const drawn = choice.rows.map((row, index) => row.drawn.exec(lines[first + index]))

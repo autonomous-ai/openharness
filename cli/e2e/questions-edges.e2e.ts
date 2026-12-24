@@ -208,8 +208,9 @@ describe('a question at its edges', () => {
     client.close()
   })
 
-  // Harness updates itself while an agent waits (#6153): a client told twice under two ids alerted twice.
-  it.each(engines)('%s: still open across a daemon restart: the restarted daemon asks again under the same id, and the answer lands', async (engine) => {
+  // Harness updates itself while an agent waits (#6153). A question of Codex's is the same request after it. One of Claude
+  // Code's is another, and alerts again: a fork's is drawn word for word as its lead's, so the old answer types nothing.
+  it.each(engines)('%s: still open across a daemon restart: the restarted daemon asks again, Codex\'s under the same id, and the answer lands', async (engine) => {
     const d = await fresh()
     let client = await LocalClient.connect(d)
     const agent = await create(d, client, engine, `ask-restart-${engine}`)
@@ -220,7 +221,11 @@ describe('a question at its edges', () => {
     await d.restart()
     client = await LocalClient.connect(d)
     const again = await client.waitFor(asked(agent.id), 45_000, 'the question asked again after the restart')
-    expect(again.payload!.requestId).toBe(first.payload!.requestId)
+    expect(again.payload!.requestId === first.payload!.requestId).toBe(engine === 'codex')
+    if (engine === 'claude') {
+      expect((await answer(client, agent.id, first.payload!.requestId, { [first.payload!.questions[0].q]: 'Tea' })).error).toBe('STALE_QUESTION')
+      expect(await d.capture(agent.tmuxPane)).not.toContain('you chose Tea')
+    }
     const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
     const result = await answer(client, agent.id, again.payload!.requestId, { [again.payload!.questions[0].q]: 'Tea' })
     expect(result.error, JSON.stringify(result)).toBeUndefined()
@@ -230,18 +235,19 @@ describe('a question at its edges', () => {
     client.close()
   })
 
-  it.each(engines)('%s: asked again in the same words while the daemon was down, it is another question, and the old answer types nothing', async (engine) => {
+  // Codex alone: any question of Claude Code's is another after a restart (above).
+  it('codex: asked again in the same words while the daemon was down, it is another question, and the old answer types nothing', async () => {
     const d = await fresh()
     let client = await LocalClient.connect(d)
-    const agent = await create(d, client, engine, `ask-again-down-${engine}`)
+    const agent = await create(d, client, 'codex', 'ask-again-down-codex')
     const question = client.next(asked(agent.id), 30_000, 'commander_question')
     client.send('message', { agentId: agent.id, content: '!ask' })
     const before = await question
     client.close()
     await d.stop()
     // Answered in the terminal while nobody watches, and asked again.
-    const open = async () => /enter to (?:select|submit answer)/i.test(await d.capture(agent.tmuxPane))
-    await pickInPane(d, engine, agent.tmuxPane, ['2'])
+    const open = async () => /enter to submit answer/i.test(await d.capture(agent.tmuxPane))
+    await pickInPane(d, 'codex', agent.tmuxPane, ['2'])
     await until('the first answer to be taken', async () => (await d.capture(agent.tmuxPane)).includes('you chose Coffee') || null, 15_000, 100)
     expect(await open()).toBe(false)
     await d.tmux.run('send-keys', '-t', agent.tmuxPane, '-l', '!ask')

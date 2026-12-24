@@ -514,6 +514,55 @@ on `48;2;50;50;50` dark and `38;2;0;0;0` on `48;2;240;240;240` light.
 
 Real captures (`tmux capture-pane -e`) of Claude Code in a container, in `/tmp/work` on a stand-in model, with no account. Only the
 monitor's task id is written over, with one of the same length.
+## A question with boxes to tick, asked alone (#6158)
+
+Real captures of Claude Code 2.1.339, 2.1.357 and 2.1.358 (the official Linux arm64 builds) in a Linux container with no network,
+beside a Harness daemon, with a stand-in Messages API that asks one `AskUserQuestion` with `multiSelect: true` (made-up
+choices Apple, Pear, Plum). tmux 3.4, `TERM=tmux-256color`, no `COLORTERM`; the pane resized before the ask. Format: `tmux
+capture-pane -e -p -J -S -100`. Nothing was edited; the work folder is a throwaway one under `/tmp`.
+
+| File | Shows | Reached by |
+|---|---|---|
+| `ticks-asked-2.1.357-80x24.txt` | the question, no tab bar (`Ask · Fruits`), its unnumbered `Submit` row under the choices | the ask |
+| `ticks-at-submit-2.1.357-80x24.txt` | Apple ticked, the cursor on `Submit`, `enter to confirm` | `1`, then Tab |
+| `ticks-at-submit-2.1.358-80x24.txt` | the same on 2.1.358 | `1`, then Tab |
+| `ticks-at-submit-2.1.339-80x24.txt` | the same on 2.1.339, its footer `Enter to confirm` | `1`, then Tab |
+| `ticks-at-submit-2.1.357-60x24.txt` | the same at 60 columns | `1`, then Tab |
+| `ticks-at-submit-light-2.1.357-80x24.txt` | the same in the light theme | `1`, then Tab |
+| `ticks-typed-at-submit-2.1.357-80x24.txt` | words of one's own in the free-text row's place, `4. [✔] Mango and kiwi`, the cursor on `Submit` | `4`, the words, Enter, then Tab |
+| `ticks-two-at-submit-2.1.357-80x24.txt` | Apple and Plum ticked, the cursor on `Submit` | `1`, `3`, then Tab |
+
+## A Submit tab with a question unanswered (#6158)
+
+Real captures of Claude Code 2.1.337, 2.1.339 and 2.1.357, taken as the captures above: two questions in one
+`AskUserQuestion` (made-up Drink and With), the Submit tab reached in the terminal with a question left unanswered.
+
+| File | Shows | Reached by |
+|---|---|---|
+| `gap-asked-2.1.357-80x24.txt` | the first question, its tab open | the ask |
+| `gap-at-submit-2.1.357-80x24.txt` | Submit open, `Drink ✔` and `With` with no ` ✔`, `With: Not answered` | Enter on `Tea`, then → |
+| `gap-none-at-submit-2.1.357-80x24.txt` | Submit open, both tabs with no ` ✔` | → twice |
+| `gap-at-submit-2.1.339-80x24.txt` | the first gap on 2.1.339 | Enter on `Tea`, then → |
+| `gap-at-submit-2.1.337-80x24.txt` | `☒ Drink  ☐ With`, `⚠ Some questions are unanswered` | Enter on `Tea`, then → |
+
+## Who asks, by a permission's heading (#6153)
+
+Real captures of Claude Code 2.1.358 and 2.1.209 in a container with no network, a throwaway home and a stand-in Messages API.
+Format: `tmux capture-pane -e -p`. Nothing was edited; the work folder is a throwaway one under `/tmp`. Claude Code writes who
+asks into the heading, ` · from the <name> agent`, but for 2.1.209's network request, and nothing beside the lead's.
+
+| File | Shows |
+|---|---|
+| permission-subagent-2.1.358-43x24.txt | at 43 columns the heading stands in two columns over two rows: `Bash` and `· from the general-purpose`, `command` and `agent` |
+| permission-subagent-long-2.1.358-{43x24,100x40}.txt | a long type name, cut: `from the a-kind-of-agent-with-a-… agent` |
+| permission-subagent-workflow-2.1.358-100x40.txt | a workflow's: `Bash command · from the "small" workflow`, with no word `agent` |
+| permission-ordinary-2.1.209-100x40.txt | the lead's own command as 2.1.209 draws it, no dashed rules |
+| permission-notebook-2.1.209-100x40.txt | `Edit notebook` over a box |
+| permission-overwrite-2.1.358-100x40.txt | `Overwrite file`: a write to a file that is there |
+| permission-run-workflow-2.1.358-100x40.txt | `Run a dynamic workflow?`, the lead's own ask to start one |
+| permission-ready-plan-2.1.358-100x40.txt | a plan ready to run: `Ready to code?` under a `▔` frame, its question under a rule indented by two |
+| permission-ready-plan-2.1.209-60x40.txt | the same on 2.1.209: the question, under a frame of its own, wraps at 60 columns |
+| sandbox-strip-2.1.358-100x40.txt | the sandbox refused a host: `Allow example.com in the sandbox?` in a strip over the ready prompt, no dialog |
 
 ## Claude Code 2.1.358 MCP elicitation (form, choice, URL)
 

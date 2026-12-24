@@ -37,6 +37,8 @@ const asQuestion = (view: ReturnType<typeof parseQuestionPane>): QuestionView =>
 const ASKING = '1766538000000|toolu_1'
 const idOf = (capture: string, engine: AgentEngine = 'claude'): string =>
   questionRequestId('s1', asQuestion(parseEngineQuestionPane(engine, capture)), ASKING)
+/** The id a watcher tells a Claude Code question under, its own (#6153). */
+const OWN_ID = expect.stringMatching(/^q_[0-9a-f]{8}$/)
 
 const CLOSED = '❯ \n  ⏸ plan mode on (shift+tab to cycle)'
 const FOOTER = 'Enter to select · ↑/↓ to navigate · Esc to cancel'
@@ -533,16 +535,16 @@ describe('AskQuestionController — multi-select', () => {
 
   it('never toggles a box that is already ticked (that would untick it)', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
-    const r = rig([TOPPINGS, CLOSED])
+    const r = rig([TOPPINGS, fixture('review'), CLOSED])
     expect(await r.controller.answer(toppings('Cheese, Ham'))).toEqual({ ok: true })
-    expect(r.keys).toEqual(['2', 'Tab'])
+    expect(r.keys).toEqual(['2', 'Tab', '1'])
   })
 
   it('types an answer that ticks nothing into the free-text row', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
-    const r = rig([TOPPINGS, CLOSED])
+    const r = rig([TOPPINGS, fixture('review'), CLOSED])
     expect(await r.controller.answer(toppings('Pineapple'))).toEqual({ ok: true })
-    expect(r.keys).toEqual(['3', 'Enter', 'Tab'])
+    expect(r.keys).toEqual(['3', 'Enter', 'Tab', '1'])
     expect(r.texts).toEqual(['Pineapple'])
   })
 
@@ -686,9 +688,9 @@ describe('QuestionWatcher — polling', () => {
     w.start('s1')                                   // a second start is not a second poll
     await vi.advanceTimersByTimeAsync(1_500)
     expect(capture).toHaveBeenCalledTimes(1)
-    expect(seen).toEqual([idOf(DRINK)])
+    expect(seen).toEqual([OWN_ID])
     w.stop('s1')
-    expect(gone).toEqual([idOf(DRINK)])
+    expect(gone).toEqual(seen)
     await vi.advanceTimersByTimeAsync(10_000)
     expect(capture).toHaveBeenCalledTimes(1)
   })
@@ -707,13 +709,14 @@ describe('QuestionWatcher — polling', () => {
 
   it('stops itself — and takes back what it announced — when the session is gone', async () => {
     let current: RegisteredSession | undefined = session()
-    const gone: string[] = []
-    const w = new QuestionWatcher({ asking: () => ASKING, getSession: () => current, capture: async () => DRINK, hasDevice: () => true, onQuestion: () => {}, onQuestionGone: (_s, id) => { gone.push(id) } })
+    const seen: string[] = [], gone: string[] = []
+    const w = new QuestionWatcher({ asking: () => ASKING, getSession: () => current, capture: async () => DRINK, hasDevice: () => true, onQuestion: (_s, id) => { seen.push(id) }, onQuestionGone: (_s, id) => { gone.push(id) } })
     const tick = (): Promise<void> => (w as unknown as { tick: (s: string) => Promise<void> }).tick('s1')
     await tick()
     current = undefined
     await tick()
-    expect(gone).toEqual([idOf(DRINK)])
+    expect(gone).toEqual([OWN_ID])
+    expect(gone).toEqual(seen)
   })
 
   // A permission answered in a Harness pane closes its card as the dialog leaves (core/questions.ts onQuestionGone).
@@ -784,7 +787,7 @@ describe('QuestionWatcher — what it announces', () => {
       onQuestion: (_s, id, _q, detail) => { seen.push({ id, detail }) },
     })
     await (engineless as unknown as { tick: (s: string) => Promise<void> }).tick('s1')
-    expect(seen[0].id).toBe(idOf(DRINK))
+    expect(seen[0].id).toEqual(OWN_ID)
     const grok = new QuestionWatcher({
       getSession: () => ({ sessionId: 's1', engine: 'grok' } as unknown as RegisteredSession),
       capture: async () => captures[i++] ?? null, hasDevice: () => true,
@@ -832,7 +835,7 @@ describe('QuestionWatcher.noteTurnStart — the edges', () => {
     // Nothing was recorded as pre-turn, so the next dialog announces.
     capture.mockImplementation(async () => DRINK)
     await (w as unknown as { tick: (s: string) => Promise<void> }).tick('s1')
-    expect(seen).toEqual([idOf(DRINK)])
+    expect(seen).toEqual([OWN_ID])
   })
 
   it('does not suppress a dialog that was already announced before its turn-start capture landed', async () => {
@@ -854,7 +857,7 @@ describe('QuestionWatcher.noteTurnStart — the edges', () => {
     await settle()
     w.reset()                  // a device rejoins: the open question must be pushed again
     await tick()
-    expect(seen).toEqual([idOf(DRINK), idOf(DRINK)])
+    expect(seen).toEqual([OWN_ID, seen[0]])
   })
 })
 
@@ -888,7 +891,7 @@ describe('QuestionWatcher.notePrompt — the pane before a prompt the daemon typ
     await settle()
     expect(typed.read).not.toHaveBeenCalled()
     await typed.tick()
-    expect(typed.seen).toEqual([idOf(DRINK)])
+    expect(typed.seen).toEqual([OWN_ID])
   })
 
   it('still keeps a dialog that was on the pane as the prompt was typed from being announced as the new turn\'s', async () => {
