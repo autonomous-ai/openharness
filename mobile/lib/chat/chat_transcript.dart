@@ -310,12 +310,12 @@ class ChatConversation extends ChangeNotifier {
 
   /// Puts each of [before] that was read again back in its place, so that the chat knows the row somebody is reading.
   ///
-  /// Words said once in both say which row they are, and of a tool its id: heard live, its words come cut. Those said
-  /// more than once ("go on") go by the row beside them. The rows kept stay in their order: words said again after them
-  /// are a new message.
+  /// Words said once in both say which row they are, and of a tool its id and name: heard live, its words come cut.
+  /// Those said more than once ("go on") go by the row beside them. The rows kept stay in their order: words said again
+  /// after them are a new message.
   void _keepRows(List<ChatItem> before) {
     (ChatRole, String?, String?) said(ChatItem row) =>
-        (row.role, row.toolId, row.toolId == null ? row.text : null);
+        (row.role, row.toolId, row.toolId == null ? row.text : row.tool);
     Map<(ChatRole, String?, String?), int> once(List<ChatItem> rows) {
       final places = <(ChatRole, String?, String?), int>{};
       for (final (i, row) in rows.indexed) {
