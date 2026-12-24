@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/terminal/terminal_theme.dart';
 
 // An agent's state has one word on every platform (#6169). The list is the Desktop's too
 // (cli/src/lib/__fixtures__/state-words.json, docs/naming-system.md), so the two apps can't drift apart again.
@@ -30,6 +32,32 @@ void main() {
       final phone = row['phone'] as String?;
       if (phone == null || phone.isEmpty) continue;
       expect(find, contains("'$phone'"), reason: row['state'] as String);
+    }
+  });
+
+  // On a light ground the ramp's yellow is a brown too near the name's black (#6171).
+  test('needs you has an ink of its own on a light ground', () {
+    final own = _list['needsYouOnLight'] as String;
+    String hex(Color color) =>
+        '#${(color.toARGB32() & 0xffffff).toRadixString(16).padLeft(6, '0')}';
+    expect(hex(needsYouInk(lightTerminalTheme)), own);
+    expect(needsYouInk(darkTerminalTheme), darkTerminalTheme.yellow);
+    // Find's heading and word, and the title's `api-fix needs you`, take it.
+    for (final path in [
+      'lib/phone/phone_search_results.dart',
+      'lib/phone/terminal_title.dart',
+    ]) {
+      final lines = File(path).readAsLinesSync();
+      expect(
+        lines.where(
+          (line) =>
+              line.contains('tty.yellow') &&
+              (line.contains('needs you') || line.contains('asking')),
+        ),
+        isEmpty,
+        reason: path,
+      );
+      expect(lines.join(), contains('tty.needsYou'), reason: path);
     }
   });
 

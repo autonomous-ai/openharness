@@ -479,7 +479,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     }
 
     if (needsYou.isNotEmpty) {
-      items.add(() => FindHeader('needs you', color: tty.yellow));
+      items.add(() => FindHeader('needs you', color: tty.needsYou));
       // The heading over them says their state: once is enough (#6169).
       for (final each in needsYou) {
         row(each, headed: true);
@@ -775,7 +775,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     required bool resuming,
   }) {
     if (resuming) return (word: 'resuming', color: tty.faint);
-    if (entry.isWaiting) return (word: 'needs you', color: tty.yellow);
+    if (entry.isWaiting) return (word: 'needs you', color: tty.needsYou);
     // One word, resumable or not: the tap says which (#6169).
     if (entry.agent.isStopped) return (word: 'stopped', color: tty.faint);
     if (!openable) return (word: 'exited', color: tty.red);

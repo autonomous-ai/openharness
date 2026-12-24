@@ -145,7 +145,7 @@ class TerminalTitle extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                if (asking != null) note(asking, tty.yellow),
+                if (asking != null) note(asking, tty.needsYou),
                 // The app's warning amber, not the terminal's red: a machine offline is something
                 // to know, not an error — and the 16 ANSI colours have no orange.
                 // On the terminal's palette, as the title is ([TerminalLook]).

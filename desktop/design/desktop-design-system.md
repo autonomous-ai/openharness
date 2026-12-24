@@ -998,7 +998,8 @@ own pane frame: `AppPalette.windowBg`, the pane radius and rim.
   colour (idle too), the rest metadata ink. The state's word is the one every
   platform says ([Naming System](../../docs/naming-system.md#an-agents-state)): Done, Needs you, Working,
   Background, Idle, Failed, Stopped, Offline; a tab's hint says `Done · unread`, and the banner and the inbox say the
-  same word. Working counts from the turn's
+  same word. On a light ground Needs you has an ink of its own, `#875400`, the same on the phone: the ramp's
+  yellow there is a brown too near the name's black. Working counts from the turn's
   start, needs the person from the question, idle and the rest from the last
   activity; a time this window never saw leaves the state alone
   (`Working · Studio`); a pane with no agent activity has no state

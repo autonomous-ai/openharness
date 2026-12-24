@@ -11,6 +11,7 @@
     { "state": "offline", "desktop": "Offline", "phone": null }
   ],
   "unread": "Done · unread",
+  "needsYouOnLight": "#875400",
   "old": {
     "desktop": ["Finished", "Finished · unread", "Needs your input", "Needs input", "Waiting on you", "Waiting for input", "Waiting for your answer"],
     "phone": ["asking", "paused", "Paused", "Waiting for you", "Agent finished"]
