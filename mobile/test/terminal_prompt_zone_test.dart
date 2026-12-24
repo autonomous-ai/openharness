@@ -48,7 +48,7 @@ Terminal _captured(List<String> rows, int promptRow) {
 }
 
 List<File> _captures(String folder) => [
-  for (final file in Directory('../cli/src/$folder').listSync())
+  for (final file in Directory(folder).listSync())
     if (file is File && file.path.endsWith('.txt')) file,
 ];
 
@@ -352,11 +352,19 @@ void main() {
     for (final (name, folders, promptRow, least) in [
       (
         'claude',
-        ['engines/claude/__fixtures__', 'lib/__fixtures__'],
+        [
+          '../cli/src/engines/claude/__fixtures__',
+          '../cli/src/lib/__fixtures__',
+        ],
         _claudePromptRow,
         8,
       ),
-      ('codex', ['engines/codex/__fixtures__'], _codexPromptRow, 100),
+      (
+        'codex',
+        ['../cli/src/engines/codex/__fixtures__'],
+        _codexPromptRow,
+        100,
+      ),
     ]) {
       test(
         'is either one, in every capture of $name that holds its prompt',
