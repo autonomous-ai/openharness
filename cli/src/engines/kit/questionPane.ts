@@ -295,8 +295,7 @@ export function permissionCard({ header, command, whole, rows, declineRow }: Per
  * [view]'s command card made again around [command] and [whole]: the same command masked (lib/paneQuestionMask.ts). The question and `command` always say the same. A
  * command card's rows are answered on the computer only by permissionCard's word, so they are made from bare rows.
  */
-export function recardCommand(view: QuestionView, command: string, whole: boolean): QuestionView {
-  if (view.command === undefined) return view
+export function recardCommand(view: QuestionView & { command: string }, command: string, whole: boolean): QuestionView {
   const line = view.question.replace(/^Not the whole command: /, '')
   const header = line.slice('Approve '.length, line.length - ': '.length - shownLetters(view.command).length)
   const rows = view.rows.map(({ onComputer: _, ...row }) => row)
@@ -368,8 +367,9 @@ function claudeSubject(lines: string[], raw: string[], heading: string, top: num
   const box = twoRules ? range(rules[0] + 1, rules[1]).filter((i) => lines[i].trim()) : []
   const row = (i: number) => lines[i].trimEnd()
   const shown = (i: number) => raw[i].trimEnd().replace(/^ /, '')
-  // Claude Code wraps its text a cell short of its frame, which spans the pane.
-  const wrap = /^\u2500+$/.test(lines[top].trimEnd()) ? cells(lines[top].trimEnd()) - 1 : 0
+  // Claude Code wraps its text a cell short of its frame, which spans the pane. The frame's row is only `─`
+  // (CLAUDE_FRAME_RE), so its width is the frame's.
+  const wrap = cells(lines[top].trimEnd()) - 1
   const drawn = (at: number[], indent: RegExp) => at.every((i) => indent.test(raw[i]))
     ? wrappedPath(at.map((i) => ({ line: lines[i], text: raw[i].trimEnd().replace(indent, '') })), wrap) : null
   // Between its box and its question, no row it doesn't draw (an MCP tool's `About the …` and its description, behind
@@ -390,7 +390,8 @@ function claudeSubject(lines: string[], raw: string[], heading: string, top: num
       const url = at < 0 ? null : shown(at).replace(/^url: /, '')
       const next = box[box.indexOf(at) + 1]
       const named = lines.slice(start).join('\n').match(/don't ask again for (\S+)\s*$/m)?.[1]
-      return card(url, host !== undefined && hostOf(url) === host && written(url) && (named === undefined || named === host)
+      // written() is asked only once hostOf() gave the host: [url] is then an address new URL reads.
+      return card(url, host !== undefined && hostOf(url) === host && written(url!) && (named === undefined || named === host)
         && (next === undefined || row(next).startsWith(' prompt: ')) && FETCH_ASKS_RE.test(asked))
     }
     case 'Edit file':
@@ -459,9 +460,9 @@ function wrappedPath(rows: Array<{ line: string, text: string }>, wrap: number):
 
 /** Whether an address's host is written as it is reached, capitals aside: a name before it (`a@b` is b's), a letter of
  *  another script (`xn--…`) or a number (`2130706433` is 127.0.0.1) reads as another place. */
-function written(url: string | null): boolean {
-  const as = url === null ? undefined : /^[a-z][a-z\d+.-]*:\/\/([^/?#]*)/i.exec(url)?.[1]
-  try { return as !== undefined && as.toLowerCase() === new URL(url!).host } catch { return false }
+function written(url: string): boolean {
+  const as = /^[a-z][a-z\d+.-]*:\/\/([^/?#]*)/i.exec(url)?.[1]
+  return as !== undefined && as.toLowerCase() === new URL(url).host
 }
 
 /** An address's host as a browser reads it (`a@b` is b's), or undefined for one that isn't an address. */
@@ -948,7 +949,7 @@ function looseRows(found: FoundDialog, lines: string[], start: number | undefine
   const joined = { ...view, rows: view.rows.map((r) => scoped.has(r.number) ? { ...r, label: scoped.get(r.number)! } : r) }
   if (loose.size === 0) return scoped.size === 0 ? found : { view: joined, at }
   // A command card's rows go to the computer by its being not whole alone, as the mask makes it again from bare rows.
-  if (view.command !== undefined) return { view: recardCommand(joined, view.command, false), at }
+  if (view.command !== undefined) return { view: recardCommand({ ...joined, command: view.command }, view.command, false), at }
   return { view: { ...joined, rows: joined.rows.map((r) => loose.has(r.number) && !DECLINE_RE.test(r.label) ? { ...r, onComputer: true } : r) }, at }
 }
 

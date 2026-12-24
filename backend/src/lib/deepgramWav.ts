@@ -77,8 +77,8 @@ async function refusalWords(res: Response): Promise<string> {
  * So the query carries no encoding hints at all and the file goes up under its real Content-Type. Deepgram
  * reads the container and honours whatever rate and channel count the app actually recorded at.
  *
- * `timeoutMs` is what the caller has for this call: the voice route gives less after a slow fallback (#5723), and when
- * its fallback can still take the clip (#6077). A call with no answer throws a DeepgramError.
+ * `timeoutMs` is what the caller has for this call: the voice route gives less when its fallback can still take the
+ * clip (#6077). A call with no answer throws a DeepgramError.
  */
 export async function transcribeWavWithDeepgram(audio: Buffer, contentType: string, lang: string,
   timeoutMs = STT_TIMEOUT_MS): Promise<string> {

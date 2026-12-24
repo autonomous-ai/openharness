@@ -38,8 +38,9 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
   (`gh issue edit <n> --body-file <file> --add-label <builder label>`; a fix item's goes on its PR too, in place of the
   last builder's on both), post the item comment, which is also the milestone of who took it, and ping the builder. The
   comment names the builder, the item, `Size: <small|full>`, the tab's and the builder's labels for the PR, the branch,
-  the base (`main`: PR CI and `make merge-pr` take only pull requests into it; a help item's, Help between tabs), and
-  every decision the user and the PM made, so the brainstorm asks only what is still open.
+  the base (`main`: PR CI and `make merge-pr` take only pull requests into it; a help item's, Help between tabs), "in
+  the batch" or "alone" (Batch pull requests in joining.md), and every decision the user and the PM made, so the
+  brainstorm asks only what is still open.
 - **Testers** take test jobs, never an item (tester.md). The leader gives a tester, as it judges best: a builder's
   group of checks the builder cannot run on its own machine (another computer, a device, a VM) or one it moves off a
   busy machine; a help request's test on a platform (Help between tabs); a failed nightly run to reproduce. A builder's
@@ -225,6 +226,10 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
   same files as a running one waits for its merge. One that needs another merged first may be given for its spec and
   plan; its builder parks it at the go (phases.md), and once that merge lands it goes first, to its old builder when
   free, else to any free one.
+- **The batch** (Batch pull requests in phases.md): the leader names the builder who keeps the batch branch, sets the
+  closing time and tells every builder, reads each ready item's change and says on its issue `pass at <SHA>`, names the
+  closed SHA and rings `pm` with it, makes the batch again or calls it off on a red check, and labels the batch pull
+  request `ready-to-merge` once phase 6 holds for it. After the merge it closes the issues GitHub did not close.
 - **Shared things**, one builder or tester at a time each: the turn for heavy GitHub workflows (the builders share the
   account's runners), and each test machine or device. Requests wait in order. The holder gives it back when its run
   ends and asks again for a rerun; its `ready-to-merge` label or stop frees it too. A holder silent for 45 minutes loses

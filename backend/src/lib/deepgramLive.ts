@@ -4,8 +4,8 @@
  *
  * Deepgram is a peer this backend does not control, so every wait on it is bounded: its open (3 s), the finalize's
  * answer (2 s, shorter than the daemon's 2.5 s so the daemon always hears a `done`), the audio waiting to reach it
- * (256 KB, about 8 s), and each result's text (4 KB). The key rides the upgrade's Authorization header; no URL, log or
- * failure detail carries it.
+ * (256 KB, about 8 s), the audio it has and does not answer (4 s), and each result's text (4 KB). The key rides the
+ * upgrade's Authorization header; no URL, log or failure detail carries it.
  */
 import { WebSocket, type RawData } from 'ws'
 import { deepgramLiveUrl } from './deepgramListen.js'
@@ -15,6 +15,18 @@ export const LIVE_OPEN_TIMEOUT_MS = 3_000
 export const KEEPALIVE_MS = 5_000
 export const FINALIZE_TIMEOUT_MS = 2_000
 export const LIVE_SLOW_BYTES = 256 * 1024
+/**
+ * Before the finalize, Deepgram is taken as silent once it holds this much audio it has not answered, and this long has
+ * passed since its last answer (#6077). Healthy, it answers through silence too, at most 1.15 s apart (7 real streams,
+ * 12-24).
+ */
+const LIVE_SILENT_MS = 4_000
+/**
+ * Audio that comes after a longer gap than this starts that wait again. A client's stall leaves its last second
+ * unanswered and then sends the missed audio in one burst, which Deepgram answered in 0.22-0.32 s: counted from its last
+ * answer alone, 7 of 8 healthy streams would have ended there.
+ */
+const AUDIO_GAP_MS = 1_000
 export const RESULT_TEXT_MAX_BYTES = 4 * 1024
 /** A Results frame is a few KB; anything far past it is not one. */
 const LIVE_MAX_PAYLOAD = 64 * 1024
@@ -77,6 +89,12 @@ export function openDeepgramLive(opts: DeepgramLiveOptions, on: LiveHandlers): D
   let keepAlive: NodeJS.Timeout | undefined
   let finalizeTimer: NodeJS.Timeout | undefined
   let finalizeStarted = 0
+  // What Deepgram has not answered, and since when an answer is due: its last one, or later audio (AUDIO_GAP_MS).
+  const silentBytes = (LIVE_SILENT_MS * opts.sr * 2) / 1000
+  let unansweredBytes = 0
+  let dueSince = 0
+  let lastAudioAt: number | undefined
+  let silentTimer: NodeJS.Timeout | undefined
   const openTimer = setTimeout(() => fail('UPSTREAM_FAILED', 'open timeout'), LIVE_OPEN_TIMEOUT_MS)
 
   const sendJson = (frame: object) => { try { ws.send(JSON.stringify(frame)) } catch { /* its close reports it */ } }
@@ -86,6 +104,7 @@ export function openDeepgramLive(opts: DeepgramLiveOptions, on: LiveHandlers): D
     clearTimeout(openTimer)
     clearInterval(keepAlive)
     clearTimeout(finalizeTimer)
+    clearTimeout(silentTimer)
   }
 
   /** Ends Deepgram's side: CloseStream on an open socket makes it flush and close; one still opening is cut. */
@@ -122,6 +141,11 @@ export function openDeepgramLive(opts: DeepgramLiveOptions, on: LiveHandlers): D
     let frame: ResultsFrame
     try { frame = JSON.parse(raw.toString()) as ResultsFrame } catch { return }
     if (frame?.type !== 'Results') return
+    // With text or none: it says Deepgram is listening.
+    unansweredBytes = 0
+    dueSince = performance.now()
+    clearTimeout(silentTimer)
+    silentTimer = undefined
     const transcript = frame.channel?.alternatives?.[0]?.transcript
     const text = typeof transcript === 'string' ? cutUtf8(transcript.trim(), RESULT_TEXT_MAX_BYTES) : ''
     const final = frame.is_final === true
@@ -138,12 +162,21 @@ export function openDeepgramLive(opts: DeepgramLiveOptions, on: LiveHandlers): D
       if (state !== 'open') return
       clearInterval(keepAlive)
       ws.send(chunk)
-      if (ws.bufferedAmount > LIVE_SLOW_BYTES) fail('UPSTREAM_SLOW', `buffered over ${LIVE_SLOW_BYTES}`)
+      if (ws.bufferedAmount > LIVE_SLOW_BYTES) { fail('UPSTREAM_SLOW', `buffered over ${LIVE_SLOW_BYTES}`); return }
+      const now = performance.now()
+      const resumed = lastAudioAt === undefined || now - lastAudioAt > AUDIO_GAP_MS
+      if (resumed) dueSince = now
+      lastAudioAt = now
+      unansweredBytes += chunk.length
+      if (unansweredBytes < silentBytes || (silentTimer && !resumed)) return
+      clearTimeout(silentTimer)
+      silentTimer = setTimeout(() => fail('UPSTREAM_SLOW', 'silent'), Math.max(0, dueSince + LIVE_SILENT_MS - now))
     },
     finalize() {
       if (state !== 'open') return
       state = 'finalizing'
       clearInterval(keepAlive)
+      clearTimeout(silentTimer)
       finalizeStarted = performance.now()
       sendJson({ type: 'Finalize' })
       finalizeTimer = setTimeout(() => finish(true), FINALIZE_TIMEOUT_MS)

@@ -372,6 +372,13 @@ function createRound({ store, identity: read, reading }: ChoiceDeps): Round {
 export const homeOf = ({ engine, transcriptPath }: AgentView): string | undefined =>
   (engine === 'codex' ? /^(.+)[\\/]sessions[\\/]/ : /^(.+)[\\/]projects[\\/]/).exec(transcriptPath ?? '')?.[1]
 
+/** Whether the core has heard which home [row]'s agent runs in. Not yet of a Codex that a person started in a terminal, while
+ *  it is known by what discovery alone found (core/agents/bind.ts): its first hook says its home, and of System default's
+ *  that it has none to say. Until then the row reads as one on System default. */
+export const homeHeard = ({ engine, codexHome, source, lastHookAt, boundAt }: AgentView): boolean =>
+  engine !== 'codex' || !!codexHome || !FOUND_BY_DISCOVERY.has(source) || lastHookAt > (boundAt ?? Infinity)
+const FOUND_BY_DISCOVERY: ReadonlySet<string | null> = new Set(['terminal-resume', 'process-repair'])
+
 /** The account [row]'s agent runs on, of [accounts], the list of its engine: by its home, and where the row has none, as of
  *  an agent started by hand, by the one its conversation is in. Null: none of them, or one the core would not take the agent
  *  from (core/agents/restartHome.ts `prepareHomeRestart`): its conversation has to be in its home, and a Codex whose row

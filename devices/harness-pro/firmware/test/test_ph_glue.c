@@ -2763,8 +2763,8 @@ static void wake_edges(void) {
 // ---- Needs you cards: touch on the card screen ----
 #define LETTER_Y 150                      // in the letter of a one-line page
 #define X_TAP 556, 52                     // Dismiss (#5603), its left end: the name row's, before, under the ✕'s 612..695
-#define REPLY_TAP 205, 646                // Reply beside Clarify
-#define CLARIFY_TAP 515, 646
+#define CLARIFY_TAP 205, 646              // Clarify left, Reply right (#6092)
+#define REPLY_TAP 515, 646                // Reply beside Clarify
 static char LONG[960];
 static int scroll_of(void) { return ht_needs_page(&U.model.needs)->scroll; }
 static const pod_hit_t *need_hit(const char *id) {
@@ -2850,10 +2850,10 @@ static void drag_clamps(void) {
 static void drag_from_button_presses_nothing(void) {
     card_long();
     t_(true, REPLY_TAP, 2000);
-    t_(true, 205, 590, 2050);
+    t_(true, 515, 590, 2050);
     CHECK(t_(false, REPLY_TAP, 2100).fx == POD_FX_NONE);   // back on Reply
     t_(true, CLARIFY_TAP, 3000);
-    t_(true, 560, 646, 3050);
+    t_(true, 250, 646, 3050);
     CHECK(t_(false, CLARIFY_TAP, 3100).fx == POD_FX_NONE);   // back on Clarify
     CHECK(!U.nav.card.replying && !U.model.needs.sending[0] && scroll_of() == 0 && pod_ui_card_up(&U) && !strcmp(page_id(), "c1"));
 }
@@ -2880,7 +2880,7 @@ static void bottom_edge_aside(void) {
     drag(400, 300, 2000);
     swipe(360, 600, 360, 450, 3000);   // above the bottom edge: nothing
     CHECK(pod_ui_card_up(&U) && scroll_of() == 100);
-    swipe(205, 650, 205, 520, 4000);   // from the bottom edge, on Reply
+    swipe(515, 650, 515, 520, 4000);   // from the bottom edge, on Reply
     CHECK(!pod_ui_card_up(&U) && !U.nav.card.replying && U.model.needs.row[0].scroll == 0);
     CHECK(U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1"));
 }

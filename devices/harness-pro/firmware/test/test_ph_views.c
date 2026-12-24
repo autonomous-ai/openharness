@@ -381,8 +381,8 @@ static void views_test_need_black(void)
     BN.depth = 1; BN.stack[0].view = POD_V_TABS; BN.card.up = true;
     fresh(); ph_view_need(&F, &BN, &B, 5000);
     CHECK(S.background == ht_rgb(BLACK));
-    CHECK(rect_run(K_RECT_AA, 60, 604, 290, 84, ht_rgb(ph_mix(0x3EE05B, BLACK, 40))) && rect_run(K_RECT_AA, 63, 607, 284, 78, ht_rgb(ph_mix(0x1D3320, BLACK, 40))));
-    CHECK(rect_run(K_RECT_AA, 370, 604, 290, 84, ht_rgb(ph_mix(PH_BORDER, BLACK, 40))) && rect_run(K_RECT_AA, 372, 606, 286, 80, ht_rgb(ph_mix(PH_RAISED, BLACK, 40))));
+    CHECK(rect_run(K_RECT_AA, 370, 604, 290, 84, ht_rgb(ph_mix(0x3EE05B, BLACK, 40))) && rect_run(K_RECT_AA, 373, 607, 284, 78, ht_rgb(ph_mix(0x1D3320, BLACK, 40))));
+    CHECK(rect_run(K_RECT_AA, 60, 604, 290, 84, ht_rgb(ph_mix(PH_BORDER, BLACK, 40))) && rect_run(K_RECT_AA, 62, 606, 286, 80, ht_rgb(ph_mix(PH_RAISED, BLACK, 40))));
     CHECK(text_run("Reply") && text_run("Reply")->fg == ht_rgb(ph_mix(0x3EE05B, BLACK, 40)) && text_run("Clarify")->fg == ht_rgb(ph_mix(PH_INK, BLACK, 40)));
     int boxes = 0;
     for (int i = 0; i < S.count; i++) {
