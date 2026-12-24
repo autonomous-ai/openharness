@@ -368,7 +368,7 @@ describe('a person\'s message with neither an id nor a receipt', () => {
     await pass(0)
     screen = () => Promise.reject(new Error('the pane is gone'))
     await pass(60_000)
-    expect([t.ends().filter((end) => end.state === 'unknown').length, t.errors]).toEqual([1, [NOT_CONFIRMED]])
+    expect([t.ends().filter((event) => (event as { state: string }).state === 'unknown').length, t.errors]).toEqual([1, [NOT_CONFIRMED]])
   })
 
   it('no stop: a check after its paste that fails tells its sender, as with a receipt', async () => {
@@ -478,6 +478,28 @@ describe('an agent\'s first task, off its row to be typed', () => {
     expect(t.typed).toHaveLength(2)
     await t.controller.answerWaiting()
     expect([back, t.errors]).toEqual([[], [NOT_CONFIRMED]])
+  })
+
+  // The task is awaited while the message ahead of it in the writes only waits: each is told, or not, for what it is.
+  it('an earlier daemon typed it, and a message waits for its pane: the message is refused, and nobody is told of the task', async () => {
+    const { back, over } = row(), t = setup('openclaw', over)
+    t.paste.mockImplementation(async () => terminalActionNotStarted(OPENCLAW_NOT_READY))
+    const receipts = t.send('and then')
+    await pass(0)
+    expect(t.controller.adoptTypedFirstTask('a1', task)).toBe(true)
+    await t.controller.answerWaiting()
+    await after(t)
+    expect([back, receipts, t.errors]).toEqual([[], [['held', REFUSED]], [REFUSED]])
+  })
+
+  it('no stop: a check of it that fails, a message waiting for its pane, does not give it up', async () => {
+    const { over } = row(), t = setup('openclaw', { ...over, capture: () => Promise.reject(new Error('the pane is gone')) })
+    t.paste.mockImplementation(async () => terminalActionNotStarted(OPENCLAW_NOT_READY))
+    t.controller.submit('a1', 'and then')
+    await pass(0)
+    expect(t.controller.adoptTypedFirstTask('a1', task)).toBe(true)
+    await pass(10_000)
+    expect([t.controller.firstTaskWaiting('a1'), t.errors]).toEqual([true, []])
   })
 
   it('an earlier daemon typed it, and it is awaited as Harness stops: nobody is told', async () => {
@@ -613,6 +635,62 @@ describe('what is in the box when Harness stops', () => {
     await t.controller.answerWaiting()
     expect(app.told).toEqual([['unknown', NOT_CONFIRMED]])
     expect(t.leftCalls).toEqual(['keep a1 go on'])
+  })
+})
+
+// Its Enter was held back, and Harness looks at the box to press it: a look on its way may have pressed it already.
+describe('typed, its Enter held back, and the box being looked at when Harness stops', () => {
+  const sent: LeftEnd = { end: 'sent', result: ok }
+  const looking = async (send: (t: Rig) => void) => {
+    const t = setup()
+    let end!: (answer: LeftEnd) => void
+    t.left.add('a1')
+    t.paste.mockImplementationOnce(async () => withheld)
+    t.look.mockImplementationOnce(() => new Promise((resolve) => { end = resolve }))
+    send(t)
+    await pass(1_000)
+    expect(t.look).toHaveBeenCalledTimes(1)
+    t.errors.length = t.deliveries.length = 0
+    return { t, end: (answer: LeftEnd) => { end(answer) } }
+  }
+
+  it.each([
+    ['sent', sent, 'ambiguous', NOT_CONFIRMED],
+    ['gone', { end: 'gone' }, 'ambiguous', NOT_CONFIRMED],
+    ['still there', { end: 'waits', reason: LEFT_IN_BOX }, 'withheld', messageStillWaitsText('codex')],
+    ['unreadable', { end: 'unreadable' }, 'withheld', messageStillWaitsText('codex')],
+    ['never', null, 'ambiguous', NOT_CONFIRMED],
+  ] as const)('the look ends %s: its sender is told that, once', async (_how, answer, outcome, words) => {
+    let receipts!: unknown[][]
+    const { t, end } = await looking((rig) => { receipts = rig.send('go on') })
+    const answered = t.controller.answerWaiting()
+    await pass(300)
+    expect(t.errors).toEqual([])
+    if (answer) end(answer)
+    await pass(ANSWER_WITHIN_MS)
+    await answered
+    expect([receipts, t.errors]).toEqual([[[outcome, words]], [words]])
+    end(sent)
+    await after(t)
+    expect(receipts).toHaveLength(1)
+  })
+
+  it('the dial\'s words, the look ends sent: unknown, once', async () => {
+    const { t, end } = await looking((rig) => { rig.controller.submit('a1', 'go on', 'dial:1') })
+    const answered = t.controller.answerWaiting()
+    end(sent)
+    await answered
+    await after(t)
+    expect(t.ends()).toEqual([{ deliveryId: 'dial:1', state: 'delivered' }, { deliveryId: 'dial:1', state: 'unknown', reason: 'dispatch_ambiguous' }])
+  })
+
+  it('a teammate\'s, the look ends sent: its mailbox hears it was delivered', async () => {
+    const { t, end } = await looking((rig) => { rig.controller.submit('a1', 'go on', 'team:1') })
+    const answered = t.controller.answerWaiting()
+    end(sent)
+    await answered
+    await after(t)
+    expect([t.ends(), t.errors]).toEqual([[{ deliveryId: 'team:1', state: 'delivered' }], []])
   })
 })
 
@@ -829,6 +907,42 @@ describe('a Stop of the person\'s before Harness stops', () => {
     busy = true
     await pass(60_000)
     expect([t.keys, t.errors]).toEqual([[], ['Stop did not reach this agent.']])
+  })
+
+  /** A pane whose keys wait 2 s for another writer, each asked right before it goes in, as core/terminals/control.ts asks. */
+  const slowKeys = (keys: string[]): Pick<SessionInputDeps, 'sendKey'> => ({
+    sendKey: (_id, key, allowed) => new Promise((resolve) => setTimeout(() => {
+      if (allowed?.() === false) { resolve(terminalActionNotStarted('terminal control revoked')); return }
+      keys.push(key)
+      resolve(ok)
+    }, 2_000)),
+  })
+
+  it.each([
+    ['claude', {}],
+    ['commandcode', {}],
+    ['codex', { capture: async () => 'a screen', readScreen: (async () => ({ busy: true, waiting: false, messageHold: null, pane: { draft: false } })) as never }],
+    ['codex, a list over its box', { capture: async () => 'a screen', readScreen: (async () => ({ busy: true, waiting: false, messageHold: 'popup_open', pane: { draft: false } })) as never }],
+  ] as const)('its key waiting for the pane as Harness stops goes in no more, and the person is told once: %s', async (engine, over) => {
+    const keys: string[] = [], t = setup(engine.split(',')[0] as Engine, { ...over, ...slowKeys(keys) })
+    t.controller.setTurnOpen('a1', true)
+    t.controller.cancel('a1')
+    await pass(100)
+    await t.controller.answerWaiting()
+    await pass(60_000)
+    expect([keys, t.errors]).toEqual([[], ['Stop did not reach this agent.']])
+  })
+
+  it('the echo of the last prompt, its clear waiting for the pane as Harness stops, is left there', async () => {
+    const keys: string[] = [], capture = vi.fn(async () => '\n  \u2192 go on\n')
+    const t = setup('cursor', { ...slowKeys(keys), capture })
+    t.controller.onTurnStarted('a1', 'go on')
+    t.controller.onTurnEnded('a1')
+    await pass(1_000)
+    expect(capture).toHaveBeenCalled()
+    await t.controller.answerWaiting()
+    await pass(60_000)
+    expect(keys).toEqual([])
   })
 
   /** Codex's screen, which the test changes, each reading taking [slow] ms from when the test says so. */
