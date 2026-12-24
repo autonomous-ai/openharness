@@ -1,10 +1,13 @@
 // The fleet service: the machine list kept fresh, the lane to the other machines, the router every
 // turn goes through, and ⌘K's two requests answered from it — with the dial nowhere in sight.
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { env } from '../config/env.js'
 import type { DeviceLinkOpts } from '../device/deviceLink.js'
-import type { MachineListCache } from '../device/machineList.js'
+import { MachineListCache } from '../device/machineList.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { routeVoiceTask, type RouteDecision, type RouterAgent } from '../lib/voiceRouter.js'
 import { fakeCore } from '../testing/fakeCore.js'
@@ -73,6 +76,7 @@ function machinesOf(rows: Row[] = [THIS, OTHER]) {
     adopt: vi.fn(() => true),
     refresh: vi.fn(async () => {}),
     applyLive: vi.fn(() => false),
+    onOnline: vi.fn(() => () => {}),
   }
 }
 
@@ -189,6 +193,70 @@ describe('the machine list', () => {
     fleet.readList()
     expect(machines.refresh.mock.calls[2]).toEqual([{ maxAgeMs: 45_000 }])
     fleet.stop()
+  })
+})
+
+// #6094: the relay answers for a machine the list shows offline without a dial, and only a list that shows it back ends that.
+describe('a machine that comes online on the lane', () => {
+  const status = (online: boolean, machineId = 'other') => lane.frames!({ type: 'machines_status', payload: { statuses: [{ machineId, online }] } })
+
+  /** The fleet on a list its devices process loaded from machines.json, as at its start: no live state known, and the
+   *  last list the gateway read saying [filed] of both machines. */
+  function woken(filed: 'running' | 'stopped') {
+    const dir = mkdtempSync(join(tmpdir(), 'fleet-machines-'))
+    writeFileSync(join(dir, 'machines.json'), JSON.stringify({
+      machines: [THIS, OTHER], body: { machines: [{ machineId: 'mine', status: filed }, { machineId: 'other', status: filed }] }, bodyOwner: 'mine',
+    }))
+    const read = vi.fn(async () => ({ status: 200, body: { machines: [{ machineId: 'other', status: 'running' }] } }))
+    const machines = new MachineListCache(read, () => 'computer-1', () => {}, dir, () => null, false)
+    return { read, fleet: setup({ machines }).fleet }
+  }
+
+  it('has the list read once, and not for the same status again', async () => {
+    const { read, fleet } = woken('running')
+    status(false)
+    expect(read).not.toHaveBeenCalled()
+    status(true)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    status(true)
+    expect(read).toHaveBeenCalledOnce()
+    fleet.stop()
+  })
+
+  // Both computers restarted: the devices are woken after the late one is back, so the lane never says it was away.
+  it('has the list read once when the list on file says offline and the lane\'s first says online', async () => {
+    const { read, fleet } = woken('stopped')
+    status(true)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    status(true)
+    expect(read).toHaveBeenCalledOnce()
+    fleet.stop()
+  })
+
+  // #5597 (Q6): a devices process woken with no dial here reads no list, and its lane's first word is every machine's.
+  it('has nothing read when the list on file says it was up', () => {
+    const { read, fleet } = woken('running')
+    status(true)
+    expect(read).not.toHaveBeenCalled()
+    fleet.stop()
+  })
+
+  // The gateway often read the list before this computer's own link was up, and the relay never dials this computer.
+  it('has nothing read for this computer itself', () => {
+    const { read, fleet } = woken('stopped')
+    status(true, 'mine')
+    status(false, 'mine')
+    status(true, 'mine')
+    expect(read).not.toHaveBeenCalled()
+    fleet.stop()
+  })
+
+  it('has nothing read once the fleet stopped', () => {
+    const { read, fleet } = woken('running')
+    status(false)
+    fleet.stop()
+    status(true)
+    expect(read).not.toHaveBeenCalled()
   })
 })
 

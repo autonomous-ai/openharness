@@ -2457,6 +2457,17 @@ describe('⌘K, the Wi-Fi device\'s borrowed walk, the voice router and stopping
 })
 
 describe('the devices\' own copy of the machine list', () => {
+  it('knows from the list on file who was offline, as a machine comes online on the lane (#6094)', () => {
+    writeFileSync(join(dataDir, 'machines.json'), JSON.stringify({ machines: [{ machineId: 'm2', name: 'Studio', state: 'offline', authMode: 'self', local: false }],
+      body: { machines: [{ machineId: 'm2', status: 'stopped' }] }, bodyOwner: 'machine-1' }))
+    start({ core: fakeCore({ dataDir }) })
+    const list = seen.fleet!.deps.machines
+    const heard: string[][] = []
+    list.onOnline((id, was) => heard.push([id, was]))
+    list.applyLive([{ machineId: 'm2', online: true }])
+    expect(heard).toEqual([['m2', 'offline']])
+  })
+
   it('is read through the core, and writes no file of its own', async () => {
     const machines = vi.fn(async (): Promise<{ status: number; body: Record<string, unknown> }> => ({ status: 200, body: { success: true, data: { machines: [{ machineId: 'm1', computerId: 'computer-1', name: 'Mine', status: 'running' }] } } }))
     start({ core: fakeCore({ dataDir, account: { machines } }) })

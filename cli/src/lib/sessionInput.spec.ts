@@ -2957,7 +2957,7 @@ describe('a delivery sent while the agent works', () => {
 
   const held = (reason: string): TerminalActionResult => ({ state: 'failed', dispatch: 'not_started', reason })
 
-  function setup(engine: 'claude' | 'codex' | 'commandcode' | 'agy', overrides: Partial<ConstructorParameters<typeof SessionInputController>[0]> = {}) {
+  function setup(engine: 'claude' | 'codex' | 'commandcode' | 'opencode' | 'agy', overrides: Partial<ConstructorParameters<typeof SessionInputController>[0]> = {}) {
     const onDelivery = vi.fn(), onError = vi.fn(), sendKey = vi.fn(async () => true)
     const inject = vi.fn(async (_target: string, _text: string): Promise<boolean | TerminalActionResult> => true)
     const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
@@ -3135,6 +3135,57 @@ describe('a delivery sent while the agent works', () => {
     await vi.advanceTimersByTimeAsync(1)
     expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from a builder', undefined, expect.any(Object))
     t.controller.forget('s1')
+  })
+
+  // The message waits for the turn, and the turn for the answer: refused behind the message, neither ever moved (#6068).
+  describe.each(['commandcode', 'opencode'] as const)('%s asks something while messages wait for its turn', (engine) => {
+    const asking = () => {
+      vi.useFakeTimers()
+      const t = setup(engine)
+      t.controller.setTurnOpen('s1', true)
+      t.controller.submit('s1', 'first')
+      t.controller.submit('s1', 'second', 'team:service:messages:B')
+      return t
+    }
+
+    it('gives the answer the pane at once, and types nothing into the question', async () => {
+      const t = asking()
+      const release = t.controller.acquireControl('s1', { forAnswer: true })
+      expect(release).not.toBeNull()
+      t.controller.submit('s1', 'third')
+      await vi.advanceTimersByTimeAsync(3_001)
+      release!()
+      // The turn goes on, with another question in it say: still nothing.
+      await vi.advanceTimersByTimeAsync(3_001)
+      expect(t.inject).not.toHaveBeenCalled()
+      t.controller.onTurnEnded('s1')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'first')
+      t.controller.forget('s1')
+    })
+
+    it('types none while the answer goes in, the turn ending meanwhile, then each once and in order', async () => {
+      const t = asking()
+      const release = t.controller.acquireControl('s1', { forAnswer: true })!
+      t.controller.onTurnEnded('s1')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(t.inject).not.toHaveBeenCalled()
+      release()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(t.inject.mock.calls.map(([, text]) => text)).toEqual(['first'])
+      t.controller.onTurnStarted('s1', 'first')
+      t.controller.onTurnEnded('s1')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(t.inject.mock.calls.map(([, text]) => text)).toEqual(['first', 'second'])
+      t.controller.forget('s1')
+    })
+
+    it('still keeps everything that is no answer behind the messages', () => {
+      const t = asking()
+      expect(t.controller.acquireControl('s1')).toBeNull()
+      expect(t.controller.acquireControl('s1', { duringTurn: true })).toBeNull()
+      t.controller.forget('s1')
+    })
   })
 
   it('waits while a control is held, and goes once it is given back, the turn still running', async () => {

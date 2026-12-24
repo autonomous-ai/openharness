@@ -17,6 +17,10 @@ describe('harness help agents', () => {
     expect(text).not.toContain('--with-children')
     expect(text).toContain('harness send <name>[,<name>] "text"')
   })
+  it('says of harness new --name that the name given lasts, and what one left out gives (#6120)', () => {
+    expect(NEW_USAGE.split('\n').filter((line) => line.startsWith('  --name '))).toEqual([
+      '  --name <n>     what it is called; left out, Harness names it by the agent and the time until it has a title'])
+  })
   it('says when to read the accounts, where their guide is, and whom a switch moves', () => {
     expect(agentsHelp()).toContain('\nBefore heavy work, at a limit, for several agents, or with every account spent: harness accounts --help\n')
     expect(agentsHelp()).toMatch(/harness switch .* {3}for Claude Code agents, for now\n/)

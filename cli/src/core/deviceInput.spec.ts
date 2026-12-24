@@ -39,7 +39,7 @@ function fixture(engine: 'claude' | 'codex' | 'commandcode' | 'agy' = 'codex') {
     onDelivery: event => service.delivery(event),
   })
   const controller: AutonomousDeviceInput = new AutonomousDeviceInput({
-    acquireControl: id => legacy.acquireControl(id, { forAnswer: true }),
+    acquireControl: id => legacy.acquireControl(id, { duringTurn: true }),
     legacySubmit: (id, text, delivery) => legacy.submit(id, text, delivery),
     legacyCancel: id => legacy.cancelDelivery(id),
     onForget: id => service.agentGone(id),

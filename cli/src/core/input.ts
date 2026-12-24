@@ -452,7 +452,7 @@ export function deviceInputDeps(
       const screen = await deps.readScreen(session, pane)
       return pane === null || !screen || screen.messageHold !== null
     },
-    acquireControl: id => input().acquireControl(id, { forAnswer: true }),
+    acquireControl: id => input().acquireControl(id, { duringTurn: true }),
     legacySubmit: (id, text, deliveryId) => input().submit(id, text, deliveryId),
     legacyCancel: id => input().cancelDelivery(id),
     onDelivery: event => device()?.delivery(event),

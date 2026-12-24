@@ -839,14 +839,14 @@ describe('the device input\'s dependencies', () => {
     expect(await wired.isAwaitingUser!(agents.get('cx')!)).toBe(true)
   })
 
-  it('hands queued input to the controller, answering control included', () => {
+  it('hands queued input to the controller, the control for a message of a Device included', () => {
     const { deps: given } = deps()
     const controller = { acquireControl: vi.fn(() => null), submit: vi.fn(), cancelDelivery: vi.fn(() => true) }
     const wired = deviceInputDeps(given, () => controller)
     wired.acquireControl('a1')
     wired.legacySubmit('a1', 'hi', 'd1')
     expect(wired.legacyCancel('d1')).toBe(true)
-    expect(controller.acquireControl).toHaveBeenCalledWith('a1', { forAnswer: true })
+    expect(controller.acquireControl).toHaveBeenCalledWith('a1', { duringTurn: true })
     expect(controller.submit).toHaveBeenCalledWith('a1', 'hi', 'd1')
     expect(controller.cancelDelivery).toHaveBeenCalledWith('d1')
   })
@@ -943,7 +943,7 @@ describe('the lamp\'s message to a working agent', () => {
 describe('createInput', () => {
   afterEach(() => vi.restoreAllMocks())
 
-  it('wires the two controllers to each other: a queued write takes the device lock, a device answer takes queue control', async () => {
+  it('wires the two controllers to each other: a queued write takes the device lock, a message of a Device takes queue control', async () => {
     const run = deps()
     const inputs = createInput(run.deps)
     const lockWrite = vi.spyOn(inputs.deviceInput, 'legacyWrite')
@@ -953,7 +953,7 @@ describe('createInput', () => {
     expect(await given(inputs.input).inject('a1', 'hello')).toBe(ok)
     expect(lockWrite).toHaveBeenCalledWith('a1', expect.any(Function))
     const release = given(inputs.deviceInput).acquireControl('a1') as (() => void) | null
-    expect(acquire).toHaveBeenCalledWith('a1', { forAnswer: true })
+    expect(acquire).toHaveBeenCalledWith('a1', { duringTurn: true })
     expect(release).toBeTypeOf('function')
     release!()
   })

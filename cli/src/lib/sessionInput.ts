@@ -1317,11 +1317,14 @@ export class SessionInputController {
    * the pane sat on the dialog looking like a hung agent, with nothing logged.
    *
    * Every other guard still applies: another writer holding the lock, a submit awaiting confirmation, a
-   * settling turn, or queued messages all still refuse; queued ones not while the message ahead of them waits for
-   * its pane to be able to send (`paneWait`), nor while a first task not typing yet does ([heldBehindFirstTask]), typed
-   * nowhere yet. None once the daemon stops: a paste may be under way, and what waited is answered as never typed.
+   * settling turn all still refuse. Queued messages refuse everything but an answer: they wait for the turn, and the turn for
+   * it (#6068). Anything else they let by only while the message ahead of them waits for its pane to be able to send
+   * (`paneWait`), or a first task not typing yet does ([heldBehindFirstTask]), typed nowhere yet. None once the daemon stops, an
+   * answer included: a paste may be under way, and what waited is answered as never typed.
+   *
+   * `duringTurn`: a Device's message to an engine that takes typing mid-turn. The turn doesn't block it, those before it do.
    */
-  acquireControl(sessionId: string, opts?: { forAnswer?: boolean }): (() => void) | null {
+  acquireControl(sessionId: string, opts?: { forAnswer?: boolean; duringTurn?: boolean }): (() => void) | null {
     if (this.stopping) return null
     const session = this.controlSession(sessionId)
     if (!session) return null
@@ -1334,8 +1337,8 @@ export class SessionInputController {
     }
     const state = this.state(sessionId)
     this.dropExpired(sessionId, state)
-    const turnBlocks = state.turnOpen && !opts?.forAnswer
-    const queued = state.queue.length > 0 && !waitingUntyped(state) && !heldBehindFirstTask(state)
+    const turnBlocks = state.turnOpen && !opts?.forAnswer && !opts?.duringTurn
+    const queued = !opts?.forAnswer && state.queue.length > 0 && !waitingUntyped(state) && !heldBehindFirstTask(state)
     if (state.controlLocked || state.cancelling || turnBlocks || state.awaitingFingerprint || state.settling || queued) return null
     state.controlLocked = true
     let released = false
