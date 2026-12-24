@@ -598,6 +598,8 @@ interface BackLook {
   /** A teammate's words typed into the turn and not seen read. */
   team: readonly string[]
   handTyped?: number
+  /** No Stop since the turn ended ([LeftInBox.going]): words kept past one would lose its mark. */
+  going: () => boolean
 }
 
 /** Whether a delivery is a teammate's message: a program's reply for the person is typed for them, its words theirs. */
@@ -1669,7 +1671,8 @@ export class SessionInputController {
     if (!session || !state.turnOpen || state.cancelling || state.pasting || !this.deps.submission.policy(session.engine)?.abortGivesBack) return undefined
     const person = state.awaitingContent !== null && !fromTeammate(state.deliveryId) ? state.awaitingContent : null
     if (person === null && !state.teamUnread.length) return undefined
-    return { session, person, receipt: state.awaitingReceipt, typedIn: state.awaitingIn, team: [...state.teamUnread], handTyped: state.handTyped }
+    return { session, person, receipt: state.awaitingReceipt, typedIn: state.awaitingIn, team: [...state.teamUnread], handTyped: state.handTyped,
+      going: this.going(session.agentId) }
   }
 
   /** The look at what a turn put back ([lookBack]) starts once nothing holds the pane, an answer's write first: the pane is held
@@ -1698,7 +1701,7 @@ export class SessionInputController {
   private async lookBack(sessionId: string, state: InputState, back: BackLook): Promise<void> {
     const { session } = back, end = this.now() + BACK_LOOK_MS
     const over = () => this.states.get(sessionId) !== state || this.stopping || state.turnOpen || state.cancelling > 0
-      || state.handTyped !== back.handTyped
+      || state.handTyped !== back.handTyped || !back.going()
     let kept = false
     try {
       for (;;) {
@@ -1707,12 +1710,13 @@ export class SessionInputController {
         if (over()) return
         if (screen && !screen.busy && !screen.messageHold && screen.pane.draft) {
           if (back.person === null) {
-            const held = await this.deps.left?.holds(session.agentId, back.team)
+            const held = this.deps.left ? await this.by(end, this.deps.left.holds(session.agentId, back.team)) : null
             if (held?.length && !over()) this.deps.left!.back(session, held)
             return
           }
-          const reading = await this.deps.submission.read(this.readingSession(session), capture!, back.person).catch(() => null)
-          if (reading?.box !== 'own' || over()) return
+          // Words it may hold, not provably, are kept too: the next message then presses nothing on them, and waits.
+          const reading = await this.by(end, this.deps.submission.read(this.readingSession(session), capture!, back.person))
+          if ((reading?.box !== 'own' && reading?.box !== 'maybe') || over()) return
           this.deps.left?.keep(session.agentId, back.person, back.typedIn)
           // The app heard it sent already, its one ending: told as after a Stop ([pressStop]).
           const words = messageStillWaitsText(session.engine)
