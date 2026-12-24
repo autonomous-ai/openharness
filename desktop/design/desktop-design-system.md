@@ -688,8 +688,15 @@ points, stands at the bottom right over the conversation while the reader is
 not at the end; a tap goes to the end and follows again, as does a send that
 went. A tap that opens or folds something keeps what is over it where it is, at
 the end too, and what opens comes under it (#6163). `Show less` stands at the
-foot of a long message, so there the foot stays. Where the whole chat fits the
-screen its end wins: no blank room is made under it.
+foot of a long message, so there the foot stays. As a second tool joins a
+command that stands open alone, the command's text stays and the row of their
+run comes over it. A long message that waits, read by the agent while the reader
+is in the middle of it, stands folded at the end, and the chat goes there. Where
+the whole chat fits the screen its end wins: no blank room is made under it.
+While the room over the oldest row is in sight, the page before it is read by
+itself, five in a row at most until the reader scrolls; a page that failed is
+asked for again only by a scroll. The spinner there turns only while a page is
+being read, and its room stays.
 
 **Phone chat's tools** (`mobile/lib/chat/chat_run.dart`, #6101, #6163): the
 tools between two messages are one row, folded: `Edited 2 files, ran 9 commands`
