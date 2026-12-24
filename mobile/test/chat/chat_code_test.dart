@@ -401,6 +401,36 @@ void main() {
     await chat.close();
   });
 
+  for (final (named, text) in [
+    ('once', 'Use the flag[^1].'),
+    ('twice', 'Use the flag[^1], and here[^1].'),
+  ]) {
+    testWidgets('an answer with a footnote that ends in code can be read, '
+        'the footnote named $named', (tester) async {
+      final copied = _clipboard(tester);
+      final chat = await openChat(
+        tester,
+        events: [
+          _asked,
+          answer('The answer before.'),
+          _asked,
+          answer('$text\n\n[^1]: As in:\n\n    ```sh\n    make it\n    ```'),
+          _asked,
+          answer('The answer after.'),
+        ],
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('Use the flag'), findsOneWidget);
+      expect(find.textContaining('As in:'), findsOneWidget);
+      expect(_code('The answer before.').hitTestable(), findsOneWidget);
+      expect(_code('The answer after.').hitTestable(), findsOneWidget);
+      expect(find.text('sh'), findsOneWidget);
+      await _tap(tester, _copy);
+      expect(copied, ['make it']);
+      await chat.close();
+    });
+  }
+
   testWidgets('an answer that grows leaves the code of another as it was', (
     tester,
   ) async {
