@@ -931,6 +931,91 @@ describe('POST /api/voice/stt', () => {
     })
   })
 
+  // Over real HTTP: an injected request has no connection to keep, reuse or lose.
+  describe('an upload is one audio part', () => {
+    const B = 'harness-1766577600000000'
+    /** The part cli/src/cable/cableHost.ts `multipart` and mobile/lib/api/multipart_body.dart build, and only it. */
+    const filePart = (audio: Buffer) => Buffer.concat([
+      Buffer.from(`--${B}\r\nContent-Disposition: form-data; name="file"; filename="voice.wav"\r\nContent-Type: audio/wav\r\n\r\n`),
+      audio, Buffer.from('\r\n'),
+    ])
+    const field = (name: string, bytes = 2) =>
+      Buffer.from(`--${B}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${'x'.repeat(bytes)}\r\n`)
+    const end = Buffer.from(`--${B}--\r\n`)
+    const unhandled: unknown[] = []
+    const onUnhandled = (err: unknown) => { unhandled.push(err) }
+    let agent: http.Agent
+
+    beforeEach(async () => {
+      unhandled.length = 0
+      process.on('unhandledRejection', onUnhandled)
+      process.on('uncaughtException', onUnhandled)
+      agent = new http.Agent({ keepAlive: true, maxSockets: 1 })
+      await app.listen({ port: 0, host: '127.0.0.1' })
+    })
+    afterEach(() => {
+      agent.destroy()
+      process.off('unhandledRejection', onUnhandled)
+      process.off('uncaughtException', onUnhandled)
+    })
+
+    /** Posts [pieces], each written once the one before has left, and reads the whole answer. */
+    const post = async (...pieces: Buffer[]) => {
+      const req = http.request({ agent, host: '127.0.0.1', port: (app.server.address() as AddressInfo).port, method: 'POST',
+        path: `${VOICE_STT_PATH}?lang=en`, headers: { authorization: 'Bearer token-of-user-1',
+          'content-type': `multipart/form-data; boundary=${B}`, 'content-length': Buffer.concat(pieces).length } })
+      const answered = once(req, 'response') as Promise<[http.IncomingMessage]>
+      for (const piece of pieces) await new Promise<void>((resolve, reject) => { req.write(piece, (err) => (err ? reject(err) : resolve())) })
+      req.end()
+      const [res] = await answered
+      let text = ''
+      for await (const chunk of res) text += chunk
+      return { status: res.statusCode, body: JSON.parse(text), reused: req.reusedSocket }
+    }
+    const REFUSED = { success: false, error: { code: 'BAD_REQUEST', message: 'Expected a multipart/form-data upload' } }
+    /** Nothing of the last upload is left, and its connection serves the next one. */
+    const servesTheNext = async () => {
+      expect(voiceInflightBytes()).toBe(0)
+      expect(await post(filePart(wav(1)), end)).toMatchObject({ status: 200, reused: true })
+      expect(unhandled).toEqual([])
+    }
+
+    it('answers the upload the phone and the CLI send', async () => {
+      const res = await post(filePart(wav(300)), end)
+      expect(res).toMatchObject({ status: 200, body: { success: true, data: { transcript: 'hello there', lang: 'en' } } })
+      expect((transcribeWavWithDeepgram.mock.calls[0][0] as Buffer).equals(wav(300))).toBe(true)
+      await servesTheNext()
+    })
+
+    it.each<[string, () => Buffer[]]>([
+      ['a field, in one write', () => [Buffer.concat([field('note'), filePart(wav(1)), end])]],
+      ['a field, in writes of its own', () => [field('note'), filePart(wav(1)), end]],
+      ['a large field and a long clip', () => [field('note', 900_000), filePart(wav(60)), end]],
+      ['many fields', () => [Buffer.concat(Array.from({ length: 2_000 }, (_, i) => field(`n${i}`))), filePart(wav(1)), end]],
+    ])('refuses %s before the audio', async (_what, pieces) => {
+      expect(await post(...pieces())).toMatchObject({ status: 400, body: REFUSED })
+      expect(transcribeWavWithDeepgram).not.toHaveBeenCalled()
+      expect(usedSeconds('user-1')).toBe(0)
+      await servesTheNext()
+    })
+
+    it('refuses a field with no audio', async () => {
+      expect(await post(field('note'), end)).toMatchObject({ status: 400, body: REFUSED })
+      await servesTheNext()
+    })
+
+    it.each<[string, () => Buffer[]]>([
+      ['a field, in one write', () => [Buffer.concat([filePart(wav(1)), field('note'), end])]],
+      ['a field, in writes of its own', () => [filePart(wav(1)), field('note'), end]],
+      ['many large fields', () => [filePart(wav(60)), ...Array.from({ length: 40 }, (_, i) => field(`n${i}`, 900_000)), end]],
+      ['a second clip', () => [filePart(wav(1)), filePart(wav(60)), end]],
+    ])('answers the audio alone when %s follows it', async (_what, pieces) => {
+      expect((await post(...pieces())).status).toBe(200)
+      expect(transcribeWavWithDeepgram).toHaveBeenCalledTimes(1)
+      await servesTheNext()
+    })
+  })
+
   describe('voice memory budget', () => {
     it('refuses an upload the budget cannot hold, before Deepgram', async () => {
       env.VOICE_INFLIGHT_MAX_BYTES = 64 * 1024
