@@ -151,6 +151,7 @@ class ChatConversation extends ChangeNotifier {
     this.saysStartTwice = false,
     this.isWorking,
     this.isBackground,
+    this.lookFirst,
   }) {
     _told = (inTurn, working);
   }
@@ -181,6 +182,9 @@ class ChatConversation extends ChangeNotifier {
 
   /// Whether the turn is held open for its commands alone ([ChatConversations.isBackground]).
   final bool Function()? isBackground;
+
+  /// Looks for the messages that wait, before the newest page is read ([ChatConversations.lookFirst]).
+  final Future<void>? Function()? lookFirst;
 
   final List<ChatItem> items = [];
 
@@ -225,7 +229,8 @@ class ChatConversation extends ChangeNotifier {
   /// With [saysStartTwice], the row a turn's start said, until it is said again.
   ChatItem? _started;
 
-  /// The reads of [open], [loadOlder] and [readAgain], one after another, and the one of [readAgain] not begun yet.
+  /// The reads of [open], [loadOlder] and [readAgain], one after another, and the one of the newest page asked for and
+  /// not begun yet.
   Future<void> _reads = Future.value();
   Future<bool>? _again;
 
@@ -270,16 +275,33 @@ class ChatConversation extends ChangeNotifier {
   /// Reads the newest page, once; a failed read can be asked again.
   Future<void> open() async {
     if (load == ChatLoad.loading || load == ChatLoad.loaded) return;
-    await (_reads = readNewest());
+    load = ChatLoad.loading;
+    _changed();
+    await (_reads = _readLooked());
   }
 
   /// Reads the newest page of a loaded chat once more, after any read under way. It runs by itself, so somebody may be
   /// reading further up: the older pages stay where the page joins onto them, and all of the chat does when it fails,
   /// which is all that gives false.
-  Future<bool> readAgain() => _again ??= _reads = _reads.then<bool>((_) async {
+  Future<bool> readAgain() => _again ??= _reads = _reads.then<bool>((_) {
+    if (load == ChatLoad.loaded) return _readLooked(again: true);
     _again = null;
-    return load != ChatLoad.loaded || await readNewest(again: true);
+    return true;
   });
+
+  /// [readNewest], once what waits was looked for ([lookFirst]). Whoever asks for the page until then gets this read,
+  /// that look among them: the row of what it found goes as the page brings the line.
+  Future<bool> _readLooked({bool again = false}) {
+    final looked = lookFirst?.call();
+    if (looked == null) {
+      _again = null;
+      return readNewest(again: again);
+    }
+    return _again = looked.then((_) {
+      _again = null;
+      return readNewest(again: again);
+    });
+  }
 
   /// Reads the newest page, whatever was read before: the rows held stay until it lands, and it replaces them. A
   /// shared agent's chat asks it at each open of its window, whose observer follows it only from a read of its own
@@ -776,6 +798,7 @@ class ChatConversations {
     required this.reader,
     required this.isWorking,
     this.isBackground,
+    this.lookFirst,
   });
 
   static const maxOpen = 6;
@@ -789,6 +812,10 @@ class ChatConversations {
 
   /// Whether one's own agent holds its turn open for its commands alone: its chat then has the look of idle, and Stop.
   final bool Function(String machineId, String agentId)? isBackground;
+
+  /// Looks for the messages one's own agent has not read, as far as is known: the newest page of its chat may have their
+  /// lines. Done once that page may be read; null when none waits.
+  final Future<void>? Function(String machineId, String agentId)? lookFirst;
 
   final Map<String, ChatConversation> _open = {};
 
@@ -834,6 +861,7 @@ class ChatConversations {
           saysStartTwice: saysStartTwice,
           isWorking: (heard) => isWorking(machineId, agentId, heard),
           isBackground: () => isBackground?.call(machineId, agentId) ?? false,
+          lookFirst: () => lookFirst?.call(machineId, agentId),
         );
     _open[key] = conversation;
     if (held != null) return conversation;

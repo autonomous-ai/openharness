@@ -271,7 +271,12 @@ class _Agent {
   /// when it was only left in the agent's prompt.
   _Message? last, beforeLeft;
 
-  bool reading = false;
+  /// The look under way: complete once what the conversation has was compared. What it found may then still wait for the
+  /// chat to read its line.
+  Completer<void>? looking;
+
+  /// What waits is to be looked for though nothing says that it was not taken: only what is found counts.
+  bool due = false;
   Timer? timer;
 
   /// The last turn's start: some engines say its words once more, as a line of its own.
@@ -287,6 +292,8 @@ class _Agent {
 
   /// Those whose own line may still come.
   Iterable<_Message> get open => messages.where((message) => message.open);
+
+  bool get hasQueued => messages.any((message) => message.queued);
 
   /// The messages of [among] that [line] is: the earliest it can be, or several sent one after another that it has one
   /// under the other, as Codex sends what an Esc gave back.
@@ -716,12 +723,29 @@ class SentMessages extends ChangeNotifier {
   }
 
   /// It takes the lines that asked for an answer, unless it is an earlier turn's read again ([replay]). And the person
-  /// may have pressed that Enter at another computer: what was left is looked for once.
+  /// may have pressed that Enter at another computer: what was left is looked for once. So is what waits: Claude Code
+  /// takes it into its turn, and its computer has that in the conversation alone (`queuedHumanPrompt`,
+  /// cli/src/engines/claude/normalize.ts).
   void turnEnded(String machineId, String agentId, {bool replay = false}) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
     if (agent == null) return;
-    if (!replay) _answered(agent, (_) => true);
+    if (!replay) {
+      _answered(agent, (_) => true);
+      agent.due = agent.hasQueued;
+    }
     _lookForLeft(agent);
+  }
+
+  /// The chat is to read its newest page, which may have the line of what waits: that is looked for first, so that its
+  /// row goes as the page comes ([lineRead]). Done once the page may be read; null when nothing waits.
+  Future<void>? lookFirst(String machineId, String agentId) {
+    final agent = _agents[(machineId: machineId, agentId: agentId)];
+    if (agent == null || !agent.hasQueued) return null;
+    if (agent.looking == null) {
+      agent.due = true;
+      unawaited(_look(agent));
+    }
+    return agent.looking!.future;
   }
 
   void agentGone(String machineId, String agentId) {
@@ -1070,7 +1094,7 @@ class SentMessages extends ChangeNotifier {
     final (:machineId, :agentId) = agent.key;
     final count = agent.count, at = _now();
     // Nothing of it is in the agent's hands.
-    if (!agent.messages.any((message) => message.queued)) {
+    if (!agent.hasQueued) {
       agent.count = null;
       return;
     }
@@ -1141,35 +1165,42 @@ class SentMessages extends ChangeNotifier {
 
   /// One read at a time. What asks while one is under way may be younger than its answer, so it gets the next.
   Future<void> _look(_Agent agent) async {
-    if (agent.reading) return;
-    agent.reading = true;
+    if (agent.looking != null) return;
     final (:machineId, :agentId) = agent.key;
-    Iterable<_Message> asked() => agent.messages.followedBy(agent.left);
-    while (asked().any((message) => message.look == _Look.next)) {
-      final looked = [
-        for (final message in asked())
-          if (message.look == _Look.next) message,
-      ];
+    List<_Message> next() => [
+      for (final message in agent.messages.followedBy(agent.left))
+        if (message.look == _Look.next || agent.due && message.queued) message,
+    ];
+    for (var looked = next(); looked.isNotEmpty; looked = next()) {
+      final looking = agent.looking = Completer();
       for (final message in looked) {
-        message.look = _Look.now;
+        if (message.look == _Look.next) message.look = _Look.now;
       }
       final rows = [
         for (final message in looked)
           if (message.row && !message.gone) message,
       ];
       ConversationEnd? end;
-      try {
-        end = await readEnd(
-          machineId,
-          agentId,
-          looked
-              .map((message) => message.since)
-              .reduce((a, b) => a.isBefore(b) ? a : b),
-          {for (final message in looked) ?message.session},
-        );
-      } catch (_) {
-        // As no answer.
-      }
+      do {
+        agent.due = false;
+        try {
+          end = await readEnd(
+            machineId,
+            agentId,
+            looked
+                .map((message) => message.since)
+                .reduce((a, b) => a.isBefore(b) ? a : b),
+            {for (final message in looked) ?message.session},
+          );
+        } catch (_) {
+          // As no answer.
+          end = null;
+        }
+        // A turn ended meanwhile, and this answer may be from before what it took.
+      } while (agent.due);
+      // Also of an agent forgotten meanwhile, or its chat would never be read. The chat goes on only once this has
+      // compared, and asked for the line of what it found.
+      looking.complete();
       if (!identical(_agents[agent.key], agent)) return;
       final read = _compare(agent, end);
       if (rows.isNotEmpty) {
@@ -1206,14 +1237,25 @@ class SentMessages extends ChangeNotifier {
       }
       _changed(agent);
     }
-    agent.reading = false;
+    agent
+      ..looking = null
+      ..due = false;
   }
 
   /// What the conversation's [end] says of each message; null when it can't be read. Each line answers one message, or
   /// several it has one under the other: first those that went, which have one for sure, then in the order they were sent.
   /// Gives those with a row that are read: it goes once the chat has their line, so it is never there twice nor missing.
   List<_Message> _compare(_Agent agent, ConversationEnd? end) {
-    final lines = [...?end], joined = <_Message>{}, read = <_Message>[];
+    // As a turn ends, an ask with no date may be the one that began it, in the words of one still to be taken: where only
+    // what is found counts, a date has to tell.
+    final asks = agent.messages
+        .followedBy(agent.left)
+        .any((message) => message.look == _Look.now);
+    final lines = [
+      for (final line in [...?end])
+        if (asks || line.dated) line,
+    ];
+    final joined = <_Message>{}, read = <_Message>[];
     for (final line in [...lines]) {
       final several = agent.linesOf(
         line.ask,
@@ -1238,7 +1280,9 @@ class SentMessages extends ChangeNotifier {
     );
     for (final message in [...went, ...agent.left, ...others]) {
       final asked = message.look == _Look.now;
-      if (!asked && (message.given || message.settled)) continue;
+      if (!asked && !message.queued && (message.given || message.settled)) {
+        continue;
+      }
       final left = agent.left.contains(message);
       final last = !identical(agent.last, message)
           ? agent.last
