@@ -84,6 +84,15 @@ export const HISTORY_MAX_BYTES = 32 * 1024 * 1024
  *  (`TailHold.expired`) and must keep the normalizer delivery went back to. */
 export const HOLD_TIMEOUT_MS = 30_000
 
+/** Following by size (Windows, see `Watcher`'s constructor): a tick at most this often. */
+export const FOLLOW_TICK_MS = 250
+/** A transcript that changed this recently is looked at every tick: a turn is being written. */
+export const FOLLOW_HOT_MS = 10_000
+/** Any other is looked at this often. */
+export const FOLLOW_QUIET_MS = 1_000
+/** The most transcripts one tick looks at, those due longest first. With more due, the intervals stretch. */
+export const FOLLOW_BATCH = 64
+
 interface FileState extends WatchedSession {
   /** Given the ids of a bigint stat: a Number one rounds NTFS's file ids above 2^53. */
   stamp?: (device: bigint, inode: bigint, first: Buffer, last: Buffer) => LiveStamp
@@ -114,6 +123,15 @@ interface FileState extends WatchedSession {
   /** A read of it was refused: what watched it may have ended with that (lib/pathToWatch.ts). A Cursor tail is gone by then
    *  (engines/others/streams.ts). */
   unwatched: boolean
+  /** Following by size: the file as it was last looked at (or read whole, for Cursor), when it is next due a look, and
+   *  when it last changed. */
+  seen: BigIntStats | undefined
+  due: number
+  changedAt: number
+  /** A change the follow saw, or a read that failed, is not read yet: the next look while hot reads it, changed or not. */
+  unread: boolean
+  /** The follow's own read delivered bytes, which is said once. */
+  toldBySize: boolean
 }
 
 const DEBOUNCE_MS = 40
@@ -128,13 +146,28 @@ export class Watcher extends EventEmitter {
   private readonly readChunkBytes: number
   private readonly historyMaxBytes: number
   private readonly openFile: (filePath: string) => Promise<FileHandle>
+  private readonly followBySize: boolean
+  private readonly statFile: (filePath: string) => Promise<BigIntStats>
+  private followTimer: NodeJS.Timeout | null = null
+  private looking = false
 
-  /** `openFile` is how a transcript is opened for reading: swapped in tests for one cut short as it is read. */
-  constructor(options: { readChunkBytes?: number; historyMaxBytes?: number; openFile?: (filePath: string) => Promise<FileHandle> } = {}) {
+  /** `openFile` is how a transcript is opened for reading: swapped in tests for one cut short as it is read. `statFile`
+   *  is how one is looked at, swapped in tests as `openFile` is.
+   *
+   *  `followBySize`: Windows' watch hears no write to a file another process holds open (docs/windows-rules.md: fs.watch
+   *  saw none of 5 writes, fs.watchFile all 5, VM, 2026-11-20), and Codex holds its rollout open from its creation, so
+   *  every turn of a new conversation went unheard until the 5-minute reconcile (#6110). On Windows, then, every tailed
+   *  transcript is also followed by its size: one timer for all, at most FOLLOW_BATCH looks a tick, none while nothing
+   *  is followed. It is polling, which push replaces everywhere else, so it is on only there; tests turn it on. */
+  constructor(options: { readChunkBytes?: number; historyMaxBytes?: number; openFile?: (filePath: string) => Promise<FileHandle>
+    followBySize?: boolean; statFile?: (filePath: string) => Promise<BigIntStats> } = {}) {
     super()
     this.readChunkBytes = options.readChunkBytes ?? READ_CHUNK_BYTES
     this.historyMaxBytes = options.historyMaxBytes ?? HISTORY_MAX_BYTES
     this.openFile = options.openFile ?? openTranscript
+    this.followBySize = options.followBySize ?? process.platform === 'win32'
+    // Exact ids: a Number one rounds NTFS's file ids above 2^53, and a new file at the path is a change.
+    this.statFile = options.statFile ?? ((filePath) => transcriptStat(filePath, process.platform, { bigint: true }))
   }
 
   start(): void {
@@ -152,6 +185,7 @@ export class Watcher extends EventEmitter {
       })
       .on('error', (err: unknown) => console.error('[watcher] error:', errorKind(err)))
     for (const state of this.files.values()) this.watch(state)
+    this.follow()
   }
 
   /** Attach one trusted transcript. Runtime hydration is handled by cli.ts; the tail starts at EOF, or at
@@ -166,8 +200,8 @@ export class Watcher extends EventEmitter {
     let cursorLines: string[] = []
     let size = 0
     let refused = false
-    let present = false
-    try { size = (await transcriptStat(session.transcriptPath)).size; present = true } catch (err) { refused = err instanceof TranscriptRefused }
+    let seen: BigIntStats | undefined
+    try { seen = await this.statFile(session.transcriptPath); size = Number(seen.size) } catch (err) { refused = err instanceof TranscriptRefused }
     if (!opts.fromStart && !refused) {
       // A file that shrank since is a rewrite; its tail starts at the new end, as without an offset.
       offset = opts.fromOffset !== undefined && opts.fromOffset <= size ? opts.fromOffset : size
@@ -216,6 +250,11 @@ export class Watcher extends EventEmitter {
       cursorLines,
       watchedAs,
       unwatched: false,
+      seen,
+      due: Date.now() + FOLLOW_QUIET_MS,
+      changedAt: -Infinity,
+      unread: false,
+      toldBySize: false,
     }
     this.files.set(session.transcriptPath, state)
     this.bySession.set(session.sessionId, session.transcriptPath)
@@ -223,9 +262,10 @@ export class Watcher extends EventEmitter {
       this.watched.set(watchedAs, session.transcriptPath)
       // One not there yet is waited for (lib/transcriptWaits.ts): chokidar, handed only regular files, would not tell
       // when it appears.
-      if (present) this.watch(state)
+      if (seen) this.watch(state)
       else this.waitFor(state)
     }
+    this.follow()
     if (opts.fromStart || offset < size) this.schedule(session.transcriptPath)
   }
 
@@ -318,6 +358,7 @@ export class Watcher extends EventEmitter {
     // Nothing is left to drain: a drain waiting for a hold here is done.
     state?.settleUnheld?.()
     this.files.delete(filePath)
+    if (!this.files.size) this.unfollow()
     transcriptWaits.cancel(filePath)
     if (state?.watchedAs === undefined) return
     this.watched.delete(state.watchedAs)
@@ -325,6 +366,7 @@ export class Watcher extends EventEmitter {
   }
 
   async stop(): Promise<void> {
+    this.unfollow()
     for (const [filePath, state] of this.files) {
       if (state.debounce) clearTimeout(state.debounce)
       state.settleUnheld?.()
@@ -406,7 +448,7 @@ export class Watcher extends EventEmitter {
       return
     }
     let size: number
-    try { size = (await transcriptStat(filePath)).size } catch (err) { this.refused(filePath, state, err); return }
+    try { size = (await transcriptStat(filePath)).size } catch (err) { state.unread = true; this.refused(filePath, state, err); return }
     if (this.files.get(filePath) !== state || state.deliveryAllowed?.() === false) return
     if (state.unwatched) this.rewatch(state)
     if (size < state.offset) {
@@ -450,6 +492,7 @@ export class Watcher extends EventEmitter {
         await fh.close()
       }
     } catch (err) {
+      state.unread = true
       if (!this.refused(filePath, state, err)) console.error(`[watcher] read failed · ${errorKind(err)}`)
     }
     if (history.length && this.files.get(filePath) === state && state.deliveryAllowed?.() !== false) this.flushHistory(state, history)
@@ -536,6 +579,71 @@ export class Watcher extends EventEmitter {
     })
   }
 
+  /** Arms the follow's next tick: once started, while a transcript is followed, and no tick is looking already. */
+  private follow(): void {
+    if (!this.followBySize || !this.watcher || this.followTimer || this.looking || !this.files.size) return
+    this.followTimer = setTimeout(() => void this.followTick(), FOLLOW_TICK_MS)
+    this.followTimer.unref()
+  }
+
+  private unfollow(): void {
+    if (this.followTimer) clearTimeout(this.followTimer)
+    this.followTimer = null
+  }
+
+  /** Looks at the transcripts due, those due longest first, at most FOLLOW_BATCH; the next tick is armed once all have
+   *  answered, so a slow disk stretches the ticks rather than stacking them. */
+  private async followTick(): Promise<void> {
+    this.followTimer = null
+    this.looking = true
+    try {
+      const now = Date.now()
+      let due: FileState[] = []
+      for (const state of this.files.values()) if (state.due <= now) due.push(state)
+      if (due.length > FOLLOW_BATCH) due = due.sort((a, b) => a.due - b.due).slice(0, FOLLOW_BATCH)
+      await Promise.all(due.map((state) => this.lookAt(state)))
+    } finally {
+      this.looking = false
+      this.follow()
+    }
+  }
+
+  /** One look: a size, time or file id other than the last look's is a change, read by the same `readNew` chokidar's
+   *  events lead to, so holds, delivery off, shrinks and rewrites keep their one path. A size alone is enough: chokidar's
+   *  own filter also asks for a later mtime (chokidar/handler.js), which a file held open may not get. A quiet file is
+   *  never opened. One missing or refused is skipped in silence: the waiter, chokidar's unlink and the reconcile own
+   *  those, and it is looked at again. */
+  private async lookAt(state: FileState): Promise<void> {
+    const filePath = state.transcriptPath
+    let look: BigIntStats | undefined
+    try { look = await this.statFile(filePath) } catch { /* looked at again when due */ }
+    // Gone while it looked: removed, moved, or the watcher stopped.
+    if (this.files.get(filePath) !== state) return
+    const now = Date.now()
+    if (look && !sameLook(look, state.seen)) {
+      state.seen = look
+      state.changedAt = now
+      state.unread = true
+    }
+    const hot = now - state.changedAt < FOLLOW_HOT_MS
+    // A read that failed is tried again through its change's hot spell, then waits for the next change or the reconcile:
+    // a quiet file is not opened, and a read that keeps failing is not said once a second.
+    if (look && state.unread && hot) {
+      state.unread = false
+      // A read chokidar asked for comes within DEBOUNCE_MS and reads the same change; one that fails marks it unread.
+      if (!state.debounce) {
+        const from = state.offset
+        void this.readNew(filePath).then(() => {
+          if (state.toldBySize || state.offset === from || this.files.get(filePath) !== state) return
+          state.toldBySize = true
+          // What says, in a person's log, that the watch missed and the size carried the tail. No path.
+          console.log(`[watcher] ${state.engine} ${state.sessionId.slice(0, 8)} heard by its size`)
+        })
+      }
+    }
+    state.due = now + (hot ? FOLLOW_TICK_MS : FOLLOW_QUIET_MS)
+  }
+
   private flushHistory(state: FileState, lines: LineEvent[]): void {
     this.emit('history', { sessionId: state.sessionId, engine: state.engine, lines: lines.splice(0) } satisfies HistoryEvent)
   }
@@ -563,7 +671,7 @@ export class Watcher extends EventEmitter {
         }
         bytes = bytes.subarray(0, offset); content = bytes.toString('utf8')
       } finally { await handle.close() }
-    } catch (err) { this.refused(filePath, state, err); return }
+    } catch (err) { state.unread = true; this.refused(filePath, state, err); return }
     const records: Array<{ text: string; next: number }> = []
     let offset = 0
     const lines = content.split('\n')
@@ -578,6 +686,9 @@ export class Watcher extends EventEmitter {
     let common = 0
     while (common < state.cursorLines.length && common < next.length && state.cursorLines[common] === next[common]) common++
     state.cursorLines = next
+    // What it read whole is what the follow (Windows) compares its next look with, so a change read here is not read whole
+    // again. A tail's second read costs only a stat.
+    state.seen = info
     state.offset = offset
     state.partial = []
     state.partialBytes = 0
@@ -596,6 +707,10 @@ export class Watcher extends EventEmitter {
       } satisfies LineEvent)
     }
   }
+}
+
+function sameLook(look: BigIntStats, seen: BigIntStats | undefined): boolean {
+  return seen !== undefined && look.size === seen.size && look.mtimeNs === seen.mtimeNs && look.ino === seen.ino && look.dev === seen.dev
 }
 
 function completeLines(content: string): string[] {
