@@ -2323,4 +2323,21 @@ describe('a question of Claude Code is one asking (#6153)', () => {
     expect(new Set([id(0), id(0), id(1), id(2), id(2), id(2, SECOND)]).size).toBe(4)
     expect(id(null)).not.toBe(id(null))
   })
+
+  // The turn's end lets go of the hook's words: read by the screen alone from then on, it is the question told (#6141).
+  it.each([
+    ['alone', LINE, [{ question: CACHE, options: FOUR }], 'Redis'],
+    ['the second of its call', tabbed(2, 'Which queue should it use?', ['Redis', 'SQS']), [{ question: CACHE, options: FOUR }, { question: 'Which queue should it use?', options: ['Redis', 'SQS'] }], 'SQS'],
+  ])('left open by a Stop, it stays told under its id, and an answer to it goes in: %s', async (_how, pane, hooks, choice) => {
+    const state: { pane: string; asking: string | null } = { pane, asking: FIRST }
+    const t = daemon(state, hooks)
+    await t.polls(3)
+    state.asking = null
+    t.watcher.linger('session', 'turn')
+    await t.polls(4)
+    expect(t.ids()).toHaveLength(1)
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    expect(await t.answer(t.ids()[0], choice)).toEqual({ result: { ok: true }, typed: 1 })
+    t.watcher.stopAll()
+  })
 })
