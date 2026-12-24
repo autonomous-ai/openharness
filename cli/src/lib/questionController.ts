@@ -1958,7 +1958,7 @@ export class QuestionWatcher {
     // As the screen has it, as preTurn is read: a hook's words joined to it are gone with its turn (endTurn).
     if (onScreen?.kind === 'question') this.shown.set(sessionId, fingerprintOf(onScreen))
     // This turn's dialog is on screen: its close is told as a question's (onQuestionGone), not as clear.
-    this.told.delete(sessionId)
+    const waits = this.told.delete(sessionId)
     // The question announced, its dialog moved but not its words: the same question, under the same id. Pushed
     // again only when nothing was seen since a reset or an unconfirmed miss, as a new dialog would be.
     const held = this.heldRequestId(sessionId, view)
@@ -1980,7 +1980,11 @@ export class QuestionWatcher {
       return
     }
     const asking = this.askingOf(sessionId, view)
-    if (asking === undefined) return
+    if (asking === undefined) {
+      // Not announced yet, it has no close to tell: the wait a hook said still ends as clear.
+      if (waits) this.told.add(sessionId)
+      return
+    }
     this.last.set(sessionId, fingerprint)
     const open = this.lastId.get(sessionId)
     const kept = asking === null && this.lastWords.get(sessionId) === `${APPROVAL_MISSED}${heldBy(view)}`
