@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readInlineScreen } from '../../testing/inlineScreen.js'
+import type { ScreenReader } from '../../lib/screenReader.js'
 import { screenFor } from '../../engines/screens.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { inspectCloseActivity, type AgentCloseRequest, type CloseAgentServiceDeps } from '../../lib/closeAgentService.js'
@@ -310,6 +311,40 @@ describe('closing agents no window shows', () => {
     it('says AGENT_CHANGED when the agent changed while it was counted', async () => {
       const { session, ask } = await inspecting('codex', ONE_LEFT, { backgroundCommands: vi.fn(async () => { session.sessionId = 'another'; return null }) })
       expect(await ask()).toEqual({ error: 'AGENT_CHANGED' })
+    })
+
+    describe('a turn that only waits', () => {
+      const TRAY = capture('agy', 'idle-background-1.6.3-110x32')
+      // What Antigravity's reader says of a tray with one command: busy by it alone.
+      const drawn: ScreenReader = async (session, screen) => ({ ...(await readInlineScreen(session, screen))!, background: 1, waits: true })
+      const waiting = (over: Partial<ClosingDeps> = {}) =>
+        inspecting('agy', TRAY, { readScreen: drawn, sessionTurnState: vi.fn(() => true), waits: vi.fn(() => true), ...over })
+
+      it('waits: working, with the count, from one capture', async () => {
+        const { deps, ask } = await waiting()
+        expect(await ask()).toEqual({ activity: 'working', background: { count: 1, waits: true } })
+        expect(deps.waits).toHaveBeenCalledWith('s1')
+        expect(deps.captureTerminal).toHaveBeenCalledTimes(1)
+      })
+
+      it('a turn at work: no field', async () => {
+        expect(await (await waiting({ waits: vi.fn(() => false) })).ask()).toEqual({ activity: 'working' })
+      })
+
+      it('waits, and its screen shows it woke: no field', async () => {
+        const { ask } = await waiting({ readScreen: async (session, screen) => ({ ...(await drawn(session, screen))!, waits: undefined }) })
+        expect(await ask()).toEqual({ activity: 'working' })
+      })
+
+      it('waits, and asks the person: no field', async () => {
+        expect(await (await waiting({ openQuestions: { has: vi.fn(() => true) } })).ask()).toEqual({ activity: 'needs_input' })
+      })
+
+      it('waits, one drawn: the clean-up skips it', async () => {
+        const { deps, ask } = await waiting()
+        expect(await ask({ mode: 'idle', background: 'refuse' })).toEqual({ error: 'SESSION_NOT_IDLE', activity: 'working' })
+        expect(deps.stopAgent).not.toHaveBeenCalled()
+      })
     })
   })
 
