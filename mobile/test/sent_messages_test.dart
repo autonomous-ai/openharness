@@ -2066,19 +2066,22 @@ void main() {
       expect(app.rows, ['fix the footer']);
     });
 
-    _run('a slash command: no row, and its line in Chat', (app) {
-      app.working = true;
-      final id = app.send('/compact');
-      app.after(3000);
-      expect(app.rows, isEmpty);
-      expect(app.chatLine, isNull);
-      app.hear(id, 'waiting', _words);
-      expect(app.rows, isEmpty);
-      expect(app.chatLine, (text: _words, error: false));
-      app.hear(id, 'sent');
-      expect(app.chatLine, isNull);
-      expect(app.kept, isEmpty);
-    });
+    // Claude Code writes a command for its shell down as `<bash-input>`, never as a line of the person's.
+    for (final command in ['/compact', '!git push']) {
+      _run('a command, $command: no row, and its line in Chat', (app) {
+        app.working = true;
+        final id = app.send(command);
+        app.after(3000);
+        expect(app.rows, isEmpty);
+        expect(app.chatLine, isNull);
+        app.hear(id, 'waiting', _words);
+        expect(app.rows, isEmpty);
+        expect(app.chatLine, (text: _words, error: false));
+        app.hear(id, 'sent');
+        expect(app.chatLine, isNull);
+        expect(app.kept, isEmpty);
+      });
+    }
 
     _run('an older computer: no row', (app) {
       app
