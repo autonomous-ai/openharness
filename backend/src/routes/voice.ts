@@ -119,7 +119,10 @@ function whileConnected<T>(raw: IncomingMessage, reading: Promise<T>): Promise<T
 export async function voiceRoutes(app: FastifyInstance): Promise<void> {
   // Registered inside this plugin's scope, not in server.ts: multipart parsing exists for this route and
   // nothing else, so no other endpoint's body handling changes by adding it.
-  await app.register(multipart, { limits: { fileSize: MAX_AUDIO_BYTES, files: 1 } })
+  // An upload is one part, the audio: every client sends the language in the query.
+  await app.register(multipart, { limits: { fileSize: MAX_AUDIO_BYTES, files: 1, fields: 0, parts: 1 } })
+  // What an answered upload still sends is read and dropped, so its connection serves the next request.
+  app.addHook('onResponse', async (req) => { req.raw.resume() })
 
   if (!sttFallback()) logger.info('stt fallback off: no JEV_OPENROUTER_API_KEY')
 

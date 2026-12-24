@@ -42,7 +42,7 @@ import { startEngineCpu } from './lib/engineCpu.js'
 import { startRelayStats } from './lib/relayStats.js'
 import { startPodRoutes } from './lib/hub.js'
 import { registerRouteLatency, startRouteLatency } from './lib/routeLatency.js'
-import { drainAllSockets, openSocketCount, RELEASE_UPGRADE_SLOT, type SlotSocket } from './lib/wsServer.js'
+import { drainAllSockets, keepErrorListener, openSocketCount, RELEASE_UPGRADE_SLOT, type SlotSocket } from './lib/wsServer.js'
 import { endpointOf, refusedUpgrade, startWsCounterLog, watchUpgrade } from './lib/wsAttribution.js'
 
 // Node ≥ 15 turns an unhandled rejection into a process exit. On a cluster worker that holds thousands of
@@ -77,6 +77,7 @@ const app = Fastify({
       handler(req, res)
     })
     server.on('upgrade', (req, socket, head) => {
+      keepErrorListener(socket)
       // Interactive low-latency channels (terminal PTY bytes, voice frames, control chat) — disable
       // Nagle's algorithm so small writes aren't held back up to ~40ms waiting to coalesce with more
       // data. Nothing in this codebase called setNoDelay() before, so every socket here defaulted to
