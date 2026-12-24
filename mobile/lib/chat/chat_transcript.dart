@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import 'teammate_message.dart';
 import 'tool_input.dart';
 
 /// One row of an agent's conversation as chat (`chat/chat_view.dart`).
@@ -52,6 +53,10 @@ class ChatItem extends ChatRow {
 
   final String? toolId;
   final String? tool;
+
+  /// A teammate's message, as the computer says (#6168): drawn on the left under its name, without its head. Null for
+  /// the person's own, and until the computer has said.
+  Teammate? teammate;
 
   /// A tool's end has arrived.
   bool toolDone = false;
@@ -145,9 +150,14 @@ class ChatConversation extends ChangeNotifier {
     this.saysStartTwice = false,
     this.isWorking,
     this.isBackground,
+    this.delivered,
   }) {
     _told = (inTurn, working);
   }
+
+  /// Asks the agent's computer which of the heads in its rows name messages Harness typed into it (#6168); none for a
+  /// chat nobody can ask that of, a guest's.
+  final Future<DeliveredAnswer> Function(List<String> ids)? delivered;
 
   /// Tells how many history events a page asks for — transcript records, not chat rows.
   static const pageSize = 80;
@@ -748,6 +758,7 @@ class ChatConversations {
     required this.reader,
     required this.isWorking,
     this.isBackground,
+    this.delivered,
   });
 
   static const maxOpen = 6;
@@ -761,6 +772,14 @@ class ChatConversations {
 
   /// Whether one's own agent holds its turn open for its commands alone: its chat then has the look of idle, and Stop.
   final bool Function(String machineId, String agentId)? isBackground;
+
+  /// Which heads in one's own agent's rows name messages Harness typed into it from a teammate (#6168).
+  final Future<DeliveredAnswer> Function(
+    String machineId,
+    String agentId,
+    List<String> ids,
+  )?
+  delivered;
 
   final Map<String, ChatConversation> _open = {};
 
