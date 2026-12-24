@@ -80,6 +80,7 @@ export function createQuestions({
     sendKey: keyTerminal,
     acquireControl: acquireTerminalControl,
     asking: askingOf,
+    openCall: openCallOf,
     // The watcher keeps a question's id while its words stay, so an answer is checked against that id too.
     // Read when an answer comes, by when the watcher exists.
     heldRequestId: (sessionId, view): string | undefined => questionWatcher.heldRequestId(sessionId, view),

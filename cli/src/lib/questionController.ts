@@ -268,6 +268,14 @@ export function questionRequestId(sessionId: string, view: QuestionView, asking?
   return `q_${requestMark(JSON.stringify([sessionId, asking, ...view.place === undefined ? [] : [view.place], fingerprintOf(view)]))}`
 }
 
+/** Whether the asking [before], told while [call] was open, is over by [now] (both `turn|last call settled`,
+ *  kit/turnAsking.ts): that call settled, or its turn ended. Another call that settled beside it moves the asking too, and
+ *  says neither. */
+export function askingOver(before: string, call: string | undefined, now: string): boolean {
+  const turn = before.slice(0, before.indexOf('|') + 1)
+  return !now.startsWith(turn) || (call !== undefined && now === `${turn}${call}`)
+}
+
 /**
  * The id a dialog the person answers in the terminal is announced under (#5479): its session and kind alone, so a
  * repaint never names it anew. No answer is checked against it: nothing is keyed into such a dialog.
@@ -372,6 +380,8 @@ export interface AskQuestionDeps {
   asking?: (sessionId: string) => string | null | undefined
   /** The id the watcher still holds for this session's question when `view` is that question (QuestionWatcher.heldRequestId). */
   heldRequestId?: (sessionId: string, view: QuestionView) => string | undefined
+  /** The call open in that asking (QuestionWatcherDeps.openCall). */
+  openCall?: (sessionId: string) => string | undefined
   /** The questions of this session's latest AskUserQuestion hook the watcher keeps (QuestionWatcher.hookQuestions). */
   hookQuestions?: (sessionId: string) => readonly HookQuestion[] | undefined
   /** A key of an answer went into the dialog, whatever came of it, by the same ids as onAnswered (QuestionWatcher.noteKeyed). */
@@ -559,7 +569,7 @@ export class AskQuestionController {
     const used = new Set<string>()
     const reviewedComplete = () => !reviewed || used.size === reviewed.expectedQuestions!.length
     let lastQuestion = ''
-    let lastAsked: { asking: string | null; place: number | null | undefined } | undefined
+    let lastAsked: { asking: string | null; call: string | undefined; place: number | null | undefined } | undefined
     let repeats = 0
     let blanks = 0
     let unattached = 0
@@ -620,11 +630,11 @@ export class AskQuestionController {
         continue
       }
       blanks = 0
-      const now = { asking: this.deps.asking?.(current.sessionId) ?? null, place: onScreen?.place }
-      // The same words, but known to be another asking than before our key, or another of its call's questions: the answer
-      // went in, and nothing more is typed. The watcher tells the one drawn now.
+      const now = { asking: this.deps.asking?.(current.sessionId) ?? null, call: this.deps.openCall?.(current.sessionId), place: onScreen?.place }
+      // The same words, but the asking our key went into is known to be over, or it is another of its call's questions: the
+      // answer went in, and nothing more is typed. The watcher tells the one drawn now.
       if (view.question === lastQuestion && !namedByWords(view)
-        && ((lastAsked?.asking && now.asking && now.asking !== lastAsked.asking) || (lastAsked?.place && now.place && now.place !== lastAsked.place))) {
+        && ((lastAsked?.asking && now.asking && askingOver(lastAsked.asking, lastAsked.call, now.asking)) || (lastAsked?.place && now.place && now.place !== lastAsked.place))) {
         return reviewedComplete() ? { ok: true } : STALE_CHANGED
       }
       // The same question still showing after we acted on it: give the TUI one more beat to repaint,
