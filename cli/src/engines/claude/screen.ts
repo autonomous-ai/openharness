@@ -39,7 +39,7 @@ function leadsWidth(capture: string, start: number): number {
 /** The first row of a heading its pane has no room for (2.1.358 at 43 cells, __fixtures__/permission-subagent-*): in two
  *  columns, `Bash        · from the general-purpose` over `command     agent`, or its kind whole and only the agent's name
  *  broken, `Edit file · from the general-purpose` over `agent` in the `·`'s column. */
-const BROKEN_RE = /^( \S.* )(· from the(?: \S+)?)$/
+const BROKEN_RE = /^( \S.*\S +)(· from the(?: \S+)?)$/
 
 /**
  * [drawn] with the heading over the row at [start] on one row, as a wider pane draws it, and the row under it blank; null
@@ -54,7 +54,7 @@ function oneRowHeading(drawn: string, start: number): string | null {
   const kind = `${first} ${rest}`.trim(), whose = `${broken[2]} ${next.slice(at)}`
   // Two blanks or more before the `·` are a column's, with the rest of the kind under it.
   if (broken[1].endsWith('  ') !== (rest !== '') || !next.slice(0, at).endsWith(' ') || !LEAD_HEADINGS.has(kind)
-    || !/^· from the \S+ agent$/.test(whose) || /^ {2,}\S/.test(lines[top + 3])) return null
+    || !/^· from the \S+ agent$/.test(whose) || /^ {2,}[^ ]/.test(lines[top + 3])) return null
   return drawn.split('\n').with(top + 1, ` ${kind} ${whose}`).with(top + 2, '').join('\n')
 }
 
