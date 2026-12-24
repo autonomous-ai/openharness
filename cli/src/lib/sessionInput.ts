@@ -1,7 +1,7 @@
 import type { ScreenReader } from './screenReader.js'
 import type { SubmissionReader } from './submissionReader.js'
 import { createHash } from 'crypto'
-import { composerHolds, composerShown, normalizedTerminalText, sentBehind, visibleTerminal } from '../engines/kit/submission.js'
+import { composerHolds, composerShown, draftShown, heldBefore, normalizedTerminalText, sentBehind, visibleTerminal } from '../engines/kit/submission.js'
 import { openclawBoxExactly, openclawBoxHolds, openclawClearKeys, readOpenclawScreen, type OpenclawBoxHidden, type OpenclawScreen } from '../engines/openclaw/contract.js'
 import { launchBound } from '../core/engines/sessionBinding.js'
 import { adaptSlashCommand } from './goalCommand.js'
@@ -191,8 +191,8 @@ export type MessageOutcome = 'started' | 'taken' | 'agent_gone' | 'runtime_gone'
 /** What a message became, as the app that sent it is told ([MessageReceipt.became]). */
 type Became = 'sent' | 'refused' | 'in_prompt' | 'unknown'
 export interface MessageReceipt {
-  /** What became of it, once, with the words the person is told. */
-  (outcome: MessageOutcome, words?: string): void
+  /** What became of it, once, with the words the person is told. [asked]: refused for the permission or question open there. */
+  (outcome: MessageOutcome, words?: string, asked?: true): void
   /** Why it waits: before its ending, again only for another reason. */
   waits?(words: string): void
   /** What became of it, for the app alone and at once, where its outcome says less or something else: `sent`, a follow-up of
@@ -331,6 +331,8 @@ interface InputState {
   firstTaskDropped: boolean
   /** The receipt of the person's message typed last, until it is settled ([settle]). */
   awaitingReceipt?: MessageReceipt
+  /** The pane as read right before that message's paste, when its box held a draft ([sentOver]). Let go with the receipt. */
+  awaitingOver?: string
   controlLocked: boolean
   /** Cancels still pressing their Ctrl-C: a message sent meanwhile waits for it, in `held` (`interrupting`). */
   cancelling: number
@@ -561,11 +563,11 @@ export class SessionInputController {
       else if (key !== undefined) this.ids.delete(key)
       return true
     }
-    return Object.assign((outcome: MessageOutcome, words?: string): void => {
+    return Object.assign((outcome: MessageOutcome, words?: string, asked?: true): void => {
       if (said) return
       said = true
       ends(outcome === 'started' || outcome === 'taken')
-      say(() => words === undefined ? receipt(outcome) : receipt(outcome, words))
+      say(() => words === undefined ? receipt(outcome) : asked ? receipt(outcome, words, asked) : receipt(outcome, words))
     }, {
       waits: (words: string): void => {
         if (told || words === message.waits) return
@@ -1011,6 +1013,7 @@ export class SessionInputController {
   private settle(state: InputState, outcome: MessageOutcome, words?: string, wentIn = false): void {
     const receipt = state.awaitingReceipt
     state.awaitingReceipt = undefined
+    state.awaitingOver = undefined
     if (this.commandSent(state, wentIn)) receipt?.became?.('sent')
     else if (outcome === 'not_submitted' || outcome === 'runtime_gone' || (outcome === 'taken' && state.ambiguousDispatch)) receipt?.became?.('unknown', NOT_CONFIRMED)
     receipt?.(outcome, words)
@@ -1346,15 +1349,23 @@ export class SessionInputController {
       const expected = state.awaitingFingerprint
       const content = state.awaitingContent!
       const receipt = state.awaitingReceipt
+      // With another typed ahead of it whose turn was not seen, that draft may have gone with that one.
+      const over = state.ahead.length ? undefined : state.awaitingOver
       state.awaitingReceipt = undefined
+      state.awaitingOver = undefined
       // One whose paste only may have gone in, or typed into an engine that takes none while a turn runs, may be nowhere.
       const ahead = session && this.typesWhileBusy(session.engine) && !state.ambiguousDispatch ? state.ahead : []
+      const behind = (sent: boolean): void => {
+        if (sent) receipt?.became?.('sent')
+        receipt?.('prompt_mismatch')
+      }
       const began = (typed: string | null): void => {
         if (typed === expected) { receipt?.('started'); return }
         console.warn(`[inject] ${sessionId.slice(0, 8)} observed a different terminal prompt while awaiting submit`)
         // Typed into the turn of the one ahead of it, or its box already held a picture or a draft, sent with it.
-        if ((typed !== null && ahead.includes(typed)) || sentBehind(userMessage, content)) receipt?.became?.('sent')
-        receipt?.('prompt_mismatch')
+        if ((typed !== null && ahead.includes(typed)) || sentBehind(userMessage, content)) behind(true)
+        else if (session && over !== undefined) void this.sentOver(session, over, userMessage, content).then(behind)
+        else behind(false)
       }
       if (engineReads && expected !== observedFingerprint && !ahead.includes(observedFingerprint)) void this.typedPrint(session, userMessage).then(began)
       else began(observedFingerprint)
@@ -1368,6 +1379,16 @@ export class SessionInputController {
     } else state.observedStart = userMessage
     state.ahead = []
     this.drainOne(sessionId, state)
+  }
+
+  /**
+   * Whether a turn's [prompt] is the message [sent] behind the draft its box held: [over], the pane as read right before the
+   * paste, shows exactly what stands before it (#6124). Proof enough for a short message, or one with no blank before it.
+   */
+  private async sentOver(session: RegisteredSession, over: string, prompt: string, sent: string): Promise<boolean> {
+    const draft = heldBefore(prompt, sent)
+    if (!draft || !draftShown(over, draft)) return false
+    return (await this.deps.submission.read(session, over, draft).catch(() => null))?.box === 'own'
   }
 
   /**
@@ -1894,8 +1915,8 @@ export class SessionInputController {
       console.warn(`[inject] ${sid(sessionId)} abort · agent no longer available`)
       this.deps.onError(sessionId, GONE)
     }
-    const refuse = (outcome: MessageOutcome, words: string): void => {
-      receipt?.(outcome, words)
+    const refuse = (outcome: MessageOutcome, words: string, asked?: true): void => {
+      receipt?.(outcome, words, asked)
       this.deps.onError(sessionId, words)
     }
     const valid = await this.deps.validateRuntime(session)
@@ -1959,7 +1980,7 @@ export class SessionInputController {
       const held = heldBack(delivery)
       if (held) {
         console.warn(`[inject] ${sid(sessionId)} not typed · engine=${session.engine} · ${held}`)
-        refuse('held', messageHoldText(session.engine, held))
+        refuse('held', messageHoldText(session.engine, held), held === 'permission_open' || held === 'question_open' || undefined)
         return
       }
       if (leftUnreadable(delivery)) {
@@ -1986,6 +2007,7 @@ export class SessionInputController {
     }
     this.keepAhead(state)
     state.awaitingReceipt = receipt
+    state.awaitingOver = receipt && typeof delivery !== 'boolean' && delivery.state === 'succeeded' ? delivery.over : undefined
     // Sent, whatever becomes of that turn. Its count still comes with its end ([settle]).
     if ((typeof delivery === 'boolean' || delivery.state === 'succeeded')
       && state.turnOpen && this.typesWhileBusy(session.engine)) receipt?.became?.('sent')

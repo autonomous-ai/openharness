@@ -59,6 +59,8 @@ export interface InputDeps {
   }
   /** The Wi-Fi device's service, wherever it runs (core/wifi.ts). */
   device: () => Pick<WifiFeed, 'delivery' | 'inputDispatched' | 'inputStatus' | 'agentGone'> | undefined
+  /** The question open on an agent now, by the id its `commander_question` carried (core/questions.ts); null with none known. */
+  openRequestId?: (agentId: string) => string | null
   /** The app (`send`) and the dial (`sendCommander`). */
   clients: { send(frame: Frame): void; sendCommander(frame: Frame): void }
   agentIdFor: (sessionId: string) => string
@@ -217,7 +219,8 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
     if (stopped() && result.dispatch === 'not_started') return terminalActionNotStarted(STOPPED_FIRST)
     if (enterWithheldReason(result)) left?.typed(launchBound(session, resolve(id)), text, { stopped: stopped() })
     if (asked && result.dispatch === 'executed') await pressNext(asked)
-    return result
+    // What the box held goes with the message: its turn begins with those words (lib/sessionInput.ts `sentOver`).
+    return result.state === 'succeeded' && policy && screen.pane.draft && capture !== null ? { ...result, over: capture } : result
   }
 }
 
@@ -496,8 +499,10 @@ export function createInput(deps: InputDeps) {
   /** Tells the apps what became of the message [messageId] sent to [target], where `onError` tells them why it did not go. */
   const told = (target: string, messageId: unknown): TellOutcome => {
     const id = resolve(target)?.agentId ?? target
-    return (state, words) => {
-      deps.clients.send({ type: 'message_outcome', agentId: deps.agentIdFor(id), dbSessionId: id, payload: { messageId, state, ...(words ? { message: words } : {}) } })
+    return (state, words, asked) => {
+      const open = asked && deps.openRequestId?.(id)
+      deps.clients.send({ type: 'message_outcome', agentId: deps.agentIdFor(id), dbSessionId: id,
+        payload: { messageId, state, ...(words ? { message: words } : {}), ...(asked ? { question: open ? { id: open } : {} } : {}) } })
     }
   }
   const messageRequest = createMessageRequest((id, content, receipt, seen) => submitAgent(id, content, undefined, receipt, seen), deps.typed, told)
@@ -507,8 +512,9 @@ export function createInput(deps: InputDeps) {
 /** What an app is told of its message (#6057): `refused`, nothing of it was typed; `in_prompt`, typed, and still in the agent's
  *  own prompt; `unknown`, typed, and not seen taken. */
 export type OutcomeState = 'sent' | 'refused' | 'in_prompt' | 'unknown' | 'cancelled'
-/** `waiting` ends nothing: why it waits, told before its ending. */
-export type TellOutcome = (state: OutcomeState | 'waiting', words?: string) => void
+/** `waiting` ends nothing: why it waits, told before its ending. [asked]: refused for an open permission or question, which the
+ *  app is told by its id (`question`), so that the line goes when that one closes (#6124). */
+export type TellOutcome = (state: OutcomeState | 'waiting', words?: string, asked?: true) => void
 
 /** Where the controller tells the app nothing else first ([MessageReceipt.became]). */
 const OUTCOME_STATES: Record<MessageOutcome, OutcomeState> = {
@@ -526,9 +532,9 @@ const MESSAGE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 export function outcomeReceipt(tell: TellOutcome, messageId: unknown, usage?: MessageReceipt): MessageReceipt | undefined {
   if (typeof messageId !== 'string' || !MESSAGE_ID.test(messageId)) return usage
   let told = false
-  return Object.assign((outcome: MessageOutcome, words?: string): void => {
+  return Object.assign((outcome: MessageOutcome, words?: string, asked?: true): void => {
     // A count that fails is its own loss. `invalid` never reached the controller, which has the words for the rest.
-    try { usage?.(outcome) } finally { if (!told) tell(OUTCOME_STATES[outcome], outcome === 'invalid' ? NOT_DELIVERED : words) }
+    try { usage?.(outcome) } finally { if (!told) tell(OUTCOME_STATES[outcome], outcome === 'invalid' ? NOT_DELIVERED : words, asked) }
   }, { id: messageId, waits: (words: string) => tell('waiting', words), became: (state: OutcomeState, words?: string) => { told = true; tell(state, words) } })
 }
 

@@ -1469,11 +1469,11 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       expect(first.told()).toEqual([['sent']])
       expect(first.counted).toEqual(['cancelled'])
       expect(r.t).toMatchObject({ box: 'from the app', sent: [], keys: ['C-c'] })
-      // The next is typed into the box as it stands, and goes with it. Codex's turn is of other words, so the app looks for its
-      // own; agy's begins while the message is still being written.
+      // The next is typed into the box as it stands, and goes with it: its turn is what the box was read to hold, then the
+      // message (#6124); agy's begins while the message is still being written.
       const next = await r.ask('what is wrong with this row?')
       expect(r.t.sent).toEqual(['from the appwhat is wrong with this row?'])
-      expect(next.told()).toEqual([[engine === 'agy' ? 'sent' : 'unknown']])
+      expect(next.told()).toEqual([['sent']])
       expect(r.said).toEqual(engine === 'codex' ? [messageStillWaitsText('codex')] : [])
       r.done()
     })
