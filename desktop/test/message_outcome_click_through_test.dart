@@ -404,8 +404,8 @@ class _Desk {
   }
 
   /// `a1` asks the person something, in the middle of its turn.
-  Future<void> asks() => event('commander_question', 'a1', {
-    'requestId': 'q1',
+  Future<void> asks([String id = 'q1']) => event('commander_question', 'a1', {
+    'requestId': id,
     'questions': [
       {
         'key': 'k',
@@ -415,8 +415,21 @@ class _Desk {
     ],
   });
 
-  Future<void> answered() =>
-      event('commander_question_close', 'a1', {'requestId': 'q1'});
+  Future<void> answered([String id = 'q1']) =>
+      event('commander_question_close', 'a1', {'requestId': id});
+
+  /// What the computer says as an app connects: every question still open on it.
+  Future<void> stillOpen(List<String> ids) =>
+      event('commander_questions_open', 'a1', {'requestIds': ids});
+
+  /// Refused while a question was open: [question] is what the computer says of it.
+  Future<void> refusedFor(_Json message, Object? question) =>
+      event('message_outcome', message['agentId'] as String, {
+        'messageId': message['messageId'],
+        'state': 'refused',
+        'message': _refusal,
+        'question': question,
+      });
 
   /// Types [text] and sends it: the message the computer got.
   Future<_Json> send(String text) async {
@@ -922,18 +935,202 @@ void main() {
     },
   );
 
-  testWidgets("a refused message's line stays through Enter and a turn's end", (
-    tester,
-  ) async {
-    final desk = _Desk(tester);
-    await desk.open();
-    await desk.outcome(await desk.send(_text), 'refused', _refusal);
-    await desk.enterInTerminal();
-    await desk.event('turn_ended', 'a1', const {});
-    desk.expectLine(_refusal);
-    expect(desk.box, _text);
-    expect(desk.computer.tails, isEmpty);
-    await desk.close();
+  testWidgets(
+    "a refused message's line that names no question stays through Enter, an answer and a turn's end",
+    (tester) async {
+      final desk = _Desk(tester);
+      await desk.open();
+      await desk.outcome(await desk.send(_text), 'refused', _refusal);
+      await desk.enterInTerminal();
+      await desk.asks();
+      await desk.answered();
+      await desk.stillOpen([]);
+      await desk.event('turn_ended', 'a1', const {});
+      desk.expectLine(_refusal);
+      expect(desk.box, _text);
+      expect(desk.computer.tails, isEmpty);
+      await desk.close();
+    },
+  );
+
+  group('refused for an open question', () {
+    /// No line, and the text still in the box, not sent: Enter sends it, once.
+    Future<void> onlyTheLineWent(_Desk desk, {int sent = 1}) async {
+      desk.expectNoLine();
+      expect(desk.box, _text);
+      expect(desk.sent, hasLength(sent));
+
+      await desk.wait(600);
+      await desk.enter();
+      await desk.enter();
+      expect(desk.sent, hasLength(sent + 1));
+      expect(desk.sent.last['content'], _text);
+      expect(desk.box, '');
+      await desk.outcome(desk.sent.last, 'sent');
+      desk.expectNoLine();
+      expect(desk.box, '');
+    }
+
+    testWidgets("its line goes with that one's answer, no other's", (
+      tester,
+    ) async {
+      final desk = _Desk(tester);
+      await desk.open();
+      await desk.asks();
+      await desk.refusedFor(await desk.send(_text), {'id': 'q1'});
+      await desk.answered('q0');
+      desk.expectLine(_refusal);
+      expect(desk.box, _text);
+
+      // It doesn't speak for the next one.
+      await desk.asks('q2');
+      desk.expectLine(_refusal);
+      await desk.answered();
+      await onlyTheLineWent(desk);
+      await desk.close();
+    });
+
+    testWidgets("its line goes at the turn's end too", (tester) async {
+      final desk = _Desk(tester);
+      await desk.open();
+      await desk.refusedFor(await desk.send(_text), {'id': 'q1'});
+      desk.expectLine(_refusal);
+      await desk.event('turn_ended', 'a1', const {});
+      await onlyTheLineWent(desk);
+      await desk.close();
+    });
+
+    testWidgets("one with no id: its line goes at the turn's end", (
+      tester,
+    ) async {
+      final desk = _Desk(tester);
+      await desk.open();
+      await desk.asks();
+      await desk.refusedFor(await desk.send(_text), const {});
+      await desk.answered();
+      await desk.stillOpen([]);
+      desk.expectLine(_refusal);
+      await desk.event('turn_ended', 'a1', const {});
+      await onlyTheLineWent(desk);
+      await desk.close();
+    });
+
+    for (final said in const [
+      null,
+      'q1',
+      ['q1'],
+      {'id': 1},
+      {'id': ''},
+    ]) {
+      testWidgets('one said as $said is none: its line stays', (tester) async {
+        final desk = _Desk(tester);
+        await desk.open();
+        await desk.asks();
+        await desk.refusedFor(await desk.send(_text), said);
+        await desk.answered();
+        await desk.event('turn_ended', 'a1', const {});
+        desk.expectLine(_refusal);
+        expect(desk.box, _text);
+        await desk.close();
+      });
+    }
+
+    testWidgets('answered while the app was away', (tester) async {
+      final desk = _Desk(tester);
+      await desk.open();
+      await desk.asks();
+      await desk.refusedFor(await desk.send(_text), {'id': 'q1'});
+      // Losing the computer answers nothing.
+      await desk.loseConnection();
+      desk.expectLine(_refusal);
+      await desk.reconnect();
+      await desk.asks();
+      await desk.stillOpen(['q0', 'q1']);
+      desk.expectLine(_refusal);
+      expect(desk.box, _text);
+
+      await desk.loseConnection();
+      await desk.reconnect();
+      await desk.asks('q2');
+      await desk.stillOpen(['q2']);
+      await onlyTheLineWent(desk);
+      await desk.close();
+    });
+
+    testWidgets('its answer heard first; asked again, the line stands', (
+      tester,
+    ) async {
+      final desk = _Desk(tester);
+      await desk.open();
+      await desk.asks();
+      final message = await desk.send(_text);
+      await desk.answered();
+      await desk.refusedFor(message, {'id': 'q1'});
+      desk.expectNoLine();
+      expect(desk.box, _text);
+
+      // A question with the same words has the same id.
+      await desk.wait(600);
+      await desk.enter();
+      await desk.asks();
+      await desk.refusedFor(desk.sent.last, {'id': 'q1'});
+      desk.expectLine(_refusal);
+      expect(desk.box, _text);
+      await desk.answered();
+      await onlyTheLineWent(desk, sent: 2);
+      await desk.close();
+    });
+
+    testWidgets("sent again and it can't go: the line is back only while the "
+        'question is open', (tester) async {
+      final desk = _Desk(tester);
+      await desk.open();
+      await desk.asks();
+      await desk.refusedFor(await desk.send(_text), {'id': 'q1'});
+
+      Future<void> cannotGo({required bool answered}) async {
+        await desk.wait(600);
+        final leaving = desk.leaving = Completer();
+        await desk.enter();
+        desk.expectNoLine();
+        expect(desk.box, '');
+        if (answered) await desk.answered();
+        desk.leaving = null;
+        leaving.complete(false);
+        await desk.settle();
+        expect(desk.box, _text);
+      }
+
+      await cannotGo(answered: false);
+      desk.expectLine(_refusal);
+      await cannotGo(answered: true);
+      desk.expectNoLine();
+      await cannotGo(answered: false);
+      await onlyTheLineWent(desk, sent: 4);
+      await desk.close();
+    });
+
+    testWidgets('a box this computer opened stays over the text', (
+      tester,
+    ) async {
+      final desk = _Desk(tester, local: true);
+      await desk.open(boxOpen: false);
+      await desk.asks();
+      expect(await desk.session.sendComposerText(_text), isTrue);
+      await desk.refusedFor(desk.sent.single, {'id': 'q1'});
+      desk.expectLine(_refusal);
+      await desk.answered();
+      expect(desk.keyboardInBox, isFalse);
+      desk.expectNoLine();
+      expect(desk.box, _text);
+
+      await desk.wait(600);
+      await desk.enter();
+      expect(desk.sent, hasLength(2));
+      expect(desk.sent.last['content'], _text);
+      expect(find.byType(TerminalComposer), findsNothing);
+      await desk.close();
+    });
   });
 
   testWidgets('stopped by the person: nothing', (tester) async {

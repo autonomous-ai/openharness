@@ -323,8 +323,8 @@ class _Phone {
   Future<void> turnEnds() => _event('a', 'turn_ended', const {});
 
   /// The agent asks the person something, in the middle of its turn.
-  Future<void> asks() => _event('a', 'commander_question', {
-    'requestId': 'q1',
+  Future<void> asks([String id = 'q1']) => _event('a', 'commander_question', {
+    'requestId': id,
     'questions': [
       {
         'key': 'k',
@@ -334,8 +334,20 @@ class _Phone {
     ],
   });
 
-  Future<void> answered() =>
-      _event('a', 'commander_question_close', {'requestId': 'q1'});
+  Future<void> answered([String id = 'q1']) =>
+      _event('a', 'commander_question_close', {'requestId': id});
+
+  /// What the computer says as an app connects: every question still open on it.
+  Future<void> stillOpen(List<String> ids) =>
+      _event('a', 'commander_questions_open', {'requestIds': ids});
+
+  /// The last message is refused while a question was open: [question] is what the computer says of it.
+  Future<void> refusedFor(Object? question) => _event('a', 'message_outcome', {
+    'messageId': messages.last['messageId'],
+    'state': 'refused',
+    'message': _refused,
+    'question': question,
+  });
 
   Future<void> showsChat(bool chat) async {
     await chatViewStore.setShowsChat('m', 'a', chat);
@@ -782,13 +794,16 @@ void main() {
     );
 
     testWidgets(
-      "a refused message's line stays through Enter and a turn's end",
+      "a refused message's line that names no question stays through Enter, an answer and a turn's end",
       (tester) async {
         final phone = await open(tester);
         await phone.send(_text);
         await phone.outcome('refused', words: _refused);
         await phone.showsChat(false);
         await phone.inTerminal(phone.keyboardReturn);
+        await phone.asks();
+        await phone.answered();
+        await phone.stillOpen([]);
         await phone.turnEnds();
         await phone.showsChat(true);
         expect(phone.said, [_refused]);
@@ -797,6 +812,164 @@ void main() {
         await phone.close();
       },
     );
+
+    group('refused for an open question', () {
+      /// No line, and the text still in the box, not sent: Send sends it, once.
+      Future<void> onlyTheLineWent(
+        WidgetTester tester,
+        _Phone phone, {
+        int sent = 1,
+      }) async {
+        expect(phone.said, isEmpty);
+        expect(phone.boxText, _text);
+        expect(phone.messages, hasLength(sent));
+
+        await tester.pump(const Duration(milliseconds: 600));
+        await phone.tapSend();
+        expect(phone.messages.last['content'], _text);
+        await phone.outcome('sent', message: sent);
+        expect(phone.said, isEmpty);
+        expect(phone.boxText, isEmpty);
+      }
+
+      testWidgets("its line goes with that one's answer, no other's", (
+        tester,
+      ) async {
+        final phone = await open(tester);
+        await phone.asks();
+        await phone.send(_text);
+        await phone.refusedFor({'id': 'q1'});
+        await phone.answered('q0');
+        expect(phone.said, [_refused]);
+        expect(phone.boxText, _text);
+
+        // It doesn't speak for the next one.
+        await phone.asks('q2');
+        expect(phone.said, [_refused]);
+        await phone.answered();
+        await onlyTheLineWent(tester, phone);
+        await phone.close();
+      });
+
+      testWidgets("its line goes at the turn's end too", (tester) async {
+        final phone = await open(tester);
+        await phone.send(_text);
+        await phone.refusedFor({'id': 'q1'});
+        expect(phone.said, [_refused]);
+        await phone.turnEnds();
+        await onlyTheLineWent(tester, phone);
+        await phone.close();
+      });
+
+      testWidgets("one with no id: its line goes at the turn's end", (
+        tester,
+      ) async {
+        final phone = await open(tester);
+        await phone.asks();
+        await phone.send(_text);
+        await phone.refusedFor(const {});
+        await phone.answered();
+        await phone.stillOpen([]);
+        expect(phone.said, [_refused]);
+        await phone.turnEnds();
+        await onlyTheLineWent(tester, phone);
+        await phone.close();
+      });
+
+      for (final said in const [
+        null,
+        'q1',
+        ['q1'],
+        {'id': 1},
+        {'id': ''},
+      ]) {
+        testWidgets('one said as $said is none: its line stays', (
+          tester,
+        ) async {
+          final phone = await open(tester);
+          await phone.asks();
+          await phone.send(_text);
+          await phone.refusedFor(said);
+          await phone.answered();
+          await phone.turnEnds();
+          expect(phone.said, [_refused]);
+          expect(phone.boxText, _text);
+          await phone.close();
+        });
+      }
+
+      testWidgets('answered while the phone was away', (tester) async {
+        final phone = await open(tester);
+        await phone.asks();
+        await phone.send(_text);
+        await phone.refusedFor({'id': 'q1'});
+        // Losing the computer answers nothing.
+        await phone.drop();
+        expect(phone.said, [_refused]);
+        await phone.reconnect();
+        await phone.asks();
+        await phone.stillOpen(['q0', 'q1']);
+        expect(phone.said, [_refused]);
+        expect(phone.boxText, _text);
+
+        await phone.dropAndReconnect();
+        await phone.asks('q2');
+        await phone.stillOpen(['q2']);
+        await onlyTheLineWent(tester, phone);
+        await phone.close();
+      });
+
+      testWidgets('its answer heard first; asked again, the line stands', (
+        tester,
+      ) async {
+        final phone = await open(tester);
+        await phone.asks();
+        await phone.send(_text);
+        await phone.answered();
+        await phone.refusedFor({'id': 'q1'});
+        expect(phone.said, isEmpty);
+        expect(phone.boxText, _text);
+
+        // A question with the same words has the same id.
+        await tester.pump(const Duration(milliseconds: 600));
+        await phone.tapSend();
+        await phone.asks();
+        await phone.refusedFor({'id': 'q1'});
+        expect(phone.said, [_refused]);
+        expect(phone.boxText, _text);
+        await phone.answered();
+        await onlyTheLineWent(tester, phone, sent: 2);
+        await phone.close();
+      });
+
+      testWidgets("sent again and it can't go: the line is back only while the "
+          'question is open', (tester) async {
+        final phone = await open(tester);
+        await phone.asks();
+        await phone.send(_text);
+        await phone.refusedFor({'id': 'q1'});
+
+        Future<void> cannotGo({required bool answered}) async {
+          await tester.pump(const Duration(milliseconds: 600));
+          final leaving = phone.leaving = Completer();
+          await phone.tapSend();
+          expect(phone.said, isEmpty);
+          if (answered) await phone.answered();
+          phone.leaving = null;
+          leaving.complete(false);
+          await frames(tester);
+          expect(phone.boxText, _text);
+        }
+
+        await cannotGo(answered: false);
+        expect(phone.said, [_refused]);
+        await cannotGo(answered: true);
+        expect(phone.said, isEmpty);
+        await cannotGo(answered: false);
+        await onlyTheLineWent(tester, phone, sent: 4);
+        await phone.close();
+      });
+    });
 
     testWidgets('stopped by the person: nothing', (tester) async {
       final phone = await open(tester);
