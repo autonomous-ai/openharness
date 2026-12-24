@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -225,6 +226,62 @@ void main() {
     await settle();
     expect(await store.read(), contains('"name":"renamed"'));
     expect(await store.read(), isNot(contains('background')));
+  });
+
+  test('a cache an older app wrote with the count is read and written back '
+      'without it', () async {
+    final counted = agentJson(
+      'a',
+      extra: {
+        'background': {'count': 1},
+      },
+    );
+    final machine = remoteMachine('m');
+    final document = jsonEncode({
+      'version': 1,
+      'machines': [
+        {
+          'machineId': 'm',
+          'authMode': 'remote',
+          'name': 'Mac',
+          'status': 'online',
+          'agents': [counted],
+        },
+      ],
+    });
+    final store = MemorySnapshotStore(document);
+    final launchStore = MemorySnapshotStore(document);
+    final cache = MachineCache(store: store, launchStore: launchStore);
+    Future<void> save() => cache.save(
+      [machine],
+      isOnline: (_) => true,
+      launchMachineId: 'm',
+    );
+    Future<void> expectNoCount() async {
+      for (final written in [await store.read(), await launchStore.read()]) {
+        expect(written, contains('"id":"a"'));
+        expect(written, isNot(contains('background')));
+      }
+    }
+
+    final launch = await cache.parseLaunch(
+      document,
+      machineId: 'm',
+      agentId: 'a',
+    );
+    expect(launch!.agents.single.background, isNull);
+    expect((await cache.read()).single.agents.single.background, isNull);
+    await save();
+    await expectNoCount();
+
+    cache.rememberAgents('m', [counted]);
+    await save();
+    await expectNoCount();
+
+    cache.rememberAgent('m', counted);
+    await save();
+    await expectNoCount();
+    expect(counted, contains('background'), reason: "the caller's own");
   });
 
   group('the summary', () {
