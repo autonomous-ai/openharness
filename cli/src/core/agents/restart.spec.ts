@@ -484,6 +484,23 @@ describe('restarting an agent', () => {
       return { ...run, respawn }
     }
 
+    /** The real swap order over a pane whose engine comes up. [fresh]: whether the evidence still holds, asked at each stage. */
+    const engineUp = async (fresh: (stage: 'respawn' | 'publication') => boolean) => {
+      let evidence = true
+      const native = { token: 'tok-1', current: () => evidence }
+      const actual = await vi.importActual<typeof import('../../lib/restartAgent.js')>('../../lib/restartAgent.js')
+      vi.mocked(restartAgent).mockImplementationOnce(actual.restartAgent)
+      const run = setup(agent(), {
+        native: (async () => ({ ok: true, launch: native })) as never,
+        relaunchOverrides: (async () => ({ ok: true, overrides: { native, env: {}, extraArgs: [], clearEnv: [] } })) as never,
+        paneSwapDeps: () => ({ holdOpen: async () => ({ ok: true }), terminate: async () => 'gone', respawn: async () => { evidence = fresh('respawn'); return { ok: true } },
+          waitForProcess: async () => newProcess, engineEnded: async () => false, buildArgv: () => ['claude'], log: () => {} }),
+      } as Partial<RestartDeps>)
+      const publish = vi.mocked(run.deps.registry.confirmLaunch).getMockImplementation()!
+      vi.mocked(run.deps.registry.confirmLaunch).mockImplementation(async (...args) => { evidence &&= fresh('publication'); return publish(...args) })
+      return run
+    }
+
     it('a restart of a conversation the guard held starts it again: the row held to start again, the held passes asked, success shown starting', async () => {
       const run = await guardHeldSwap(agent())
       const startsAgain = { state: 'held', service: 'native', nativeToken: 'tok-1', startsAgain: true, detail: 'Starting again.' }
@@ -548,6 +565,19 @@ describe('restarting an agent', () => {
           : { agentId: 'a1', launch: { state: 'held', nativeToken: 'tok-1', startsAgain: true } } })
         expect(run.deps.startAgain).toHaveBeenCalledTimes(ran === 'held' ? 1 : 0)
       } finally { rmSync(root, { recursive: true, force: true }) }
+    })
+
+    it.each(['respawn', 'publication'] as const)('an engine that came up is the row\'s, though its evidence went stale at the %s (#6146)', async (stage) => {
+      const run = await engineUp((at) => at !== stage)
+      expect(await run.restart('a1')).toMatchObject({ ok: true, resumed: true, session: { agentId: 'a1', processIdentity: newProcess } })
+      expect(run.deps.announceSession).toHaveBeenCalledOnce()
+    })
+
+    it('a Stop after the respawn answers changed, and the row learns no engine', async () => {
+      const run: Awaited<ReturnType<typeof engineUp>> = await engineUp((at) => { if (at === 'respawn') run.state.live = false; return true })
+      expect(await run.restart('a1')).toEqual(changed)
+      expect(run.deps.registry.confirmLaunch).not.toHaveBeenCalled()
+      expect(run.deps.announceSession).not.toHaveBeenCalled()
     })
 
     it('a held swap on stale evidence whose row changed owner marks nothing', async () => {

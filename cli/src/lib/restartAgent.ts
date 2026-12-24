@@ -96,9 +96,9 @@ export interface RelaunchArgvOptions { bypassPermission: boolean; resumeSessionI
 export interface RestartAgentDeps {
   /** False after Stop, replacement, or removal. Checked across every await. */
   isCurrent?: () => boolean
-  /** [isCurrent] without the launch's own evidence (`NativeLaunch.current`, its executable and hooks): all that is asked
-   *  from the respawn on. The guard in the new shell judges that evidence last, right before the engine, so an engine that
-   *  runs is this swap's, and so is the held shell ([heldShell]) of one it held. Left out: [isCurrent]. */
+  /** [isCurrent] without the launch's own evidence (`NativeLaunch.current`, its executable and hooks). The guard in the
+   *  new shell judges that evidence last, right before the engine: an engine that runs is this swap's while this holds,
+   *  and so is the held shell ([heldShell]) of one the guard held. Left out: [isCurrent]. */
   isOwned?: () => boolean
   /** Re-arm `remain-on-exit` before anything is killed — see `tmuxBackend.ts`'s `holdOpen` (the pty host's
    *  `holdOpen` is the same keep). Without this, tmux tears the pane (and, being its only pane, the whole
@@ -244,8 +244,8 @@ export async function restartAgent(
   // when LAUNCH_RESUME_FLAG has no entry for the engine), so `resumed` still degrades correctly.
   let resumed = !!resumeSessionId
   let identity = await spawnAndWait(resumed)
-  // The new engine writes to its own settings as it starts: asked for the evidence here, a restart that had worked
-  // answered "changed", and discovery opened the engine as another agent (#6146).
+  // An engine that starts writes to its own settings: asked for the evidence, a restart that had worked answered "changed",
+  // and discovery opened the engine as another agent (#6146).
   if (!owned()) return changed
   // Only over an engine that ended: one that refused its resume. One still coming up in a long conversation is waited
   // for by its row. And a second launch, so its evidence is asked again: stale, nothing more is started either.
@@ -261,6 +261,8 @@ export async function restartAgent(
   }
   const failed = `${session.engine} did not come back up after restart`
   if (!owned()) return changed
+  // Only the owner was asked: the guard holds a launch whose evidence went stale after its respawn (the executable replaced
+  // as the shell started), and asked `isCurrent`, the hold was never marked (e2e/heldLaunchRecovery.e2e.ts, 2026-11-25).
   if (identity === 'held') return { ok: false, held: true, detail: failed }
   if (!identity) return { ok: false, detail: failed }
   return { ok: true, processIdentity: identity, resumed }

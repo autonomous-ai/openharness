@@ -192,6 +192,7 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
       expect(reply).toMatchObject({ ok: true })
       await passes(reconciler)
       onlyAgent()
+      expect(store.list()).toEqual([])
     })
 
     it.each(['running, its process unreadable', 'still starting'] as const)('keeps the agent when its look for the engine runs out: %s', async found => {
