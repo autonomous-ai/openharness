@@ -209,7 +209,12 @@ export function startBackground(core: CoreApi, {
       turned(a, 'work')
       working(a, began)
     }),
-    ended: (id) => about([id], (a) => turned(a, 'rest', LOOK_AFTER_MS)),
+    // A turn's start is told at its first beat, 5 s in, so of a shorter one only the end is: a look meanwhile counted what
+    // that turn ran itself.
+    ended: (id) => about([id], (a) => {
+      turned(a, 'rest', LOOK_AFTER_MS)
+      show(a, null)
+    }),
     // Or it was asked something, and goes on: the list says which.
     rests: (id) => about([id], (a) => turned(a, null, 0)),
     caughtUp: (ids) => about(ids, (a) => {
