@@ -418,6 +418,23 @@ void main() {
       await phone.close();
     });
 
+    // The computer's Harness is from before it told so live.
+    testWidgets('in the middle of the turn, untold: once the turn is over', (
+      tester,
+    ) async {
+      final phone = await openWithOneQueued(tester);
+      phone.computer.has(_text, phone.now);
+      await tester.pump(const Duration(seconds: 10));
+      phone.waits();
+      await phone.turnEnds();
+      phone.waits();
+      await tester.pump(const Duration(seconds: 31));
+      await frames(tester);
+      phone.isRead();
+      expect(phone.kept, isEmpty);
+      await phone.close();
+    });
+
     testWidgets('after Stop, with no "Stopped after" over it', (tester) async {
       final phone = await openWithOneQueued(tester);
       await phone.turnEnds(stopped: true);
