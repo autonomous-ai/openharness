@@ -1625,19 +1625,47 @@ void main() {
       await phone.shutDown(tester);
     });
 
-    testWidgets('one that went late leaves what was typed since, and who types '
-        'it', (tester) async {
-      final (phone, glass) = await openShared(tester);
-      await glass.write('ship it');
-      await glass.tapSend();
-      await tester.enterText(_box, 'ship it and the next one');
-      await tester.pump();
-      send(phone).answer.complete({'requestId': 'r2', 'ok': true});
-      await frames(tester);
-      expect(glass.typed, 'ship it and the next one');
-      expect(glass.holder, _Holder.messageBox);
-      await phone.shutDown(tester);
-    });
+    for (final (what, :typed, :caret, :left, :caretLeft) in [
+      (
+        'goes from before what was typed on',
+        typed: 'ship it and the next one',
+        caret: 'ship it and'.length,
+        left: 'and the next one',
+        caretLeft: 'and'.length,
+      ),
+      (
+        'takes a caret in it to the start of what was typed on',
+        typed: 'ship it\n\nand the next one',
+        caret: 'ship'.length,
+        left: 'and the next one',
+        caretLeft: 0,
+      ),
+      (
+        'leaves anything else that was typed since',
+        typed: 'the next one, then ship it',
+        caret: 'the next'.length,
+        left: 'the next one, then ship it',
+        caretLeft: 'the next'.length,
+      ),
+    ]) {
+      testWidgets('one that went late $what, and leaves who types it', (
+        tester,
+      ) async {
+        final (phone, glass) = await openShared(tester);
+        await glass.write('ship it');
+        await glass.tapSend();
+        await tester.enterText(_box, typed);
+        final field = tester.widget<EditableText>(_box).controller;
+        field.selection = TextSelection.collapsed(offset: caret);
+        await tester.pump();
+        send(phone).answer.complete({'requestId': 'r2', 'ok': true});
+        await frames(tester);
+        expect(glass.typed, left);
+        expect(field.selection, TextSelection.collapsed(offset: caretLeft));
+        expect(glass.holder, _Holder.messageBox);
+        await phone.shutDown(tester);
+      });
+    }
 
     testWidgets(
       'a take carried over from another agent goes as it opens: no mic '
