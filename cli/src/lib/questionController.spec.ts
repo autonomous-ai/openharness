@@ -1961,22 +1961,53 @@ describe('an approval is one asking', () => {
     t.watcher.stopAll()
   })
 
-  // Claude Code's view scrolled up over it (#6144): the line there is told by itself only at a watch's first read, which a
-  // read that told nothing yet is not. Else nobody is told until the view is back at the bottom.
-  it.each<[string, (t: ReturnType<typeof watching>) => Promise<void>]>([
+  // Claude Code's view scrolled up over it (#6144): the line there is told only where a wait is known, and an approval read
+  // and not told yet is one. Else nobody is told until the view is back at the bottom.
+  it.each<[string, (t: ReturnType<typeof watching>) => Promise<void>, ((t: ReturnType<typeof watching>) => Promise<void>)?]>([
     ['at the watch\'s first read', async () => {}],
     ['at a later one, its hook\'s wait said', async (t) => { t.state.view = null; await t.polls(); t.watcher.awaitDialog('session'); t.state.view = approval }],
-  ])('scrolled away from while it waited for its transcript just after a start, the scrolled view is told: drawn %s', async (_when, before) => {
+    ['at a later one, no hook heard', async (t) => { t.state.view = null; await t.polls(); t.state.view = approval }],
+    ['at the first, then missed by one read', async () => {}, async (t) => { t.state.view = null; await t.polls() }],
+  ])('scrolled away from while it waited for its transcript just after a start, the scrolled view is told: drawn %s', async (_when, before, after) => {
     const t = watching()
     t.state.asking = undefined
     await before(t)
     await t.polls()
+    await after?.(t)
     Object.assign(t.state, { view: null, dialog: 'scrolled' })
     await t.polls(3)
     expect(t.onDialog.mock.calls).toEqual([['session', dialogRequestId('session', 'scrolled'), 'scrolled']])
     Object.assign(t.state, { asking: FIRST, view: approval, dialog: null })
     await t.polls(2)
     expect(t.ids()).toEqual([questionRequestId('session', approval, FIRST)])
+    t.watcher.stopAll()
+  })
+
+  it('told as the scrolled view, seen at the bottom before its transcript came and scrolled up again, it is told once so', async () => {
+    const t = watching(null)
+    Object.assign(t.state, { asking: undefined, view: null, dialog: 'scrolled' })
+    await t.polls()
+    Object.assign(t.state, { view: approval, dialog: null })
+    await t.polls()
+    Object.assign(t.state, { view: null, dialog: 'scrolled' })
+    await t.polls(2)
+    expect(t.onDialog).toHaveBeenCalledOnce()
+    // A device that joins is told what is open again, as ever.
+    t.watcher.reset()
+    await t.polls(2)
+    expect(t.onDialog).toHaveBeenCalledTimes(2)
+    t.watcher.stopAll()
+  })
+
+  it('answered before its transcript came, its wait ends as clear and is not counted as one whose ask was not read', async () => {
+    const t = watching(null)
+    t.state.asking = undefined
+    t.watcher.awaitDialog('session')
+    await t.polls()
+    t.state.view = null
+    await t.polls(2)
+    expect(t.onClear).toHaveBeenCalledOnce()
+    expect(vi.mocked(console.log).mock.calls.flat().filter((line) => String(line).includes('no ask read'))).toEqual([])
     t.watcher.stopAll()
   })
 
