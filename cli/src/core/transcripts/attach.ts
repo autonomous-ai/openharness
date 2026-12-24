@@ -406,13 +406,14 @@ export function createAttach({
     }
     // An earlier attach of this transcript read it to here and installed no tail (`supersededReads`): history ends
     // there, and what was written since is the tail's. One kept for another file is a conversation that moved on; the
-    // same file named another way is not (#6088). Looking that up is this attach's one look: its hold makes none.
+    // same file named another way is not (#6088). That look is not the attach's one look (`AttachLook`), which is its
+    // hold's: the remembered read is another spelling than the tail's, and taking it for the hold's let the hold make
+    // none, so the tail was started anew at the remembered read and what it had delivered since was delivered again.
     const look: AttachLook = { looked: false }
     const remembered = supersededReads.get(session.sessionId)
-    if (remembered && remembered.transcriptPath !== session.transcriptPath) {
-      look.looked = !!session.transcriptPath
-      if (!look.looked || !await sameTranscript(remembered.transcriptPath, session.transcriptPath!,
-        line => console.warn(`[agent] ${sid(session.agentId)} ${line}`))) supersededReads.delete(session.sessionId)
+    if (remembered && remembered.transcriptPath !== session.transcriptPath && (!session.transcriptPath
+      || !await sameTranscript(remembered.transcriptPath, session.transcriptPath, line => console.warn(`[agent] ${sid(session.agentId)} ${line}`)))) {
+      supersededReads.delete(session.sessionId)
     }
     const unreadFrom = supersededReads.get(session.sessionId)?.offset
     // A surviving shell can leave its old tail installed. Its cursor is the old engine's delivery

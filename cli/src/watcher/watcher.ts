@@ -112,8 +112,9 @@ export interface LookLines { info(line: string): void; warn(line: string): void 
 
 /** One attach of a session's transcript (core/transcripts/attach.ts), which looks at the disk once at most: two looks could
  *  answer otherwise, and a tail kept by the second at its own position would deliver again what the attach read after the
- *  first found none (#6088). `looked` is set by the look it made: its remembered read's, or its hold's. Its hold names the
- *  tail as its row does now (`named`); a hold with none, the Codex resume repair's by the path it located, names nothing. */
+ *  first found none (#6088). `looked` is set by its hold's look: the look at a read it remembered is not this one. Its
+ *  hold names the tail as its row does now (`named`); a hold with none, the Codex resume repair's by the path it located,
+ *  names nothing. */
 export interface AttachLook { looked: boolean }
 
 /** Whether [path] names, another way, the file a session's tail reads at [at]: one look (`sameTranscript`), none for an
