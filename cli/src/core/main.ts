@@ -125,6 +125,8 @@ import type { AgentDshContext } from '../lib/agentFrame.js'
 import type { AgentGridTarget, GridAnnotation } from '../lib/gridAnnotation.js'
 import { confirmHomes, sessionCodexHome } from '../lib/engineHomes.js'
 import { sessionStoreContracts } from '../engines/sessionStoreContracts.js'
+import { paneServers } from '../lib/paneServers.js'
+import type { TerminalRuntimeRef } from '../lib/terminalTypes.js'
 import { argvTokens, processRows } from '../lib/processTable.js'
 import { defaultTerminalBackends } from '../config/terminalConfig.js'
 import { prepareTerminalBackends, TerminalBackendCoordinator } from '../lib/terminalBackendCoordinator.js'
@@ -690,7 +692,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const terminals = new TerminalBackendCoordinator(
     terminalBackends,
     terminalConfig.backends,
-    { onWrite: () => discoveryActivity() },
+    { onWrite: () => discoveryActivity(), look: (): Promise<unknown> => agentReconciler.look() },
   )
   const recoverBackend = createTerminalBackendRecovery({
     backend: configuredTmux,
@@ -1317,6 +1319,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     moveGate,
   })
   backend.setTerminalStreamManager(terminalStreams)
+  /** An agent's open windows, opened again on [runtime] or ended. */
+  const retargetWindows = async (agentId: string, runtime: TerminalRuntimeRef): Promise<void> => {
+    await Promise.all([terminalStreams.retarget(agentId, runtime), terminalWatch.retarget(agentId, runtime)])
+  }
+  paneServers.onMoved = (agentId, runtime) => { void retargetWindows(agentId, runtime) }
   // An agent browser's screen, to the panels open on it, on the terminals' transport. The stream is the agent browser's
   // (services/agentBrowser/streams.ts): the core passes its frames on, decides who may open one, and holds each to the
   // connection that opened it (core/browserStreams.ts).
@@ -3197,7 +3204,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       registry, terminals, createBackend: () => createBackend,
       restore: restoreOn, buildLaunch: restoreLaunch, paneSwapDeps,
       // Every stream open to the agent follows it: the windows' and phones', and Share viewers'.
-      retarget: async (agentId, runtime) => { await Promise.all([terminalStreams.retarget(agentId, runtime), terminalWatch.retarget(agentId, runtime)]) },
+      retarget: retargetWindows,
       gate: moveGate,
       // What the mover picked the agent for, asked again up to the old engine's stop: still idle, quiet, unwatched.
       eligible: (agentId) => {

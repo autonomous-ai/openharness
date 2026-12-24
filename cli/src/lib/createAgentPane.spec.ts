@@ -71,6 +71,24 @@ describe('createAndRegisterPane', () => {
     expect(tmuxBackend.kill).not.toHaveBeenCalled()
   })
 
+  // The next tmux server numbers its panes from %0 again: a window opens on the one its pane was made on.
+  it('remembers the server the pane was made on, for its agent alone', async () => {
+    const { registry } = await loadRegistryModule()
+    const { paneServers } = await import('./paneServers.js')
+    const { createAndRegisterPane: create } = await import('./createAgentPane.js')
+    registry.load()
+    const made = async (server?: string) => {
+      const result = await create({ tmuxBackend: fakeTmux([{ ...succeeded('%1'), ...(server ? { server } : {}) } as TerminalCreateResult<TmuxRuntimeRef>]),
+        registry, engine: 'claude', cwd: '/tmp/demo', sessionLabel: 'harness-claude-1', argv: () => ['claude'], maxAttempts: 1 })
+      return result.ok ? result.pending.agentId : null
+    }
+    const first = await made('10:1')
+    expect(paneServers.of(first!, { backend: 'tmux', paneId: '%1' })).toBe('10:1')
+    // The number is still the first agent's: no agent is made on it, and the first keeps its own server.
+    expect(await made('20:2')).toBeNull()
+    expect(paneServers.of(first!, { backend: 'tmux', paneId: '%1' })).toBe('10:1')
+  })
+
   it('starts an explicit-argv terminal in its folder without evaluating its arguments', async () => {
     const { registry } = await loadRegistryModule()
     registry.load()

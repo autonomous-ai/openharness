@@ -51,7 +51,7 @@ describe('the tmux panes with no tmux server', () => {
     // A server starts (this daemon's first agent, or the person's own tmux): its socket is there at once.
     server = '%1|42:4242|harness-claude-1|/work|owner\n'
     writeFileSync(socket, '')
-    expect(await listTmuxPanes('owner')).toEqual({ ok: true, panes: [expect.objectContaining({ tmuxPane: '%1', rootPid: 42 })], server: 4242 })
+    expect(await listTmuxPanes('owner')).toEqual({ ok: true, panes: [expect.objectContaining({ tmuxPane: '%1', rootPid: 42 })], server: '4242' })
     expect(listings()).toBe(2)
   })
 
