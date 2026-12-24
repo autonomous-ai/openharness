@@ -33,6 +33,34 @@ class ChatItem {
 
   /// The conversation went on past it. Without its end too, how it went is not known.
   bool toolOver = false;
+
+  /// A live event said this message. One read from a page may still be told live: the page can be ahead.
+  bool _heard = false;
+}
+
+/// The marks Claude Code puts around a paste, as `asSaid` takes them (cli/src/agentClient/model.ts): one on a line of its
+/// own goes with its line, one inside a line leaves a space.
+const _pasteTag = r'<\/?pasted_content\b[^>]*>';
+final _pasteLine = RegExp(
+  '^[^\\S\\n]*$_pasteTag[^\\S\\n]*\\n?',
+  multiLine: true,
+);
+final _pasteInline = RegExp('[^\\S\\n]*$_pasteTag[^\\S\\n]*');
+final _blankLines = RegExp(r'\n{3,}');
+
+/// What Claude Code writes as the person's line when a turn is stopped (`INTERRUPT_MARKER`,
+/// cli/src/engines/claude/normalize.ts).
+final _interrupted = RegExp(r'^\[Request interrupted by user[^\]]*\]$');
+
+/// The person's words in [content], or null when it holds none of theirs.
+String? _said(Object? content) {
+  if (content is! String) return null;
+  final text = content
+      .replaceAll(_pasteLine, '')
+      .replaceAll(_pasteInline, ' ')
+      .replaceAll(_blankLines, '\n\n')
+      .trim();
+  return text.isEmpty || _interrupted.hasMatch(text) ? null : text;
 }
 
 /// Where a conversation's first read stands. [unavailable]: the machine cannot give this chat at all (a shared
@@ -80,8 +108,9 @@ class ChatConversation extends ChangeNotifier {
   /// The most rows kept: older ones go when more arrive, as a terminal's scrollback does.
   static const maxItems = 1500;
 
-  /// Reads a page of this conversation's history.
-  final ChatHistoryReader read;
+  /// Reads a page of this conversation's history. A chat begun with no session is given its session's reader once there
+  /// is one ([ChatConversations.open]).
+  ChatHistoryReader read;
 
   /// The engine sends its answer in pieces (OpenCode, Kilo) rather than a block at a time.
   final bool streamsText;
@@ -127,19 +156,30 @@ class ChatConversation extends ChangeNotifier {
 
   bool _disposed = false;
 
+  /// The row the last turn's start said: a `user_message` right after it, in the same words, is that row.
+  ChatItem? _started;
+
+  /// [open]'s read and those of [readAgain], one after another.
+  Future<void> _reads = Future.value();
+
   /// Moves on at each [forget] and each read of the newest page: a read that went out before it lands nowhere.
   int _generation = 0;
 
   /// Reads the newest page, once; a failed read can be asked again.
   Future<void> open() async {
     if (load == ChatLoad.loading || load == ChatLoad.loaded) return;
-    await readNewest();
+    await (_reads = readNewest());
   }
+
+  /// Reads the newest page of a loaded chat once more, after any read under way. Failed, the chat stays as it was.
+  Future<void> readAgain() => _reads = _reads.then((_) async {
+    if (load == ChatLoad.loaded) await readNewest(keepOnFailure: true);
+  });
 
   /// Reads the newest page, whatever was read before: the rows held stay until it lands, and it replaces them. A
   /// shared agent's chat asks it at each open of its window, whose observer follows it only from a read of its own
   /// and knows only the cursors it handed out. A row that is the same message stays the row it was ([_keepRows]).
-  Future<void> readNewest() async {
+  Future<void> readNewest({bool keepOnFailure = false}) async {
     final generation = ++_generation;
     // A page before an older cursor lands nowhere: this one brings its own.
     loadingOlder = false;
@@ -177,9 +217,18 @@ class ChatConversation extends ChangeNotifier {
       }
     } catch (error) {
       if (_disposed || generation != _generation) return;
+      final held = _held ?? const [];
       _held = null;
-      load = error is ChatUnavailable ? ChatLoad.unavailable : ChatLoad.failed;
-      updateOn = error is ChatUnavailable ? error.computer : null;
+      if (keepOnFailure) {
+        for (final (type, payload) in held) {
+          _apply(type, payload, live: true);
+        }
+      } else {
+        load = error is ChatUnavailable
+            ? ChatLoad.unavailable
+            : ChatLoad.failed;
+        updateOn = error is ChatUnavailable ? error.computer : null;
+      }
     }
     _trim();
     _changed();
@@ -272,6 +321,7 @@ class ChatConversation extends ChangeNotifier {
   void forget() {
     _generation++;
     items.clear();
+    _started = null;
     hasMore = false;
     _oldestCursor = null;
     loadingOlder = false;
@@ -377,9 +427,10 @@ class ChatConversation extends ChangeNotifier {
     }
     switch (type) {
       case 'turn_started':
-        _addUser(payload['userMessage']);
       case 'user_message':
-        _addUser(payload['content']);
+        _addUser(type, payload, live: live);
+      case 'turn_ended':
+        _started = null;
       case 'text_delta':
         final content = payload['content'];
         if (content is! String || content.isEmpty) return;
@@ -417,28 +468,55 @@ class ChatConversation extends ChangeNotifier {
     }
   }
 
-  /// A request is said twice live — `turn_started` carries it, and `user_message` follows — and
-  /// drawn once.
-  void _addUser(Object? content) {
-    if (content is! String || content.trim().isEmpty) return;
-    for (var i = items.length - 1; i >= 0; i--) {
-      final item = items[i];
-      if (item.role != ChatRole.user) continue;
-      if (item.text.trim() == content.trim() && i >= items.length - 1) return;
-      break;
-    }
-    items.add(ChatItem.user(content));
+  /// Adds the person's line, unless the newest row is that very line, said again:
+  /// - `user_message` right after the `turn_started` that carried it (agy and Copilot say both);
+  /// - the start of a turn the computer picked back up (`replay`);
+  /// - a line the page read already held, told live for the first time.
+  ///
+  /// Any other line in the same words is another message.
+  void _addUser(
+    String type,
+    Map<String, dynamic> payload, {
+    required bool live,
+  }) {
+    final starts = type == 'turn_started';
+    final text = _said(payload[starts ? 'userMessage' : 'content']);
+    if (text == null) return;
+    final last = items.lastOrNull;
+    final again =
+        last != null &&
+        last.role == ChatRole.user &&
+        last.text == text &&
+        ((starts ? payload['replay'] == true : identical(last, _started)) ||
+            (live && !last._heard));
+    final row = again ? last : ChatItem.user(text);
+    if (!again) items.add(row);
+    if (live) row._heard = true;
+    _started = starts ? row : null;
   }
 
-  /// Whether a live event held during the first read is already in what the read returned.
+  /// Whether a live event held during a read is already in what the read returned. A line of the person's is then told.
   bool _alreadyAtTail(String type, Map<String, dynamic> payload) {
     final tail = items.length > 12 ? items.sublist(items.length - 12) : items;
     switch (type) {
       case 'turn_started':
       case 'user_message':
-        final text = (payload['userMessage'] ?? payload['content']);
-        return text is String &&
-            tail.any((i) => i.role == ChatRole.user && i.text == text);
+        final starts = type == 'turn_started';
+        final text = _said(payload[starts ? 'userMessage' : 'content']);
+        final same = tail.where(
+          (i) => i.role == ChatRole.user && i.text == text,
+        );
+        if (same.isEmpty) return false;
+        if (!starts && same.contains(_started)) {
+          _started = null;
+          return true;
+        }
+        // Each row is one line's: with every one of them told, this is another message.
+        final row = same.where((i) => !i._heard).lastOrNull;
+        if (row == null) return payload['replay'] == true;
+        row._heard = true;
+        _started = starts ? row : null;
+        return true;
       case 'text_delta':
         final text = payload['content'];
         return text is String &&
@@ -545,9 +623,11 @@ class ChatConversations {
     final key = _key(machineId, agentId, sessionId ?? '');
     // Asked on every build of the page showing it: only a conversation not yet held reads anything.
     // A failed read is asked again from its Retry, never by a rebuild.
-    final held =
-        _open.remove(key) ??
-        (sessionId == null ? null : _open.remove(_key(machineId, agentId, '')));
+    var held = _open.remove(key);
+    if (held == null && sessionId != null) {
+      held = _open.remove(_key(machineId, agentId, ''));
+      held?.read = reader(machineId, sessionId);
+    }
     final conversation =
         held ??
         ChatConversation(
@@ -570,6 +650,16 @@ class ChatConversations {
     }
     unawaited(conversation.open());
     return conversation;
+  }
+
+  /// Reads the newest page of [agentId]'s loaded chats once more: done when they have it, or their read failed.
+  Future<void> readAgain(String machineId, String agentId) async {
+    final agent = _key(machineId, agentId, '');
+    await Future.wait([
+      for (final MapEntry(:key, value: conversation) in _open.entries)
+        // An agent with no session yet has nothing to read.
+        if (key.startsWith(agent) && key != agent) conversation.readAgain(),
+    ]);
   }
 
   /// [isWorking] or [isBackground] may answer otherwise now: only a chat one does for is drawn again.
