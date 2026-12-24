@@ -123,11 +123,7 @@ class _Glass extends ChatGlass {
 
 /// The phone's own page over agents `a` and `b` of the computer `m`.
 class _Phone extends _Glass {
-  _Phone(
-    super.tester, {
-    required List<Map<String, dynamic>> events,
-    this.engine = 'claude',
-  }) {
+  _Phone(super.tester, {required this.events, this.engine = 'claude'}) {
     conn = EdgeConn(
       {
         'agents_list': {
@@ -152,6 +148,8 @@ class _Phone extends _Glass {
     app.syncClock = tester.binding.clock.now;
   }
 
+  /// The conversation, as the computer gives it when it is read.
+  List<Map<String, dynamic>> events;
   final String engine;
   late final EdgeConn conn;
   late final AppNotifier app;
@@ -530,6 +528,27 @@ void main() {
     await tester.drag(toolLine, const Offset(0, 40));
     await frames(tester);
     expect(selected(), hasLength(1));
+    await phone.close();
+  }, variant: phoneSystems);
+
+  testWidgets('selected words whose row leaves the chat do not give it back', (
+    tester,
+  ) async {
+    final phone = await open(tester, events: linked);
+    await phone.write('half a tho');
+    await tester.longPress(find.text('some words of mine'));
+    await tester.pump();
+    await phone.keyboardFalls();
+    phone.events = chatRows(3, 'later');
+    final chat = tester
+        .widget<ChatTranscriptView>(find.byType(ChatTranscriptView))
+        .conversation;
+    await chat.readNewest();
+    await frames(tester);
+    expect(find.text('some words of mine'), findsNothing);
+    expect(phone.holder, _Holder.nobody);
+    expect(phone.typed, 'half a tho');
+    await phone.openKeyboard();
     await phone.close();
   }, variant: phoneSystems);
 
