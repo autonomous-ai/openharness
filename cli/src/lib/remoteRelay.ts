@@ -70,7 +70,7 @@ const ISOLATED_DIAL_COOLDOWN_MS = 30_000
 const REFUSED_BACKOFF_MAX_MS = 30_000
 // A machine refused as offline, which no list says is offline (LISTED_RECHECK_MS), is asked again after 30 s, then 1, 2,
 // 4 minutes, and at most every 5: a machine that is off is usually off for long, and every ask is a socket and a sign-in.
-// A list that shows it online lifts this at once.
+// A list that shows it online after one that had it offline lifts this at once.
 const OFFLINE_BACKOFF_FIRST_MS = 30_000
 const OFFLINE_BACKOFF_MAX_MS = 5 * 60_000
 // A retry-after longer than this is read as this: a wrong answer must not shut a machine out for long.
@@ -432,7 +432,8 @@ export class RemoteRelayPool {
     // The cache counts a list's age from its answer, later than `asked`: 30 s after `asked` alone, it would give the same
     // list again, and the first steps would be 60 s.
     if (redial || now - (first ? Math.max(listed.asked, listed.at) : listed.asked) >= step) {
-      listed.asked = now
+      // A redial of a younger list is answered from it: nothing was read, so it puts off no other ask.
+      if (!redial || now - listed.at >= step) listed.asked = now
       await this.recheckList?.(step).catch(() => { /* answered from the list it has */ })
       if (!this.heldByList(machineId)) return
     }
