@@ -729,9 +729,15 @@ account never: where both don't fit, the account stands on a line of its own,
 and only one too long for two lines is cut, at its end. Its head line is gone:
 no id, engine or computer. One that only informs looks the same; two in one turn
 are two, each with its name. It folds as a long message of the person's does,
-and a long press gives Copy and Select all of its words without the head. A
-screen reader hears the name line, then the words, as one item, and `Show more`
-as a button of its own.
+and a long press gives the system's own bar, Copy and Select all of its words
+without the head, under one quiet line of the chat's: whose it is in its head's
+words, `Builder03-c484 · Claude Code · MacbookPro`, its account where it is
+another's, in the meta size and the secondary color on the bar's ground, no
+button. The name is never cut there: the line takes a second row and a third
+before it cuts its end, and with the bar it stays on the screen, over the words
+where they fit, else under them, never past the top, the keyboard or the sides.
+A screen reader hears the name line, then the words, as one item, `Show more` as
+a button of its own, and the menu's line as words before Copy.
 Only the computer's word makes a row one: the row's text must be what it typed
 under that id into this agent. The same head typed by anybody, a computer that
 can't say (an older one) and a guest's view leave the row the person's, head and

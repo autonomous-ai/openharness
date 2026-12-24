@@ -5,7 +5,12 @@ import 'package:harness_mobile/e2ee/primitives.dart' show sha256;
 /// A teammate's message in an agent's chat (#6168): Harness typed it into the agent from another harness of its tab. The
 /// row stays the agent's user row, its text whole; this says whose it is and which of its words are the message's.
 class Teammate {
-  const Teammate({required this.sender, required this.words, this.account});
+  const Teammate({
+    required this.sender,
+    required this.about,
+    required this.words,
+    this.account,
+  });
 
   /// The sender, as its tab names it: `Builder03-c484`.
   final String sender;
@@ -15,6 +20,11 @@ class Teammate {
 
   /// The sender's account where it is another's, as its head says it right after the sender: `Bob's account`.
   final String? account;
+
+  /// Whose it is in its head's own words, for its selection menu's line: the sender whole, its account where it is
+  /// another's, its engine and its computer as the account names it (cli messages/service.ts `machineName`, which is
+  /// what the phone's lists show); an FYI is left out.
+  final String about;
 
   /// The message's words, under its head: what the bubble shows and Copy gives.
   final String words;
@@ -159,6 +169,10 @@ Teammate? _teammate(Delivered named, String words) {
   return Teammate(
     sender: named.from,
     account: end < 0 ? null : rest.substring(0, end + "'s account".length),
+    about: _head
+        .firstMatch(named.head)!
+        .group(2)!
+        .replaceFirst(RegExp(r' · FYI$'), ''),
     words: shown,
   );
 }

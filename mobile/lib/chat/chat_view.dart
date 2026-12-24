@@ -22,6 +22,7 @@ import 'chat_code.dart';
 import 'chat_place.dart';
 import 'chat_run.dart';
 import 'chat_transcript.dart';
+import 'whose_menu.dart';
 
 /// An agent's conversation as chat: what was asked on the right, the agent's answers in Markdown,
 /// one line for the tools it ran between them, and the dialog it is waiting on as buttons.
@@ -359,6 +360,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                             key: key,
                             name: row.teammateName,
                             account: teammate.account,
+                            about: teammate.about,
                             words: teammate.words,
                             open: row.open,
                             under: under,
@@ -543,11 +545,15 @@ class _FoldingText extends StatelessWidget {
   const _FoldingText({
     required this.text,
     this.whose,
+    this.about,
     required this.open,
     required this.onFold,
   });
 
   final String text;
+
+  /// A teammate's message's line over its selection menu ([WhoseMenu]); the person's own keep the system's menu.
+  final String? about;
 
   /// Whose words they are, heard before them as one item; `Show more` stays a button of its own (#6168).
   final String? whose;
@@ -610,6 +616,17 @@ class _FoldingText extends StatelessWidget {
                   maxLines: long && !open ? _folded : null,
                   // A finger on it moves the chat, never the words in it.
                   scrollPhysics: const NeverScrollableScrollPhysics(),
+                  contextMenuBuilder: switch (about) {
+                    final about? => (context, editable) => WhoseMenu(
+                      line: about,
+                      editable: editable,
+                    ),
+                    null =>
+                      (context, editable) =>
+                          AdaptiveTextSelectionToolbar.editableText(
+                            editableTextState: editable,
+                          ),
+                  },
                 ),
               ),
             ),
@@ -680,6 +697,7 @@ class _TeammateBubble extends StatelessWidget {
     super.key,
     required this.name,
     this.account,
+    required this.about,
     required this.words,
     required this.open,
     required this.under,
@@ -689,6 +707,9 @@ class _TeammateBubble extends StatelessWidget {
   /// Whose it is: the sender's name, and its account where it is another's.
   final String name;
   final String? account;
+
+  /// Whose it is whole, for the line over its selection menu ([Teammate.about]).
+  final String about;
   final String words;
 
   final bool open;
@@ -719,6 +740,7 @@ class _TeammateBubble extends StatelessWidget {
           child: _FoldingText(
             text: words,
             whose: [name, ?account].join(' · '),
+            about: about,
             open: open,
             onFold: onFold,
           ),

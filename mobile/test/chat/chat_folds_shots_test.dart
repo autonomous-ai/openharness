@@ -235,6 +235,15 @@ final Map<String, _Scene> _scenes = {
     typed: {'m4fbfmpz': _review},
     hold: find.textContaining('Please check the list', findRichText: true),
   ),
+  'teammate-held-other-account': _scene(
+    [
+      _asked,
+      _done,
+      chatEvent('user_message', {'content': _theirsLong}),
+    ],
+    typed: {'m9theirs': _theirsLong},
+    hold: find.textContaining('Merge it now', findRichText: true),
+  ),
   'teammate-accounts': _scene(
     [
       _asked,
