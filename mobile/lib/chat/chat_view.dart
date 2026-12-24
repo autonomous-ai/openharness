@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -92,11 +93,38 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
   @override
   Widget build(BuildContext context) {
     AppTheme.watch(context);
+    final chat = ListenableBuilder(
+      listenable: widget.conversation,
+      builder: (context, _) => _body(context),
+    );
+    final question = widget.question;
     return ColoredBox(
       color: AppPalette.windowBg,
-      child: ListenableBuilder(
-        listenable: widget.conversation,
-        builder: (context, _) => _body(context),
+      child: LayoutBuilder(
+        builder: (context, room) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: chat),
+            if (question != null && question.answerable)
+              ConstrainedBox(
+                // Half of what is under the title: the conversation it asks about stays in sight.
+                constraints: BoxConstraints(
+                  maxHeight: math.max(
+                    0,
+                    (room.maxHeight - widget.topInset) / 2,
+                  ),
+                ),
+                child: _QuestionCard(
+                  // The next one is a card of its own, from its top.
+                  key: ValueKey(question.fingerprint),
+                  view: question,
+                  onAnswer: widget.onAnswer,
+                  onAnswerInTerminal: widget.onAnswerInTerminal,
+                  readOnly: widget.questionReadOnly,
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -133,20 +161,12 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
         break;
     }
     final items = conversation.items;
-    final question = widget.question;
     // Newest at the bottom, and the list starts there: a reversed list, read from its end.
-    // The foot — the dialog, then the turn's status — is index 0.
+    // The foot — the typing dots, then the turn's status — is index 0.
     final foot = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (question != null && question.answerable)
-          _QuestionCard(
-            view: question,
-            onAnswer: widget.onAnswer,
-            onAnswerInTerminal: widget.onAnswerInTerminal,
-            readOnly: widget.questionReadOnly,
-          ),
         if (conversation.working) const TypingDots(),
         _TurnStatus(conversation: conversation),
       ],
@@ -589,9 +609,12 @@ String _duration(Duration d) {
   return '${d.inHours}h ${d.inMinutes % 60}m';
 }
 
-/// The dialog the agent is waiting on, with one button per answer.
-class _QuestionCard extends StatelessWidget {
+/// The dialog the agent is waiting on, under the conversation, with one button per answer: its words, then its answers,
+/// in one scroll. What goes on below its edge is said there, untouched: a command cut short must not read as the whole
+/// of it.
+class _QuestionCard extends StatefulWidget {
   const _QuestionCard({
+    super.key,
     required this.view,
     this.onAnswer,
     this.onAnswerInTerminal,
@@ -604,49 +627,129 @@ class _QuestionCard extends StatelessWidget {
   final bool readOnly;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: AppSpace.m),
+  State<_QuestionCard> createState() => _QuestionCardState();
+}
+
+class _QuestionCardState extends State<_QuestionCard> {
+  final _scroll = ScrollController();
+
+  /// Something of it is below its edge.
+  final _cut = ValueNotifier(false);
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    _cut.dispose();
+    super.dispose();
+  }
+
+  bool _moved(Notification notification) {
+    if (notification
+        case ScrollUpdateNotification(:final metrics) ||
+            ScrollMetricsNotification(:final metrics)) {
+      _cut.value = metrics.extentAfter > precisionErrorTolerance;
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final view = widget.view;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpace.l, 0, AppSpace.l, AppSpace.s),
+      child: Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: AppPalette.cardBg,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppPalette.divider),
+        ),
+        child: Scrollbar(
+          controller: _scroll,
+          thumbVisibility: true,
+          child: Stack(
+            children: [
+              NotificationListener<Notification>(
+                onNotification: _moved,
+                child: SingleChildScrollView(
+                  controller: _scroll,
+                  padding: const EdgeInsets.all(AppSpace.m),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        view.question,
+                        style: AppType.body(
+                          color: AppPalette.textPrimary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpace.s),
+                      if (view.tappable && !widget.readOnly)
+                        for (final row in view.rows)
+                          Padding(
+                            padding: const EdgeInsets.only(top: AppSpace.xs),
+                            child: OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                alignment: Alignment.centerLeft,
+                                foregroundColor: AppPalette.textPrimary,
+                                side: BorderSide(color: AppPalette.divider),
+                              ),
+                              onPressed: widget.onAnswer == null
+                                  ? null
+                                  : () => widget.onAnswer!(view, row.number),
+                              child: Text('${row.number}. ${row.label}'),
+                            ),
+                          )
+                      else
+                        TextButton(
+                          onPressed: widget.onAnswerInTerminal,
+                          child: const Text('Answer in terminal'),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: ValueListenableBuilder(
+                  valueListenable: _cut,
+                  builder: (context, cut, _) =>
+                      cut ? const _More() : const SizedBox.shrink(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The foot of a card that goes on: it fades to the card's ground, with a chevron on it. A tap goes to what is under it.
+class _More extends StatelessWidget {
+  const _More();
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
     child: DecoratedBox(
       decoration: BoxDecoration(
-        color: AppPalette.cardBg,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppPalette.divider),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          // All ground by the chevron: no line runs through it.
+          stops: const [0, .5],
+          colors: [AppPalette.cardBg.withValues(alpha: 0), AppPalette.cardBg],
+        ),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(AppSpace.m),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              view.question,
-              style: AppType.body(
-                color: AppPalette.textPrimary,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: AppSpace.s),
-            if (view.tappable && !readOnly)
-              for (final row in view.rows)
-                Padding(
-                  padding: const EdgeInsets.only(top: AppSpace.xs),
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      alignment: Alignment.centerLeft,
-                      foregroundColor: AppPalette.textPrimary,
-                      side: BorderSide(color: AppPalette.divider),
-                    ),
-                    onPressed: onAnswer == null
-                        ? null
-                        : () => onAnswer!(view, row.number),
-                    child: Text('${row.number}. ${row.label}'),
-                  ),
-                )
-            else
-              TextButton(
-                onPressed: onAnswerInTerminal,
-                child: const Text('Answer in terminal'),
-              ),
-          ],
+        padding: const EdgeInsets.only(top: AppSpace.l),
+        child: Icon(
+          LucideIcons.chevronDown,
+          size: AppIconSize.besideText,
+          color: AppPalette.textSecondary,
         ),
       ),
     ),
