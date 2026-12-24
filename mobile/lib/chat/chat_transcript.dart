@@ -125,22 +125,29 @@ class ChatConversation extends ChangeNotifier {
       final page = await read(null);
       if (_disposed || generation != _generation) return;
       final before = [...items];
+      final newest = before.lastOrNull;
+      final over = newest?.toolOver ?? false;
       items.clear();
       for (final event in page.events) {
         _apply(event['type'], event['payload'], live: false);
       }
       _keepRows(before);
+      // Its turn's end was heard live only: the page does not say it.
+      if (over && identical(items.lastOrNull, newest)) _endTools();
       hasMore = page.hasMore;
       _oldestCursor = page.oldestCursor;
       load = ChatLoad.loaded;
       final held = _held ?? const [];
       _held = null;
+      final rows = items.length, running = _running.toList();
       for (final (type, payload) in held) {
         if (!_alreadyAtTail(type, payload)) {
           _apply(type, payload, live: true);
-        } else if (type == 'tool_start' && items.last.toolId == payload['id']) {
-          // The end of the turn before it, held too, was not this tool's.
-          items.last.toolOver = false;
+        } else if (type == 'tool_start' && items.length == rows) {
+          // The end of the turn before it, held too, was not of the tools the page ends on.
+          for (final tool in running) {
+            tool.toolOver = false;
+          }
         }
       }
     } catch (error) {
@@ -194,8 +201,7 @@ class ChatConversation extends ChangeNotifier {
         ..commentary = items[i].commentary
         ..toolDone = items[i].toolDone
         ..toolError = items[i].toolError
-        // The turn's end may have been heard live only: over once, it stays over.
-        ..toolOver |= items[i].toolOver;
+        ..toolOver = items[i].toolOver;
     }
   }
 
@@ -221,7 +227,7 @@ class ChatConversation extends ChangeNotifier {
         older._apply(event['type'], event['payload'], live: false);
       }
       // What is held goes on after it.
-      older._endTool();
+      older._endTools();
       items.insertAll(0, older.items);
       older.dispose();
       hasMore = page.hasMore;
@@ -285,19 +291,24 @@ class ChatConversation extends ChangeNotifier {
     }
   }
 
-  /// The events that say the tool before them is over. Its `tool_end` may never come: the machine sends none while no
-  /// terminal app is open (`TUI_ONLY_EVENTS`, cli/src/gateway/gateway.ts).
-  static const _endsTool = {
+  /// The events that say the tools before them are over. Their `tool_end` may never come: the machine sends none while
+  /// no terminal app is open (`TUI_ONLY_EVENTS`, cli/src/gateway/gateway.ts).
+  static const _endsTools = {
     'turn_started',
     'user_message',
     'text_delta',
-    'tool_start',
     'turn_ended',
   };
 
-  /// Only the newest row can be a tool that still runs: each row after one ended it.
-  void _endTool() {
-    if (items.isNotEmpty) items.last.toolOver = true;
+  /// The tools at the end of the conversation that it has not gone on past, newest first.
+  Iterable<ChatItem> get _running => items.reversed.takeWhile(
+    (row) => row.role == ChatRole.tool && !row.toolOver,
+  );
+
+  void _endTools() {
+    for (final tool in _running) {
+      tool.toolOver = true;
+    }
   }
 
   void _apply(Object? type, Object? rawPayload, {required bool live}) {
@@ -305,7 +316,11 @@ class ChatConversation extends ChangeNotifier {
     final payload = rawPayload is Map
         ? rawPayload.cast<String, dynamic>()
         : const <String, dynamic>{};
-    if (_endsTool.contains(type)) _endTool();
+    // A page holds each end that came, so one tool after another there says nothing of the first: side by side, it may
+    // still wait for its permission. Live, whether its end was kept back is not known.
+    if (_endsTools.contains(type) || (live && type == 'tool_start')) {
+      _endTools();
+    }
     switch (type) {
       case 'turn_started':
         working = true;

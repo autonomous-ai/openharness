@@ -660,6 +660,11 @@ points, stands at the bottom right over the conversation while the reader is
 not at the end; a tap goes to the end and follows again, as does a send that
 went.
 
+**Phone chat's tools** (`mobile/lib/chat/chat_view.dart`, #6101): a tool's line
+starts with a 14-point mark: a spinner while it runs or waits for permission, a
+check mark once it went well, an x in red once it failed, and a small dot where
+the conversation went on and the phone was not told how it went.
+
 **Phone chat's question** (`mobile/lib/chat/chat_view.dart`, #6101): the
 agent's question is no row of the conversation. Its card stands under it, right
 over the message box and its lines, at the card radius (12), and takes at most
