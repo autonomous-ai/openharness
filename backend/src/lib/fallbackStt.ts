@@ -116,7 +116,9 @@ export function createFallbackStt(target: FallbackTarget): FallbackTranscriber {
       const text = (body as { text?: unknown } | null)?.text
       if (typeof text !== 'string') return failed('RESPONSE')
       const transcript = text.trim()
-      if (!transcript) return { transcript: '', outcome: 'empty', ms: ms() }
+      // No letter and no number is no words: on 12-24 a clip of hiss with no speech came back as a lone "。" (1 of 54
+      // calls on silence and noise), which would be typed into the agent.
+      if (!/[\p{L}\p{N}]/u.test(transcript)) return { transcript: '', outcome: 'empty', ms: ms() }
       if ((FOREIGN_LETTER.get(lang) ?? LATIN).test(transcript)) return { transcript: '', outcome: 'script', ms: ms() }
       return { transcript, outcome: 'text', ms: ms() }
     } finally {
