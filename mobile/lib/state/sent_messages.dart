@@ -1126,14 +1126,18 @@ class SentMessages extends ChangeNotifier {
         // As not read.
       }
       if (!identical(_agents[agent.key], agent)) return;
-      if (!shown) {
-        // Their rows stay, or nothing would show them, and the next look tries again. At rest no other is to come.
-        if (agent.rests && agent.count == null) _count(agent, ended: false);
-        continue;
-      }
       for (final message in read) {
-        // Not one refused meanwhile.
-        if (message.open) _read(agent, message);
+        if (!shown) {
+          // Its row stays, or nothing would show it, and the next look tries again.
+          message.unseen = false;
+        } else if (message.open) {
+          // Not one refused meanwhile.
+          _read(agent, message);
+        }
+      }
+      // At rest no other look is to come.
+      if (!shown && agent.rests && agent.count == null) {
+        _count(agent, ended: false);
       }
       _changed(agent);
     }
