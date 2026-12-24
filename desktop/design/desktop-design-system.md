@@ -933,7 +933,11 @@ own pane frame: `AppPalette.windowBg`, the pane radius and rim.
   activity; a time this window never saw leaves the state alone
   (`Working · Studio`); a pane with no agent activity has no state
   (`3d · Studio`); a viewer of its own (a Finder whose owner is in another tab,
-  Companion, Devices) has its name only. Name and line are one line each, cut
+  Companion, Devices) has its name only. `Background` (the turn is over, commands
+  the agent started still run) takes Idle's colour and counts from the last
+  activity, as Idle does. In a list the word shows whole where word and age take
+  at most half of the row, else the age alone; the tooltip and the screen reader
+  still say Background. Name and line are one line each, cut
   with `…`. An agent that needs the person adds the alert at the row's end
   (`AppIcons.circleAlert`, 16 points, in the needs-input colour); the list
   never reorders itself.
