@@ -2249,6 +2249,15 @@ describe('what rings and may take the screen on a dial', () => {
     expect(marks([row({ newAt: 2_000 })])).toEqual(['0a1b2c3d r t'])
   })
 
+  // dial-rang.json says this dial rang its request before the devices restarted: as a row the dial forgot as it went.
+  it('neither rings nor takes the screen with a row it rang before a restart (#6157), until it is new again', () => {
+    const { of, marks } = dial()
+    of.rangBefore('0a1b2c3d', 1_000)
+    expect(marks([row()])).toEqual(['0a1b2c3d'])
+    expect(marks([row({ text: 'Other words' })])).toEqual(['0a1b2c3d'])
+    expect(marks([row({ text: 'Other words', newAt: 2_000 })])).toEqual(['0a1b2c3d r t'])
+  })
+
   it('lets none of them go for rows it rang and opened nothing for', () => {
     const { marks } = dial()
     marks([row()])

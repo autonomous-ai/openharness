@@ -13,7 +13,8 @@
  * - A request that rang, held in the dial's drawer and answered in the window while the dial was unplugged, leaves no
  *   card, drawer row or Needs you row after the restart.
  * A ring is a `question` frame of the request with no `tier: 'list'`, or a `needs` row of it (`questionRowId`) with `ring`.
- * Absence is read once a later frame came: the greeting's push and two of the daemon's pings, 5 s apart, after it.
+ * Absence is read once later frames came: the greeting's push and two of the daemon's pings after it, or three pings
+ * after a ring that is to come once (see pings).
  */
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -64,8 +65,11 @@ const kept = (d: IsolatedDaemon, mac: string, requestId: string): boolean => {
   try { rows = (JSON.parse(readFileSync(join(d.dataDir, RANG_FILE), 'utf8')) as { rows?: unknown }).rows } catch { return false }
   return Array.isArray(rows) && rows.some((row: Row | null) => row?.dial === sha16(mac) && row?.request === sha16(requestId))
 }
-/** [n] of the daemon's pings heard from index [from] on, and the index after the last: it pings every 5 s, so what it
- *  said before the first has reached the dial by the last. */
+/** [n] of the daemon's pings heard from index [from] on, and the index after the last. The daemon pings on a 5 s cadence
+ *  and, to keep a ring by its pong, at once after each frame that rings, which starts the cadence again; the dial hears in
+ *  order, so what was said before a ping has reached it by then. A ping with no frame that rings before it, since the
+ *  ping before, is a full cadence after that one: two pings cover a cadence where nothing is to ring, and a ring that
+ *  comes in their place is in what is read. */
 const pings = async (dial: FakeDial, from: number, n = 2): Promise<number> => {
   let at = from
   for (let i = 0; i < n; i++) at = dial.messages.indexOf(await dial.next((m) => m.t === 'ping', 20_000, 'a ping', at)) + 1
@@ -82,10 +86,12 @@ const pushIn = async (dial: FakeDial, welcome: DialMessage, capabilities: Capabi
   await pings(dial, dial.messages.indexOf(end) + 1)
 }
 /** It rang on [dial] once since [since]: one question frame that rings, and on a dial that says `needs` at most one row
- *  that rings with it. Read two pings after that frame, so a second one has had its time. */
+ *  that rings with it. Read three pings after that frame: the first may be the ring's own and the second its row's own,
+ *  each sent at once, so two could cover no time at all; the third is a full cadence after the second, or comes after a
+ *  further frame that rings, which is then counted. */
 const ringsOnce = async (dial: FakeDial, requestId: string, since: number): Promise<void> => {
   const ring = await dial.next(isPlainQuestion(requestId), SEEN_MS, 'the ring', since)
-  await pings(dial, dial.messages.indexOf(ring) + 1)
+  await pings(dial, dial.messages.indexOf(ring) + 1, 3)
   const rings = rang(dial, requestId, since)
   expect(rings.filter((m) => m.t === 'question')).toHaveLength(1)
   expect(rings.filter((m) => m.t === 'needs').length).toBeLessThanOrEqual(1)
