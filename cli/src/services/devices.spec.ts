@@ -12557,6 +12557,27 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         })
       })
 
+      // The session's earlier process rang within the minute and ended: h1's own card in its turn is shown quiet, and rang.
+      it('a quiet card it rang in its turn moves to it: that turn\'s end rings, and its stop is not looked at again', async () => {
+        const made = early()
+        made.port.swarms(null)
+        await plugged([NEEDS], async () => {
+          ring(made.listener, ASK, 's-h1')
+          made.port.observed({ engine: 'claude', sessionId: 's-h1', event: 'session-end', cwd: '/work/api', callerPid: 4242,
+            transcriptPath: '/t/s-h1.jsonl', hostHints: {} })
+          await vi.advanceTimersByTimeAsync(1_000)
+          starts(made.port)
+          const id = ring(made.listener, 'Waiting · Approve the deploy', 's-h1')
+          made.state.next = H1
+          await vi.advanceTimersByTimeAsync(1_000)
+          expect(rows()).toEqual(expect.arrayContaining([expect.objectContaining({ id, agentId: 'h1' })]))
+          made.port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'summary', text: 'done', recap: 'Built.', tier: 'alert' } })
+          await vi.advanceTimersByTimeAsync(0)
+          expect(calls('summary').map(([agentId, , , tier]) => [agentId, tier])).toEqual([['h1', 'alert']])
+          expect(made.listener.nudge({ engine: 'claude', sessionId: 's-h1', ask: true, again: false })).toEqual({ nudge: false })
+        })
+      })
+
       // docs/product-measurement.md: as the devices held it when it was shown.
       it('it ends as the kind it was shown as', async () => {
         const made = early()
