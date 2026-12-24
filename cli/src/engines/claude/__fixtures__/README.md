@@ -578,6 +578,17 @@ columns for a subagent's, 21 for the lead's), and where the heading stands in tw
 | permission-subagent-count-{first,second}-2.1.358-100x40.txt | two background subagents' dialogs for one command, `1 of 2`, then `2 of 2` |
 | permission-subagent-count-three-2.1.358-60x40.txt | the first of three subagents', `1 of 3` |
 
+## One permission as its pane's width changes (#6172)
+
+Captured as the ones above, each left open while its pane was resized. Nothing was edited. Claude Code draws the whole dialog
+again at each width, back at 100 columns as at first.
+
+| File | Shows |
+|---|---|
+| permission-width-2.1.358-{100x40,60x40,43x40}.txt | the lead's own command: its folder's row and its third row wrap at 60 and 43 |
+| permission-width-edit-2.1.358-{100x40,60x40}.txt | the lead's own Edit: its second row wraps at both |
+| permission-subagent-width-2.1.358-{100x40,60x40}.txt | a background subagent's command |
+
 ## Claude Code 2.1.358 MCP elicitation (form, choice, URL)
 
 Real captures of Claude Code 2.1.358 (linux-arm64, from its npm package) in a container with no network: a throwaway

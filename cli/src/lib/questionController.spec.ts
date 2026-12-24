@@ -3025,7 +3025,7 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
     }
     const nextTurn = () => { watcher.linger('session', 'turn'); watcher.start('session'); watcher.noteTurnStart('session') }
     watcher.start('session')
-    return { watcher, onQuestion, onDialog, onQuestionGone, waits, apply, answer, nextTurn, ids: () => onQuestion.mock.calls.map((call) => call[1] as string),
+    return { watcher, controller, onQuestion, onDialog, onQuestionGone, waits, apply, answer, nextTurn, ids: () => onQuestion.mock.calls.map((call) => call[1] as string),
       polls: (count = 1) => vi.advanceTimersByTimeAsync(POLL_MS * count) }
   }
   type State = Parameters<typeof daemon>[0]
@@ -3171,6 +3171,191 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       await again.polls(2)
       expect(again.ids()).toEqual(before.ids())
       again.watcher.stopAll()
+    })
+  })
+
+  // Claude Code draws an open dialog again at its pane's new width: its rows, and a long command, break at other places
+  // (2.1.358). The records name the one call open, and what a call asks for does not change.
+  describe('drawn again at another width (#6172)', () => {
+    const MAIN = Object.fromEntries([100, 60, 43].map((width) => [width, screen(`permission-width-2.1.358-${width}x40`)]))
+    const EDIT = Object.fromEntries([100, 60].map((width) => [width, screen(`permission-width-edit-2.1.358-${width}x40`)]))
+    /** The lead's command at [width] with [rows] in its box, drawn as Claude Code draws one row or more. */
+    const boxed = (width: number, ...rows: string[]) => {
+      const pane = stripAnsi(MAIN[width]).replace('\n touch made.txt\n', () => `\n${rows.map((line) => rows.length > 1 ? ` │ ${line}` : ` ${line}`).join('\n')}\n`)
+      expect(inspect(pane).question).toMatchObject({ command: rows.join('\n'), whole: true })
+      return pane
+    }
+    const WIDE = boxed(100, 'touch made.txt && echo done'), NARROW = boxed(60, 'touch made.txt &&', 'echo done')
+    /** An answer to the card first told, by its choice alone or with all it showed, as a client that reviews it sends. */
+    const first = (t: ReturnType<typeof daemon>, how: string, choice = 'Yes') => {
+      const [, requestId, asked] = t.onQuestion.mock.calls[0]
+      return t.controller.answer({ sessionId: 'session', requestId, answers: { [asked[0].key]: choice }, ...(how === 'reviewed' && { expectedQuestions: asked }) })
+    }
+    const told = async (pane: string, state: Partial<State> = {}) => {
+      const now: State = { pane, asking: FIRST, call: 'toolu_2', ...state }
+      const t = daemon(now)
+      await t.polls(2)
+      expect(t.ids()).toHaveLength(1)
+      return { t, state: now }
+    }
+    const HOW = ['plain', 'reviewed'], STALE = { ok: false, error: 'STALE_QUESTION' }
+
+    describe.each(HOW)('one alert, and the first card\'s Yes goes in: %s', (how) => {
+      it.each([
+        ['a command, 100 to 60', [MAIN[100], MAIN[60]]], ['a command, 60 to 43', [MAIN[60], MAIN[43]]], ['a command, 43 to 100', [MAIN[43], MAIN[100]]],
+        ['a command at 100, 60, 43 and 100', [MAIN[100], MAIN[60], MAIN[43], MAIN[100]]], ['an Edit, 100 to 60', [EDIT[100], EDIT[60]]],
+        ['a command that breaks elsewhere', [WIDE, NARROW]], ['the same and back', [WIDE, NARROW, WIDE]],
+      ])('%s', async (_what, panes) => {
+        const { t, state } = await told(panes[0])
+        for (const pane of panes.slice(1)) { state.pane = pane; await t.polls(2) }
+        expect(t.ids()).toHaveLength(1)
+        expect(t.onQuestionGone).not.toHaveBeenCalled()
+        expect(await first(t, how)).toEqual({ ok: true })
+        expect(t.apply).toHaveBeenCalledOnce()
+        t.watcher.stopAll()
+      })
+
+      it('the answer comes before a read of the new width', async () => {
+        const { t, state } = await told(WIDE)
+        state.pane = NARROW
+        expect(await first(t, how)).toEqual({ ok: true })
+        t.watcher.stopAll()
+      })
+
+      it('a read missed it as it was drawn anew: its id and its words stay', async () => {
+        const { t, state } = await told(WIDE)
+        state.pane = ''
+        await t.polls()
+        state.pane = NARROW
+        await t.polls(2)
+        expect(new Set(t.ids()).size).toBe(1)
+        expect(t.onQuestion.mock.lastCall![2]).toEqual(t.onQuestion.mock.calls[0][2])
+        expect(await first(t, how)).toEqual({ ok: true })
+        t.watcher.stopAll()
+      })
+
+      it('the read at its turn\'s end is the first of the new width', async () => {
+        const { t, state } = await told(WIDE)
+        state.pane = NARROW
+        t.watcher.linger('session', 'turn')
+        await vi.advanceTimersByTimeAsync(0)
+        Object.assign(state, { asking: null, call: undefined })
+        await t.polls(3)
+        expect(t.ids()).toHaveLength(1)
+        expect(t.onQuestionGone).not.toHaveBeenCalled()
+        expect(await first(t, how)).toEqual({ ok: true })
+        t.watcher.stopAll()
+      })
+
+      it('its call is written after it was told', async () => {
+        const { t, state } = await told(WIDE, { call: undefined })
+        state.call = 'toolu_2'
+        await t.polls()
+        state.pane = NARROW
+        await t.polls(2)
+        expect(t.ids()).toHaveLength(1)
+        expect(await first(t, how)).toEqual({ ok: true })
+        t.watcher.stopAll()
+      })
+
+      it('its pane goes back before the poll after that read', async () => {
+        const { t, state } = await told(WIDE)
+        state.pane = NARROW
+        t.watcher.linger('session', 'turn')
+        await vi.advanceTimersByTimeAsync(0)
+        state.pane = WIDE
+        await t.polls(3)
+        expect(t.ids()).toHaveLength(1)
+        expect(await first(t, how)).toEqual({ ok: true })
+        t.watcher.stopAll()
+      })
+
+      it('the count of what waits comes with the new width, and goes with the next', async () => {
+        const { t, state } = await told(WIDE)
+        state.pane = NARROW.replace('\n Bash command\n', `\n Bash command${' '.repeat(40)}1 of 2\n`)
+        expect(inspect(state.pane).question).toMatchObject({ waiting: 2 })
+        await t.polls(2)
+        state.pane = WIDE
+        await t.polls(2)
+        expect(t.ids()).toHaveLength(1)
+        expect(await first(t, how)).toEqual({ ok: true })
+        t.watcher.stopAll()
+      })
+
+      it('drawn anew as our key went in and not taken: the answer says so, and a second try goes in', async () => {
+        const { t, state } = await told(WIDE)
+        state.keyed = () => { state.pane = NARROW }
+        expect(await first(t, how)).toMatchObject({ ok: false, error: 'ANSWER_FAILED' })
+        expect(t.apply).toHaveBeenCalledOnce()
+        await t.polls(2)
+        expect(t.ids()).toHaveLength(1)
+        state.keyed = undefined
+        expect(await first(t, how)).toEqual({ ok: true })
+        t.watcher.stopAll()
+      })
+    })
+
+    // The records are read a little behind the screen: the last call may still be open as the next request is drawn.
+    const APART = boxed(100, 'touch made.txt && echo do ne')
+    const SECOND_OF_TWO = NARROW.replace('\n Bash command\n', `\n Bash command${' '.repeat(40)}2 of 2\n`)
+    const ANOTHER: Array<[string, string, string, Partial<State>]> = [
+      ['words a blank apart at one width, the last call still open', WIDE, APART, {}],
+      ['words a blank apart at one width, after another width', NARROW, boxed(60, 'touch made.txt &&', 'echo do ne'), {}],
+      ['another call at a new width', WIDE, NARROW, { asking: SECOND, call: 'toolu_3' }],
+      ['no call named at a new width', WIDE, NARROW, { call: undefined }],
+      ['other words at a new width', WIDE, boxed(60, 'touch mode.txt &&', 'echo done'), {}],
+      ['the second of two at a new width', WIDE, SECOND_OF_TWO, {}],
+      ['a choice a blank apart at a new width', MAIN[60], stripAnsi(MAIN[100]).replace('/project from', '/pro ject from'), {}],
+      ['a subagent\'s at a new width', screen('permission-subagent-width-2.1.358-100x40'), screen('permission-subagent-width-2.1.358-60x40'), {}],
+    ]
+    describe.each(HOW)('another request, and an answer to the first card types nothing: %s', (how) => {
+      it.each(ANOTHER)('%s', async (_what, before, after, records) => {
+        const { t, state } = await told(before === NARROW ? WIDE : before)
+        if (before === NARROW) { state.pane = NARROW; await t.polls(2) }
+        Object.assign(state, { pane: after }, records)
+        expect(await first(t, how)).toMatchObject(STALE)
+        await t.polls(2)
+        expect(new Set(t.ids()).size).toBe(2)
+        expect(await first(t, how)).toMatchObject(STALE)
+        expect(t.apply).not.toHaveBeenCalled()
+        t.watcher.stopAll()
+      })
+    })
+
+    it.each([['at the width it was told', WIDE], ['at a new width', NARROW]])('its id with words it was never told with types nothing: %s', async (_when, pane) => {
+      const { t, state } = await told(WIDE)
+      state.pane = pane
+      await t.polls(2)
+      const asked = t.onQuestion.mock.calls[0][2].map((question: { q: string }) => ({ ...question, q: question.q.replace('echo done', 'echo do ne') }))
+      expect(await t.controller.answer({ sessionId: 'session', requestId: t.ids()[0], answers: { [asked[0].key]: 'Yes' }, expectedQuestions: asked })).toMatchObject(STALE)
+      expect(t.apply).not.toHaveBeenCalled()
+      t.watcher.stopAll()
+    })
+
+    it('a call open once another settled is not taken for the one it was told for', async () => {
+      const { t, state } = await told(WIDE, { call: undefined })
+      Object.assign(state, { asking: SECOND, call: 'toolu_3' })
+      await t.polls()
+      state.pane = NARROW
+      await t.polls(2)
+      expect(new Set(t.ids()).size).toBe(2)
+      t.watcher.stopAll()
+    })
+
+    it('an ordinary poll asks the records nothing', async () => {
+      const { t, state } = await told(WIDE)
+      const asked = vi.fn(() => 'toolu_2')
+      Object.defineProperty(state, 'call', { get: asked })
+      await t.polls(5)
+      expect(asked).not.toHaveBeenCalled()
+      t.watcher.stopAll()
+    })
+
+    // Their approvals say no width, so none is held over one.
+    it.each([['codex', 'approval-command-rows-0.180.0-100x30'], ['codex', 'approval-command-rows-0.180.0-80x24']] as const)('another engine\'s says no width: %s, %s', (engine, name) => {
+      const pane = readFileSync(new URL(`../engines/${engine}/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
+      expect(screenFor(engine).inspect(pane).question).toMatchObject({ kind: 'question' })
+      expect(screenFor(engine).inspect(pane).question).not.toHaveProperty('width')
     })
   })
 

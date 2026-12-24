@@ -298,12 +298,14 @@ describe('whose permission it is', () => {
       'permission-long-2.1.357-80x24', 'permission-ordinary-2.1.357-100x30', 'permission-ordinary-2.1.357-80x24', 'permission-ordinary-2.1.209-100x40', 'permission-reason-braces-2.1.357-100x30',
       'permission-reason-quoted-2.1.357-100x30', 'permission-reason-variable-2.1.357-100x30', 'permission-redrawn-2.1.358-80x24', 'permission-rows-2.1.357-100x30',
       'permission-rows-2.1.357-80x24', 'scrolled-permission-bottom-2.1.358-100x30', 'scrolled-permission-bottom-2.1.358-80x24', 'stop-permission-2.1.358-80x24',
+      'permission-width-2.1.358-100x40', 'permission-width-2.1.358-60x40', 'permission-width-2.1.358-43x40',
       ...['alone-2.1.357-43x30', 'alone-2.1.357-80x30', 'cut-2.1.357-43x30', 'cut-2.1.357-60x30', 'cut-2.1.357-80x30', 'edge-2.1.357-60x30',
         'edge-2.1.357-80x30', 'edge-light-2.1.357-80x30', 'near-2.1.357-80x30'].map(name => `permission-access-${name}`)],
     'PowerShell command': ['permission-powershell', 'permission-powershell-described', 'permission-powershell-rows']
       .flatMap(name => ['100x30', '60x20', '80x24'].map(size => `${name}-2.1.357-win-${size}`)),
     'Edit file': ['permission-edit-2.1.357-100x30', 'permission-edit-2.1.357-60x20', 'permission-edit-long-2.1.357-80x24', 'permission-edit-path-cut-2.1.357-80x24',
-      'permission-edit-path100-2.1.357-80x24', 'permission-edit-path160-2.1.357-100x30', 'permission-edit-path160-2.1.357-80x24'],
+      'permission-edit-path100-2.1.357-80x24', 'permission-edit-path160-2.1.357-100x30', 'permission-edit-path160-2.1.357-80x24',
+      'permission-width-edit-2.1.358-100x40', 'permission-width-edit-2.1.358-60x40'],
     'Create file': ['permission-create-2.1.357-100x30', 'permission-create-space-2.1.357-80x24', 'permission-create-space-edge-2.1.357-80x24'],
     'Overwrite file': ['permission-overwrite-2.1.358-100x40'],
     // 2.1.209 draws it over a box.
@@ -419,6 +421,25 @@ describe('the count of the requests that wait', () => {
     const view = asked(`${FIRST.trimEnd()}\n${own('permission-rows-cut-2.1.357-100x12.txt')}`)
     expect(view.mark).not.toBe(asked(`${withCount(FIRST).trimEnd()}\n${own('permission-rows-cut-2.1.357-100x12.txt')}`).mark)
   })
+})
+
+/** How wide the lead's own permission is drawn (#6172): the same request reads otherwise at another width. */
+describe('the width a permission is drawn at', () => {
+  const widthOf = (name: string) => {
+    const read = screen.inspect(own(name))
+    expect(screenReading(structuredClone(read))).toBe(true)
+    return read.question?.kind === 'question' ? read.question.width : null
+  }
+
+  it.each([['permission-width', 100], ['permission-width', 60], ['permission-width', 43], ['permission-width-edit', 100], ['permission-width-edit', 60]])(
+    'is said of the lead\'s own: %s at %i', (name, width) => {
+      expect(widthOf(`${name}-2.1.358-${width}x40.txt`)).toBe(width)
+    })
+
+  it.each(['permission-subagent-width-2.1.358-100x40.txt', 'permission-teammate-2.1.357-100x30.txt', 'permission-rows-cut-2.1.357-100x12.txt', 'question-4opt-2.1.337-60x27.txt'])(
+    'is not said of one not known for the lead\'s, nor of a question: %s', (name) => {
+      expect(widthOf(name)).toBeUndefined()
+    })
 })
 
 /**
