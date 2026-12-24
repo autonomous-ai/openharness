@@ -43,7 +43,7 @@ final _changes = <(String, {double below, _Change change})>[
     change: (chat) => chat.hear(chatRows(38, 'new')),
   ),
   (
-    'many tools at once, a line each',
+    'many tools at once, in one row',
     below: 0,
     change: (chat) {
       for (var i = 0; i < 40; i++) {
@@ -96,7 +96,7 @@ final _changes = <(String, {double below, _Change change})>[
 
 /// Many rows that come while a reader is up: what they are, and how many.
 final _arrivals = <String, List<Map<String, dynamic>>>{
-  '100 tools': toolRows(100, 'new'),
+  '100 tools': lineRows(100, 'new'),
   '40 rows of every kind': [...chatRows(40, 'new'), answer('The newest')],
 };
 
@@ -484,7 +484,7 @@ void main() {
         _motionOff(tester);
         final chat = await openChat(tester);
         await chat.up(points);
-        chat.hear(toolRows(100, 'new'));
+        chat.hear(lineRows(100, 'new'));
         await tester.pump();
         await tester.tap(toEnd);
         await tester.pump();
@@ -495,7 +495,7 @@ void main() {
       testWidgets('in a flick, from $points', (tester) async {
         final chat = await openChat(tester);
         await chat.up(points);
-        chat.hear(toolRows(100, 'new'));
+        chat.hear(lineRows(100, 'new'));
         await tester.pump();
         await tester.fling(chat.list, const Offset(0, 120), 1800);
         await tester.pump(const Duration(milliseconds: 16));
@@ -515,17 +515,17 @@ void main() {
           streamsText: true,
         );
         await chat.up(points);
-        chat.hear(toolRows(100, 'new'));
+        chat.hear(lineRows(100, 'new'));
         await tester.pump();
         await tester.tap(toEnd);
         for (var i = 0; i < 20; i++) {
           await tester.pump(const Duration(milliseconds: 16));
           if (i == 2) await tester.tap(toEnd, warnIfMissed: false);
-          if (i == 4) chat.hear(toolRows(30, 'more'));
+          if (i == 4) chat.hear(lineRows(30, 'more'));
           // An answer that grows by a screen, out of sight.
           if (i == 5) _say(chat, 'Said');
           if (i == 6) _say(chat, '\n\n${paragraphs('grown', 30)}');
-          if (i == 8) chat.hear(toolRows(30, 'last'));
+          if (i == 8) chat.hear(lineRows(30, 'last'));
         }
         await frames(tester);
         _atNewest(chat, 'last29 make');
@@ -536,7 +536,7 @@ void main() {
     testWidgets('and builds none of those between', (tester) async {
       final chat = await openChat(tester);
       await chat.up(1500);
-      chat.hear(toolRows(600, 'new'));
+      chat.hear(lineRows(600, 'new'));
       await tester.pump();
       final built = <Key>{};
       debugOnRebuildDirtyWidget = (element, _) {
@@ -558,7 +558,7 @@ void main() {
     ) async {
       final chat = await openChat(tester);
       await chat.up(1500);
-      chat.hear(toolRows(100, 'new'));
+      chat.hear(lineRows(100, 'new'));
       await tester.pump();
       await tester.tap(toEnd);
       await tester.pump();
@@ -663,7 +663,7 @@ void main() {
     testWidgets('is as short for a screen reader', (tester) async {
       Future<int> pages({required bool came}) => down(
         tester,
-        toolRows(100, 'new'),
+        lineRows(100, 'new'),
         came: came,
         frame: const Duration(milliseconds: 50),
         move: (chat) async {

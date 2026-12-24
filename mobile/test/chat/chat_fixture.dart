@@ -59,7 +59,13 @@ List<Map<String, dynamic>> chatRows(int count, [String name = 'r']) => [
     },
 ];
 
-/// [count] tools run, a line each, named after [name].
+/// [count] rows of a line each, named after [name]: messages, as no run joins them.
+List<Map<String, dynamic>> lineRows(int count, String name) => [
+  for (var i = 0; i < count; i++)
+    chatEvent('user_message', {'content': '$name$i make'}),
+];
+
+/// [count] tools run, named after [name].
 List<Map<String, dynamic>> toolRows(int count, String name) => [
   for (var i = 0; i < count; i++)
     chatEvent('tool_start', {
