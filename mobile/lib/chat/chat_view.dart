@@ -679,6 +679,9 @@ String _duration(Duration d) {
 /// in one scroll. What goes on below its edge is said there, untouched: a command cut short must not read as the whole
 /// of it.
 ///
+/// One that isn't whole ([QuestionPaneView.whole]) says so first, and has no answers here: nobody says yes to what they
+/// were not shown. They are in the terminal, where the dialog itself is.
+///
 /// An answer is pressed only where all of it stands over that edge's fade: a tap on what runs under it shows the rest.
 class _QuestionCard extends StatefulWidget {
   const _QuestionCard({
@@ -782,6 +785,13 @@ class _QuestionCardState extends State<_QuestionCard> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (!view.whole)
+                        Text(
+                          view.command
+                              ? 'Not the whole command'
+                              : 'Not the whole question',
+                          style: AppType.body(color: AppPalette.textSecondary),
+                        ),
                       Text(
                         view.question,
                         style: AppType.body(
@@ -790,7 +800,7 @@ class _QuestionCardState extends State<_QuestionCard> {
                         ),
                       ),
                       const SizedBox(height: AppSpace.s),
-                      if (view.tappable && !widget.readOnly)
+                      if (view.tappable && view.whole && !widget.readOnly)
                         for (final row in view.rows)
                           Padding(
                             padding: const EdgeInsets.only(top: AppSpace.xs),

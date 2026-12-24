@@ -1753,7 +1753,8 @@ class _TerminalPageState extends State<TerminalPage>
           : readQuestionPane(session.terminal, engine);
       if (now == null ||
           now.fingerprint != view.fingerprint ||
-          !_answersTappable(now)) {
+          !_answersTappable(now) ||
+          (_showsChat && !now.whole)) {
         return;
       }
       for (final pressed in questionKeys(now)) {
@@ -2222,7 +2223,8 @@ class _TerminalPageState extends State<TerminalPage>
   ) async {
     final view = _questionWatcher?.view;
     if (view == null) return session.sendComposerText(text, engine: engine);
-    if (!view.tappable) {
+    // Nor one the chat doesn't show whole: "yes" there is to what was not seen.
+    if (!view.tappable || (_showsChat && !view.whole)) {
       _flash('✗ answer on screen', error: true);
       return false;
     }
@@ -3692,7 +3694,12 @@ class _TerminalPageState extends State<TerminalPage>
                                                   onLineTap: _onLineTap,
                                                   // The open question's answers, each a band
                                                   // across its lines — see [_answersOnScreen].
-                                                  lineBands: _answersOnScreen
+                                                  // Not under Chat UI, whose card
+                                                  // has them, or says why not: a
+                                                  // screen reader finds a band there.
+                                                  lineBands:
+                                                      _answersOnScreen &&
+                                                          !showsChat
                                                       ? _answerBands
                                                       : null,
                                                   onBandTap: _onAnswerBand,
