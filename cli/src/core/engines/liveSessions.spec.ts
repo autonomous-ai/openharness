@@ -1,4 +1,4 @@
-import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -8,12 +8,12 @@ import { LIVE_PREPARE, LIVE_READ } from '../../engines/worker/liveProtocol.js'
 import { engineLiveRequests } from '../../engines/worker/liveRequests.js'
 import { createLiveTransport } from './liveTransport.js'
 import { createLiveSessions, type LiveSessionDeps, type LiveSessions } from './liveSessions.js'
-import { sameTranscript } from '../../watcher/watcher.js'
+import { transcriptRealpath } from '../../engines/kit/transcriptOpen.js'
 
-/** Each look at whether two spellings name one transcript: counted, and held back, below (#6088). */
-vi.mock('../../watcher/watcher.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../watcher/watcher.js')>()
-  return { ...actual, sameTranscript: vi.fn(actual.sameTranscript) }
+/** Each real-path look of a transcript: counted, and held back, below (#6088). */
+vi.mock('../../engines/kit/transcriptOpen.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../engines/kit/transcriptOpen.js')>()
+  return { ...actual, transcriptRealpath: vi.fn(actual.transcriptRealpath) }
 })
 
 const dirs: string[] = [], sessions: LiveSessions[] = []
@@ -344,8 +344,13 @@ describe('a transcript named another way (#6088)', () => {
     await symlink(dirname(file), join(dirname(file), 'link'), process.platform === 'win32' ? 'junction' : 'dir')
     return join(dirname(file), 'link', basename(file))
   }
-  const looks = vi.mocked(sameTranscript)
+  const looks = vi.mocked(transcriptRealpath)
   afterEach(() => { looks.mockReset() })
+  /** The look of [path] waits for [look]. */
+  const heldBack = (path: string, look: { promise: Promise<void> }) => looks.mockImplementation(async (at) => {
+    if (at === path) await look.promise
+    return realpath(at)
+  })
   const turnsStarted = (t: { events: () => Array<{ type: string; payload?: unknown }> }) =>
     t.events().filter(event => event.type === 'turn_started').map(event => (event.payload as { userMessage: string }).userMessage)
 
@@ -364,7 +369,8 @@ describe('a transcript named another way (#6088)', () => {
     // Proved once: a hold and a follow by that spelling look no more.
     ;(await t.live.hold(t.session.sessionId, named))!.release()
     await t.live.follow({ ...t.session, transcriptPath: named })
-    expect(looks).toHaveBeenCalledOnce()
+    // One look: each spelling's real path, once.
+    expect(looks).toHaveBeenCalledTimes(2)
     expect(t.log.mock.calls.filter(([line]) => String(line).includes('named another way'))).toEqual([['[engine] session named another way · took over its tail']])
   })
 
@@ -407,7 +413,7 @@ describe('a transcript named another way (#6088)', () => {
     const t = await setup(prompt('one'))
     await t.attach()
     const named = await linked(t.file), look = deferred<void>()
-    looks.mockImplementationOnce(async () => { await look.promise; return true })
+    heldBack(named, look)
     const held = t.live.hold(t.session.sessionId, named)
     if (end === 'removed') await t.live.removeSession(t.session.sessionId)
     else {
@@ -423,7 +429,7 @@ describe('a transcript named another way (#6088)', () => {
     const t = await setup(prompt('one'))
     await t.attach()
     const named = await linked(t.file), look = deferred<void>()
-    looks.mockImplementationOnce(async () => { await look.promise; return true })
+    heldBack(named, look)
     const followed = t.live.follow({ ...t.session, transcriptPath: named })
     await t.live.removeSession(t.session.sessionId)
     look.resolve()

@@ -104,6 +104,16 @@ export async function sameTranscript(a: string, b: string): Promise<boolean> {
   return first !== null && first === second
 }
 
+/** Whether [path] names, another way, the file a session's tail reads at [at]: one look (`sameTranscript`), and the tail
+ *  still the session's once it has ([still]). Said once a spelling, as the tail is taken over (#6088), after what [say]
+ *  puts first: the session's 8 letters, never a path. Both tailers ask it: the local watcher and the engine worker's
+ *  (core/engines/liveSessions.ts). */
+export async function namedAnotherWay(at: string, path: string, still: () => boolean, say: (line: string) => void): Promise<boolean> {
+  if (!await sameTranscript(at, path) || !still()) return false
+  say('named another way · took over its tail')
+  return true
+}
+
 interface FileState extends WatchedSession {
   /** Given the ids of a bigint stat: a Number one rounds NTFS's file ids above 2^53. */
   stamp?: (device: bigint, inode: bigint, first: Buffer, last: Buffer) => LiveStamp
@@ -185,7 +195,7 @@ export class Watcher extends EventEmitter {
     const oldPath = this.bySession.get(session.sessionId), old = oldPath === undefined ? undefined : this.files.get(oldPath)
     // The session's own file under another spelling keeps its tail, taken over below as for the same text (#6088).
     const kept = oldPath !== undefined && old !== undefined && (oldPath === session.transcriptPath
-      || old.named === session.transcriptPath || await this.namedAnotherWay(session.sessionId, oldPath, old, session.transcriptPath))
+      || old.named === session.transcriptPath || await this.tailNamed(session.sessionId, oldPath, old, session.transcriptPath))
     if (oldPath && !kept) await this.removeSession(session.sessionId)
 
     let offset = 0
@@ -276,7 +286,7 @@ export class Watcher extends EventEmitter {
   async hold(sessionId: string, transcriptPath: string, timeoutMs = HOLD_TIMEOUT_MS): Promise<TailHold | null> {
     const at = this.bySession.get(sessionId), state = at === undefined ? undefined : this.files.get(at)
     if (at === undefined || !state || (at !== transcriptPath && state.named !== transcriptPath
-      && !await this.namedAnotherWay(sessionId, at, state, transcriptPath))) return null
+      && !await this.tailNamed(sessionId, at, state, transcriptPath))) return null
     state.named = transcriptPath
     if (!state.holds.size) state.unheld = new Promise((resolve) => { state.settleUnheld = resolve })
     if (state.debounce) { clearTimeout(state.debounce); state.debounce = null }
@@ -325,12 +335,10 @@ export class Watcher extends EventEmitter {
     return !!state && (at === transcriptPath || state.named === transcriptPath)
   }
 
-  /** Whether [path] names the file the session's tail [state] reads at [at], looked up on the disk, the tail still the
-   *  session's once it has: said once a spelling, as the tail is taken over. */
-  private async namedAnotherWay(sessionId: string, at: string, state: FileState, path: string): Promise<boolean> {
-    if (!await sameTranscript(at, path) || this.bySession.get(sessionId) !== at || this.files.get(at) !== state) return false
-    console.log(`[watcher] ${state.engine} ${sessionId.slice(0, 8)} named another way · took over its tail`)
-    return true
+  /** Whether [path] names the file the session's tail [state] reads at [at] (`namedAnotherWay`). */
+  private tailNamed(sessionId: string, at: string, state: FileState, path: string): Promise<boolean> {
+    return namedAnotherWay(at, path, () => this.bySession.get(sessionId) === at && this.files.get(at) === state,
+      (line) => console.log(`[watcher] ${state.engine} ${sessionId.slice(0, 8)} ${line}`))
   }
 
   /** Move a byte-tailed session's read cursor to a known length after the file was rewritten in place
