@@ -431,3 +431,26 @@ describe('spoken answer drafts', () => {
     expect(send).not.toHaveBeenCalled()
   })
 })
+
+describe('a question that rang before the restart (#6157)', () => {
+  it('is told, refiled and never asked', () => {
+    const inbox = new QuestionInbox()
+    inbox.set('h1', 'req-1', question())
+    // Another id, or another agent: nothing changes.
+    inbox.rang('h1', 'req-2')
+    inbox.rang('h2', 'req-1')
+    expect(inbox.told('h1', 'req-1')).toBe(false)
+    inbox.rang('h1', 'req-1')
+    expect(inbox.told('h1', 'req-1')).toBe(true)
+    expect(inbox.ask('h1', 'req-1')).toBe(false)
+    expect(inbox.refile('h1', 'req-1')).toBe(true)
+  })
+
+  it('changes nothing once it was asked', () => {
+    const inbox = new QuestionInbox()
+    inbox.set('h1', 'req-1', question())
+    expect(inbox.ask('h1', 'req-1')).toBe(true)
+    inbox.rang('h1', 'req-1')
+    expect(inbox.refile('h1', 'req-1')).toBe(false)
+  })
+})
