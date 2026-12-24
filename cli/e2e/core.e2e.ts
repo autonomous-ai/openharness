@@ -4,11 +4,11 @@
  * in the middle of a turn, requests for agents that are not there, clients that come and go by the
  * dozen, a storm of hooks, and a transcript deleted under its tail.
  */
-import { mkdirSync, readdirSync, rmSync, type Dirent } from 'node:fs'
+import { mkdirSync, readdirSync, rmSync, writeFileSync, type Dirent } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, type Frame } from './harness/client.js'
-import { IsolatedDaemon, until } from './harness/daemon.js'
+import { fakeEngineShim, IsolatedDaemon, until } from './harness/daemon.js'
 
 type Engine = 'claude' | 'codex'
 const engines: Engine[] = ['claude', 'codex']
@@ -42,10 +42,11 @@ async function turn(client: LocalClient, agentId: string, content: string, ms = 
 describe('the core under pressure', () => {
   let daemon: IsolatedDaemon | undefined
   afterEach(async () => { await daemon?.close(); daemon = undefined })
-  const fresh = async () => {
+  const fresh = async (before?: (d: IsolatedDaemon) => void) => {
     const d = await IsolatedDaemon.create()
     daemon = d
     onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-150).join('\n')}`) })
+    before?.(d)
     await d.start()
     return d
   }
@@ -249,7 +250,12 @@ describe('the core under pressure', () => {
   })
 
   it.each(engines)('%s: a transcript deleted under its tail: the agent goes on, and its turns are seen again', async (engine) => {
-    const d = await fresh()
+    // This tests the daemon's tail on a file that comes back at its path, as an engine that opens it for each write does.
+    // Real Codex never makes it again: its app-server holds the rollout open (#6110) and writes on into the deleted file,
+    // and `codex resume` then finds no rollout (0.177.4 and 0.180.0 on macOS, 2026-12-24). So this Codex holds none.
+    const d = await fresh((starting) => {
+      if (engine === 'codex') writeFileSync(join(starting.binDir, 'codex'), fakeEngineShim('codex', { ...starting.engineConfig, holdsRollout: false }), { mode: 0o755 })
+    })
     const client = await LocalClient.connect(d)
     const id = await create(d, client, engine, `deleted-transcript-${engine}`)
     const agent = await bound(client, id)
