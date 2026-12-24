@@ -28,6 +28,11 @@ const HINT = /^\? for shortcuts(?:\s|$)/
 const REWIND_HINT = /^ {2}press esc again to rewind$/
 /** The row of a background task or a sub-agent when it is picked, in a tray under the box: `>` right under a rule, but no box. */
 const PICKED_IN_TRAY = /^> ● (?:\[\d\d:\d\d:\d\d\] .*\brunning$|Agent\()/
+/** What the tray says still runs, its two columns taken off: a command, a timer or a daemon command, and a sub-agent that
+ *  waits for its own, by the words agy ends its row with. A sub-agent at work has its model's own summary there: one that ends
+ *  in exactly those words can't be told from agy's, and is taken for a wait, as only the word shown for the agent depends on it. */
+const RUNNING_ROW = /^● \[\d\d:\d\d:\d\d\] .* running$/
+const WAITING_HELPER = /^● Agent\(.* {2}Waiting for (\d{1,3}) background tasks? · [\dhms ]+$/
 /** The keys of a list or a dialog of agy's own. A picker's are headed `Keyboard:`. */
 const KEYS = /^\s*(?:Keyboard: )?↑\/↓ Navigate\b/
 const LIST_KEYS = /^\s*↑\/↓ Navigate\b/
@@ -42,6 +47,8 @@ const QUEUED = /^▸(?: |$)/
 const QUEUE_KEY = / \((\S+) to send immediately\)$/
 /** Under a queued message whose key was pressed, until the agent reads it. */
 const SENDING = /^ {2}⎿ {2}Sending to agent\.\.\.$/
+/** agy's spinner, drawn over its box while a turn runs, at the edge as no answer's row is. */
+const SPINNER = /^[\u2800-\u28ff] /
 /** What agy draws over its queue: the spinner's row, and a tip under it. */
 const OVER_QUEUE = /^(?:[\u2800-\u28ff]|└) /
 /** agy's own first row in a box too short for its text: the count of the rows over those it shows. */
@@ -59,18 +66,32 @@ export interface AgyTall { above: number; rows: string[]; columns: number }
 /** `top`: the row of its top rule. `text`: '' for agy's placeholder. */
 interface Box { top: number; shell: boolean; text: string; tall?: AgyTall; tray: string[]; footer: string; list: boolean }
 
-export function readAgyPane(capture: string): { pane: PaneInspection; composer: ComposerState; activity: ScreenReading['activity']; working: boolean } {
+/** [background]: what runs on with no turn at work ([leftRunning]). */
+export function readAgyPane(capture: string): { pane: PaneInspection; composer: ComposerState; activity: ScreenReading['activity']; working: boolean; background?: number } {
   const { lines, raw } = screenLines(capture)
   const box = liveBox(lines, raw)
   if (!box) return { pane: { idle: false, plan: false, dialog: dialogOpen(lines), draft: false }, composer: 'absent', activity: null, working: false }
   const draft = box.shell || box.text !== ''
+  const background = leftRunning(lines, box)
   return {
     pane: { idle: HINT.test(box.footer) && !draft, plan: false, dialog: false, draft },
     // Shell mode's box is no composer: a message typed there would run as a command.
     composer: box.list ? 'popup' : box.shell ? 'absent' : 'ready',
     activity: box.tray.length ? { label: 'background task', indicator: box.tray.join(' ') } : null,
     working: !draft && WORKING_ROW.test(box.footer),
+    ...(background > 0 && { background }),
   }
+}
+
+/** How many commands the tray says run on after the turn, a waiting sub-agent's among them (#6127). 0 too where that can't
+ *  be said: a turn at work, by agy's own row or, with a status line of the person's in its place, by its spinner; or a row
+ *  that is neither, a sub-agent at work among them. Nor is a folded tray counted: past 4 rows, 2 in a short pane, agy ends it
+ *  `↓ 7 more`, and what is folded may be a sub-agent at work. */
+function leftRunning(lines: string[], box: Box): number {
+  const over = lines.slice(0, box.top)
+  if (WORKING_ROW.test(box.footer) || over.slice(over.lastIndexOf('') + 1).some((row) => SPINNER.test(row))) return 0
+  const counts = box.tray.map((row) => RUNNING_ROW.test(row) ? 1 : Number(WAITING_HELPER.exec(row)?.[1] ?? 0))
+  return counts.includes(0) ? 0 : counts.reduce((sum, count) => sum + count, 0)
 }
 
 /** agy's box and its queue, or null: no box on screen, or shell mode's, where a message would run as a command. */

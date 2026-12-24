@@ -141,6 +141,30 @@ describe('a tool\'s watch on the harnesses it named', () => {
     expect(watches.follows('a')).toBe(false)
   })
 
+  it('is told a harness\'s turns and has no question of its looked for, when it wants turns only', () => {
+    const { watches, sent } = setup()
+    expect(watches.watch('local:t', true, ['a'], true)).toEqual({ ok: true })
+    expect(watches.follows('a')).toBe(false)
+    watches.tell(activity('a', 'working', 'turn_heartbeat'))
+    watches.tell({ type: 'turn_ended', agentId: 'a', payload: { agentId: 'a', activity: { state: 'idle' } } })
+    expect(sent.map(({ frame }) => [frame.type, frame.payload])).toEqual([
+      ['agent_activity', { agentId: 'a', state: 'working' }], ['turn_ended', { agentId: 'a', state: 'idle' }]])
+    // It is that watch's own choice: another on the same harness has its question looked for as ever, until it goes.
+    watches.watch('local:u', true, ['a'])
+    expect(watches.follows('a')).toBe(true)
+    watches.closed('local:u')
+    expect(watches.follows('a')).toBe(false)
+    // Asked again without it, the watch is as any other.
+    watches.watch('local:t', true, ['a'])
+    expect(watches.follows('a')).toBe(true)
+  })
+
+  it.each([undefined, false, 'true', 1, null])('has questions looked for unless turns only is said as such (%j)', (turnsOnly) => {
+    const { watches } = setup()
+    watches.watch('local:t', true, ['a'], turnsOnly)
+    expect(watches.follows('a')).toBe(true)
+  })
+
   it('takes no frame that names no harness', () => {
     const { watches, sent } = setup()
     watches.watch('local:t', true, ['a'])

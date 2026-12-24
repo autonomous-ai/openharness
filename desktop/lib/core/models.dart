@@ -542,8 +542,34 @@ class AgentCloud {
   }
 }
 
+/// The commands an agent's ended turn left running (`background` on its frame).
+class AgentBackground {
+  const AgentBackground(this.count, {this.waits = false});
+  final int count;
+
+  /// Its engine still holds the turn open, only to wait for them.
+  final bool waits;
+
+  /// Null for a count that says nothing runs, or is no count.
+  static AgentBackground? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final count = value['count'];
+    if (count is! int || count < 1) return null;
+    return AgentBackground(count, waits: value['waits'] == true);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is AgentBackground && count == other.count && waits == other.waits;
+  @override
+  int get hashCode => Object.hash(count, waits);
+}
+
 class Agent {
   final AgentActivity? activity;
+
+  /// Null when none runs, and from an older daemon.
+  final AgentBackground? background;
   final String id;
   final String? sessionId;
   final String name;
@@ -718,6 +744,7 @@ class Agent {
 
   const Agent({
     this.activity,
+    this.background,
     required this.id,
     this.sessionId,
     required this.name,
@@ -892,6 +919,7 @@ class Agent {
     );
     return Agent(
       activity: AgentActivity.fromJson(j['activity']),
+      background: AgentBackground.fromJson(j['background']),
       id: j['id'] as String,
       sessionId: _safeLabel(j['sessionId']),
       name: j['name'] as String? ?? 'harness',
@@ -988,6 +1016,7 @@ class Agent {
     bool clearClosePlan = false,
   }) => Agent(
     activity: activity,
+    background: background,
     id: id,
     sessionId: sessionId,
     name: name ?? this.name,

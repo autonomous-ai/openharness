@@ -3,10 +3,13 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAgentLife } from '../core/agentLife.js'
+import { createAgentClosing, type ClosingDeps } from '../core/agents/close.js'
 import { emptyPorts } from '../core/api.js'
+import { backgroundCommands } from '../lib/backgroundCommands.js'
 import type { AgentCloseResult } from '../lib/closeAgentService.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { fakeCore } from '../testing/fakeCore.js'
+import { readInlineScreen } from '../testing/inlineScreen.js'
 import { Ledger, ledgerPath, type Told } from '../agentClient/ledger.js'
 import { env } from '../config/env.js'
 import { MessageError } from '../messages/model.js'
@@ -1514,6 +1517,64 @@ describe('closing a harness another agent started once it has sat idle', () => {
 
 // A delete erases the opening words of what the harness was told (`harness tell`). The core asked the ledger itself
 // until the audit of 2026-11-12: its lock could hold the core's loop for two seconds.
+// The clean-up goes by `backgroundCommands` alone (#6127). `inspect`'s other field, `background`, is for the windows' word:
+// a clean-up that read it would leave a Codex with a dev server open, and could take a waiting Antigravity for an idle one.
+describe('what the clean-up closes beside a command that still runs, through the close service itself', () => {
+  const capture = (engine: string, name: string) =>
+    readFileSync(new URL(`../engines/${engine}/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
+
+  /** The clean-up over one harness on [screen], with the core's own close behind it. */
+  function closing(session: RegisteredSession, screen: string, over: Partial<ClosingDeps> = {}) {
+    const sessions = [session]
+    const t = setup(sessions, { [session.agentId]: BACKGROUND_CLOSE_MS })
+    const { closeAgentService } = createAgentClosing({
+      readScreen: readInlineScreen, captureTerminal: async () => screen, backgroundCommands: (s) => backgroundCommands(s),
+      registry: { byAgent: (id: string) => sessions.find((s) => s.agentId === id), list: () => sessions } as unknown as ClosingDeps['registry'],
+      cleanupTabs: { refresh: async () => {}, isHidden: () => true, assertHidden: async () => {} },
+      watcher: { pollSession: async () => {} } as unknown as ClosingDeps['watcher'],
+      sessionTurnState: () => false, openQuestions: { has: () => false },
+      terminals: { captureRetained: async () => ({ state: 'succeeded', value: screen }) } as unknown as ClosingDeps['terminals'],
+      sessionCheckpoints: { save: async () => {} } as unknown as ClosingDeps['sessionCheckpoints'],
+      stopAgent: async (_id, options) => { await options.beforeStop!(session); sessions.splice(0, 1) },
+      announceSession: () => {}, engineReady: async () => {}, ...over,
+    })
+    // As the core asks it for the clean-up (core/api.ts `closeStarted`).
+    t.closeStarted.mockImplementation((agentId, mode, pastCeiling) => closeAgentService.request({
+      agentId, sessionId: session.sessionId, createdAt: new Date(session.registeredAt).toISOString(), mode, background: pastCeiling ? 'count' : 'refuse' }))
+    return { ...t, sessions, dispose: () => closeAgentService.dispose() }
+  }
+
+  it('closes an idle Codex whose command still runs, with the usual line', async () => {
+    const t = closing(kid('server', { engine: 'codex', runtimes: [] }), capture('codex', 'stop-interrupted-command-left-0.180.0-80x24'))
+    await t.cleanup.look()
+    t.advance(IDLE_CLOSE_MS)
+    await t.cleanup.look()
+    t.dispose()
+    expect(t.closeStarted.mock.calls).toEqual([['server', 'idle']])
+    expect(t.sessions).toEqual([])
+    expect(t.log.mock.calls).toEqual([['[agent-cleanup] closed server: another agent started it, and it has sat idle 30 minutes. Its conversation is kept.']])
+  })
+
+  it('leaves an Antigravity whose turn only waits for its command, past two hours too, and says nothing', async () => {
+    const t = closing(kid('waiting', { engine: 'agy', runtimes: [] }), capture('agy', 'idle-background-1.6.3-110x32'), {
+      // What Antigravity's reader says of a tray with one command: busy by it alone.
+      readScreen: async (session, screen) => ({ ...(await readInlineScreen(session, screen))!, background: 1, waits: true }),
+      sessionTurnState: () => true, waits: () => true,
+    })
+    await t.cleanup.look()
+    t.advance(IDLE_CLOSE_MS)
+    await t.cleanup.look()
+    t.advance(BACKGROUND_CLOSE_MS)
+    await t.cleanup.look()
+    t.dispose()
+    expect(t.closeStarted.mock.calls).toEqual([['waiting', 'idle'], ['waiting', 'idle', true]])
+    expect(await Promise.all(t.closeStarted.mock.results.map((result) => result.value))).toEqual(
+      Array(2).fill({ error: 'SESSION_NOT_IDLE', activity: 'working' }))
+    expect(t.sessions).toHaveLength(1)
+    expect(t.log).not.toHaveBeenCalled()
+  })
+})
+
 describe('erasing what a deleted harness was told', () => {
   const told = (agentId: string, probe: string): Told =>
     ({ at: NOW, by: { machineId: 'machine-1', agentId: 'lead' }, told: { machineId: 'machine-1', agentId }, probe })

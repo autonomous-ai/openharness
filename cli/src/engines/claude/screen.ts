@@ -1,4 +1,4 @@
-import { activity } from './activity.js'
+import { activity, backgroundCommands } from './activity.js'
 import type { EngineScreen, FoundDialog, PaneTakeover, PaneView } from '../facets/screen.js'
 import { claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
 import { locateQuestionPane, parseRow } from '../kit/questionPane.js'
@@ -286,8 +286,11 @@ export const screen: EngineScreen = {
     // A dialog that waits on the person is never a question to offer a dial, a window or the phone, however its rows are
     // drawn: the account dialog's rows name the person's accounts (#5479), and numbered over a select footer, the shared
     // parser read the fullscreen offer's last bullet as a question (2.1.351, #5622).
-    return assembleScreen('claude', capture, inspectRuntimePane(capture), personDialogOf(modal) ? null : questionPane(capture),
+    const reading = assembleScreen('claude', capture, inspectRuntimePane(capture), personDialogOf(modal) ? null : questionPane(capture),
       modal, composerState(capture), activity(capture), false, policy.typesWhileBusy)
+    // Busy, a turn or a sub-agent is at work, and what runs beside it is not all that goes on (#6127).
+    const background = reading.busy ? 0 : backgroundCommands(capture)
+    return { ...reading, ...(background > 0 && { background }) }
   },
 }
 

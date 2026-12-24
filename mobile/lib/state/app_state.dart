@@ -97,6 +97,7 @@ import '../usage/remote_usage.dart';
 import '../usage/usage_accounts.dart';
 import '../usage/usage_summary.dart';
 import '../phone/phone_name_store.dart';
+import '../phone/phone_status.dart' show PhoneActivity, phoneActivityOf;
 import '../phone/voice_input_controller.dart';
 import '../phone/voice_stream.dart';
 import '../viewer/device_log.dart';
@@ -381,7 +382,8 @@ class MachineState {
 
   /// When this machine last answered `agents_list` over the socket it is on now — null before the
   /// first answer, and again once that socket drops, since the pushes that keep a list current
-  /// went nowhere while it was down. What Find asks before asking again (`_listStillCurrent`).
+  /// went nowhere while it was down. What Find asks before asking again (`_listStillCurrent`), and
+  /// what a count of commands still running stands on (`phoneActivityOf`).
   DateTime? agentsListedAt;
 
   /// When it came back; null once its list of agents was read since ([AppNotifier._lookForSentMessages]).
@@ -603,6 +605,7 @@ class AppNotifier extends ChangeNotifier {
     // A turn its chat heard begin goes on to its end, though nothing proves it meanwhile: a long quiet tool, a question.
     isWorking: (machineId, agentId, heard) =>
         heard || agentIsProcessing(machineId, agentId),
+    isBackground: _turnWaitsForCommands,
     reader: (machineId, sessionId) => (before) async {
       final reply = await _conn(machineId).request(
         'session_get',
@@ -3859,6 +3862,7 @@ class AppNotifier extends ChangeNotifier {
       final agents = rawAgents
           .map((item) => Agent.fromJson(item as Map<String, dynamic>))
           .toList();
+      final heldThroughDrop = _listHeldThroughDrop(machine);
       // Answered over this socket, changed or not: the list is current as of now. Only once the
       // machine's list has been confirmed — a tick never stands in for that first one.
       if (machine.agentLoadStatus == AgentLoadStatus.loaded &&
@@ -3877,6 +3881,8 @@ class AppNotifier extends ChangeNotifier {
           _accountRead(machine, agent);
         }
         _lookForSentMessages(machine);
+        // The counts on it stand again (`phoneActivityOf`), and nothing else would draw them.
+        if (heldThroughDrop) notifyListeners();
         return;
       }
       // The machine's own list for the next launch too: what changed reached this phone without a
@@ -3962,6 +3968,7 @@ class AppNotifier extends ChangeNotifier {
           prev.terminalUnavailableReason != agent.terminalUnavailableReason ||
           prev.namedState != agent.namedState ||
           prev.accountState != agent.accountState ||
+          prev.background != agent.background ||
           // A row's stats line (`sheet_agent_lines.dart`) — the desktop
           // compares these three too.
           prev.tokensUsed != agent.tokensUsed ||
@@ -6765,6 +6772,18 @@ class AppNotifier extends ChangeNotifier {
   /// the refusal remains the thing that guarantees no turn is lost.
   bool agentIsProcessing(String machineId, String agentId) =>
       machineStates[machineId]?.processingAgentIds.contains(agentId) ?? false;
+
+  /// Whether this agent is Background with its turn held open. A count without `waits` says nothing of a turn: one the
+  /// chat heard begin is at work, whatever the turn before left running.
+  bool _turnWaitsForCommands(String machineId, String agentId) {
+    final machine = machineStates[machineId];
+    final agent = machine?.agents
+        .where((agent) => agent.id == agentId)
+        .firstOrNull;
+    return machine != null &&
+        agent?.background?.waits == true &&
+        phoneActivityOf(machine, agent!) == PhoneActivity.background;
+  }
 
   // ── blocked agents ────────────────────────────────────────────────────────
 

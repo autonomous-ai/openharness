@@ -15,11 +15,13 @@ import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/auth/auth_session.dart';
+import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/pane_layout_store.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'harness_activity_test.dart' show agentFrame;
 import 'support/agent_messages_api.dart';
 import 'swarm_state_test.dart' show MemoryStore;
 
@@ -240,6 +242,69 @@ void main() {
       expect(find.text('Invite People…'), findsOneWidget);
     },
   );
+
+  // Commands left running after a turn (#6127): the word is the person's own
+  // agents'. Another account's agents are told working or idle only.
+  for (final shared in [false, true]) {
+    testWidgets(
+      '${shared ? 'shared' : 'unshared'} People: background for an agent of '
+      'your own, today\'s word for another account\'s (#6127)',
+      (tester) async {
+        late AppNotifier app;
+        late String tab;
+        await tester.runAsync(() async {
+          final (a, _, d) = await _started();
+          app = a;
+          app.newSwarm();
+          tab = app.activeSwarmId;
+          await _put(app, tab, 'm', 'a0');
+          await _put(app, tab, 'm2', 'b0');
+          if (shared) {
+            d.shares = _shares(ownerIsMe: true, tabId: tab);
+            await app.sharedTabs.refresh();
+            await _settle();
+          }
+        });
+        void show(String machine, String agent, {Object? background}) =>
+            app.machineStates[machine]!.agents = [
+              agentFrame(agent, background: background),
+            ];
+        Finder says(String key, String word) => find.descendant(
+          of: find.byKey(ValueKey('people-harness:$key')),
+          matching: find.textContaining(RegExp(' · $word\$')),
+        );
+        // Idle with a count; a turn held open only to wait; and both of
+        // another account's.
+        show('m', 'a0', background: {'count': 1});
+        show('m2', 'b0', background: {'count': 1, 'waits': true});
+        show('ma', 'a1', background: {'count': 1, 'waits': true});
+        app.machineStates['m2']!.processingAgentIds.add('b0');
+        app.agentUnread.mark('m', 'a0', AlertKind.done);
+        await _pumpPeople(tester, app, tab, shared: shared);
+        await tester.pump();
+        expect(says('m/a0', 'idle'), findsOneWidget, reason: 'not read yet');
+        app.markAgentSeen('m', 'a0');
+        await tester.pump();
+        expect(says('m/a0', 'background'), findsOneWidget);
+        expect(says('m2/b0', 'background'), findsOneWidget);
+        if (shared) {
+          expect(says('ma/a1', 'idle'), findsOneWidget);
+          app.machineStates['ma']!.processingAgentIds.add('a1');
+          app.notifyListeners();
+          await tester.pump();
+          expect(says('ma/a1', 'working'), findsOneWidget);
+        }
+        // At work with a server beside it, then nothing left running.
+        show('m2', 'b0', background: {'count': 1});
+        show('m', 'a0');
+        app.notifyListeners();
+        await tester.pump();
+        expect(says('m2/b0', 'working'), findsOneWidget);
+        expect(says('m/a0', 'idle'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
 
   // Final review I1: an unshared tab's People and Tasks need the account's
   // switch on, not only a daemon that supports them.

@@ -136,8 +136,40 @@ String _agentCount(int count) => switch (count) {
   _ => '$count harnesses',
 };
 
+/// What an agent's turn is doing, for the word a screen shows of it.
+enum PhoneActivity {
+  working,
+
+  /// The turn is over and only its commands still run. The look of idle: no mark, no colour of
+  /// its own.
+  background,
+  idle,
+}
+
+/// The one place that makes working, background or idle of what the phone knows: the turn
+/// ([MachineState.processingAgentIds]) and the count on the agent's frame ([Agent.background]).
+///
+/// The count stands only while its machine's list does ([MachineState.agentsListedAt]): a dropped
+/// socket ends the turn as the phone knows it, and nobody would say here that the commands ended.
+///
+/// ⚠️ **For the word alone.** What an agent can do (the mic, Stop, the order of a list) reads
+/// [AppNotifier.agentIsProcessing] or `AgentEntry.isWorking`, which stay true while an engine holds
+/// its turn open for its commands. Every state that says more (asking, stopped, exited, done) is
+/// the caller's to say first.
+PhoneActivity phoneActivityOf(MachineState machine, Agent agent) {
+  final background = machine.agentsListedAt == null ? null : agent.background;
+  // `waits`: the engine holds the turn open for its commands alone. A count without it beside a
+  // turn at work is a command that runs along.
+  if (machine.processingAgentIds.contains(agent.id) &&
+      background?.waits != true) {
+    return PhoneActivity.working;
+  }
+  return background == null ? PhoneActivity.idle : PhoneActivity.background;
+}
+
 /// What an agent is doing, as its row says it. Waiting on the person outranks a named state, which
 /// outranks working, which outranks everything else: those two are the ones somebody has to act on.
+/// Background is said last, where nothing but the engine's name is left to say.
 ///
 /// [limitLine]: what a row says of an agent that waits at its usage limit ([AppNotifier.limitLine]).
 PhoneSummary phoneAgentSummary(
@@ -151,7 +183,8 @@ PhoneSummary phoneAgentSummary(
   if (agent.namedState case final state?) {
     return (label: state, tone: PhoneTone.attention);
   }
-  if (machine.processingAgentIds.contains(agent.id)) {
+  final activity = phoneActivityOf(machine, agent);
+  if (activity == PhoneActivity.working) {
     return (label: 'Working…', tone: PhoneTone.busy);
   }
   if (!agent.terminalAvailable) {
@@ -159,6 +192,9 @@ PhoneSummary phoneAgentSummary(
       label: agent.terminalUnavailableReason ?? 'No terminal',
       tone: PhoneTone.quiet,
     );
+  }
+  if (activity == PhoneActivity.background) {
+    return (label: 'Background', tone: PhoneTone.quiet);
   }
   return (
     label: agent.engineDisplayName ?? agent.engine ?? 'Agent',

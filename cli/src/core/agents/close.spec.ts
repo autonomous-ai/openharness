@@ -2,9 +2,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readInlineScreen } from '../../testing/inlineScreen.js'
+import type { ScreenReader } from '../../lib/screenReader.js'
 import { screenFor } from '../../engines/screens.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { inspectCloseActivity, type CloseAgentServiceDeps } from '../../lib/closeAgentService.js'
+import { inspectCloseActivity, type AgentCloseRequest, type CloseAgentServiceDeps } from '../../lib/closeAgentService.js'
 import { projectDisplayName, type RegisteredSession } from '../../lib/registry.js'
 import { CLOSE_READ_RECONNECT_MS, createAgentClosing, createCloseRequests, type ClosingDeps } from './close.js'
 import * as TAKEOVER from '../../lib/__fixtures__/takeoverScreens.js'
@@ -256,6 +257,131 @@ describe('closing agents no window shows', () => {
       expect(await count(async () => 2)).toBe(2)
       expect(await count(async () => { throw new Error('unreadable') })).toBeNull()
       expect(await count()).toBeNull()
+    })
+  })
+
+  // Codex 0.180.0's and Antigravity 1.6.3's screens, as captured, and Claude Code's box.
+  describe('what still runs once the turn is over, as an inspect says it', () => {
+    const capture = (engine: string, name: string) =>
+      readFileSync(new URL(`../../engines/${engine}/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
+    const ONE_LEFT = capture('codex', 'stop-interrupted-command-left-0.180.0-80x24')
+    const NONE_LEFT = capture('codex', 'stop-idle-0.180.0-80x24')
+    const CLAUDE_BOX = `${'─'.repeat(60)}\n❯ \n${'─'.repeat(60)}\n  ? for shortcuts`
+
+    const inspecting = async (engine: RegisteredSession['engine'], screen: string, over: Partial<ClosingDeps> = {}) => {
+      // The real rule: the module mock answers 'idle' for every other test here, and for a screen that is no capture.
+      const { inspectCloseActivity: real } = await vi.importActual<typeof import('../../lib/closeAgentService.js')>('../../lib/closeAgentService.js')
+      if (screen !== 'screen') vi.mocked(inspectCloseActivity).mockImplementationOnce(real)
+      const session = row({ engine, runtimes: [] })
+      const registry = { byAgent: vi.fn(() => session), list: vi.fn(() => []) } as unknown as ClosingDeps['registry']
+      const { deps, closing } = setup({ registry, captureTerminal: vi.fn(async () => screen), backgroundCommands: vi.fn(async () => null), ...over })
+      const ask = (request: Partial<AgentCloseRequest> = {}) => closing.closeAgentService.request({
+        agentId: 'a1', sessionId: 's1', createdAt: new Date(0).toISOString(), mode: 'inspect', ...request })
+      return { deps, session, ask }
+    }
+
+    it('codex, idle, one drawn: the count, from one capture', async () => {
+      const { deps, ask } = await inspecting('codex', ONE_LEFT)
+      expect(await ask()).toEqual({ activity: 'idle', backgroundCommands: null, background: { count: 1 } })
+      expect(deps.captureTerminal).toHaveBeenCalledTimes(1)
+    })
+
+    it('codex, idle, none drawn: none runs', async () => {
+      expect(await (await inspecting('codex', NONE_LEFT)).ask()).toEqual({ activity: 'idle', backgroundCommands: null, background: { count: 0 } })
+    })
+
+    // On Windows its footer counts, as lib/backgroundCommands.spec.ts holds.
+    it.skipIf(process.platform === 'win32')('claude, idle, two by the table, read once', async () => {
+      const { deps, ask } = await inspecting('claude', CLAUDE_BOX, { backgroundCommands: vi.fn(async () => 2) })
+      expect(await ask()).toEqual({ activity: 'idle', backgroundCommands: 2, background: { count: 2 } })
+      expect(deps.backgroundCommands).toHaveBeenCalledTimes(1)
+    })
+
+    it('hermes: no field', async () => {
+      const { ask } = await inspecting('hermes', 'screen', { backgroundCommands: vi.fn(async () => 2) })
+      expect(await ask()).toEqual({ activity: 'idle', backgroundCommands: 2 })
+    })
+
+    it('codex in a turn, one drawn: no field', async () => {
+      const { deps, ask } = await inspecting('codex', ONE_LEFT, { sessionTurnState: vi.fn(() => true) })
+      expect(await ask()).toEqual({ activity: 'working' })
+      expect(deps.backgroundCommands).not.toHaveBeenCalled()
+    })
+
+    it('says AGENT_CHANGED when the agent changed while it was counted', async () => {
+      const { session, ask } = await inspecting('codex', ONE_LEFT, { backgroundCommands: vi.fn(async () => { session.sessionId = 'another'; return null }) })
+      expect(await ask()).toEqual({ error: 'AGENT_CHANGED' })
+    })
+
+    describe('a turn that only waits', () => {
+      const TRAY = capture('agy', 'idle-background-1.6.3-110x32')
+      // What Antigravity's reader says of a tray with one command: busy by it alone.
+      const drawn: ScreenReader = async (session, screen) => ({ ...(await readInlineScreen(session, screen))!, background: 1, waits: true })
+      const waiting = (over: Partial<ClosingDeps> = {}) =>
+        inspecting('agy', TRAY, { readScreen: drawn, sessionTurnState: vi.fn(() => true), waits: vi.fn(() => true), ...over })
+
+      it('waits: working, with the count, from one capture', async () => {
+        const { deps, ask } = await waiting()
+        expect(await ask()).toEqual({ activity: 'working', background: { count: 1, waits: true } })
+        expect(deps.waits).toHaveBeenCalledWith('s1')
+        expect(deps.captureTerminal).toHaveBeenCalledTimes(1)
+      })
+
+      it('a turn at work: no field', async () => {
+        expect(await (await waiting({ waits: vi.fn(() => false) })).ask()).toEqual({ activity: 'working' })
+      })
+
+      it('waits, and its screen shows it woke: no field', async () => {
+        const { ask } = await waiting({ readScreen: async (session, screen) => ({ ...(await drawn(session, screen))!, waits: undefined }) })
+        expect(await ask()).toEqual({ activity: 'working' })
+      })
+
+      it('waits, and asks the person: no field', async () => {
+        expect(await (await waiting({ openQuestions: { has: vi.fn(() => true) } })).ask()).toEqual({ activity: 'needs_input' })
+      })
+
+      it('waits, one drawn: the clean-up skips it', async () => {
+        const { deps, ask } = await waiting()
+        expect(await ask({ mode: 'idle', background: 'refuse' })).toEqual({ error: 'SESSION_NOT_IDLE', activity: 'working' })
+        expect(deps.stopAgent).not.toHaveBeenCalled()
+      })
+
+      it('its turn closed, a daemon command in its tray: the count, waiting on nothing', async () => {
+        const { deps, ask } = await waiting({ sessionTurnState: vi.fn(() => false), waits: vi.fn(() => false) })
+        expect(await ask()).toEqual({ activity: 'working', background: { count: 1 } })
+        expect(deps.backgroundCommands).not.toHaveBeenCalled()
+      })
+
+      it('nobody knows its turn: no field', async () => {
+        const unknown = { sessionTurnState: vi.fn(() => undefined), waits: vi.fn(() => false) }
+        expect(await (await waiting(unknown)).ask()).toEqual({ activity: 'working' })
+        expect(await (await inspecting('codex', ONE_LEFT, unknown)).ask()).toEqual({ activity: 'unknown' })
+      })
+    })
+
+    it('idle with a draft in its box: the count stays', async () => {
+      const draft = ONE_LEFT.replace('\x1b[2mAsk Codex to do anything\x1b[0m', 'fix the login bug')
+      expect(draft).not.toBe(ONE_LEFT)
+      expect(await (await inspecting('codex', draft)).ask()).toEqual({ activity: 'draft', background: { count: 1 } })
+    })
+
+    it('its turn closed, on a screen it does not know: no field', async () => {
+      expect(await (await inspecting('codex', 'no box here')).ask()).toEqual({ activity: 'unknown' })
+    })
+
+    it('its turn closed, and it asks the person: no field', async () => {
+      expect(await (await inspecting('codex', ONE_LEFT, { openQuestions: { has: vi.fn(() => true) } })).ask()).toEqual({ activity: 'needs_input' })
+    })
+
+    // The core knows no turn after its restart, so the screen alone says that one is at work.
+    it.each<[string, RegisteredSession['engine'], string]>([
+      ['agy, its footer at `esc to cancel`', 'agy', capture('agy', 'idle-background-1.6.3-110x32').replace('? for shortcuts', 'esc to cancel')],
+      ['agy, a helper at work', 'agy', capture('agy', 'idle-subagent-1.6.3-110x30')],
+      ['codex, its working line', 'codex', capture('codex', 'stop-working-command-0.180.0-80x24')],
+      ['claude, its spinner', 'claude', `✻ Pondering… (12s · esc to interrupt)\n\n${CLAUDE_BOX} · 1 shell`],
+    ])('after a restart, a screen at work with a command row: no field (%s)', async (_name, engine, screen) => {
+      const { ask } = await inspecting(engine, screen, { backgroundCommands: vi.fn(async () => 1) })
+      expect(await ask()).toEqual({ activity: 'working' })
     })
   })
 

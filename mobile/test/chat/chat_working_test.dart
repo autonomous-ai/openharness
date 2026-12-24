@@ -143,6 +143,15 @@ class _Phone {
   /// The agent reads as [state] with no turn's heartbeat to say it.
   Future<void> reads(String state) => hear('agent_activity', _activity(state));
 
+  /// The agent's frame, with [background] on it: the commands its computer counts, or none.
+  Future<void> runs(Map<String, dynamic>? background) => hear('agent_synced', {
+    'agent': agentJson(
+      'a',
+      sessionId: sessionId,
+      extra: {'background': ?background},
+    ),
+  });
+
   Future<void> drops() async {
     app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
     await frames(tester);
@@ -171,6 +180,15 @@ class _Phone {
     expect(find.byType(TypingDots), findsNothing);
     expect(_stop, findsNothing);
     expect(app.agentIsProcessing('m', 'a'), isFalse, reason: 'the lists');
+  }
+
+  /// The turn held open for its commands alone: the look of [rests], and Stop.
+  void waits() {
+    expect(find.textContaining('Working…'), findsNothing);
+    expect(find.byType(TypingDots), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.textContaining('Background'), findsNothing);
+    expect(_stop, findsOneWidget);
   }
 
   Future<void> close() async {
@@ -571,6 +589,86 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     await tester.pump(const Duration(milliseconds: 200));
     expect(phone.keys, ['\x1b']);
+    await phone.close();
+  });
+
+  // Background (#6127). Antigravity holds its turn open while only its commands run, and its heartbeats go on.
+  testWidgets(
+    'a turn held open for its commands alone: the look of idle and a Stop that stops, and Working… once the count goes',
+    (tester) async {
+      final phone = _Phone(tester);
+      await phone.open();
+      // The count stands on the machine's list.
+      await phone.app.syncAgentsForTest('m');
+      await phone.starts();
+      await phone.beats();
+      phone.works(timed: true);
+
+      await phone.runs({'count': 1, 'waits': true});
+      phone.waits();
+      await phone.beats(3);
+      phone.waits();
+      await tester.tap(_stop);
+      await tester.pump();
+      expect(phone.keys, ['\x1b']);
+
+      await phone.runs(null);
+      phone.works(timed: true);
+      await phone.runs({'count': 1, 'waits': true});
+      phone.waits();
+      // The wait is over, and the command runs along with the turn.
+      await phone.runs({'count': 1});
+      phone.works(timed: true);
+
+      await phone.ends();
+      phone.rests();
+      expect(_worked, findsOneWidget);
+      await phone.close();
+    },
+  );
+
+  testWidgets(
+    'a held turn the chat did not hear begin: Stop comes with its heartbeat and goes with its end',
+    (tester) async {
+      final phone = _Phone(tester);
+      await phone.open();
+      await phone.app.syncAgentsForTest('m');
+      await phone.runs({'count': 1, 'waits': true});
+      phone.rests();
+
+      final chat = phone.app.chatConversations.open('m', 'a', 'session-a');
+      var redraws = 0;
+      chat.addListener(() => redraws++);
+      await phone.beats();
+      phone.waits();
+      expect(redraws, 1);
+
+      // No turn's end comes: the app's own watchdog ends it.
+      await tester.pump(_pastWatchdog);
+      phone.rests();
+      expect(redraws, 2);
+      await phone.close();
+    },
+  );
+
+  testWidgets('a count beside a turn at work stays Working…', (tester) async {
+    final phone = _Phone(tester);
+    await phone.open();
+    await phone.app.syncAgentsForTest('m');
+    // Left by the turn before, and still on the frame as the next begins.
+    await phone.runs({'count': 1});
+    phone.rests();
+    await phone.starts();
+    phone.works(timed: true);
+    await phone.runs({'count': 2});
+    await phone.beats(2);
+    phone.works(timed: true);
+    // Heard begin, and nothing proves it meanwhile.
+    await tester.pump(_pastWatchdog);
+    phone.works(timed: true, listed: false);
+
+    await phone.ends();
+    phone.rests();
     await phone.close();
   });
 

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AGAIN_MS } from '../accounts/adding.js'
+import { backgroundOf } from '../accounts/background.js'
 import { createCoreDoor, type CoreDoor, type Look } from '../accounts/coreDoor.js'
 import { stopIn } from '../accounts/stops.js'
 import type { ExchangeDeps } from '../accounts/exchange.js'
@@ -2611,6 +2612,123 @@ function refused(at: number): string {
 }
 
 const SESSION = '00000000-0000-4000-8000-000000000001', OTHER_SESSION = '00000000-0000-4000-8000-000000000002'
+
+// Codex says on its screen alone how many commands run, once its turn is over (#6127): by the service's own door.
+describe('a Codex with two background commands', () => {
+  const CODEX = '01a20001-1111-7222-8333-444455556666', ROLLOUT = `sessions/2026/12/24/rollout-2026-12-24T10-00-00-${CODEX}.jsonl`
+  const soon = (check: () => unknown) => vi.waitFor(check, { timeout: 10_000 })
+  let agent: AgentView, spare: string, activity: string, service: Service
+  /** What each restart was asked, how often Esc was pressed, and how many commands its screen counts. */
+  let restarts: Json[], pressed: number, count: number
+  beforeEach(async () => {
+    spare = join(harnessPath('codex-profiles', home), 'spare')
+    mkdirSync(spare, { recursive: true })
+    for (const part of CODEX_HISTORY_FOLDERS) {
+      mkdirSync(join(home, '.codex', part), { recursive: true })
+      symlinkSync(join(home, '.codex', part), join(spare, part), 'junction')
+    }
+    await linkCodexProfile(spare)
+    people = { 'codex default': signedIn(X), spare: signedIn(Y) }
+    restarts = []; pressed = 0; count = 2; activity = 'idle'
+    agent = { agentId: 'one', engine: 'codex', sessionId: CODEX, codexHome: null, claudeHome: null, model: null, transcriptPath: join(home, '.codex', ROLLOUT),
+      registeredAt: 1, active: true, frameEpoch: 'core:1' } as AgentView
+    mkdirSync(dirname(agent.transcriptPath!), { recursive: true })
+  })
+
+  /** What the daemon answers, as the core does. */
+  const answer = async (type: string, payload: Json): Promise<Json> => {
+    switch (type) {
+      case 'agent_close': return activity === 'idle' ? { activity, backgroundCommands: null, background: { count } } : { activity }
+      case 'agent_keys': pressed++; activity = 'idle'; return { ok: true }
+      case 'agent_restart':
+        restarts.push(payload)
+        service.tell({ kind: 'ended', agentId: 'one' })
+        agent = { ...agent, codexHome: payload.home, transcriptPath: join(payload.home ?? join(home, '.codex'), ROLLOUT) }
+        service.tell({ kind: 'running', session: agent })
+        return { state: 'created', agent: { sessionId: CODEX } }
+      case 'input_ack': return { state: 'taken' }
+      case 'usage_read': return { providers: [] }
+      default: throw new Error(`not asked here: ${type}`)
+    }
+  }
+  /** It runs on System default, and its last turn ended by itself, or at its five-hour limit. */
+  const runs = (limited = false): void => {
+    const spent = { primary: { used_percent: 100, window_minutes: 300, resets_at: Math.round((Date.now() + 3 * HOUR) / 1000) } }
+    writeFileSync(agent.transcriptPath!, [
+      { type: 'session_meta', payload: { id: CODEX, cwd: '/work/app' } },
+      { type: 'event_msg', payload: { type: 'task_started', turn_id: 't' } },
+      { type: 'event_msg', payload: { type: 'user_message', message: 'go on' } },
+      ...limited ? [{ type: 'event_msg', payload: { type: 'token_count', rate_limits: spent } }] : [],
+      { type: 'event_msg', payload: { type: 'task_complete', turn_id: 't',
+        ...limited ? { error: { message: "You've hit your usage limit.", codex_error_info: 'usage_limit_exceeded' } } : {} } },
+    ].map((line) => `${JSON.stringify({ timestamp: new Date().toISOString(), ...line })}\n`).join(''))
+    service = started({
+      now: Date.now, rows: async () => [agent], background: backgroundOf,
+      door: createCoreDoor(async () => ({ machineId: 'here', features: ['restart-home'], request: answer, watch: async () => true, close: () => {} })),
+    })
+    service.tell({ kind: 'running', session: agent })
+  }
+  const spareId = (): string => profileId('codex', spare)
+  const pick = (payload: Json): Promise<Json> => service.ask('accounts_switch', { agentId: 'one', ...payload })
+  const last = () => service.published.at(-1)?.[1].accountState
+
+  it('at its limit: the choice names them', async () => {
+    runs(true)
+    await soon(() => expect(last()).toMatchObject({ show: 'choice', to: spareId(), commands: 2 }))
+  })
+
+  it('at its limit, its choice made before the screen counted them: a tap is held, and goes once two may end', async () => {
+    count = 0
+    runs(true)
+    await soon(() => expect(last()).toMatchObject({ show: 'choice', to: spareId() }))
+    const { stop } = last()
+    count = 2
+    expect(await pick({ stop, action: 'switch', to: spareId() })).toEqual({ ok: true })
+    await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'commands', commands: 2, stop }))
+    expect(restarts).toEqual([])
+    expect(await pick({ stop, action: 'switch', to: spareId(), mayEnd: 2 })).toEqual({ ok: true })
+    await soon(() => expect(restarts).toEqual([expect.objectContaining({ home: spare, endBackground: 2 })]))
+  })
+
+  it('at work, picked by name: it is held once its turn ends', async () => {
+    activity = 'working'
+    runs()
+    await pick({ to: spareId() })
+    await soon(() => expect([last()?.show, turns.agentIds]).toEqual(['waiting', ['one']]))
+    activity = 'idle'
+    turns.end('one')
+    await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'commands', commands: 2 }))
+    expect(restarts).toEqual([])
+  })
+
+  it('picked by name, it is held, and goes once two may end', async () => {
+    runs()
+    expect(await pick({ to: spareId() })).toEqual({ error: 'REFUSED', why: 'commands', commands: 2 })
+    expect(restarts).toEqual([])
+    expect(await pick({ to: spareId(), mayEnd: 2 })).toEqual({ state: 'moving' })
+    await soon(() => expect(restarts).toEqual([expect.objectContaining({ home: spare, endBackground: 2 })]))
+  })
+
+  it('by its label, it is held too; and --now ends those that run', async () => {
+    runs()
+    await service.ask('accounts_update', { engine: 'codex', action: 'rename', id: spareId(), name: 'Work' })
+    const ask = (payload: Json = {}): Promise<Json> => service.ask('accounts_switch', { agentId: 'one', label: 'Work', by: 'tap', ...payload })
+    expect(await ask()).toMatchObject({ error: 'COMMANDS', commands: 2 })
+    expect(await ask({ now: true })).toMatchObject({ state: 'done', account: 'Work' })
+    expect(restarts).toEqual([expect.objectContaining({ home: spare, endBackground: 2 })])
+  })
+
+  // Its row says a Now stops its commands, with no number, and that is the consent: its screen counts them only after the turn.
+  it('at work, a Now stops its turn, and it goes with no other question', async () => {
+    activity = 'working'
+    runs()
+    await pick({ to: spareId() })
+    await soon(() => expect(last()).toMatchObject({ show: 'waiting', uncounted: true }))
+    expect(await pick({ action: 'now', mayEnd: 0 })).toEqual({ ok: true })
+    await soon(() => expect(last()).toMatchObject({ show: 'moved', stoppedTurn: true }))
+    expect([pressed, restarts.length]).toEqual([1, 1])
+  })
+})
 
 describe('an agent that stops at its limit', () => {
   let path = '', at = 0

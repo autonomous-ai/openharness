@@ -90,9 +90,9 @@ These are content or identities, not a second action-icon library:
   number. Layout thumbnails use the real pane geometry. Connection dots,
   progress indicators and activity marks encode state.
 - Harness activity has one vocabulary in `harness_activity.dart`: `?`, `✗`,
-  `✓`, the ten-frame Braille spinner, `◌`, `■`, `⊘`, and unmarked idle. Native
-  tabs and menu notifications share `HarnessNativeActivity`; Dart pane headers
-  share `ActivityMark`. In Flutter, `ActivityMark` draws Failed as
+  `✓`, the ten-frame Braille spinner, `◌`, `■`, `⊘`, and unmarked idle and
+  Background. Native tabs and menu notifications share `HarnessNativeActivity`;
+  Dart pane headers share `ActivityMark`. In Flutter, `ActivityMark` draws Failed as
   `AppIcons.triangleAlert` in its cell rather than `✗`: an X means close
   (task #4461). Native tabs and terminal text keep `✗`.
 - Bridge payloads use `nativeActivityPayload` and the same `activityColor`,
