@@ -3358,6 +3358,31 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       })
     })
 
+    // What the mask hides says nothing of whether it is the same: two that differ there alone would count as one.
+    describe('with words the mask hides, told anew at a new width', () => {
+      const key = (n: number) => ['sk-', `F4keKey${n}`.repeat(4)].join('')
+      const hidden = (width: number, ...rows: string[]) => {
+        const pane = stripAnsi(MAIN[width]).replace('\n touch made.txt\n', () => `\n${rows.map((line) => rows.length > 1 ? ` \u2502 ${line}` : ` ${line}`).join('\n')}\n`)
+        expect(inspect(pane).question).toMatchObject({ command: rows.join('\n').replace(/sk-\w+/, '[secret]') })
+        return pane
+      }
+      it.each<[string, () => string, () => string]>([
+        ['the same words', () => hidden(100, `deploy ${key(1)}`), () => hidden(60, `deploy ${key(1)}`)],
+        ['another key', () => hidden(100, `deploy ${key(1)}`), () => hidden(60, `deploy ${key(2)}`)],
+        // A row that ends as a status line does is left out of what is compared of the dialog.
+        ['another key on a row that reads as a status line', () => hidden(100, 'echo a b', `${key(1)} (5s)`), () => hidden(60, 'echo a b', `${key(2)} (5s)`)],
+        ['a key at the new width alone', () => WIDE, () => hidden(60, `deploy ${key(1)}`)],
+      ])('%s', async (_what, before, after) => {
+        const { t, state } = await told(before())
+        state.pane = after()
+        await t.polls(2)
+        expect(new Set(t.ids()).size).toBe(2)
+        expect(await first(t, 'plain', 'No')).toMatchObject(STALE)
+        expect(t.apply).not.toHaveBeenCalled()
+        t.watcher.stopAll()
+      })
+    })
+
     it.each([['at the width it was told', WIDE], ['at a new width', NARROW]])('its id with words it was never told with types nothing: %s', async (_when, pane) => {
       const { t, state } = await told(WIDE)
       state.pane = pane
