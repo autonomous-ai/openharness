@@ -14,7 +14,6 @@ import 'package:harness_mobile/phone/terminal_action_column.dart';
 import 'package:harness_mobile/phone/terminal_input_dock.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
-import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/sharing/shared_window.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
@@ -686,7 +685,7 @@ void main() {
     // In the chat's own style, not the terminal's line.
     expect(
       tester.widget<Text>(find.text('✗ View only')).style?.color,
-      AppPalette.dangerFill,
+      Theme.of(tester.element(find.text('✗ View only'))).colorScheme.error,
     );
     expect(composerField(tester).controller!.text, 'again');
     await tester.pump(const Duration(seconds: 2));

@@ -1,0 +1,40 @@
+
+      [38;5;179m▄[38;5;208m[48;5;208m▀[38;5;203m[48;5;209m▀[49m▄[39m        [1m[94mAntigravity CLI 1.6.3
+[0m     [38;5;149m[48;5;113m▀[38;5;143m[48;5;107m▀[38;5;173m[48;5;173m▀[38;5;209m[48;5;209m▀[38;5;203m[48;5;167m▀▀[39m[49m       [90mGemini API key
+[39m    [38;5;107m[48;5;113m▀[38;5;71m[48;5;72m▀[38;5;72m[48;5;68m▀[38;5;67m[49m▀[38;5;103m▀[38;5;98m[48;5;68m▀[38;5;97m[48;5;62m▀[38;5;132m[48;5;97m▀[39m[49m      [90mGemini 4 Neon (High)
+[39m   [38;5;78m▄[48;5;74m▀[38;5;73m▀[39m[49m    [38;5;68m[48;5;69m▀▀[49m▄[39m     [90m~/project-project-proje
+[39m  [38;5;75m▄[38;5;79m[48;5;75m▀[38;5;75m[49m▀[39m      [38;5;69m▀[48;5;69m▀[49m▄
+
+[90m────────────────────────────────────────────────────────────[39m                                                  
+[1m[34m> Do all of it please and tell me wh.
+
+[0m[90m●[39m [1m[33mRan[0m 2 commands [37m(sleep 8; echo step 1 · sleep 8; echo step 2)[39m [37m(ctrl+o to expand)[39m                             
+
+[90m  ⎿  Interrupted · What should Antigravity CLI do instead?
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[94m>[39m [90m↑ 11 more lines[39m                                                                                             
+  row 12 of a long message with some words to fill it                                                         
+  row 13 of a long message with some words to fill it                                                         
+  row 14 of a long message with some words to fill it                                                         
+  row 15 of a long message with some words to fill it                                                         
+  row 16 of a long message with some words to fill it
+  row 17 of a long message with some words to fill it
+  row 18 of a long message with some words to fill it
+  row 19 of a long message with some words to fill it
+  row 20 of a long message with some words to fill it
+  row 21 of a long message with some words to fill it
+  row 22 of a long message with some words to fill it
+  row 23 of a long message with some words to fill it
+  row 24 of a long message with some words to fill it
+  row 25 of a long message with some words to fill it
+  row 26 of a long message with some words to fill it
+  row 27 of a long message with some words to fill it
+  row 28 of a long message with some words to fill it
+  row 29 of a long message with some words to fill it
+  row 30 of a long message with some words to fill it
+  row 31 of a long message with some words to fill it
+[90m──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m                                                                                          [2mGemini 4 Neon · high
+
+
+

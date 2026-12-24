@@ -33,3 +33,21 @@ export function composerHolds(capture: string, content: string): boolean {
 export function composerShown(capture: string): boolean {
   return /^\s*[›❯→]/mu.test(visibleTerminal(capture))
 }
+
+/** Pictures in the box, as Claude Code and Codex record them. */
+const PICTURES = /^(?:\[Image #\d+\]\s*)+$/
+/** Claude Code's marks around a paste, which a message typed by Harness is (engines/claude/submission.ts). */
+const PASTE_MARKS = /<\/?pasted_content id="[a-f0-9]+">/g
+/** Fewer letters may end a prompt of the person's own: "does this look ok". */
+const PROOF_LETTERS = 12
+
+/**
+ * Whether a turn's [prompt] is the message [sent] with what its box already held before it: pictures, or a draft. A short one
+ * behind a draft is not said to be: taken for sent when it was not, its words would be lost unseen.
+ */
+export function sentBehind(prompt: string, sent: string): boolean {
+  const plain = (text: string): string => text.replace(PASTE_MARKS, ' ').replace(/\r\n/g, '\n').trim()
+  const all = plain(prompt), message = plain(sent)
+  const before = all.slice(0, all.length - message.length)
+  return all.endsWith(message) && (PICTURES.test(before) || (message.length >= PROOF_LETTERS && /\s$/.test(before)))
+}

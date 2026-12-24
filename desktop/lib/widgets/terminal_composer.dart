@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shortcuts/app_keymap.dart';
 import '../shortcuts/app_shortcuts.dart' show ctrlWorkspacePrefix;
+import '../state/sent_messages.dart' show SentBox;
 import '../theme/app_theme.dart';
 import '../terminal/terminal_font_store.dart';
 import '../terminal/terminal_session.dart';
@@ -28,6 +29,7 @@ class TerminalComposer extends StatefulWidget {
     this.initialText = '',
     this.onSubmitted,
     this.onPasteNonText,
+    this.maxLines = 6,
   });
 
   final TerminalSession session;
@@ -36,6 +38,9 @@ class TerminalComposer extends StatefulWidget {
   final String initialText;
   final VoidCallback? onSubmitted;
   final Future<void> Function()? onPasteNonText;
+
+  /// How many lines of the text show; the rest scrolls.
+  final int maxLines;
 
   @override
   State<TerminalComposer> createState() => _TerminalComposerState();
@@ -46,9 +51,19 @@ class _TerminalComposerState extends State<TerminalComposer> {
     text: widget.initialText,
   );
 
+  /// What came back to this agent is in the field; null where the session keeps no messages.
+  SentBox? _box;
+
+  void _followAgent() {
+    final TerminalSession(:sent, :machineId, :agentId) = widget.session;
+    if (sent == null) return;
+    (_box ??= SentBox(sent, _controller)).follow(machineId, agentId);
+  }
+
   @override
   void initState() {
     super.initState();
+    _followAgent();
     widget.session.addListener(_onSessionChanged);
     widget.focusNode.addListener(_onFocusChanged);
     terminalFontStore.addListener(_onFontChanged);
@@ -62,7 +77,7 @@ class _TerminalComposerState extends State<TerminalComposer> {
       widget.session.addListener(_onSessionChanged);
       // The tile was pointed at another agent. Whatever was half-typed was meant for the previous
       // one, and silently sending it to its replacement would be worse than losing it.
-      _controller.clear();
+      _box == null ? _controller.clear() : _followAgent();
     }
     if (!identical(oldWidget.focusNode, widget.focusNode)) {
       oldWidget.focusNode.removeListener(_onFocusChanged);
@@ -75,6 +90,7 @@ class _TerminalComposerState extends State<TerminalComposer> {
     widget.session.removeListener(_onSessionChanged);
     widget.focusNode.removeListener(_onFocusChanged);
     terminalFontStore.removeListener(_onFontChanged);
+    _box?.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -107,13 +123,24 @@ class _TerminalComposerState extends State<TerminalComposer> {
     }
     final text = _controller.text;
     if (text.isEmpty) return;
+    final TerminalComposer(:session, :onSubmitted) = widget;
+    if (session.sent?.justBack(session.machineId, session.agentId) ?? false) {
+      return;
+    }
     _sending = true;
     try {
-      if (!await widget.session.sendComposerText(text)) {
+      if (!await session.sendComposerText(text)) {
         return;
       }
-      _controller.clear();
-      widget.onSubmitted?.call();
+      // A box that keeps its messages gave the text up as it went. The pane may have turned to another agent meanwhile,
+      // whose text this is not.
+      if (mounted &&
+          _box == null &&
+          widget.session.machineId == session.machineId &&
+          widget.session.agentId == session.agentId) {
+        _controller.clear();
+      }
+      onSubmitted?.call();
     } finally {
       _sending = false;
     }
@@ -217,7 +244,8 @@ class _TerminalComposerState extends State<TerminalComposer> {
       return KeyEventResult.handled;
     }
     if (HardwareKeyboard.instance.isShiftPressed) return KeyEventResult.ignored;
-    unawaited(_submit());
+    // Held down, it would send what came back meanwhile.
+    if (event is KeyDownEvent) unawaited(_submit());
     return KeyEventResult.handled;
   }
 
@@ -300,7 +328,7 @@ class _TerminalComposerState extends State<TerminalComposer> {
                         focusNode: widget.focusNode,
                         enabled: enabled,
                         minLines: 1,
-                        maxLines: 6,
+                        maxLines: widget.maxLines,
                         // The message is going to a terminal, so it is shown in the terminal's own face:
                         // what is typed here should look like what will land over there.
                         style: terminalStyle

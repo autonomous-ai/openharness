@@ -2,9 +2,23 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/state/sent_messages.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:xterm/xterm.dart';
+
+class _Enters extends SentMessages {
+  _Enters()
+    : super(
+        answers: (_) => false,
+        asking: (_, _) => false,
+        readEnd: (_, _) async => null,
+      );
+  var told = 0;
+
+  @override
+  void entered(String machineId, String agentId) => told++;
+}
 
 /// On a slow connection the motion reports of a drag stay bounded (#6037): at
 /// most one waits to be sent, and a newer one takes its place. A press, a
@@ -110,6 +124,26 @@ void main() {
       expect(input(frames), '\x1b[<0;1;1M${motion(2)}x${motion(4)}');
     },
   );
+
+  // The line above the message box lets go of a message left in the agent's prompt at that Enter (#6050).
+  test('an Enter is told once, straight on its way or behind a motion that '
+      'waits, and a motion never', () async {
+    final (session, frames, arrive) = pane(slow: true);
+    final enters = session.sent = _Enters();
+    final terminal = session.terminal;
+    terminal.textInput('\r');
+    await soon();
+    expect(enters.told, 1);
+    terminal.mouseInput(left, down, const CellOffset(1, 0), motion: true);
+    expect(enters.told, 1);
+    terminal.textInput('\r');
+    for (var i = 0; i < 4; i++) {
+      arrive();
+      await soon();
+    }
+    expect(input(frames), '\r${motion(1)}\r');
+    expect(enters.told, 2);
+  });
 
   test('with nothing under way every motion is sent', () async {
     final (session, frames, _) = pane(slow: false);

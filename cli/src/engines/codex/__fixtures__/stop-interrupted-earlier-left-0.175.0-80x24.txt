@@ -1,0 +1,24 @@
+[1;2m[48;5;237m› [0m[48;5;237mDO:exec_command {"cmd":"sleep 120","yield_time_ms":1000}
+
+
+[2m[49m◦[0m [1mStarted[0m [38;2;137;180;250msleep[38;2;205;214;244m 120[39m
+
+[2m• [0mDone.
+
+[2m  Worked for 3s • 20:18[0m
+
+[48;5;237m
+[1;2m› [0m[48;5;237mDO:exec_command {"cmd":"sleep 30","yield_time_ms":30000}
+
+
+[49m• [1mStarted[0m [38;2;137;180;250msleep[38;2;205;214;244m 30[39m
+
+[38;5;247m■ Conversation interrupted - use /feedback if something went wrong[39m
+
+[2m  2 background terminals running · /ps to view · /stop to close[0m
+
+[48;5;236m
+[1m›[0m[48;5;236m [2mAsk Codex to do anything[0m[48;5;236m
+
+[49m  [38;5;223mstub-model default[38;5;247m · [38;5;151m~/work[38;5;247m · [38;5;216mDO:exec_command {"cmd":"sleep 120","yield_time_…
+[39m  [1m[38;5;255m←[0m[38;5;247m for agents · [1m[38;5;255m?[0m[38;5;247m for shortcuts[39m                       [38;5;247m⚠ [38;5;179m1 warning[38;5;247m · [1m[38;5;255mf2[0m[38;5;247m to view[39m

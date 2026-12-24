@@ -169,6 +169,18 @@ it('takes a reading with messages waiting, and refuses any other value there', (
   for (const waiting of [false, null, 'yes', 1, {}]) expect(screenReading({ ...answer, waiting })).toBe(false)
 })
 
+// Codex at work on a command: its Stop types /stop only for the command it waits on, and says how many it leaves running
+// (#6069). A worker gives those two facts as Codex drew them, and nothing else gets past the core.
+it('takes the commands Codex runs from a worker as Codex drew them, and refuses any other count or flag', async () => {
+  const text = readFileSync(new URL('../codex/__fixtures__/stop-fresh-working-command-0.180.0-80x24.txt', import.meta.url), 'utf8')
+  const reply = await engineScreenRequests('codex')[SCREEN_READ]({ version: 1, capture: text }, who)
+  const reading = (reply as any).answer
+  expect(reading).toMatchObject({ background: 1, commandRunning: true })
+  expect(screenReading(reading)).toBe(true)
+  for (const background of [0, -1, 1000, 1.5, '1', null]) expect(screenReading({ ...reading, background }), String(background)).toBe(false)
+  for (const commandRunning of [false, 'true', 1, null]) expect(screenReading({ ...reading, commandRunning }), String(commandRunning)).toBe(false)
+})
+
 describe('a queued question in a screen reading (#5520)', () => {
   const line = { line: { key: 'S-Left' }, message: false, view: null, submitted: [], sent: [] }
   const view = { title: 'Which database should I use?', options: ['Postgres', 'SQLite', 'MySQL', 'Other'], of: { k: 1, n: 2 }, mainPrompt: 'S-Right' }

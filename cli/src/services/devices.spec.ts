@@ -7572,6 +7572,36 @@ describe('codex queue, for Codex outside a pane (docs/specs/2026-11-15-device-co
     expect(logs.filter((line) => sessions.some(({ home }) => line.includes(home)))).toEqual([])
   })
 
+  describe('a folder the person linked by hand that a start took off the list', () => {
+    let folder = ''
+    beforeEach(() => { folder = realpathSync(mkdtempSync(join(tmpdir(), 'devices-former-home-'))) })
+    afterEach(() => rmSync(folder, { recursive: true, force: true }))
+    /** Its record, as the accounts service keeps it (accounts/store.ts), and a session there. */
+    const kept = (over: Record<string, unknown> = {}) => {
+      writeFileSync(join(dataDir, 'accounts.json'), JSON.stringify({ folders: [{
+        id: 'a', engine: 'codex', home: folder, real: folder, made: false, key: null, linked: false, there: true, removed: true, ...over,
+      }] }), { mode: 0o600 })
+      started({}, { transcriptPath: join(folder, 'sessions', '2026', '11', '15', `rollout-2026-11-15T16-07-59-${THREAD}.jsonl`) })
+    }
+
+    it('has voice, and the queue runs under it, once', async () => {
+      kept()
+      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sv' }])
+      expect(await host().sendTurn(ID, 'run the tests')).toEqual({ ok: true })
+      expect(codexRuns.map(([, args, { env: run }]) => [args, run.CODEX_HOME]))
+        .toEqual([[['queue', '--thread', THREAD, '--message=run the tests'], folder]])
+      expect(said()).toEqual(['[device] voice · codex'])
+      expect(logs.filter((line) => line.includes(folder))).toEqual([])
+    })
+
+    it('that the person removed has none, and nothing runs', async () => {
+      kept({ removedByPerson: true })
+      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 's' }])
+      expect(await host().sendTurn(ID, 'run the tests')).toMatchObject({ ok: false })
+      expect(codexRuns).toEqual([])
+    })
+  })
+
   // Orca types into its own terminals (the PM's decision A, 2026-12-08): its account's home, by the path Orca names or its
   // real one, is no queue for a session one of them types.
   it('a session on an Orca account\'s Codex home in an Orca terminal is typed there, by either spelling, and no queue runs', async () => {

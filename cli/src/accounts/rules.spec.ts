@@ -199,7 +199,7 @@ describe('the next account', () => {
   const signedIn = (key: string): Identity => ({ state: 'in', key, email: null, organization: null, plan: null })
   const from = { key: 'a', model: null }
   const none: ReadonlySet<string> = new Set()
-  const next = (candidates: Candidate[], cooldowns: Cooldown[] = [], leaving: { key: string | null; model: string | null } = from, paused = none) => {
+  const next = (candidates: Candidate[], cooldowns: Cooldown[] = [], leaving: Parameters<typeof nextAccount>[0] = from, paused = none) => {
     const answer = nextAccount(leaving, candidates, cooldowns, NOW, paused)
     return answer.to ? answer.to.id : answer.firstReset && { account: answer.firstReset.account.id, until: answer.firstReset.until }
   }
@@ -289,6 +289,13 @@ describe('the next account', () => {
 
   it('leaves none out when the one to leave is not known', () => {
     expect(next([folder('a'), folder('b')], [], { key: null, model: null })).toBe('a')
+  })
+
+  // Nobody was ever read signed in where it is: no key to leave out, so its own is left out by its place, read signed in by
+  // now or not (#6005).
+  it('leaves out the one it is on by its place, where it has no key of its own', () => {
+    expect(next([folder('a'), folder('b')], [], { key: null, model: null, on: 'a' })).toBe('b')
+    expect(next([folder('a')], [], { key: null, model: null, on: 'a' })).toBeNull()
   })
 
   it('a spent window is a limit, whatever room the other has', () => {

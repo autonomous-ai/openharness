@@ -87,6 +87,12 @@ describe('TmuxBackend lifecycle', () => {
     expect(calls()).toEqual([])
   })
 
+  it('sends Alt+M as one key in one tmux call (#6050)', async () => {
+    const calls = recordingTmux()
+    expect(await new TmuxBackend().sendKey({ backend: 'tmux', paneId: '%4' }, 'alt-m')).toMatchObject({ state: 'succeeded' })
+    expect(calls()).toEqual(['send-keys -t %4 M-m'])
+  })
+
   it.each(['create', 'respawn'] as const)('waits for a durable journal and rechecks ownership before %s', async operation => {
     const calls = recordingTmux()
     let release!: () => void, entered!: () => void, current = true

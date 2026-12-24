@@ -12,6 +12,7 @@ import '../core/sleep_aware.dart';
 import '../logging/app_log.dart';
 import '../logging/redact.dart';
 import '../measurement/terminal_measure.dart';
+import '../state/sent_messages.dart' show SentMessages;
 import 'terminal_binary.dart';
 import 'terminal_input.dart';
 import 'terminal_viewport.dart';
@@ -176,6 +177,12 @@ class TerminalSession extends ChangeNotifier {
   String? engineId;
   final TerminalFrameSender send;
   final TerminalBinarySender sendBinary;
+
+  /// What became of the messages sent from here; null for a harness somebody shared, whose agent isn't this app's.
+  SentMessages? sent;
+
+  /// A picture, a file or a paste is in the agent's own prompt since the last line went: the next message goes with it.
+  bool _attached = false;
 
   final Duration resyncTimeout;
 
@@ -1291,16 +1298,40 @@ class TerminalSession extends ChangeNotifier {
   /// the injection from there: it adapts slash commands to the pane's engine and retries the
   /// submit Enter. A client typing bytes can do neither — which is exactly how Codex ended up
   /// holding a composed line unsent, its Enter arriving in the same read as the text.
-  Future<bool> sendComposerText(String text) async {
+  ///
+  /// [engine]: what [text] was meant for, from a caller that waited before this: the pane's may have ended meanwhile, and
+  /// a terminal runs what it is sent. Empty where that isn't known; a terminal refuses a message that names none.
+  Future<bool> sendComposerText(String text, {String? engine}) async {
     if (!acceptsInput) return false;
+    final named = engine ?? engineId;
     final content = text.trimRight();
     if (content.trim().isEmpty) return false;
-    return send('message', {
-      'content': content,
-      'agentId': agentId,
-      'mode': 'auto',
-      if (!kIsWeb && client?.kind == 'desktop') 'usageIntent': 'interactive',
-    });
+    // Taken now: what lands while this is on its way out goes with the next one.
+    final attached = _attached;
+    _attached = false;
+    final messageId = sent?.begin(
+      machineId,
+      agentId,
+      content,
+      attached: attached,
+    );
+    var left = false;
+    try {
+      left = await send('message', {
+        'content': content,
+        'agentId': agentId,
+        if (named != null && named.isNotEmpty) 'engine': named,
+        'mode': 'auto',
+        if (sent?.answers(machineId) ?? false) 'messageId': messageId,
+        if (!kIsWeb && client?.kind == 'desktop') 'usageIntent': 'interactive',
+      });
+    } finally {
+      if (!left) {
+        _attached |= attached;
+        if (messageId != null) sent?.notSent(messageId);
+      }
+    }
+    return left;
   }
 
   /// A clipboard paste made directly into this pane, delivered as one atomic unit instead of going
@@ -1345,7 +1376,9 @@ class TerminalSession extends ChangeNotifier {
     );
     _pasteSentLast = true;
     final sent = await sendBinary(frame);
-    if (!sent && _isCurrent(generation)) {
+    if (sent) {
+      _attached = true;
+    } else if (_isCurrent(generation)) {
       transportLost('Terminal paste was not sent');
     }
     return sent;
@@ -1361,12 +1394,14 @@ class TerminalSession extends ChangeNotifier {
   /// at all, so sending it there would silently go nowhere.
   Future<bool> pasteImage(Uint8List pngBytes) async {
     if (pngBytes.isEmpty) return false;
-    return _uploadBytes(
+    final pasted = await _uploadBytes(
       uploadKind: 'image',
       filename: null,
       bytes: pngBytes,
       binaryKind: TerminalBinaryKind.imagePaste,
     );
+    if (pasted) _attached = true;
+    return pasted;
   }
 
   /// A dropped (non-image) FILE — sent as a chunked upload (see [_uploadBytes]) so the daemon can
@@ -1386,12 +1421,14 @@ class TerminalSession extends ChangeNotifier {
   Future<bool> pasteFile(String filename, Uint8List content) async {
     final name = p.windows.basename(filename);
     if (name.isEmpty || content.isEmpty) return false;
-    return _uploadBytes(
+    final pasted = await _uploadBytes(
       uploadKind: 'file',
       filename: name,
       bytes: content,
       binaryKind: TerminalBinaryKind.pasteFile,
     );
+    if (pasted) _attached = true;
+    return pasted;
   }
 
   /// Cancels whatever image/file upload is currently in flight on this pane, if any — the user's
@@ -1632,6 +1669,10 @@ class TerminalSession extends ChangeNotifier {
   }
 
   void _takeInput(String data) {
+    if (data == '\r') {
+      _attached = false;
+      sent?.entered(machineId, agentId);
+    }
     final bytes = utf8.encode(data);
     final pasted = data.contains('\x1b[200~');
     final isBoundary =

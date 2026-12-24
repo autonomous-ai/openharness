@@ -10,7 +10,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { RegisteredSession } from '../lib/registry.js'
-import { behindLeft, BOX_NOT_EMPTY, LEFT_UNREAD, LEFT_UNREADABLE, leftUnreadable, PANE_WAIT_MAX_MS, type LeftEnd, type SessionInputDelivery } from '../lib/sessionInput.js'
+import { behindLeft, BOX_NOT_EMPTY, LEFT_UNREAD, LEFT_UNREADABLE, leftUnreadable, PANE_WAIT_MAX_MS, STOPPED_FIRST, type LeftEnd, type SessionInputDelivery } from '../lib/sessionInput.js'
 import type { LiveEvent } from '../engines/kit/events.js'
 import { isMessageHold } from '../lib/messageHolds.js'
 import { enterWithheldReason, terminalActionNotStarted, terminalActionPossiblyExecuted, terminalEnterWithheld, type TerminalActionResult } from '../lib/terminalTypes.js'
@@ -41,7 +41,7 @@ interface Input {
   /** Typed, its Enter waiting (core/leftInBox.ts): finished where it stands, never typed again, and never expired. */
   typed?: boolean
   typedAt?: number
-  /** Whether no Stop came since it began to be typed: asked before its Enter is pressed again. */
+  /** Whether no Stop came since it was sent: asked before it is typed, and before its Enter is pressed again. */
   going?: () => boolean
 }
 interface State {
@@ -72,7 +72,7 @@ export interface DeviceInputDeps {
   /** The words Harness left in an agent's box (core/leftInBox.ts). */
   left?: { look: (agentId: string) => Promise<LeftEnd>; keep: (agentId: string, text: string) => void; has: (agentId: string) => boolean; stopped: (agentId: string) => boolean
     going: (agentId: string) => () => boolean }
-  /** The engine's reading of its composer after a paste, from its worker; core decides on it. */
+  /** The engine's reading of its composer after a paste, from its own code; core decides on it. */
   submission: Pick<SubmissionReader, 'read' | 'policy'>
   isAwaitingUser?: (session: RegisteredSession) => Promise<boolean>
   acquireControl: (id: string) => (() => void) | null
@@ -107,8 +107,8 @@ export class AutonomousDeviceInput {
   private states = new Map<string, State>()
   private writers = new Map<string, Writer>()
   constructor(private readonly deps: DeviceInputDeps) {}
-  /** The engines whose TUI takes a message typed mid-turn, which this route queues and verifies itself
-   *  (Claude Code and Codex, as their submission policies declare); every other engine's goes the legacy way. */
+  /** The engines whose TUI takes a message typed mid-turn, as their submission policies declare, which this route queues
+   *  and verifies itself; every other engine's goes the legacy way. */
   private native(engine: string): boolean {
     return this.deps.submission.policy(engine)?.typesWhileBusy === true
   }
@@ -192,7 +192,7 @@ export class AutonomousDeviceInput {
     }
     this.expire(id, state)
     const item: Input = { deliveryId, content, fingerprint: fingerprint(content), expires: Date.now() + TTL_MS,
-      started: false, dispatched: false, cancelled: false, mode: 'direct', retry: false, retries: 0, observes: 0 }
+      started: false, dispatched: false, cancelled: false, mode: 'direct', retry: false, retries: 0, observes: 0, going: this.deps.left?.going(session.agentId) }
     if (state.pending.length >= 64 || state.queue.length >= 8 || state.queue.reduce((bytes, next) => bytes + Buffer.byteLength(next.content), Buffer.byteLength(content)) > 24 * 1024) {
       this.delivery(id, item, 'rejected', 'queue_full'); return
     }
@@ -257,12 +257,12 @@ export class AutonomousDeviceInput {
       const blocked = item.typed ? false : this.deps.isAwaitingUser ? await this.deps.isAwaitingUser(session) : state.userAction
       if (this.states.get(id) !== state || item.cancelled) { this.finishWrite(id, state, item); return }
       if (!item.typed) state.userAction = blocked
+      if (!item.typed && item.going?.() === false) { this.delivery(id, item, 'rejected', 'cancelled'); this.finishWrite(id, state, item); return }
       if (blocked) { this.waitForUser(id, state, item); return }
       item.mode = !state.busy ? 'direct' : busyMode(this.deps.submission.policy(session.engine), session)
       this.deps.onDispatch?.(id, item.deliveryId, item.content)
       item.dispatched = true
       state.pending.push(item)
-      item.going = this.deps.left?.going(session.agentId)
       const result = item.typed ? await this.finishTyped(session.agentId) : await this.deps.inject(session.agentId, item.content)
       if (this.states.get(id) !== state) return
       if (item.started) { this.finishWrite(id, state, item); return }
@@ -302,7 +302,8 @@ export class AutonomousDeviceInput {
       if (rejected(result)) {
         state.pending = state.pending.filter(next => next !== item)
         // A dialog that opened between the look for one and the write: refused unwritten, and why.
-        const reason = typeof result !== 'boolean' && result.state === 'failed' && isMessageHold(result.reason) ? result.reason : 'paste_failed'
+        const why = typeof result !== 'boolean' && result.state === 'failed' && result.reason
+        const reason = why === STOPPED_FIRST ? 'cancelled' : why && isMessageHold(why) ? why : 'paste_failed'
         this.delivery(id, item, 'rejected', reason); this.finishWrite(id, state, item); return
       }
       if (item.typed && typeof result !== 'boolean' && result.state !== 'succeeded' && result.reason === LEFT_GONE) {
@@ -397,7 +398,7 @@ export class AutonomousDeviceInput {
     left?.keep(id, item.content)
     if (left?.has(id)) this.finishWrite(id, state, item)
   }
-  /** Whether the prompt is still in the engine's composer, as its worker reads it; no reading is unreadable. */
+  /** Whether the prompt is still in the engine's composer, as its own code reads it; no reading is unreadable. */
   private async draft(id: string, pane: string, content: string): Promise<'pending' | 'clear' | 'unreadable'> {
     const session = this.deps.getSession(id)
     const reading = session ? await this.deps.submission.read(session, pane, content).catch(() => null) : null

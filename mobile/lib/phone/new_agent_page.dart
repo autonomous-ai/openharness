@@ -36,7 +36,7 @@ import 'tty.dart';
 import 'tty_controls.dart';
 import 'voice_bar_line.dart';
 import 'voice_input_controller.dart';
-import 'voice_mic_action.dart' show voiceSwipeDown;
+import 'voice_mic_action.dart' show beginWords, voiceSwipeDown;
 
 /// Starting an agent from the phone: a folder on that machine, and an engine to
 /// run there.
@@ -342,6 +342,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
       return;
     }
     if (voice.status == VoiceInputStatus.idle) {
+      beginWords(voice);
       unawaited(voice.startListening());
     }
   }
