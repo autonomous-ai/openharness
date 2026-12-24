@@ -114,8 +114,9 @@ enum _State { untold, held, sent, ended }
 /// only that it sees no work, with a turn left open, for which it says of the screen that it works for good.
 enum AgentRest { ended, idle, unknown }
 
-/// What an agent's screen shows: work, a question, or words being typed into it; an empty prompt; or words left in it.
-enum AgentScreen { busy, empty, draft }
+/// What an agent's screen shows: work, a question, or words being typed into it; rest; or rest with what waited put back in
+/// its own prompt.
+enum AgentScreen { busy, rests, draft }
 
 /// Whether the conversation is to be read for it: no, by the next read, or by the one under way.
 enum _Look { no, next, now }
@@ -269,8 +270,7 @@ class _Agent {
   AgentRest rest = AgentRest.unknown;
 
   /// When it had rested to the end of [count], or its engine was gone, with no work heard since: what was sent before and
-  /// is not in the conversation was not taken. With a [draft] in its own prompt, that is where it is: Codex puts it there at
-  /// Stop, and Claude Code at Up.
+  /// is not in the conversation was not taken. With a [draft], it is in the agent's own prompt ([AgentScreen.draft]).
   ({DateTime since, bool draft})? rests;
 
   /// Those whose own line may still come.
@@ -1055,8 +1055,8 @@ class SentMessages extends ChangeNotifier {
     }
     AgentScreen? shows = asking(machineId, agentId)
         ? AgentScreen.busy
-        : AgentScreen.empty;
-    if (shows == AgentScreen.empty && agent.rest != AgentRest.unknown) {
+        : AgentScreen.rests;
+    if (shows == AgentScreen.rests && agent.rest != AgentRest.unknown) {
       try {
         shows = await screen(machineId, agentId);
       } catch (_) {
@@ -1066,7 +1066,7 @@ class SentMessages extends ChangeNotifier {
       if (!identical(agent.count, count)) return;
     }
     switch (shows) {
-      case AgentScreen.empty || AgentScreen.draft:
+      case AgentScreen.rests || AgentScreen.draft:
         _lookAtRest(agent, draft: shows == AgentScreen.draft);
       case AgentScreen.busy:
         _count(agent, agent.rest);

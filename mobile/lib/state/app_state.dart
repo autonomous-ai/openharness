@@ -8875,8 +8875,9 @@ class AppNotifier extends ChangeNotifier {
     final seen = await _askClose(machineId, agent, 'inspect');
     if (seen['inputUnderWay'] == true) return AgentScreen.busy;
     return switch (seen['activity']) {
-      'idle' => AgentScreen.empty,
-      'draft' => AgentScreen.draft,
+      // Seen of Codex alone, at Stop. In another's prompt it may be someone else's text, and the message lost.
+      'draft' when agent.engine == 'codex' => AgentScreen.draft,
+      'idle' || 'draft' => AgentScreen.rests,
       'working' || 'needs_input' => AgentScreen.busy,
       _ => null,
     };
