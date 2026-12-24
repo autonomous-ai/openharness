@@ -1139,7 +1139,7 @@ export class QuestionWatcher {
   /** sessionId → the reads left in its window (linger). A watched session not here has a turn open, read until it ends. */
   private readonly readsLeft = new Map<string, number>()
   /** sessionId → the dialog of its announced question as the pane last showed it: what a turn's end leaves drawn. */
-  private readonly shown = new Map<string, string>()
+  private readonly shown = new Map<string, AsRead>()
   /** sessionId → the id of its announced question when an answer to it went in through the daemon (noteAnswered). */
   private readonly answered = new Map<string, string>()
   /** sessionId → the id of its question kept open past its turn's end (endTurn) or its window's: read slowly after (slowRead). */
@@ -1155,7 +1155,7 @@ export class QuestionWatcher {
   private timer: NodeJS.Timeout | undefined
   private readonly pendingPolls = new Map<string, { cancelled: boolean }>()
   /** sessionId → the read its turn's start is taking (noteTurnStart), and the dialog that start found as the turn before's. */
-  private readonly pendingBaselines = new Map<string, { cancelled: boolean; before: string | undefined }>()
+  private readonly pendingBaselines = new Map<string, { cancelled: boolean; before: AsRead | undefined }>()
   private last = new Map<string, string>() // sessionId → fingerprint of the question last seen
   private lastId = new Map<string, string>()  // sessionId → requestId of the announced question
   /** sessionId → what its id is held by (heldBy), which asking it was told as, what makes the ids of a dialog in doubt this
@@ -1170,9 +1170,9 @@ export class QuestionWatcher {
   private readonly told = new Map<string, boolean>()
   private readonly blocked = new Map<string, string>()
   /** sessionId → the dialog that was ALREADY on the pane when this turn began. */
-  private readonly preTurn = new Map<string, string>()
+  private readonly preTurn = new Map<string, AsRead>()
   /** sessionId → the pane as the daemon read it right before typing a prompt: its dialog, if any, and when. */
-  private readonly beforePrompt = new Map<string, { fingerprint: string | null; at: number }>()
+  private readonly beforePrompt = new Map<string, { left: AsRead | null; at: number }>()
   /** sessionId → the questions of its latest AskUserQuestion hook, oldest note first (noteHookQuestions). */
   private readonly hooks = new Map<string, readonly HookQuestion[]>()
   /** sessionId → the cut dialog last left unannounced, and why: said once, not at every poll. */
@@ -1225,7 +1225,7 @@ export class QuestionWatcher {
     const typed = this.beforePrompt.get(sessionId)
     this.beforePrompt.delete(sessionId)
     if (typed && Date.now() - typed.at <= PROMPT_BASELINE_MS) {
-      if (typed.fingerprint) this.preTurn.set(sessionId, typed.fingerprint)
+      if (typed.left) this.preTurn.set(sessionId, typed.left)
       return
     }
     const pending = { cancelled: false, before }
@@ -1247,14 +1247,14 @@ export class QuestionWatcher {
           return
         }
         if (!view || view.kind !== 'question' || !view.question || view.rows.length === 0) return
-        const drawn = fingerprintOf(view)
+        const left = isStill(view, before)
         // Only if nothing has been announced for this turn yet: the capture takes
         // a moment, and a dialog that opened inside that window is this turn's.
         // The turn before's is not, though it was told cut since (#6154).
-        if (this.lastId.has(sessionId) && drawn !== before) return
+        if (this.lastId.has(sessionId) && !left) return
         // A permission not known for the lead's own is no earlier turn's of it: it waits, unless answered from here (#6172).
-        if (notTheLeads(view, true) && drawn !== before) return
-        this.preTurn.set(sessionId, drawn)
+        if (notTheLeads(view, true) && !left) return
+        this.preTurn.set(sessionId, asRead(view))
       } catch {
         // A failed read supplies no baseline. Keep watching for a fresh dialog.
       } finally {
@@ -1279,8 +1279,8 @@ export class QuestionWatcher {
   notePrompt(sessionId: string, capture: string | null, view: PaneView): void {
     const session = this.deps.getSession(sessionId)
     if (capture === null || !session || (session.engine && !pollsQuestions(session.engine))) return
-    const dialog = view && view.kind === 'question' && view.question && view.rows.length > 0 ? fingerprintOf(view) : null
-    this.beforePrompt.set(sessionId, { fingerprint: dialog, at: Date.now() })
+    const dialog = view && view.kind === 'question' && view.question && view.rows.length > 0 ? asRead(view) : null
+    this.beforePrompt.set(sessionId, { left: dialog, at: Date.now() })
   }
 
   /** Poll this session's pane while its turn is open (called on turn_started): until the turn ends (linger) or stop. */
@@ -1615,7 +1615,7 @@ export class QuestionWatcher {
     // A dialog the person answers in the terminal (#5479) is drawn while its kind is, as its id is its kind's alone.
     const drawn = dialog !== null ? dialogRequestId(this.idKey.get(sessionId) ?? sessionId, dialog) === requestId
         || ((dialog === 'scrolled' || dialog === 'draft') && scrolledOver(requestId))
-      : view?.kind === 'question' && (fingerprintOf(view) === this.shown.get(sessionId) || this.heldRequestId(sessionId, view) === requestId
+      : view?.kind === 'question' && (fingerprintOf(view) === this.shown.get(sessionId)?.fingerprint || this.heldRequestId(sessionId, view) === requestId
         || this.isCutTold(sessionId, view))
     // Its hook's words went with the turn (endTurn), so from here it is held as the screen alone has it (#6153).
     const held = this.lastWords.get(sessionId)
@@ -2187,12 +2187,15 @@ export class QuestionWatcher {
     // as the screen has it, as the turn's start read it. But what this turn's own call asks for was never before it: a
     // message that waited in the queue can start a turn and have its first call ask before that start is read (#6153).
     // Nor was it when a question it can't be was told cut in its place since: that one left (#6172).
-    if (onScreen?.kind === 'question' && this.preTurn.get(sessionId) === fingerprintOf(onScreen)
+    if (onScreen?.kind === 'question' && isStill(onScreen, this.preTurn.get(sessionId))
       && (namedByWords(onScreen) || !this.deps.openCall?.(sessionId))
-      && (!this.toldOf(sessionId)?.cut || this.isCutTold(sessionId, onScreen))) return
+      && (!this.toldOf(sessionId)?.cut || this.isCutTold(sessionId, onScreen))) {
+      this.preTurn.set(sessionId, asRead(onScreen))
+      return
+    }
     this.preTurn.delete(sessionId)
     // As the screen has it, as preTurn is read: a hook's words joined to it are gone with its turn (endTurn).
-    if (onScreen?.kind === 'question') this.shown.set(sessionId, fingerprintOf(onScreen))
+    if (onScreen?.kind === 'question') this.shown.set(sessionId, asRead(onScreen))
     // This turn's dialog is on screen: its close is told as a question's (onQuestionGone), not as clear.
     this.told.delete(sessionId)
     // The cut question told, read whole now (the pane grew, the agent was opened): its words go out on its id, so every
@@ -2652,6 +2655,14 @@ function heldBy(view: QuestionView): string {
 
 /** How many requests wait where [view] is drawn, itself among them: a screen that counts none draws one. */
 const waitingWith = (view: QuestionView): number => view.waiting ?? 1
+
+/** A dialog as a read found it: its words, and how many waited with it. */
+interface AsRead { fingerprint: string; waiting: number }
+const asRead = (view: QuestionView): AsRead => ({ fingerprint: fingerprintOf(view), waiting: waitingWith(view) })
+
+/** Whether [view] is the dialog [before] still: with fewer waiting than then, one in doubt may be another (#6172). */
+const isStill = (view: QuestionView, before: AsRead | undefined): boolean =>
+  before?.fingerprint === fingerprintOf(view) && (!inDoubt(view) || waitingWith(view) >= before.waiting)
 
 /** Whether a dialog's id is its words' alone: a question no engine's record says the asking of. One that carries a mark
  *  (questionPane.ts ownQuestion, exactRows) is named by its asking, as an approval is. */
