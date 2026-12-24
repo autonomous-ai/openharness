@@ -566,7 +566,7 @@ describe('VoiceStream: when the stream fails', () => {
     expect(streamLine(lines)).toEqual([expect.stringMatching(new RegExp(` end=error kind=${code}$`))])
   })
 
-  it('a 429 at the upgrade, the minute\'s limit: the batch path at once, and the words of a talk that goes on are the turn\'s', async () => {
+  it('a 429 at the upgrade: the batch path at once, and the words of a talk that goes on are the turn\'s', async () => {
     const { stream, backend, push, calls, lines } = await setup({ refusals: [429] })
     push(hum(1, 3000))
     await vi.waitFor(() => expect(backend.upgrades).toHaveLength(1))

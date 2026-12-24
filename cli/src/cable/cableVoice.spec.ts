@@ -775,8 +775,8 @@ describe('a voice failure shows a known line, never outside words (#5352)', () =
     expect(port.voice()).toEqual([{ t: 'voice.error', uploadId: 'u1', message }])
   })
 
-  // #6102: "busy, try again shortly" for a day's voice used up kept people trying. The log names the code, and nothing
-  // else of the answer's is logged or shown.
+  // #6102: "busy, try again shortly" for a day's voice used up kept people trying. The log names the code, and none
+  // of the answer's words are logged or shown.
   it('the day\'s voice used up says so on the dial, and the log names it (#6102)', async () => {
     const real = setup()
     real.fetchMock.mockImplementation(async () => rejected(429, 'DAILY_VOICE_LIMIT_REACHED', OUTSIDE))

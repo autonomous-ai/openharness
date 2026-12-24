@@ -658,7 +658,7 @@ describe('a Reply on a Needs you card', () => {
     expect(t.host.transcribe).toHaveBeenCalledTimes(1)
   })
 
-  it('the minute\'s limit refuses the stream: the batch path\'s words answer the card once', async () => {
+  it('a 429 refuses the stream: the batch path\'s words answer the card once', async () => {
     const t = await card({ transcribe: vi.fn(async () => transcription('staging')) }, 429)
     await t.press()
     await vi.waitFor(() => expect(t.backend.upgrades).toHaveLength(1))
