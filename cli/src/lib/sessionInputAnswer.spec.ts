@@ -7,6 +7,7 @@ import { TERMINAL_LEASE_REFUSED, type TerminalActionResult } from './terminalTyp
 import { PROCESS_ENGINES } from '../engines/types.js'
 import { submissionPolicy } from '../engines/submissionPolicies.js'
 import { uncapturedScreen } from '../engines/kit/screen.js'
+import { readFileSync } from 'node:fs'
 
 // #6176: a message typed into a running turn waits for a turn of its own, and that turn may wait for a question the agent
 // asks. The answer to it goes in once the message's own write is done; nothing more of the message is typed after it.
@@ -358,6 +359,20 @@ describe('an answer goes in whatever message was typed before it', () => {
     expect(typedUnderKey).toBe(0)
     key.resolve(true)
     await vi.advanceTimersByTimeAsync(5_000)
+    r.controller.forget('s1')
+  })
+
+  // Claude Code 2.1.358 draws a permission or a question over a draft in its box, and keys go into the box (#6173): the
+  // message's words seen there are not taken, and no Enter of the check falls on them while the dialog stands.
+  it.each(['permission', 'question'])('presses nothing on its words under a %s drawn over them, and does not call them taken', async (kind) => {
+    vi.useFakeTimers()
+    const pane = readFileSync(new URL(`../engines/claude/__fixtures__/draft-${kind}-2.1.358-80x24.txt`, import.meta.url), 'utf8')
+    const r = rig('claude', { capture: async () => pane })
+    r.send('half a made-up sentence')
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(r.enters()).toBe(0)
+    // Not known to be sent: the person is told to look at the agent, and its words are kept as left in the box.
+    expect(r.said).toEqual(['ambiguous'])
     r.controller.forget('s1')
   })
 

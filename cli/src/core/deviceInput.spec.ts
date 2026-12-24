@@ -734,6 +734,22 @@ describe('a message typed as the agent asks something', () => {
     device.forget('agent')
   })
 
+  // Claude Code 2.1.358 draws its permission over a draft in its box (#6173): words seen there are not taken.
+  it('says nothing taken of its words seen under a permission drawn over them, and presses no Enter on them', async () => {
+    vi.useFakeTimers()
+    const pane = readFileSync(new URL('../engines/claude/__fixtures__/draft-permission-2.1.358-80x24.txt', import.meta.url), 'utf8')
+    const onDelivery = vi.fn(), sendKey = vi.fn(async () => true), statuses: string[] = []
+    const device = makeDevice({ onDelivery, sendKey, capture: async () => pane, isAwaitingUser: async () => true, asking: async () => true,
+      left: { keep: () => {}, going: () => () => true, has: () => false, stopped: () => false } as unknown as DeviceInputDeps['left'],
+      onInputStatus: event => { if (event.deliveryId === 'A') statuses.push(event.phase) } })
+    device.onTurnStarted('agent', 'existing task')
+    device.submit('agent', 'half a made-up sentence', 'A')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(statuses).not.toContain('accepted')
+    expect(sendKey).not.toHaveBeenCalled()
+    device.forget('agent')
+  })
+
   it('keeps the pane through its looks on a screen it cannot read with nothing asked, as before', async () => {
     const d = asked(false)
     d.device.submit('agent', 'look at the logs', 'A')
