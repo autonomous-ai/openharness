@@ -168,6 +168,10 @@ class _Message {
   /// When a turn began that may be its own, though the start's words don't tell ([SentMessages.turnStarted]).
   DateTime? begunAt;
 
+  /// When the agent was seen at rest with it in its own prompt: whatever was asked later began a turn, which took what
+  /// was there.
+  DateTime? leftAt;
+
   /// It has waited [SentMessages.waitShownAfter].
   bool late = false;
 
@@ -1263,9 +1267,19 @@ class SentMessages extends ChangeNotifier {
         continue;
       }
       message.unseen = false;
-      if (left || !_notTaken(agent, message, answered: end != null)) continue;
+      if (left) {
+        // The person may have changed them there, or cleared them: gone, as at a turn's start heard live.
+        final since = message.leftAt;
+        if (since != null &&
+            [...?end].any((row) => row.dated && row.at.isAfter(since))) {
+          _read(agent, message);
+        }
+        continue;
+      }
+      if (!_notTaken(agent, message, answered: end != null)) continue;
       if (message.sent && agent.rests?.draft == true) {
         // Back in the box too, it would go twice.
+        message.leftAt = agent.rests?.since;
         _inPrompt(agent, message, kStillInPrompt);
       } else {
         // Why it waited is not why it may not have gone.
