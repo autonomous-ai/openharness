@@ -714,6 +714,26 @@ describe('a message typed as the agent asks something', () => {
     d.device.forget('agent')
   })
 
+  it('its own turn begun while the question is read: started, said taken once, its words kept by no one', async () => {
+    vi.useFakeTimers()
+    let read!: (open: boolean) => void
+    const kept: string[] = [], statuses: string[] = [], onDelivery = vi.fn()
+    const device = makeDevice({ onDelivery, capture: async () => null, isAwaitingUser: async () => false,
+      asking: () => new Promise<boolean>((done) => { read = done }), acquireControl: () => () => {},
+      left: { keep: (_id: string, text: string) => { kept.push(text) }, going: () => () => true, has: () => false, stopped: () => false } as unknown as DeviceInputDeps['left'],
+      onInputStatus: event => { if (event.deliveryId === 'A') statuses.push(event.phase) } })
+    device.onTurnStarted('agent', 'existing task')
+    device.submit('agent', 'look at the logs', 'A')
+    await vi.advanceTimersByTimeAsync(1)
+    device.onTurnStarted('agent', 'look at the logs')
+    read(true)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(statuses.filter(phase => phase === 'accepted')).toEqual(['accepted'])
+    expect(kept).toEqual([])
+    expect(onDelivery).toHaveBeenCalledWith(expect.objectContaining({ deliveryId: 'A', state: 'started' }))
+    device.forget('agent')
+  })
+
   it('ends as stopped, its words kept by no one, when a Stop comes while the question is read', async () => {
     vi.useFakeTimers()
     let going = true, read!: (open: boolean) => void
