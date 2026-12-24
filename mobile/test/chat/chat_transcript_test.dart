@@ -1641,8 +1641,10 @@ void main() {
         late ChatConversation chat;
         late List<ChatItem> was;
         late ChatHistoryPage newest;
+        Future<void>? comes;
         setUp(() async {
           asked = [];
+          comes = null;
           newest = _page(
             [said('c'), said('d'), said('e')],
             hasMore: true,
@@ -1651,6 +1653,7 @@ void main() {
           chat = ChatConversation(
             read: (before) async {
               asked.add(before);
+              if (before == null) await comes;
               return switch (before) {
                 null => newest,
                 'c1' => _page(
@@ -1685,6 +1688,24 @@ void main() {
             expect(asked, [null, 'c1', null, 'c2']);
             expect(texts().first, 'first');
             expect(chat.hasMore, isFalse);
+          },
+        );
+
+        test(
+          'the page before it is not asked for meanwhile: none is lost',
+          () async {
+            final lands = Completer<void>();
+            comes = lands.future;
+            final again = chat.readAgain();
+            await Future<void>.delayed(Duration.zero);
+            chat.fill();
+            await chat.loadOlder();
+            expect(asked, [null, 'c1', null]);
+            lands.complete();
+            await again;
+            await chat.loadOlder();
+            expect(asked, [null, 'c1', null, 'c2']);
+            expect(texts(), ['first', 'a', 'b', 'c', 'd', 'e', 'f']);
           },
         );
 
