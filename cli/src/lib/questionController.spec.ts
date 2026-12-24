@@ -2092,6 +2092,19 @@ describe('a cut question has an id of its own each time it is told (#6154)', () 
     expect(t.typed).toEqual([])
   })
 
+  it.each([['another asking', '7|c2', 1], ['the same asking', '7|c1', 0]])('a permission told whole and answered from here, then a cut one with its rows, under %s', async (_what, asking, cards) => {
+    const t = rig()
+    await t.at(whole, '7|c1')
+    const first = t.onQuestion.mock.calls[0]![1] as string
+    t.w.noteAnswered('s1', first)
+    await t.at(cut, asking, 3)
+    expect(t.cuts()).toHaveLength(cards)
+    expect(t.onQuestionGone.mock.calls).toEqual(cards ? [['s1', first]] : [])
+    await t.at(another('TWO'), asking)
+    expect(t.onQuestion).toHaveBeenCalledTimes(2)
+    if (cards) expect(t.onQuestion.mock.calls[1]![1]).toBe(t.cuts()[0])
+  })
+
   it('a cut permission, then the next read whole under another asking: the first closes, the next has its own id', async () => {
     const t = rig()
     await t.at(cut, '7|c1')
@@ -3430,6 +3443,26 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       t.watcher.stopAll()
     })
 
+    it.each([['is drawn', false], ['starts one more turn', true]])('another question, cut, in its place, then its words again with no read between: they are told, as that one %s', async (_what, starts) => {
+      const pane = AGENTS[1][1]
+      const state: State = { pane, asking: FIRST, call: 'toolu_2' }
+      const t = daemon(state)
+      await t.polls(2)
+      expect(await t.answer(t.ids()[0])).toEqual({ ok: true })
+      Object.assign(state, { pane, asking: NEXT, call: undefined })
+      t.nextTurn()
+      await t.polls()
+      state.pane = CUT
+      if (starts) t.nextTurn()
+      await t.polls(2)
+      expect(t.onDialog).toHaveBeenCalledOnce()
+      state.pane = pane
+      await t.polls(2)
+      expect(t.ids()).toHaveLength(2)
+      expect(new Set([...t.ids(), t.onDialog.mock.calls[0][1]]).size).toBe(3)
+      t.watcher.stopAll()
+    })
+
     it('a cut read between two that miss it: not two in a row, so its words are not told anew', async () => {
       const { state, t } = await answered()
       t.nextTurn()
@@ -3456,6 +3489,39 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
     expect(t.ids()).toEqual(reads > 1 ? [told[0][0]] : [expect.stringMatching(/^q_/)])
     expect(t.onDialog).toHaveBeenCalledTimes(told.length)
     expect(t.onQuestionGone).not.toHaveBeenCalled()
+    t.watcher.stopAll()
+  })
+
+  it.each([['cut', true], ['whole', false]])('a subagent\'s permission told cut, a read that missed it, then the lead\'s turn ends over it %s: its card stays', async (_what, stays) => {
+    const whole = AGENTS[1][1], cut = whole.trimEnd().split('\n').slice(-5).join('\n')
+    const state: State = { pane: cut, asking: FIRST }
+    const t = daemon(state)
+    await t.polls(2)
+    state.pane = ''
+    await t.polls()
+    state.pane = stays ? cut : whole
+    t.watcher.linger('session', 'turn')
+    await t.polls(3)
+    expect(new Set(t.onDialog.mock.calls.map(([, id]) => id)).size).toBe(1)
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    expect(t.ids()).toEqual(stays ? [] : [t.onDialog.mock.calls[0][1]])
+    t.watcher.stopAll()
+  })
+
+  // Told cut under the turn before's asking, it can't be known for the same one: its card closes, and it is told by its words.
+  it.each([0, 2])('a subagent\'s permission told cut, then whole as the lead\'s next turn starts, waits on under a card of its own: reads that find it cut in that turn: %i', async (reads) => {
+    const whole = AGENTS[1][1], cut = whole.trimEnd().split('\n').slice(-5).join('\n')
+    const state: State = { pane: cut, asking: FIRST }
+    const t = daemon(state)
+    await t.polls(2)
+    Object.assign(state, { pane: reads ? cut : whole, asking: NEXT })
+    t.nextTurn()
+    await t.polls(reads)
+    state.pane = whole
+    await t.polls(3)
+    expect(t.onDialog).toHaveBeenCalledOnce()
+    expect(t.onQuestionGone.mock.calls).toEqual([['session', t.onDialog.mock.calls[0][1]]])
+    expect(t.ids()).toEqual([expect.not.stringMatching(t.onDialog.mock.calls[0][1])])
     t.watcher.stopAll()
   })
 })

@@ -369,6 +369,21 @@ describe('a pane read from its launch until it binds (#5650)', () => {
       expect(vi.getTimerCount()).toBe(0)
     })
 
+    it('a question told cut before the bind and read whole after it keeps its request id', async () => {
+      const t = launching('codex')
+      const whole = codex('request-user-input-0.178.0-60x20.txt'), lines = whole.split('\n')
+      t.state.screen = lines.slice(lines.findIndex((line) => /^\s*2\. Green/.test(line))).join('\n')
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS * 3)
+      t.bind()
+      await t.advance(POLL_MS * 2)
+      t.state.screen = whole
+      await t.advance(POLL_MS * 3)
+      const id = t.calls[0][1]
+      expect(t.calls).toEqual([['dialog', id, 'a1|cut'], ['rekey', 'a1', 's1'], ['question', id]])
+      t.watcher.stopAll()
+    })
+
     it('a read that misses once after the bind keeps the request id, and closes nothing', async () => {
       const t = launching('claude')
       t.state.screen = CLAUDE_TRUST_PROMPT
