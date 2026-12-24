@@ -10,13 +10,13 @@
  * Only a Codex Harness started (harnessCodex). Its screen is read by the daemon as it is now (`agent_close` `inspect`,
  * accounts/coreDoor.ts `look`): once when this service first hears of it, which finds one that waited from before this
  * version, as its launch starts, and each time it asks a question. Its questions are heard until it is past the screen
- * (its prompt, a turn or a draft): one that waited from before is followed as a launch is, or its question, rung long
+ * (its prompt or a draft): one that waited from before is followed as a launch is, or its question, rung long
  * ago, is never heard again (#6109: an old companion's own Codex, at 0.7.89's start on a busy computer). It is read
  * again right before the key: an answer of the person's, or any other screen meanwhile, gets nothing. The key goes with
  * the engine's name, so the core refuses it for another agent in that pane.
  *
- * A read that failed, or says neither the screen nor past it (unknown while the core holds the row, another question),
- * is tried again, ever more slowly, never given up: a busy start may hold every row past a minute. A key is followed by
+ * A read that failed, or says neither the screen nor past it (unknown while the core holds the row, another question,
+ * at work: what the core says of a screen it cannot read while the last turn is open), is tried again, ever more slowly, never given up: a busy start may hold every row past a minute. A key is followed by
  * a read a little later, which presses again while both reads still show the screen. Nothing reads it between a key and
  * that read, so no second Esc goes in before Codex has drawn the first away. Keys are bounded: past them a line says so.
  */
@@ -49,8 +49,8 @@ export const SKIP_REREAD_MS: readonly number[] = [2_000, 10_000, 60_000, 120_000
  */
 const harnessCodex = (row: RegisteredSession): boolean => row.engine === 'codex' && !row.terminalHost && !row.guest
 
-/** At the update screen, past it (its prompt, a turn, a draft), or neither as far as a read can tell. */
-type Screen = 'update' | 'past' | 'unread'
+/** At the update screen, past it (its prompt, a draft), at work as far as the core can tell, or none of these. */
+type Screen = 'update' | 'past' | 'working' | 'unread'
 
 export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_READ_MS }: {
   door: Pick<CoreDoor, 'look' | 'interrupt'>
@@ -139,7 +139,7 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
     const seen = [...atStart.values()]
     if (seen.includes(null)) return
     const count = (of: Screen) => seen.filter((s) => s === of).length
-    log(`[codex-update] at the start · ${seen.length} Codex · ${count('update')} at the screen · ${count('unread')} unread · ${count('past')} past`)
+    log(`[codex-update] at the start · ${seen.length} Codex · ${count('update')} at the screen · ${count('unread')} unread · ${count('working')} working · ${count('past')} past`)
     atStart = null
   }
 
@@ -147,6 +147,7 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
     try {
       const { state, dialog } = await door.look(row)
       if (state === 'asks') return dialog === 'update' ? 'update' : 'unread'
+      if (state === 'working') return 'working'
       return state === 'unreadable' || state === 'unknown' ? 'unread' : 'past'
     } catch (error) {
       log(`[codex-update] read failed · ${errorKind(error)}`)
@@ -188,9 +189,11 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
       const screen = await atScreen(agentId)
       if (!rows.has(agentId)) return
       first(agentId, screen)
-      if (screen === 'unread') {
+      // At work: its screen is not the update's now, but the core says so of one it cannot read, too.
+      if (screen === 'working') cleared(agentId)
+      if (screen === 'unread' || screen === 'working') {
         const n = failed.get(agentId) ?? 0
-        if (n === SKIP_REREAD_MS.length - 1) log('[codex-update] reads slowed · unread')
+        if (n === SKIP_REREAD_MS.length - 1) log(`[codex-update] reads slowed · ${screen}`)
         failed.set(agentId, n + 1)
         later(agentId, SKIP_REREAD_MS[Math.min(n, SKIP_REREAD_MS.length - 1)], 'read')
         return

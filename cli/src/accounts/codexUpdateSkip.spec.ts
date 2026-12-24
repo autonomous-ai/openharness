@@ -114,7 +114,7 @@ describe('a Codex Harness launched that stops at its update screen goes on by Sk
     expect(t.pressed()).toEqual(['a1'])
   })
 
-  it.each([['at its prompt', IDLE], ['at work', WORKING], ['with a draft', { state: 'draft', dialog: null, commands: 0 } as Look]])(
+  it.each([['at its prompt', IDLE], ['with a draft', { state: 'draft', dialog: null, commands: 0 } as Look]])(
     'lets one go for good once it reads past the screen, %s, and follows it no more', async (_, past) => {
       const t = setup({ a1: [past, UPDATE] })
       t.start('a1', OLD)
@@ -124,6 +124,15 @@ describe('a Codex Harness launched that stops at its update screen goes on by Sk
       expect(t.door.look).toHaveBeenCalledTimes(1)
       expect(t.followed.at(-1) ?? []).toEqual([])
     })
+
+  it('keeps reading one the core says is at work, as it says of a screen it cannot read with a turn open, and presses once the screen shows', async () => {
+    const t = setup({ a1: [WORKING, UPDATE] })
+    t.start('a1', OLD)
+    for (let at = 0; at < 3_600_000 && !t.pressed().length; at += 1_000) { await t.settled(); vi.advanceTimersByTime(1_000) }
+    await t.settled()
+    expect(t.pressed()).toEqual(['a1'])
+    expect(t.counts).toEqual(['[codex-update] at the start · 1 Codex · 0 at the screen · 0 unread · 1 working · 0 past'])
+  })
 
   it('reads a row the core turned down as changed again, as it is told now', async () => {
     const t = setup()
@@ -158,7 +167,7 @@ describe('a Codex Harness launched that stops at its update screen goes on by Sk
     t.start('b1', OLD)
     await t.settled()
     expect(t.pressed()).toEqual(['b1'])
-    expect(t.counts).toEqual(['[codex-update] at the start · 0 Codex · 0 at the screen · 0 unread · 0 past'])
+    expect(t.counts).toEqual(['[codex-update] at the start · 0 Codex · 0 at the screen · 0 unread · 0 working · 0 past'])
   })
 
   it('counts one that ended before its first read as past the screen', async () => {
@@ -167,7 +176,7 @@ describe('a Codex Harness launched that stops at its update screen goes on by Sk
     t.start('a2', OLD)
     t.skip.heard({ kind: 'ended', agentId: 'a2' })
     await t.settled()
-    expect(t.counts).toEqual(['[codex-update] at the start · 2 Codex · 1 at the screen · 0 unread · 1 past'])
+    expect(t.counts).toEqual(['[codex-update] at the start · 2 Codex · 1 at the screen · 0 unread · 0 working · 1 past'])
   })
 
   it(`frees 40 old rows at the screen with a slow daemon, ${SKIP_AT_ONCE} reads at a time, and counts them once all were read`, async () => {
@@ -180,7 +189,7 @@ describe('a Codex Harness launched that stops at its update screen goes on by Sk
     await t.settled()
     expect(new Set(t.pressed())).toEqual(new Set(ids))
     expect(t.most()).toBeLessThanOrEqual(SKIP_AT_ONCE)
-    expect(t.counts).toEqual(['[codex-update] at the start · 41 Codex · 30 at the screen · 10 unread · 1 past'])
+    expect(t.counts).toEqual(['[codex-update] at the start · 41 Codex · 30 at the screen · 10 unread · 0 working · 1 past'])
   })
 
   it('presses Skip once for one at the screen as its launch starts, read twice first, and lets it go', async () => {
