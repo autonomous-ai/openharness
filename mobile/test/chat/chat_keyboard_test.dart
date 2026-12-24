@@ -133,6 +133,14 @@ class _Glass extends ChatGlass {
 
   Offset get middle => tester.getCenter(list);
 
+  /// A finger rests on [at] before it lets go: no tap, as the chat counts them, and still a press of a button.
+  Future<void> pressSlowly(Finder at) async {
+    final finger = await tester.startGesture(tester.getCenter(at));
+    await tester.pump(const Duration(seconds: 1));
+    await finger.up();
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+
   /// The harness menu, from the title.
   Future<void> openMenu() async {
     await tester.tap(
@@ -291,6 +299,13 @@ class _Phone extends _Glass {
     expect(voice.status, VoiceInputStatus.listening);
     await tester.tap(button);
     await frames(tester, count: 3, duration: const Duration(milliseconds: 20));
+  }
+
+  /// The mic tapped once, over the keyboard: somebody speaks.
+  Future<void> beginToSpeak() async {
+    await tester.tap(find.byType(ChatMicButton).hitTestable());
+    await tester.pump();
+    expect(voice.status, VoiceInputStatus.listening);
   }
 
   /// The mic tapped twice, and what was said still on its way back as words.
@@ -797,6 +812,78 @@ void main() {
       await phone.close();
     });
 
+    for (final (what, opens) in <(String, Future<void> Function(_Phone))>[
+      (
+        'Show terminal',
+        (phone) async {
+          await phone.openMenu();
+          await phone.tester.tap(find.text('Show terminal'));
+        },
+      ),
+      (
+        'a page over the chat',
+        (phone) async => unawaited(
+          Navigator.of(phone.tester.element(find.byType(TerminalPage)))
+              .push(MaterialPageRoute<void>(builder: (_) => const Scaffold())),
+        ),
+      ),
+      (
+        'Find',
+        (phone) => phone.tester.dragFrom(
+          phone.middle - const Offset(120, 0),
+          const Offset(300, 0),
+        ),
+      ),
+    ]) {
+      testWidgets('begun in the chat goes on at $what, its keyboard still on '
+          'its way down', (tester) async {
+        final phone = await open(tester, rows: 2);
+        await phone.write('half a tho');
+        await phone.beginToSpeak();
+        await opens(phone);
+        await frames(tester);
+        await phone.keyboardFalls();
+        expect(phone.voice.status, VoiceInputStatus.listening);
+        await phone.close();
+      });
+    }
+
+    testWidgets('begun in the chat is sent from the terminal, shown while the '
+        'keyboard falls', (tester) async {
+      final phone = await open(tester);
+      await phone.openKeyboard();
+      await phone.beginToSpeak();
+      await tester.tapAt(phone.middle);
+      await tester.pump();
+      await phone.keyboardFalls(() => phone.showsChat(false));
+      phone.mic.stt.replies.add('run the tests');
+      await tester.tap(find.byType(VoiceMicButton));
+      await frames(tester);
+      expect(phone.sent, ['run the tests']);
+      expect(phone.keys.toString(), isEmpty);
+      await phone.close();
+    });
+
+    testWidgets('begun in the chat goes on at a swipe to an agent shown as its '
+        'terminal', (tester) async {
+      await chatViewStore.setShowsChat('m', 'b', false);
+      final phone = await open(tester, rows: 2);
+      await phone.show(phone.pager);
+      await phone.openKeyboard();
+      await phone.beginToSpeak();
+      await tester.flingFrom(
+        const Offset(380, 300),
+        const Offset(-340, 0),
+        1500,
+      );
+      await frames(tester);
+      expect(find.byType(ChatMicButton).hitTestable(), findsNothing);
+      await phone.keyboardFalls();
+      expect(phone.voice.status, VoiceInputStatus.listening);
+      expect(phone.holder, _Holder.nobody);
+      await phone.close();
+    });
+
     testWidgets("goes with the terminal's keyboard, which stands over it", (
       tester,
     ) async {
@@ -984,16 +1071,29 @@ void main() {
     final phone = await open(tester);
     await phone.write('half a tho');
     await phone.asks(_askYesNo);
-    final finger = await tester.startGesture(
-      tester.getCenter(find.text('1. Yes')),
-    );
-    await tester.pump(const Duration(seconds: 1));
-    await finger.up();
-    await tester.pump(const Duration(milliseconds: 50));
+    await phone.pressSlowly(find.text('1. Yes'));
     expect(phone.keys.toString(), '1');
     await phone.expectClosed();
     await phone.close();
   });
+
+  for (final (what, at) in [
+    ('an answer partly under the fade', find.text('2. No')),
+    ('the chevron on the fade', _more),
+  ]) {
+    testWidgets('$what pressed slowly closes it as the card goes on', (
+      tester,
+    ) async {
+      final phone = await open(tester);
+      await phone.write('half a tho');
+      await phone.asks(_askYesNo);
+      expect(_more, findsOneWidget);
+      await phone.pressSlowly(at);
+      expect(phone.keys.toString(), isEmpty);
+      await phone.expectClosed();
+      await phone.close();
+    });
+  }
 
   group('two agents side by side:', () {
     testWidgets('a swipe to the other closes it, as before', (tester) async {
@@ -1496,6 +1596,49 @@ void main() {
       await phone.close();
     });
 
+    testWidgets('no key reaches a question that opens as what was said is '
+        'heard', (tester) async {
+      final phone = await open(tester, firstTask: true);
+      phone.drawPrompt(ready);
+      final heard = await phone.speakSlowly();
+      phone.session('a').terminal.write(_askYesNo);
+      heard.complete('add a login page');
+      // Before the page has read the question off the terminal.
+      await frames(
+        tester,
+        count: 3,
+        duration: const Duration(milliseconds: 20),
+      );
+      expect(phone.sent, ['add a login page']);
+      expect(phone.keysBefore, ['']);
+      await phone.close();
+    });
+
+    for (final (engine, prompt, keys) in [
+      ('claude', '', 'add a login page'),
+      ('opencode', ready, matches(RegExp('^\x0b+\x15+add a login page\$'))),
+    ]) {
+      testWidgets('what is said here, then taken to the keyboard by a tap on '
+          "the terminal, stands in $engine's prompt alone", (tester) async {
+        final phone = await open(tester, firstTask: true, engine: engine);
+        phone.drawPrompt(prompt);
+        await phone.beginToSpeak();
+        await phone.showsChat(false);
+        phone.drawPrompt(prompt);
+        await frames(tester);
+        expect(phone.voice.status, VoiceInputStatus.listening);
+        phone.mic.stt.replies.add('add a login page');
+        // The prompt is its second row, and the terminal stands low, its last row at the foot of the screen.
+        await tester.tapAt(
+          tester.getTopLeft(find.byType(TerminalView)) + const Offset(100, 24),
+        );
+        await frames(tester);
+        expect(phone.keys.toString(), keys);
+        expect(phone.holder, _Holder.terminal);
+        await phone.close();
+      });
+    }
+
     testWidgets('the microphone refused: nothing goes, and the task stays', (
       tester,
     ) async {
@@ -1642,6 +1785,13 @@ void main() {
         caretLeft: 0,
       ),
       (
+        'leaves a word that only begins as it ends',
+        typed: 'ship items',
+        caret: 'ship items'.length,
+        left: 'ship items',
+        caretLeft: 'ship items'.length,
+      ),
+      (
         'leaves anything else that was typed since',
         typed: 'the next one, then ship it',
         caret: 'the next'.length,
@@ -1667,6 +1817,20 @@ void main() {
         await phone.shutDown(tester);
       });
     }
+
+    testWidgets('Answer in terminal pressed slowly closes it: the terminal '
+        'does not have it', (tester) async {
+      final (phone, glass) = await openShared(
+        tester,
+        screen: _askYesNo,
+        size: largePhone,
+      );
+      await glass.write('half a tho');
+      await glass.pressSlowly(find.text('Answer in terminal'));
+      expect(find.byType(ChatComposer), findsNothing);
+      await glass.expectClosed();
+      await phone.shutDown(tester);
+    });
 
     testWidgets(
       'a take carried over from another agent goes as it opens: no mic '
