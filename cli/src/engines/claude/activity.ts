@@ -3,8 +3,8 @@ import { claudeBoxBottom } from '../kit/pane.js'
 
 /** Claude Code's own row under its box: its permission mode, or its shortcut hint. */
 const FOOTER = /^ {2}(?:[⏵⏸]+ |\? for shortcuts)/
-/** What it says still runs, a part of that row. */
-const RUNNING = /^(\d{1,2}) (?:shells?|monitors?)$/
+/** What it says still runs, one part of that row. With a sub-agent at work among them it is `2 background tasks`: no count. */
+const RUNNING = /^\d+ (?:shell|monitor)s?(?:, \d+ (?:shell|monitor)s?)*$/
 /** Its hint in that row while a turn is at work, also cut at the pane's edge. */
 const INTERRUPT = /^esc(?: to?(?: i[a-z]*)?)? ?…?$/
 /** A row at the screen's edge with its spinner's glyph: a turn or sub-agents at work (`✻ Waiting for 1 background agent to
@@ -14,10 +14,10 @@ const SPINNER = /^[✢✳✶✻✽·*] /u
 const DONE = /^\S \p{L}+ for \d+[dhms](?: \d+[dhms])*(?: ·|$)/u
 
 /**
- * How many commands Claude Code's footer says run on after its turn (`⏵⏵ auto mode on · 1 shell · 1 monitor · ↓ to manage`,
- * 2.1.357), read on Windows, where the process table can't tell (#6127). 0 while a turn or a sub-agent is at work, by the
- * last spinner's row over the box, whatever it says: only a row known to end a turn is none. Not by [activity], which
- * misses a name with a path in it and a row that wraps, and takes an answer's list for a spinner.
+ * How many commands Claude Code's footer says run on after its turn (`⏵⏵ auto mode on · 1 shell, 1 monitor · ↓ to manage`,
+ * 2.1.357), read on Windows, where the process table can't tell (#6127). 0 while a turn or a sub-agent is at work: the last
+ * row over the box with the spinner's glyph says so, unless it is one that ends a turn. Not by [activity], which misses a
+ * name with a path in it and a row that wraps, and takes an answer's list for a spinner.
  */
 export function backgroundCommands(capture: string): number {
   const { lines } = screenLines(capture)
@@ -27,7 +27,9 @@ export function backgroundCommands(capture: string): number {
   if (last !== undefined && !DONE.test(last)) return 0
   // The last such row: a status line of the person's is drawn over it.
   const parts = lines.slice(bottom + 1).findLast((line) => FOOTER.test(line))?.trim().split(' · ') ?? []
-  return parts.some((part) => INTERRUPT.test(part)) ? 0 : parts.reduce((sum, part) => sum + Number(RUNNING.exec(part)?.[1] ?? 0), 0)
+  if (parts.some((part) => INTERRUPT.test(part))) return 0
+  const counts = parts.find((part) => RUNNING.test(part))?.match(/\d+/g) ?? []
+  return counts.reduce((sum, count) => sum + Number(count), 0)
 }
 
 /** Native live indicator, read only from the current footer. */
