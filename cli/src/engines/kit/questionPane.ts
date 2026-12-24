@@ -1102,7 +1102,8 @@ function looseRows(found: FoundDialog, lines: string[], start: number | undefine
     : doubt.has(r.number) ? { ...r, label: doubt.get(r.number)!.label, onComputer: true as const } : r) }
   // A folder's row read one way only was broken at spaces alone: no key of it is cut there (#6166).
   if (loose.size === 0) return scoped.size === 0 && doubt.size === 0 ? found : { view: joined, at, spaced: new Set(scoped.keys()) }
-  // A command card's rows go to the computer by its being not whole alone, as the mask makes it again from bare rows.
+  // A command card's rows go to the computer by its being not whole alone: the mask makes it again keeping each row's
+  // own mark (recardCommand), and a card made again is never more whole.
   if (view.command !== undefined) return { view: recardCommand({ ...joined, command: view.command }, view.command, false), at }
   return { view: { ...joined, rows: joined.rows.map((r) => loose.has(r.number) && !DECLINE_RE.test(r.label) ? { ...r, onComputer: true } : r) }, at }
 }
