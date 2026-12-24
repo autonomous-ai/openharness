@@ -72,7 +72,7 @@ describe('Claude Code\'s view scrolled up over its dialog', () => {
     ['true colour in one code', '\u001b[38;2;255;255;255;48;2;55;55;55m'],
     ['a background alone', '\u001b[48;2;55;55;55m'],
   ])('reads the line in %s colours as the scrolled dialog', (_how, colours) => {
-    const capture = scrolled('permission-up-2.1.358-80x24').replace('\u001b[38;5;231m\u001b[48;5;236m', colours)
+    const capture = scrolled('permission-up-2.1.358-80x24').replaceAll('\u001b[38;5;231m\u001b[48;5;236m', colours)
     expect(capture).not.toBe(scrolled('permission-up-2.1.358-80x24'))
     expectWaiting(capture, 'scrolled', 'scrolled_open')
   })
