@@ -2110,7 +2110,7 @@ class _RemoveRefused extends StatelessWidget {
   final Map<String, dynamic> answer;
 
   static const List<Map<String, dynamic>> _held = [
-    {'agentId': 'a1', 'why': 'working'},
+    {'agentId': 'a1', 'why': 'busy'},
     {'agentId': 'a2', 'why': 'draft'},
   ];
 

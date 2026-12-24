@@ -1798,7 +1798,7 @@ describe('an account', () => {
     const service = started({ rows: async () => [agent('a1', { ...there, active: true }), agent('a1', { ...there, active: false }), agent('a3', { ...there, active: false })],
       door: { ...CORE, look: async () => ({ state: 'working', dialog: null, commands: 0 }), usage: async () => null,
         endSignIn: async () => {}, signInStands: async () => 'none', toDefault: async (...asked) => { moved.push(asked); return 'done' } } })
-    expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual(staying({ agentId: 'a1', why: 'working' }))
+    expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual(staying({ agentId: 'a1', why: 'busy' }))
     expect(moved).toEqual([])
   })
 
@@ -2192,7 +2192,8 @@ describe('an account removed, with agents on it', () => {
   })
 
   it.each<[string, Look, Json]>([
-    ['mid-turn', { state: 'working', dialog: null, commands: 0 }, { why: 'working' }],
+    // #6005: an agent at work is `busy`, the daemon's one name for it, as its switch says; one asking the person is `asks` (#6023).
+    ['mid-turn', { state: 'working', dialog: null, commands: 0 }, { why: 'busy' }],
     ['at a question', { state: 'asks', dialog: null, commands: 0 }, { why: 'asks' }],
     ['with unsent text', { state: 'draft', dialog: null, commands: 0 }, { why: 'draft' }],
   ])('a running one %s stops it, named, and nothing changes: not the stopped ones either', async (_, look, said) => {
@@ -2240,7 +2241,7 @@ describe('an account removed, with agents on it', () => {
     begin()
     for (const row of rows) service.tell({ kind: 'running', session: row })
     // r2's background command holds it no more.
-    expect(await remove()).toEqual(staying({ agentId: 'r0', why: 'working' },
+    expect(await remove()).toEqual(staying({ agentId: 'r0', why: 'busy' },
       ...Array.from({ length: 15 }, (_, i) => ({ agentId: `r${i + 3}`, why: 'draft' }))))
     expect([restarts, toDefault]).toEqual([[], []])
   })
@@ -2310,9 +2311,9 @@ describe('an account removed, with agents on it', () => {
   })
 
   it.each<[string, Look | Error, string]>([
-    ['began a turn, and waits for its end', { state: 'working', dialog: null, commands: 0 }, 'working'],
+    ['began a turn, and waits for its end', { state: 'working', dialog: null, commands: 0 }, 'busy'],
     ['asks, and waits for its answer (#6023)', { state: 'asks', dialog: null, commands: 0 }, 'asks'],
-    ["waits, and can't be looked at by then", new Error('planted'), 'working'],
+    ["waits, and can't be looked at by then", new Error('planted'), 'busy'],
     ['is still being restarted', IDLE, 'unsure'],
   ])('one whose switch is not over in 2 minutes stops it: it %s', async (_, after, why) => {
     let clock = Date.now(), reads = 0
