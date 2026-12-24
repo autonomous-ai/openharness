@@ -1610,6 +1610,103 @@ void main() {
     });
   });
 
+  group('a long message that waits, open, somebody in its middle:', () {
+    final long = [for (var i = 0; i < 80; i++) 'line $i of mine'].join('\n');
+    final mine = (id: 'mine', text: long, says: true);
+    final words = find.text(long);
+
+    /// Read 400 points over the end: nothing else is in sight. [over] and [under] wait before it and after it.
+    Future<OpenChat> open(
+      WidgetTester tester, {
+      List<({String id, String text, bool says})> over = const [],
+      List<({String id, String text, bool says})> under = const [],
+    }) async {
+      final chat = await openChat(tester);
+      chat.hear([chatEvent('turn_started', {}), ...toolRows(2, 'now')]);
+      chat.page.change(() => chat.page.waiting = [...over, mine, ...under]);
+      await frames(tester);
+      await tester.tap(find.text('Show more'));
+      await frames(tester);
+      await chat.down();
+      await chat.up(400);
+      expect(chat.inSight, isEmpty);
+      expect(tester.getTopLeft(words).dy, lessThan(0));
+      expect(tester.getBottomLeft(words).dy, greaterThan(chat.end));
+      return chat;
+    }
+
+    for (final (what, under) in [
+      ('alone', <({String id, String text, bool says})>[]),
+      ('another under it', [_second]),
+    ]) {
+      for (final MapEntry(key: how, value: tells) in {
+        'in the same frame': 0,
+        'told first': 1,
+        'gone first': 2,
+      }.entries) {
+        testWidgets('read by the agent, $what, $how: to the end, where it '
+            'stands', (tester) async {
+          final chat = await open(tester, under: under);
+          void told() => chat.hear([
+            chatEvent('user_message', {'content': long}),
+          ]);
+          void gone() => chat.page.change(() => chat.page.waiting = [...under]);
+          if (tells == 2) gone();
+          if (tells == 1) told();
+          if (tells > 0) await tester.pump();
+          if (tells != 1) told();
+          if (tells != 2) gone();
+          await tester.pump();
+          void atEnd() {
+            expect(chat.offset, 0);
+            expect(find.text('Show more').hitTestable(), findsOneWidget);
+          }
+
+          atEnd();
+          await frames(tester);
+          atEnd();
+          expect(toEnd, findsNothing);
+          await chat.close();
+        });
+      }
+    }
+
+    for (final MapEntry(key: what, value: change) in <String, _Change>{
+      'the seconds of Working… go on': (_) {},
+      'the turn ends': (chat) => chat.hear([chatEvent('turn_ended', {})]),
+      'the agent answers': (chat) => _say(chat, paragraphs('new', 4)),
+      'a question comes': (chat) =>
+          chat.page.change(() => chat.page.question = questionOf('Go on?')),
+      'the page is read again': (chat) => chat.conversation.readAgain(),
+    }.entries) {
+      testWidgets('$what, and it stays', (tester) async {
+        final chat = await open(tester);
+        final top = tester.getTopLeft(words).dy;
+        await change(chat);
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(i == 0 ? null : const Duration(milliseconds: 300));
+          expect(
+            tester.getTopLeft(words).dy,
+            moreOrLessEquals(top, epsilon: .01),
+          );
+        }
+        await chat.close();
+      });
+    }
+
+    testWidgets('the one sent before it is read, and it stays', (tester) async {
+      final chat = await open(tester, over: [_first]);
+      final top = tester.getTopLeft(words).dy;
+      chat.hear([
+        chatEvent('user_message', {'content': _first.text}),
+      ]);
+      chat.page.change(() => chat.page.waiting = [mine]);
+      await tester.pump();
+      expect(tester.getTopLeft(words).dy, moreOrLessEquals(top, epsilon: .01));
+      await chat.close();
+    });
+  });
+
   testWidgets('a line selected and out of sight stays there as the keyboard '
       'rises, though its row has moved', (tester) async {
     final chat = await openChat(tester);
