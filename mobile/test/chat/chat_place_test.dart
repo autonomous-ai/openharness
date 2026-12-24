@@ -646,6 +646,24 @@ void main() {
       await chat.close();
     });
 
+    testWidgets('but for a question under it, which comes and goes: five, '
+        'however often', (tester) async {
+      final (chat, asked) = await open(
+        tester,
+        newest: [...toolRows(40, 'new'), answer(paragraphs('read', 5))],
+        read: (page) => toolRows(40, 'old$page'),
+      );
+      for (var i = 0; i < 4; i++) {
+        for (final question in [null, questionOf('Go on?')]) {
+          chat.page.change(() => chat.page.question = question);
+          await frames(tester, count: 12);
+          expect(isFull(chat), question != null);
+          expect(asked, [1, 2, 3, 4, 5]);
+        }
+      }
+      await chat.close();
+    });
+
     testWidgets('and the one before it not to be had: no spinner, and a finger '
         'alone asks again', (tester) async {
       var fails = true;
