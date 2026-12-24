@@ -1811,6 +1811,29 @@ describe('an approval is one asking', () => {
     t.watcher.stopAll()
   })
 
+  // An answer sent before a restart can come before the transcript is attached, which says which asking is on the screen.
+  it('an answer that comes before the transcript is attached looks again for a while, then types nothing', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const answering = async (attachedAfter: number, view: QuestionView = approval) => {
+      let waits = 0
+      const apply = vi.fn(async () => true), release = vi.fn()
+      const controller = new AskQuestionController({ getSession: row, capture: async () => 'pane', acquireControl: () => release,
+        wait: async () => { waits++ }, readQuestion: async (): Promise<PaneView> => apply.mock.calls.length ? null : view,
+        sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true), questionControlFor: () => ({ apply }),
+        asking: () => waits >= attachedAfter ? FIRST : undefined })
+      const result = await controller.answer({ sessionId: 'session', requestId: questionRequestId('session', view, FIRST),
+        answers: { [view.question]: view.rows[0].label } })
+      expect(release).toHaveBeenCalledOnce()
+      return { result, typed: apply.mock.calls.length, waits: apply.mock.calls.length ? 'some' : waits }
+    }
+    expect(await answering(3)).toMatchObject({ result: { ok: true }, typed: 1 })
+    const never = await answering(Infinity)
+    expect(never).toMatchObject({ result: { ok: false, error: 'STALE_QUESTION' }, typed: 0 })
+    expect(never.waits).toBeLessThanOrEqual(6)
+    // A plain question is known by its words: its answer waits for nothing.
+    expect(await answering(Infinity, plain)).toMatchObject({ result: { ok: true }, typed: 1 })
+  })
+
   // The words are the same, so only the id tells the two apart.
   it('an answer goes into its own asking alone', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
