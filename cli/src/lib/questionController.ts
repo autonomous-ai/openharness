@@ -253,8 +253,8 @@ export function pickAnswer(
  *
  * An approval's says which asking it is too ([asking], kit/turnAsking.ts): the same words asked again after an answer
  * are another request, and the one still open is the same one (#6147). Its parts go in as a list, so none runs into the
- * next. With no asking known it is new every time: told once more is better than never told. The id is a name only:
- * what an answer rests on is the check of the dialog on the screen right before its key (drive).
+ * next. With no asking known it is new every time: told once more is better than never told. The id is short, so
+ * two requests could in theory share one: what counts is the check of the screen right before the key (drive), never the id.
  */
 export function questionRequestId(sessionId: string, view: QuestionView, asking?: string | null): string {
   if (namedByWords(view)) return `q_${hash(sessionId + fingerprintOf(view))}`
@@ -1708,11 +1708,14 @@ export class QuestionWatcher {
   /**
    * The id this session's question was announced under, while it is held, when `view` is that question: one that may
    * keep its id (keepsIdByWords), with the words announced, until a miss is confirmed; an approval, its whole body the
-   * same, only while every poll finds it drawn (missed). So another call that settles beside it, its session's bind
-   * (#5650) or a device that joins never names it anew. Undefined for anything else.
+   * same, while every poll finds it drawn, and past one that missed it (missed) only where the records don't say which
+   * asking it is. So another call that settles beside it, its session's bind (#5650) or a device that joins never names
+   * it anew. Undefined for anything else.
    */
   heldRequestId(sessionId: string, view: QuestionView): string | undefined {
-    return this.lastWords.get(sessionId) === heldBy(view) ? this.lastId.get(sessionId) : undefined
+    const held = this.lastWords.get(sessionId), by = heldBy(view)
+    const inDoubt = (): boolean => (this.deps.asking?.(sessionId) ?? null) === null
+    return held === by || (held === `${APPROVAL_MISSED}${by}` && inDoubt()) ? this.lastId.get(sessionId) : undefined
   }
 
   /** An approval was answered from here: the same words drawn after that are asked again, and never keep its id (#6147).
@@ -1724,8 +1727,8 @@ export class QuestionWatcher {
 
   /**
    * A poll found the approval gone: answered in the terminal, or missed mid-repaint. The same words drawn before its
-   * close is told are named by which asking they are, and keep its id where that is not known (tick): its row is still
-   * open on every client, and another id would ring for it again.
+   * close is told are named by which asking they are, and keep its id where that is not known (heldRequestId): its row is
+   * still open on every client, where another id would ring for it again and an answer to it be refused.
    */
   private missed(sessionId: string): void {
     const held = this.lastWords.get(sessionId)
@@ -1986,11 +1989,9 @@ export class QuestionWatcher {
       return
     }
     this.last.set(sessionId, fingerprint)
-    const open = this.lastId.get(sessionId)
-    const kept = asking === null && this.lastWords.get(sessionId) === `${APPROVAL_MISSED}${heldBy(view)}`
-    const requestId = kept && open ? open : questionRequestId(sessionId, view, asking)
+    const requestId = questionRequestId(sessionId, view, asking)
     // Answered from here and still drawn, its call not settled yet: the same asking, told already.
-    if (same && requestId === open) return
+    if (same && requestId === this.lastId.get(sessionId)) return
 
     // A pane-derived question has no tool_use id. The key only has to round-trip through the device and
     // back (the answer is keyed into the pane, not matched to a tool call), so the question's own text
