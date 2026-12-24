@@ -552,9 +552,10 @@ function claudeSubject(lines: string[], raw: string[], heading: string, top: num
       const rows = bare.map((at, k) => ({ line: at.row, text: shownBare[k].row.trimEnd().replace(/^ /, '') }))
       const call = rows.length > 0 && rows.every((at) => /^ \S/.test(at.line)) && /^ Read\(/.test(rows[0].line) ? wrappedPath(rows, wrap) : null
       const path = call === null ? null : /^Read\((.+)\)$/.exec(call)?.[1] ?? null
-      // Its address is the path as drawn or the path's own file address (`%20` for a space, #6177's captures).
-      const address = path === null ? null : pathToFileURL(path).href
-      const linked = [...bare, ...shownBare].every((at) => at.targets.every((target) => target === `file://${path}` || target === address))
+      // Its address is the path as drawn or, asked only where it isn't, the path's own file address (`%20` for a space,
+      // #6177's captures).
+      const targets = [...bare, ...shownBare].flatMap((at) => at.targets).filter((target) => target !== `file://${path}`)
+      const linked = targets.length === 0 || (path !== null && targets.every((target) => target === fileAddress(path)))
       return card(path !== null && linked ? call : null, head.length === 0 && PROCEED_RE.test(asked))
     }
     case 'Tool use': {
@@ -580,6 +581,11 @@ const FILE_LINK_RE = /\u001b\]8;[^;\u001b\u0007]*;([^\u001b\u0007]*)\u001b\\([^\
 function fileLinks(row: string): { row: string, targets: string[] } {
   const targets: string[] = []
   return { row: row.replace(FILE_LINK_RE, (_, target: string, text: string) => { targets.push(target); return text }), targets }
+}
+
+/** [path]'s own file address, or null for a path that has none: on Windows asking throws for one (`\\srv`). */
+function fileAddress(path: string): string | null {
+  try { return pathToFileURL(path).href } catch { return null }
 }
 
 /** The numbers from [from] up to, not with, [to]. */

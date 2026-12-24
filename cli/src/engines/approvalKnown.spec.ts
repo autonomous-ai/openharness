@@ -5,7 +5,14 @@
  * the words a model or a tool may write where they draw them.
  */
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { pathToFileURL } from 'node:url'
+import { describe, expect, it, vi } from 'vitest'
+
+// #6177: a path's file address is asked for by the reader, and on Windows asking throws for a path that is no address.
+vi.mock('node:url', async (actual) => {
+  const url = await actual<typeof import('node:url')>()
+  return { ...url, pathToFileURL: vi.fn(url.pathToFileURL) }
+})
 import type { QuestionView } from './facets/screen.js'
 import { locateQuestionPane } from './kit/questionPane.js'
 import { screenFor } from './screens.js'
@@ -165,6 +172,26 @@ describe('the dialogs it knows keep their yes from afar', () => {
     const view = read('claude', own('claude', name))
     expect(view).toMatchObject({ question: `Approve Read file: ${call}`, whole: true })
     expect(free(view)[0]).toBe('1. Yes')
+  })
+
+  // A path that is no file address (Windows: `\\srv`) makes asking for its address throw: the card is then not whole,
+  // and a link that is the plain `file://` one, or none, never asks.
+  it('Claude Code: a read whose path has no file address is not whole, and the pane is read', async () => {
+    const address = vi.mocked(pathToFileURL), real = (await vi.importActual<typeof import('node:url')>('node:url')).pathToFileURL
+    address.mockClear()
+    address.mockImplementation(() => { throw new TypeError('ERR_INVALID_ARG_VALUE') })
+    try {
+      const view = read('claude', own('claude', 'permission-read-space-2.1.358-80x30.txt'))
+      expect(view?.whole).toBe(false)
+      expect(free(view).filter((row) => !/^\d\. No\b/.test(row))).toEqual([])
+      address.mockClear()
+      for (const name of ['permission-read-2.1.358-80x30.txt', 'permission-read-far-2.1.358-43x30.txt', 'permission-read-2.1.357-100x30.txt']) {
+        expect(read('claude', own('claude', name))?.whole).toBe(true)
+      }
+      expect(address).not.toHaveBeenCalled()
+    } finally {
+      address.mockImplementation(real)
+    }
   })
 
   // Its "allow reading from" row keeps #6166's rules: at 43 the folder is broken at a full row, and reads two ways.
