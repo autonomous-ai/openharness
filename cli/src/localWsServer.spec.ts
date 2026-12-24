@@ -15,6 +15,10 @@ import { join } from 'node:path'
 import { newPipeNonce, newPipePath, PIPE_AUTH_HEADER, pipeAuthValue, pipeProven } from './lib/windows/pipeAuth.js'
 import { WindowForm } from './cable/windowForm.js'
 
+// Who is calling answers at once, asked where the server asks it by default: the real lookup is lsof, which on a busy Mac
+// passes its limit, and the answer is then a 503 to try again (#6138). lib/peerAccount.spec.ts tests the lookup.
+vi.mock('./lib/peerAccount.js', async (original) => ({ ...await original<typeof import('./lib/peerAccount.js')>(), peerIsThisAccount: async () => true }))
+
 const machineId = 'machine-123'
 const streamId = '00112233-4455-6677-8899-aabbccddeeff'
 
