@@ -578,7 +578,7 @@ describe('Notices after a restart', () => {
       own.notices.look(true, lists(agent('a1')))
       expect(own.notices.rows('m')).toEqual([row('a1')])
       const other = back([kept()])
-      const harness = lists(agent('a1'))
+      const harness = lists(agent('a1', { session: 'claude:s1' }))
       other.notices.look(true, harness)
       expect(harness.reads).toBe(0)
       expect(other.notices.rows('m')).toEqual([])
@@ -1186,9 +1186,10 @@ describe('several cards an agent', () => {
       say(rig, W(1))
       const read = listing(a('claude:S2'))
       rig.notices.look(false, read)
+      // Read for its session alone, which a Harness agent would take (#6175).
       rig.notices.look(true, read)
-      expect(read.reads).toBe(0)
-      expect(lines(rig)).toEqual([W(1)])
+      expect(read.reads).toBe(1)
+      expect([lines(rig), rig.ends, rig.calls.slice(1)]).toEqual([[W(1)], [], []])
     })
 
     it('ends nothing, and reads no list, for cards with no session key', () => {
