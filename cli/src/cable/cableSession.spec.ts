@@ -17601,6 +17601,42 @@ describe('a ring is kept once the dial answers after it (#6157)', () => {
     } finally { await session.stop() }
   })
 
+  // A round dial's or a Pro's keepalive hello comes every 15 s and says it lost what rang: a ring waiting for the 5 s
+  // ping's pong could meet that hello first, and a restart soon after the ring found nothing kept.
+  it('a ping goes right after the ring, and its pong keeps it', async () => {
+    // The clock still: past the session's first ping, its 5 s cadence sends no other.
+    stillClock()
+    const rang = rangFile()
+    const { session, port } = await connect(makeHost({ rang }))
+    try {
+      await vi.waitFor(() => expect(port.types()).toContain('ping'), { timeout: 5_000 })
+      port.say(RANG_ROUND)
+      await session.question('h1', 'req-1', RANG_ASK)
+      await rung(port, 'req-1')
+      const after = () => port.types().slice(port.sent.findIndex((m) => m.t === 'question' && m.id === 'req-1') + 1)
+      await vi.waitFor(() => expect(after()).toContain('ping'))
+      expect(after().filter((t) => t === 'ping')).toHaveLength(1)
+      port.say(PONG)
+      expect(rang.rang.mock.calls).toEqual([[MAC_A, 'req-1']])
+    } finally { await session.stop() }
+  })
+
+  it('a frame other than a pong neither keeps the ring nor drops it', async () => {
+    const rang = rangFile()
+    const { session, port } = await connect(makeHost({ rang }))
+    try {
+      port.say(RANG_ROUND)
+      await session.question('h1', 'req-1', RANG_ASK)
+      await rung(port, 'req-1')
+      // What the dial sends on its own (a change on its glass, a finger on it) can cross the ring on the wire.
+      port.say({ t: 'settings.state', ok: true, settings: RANG_SETTINGS })
+      port.say({ t: 'scroll', phase: 'up', dy: 0, v: 0 })
+      expect(rang.rang).not.toHaveBeenCalled()
+      port.say(PONG)
+      expect(rang.rang.mock.calls).toEqual([[MAC_A, 'req-1']])
+    } finally { await session.stop() }
+  })
+
   // The file is told of a close at once (CableFleet.questionClose): an entry written after it would outlive its request.
   it('a request closed before the dial answers is not kept', async () => {
     const rang = rangFile()
