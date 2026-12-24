@@ -72,13 +72,14 @@ export function createLiveSessions(deps: LiveSessionDeps) {
   const valid = (s: SessionState): boolean => !stopped && s.identity === transcriptReadIdentity(deps.bySession(s.ask.session.sessionId))
   const refusal = (error: unknown): boolean => error instanceof EngineLiveError && error.code === 'ENGINE_TRANSCRIPT_REFUSED'
   const info = (line: string): void => (deps.log ?? console.log)(line)
+  const warn = (line: string): void => (deps.log ?? console.warn)(line)
   const report = (id: string, error: unknown): void => {
     // The line its hold writes is the one line a refused transcript has.
     if (refusal(error)) return
     const kind = errorKind(error)
     if (errors.get(id) === kind) return
     errors.set(id, kind)
-    ;(deps.log ?? console.warn)(`[engine] ${id} transcript paused at its acknowledged position · ${kind}`)
+    warn(`[engine] ${id} transcript paused at its acknowledged position · ${kind}`)
   }
   const slot = async <T>(engine: string, run: () => Promise<T>): Promise<T> => {
     if ((queued.get(engine) ?? 0) >= 256) throw new EngineLiveError('ENGINE_BUSY')
@@ -218,8 +219,11 @@ export function createLiveSessions(deps: LiveSessionDeps) {
     }
   }
   /** Whether [path] names the file [tail] reads (`namedAnotherWay`, #6088). */
-  const tailNamed = (id: string, tail: Tail, path: string, attach?: AttachLook): Promise<boolean> =>
-    namedAnotherWay(tail.path, path, () => tails.get(id) === tail, line => info(`[engine] ${id.slice(0, 8)} ${line}`), attach)
+  const tailNamed = (id: string, tail: Tail, path: string, attach?: AttachLook): Promise<boolean> => {
+    const who = `[engine] ${id.slice(0, 8)}`
+    return namedAnotherWay(tail.path, path, () => tails.get(id) === tail,
+      { info: line => info(`${who} ${line}`), warn: line => warn(`${who} ${line}`) }, attach)
+  }
   const removeSession = async (id: string): Promise<void> => {
     firstLive.delete(id)
     const state = states.get(id); states.delete(id)

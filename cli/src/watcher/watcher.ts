@@ -92,17 +92,23 @@ export const SAME_TRANSCRIPT_MS = 2_000
  *  up now (a link, a junction, `/private`, a Windows short name, other letters). Codex names a resumed rollout by its real
  *  path, through an account's `sessions` link, while its restart follows the account's spelling (#6088). Asked only as a
  *  tail starts or an attach comes, never per line. One that cannot be resolved (missing, refused, past the bound) is no
- *  other file's: two different files are never taken for one. */
-export async function sameTranscript(a: string, b: string): Promise<boolean> {
+ *  other file's: two different files are never taken for one. Such a look is said once, to [warn], by its error's kind or
+ *  as a timeout: never a path. */
+export async function sameTranscript(a: string, b: string, warn: (line: string) => void): Promise<boolean> {
   if (a === b) return true
+  let failed: string | undefined
   const real = (path: string): Promise<string | null> => new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(null), SAME_TRANSCRIPT_MS)
+    const timer = setTimeout(() => { failed ??= 'timeout'; resolve(null) }, SAME_TRANSCRIPT_MS)
     timer.unref()
-    void transcriptRealpath(path).then(resolve, () => resolve(null)).finally(() => clearTimeout(timer))
+    void transcriptRealpath(path).then(resolve, (error: unknown) => { failed ??= errorKind(error); resolve(null) }).finally(() => clearTimeout(timer))
   })
   const [first, second] = await Promise.all([real(a), real(b)])
+  if (failed !== undefined) warn(`named another way · could not look it up: ${failed}`)
   return first !== null && first === second
 }
+
+/** Where a tail's look says what it found: after what each puts first, the session's 8 letters, never a path. */
+export interface LookLines { info(line: string): void; warn(line: string): void }
 
 /** One attach of a session's transcript (core/transcripts/attach.ts), which looks at the disk once at most: two looks could
  *  answer otherwise, and a tail kept by the second at its own position would deliver again what the attach read after the
@@ -111,13 +117,13 @@ export interface AttachLook { looked: boolean }
 
 /** Whether [path] names, another way, the file a session's tail reads at [at]: one look (`sameTranscript`), none for an
  *  [attach] that has looked already, and the tail still the session's once it has ([still]). Said once a spelling, as the
- *  tail is taken over, after what [say] puts first: the session's 8 letters, never a path. Both tailers ask it: the local
- *  watcher and the engine worker's (core/engines/liveSessions.ts). */
-export async function namedAnotherWay(at: string, path: string, still: () => boolean, say: (line: string) => void, attach?: AttachLook): Promise<boolean> {
+ *  tail is taken over, or as the look failed. Both tailers ask it: the local watcher and the engine worker's
+ *  (core/engines/liveSessions.ts). */
+export async function namedAnotherWay(at: string, path: string, still: () => boolean, say: LookLines, attach?: AttachLook): Promise<boolean> {
   if (attach?.looked) return false
   if (attach) attach.looked = true
-  if (!await sameTranscript(at, path) || !still()) return false
-  say('named another way · took over its tail')
+  if (!await sameTranscript(at, path, say.warn) || !still()) return false
+  say.info('named another way · took over its tail')
   return true
 }
 
@@ -345,8 +351,9 @@ export class Watcher extends EventEmitter {
 
   /** Whether [path] names the file the session's tail [state] reads at [at] (`namedAnotherWay`). */
   private tailNamed(sessionId: string, at: string, state: FileState, path: string, attach?: AttachLook): Promise<boolean> {
+    const who = `[watcher] ${state.engine} ${sessionId.slice(0, 8)}`
     return namedAnotherWay(at, path, () => this.bySession.get(sessionId) === at && this.files.get(at) === state,
-      (line) => console.log(`[watcher] ${state.engine} ${sessionId.slice(0, 8)} ${line}`), attach)
+      { info: (line) => console.log(`${who} ${line}`), warn: (line) => console.warn(`${who} ${line}`) }, attach)
   }
 
   /** Move a byte-tailed session's read cursor to a known length after the file was rewritten in place

@@ -411,7 +411,8 @@ export function createAttach({
     const remembered = supersededReads.get(session.sessionId)
     if (remembered && remembered.transcriptPath !== session.transcriptPath) {
       look.looked = !!session.transcriptPath
-      if (!look.looked || !await sameTranscript(remembered.transcriptPath, session.transcriptPath!)) supersededReads.delete(session.sessionId)
+      if (!look.looked || !await sameTranscript(remembered.transcriptPath, session.transcriptPath!,
+        line => console.warn(`[agent] ${sid(session.agentId)} ${line}`))) supersededReads.delete(session.sessionId)
     }
     const unreadFrom = supersededReads.get(session.sessionId)?.offset
     // A surviving shell can leave its old tail installed. Its cursor is the old engine's delivery
