@@ -37,6 +37,11 @@ const answerOf = (file: string, args: readonly string[], env: NodeJS.ProcessEnv)
   execFile(file, args, { env, timeout: ASK_MS, maxBuffer: 64 * 1024 }, (error, stdout) => { resolve(error ? null : stdout.trim() || null) })
 })
 
+/** As `kill -0`: a process of another user (EPERM) is there too. */
+const alive = (pid: number): boolean => {
+  try { process.kill(pid, 0); return true } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM' }
+}
+
 /** The first line of [file], read in pieces (files.ts); null where there is none. A marker that can't be read is never
  *  taken for ours. */
 async function firstLine(file: string): Promise<string | null> {
@@ -101,14 +106,15 @@ export function codexUpdateHost({ dataDir, env, log = (line) => { console.log(li
         end('SIGKILL')
         await engine.ended
       }
-      // Known by its start, or not run: a restart could not tell it from another process at its pid.
+      // Known by its start, or not run: a restart could not tell it from another process at its pid. One gone (null,
+      // and no process has its pid) is over, and its own code says how: nothing of it is left for a restart to wait for.
       const since = await startOf(pid)
-      if (!since) {
+      if (since === undefined || since === null && alive(pid)) {
         await stop()
         return 'failed'
       }
       // Not left to run unrecorded: a restart would neither wait for it nor end it.
-      try { await started(pid, since) } catch (error) {
+      if (since !== null) try { await started(pid, since) } catch (error) {
         await stop()
         throw error
       }

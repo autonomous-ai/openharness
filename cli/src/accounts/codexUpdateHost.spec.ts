@@ -112,6 +112,24 @@ describe.skipIf(process.platform === 'win32')('the update behind Skip, on this c
     expect(() => process.kill(-leader, 0)).toThrow()
   })
 
+  it('takes an installer that is over before its start is read for done, or for failed by its own code', async () => {
+    // A ps that answers late, as a busy computer's can: the installer is over and gone by then.
+    const slow = join(root, 'slow')
+    mkdirSync(slow)
+    script(join(slow, 'ps'), 'sleep 0.3; exec /bin/ps "$@"')
+    const saved = process.env.PATH
+    try {
+      process.env.PATH = `${slow}:${saved}`
+      for (const [code, how] of [[0, 'done'], [3, 'failed']] as const) {
+        script(join(prefix, 'bin', 'npm'), `exit ${code}`)
+        let recorded = 0
+        expect(await host().run(join(prefix, 'bin', 'npm'), [], {}, 60_000, async () => { recorded++ })).toBe(how)
+        // Nothing to record of one that is over: a restart has nothing to wait for.
+        expect(recorded).toBe(0)
+      }
+    } finally { process.env.PATH = saved }
+  })
+
   it('runs no installer whose start can\'t be read: a restart could not tell it from another process', async () => {
     script(join(prefix, 'bin', 'npm'), 'sleep 30 & wait')
     const saved = process.env.PATH
