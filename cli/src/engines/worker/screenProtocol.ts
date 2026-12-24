@@ -53,12 +53,13 @@ function questionRow(value: unknown): value is QuestionRow {
 function questionView(value: unknown): value is PaneView {
   if (value === null) return true
   if (!record(value)) return false
-  if (value.kind === 'review') return fields(value, ['kind', 'submitRow'])
+  if (value.kind === 'review') return fields(value, ['kind', 'submitRow', 'unanswered'])
     && typeof value.submitRow === 'string' && /^(?:[1-9]\d?|Enter)$/.test(value.submitRow)
+    && (value.unanswered === undefined || value.unanswered === true)
   // A command card carries its command and whether it is whole together, or neither (#6063).
-  return value.kind === 'question' && fields(value, ['kind', 'permission', 'partial', 'enterSubmits', 'question', 'rows', 'multi', 'typeRow', 'dialog', 'command', 'whole', 'mark', 'place', 'unplaced'])
+  return value.kind === 'question' && fields(value, ['kind', 'permission', 'partial', 'enterSubmits', 'question', 'rows', 'multi', 'typeRow', 'dialog', 'command', 'whole', 'mark', 'place', 'unplaced', 'atSubmit'])
     && flag(value.permission) && flag(value.partial) && flag(value.enterSubmits) && text(value.question)
-    && (value.unplaced === undefined || value.unplaced === true)
+    && (value.unplaced === undefined || value.unplaced === true) && (value.atSubmit === undefined || value.atSubmit === true)
     && (value.mark === undefined || (typeof value.mark === 'string' && /^[0-9a-f]{8}$/.test(value.mark)))
     && (value.place === undefined || value.place === null || (Number.isInteger(value.place) && Number(value.place) >= 0 && Number(value.place) <= 99))
     && (value.command === undefined ? value.whole === undefined : text(value.command) && typeof value.whole === 'boolean')

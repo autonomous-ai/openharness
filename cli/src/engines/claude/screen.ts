@@ -27,7 +27,35 @@ export function questionPane(capture: string): PaneView {
   // A walked screen's title and rows are fixed, none of the pane's words, so there is nothing to mask. Masked, a pane
   // whose widest line was a row, its title and rule pushed out by computer use's apps, cut that row as a broken key
   // (`Deny, and tell Claude what to do…`, 2.1.351, #5640).
-  return walked ? view : maskPaneView(view, capture, questionTab(capture, found.at))
+  if (walked) return view
+  const masked = maskPaneView(view, capture, questionTab(capture, found.at))
+  if (masked?.kind === 'review') return unansweredTab(capture, found.at) ? { ...masked, unanswered: true } : masked
+  return masked?.kind === 'question' && masked.multi && onSubmitRow(capture, found.at) ? { ...masked, atSubmit: true } : masked
+}
+
+// A question with boxes to tick, asked alone, draws its Submit as an unnumbered row under its choices, and with the cursor
+// on it the footer asks for Enter (2.1.339 on, __fixtures__/ticks-*): the answer is sent there (#6158).
+const SUBMIT_ROW_RE = /^\s*❯\s+Submit\s*$/ // the cursor as 2.1.339 on draws it, dark and light
+const CONFIRM_FOOTER_RE = /\benter to confirm\b/i // `Enter to confirm` on 2.1.339
+
+/** Whether the tab bar over the review at [at] draws a question unanswered: no ` ✔` on its tab from 2.1.339 (askBar), a `☐`
+ *  until 2.1.337 (__fixtures__/gap-*). A header's own `☐` only keeps the form from going in. */
+function unansweredTab(capture: string, at: number): boolean {
+  const bar = askBar(capture.split('\n'), at)
+  if (bar) return bar.answered.includes(false)
+  const lines = stripAnsi(capture).split('\n')
+  for (let i = Math.min(at, lines.length - 1); i >= 0 && !ruled(lines[i]); i--) {
+    if (/^\s*←.*→\s*$/.test(lines[i])) return lines[i].includes('☐')
+  }
+  return false
+}
+
+/** Whether the cursor stands on that Submit row: the row right over the dialog's footer at [at]. */
+function onSubmitRow(capture: string, at: number): boolean {
+  const lines = stripAnsi(capture).split('\n')
+  if (!CONFIRM_FOOTER_RE.test(lines[at] ?? '')) return false
+  const above = lines.slice(0, at).findLast((line) => line.trim())
+  return above !== undefined && SUBMIT_ROW_RE.test(above)
 }
 
 /** A Claude Code question whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640). */

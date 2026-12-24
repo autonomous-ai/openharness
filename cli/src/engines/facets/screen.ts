@@ -64,6 +64,9 @@ export interface QuestionView {
   /** The footer says a digit only highlights and Enter commits (`enter to submit answer` — Codex's
    *  request_user_input). Absent where one digit selects and submits, which is every other dialog. */
   enterSubmits?: boolean
+  /** A question with boxes to tick, asked alone, its cursor on its own unnumbered Submit row: Enter there sends the boxes
+   *  as they stand (Claude Code 2.1.339 on, #6158). */
+  atSubmit?: true
   question: string
   rows: QuestionRow[]
   multi: boolean
@@ -81,6 +84,8 @@ export interface QuestionView {
 export interface ReviewView {
   kind: 'review'
   submitRow: string
+  /** Its tab bar draws a question not answered: pressed, the form would go in with a gap (#6158). */
+  unanswered?: true
 }
 
 export type PaneView = QuestionView | ReviewView | null

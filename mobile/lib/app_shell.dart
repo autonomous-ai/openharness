@@ -18,6 +18,7 @@ import 'shared/theme/appearance_prefs_store.dart';
 import 'shared/theme/color_palette.dart';
 import 'shared/theme/system_bars.dart';
 import 'core/machine_cache.dart';
+import 'core/phone_only_folder.dart';
 import 'core/startup.dart';
 import 'core/swarm_leftovers.dart';
 import 'logging/app_log.dart';
@@ -53,8 +54,9 @@ Future<void> startHarness({
   WidgetsFlutterBinding.ensureInitialized();
   harnessTransportPlugins = transportPlugins;
   // Before anything else can fail. The file sinks come first so CrashLog's own
-  // install has somewhere to mirror to — see CrashLog.record.
-  installFileLogs();
+  // install has somewhere to mirror to — see CrashLog.record. On iPhone the app's
+  // folder is marked first, before anything is written there (#6160).
+  await keepFolderThenInstallLogs(installLogs: installFileLogs);
   CrashLog.install();
   appLog.info('app', 'launched');
   // Reads the clock, which starts it — from here every `startup` line in the log

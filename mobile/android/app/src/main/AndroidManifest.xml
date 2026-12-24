@@ -30,10 +30,16 @@
          microphone is the only permission it needs. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- What the app keeps for itself stays on the phone it is on (#6160): out of the phone's
+         backups, and of a transfer to another phone (Android 11 and before by allowBackup, 12 on by
+         the rules too, as some makers' phones transfer whatever allowBackup says). A new phone signs
+         in and is linked as any new device. -->
     <application
         android:label="Tim"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules">
         <activity
             android:name=".MainActivity"
             android:exported="true"
