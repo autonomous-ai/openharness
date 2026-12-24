@@ -9,6 +9,9 @@ import 'package:harness_mobile/phone/phone_shell_scope.dart';
 import 'package:harness_mobile/phone/voice_mic_face.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart' as grid;
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/state/sent_messages.dart';
+
+import 'viewer_app_fixture.dart' show viewerApp;
 
 const _studio = 'sample-studio';
 
@@ -146,6 +149,24 @@ void main() {
       notifier.questionFor(_studio, 'sample-refactor-db')?.prompt,
       startsWith('Approve Bash command: '),
     );
+    await closeDown(tester);
+  });
+
+  testWidgets("words typed in the sample never reach a real agent's box, nor "
+      'the other way', (tester) async {
+    final real = viewerApp().app;
+    addTearDown(real.dispose);
+    final sample = await openSample(tester);
+    for (final (typedIn, other) in [(sample, real), (real, sample)]) {
+      final field = TextEditingController();
+      final box = SentBox(typedIn.sentMessages, field)
+        ..follow(_studio, 'sample-fix-login');
+      field.text = 'half a thought';
+      expect(other.sentMessages.box(_studio, 'sample-fix-login'), isEmpty);
+      field.clear();
+      box.dispose();
+      field.dispose();
+    }
     await closeDown(tester);
   });
 

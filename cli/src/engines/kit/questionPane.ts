@@ -1122,14 +1122,15 @@ function footerAtBottom(lines: string[], footer: number): boolean {
  * A footer-anchored dialog, whole: up to 12 lines above its rows — stopping at a rule, a tab bar, the
  * agent's own output (a `•`/`⏺` bullet) or the end of an earlier dialog — down to its last row. Codex puts
  * the command it asks about here (`$ …`, wrapped over as many lines as it takes), with its reason and
- * environment.
+ * environment. Its live line above is drawn with `•` or `◦`, whichever it is at a redraw: with `◦` read as the
+ * dialog's, the same approval had a second id (#6124).
  */
 function dialogAbove(lines: string[], start: number, footer: number): string {
   let top = start
   const floor = earlierDialogEnd(lines, start, 12)
   for (let i = start - 1; i > floor && start - i <= 12; i--) {
     const line = lines[i].trim()
-    if (/^[•⏺●]/.test(line) || /[←→]/.test(line) || /^[─━═-]{6,}$/.test(line)) break
+    if (/^[•◦⏺●]/.test(line) || /[←→]/.test(line) || /^[─━═-]{6,}$/.test(line)) break
     top = i
   }
   return lines.slice(top, footer).map((line) => line.trimEnd()).join('\n').trim()

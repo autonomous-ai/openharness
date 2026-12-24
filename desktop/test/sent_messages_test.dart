@@ -765,10 +765,10 @@ void main() {
 
   _run("a turn's end looks for what was left in the agent's prompt", (app) {
     final box = _Box(app);
-    void ends(ConversationEnd? end) {
+    void ends(ConversationEnd? end, {bool replay = false}) {
       app.after(1000);
       app.reads.clear();
-      app.sent.turnEnded('m', 'a');
+      app.sent.turnEnded('m', 'a', replay: replay);
       expect(app.reads, ['m/a']);
       app.read(end);
       expect(app.reads, ['m/a'], reason: 'once');
@@ -778,6 +778,8 @@ void main() {
     app.hear(first, 'in_prompt', _words);
     app.hear(second, 'in_prompt', 'The second.');
     ends(null);
+    // One read again from the agent's history does too.
+    ends(null, replay: true);
     expect(app.line, (text: 'The second.', error: true));
     ends([app.asked('one', const Duration(minutes: 1)), app.asked('other')]);
     expect(app.line, (text: 'The second.', error: true));
@@ -830,6 +832,29 @@ void main() {
     expect(app.line, (text: _words, error: true));
     ends([app.asked('go on'), app.asked('go on')]);
     expect(app.line, isNull);
+  });
+
+  _run('what one computer has open says nothing of another', (app) {
+    final box = _Box(app);
+    app.sent.outcome('m', {
+      'messageId': box.send('one'),
+      'state': 'refused',
+      'message': _words,
+      'question': {'id': 'q'},
+    });
+    app.sent.questionsOpen('n', {});
+    app.sent.questionAsked('n', 'a', 'other');
+    app.sent.questionAsked('m', 'b', 'other');
+    app.sent.questionClosed('n', 'a', 'q');
+    app.sent.questionClosed('m', 'b', 'q');
+    app.sent.turnEnded('m', 'b');
+    expect(app.line?.text, _words);
+
+    // Changed by the person, the text stays too.
+    box.type(' more');
+    app.sent.questionsOpen('m', {});
+    expect(app.line, isNull);
+    expect(box.text, 'one more');
   });
 
   _run('a gone agent takes its messages and its text', (app) {

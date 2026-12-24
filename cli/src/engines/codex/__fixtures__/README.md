@@ -294,3 +294,30 @@ version written 0.175.0), plain text with no escapes. **The layout is assumed, n
 
 Real captures of Codex 0.180.0 in a throwaway home, in a container with no network, against a stand-in model that asks
 for the command; each closed with Esc, never answered. With SGR, as tmux's `capture-pane -e` gives.
+## A narrow pane (#6110)
+
+Real captures of codex-cli 0.180.0 (Homebrew) and 0.177.4 (npm, in a scratch folder) on macOS (arm64), in a private tmux
+server 40 columns by 24 rows, as #5623's above: a throwaway `HOME` and `CODEX_HOME`, the work folder trusted, the stub on
+127.0.0.1 as a custom `stub` provider, `codex --no-daemon -c tui.fullscreen_transcript=false`, the pane styled as a
+Harness pane. Format: `tmux capture-pane -p -e -J -S -100`, as Harness reads a pane (`lib/tmuxCapture.ts`), taken once
+two captures 400 ms apart matched. `-J` joins wrapped rows, so a narrow pane reaches the reader as Codex's own narrow
+layout: the box and its footer redrawn at 40 columns, never rows cut from a wider one. Nothing was edited; the work folder
+is drawn `~/work`.
+
+| File | Shows | Reached by |
+|---|---|---|
+| `codex-0.180.0-titled-40x24.txt`, `codex-0.177.4-titled-40x24.txt` | an empty box after a turn, the thread's title `hello` in the footer | `hello` typed and Enter, the stub answering `Done.` |
+| `codex-0.180.0-draft-40x24.txt` | `fix the login bug` in the box | typed |
+| `codex-0.180.0-draft-paragraphs-40x24.txt` | a draft of three paragraphs, its first row wrapped | a bracketed paste |
+
+## An approval under a live line's two bullets (#6124)
+
+One approval of a real codex-cli 0.175.0 in a Linux container, in a pane Harness opened, 178 columns by 39 rows, with a
+stand-in model on this computer: the words are its own. Format: `tmux capture-pane -p`, the screen alone, plain text
+with no escapes. Nothing was edited, cut or redacted. The two files differ in one character:
+Codex draws that bullet as `•` or `◦`, whichever it is at a redraw; it stays while nothing is drawn again.
+
+| File | Shows |
+|---|---|
+| `approval-live-bullet-0.175.0-178x39.txt` | the approval of `touch /etc/made.txt` under its live line, `• Running touch /etc/made.txt` |
+| `approval-live-bullet-hollow-0.175.0-178x39.txt` | the same approval after a redraw, the bullet drawn `◦` |

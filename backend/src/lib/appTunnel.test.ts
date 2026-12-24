@@ -30,7 +30,10 @@ vi.mock('./wsServer.js', () => ({
 import { deliverAppUpLocal, tunnelHttp, tunnelWs } from './appTunnel.js'
 
 const request = () =>
-  Object.assign(new EventEmitter(), { method: 'GET', url: '/', headers: {}, socket: { remoteAddress: '127.0.0.1' }, pause: vi.fn(), resume: vi.fn() })
+  Object.assign(new EventEmitter(), {
+    method: 'GET', url: '/', headers: {}, pause: vi.fn(), resume: vi.fn(),
+    socket: Object.assign(new EventEmitter(), { remoteAddress: '127.0.0.1', setTimeout: vi.fn() }),
+  })
 
 const openedStream = (t: string): string => {
   const open = state.down.find((f) => f.t === t)
@@ -60,7 +63,7 @@ describe('app tunnel up frames from a co-located manager', () => {
 
   it('drops an app-tunnel socket message whose data is not a string, and sends the next', async () => {
     state.down.length = 0
-    const client = Object.assign(new EventEmitter(), { send: vi.fn(), close: vi.fn() })
+    const client = Object.assign(new EventEmitter(), { readyState: 1, send: vi.fn(), close: vi.fn() })
     state.client = client
     await tunnelWs(request() as never, new EventEmitter() as never, Buffer.alloc(0), 'machine-1', 'app-1')
     const streamId = openedStream('app_ws_open')

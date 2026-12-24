@@ -27,6 +27,8 @@ import { utf8Bytes } from './lib/sqlitePage.js'
 import type { HookQuestion } from './lib/questionController.js'
 import { VERSION } from './version.js'
 import { env } from './config/env.js'
+import { plainPath } from './config/localPath.js'
+import { hostPlatform } from './engines/kit/windowsFiles.js'
 import { hookCredentialMatches, loadOrCreateHookCredential, loadOrCreateHookToken } from './lib/hookAuth.js'
 import { peerIsThisAccount, type PeerAccount } from './lib/peerAccount.js'
 import { LOCAL_CREDENTIAL_REQUIRED, localCredentialMatches, PEER_LOOKUP_UNANSWERED, PEER_LOOKUP_UNANSWERED_MESSAGE } from './lib/localCredential.js'
@@ -242,6 +244,17 @@ function hookSubagents(req: Pick<http.IncomingMessage, 'headers'>): { subagentId
   let running: RunningList | undefined
   try { running = runningList(JSON.parse(String(req.headers['x-harness-hook-running']))) } catch { /* None, or no JSON. */ }
   return { ...(isSubagentId(subagentId) ? { subagentId } : {}), ...(running ? { running } : {}) }
+}
+
+/** A hook's body, as JSON.parse gives it (and throws), with a `\\?\X:\…` transcriptPath in its plain form. Real Codex
+ *  0.177.4 names a resumed rollout `\\?\C:\…`, and the admission refused it (#6111). Before every check, so each one,
+ *  the length limit too, runs on the one spelling that is stored. */
+function hookJson(text: string): unknown {
+  const body = JSON.parse(text) as unknown
+  if (body && typeof body === 'object' && 'transcriptPath' in body && typeof body.transcriptPath === 'string') {
+    body.transcriptPath = plainPath(body.transcriptPath, hostPlatform())
+  }
+  return body
 }
 
 function validHookBody(value: unknown): value is BoundHookBody {
@@ -783,7 +796,7 @@ export function startHookServer(
         if (!hookOk) { json(401, { error: 'UNAUTHORIZED' }); return }
         let body: BoundHookBody
         try {
-          const parsed = JSON.parse(await readBody(req)) as unknown
+          const parsed = hookJson(await readBody(req))
           if (!validHookBody(parsed)) { json(400, { error: 'invalid hook body' }); return }
           body = parsed
         } catch { json(400, { error: 'bad json' }); return }
@@ -1177,7 +1190,7 @@ export function startHookServer(
         let body: BoundHookBody, bytes: number
         try {
           const text = await readBody(req)
-          const parsed = JSON.parse(text) as unknown
+          const parsed = hookJson(text)
           if (!validHookBody(parsed) || FOLLOW_UP_TAKES[route]?.(parsed) === false) { json(400, { error: 'invalid hook body' }); return }
           body = parsed
           bytes = Buffer.byteLength(text)
@@ -1253,7 +1266,7 @@ export function startHookServer(
         if (!hookOk) { json(401, { error: 'UNAUTHORIZED' }); return }
         let body: unknown
         // 4 KB: an event is a few ids and paths. Over the limit readBody gives '', which is not JSON.
-        try { body = JSON.parse(await readBody(req, 4096)) as unknown } catch { json(400, { error: 'bad json' }); return }
+        try { body = hookJson(await readBody(req, 4096)) } catch { json(400, { error: 'bad json' }); return }
         // A dropped event (rate limited, or the devices not there) is not the hook's error: it never retries.
         if (handlers.onObserved?.(body) === 'invalid') { json(400, { error: 'invalid observed body' }); return }
         json(200, { ok: true })

@@ -1,12 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/chat/chat_composer.dart';
 import 'package:harness_mobile/chat/chat_transcript.dart';
 import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/color_palette.dart';
+import 'package:harness_mobile/state/sent_messages.dart';
 import 'package:harness_mobile/terminal/question_pane.dart';
 
 import '../phone_edge/edge_fixture.dart';
+
+/// The agent of a composer that stands alone.
+ComposerAgent composerAgent() => (
+  sent: SentMessages(
+    answers: (_) => false,
+    asking: (_, _) => false,
+    readEnd: (_, _) async => null,
+  ),
+  machineId: 'm',
+  agentId: 'a',
+);
 
 Map<String, dynamic> chatEvent(String type, Map<String, dynamic> payload) => {
   'type': type,

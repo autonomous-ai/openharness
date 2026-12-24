@@ -94,7 +94,7 @@ export function messageHoldText(engine: string, hold: MessageHold): string {
   const name = engineName(engine)
   switch (hold) {
     case 'permission_open':
-      return `${name} is asking for ${engine === 'codex' ? 'approval' : 'permission'}. Answer it first, in the app or in its terminal, then send the message again.`
+      return `${name} is asking for permission. Answer it first, in the app or in its terminal, then send the message again.`
     case 'question_open':
       return `${name} is asking you a question. Answer it first, in the app or in its terminal, then send the message again.`
     case 'menu_open':
