@@ -546,6 +546,27 @@ void main() {
       expect(chat.items.single.text, 'hi');
       expect(chat.workingSince, isNull);
     });
+
+    test('a turn goes on no more once the agent is in another conversation, where its end is not told', () async {
+      final conversations = ChatConversations(
+        isWorking: (_, _, heard) => heard,
+        reader: (machineId, sessionId) =>
+            (_) async => _page([]),
+      );
+      final chat = conversations.open('m1', 'a1', 's1');
+      await Future<void>.delayed(Duration.zero);
+      conversations.ingest('m1', 'a1', 's1', 'turn_started', {
+        'userMessage': 'hi',
+      });
+      expect(chat.working, isTrue);
+
+      conversations.ingest('m1', 'a1', 's2', 'turn_started', {
+        'userMessage': 'anew',
+      });
+      expect(chat.working, isFalse);
+      expect(chat.workingSince, isNull);
+      expect(chat.items.single.text, 'hi');
+    });
   });
 
   group("a shared agent's conversation", () {

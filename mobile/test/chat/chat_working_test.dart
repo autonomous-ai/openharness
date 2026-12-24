@@ -432,6 +432,30 @@ void main() {
     },
   );
 
+  testWidgets(
+    "cancelled from another app: gone with the computer's word that it is idle, though no turn's end comes",
+    (tester) async {
+      final phone = _Phone(tester);
+      await phone.open();
+      await phone.starts();
+      await phone.beats();
+      // Such a cancel tells every window the activity alone (cli/src/core/turns/cancel.ts).
+      await phone.reads('idle');
+      await tester.pump(_pastWatchdog);
+      phone.rests();
+      expect(_worked, findsNothing);
+
+      await phone.starts();
+      phone.works(timed: true);
+      // Told idle a moment before its end: the time is still said.
+      await phone.reads('idle');
+      await phone.ends();
+      phone.rests();
+      expect(_worked, findsOneWidget);
+      await phone.close();
+    },
+  );
+
   testWidgets('an agent with no session yet', (tester) async {
     final phone = _Phone(tester, sessionId: null);
     await phone.open();
