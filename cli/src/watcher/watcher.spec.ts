@@ -10,7 +10,7 @@ import { transcriptWaits } from '../lib/transcriptWaits.js'
 import { inChild } from '../testing/inChild.js'
 import { inoHandle, LARGE_INO } from '../testing/largeFileId.js'
 import { notAFile } from '../testing/notAFile.js'
-import { SAME_TRANSCRIPT_MS, sameTranscript, Watcher, type HistoryEvent, type LineEvent, type RewrittenEvent, type TailHold } from './watcher.js'
+import { HOLD_TIMEOUT_MS, SAME_TRANSCRIPT_MS, sameTranscript, Watcher, type HistoryEvent, type LineEvent, type RewrittenEvent, type TailHold } from './watcher.js'
 
 /** Each path chokidar is given to watch, its own walk up to a missing file's folder too. */
 const added = vi.hoisted(() => [] as string[])
@@ -628,12 +628,52 @@ describe('Watcher, a file named another way (#6088)', () => {
         await appendFile(tailedAs, 'one\n')
         await watcher.pollSession('s1')
         await appendFile(tailedAs, 'two\n')
-        // Where the attach's own read stopped: the tail kept, its own position stands, as for the same text.
-        await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: named }, { fromOffset: 8 })
+        // A re-attach, with no read and no hold before it (core/transcripts/attach.ts): its own look keeps the tail, at its
+        // own position, as for the same text.
+        await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: named })
         await watcher.pollSession('s1')
         expect({ lines, history }).toEqual({ lines: ['one', 'two'], history: [] })
         expect(said(log, '[watcher] tail ')).toHaveLength(1)
         expect([watcher.tails('s1', named), watcher.tails('s1', tailedAs)]).toEqual([true, true])
+      } finally { await watcher.stop() }
+    } finally { log.mockRestore() }
+  })
+
+  // The attach read to the end after its hold found no tail, and folded what it read: a tail kept at its own position
+  // would deliver that again. Only what its hold proved keeps it, with no second look that could answer otherwise.
+  it("keeps no tail for an attach's read that its hold did not prove: a look that failed, then one that would not, delivers nothing twice", async (ctx) => {
+    const log = quiet()
+    try {
+      const { tailedAs, named, watcher, lines, history } = await spelled(linked, ctx)
+      try {
+        await appendFile(tailedAs, 'one\n')
+        await watcher.pollSession('s1')
+        await appendFile(tailedAs, 'two\n')
+        looks.mockClear()
+        looks.mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'EBUSY' }))
+        expect(await watcher.hold('s1', named, HOLD_TIMEOUT_MS, { looked: false })).toBeNull()
+        await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: named }, { fromOffset: 8 })
+        await appendFile(tailedAs, 'three\n')
+        await watcher.pollSession('s1')
+        expect({ lines, history }).toEqual({ lines: ['one', 'three'], history: [] })
+        // One look for the attach: each spelling's real path, once.
+        expect(looks).toHaveBeenCalledTimes(2)
+        expect([watcher.tails('s1', named), watcher.tails('s1', tailedAs)]).toEqual([true, false])
+      } finally { await watcher.stop() }
+    } finally { log.mockRestore() }
+  })
+
+  it('makes no look of its own for an attach that already looked, and tells one that had not that it did', async (ctx) => {
+    const log = quiet()
+    try {
+      const { named, watcher } = await spelled(linked, ctx)
+      try {
+        looks.mockClear()
+        expect(await watcher.hold('s1', named, HOLD_TIMEOUT_MS, { looked: true })).toBeNull()
+        expect(looks).not.toHaveBeenCalled()
+        const look = { looked: false }, hold = await watcher.hold('s1', named, HOLD_TIMEOUT_MS, look)
+        expect([hold === null, look.looked]).toEqual([false, true])
+        hold!.release()
       } finally { await watcher.stop() }
     } finally { log.mockRestore() }
   })

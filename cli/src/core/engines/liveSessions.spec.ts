@@ -9,6 +9,7 @@ import { engineLiveRequests } from '../../engines/worker/liveRequests.js'
 import { createLiveTransport } from './liveTransport.js'
 import { createLiveSessions, type LiveSessionDeps, type LiveSessions } from './liveSessions.js'
 import { transcriptRealpath } from '../../engines/kit/transcriptOpen.js'
+import { HOLD_TIMEOUT_MS } from '../../watcher/watcher.js'
 
 /** Each real-path look of a transcript: counted, and held back, below (#6088). */
 vi.mock('../../engines/kit/transcriptOpen.js', async (importOriginal) => {
@@ -436,5 +437,32 @@ describe('a transcript named another way (#6088)', () => {
     await followed
     expect(t.live.tails(t.session.sessionId, named)).toBe(false)
     expect(t.watch).not.toHaveBeenCalledWith(named)
+  })
+
+  // The attach that read to here found no tail to hold: what it read is folded, and only what its hold proved keeps a tail,
+  // with no second look that could answer otherwise.
+  it("follows an attach's read to a tail of its own unless its hold proved the spelling, and looks no more", async () => {
+    const t = await setup(prompt('one'))
+    await t.attach()
+    const named = await linked(t.file)
+    looks.mockClear()
+    looks.mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'EBUSY' }))
+    expect(await t.live.hold(t.session.sessionId, named, HOLD_TIMEOUT_MS, { looked: false })).toBeNull()
+    await t.live.follow({ ...t.session, transcriptPath: named }, { fromOffset: Buffer.byteLength(prompt('one')) })
+    expect(looks).toHaveBeenCalledTimes(2)
+    expect([t.live.tails(t.session.sessionId, named), t.live.tails(t.session.sessionId, t.file)]).toEqual([true, false])
+    expect(t.unwatch).toHaveBeenCalledWith(t.file)
+  })
+
+  it('makes no look of its own for an attach that already looked, and tells one that had not that it did', async () => {
+    const t = await setup(prompt('one'))
+    await t.attach()
+    const named = await linked(t.file)
+    looks.mockClear()
+    expect(await t.live.hold(t.session.sessionId, named, HOLD_TIMEOUT_MS, { looked: true })).toBeNull()
+    expect(looks).not.toHaveBeenCalled()
+    const look = { looked: false }, hold = await t.live.hold(t.session.sessionId, named, HOLD_TIMEOUT_MS, look)
+    expect([hold === null, look.looked]).toEqual([false, true])
+    hold!.release()
   })
 })
