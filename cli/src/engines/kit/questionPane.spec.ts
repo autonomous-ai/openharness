@@ -1,5 +1,8 @@
+import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { QuestionView } from '../facets/screen.js'
+import { parseEngineQuestionPane } from '../screens.js'
+import { ENGINES } from '../types.js'
 import { isApprovalDialog } from './questionPane.js'
 
 const rows = (...labels: string[]) => labels.map((label, i) => ({ number: String(i + 1), label, checked: false }))
@@ -27,4 +30,24 @@ describe('isApprovalDialog on a Codex approval read by its decline row', () => {
   it('is not a question whose rows say yes and no', () => {
     expect(isApprovalDialog(view('Should I add the notes?', ['Yes', 'No, and tell me more']))).toBe(false)
   })
+})
+
+// `◦` ends a dialog's region as `•` does (#6124), for every engine. Drawn with a mark no rule knows (`▫`), a `◦` row reads
+// as it did before that rule, so a capture whose question then reads differently is one the rule changes. A capture with
+// no `◦` cannot be. An engine that draws `◦` inside a dialog's body would show up here, its dialog cut short.
+it('changes no recorded question of any engine but the approval under Codex\'s hollow bullet', () => {
+  const src = new URL('../../', import.meta.url)
+  const files = readdirSync(src, { recursive: true, encoding: 'utf8' }).map((file) => file.replaceAll('\\', '/'))
+    .filter((file) => /(^|\/)__fixtures__\/.*\.txt$/.test(file))
+    .map((file) => ({ id: file, text: readFileSync(new URL(file, src), 'utf8') }))
+  // The panes the dialog specs write out whole, as otherScreens.golden.spec.ts recorded them.
+  const { inputs } = JSON.parse(readFileSync(new URL('engines/__fixtures__/other-screens.golden.json', src), 'utf8')) as {
+    inputs: Array<{ id: string; text?: string }> }
+  const captures = [...files, ...inputs.flatMap(({ id, text }) => text === undefined ? [] : [{ id, text }])]
+  expect(captures.length).toBeGreaterThan(500)
+  const changed = captures.filter(({ text }) => text.includes('◦')).filter(({ text }) => ENGINES.some((engine) => {
+    const before = JSON.stringify(parseEngineQuestionPane(engine, text.replaceAll('◦', '▫'))).replaceAll('▫', '◦')
+    return JSON.stringify(parseEngineQuestionPane(engine, text)) !== before
+  }))
+  expect(changed.map(({ id }) => id)).toEqual(['engines/codex/__fixtures__/approval-live-bullet-hollow-0.175.0-178x39.txt'])
 })
