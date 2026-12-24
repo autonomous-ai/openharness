@@ -76,7 +76,8 @@ Future<ConversationEnd?> conversationBackTo(
 
 typedef SentLine = ({String text, bool error});
 
-/// A message that waits, as the chat shows it. [says] is false while the line over the box gives its reason.
+/// A message not read yet, as the chat shows it. [says] that it waits is false while the line over the box gives its
+/// reason, or says that it was left in the agent's own prompt.
 typedef WaitingRow = ({String id, String text, bool says});
 
 /// The engine's own marks in a line: around a paste, and for a picture before the words.
@@ -251,9 +252,16 @@ class _Agent {
   /// The error lines that stand, the newest last.
   final errors = <_Message>[];
 
-  /// Those left in the agent's own prompt: with no text back, their error lines stand.
-  Iterable<_Message> get left =>
-      errors.where((message) => message.gone && !message.given);
+  /// Those left in the agent's own prompt, in the order they were sent: with no text back, their error lines stand, and
+  /// with each its row, if it had one.
+  List<_Message> get left {
+    final left = [
+      for (final message in errors)
+        if (message.gone && !message.given) message,
+    ];
+    mergeSort(left, compare: (a, b) => a.at.compareTo(b.at));
+    return left;
+  }
 
   /// The last one known to have gone: an ask with no time of its own that reads the same is its. And the one before it,
   /// when it was only left in the agent's prompt.
@@ -573,7 +581,7 @@ class SentMessages extends ChangeNotifier {
           message.look = _Look.next;
         }
       }
-      unawaited(_look(agent));
+      _lookForLeft(agent);
     }
   }
 
@@ -626,7 +634,8 @@ class SentMessages extends ChangeNotifier {
         _now().difference(start.at) < _sameLine) {
       return;
     }
-    final read = agent.linesOf(text, agent.open);
+    var read = agent.linesOf(text, agent.open);
+    if (read.isEmpty) read = agent.linesOf(text, agent.left);
     if (read.isEmpty) return;
     _said(agent, read);
     _changed(agent);
@@ -668,7 +677,7 @@ class SentMessages extends ChangeNotifier {
   void entered(String machineId, String agentId) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
     if (agent == null || asking(machineId, agentId)) return;
-    final left = agent.left.toList();
+    final left = agent.left;
     if (left.isEmpty) return;
     agent.errors.removeWhere(left.contains);
     _changed(agent);
@@ -707,10 +716,7 @@ class SentMessages extends ChangeNotifier {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
     if (agent == null) return;
     if (!replay) _answered(agent, (_) => true);
-    for (final message in agent.left) {
-      message.look = _Look.next;
-    }
-    unawaited(_look(agent));
+    _lookForLeft(agent);
   }
 
   void agentGone(String machineId, String agentId) {
@@ -776,20 +782,30 @@ class SentMessages extends ChangeNotifier {
       if (agent.messages.any((message) => message.unseen)) agent.key,
   };
 
-  /// The messages that wait, in the order they were sent.
+  /// The messages that wait, and those left in the agent's own prompt while their line stands, in the order they were
+  /// sent.
   List<WaitingRow> rows(String machineId, String agentId) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
     if (agent == null) return const [];
     final said = line(machineId, agentId, inChat: true);
     final reason = said == null || said.error ? null : said.text;
-    return [
+    final shown = [
+      for (final message in agent.left)
+        if (message.row) message,
       for (final message in agent.messages)
         if (message.row && message.place == _Place.waiting && !message.unseen)
-          (
-            id: message.id,
-            text: message.text,
-            says: message.words == null || message.words != reason,
-          ),
+          message,
+    ];
+    mergeSort(shown, compare: (a, b) => a.at.compareTo(b.at));
+    return [
+      for (final message in shown)
+        (
+          id: message.id,
+          text: message.text,
+          says:
+              !message.gone &&
+              (message.words == null || message.words != reason),
+        ),
     ];
   }
 
@@ -1092,6 +1108,14 @@ class SentMessages extends ChangeNotifier {
     unawaited(_look(agent));
   }
 
+  /// What was left in the agent's own prompt may have been sent on from another computer.
+  void _lookForLeft(_Agent agent) {
+    for (final message in agent.left) {
+      message.look = _Look.next;
+    }
+    unawaited(_look(agent));
+  }
+
   /// One read at a time. What asks while one is under way may be younger than its answer, so it gets the next.
   Future<void> _look(_Agent agent) async {
     if (agent.reading) return;
@@ -1143,10 +1167,12 @@ class SentMessages extends ChangeNotifier {
       }
       if (!identical(_agents[agent.key], agent)) return;
       for (final message in read) {
-        if (!shown) {
+        // One left in the agent's prompt goes all the same: its line would go on saying that it is still to be sent.
+        final left = agent.left.contains(message);
+        if (!shown && !left) {
           // Its row stays, or nothing would show it, and the next look tries again.
           message.unseen = false;
-        } else if (message.open) {
+        } else if (message.open || left) {
           // Not one refused meanwhile.
           _read(agent, message);
         }
@@ -1168,12 +1194,14 @@ class SentMessages extends ChangeNotifier {
     for (final line in [...lines]) {
       final several = agent.linesOf(
         line.ask,
-        agent.open.where(
-          (message) =>
-              message.place == _Place.waiting &&
-              !joined.contains(message) &&
-              !line.at.isBefore(message.since),
-        ),
+        agent.left
+            .followedBy(
+              agent.open.where((message) => message.place == _Place.waiting),
+            )
+            .where(
+              (message) =>
+                  !joined.contains(message) && !line.at.isBefore(message.since),
+            ),
       );
       if (several.length < 2) continue;
       lines.remove(line);
@@ -1204,11 +1232,11 @@ class SentMessages extends ChangeNotifier {
             );
       if (line >= 0) lines.removeAt(line);
       final found = line >= 0 || joined.contains(message);
-      if (!asked && !(found && message.open)) continue;
+      if (!asked && !(found && (message.open || left))) continue;
       message.look = _Look.no;
       if (found) {
         agent.last = message;
-        if (message.row && !left) {
+        if (message.row) {
           read.add(message);
         } else {
           _read(agent, message);

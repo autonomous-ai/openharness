@@ -42,8 +42,8 @@ class ChatTranscriptView extends StatefulWidget {
 
   final ChatConversation conversation;
 
-  /// Sent from here and not read by the agent yet, in the order sent. One whose reason is told over the message box has
-  /// `says` false: a message says its wait in one place.
+  /// Sent from here and not read by the agent yet, in the order sent. One whose reason is told over the message box, or
+  /// that was left in the agent's own prompt, has `says` false: the line there says it.
   final List<({String id, String text, bool says})> waiting;
 
   /// Room left at the top for chrome floating over the view: the oldest row can scroll clear of it.
@@ -605,7 +605,8 @@ class _TurnStatus extends StatefulWidget {
 
   final ChatConversation conversation;
 
-  /// A message waits: it is the next turn of one that was stopped, so how long that one took is left out.
+  /// A message stands under it that is not read yet: it is the next turn of one that was stopped, so how long that one
+  /// took is left out.
   final bool waiting;
 
   @override
