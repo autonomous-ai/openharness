@@ -89,9 +89,10 @@ typedef ChatHistoryReader = Future<ChatHistoryPage> Function(String? before);
 
 /// One agent's conversation, as chat: its history read a page at a time, and its live events on top.
 ///
-/// ⚠️ **Live events that land while the first page is being read wait for it, and are dropped when
+/// ⚠️ **Live events that land while a page is being read are said again once it has landed, and are dropped when
 /// the page already holds them.** The read and the stream overlap: an answer written to the
-/// transcript during the read is both in the page and on its way live. See [_alreadyAtTail].
+/// transcript during the read is both in the page and on its way live. See [_alreadyAtTail]. A chat that has its lines
+/// shows them meanwhile too.
 class ChatConversation extends ChangeNotifier {
   ChatConversation({
     required this.read,
@@ -155,7 +156,7 @@ class ChatConversation extends ChangeNotifier {
   Duration? lastTurn;
   bool lastTurnStopped = false;
 
-  /// Live events held while the first page is read — see the class note.
+  /// Live events held while the newest page is read — see the class note.
   List<(String, Map<String, dynamic>)>? _held;
 
   bool _disposed = false;
@@ -190,18 +191,24 @@ class ChatConversation extends ChangeNotifier {
     loadingOlder = false;
     if (load != ChatLoad.loaded) load = ChatLoad.loading;
     _held = [];
+    // As the read begins: what comes from now on is held, and said again of the page.
+    final before = [...items], started = _started;
+    final told = before.where((row) => row._heard).toSet();
+    final newest = before.lastOrNull;
+    final over = newest?.toolOver ?? false;
     _changed();
     try {
       final page = await read(null);
       if (_disposed || generation != _generation) return;
-      final before = [...items];
-      final newest = before.lastOrNull;
-      final over = newest?.toolOver ?? false;
       items.clear();
       for (final event in page.events) {
         _apply(event['type'], event['payload'], live: false);
       }
       _keepRows(before);
+      for (final row in before) {
+        row._heard = told.contains(row);
+      }
+      _started = started;
       // Its turn's end was heard live only: the page does not say it.
       if (over && identical(items.lastOrNull, newest)) _endTools();
       final joins = again ? _joinsAt(before) : 0;
@@ -227,13 +234,8 @@ class ChatConversation extends ChangeNotifier {
       }
     } catch (error) {
       if (_disposed || generation != _generation) return;
-      final held = _held ?? const [];
       _held = null;
-      if (again) {
-        for (final (type, payload) in held) {
-          _apply(type, payload, live: true);
-        }
-      } else {
+      if (!again) {
         load = error is ChatUnavailable
             ? ChatLoad.unavailable
             : ChatLoad.failed;
@@ -365,24 +367,23 @@ class ChatConversation extends ChangeNotifier {
       // Cancelled through Harness, a turn ends with this word alone (cli/src/core/turns/cancel.ts). Its time is kept for
       // a `turn_ended` that comes right after it.
       _heardWorking = false;
-      if (_held case final held?) {
-        held.add((type, payload));
-      } else if (_running.isNotEmpty) {
-        _apply(type, payload, live: true);
-        _changed();
-      }
+      final runs = _running.isNotEmpty;
+      _hear(type, payload);
+      if (runs) _changed();
       workingChanged();
       return;
     }
     // Now, whatever the page being read brings: the turn's state is not in the transcript.
     _turnState(type, payload);
-    if (_held case final held?) {
-      held.add((type, payload));
-    } else if (load == ChatLoad.loaded) {
-      _apply(type, payload, live: true);
-      _trim();
-    }
+    _hear(type, payload);
     _changed();
+  }
+
+  void _hear(String type, Map<String, dynamic> payload) {
+    _held?.add((type, payload));
+    if (load != ChatLoad.loaded) return;
+    _apply(type, payload, live: true);
+    _trim();
   }
 
   void _turnState(String type, Map<String, dynamic> payload) {
@@ -491,7 +492,7 @@ class ChatConversation extends ChangeNotifier {
   /// Adds the person's line, unless a row is that very line, said again:
   /// - by the `user_message` that comes with the turn's start ([saysStartTwice]);
   /// - by the start of a turn the computer picked back up (`replay`): what the turn did since is under its row;
-  /// - told live for the first time, where the page read ended on it.
+  /// - told live for the first time, where the page read ended on it, or on it and more of the person's.
   ///
   /// Any other line in the same words is another message.
   void _addUser(
@@ -502,17 +503,16 @@ class ChatConversation extends ChangeNotifier {
     final starts = type == 'turn_started';
     final text = _said(payload[starts ? 'userMessage' : 'content']);
     if (text == null) return;
-    final same = items
-        .where((row) => row.role == ChatRole.user && row.text == text)
-        .lastOrNull;
-    final again =
-        same != null &&
-        (identical(same, _started) ||
-            starts && payload['replay'] == true ||
-            live && !same._heard && identical(same, items.last));
-    final row = again ? same : ChatItem.user(text);
-    if (!again) items.add(row);
-    if (live) row._heard = true;
+    if (!live) return items.add(ChatItem.user(text));
+    final said = starts && payload['replay'] == true
+        ? items.where((row) => row.role == ChatRole.user)
+        : items.reversed
+              .takeWhile((row) => row.role == ChatRole.user)
+              .where((row) => !row._heard)
+              .followedBy([?_started]);
+    var row = said.where((row) => row.text == text).lastOrNull;
+    if (row == null) items.add(row = ChatItem.user(text));
+    row._heard = true;
     _started = starts && saysStartTwice ? row : null;
   }
 
