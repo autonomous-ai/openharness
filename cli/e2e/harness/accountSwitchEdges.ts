@@ -6,7 +6,7 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect } from 'vitest'
 import type { AccountState, SwitchRecord } from '../../src/accounts/types.js'
@@ -72,6 +72,47 @@ syncBuiltinESMExports()
   /** The process that is held, once it is. */
   held(): Promise<number> {
     return until('the switch to be held at its step', () => Number(readFileSync(join(this.folder, 'held'), 'utf8')), 60_000, 5)
+  }
+}
+
+/** The accounts service held at a rename of the move of an earlier release's Codex conversations (src/accounts/codexHistory.ts),
+ *  as StepGate holds it at a step. */
+export class MoveGate {
+  private constructor(private readonly folder: string) {}
+
+  /** Before the daemon starts. */
+  static install(d: IsolatedDaemon): MoveGate {
+    const folder = join(d.root, 'move-gate'), preload = join(folder, 'preload.mjs')
+    mkdirSync(folder, { mode: 0o700 })
+    writeFileSync(preload, `import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import promises from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
+const armed = ${JSON.stringify(join(folder, 'armed'))}, held = ${JSON.stringify(join(folder, 'held'))}
+const read = (file) => { try { return readFileSync(file, 'utf8') } catch { return null } }
+const { rename } = promises
+promises.rename = async (from, to) => {
+  const [when, name] = read(armed)?.split(' ') ?? []
+  if (!name || !String(to).endsWith(name)) return rename(from, to)
+  rmSync(armed)
+  if (when === 'after') await rename(from, to)
+  writeFileSync(held, String(process.pid))
+  return new Promise(() => {})
+}
+syncBuiltinESMExports()
+`)
+    d.env.NODE_OPTIONS = `--import=${pathToFileURL(preload).href}`
+    return new MoveGate(folder)
+  }
+
+  /** Holds the next rename to a path that ends in [name]. */
+  arm(when: 'before' | 'after', name: string): void {
+    writeFileSync(join(this.folder, 'held'), '')
+    writeFileSync(join(this.folder, 'armed'), `${when} ${name}`)
+  }
+
+  /** The process that is held, once it is. */
+  held(): Promise<number> {
+    return until('the move to be held', () => Number(readFileSync(join(this.folder, 'held'), 'utf8')), 60_000, 5)
   }
 }
 
@@ -289,24 +330,21 @@ export class Switching {
       return true
     }, 30_000, 50)
     expect(enginesOf(d, this.sessionId)).toHaveLength(1)
-    const before = readOf(engine, other, this.sessionId)
     // A second message would come before this one.
     await until('its last turn to have ended', async () => (await this.row()).activity?.state === 'idle', 30_000, 50)
     const text = `after it, on ${at}`
     await this.turn(text)
-    // Claude Code's conversation is one file under both accounts (#5844): what is told there is in it once, under each name.
-    const shared = engine === 'claude'
-    expect([a, b].map((each) => this.told(each))).toEqual(shared ? [messages, messages] : at === 'a' ? [messages, 0] : [0, messages])
+    // The conversation is one file under both accounts (#5844, #5900): what is told there is in it once, under each name.
+    expect([a, b].map((each) => this.told(each))).toEqual([messages, messages])
     expect(timesSaid(engine, its, this.sessionId, text)).toBe(1)
-    if (shared) expect(sameFile(transcriptOf(engine, other, this.sessionId)!, transcriptOf(engine, its, this.sessionId)!)).toBe(true)
-    else expect(readOf(engine, other, this.sessionId)).toBe(before)
+    expect(sameFile(transcriptOf(engine, other, this.sessionId)!, transcriptOf(engine, its, this.sessionId)!)).toBe(true)
 
     const row = await this.row()
     expect(row).toMatchObject({ status: 'active', sessionId: this.sessionId, tmuxPane: this.pane })
     expect(row[field] ?? null).toBe(home)
     expect(enginesOf(d, this.sessionId)).toHaveLength(1)
     expect(resumesOf(d, this.sessionId)).toBe(launches)
-    expect(halves(b)).toEqual([])
+    expect([a, b].flatMap(halves)).toEqual([])
     expect(this.on.kept().cooldowns.filter(({ key }) => key !== keys.a)).toEqual([])
   }
 
@@ -331,12 +369,8 @@ export class Switching {
 /** What that process holds in memory now. */
 export const residentMiB = (pid: number): number => Number(execFileSync('ps', ['-o', 'rss=', '-p', String(pid)], { encoding: 'utf8' })) / 1024
 
-/** Where the copy of the conversation goes, from folder [from] into [to]. */
-export const copyOf = (engine: HomeEngine, from: Home, to: Home, sessionId: string): string =>
-  join(to.files, relative(from.files, transcriptOf(engine, from, sessionId)!))
-
 /** What a copy that was cut short leaves in that folder. */
-export const halves = ({ files }: Home): string[] =>
+const halves = ({ files }: Home): string[] =>
   (readdirSync(files, { recursive: true }) as string[]).filter((name) => /\.harness-(?:part|aside)$/.test(name))
 
 /** [x] and [y] are one file, by whichever links. */

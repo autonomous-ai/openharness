@@ -312,7 +312,7 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note` and
+`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note`, `message-line` and
 `models-accounts`.
 Words are left out of the comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
@@ -638,6 +638,17 @@ mic and the new-agent field's mic do the same; the field's mic draws the retry
 arrow then. `no words heard`, `no sound from the mic · check its input`,
 `take lost · nothing was sent` and the limits' lines keep nothing. A swipe down
 while it records drops the take with no line.
+
+**Phone message line** (`ChatFlash`, #6057): the Desktop's Message line, in the
+meta size, red for one that didn't go and faint for one that waits, never cut.
+In Chat it is at the transcript's foot, over the voice line, and the text is
+back in the composer. With the keyboard up the composer shows two lines of that
+text while the line stands, and a line taller than the room under the title
+scrolls, its end in sight. Where a picture or a file added with `+` did not come
+back too, it ends `The picture may still be in the agent's prompt. Check before
+adding it again.` (or `The file …`). The terminal view has no composer: the line is above the mic,
+after the voice's own line and before a question's. While text is back there,
+the mic has its retry face; a tap sends it again, a swipe down deletes it.
 
 **Phone agent's account** (`mobile/lib/phone/terminal_page.dart`,
 `mobile/lib/accounts/agent_account_line.dart`, #5852): the phone has no
@@ -1337,11 +1348,13 @@ stop` where one outlived it. A switch that was not made says why, such as `Send 
 text first`, with `Switch to Work` and `Not now`. Where more background commands run
 than the line had said, it asks again in the first one's words, limit and all. `Work
 already has another copy of this conversation` and `Work keeps its history on another
-disk. Still on Personal.` and `Work is paused` have `Not now` alone, as a switch would be refused again; so has
-`Can't tell which account it's on. Restart the agent.`, where no account lists the agent's folder (another try won't tell).
-`The agent is still working. Try again.` is said only of an agent at work. One that asks something in its terminal waits
-on the person, so trying again alone never helps: `The agent is asking you something. Answer it first.`, with
-`Switch to Work` and `Not now`, also where a switch waited 30 minutes for that answer. `Couldn't switch just now. Try again.`
+disk. Still on Personal.` and `Work is paused` have `Not now` alone, as a switch would be refused again.
+`Can't tell which account it's on. Restart the agent.`, where no account lists the agent's folder (another try won't tell),
+has `Restart`, the pane's own restart, and `Not now`; either closes the line. `The agent is still working. Try when it's
+done.` is said only of an agent at work, and Remove says the same of one it names: `Fix the login is still working. Try
+when it's done.` One that asks something in its terminal waits on the person, so trying again alone never helps: `The
+agent is asking you something. Answer it first.`, with `Switch to Work` and `Not now`, also where a switch waited 30
+minutes for that answer. `Couldn't switch just now. Try again.`
 (something couldn't be read just now, or its history is linked at the next try) keeps `Switch to Work`, as does
 `Couldn't switch. Try again.` for a reason only a newer Harness has: a refused switch never shows nothing. Where Claude
 Code's first turn on the account was refused as that login could not be renewed, the line is the signed-out one,
@@ -1362,6 +1375,31 @@ computer there is no line: whose accounts those are is the owner's to know. The 
 and one alert, gone with the line or once a switch begins. The next turn that this
 limit refuses has both again and no second alert, until one has ended well
 and the next has begun.
+
+**Message line** (`SentMessageLine`; gallery `message-line`; #6057) — what became
+of a message sent from the message box, right above the box, in the metadata
+size and at the box's side inset. With the box hidden, or none there, it is at
+the pane's foot. In flow, so it covers none of the terminal. It takes the lines
+it needs and is never cut: what to do comes last. Taller than a third of its
+pane, it scrolls, its end in sight; on a pane under 400 points high the box
+shows two lines of its text while the line stands. A screen reader hears it (a
+live region). A message that waits says so after 2 seconds, in
+secondary ink: `Waiting to send`, or Harness's words for why, or `3 messages
+waiting`. One that was refused says why in Harness's words, in error ink, and its
+text is back in the box above anything typed since. One nobody can say went,
+and that is not in the conversation, does the same, with `This may not have been
+sent. Check the agent first.` where Harness gave no words. One left in the
+agent's own prompt says how to send or clear it there, and the box stays as it is.
+An error outranks a wait, and the newest error shows. While the text that came
+back stands in the box its line stays, and goes as that text is sent or the box
+is emptied; where nothing came back, or the person changed it, at the next send
+or the agent's next turn. One left in the agent's prompt goes too at the
+person's Enter in that terminal, unless it answers an open question, and at a
+turn's end that finds the message in the conversation. A send that fails brings the text back with its line.
+A hidden box opens for text that came back or is left in the agent's prompt,
+never for a message that waits; it takes neither the keyboard nor the reader's
+place in the terminal. A pane on this computer, which has no box, shows one then,
+until its text is sent.
 
 **Selecting and copying** (`CopiedChip`; gallery `copied-chip`) — a mouse
 selection in a terminal pane (a drag, a double-click word, a triple-click line
@@ -1479,8 +1517,8 @@ says why in the dialog, which stays; a folder it couldn't delete (gallery `accou
 Remove takes the account's agents to System default first, each in its own conversation: a stopped one by what was saved of it, a running
 one as a switch picked by name, which ends its background commands as Move all does. Running ones that can't go now keep the account: the
 dialog says so in red under its text, with a count (`Work is in use by 2 agents.`), and
-under it each of them on a row of its own, with why (`Docs is working. Try when it's
-done.`, `Docs is asking you something. Answer it first.`,
+under it each of them on a row of its own, with why (`Docs is still working. Try when
+it's done.`, `Docs is asking you something. Answer it first.`,
 `System default is signed out.`, `Docs has 1 background command running.` for one
 started since Remove asked, or `Docs:` and the switch's own line, with
 when System default's limit resets as the account lines say it) and

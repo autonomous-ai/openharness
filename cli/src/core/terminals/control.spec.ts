@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../../lib/registry.js'
 import type { TerminalActionResult } from '../../lib/terminalTypes.js'
+import type { TerminalControlLease } from '../../lib/terminalBackendCoordinator.js'
 import { createTerminalControl, type TerminalControlBackend } from './control.js'
 
 const ok: TerminalActionResult = { state: 'succeeded', dispatch: 'executed' }
@@ -356,4 +357,52 @@ it('passes a live submission guard through to paste/Enter, and permits a guarded
   expect(terminals.submitTextForLease).toHaveBeenCalledWith(session, expect.anything(), '/model next', { allowed: expect.any(Function) })
   expect(vi.mocked(terminals.submitTextForLease).mock.calls[0]![3]!.allowed!()).toBe(true)
   expect(await control.keyTerminal('agent-1', 'Enter', allowed)).toBe(true)
+})
+
+// #6067: a plain Terminal has no engine for a lease to be checked against, so a person's message to it asks for its shell.
+describe('a plain Terminal\'s shell', () => {
+  const lease = { agentId: 'sh' } as unknown as TerminalControlLease
+  function shell(leased: TerminalControlLease | 'ended' | 'unknown' = lease) {
+    const { terminals } = backend()
+    const t = { row: { agentId: 'sh', engine: 'terminal' } as RegisteredSession | undefined, refused: false, current: true }
+    terminals.leaseShell = vi.fn(async () => leased)
+    terminals.leaseIsCurrent = vi.fn(() => t.current)
+    const control = createTerminalControl({ resolve: () => t.row, terminals, refused: () => t.refused })
+    return Object.assign(t, { terminals, control })
+  }
+
+  it.each(['ended', 'unknown'] as const)('says it is %s, giving no way to type', async (state) => {
+    expect(await shell(state).control.terminalShell('sh')).toBe(state)
+  })
+
+  it.each<[string, (t: ReturnType<typeof shell>) => void]>([
+    ['an engine is there', (t) => { t.row!.engine = 'claude' }],
+    ['the row is gone', (t) => { t.row = undefined }],
+    ['an uncertain move refuses it', (t) => { t.refused = true }],
+    ['a caller has its control pinned', (t) => { t.control.pinTerminalControl('sh') }],
+  ])('is not asked for, nor typed into once it was found, when %s', async (_what, change) => {
+    const before = shell()
+    change(before)
+    expect(await before.control.terminalShell('sh')).toBe('unknown')
+    expect(before.terminals.leaseShell).not.toHaveBeenCalled()
+    const after = shell()
+    const type = await after.control.terminalShell('sh')
+    if (typeof type === 'string') throw new Error(type)
+    await type('ls')
+    const { allowed } = vi.mocked(after.terminals.submitTextLease).mock.calls[0]![2]!
+    expect(allowed!()).toBe(true)
+    change(after)
+    expect(allowed!()).toBe(false)
+  })
+
+  it('is typed into through its own pane, asked again whether it is still that pane, with the check before the Enter handed on', async () => {
+    const t = shell(), beforeEnter = async () => null
+    const type = await t.control.terminalShell('sh')
+    if (typeof type === 'string') throw new Error(type)
+    expect(await type('ls', { beforeEnter })).toBe(ok)
+    expect(t.terminals.submitTextLease).toHaveBeenCalledExactlyOnceWith(lease, 'ls', { beforeEnter, allowed: expect.any(Function) })
+    t.current = false
+    expect(vi.mocked(t.terminals.submitTextLease).mock.calls[0]![2]!.allowed!()).toBe(false)
+    expect(t.terminals.acquireLease).not.toHaveBeenCalled()
+  })
 })

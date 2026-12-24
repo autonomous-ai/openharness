@@ -2377,6 +2377,24 @@ void main() {
       expect(binarySent, isEmpty);
     });
 
+    // A terminal types what it is sent into its shell, so the machine asks what this pane showed (#6067).
+    test('names the engine the pane shows as the send begins', () async {
+      await live();
+
+      final sending = session.sendComposerText('run the tests');
+      session.setEngineId('terminal');
+      expect(await sending, isTrue);
+      expect(await session.sendComposerText('ls'), isTrue);
+      session.setEngineId(null);
+      expect(await session.sendComposerText('ls'), isTrue);
+
+      expect(
+        [for (final message in messages()) message['engine']],
+        ['codex', 'terminal', null],
+      );
+      expect(messages().last.containsKey('engine'), isFalse);
+    });
+
     test('carries a multi-line body through verbatim', () async {
       await live();
 

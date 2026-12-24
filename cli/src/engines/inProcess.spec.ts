@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { createInProcessLoader, isOtherEngine, OTHER_ENGINES } from './inProcess.js'
 import { terminalScreen } from './kit/screen.js'
+import { submissionPolicy } from './submissionPolicies.js'
 import { ENGINES } from './types.js'
 
 const scratch = mkdtempSync(join(tmpdir(), 'in-process-'))
@@ -159,6 +160,34 @@ describe('the core\'s side', () => {
     expect(await inProcess.inProcessScreen('kilo', 'pane')).toEqual({ read: 'kilo', capture: 'pane' })
     expect(await inProcess.inProcessScreen('grok', null)).toEqual({ read: 'grok', capture: null })
     expect(evaluated.count).toBe(1)
+  })
+
+  it('hands an engine\'s reading of the messages typed into it to a caller that cannot wait, once its code is loaded', async () => {
+    const { inProcess, error } = await fresh('counted')
+    expect(inProcess.inProcessSubmission('agy')).toBeUndefined()
+    expect(error.mock.calls).toEqual([['[engine agy] a message was typed before its code was loaded · skipped']])
+    const agy = await inProcess.loadEngine('agy')
+    expect(inProcess.inProcessSubmission('agy')).toBe(agy!.submission)
+    expect(agy!.submission).toEqual({ policy: submissionPolicy('agy'), read: expect.any(Function), echo: expect.any(Function), nextKey: expect.any(Function) })
+    expect(error).toHaveBeenCalledTimes(1)
+  })
+
+  it('has no such reading for an engine whose code has none, nor for one that is not loaded here', async () => {
+    const { inProcess, error } = await fresh('counted')
+    expect(await inProcess.loadEngine('pi')).toHaveProperty('PiNormalizer')
+    for (const engine of ['pi', 'claude', 'codex', 'terminal'] as const) expect(inProcess.inProcessSubmission(engine), engine).toBeUndefined()
+    expect(error).not.toHaveBeenCalled()
+  })
+
+  it('has none for an engine whose code cannot load, logged once', async () => {
+    const { inProcess, error } = await fresh('counted')
+    vi.doMock('./agy/inProcess.js', () => { throw new Error('agy is gone') })
+    try {
+      inProcess.preloadEngine('agy')
+      expect(await inProcess.loadEngine('agy')).toBeNull()
+      for (let message = 0; message < 3; message++) expect(inProcess.inProcessSubmission('agy')).toBeUndefined()
+      expect(error.mock.calls).toEqual([[expect.stringMatching(/^\[engine agy\] unavailable · /)]])
+    } finally { vi.doUnmock('./agy/inProcess.js') }
   })
 
   it('with their readers unable to load: their panes unreadable, logged once; the terminal\'s still read', async () => {

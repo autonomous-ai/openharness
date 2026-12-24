@@ -6,7 +6,7 @@ import { createModelControls } from './engines/modelControls.js'
 import { masterRunsEngineModelControl } from '../harnessd/services.js'
 import { createScreens } from './engines/screens.js'
 import { createScreenTransport } from './engines/screenTransport.js'
-import { inProcessScreen, preloadEngine } from '../engines/inProcess.js'
+import { inProcessScreen, inProcessSubmission, preloadEngine } from '../engines/inProcess.js'
 import { opencodeMajorVersion } from '../engines/launchControl.js'
 import { inspectNativeLaunch, type NativeLaunch } from '../engines/nativeLaunch.js'
 import { nativeHookLocations } from '../engines/kit/nativeLocations.js'
@@ -26,6 +26,9 @@ import { createBackgroundJobs } from './engines/backgroundJobs.js'
 import { masterRunsEngineProviderMove } from '../harnessd/services.js'
 import { createProviderMoves } from './engines/providerMoves.js'
 import { createResumeRepairs } from './engines/resumeRepairs.js'
+import { createSnapshotTransport } from './engines/snapshotTransport.js'
+import { restartAnswer, RESTART_CAPABILITIES, RESTART_IN_FLIGHT, RESTART_QUEUED, RESTART_READ, RESTART_REPLY_BYTES,
+  RESTART_VERSION, RESTART_WAIT_MS } from '../engines/worker/restartProtocol.js'
 import { masterRunsEngineResumeRepair } from '../harnessd/services.js'
 import { submissionPolicy } from '../engines/submissionPolicies.js'
 import { createSubmissionTransport } from './engines/submissionTransport.js'
@@ -148,7 +151,7 @@ import { writeBrowserShim } from '../lib/browserShim.js'
 import { backgroundCommands } from '../lib/backgroundCommands.js'
 import { createAgentEvents } from './agents/events.js'
 import { createSessionNormalizers } from './transcripts/normalizers.js'
-import { createInput, createKeyRequest } from './input.js'
+import { createCloudMessage, createInput, createKeyRequest } from './input.js'
 import { createQuestionResponse, createQuestions } from './questions.js'
 import { createCloudAgents, type CloudAgents } from './agents/cloud.js'
 import { createCloudLink } from './cloudLink.js'
@@ -166,7 +169,7 @@ import { createUpdateHandoff, handOverOnceReleased, probeStagedMaster, type Tear
 import { needsUpdaterBeside, startUpdaterBeside } from './updaterBeside.js'
 import { createHeartbeats } from './turns/heartbeats.js'
 import { createEventFunnel } from './turns/funnel.js'
-import { createAgyBackstop } from './turns/agyBackstop.js'
+import { createWaitBackstop } from './turns/waitBackstop.js'
 import { createIngest } from './transcripts/ingest.js'
 import { createTurnHooks, type TurnHooks } from './turns/turnHooks.js'
 import { createAttach } from './transcripts/attach.js'
@@ -795,7 +798,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     call: (service, type, payload, waitMs) => serviceLinksRef?.call(service, type, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
   })
   const submissions = createSubmissions({ policy: submissionPolicy, handles: isolatedSubmission, transport: submissionTransport, resolve: id => registry.resolve(id),
-    inline: engine => inline?.submissionFor(engine) })
+    inline: engine => readerEngine(engine) ? inline?.submissionFor(engine) : inProcessSubmission(engine) })
   // Codex's shared app-server, spoken to from its worker: core identifies the conversation and decides.
   const nativeControls = createNativeControls({
     call: (service, type, payload, waitMs) => serviceLinksRef?.call(service, type, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
@@ -819,6 +822,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     hold: (sessionId, file, timeoutMs) => watcher.hold(sessionId, file, timeoutMs),
     setTail: (sessionId, offset) => watcher.setTail(sessionId, offset),
   })
+  // A restart asks the engine's worker what the conversation runs now, once its old engine has stopped (#6038).
+  const restartReads = createSnapshotTransport({
+    call: (service, type, payload, waitMs) => serviceLinksRef?.call(service, type, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
+  }, { version: RESTART_VERSION, capabilities: RESTART_CAPABILITIES, capability: 'restart', inFlight: RESTART_IN_FLIGHT,
+    queued: RESTART_QUEUED, waitMs: RESTART_WAIT_MS, replyBytes: RESTART_REPLY_BYTES })
   // Which engine workers are linked now: a close's read refused by a restart waits here for the new link.
   const engineLinks = createEngineLinks()
   const runtimeProfiles = createRuntimeProfiles({
@@ -1266,6 +1274,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   backend.browserProvider = { open: browser.open, callback: browser.callback }
   // The script every pane's BROWSER names asks this daemon first; rewritten as it starts (the CLI may have moved).
   writeBrowserShim(daemonCommand())
+  // What the person types into a terminal ends the late Stop of its agent's input (lib/sessionInput.ts), made further down.
+  let personTyped: ((agentId: string) => void) | undefined
   const terminalStreams = new TerminalStreamManager({
     terminals,
     resolveAgent: (agentId) => registry.resolve(agentId),
@@ -1293,6 +1303,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       // What the person typed restarts the agent's quiet period: one in use is not moved to another host.
       if (typed) hostQuiet.noteInput(agentId)
       if (typed) browser.typed(agentId, from)
+      if (typed) personTyped?.(agentId)
       const grid = registry.resolve(agentId)?.grid
       if (grid) ports.models?.prewarm(grid)
       // The person typing into a harness another agent started makes it theirs (services/agentCleanup.ts).
@@ -1353,6 +1364,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   })
   // What the engines' hooks say of each session's turn (core/turns/turnHooks.ts), built further down.
   let turnHooksRef: TurnHooks | undefined
+  // The wait watch, made below: a Stop that said the engine still waits is work going on (core/turns/waitBackstop.ts).
+  let waitBackstopRef: { waits: (sessionId: string) => boolean } | undefined
   // Each session's engine state, in one table (core/transcripts/normalizers.ts).
   const normalizers = createSessionNormalizers(otherStreams, { held: id => turnHooksRef?.held(id) ?? false,
     closed: id => turnHooksRef?.closed(id), forget: id => turnHooksRef?.forget(id) })
@@ -1377,7 +1390,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     drain: (sessionId) => watcher.pollSession(sessionId),
     nativeActivity: (session) => nativeControls.activity(session),
     withheld: (sessionId) => turnHooksRef?.withheld(sessionId) ?? false,
-    atWork: (sessionId) => turnHooksRef?.atWork(sessionId) ?? false,
+    atWork: (sessionId) => (turnHooksRef?.atWork(sessionId) ?? false) || (waitBackstopRef?.waits(sessionId) ?? false),
     // Declared further down: read when a claim starts, never now.
     claimed: (sessionId) => turnBeats.watchClaim(sessionId),
   })
@@ -1487,8 +1500,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     bySession: (sessionId) => registry.bySession(sessionId),
     storeOf,
   })
-  // Everything the core writes into a pane, and the device's pane lock (core/input.ts).
+  // Everything the core writes into a pane, and the device's pane lock (core/input.ts). Its late Stop goes as the person's
+  // (core/turns/cancel.ts), made further down.
+  let cancelLate: ((id: string) => Promise<boolean>) | undefined
   const inputs = createInput({
+    restop: (sessionId) => { void cancelLate?.(sessionId) },
     shortTurns,
     readScreen: screens.read,
     submission: submissions,
@@ -1532,6 +1548,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     engineStarting: (engine) => isolatedScreen(engine) ? serviceLinksRef?.whenStarting(READER_SERVICES[engine as ReaderEngine]) ?? null : null,
   })
   const input = inputs.input
+  personTyped = (agentId) => input.personTyped(agentId)
   // A window that connects while a message waits for its engine reads it off the agent's frame, pushed or listed. A message is
   // sent by an agent's id, or by its session's.
   waitingForRef = (s) => input.waitingFor(s.agentId) ?? input.waitingFor(s.sessionId)
@@ -1540,16 +1557,19 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   backend.startingProvider = startingRef
   const deviceInput = inputs.deviceInput
 
-  // agy's turn closed from its pane when its final Stop never comes (core/turns/agyBackstop.ts).
-  const agyBackstop = createAgyBackstop({
+  // A turn whose engine said it still waits, closed from its pane when its final Stop never comes (core/turns/waitBackstop.ts).
+  const waitBackstop = createWaitBackstop({
     streams: otherStreams,
     bySession: (sessionId) => registry.bySession(sessionId),
     captureTerminal,
     drain: (sessionId) => watcher.pollSession(sessionId),
     emit: (sessionId, events) => emitSessionEvents(sessionId, events),
+    // Made further down; read only once a wait is asked about.
+    asks: (sessionId) => asking.openQuestions.has(sessionId),
   })
-  const clearAgyIdleWatch = agyBackstop.clearAgyIdleWatch
-  const armAgyIdleWatch = agyBackstop.armAgyIdleWatch
+  waitBackstopRef = waitBackstop
+  const clearWaitWatch = waitBackstop.clearWaitWatch
+  const armWaitWatch = waitBackstop.armWaitWatch
 
   const acquireTerminalControl = inputs.acquireTerminalControl
   // Questions an agent asks the person: shown on the dial and the window, answered from anywhere
@@ -1789,6 +1809,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       backgroundJobs.connected(service)
       providerMoves.connected(service)
       resumeRepairs.connected(service)
+      restartReads.connected(service)
       engineLinks.connected(service)
       modelControls.connected(service)
       questionControls.connected(service)
@@ -1818,6 +1839,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       backgroundJobs.disconnected(service)
       providerMoves.disconnected(service)
       resumeRepairs.disconnected(service)
+      restartReads.disconnected(service)
       engineLinks.disconnected(service)
       modelControls.disconnected(service)
       questionControls.disconnected(service)
@@ -2049,7 +2071,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     prompts: turnPrompts,
     neverFoldedHistory,
     replayedFirstTurn,
-    clearAgyIdleWatch,
+    clearWaitWatch,
     cursorDiscovery,
     runtimeProfiles,
     watcher,
@@ -2314,8 +2336,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     emit: (sessionId, events, opts) => emitSessionEvents(sessionId, events, opts),
     drain: (sessionId) => watcher.pollSession(sessionId),
     announceTurnAborted,
-    armAgyIdleWatch,
-    clearAgyIdleWatch,
+    armWaitWatch,
+    clearWaitWatch,
     mirror,
     turnActivity,
     tell: turnBeats.tell,
@@ -2623,6 +2645,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     launchOverridesDeps,
     setGridLaunch: (agentId, launch) => registry.setGridLaunch(agentId, launch),
     prepareResume: resumeRepairs.prepare,
+    readRunning: (engine, ask) => restartReads.read(engine, RESTART_READ, waitMs => ({ ...ask, waitMs }), answer => restartAnswer(engine, answer)),
+    runningHosted: isolatedLive,
   })
   const relaunchOverrides = launchHelpers.relaunchOverrides
   const refreshGridWebSearch = launchHelpers.refreshGridWebSearch
@@ -2677,7 +2701,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // task from them, a purge scrubs a deleted harness's request.
   const receipts = new AgentCreationReceipts(join(env.ADAPTER_DATA_DIR, 'agent-creations'))
   const restoreLaunch = createRestoreLaunch({
-    checkFolder, relaunchOverrides, prepareSessionResume, refreshGridWebSearch, receipts,
+    checkFolder, relaunchOverrides, prepareSessionResume, refreshGridWebSearch, receipts, askRunning: launchHelpers.askRunning,
     downgradedPermission: (entry, native) => downgradedPermission(entry, entry.bypassPermission === true, 'restore', native),
     launch: (entry, opts, overrides, permission) => {
       const { env: launchEnv, extraArgs, ownerArgs, clearEnv } = overrides
@@ -2892,6 +2916,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     turnStartedAt,
     tell: turnBeats.tell,
   })
+  cancelLate = cancelAgent
   backend.onCancel = id => { void cancelAgent(id) }
   backend.cancelProvider = createCancelRequest((id) => { void cancelAgent(id) })
 
@@ -2992,6 +3017,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     keepAbandonedConversation,
     stopNative: (session, current) => nativeControls.stop(session, current),
     relaunchMarks,
+    askRunning: launchHelpers.askRunning,
   })
   // A message sent while an engine is being replaced waits for the new one instead of being refused.
   terminals.whileChanging(runtimeChanging)
@@ -3056,7 +3082,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     pinnedControls,
     retainExitedSession,
     announceSession,
-    relaunchOverrides,
+    relaunchOverrides: launchHelpers.relaunchStopped,
     prepareSessionResume,
     stopBackgroundJob: backgroundJobs.stop,
     refreshGridWebSearch,
@@ -3283,11 +3309,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     if (!sent) { submitAgent(id, content, deliveryId); return }
     if (deliveryId) void sent.then((result) => deliveries.settled({ deliveryId, sessionId: id, state: result.ok ? 'delivered' : 'rejected', ...(result.ok ? {} : { reason: result.error }) }))
   }
-  backend.messageProvider = (payload, receipt) => {
-    const agentId = typeof payload.agentId === 'string' ? payload.agentId : typeof payload.sessionId === 'string' ? payload.sessionId : ''
-    if (cloud.owns(agentId)) { void cloud.deliver(agentId, typeof payload.content === 'string' ? payload.content : ''); return }
-    inputs.messageRequest(payload, receipt)
-  }
+  const cloudMessage = createCloudMessage({ owns: cloud.owns, deliver: cloud.deliver, take: (id, receipt) => input.take(id, receipt), told: inputs.told })
+  backend.messageProvider = (payload, receipt) => { if (!cloudMessage(payload)) inputs.messageRequest(payload, receipt) }
   backend.onCancelOrchestratorMessage = id => input.cancelDelivery(id)
   backend.inputAckProvider = deliveries.acknowledged
   backend.keysProvider = createKeyRequest({ resolve: (id) => registry.byAgent(id), held: (id) => input.controlHeld(id), moveGate,

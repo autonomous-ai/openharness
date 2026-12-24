@@ -108,14 +108,14 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
       return true
     } })
   ingest.wireWatcher(watcher)
-  const cancels = { input: { cancel: vi.fn(), cancelConfirmed: vi.fn(async () => true) }, device: { turnEnded: vi.fn() },
+  const cancels = { input: { cancel: vi.fn(async () => true), cancelConfirmed: vi.fn(async () => true), stopReadsScreen: () => false }, device: { turnEnded: vi.fn() },
     stopHeartbeat: vi.fn(), questionWatcher: { stop: vi.fn() }, mirror: { cancel: vi.fn() }, turnActivity: { observe: vi.fn() },
     turnStartedAt: new Map<string, number>(), tell: vi.fn() }
   const cancel = createCancel({ ...cancels, device: () => cancels.device, resolve: () => row, beforeCancel: attach.beforeCancel, normalizers })
   const stopLog = vi.fn()
   const hooks = createTurnHooks({ resolve: () => row, normalizers, others: others.streams, holdStop: attach.holdStop, afterStop: attach.afterStop,
     emit, drain: async () => watcher.pollSession(row.sessionId), announceTurnAborted: vi.fn(),
-    armAgyIdleWatch: vi.fn(), clearAgyIdleWatch: vi.fn(), mirror: { noteEngineStopped: vi.fn() },
+    armWaitWatch: vi.fn(), clearWaitWatch: vi.fn(), mirror: { noteEngineStopped: vi.fn() },
     turnActivity: { withdraw: vi.fn() }, tell: vi.fn(), awaitDialog: vi.fn(), log: stopLog })
   const hold = () => { row.identityHold = 'native evidence unavailable'; row.evidenceRevision = (row.evidenceRevision ?? 0) + 1 }
   const recover = (words = 'recovering') => { delete row.identityHold; row.evidenceRevision = (row.evidenceRevision ?? 0) + 1; row.interpretationHold = words }

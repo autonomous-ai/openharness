@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createAgentLife } from '../core/agentLife.js'
 import { emptyPorts, type CoreApi } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
@@ -163,10 +163,13 @@ describe('the session search service', () => {
       }
     })
 
-    it('session_tail: a session\'s rows, paged by whole numbers only, and says what it cannot', async () => {
+    it('session_tail: a session\'s rows with this computer\'s clock, paged by whole numbers only, and says what it cannot', async () => {
+      // The app compares when a row was asked with when it sent a message, whatever its own clock says (#6057).
+      vi.useFakeTimers({ now: 1_798_000_000_000 })
+      onTestFinished(() => { vi.useRealTimers() })
       const { index: idx, tailed, tail } = index()
       const requests = searchRequests(idx as never)
-      expect(await requests.session_tail({ sessionId: 'sess-1', beforeTurn: 9, maxChars: 8000 }, ASKER)).toEqual(tail)
+      expect(await requests.session_tail({ sessionId: 'sess-1', beforeTurn: 9, maxChars: 8000 }, ASKER)).toEqual({ ...tail, now: 1_798_000_000_000 })
       await requests.session_tail({ sessionId: 'sess-1', beforeTurn: '9', maxChars: 1.5 }, ASKER)
       expect(tailed).toEqual([['sess-1', { beforeTurn: 9, maxChars: 8000 }], ['sess-1', { beforeTurn: undefined, maxChars: undefined }]])
       expect(await requests.session_tail({ sessionId: 'nope' }, ASKER)).toEqual({ error: 'NOT_INDEXED', sessionId: 'nope' })

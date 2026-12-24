@@ -269,9 +269,10 @@ export function startCloudService(options: CloudServiceOptions) {
     if (watching(entry)) schedule(agentId, waitedLong ? 0 : update.waited ? LOOK_MIN_MS : entry.harness.state === 'needs_input' ? WAITING_MS : WORKING_MS)
   })
 
+  // Anything else is no answer, or one cut off: its maker may have the words (core/input.ts `createCloudMessage`).
   const refused = (error: unknown, agent?: CloudAgentId): { ok: false; error: string; detail: string } => error instanceof CloudError
     ? { ok: false, error: error.code, detail: error.message }
-    : { ok: false, error: 'CLOUD_FAILED', detail: `${agent ? CLOUD_AGENTS[agent].name : 'The cloud agent'} could not be reached. Try again.` }
+    : { ok: false, error: 'UNREACHABLE', detail: `${agent ? CLOUD_AGENTS[agent].name : 'The cloud agent'} could not be reached. Try again.` }
 
   /** New Harnesses still starting at their maker, by `creationId`: a retry while one starts gets its answer. */
   const creating = new Map<string, ReturnType<CloudPort['create']>>()
