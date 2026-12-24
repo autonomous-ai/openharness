@@ -347,14 +347,14 @@ function kept(home: EvalHome): boolean {
 export interface Pins { instructions: string | null; tools: string | null }
 export type Stock = { [key in keyof Pins]: string }
 
-/** What a pass with a login compares with: what the server gave gpt-6.2-sol through 0.172.0 with a login, measured
- *  2026-12-03 and re-pinned 2026-12-15, when the server changed its base instructions (its tools are the same as on a
- *  stub, and did not change). Not yet of 0.180.0 or of the kit's model, gpt-6.3-astra: a login's first probe of them
- *  stops where it differs. A server that gives other instructions stops a pass after its probe, and the probe's row has
- *  what it gave: a re-pin takes that row. Null here measures nothing, as a login's probe then spends no turn. */
+/** What a pass with a login compares with: what the server gave the kit's model, gpt-6.3-astra at low, through 0.180.0
+ *  with a login and the eval's config, measured 2026-12-24. Its base instructions differ from a stub's, as they did on
+ *  0.172.0; its tools are the same as on a stub. A server that gives other instructions stops a pass after its probe, and
+ *  the probe's row has what it gave: a re-pin takes that row. Null here measures nothing, as a login's probe then spends
+ *  no turn. */
 export const STOCK: Stock | null = {
-  instructions: '743a24a96365da64cba233f819d0490627b3eb26d2148257c0ff261ef496b809',
-  tools: 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840',
+  instructions: '6bdbfa82ef1a3e743aa606afc378e9ed515a1021c05737761a3614faee9af919',
+  tools: '63f289cafbf9df4188382761f02918f47b4a8147cfb97066f9ae753f88c62f7d',
 }
 /** What a pass on a stub compares with: what 0.180.0 gave the kit's model, gpt-6.3-astra at low, on a stub with the eval's
  *  config, measured 2026-12-24. A stub gives other base instructions than the server does. It takes a run of Codex to have

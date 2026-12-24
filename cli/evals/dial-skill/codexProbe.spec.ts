@@ -55,9 +55,8 @@ const seen = vi.hoisted(() => ({
   /** Texts that stand in for what a real Codex gives, by the SHA-256 that was measured of it: the text itself is no file here. */
   measured: new Map([
     ['Stand-in: the instructions 0.180.0 gives on a stub.', '6e6fec53f844610a8e2283eb363f6796ac96ae04a6ac9cdbaab04edc1b968655'],
-    ['Stand-in: the instructions the server gives a login.', '743a24a96365da64cba233f819d0490627b3eb26d2148257c0ff261ef496b809'],
-    ['[{"type":"namespace","name":"stand-in","tools":[]}]', 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840'],
-    ['[{"type":"namespace","name":"stand-in on a stub","tools":[]}]', '63f289cafbf9df4188382761f02918f47b4a8147cfb97066f9ae753f88c62f7d'],
+    ['Stand-in: the instructions the server gives a login.', '6bdbfa82ef1a3e743aa606afc378e9ed515a1021c05737761a3614faee9af919'],
+    ['[{"type":"namespace","name":"stand-in","tools":[]}]', '63f289cafbf9df4188382761f02918f47b4a8147cfb97066f9ae753f88c62f7d'],
   ]),
 }))
 
@@ -544,9 +543,9 @@ describe('the probe', () => {
 
   // A run of Codex alone says what they are (codexProbe.real.spec.ts, and the server with a login): here, that none is changed unseen.
   it('holds the stock that was measured, and no other', () => {
-    // 0.172.0's with a login: a login's probe of 0.180.0 runs, and its row is what a re-pin takes.
+    // 0.180.0's with a login, of gpt-6.3-astra at low, measured 2026-12-24: its tools are the same as on a stub.
     expect(OWN).toEqual({
-      instructions: '743a24a96365da64cba233f819d0490627b3eb26d2148257c0ff261ef496b809', tools: 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840',
+      instructions: '6bdbfa82ef1a3e743aa606afc378e9ed515a1021c05737761a3614faee9af919', tools: '63f289cafbf9df4188382761f02918f47b4a8147cfb97066f9ae753f88c62f7d',
     })
     // 0.180.0's on a stub, of gpt-6.3-astra at low, measured 2026-12-24.
     expect(STUB_STOCK).toEqual({
@@ -555,13 +554,13 @@ describe('the probe', () => {
   })
 
   describe('the stock it holds, by the runner', () => {
-    const [onStub, ofLogin, tools, stubTools] = [...seen.measured.keys()] as [string, string, string, string]
-    const [stubSha, loginSha, toolsSha, stubToolsSha] = [...seen.measured.values()]
+    const [onStub, ofLogin, tools] = [...seen.measured.keys()] as [string, string, string]
+    const [stubSha, loginSha, toolsSha] = [...seen.measured.values()]
     const gives = (instructions: string, list = tools): void => edit({ swap: [[INSTRUCTIONS, instructions]], add: [toolsLine(JSON.parse(list))] })
 
     it('with no login, what 0.180.0 gives on a stub passes', async () => {
-      gives(onStub, stubTools)
-      expect(await rowOf({ stock: 'own' })).toMatchObject({ failure: null, stub: true, base_instructions_sha256: stubSha, tools_sha256: stubToolsSha })
+      gives(onStub)
+      expect(await rowOf({ stock: 'own' })).toMatchObject({ failure: null, stub: true, base_instructions_sha256: stubSha, tools_sha256: toolsSha })
     })
 
     it('with a login, what the server gives a login passes, and what a stub gives stops it', async () => {
