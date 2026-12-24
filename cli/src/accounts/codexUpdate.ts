@@ -180,13 +180,19 @@ export function createCodexUpdate(deps: UpdateDeps): CodexUpdate {
     } finally { await release() }
   }
 
-  /** What a kill left: a package aside goes back where there is none, else goes once the one in place answers. */
-  async function settle(installer: Installer, path: string): Promise<void> {
+  /** What a kill left: a package aside goes back where there is none, else goes once the one in place answers. [everyMs]:
+   *  at a start, a hold that stands is looked at again until it is gone, an installer's time at most: the killed swap's
+   *  own outlives it (codexUpdateHost.ts HOLD_MS), and Codex is not left out of its place until the next start. */
+  async function settle(installer: Installer, path: string, everyMs?: number): Promise<void> {
     const left: string[] = []
     if (await deps.exists(installer.aside)) {
-      const release = await deps.hold()
-      if (!release) return
-      try {
+      let release = await deps.hold()
+      for (const until = deps.now() + INSTALL_MS; !release && everyMs !== undefined && deps.now() < until;) {
+        await new Promise((resolve) => { setTimeout(resolve, everyMs).unref?.() })
+        release = await deps.hold()
+      }
+      if (!release) left.push('held · left for the next start')
+      else try {
         if (!await deps.exists(installer.target)) {
           await deps.move(installer.aside, installer.target)
           left.push('put back')
@@ -260,7 +266,7 @@ export function createCodexUpdate(deps: UpdateDeps): CodexUpdate {
         }
         const program = await deps.program()
         const installer = program && installerOf(program.real, deps.platform)
-        if (program && installer) await settle(installer, program.path)
+        if (program && installer) await settle(installer, program.path, everyMs)
       } catch (error) { log(`[codex-update] update · not resumed · ${errorKind(error)}`) } finally { busy = false }
     },
   }

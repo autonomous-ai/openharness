@@ -204,12 +204,23 @@ describe('Codex is updated behind Skip, once for each program and version (#6109
       expect([[...u.dirs], u.lines]).toEqual([[[TARGET, 'codex-cli 0.175.0']], ['[codex-update] leftovers · put back']])
     })
 
-    it('leaves the set-aside package while a download holds launches, for the next start', async () => {
-      const t = setup({ held: true })
+    it('puts the package aside back once the hold that stands is gone: the killed swap\'s own, which outlives it', async () => {
+      let standing = 3
+      const t = setup({ hold: async () => standing-- > 0 ? null : async () => {} })
       t.dirs.delete(TARGET)
       t.dirs.set(ASIDE, 'codex-cli 0.175.0')
-      await t.update.resumed()
-      expect([[...t.dirs], t.lines]).toEqual([[[ASIDE, 'codex-cli 0.175.0']], []])
+      t.dirs.set(STAGING, null)
+      await t.update.resumed(1)
+      expect([[...t.dirs], t.lines]).toEqual([[[TARGET, 'codex-cli 0.175.0']], ['[codex-update] leftovers · put back · staging removed']])
+    })
+
+    it('leaves the set-aside package while a download holds launches past an installer\'s time, and says so', async () => {
+      let clock = 0
+      const t = setup({ held: true, now: () => clock += 60_000 })
+      t.dirs.delete(TARGET)
+      t.dirs.set(ASIDE, 'codex-cli 0.175.0')
+      await t.update.resumed(1)
+      expect([[...t.dirs], t.lines]).toEqual([[[ASIDE, 'codex-cli 0.175.0']], ['[codex-update] leftovers · held · left for the next start']])
     })
   })
 
