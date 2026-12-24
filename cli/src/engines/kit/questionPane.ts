@@ -904,6 +904,10 @@ function permissionTitle(lines: string[], start: number): string {
   return clipTitle(arg ? `Approve ${header}: ${arg}` : `Approve ${header}`)
 }
 
+/** How many lines may hang under one choice: a folder of about 400 letters at a phone's 43 columns (#6172). As far as
+ *  `inRow` looks, and well within the lines `wrapsAbove` looks over. */
+const ROW_WRAPS = 12
+
 /**
  * The permission prompt on screen, with the index of its first row so the caller can rank it against the
  * other anchors.
@@ -921,9 +925,9 @@ export function parsePermissionPane(lines: string[], raw: string[] = lines, engi
 
   // Walk up the rows to the one numbered 1, 12 rows at most. A permission dialog never interleaves prose with its
   // options, while assistant output that happens to be numbered does, so no line comes between two rows but the upper
-  // row's own: its wrap, or a line drawn under it. Three at most, each starting at or right of that row's label; a blank
-  // line (empty, or spaces alone as a capture keeps a row's drawn blanks), a line at the edge or one left of the label
-  // ends the walk. Read as rows that touch, a teammate's prompt in its lead's pane, whose `2. Yes, and always allow
+  // row's own: its wrap, or a line drawn under it. `ROW_WRAPS` at most, each starting at or right of that row's label; a
+  // blank line (empty, or spaces alone as a capture keeps a row's drawn blanks), a line at the edge or one left of the
+  // label ends the walk. Read as rows that touch, a teammate's prompt in its lead's pane, whose `2. Yes, and always allow
   // access to <folder> from this project` wraps, was no prompt and rang nothing (#5622).
   const at: number[] = []
   let start = -1
@@ -932,7 +936,7 @@ export function parsePermissionPane(lines: string[], raw: string[] = lines, engi
   for (let i = end; i >= 0 && at.length < 12; i--) {
     const row = parseRow(lines[i])
     if (!row || wrapsAbove(lines, i)) {
-      if (!lines[i].trim() || ++under > 3) break
+      if (!lines[i].trim() || ++under > ROW_WRAPS) break
       indent = Math.min(indent, cells(/^\s*/.exec(lines[i])![0]))
       continue
     }

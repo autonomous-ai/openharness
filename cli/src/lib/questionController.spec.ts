@@ -1716,8 +1716,11 @@ describe('a permission prompt whose row wraps (#5622)', () => {
     expect(labels([' ❯ 1. Yes', '   2. Yes, and always allow access to', '    <home>/work from this project', '   3. No', '', FOOTER])).toBeNull()
   })
 
-  it('reads no prompt where more than three lines sit under a row', () => {
-    expect(labels([' ❯ 1. Yes', '   2. Yes, and allow', '      a', '      b', '      c', '      d', '   3. No', '', FOOTER])).toBeNull()
+  // The last line under the row reads as a row itself: it is still the wrap's (#6172).
+  it('reads a prompt with 12 lines under a row, and none with 13', () => {
+    const under = (count: number) => labels([' ❯ 1. Yes', '   2. Yes, and allow', ...Array<string>(count - 1).fill('      a'), '      1. No, stop', '   3. No', '', FOOTER])
+    expect(under(12)).toEqual(['Yes', expect.stringMatching(/^Yes, and allow/), 'No'])
+    expect(under(13)).toBeNull()
   })
 })
 
