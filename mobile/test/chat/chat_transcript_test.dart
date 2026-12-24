@@ -858,6 +858,72 @@ void main() {
         }
       });
 
+      test(
+        'an answer in the words of the last one, said meanwhile, stays',
+        () async {
+          final chat = conversations.open('m1', 'a1', 's1');
+          await Future<void>.delayed(Duration.zero);
+          void turn(String asked) => chat
+            ..ingest('turn_started', {'userMessage': asked})
+            ..ingest('text_delta', {'content': 'Done.'})
+            ..ingest('turn_ended', {});
+          turn('build');
+          final reading = Completer<ChatHistoryPage>();
+          page = () => reading.future;
+          final again = conversations.readAgain('m1', 'a1');
+          await Future<void>.delayed(Duration.zero);
+          turn('and push');
+          reading.complete(
+            _page([
+              said('build'),
+              _event('text_delta', {'content': 'Done.'}),
+            ]),
+          );
+          await again;
+          expect(chat.items.map((row) => row.text), [
+            'build',
+            'Done.',
+            'and push',
+            'Done.',
+          ]);
+        },
+      );
+
+      test('asked many times while it is read, reads once more', () async {
+        conversations.open('m1', 'a1', 's1');
+        await Future<void>.delayed(Duration.zero);
+        reads.clear();
+        final reading = Completer<ChatHistoryPage>();
+        page = () => reading.future;
+        final all = [conversations.readAgain('m1', 'a1')];
+        await Future<void>.delayed(Duration.zero);
+        page = () async => _page([said('go on')]);
+        for (var turn = 0; turn < 5; turn++) {
+          all.add(conversations.readAgain('m1', 'a1'));
+        }
+        reading.complete(_page([]));
+        await Future.wait(all);
+        expect(reads, ['m1 s1', 'm1 s1']);
+      });
+
+      test('asked while an older page is read, both are there', () async {
+        final older = Completer<ChatHistoryPage>();
+        final chat = ChatConversation(
+          read: (before) async => before == null
+              ? _page([said('c'), said('d')], hasMore: true, cursor: 'c1')
+              : await older.future,
+        );
+        await chat.open();
+        final loading = chat.loadOlder();
+        final again = chat.readAgain();
+        await Future<void>.delayed(Duration.zero);
+        older.complete(_page([said('a'), said('b')]));
+        await loading;
+        await again;
+        expect(chat.items.map((row) => row.text), ['a', 'b', 'c', 'd']);
+        expect(chat.hasMore, isFalse);
+      });
+
       group('with an older page loaded', () {
         late List<String?> asked;
         late ChatConversation chat;
