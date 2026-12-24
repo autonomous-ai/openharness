@@ -112,6 +112,20 @@ describe.skipIf(process.platform === 'win32')('the update behind Skip, on this c
     expect(() => process.kill(-leader, 0)).toThrow()
   })
 
+  it('runs no installer whose start can\'t be read: a restart could not tell it from another process', async () => {
+    script(join(prefix, 'bin', 'npm'), 'sleep 30 & wait')
+    const saved = process.env.PATH
+    let leader = 0, recorded = false
+    try {
+      // No ps to be found: the start can't be read.
+      process.env.PATH = join(root, 'none')
+      const ran = host().run(join(prefix, 'bin', 'npm'), [], {}, 60_000, async (pid) => { leader = pid; recorded = true })
+      expect(await ran).toBe('failed')
+    } finally { process.env.PATH = saved }
+    expect(recorded).toBe(false)
+    expect(leader).toBe(0)
+  })
+
   it('ends a group by its leader\'s pid, as a restart that finds one past its time does', async () => {
     const child = join(root, 'child.pid')
     script(join(prefix, 'bin', 'npm'), `sleep 30 & echo $! > '${child}.part' && mv '${child}.part' '${child}'; wait`)

@@ -88,11 +88,20 @@ export function codexUpdateHost({ dataDir, env, log = (line) => { console.log(li
         setTimeout(() => { end('SIGKILL') }, END_GRACE_MS).unref()
       }, ms)
       timer.unref()
-      try { await started(pid, await startOf(pid) ?? '') } catch (error) {
-        // Not left to run unrecorded: a restart would neither wait for it nor end it.
+      const stop = async (): Promise<void> => {
         clearTimeout(timer)
         end('SIGKILL')
         await engine.ended
+      }
+      // Known by its start, or not run: a restart could not tell it from another process at its pid.
+      const since = await startOf(pid)
+      if (!since) {
+        await stop()
+        return 'failed'
+      }
+      // Not left to run unrecorded: a restart would neither wait for it nor end it.
+      try { await started(pid, since) } catch (error) {
+        await stop()
         throw error
       }
       const code = await engine.ended
