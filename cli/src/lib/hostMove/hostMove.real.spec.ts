@@ -297,7 +297,6 @@ async function move(rig: Rollover, duringStop: () => Promise<void> = async () =>
     gate: rig.gate,
     eligible: () => true,
     holdRoute: () => () => {},
-    serverOf: () => true,
     announce: () => {},
     invalidateControl: () => {},
     waitingArgv: () => moveWaitingArgv(),

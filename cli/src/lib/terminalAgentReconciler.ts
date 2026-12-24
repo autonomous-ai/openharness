@@ -315,9 +315,13 @@ export class TerminalAgentReconciler {
     return row.runtimes.some((runtime) => this.ended.get(`${row.agentId}\u0000${terminalPlacementKey(runtime)}`) === processKey)
   }
 
-  /** The server [runtime]'s pane is on, as the last pass saw it; `true` where none is said: a pty host never gives a
-   *  pane's number out again. */
-  serverOf(runtime: TerminalRuntimeRef): string | true { return this.servers.get(terminalInstanceId(runtime)) ?? true }
+  /** The server [backend]'s panes are on now, `true` where they need none (`TerminalBackend.server`). Null when a pane there
+   *  may be someone else's: it is another server than the last pass saw, or neither says which. */
+  async serverOf(backend: Pick<TerminalBackend, 'instanceId' | 'server'>): Promise<string | true | null> {
+    if (!backend.server) return true
+    const now = await backend.server(), seen = this.servers.get(backend.instanceId) ?? null
+    return now && seen && now !== seen ? null : now ?? seen
+  }
 
   /** Hide an explicitly deleted process until an authoritative scan proves that process exited. */
   suppress(session: Pick<RegisteredSession, 'engine' | 'processIdentity'>): void {
@@ -538,7 +542,7 @@ export class TerminalAgentReconciler {
     // A row that waits for its engine ended with its server too, also for the next core, which never saw that one (#6146).
     for (const row of this.deps.current()) for (const runtime of row.awaitsEngine ? row.runtimes : []) {
       const on = targetForRuntime(probe, runtime)?.result
-      if (on?.state !== 'available' || (on.server ?? true) === row.awaitsEngine) continue
+      if (on?.state !== 'available' || !(on.serverGone || (on.server && on.server !== row.awaitsEngine))) continue
       this.ended.set(`${row.agentId}\u0000${terminalPlacementKey(runtime)}`, currentProcessKey(row))
     }
     const endedPlacements = new Set([...this.ended.keys()].map((key) => key.slice(key.indexOf('\u0000') + 1)))

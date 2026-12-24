@@ -60,7 +60,7 @@ export interface RetargetDeps {
   relaunchOverrides: LaunchHelpers['relaunchOverrides']
   downgradedPermission: LaunchHelpers['downgradedPermission']
   /** Its `endedWithServer` absent, no pane is known to have ended with its server. */
-  agentReconciler: Pick<TerminalAgentReconciler, 'holdRoute'> & Partial<Pick<TerminalAgentReconciler, 'endedWithServer' | 'serverOf'>>
+  agentReconciler: Pick<TerminalAgentReconciler, 'holdRoute'> & Partial<Pick<TerminalAgentReconciler, 'endedWithServer'>>
   restartJobs: PaneSwap['restartJobs']
   paneSwapDeps: PaneSwap['paneSwapDeps']
   liveBypassPermission: PaneSwap['liveBypassPermission']
@@ -315,7 +315,7 @@ export function createAgentRetargeter({
           ...(movesProvider ? { continueInFork: true as const } : {}) },
         retargetPermission.bypassPermission === true,
         { ...swap, isCurrent: dispatchCurrent, isOwned: () => current(),
-          respawn: namingNone(registry, session.agentId, swap.respawn, () => agentReconciler.serverOf?.(pane) ?? true, () => current(), () => { current = captureAuthority() }),
+          respawn: namingNone(registry, session.agentId, swap, () => current(), () => { current = captureAuthority() }),
           ...(movesProvider && moveConversation ? { prepareFork: () => {
             const env: NodeJS.ProcessEnv = { ...process.env, CODEX_HOME: sessionCodexHome(session), ...built.overrides.env, ...built.overrides.native?.environment }
             if (!grid) for (const name of gridEnvVarNames(session.engine)) delete env[name]

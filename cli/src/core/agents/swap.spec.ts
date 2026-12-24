@@ -59,6 +59,7 @@ function setup(row: RegisteredSession | null = session(), over: Partial<PaneSwap
     stopNative: vi.fn(async () => {}),
     stopBackgroundJob: stopBackgroundJob,
     askRunning: vi.fn(async () => null),
+    serverOf: vi.fn(async () => '4242:1766000000'),
     ...over,
   }
   return { deps, tmuxBackend, swap: createPaneSwap(deps) }
@@ -256,6 +257,10 @@ describe('the pane-process swap', () => {
     // Asked of tmux with the relaunch's own environment, before anything is stopped.
     expect(await swapDeps.respawnRefusal?.()).toBe('too old')
     expect(await swap.paneSwapDeps(session(), place()).respawnRefusal?.()).toBeNull()
+    // Nor over a pane that may be someone else's: on another server than its own, or one nothing tells.
+    const waiting = session({ processIdentity: null, awaitsEngine: '7:1766000000' }), untold = createPaneSwap({ ...deps, serverOf: async () => null })
+    expect(await swap.paneSwapDeps(waiting, place()).respawnRefusal?.()).toBe('Its terminal did not answer.')
+    expect(await untold.paneSwapDeps(session(), place()).respawnRefusal?.()).toBe('Its terminal did not answer.')
     expect(await swapDeps.holdOpen()).toEqual({ ok: true })
     tmuxBackend.holdOpen.mockResolvedValueOnce({ state: 'failed', reason: 'pane gone' } as never).mockResolvedValueOnce({ state: 'unknown' } as never)
     expect(await swapDeps.holdOpen()).toEqual({ ok: false, reason: 'pane gone' })

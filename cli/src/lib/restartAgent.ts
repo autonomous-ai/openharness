@@ -111,6 +111,8 @@ export interface RestartAgentDeps {
   /** Why `respawn` would be refused here (a tmux too old for what the relaunch needs), asked before
    *  anything is stopped; null when it would try. Left out, never refused. */
   respawnRefusal?: () => Promise<string | null>
+  /** The terminal server the pane is on now (`TerminalAgentReconciler.serverOf`), null when the pane may be someone else's. */
+  server?: () => Promise<string | true | null>
   /** Poll the pane for a recognizable engine process, up to an internal budget. Null on timeout. */
   waitForProcess: () => Promise<ProcessIdentity | null>
   /** Whether the pane says the engine started in it ended (`engineEnded`): the fresh fallback is started only then, as an

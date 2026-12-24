@@ -1259,8 +1259,11 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a real tmux server that ends', ()
     const live = await backend.inventory()
     expect(live).toMatchObject({ state: 'available', roots: [{ runtime: first.runtime }], server: expect.stringMatching(/^\d+:\d{10}$/) })
     expect(live).not.toHaveProperty('serverGone')
+    // Asked on its own, it says the same as in a listing.
+    expect(await backend.server()).toBe(live.state === 'available' && live.server)
 
     await killServer(tmux.run)
+    expect(await backend.server()).toBeNull()
     expect(await backend.inventory()).toEqual({ state: 'available', roots: [], serverGone: true })
 
     // The next agent starts a new server.

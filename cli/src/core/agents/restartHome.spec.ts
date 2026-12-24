@@ -923,7 +923,7 @@ async function running(engine: Engine, { starts = ['engine'] as Start[], resumeO
     isHeld: async () => held, releaseHold: async () => { await during.release?.() }, rootProcess: async () => 7000, paneState: async () => { calls.push('pane'); return pane },
   }
   let held = false
-  const { paneSwapDeps } = createPaneSwap({ byAgent: (id) => registry.byAgent(id), askRunning: world_.askRunning,
+  const { paneSwapDeps } = createPaneSwap({ byAgent: (id) => registry.byAgent(id), askRunning: world_.askRunning, serverOf: async () => true,
     prepareSessionResume: async (_row, current) => during.prepare?.call(current), keepAbandonedConversation: () => { throw Error('a conversation was left') },
     stopNative: async () => { await during.server?.() }, relaunchMarks: { note: notes } })
   const swaps = { paneSwapDeps: (...args: Parameters<typeof paneSwapDeps>): RestartAgentDeps =>

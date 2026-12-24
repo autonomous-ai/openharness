@@ -76,13 +76,15 @@ export interface RelaunchCommitDeps {
 /**
  * A swap's [respawn], the row naming no process from it on. The one it names is confirmed stopped by then, and a row that
  * names none has the next engine in its pane for its own, however the swap ends: on the dead one's name, that engine took
- * the pane as a new agent (#6146). A respawn that never reached the pane leaves the row as it was. [server]: the one the
- * pane is on (`TerminalAgentReconciler.serverOf`). [moved]: the caller's receipt of the row is to be taken again.
+ * the pane as a new agent (#6146). A respawn that never reached the pane leaves the row as it was, and there is none in a
+ * pane that may be someone else's (`server`). [moved]: the caller's receipt of the row is to be taken again.
  */
 export const namingNone = (rows: Pick<typeof registry, 'byAgent' | 'clearProcessIdentity' | 'updateProcessIdentity'>, agentId: string,
-  respawn: RestartAgentDeps['respawn'], server: () => string | true, owned: () => boolean, moved: () => void): RestartAgentDeps['respawn'] => async (argv) => {
+  { respawn, server }: Pick<RestartAgentDeps, 'respawn' | 'server'>, owned: () => boolean, moved: () => void): RestartAgentDeps['respawn'] => async (argv) => {
+  const on = server ? await server() : true
+  if (!on || !owned()) return { ok: false, reason: 'the pane may be on another terminal server' }
   const stopped = rows.byAgent(agentId)?.processIdentity
-  rows.clearProcessIdentity(agentId, server()); moved()
+  rows.clearProcessIdentity(agentId, on); moved()
   const result = await respawn(argv)
   if (result.untouched && stopped && owned()) { rows.updateProcessIdentity(agentId, stopped); moved() }
   return result
@@ -163,7 +165,7 @@ export interface RestartDeps {
   terminals: Pick<TerminalBackendCoordinator, 'backendFor'>
   sameRestartTarget: PaneSwap['sameRestartTarget']
   /** Its `endedWithServer` absent, no pane is known to have ended with its server. */
-  agentReconciler: Pick<TerminalAgentReconciler, 'holdRoute' | 'releaseRoute'> & Partial<Pick<TerminalAgentReconciler, 'endedWithServer' | 'serverOf'>>
+  agentReconciler: Pick<TerminalAgentReconciler, 'holdRoute' | 'releaseRoute'> & Partial<Pick<TerminalAgentReconciler, 'endedWithServer'>>
   terminalHintMachineName: () => string
   announceSession: (session: RegisteredSession) => void
   refreshGridAssignment: (session: RegisteredSession) => void
@@ -343,7 +345,7 @@ export function createAgentRestarter({
         { engine, sessionId: session.sessionId, ...(session.resumeOnly ? { resumeOnly: true as const } : {}) },
         restartPermission.bypassPermission === true,
         { ...swap, isCurrent: dispatchCurrent, isOwned: current,
-          respawn: namingNone(registry, target.agentId, swap.respawn, () => agentReconciler.serverOf?.(runtime) ?? true, current,
+          respawn: namingNone(registry, target.agentId, swap, current,
             () => { target.processIdentity = registry.byAgent(target.agentId)?.processIdentity ?? null }) },
       )
 

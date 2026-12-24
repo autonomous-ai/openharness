@@ -33,7 +33,7 @@ import { createForgetSession, type ForgetDeps, type ForgetOptions } from './forg
 import { createStopRequest } from './lifecycle.js'
 import { createAgentRestarter, type RestartDeps } from './restart.js'
 import { createAgentRetargeter, type RetargetDeps } from './retarget.js'
-import { createPaneSwap } from './swap.js'
+import { createPaneSwap, type PaneSwapDeps } from './swap.js'
 import { setAgentSignaller } from '../../lib/processSignals.js'
 
 vi.mock('../../lib/paneEngineProcess.js', async original => ({ ...await original<object>(), resolvePaneEngineProcess: vi.fn(),
@@ -68,6 +68,7 @@ const backend = {
   paneState: vi.fn<TerminalBackend['paneState']>(readPane),
   validate: async () => ({ state: 'alive' }),
   kill: vi.fn(async () => { paneGone = true; running = null; return { state: 'succeeded' } }),
+  server: async () => unreadable ? null : server, respawnRefusal: async () => null,
 } as unknown as TerminalBackend
 
 /** The core's own forgetting, which archives the row; what else it lets go of is nothing here. */
@@ -79,7 +80,7 @@ const forget = (id: string, options?: ForgetOptions) => {
 }
 
 /** A core's own discovery, its opening pass done: a hold another core placed is not known to it. */
-async function discovery(engine: 'codex' | 'claude'): Promise<TerminalAgentReconciler> {
+async function discovery(engine: 'codex' | 'claude', opened = true): Promise<TerminalAgentReconciler> {
   const retain = createRetainExitedSession({ registry, stoppedAgents: store, send, publishStoppedAgent: async () => {}, turnOpen: () => false,
     turnHeld: () => false, endTurn: () => {}, announceSession: vi.fn(), invalidateTerminalControl: vi.fn(), forgetInput: vi.fn(), ended: vi.fn(),
     syncRecapPool: vi.fn(), warn: vi.fn() })
@@ -95,7 +96,7 @@ async function discovery(engine: 'codex' | 'claude'): Promise<TerminalAgentRecon
       restoreDegraded: () => false, terminals: { backendFor: () => backend } }),
   })
   reconcilers.push(reconciler)
-  await reconciler.trigger()
+  if (opened) await reconciler.trigger()
   return reconciler
 }
 
@@ -163,11 +164,13 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
       keepAbandoned: () => createKeepAbandonedConversation({ stoppedAgents: store, publishStoppedAgent: async () => {} })(row) }
   }
   /** The core's own stop of what the pane runs, for a second press. [releasing]: what else happens as it lets the conversation go. */
-  const stopping = (releasing = () => {}) => createPaneSwap({ byAgent: id => registry.byAgent(id), prepareSessionResume: async () => {}, keepAbandonedConversation: () => {},
-    stopNative: async () => releasing(), askRunning: async () => null }).paneSwapDeps(registry.byAgent(row.agentId)!, { backend, runtime: pane } as never).terminate
+  const stopping = (releasing = () => {}) => coreSwap(async () => server, releasing).terminate
+  const coreSwap = (serverOf: PaneSwapDeps['serverOf'], releasing = () => {}) => createPaneSwap({ byAgent: id => registry.byAgent(id), prepareSessionResume: async () => {},
+    keepAbandonedConversation: () => {}, stopNative: async () => releasing(), askRunning: async () => null, serverOf }).paneSwapDeps(registry.byAgent(row.agentId)!, { backend, runtime: pane } as never)
   const operation = (kind: 'restart' | 'retarget', reconciler: TerminalAgentReconciler, paneSwapDeps: () => RestartAgentDeps, current: () => boolean, launchArgs?: string[]) => {
     const native = { token: '11111111-1111-1111-1111-111111111111', current } as NativeLaunch
-    const shared = { registry, purgeBusy: () => false, restartJobs: new AgentRestartCoordinator(), agentReconciler: reconciler, paneSwapDeps,
+    const shared = { registry, purgeBusy: () => false, restartJobs: new AgentRestartCoordinator(), agentReconciler: reconciler,
+      paneSwapDeps: () => { const { server: on, respawnRefusal } = coreSwap(asked => reconciler.serverOf(asked)); return { ...paneSwapDeps(), server: on, respawnRefusal } },
       relaunchOverrides: async () => ({ ok: true, overrides: { native, env: {}, extraArgs: [], clearEnv: [] } }),
       downgradedPermission: async () => ({ bypassPermission: false, permissionMode: null }), liveBypassPermission: async () => false,
       announceSession: vi.fn(), refreshGridAssignment: vi.fn() }
@@ -372,6 +375,32 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
     expect(backend.kill).not.toHaveBeenCalled()
   })
 
+  it.each(['restart', 'retarget'] as const)('waits for the engine of a %s made before any pass has seen its server', async kind => {
+    const reconciler = await discovery(engine, false)
+    await operation(kind, reconciler, swap(() => {}, async () => null), () => true)
+    await passes(reconciler)
+    running = next
+    await passes(reconciler)
+    onlyAgent()
+  })
+
+  // No pass has seen the new server yet: the pane of this id there is a shell the person opened.
+  it.each((['restart', 'retarget'] as const).flatMap(kind => (['before its engine is stopped', 'as its engine is stopped'] as const).map(when => [kind, when] as const)))('a %s starts nothing on a server that came up since the last pass, %s', async (kind, when) => {
+    const reconciler = await discovery(engine), done: string[] = []
+    const another = () => { server = '200:1766000500'; running = null }
+    if (when === 'before its engine is stopped') another()
+    const reply = await operation(kind, reconciler, () => ({ ...swap(() => { done.push('started') }, async () => null)(),
+      terminate: async () => { done.push('stopped'); another(); return 'gone' } }), () => true)
+    expect(reply).toMatchObject({ ok: false })
+    expect(done).toEqual(when === 'before its engine is stopped' ? [] : ['stopped'])
+    conversation()
+    forgotten.mockImplementation(forget)
+    await passes(reconciler)
+    stoppedAsItWas()
+    expect(registry.byAgent(row.agentId)).toBeUndefined()
+    expect(backend.kill).not.toHaveBeenCalled()
+  })
+
   it('is stopped on a new server without its pane there being closed', async () => {
     const reconciler = await discovery(engine)
     await operation('restart', reconciler, swap(() => {}, async () => null), () => true)
@@ -478,7 +507,7 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
       vi.mocked(backend.kill).mockImplementationOnce(async () => {
         expect(registry.byAgent(row.agentId)).toBeDefined()
         paneGone = true; running = null
-        return { state: 'succeeded' }
+        return { state: 'succeeded', dispatch: 'executed' }
       })
       expect(await lifecycle(reconciler)[act]()).toEqual(act === 'stop' ? { deleted: true } : { closed: true })
       await passes(reconciler)

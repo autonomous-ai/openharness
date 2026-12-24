@@ -590,6 +590,21 @@ describe('composite terminal reconciliation', () => {
       expect(run.reconciler.endedWithServer(rows[0]!)).toBe(ended)
     })
 
+    // Not known is not another one: a restart is refused over either, and neither is the mark of a wait (#6146).
+    it.each<[string, string | undefined, string | null | undefined, string | true | null]>([
+      ['the one the last pass saw', '7:100', '7:100', '7:100'],
+      ['the one that answers, before any pass has seen one', undefined, '7:100', '7:100'],
+      ['the last pass\'s, when it does not answer now', '7:100', null, '7:100'],
+      ['none, when another answers than the last pass saw', '7:100', '7:200', null],
+      ['none, when nothing has told', undefined, null, null],
+      ['that none is needed, on a pty host', undefined, undefined, true],
+    ])('says which server a pane is on: %s', async (_, seen, now, said) => {
+      const run = setup()
+      run.inventory({ state: 'available', roots: roots(panes), ...(seen ? { server: seen } : {}) })
+      await run.reconciler.trigger()
+      expect(await run.reconciler.serverOf({ instanceId: 'tmux:default', ...(now === undefined ? {} : { server: async () => now }) })).toBe(said)
+    })
+
     it('counts a server that is back with the pane as no miss', async () => {
       const run = setup()
       run.inventory({ state: 'available', roots: [], serverGone: true })

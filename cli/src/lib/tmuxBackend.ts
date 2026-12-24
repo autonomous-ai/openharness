@@ -435,6 +435,12 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
     return terminalActionPossiblyExecuted(`tmux could not respawn the pane: ${detail}`)
   }
 
+  /** As the listing says it (tmuxAgentDiscovery.ts `paneFormat`). */
+  async server(): Promise<string | null> {
+    return new Promise(resolve => run('tmux', ['display-message', '-p', '#{pid}:#{start_time}'], { timeout: 2_000 },
+      (error, stdout) => resolve(error ? null : /^\d+:\d+$/.exec(stdout.trim())?.[0] ?? null)))
+  }
+
   /** Read only. The dispatch repeats this predicate inside tmux; this read grants no later write. */
   async isHeld(runtime: TmuxRuntimeRef, token: string): Promise<boolean | 'unknown'> {
     if (!/^%\d+$/.test(runtime.paneId) || !/^[a-f0-9-]{36}$/.test(token)) return 'unknown'

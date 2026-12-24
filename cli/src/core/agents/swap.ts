@@ -44,9 +44,11 @@ export interface PaneSwapDeps {
   relaunchMarks?: Pick<RelaunchMarks, 'note'>
   /** What the conversation runs now, read from its own file once its old engine has stopped (core/agents/launch.ts). */
   askRunning: (session: RegisteredSession, launch: RunningLaunch) => Promise<RestartAnswer | null>
+  /** `TerminalAgentReconciler.serverOf`. */
+  serverOf: (backend: RestartTarget['backend']) => Promise<string | true | null>
 }
 
-export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedConversation, stopNative, stopBackgroundJob, relaunchMarks, askRunning, restartJobs = new AgentRestartCoordinator() }: PaneSwapDeps) {
+export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedConversation, stopNative, stopBackgroundJob, relaunchMarks, askRunning, serverOf, restartJobs = new AgentRestartCoordinator() }: PaneSwapDeps) {
   /**
    * The dependencies a pane-process swap needs, for both callers that do one.
    *
@@ -99,6 +101,11 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
     const identity = paneReadIdentity(target)
     const ownsOriginal = () => current?.() !== false && sameRestartTarget(target)
       && paneReadIdentity(byAgent(target.agentId)) === identity
+    /** The server the pane is on, null when the pane may be someone else's: a new server gives its number out again. */
+    const server = async () => {
+      const on = await serverOf(backend)
+      return stopped.awaitsEngine && on !== stopped.awaitsEngine ? null : on
+    }
     /** Why the pane of a row that waits for its engine is left as it is: that engine has ended, and what the shell it left
      *  runs is the person's (#6146), or it can't be told. */
     const left = async () => {
@@ -142,7 +149,8 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
       keepAbandoned: () => keepAbandonedConversation(target),
       engineEnded: async () => engineEnded(await backend.paneState(runtime)),
       // Only a backend that can refuse is asked (tmux, too old for `-e`); the pty host takes any environment.
-      ...(backend.respawnRefusal ? { respawnRefusal: () => backend.respawnRefusal!(launch.env ? { env: launch.env } : {}) } : {}),
+      ...(backend.respawnRefusal ? { respawnRefusal: async () => await server() ? backend.respawnRefusal!(launch.env ? { env: launch.env } : {}) : 'Its terminal did not answer.' } : {}),
+      server,
       holdOpen: async () => {
         const result = await backend.holdOpen(runtime, current)
         return result.state === 'succeeded'

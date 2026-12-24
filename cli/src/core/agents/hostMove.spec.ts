@@ -59,6 +59,7 @@ function wiring(overrides: Partial<HostMoveWiring> = {}) {
     waitForProcess: vi.fn(async () => ({ ...OLD_ID, pid: 44 })),
     engineEnded: vi.fn(async () => true),
     buildArgv: vi.fn(() => ['claude', '--resume', 's1']),
+    server: vi.fn(async () => '4242:1766000000'),
     prepareResume: vi.fn(),
     log: vi.fn(),
   } satisfies RestartAgentDeps
@@ -89,7 +90,6 @@ function wiring(overrides: Partial<HostMoveWiring> = {}) {
     retarget: vi.fn(async () => {}),
     gate: new MoveGate(),
     eligible: vi.fn(() => true),
-    serverOf: vi.fn(() => '4242:1766000000'),
     holdRoute: vi.fn(() => { const release = vi.fn(); releases.push(release); return release }),
     announce: vi.fn(),
     refreshGridAssignment: vi.fn(),
