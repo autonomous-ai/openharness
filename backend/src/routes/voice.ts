@@ -37,6 +37,10 @@
  * client is still connected. Its answer says `fallback: false`, as the fallback has had the clip. Both failing is one
  * 502 and the seconds back.
  *
+ * WHILE DEEPGRAM IS DOWN (#6077, lib/deepgramSkip.ts). After a timeout, or three other faults in a row, a clip the
+ * fallback takes goes there first, and to Deepgram only when the fallback fails, so nobody waits out the same fault
+ * again. A minute later one clip at a time tries Deepgram first, until it answers. Every Deepgram call here counts.
+ *
  * WHAT IT COUNTS. Each transcribed clip adds to the day's voice totals (lib/voiceUsage.ts), the dial's apart: the
  * devices' upload alone sends DIAL_VOICE_SURFACE_HEADER. Counts only, under the account's sharing choice.
  */
@@ -45,6 +49,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import multipart from '@fastify/multipart'
 
 import { DeepgramError, pickVoiceLang, transcribeWavWithDeepgram } from '../lib/deepgramWav.js'
+import { createDeepgramSkip } from '../lib/deepgramSkip.js'
 import { voiceRateLimiter } from '../lib/rateLimit.js'
 import { wavDurationMs } from '../lib/wav.js'
 import { FALLBACK_MODEL, sttFallback, transcribeFallback } from '../lib/fallbackStt.js'
@@ -85,8 +90,9 @@ const STT_BUDGET_MS = 110_000
  *  and a 60 s clip is then 20 s here plus the fallback's 29 s. Deepgram's medians were 2.0, 3.0 and 3.1 s for 15, 60 and
  *  300 s clips on 12-24, and the slowest of the 15 calls 12.6 s. */
 const DEEPGRAM_FIRST_MS = 20_000
-/** Deepgram and then the fallback, from the start of the STT step (#6077): the phone waits 120 s, and this leaves it 20 s
- *  to upload. A 5-minute take then has 80 s at the fallback, where real ones took 6.1 and 7.6 s on 12-24. */
+/** Deepgram and the fallback, whichever is first, from the start of the STT step (#6077): the phone waits 120 s, and
+ *  this leaves it 20 s to upload. A 5-minute take then has 80 s at the fallback, where real ones took 6.1 and 7.6 s on
+ *  12-24. */
 const DEEPGRAM_FIRST_BUDGET_MS = 100_000
 
 /** Whether the fallback would take this clip: both the answer's `fallback` and a `fallback=1` upload ask this, so the
@@ -107,6 +113,8 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
 
   // Per plugin instance, so each app (and each test) counts from zero in this process when Redis is absent.
   const perMinute = voiceRateLimiter()
+  // The app is made once a process.
+  const deepgramSkip = createDeepgramSkip()
 
   if (!sttFallback()) logger.info('stt fallback off: no JEV_OPENROUTER_API_KEY')
 
@@ -202,7 +210,7 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
     // Whether this request has asked the fallback: it is asked once at most.
     let asked = false
     /** The fallback's answer, '' for none in the clip's script, or undefined when it failed or was not asked for want of
-     *  memory. `after` is the Deepgram fault it stands in for, by its code, and what is left for it. */
+     *  memory. `after` is why it stands in for Deepgram, a fault's code or `skip`, and what is left for it. */
     const askFallback = async (after?: { cause: string; capMs: number }): Promise<string | undefined> => {
       const copies = FALLBACK_COPIES * audio.length
       if (!reserveVoice(copies)) {
@@ -231,8 +239,12 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
       return answered ? result.transcript : undefined
     }
     try {
-      // An answer in another script is none: Deepgram, which already found no words in this clip, is not asked again.
-      let transcript = viaFallback ? await askFallback() : undefined
+      const place = offered && !viaFallback ? deepgramSkip.place() : 'open'
+      // An answer in another script is none, and stands: Deepgram is not asked after it.
+      let transcript: string | undefined
+      if (viaFallback) transcript = await askFallback()
+      // Deepgram's time is kept back, should the fallback fail.
+      else if (place === 'skip') transcript = await askFallback({ cause: 'skip', capMs: DEEPGRAM_FIRST_BUDGET_MS - DEEPGRAM_FIRST_MS })
       let viaDeepgram = false
       let afterFault = false
       // The fallback down, out of credit, past its deadline or with no memory for it: the upload goes to Deepgram as any
@@ -244,11 +256,12 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
           : Math.min(STT_TIMEOUT_MS, Math.max(0, STT_BUDGET_MS - since(started)))
         try {
           // Always WAV: the bytes were checked as PCM WAV above, so the caller's own type never chooses a decoder.
-          transcript = await transcribeWavWithDeepgram(audio, 'audio/wav', lang, deepgramMs)
+          transcript = await deepgramSkip.watch(place, () => transcribeWavWithDeepgram(audio, 'audio/wav', lang, deepgramMs))
           viaDeepgram = true
         } catch (err) {
           // Only Deepgram's own call is inside this try: nothing that fails after its words sends the clip again. A
-          // `fallback=1` clip there was no memory for has not been to the fallback: it goes now, if its copies fit.
+          // clip there was no memory for (`fallback=1`, or a skip) has not been to the fallback: it goes now, if its
+          // copies fit.
           if (!offered || asked) throw err
           const cause = err instanceof DeepgramError ? err.code : 'error'
           // Nobody is left to read the words, so no second provider gets the clip. The response's side is asked, as
@@ -292,7 +305,9 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
         })
       }
       timed(sttMs)
-      sendSuccess(reply, { transcript, lang, fallback: offered && !afterFault })
+      // Never offered again once this request asked it, answered or failed: the client would send it the same clip. A
+      // `fallback=1` answer keeps its true, as its client sends no more.
+      sendSuccess(reply, { transcript, lang, fallback: offered && (viaFallback ? !afterFault : !asked) })
     } catch (err) {
       const sttMs = since(started)
       await voiceQuotaService.release(uploadId).catch(() => { /* the cleanup worker releases a stale pending one */ })
