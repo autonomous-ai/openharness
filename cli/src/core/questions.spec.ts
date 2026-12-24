@@ -461,15 +461,13 @@ describe('questions', () => {
     expect(asked(row({ engine: 'codex' }), read({ asking: '7|c1' }))).toBeUndefined()
   })
 
-  // Its reader may have started past the call that launched it: a restart, or Claude Code's compaction (#6147).
-  it('is in doubt which asking it is while a subagent runs, whatever its reader says', () => {
-    const live = { engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, asking: '7|c1' }) } as const
-    const run = new Set(['s1'])
+  // A subagent's own dialog says so on the screen, so what the lead asks is told by the lead's records alone (#6153).
+  it('says which asking it is, and its call, while a subagent runs', () => {
+    const live = { engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, asking: '7|c1', call: 'c2' }) } as const
     const { asking } = setup({ resolve: () => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: 1 }) as RegisteredSession,
-      liveTurn: () => live, subagentsRun: (sessionId) => run.has(sessionId) })
-    expect(given(asking.questionWatcher).asking('a1')).toBeNull()
-    run.clear()
+      liveTurn: () => live, ...{ subagentsRun: () => true } })
     expect(given(asking.questionWatcher).asking('a1')).toBe('7|c1')
+    expect(given(asking.questions).openCall('a1')).toBe('c2')
   })
 
   // What tells this turn's own dialog from one left drawn, and an answer taken from another call's end beside it (#6153).

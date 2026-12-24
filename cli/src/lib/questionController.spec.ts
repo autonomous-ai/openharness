@@ -2590,3 +2590,100 @@ describe('a question of Claude Code is one asking (#6153)', () => {
     })
   })
 })
+
+// A permission that names a subagent, or whose heading is off the pane, says no place: the lead's records say nothing of it,
+// and it is told again wherever it can't be known for the one told (#6153).
+describe('a permission not known for the lead\'s (#6153)', () => {
+  const POLL_MS = 1_500
+  // The lead's turn with `toolu_2` open, the same once that call settled, and its next turn.
+  const FIRST = '1766538000000|toolu_1', SECOND = '1766538000000|toolu_2', NEXT = '1766538009000|'
+  const screen = (name: string) => readFileSync(new URL(`../engines/claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
+  const LEAD = screen('permission-ordinary-2.1.357-100x30'), TALL = screen('permission-rows-cut-2.1.357-100x12')
+  const AGENTS = [['a command', screen('permission-teammate-2.1.357-100x30')], ['the sandbox\'s network request', screen('teammate-network-host-lead-2.1.351-100x30')]]
+  /** A pane as its reader reads it: a permission but the lead's own with its heading drawn says no place. */
+  const inspect = (pane: string) => {
+    const { question, dialog } = screenFor('claude').inspect(pane)
+    return { question: question?.kind === 'question' && !question.typeRow && pane !== LEAD ? { ...question, place: null } : question, dialog }
+  }
+  /** A daemon over [state]'s pane, its watcher and its answers wired as core/questions.ts wires them. A key closes the
+   *  dialog, unless `keyed` says else. */
+  const daemon = (state: { pane: string; asking: string | null | undefined; call?: string; keyed?: () => void }) => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const onQuestion = vi.fn(), onQuestionGone = vi.fn(), waits = vi.fn(async () => {})
+    const apply = vi.fn(async () => { if (state.keyed) state.keyed(); else state.pane = ''; return true })
+    const records = { asking: () => state.asking, openCall: () => state.call }
+    const watcher = new QuestionWatcher({ getSession: row, capture: async () => state.pane, hasDevice: () => true, ...records,
+      readPane: async (_session, pane) => inspect(pane), onQuestion, onQuestionGone })
+    const controller = new AskQuestionController({ getSession: row, capture: async () => state.pane, acquireControl: () => () => {}, wait: waits, ...records,
+      readQuestion: async (_session, pane) => inspect(pane).question, sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true),
+      questionControlFor: () => ({ apply }), heldRequestId: (id, view) => watcher.heldRequestId(id, view),
+      onKeyed: (id, requestId) => watcher.noteKeyed(id, requestId), onAnswered: (id, requestId) => watcher.noteAnswered(id, requestId) })
+    // Its last row, a No: the only one the network request takes from afar.
+    const answer = (requestId: string) => {
+      const { question, rows } = inspect(state.pane).question as QuestionView
+      return controller.answer({ sessionId: 'session', requestId, answers: { [question]: rows.at(-1)!.label } })
+    }
+    const nextTurn = () => { watcher.linger('session', 'turn'); watcher.start('session'); watcher.noteTurnStart('session') }
+    watcher.start('session')
+    return { watcher, onQuestion, onQuestionGone, waits, apply, answer, nextTurn, ids: () => onQuestion.mock.calls.map((call) => call[1] as string),
+      polls: (count = 1) => vi.advanceTimersByTimeAsync(POLL_MS * count) }
+  }
+  type State = Parameters<typeof daemon>[0]
+
+  it.each(AGENTS)('stays open when the lead\'s other call settles: %s', async (_what, pane) => {
+    const state: State = { pane, asking: FIRST, call: 'toolu_2' }
+    const t = daemon(state)
+    await t.polls(2)
+    // Its key is not taken, and the lead's call settles beside it: that is no answer taken.
+    state.keyed = () => { state.asking = SECOND; state.call = undefined }
+    expect(await t.answer(t.ids()[0])).toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'The question did not take the answer.' })
+    expect(t.apply).toHaveBeenCalledOnce()
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    t.watcher.stopAll()
+  })
+
+  it.each(AGENTS)('is not told a second time when the lead\'s other call settles as a read misses it: %s', async (_what, pane) => {
+    const state: State = { pane, asking: FIRST, call: 'toolu_2' }
+    const t = daemon(state)
+    await t.polls(2)
+    Object.assign(state, { pane: '', asking: SECOND, call: undefined })
+    await t.polls()
+    state.pane = pane
+    await t.polls(2)
+    expect(new Set(t.ids()).size).toBe(1)
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    t.watcher.stopAll()
+  })
+
+  // The lead's transcript says nothing of it, so there is nothing to wait for.
+  it.each(AGENTS)('just after a start it is told at the first read, the lead\'s transcript not attached yet: %s', async (_what, pane) => {
+    const t = daemon({ pane, asking: undefined })
+    await t.polls()
+    expect(t.ids()).toHaveLength(1)
+    t.watcher.stopAll()
+  })
+
+  it.each(AGENTS)('just after a start an answer to one told before is refused with no wait, and types nothing: %s', async (_what, pane) => {
+    const t = daemon({ pane, asking: undefined })
+    expect(await t.answer('q_0a1b2c3d')).toMatchObject({ ok: false, error: 'STALE_QUESTION' })
+    expect(t.waits).not.toHaveBeenCalled()
+    expect(t.apply).not.toHaveBeenCalled()
+    t.watcher.stopAll()
+  })
+
+  // What it costs the lead's own where its heading is off the pane: past a read that missed it the card told stays.
+  it('the lead\'s own, taller than its pane, asked again in the same words after a read that missed it, keeps its card and does not ring anew', async () => {
+    const state: State = { pane: TALL, asking: FIRST, call: 'toolu_2' }
+    const t = daemon(state)
+    await t.polls(2)
+    Object.assign(state, { pane: '', asking: SECOND, call: 'toolu_3' })
+    await t.polls()
+    state.pane = TALL
+    await t.polls(2)
+    expect(new Set(t.ids()).size).toBe(1)
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    t.watcher.stopAll()
+  })
+})
