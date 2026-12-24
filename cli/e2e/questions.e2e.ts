@@ -137,7 +137,7 @@ describe('an agent asks a question', () => {
     expect(shaped?.q.startsWith('Not the whole command: ')).toBe(true)
     expect(payloadOf(question).permission).toMatchObject({ whole: false })
     const yes = await answer(client, agent.id, payloadOf(question).requestId, { [shaped.q]: shaped.options[0] })
-    expect(yes.error, JSON.stringify(yes)).toContain('on the computer')
+    expect(yes, JSON.stringify(yes)).toMatchObject({ error: 'ANSWER_FAILED', detail: expect.stringContaining('on the computer') })
     const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
     const no = shaped.options.find((label: string) => /^No\b/.test(label))
     const result = await answer(client, agent.id, payloadOf(question).requestId, { [shaped.q]: no })
