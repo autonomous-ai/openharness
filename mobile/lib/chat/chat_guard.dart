@@ -37,16 +37,13 @@ class ChatGuard extends StatefulWidget {
 }
 
 class _ChatGuardState extends State<ChatGuard> {
-  /// Found as the answer is laid out, when nothing can be asked to build: the next frame shows the plain words.
+  /// Found once the answer is laid out: the next frame shows the plain words.
   void _failed() {
     final item = widget.item;
     // Flutter has told the error itself, and does not hand it on.
     if (!item.plain && item.unread == null) _tell('a part of it was not drawn');
-    item.plain = true;
     // Another page with this chat may have found it first, and asks only for itself.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(() {});
-    });
+    setState(() => item.plain = true);
   }
 
   @override
@@ -135,7 +132,11 @@ class _RenderGuarded extends RenderProxyBox {
 
   VoidCallback onFailed;
 
-  bool _failed = false;
+  bool _mayFail = false;
+
+  /// Asked once the frame is laid out: what is new in a part of a set size, as a button's other icon, is laid out after
+  /// the answer is, and has no size until then.
+  bool get _failed => _mayFail = _mayFail && _holdsError(child!);
 
   /// In the frame it fails in, the answer keeps the room it had.
   @override
@@ -144,11 +145,15 @@ class _RenderGuarded extends RenderProxyBox {
     child.layout(constraints, parentUsesSize: true);
     // Looked through each time: an answer's size says nothing of a part that failed in a frame of its own, or while
     // another part grew.
-    _failed = _holdsError(child);
-    size = _failed
+    _mayFail = _holdsError(child);
+    size = _mayFail
         ? constraints.constrain(hasSize ? size : Size.zero)
         : child.size;
-    if (_failed) onFailed();
+    if (!_mayFail) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!attached) return;
+      _failed ? onFailed() : markNeedsLayout();
+    });
   }
 
   static bool _holdsError(RenderObject part) {
