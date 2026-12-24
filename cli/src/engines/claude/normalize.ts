@@ -826,7 +826,7 @@ export interface TurnState {
   over?: boolean
   /** A task's notice read while no turn was open, by its summary: Claude Code's answer to it starts a turn. */
   notice?: string
-  /** The last turn an interrupt stopped, by its count in `opened`. */
+  /** The last turn an interrupt or a failure stopped, or its hook closed, by its count in `opened`. */
   stopped?: number
 }
 
@@ -906,8 +906,8 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
   // Claude Code answers with a turn of its own (real 2.1.353), prompt and Stop hooks too: that turn starts with the answer,
   // below. One it never answers (an older Claude Code, or one stopped first) is no turn, or the agent would be at work until
   // its next one. A sub-agent's is its lead's: the lead's turn stays open while its sub-agents run, to the Stop after its
-  // wrap-up (engines/kit/stopHook.ts), so the answer is that wrap-up, not a turn. But an interrupt ended that turn: the
-  // answer to one that ran on past it is a turn (#6121).
+  // wrap-up (engines/kit/stopHook.ts), so the answer is that wrap-up, not a turn. But an interrupt or a failure ended that
+  // turn: the answer to one that ran on past it is a turn (#6121).
   const finished = taskNotificationEvent(raw)
   if (finished) {
     const subagent = state.stopped !== (state.opened ?? 0) && SUBAGENT_TOOLS.has(state.toolIdToName.get(finished.payload.id) ?? '')
@@ -982,6 +982,8 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
     events.push({ type: 'turn_started', payload: { userMessage: state.notice } })
   }
   state.notice = undefined
+  // The API refused the turn's request: Claude Code's own words end it.
+  if (raw.isApiErrorMessage === true) state.stopped = state.opened ?? 0
   const before = events.length
   events.push(...assistantEvents(msg, state.toolIdToName, state.thinkingPrefix ?? 'thinking-live-', state.thinkingCounter))
   state.thinkingCounter += events.slice(before).filter((e) => e.type === 'thinking_delta').length

@@ -20,6 +20,8 @@ function create(session: Parameters<EngineLive['create']>[0]): LiveParser {
       ...(openedAt === undefined ? {} : { openedAt }) }),
     closeTurn(reason) {
       state.turnOpen = false
+      // Its end is told with this: nothing holds it open for a subagent's (normalize.ts).
+      if (reason === 'hook') state.stopped = state.opened ?? 0
       // A cancel has historically kept tool links and pending calls; a relaunch or Stop clears them.
       if (reason !== 'cancel') state.pendingTools.clear()
     },

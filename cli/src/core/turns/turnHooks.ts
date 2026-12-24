@@ -53,7 +53,7 @@ interface WroteOn { at: number; calls: Map<string, ProcessIdentity | null | unde
 
 /** A turn's own end, read and held for its Stop, and when it was read. Claude Code hands a lead each subagent's end as a
  *  prompt that opens no turn: it works on in the one this end is of (`on`), and its next Stop ends it (R5, #6121). */
-interface HeldEnd { end: LiveEvent; identity?: string; openedAt?: number; at: number; on?: WroteOn }
+interface HeldEnd { end: LiveEvent; identity?: string; openedAt: number; at: number; on?: WroteOn }
 
 /** What a session's hooks have said of its turn. One a session. When the daemon read or heard something (`held.at`,
  *  `hookAt`, `progressAt`) is on the monotonic clock: it times the waits, which a wall clock set back would stretch. */
@@ -191,7 +191,7 @@ export function createTurnHooks({
     else if (event.type !== 'text_delta' && !(event.type === 'tool_end' && calls.delete(event.payload.id))) return
     held.on = { at: performance.now(), calls, said: event.type === 'text_delta' }
     // The prompt that woke it: a Stop run before that is the one of its end before, and ends nothing (kit/stopHook.ts).
-    held.openedAt = Math.max(held.openedAt ?? 0, turn.promptAt ?? 0)
+    held.openedAt = Math.max(held.openedAt, turn.promptAt ?? 0)
   }
   /** Every transcript read of a session, on its way to the funnel (R1): a turn's end waits for its Stop. */
   const transcript = (sessionId: string, events: LiveEvent[], read: TranscriptRead = {}): void => {
@@ -329,9 +329,13 @@ export function createTurnHooks({
       // Before the Stop is acted on, which asks whether any runs; whichever turn it is about, the list is of its time.
       if (running) counting(sessionId, () => turn.subagents.list(running, ran))
       // The lead is done, whatever call of it was left unanswered, unless this Stop is the one of its end before.
-      if (turn.held && !(firedAt !== undefined && (turn.held.openedAt ?? 0) > firedAt)) turn.held.on = undefined
+      if (turn.held && !(firedAt !== undefined && turn.held.openedAt > firedAt)) turn.held.on = undefined
       // The person must see a failure, and a switch act on it, though its subagents may run on. The next Stop names them.
-      if (status === 'error' && !(firedAt !== undefined && (turn.promptAt ?? 0) > firedAt)) turn.subagents.clear()
+      if (status === 'error' && !(firedAt !== undefined && (turn.promptAt ?? 0) > firedAt)) {
+        turn.subagents.clear()
+        // Its parser has closed the turn whose end is held, and may read nothing of the failure.
+        if (turn.held) liveParsers.get(sessionId)?.closeTurn('hook')
+      }
       if (status === 'interrupted') {
         // Codex's Interrupt (R3): Codex waits for it before it writes turn_aborted, so the open turn ends here, before
         // the route answers, as aborted, the way Claude Code's interrupt line ends one: no drain, no wait, no key. The
