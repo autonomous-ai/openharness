@@ -45,21 +45,36 @@ class _ChatPosition extends ScrollPositionWithSingleContext
     WidgetsBinding.instance.addObserver(this);
   }
 
-  /// The way to the end that [toEnd] set off on.
+  /// The way to the end that [toEnd] set off on; then the rest there.
   ScrollActivity? _toEnd;
+
+  /// Opened at the end, or sent there by [toEnd], and nothing else has moved the chat since.
+  bool get goesToEnd => activity == _toEnd;
+
+  /// [toEnd] was asked since the rows were last laid out.
+  bool setsOff = false;
 
   /// At the end, or on the way there, as the frame's layout began: nothing is held.
   bool follows = true;
 
   void toEnd() {
+    setsOff = true;
     // No further than a screen is seen to go by; [ChatRows] leaves out the rows between.
     if (pixels > viewportDimension) jumpTo(viewportDimension);
     if (MediaQuery.disableAnimationsOf(context.storageContext)) {
       jumpTo(0);
-      return;
+    } else {
+      animateTo(0, duration: AppMotion.fold, curve: AppMotion.curve);
     }
-    animateTo(0, duration: AppMotion.fold, curve: AppMotion.curve);
     _toEnd = activity;
+  }
+
+  /// The way is over before the layout that shows the end: rows that came on it are still to be left out there.
+  @override
+  void goIdle() {
+    final arrives = goesToEnd && pixels == 0;
+    super.goIdle();
+    if (arrives) _toEnd = activity;
   }
 
   /// The keyboard's inset, read as the terminal's page reads it: MediaQuery's is always zero here.
@@ -83,7 +98,7 @@ class _ChatPosition extends ScrollPositionWithSingleContext
   /// the position moves as far. The keyboard is meant to move them: the last line over the message box stays the last.
   @override
   bool applyViewportDimension(double viewportDimension) {
-    follows = ChatPlace.atEnd(pixels) || activity == _toEnd;
+    follows = ChatPlace.atEnd(pixels) || goesToEnd;
     if (hasViewportDimension && !follows && !_keyboardMoves) {
       correctPixels(pixels + this.viewportDimension - viewportDimension);
     }
@@ -151,14 +166,27 @@ class _RenderChatRows extends RenderSliverList {
   /// first still there is held: the oldest rows are let go of as new ones come.
   List<(RenderBox, double)> _onScreen = const [];
 
+  /// Where the first of [_onScreen] stood among the rows: it moves up as rows come under it.
+  int _heldAt = 0;
+
+  /// Rows that came are not built yet, and no place is kept for them: the end is further than the offsets say.
+  bool _endIsFurther = false;
+
   @override
   void performLayout() {
-    if (position.follows) {
-      _leaveOutRowsBetween();
-    } else if (_hold()) {
+    final first = firstChild, begun = first == null || indexOf(first) == 0;
+    if (position.goesToEnd) {
+      if (position.setsOff && !begun) _beginAgain();
+    } else if ((!position.follows || !begun) && _hold()) {
       return;
     }
     super.performLayout();
+    // Rows that came, or grew, on the way there: the end is not where it was.
+    if (position.goesToEnd && geometry!.scrollOffsetCorrection != null) {
+      _beginAgain();
+      super.performLayout();
+    }
+    position.setsOff = false;
     final correction = geometry!.scrollOffsetCorrection;
     if (correction != null) {
       _onScreen = [for (final (row, top) in _onScreen) (row, top + correction)];
@@ -172,6 +200,7 @@ class _RenderChatRows extends RenderSliverList {
           if (childScrollOffset(row)! < top && _topOf(row) > bottom)
             (row, _topOf(row)),
     ];
+    if (_onScreen.firstOrNull case (final row, _)?) _heldAt = indexOf(row);
   }
 
   double _topOf(RenderBox row) => childScrollOffset(row)! + paintExtentOf(row);
@@ -180,17 +209,10 @@ class _RenderChatRows extends RenderSliverList {
       (row.parentData! as SliverMultiBoxAdaptorParentData).layoutOffset =
           offset;
 
-  /// Sent to the end from far up, the list would lay out every row on its way there: it begins again at the end.
-  void _leaveOutRowsBetween() {
-    final first = firstChild;
-    if (first == null) return;
-    final end =
-        constraints.scrollOffset +
-        constraints.cacheOrigin +
-        constraints.remainingCacheExtent;
-    if ((childScrollOffset(first) ?? double.infinity) > end) {
-      collectGarbage(childCount, 0);
-    }
+  /// The list begins again at the end, and none of the rows between is laid out.
+  void _beginAgain() {
+    _endIsFurther = false;
+    collectGarbage(childCount, 0);
   }
 
   /// Puts the held row's top edge back where it was, and the rows under it one under the other. True when the scroll
@@ -233,8 +255,21 @@ class _RenderChatRows extends RenderSliverList {
       _place(first, offset);
     }
 
-    // The foot is where the list begins, and nothing is before it.
-    final off = indexOf(first) == 0 ? offset : math.min(offset, 0.0);
+    final under = indexOf(first), screen = constraints.viewportMainAxisExtent;
+    _endIsFurther =
+        under > 0 && (_endIsFurther || indexOf(row) != _heldAt || offset < 0);
+    _heldAt = indexOf(row);
+    // The foot is where the list begins, and nothing is before it. Until it is built, the end is kept a screen away or
+    // more, by the height of the rows built: nobody gets there before the rows do.
+    final off = under == 0
+        ? offset
+        : _endIsFurther && offset < screen
+        ? offset -
+              math.max(
+                screen,
+                under * (top - offset) / (indexOf(row) - under + 1),
+              )
+        : 0.0;
     if (off.abs() < precisionErrorTolerance) return false;
     for (RenderBox? each = first; each != null; each = childAfter(each)) {
       _place(each, childScrollOffset(each)! - off);
@@ -243,6 +278,27 @@ class _RenderChatRows extends RenderSliverList {
     _onScreen = [(row, top - off)];
     geometry = SliverGeometry(scrollOffsetCorrection: -off);
     return true;
+  }
+
+  /// A row only kept alive, for the words selected in it, has no place to show: a rising keyboard asks for it.
+  @override
+  void showOnScreen({
+    RenderObject? descendant,
+    Rect? rect,
+    Duration duration = Duration.zero,
+    Curve curve = Curves.ease,
+  }) {
+    var row = descendant;
+    while (row != null && row.parent != this) {
+      row = row.parent;
+    }
+    if (row is RenderBox && _keptAlive(row)) return;
+    super.showOnScreen(
+      descendant: descendant,
+      rect: rect,
+      duration: duration,
+      curve: curve,
+    );
   }
 
   bool _keptAlive(RenderBox row) =>

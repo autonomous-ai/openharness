@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show kLongPressTimeout, kTouchSlop;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:markdown/markdown.dart' as md;
@@ -677,6 +678,8 @@ String _duration(Duration d) {
 /// The dialog the agent is waiting on, under the conversation, with one button per answer: its words, then its answers,
 /// in one scroll. What goes on below its edge is said there, untouched: a command cut short must not read as the whole
 /// of it.
+///
+/// An answer is pressed only where all of it stands over that edge's fade: a tap on what runs under it shows the rest.
 class _QuestionCard extends StatefulWidget {
   const _QuestionCard({
     super.key,
@@ -717,6 +720,43 @@ class _QuestionCardState extends State<_QuestionCard> {
     return false;
   }
 
+  /// On by what is in sight. The line at the fade's edge comes along, to be read whole.
+  void _goOn() {
+    final position = _scroll.position, room = position.viewportDimension;
+    final line = MediaQuery.textScalerOf(context).scale(AppSpace.xl);
+    final to = math.min(
+      position.pixels + math.max(room / 2, room - _More.height - line),
+      position.maxScrollExtent,
+    );
+    if (MediaQuery.disableAnimationsOf(context)) {
+      position.jumpTo(to);
+    } else {
+      unawaited(
+        position.animateTo(
+          to,
+          duration: AppMotion.fold,
+          curve: AppMotion.curve,
+        ),
+      );
+    }
+  }
+
+  /// Presses [number], unless its button, [answer]'s, runs on under the fade: then what is under it comes in sight. A
+  /// screen reader says an answer whole wherever it stands.
+  void _press(BuildContext answer, String number) {
+    final button = answer.findRenderObject()!, position = _scroll.position;
+    final read =
+        RenderAbstractViewport.of(button).getOffsetToReveal(button, 1).offset +
+        _More.height;
+    if (position.pixels >= read ||
+        position.extentAfter <= precisionErrorTolerance ||
+        MediaQuery.accessibleNavigationOf(context)) {
+      widget.onAnswer!(widget.view, number);
+    } else {
+      _goOn();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final view = widget.view;
@@ -726,7 +766,7 @@ class _QuestionCardState extends State<_QuestionCard> {
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
           color: AppPalette.cardBg,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(AppCard.radius),
           border: Border.all(color: AppPalette.divider),
         ),
         child: Scrollbar(
@@ -754,16 +794,18 @@ class _QuestionCardState extends State<_QuestionCard> {
                         for (final row in view.rows)
                           Padding(
                             padding: const EdgeInsets.only(top: AppSpace.xs),
-                            child: OutlinedButton(
-                              style: OutlinedButton.styleFrom(
-                                alignment: Alignment.centerLeft,
-                                foregroundColor: AppPalette.textPrimary,
-                                side: BorderSide(color: AppPalette.divider),
+                            child: Builder(
+                              builder: (answer) => OutlinedButton(
+                                style: OutlinedButton.styleFrom(
+                                  alignment: Alignment.centerLeft,
+                                  foregroundColor: AppPalette.textPrimary,
+                                  side: BorderSide(color: AppPalette.divider),
+                                ),
+                                onPressed: widget.onAnswer == null
+                                    ? null
+                                    : () => _press(answer, row.number),
+                                child: Text('${row.number}. ${row.label}'),
                               ),
-                              onPressed: widget.onAnswer == null
-                                  ? null
-                                  : () => widget.onAnswer!(view, row.number),
-                              child: Text('${row.number}. ${row.label}'),
                             ),
                           )
                       else
@@ -782,7 +824,7 @@ class _QuestionCardState extends State<_QuestionCard> {
                 child: ValueListenableBuilder(
                   valueListenable: _cut,
                   builder: (context, cut, _) =>
-                      cut ? const _More() : const SizedBox.shrink(),
+                      cut ? _More(onTap: _goOn) : const SizedBox.shrink(),
                 ),
               ),
             ],
@@ -793,30 +835,46 @@ class _QuestionCardState extends State<_QuestionCard> {
   }
 }
 
-/// The foot of a card that goes on: it fades to the card's ground, with a chevron on it. A tap goes to what is under it.
+/// The foot of a card that goes on: it fades to the card's ground, with a chevron on it. A tap on it is its own and no
+/// answer's; a drag is the card's.
 class _More extends StatelessWidget {
-  const _More();
+  const _More({required this.onTap});
+
+  final VoidCallback onTap;
+
+  static const height = AppSpace.l + AppIconSize.besideText;
 
   @override
-  Widget build(BuildContext context) => IgnorePointer(
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          // All ground by the chevron: no line runs through it.
-          stops: const [0, .5],
-          colors: [AppPalette.cardBg.withValues(alpha: 0), AppPalette.cardBg],
+  Widget build(BuildContext context) {
+    AppTheme.watch(context);
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      excludeFromSemantics: true,
+      onTap: onTap,
+      child: IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              // All ground by the chevron: no line runs through it.
+              stops: const [0, .5],
+              colors: [
+                AppPalette.cardBg.withValues(alpha: 0),
+                AppPalette.cardBg,
+              ],
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.only(top: AppSpace.l),
+            child: Icon(
+              LucideIcons.chevronDown,
+              size: AppIconSize.besideText,
+              color: AppPalette.textSecondary,
+            ),
+          ),
         ),
       ),
-      child: Padding(
-        padding: const EdgeInsets.only(top: AppSpace.l),
-        child: Icon(
-          LucideIcons.chevronDown,
-          size: AppIconSize.besideText,
-          color: AppPalette.textSecondary,
-        ),
-      ),
-    ),
-  );
+    );
+  }
 }

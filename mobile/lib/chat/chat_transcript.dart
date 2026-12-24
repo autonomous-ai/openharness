@@ -147,14 +147,20 @@ class ChatConversation extends ChangeNotifier {
 
   /// Puts each of [before] that was read again back in its place, so that the chat knows the row somebody is reading.
   ///
-  /// Words said once say which row they are. Those said more than once ("go on") go by the row beside them.
+  /// Words said once in both say which row they are. Those said more than once ("go on") go by the row beside them. The
+  /// rows kept stay in their order: words said again after them are a new message.
   void _keepRows(List<ChatItem> before) {
     (ChatRole, String?, String) said(ChatItem row) =>
         (row.role, row.toolId, row.text);
-    final once = <(ChatRole, String?, String), int>{};
-    for (final (i, row) in before.indexed) {
-      once.update(said(row), (_) => -1, ifAbsent: () => i);
+    Map<(ChatRole, String?, String), int> once(List<ChatItem> rows) {
+      final places = <(ChatRole, String?, String), int>{};
+      for (final (i, row) in rows.indexed) {
+        places.update(said(row), (_) => -1, ifAbsent: () => i);
+      }
+      return places;
     }
+
+    final onceBefore = once(before), onceNow = once(items);
     final places = List<int?>.filled(items.length, null);
     final taken = <int>{};
     void keep(int i, int place) {
@@ -164,9 +170,12 @@ class ChatConversation extends ChangeNotifier {
       }
     }
 
-    for (var i = 0; i < items.length; i++) {
+    var last = -1;
+    for (final (i, row) in items.indexed) {
       if (i > 0 && places[i - 1] != null) keep(i, places[i - 1]! + 1);
-      keep(i, once[said(items[i])] ?? -1);
+      final place = onceBefore[said(row)] ?? -1;
+      if (place > last && onceNow[said(row)] == i) keep(i, place);
+      last = places[i] ?? last;
     }
     for (var i = items.length - 2; i >= 0; i--) {
       if (places[i + 1] != null) keep(i, places[i + 1]! - 1);
