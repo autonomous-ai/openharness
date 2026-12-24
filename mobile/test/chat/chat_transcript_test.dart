@@ -729,6 +729,82 @@ void main() {
         },
       );
 
+      group('with an older page loaded', () {
+        late List<String?> asked;
+        late ChatConversation chat;
+        late List<ChatItem> was;
+        late ChatHistoryPage newest;
+        setUp(() async {
+          asked = [];
+          newest = _page(
+            [said('c'), said('d'), said('e')],
+            hasMore: true,
+            cursor: 'c1',
+          );
+          chat = ChatConversation(
+            read: (before) async {
+              asked.add(before);
+              return switch (before) {
+                null => newest,
+                'c1' => _page(
+                  [said('a'), said('b')],
+                  hasMore: true,
+                  cursor: 'c2',
+                ),
+                _ => _page([said('first')]),
+              };
+            },
+          );
+          await chat.open();
+          await chat.loadOlder();
+          was = [...chat.items];
+          newest = _page(
+            [said('d'), said('e'), said('f')],
+            hasMore: true,
+            cursor: 'c3',
+          );
+        });
+        List<String> texts() => [for (final row in chat.items) row.text];
+
+        test(
+          'keeps it, its rows and its cursor, where the page joins on',
+          () async {
+            await chat.readAgain();
+            expect(texts(), ['a', 'b', 'c', 'd', 'e', 'f']);
+            for (final (i, row) in was.indexed) {
+              expect(chat.items[i], same(row), reason: row.text);
+            }
+            await chat.loadOlder();
+            expect(asked, [null, 'c1', null, 'c2']);
+            expect(texts().first, 'first');
+            expect(chat.hasMore, isFalse);
+          },
+        );
+
+        for (final (why, page) in [
+          ('more came than a page', ['x', 'y', 'z']),
+          ('one line in the same words is no join', ['d', 'y', 'z']),
+          ('a message before the rows held was not heard', ['x', 'd', 'e']),
+        ]) {
+          test('has the newest page alone: $why', () async {
+            newest = _page(
+              [for (final text in page) said(text)],
+              hasMore: true,
+              cursor: 'c3',
+            );
+            await chat.readAgain();
+            expect(texts(), page);
+            await chat.loadOlder();
+            expect(asked.last, 'c3');
+          });
+        }
+
+        test('read by hand, has the newest page alone', () async {
+          await chat.readNewest();
+          expect(texts(), ['d', 'e', 'f']);
+        });
+      });
+
       test('a chat whose first read failed is left to its Retry', () async {
         page = () async => throw StateError('TIMEOUT');
         final chat = conversations.open('m1', 'a1', 's1');
