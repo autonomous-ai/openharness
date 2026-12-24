@@ -1312,7 +1312,7 @@ void main() {
           {
             'error': 'AGENT_STAYS',
             'agents': [
-              {'agentId': 'a1', 'why': 'working'},
+              {'agentId': 'a1', 'why': 'busy'},
             ],
           },
           'Work is in use by 1 agent.',
@@ -1382,7 +1382,7 @@ void main() {
         service.refuse['accounts_remove'] = {
           'error': 'AGENT_STAYS',
           'agents': [
-            {'agentId': 'a1', 'why': 'working'},
+            {'agentId': 'a1', 'why': 'busy'},
             {'agentId': 'a2', 'why': 'commands', 'commands': 2},
             {'agentId': 'a3', 'why': 'signed_out'},
           ],
@@ -1390,7 +1390,7 @@ void main() {
         await desk.tap(desk.button('Remove'));
         expect(find.text('Work is in use by 3 agents.'), findsOneWidget);
         expect(
-          find.text("Fix the login is working. Try when it's done."),
+          find.text("Fix the login is still working. Try when it's done."),
           findsOneWidget,
         );
         expect(
@@ -1820,7 +1820,7 @@ void main() {
       service.refuse['accounts_remove'] = {
         'error': 'AGENT_STAYS',
         'agents': [
-          {'agentId': 'a1', 'why': 'working'},
+          {'agentId': 'a1', 'why': 'busy'},
         ],
       };
       await desk.tap(desk.button('Remove'));

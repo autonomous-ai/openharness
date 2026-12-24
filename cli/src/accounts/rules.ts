@@ -81,9 +81,10 @@ export type Candidate = { account: Account; identity: Identity; windows: readonl
  *  of the week ahead known, the first after [from]'s own, going round the person's order. A candidate is its signed-in key,
  *  else whose the folder was; of two folders with one key the first is [from]'s place. None: `firstReset` is the first of
  *  those signed in and not paused to come back from its limit, or to have more than 1% back, [from]'s own among them, paused
- *  or not; `paused` that a paused one at no limit was left out. `key` null: no account is left out, and the walk starts at the top. */
+ *  or not; `paused` that a paused one at no limit was left out. `key` null: no account is left out by its key, and the walk starts at the top. [from]'s own account, `on`, is
+ *  never where it goes, by its place as well as its key: with no key of its own, it may read signed in by now (#6005). */
 export function nextAccount(
-  from: { key: string | null; model: string | null }, candidates: readonly Candidate[], cooldowns: readonly Cooldown[], now: number,
+  from: { key: string | null; model: string | null; on?: string }, candidates: readonly Candidate[], cooldowns: readonly Cooldown[], now: number,
   paused: ReadonlySet<string>,
 ): { to: Account } | { to: null; firstReset: { account: Account; until: number } | null; paused?: true } {
   const keyOf = ({ account, identity }: Candidate): string | null => identity.state === 'in' ? identity.key : account.key
@@ -95,7 +96,7 @@ export function nextAccount(
     if (identity.state !== 'in') continue
     const read = windows ?? [], { cool } = fromReading(account.engine, identity.key, read, now)
     const limit = blocked(identity.key, from.model, [...cooldowns, ...cool], now)
-    const isFrom = identity.key === from.key
+    const isFrom = identity.key === from.key || account.id === from.on
     if (paused.has(identity.key) && !isFrom) noted ||= !limit
     else if (limit) firstReset = sooner(firstReset, account, limit.until)
     else if (!isFrom) {

@@ -901,7 +901,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     for (const row of running) {
       if (kept.length === HELD_MOST) break
       const { state, commands } = await door.look(row)
-      if (state === 'working' || state === 'asks') { kept.push(held(row, state)); continue }
+      if (state === 'working' || state === 'asks') { kept.push(held(row, state === 'asks' ? 'asks' : 'busy')); continue }
       going.push([row, commands])
       const may = await mayPick(row, standard.id, commands)
       if ('error' in may && may.error === 'UNSUPPORTED') return { error: 'UNSUPPORTED' }
@@ -934,9 +934,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   }
 
   /** What the agent of [row], whose switch waited, does now: it may have begun to ask the person since (#6023). */
-  const waitsOn = (row: AgentView): Promise<'asks' | 'working'> => door.look(row).then(({ state }) => state === 'asks' ? 'asks' : 'working', (error: unknown) => {
+  const waitsOn = (row: AgentView): Promise<'asks' | 'busy'> => door.look(row).then(({ state }) => state === 'asks' ? 'asks' : 'busy', (error: unknown) => {
     log(`agent not looked at · ${errorKind(error)}`)
-    return 'working'
+    return 'busy'
   })
 
   /** Whether the core can bring an agent back on another account. One that doesn't say may be able to: the switch asks again. */
@@ -1115,9 +1115,9 @@ const isUnderWay = ({ show }: AccountState): boolean => show === 'moving' || sho
  *  the agent is told to go on and which commands stopped (#5926), and a command that outlived the stop is said there (#5869). */
 const isDone = ({ show, why, stoppedTurn }: AccountState): boolean => show === 'moved' && why === undefined && !stoppedTurn
 const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
-/** An agent that stays on the account, by a switch's reason or `working`, as its turn runs. With a switch's `resetsAt` and
- *  `commands` where it says them. */
-type Held = { agentId: string; why: SwitchWhy | 'working'; resetsAt?: unknown; commands?: unknown }
+/** An agent that stays on the account, by a switch's reason: `busy` as its turn runs, as its switch says (#6005). With a
+ *  switch's `resetsAt` and `commands` where it says them. */
+type Held = { agentId: string; why: SwitchWhy; resetsAt?: unknown; commands?: unknown }
 const held = ({ agentId }: AgentView, why: Held['why'], { resetsAt, commands }: Record<string, unknown> = {}): Held =>
   ({ agentId, why, ...(resetsAt === undefined ? {} : { resetsAt }), ...(commands ? { commands } : {}) })
 /** Why a removal stopped: the running agents [kept] stay on the account. */

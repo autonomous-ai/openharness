@@ -421,7 +421,7 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an account removed, with an 
     const a = await on!.account(engine), agent = await AccountAgent.begin(on!, a), running = agent.engines(), { d } = on!
     agent.send('!until removed')
     await until('the turn', () => agent.said(a, '!until removed') === 1, 30_000, 20)
-    const kept = { agentId: agent.id, why: 'working' }
+    const kept = { agentId: agent.id, why: 'busy' }
     expect(await on!.remove(a)).toEqual({ error: 'AGENT_STAYS', agents: [kept] })
     expect(agent.engines()).toEqual(running)
     expect((await agent.row())[engine === 'claude' ? 'claudeHome' : 'codexHome']).toBe(a.home)

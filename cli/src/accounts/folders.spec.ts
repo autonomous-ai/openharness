@@ -2118,7 +2118,7 @@ describe('an account removed', () => {
       expect(given).toEqual([['running', 'stopped']])
       expect([started, signedIn(account.home)]).toEqual([[], true])
       // What it answers stops the removal there.
-      const stays = { error: 'AGENT_STAYS', agents: [{ agentId: 'running', why: 'working' }] }
+      const stays = { error: 'AGENT_STAYS', agents: [{ agentId: 'running', why: 'busy' }] }
       expect(await folders().remove(account.id, async () => rows, async () => stays)).toEqual(stays)
       expect([started, added('claude').length]).toEqual([[], 1])
       rows = []

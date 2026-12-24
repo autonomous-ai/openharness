@@ -91,7 +91,8 @@ export interface Heard {
 /** Why an agent was not switched, or what to know about its switch. Each one is a thing the person can do: `busy`, the agent is
  *  at work; `asks`, it waits on the person's answer in its terminal, a menu or a permission, so trying again won't help before
  *  that (#6023); `not_ready`, something couldn't be read just now, so try again; `home_unknown`, no account lists the folder
- *  the agent runs in, or nobody was ever read signed in there, which another try won't change (#5993). */
+ *  the agent runs in, or a key takes the place of a login there, which another try won't change (#5993). One where nobody
+ *  was ever signed in goes where it is sent (#6005). */
 export type SwitchWhy = typeof ACCOUNT_SWITCH_WHYS[number]
 
 /** Who asked, the first in this order going first: the person, an agent, the automatic setting. */
