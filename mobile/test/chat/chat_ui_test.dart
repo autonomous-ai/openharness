@@ -1060,8 +1060,9 @@ void main() {
     testWidgets('words that come back, with their line, move nothing', (
       tester,
     ) async {
-      final (sending, chat) = await reading(tester, 600);
+      final (sending, chat) = await reading(tester, 0);
       await sending.send('one\ntwo\nthree\nfour');
+      await chat.up(600);
       final was = chat.lines, end = chat.end;
       await sending.refuse();
       expect(find.text(_refused), findsOneWidget);
@@ -1091,10 +1092,11 @@ void main() {
       testWidgets(
         'the keyboard takes the lines with the message box, from $up',
         (tester) async {
-          final (sending, chat) = await reading(tester, up);
+          final (sending, chat) = await reading(tester, 0);
           // Under a line of its own the box is shorter with the keyboard up.
           await sending.send('one\ntwo\nthree\nfour');
           await sending.refuse();
+          await chat.up(up);
           final was = chat.lines, end = chat.end;
           for (var inset = 60.0; inset <= 340; inset += 20) {
             await chat.keyboard(inset);
