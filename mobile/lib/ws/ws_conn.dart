@@ -1132,6 +1132,9 @@ class WsConn {
     // File paths and media contents are user data, not frame diagnostics.
     'agent_read_file',
     'agent_read_file_result',
+    // A folder's path, its README and its last commit.
+    'project_preview',
+    'project_preview_result',
     'terminal_output',
     'terminal_input',
     'terminal_resize',
