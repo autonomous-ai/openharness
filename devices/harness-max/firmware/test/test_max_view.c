@@ -2958,13 +2958,13 @@ static void test_codex_black_twin(void)
 
 // Diego's round 3 (#5921): < at the strip's top back to Apps; the app's logo and the name, k/N at the row's end; the
 // letter from y 104 over the full height, to x 1540 (seven lines of Regular 36 in 48 px rows, six under the daemon's
-// line); the 300 px column: Reply and Clarify at the top, Dismiss alone at the foot, drawn 300 x 84 with SemiBold 28
+// line); the 300 px column: Dismiss at the top, Clarify under it, Reply at the foot, drawn 300 x 84 with SemiBold 28
 // labels, their touch boxes x 1556..1920.
 #define HIT_X 1556
 #define HIT_W 364
-#define REPLY_TOP 32       // drawn; its touch box y 0..128
-#define CLARIFY_TOP 140    // y 128..248
-#define DISMISS_TOP 364    // y 344..480
+#define DISMISS_TOP 32     // drawn; its touch box y 0..116
+#define CLARIFY_TOP 140    // y 140..248
+#define REPLY_TOP 364      // y 344..480; a menu's Send too
 #define BACK_W 240         // <: x 0..240, y 0..140
 #define BACK_H 140
 #define L_X 280
@@ -3118,22 +3118,38 @@ static void check_button(int y, unsigned rim, unsigned fill, int edge, unsigned 
     CHECK(stand != NULL && stand->fg == ht_rgb(ink));
 }
 
-// Dismiss at the column's foot (#5921): the quiet button, its 2 px rim round the ground, its word dim.
+// Dismiss at the column's top (#6095): the quiet button, its 2 px rim round the ground, its word dim.
 static void check_dismiss(bool on) { check_button(DISMISS_TOP, RIM, GROUND, 2, DIM, "Dismiss", false, on); }
 
-// The column's touch boxes, x 1556..1920: Reply y 0..128, Clarify y 128..248, Dismiss y 344..480; < at the strip's
+// The column's touch boxes, x 1556..1920: Dismiss y 0..116, Clarify y 140..248, Reply y 344..480; < at the strip's
 // top; the letter's open over its window to the glass's foot.
 static void check_back_hit(int i, const char *id) { check_card_hit(i, MAX_HIT_NEED_BACK, 0, 0, BACK_W, BACK_H, id); }
-static void check_reply_hit(int i, const char *id) { check_card_hit(i, MAX_HIT_NEED_REPLY, HIT_X, 0, HIT_W, 128, id); }
+static void check_reply_hit(int i, const char *id) { check_card_hit(i, MAX_HIT_NEED_REPLY, HIT_X, 344, HIT_W, 136, id); }
 static void check_clarify_hit(int i, const char *id)
 {
-    check_card_hit(i, MAX_HIT_NEED_CLARIFY, HIT_X, 128, HIT_W, 120, id);
+    check_card_hit(i, MAX_HIT_NEED_CLARIFY, HIT_X, 140, HIT_W, 108, id);
 }
 static void check_dismiss_hit(int i, const char *id)
 {
-    check_card_hit(i, MAX_HIT_NEED_IGNORE, HIT_X, 344, HIT_W, 136, id);
+    check_card_hit(i, MAX_HIT_NEED_IGNORE, HIT_X, 0, HIT_W, 116, id);
 }
 static void check_open_hit(int i, const char *id) { check_card_hit(i, MAX_HIT_NEED_OPEN, L_X, OPEN_TOP, L_W, OPEN_H, id); }
+
+// What a tap does down the whole column, at both its sides, on the frame drawn: a hit's kind or NO_TAP for each
+// stretch: y 0..116 (Dismiss's), the strip to 140, Clarify's to 248, the empty stretch to 344, and the foot's (Reply's).
+#define NO_TAP (-1)
+static void check_column_taps(int top, int strip, int middle, int gap, int foot)
+{
+    for (int y = 0; y < 480; y++) {
+        const int want = y < 116 ? top : y < 140 ? strip : y < 248 ? middle : y < 344 ? gap : foot;
+        for (int side = 0; side < 2; side++) {
+            const max_hit_t *h = max_view_hit(&hits, side ? 1919 : HIT_X, y);
+            const int got = h ? (int)h->kind : NO_TAP;
+            if (got != want) fprintf(stderr, "the column at y %d: hit %d, not %d\n", y, got, want);
+            CHECK(got == want);
+        }
+    }
+}
 
 static void check_no_buttons(void)
 {
@@ -3198,9 +3214,9 @@ static void test_card_two_buttons(void)
     check_dismiss_hit(3, "n1");
     check_open_hit(4, "n1");
     CHECK(max_view_hit(&hits, 80, 54)->kind == MAX_HIT_NEED_BACK);
-    CHECK(max_view_hit(&hits, 1700, 70)->kind == MAX_HIT_NEED_REPLY);
+    CHECK(max_view_hit(&hits, 1700, 70)->kind == MAX_HIT_NEED_IGNORE);
     CHECK(max_view_hit(&hits, 1700, 180)->kind == MAX_HIT_NEED_CLARIFY);
-    CHECK(max_view_hit(&hits, 1700, 400)->kind == MAX_HIT_NEED_IGNORE);
+    CHECK(max_view_hit(&hits, 1700, 400)->kind == MAX_HIT_NEED_REPLY);
     CHECK(max_view_hit(&hits, 600, 300)->kind == MAX_HIT_NEED_OPEN);
     CHECK(max_view_hit(&hits, 1548, 300) == NULL);   // between the letter and the column
     // Under the letter's last row, to the glass's foot, a tap and a drag still take the letter (#5480).
@@ -3247,9 +3263,9 @@ static void test_card_two_buttons(void)
     CHECK(hits.kind == MAX_SCREEN_OVERVIEW && hits.letter_lines == 0);
 }
 
-// A near miss never dismisses (#5921): the 96 px between Clarify's box (to y 248) and Dismiss's (from y 344) take no
-// tap, nor do the 16 px between the letter and the column. Each edge tap lands on its side of the line; < keeps to the
-// strip's top.
+// A slip off Clarify does not dismiss (#6095): the 24 px between Dismiss's box (to y 116) and Clarify's (from y 140)
+// take no tap, nor do the 96 px between Clarify's (to y 248) and Reply's (from y 344), nor the 16 px between the letter
+// and the column. Each edge tap lands on its side of the line; < keeps to the strip's top.
 static void test_card_near_miss(void)
 {
     fresh();
@@ -3259,25 +3275,28 @@ static void test_card_near_miss(void)
     // <'s edges, in and out.
     CHECK(max_view_hit(&hits, 0, 0)->kind == MAX_HIT_NEED_BACK && max_view_hit(&hits, 239, 139)->kind == MAX_HIT_NEED_BACK);
     CHECK(max_view_hit(&hits, 240, 50) == NULL && max_view_hit(&hits, 100, 140) == NULL);
-    // Reply's foot, Clarify's top and foot, Dismiss's top.
-    CHECK(max_view_hit(&hits, HIT_X, 127)->kind == MAX_HIT_NEED_REPLY && max_view_hit(&hits, 1919, 0)->kind == MAX_HIT_NEED_REPLY);
-    CHECK(max_view_hit(&hits, HIT_X, 128)->kind == MAX_HIT_NEED_CLARIFY);
-    CHECK(max_view_hit(&hits, 1919, 247)->kind == MAX_HIT_NEED_CLARIFY);
-    for (int x = HIT_X; x < 1920; x += 8)
+    // Down the column: Dismiss, the strip, Clarify, the empty stretch, Reply.
+    check_column_taps(MAX_HIT_NEED_IGNORE, NO_TAP, MAX_HIT_NEED_CLARIFY, NO_TAP, MAX_HIT_NEED_REPLY);
+    for (int x = HIT_X; x < 1920; x += 8) {
+        for (int y = 116; y < 140; y++) CHECK(max_view_hit(&hits, x, y) == NULL);
         for (int y = 248; y < 344; y++) CHECK(max_view_hit(&hits, x, y) == NULL);
-    CHECK(max_view_hit(&hits, HIT_X, 344)->kind == MAX_HIT_NEED_IGNORE && max_view_hit(&hits, 1919, 479)->kind == MAX_HIT_NEED_IGNORE);
+    }
     CHECK(max_view_hit(&hits, HIT_X - 1, 400) == NULL);
     // The text's edges, short of the column.
     CHECK(max_view_hit(&hits, L_X, OPEN_TOP)->kind == MAX_HIT_NEED_OPEN && max_view_hit(&hits, L_X + L_W - 1, 300)->kind == MAX_HIT_NEED_OPEN);
     CHECK(max_view_hit(&hits, L_X + L_W, 300) == NULL && max_view_hit(&hits, L_X - 1, 300) == NULL);
-    // With no buttons the whole card opens the app: the column above Dismiss too, where a long `Answer in <app>` ends.
+    // With no buttons the whole card opens the app: the column under Dismiss too, where a long `Answer in <app>` ends.
     fresh();
     R[0] = row_of("n3", "a1", "fix-login", "claude", 0, HT_NEED_CARD, "Orca", "Proceed?");
     card_screen(1, 0);
     draw_card(NOW);
-    CHECK(max_view_hit(&hits, HIT_X, 0)->kind == MAX_HIT_NEED_OPEN && max_view_hit(&hits, 1919, 343)->kind == MAX_HIT_NEED_OPEN);
-    CHECK(max_view_hit(&hits, 1919, 344)->kind == MAX_HIT_NEED_IGNORE);
+    check_column_taps(MAX_HIT_NEED_IGNORE, MAX_HIT_NEED_OPEN, MAX_HIT_NEED_OPEN, MAX_HIT_NEED_OPEN, MAX_HIT_NEED_OPEN);
     CHECK(max_view_hit(&hits, 100, 100)->kind == MAX_HIT_NEED_BACK);
+    // Unlinked, Dismiss is dimmed and takes no tap; the open does not grow over it.
+    pod_model_link(&m, false);
+    draw_card(NOW);
+    check_dismiss(false);
+    check_column_taps(NO_TAP, MAX_HIT_NEED_OPEN, MAX_HIT_NEED_OPEN, MAX_HIT_NEED_OPEN, MAX_HIT_NEED_OPEN);
 
     // A sideways swipe anywhere on the card turns k/N: on the column's buttons too.
     two_buttons_row();
@@ -3291,7 +3310,7 @@ static void test_card_near_miss(void)
     }
 }
 
-// Reply alone keeps Reply's place at the column's top; Clarify alone keeps its own. Dismiss is on both.
+// Reply alone keeps Reply's place at the column's foot; Clarify alone keeps its own. Dismiss is on both.
 static void test_card_reply_alone(void)
 {
     fresh();
@@ -3306,6 +3325,7 @@ static void test_card_reply_alone(void)
     check_reply_hit(1, "n2");
     check_dismiss_hit(2, "n2");
     check_open_hit(3, "n2");
+    check_column_taps(MAX_HIT_NEED_IGNORE, NO_TAP, NO_TAP, NO_TAP, MAX_HIT_NEED_REPLY);
 
     // Clarify alone keeps its place.
     R[0].act = HT_NEED_CLARIFY;
@@ -3313,9 +3333,11 @@ static void test_card_reply_alone(void)
     draw_card(NOW);
     check_button(CLARIFY_TOP, RIM, CARD, 2, INK, "Clarify", false, true);
     CHECK(text_run(&BTN_FONT, "Reply") == NULL && drawn_button(REPLY_TOP) == NULL);
+    check_dismiss(true);
     CHECK(hits.n == 4);
     check_clarify_hit(1, "n2");
     check_dismiss_hit(2, "n2");
+    check_column_taps(MAX_HIT_NEED_IGNORE, NO_TAP, MAX_HIT_NEED_CLARIFY, NO_TAP, NO_TAP);
 }
 
 static void test_card_answer_in(void)
@@ -3329,14 +3351,14 @@ static void test_card_answer_in(void)
     CHECK(tap != NULL && tap->fg == ht_rgb(REST));
     check_no_buttons();
     check_dismiss(true);
-    // <, Dismiss, then the whole card: the text and the column above Dismiss.
+    // <, Dismiss, then the whole card: the text and the column under Dismiss.
     CHECK(hits.n == 4);
     check_back_hit(0, "n3");
     check_dismiss_hit(1, "n3");
     check_open_hit(2, "n3");
-    check_card_hit(3, MAX_HIT_NEED_OPEN, HIT_X, 0, HIT_W, 344, "n3");
+    check_card_hit(3, MAX_HIT_NEED_OPEN, HIT_X, 116, HIT_W, 364, "n3");
     CHECK(max_view_hit(&hits, 1700, 250)->kind == MAX_HIT_NEED_OPEN);
-    CHECK(max_view_hit(&hits, 1850, 400)->kind == MAX_HIT_NEED_IGNORE);
+    CHECK(max_view_hit(&hits, 1850, 70)->kind == MAX_HIT_NEED_IGNORE);
 
     // A long app name stays in the column.
     pod_copy_str(R[0].where, sizeof R[0].where, "WWWWWWWWWWWWWWWWWWWWWWW");
@@ -3365,7 +3387,7 @@ static void test_card_tap_to_open(void)
     check_no_buttons();
     CHECK(hits.n == 4);
     check_open_hit(2, "n4");
-    check_card_hit(3, MAX_HIT_NEED_OPEN, HIT_X, 0, HIT_W, 344, "n4");
+    check_card_hit(3, MAX_HIT_NEED_OPEN, HIT_X, 116, HIT_W, 364, "n4");
 }
 
 // Claude Code's usage-limit menu (#5326), as the daemon words it (cli limitMenu.ts): its line, its three choices.
@@ -3427,7 +3449,7 @@ static void test_card_menu(void)
     check_card_hit(5, MAX_HIT_NEED_OPEN, L_X, OPEN_TOP, L_W, CHOICE_Y - OPEN_TOP, "u1");
     CHECK(max_view_hit(&hits, 600, 150)->kind == MAX_HIT_NEED_OPEN);
     CHECK(max_view_hit(&hits, 600, 330)->kind == MAX_HIT_NEED_PICK && max_view_hit(&hits, 600, 330)->opt == 1);
-    CHECK(max_view_hit(&hits, 1700, 70) == NULL);   // Send takes no tap until a pick
+    check_column_taps(MAX_HIT_NEED_IGNORE, NO_TAP, NO_TAP, NO_TAP, NO_TAP);   // Send takes no tap until a pick
 
     // Wait picked: it as Reply, Send on.
     CHECK(ht_needs_pick(&m.needs, "u1", 1));
@@ -3437,8 +3459,8 @@ static void test_card_menu(void)
     check_choice(2, RIM, CARD, 2, INK, true);
     check_button(REPLY_TOP, VOICE, REPLY_FILL, 3, VOICE, "Send", false, true);
     CHECK(hits.n == 7);
-    check_card_hit(4, MAX_HIT_NEED_SEND, HIT_X, 0, HIT_W, 128, "u1");
-    CHECK(max_view_hit(&hits, 1700, 70)->kind == MAX_HIT_NEED_SEND);
+    check_card_hit(4, MAX_HIT_NEED_SEND, HIT_X, 344, HIT_W, 136, "u1");
+    check_column_taps(MAX_HIT_NEED_IGNORE, NO_TAP, NO_TAP, NO_TAP, MAX_HIT_NEED_SEND);
 
     // On its way: Sending, every one dimmed, Dismiss too; no choice, Send or Dismiss hit.
     CHECK(ht_needs_send(&m.needs, "u1", HT_NEED_PICK, "", 2000));
@@ -3448,6 +3470,7 @@ static void test_card_menu(void)
     check_button(REPLY_TOP, VOICE, REPLY_FILL, 3, VOICE, "Sending", false, false);
     check_dismiss(false);
     CHECK(text_run(&BTN_FONT, "Send") == NULL && hits.n == 2 && hits.hit[1].kind == MAX_HIT_NEED_OPEN);
+    check_column_taps(NO_TAP, NO_TAP, NO_TAP, NO_TAP, NO_TAP);
 
     // The answer, after its frame went, words the row; the pick is gone. Unlinked: dimmed, no choice hit.
     CHECK(ht_needs_pick_sent(&m.needs, "u1", true));
@@ -3517,7 +3540,7 @@ static void test_card_proceeding(void)
     check_back_hit(0, "n5");
     check_dismiss_hit(1, "n5");
     check_open_hit(2, "n5");
-    check_card_hit(3, MAX_HIT_NEED_OPEN, HIT_X, 0, HIT_W, 344, "n5");
+    check_card_hit(3, MAX_HIT_NEED_OPEN, HIT_X, 116, HIT_W, 364, "n5");
 }
 
 // k/N at the name row's end (#5921), after the age and a middle dot (#5973): SemiBold 30, dim, right-aligned to x 1540 on
@@ -3732,6 +3755,7 @@ static void test_card_again_sending(void)
     CHECK(hits.n == 2);
     check_back_hit(0, "n1");
     check_open_hit(1, "n1");
+    check_column_taps(NO_TAP, NO_TAP, NO_TAP, NO_TAP, NO_TAP);
     // A Voice of this row on its way says Clarify, still dimmed.
     CHECK(ht_needs_result(&m.needs, "n1", "c-0000000100000002", true, NULL));
     CHECK(ht_needs_send(&m.needs, "n1", HT_NEED_VOICE, NULL, 3000));
@@ -3745,6 +3769,7 @@ static void test_card_again_sending(void)
     draw_card(NOW);
     check_button(REPLY_TOP, VOICE, REPLY_FILL, 3, VOICE, "Reply", true, false);
     check_button(CLARIFY_TOP, RIM, CARD, 2, INK, "Clarify", false, false);
+    check_dismiss(false);
     CHECK(hits.n == 2 && hits.hit[1].kind == MAX_HIT_NEED_OPEN);
 }
 

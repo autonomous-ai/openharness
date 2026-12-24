@@ -110,7 +110,7 @@ import { wavFile } from '../lib/wav.test-support.js'
 import { errorHandler } from '../middlewares/errorHandler.js'
 import { registerAuthMiddleware } from '../middlewares/authMiddleware.js'
 import { env } from '../config/env.js'
-import { releaseVoice, reserveVoice, voiceInflightBytes } from '../lib/voiceBudget.js'
+import { voiceInflightBytes } from '../lib/voiceBudget.js'
 import { logger } from '../utils/logger.js'
 
 const FREE: PlanRow = { id: 'plan-free', autonomousEnv: 'prod', isDefault: true, dailyVoiceLimitSeconds: 30 * 60 }
@@ -555,41 +555,44 @@ describe('POST /api/voice/stt', () => {
       expect(voiceInflightBytes()).toBe(0)
     })
 
-    it('a budget that cannot hold the fallback\'s copies sends the clip to Deepgram, said in a log line', async () => {
-      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {})
-      const clip = wavFile({ seconds: 3 })
-      env.VOICE_INFLIGHT_MAX_BYTES = 2 * clip.length
-      const res = await post(clip)
-      expect(res.statusCode).toBe(200)
-      expect(res.json().data.transcript).toBe('hello there')
-      expect(transcribeFallback).not.toHaveBeenCalled()
-      expect(transcribeWavWithDeepgram).toHaveBeenCalledOnce()
-      expect(warn).toHaveBeenCalledWith('voice-stt fallback skipped: voice memory budget full',
-        { user: 'user-1', bytes: 3 * clip.length })
+    it.each([
+      ['refused', { outcome: 'failed', status: '402' }, 'fallback 402'],
+      ['unreachable', { outcome: 'failed', status: 'NETWORK' }, 'fallback NETWORK'],
+      ['past its deadline', { outcome: 'timeout' }, 'fallback timeout'],
+    ])('a fallback=1 upload whose fallback is %s is the 502: Deepgram is not asked, and the seconds go back (#6077)', async (_name, result, code) => {
+      const info = vi.spyOn(logger, 'info').mockImplementation(() => {})
+      const error = vi.spyOn(logger, 'error').mockImplementation(() => {})
+      transcribeFallback.mockResolvedValueOnce({ transcript: '', ms: 120, ...result })
+      const res = await ask(app, 'lang=vi&fallback=1', 'user-1', DIAL)
+      expect(res.statusCode).toBe(502)
+      expect(res.json().error.code).toBe('STT_FAILED')
+      expect(transcribeFallback).toHaveBeenCalledOnce()
+      expect(transcribeWavWithDeepgram).not.toHaveBeenCalled()
+      expect(usedSeconds('user-1')).toBe(0)
+      expect(statuses()).toEqual(['released'])
+      expect(recordVoiceUsage).not.toHaveBeenCalled()
       expect(voiceInflightBytes()).toBe(0)
+      expect(info.mock.calls).toEqual([
+        ['voice-stt fallback', { user: 'user-1', model: FALLBACK_MODEL, lang: 'vi', ms: 120, chars: 0, ...result }],
+      ])
+      expect(error.mock.calls).toEqual([['voice-stt failed', { user: 'user-1', error: code, sttMs: expect.any(Number) }]])
     })
 
-    describe('one 110 s budget for the request, under the server\'s 120 s idle timeout', () => {
-      beforeEach(() => { vi.useFakeTimers({ toFake: ['performance'] }) })
-      afterEach(() => { vi.useRealTimers() })
-
-      it('a fallback that times out at 90 s leaves Deepgram 20 s', async () => {
-        transcribeFallback.mockImplementationOnce(async () => {
-          vi.advanceTimersByTime(90_000)
-          return { transcript: '', outcome: 'timeout', ms: 90_000 }
-        })
-        expect((await ask(app, 'lang=vi&fallback=1')).json().data.transcript).toBe('hello there')
-        expect(transcribeWavWithDeepgram).toHaveBeenCalledWith(expect.any(Buffer), 'audio/wav', 'vi', 20_000)
-      })
-
-      it('a fallback that fails in 1 s leaves Deepgram its own 60 s', async () => {
-        transcribeFallback.mockImplementationOnce(async () => {
-          vi.advanceTimersByTime(1_000)
-          return { transcript: '', outcome: 'failed', ms: 1_000, status: '402' }
-        })
-        expect((await ask(app, 'lang=vi&fallback=1')).json().data.transcript).toBe('hello there')
-        expect(transcribeWavWithDeepgram).toHaveBeenCalledWith(expect.any(Buffer), 'audio/wav', 'vi', 60_000)
-      })
+    it('a fallback=1 upload with no memory for the fallback\'s copies is the 502 too, said in a log line', async () => {
+      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {})
+      const error = vi.spyOn(logger, 'error').mockImplementation(() => {})
+      const clip = wavFile({ seconds: 3 })
+      env.VOICE_INFLIGHT_MAX_BYTES = 2 * clip.length
+      expect((await post(clip)).statusCode).toBe(502)
+      expect(transcribeFallback).not.toHaveBeenCalled()
+      expect(transcribeWavWithDeepgram).not.toHaveBeenCalled()
+      expect(warn).toHaveBeenCalledWith('voice-stt fallback skipped: voice memory budget full',
+        { user: 'user-1', bytes: 3 * clip.length })
+      expect(error.mock.calls).toEqual([['voice-stt failed', { user: 'user-1', error: 'fallback memory', sttMs: expect.any(Number) }]])
+      expect(usedSeconds('user-1')).toBe(0)
+      expect(statuses()).toEqual(['released'])
+      expect(recordVoiceUsage).not.toHaveBeenCalled()
+      expect(voiceInflightBytes()).toBe(0)
     })
 
     it('a 30 s clip\'s answer says the fallback would take it', async () => {
@@ -627,38 +630,6 @@ describe('POST /api/voice/stt', () => {
       expect([exactly.length, past.length]).toEqual([bound, bound + 1])
       expect((await post(exactly, 'lang=vi')).json().data.fallback).toBe(true)
       expect((await post(past, 'lang=vi')).json().data.fallback).toBe(false)
-    })
-
-    it('a failed or timed-out fallback goes on to Deepgram for the same upload, whose words answer and keep the seconds', async () => {
-      const info = vi.spyOn(logger, 'info').mockImplementation(() => {})
-      transcribeFallback
-        .mockResolvedValueOnce({ transcript: '', outcome: 'failed', ms: 120, status: '402' })
-        .mockResolvedValueOnce({ transcript: '', outcome: 'timeout', ms: 5000 })
-      for (let i = 0; i < 2; i++) {
-        const res = await ask(app, 'lang=vi&fallback=1', 'user-1', DIAL)
-        expect(res.statusCode).toBe(200)
-        expect(res.json().data).toEqual({ transcript: 'hello there', lang: 'vi', fallback: true })
-        expect(transcribeWavWithDeepgram).toHaveBeenCalledTimes(i + 1)
-      }
-      expect(transcribeWavWithDeepgram).toHaveBeenLastCalledWith(expect.any(Buffer), 'audio/wav', 'vi', 60_000)
-      expect(info.mock.calls.filter(([line]) => line === 'voice-stt fallback')).toEqual([
-        ['voice-stt fallback', { user: 'user-1', model: FALLBACK_MODEL, lang: 'vi', ms: 120, chars: 0, outcome: 'failed', status: '402' }],
-        ['voice-stt fallback', { user: 'user-1', model: FALLBACK_MODEL, lang: 'vi', ms: 5000, chars: 0, outcome: 'timeout' }],
-      ])
-      // Each upload then has the Deepgram path's own line, as any upload Deepgram answers.
-      expect(info.mock.calls.filter(([line]) => line === 'voice-stt')).toHaveLength(2)
-      expect(usedSeconds('user-1')).toBe(6)
-      expect(statuses()).toEqual(['committed', 'committed'])
-      expect(recordVoiceUsage).toHaveBeenCalledTimes(2)
-    })
-
-    it('a failed fallback whose Deepgram call fails too answers 502 and gives the seconds back', async () => {
-      transcribeFallback.mockResolvedValueOnce({ transcript: '', outcome: 'failed', ms: 120, status: 'NETWORK' })
-      transcribeWavWithDeepgram.mockRejectedValueOnce(new Error('Deepgram HTTP 500'))
-      expect((await ask(app, 'lang=vi&fallback=1', 'user-1', DIAL)).statusCode).toBe(502)
-      expect(usedSeconds('user-1')).toBe(0)
-      expect(statuses()).toEqual(['released'])
-      expect(recordVoiceUsage).not.toHaveBeenCalled()
     })
 
     it('an empty fallback keeps its seconds: the fallback heard the clip and answered', async () => {
@@ -767,16 +738,21 @@ describe('POST /api/voice/stt', () => {
 
     // A real server and client: an injected request has no connection to lose.
     describe('the client\'s connection', () => {
-      /** Posts a clip on `agent`; `failDeepgram` answers Deepgram's pending call with a 402. */
-      const start = async (agent: http.Agent) => {
-        let failDeepgram!: () => void
-        answer = () => new Promise((resolve) => { failDeepgram = () => { void status(402)().then(resolve) } })
-        const asked = vi.mocked(fetch).mock.calls.length
+      /** Posts a clip on `agent`. */
+      const post = (agent: http.Agent) => {
         const { payload, headers } = multipart(wav(3))
         const req = http.request({ agent, host: '127.0.0.1', port: (app.server.address() as AddressInfo).port, method: 'POST',
           path: `${VOICE_STT_PATH}?lang=vi`,
           headers: { ...headers, 'content-length': payload.length, authorization: 'Bearer token-of-user-1' } })
         req.end(payload)
+        return req
+      }
+      /** Posts a clip on `agent`; `failDeepgram` answers Deepgram's pending call with a 402. */
+      const start = async (agent: http.Agent) => {
+        let failDeepgram!: () => void
+        answer = () => new Promise((resolve) => { failDeepgram = () => { void status(402)().then(resolve) } })
+        const asked = vi.mocked(fetch).mock.calls.length
+        const req = post(agent)
         await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(asked + 1))
         return { req, failDeepgram }
       }
@@ -824,6 +800,18 @@ describe('POST /api/voice/stt', () => {
       })
     })
 
+    it.each<[string, () => Promise<Response>, number]>([
+      ['a timeout', timeout, 1],
+      ['three refusals', status(402), 3],
+    ])('the clip after %s still asks Deepgram first', async (_name, fault, times) => {
+      answer = fault
+      for (let i = 0; i < times; i++) expect((await ask(app, 'lang=vi', `user-${i}`)).json().data.transcript).toBe('xin chào')
+      transcribeFallback.mockClear()
+      answer = async () => new Response(JSON.stringify({ results: { channels: [{ alternatives: [{ transcript: 'hello there' }] }] } }), { status: 200 })
+      expect((await ask(app, 'lang=vi')).json().data).toEqual({ transcript: 'hello there', lang: 'vi', fallback: true })
+      expect(transcribeFallback).not.toHaveBeenCalled()
+    })
+
     it('no Deepgram key is a fault too', async () => {
       env.DEEPGRAM_API_KEY = undefined
       expect((await ask(app, 'lang=en')).json().data).toEqual({ transcript: 'xin chào', lang: 'en', fallback: false })
@@ -867,17 +855,6 @@ describe('POST /api/voice/stt', () => {
       expect(usedSeconds('user-1')).toBe(3)
       expect(statuses()).toEqual(['committed'])
       expect(recordVoiceUsage).toHaveBeenCalledOnce()
-    })
-
-    it('fallback=1 whose fallback fails, and then Deepgram, never asks the fallback twice', async () => {
-      transcribeFallback.mockResolvedValue({ transcript: '', outcome: 'failed', ms: 120, status: 'NETWORK' })
-      expect((await ask(app, 'lang=vi&fallback=1')).statusCode).toBe(502)
-      expect(transcribeFallback).toHaveBeenCalledOnce()
-      expect(transcribeWavWithDeepgram).toHaveBeenCalledOnce()
-      expect(usedSeconds('user-1')).toBe(0)
-      // Not a Deepgram fault's try, so its line has no cause.
-      expect(lines('voice-stt fallback')).toEqual([expect.not.objectContaining({ cause: expect.anything() })])
-      expect(lines('voice-stt failed')).toEqual([{ user: 'user-1', error: '402', sttMs: expect.any(Number) }])
     })
 
     it('an error after Deepgram\'s words never asks the fallback', async () => {
@@ -933,37 +910,6 @@ describe('POST /api/voice/stt', () => {
       expect(lines('voice-stt fallback skipped: voice memory budget full')).toEqual([{ user: 'user-1', bytes: 3 * clip.length }])
       expect(usedSeconds('user-1')).toBe(0)
       expect(voiceInflightBytes()).toBe(0)
-    })
-
-    describe('fallback=1 whose copies did not fit, so Deepgram has the clip first', () => {
-      const clip = wav(3)
-      const other = 2 * clip.length
-      // Another request's hold, which leaves room for this upload and not for the fallback's copies of it.
-      beforeEach(() => {
-        env.VOICE_INFLIGHT_MAX_BYTES = 5 * clip.length
-        expect(reserveVoice(other)).toBe(true)
-      })
-
-      it('asks the fallback once after Deepgram\'s 60 s, when the memory is free by then', async () => {
-        vi.useFakeTimers({ toFake: ['performance'] })
-        answer = async () => { releaseVoice(other); vi.advanceTimersByTime(60_000); return timeout() }
-        const res = await ask(app, 'lang=vi&fallback=1')
-        expect(res.json().data).toEqual({ transcript: 'xin chào', lang: 'vi', fallback: false })
-        expect(transcribeWavWithDeepgram).toHaveBeenCalledWith(expect.any(Buffer), 'audio/wav', 'vi', 60_000)
-        expect(transcribeFallback).toHaveBeenCalledOnce()
-        expect(transcribeFallback).toHaveBeenCalledWith(expect.any(Buffer), 'vi', 40_000)
-        expect(usedSeconds('user-1')).toBe(3)
-        expect(voiceInflightBytes()).toBe(0)
-      })
-
-      it('is the 502 when the memory is still full', async () => {
-        const res = await ask(app, 'lang=vi&fallback=1')
-        releaseVoice(other)
-        expect(res.statusCode).toBe(502)
-        expect(transcribeFallback).not.toHaveBeenCalled()
-        expect(usedSeconds('user-1')).toBe(0)
-        expect(voiceInflightBytes()).toBe(0)
-      })
     })
 
     it('Deepgram\'s own words reach no log line, answered or failed', async () => {
