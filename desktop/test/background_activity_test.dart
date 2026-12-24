@@ -5,6 +5,7 @@
 // It is quiet: no mark, no sound, no notice. In a list the word is whole or
 // not there, and with the time never takes more than half of the row. A tab's
 // people and Tab Activity: tab_people_test.dart, tab_activity_sidebar_test.dart.
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -20,6 +21,7 @@ import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/widgets/desktop_chrome.dart';
 import 'package:harness/widgets/harness_activity_mark.dart';
 import 'package:harness/widgets/pane_list.dart';
+import 'package:harness/widgets/session_activity_label.dart';
 import 'package:harness/widgets/swarm_switcher.dart';
 import 'package:harness/widgets/workspace_welcome.dart';
 
@@ -115,6 +117,18 @@ Widget _welcome(AppNotifier app, {required bool composer, double scale = 1}) =>
             : null,
       ),
     );
+
+/// The end of a row [rowWidth] wide, for an agent in Background.
+Widget _label({required String? age, required double rowWidth}) => MaterialApp(
+  home: Center(
+    child: SessionActivityLabel(
+      activity: (at: null, status: HarnessActivity.background),
+      age: age,
+      style: const TextStyle(fontSize: 12),
+      rowWidth: rowWidth,
+    ),
+  ),
+);
 
 /// Its lists are read after the first frame.
 Future<void> _listed(WidgetTester tester) async {
@@ -411,6 +425,26 @@ void main() {
     await _end(tester, app);
     semantics.dispose();
   });
+
+  testWidgets(
+    'with no room for the word and no time to show, a hover and the screen '
+    'reader still say Background',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(_label(age: null, rowWidth: 80));
+      expect(find.text('Background'), findsNothing);
+      expect(find.bySemanticsLabel('Background'), findsOneWidget);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(find.byType(SessionActivityLabel)));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Background'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      semantics.dispose();
+    },
+  );
 
   for (final (width, scale, whole) in [
     (900.0, 1.0, true),
