@@ -3449,7 +3449,7 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
 
     // Answered here and still drawn, it is the turn before's to the next turn. Fewer waiting, another may stand in its place.
     it.each<[string, string[], string, number]>([
-      ['falls by the next turn\'s start', [], 'none', 2], ['falls after a read of it', ['1 of 2'], 'none', 2], ['rises, then falls', ['1 of 3'], '1 of 2', 2],
+      ['falls by the next turn\'s start', [], 'none', 2], ['falls after a read of it', ['1 of 2'], 'none', 2], ['rises, then falls', ['1 of 2', '1 of 3'], '1 of 2', 2],
       ['stays', ['1 of 2'], '1 of 2', 1], ['rises', ['1 of 2'], '1 of 3', 1],
     ])('a subagent\'s answered as a turn ends, its total %s', async (_what, reads, last, alerts) => {
       const state: State = { pane: FIRST_OF_TWO, asking: FIRST, call: 'toolu_2' }
