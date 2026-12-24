@@ -123,9 +123,10 @@ class SessionActivityLabel extends StatelessWidget {
   }
 
   /// `Background · 4m`, for an agent whose turn is over while its commands
-  /// still run. Null for any other, and where it would take more than half of
-  /// the row: there the time stands alone, never a word cut short, and the
-  /// tooltip and the screen reader still say it.
+  /// still run; null for any other. Where that would take more than half of the
+  /// row the time stands alone, never a word cut short, and with no time either
+  /// this is empty: it keeps its place, so the tooltip and the screen reader
+  /// still say Background.
   String? _background(BuildContext context, TextScaler textScaler) {
     if (activity.status != HarnessActivity.background) return null;
     final text = [
@@ -143,6 +144,6 @@ class SessionActivityLabel extends StatelessWidget {
     )..layout();
     final fits = painter.width <= rowWidth / 2;
     painter.dispose();
-    return fits ? text : null;
+    return fits ? text : age ?? '';
   }
 }
