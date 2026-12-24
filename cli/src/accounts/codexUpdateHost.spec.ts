@@ -1,8 +1,9 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCodexUpdate, installerOf } from './codexUpdate.js'
+import { engineDownloading } from '../engines/kit/downloadMarker.js'
 import { codexUpdateHost, UPDATES_FILE } from './codexUpdateHost.js'
 
 // A throwaway npm prefix with a stand-in Codex and npm: never the person's own.
@@ -30,6 +31,7 @@ afterEach(() => { rmSync(root, { recursive: true, force: true }) })
 // Another node first on the PATH, as Homebrew's or another nvm version can be: it is never the one that installs.
 const host = (platform: NodeJS.Platform = 'darwin') => codexUpdateHost({
   dataDir: root, env: async () => ({ PATH: `${join(root, 'other')}:${join(prefix, 'bin')}:/usr/bin:/bin` }), log: (line) => { lines.push(line) }, platform,
+  home: join(root, 'home'),
 })
 
 describe.skipIf(process.platform === 'win32')('the update behind Skip, on this computer (#6109)', () => {
@@ -39,14 +41,25 @@ describe.skipIf(process.platform === 'win32')('the update behind Skip, on this c
     writeFileSync(cli, '')
     mkdirSync(join(root, 'other'))
     script(join(root, 'other', 'node'), `echo wrong > '${join(root, 'version')}'`)
-    script(join(prefix, 'bin', 'node'),
-      `[ "$*" = "${cli} install -g @openai/codex@latest" ] && [ "$npm_config_prefix" = '${prefix}' ] && [ ! -t 0 ] && echo 0.180.0 > '${join(root, 'version')}'`)
+    // As npm does with that prefix: the package in its lib/node_modules, here a program that answers 0.180.0.
+    const staging = join(prefix, 'lib', 'node_modules', '.harness-codex-update')
+    script(join(prefix, 'bin', 'node'), [
+      `[ "$*" = "${cli} install -g @openai/codex@latest" ] && [ "$npm_config_prefix" = '${staging}' ] && [ ! -t 0 ] || exit 1`,
+      `mkdir -p '${staging}/lib/node_modules/@openai/codex/bin' '${staging}/bin'`,
+      `printf '#!/bin/sh\\necho "codex-cli 0.180.0"\\n' > '${staging}/lib/node_modules/@openai/codex/bin/codex.js'`,
+      `chmod 755 '${staging}/lib/node_modules/@openai/codex/bin/codex.js'`,
+    ].join('\n'))
     const deps = host()
     const program = (await deps.program())!
     expect(installerOf(program.real, 'darwin')).toMatchObject({ kind: 'npm', command: join(prefix, 'bin', 'node') })
     await createCodexUpdate(deps).skipped()
     expect(lines).toEqual(['[codex-update] update · npm · 0.175.0 → 0.180.0 · worked'])
     expect(JSON.parse(readFileSync(join(root, UPDATES_FILE), 'utf8'))).toEqual([])
+    // The bin link is as it was, and names the new package; nothing of ours is left.
+    expect(readlinkSync(join(prefix, 'bin', 'codex'))).toBe(join(prefix, 'lib', 'node_modules', '@openai', 'codex', 'bin', 'codex.js'))
+    expect(await deps.version(join(prefix, 'bin', 'codex'))).toBe('codex-cli 0.180.0')
+    expect(readdirSync(join(prefix, 'lib', 'node_modules')).sort()).toEqual(['@openai', 'npm'])
+    expect(readdirSync(join(prefix, 'lib', 'node_modules', '@openai'))).toEqual(['codex'])
   })
 
   it('knows the program again after an install wrote it anew, so that each version is tried once', async () => {
@@ -93,6 +106,27 @@ describe.skipIf(process.platform === 'win32')('the update behind Skip, on this c
     expect(await ran).toBe('failed')
     await vi.waitFor(() => { expect(() => process.kill(Number(readFileSync(child, 'utf8')), 0)).toThrow() }, { timeout: 1_000 })
     await deps.end(pid)
+  })
+
+  it('holds Codex launches as a download does while it holds, and never over a hold that stands', async () => {
+    const deps = host(), home = join(root, 'home')
+    const release = (await deps.hold())!
+    expect(await engineDownloading('codex', home)).toBe(true)
+    expect(await deps.hold()).toBeNull()
+    await release()
+    expect(await engineDownloading('codex', home)).toBe(false)
+  })
+
+  it('removes only its own two folders and the package folder it put in place', async () => {
+    const deps = host(), modules = join(prefix, 'lib', 'node_modules')
+    for (const mine of [join(modules, '.harness-codex-update'), join(modules, '@openai', '.harness-codex-before-update')]) {
+      mkdirSync(mine, { recursive: true })
+      await deps.remove(mine)
+      expect(existsSync(mine)).toBe(false)
+    }
+    for (const other of [join(modules, 'npm'), join(modules, '@openai'), root, join(modules, '.codex-AbCd1234')]) {
+      await expect(deps.remove(other)).rejects.toMatchObject({ code: 'NOT_OURS' })
+    }
   })
 
   it('reads a process\'s start time while it runs, and none once it is gone', async () => {

@@ -1,22 +1,34 @@
 /**
  * What the update behind Skip (codexUpdate.ts) uses of this computer: the Codex program agents here launch, its own
  * `--version`, the installer run with no shell and its input closed in a process group of its own, a process's start
- * time from `ps`, and the component's record in the data folder.
+ * time from `ps`, the swap's renames, the hold a Desktop download puts on launches, and the component's record in the
+ * data folder.
+ *
+ * The hold is the download's own marker (engines/kit/downloadMarker.ts), which the launch path already waits on: a
+ * small process whose command line names the download, its pid in `~/.harness/run/downloading-codex` while the swap
+ * runs, both gone after it. A marker a live download holds is never written over.
  */
-import { execFile } from 'node:child_process'
-import { access, constants } from 'node:fs/promises'
-import { join } from 'node:path'
+import { execFile, spawn } from 'node:child_process'
+import { access, constants, mkdir, rename, rm, unlink, writeFile, readFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
+import { harnessPath } from '../config/harnessHome.js'
+import { accountHome } from '../lib/accountHome.js'
+import { DOWNLOAD_NAME, engineDownloading } from '../engines/kit/downloadMarker.js'
 import { engineBin, executableFileIdentity } from '../lib/engineBin.js'
 import { resolveBinaryOnPath } from '../lib/binaryOnPath.js'
 import { startEngine } from '../lib/engineProcess.js'
 import { atomicWriteFileAsync, readState } from '../lib/secureState.js'
-import type { UpdateDeps, UpdateEntry } from './codexUpdate.js'
+import { ASIDE, STAGING, type UpdateDeps, type UpdateEntry } from './codexUpdate.js'
 
 export const UPDATES_FILE = 'codex-updates.json'
 /** How long `--version` and `ps` may take. */
 export const ASK_MS = 10_000
 /** After its time, the installer's group is asked to end, then ended. */
 const END_GRACE_MS = 5_000
+/** The hold's process ends by itself after this, should this process die in the swap. */
+const HOLD_MS = 60_000
+/** How long the hold may take to be one a launch reads. */
+const HOLD_READY_MS = 2_000
 
 const answerOf = (file: string, args: readonly string[], env: NodeJS.ProcessEnv): Promise<string | null> => new Promise((resolve) => {
   execFile(file, args, { env, timeout: ASK_MS, maxBuffer: 64 * 1024 }, (error, stdout) => { resolve(error ? null : stdout.trim() || null) })
@@ -29,8 +41,9 @@ const isEntry = (value: unknown): value is UpdateEntry => {
 }
 
 /** [env]: the environment agents here launch with, whose PATH finds their Codex. */
-export function codexUpdateHost({ dataDir, env, log = (line) => { console.log(line) }, now = Date.now, platform = process.platform }: {
+export function codexUpdateHost({ dataDir, env, log = (line) => { console.log(line) }, now = Date.now, platform = process.platform, home = accountHome() }: {
   dataDir: string
+  home?: string
   env(): Promise<NodeJS.ProcessEnv>
   /** The daemon's log. */
   log?: (line: string) => void
@@ -71,6 +84,34 @@ export function codexUpdateHost({ dataDir, env, log = (line) => { console.log(li
     },
     started: (pid) => answerOf('ps', ['-o', 'lstart=', '-p', String(pid)], process.env),
     async end(pid) { try { process.kill(-pid, 'SIGKILL') } catch { /* gone */ } },
+    move: (from, to) => rename(from, to),
+    async remove(path) {
+      // Only the installer's own two folders, and the package folder it put in place: never anything else by mistake.
+      const name = basename(path), parent = basename(dirname(path))
+      if (!(name === STAGING && parent === 'node_modules' || (name === ASIDE || name === 'codex') && parent === '@openai')) {
+        throw Object.assign(new Error('not the installer\'s'), { code: 'NOT_OURS' })
+      }
+      await rm(path, { recursive: true, force: true })
+    },
+    async hold() {
+      if (await engineDownloading('codex', home)) return null
+      const folder = harnessPath('run', home), marker = join(folder, 'downloading-codex')
+      const holder = spawn(process.execPath, ['-e', `setTimeout(() => {}, ${HOLD_MS})`, DOWNLOAD_NAME], { stdio: 'ignore', windowsHide: true })
+      const pid = holder.pid
+      const release = async (): Promise<void> => {
+        if (pid !== undefined && (await readFile(marker, 'utf8').catch(() => '')).trim() === String(pid)) await unlink(marker).catch(() => {})
+        holder.kill('SIGKILL')
+      }
+      if (pid === undefined) return null
+      await mkdir(folder, { recursive: true, mode: 0o700 })
+      await writeFile(marker, String(pid))
+      // As a launch reads it: the holder's command line is its own once it runs.
+      for (const until = Date.now() + HOLD_READY_MS; !await engineDownloading('codex', home);) {
+        if (Date.now() > until) { await release(); return null }
+        await new Promise((resolve) => { setTimeout(resolve, 20) })
+      }
+      return release
+    },
     async read() {
       const read = readState(file, 'cache', (text) => {
         const value: unknown = JSON.parse(text)

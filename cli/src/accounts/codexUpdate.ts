@@ -8,17 +8,26 @@
  * The installer is ours, never the screen's: npm, for a program that is an npm global install, with fixed arguments,
  * no shell, its input closed and INSTALL_MS at most, then ended with its process group. Anything else is left at Skip.
  * Homebrew too: it rolls back an upgrade that failed but not one a signal ended, and by then it has taken the old
- * Codex away (Library/Homebrew/cask/upgrade.rb start_upgrade, `rescue => e`), so one ended at its time leaves none. "Worked" is a version newer than before, as the program answers it,
- * also asked after a failed or timed-out run. Harness started it, so a Codex that no longer answers is its to mend: npm
- * installs the version it had, once, by the same command and bounds. Past that, a new agent is refused with "Codex is
- * installed but cannot run" (engines/nativeLaunch.ts ENGINE_CANNOT_RUN), as it comes when the person needs Codex.
+ * Codex away (Library/Homebrew/cask/upgrade.rb start_upgrade, `rescue => e`), so one ended at its time leaves none.
+ *
+ * npm installs into a staging folder of ours beside the package (STAGING), never in place: `npm install -g` takes the
+ * old package away as it starts, and a launch meanwhile found no Codex and had Harness's own installer put a second one
+ * in ~/.local (a real run, 2026-12-24). The staged program's version is asked there; only one newer than before is
+ * swapped in, by two renames, the old package set aside (ASIDE) until the new one answers by the program's own path,
+ * else swapped back. The swap's gap is held by the marker a launch already waits on for a Desktop download
+ * (engines/kit/downloadMarker.ts), so a launch in it is held and tried again. The bin link is never touched: it names
+ * the package's folder. Each start clears what a kill left, by those two exact names alone: a set-aside package with
+ * none in its place goes back; one beside a new package that answers goes. Harness started this, so it never leaves the
+ * person with less than they had; a Codex broken some other way is refused with "Codex is installed but cannot run"
+ * (engines/nativeLaunch.ts ENGINE_CANNOT_RUN).
  *
  * One installer at a time, and one try for each program (by its real path) and the version it had. The record
  * (codex-updates.json, this component's own) keeps a running installer, by its process and that process's start time,
- * so that a Harness restart neither starts a second one beside it nor forgets it; and each failed try. A good one is
- * dropped. At most UPDATES_MAX entries, the oldest first; a damaged file reads as none.
+ * so that a Harness restart neither starts a second one beside it nor forgets it: it is ended once past its time, and
+ * the next Skip tries again; and each failed try. A good one is dropped. At most UPDATES_MAX entries, the oldest first;
+ * a damaged file reads as none.
  */
-import { join, sep } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { errorKind } from '../lib/log.js'
 
 export const INSTALL_MS = 5 * 60_000
@@ -43,15 +52,27 @@ export interface UpdateEntry {
 
 export interface Program { path: string; real: string; key: string }
 
+/** Ours, beside the package, by these exact names alone: npm passes dot folders by, and so does a person's `npm ls`. */
+export const STAGING = '.harness-codex-update'
+export const ASIDE = '.harness-codex-before-update'
+
 export type Installer = {
   kind: 'npm'
   command: string
-  /** Its arguments to install [spec], such as `latest`. */
+  /** Its arguments to install [spec], such as `latest`, into the staging folder. */
   args(spec: string): string[]
   env: Record<string, string>
   /** What must be there for it to run. */
   needs: readonly string[]
+  /** Where the swap renames. */
   folders: readonly string[]
+  /** The package's folder, which the bin link names. */
+  target: string
+  staging: string
+  /** The package npm put in the staging folder, and its program there. */
+  staged: string
+  stagedProgram: string
+  aside: string
 }
 
 export interface UpdateDeps {
@@ -70,6 +91,12 @@ export interface UpdateDeps {
   started(pid: number): Promise<string | null>
   /** Ends the process group [pid] leads. */
   end(pid: number): Promise<void>
+  /** A rename, which fails where [to] is there. */
+  move(from: string, to: string): Promise<void>
+  /** Deletes [path], one of the installer's own two folders, with what is in it. */
+  remove(path: string): Promise<void>
+  /** Holds new Codex launches as a download does, until the release it answers; null: a download holds them already. */
+  hold(): Promise<(() => Promise<void>) | null>
   read(): Promise<UpdateEntry[]>
   write(entries: readonly UpdateEntry[]): Promise<void>
   log(line: string): void
@@ -91,21 +118,23 @@ export function installerOf(real: string, platform: NodeJS.Platform): Installer 
   if (platform === 'win32') return null
   const parts = real.split(sep)
   const modules = parts.findIndex((part, at) => part === 'node_modules' && parts[at - 1] === 'lib' && parts[at + 1] === '@openai' && parts[at + 2] === 'codex')
-  if (modules > 1) {
-    const prefix = parts.slice(0, modules - 1).join(sep)
-    // npm by the node beside it, never by its own `#!/usr/bin/env node`, and into this prefix, whatever ~/.npmrc says:
-    // another node first on the PATH, or a prefix of the person's, would install a second Codex elsewhere.
-    const cli = join(prefix, 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), node = join(prefix, 'bin', 'node')
-    return { kind: 'npm', command: node, args: (spec) => [cli, 'install', '-g', `@openai/codex@${spec}`], env: { npm_config_prefix: prefix },
-      needs: [node, cli], folders: [join(prefix, 'lib', 'node_modules'), join(prefix, 'bin')] }
-  }
-  return null
+  if (modules < 2) return null
+  const prefix = parts.slice(0, modules - 1).join(sep), nodeModules = join(prefix, 'lib', 'node_modules')
+  const scope = join(nodeModules, '@openai'), target = join(scope, 'codex'), staging = join(nodeModules, STAGING)
+  const staged = join(staging, 'lib', 'node_modules', '@openai', 'codex')
+  // npm by the node beside it, never by its own `#!/usr/bin/env node`, and into our staging folder, whatever ~/.npmrc
+  // says: another node first on the PATH, or a prefix of the person's, would install a second Codex elsewhere.
+  const cli = join(nodeModules, 'npm', 'bin', 'npm-cli.js'), node = join(prefix, 'bin', 'node')
+  return { kind: 'npm', command: node, args: (spec) => [cli, 'install', '-g', `@openai/codex@${spec}`],
+    env: { npm_config_prefix: staging, npm_config_fund: 'false', npm_config_audit: 'false', npm_config_update_notifier: 'false' },
+    needs: [node, cli, target], folders: [nodeModules, scope], target, staging, staged,
+    stagedProgram: join(staged, relative(target, real)), aside: join(scope, ASIDE) }
 }
 
 export interface CodexUpdate {
   /** Skip took an update screen away here. */
   skipped(): Promise<void>
-  /** At this service's start: an installer the last one left. */
+  /** At this service's start: an installer the last one left, and what a kill left of a swap. */
   resumed(everyMs?: number): Promise<void>
 }
 
@@ -124,23 +153,58 @@ export function createCodexUpdate(deps: UpdateDeps): CodexUpdate {
     await deps.write(change(await entries()).slice(-UPDATES_MAX))
   }
 
-  /** What became of the update of [entry]'s program, by its version now; one that no longer answers is put back. */
-  async function ended(entry: Pick<UpdateEntry, 'key' | 'version' | 'path' | 'real'>, by: string, how: string): Promise<void> {
-    const after = versionOf(await deps.version(entry.path))
-    const worked = after !== null && newer(after, entry.version)
-    log(`[codex-update] update · ${by} · ${entry.version} → ${after ?? 'none'} · ${worked ? 'worked' : `failed · ${how}`}`)
-    const { key, version, path, real } = entry
-    await keep((now) => [...now.filter((each) => each.key !== key || each.version !== version),
-      ...worked ? [] : [{ key, version, path, real, state: 'failed' as const, at: deps.now() }]])
-    if (after === null) await putBack(entry)
+  const without = ({ key, version }: Pick<UpdateEntry, 'key' | 'version'>) => (now: UpdateEntry[]) =>
+    now.filter((each) => each.key !== key || each.version !== version)
+  const failed = (entry: Pick<UpdateEntry, 'key' | 'version' | 'path' | 'real'>) => (now: UpdateEntry[]) =>
+    [...without(entry)(now), { key: entry.key, version: entry.version, path: entry.path, real: entry.real, state: 'failed' as const, at: deps.now() }]
+
+  /** The staged package in the old one's place, the old one aside until the new one answers newer by [path], else back.
+   *  `held`: a download holds launches, and nothing moved. */
+  async function swap(installer: Installer, path: string, before: string): Promise<{ how: 'worked' | 'swapped back' | 'held'; after: string | null }> {
+    const release = await deps.hold()
+    if (!release) return { how: 'held', after: null }
+    try {
+      await deps.move(installer.target, installer.aside)
+      try { await deps.move(installer.staged, installer.target) } catch (error) {
+        await deps.move(installer.aside, installer.target)
+        throw error
+      }
+      const after = versionOf(await deps.version(path))
+      if (after !== null && newer(after, before)) {
+        await deps.remove(installer.aside)
+        return { how: 'worked', after }
+      }
+      await deps.remove(installer.target)
+      await deps.move(installer.aside, installer.target)
+      return { how: 'swapped back', after }
+    } finally { await release() }
   }
 
-  /** npm installs the version [entry]'s program had, once. */
-  async function putBack({ version, path, real }: Pick<UpdateEntry, 'version' | 'path' | 'real'>): Promise<void> {
-    const installer = installerOf(real, deps.platform)
-    if (!installer) return
-    await deps.run(installer.command, installer.args(version), installer.env, INSTALL_MS, async () => {})
-    log(`[codex-update] put back · npm · ${version} · ${versionOf(await deps.version(path)) === version ? 'worked' : 'failed'}`)
+  /** What a kill left: a package aside goes back where there is none, else goes once the one in place answers. */
+  async function settle(installer: Installer, path: string): Promise<void> {
+    const left: string[] = []
+    if (await deps.exists(installer.aside)) {
+      const release = await deps.hold()
+      if (!release) return
+      try {
+        if (!await deps.exists(installer.target)) {
+          await deps.move(installer.aside, installer.target)
+          left.push('put back')
+        } else if (versionOf(await deps.version(path)) !== null) {
+          await deps.remove(installer.aside)
+          left.push('old one removed')
+        } else {
+          await deps.remove(installer.target)
+          await deps.move(installer.aside, installer.target)
+          left.push('put back')
+        }
+      } finally { await release() }
+    }
+    if (await deps.exists(installer.staging)) {
+      await deps.remove(installer.staging)
+      left.push('staging removed')
+    }
+    if (left.length) log(`[codex-update] leftovers · ${left.join(' · ')}`)
   }
 
   async function update(): Promise<void> {
@@ -151,18 +215,28 @@ export function createCodexUpdate(deps: UpdateDeps): CodexUpdate {
     if (!installer || !(await Promise.all(installer.needs.map((path) => deps.exists(path)))).every(Boolean)) return
     const version = versionOf(await deps.version(program.path))
     if (!version) return
-    const { key, path, real } = program
+    const { key, path, real } = program, entry = { key, version, path, real }
     if ((await entries()).some((each) => each.key === key && each.version === version || each.state === 'running')) return
     if (!(await Promise.all(installer.folders.map((folder) => deps.writable(folder)))).every(Boolean)) {
       log(`[codex-update] update · ${installer.kind} · ${version} · not run · not writable`)
-      await keep((now) => [...now, { key, version, path, real, state: 'failed', at: deps.now() }])
+      await keep(failed(entry))
       return
     }
+    await settle(installer, path)
     const at = deps.now()
-    const how = await deps.run(installer.command, installer.args('latest'), installer.env, INSTALL_MS, async (pid, pidStart) => {
-      await keep((now) => [...now, { key, version, path, real, state: 'running', at, pid, pidStart }])
-    })
-    await ended({ key, version, path, real }, installer.kind, how)
+    try {
+      const how = await deps.run(installer.command, installer.args('latest'), installer.env, INSTALL_MS, async (pid, pidStart) => {
+        await keep((now) => [...now, { ...entry, state: 'running', at, pid, pidStart }])
+      })
+      // The staged program answers first: one that doesn't, or no newer, never takes the old one's place.
+      const staged = versionOf(await deps.version(installer.stagedProgram))
+      const swapped = staged !== null && newer(staged, version) ? await swap(installer, path, version) : null
+      const worked = swapped?.how === 'worked'
+      log(`[codex-update] update · ${installer.kind} · ${version} → ${staged ?? 'none'} · ${worked ? 'worked' : `failed · ${swapped?.how ?? how}`}`)
+      await keep(worked ? without(entry) : failed(entry))
+    } finally {
+      if (await deps.exists(installer.staging)) await deps.remove(installer.staging)
+    }
   }
 
   return {
@@ -172,18 +246,21 @@ export function createCodexUpdate(deps: UpdateDeps): CodexUpdate {
       try { await update() } catch (error) { log(`[codex-update] update · not run · ${errorKind(error)}`) } finally { busy = false }
     },
     async resumed(everyMs = RESUMED_EVERY_MS) {
-      const left = (await entries()).filter(({ state }) => state === 'running')
-      if (!left.length) return
       busy = true
       try {
-        for (const entry of left) {
+        for (const entry of (await entries()).filter(({ state }) => state === 'running')) {
           const runs = async (): Promise<boolean> => entry.pid !== undefined && await deps.started(entry.pid) === entry.pidStart
           while (await runs() && deps.now() < entry.at + INSTALL_MS) await new Promise((resolve) => { setTimeout(resolve, everyMs).unref?.() })
           // Past its time: the timer that would have ended it went with the process that started it.
           const late = await runs()
           if (late) await deps.end(entry.pid!)
-          await ended(entry, 'resumed', late ? 'timeout' : 'restarted')
+          // Its staging folder is cleared below: the next Skip tries again.
+          log(`[codex-update] update · resumed · ${entry.version} · stopped · ${late ? 'timeout' : 'restarted'}`)
+          await keep(without(entry))
         }
+        const program = await deps.program()
+        const installer = program && installerOf(program.real, deps.platform)
+        if (program && installer) await settle(installer, program.path)
       } catch (error) { log(`[codex-update] update · not resumed · ${errorKind(error)}`) } finally { busy = false }
     },
   }

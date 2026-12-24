@@ -589,10 +589,13 @@ commands, states, exit codes and rules on one screen, and `harness --help` start
 A Codex agent that starts or resumes with no task can stop at Codex's own "Update available" screen, which waits for a
 key. Harness answers it with **Skip** (Esc: this launch only), so the agent goes on, on the version it has. Then, on macOS
 and Linux, where that Codex is an npm global install (`<prefix>/lib/node_modules/@openai/codex`), Harness updates it behind
-the agent: the `npm` beside it, run by the `node` beside it and into that prefix, installs `@openai/codex@latest`, with no
-shell, its input closed, 5 minutes at most, one at a time and once per program and version. The next launch is on the new
-version. If the version no longer answers afterwards, Harness puts back the one it had, once. Each step is a
-`[codex-update]` line in the daemon's log.
+the agent: the `npm` beside it, run by the `node` beside it, installs `@openai/codex@latest` into a folder of Harness's own
+beside the package (`lib/node_modules/.harness-codex-update`), with no shell, its input closed, 5 minutes at most, one at a
+time and once per program and version. Only a newer Codex that answers there takes the old one's place, by two renames;
+the old one waits in `lib/node_modules/@openai/.harness-codex-before-update` until the new one answers, else goes back.
+New launches wait the moment of the swap out, as for a download. The next launch is on the new version, and npm knows
+it as its own. Each step is a `[codex-update]` line in the daemon's log, and the next start clears what a stop left of
+those two folders.
 
 Nothing is updated:
 - on Windows, nor for a Codex installed with Homebrew or any other way: those get Skip alone;
