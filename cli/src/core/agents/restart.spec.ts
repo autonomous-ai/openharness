@@ -21,6 +21,11 @@ import { MoveGate } from '../../lib/hostMove/gate.js'
 import { createHomeRestart, type HomeAsk, type HomeRestartDeps } from './restartHome.js'
 import { LINKED_FILE } from '../../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../../lib/claudeProfiles.js'
+import { execFileSync } from 'node:child_process'
+import type { NativeLaunch } from '../../engines/nativeLaunch.js'
+import { inspectHookFile, runHookPreparation, type HookPreparationProof } from '../../engines/kit/nativeHookFiles.js'
+import { nativeLaunchGuard } from '../../engines/kit/nativeLaunchGuard.js'
+import { executableSnapshot, nativeVersionProbe } from '../../engines/kit/nativeVersion.js'
 
 /** The login shell's environment, as a launch reads it. */
 const shell = vi.hoisted(() => ({ environment: {} as Record<string, string> }))
@@ -470,6 +475,23 @@ describe('restarting an agent', () => {
       return { ...run, respawn }
     }
 
+    /** The real swap order over a pane whose engine comes up. [fresh]: whether the evidence still holds, asked at each stage. */
+    const engineUp = async (fresh: (stage: 'respawn' | 'publication') => boolean) => {
+      let evidence = true
+      const native = { token: 'tok-1', current: () => evidence }
+      const actual = await vi.importActual<typeof import('../../lib/restartAgent.js')>('../../lib/restartAgent.js')
+      vi.mocked(restartAgent).mockImplementationOnce(actual.restartAgent)
+      const run = setup(agent(), {
+        native: (async () => ({ ok: true, launch: native })) as never,
+        relaunchOverrides: (async () => ({ ok: true, overrides: { native, env: {}, extraArgs: [], clearEnv: [] } })) as never,
+        paneSwapDeps: () => ({ holdOpen: async () => ({ ok: true }), terminate: async () => 'gone', respawn: async () => { evidence = fresh('respawn'); return { ok: true } },
+          waitForProcess: async () => newProcess, buildArgv: () => ['claude'], log: () => {} }),
+      } as Partial<RestartDeps>)
+      const publish = vi.mocked(run.deps.registry.confirmLaunch).getMockImplementation()!
+      vi.mocked(run.deps.registry.confirmLaunch).mockImplementation(async (...args) => { evidence &&= fresh('publication'); return publish(...args) })
+      return run
+    }
+
     it('a restart of a conversation the guard held starts it again: the row held to start again, the held passes asked, success shown starting', async () => {
       const run = await guardHeldSwap(agent())
       const startsAgain = { state: 'held', service: 'native', nativeToken: 'tok-1', startsAgain: true, detail: 'Starting again.' }
@@ -495,6 +517,58 @@ describe('restarting an agent', () => {
       expect(run.deps.startAgain).toHaveBeenCalledExactlyOnceWith('a1')
       expect(run.deps.registry.confirmLaunch).not.toHaveBeenCalled()
       expect(run.respawn).toHaveBeenCalledOnce()
+    })
+
+    // From the respawn on the restart asks only whose agent it is: what holds an engine on changed files is the guard,
+    // run here as the new shell runs it. Changed once it let the engine start, they are the engine's own to read.
+    it.each([
+      ['hooks.json', 'before', 'held'], ['config.toml', 'before', 'held'], ['the executable', 'before', 'held'],
+      ['hooks.json', 'after', 'engine'], ['config.toml', 'after', 'engine'], ['the executable', 'after', 'engine'],
+    ] as const)('%s changed %s the guard\'s look: %s', async (what, when, ran) => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), 'restart-guard-')))
+      try {
+        const files = { 'hooks.json': join(root, 'hooks.json'), 'config.toml': join(root, 'config.toml'), 'the executable': join(root, 'codex') }
+        writeFileSync(files['the executable'], '#!/bin/sh\n', { mode: 0o700 })
+        const executable = executableSnapshot(nativeVersionProbe({ args: [], output: /^$/, timeoutMs: 100 }, () => files['the executable']))!
+        const proofs: HookPreparationProof[] = [], settings = [files['hooks.json'], files['config.toml']]
+        await runHookPreparation(settings, async (attempt) => { for (const file of settings) await inspectHookFile(file).replace('prepared', attempt) }, { confirmed: (proof) => proofs.push(proof) })
+        expect(proofs).not.toHaveLength(0)
+        const native = { token: 'tok-1', executable, proofs, ready: () => true, current: () => executable.current() && proofs.every((proof) => proof.current()) } as unknown as NativeLaunch
+        const actual = await vi.importActual<typeof import('../../lib/restartAgent.js')>('../../lib/restartAgent.js')
+        vi.mocked(restartAgent).mockImplementationOnce(actual.restartAgent)
+        let pane = ''
+        const change = () => writeFileSync(files[what], '#!/bin/sh\n# changed\n')
+        const run = setup(agent({ engine: 'codex' }), {
+          native: async () => ({ ok: true, launch: native }), startAgain: vi.fn(),
+          relaunchOverrides: async () => ({ ok: true, overrides: { native, env: {}, extraArgs: [], clearEnv: [] } }),
+          paneSwapDeps: () => ({ holdOpen: async () => ({ ok: true }), terminate: async () => 'gone', buildArgv: () => ['codex'], log: () => {},
+            respawn: async () => {
+              if (when === 'before') change()
+              pane = execFileSync('/bin/sh', ['-c', nativeLaunchGuard(native, process.execPath, 'printf held; exit 0') + 'printf engine'], { encoding: 'utf8' })
+              if (when === 'after') change()
+              return { ok: true }
+            },
+            waitForProcess: async () => pane === 'engine' ? newProcess : null, heldShell: async () => pane === 'held' }),
+        })
+        const reply = await run.restart('a1')
+        expect(pane).toBe(ran)
+        expect(reply).toMatchObject({ ok: true, session: ran === 'engine' ? { agentId: 'a1', processIdentity: newProcess, launch: { state: 'ready' } }
+          : { agentId: 'a1', launch: { state: 'held', nativeToken: 'tok-1', startsAgain: true } } })
+        expect(run.deps.startAgain).toHaveBeenCalledTimes(ran === 'held' ? 1 : 0)
+      } finally { rmSync(root, { recursive: true, force: true }) }
+    })
+
+    it.each(['respawn', 'publication'] as const)('an engine that came up is the row\'s, though its evidence went stale at the %s (#6146)', async (stage) => {
+      const run = await engineUp((at) => at !== stage)
+      expect(await run.restart('a1')).toMatchObject({ ok: true, resumed: true, session: { agentId: 'a1', processIdentity: newProcess } })
+      expect(run.deps.announceSession).toHaveBeenCalledOnce()
+    })
+
+    it('a Stop after the respawn answers changed, and the row learns no engine', async () => {
+      const run: Awaited<ReturnType<typeof engineUp>> = await engineUp((at) => { if (at === 'respawn') run.state.live = false; return true })
+      expect(await run.restart('a1')).toEqual(changed)
+      expect(run.deps.registry.confirmLaunch).not.toHaveBeenCalled()
+      expect(run.deps.announceSession).not.toHaveBeenCalled()
     })
 
     it('a held swap on stale evidence whose row changed owner marks nothing', async () => {

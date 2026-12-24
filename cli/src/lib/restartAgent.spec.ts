@@ -349,6 +349,34 @@ describe('restartAgent', () => {
     expect(d.calls.filter((call) => call === 'respawn')).toHaveLength(1)
   })
 
+  // Codex writes its own notes into config.toml as it starts: the restart had worked and answered "changed" (#6146).
+  it.each([[1, true], [2, false]] as const)('an engine that came up at launch %i is this swap\'s, though its evidence went stale once it was dispatched', async (launch, resumed) => {
+    let evidence = true, launches = 0
+    const d = deps({ respawn: async () => { evidence = ++launches < launch; return { ok: true } }, waitForProcess: async () => launches === launch ? IDENTITY : null })
+    expect(await restartAgent({ engine: 'codex', sessionId: 's1' }, false, { ...d, isCurrent: () => evidence, isOwned: () => true }))
+      .toEqual({ ok: true, processIdentity: IDENTITY, resumed })
+    expect(launches).toBe(launch)
+    expect(d.calls.filter((call) => call === 'keepAbandoned')).toHaveLength(resumed ? 0 : 1)
+  })
+
+  it.each(['respawn', 'wait'] as const)('an engine that came up is not this swap\'s once it changed owner at %s', async (phase) => {
+    let owned = true
+    const lose = (at: string) => { if (at === phase) owned = false }
+    const d = deps({ respawn: async () => { lose('respawn'); return { ok: true } }, waitForProcess: async () => { lose('wait'); return IDENTITY } })
+    expect(await restartAgent({ engine: 'codex', sessionId: 's1' }, false, { ...d, isCurrent: () => owned, isOwned: () => owned }))
+      .toEqual({ ok: false, detail: 'the harness changed or stopped during restart' })
+    expect(d.calls.filter((call) => call === 'respawn')).toHaveLength(1)
+  })
+
+  it.each([1, 2])('starts nothing more on evidence gone stale after launch %i when no engine came up', async (launch) => {
+    let evidence = true, launches = 0
+    const d = deps({ respawn: async () => { evidence = ++launches < launch; return { ok: true } }, waitForProcess: async () => null })
+    expect(await restartAgent({ engine: 'codex', sessionId: 's1' }, false, { ...d, isCurrent: () => evidence, isOwned: () => true, heldShell: async () => false }))
+      .toEqual({ ok: false, detail: 'the harness changed or stopped during restart' })
+    expect(launches).toBe(launch)
+    expect(d.calls).not.toContain('keepAbandoned')
+  })
+
   it('a held shell is not its own once the swap changed owner: it answers changed', async () => {
     let evidence = true, owned = true
     const d = deps({ respawn: async () => { evidence = false; return { ok: true } }, waitForProcess: async () => { owned = false; return null } })

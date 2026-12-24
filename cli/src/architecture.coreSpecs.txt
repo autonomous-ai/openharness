@@ -134,6 +134,7 @@ core/agents/restart.spec.ts
 core/agents/restartBackground.spec.ts
 core/agents/restartHome.spec.ts
 core/agents/restartHome.trust.spec.ts
+core/agents/restartKeepsAgent.spec.ts
 core/agents/restoreLaunch.spec.ts
 core/agents/retarget.spec.ts
 core/agents/swap.spec.ts

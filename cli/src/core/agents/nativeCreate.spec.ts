@@ -1,5 +1,5 @@
 /** The real receipt → create → native hook proof → trust composition, with no real pane. */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -11,6 +11,8 @@ const spawn = vi.hoisted(() => vi.fn())
 vi.mock('../../lib/createAgentPane.js', () => ({ createAndRegisterPane: spawn }))
 let root: string
 let stop: (() => void) | undefined
+/** Another program's write, as a preparation waits on the disk. */
+let flushing: (() => void) | undefined
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'native-create-composition-'))
   for (const key of ['HOME', 'ADAPTER_DATA_DIR', 'ADAPTER_RUNTIME_DIR', 'HARNESS_AUTH_DIR', 'HARNESS_HOOK_ROUTES_DIR', 'CODEX_HOME']) {
@@ -32,11 +34,12 @@ beforeEach(() => {
   vi.doMock('../../engines/kit/nativeHookFiles.js', async original => {
     const actual = await original<typeof import('../../engines/kit/nativeHookFiles.js')>()
     return { ...actual, runHookPreparation: (...[files, work, options]: Parameters<typeof actual.runHookPreparation>) =>
-      actual.runHookPreparation(files, work, { ...options, timeoutMs: options?.timeoutMs ?? 30_000 }) }
+      actual.runHookPreparation(files, attempt => work(flushing ? { ...attempt, flush: fd => { flushing?.(); return attempt.flush(fd) } } : attempt),
+        { ...options, timeoutMs: 30_000 }) }
   })
 })
 afterEach(() => {
-  stop?.(); stop = undefined
+  stop?.(); stop = undefined; flushing = undefined
   vi.restoreAllMocks(); vi.unstubAllEnvs()
   rmSync(root, { recursive: true, force: true })
 })
@@ -51,7 +54,7 @@ it('records Claude trust at its captured shell home when that shell omitted CLAU
   expect(readFileSync(ambient, 'utf8')).toBe('{}\n')
 }, 30_000) // As the core gate gives every test: with each fsync 100 ms slower this took up to 6.5 s, past the default 5 s.
 
-it.each([true, false])('completes native Codex preparation before its dispatch claim with saved local authority %s', async local => {
+it.each([[true, 'alone'], [false, 'alone'], [true, 'as another Codex writes config.toml']] as const)('completes native Codex preparation before its dispatch claim with saved local authority %s, %s', async (local, beside) => {
   const { createAgentCreator } = await import('./create.js')
   const { createLaunchRequests } = await import('./launches.js')
   const { AgentCreationReceipts } = await import('../../lib/agentCreationReceipt.js')
@@ -59,11 +62,19 @@ it.each([true, false])('completes native Codex preparation before its dispatch c
   const { projectsRoot } = await import('../../lib/projectFolder.js')
   const cwd = join(projectsRoot(), 'workspace'); mkdirSync(cwd, { recursive: true })
   const config = join(process.env.CODEX_HOME!, 'config.toml')
+  let written = false
+  if (beside !== 'alone') flushing = () => {
+    if (written) return
+    written = true
+    writeFileSync(`${config}.codex`, `${readFileSync(config, 'utf8')}\n[tui.model_availability_nux]\n"gpt" = 1\n`); renameSync(`${config}.codex`, config)
+  }
   const pending = { agentId: 'fixture-agent', engine: 'codex', cwd, sessionId: '', runtimes: [] } as unknown as RegisteredSession
   spawn.mockImplementation(async (options: { current(): boolean; argv(attempt: number): string[] }) => {
     expect(options.current()).toBe(true)
     expect(readFileSync(config, 'utf8').includes('trust_level = "trusted"')).toBe(local)
     expect(options.argv(1).join(' ')).toContain('original prompt')
+    expect(readFileSync(config, 'utf8').includes('[tui.model_availability_nux]')).toBe(beside !== 'alone')
+    expect(readFileSync(join(process.env.CODEX_HOME!, 'hooks.json'), 'utf8')).toContain('notify.mjs')
     return { ok: true, pending, spawned: { runtime: { backend: 'tmux', paneId: '%fixture' } } }
   })
   const creator = createAgentCreator({ native: (engine, source) => inspectNativeLaunch(engine, source),
