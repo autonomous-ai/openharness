@@ -2298,6 +2298,24 @@ describe('a question of Claude Code is one asking (#6153)', () => {
     t.watcher.stopAll()
   })
 
+  // Someone who opens the agent to answer sizes its pane, and a read in the middle of that repaint finds nothing.
+  it.each([
+    ['its pane resized meanwhile', WRAPPED, edit(LINE, [CACHE, 'Which cache should the session store use for the binder and the\nrelay, now and next week?']), LONG],
+    ['one of a call of several whose tabs the pane cut', screen('question-tabs-2.1.339-60x24'), screen('question-tabs-2.1.339-60x24'), CACHE],
+  ])('past one read that missed it, the same asking is the same question, and takes its answer: %s', async (_how, before, after, question) => {
+    const state = { pane: before, asking: FIRST }
+    const t = daemon(state, [{ question, options: FOUR }])
+    await t.polls(2)
+    state.pane = ''
+    await t.polls()
+    state.pane = after
+    await t.polls(2)
+    expect(new Set(t.ids()).size).toBe(1)
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    expect(await t.answer(t.ids()[0], 'Postgres')).toEqual({ result: { ok: true }, typed: 1 })
+    t.watcher.stopAll()
+  })
+
   it('tells no client the mark or the place its id rests on', async () => {
     const t = daemon({ pane: tabbed(2, CACHE, FOUR), asking: FIRST })
     await t.polls()
