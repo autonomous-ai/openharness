@@ -2210,6 +2210,20 @@ describe('a question of Claude Code is one asking (#6153)', () => {
     again.watcher.stopAll()
   })
 
+  // Held by its whole body, as an approval is: its mark is its hook's words', the same however much of it the pane shows.
+  it('a yes-or-no question keeps its card as a pane one row shorter cuts its top', async () => {
+    const yesNo = (name: string) => screen(name).replace('Redis', 'Yes').replace('Postgres', 'No')
+    const state = { pane: yesNo('question-2opt-2.1.337-60x17'), asking: FIRST }
+    const t = daemon(state, [{ question: CACHE, options: ['Yes', 'No'] }])
+    await t.polls(2)
+    state.pane = yesNo('question-2opt-2.1.337-60x16')
+    expect(read(state.pane).partial).toBe(true)
+    await t.polls(2)
+    expect(t.ids()).toHaveLength(1)
+    expect(await t.answer(t.ids()[0], 'No')).toEqual({ result: { ok: true }, typed: 1 })
+    t.watcher.stopAll()
+  })
+
   // Claude Code 2.1.357's own tabs, a real screen for each step (#6158).
   const DRINK = { question: 'Tea or coffee?', options: ['Tea', 'Coffee'] }, WITH = { question: 'Milk or lemon?', options: ['Milk', 'Lemon'] }
   const ASK_FIRST = screen('ask-first-2.1.357-80x24'), ASK_SECOND = screen('ask-second-2.1.357-80x24')
