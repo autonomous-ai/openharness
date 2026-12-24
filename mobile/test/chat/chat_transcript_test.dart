@@ -916,6 +916,30 @@ void main() {
         expect(reads, ['m1 s1', 'm1 s1']);
       });
 
+      // A call with no id of its own goes by its place in the answer (`devin-0`, cli/src/engines/devin/normalizer.ts).
+      test('another tool with an id heard before has its own name', () async {
+        final chat = conversations.open('m1', 'a1', 's1');
+        await Future<void>.delayed(Duration.zero);
+        chat
+          ..ingest('turn_started', {'userMessage': 'look'})
+          ..ingest('tool_start', {
+            'id': 't',
+            'tool': 'Read',
+            'input': {'file_path': 'a.dart'},
+          })
+          ..ingest('turn_ended', {});
+        page = () async => _page([
+          said('build'),
+          _event('tool_start', {'id': 't', 'tool': 'Bash', 'input': 'make'}),
+          _event('tool_end', {'id': 't'}),
+        ]);
+        await conversations.readAgain('m1', 'a1', 's1');
+        expect(chat.items.map((row) => (row.tool, row.text)), [
+          (null, 'build'),
+          ('Bash', 'make'),
+        ]);
+      });
+
       test('asked while an older page is read, both are there', () async {
         final older = Completer<ChatHistoryPage>();
         final chat = ChatConversation(
