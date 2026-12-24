@@ -922,6 +922,221 @@ void main() {
     }
   });
 
+  group('the rows drawn', () {
+    Map<String, dynamic> said(String text) =>
+        _event('user_message', {'content': text});
+    Map<String, dynamic> says(String text, {bool commentary = false}) =>
+        _event('text_delta', {'content': text, 'commentary': commentary});
+    Map<String, dynamic> run(String id) => _event('tool_start', {
+      'id': id,
+      'tool': 'Bash',
+      'input': {'command': id},
+    });
+
+    /// A chat of [page], which is read again as it is then, with [older] before it.
+    Future<ChatConversation> opened(
+      List<Map<String, dynamic>> page, {
+      List<Map<String, dynamic>> older = const [],
+    }) async {
+      final chat = ChatConversation(
+        read: (before) async => before == null
+            ? _page(
+                page,
+                hasMore: older.isNotEmpty,
+                cursor: older.isEmpty ? null : 'older',
+              )
+            : _page(older),
+      );
+      await chat.open();
+      return chat;
+    }
+
+    void hear(ChatConversation chat, Map<String, dynamic> event) => chat.ingest(
+      event['type'] as String,
+      event['payload'] as Map<String, dynamic>,
+    );
+
+    /// What each row shows: a message's words or a line's, and of a run those of its tools.
+    List<Object> drawn(ChatConversation chat) => [
+      for (final row in chat.rows)
+        switch (row) {
+          ChatRun(:final tools) => [for (final tool in tools) tool.text],
+          ChatItem(:final text) => text,
+        },
+    ];
+    Iterable<ChatRun> runs(ChatConversation chat) =>
+        chat.rows.whereType<ChatRun>();
+
+    test(
+      'tools between two messages are one run, and one alone is a run too',
+      () async {
+        final chat = await opened([
+          said('build'),
+          run('a'),
+          run('b'),
+          says('On to the rest.', commentary: true),
+          run('c'),
+          says('Built.'),
+          said('and push'),
+          run('d'),
+          run('e'),
+        ]);
+        expect(drawn(chat), [
+          'build',
+          ['a', 'b'],
+          'On to the rest.',
+          ['c'],
+          'Built.',
+          'and push',
+          ['d', 'e'],
+        ]);
+      },
+    );
+
+    test('are made once a change, and not each time they are drawn', () async {
+      final chat = await opened([said('build'), run('a')]);
+      final rows = chat.rows;
+      expect(chat.rows, same(rows));
+      hear(chat, run('b'));
+      expect(chat.rows, isNot(same(rows)));
+      expect(drawn(chat), [
+        'build',
+        ['a', 'b'],
+      ]);
+    });
+
+    test('an open run has its tools after it; folded, none', () async {
+      final chat = await opened([said('build'), run('a'), run('b')]);
+      final row = runs(chat).single;
+      final folded = [
+        'build',
+        ['a', 'b'],
+      ];
+      expect(drawn(chat), folded);
+      chat.fold(row);
+      expect(drawn(chat), [...folded, 'a', 'b']);
+      expect(chat.rows.skip(2), chat.items.skip(1));
+      hear(chat, run('c'));
+      expect(drawn(chat), [
+        'build',
+        ['a', 'b', 'c'],
+        'a',
+        'b',
+        'c',
+      ]);
+      chat.fold(row);
+      expect(drawn(chat), [
+        'build',
+        ['a', 'b', 'c'],
+      ]);
+    });
+
+    for (final open in [true, false]) {
+      group('the run is the same object, ${open ? 'open' : 'folded'},', () {
+        Future<void> stays(
+          ChatConversation chat,
+          FutureOr<void> Function() change,
+          List<String> tools,
+        ) async {
+          final row = runs(chat).single;
+          if (open) chat.fold(row);
+          await change();
+          expect(runs(chat).single, same(row));
+          expect([for (final tool in row.tools) tool.text], tools);
+          expect(row.open, open);
+        }
+
+        test('after one more tool', () async {
+          final chat = await opened([said('build'), run('a'), run('b')]);
+          await stays(chat, () => hear(chat, run('c')), ['a', 'b', 'c']);
+        });
+
+        test('after an older page that ends in tools', () async {
+          final chat = await opened(
+            [run('c'), run('d'), says('Built.')],
+            older: [said('build'), run('a'), run('b')],
+          );
+          await stays(chat, chat.loadOlder, ['a', 'b', 'c', 'd']);
+        });
+
+        test('after the oldest rows are let go of', () async {
+          final chat = await opened([
+            for (final id in ['a', 'b', 'c']) run(id),
+            for (var i = 3; i < ChatConversation.maxItems; i++) said('$i'),
+          ]);
+          await stays(chat, () => hear(chat, said('go on')), ['b', 'c']);
+        });
+
+        test('after the page is read again', () async {
+          final page = [said('build'), run('a'), run('b')];
+          final chat = await opened(page);
+          page.addAll([
+            _event('tool_end', {'id': 'b'}),
+            run('c'),
+            says('Built.'),
+          ]);
+          await stays(chat, chat.readAgain, ['a', 'b', 'c']);
+          expect(chat.items[2].toolDone, isTrue);
+        });
+      });
+
+      test('one tool, ${open ? 'open' : 'folded'}, then a second: so is the '
+          'run, and that line in it', () async {
+        final chat = await opened([said('build'), run('a')]);
+        final row = runs(chat).single, tool = chat.items.last;
+        if (open) chat.fold(tool);
+        expect(drawn(chat), [
+          'build',
+          ['a'],
+        ]);
+        hear(chat, run('b'));
+        expect(runs(chat).single, same(row));
+        expect(drawn(chat), [
+          'build',
+          ['a', 'b'],
+          if (open) ...['a', 'b'],
+        ]);
+        expect(tool.open, open);
+        expect(chat.items.last.open, isFalse);
+      });
+    }
+
+    test('a message that a page puts between the tools of an open run: two '
+        'runs, both open', () async {
+      final page = [said('build')];
+      final chat = await opened(page);
+      for (final id in ['a', 'b', 'c', 'd']) {
+        hear(chat, run(id));
+      }
+      final row = runs(chat).single;
+      chat.fold(row);
+      page.addAll([run('a'), run('b'), said('wait'), run('c'), run('d')]);
+      await chat.readAgain();
+      final parted = [
+        'build',
+        ['a', 'b'],
+        'a',
+        'b',
+        'wait',
+        ['c', 'd'],
+        'c',
+        'd',
+      ];
+      expect(drawn(chat), parted);
+      final two = [...runs(chat)];
+      expect(two.first, same(row));
+
+      await chat.readAgain();
+      expect(drawn(chat), parted);
+      for (final (i, row) in runs(chat).indexed) {
+        expect(row, same(two[i]));
+      }
+      // Each is folded for itself.
+      chat.fold(two.last);
+      expect(two.first.open, isTrue);
+    });
+  });
+
   group('the conversations held', () {
     test('read once each, and only an open one hears live events', () async {
       var reads = 0;

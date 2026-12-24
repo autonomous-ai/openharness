@@ -348,12 +348,13 @@ class OpenChat extends ChatGlass {
 
 final toEnd = find.bySemanticsLabel('Jump to latest');
 
-/// A chat of [rows] rows, or of [events], open on the phone.
+/// A chat of [rows] rows, or of [events], open on the phone. The page before it, [older], comes once [olderComes] does.
 Future<OpenChat> openChat(
   WidgetTester tester, {
   int rows = 200,
   List<Map<String, dynamic>>? events,
   List<Map<String, dynamic>> older = const [],
+  Future<void>? olderComes,
   bool streamsText = false,
   QuestionPaneView? question,
   bool readOnly = false,
@@ -364,13 +365,17 @@ Future<OpenChat> openChat(
   setPhone(tester, phone);
   final newest = events ?? chatRows(rows);
   final conversation = ChatConversation(
-    read: (before) async => before == null
-        ? (
-            events: newest,
-            hasMore: older.isNotEmpty,
-            oldestCursor: older.isEmpty ? null : 'older',
-          )
-        : (events: older, hasMore: false, oldestCursor: null),
+    read: (before) async {
+      if (before == null) {
+        return (
+          events: newest,
+          hasMore: older.isNotEmpty,
+          oldestCursor: older.isEmpty ? null : 'older',
+        );
+      }
+      await olderComes;
+      return (events: older, hasMore: false, oldestCursor: null);
+    },
     streamsText: streamsText,
   );
   await conversation.open();

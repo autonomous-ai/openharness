@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -225,6 +226,109 @@ void main() {
       await tester.pump();
       expect(chat.conversation.items.first.text, startsWith('old0'));
       chat.still(was);
+      await chat.close();
+    });
+
+    testWidgets('an open run that grows', (tester) async {
+      final chat = await openChat(
+        tester,
+        events: [...chatRows(24), ...toolRows(60, 'run')],
+      );
+      await tester.tap(find.text('Read 60 files'));
+      await frames(tester);
+      await chat.down();
+      for (final (points, more) in [(20.0, 'more'), (900.0, 'last')]) {
+        await chat.up(points);
+        final was = chat.lines;
+        expect(was.keys, everyElement(startsWith('run')));
+        chat.hear(toolRows(8, more));
+        await tester.pump();
+        chat.still(was);
+        await frames(tester);
+        chat.still(was);
+      }
+      await chat.close();
+    });
+
+    for (final open in [true, false]) {
+      testWidgets('older tools that join ${open ? 'an open' : 'a folded'} run '
+          'whose row is the topmost', (tester) async {
+        final older = Completer<void>();
+        final chat = await openChat(
+          tester,
+          events: [...toolRows(30, 'run'), ...chatRows(12)],
+          older: [...chatRows(30, 'old'), ...toolRows(20, 'older')],
+          olderComes: older.future,
+        );
+        // Up to the first there is.
+        for (var i = 0; i < 12; i++) {
+          await tester.drag(chat.list, const Offset(0, 400));
+          await tester.pump();
+        }
+        await frames(tester);
+        final row = find.text('Read 30 files');
+        if (open) await tester.tap(row);
+        await frames(tester);
+        expect(chat.conversation.loadingOlder, isTrue);
+        final was = chat.lines, top = tester.getTopLeft(row).dy;
+        expect(top, lessThan(was.values.reduce(math.min)));
+        expect(was.containsKey('run0 make'), open);
+
+        older.complete();
+        await tester.idle();
+        await tester.pump();
+        expect(chat.conversation.items.first.text, startsWith('old0'));
+        chat.still(was);
+        await frames(tester);
+        chat.still(was);
+        await chat.close();
+      });
+    }
+
+    testWidgets('an open run, scrolled away and back: it is still open', (
+      tester,
+    ) async {
+      final chat = await openChat(
+        tester,
+        events: [...chatRows(60), ...toolRows(5, 'run'), answer('Read.')],
+      );
+      final row = find.text('Read 5 files');
+      await tester.tap(row);
+      await frames(tester);
+      await chat.up(4000);
+      expect(row, findsNothing);
+      await chat.down();
+      expect(row, findsOneWidget);
+      expect(chat.lines.keys, containsAll(['run0 make', 'run4 make']));
+      await chat.close();
+    });
+
+    testWidgets('an open run of 200 builds no more than the screen and what '
+        'is ahead of it', (tester) async {
+      final chat = await openChat(
+        tester,
+        events: [...chatRows(24), ...toolRows(200, 'run'), answer('Read.')],
+      );
+      final built = <String>[];
+      debugOnRebuildDirtyWidget = (element, _) {
+        if (element.widget.key
+            case ObjectKey(value: ChatItem(role: ChatRole.tool, :final text))
+            when text.startsWith('run')) {
+          built.add(text);
+        }
+      };
+      try {
+        await tester.tap(find.text('Read 200 files'));
+        await tester.pump();
+        expect(built.length, inExclusiveRange(5, 60));
+        built.clear();
+        // Each change of the chat draws again what is built.
+        chat.conversation.ingest('turn_started', {});
+        await tester.pump();
+        expect(built.length, inExclusiveRange(5, 60));
+      } finally {
+        debugOnRebuildDirtyWidget = null;
+      }
       await chat.close();
     });
 
@@ -859,6 +963,119 @@ void main() {
       });
     }
 
+    const run = 'Read 5 files', line = 'run2 make';
+
+    /// Five tools among the last rows, folded, with short requests under them, each answered.
+    Future<OpenChat> openRun(WidgetTester tester) async {
+      final chat = await openChat(
+        tester,
+        events: [
+          ...chatRows(24),
+          ...toolRows(5, 'run'),
+          for (var i = 0; i < 5; i++) ...[
+            chatEvent('user_message', {'content': 'ask $i'}),
+            answer('done $i'),
+          ],
+        ],
+      );
+      expect(find.text(run), findsOneWidget);
+      return chat;
+    }
+
+    /// Where [words] stand: of a line that is open, those beside its mark.
+    double topOf(WidgetTester tester, String words) =>
+        tester.getTopLeft(find.text(words).first).dy;
+
+    /// [tap] on [words] leaves them where they are, and what stands over them.
+    Future<void> stands(
+      OpenChat chat,
+      String words,
+      Future<void> Function() tap,
+    ) async {
+      final top = topOf(chat.tester, words), was = over(chat, top);
+      await tap();
+      await chat.tester.pump();
+      expect(topOf(chat.tester, words), at(top));
+      chat.still(was);
+      await frames(chat.tester);
+      expect(topOf(chat.tester, words), at(top));
+      chat.still(was);
+    }
+
+    final foldTaps = <String, Future<void> Function(WidgetTester, String)>{
+      'a finger': (tester, words) => tester.tap(find.text(words).first),
+      // A line begins with its tool's name.
+      'a screen reader': (tester, words) async => tester.semantics.tap(
+        find.semantics.byLabel(RegExp('^(Read\n)?$words\$')),
+      ),
+    };
+    for (final MapEntry(key: who, value: tap) in foldTaps.entries) {
+      for (final points in [0.0, 400.0]) {
+        testWidgets("a run's row opened, then folded, from $points, by $who", (
+          tester,
+        ) async {
+          final chat = await openRun(tester);
+          await chat.up(points);
+          await stands(chat, run, () => tap(tester, run));
+          expect(chat.lines, contains(line));
+          expect(toEnd, findsOneWidget);
+          await stands(chat, run, () => tap(tester, run));
+          expect(chat.lines, isNot(contains(line)));
+          expect(chat.offset, moreOrLessEquals(points, epsilon: 1));
+          await chat.close();
+        });
+
+        testWidgets('a line opened, then folded, from $points, by $who', (
+          tester,
+        ) async {
+          final chat = await openRun(tester);
+          await tester.tap(find.text(run));
+          await frames(tester);
+          await chat.down();
+          await chat.up(points);
+          await stands(chat, line, () => tap(tester, line));
+          expect(find.text(line), findsNWidgets(2));
+          await stands(chat, line, () => tap(tester, line));
+          expect(find.text(line), findsOneWidget);
+          await chat.close();
+        });
+
+        testWidgets("a run's row folded with an answer come meanwhile, from "
+            '$points, by $who', (tester) async {
+          final chat = await openRun(tester);
+          await chat.up(points);
+          await tap(tester, run);
+          await frames(tester);
+          _say(chat, 'new and short');
+          await frames(tester);
+          await stands(chat, run, () async {
+            await tap(tester, run);
+            _say(chat, paragraphs('newer', 4));
+          });
+          expect(chat.lines, isNot(contains(line)));
+          await chat.close();
+        });
+      }
+
+      testWidgets("a run's row folded at the end: at the end, in the same "
+          'frame, by $who', (tester) async {
+        final chat = await openRun(tester);
+        await tap(tester, run);
+        await frames(tester);
+        await tester.tap(toEnd);
+        await frames(tester, count: 6);
+        expect(chat.offset, 0);
+        await tap(tester, run);
+        await tester.pump();
+        expect(chat.offset, 0);
+        final was = chat.lines;
+        await frames(tester);
+        chat.still(was);
+        expect(toEnd, findsNothing);
+        await chat.close();
+      });
+    }
+
     // Rows that move take no tap, a screen reader's neither: a finger's first one only stops them.
     testWidgets('on the way of ↓: the way is over, and the row stands', (
       tester,
@@ -1065,6 +1282,37 @@ void main() {
       expect(rebuilt, isEmpty);
       await chat.close();
     });
+  });
+
+  testWidgets('the room between words is as before', (tester) async {
+    await openChat(
+      tester,
+      events: [
+        chatEvent('user_message', {'content': 'Build it'}),
+        chatEvent('text_delta', {
+          'content': 'The tests first.',
+          'commentary': true,
+        }),
+        answer('Built.'),
+        chatEvent('user_message', {'content': 'Push it'}),
+      ],
+    );
+    Rect message(String words) => tester.getRect(
+      find
+          .ancestor(of: find.text(words), matching: find.byType(DecoratedBox))
+          .first,
+    );
+    Rect said(String words) => tester.getRect(
+      find.byWidgetPredicate(
+        (widget) => widget is MarkdownBody && widget.data == words,
+      ),
+    );
+    final first = said('The tests first.'), second = said('Built.');
+    Matcher points(double room) => moreOrLessEquals(room, epsilon: .01);
+    expect(first.top - message('Build it').bottom, points(14));
+    expect(second.top - first.bottom, points(12));
+    expect(message('Push it').top - second.bottom, points(22));
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('a link opens at the first tap, a long press selects', (
