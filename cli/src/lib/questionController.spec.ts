@@ -3009,11 +3009,11 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
     vi.useFakeTimers()
     vi.spyOn(console, 'log').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const onQuestion = vi.fn(), onQuestionGone = vi.fn(), waits = vi.fn(async () => {})
+    const onQuestion = vi.fn(), onDialog = vi.fn(), onQuestionGone = vi.fn(), waits = vi.fn(async () => {})
     const apply = vi.fn(async () => { if (state.keyed) state.keyed(); else state.pane = ''; return true })
     const records = { asking: () => state.asking, openCall: () => state.call, questionOpen: () => state.question === true }
     const watcher = new QuestionWatcher({ getSession: row, capture: async () => state.pane, hasDevice: () => true, ...records,
-      readPane: async (_session, pane) => inspect(pane), onQuestion, onQuestionGone })
+      readPane: async (_session, pane) => inspect(pane), onQuestion, onDialog, onQuestionGone })
     const controller = new AskQuestionController({ getSession: row, capture: async () => state.pane, acquireControl: () => () => {}, wait: waits, ...records,
       readQuestion: async (_session, pane) => inspect(pane).question, sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true),
       questionControlFor: () => ({ apply }), heldRequestId: (id, view) => watcher.heldRequestId(id, view),
@@ -3025,7 +3025,7 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
     }
     const nextTurn = () => { watcher.linger('session', 'turn'); watcher.start('session'); watcher.noteTurnStart('session') }
     watcher.start('session')
-    return { watcher, onQuestion, onQuestionGone, waits, apply, answer, nextTurn, ids: () => onQuestion.mock.calls.map((call) => call[1] as string),
+    return { watcher, onQuestion, onDialog, onQuestionGone, waits, apply, answer, nextTurn, ids: () => onQuestion.mock.calls.map((call) => call[1] as string),
       polls: (count = 1) => vi.advanceTimersByTimeAsync(POLL_MS * count) }
   }
   type State = Parameters<typeof daemon>[0]
@@ -3235,4 +3235,38 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       expect(new Set(t.ids()).size).toBe(2)
       t.watcher.stopAll()
     })
+
+  // A pane made shorter cuts the turn before's dialog at its top, and it may be that one still (#6154, #6172).
+  describe('the turn before\'s question, answered and still drawn, cut by its pane', () => {
+    const WHOLE = screen('question-4opt-2.1.337-60x27'), CUT = screen('question-4opt-2.1.337-60x20')
+    /** Told, answered as its turn ends, and drawn still. */
+    const answered = async () => {
+      const state: State = { pane: WHOLE, asking: FIRST, call: 'toolu_2', question: true }
+      const t = daemon(state)
+      await t.polls(2)
+      expect(await t.answer(t.ids()[0])).toEqual({ ok: true })
+      Object.assign(state, { pane: WHOLE, asking: NEXT, call: undefined, question: false })
+      return { state, t }
+    }
+
+    it.each([1, 2, 4])('and whole again, its words are not told anew; gone, both are let go: reads that find it cut: %i', async (reads) => {
+      const { state, t } = await answered()
+      t.nextTurn()
+      await t.polls()
+      state.pane = CUT
+      await t.polls(reads)
+      state.pane = WHOLE
+      await t.polls(3)
+      expect(t.ids()).toHaveLength(1)
+      // It leaves, with what was told of it cut, and the same words drawn again are another asking.
+      state.pane = ''
+      await t.polls(2)
+      expect(t.onQuestionGone.mock.calls).toEqual([...t.ids(), ...t.onDialog.mock.calls.map(([, id]) => id)].map((id) => ['session', id]))
+      state.pane = WHOLE
+      await t.polls(2)
+      expect(t.ids()).toHaveLength(2)
+      expect(new Set([...t.ids(), ...t.onDialog.mock.calls.map(([, id]) => id)]).size).toBe(2 + t.onDialog.mock.calls.length)
+      t.watcher.stopAll()
+    })
+  })
 })
