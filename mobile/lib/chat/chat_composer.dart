@@ -158,12 +158,12 @@ class _ChatComposerState extends State<ChatComposer> {
   }
 
   /// [sent] leaves the box. Answered late, the box may hold what was typed since: what follows [sent] stays, the caret at
-  /// its place in it, and a text that begins with anything else is left as it is.
+  /// its place in it, and a text that begins with anything else is left as it is ([sentIn]).
   void _take(String sent) {
-    final typed = _text.text;
-    if (!typed.startsWith(sent)) return;
-    final rest = typed.substring(sent.length).trimLeft();
-    final caret = _text.selection.extentOffset - (typed.length - rest.length);
+    final at = sentIn(_text.text, sent);
+    if (at == null) return;
+    final rest = _text.text.substring(at.end);
+    final caret = _text.selection.extentOffset - at.end;
     _text.value = TextEditingValue(
       text: rest,
       selection: TextSelection.collapsed(offset: caret.clamp(0, rest.length)),
