@@ -78,7 +78,7 @@ export class MachineListCache {
   private lastWrittenAt = 0
   private readonly listeners = new Set<(body: Record<string, unknown> | null) => void>()
   private readonly dialListeners = new Set<() => void>()
-  private readonly onlineListeners = new Set<(machineId: string) => void>()
+  private readonly onlineListeners = new Set<(machineId: string, was: FleetMachine['state']) => void>()
   /** The rows with `dial`, as last told: a list that says the same again tells nobody. */
   private dialSet = ''
   /** The read in flight, which every refresh meanwhile shares. */
@@ -122,9 +122,9 @@ export class MachineListCache {
     return () => { this.dialListeners.delete(listener) }
   }
 
-  /** Be told of a machine the live list shows come up (any state but `ready`, then `ready`). A read never tells it:
-   *  a REST snapshot is no edge. Returns the unsubscribe. */
-  onOnline(listener: (machineId: string) => void): () => void {
+  /** Be told of a machine the live list shows come up (any state but `ready`, then `ready`), and the state it had. A read
+   *  never tells it: a REST snapshot is no edge. Returns the unsubscribe. */
+  onOnline(listener: (machineId: string, was: FleetMachine['state']) => void): () => void {
     this.onlineListeners.add(listener)
     return () => { this.onlineListeners.delete(listener) }
   }
@@ -273,7 +273,7 @@ export class MachineListCache {
   applyLive(rows: Array<{ machineId?: unknown; online?: unknown; dial?: unknown }>): boolean {
     let changed = false
     let unknown = false
-    const cameOnline: string[] = []
+    const cameOnline: Array<[string, FleetMachine['state']]> = []
     for (const r of rows) {
       const id = typeof r.machineId === 'string' ? r.machineId : ''
       if (!id) continue
@@ -281,9 +281,9 @@ export class MachineListCache {
       if (!row) { unknown = true; continue }
       const next = r.online === true ? 'ready' : 'offline'
       if (row.state !== next) {
+        if (next === 'ready') cameOnline.push([id, row.state])
         row.state = next
         changed = true
-        if (next === 'ready') cameOnline.push(id)
       }
       // A read in flight may have begun before that dial came, and would undo it: read again after it (#5597). Whatever the
       // row says: it may never have heard that the dial was out.
@@ -292,9 +292,9 @@ export class MachineListCache {
       else if (r.dial === false) delete row.dial
     }
     this.tellDial()
-    for (const id of cameOnline) {
+    for (const [id, was] of cameOnline) {
       for (const listener of this.onlineListeners) {
-        try { listener(id) } catch { /* a listener's failure is its own */ }
+        try { listener(id, was) } catch { /* a listener's failure is its own */ }
       }
     }
     // A machine nobody has heard of means the account gained one since the last read. Go and find out

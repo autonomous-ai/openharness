@@ -173,7 +173,8 @@ export function startFleet(core: CoreApi, deps: FleetDeps): { fleet: Fleet; rout
   const refreshMachineList = (): void => { void deps.machines.refresh({ maxAgeMs: MACHINE_LIST_MAX_AGE_MS }) }
   // Read at the start and every 5 minutes only while a dial is greeted here (#5597, Q6): a devices process woken for the
   // notices of a computer with no dial has the list from machines.json (the cache loads it) and then live on its lane,
-  // and reads it only when the list is shown stale (readList). So it holds no timer either.
+  // and reads it only when the list is shown stale (readList) or a machine comes back on the lane (below). So it holds no
+  // timer either.
   let dials = deps.dials()
   let machineListTimer: NodeJS.Timeout | null = null
   const followDials = (): void => {
@@ -191,6 +192,9 @@ export function startFleet(core: CoreApi, deps: FleetDeps): { fleet: Fleet; rout
   const stopNotices = core.account.onNotice((notice) => {
     if (notice.type === 'machines_changed' && notice.reason !== 'harness_shares') void deps.machines.refresh({ maxAgeMs: 0 })
   })
+  // The relay dials no machine the list shows offline, so a list that shows it back is what reaches it (#6094). Not one
+  // whose state was not known: the lane's first word after a start is of every machine, and a woken process reads none.
+  const stopOnline = deps.machines.onOnline((_machineId, was) => { if (was === 'offline') void deps.machines.refresh({ maxAgeMs: 0 }) })
 
   const peers = new MachinePeerStore()
   const link = new DeviceLink({
@@ -301,6 +305,7 @@ export function startFleet(core: CoreApi, deps: FleetDeps): { fleet: Fleet; rout
     stop: () => {
       if (machineListTimer) clearInterval(machineListTimer)
       stopNotices()
+      stopOnline()
       link.stop()
     },
   }
