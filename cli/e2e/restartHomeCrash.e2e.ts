@@ -159,10 +159,10 @@ describe('a restart into another home whose core stops in between', () => {
     IsolatedDaemon.killGroup(master)
   }
 
-  /** Home `b` on the list again: the start since [from] took it off, as no agent was left on it (#5896), and a restart into a
-   *  home off the list is refused before its receipt is read. */
+  /** Home `b` on the list, once the start since [from] is done with it: it took the folder off, or left it there for the
+   *  harness whose record still named it (#5896). A restart into a home off the list is refused before its receipt is read. */
   const linkedAgain = async (m: Moving, from: number): Promise<void> => {
-    await until('the start to take the folder off the list', () => m.d.log().slice(from).includes("folder of the person's · off the list"), 30_000, 50)
+    await until('the start to be done with the folder', () => /folder of the person's · (off|still on) the list/.test(m.d.log().slice(from)), 30_000, 50)
     await linkHome(await connect(m.d), m.engine, m.b.home)
   }
 
