@@ -18,12 +18,15 @@ import 'package:harness_mobile/phone/agents_page.dart';
 import 'package:harness_mobile/phone/phone_search_controller.dart';
 import 'package:harness_mobile/phone/phone_search_results.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/shared/theme/color_palette.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/terminal/terminal_look.dart';
+import 'package:harness_mobile/terminal/terminal_theme_store.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
 import 'account_fixture.dart';
 import 'accounts_list_fixture.dart' show accountJson, windowJson;
+import 'chat/chat_fixture.dart' show lookApp, lookStore, themeLight;
 import 'phone_edge/edge_fixture.dart';
 import 'voice_fakes.dart';
 
@@ -1255,12 +1258,16 @@ void main() {
     await chatViewStore.setShowsChat('m', 'b', false);
   });
 
-  testWidgets("over a chat it has the chat's look, over the terminal the "
-      "terminal's", (tester) async {
+  testWidgets("in a light app it is on the chat's ground over a chat, on the "
+      "terminal's over the terminal, whatever scheme that has", (tester) async {
+    // A white ground, which no palette of the app has.
+    terminalThemeStore.value = TerminalThemeChoice.light;
+    addTearDown(() => terminalThemeStore.value = TerminalThemeChoice.fallback);
     final page = _Page(tester);
     await page.open(choiceState);
     await tester.pumpWidget(
-      phoneApp(
+      lookApp(
+        lookStore(themeLight),
         TerminalLook(
           child: TerminalPage(
             notifier: page.app,
@@ -1274,7 +1281,10 @@ void main() {
     for (final chat in [true, false]) {
       await chatViewStore.setShowsChat('m', 'b', chat);
       await frames(tester);
-      expect(TerminalLook.on(tester.element(find.byKey(_card))), !chat);
+      expect(
+        tester.widget<ColoredBox>(find.byKey(_card)).color,
+        (chat ? HarnessPalette.paper : HarnessPalette.graphite).background,
+      );
     }
     await page.close();
   });
