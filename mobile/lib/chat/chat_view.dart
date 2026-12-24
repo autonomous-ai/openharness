@@ -557,7 +557,7 @@ MarkdownStyleSheet _markdownStyle(BuildContext context, TextStyle body) {
   );
 }
 
-/// One tool the agent ran: its name and what it was given, on one line.
+/// One tool the agent ran, on one line: what the agent says of it, else its name and what it was given.
 class _ToolLine extends StatelessWidget {
   const _ToolLine({super.key, required this.item});
 
@@ -568,6 +568,7 @@ class _ToolLine extends StatelessWidget {
     final color = item.toolError
         ? AppPalette.dangerFill
         : AppPalette.textSecondary;
+    final says = item.input?.says;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
@@ -591,24 +592,27 @@ class _ToolLine extends StatelessWidget {
                   ),
           ),
           const SizedBox(width: AppSpace.s),
-          Text(
-            item.tool ?? 'Tool',
-            style: AppType.label(
-              color: AppPalette.textPrimary,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          if (item.text.isNotEmpty) ...[
-            const SizedBox(width: AppSpace.s),
-            Expanded(
-              child: Text(
-                item.text,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppType.monoMeta(color: color),
+          if (says == null)
+            Text(
+              item.tool ?? 'Tool',
+              style: AppType.label(
+                color: AppPalette.textPrimary,
+                fontWeight: FontWeight.w600,
               ),
             ),
-          ],
+          if (says == null && item.text.isNotEmpty)
+            const SizedBox(width: AppSpace.s),
+          if (says != null || item.text.isNotEmpty)
+            Expanded(
+              child: Text(
+                says ?? item.text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: says == null
+                    ? AppType.monoMeta(color: color)
+                    : AppType.caption(color: color),
+              ),
+            ),
         ],
       ),
     );

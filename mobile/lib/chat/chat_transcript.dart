@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import 'tool_input.dart';
+
 /// One row of an agent's conversation as chat (`chat/chat_view.dart`).
 enum ChatRole { user, assistant, tool }
 
@@ -13,13 +15,20 @@ class ChatItem {
       toolId = null,
       tool = null;
 
-  ChatItem.tool({required this.toolId, required this.tool, required this.text})
-    : role = ChatRole.tool;
+  ChatItem.tool({
+    required this.toolId,
+    required this.tool,
+    required ToolInput this.input,
+  }) : role = ChatRole.tool,
+       text = input.line;
 
   final ChatRole role;
 
-  /// The words: what was asked, what was answered, or what a tool was given (its command, its file).
+  /// The words: what was asked, what was answered, or what a tool was given (its command, its file), in a line.
   String text;
+
+  /// What a tool was given; null for a message.
+  ToolInput? input;
 
   /// What the agent says on the way rather than as its answer (Codex's commentary): drawn quieter.
   bool commentary = false;
@@ -47,6 +56,7 @@ class ChatItem {
   /// This row, kept as [read] is read of it again: what the page says of it. Heard live, a tool's words come cut.
   void _takeOver(ChatItem read) {
     text = read.text;
+    input = read.input;
     commentary = read.commentary;
     toolDone = read.toolDone;
     toolError = read.toolError;
@@ -544,13 +554,14 @@ class ChatConversation extends ChangeNotifier {
         }
       case 'tool_start':
         final id = payload['id'];
+        final tool = payload['tool'] is String
+            ? payload['tool'] as String
+            : 'Tool';
         items.add(
           ChatItem.tool(
             toolId: id is String ? id : null,
-            tool: payload['tool'] is String
-                ? payload['tool'] as String
-                : 'Tool',
-            text: toolInputSummary(payload['input']),
+            tool: tool,
+            input: readToolInput(tool, payload['input'], live: live),
           ).._owed = live,
         );
       case 'tool_end':
@@ -644,36 +655,6 @@ class ChatConversation extends ChangeNotifier {
     _disposed = true;
     super.dispose();
   }
-}
-
-/// What a tool was given, in a line: the command, the file, the search — whichever it has.
-String toolInputSummary(Object? input) {
-  String cut(String s) {
-    final line = s.trim().split('\n').first;
-    return line.length > 160 ? '${line.substring(0, 159)}…' : line;
-  }
-
-  if (input is String) return cut(input);
-  if (input is! Map) return '';
-  for (final key in const [
-    'command',
-    'cmd',
-    'file_path',
-    'path',
-    'pattern',
-    'query',
-    'url',
-    'description',
-    'prompt',
-  ]) {
-    final value = input[key];
-    if (value is String && value.trim().isNotEmpty) return cut(value);
-    if (value is List && value.isNotEmpty) return cut(value.join(' '));
-  }
-  for (final value in input.values) {
-    if (value is String && value.trim().isNotEmpty) return cut(value);
-  }
-  return '';
 }
 
 /// The conversations open as chat, one per agent and session, at most [maxOpen]: the one least
