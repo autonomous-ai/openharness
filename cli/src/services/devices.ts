@@ -106,6 +106,7 @@ import { createVscodeExtensionSetup } from '../cable/vscodeExtensionSetup.js'
 import { noticeSummary } from '../cable/dialText.js'
 import { Needs, questionRowId, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_LINE, STOPPED_ROW_ID, type ChoicePick, type MenuPick, type NeedRow } from '../cable/needs.js'
 import { NEEDS_FILE, NeedsFile } from '../cable/needsFile.js'
+import { DIAL_RANG_FILE, DialRangFile } from '../cable/dialRangFile.js'
 import { paneAgent, PaneDelivery } from '../cable/paneDelivery.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
 import { NoticeReminder, type RemindNo } from '../cable/noticeReminder.js'
@@ -1741,7 +1742,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const paneDelivery = new PaneDelivery({ turns: core.turns, uuid: randomUUID, after: timerIn('dial'), log })
   /** The name a pane's sentences give its agent: the one the dial lists it by (services/fleetRouter.ts `localAgents`). */
   const paneName = (own: AgentView): string => maskSecrets(core.agents.displayName(own)).text
+  // Which Harness pane request rang on which dial, beside dial-needs.json, so a dial told before a restart gets the card
+  // back with no ring (#6157).
+  const rangFile = new DialRangFile({ file: join(core.dataDir, DIAL_RANG_FILE), after: timerIn('rang'), clock: Date.now, log })
+  rangFile.load()
   const cableHost = new DaemonCableHost({
+    rang: rangFile,
     // The cloud harnesses too, where the core offers them: tiles on the desk the dial walks like any other.
     sessions: () => [...core.agents.advertised(), ...core.agents.cloud?.() ?? []],
     scanLearnsApps: scanLearnsApps(apps.platform),
@@ -2812,7 +2818,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  the file kept waits 2 minutes for its row (needsFile.ts known), not from the start, which may be slow: before, with
    *  no dial of the account to read for, no outside source reads, so not every row could have come back. */
   const agentsKnown = (): void => {
-    if (attachRead && deps.agentsRead?.() !== false) needsFile.known()
+    if (attachRead && deps.agentsRead?.() !== false) {
+      needsFile.known()
+      rangFile.known()
+    }
   }
   const outsideKnown = (): void => {
     attachRead = true
@@ -5928,6 +5937,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // end would be logged now and again in the next start), and the file takes what was waiting and nothing after.
       part.call('notices', () => noticeFile.close())
       part.call('needs', () => needsFile.close())
+      part.call('rang', () => rangFile.close())
       // So too the counts: the stop's own detach and endings are not the person's.
       count((usage) => usage.stop())
       rung((rings) => rings.stop())
