@@ -12,6 +12,8 @@ import type { RegisteredSession } from './registry.js'
 // Claude Code paints the tab on screen on a background. The capture of two questions kept no colours, so it is painted here.
 const fixture = (name: string): string => readFileSync(join(__dirname, '__fixtures__', `question-${name}.txt`), 'utf8')
   .replace('←  ☐ Colors  ☐ Size', '← \u001b[48;5;153m ☐ Colors \u001b[49m ☐ Size')
+const form = (name: string): string =>
+  readFileSync(join(__dirname, '..', 'engines', 'claude', '__fixtures__', `ask-${name}-2.1.357-80x24.txt`), 'utf8')
 const CLOSED = '❯ \n  ⏸ plan mode on (shift+tab to cycle)'
 const PERMISSION = readFileSync(join(__dirname, '__fixtures__', 'permission-claude.txt'), 'utf8')
 /** The asking the question here is (#6153): with none known its id is another each time. */
@@ -70,6 +72,19 @@ describe('an answer taken (#6158)', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const r = rig(captures, 2)
     expect(await r.controller.answer(payload)).toEqual({ ok: true })
+    expect(r.keys).toEqual(keys)
+  })
+
+  // A form goes in by its review alone (#6153): its asking over before that says nothing of ours. Real screens of 2.1.357.
+  it.each([
+    ['goes on to its review', [form('second'), form('submit'), CLOSED], ['1', '1', '1'], { ok: true }],
+    ['is not taken when its question stays', [form('second')], ['1', '1'], { ok: false, error: 'ANSWER_FAILED', detail: 'The question did not take the answer.' }],
+  ])('of a form whose asking is over before its review %s', async (_what, after, keys, told) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const r = rig([form('first'), form('second'), ...after], 2)
+    expect(await r.controller.answer({ requestId: idOf(form('first')), sessionId: 's1',
+      answers: { 'Tea or coffee?': 'Tea', 'Milk or lemon?': 'Milk' } })).toEqual(told)
     expect(r.keys).toEqual(keys)
   })
 
