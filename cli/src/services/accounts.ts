@@ -25,7 +25,7 @@ import { daemonFetch } from '../lib/localTransport.js'
 import { createAskByLabel, stillOn } from '../accounts/askByLabel.js'
 import { accountOf, createChoices, homeHeard, type Choice } from '../accounts/choices.js'
 import { accountMachines, isLinked } from '../accounts/computers.js'
-import { createCodexUpdate } from '../accounts/codexUpdate.js'
+import { createCodexUpdate, type CodexUpdate } from '../accounts/codexUpdate.js'
 import { codexUpdateHost } from '../accounts/codexUpdateHost.js'
 import { createCodexUpdateSkip } from '../accounts/codexUpdateSkip.js'
 import { createCoreDoor, type CoreDoor, type UsageAsked } from '../accounts/coreDoor.js'
@@ -107,6 +107,8 @@ export interface AccountsDeps extends Pick<ExchangeDeps, 'machines' | 'linked' |
   switchAccounts(): Promise<boolean>
   /** Writes it to the account (accounts/setting.ts): null once written, else why not. */
   writeSwitchAccounts(enabled: boolean): Promise<string | null>
+  /** The update behind Skip (accounts/codexUpdate.ts): swapped in tests for one that runs no installer. */
+  codexUpdate: CodexUpdate
 }
 
 /** What is known of one account since the service started: who is signed in, and the last reading taken here of it. */
@@ -312,7 +314,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     asked: (agentId) => { updateSkip.asked(agentId) },
   })
   // Behind Skip, the program itself (#6109, part 2): one installer at a time, and one a restart left is picked up.
-  const codexUpdate = createCodexUpdate(codexUpdateHost({ dataDir: core.dataDir, env, log: (line) => { console.log(line) } }))
+  const codexUpdate = deps.codexUpdate ?? createCodexUpdate(codexUpdateHost({ dataDir: core.dataDir, env }))
   void codexUpdate.resumed()
   const updateSkip = createCodexUpdateSkip({ door, follow: (agentIds) => { updateQuestions.follow(agentIds) }, log: (line) => { console.log(line) },
     skipped: () => { void codexUpdate.skipped() } })

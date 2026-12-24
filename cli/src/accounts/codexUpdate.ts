@@ -87,12 +87,14 @@ export function installerOf(real: string, platform: NodeJS.Platform): Installer 
   return null
 }
 
-export function createCodexUpdate(deps: UpdateDeps): {
+export interface CodexUpdate {
   /** Skip took an update screen away here. */
   skipped(): Promise<void>
   /** At this service's start: an installer the last one left. */
   resumed(everyMs?: number): Promise<void>
-} {
+}
+
+export function createCodexUpdate(deps: UpdateDeps): CodexUpdate {
   const { log } = deps
   let busy = false
 

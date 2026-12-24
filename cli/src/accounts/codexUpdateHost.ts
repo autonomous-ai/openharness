@@ -29,10 +29,11 @@ const isEntry = (value: unknown): value is UpdateEntry => {
 }
 
 /** [env]: the environment agents here launch with, whose PATH finds their Codex. */
-export function codexUpdateHost({ dataDir, env, log, now = Date.now, platform = process.platform }: {
+export function codexUpdateHost({ dataDir, env, log = (line) => { console.log(line) }, now = Date.now, platform = process.platform }: {
   dataDir: string
   env(): Promise<NodeJS.ProcessEnv>
-  log(line: string): void
+  /** The daemon's log. */
+  log?: (line: string) => void
   now?: () => number
   platform?: NodeJS.Platform
 }): UpdateDeps {
