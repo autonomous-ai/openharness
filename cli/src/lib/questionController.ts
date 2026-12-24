@@ -1032,8 +1032,9 @@ export class QuestionWatcher {
   /** The dialog of the open card, when its command was known whole. */
   private readonly wholeDialog = new Map<string, string>()
   private misses = new Map<string, number>()  // sessionId → consecutive polls with no dialog
-  /** Watched sessions a hook said wait, with no dialog of this turn read since. */
-  private readonly told = new Set<string>()
+  /** Watched sessions known to wait with nothing told of it since: a hook said so, or, `true`, a read found an approval
+   *  that waits for its transcript (askingOf). */
+  private readonly told = new Map<string, boolean>()
   private readonly blocked = new Map<string, string>()
   /** sessionId → the dialog that was ALREADY on the pane when this turn began. */
   private readonly preTurn = new Map<string, string>()
@@ -1510,7 +1511,7 @@ export class QuestionWatcher {
    * no poll to tell, so nothing is kept for it.
    */
   awaitDialog(sessionId: string): void {
-    if (this.watching.has(sessionId)) this.told.add(sessionId)
+    if (this.watching.has(sessionId)) this.told.set(sessionId, false)
   }
 
   /**
@@ -1829,10 +1830,11 @@ export class QuestionWatcher {
       this.deps.onQuestionGone?.(sessionId, requestId)
       return
     }
+    const asked = this.told.get(sessionId)
     this.told.delete(sessionId)
     // A wait the engine's hook said, with no ask read on its screen: a wording no reader knows, a view scrolled over its
     // ask in a version that draws another line (#6144). Counted by engine alone, never a word of the screen.
-    console.log(`[question] wait said, no ask read · ${this.deps.getSession(sessionId)?.engine ?? 'unknown'} · ${++this.unreadWaits}`)
+    if (!asked) console.log(`[question] wait said, no ask read · ${this.deps.getSession(sessionId)?.engine ?? 'unknown'} · ${++this.unreadWaits}`)
     this.deps.onClear?.(sessionId)
   }
 
@@ -1978,7 +1980,7 @@ export class QuestionWatcher {
     // As the screen has it, as preTurn is read: a hook's words joined to it are gone with its turn (endTurn).
     if (onScreen?.kind === 'question') this.shown.set(sessionId, fingerprintOf(onScreen))
     // This turn's dialog is on screen: its close is told as a question's (onQuestionGone), not as clear.
-    const waits = this.told.delete(sessionId)
+    this.told.delete(sessionId)
     // The question announced, its dialog moved but not its words: the same question, under the same id. Pushed
     // again only when nothing was seen since a reset or an unconfirmed miss, as a new dialog would be.
     const held = this.heldRequestId(sessionId, view)
@@ -2001,10 +2003,9 @@ export class QuestionWatcher {
     }
     const asking = this.askingOf(sessionId, view)
     if (asking === undefined) {
-      // Not announced yet, it has no close to tell: the wait a hook said still ends as clear.
-      if (waits) this.told.add(sessionId)
-      // Nor was it a watch's first read of it: scrolled up over meanwhile, the line there is told by itself (dialogShown).
-      if (first) watch!.read = false
+      // Not announced yet, it has no close to tell: its wait ends as clear, and scrolled up over meanwhile it is told as
+      // that view, as a wait a hook said is (dialogShown).
+      this.told.set(sessionId, true)
       return
     }
     this.last.set(sessionId, fingerprint)
@@ -2047,7 +2048,7 @@ export class QuestionWatcher {
   private dialogShown(sessionId: string, dialog: PersonDialog, first = false): void {
     // Claude Code's view scrolled up over its ask (#6144). Over the question told, it still waits below the edge: told
     // once, and back at the bottom the same question, in silence. Over one not told, the line alone is no proof: it rings
-    // only once the engine's hook said it waits (awaitDialog), and is read again until then. At a watch's first read it
+    // only once its wait is known (awaitDialog, askingOf), and is read again until then. At a watch's first read it
     // is told from the line itself: a wait from before the daemon or the watch began had its hook said to no one here.
     if (dialog === 'scrolled') {
       const held = this.lastId.get(sessionId)
@@ -2058,10 +2059,13 @@ export class QuestionWatcher {
     // The wait a hook said is this dialog's: its close is told as a question's, not as clear.
     this.told.delete(sessionId)
     const fingerprint = `${DIALOG_SHOWN}${dialog}`
-    if (this.last.get(sessionId) === fingerprint) return
+    const last = this.last.get(sessionId)
+    if (last === fingerprint) return
     this.last.set(sessionId, fingerprint)
     const requestId = dialogRequestId(this.idKey.get(sessionId) ?? sessionId, dialog)
     const held = this.lastId.get(sessionId)
+    // Told already: its approval was drawn between, and waited for its transcript, so nothing else was told (askingOf).
+    if (held === requestId && last?.startsWith(UNATTACHED)) return
     if (held && held !== requestId) this.deps.onQuestionGone?.(sessionId, held)
     this.lastId.set(sessionId, requestId)
     // Nothing of a question it replaced stays: the turn's end reads this dialog, not that question's drawing (endTurn).
