@@ -1072,15 +1072,15 @@ export class SessionInputController {
     return delivery
   }
 
-  /**
-   * Until no answer or other caller holds the pane and no Stop's key goes in, for a write about to type there (#6176): woken
-   * as either ends, the agent is forgotten or the daemon stops. Whether the write goes on.
-   */
   /** A Stop's key goes in, which a person's write waits for; a teammate's is refused then, and its mailbox tries it again. */
   private underStop(state: InputState): boolean {
     return state.cancelling > 0 && !state.deliveryId?.startsWith('team:')
   }
 
+  /**
+   * Until no answer or other caller holds the pane and no Stop's key goes in, for a write about to type there (#6176): woken
+   * as either ends, the agent is forgotten or the daemon stops. Whether the write goes on.
+   */
   private async paneFree(state: InputState, current: () => boolean): Promise<boolean> {
     while ((state.controlLocked || this.underStop(state)) && current() && !this.stopping) {
       await new Promise<void>((resolve) => { state.wake = resolve })
@@ -2942,9 +2942,10 @@ export class SessionInputController {
       this.deps.onError(sessionId, words)
       return
     }
-    // Read right before the key, every engine: a question asked there took the message, and the key would answer it. A screen
-    // not read, captured or not, gets no key: looked at again, bounded, then not confirmed; but OpenClaw's, whose own read
-    // chose the blind Enters on a pane it could not read ([retryOpenclaw]) (#6176).
+    // Read right before the key, every engine: a question asked there took the message, and the key would answer it, as any
+    // other screen of the engine's own there would take it. A screen not read, captured or not, gets no key: looked at again,
+    // bounded, then not confirmed; but OpenClaw's, whose own read chose the blind Enters on a pane it could not read
+    // ([retryOpenclaw]) (#6176).
     const capture = await this.deps.capture?.(session.agentId)
     if (!this.awaited(sessionId, state)) return
     if (capture !== undefined) {
@@ -2957,7 +2958,8 @@ export class SessionInputController {
         } else this.failAmbiguousSubmission(sessionId, state)
         return
       }
-      if (screen && ASKED.has(screen.messageHold)) {
+      // Whatever it holds takes the box's place there, and the key would go to it: settled as over a composer, no key.
+      if (screen?.messageHold) {
         await this.overComposer(sessionId, session, state, capture, screen.messageHold)
         return
       }
