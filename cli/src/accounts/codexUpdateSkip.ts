@@ -352,7 +352,11 @@ export function createCodexUpdateSkip({ door, follow, log, skipped = () => {}, l
       }
     },
     asked,
-    ended: unfollow,
+    ended(agentId) {
+      // A turn ended: it is past the screen, in its launch too, and is read no more: that is its end.
+      end(agentId, keys.has(agentId) ? 'skipped' : 'past')
+      unfollow(agentId)
+    },
     caughtUp() {
       const ids = [...fresh]
       fresh.clear()

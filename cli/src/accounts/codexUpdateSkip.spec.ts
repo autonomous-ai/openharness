@@ -209,6 +209,16 @@ describe('a Codex Harness launched that stops at its update screen goes on by Sk
     expect(t.ends).toEqual(['[codex-update] start settled · 1 Codex · 1 skipped · 0 past · 0 left at the screen · 0 still unread · 0 ended'])
   })
 
+  it('gives a launch found at the start an end when its turn ends while its launch read lasts (Builder08)', async () => {
+    const t = setup({ a1: [IDLE] }, 60_000)
+    t.start('a1')
+    await t.settled()
+    t.skip.ended('a1')
+    for (let at = 0; at < 3 * 3_600_000; at += 60_000) { await t.settled(); vi.advanceTimersByTime(60_000) }
+    await t.settled()
+    expect(t.ends).toEqual(['[codex-update] start settled · 1 Codex · 0 skipped · 1 past · 0 left at the screen · 0 still unread · 0 ended'])
+  })
+
   it('counts one at the start that stops running before its end as ended, and one whose keys are used up as left at the screen', async () => {
     const t = setup({ a1: [HELD], a2: [UPDATE] })
     t.start('a1', OLD)
