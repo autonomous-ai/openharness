@@ -19,7 +19,8 @@ describe('asynchronous question evidence', () => {
     const question = { kind: 'question' as const, question: 'Drink?', multi: false, typeRow: null,
       rows: [{ number: '1', label: 'Tea', checked: false }, { number: '2', label: 'Coffee', checked: false }] }
     const payload = { agentId: 'agent', answers: { 'Drink?': 'Coffee' }, expectedQuestions: [{ key: 'Drink?', q: 'Drink?', options: ['Tea', 'Coffee'], multi: false }] }
-    const readQuestion = vi.fn(async (): Promise<PaneView> => question).mockResolvedValueOnce(question).mockResolvedValueOnce(null)
+    // Gone after its answer, and still gone at the next read: answered (#6158).
+    const readQuestion = vi.fn(async (): Promise<PaneView> => null).mockResolvedValueOnce(question)
     const controller = new AskQuestionController({ getSession: () => current, questionControlFor, readQuestion, sendKey, sendText,
       acquireControl: () => release, capture: async () => {
         expect(questionControlFor).toHaveBeenCalledOnce()

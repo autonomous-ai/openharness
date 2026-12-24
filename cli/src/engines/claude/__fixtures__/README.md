@@ -208,6 +208,47 @@ AskUserQuestion call. No account, no network. The stub's scenarios:
 line on screen over them (60 × 12, `real4`, Down pressed three times), so no capture shows a question over a list whose
 first option is cut. 2.1.339 names its free-text row `Type something else`; earlier versions `Type something.`
 
+## Question dialogs since 2.1.339 (#6158)
+
+Each `ask-*-2.1.357-*` file is the dialog as 2.1.357 draws it, and 2.1.358 the same. 2.1.339 draws it too, its footer in
+capitals (`Enter to select · Esc to cancel`). Right under the dialog's one rule stands a bold `Ask`: then ` · ` and the
+header where the call asks one question, or one tab for each question and `Submit`. The open tab is reversed, and nothing
+else tells it; an answered one ends in ` ✔`. The bar is never cut: a full line wraps, and `Submit` can stand alone on the
+last. One question that takes several answers has no tabs, only an unnumbered `Submit` row under its options. A narrow
+pane drops `↑/↓ to navigate` from the footer first (60 columns), then `←/→ to switch` (43).
+
+Source: the real Claude Code binary under a stand-in model and an isolated daemon in a Linux container (arm64), no
+network, by `tmux capture-pane -e -p -J` in 256 colours; `COLORTERM=truecolor` changed nothing inside tmux. Each file is
+cut to start at the dialog's rule.
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| ask-one-2.1.357-80x24.txt, ask-one-2.1.357-43x24.txt | 80 × 24, 43 × 24 | one question |
+| ask-many-2.1.357-80x24.txt, ask-many-2.1.357-43x24.txt | 80 × 24, 43 × 24 | one question that takes several answers |
+| ask-many-on-submit-2.1.357-80x24.txt, ask-many-on-submit-2.1.357-43x24.txt | 80 × 24, 43 × 24 | the same with one ticked, the cursor on its `Submit` row |
+| ask-first-2.1.357-80x24.txt, ask-first-2.1.339-80x24.txt, ask-first-2.1.339-43x24.txt | 80 × 24, 43 × 24 | two questions, the first open, nothing answered |
+| ask-second-2.1.357-80x24.txt, ask-second-2.1.357-60x24.txt, ask-second-light-2.1.357-80x24.txt | 80 × 24, 60 × 24 | the second open, the first answered; `light`: the light theme |
+| ask-first-again-2.1.357-80x24.txt | 80 × 24 | back on the first after its answer, its option drawn `1. Tea ✔` |
+| ask-submit-2.1.357-80x24.txt, ask-submit-2.1.357-60x24.txt, ask-submit-2.1.357-43x24.txt, ask-submit-light-2.1.357-80x24.txt, ask-submit-2.1.339-80x24.txt, ask-submit-2.1.339-43x24.txt | 80 × 24, 60 × 24, 43 × 24 | the Submit tab, both answered |
+| ask-three-second-2.1.357-80x24.txt | 80 × 24 | three questions, the second open |
+| ask-four-first-2.1.357-43x24.txt, ask-four-second-2.1.357-43x24.txt, ask-four-third-2.1.357-43x24.txt, ask-four-fourth-2.1.357-43x24.txt | 43 × 24 | four questions, each open in turn, the bar on two or three lines |
+| ask-four-submit-2.1.357-43x24.txt | 43 × 24 | their Submit tab, the bar on three lines |
+
+### Their Submit tab before 2.1.339
+
+The last step of a call with several questions, or with one that takes several answers, under the older bar
+`←  ☒ Drink  ☒ With  ✔ Submit  →`: the open tab filled, a bold `Review your answers`, each question with its answer, and
+two rows, with nothing under them. Up to 2.1.326 `Ready to submit your answers?` stands over the rows; 2.1.327 dropped it,
+and 2.1.337 draws the same. The same source and cut as above.
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| ask-submit-2.1.326-80x24.txt | 80 × 24 | two questions, both answered, with `Ready to submit your answers?` |
+| ask-submit-2.1.327-80x24.txt | 80 × 24 | the same without that line |
+| ask-submit-2.1.337-80x24.txt, ask-submit-2.1.337-60x24.txt, ask-submit-2.1.337-43x24.txt | 80 × 24, 60 × 24, 43 × 24 | the same |
+| ask-many-submit-2.1.337-80x24.txt, ask-many-submit-2.1.337-60x24.txt, ask-many-submit-2.1.337-43x24.txt | 80 × 24, 60 × 24, 43 × 24 | one question that takes several answers, one ticked |
+| ask-first-2.1.337-80x24.txt | 80 × 24 | two questions, the first open, nothing answered |
+
 ## Other captures
 
 | File | Claude Code | Columns × rows | Shows | From |
@@ -448,3 +489,33 @@ on `48;2;50;50;50` dark and `38;2;0;0;0` on `48;2;240;240;240` light.
 
 Real captures (`tmux capture-pane -e`) of Claude Code in a container, in `/tmp/work` on a stand-in model, with no account. Only the
 monitor's task id is written over, with one of the same length.
+## A question with boxes to tick, asked alone (#6158)
+
+Real captures of Claude Code 2.1.339, 2.1.357 and 2.1.358 (the official Linux arm64 builds) in a Linux container with no network,
+beside a Harness daemon, with a stand-in Messages API that asks one `AskUserQuestion` with `multiSelect: true` (made-up
+choices Apple, Pear, Plum). tmux 3.4, `TERM=tmux-256color`, no `COLORTERM`; the pane resized before the ask. Format: `tmux
+capture-pane -e -p -J -S -100`. Nothing was edited; the work folder is a throwaway one under `/tmp`.
+
+| File | Shows | Reached by |
+|---|---|---|
+| `ticks-asked-2.1.357-80x24.txt` | the question, no tab bar (`Ask · Fruits`), its unnumbered `Submit` row under the choices | the ask |
+| `ticks-at-submit-2.1.357-80x24.txt` | Apple ticked, the cursor on `Submit`, `enter to confirm` | `1`, then Tab |
+| `ticks-at-submit-2.1.358-80x24.txt` | the same on 2.1.358 | `1`, then Tab |
+| `ticks-at-submit-2.1.339-80x24.txt` | the same on 2.1.339, its footer `Enter to confirm` | `1`, then Tab |
+| `ticks-at-submit-2.1.357-60x24.txt` | the same at 60 columns | `1`, then Tab |
+| `ticks-at-submit-light-2.1.357-80x24.txt` | the same in the light theme | `1`, then Tab |
+| `ticks-typed-at-submit-2.1.357-80x24.txt` | words of one's own in the free-text row's place, `4. [✔] Mango and kiwi`, the cursor on `Submit` | `4`, the words, Enter, then Tab |
+| `ticks-two-at-submit-2.1.357-80x24.txt` | Apple and Plum ticked, the cursor on `Submit` | `1`, `3`, then Tab |
+
+## A Submit tab with a question unanswered (#6158)
+
+Real captures of Claude Code 2.1.337, 2.1.339 and 2.1.357, taken as the captures above: two questions in one
+`AskUserQuestion` (made-up Drink and With), the Submit tab reached in the terminal with a question left unanswered.
+
+| File | Shows | Reached by |
+|---|---|---|
+| `gap-asked-2.1.357-80x24.txt` | the first question, its tab open | the ask |
+| `gap-at-submit-2.1.357-80x24.txt` | Submit open, `Drink ✔` and `With` with no ` ✔`, `With: Not answered` | Enter on `Tea`, then → |
+| `gap-none-at-submit-2.1.357-80x24.txt` | Submit open, both tabs with no ` ✔` | → twice |
+| `gap-at-submit-2.1.339-80x24.txt` | the first gap on 2.1.339 | Enter on `Tea`, then → |
+| `gap-at-submit-2.1.337-80x24.txt` | `☒ Drink  ☐ With`, `⚠ Some questions are unanswered` | Enter on `Tea`, then → |
