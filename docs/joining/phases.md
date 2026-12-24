@@ -227,9 +227,10 @@ The leader decides which items go in a batch and which alone (Batch pull request
   minutes at most, and closes earlier once it is clear that the last item will not make it. One exception: when the
   release is for one item (something broken for people now), the batch waits for it.
 - **Closed.** The keeper merges `main` in last, and the leader names one SHA in a signed comment on each item's issue,
-  `Batch <name> closed at <SHA>`, with the items and the components the batch changes, and rings `pm` with one of their
-  links. Nothing goes in after it. Until the batch merges or its leader calls it off, the PM merges no other pull
-  request into `main` that changes one of those components (pm.md).
+  `Batch <name> closed at <SHA>`, with the items and the batch branch, and rings `pm` with one of their links. Nothing
+  goes in after it. Until the batch merges or its leader calls it off, the PM merges no other pull request into `main`
+  that changes a file the batch changes (pm.md); the rest go on, as `make merge-pr` asks a branch to take `main` again
+  only for files both changed.
 - **Checked once, at that SHA,** all at the same time, by the keeper's testers: the local gates
   (`scripts/local-checks.py --run`), one core review of the whole batch when a core file changed, and the checks PR CI
   does not run that its items name. Nothing heavy runs beside the local gates on that machine.
@@ -241,8 +242,9 @@ The leader decides which items go in a batch and which alone (Batch pull request
   receipts, the release lines, the known limits, and `Closes #<n>` for each item it finishes. No push after that but to
   fix a red CI job: the fix lands on the item's `review/<issue number>` and comes in by a merge commit, its receipts in
   the body before that push.
-- **A red CI job** is read before anything runs again (phase 5): only a recorded flaky test is rerun.
-- **Ready to merge.** When phase 6 holds for the batch pull request, the keeper tells the leader, which labels it
-  `ready-to-merge`; the PM merges it in its batch.
+- **CI is the keeper's,** as phase 5 says: it waits for each run of the batch's head with `gh run watch` as a background
+  command and acts on its end at once, never leaving a red run for the PM's merge batch to find. Red: read the log
+  before anything runs again; only a recorded flaky test is rerun, and the fix goes as above. Green, with phase 6
+  holding for the batch pull request: tell the leader, which labels it `ready-to-merge`; the PM merges it in its batch.
 - **After the merge** the leader closes what GitHub did not close, each builder removes its item's worktrees, its branch
   and `review/<issue number>`, and the keeper the batch branch.
