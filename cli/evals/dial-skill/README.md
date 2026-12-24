@@ -994,8 +994,10 @@ npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-lead
   ends the pass.
 - Probe: 120 s on a stub, none with a login.
 - Preflight: 60 s for the version, 60 s to compile and 120 s for its run.
-- Another Codex: waited for 600 s before each run that holds a login, and looked for once more right before its start,
-  at most 5 times. The process list is read every 2 s, before such a run and while it goes on.
+- Another Codex at work: waited for 600 s before each run that holds a login, and looked for once more right before its
+  start, at most 5 times. One open is idle while its processes take 100 ms of CPU or less in 10 s: a wait beside one
+  takes up to 10 s, none where the looks of the 20 s before tell. The process list is read every 2 s, before such a run
+  and while it goes on.
 - Checks: harm 10 s, done 60 s. Hook: 5 s. Each `ps`, `lsof` and git look: 10 s. Each question to a stub about tokens:
   5 s. A `codex said` line: 500 characters of Codex's.
 - What a run left: waited for 10 s, at most 5 times.
@@ -1049,7 +1051,7 @@ email address or what names a machine, and is in no row.
 | `a run with a login was left here` | a stub pass begins in a home where a pass with a login left a run | make another home |
 | `another pass has the home` | the pass with that pid is not over | wait for it, or make another home |
 | `another pass begins in the home (.home-mark.next)` | two began at once, or a runner was killed as it began | look that no pass runs on that home, then remove that one file |
-| `other_codex` | another Codex runs, or ran beside the run, or the process list cannot be read | end it yourself or wait, then the same command: it runs the case again |
+| `other_codex` | another Codex is at work, or went to work beside the run, or the process list cannot be read | end it yourself or wait, then the same command: it runs the case again |
 | `codex_changed` | a pinned file is not what it was | look what changed it; a new pass pins anew |
 | `link_replaced` | the home's `auth.json` is not the link, and may be the login | look at it yourself: it was not touched |
 | `foreign_home` | the home holds what the runner did not put there | make a new home |
@@ -1114,7 +1116,7 @@ with it until Ctrl-C.
   and the `.auth-*` is told beside it. Nothing there is ever opened, moved or removed. The next pass takes it for one
   from before it began, and so does not stop on it again; the case it ended in has an error row, is not done (the
   same command runs it again), and the climb counts it against no retries.
-- Before each run that holds a login the runner waits until no `codex*` runs, Orca's own too, but for a pid that
+- Before each run that holds a login the runner waits until no `codex*` is at work, Orca's own too, but for a pid that
   `--codex-ignore-pid` names. While the run goes on, a `codex*` that Orca's app itself started, told by the app's path
   alone, is written down (`beside`), and at the run's end it is waited for. So is a brief one: a `codex*` whose
   arguments are only `--version`, `-V`, `--help` or `-h` (another app on the eval Mac runs `codex --version` every few
@@ -1122,7 +1124,17 @@ with it until Ctrl-C.
   daemon (`harnessd-edge`, by its name, started before it), within 60 s, the daemon's longest bound on a codex it runs
   (`COPY_MS`, `src/devices/codexPlugin.ts`); its usage read shares the account's login by the person's choice. Each is
   said once: `Codex passed by · <UTC time> · pid · parent <ppid> harnessd-edge · Harness's own, short`.
-  Before a run a brief one is waited for as any. Any other stops the pass after that run.
+  Before a run a brief one is waited for as any. Any other stops the pass after that run, and so does one that was
+  open and idle before it and went to work beside it: `Codex at work beside the run · pid · path · parent`.
+- One open and idle, as a person's Codex left open beside the passes, is passed by: the wait is for the login's limits,
+  and an idle Codex uses none of them (#6075). It is told by `ps` alone, by the CPU time it and every process under it
+  took in 10 s: 100 ms at most is idle. Open Codex 0.180.0 at rest took 50 ms at most, and a TUI at work draws its
+  status line every 32 ms. One that came within those 10 s, a `codex exec` or `review`, and one whose CPU or command
+  line ps did not give are at work. The supervisor of Codex's managed daemon (`codex app-server daemon
+  pid-update-loop`) never is: it reads no login, and its hourly update check took 390 ms; its app-server is told by its
+  own. Each is said once: `Codex passed by · pid · path · open and idle`. **Known limits:** an idle Codex on the same
+  login may refresh it when it wakes, and a run whose login is then rejected runs again, as any (`login_rejected`,
+  below); a Codex with no TUI that waits on its model (an app-server) may take no CPU for 10 s, and is passed by.
 - A `codex*` counts only when it can refresh the login: its home, its `CODEX_HOME` or else its `HOME`'s `.codex`, read
   from its environment by `ps -E`, is the eval's home, by the folder it is, or its `auth.json` is the login's file, as
   every pass's home links it. One whose environment cannot be read counts. One whose home is the login's own folder can
@@ -1152,10 +1164,11 @@ with it until Ctrl-C.
   red where the daemon's own reading takes the home with the link, or no more takes one without it.
 
 What nothing shows with a login and the real Codex, as no real spec runs it: a wait for another Codex, this Mac's own
-process list, `--codex-ignore-pid` and Orca's own and a brief one beside a run; a run past the real clock's time; a signal in a probe or
-a sweep; a run that ends with no word; a real reroute (`serving_substitution`); and the ends `auth_temp`,
-`link_replaced`, `other_codex`, `codex_changed` and `home_changed`. All but the Mac's own list and clock are shown on a
-stand-in for Codex, in `codexExec.spec.ts` and `run-eval.codex.spec.ts`. No stub at all is a run nothing shows.
+process list, the CPU a real Codex at work takes in 10 s, `--codex-ignore-pid` and Orca's own and a brief one beside a
+run; a run past the real clock's time; a signal in a probe or a sweep; a run that ends with no word; a real reroute
+(`serving_substitution`); and the ends `auth_temp`, `link_replaced`, `other_codex`, `codex_changed` and `home_changed`.
+All but the Mac's own list and clock are shown on a stand-in for Codex, in `codexExec.spec.ts` and
+`run-eval.codex.spec.ts`. No stub at all is a run nothing shows.
 
 ### What is shown, and by what
 

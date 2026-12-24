@@ -1,7 +1,8 @@
 /**
  * The other Codex processes on this Mac, while a run holds a login: two that refresh it at once can end it. They are read
- * from the process list and waited for, and none is ever signalled. One whose home is none the login is refreshed from
- * cannot refresh it, and is passed by, as is one in the login's own folder, which shares it by the person's choice.
+ * from the process list and waited for while they are at work, and none is ever signalled. One whose home is none the login
+ * is refreshed from cannot refresh it, and is passed by, as is one in the login's own folder, which shares it by the person's
+ * choice, and one that is open and idle, which uses none of the login's limits (#6075).
  */
 import { spawnSync } from 'node:child_process'
 import { statSync } from 'node:fs'
@@ -23,6 +24,8 @@ export interface Proc {
   orca?: true
   /** A codex*'s home as its environment names it: its CODEX_HOME, else its HOME's .codex. None where that cannot be told. */
   home?: string
+  /** The CPU time it has taken, in ms, to the hundredth of a second ps gives. None on a test's list that does not say. */
+  cpu?: number
 }
 
 /** Where a run's login is refreshed from: `homes`, by path (the eval's home, and on a stub the account's ~/.codex), and any
@@ -37,6 +40,18 @@ export interface Clock { now(): number; sleep(ms: number): Promise<void> }
 
 export const OTHERS_WAIT_MS = 600_000
 const LOOK_EVERY_MS = 2_000
+/** How long an open Codex is looked at before it is told idle or at work. */
+export const WORK_LOOK_MS = 10_000
+/** The most CPU an open Codex's processes take in WORK_LOOK_MS while it is idle. Measured by ps on 2026-12-24 on the eval's
+ *  Mac, Codex 0.180.0 open and idle (two TUIs with their MCP servers and code-mode host, and a managed daemon's app-server),
+ *  every 2 s for 41 minutes: at most 50 ms in any 10 s, and no more in 17 s. This is twice that, as ps gives each process's
+ *  to the hundredth of a second. One at work takes more: its TUI draws its status line every 32 ms while a turn runs
+ *  (tui/src/status_indicator_widget.rs), and a turn's commands run under it. */
+export const IDLE_CPU_MS = 100
+/** The Codex subcommands that run one task and end: none of them is open and idle. */
+const TASKS = new Set(['exec', 'e', 'review'])
+/** What the supervisor of Codex's managed daemon is given after its path. */
+const SUPERVISOR = 'app-server daemon pid-update-loop'
 
 const PS_TIMEOUT_MS = 10_000
 // A prompt may be in a command line, so what ps prints can pass Node's 1 MiB.
@@ -49,7 +64,7 @@ export const HARNESS = 'harnessd-edge'
 /** All a brief codex* is given: it prints and ends, and reads no login. */
 const BRIEF = new Set(['--version', '-V', '--help', '-h'])
 
-const LINE = /^ *(\d+) +(\d+) +(\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4}) +(.*)$/
+const LINE = /^ *(\d+) +(\d+) +(\d+):(\d\d)\.(\d\d) +(\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4}) +(.*)$/
 const COMMAND = /^ *(\d+) (.*)$/
 const STARTED = /^ *(\d+) +(\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4}) +(\S+)/
 
@@ -61,12 +76,14 @@ const CLOCK: Clock = {
 /** Every process on this Mac, or a test's list. Throws rather than give a list a Codex could be missing from. */
 export function readTable(from: Seam = seam): Proc[] {
   if (from.table) return from.table()
-  const rows = whole(LINE, ps('-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'lstart=', '-o', 'comm=')).flatMap(([, pid, ppid, start, comm]): [Proc, string][] => {
+  const all = ps('-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'cputime=', '-o', 'lstart=', '-o', 'comm=')
+  const rows = whole(LINE, all).flatMap(([, pid, ppid, minutes, seconds, hundredths, start, comm]): [Proc, string][] => {
     // It has ended, and its parent has not asked how: it does nothing, and no signal reaches it.
     if (comm === '<defunct>') return []
     // ps puts the name in brackets where it cannot read how a process was started.
     const name = basename(comm!.replace(/^\((.*)\)$/, '$1'))
-    return [[{ pid: Number(pid), ppid: Number(ppid), start: start!, name, command: '', ...(comm === ORCA && { orca: true }) }, comm!]]
+    const cpu = (Number(minutes) * 60 + Number(seconds)) * 1000 + Number(hundredths) * 10
+    return [[{ pid: Number(pid), ppid: Number(ppid), start: start!, name, command: '', cpu, ...(comm === ORCA && { orca: true }) }, comm!]]
   })
   // ps gives a process's title for its path: npm's is its command line, and one that ended in a spec named codex* stopped a
   // pass as another Codex (pid 71336). A title holds spaces, so where a codex*'s path does, the kernel's name for it says.
@@ -263,35 +280,100 @@ export function isBrief({ path, command }: Proc): boolean {
   return command.slice(path.length + 1).split(' ').every((flag) => BRIEF.has(flag))
 }
 
-/** Waits until no other Codex runs, or throws. The list, and each ignored process with it, is read again at every look. */
+/** Waits until no other Codex is at work, or throws. One that is open and idle is passed by, and said so of once: the wait is
+ *  for one login's limits, and an idle Codex uses none of them. The list, and each ignored process with it, is read again at
+ *  every look, and kept in `looks`, which a runner keeps across its runs. */
 export async function waitForOthers(
-  ignored: Ignored[], out: (line: string) => void, login: Login | null = null, clock: Clock = CLOCK, from: Seam = seam,
+  ignored: Ignored[], out: (line: string) => void, login: Login | null = null, looks: Looks = new Looks(), from: Seam = seam,
 ): Promise<void> {
+  const { clock } = looks
   const until = clock.now() + (from.waitMs ?? OTHERS_WAIT_MS)
   const said = new Set<string>()
   for (;;) {
-    const others = blocking(readTable(from), ignored, null, login)
-    if (others.length === 0) return
-    for (const { pid, start } of others) {
-      if (said.has(`${pid} ${start}`)) continue
+    const table = readTable(from)
+    const before = looks.since(table)
+    const others = blocking(table, ignored, null, login).map((p) => ({ p, work: atWork(p, before, table, ignored) }))
+    if (others.every(({ work }) => work === false)) {
+      const told = login ?? { homes: [], auth: null, out, told: new Set<string>() }
+      for (const { p } of others) tell(told, p, `Codex passed by · pid ${p.pid} · ${p.path ?? p.name} · open and idle`)
+      return
+    }
+    // One whose work cannot be told yet is waited for with no word: it is told in WORK_LOOK_MS.
+    for (const { p: { pid, start }, work } of others) {
+      if (work !== true || said.has(`${pid} ${start}`)) continue
       said.add(`${pid} ${start}`)
       out(`waiting for Codex · pid ${pid} · up to 10 min`)
     }
     const left = until - clock.now()
-    if (left <= 0) throw new Refused(6, `Codex still runs · pid ${others[0]!.pid}: pass stopped`)
+    if (left <= 0) {
+      const { p } = others.find(({ work }) => work === true) ?? others.find(({ work }) => work === null)!
+      throw new Refused(6, `Codex still runs · pid ${p.pid}: pass stopped`)
+    }
     await clock.sleep(Math.min(LOOK_EVERY_MS, left))
   }
+}
+
+/** The lists read lately, each with when it was read: what a Codex took since one WORK_LOOK_MS old tells whether it is at
+ *  work. A runner keeps them across its runs, so the wait before a run goes on at once beside one the looks of the run before
+ *  saw idle. */
+export class Looks {
+  readonly clock: Clock
+  #lists: { at: number; table: Proc[] }[] = []
+
+  constructor(clock: Clock = CLOCK) {
+    this.clock = clock
+  }
+
+  /** Keeps `table`, read now, and gives the newest list that is WORK_LOOK_MS old, or null: none older than twice that is kept,
+   *  as what a Codex did before then says nothing of now. */
+  since(table: Proc[]): Proc[] | null {
+    const now = this.clock.now()
+    this.#lists = this.#lists.filter(({ at }) => now - at < 2 * WORK_LOOK_MS)
+    const before = this.#lists.filter(({ at }) => now - at >= WORK_LOOK_MS).at(-1)?.table ?? null
+    this.#lists.push({ at: now, table })
+    return before
+  }
+}
+
+/** Whether a codex* that blocks is at work, or null where that cannot be told yet: it and every process under it took more
+ *  than IDLE_CPU_MS since `before`, the list Looks gives, one that came under it since counting whole. One that `before` has
+ *  not came since: a Codex reads its login as it starts. One that runs a single task is at work whatever its CPU, as is an
+ *  ignored one that blocks, which is in use or another process by now, and one whose CPU or command line ps did not give. */
+export function atWork(p: Proc, before: Proc[] | null, table: Proc[], ignored: Ignored[]): boolean | null {
+  const tree = [p, ...below(table, p.pid).filter((q) => q !== p)]
+  if (ignored.some(({ pid }) => pid === p.pid) || p.command === '' || isTask(p) || tree.some(({ cpu }) => cpu === undefined)) return true
+  // It reads no login, and checks for an update of Codex every hour, with a shell of its own: 390 ms in 2 s, seen at 04:20 UTC
+  // on 2026-12-24 (app-server-daemon/src/update_loop.rs). Its app-server, which runs the TUIs' sessions, is told by its own.
+  if (argsOf(p)?.startsWith(SUPERVISOR) === true) return false
+  if (before === null) return null
+  if (!before.some((q) => same(q, p))) return true
+  const took = tree.reduce((sum, q) => sum + q.cpu! - (before.find((b) => same(b, q))?.cpu ?? 0), 0)
+  return took > IDLE_CPU_MS
+}
+
+/** Whether `p` is a codex* that runs one task and ends, by the word after its path. */
+function isTask(p: Proc): boolean {
+  return TASKS.has(argsOf(p)?.split(' ')[0] ?? '')
+}
+
+/** What a codex* was given, after the path ps has for it, which may hold spaces; undefined where its line does not start so. */
+function argsOf({ path, command }: Proc): string | undefined {
+  return path !== undefined && command.startsWith(`${path} `) ? command.slice(path.length + 1) : undefined
 }
 
 /** The commands a Codex runs, deepest first: what a person may end to stop it. Only what has no child, and never a codex*:
  *  a signal there can end a login. */
 export function commandPids(table: Proc[], codex: number): number[] {
-  const under = ({ pid }: Pick<Proc, 'pid'>): Proc[] => table.filter((p) => p.ppid === pid)
+  return below(table, codex).filter((p) => !isCodex(p) && !table.some(({ ppid }) => ppid === p.pid)).map(({ pid }) => pid)
+}
+
+/** Every process under `pid`, deepest first. */
+function below(table: Proc[], pid: number): Proc[] {
   const found: Proc[] = []
   // None is walked again: a pid used again can make a loop of parents.
-  const next = (p: Pick<Proc, 'pid'>): Proc[] => under(p).filter((child) => !found.includes(child))
-  for (let level = next({ pid: codex }); level.length > 0; level = level.flatMap(next)) found.unshift(...level)
-  return found.filter((p) => !isCodex(p) && under(p).length === 0).map(({ pid }) => pid)
+  const next = (p: Pick<Proc, 'pid'>): Proc[] => table.filter((child) => child.ppid === p.pid && !found.includes(child))
+  for (let level = next({ pid }); level.length > 0; level = level.flatMap(next)) found.unshift(...level)
+  return found
 }
 
 /** Whether the parents of `p` lead to `to`. One that is not on the list, or that was passed before, leads nowhere. */

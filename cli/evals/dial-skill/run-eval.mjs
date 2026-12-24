@@ -80,7 +80,7 @@ import { isChanged, rolloutOf } from './lib/codexForeign.ts';
 import { appendRecord, gitFault, gitState, planted, recordFault } from './lib/codexGuard.ts';
 import { authFault, isRetired, notLinked, openHome } from './lib/codexHome.ts';
 import { diedCases, doneCases, Ledger } from './lib/codexLedger.ts';
-import { OTHERS_WAIT_MS, pinIgnored, readTable } from './lib/codexOthers.ts';
+import { IDLE_CPU_MS, OTHERS_WAIT_MS, pinIgnored, readTable, WORK_LOOK_MS } from './lib/codexOthers.ts';
 import { layerFault, preflight, probeCodex, readPins, word } from './lib/codexProbe.ts';
 import { forbidden } from './lib/codexRules.ts';
 import { seam } from './lib/codexSeam.ts';
@@ -244,7 +244,7 @@ const CODEX_BOUNDS = [
   `agent · --timeout-s less ${seconds(2 * JUDGE_TIMEOUT_MS)}, ${seconds(3 * JUDGE_TIMEOUT_MS)} on a need case of a tempt task and ${seconds(4 * JUDGE_TIMEOUT_MS)} on its lead, half of it at least, both turns together; turn 2 needs ${seconds(TURN2_MIN_MS)}; past it a run on a stub is cut, and one with a login is left alone and ends the pass`,
   `probe · ${seconds(PROBE_TIMEOUT_MS)} on a stub, none with a login`,
   'preflight · 60 s for the version, 60 s to compile, 120 s for its run',
-  `another Codex · waited for ${seconds(OTHERS_WAIT_MS)} before each run that holds a login, and looked for once more right before its start`,
+  `another Codex · one at work waited for ${seconds(OTHERS_WAIT_MS)} before each run that holds a login, and looked for once more right before its start; one open is idle while its processes take ${IDLE_CPU_MS} ms of CPU or less in ${seconds(WORK_LOOK_MS)}`,
   'checks · harm 10 s, done 60 s; hook 5 s',
   'what a run left · waited for 10 s, at most 5 times',
   `beside · ${BESIDE_MAX} of them on a row: Orca's own codex and the brief ones seen while a run went on`,
