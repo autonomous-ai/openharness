@@ -14,7 +14,8 @@
   the turn; the reply's ping starts the next (a Codex builder never ends its turn while work runs).
 - **State file:** `$(git -C <main checkout> rev-parse --git-dir)/team-state.md`, never tracked. Write it in phase 0
   (the leader's name, the item comment's link, size, branch, base) and update it at each phase line and leader decision
-  (phase, decisions, running labels, PR, any shared turn held, the user's word received; at the end `ready-to-merge`).
+  (phase, decisions, running labels, PR, any shared turn held, the user's word received; at the end `ready-to-merge`, or
+  the leader's pass for an item in a batch).
 - **Comments to the leader:** the phase lines, the final report (Done in phases.md), and the ones this
   file names: questions, a go asked for or given back, notices the leader acts on. Short, with a first line that stands
   alone, each with its ping.
@@ -42,9 +43,9 @@
   Cut off again: comment on the issue and ping the leader. Codex waits inside its turn and needs none.
 -  **Resuming** (woken after a usage limit, a stop or a crash, or the user starting you again): read the state file in
   each item worktree beside the clone (`git -C <clone> worktree list`); an item it shows replaced stays stopped, and one
-  it shows `ready-to-merge` only waits for its merge (Done in phases.md). With one other, tell the leader on its issue
-  what you found and go on. With none, list the open issues and PRs with your label (the one whose description is
-  `harness-tab:<tab id> pane:<your pane>` in `gh label list --limit 200 --json name,description`;
+  it shows `ready-to-merge` (or passed, in a batch) only waits for its merge (Done in phases.md). With one other, tell
+  the leader on its issue what you found and go on. With none, list the open issues and PRs with your label (the one
+  whose description is `harness-tab:<tab id> pane:<your pane>` in `gh label list --limit 200 --json name,description`;
   `gh issue list --label <builder label> --state open`, and `gh pr list`): with one, tell the leader on its issue that
   you lost its state and wait for its item comment again; with none, check in. A **cut-off** agent is no longer running
   and never reported, or ended on the usage limit; one still running is left alone.
@@ -122,8 +123,8 @@ report use the same labels. `#n` counts up per label (`P5 ci-fix#2`).
 ## Run without stopping
 
 The leader's go on the plan (a small item's design) covers phases 3 to 6: run every task, the review, the testers, CI
-and the `ready-to-merge` label through to the report without asking to continue. When a task lands, post one status line
-in the builder's own chat and go on.
+and the `ready-to-merge` label (an item in a batch: the leader's pass) through to the report without asking to continue.
+When a task lands, post one status line in the builder's own chat and go on.
 
 **Phase lines.** A builder posts one line for the leader, with the UTC time (`date -u +%H:%M`), when each phase starts
 and ends, when it starts and stops waiting for an answer, when the PR opens (with its link), when a CI run of the
