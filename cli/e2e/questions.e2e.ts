@@ -130,7 +130,9 @@ describe('an agent asks a question', () => {
     client.send('message', { agentId: agent.id, content: `!permit ${command}` })
     const question = await asked
     const shaped = question.payload?.questions?.[0]
-    expect(leaks(JSON.stringify(question.payload), KEY)).toBe(false)
+    // Masked in what a client shows: the question, its rows and the command. The painted dialog beside them stays as
+    // drawn, as before #6063 (paneQuestionMask.ts: an approval's id rests on it).
+    expect(leaks(JSON.stringify([question.payload?.questions, payloadOf(question).permission?.command]), KEY)).toBe(false)
     expect(shaped?.q).toContain('[secret]')
     expect(shaped?.q.startsWith('Not the whole command: ')).toBe(true)
     expect(payloadOf(question).permission).toMatchObject({ whole: false })
