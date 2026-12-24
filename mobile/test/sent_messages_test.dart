@@ -1347,6 +1347,33 @@ void main() {
     });
   }
 
+  for (final (typed, left) in [
+    ('ship it and the next one', 'and the next one'),
+    ('ship it\n\nnext', 'next'),
+    ('ship items', 'ship items'),
+    ('worship it', 'worship it'),
+    ('the next one, then ship it', 'the next one, then ship it'),
+  ]) {
+    _run(
+      'changed to "$typed" while Send takes the terminal back, the box keeps '
+      '"$left"',
+      (app) {
+        final box = _Box(app)..type('ship it');
+        final taken = Completer<void>();
+        box.press((text) async {
+          await taken.future;
+          app.sent.begin('m', 'a', text);
+          return true;
+        });
+        box.replace(typed);
+        taken.complete();
+        app.after(1);
+        expect(box.text, left);
+        box.close();
+      },
+    );
+  }
+
   _run('a send that returns late leaves the next one alone', (app) {
     final socket = Completer<bool>(), terminal = Completer<bool>();
     _Box(app)

@@ -112,6 +112,258 @@ void main() {
       expect(conversation.items.single.text, 'Hello');
     });
 
+    test(
+      'read again, a row that is the same message is the same row',
+      () async {
+        Map<String, dynamic> asks(String text) =>
+            _event('user_message', {'content': text});
+        Map<String, dynamic> says(String text) =>
+            _event('text_delta', {'content': text});
+        final make = _event('tool_start', {
+          'id': 't1',
+          'tool': 'Bash',
+          'input': 'make',
+        });
+        final pages = [
+          [asks('go on'), says('Done.'), asks('go on'), make, says('Half.')],
+          // Its oldest rows have gone, its tool has ended, and the same words were said again.
+          [
+            says('Done.'),
+            asks('go on'),
+            make,
+            _event('tool_end', {'id': 't1', 'isError': true}),
+            says('Half.'),
+            asks('Go on, then'),
+            says('Done.'),
+            asks('go on'),
+            says('Whole.'),
+          ],
+        ];
+        final conversation = ChatConversation(
+          read: (_) async => _page(pages.removeAt(0)),
+        );
+        await conversation.open();
+        final was = [...conversation.items];
+        await conversation.readNewest();
+
+        final rows = conversation.items;
+        expect(rows.map((row) => row.text), [
+          'Done.',
+          'go on',
+          'make',
+          'Half.',
+          'Go on, then',
+          'Done.',
+          'go on',
+          'Whole.',
+        ]);
+        for (final (i, row) in rows.indexed) {
+          i < 4
+              ? expect(row, same(was[i + 1]), reason: 'row $i was held')
+              : expect(was, isNot(contains(row)), reason: 'row $i is new');
+        }
+        expect((rows[2].toolDone, rows[2].toolError), (true, true));
+      },
+    );
+
+    // While no terminal app is open the machine keeps `tool_end` to itself (TUI_ONLY_EVENTS, cli/src/gateway/gateway.ts).
+    group('a tool whose end was not heard', () {
+      Map<String, dynamic> start(String id) =>
+          _event('tool_start', {'id': id, 'tool': 'Bash', 'input': id});
+      Map<String, dynamic> end(String id, {bool isError = false}) =>
+          _event('tool_end', {'id': id, 'isError': isError});
+      void hear(ChatConversation chat, List<Map<String, dynamic>> events) {
+        for (final event in events) {
+          chat.ingest(
+            event['type'] as String,
+            event['payload'] as Map<String, dynamic>,
+          );
+        }
+      }
+
+      Map<String, String> tools(ChatConversation chat) => {
+        for (final row in chat.items)
+          if (row.role == ChatRole.tool)
+            row.text: row.toolDone
+                ? (row.toolError ? 'failed' : 'done')
+                : (row.toolOver ? 'over' : 'runs'),
+      };
+
+      Future<ChatConversation> opened(List<Map<String, dynamic>> page) async {
+        final chat = ChatConversation(read: (_) async => _page(page));
+        await chat.open();
+        return chat;
+      }
+
+      for (final (type, payload) in [
+        ('text_delta', {'content': 'Built.'}),
+        ('tool_start', {'id': 'b', 'tool': 'Read', 'input': 'b'}),
+        ('turn_ended', <String, dynamic>{}),
+        ('turn_started', <String, dynamic>{}),
+        ('user_message', {'content': 'And now?'}),
+      ]) {
+        // A saved page holds each end that came: tools with none stand side by side there, and run.
+        final inPage = type == 'tool_start' ? 'runs' : 'over';
+        test(
+          'is over at the next $type, and in a saved page $inPage',
+          () async {
+            final live = await opened([]);
+            hear(live, [start('a')]);
+            expect(tools(live)['a'], 'runs');
+            hear(live, [_event(type, payload)]);
+            expect(tools(live)['a'], 'over');
+
+            final saved = await opened([start('a'), _event(type, payload)]);
+            expect(tools(saved)['a'], inPage);
+          },
+        );
+      }
+
+      test(
+        'beside one that ended, runs until the conversation goes on',
+        () async {
+          final page = [start('a'), start('b'), end('b')];
+          for (final next in [
+            _event('text_delta', {'content': 'Built.'}),
+            _event('turn_ended', {}),
+            start('c'),
+          ]) {
+            final chat = await opened(page);
+            expect(tools(chat), {'a': 'runs', 'b': 'done'});
+            hear(chat, [next]);
+            expect(tools(chat)['a'], 'over', reason: '${next['type']}');
+          }
+          final saved = await opened([
+            ...page,
+            _event('text_delta', {'content': 'Built.'}),
+          ]);
+          expect(tools(saved), {'a': 'over', 'b': 'done'});
+        },
+      );
+
+      test('runs on through what says nothing of it', () async {
+        final chat = await opened([start('a'), _event('done', {})]);
+        hear(chat, [
+          _event('thinking_delta', {'content': 'Hm'}),
+        ]);
+        expect(tools(chat), {'a': 'runs'});
+      });
+
+      test('says how it went once its end comes, however late', () async {
+        final chat = await opened([]);
+        hear(chat, [start('a'), start('b'), end('a')]);
+        expect(tools(chat), {'a': 'done', 'b': 'runs'});
+        hear(chat, [_event('turn_ended', {}), end('b', isError: true)]);
+        expect(tools(chat), {'a': 'done', 'b': 'failed'});
+      });
+
+      test(
+        'is over at the foot of an older page, and those beside it',
+        () async {
+          final chat = ChatConversation(
+            read: (before) async => before == null
+                ? _page(
+                    [
+                      _event('text_delta', {'content': 'Built.'}),
+                    ],
+                    hasMore: true,
+                    cursor: 'c1',
+                  )
+                : _page([start('a'), start('b')]),
+          );
+          await chat.open();
+          await chat.loadOlder();
+          expect(tools(chat), {'a': 'over', 'b': 'over'});
+        },
+      );
+
+      test('read again, stays over', () async {
+        final chat = await opened([start('a')]);
+        hear(chat, [_event('turn_ended', {})]);
+        await chat.readNewest();
+        expect(tools(chat), {'a': 'over'});
+      });
+
+      test('read again beside one that ended, runs as the page says', () async {
+        var page = <Map<String, dynamic>>[];
+        final chat = ChatConversation(read: (_) async => _page(page));
+        await chat.open();
+        hear(chat, [start('a'), start('b')]);
+        expect(tools(chat), {'a': 'over', 'b': 'runs'});
+        page = [start('a'), start('b'), end('b')];
+        await chat.readNewest();
+        expect(tools(chat), {'a': 'runs', 'b': 'done'});
+        hear(chat, [_event('turn_ended', {})]);
+        await chat.readNewest();
+        expect(tools(chat), {'a': 'over', 'b': 'done'});
+      });
+
+      test('read while two run, neither is ended by the turn before', () async {
+        final read = Completer<ChatHistoryPage>();
+        final chat = ChatConversation(read: (_) => read.future);
+        final opening = chat.open();
+        final asked = _event('user_message', {'content': 'build'});
+        hear(chat, [_event('turn_ended', {}), asked, start('a'), start('b')]);
+        read.complete(_page([asked, start('a'), start('b'), end('b')]));
+        await opening;
+        expect(tools(chat), {'a': 'runs', 'b': 'done'});
+      });
+
+      test('read while it runs, is not ended by the turn before it', () async {
+        final read = Completer<ChatHistoryPage>();
+        final chat = ChatConversation(read: (_) => read.future);
+        final opening = chat.open();
+        final asked = _event('user_message', {'content': 'build'});
+        hear(chat, [_event('turn_ended', {}), asked, start('a')]);
+        read.complete(_page([asked, start('a')]));
+        await opening;
+        expect(tools(chat), {'a': 'runs'});
+
+        hear(chat, [_event('turn_ended', {})]);
+        expect(tools(chat), {'a': 'over'});
+      });
+    });
+
+    for (final (what, before, after, held) in [
+      (
+        'words said anew after the rows that stayed',
+        ['Done.', 'b', 'x'],
+        ['b', 'x', 'c', 'Done.'],
+        [1, 2, null, null],
+      ),
+      (
+        'words said before and after them, of which the last were held',
+        ['a', 'b', 'Done.'],
+        ['Done.', 'a', 'b', 'Done.'],
+        [null, 0, 1, 2],
+      ),
+      (
+        'words said before and after them, of which the first were held',
+        ['Done.', 'b', 'x'],
+        ['Done.', 'b', 'x', 'c', 'Done.'],
+        [0, 1, 2, null, null],
+      ),
+    ]) {
+      test('read again, a new message is not taken for an old one: '
+          '$what', () async {
+        final pages = [before, after];
+        final conversation = ChatConversation(
+          read: (_) async => _page([
+            for (final text in pages.removeAt(0))
+              _event('text_delta', {'content': text}),
+          ]),
+        );
+        await conversation.open();
+        final was = [...conversation.items];
+        await conversation.readNewest();
+        expect(conversation.items.map((row) => row.text), after);
+        expect([
+          for (final row in conversation.items)
+            was.contains(row) ? was.indexOf(row) : null,
+        ], held);
+      });
+    }
+
     test('the page before the oldest is put above it', () async {
       final conversation = ChatConversation(
         read: (before) async => before == null

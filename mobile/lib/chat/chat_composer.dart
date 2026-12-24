@@ -34,6 +34,8 @@ class ChatComposer extends StatefulWidget {
     this.commands,
     this.sheetCommands = const {},
     this.agent,
+    this.focusNode,
+    this.onTyped,
   });
 
   /// Sends the text; false when it did not go, and the text is kept.
@@ -72,6 +74,12 @@ class ChatComposer extends StatefulWidget {
   /// The agent whose text this is: what did not go comes back into it. Null for a shared agent's, whose chat answers
   /// each message itself.
   final ComposerAgent? agent;
+
+  /// The text field's, for the page that puts the keyboard away.
+  final FocusNode? focusNode;
+
+  /// The person changed the text: not a send that took it, nor words that came back.
+  final VoidCallback? onTyped;
 
   @override
   State<ChatComposer> createState() => _ChatComposerState();
@@ -149,6 +157,19 @@ class _ChatComposerState extends State<ChatComposer> {
     super.dispose();
   }
 
+  /// [sent] leaves the box. Answered late, the box may hold what was typed since: what follows [sent] stays, the caret at
+  /// its place in it, and a text that begins with anything else is left as it is ([sentIn]).
+  void _take(String sent) {
+    final at = sentIn(_text.text, sent);
+    if (at == null) return;
+    final rest = _text.text.substring(at.end);
+    final caret = _text.selection.extentOffset - at.end;
+    _text.value = TextEditingValue(
+      text: rest,
+      selection: TextSelection.collapsed(offset: caret.clamp(0, rest.length)),
+    );
+  }
+
   Future<void> _send() async {
     final text = _text.text;
     if (text.trim().isEmpty || _sending) return;
@@ -162,7 +183,7 @@ class _ChatComposerState extends State<ChatComposer> {
     setState(() => _sending = true);
     try {
       final sent = await (box?.send(widget.onSend) ?? widget.onSend(text));
-      if (mounted && sent && box == null) _text.clear();
+      if (mounted && sent && box == null) _take(text);
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -221,9 +242,11 @@ class _ChatComposerState extends State<ChatComposer> {
         children: [
           TextField(
             controller: _text,
+            focusNode: widget.focusNode,
             enabled: widget.enabled,
             minLines: 1,
             maxLines: widget.maxLines,
+            onChanged: (_) => widget.onTyped?.call(),
             textCapitalization: TextCapitalization.sentences,
             style: AppType.body(color: AppPalette.textPrimary),
             decoration: InputDecoration(

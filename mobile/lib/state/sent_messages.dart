@@ -40,6 +40,17 @@ ConversationEnd? conversationEnd(
 
 typedef SentLine = ({String text, bool error});
 
+/// Where the words [sent] stand in a box that may have been typed on since: they begin it, from [from] on, and the space
+/// after them goes too. Null for a box that begins with anything else, "ship items" for "ship it" too: it is not what
+/// was sent.
+({int start, int end})? sentIn(String box, String sent, [int from = 0]) {
+  final words = RegExp.escape(sent.trim());
+  final found = RegExp('(\\s*)$words(?:\\s+|\$)').matchAsPrefix(box, from);
+  return found == null
+      ? null
+      : (start: from + found[1]!.length, end: found.end);
+}
+
 typedef _Key = ({String machineId, String agentId});
 
 /// Where a message is: no ending heard and not found, in the agent's hands or the person's, or in the message box again.
@@ -234,8 +245,10 @@ class SentMessages extends ChangeNotifier {
       for (final message in back) {
         message.place = _Place.gone;
       }
-      final at = held.indexOf(content, agent.blocks.lastOrNull?.end ?? 0);
-      if (at >= 0) _splice(agent, at, at + content.length, '');
+      final from = agent.blocks.lastOrNull?.end ?? 0;
+      if (sentIn(held, content, from) case final at?) {
+        _splice(agent, at.start, at.end, '');
+      }
     }
     // What came back and goes again, alone or with more, is this message from here on.
     final again = back.where((message) => message.place != _Place.back);
