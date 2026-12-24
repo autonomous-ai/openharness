@@ -506,6 +506,8 @@ void main() {
       await row(tester, rig, background: {'count': 1});
       await openFind(tester, rig);
       await event(tester, rig, 'commander_question', _question);
+      // Find keeps the order it opened with: no heading is over the row, so it says so itself.
+      expect(find.widgetWithText(FindHeader, 'needs you'), findsNothing);
       expect(ends('work-m', 'needs you'), findsOneWidget);
 
       rig.app.agentNotices.unread.mark((
@@ -513,7 +515,11 @@ void main() {
         agentId: 'a',
       ), NoticeKind.done);
       await openFind(tester, rig);
-      expect(ends('work-m', 'needs you'), findsOneWidget);
+      // Opened again, it is under the heading that says it, with no word of its own (#6169).
+      expect(find.widgetWithText(FindHeader, 'needs you'), findsOneWidget);
+      for (final word in ['needs you', 'background · 4m', 'done · 4m']) {
+        expect(ends('work-m', word), findsNothing, reason: word);
+      }
       await close(tester, rig);
     });
 

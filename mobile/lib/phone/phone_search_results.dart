@@ -469,15 +469,21 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     // Where each session's entry is, so a row keeps its own element when the ranking moves it.
     final rowAt = <String, int>{};
     var index = 0;
-    void row(PhoneDestination row) {
+    void row(PhoneDestination row, {bool headed = false}) {
       final selected = index++ == selectedAt;
       rowAt[row.id] = items.length;
-      items.add(() => _session(row, terms, now, tty, selected: selected));
+      items.add(
+        () =>
+            _session(row, terms, now, tty, selected: selected, headed: headed),
+      );
     }
 
     if (needsYou.isNotEmpty) {
       items.add(() => FindHeader('needs you', color: tty.yellow));
-      needsYou.forEach(row);
+      // The heading over them says their state: once is enough (#6169).
+      for (final each in needsYou) {
+        row(each, headed: true);
+      }
       items.add(() => const FindHeader('recent'));
     }
     // A tab's clone tiles (#5664), each before the harness at its place.
@@ -594,10 +600,11 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     DateTime now,
     Tty tty, {
     required bool selected,
+    bool headed = false,
   }) {
     return KeyedSubtree(
       key: ValueKey(row.id),
-      child: _findRow(row, terms, now, tty, selected: selected),
+      child: _findRow(row, terms, now, tty, selected: selected, headed: headed),
     );
   }
 
@@ -608,6 +615,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     DateTime now,
     Tty tty, {
     required bool selected,
+    bool headed = false,
   }) {
     final entry = row.entry;
     final openable = widget.controller.canSubmit(row);
@@ -699,7 +707,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
       detailColor: asking || question != null && entry.isWaiting
           ? tty.text
           : null,
-      state: state.word,
+      state: headed ? null : state.word,
       stateColor: state.color,
       stateYields: state.word == _background,
       // `idle · 2m` on line 1, where a long folder and branch on line 2 cannot cut the age off.

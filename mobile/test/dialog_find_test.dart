@@ -107,7 +107,7 @@ void main() {
         await blocked(tester, kind, line: line);
 
         expect(find.widgetWithText(FindHeader, 'needs you'), findsOneWidget);
-        expect(says('b', 'needs you'), isTrue);
+        expect(says('b', 'needs you'), isFalse);
         expect(says('b', '"$line"'), isTrue);
         await unmount(tester);
       });
@@ -119,7 +119,7 @@ void main() {
       await blocked(tester, 'trust');
 
       expect(find.widgetWithText(FindHeader, 'needs you'), findsOneWidget);
-      expect(says('b', 'needs you'), isTrue);
+      expect(says('b', 'needs you'), isFalse);
       expect(says('b', '"Needs you"'), isTrue);
       await unmount(tester);
     });
@@ -167,7 +167,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 400));
         expect(find.byType(TerminalSearchOverlay), findsOneWidget);
         expect(find.widgetWithText(FindHeader, 'needs you'), findsOneWidget);
-        expect(says('b', 'needs you'), isTrue);
+        expect(says('b', 'needs you'), isFalse);
         expect(says('b', '"Verify it\'s you?"'), isTrue);
 
         // bravo's row tapped: Find closes and bravo's page opens.
