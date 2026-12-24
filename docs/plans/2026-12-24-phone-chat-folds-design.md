@@ -80,7 +80,8 @@ Open                >_ Ran 11 commands  ⌄
 - **A run of one** is its own line, in the same place and height. When a second tool comes, the run's row stands there.
   If the command was open, the run is open and the command is a line of it, still open, its text where it was.
 - **Open:** each tool is a line under the row, with the mark it has today. A tap on a line shows what it was given, whole,
-  under it, wrapped, in the code type; its words then stand whole too. It can be selected.
+  under it, wrapped, in the code type. It can be selected. In the line the agent's description then stands whole; a tool
+  without one has its name alone there, so what it was given stands once.
 - **Waiting for a permission:** the row says the step and spins, the question card stands as today.
 - **An older page** that begins or ends in the middle of a run joins it: one row.
 

@@ -166,6 +166,7 @@ class ChatConversation extends ChangeNotifier {
     this.isWorking,
     this.isBackground,
     this.delivered,
+    this.lookFirst,
   }) {
     _told = (inTurn, working);
   }
@@ -283,6 +284,9 @@ class ChatConversation extends ChangeNotifier {
   /// Whether the turn is held open for its commands alone ([ChatConversations.isBackground]).
   final bool Function()? isBackground;
 
+  /// Looks for the messages that wait, before the newest page is read ([ChatConversations.lookFirst]).
+  final Future<void>? Function({required bool anew})? lookFirst;
+
   final List<ChatItem> items = [];
 
   /// [items] as they are drawn, oldest first: the tools between two messages are a run, and those of an open one stand
@@ -326,7 +330,8 @@ class ChatConversation extends ChangeNotifier {
   /// With [saysStartTwice], the row a turn's start said, until it is said again.
   ChatItem? _started;
 
-  /// The reads of [open], [loadOlder] and [readAgain], one after another, and the one of [readAgain] not begun yet.
+  /// The reads of [open], [loadOlder] and [readAgain], one after another, and the one of the newest page asked for and
+  /// not begun yet.
   Future<void> _reads = Future.value();
   Future<bool>? _again;
 
@@ -371,7 +376,9 @@ class ChatConversation extends ChangeNotifier {
   /// Reads the newest page, once; a failed read can be asked again.
   Future<void> open() async {
     if (load == ChatLoad.loading || load == ChatLoad.loaded) return;
-    await (_reads = readNewest());
+    load = ChatLoad.loading;
+    _changed();
+    await (_reads = _readLooked(again: false, anew: true));
   }
 
   /// Reads the newest page of a loaded chat once more, after any read under way. It runs by itself, so somebody may be
@@ -379,13 +386,28 @@ class ChatConversation extends ChangeNotifier {
   /// which is all that gives false.
   Future<bool> readAgain() {
     askWhoseAgain();
-    return _readAgain();
+    // What was looked for by now is old once that read is over: the agent may have taken more.
+    final anew = loadingOlder || _held != null;
+    return _again ??= _reads = _reads.then<bool>((_) {
+      if (load == ChatLoad.loaded) return _readLooked(again: true, anew: anew);
+      _again = null;
+      return true;
+    });
   }
 
-  Future<bool> _readAgain() => _again ??= _reads = _reads.then<bool>((_) async {
-    _again = null;
-    return load != ChatLoad.loaded || await readNewest(again: true);
-  });
+  /// [readNewest], once what waits was looked for ([lookFirst]). Whoever asks for the page until then gets this read,
+  /// that look among them: the row of what it found goes as the page brings the line.
+  Future<bool> _readLooked({required bool again, required bool anew}) {
+    final looked = lookFirst?.call(anew: anew);
+    if (looked == null) {
+      _again = null;
+      return readNewest(again: again);
+    }
+    return _again = looked.then((_) {
+      _again = null;
+      return readNewest(again: again);
+    });
+  }
 
   /// Reads the newest page, whatever was read before: the rows held stay until it lands, and it replaces them. A
   /// shared agent's chat asks it at each open of its window, whose observer follows it only from a read of its own
@@ -886,6 +908,7 @@ class ChatConversations {
     required this.isWorking,
     this.isBackground,
     this.delivered,
+    this.lookFirst,
   });
 
   static const maxOpen = 6;
@@ -907,6 +930,15 @@ class ChatConversations {
     List<String> ids,
   )?
   delivered;
+
+  /// Looks for the messages one's own agent has not read, as far as is known: the newest page of its chat may have their
+  /// lines. Done once that page may be read; null when none waits. `anew`: a look that is done by now is too old.
+  final Future<void>? Function(
+    String machineId,
+    String agentId, {
+    required bool anew,
+  })?
+  lookFirst;
 
   final Map<String, ChatConversation> _open = {};
 
@@ -956,6 +988,8 @@ class ChatConversations {
             final delivered? => (ids) => delivered(machineId, agentId, ids),
             null => null,
           },
+          lookFirst: ({required anew}) =>
+              lookFirst?.call(machineId, agentId, anew: anew),
         );
     _open[key] = conversation;
     if (held != null) return conversation;

@@ -211,6 +211,23 @@ final Map<String, _Scene> _scenes = {
     ..._tool('Bash', {'command': _checks}),
     _done,
   ]),
+  'command-alone-open': _scene(
+    [
+      _asked,
+      _begins,
+      ..._tool('Bash', {'command': _checks}),
+      _done,
+    ],
+    taps: [find.text(_checks)],
+  ),
+  'run-open-unsaid': _scene(
+    [_asked, _begins, ..._eleven(failed: true), _done],
+    taps: [
+      _row,
+      find.text('lib/note_list.dart'),
+      find.text('sed -n 1,80p lib/note_list.dart'),
+    ],
+  ),
   'message-folded': _scene([_long, _begins]),
   'message-open': _scene([_long, _begins], taps: [find.text('Show more')]),
   'code': _scene(_code),

@@ -4,6 +4,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
+import 'package:harness_mobile/chat/chat_place.dart' show ChatRows;
+import 'package:harness_mobile/chat/chat_transcript.dart'
+    show ChatConversations;
 import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/core/models.dart';
@@ -12,9 +15,12 @@ import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/waiting_messages_store.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
+import 'package:harness_mobile/ws/ws_conn.dart' show WsRequestTimeout;
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:xterm/xterm.dart' show TerminalView;
 
 import '../agent_pager_fixture.dart' show goLive;
+import '../app_lifecycle_fixture.dart' show lifecycleTo;
 import '../phone_edge/edge_fixture.dart';
 import '../viewer_app_fixture.dart'
     show
@@ -51,6 +57,13 @@ final _box = find.descendant(
   matching: find.byType(TextField),
 );
 final _waiting = find.text('Waiting');
+final _check = find.descendant(
+  of: find.byType(ChatTranscriptView),
+  matching: find.byIcon(LucideIcons.check),
+);
+
+/// The reads of a conversation: its end, with dates, where what waits is looked for; and the chat's newest page.
+const _end = 'session_tail', _page = 'session_get';
 
 /// The words as the chat shows them, not those in the message box.
 Finder _bubble(String text) => find.descendant(
@@ -80,6 +93,17 @@ class _Computer {
   /// While set, the chat's page is still being read; and whether it can be.
   Completer<void>? reading;
   bool readable = true;
+
+  /// The conversation is longer than its newest page, and the page before that is on its way until this completes.
+  Completer<void>? older;
+
+  /// How long an answer about the conversation, as it was when asked, is on its way; and whether its end is told at all.
+  Duration lag = Duration.zero;
+  bool endReadable = true;
+
+  Future<void> _onItsWay() async {
+    if (lag > Duration.zero) await Future<void>.delayed(lag);
+  }
 
   List<Map<String, dynamic>> events = [
     _line('Fix the header'),
@@ -122,20 +146,36 @@ class _Computer {
         (said['features'] as Map)['messageOutcome'] = outcomes;
         return said;
       },
-      'session_get': (_) async {
+      'session_get': (asked) async {
+        if (asked['before'] != null) {
+          await older?.future;
+          return {
+            'events': [_line('Add a page')],
+            'hasMore': false,
+          };
+        }
         await reading?.future;
+        final had = [...events];
+        await _onItsWay();
         return readable
             ? {
-                'events': [...events],
-                'hasMore': false,
+                'events': had,
+                'hasMore': older != null,
+                if (older != null) 'oldestCursor': 'first',
               }
             : {'error': 'timeout'};
       },
-      'session_tail': (_) {
+      'session_tail': (_) async {
         endsRead++;
+        if (!endReadable) {
+          await Future<void>.delayed(const Duration(seconds: 4));
+          throw const WsRequestTimeout('session_tail');
+        }
+        final had = [..._asks];
+        await _onItsWay();
         return {
           'rows': [
-            for (final (turn, row) in _asks.indexed)
+            for (final (turn, row) in had.indexed)
               {
                 'turn': turn,
                 'at': row.at.millisecondsSinceEpoch,
@@ -145,7 +185,7 @@ class _Computer {
               },
           ],
           'hasMore': false,
-          'total': _asks.length,
+          'total': had.length,
           'now': now().millisecondsSinceEpoch,
         };
       },
@@ -232,18 +272,18 @@ class _Phone {
     app.adoptSessionForTest(session);
     await goLive(session);
     session.status = TerminalSessionStatus.controlling;
-    await tester.pumpWidget(
-      phoneApp(
-        TerminalPage(
-          notifier: app,
-          machineId: 'm',
-          agentId: 'a',
-          voice: _voice.voice,
-        ),
-      ),
-    );
+    await tester.pumpWidget(page());
     await frames(tester);
   }
+
+  Widget page() => phoneApp(
+    TerminalPage(
+      notifier: app,
+      machineId: 'm',
+      agentId: 'a',
+      voice: _voice.voice,
+    ),
+  );
 
   Future<void> hide() => tester.pumpWidget(const SizedBox());
 
@@ -307,15 +347,81 @@ class _Phone {
     Map<String, dynamic> payload, {
     bool replay = false,
   }) async {
-    await app.handleMachineEventForTest('m', {
-      'type': type,
-      if (replay) 'replay': true,
-      'agentId': 'a',
-      'dbSessionId': 'session-a',
-      'payload': {...payload, if (replay) 'replay': true},
-    });
+    await told(type, payload, replay: replay);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
+  }
+
+  /// The computer says it, and no frame is drawn yet.
+  Future<void> told(
+    String type,
+    Map<String, dynamic> payload, {
+    bool replay = false,
+  }) => app.handleMachineEventForTest('m', {
+    'type': type,
+    if (replay) 'replay': true,
+    'agentId': 'a',
+    'dbSessionId': 'session-a',
+    'payload': {...payload, if (replay) 'replay': true},
+  });
+
+  /// The agent runs [command] to its end, which its computer keeps to itself while no terminal app is open
+  /// (`TUI_ONLY_EVENTS`, cli/src/gateway/gateway.ts).
+  Future<void> runs(String command) {
+    final start = {
+      'id': command,
+      'tool': 'Bash',
+      'input': {'command': command},
+    };
+    computer.events.addAll([
+      {'type': 'tool_start', 'payload': start},
+      {
+        'type': 'tool_end',
+        'payload': {'id': command},
+      },
+    ]);
+    return told('tool_start', start);
+  }
+
+  Future<void> answers(String text) {
+    final said = {'content': text};
+    computer.events.add({'type': 'text_delta', 'payload': said});
+    return told('text_delta', said);
+  }
+
+  /// What was read of the agent's conversation since [conn]'s requests were cleared, in that order.
+  List<String> get reads => [
+    for (final (type, payload) in conn.requests)
+      if ({_end, _page}.contains(type) && payload['sessionId'] == 'session-a')
+        type,
+  ];
+
+  /// Looks at every frame of the next [time]: each of [sent] is in it once, in its place or waiting, as soon as the chat
+  /// has lines at all.
+  Future<void> everyFrameHas(
+    List<String> sent, {
+    Duration time = const Duration(seconds: 1),
+  }) async {
+    const frame = Duration(milliseconds: 10);
+    var drawn = 0, more = 0, fewer = 0;
+    for (var gone = Duration.zero; gone < time; gone += frame) {
+      await tester.pump(frame);
+      if (find.byType(ChatRows).evaluate().isEmpty) continue;
+      drawn++;
+      final over = [
+        for (final text in {...sent})
+          _bubble(text).evaluate().length -
+              sent.where((one) => one == text).length,
+      ];
+      if (over.any((count) => count > 0)) more++;
+      if (over.any((count) => count < 0)) fewer++;
+    }
+    expect(drawn, greaterThan(0), reason: 'the chat has lines');
+    expect(
+      (twice: more, missing: fewer),
+      (twice: 0, missing: 0),
+      reason: 'of $drawn frames',
+    );
   }
 
   /// A turn begins with [text].
@@ -456,23 +562,6 @@ void main() {
       await phone.close();
     });
 
-    // The computer's Harness is from before it told so live.
-    testWidgets('in the middle of the turn, untold: once the turn is over', (
-      tester,
-    ) async {
-      final phone = await openWithOneQueued(tester);
-      phone.computer.has(_text, phone.now);
-      await tester.pump(const Duration(seconds: 10));
-      phone.waits();
-      await phone.turnEnds();
-      phone.waits();
-      await tester.pump(const Duration(seconds: 31));
-      await frames(tester);
-      phone.isRead();
-      expect(phone.kept, isEmpty);
-      await phone.close();
-    });
-
     testWidgets('after Stop, with no "Stopped after" over it', (tester) async {
       final phone = await openWithOneQueued(tester);
       await phone.turnEnds(stopped: true);
@@ -562,6 +651,445 @@ void main() {
       phone.waits();
       await phone.close();
     });
+  });
+
+  // Claude Code takes it into the turn under way. Its computer leaves that out live, and has it in the conversation
+  // (`queuedHumanPrompt`, cli/src/engines/claude/normalize.ts).
+  group(
+    'read in the middle of the turn, and never told: once in every frame',
+    () {
+      /// One waits and a command ran in the turn. From here on each answer takes its time, and the reads are counted.
+      Future<_Phone> openAtWork(
+        WidgetTester tester, [
+        _Computer? computer,
+      ]) async {
+        final phone = await openWithOneQueued(tester, computer);
+        await phone.runs('make');
+        phone.computer.lag = const Duration(milliseconds: 100);
+        phone.conn.requests.clear();
+        return phone;
+      }
+
+      /// The same, and the agent has read it.
+      Future<_Phone> openWithOneTaken(WidgetTester tester) async {
+        final phone = await openAtWork(tester);
+        phone.computer.has(_text, phone.now);
+        await phone.answers('Both done.');
+        await tester.pump(const Duration(seconds: 10));
+        phone.waits();
+        expect(phone.reads, isEmpty);
+        return phone;
+      }
+
+      testWidgets(
+        "its turn ends: it leaves Waiting with that, by one read of the conversation's end and one of the page",
+        (tester) async {
+          final phone = await openWithOneTaken(tester);
+          await phone.told('turn_ended', {});
+          await phone.everyFrameHas([_text]);
+          phone.isRead();
+          expect(
+            tester.getTopLeft(_bubble(_text)).dy,
+            lessThan(tester.getTopLeft(_bubble('Both done.')).dy),
+          );
+          expect(_check, findsOneWidget);
+          expect(phone.kept, isEmpty);
+          await tester.pump(const Duration(minutes: 5));
+          expect(phone.reads, [_end, _page]);
+          expect(phone.computer.panesAsked, 0);
+          await phone.close();
+        },
+      );
+
+      testWidgets('a new turn begins right behind that end', (tester) async {
+        final phone = await openWithOneTaken(tester);
+        await phone.told('turn_ended', {});
+        phone.computer.has('And the header', phone.now);
+        await phone.told('turn_started', {'userMessage': 'And the header'});
+        await phone.everyFrameHas([_text]);
+        phone.isRead();
+        phone.isRead('And the header');
+        expect(_check, findsOneWidget);
+        expect(phone.reads, [_end, _page]);
+        await phone.close();
+      });
+
+      testWidgets('no command ran, so the page is read for it alone', (
+        tester,
+      ) async {
+        final phone = await openWithOneQueued(tester);
+        phone.computer
+          ..has(_text, phone.now)
+          ..lag = const Duration(milliseconds: 100);
+        phone.conn.requests.clear();
+        await phone.told('turn_ended', {});
+        await phone.everyFrameHas([_text]);
+        phone.isRead();
+        expect(phone.reads, [_end, _page]);
+        await phone.close();
+      });
+
+      testWidgets('its turn ends with the app in the background', (
+        tester,
+      ) async {
+        final phone = await openWithOneTaken(tester);
+        lifecycleTo(AppLifecycleState.paused);
+        await phone.told('turn_ended', {});
+        await tester.pump(const Duration(seconds: 1));
+        lifecycleTo(AppLifecycleState.resumed);
+        await phone.everyFrameHas([_text]);
+        phone.isRead();
+        expect(_check, findsOneWidget);
+        expect(phone.reads, [_end, _page]);
+        await phone.close();
+      });
+
+      testWidgets('its turn ends while its computer is out of reach', (
+        tester,
+      ) async {
+        final phone = await openAtWork(tester);
+        phone.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+        await tester.pump(const Duration(milliseconds: 100));
+        phone.computer.has(_text, phone.now);
+        await tester.pump(const Duration(seconds: 5));
+        phone.app.connectionStatusForTest('m', ConnectionStatus.connected);
+        await phone.everyFrameHas([_text]);
+        phone.isRead();
+        expect(_check, findsOneWidget);
+        expect(phone.reads, [_end, _page]);
+        await phone.close();
+      });
+
+      /// The chat is let go of for the others opened since, as the agent's page is left.
+      Future<void> leave(_Phone phone) async {
+        await phone.hide();
+        for (var i = 0; i < ChatConversations.maxOpen; i++) {
+          phone.app.chatConversations.open('m', 'other$i', 'session-$i');
+        }
+        await phone.tester.pump(const Duration(seconds: 1));
+        phone.conn.requests.clear();
+      }
+
+      testWidgets('its chat opened anew, in the middle of that turn', (
+        tester,
+      ) async {
+        final phone = await openWithOneTaken(tester);
+        await leave(phone);
+        await tester.pumpWidget(phone.page());
+        await phone.everyFrameHas([_text]);
+        phone.isRead();
+        expect(phone.reads, [_end, _page]);
+        await phone.turnEnds();
+        await tester.pump(const Duration(minutes: 5));
+        expect(phone.reads, [_end, _page]);
+        await phone.close();
+      });
+
+      testWidgets('its turn ends as the chat opened anew is still looked for', (
+        tester,
+      ) async {
+        final phone = await openAtWork(tester);
+        await leave(phone);
+        await tester.pumpWidget(phone.page());
+        await tester.pump(const Duration(milliseconds: 50));
+        phone.computer.has(_text, phone.now);
+        await phone.told('turn_ended', {});
+        await phone.everyFrameHas([_text]);
+        phone.isRead();
+        expect(phone.reads.where((read) => read == _page), hasLength(1));
+        await phone.close();
+      });
+
+      testWidgets('the second of two, its chat opened anew as the page for the '
+          'first is still on its way', (tester) async {
+        final phone = await openAtWork(tester);
+        await phone.queue('And the header');
+        final reading = phone.computer.reading = Completer<void>();
+        phone.computer.has(_text, phone.now);
+        await phone.told('turn_ended', {});
+        await tester.pump(const Duration(milliseconds: 500));
+        await leave(phone);
+        phone.computer.has('Then the readme', phone.now);
+        await phone.told('turn_started', {'userMessage': 'Then the readme'});
+        phone.computer.has('And the header', phone.now);
+        await tester.pumpWidget(phone.page());
+        await tester.pump(const Duration(milliseconds: 50));
+        reading.complete();
+        await phone.everyFrameHas([_text, 'And the header']);
+        expect(_waiting, findsNothing);
+        expect(phone.reads, [_end, _page]);
+        await phone.close();
+      });
+
+      testWidgets('its chat read by Retry', (tester) async {
+        final phone = await open(tester, _Computer()..readable = false);
+        await phone.turnStarts('Fix the page');
+        await phone.queue(_text);
+        phone.computer
+          ..has(_text, phone.now)
+          ..readable = true
+          ..lag = const Duration(milliseconds: 100);
+        phone.conn.requests.clear();
+        await tester.tap(find.text('Retry'));
+        await phone.everyFrameHas([_text]);
+        phone.isRead();
+        expect(phone.reads, [_end, _page]);
+        await phone.close();
+      });
+
+      // An answer from before the second end doesn't have the second message, and the page read after it does.
+      for (final (what, after, reads) in [
+        ("the first one's look is on its way", 50, [_end, _end, _page]),
+        ('the page is, for the first one', 150, [_end, _page, _end, _page]),
+        ('both are there', 1000, [_end, _page, _end, _page]),
+      ]) {
+        testWidgets(
+          'two turns end, each with one of two, the second as $what',
+          (tester) async {
+            final phone = await openAtWork(tester);
+            await phone.queue('And the header');
+            phone.conn.requests.clear();
+            phone.computer.has(_text, phone.now);
+            await phone.told('turn_ended', {});
+            final both = [_text, 'And the header'];
+            await phone.everyFrameHas(
+              both,
+              time: Duration(milliseconds: after),
+            );
+            phone.computer.has('Then the readme', phone.now);
+            await phone.told('turn_started', {
+              'userMessage': 'Then the readme',
+            });
+            await phone.runs('test');
+            phone.computer.has('And the header', phone.now);
+            await phone.told('turn_ended', {});
+            await phone.everyFrameHas(both);
+            expect(_waiting, findsNothing);
+            expect(_check, findsNWidgets(2));
+            expect(phone.reads, reads);
+            await phone.close();
+          },
+        );
+      }
+
+      // Sent as the phone is just back, before a heartbeat says that the agent works.
+      for (final (what, runs) in [('', true), (', no command run', false)]) {
+        testWidgets('sent less than 2 s before that end, its row still to '
+            'come$what', (tester) async {
+          final phone = await open(tester);
+          await phone.queue(_text);
+          expect(_waiting, findsNothing);
+          await phone.told('turn_heartbeat', {});
+          if (runs) await phone.runs('make');
+          phone.computer
+            ..has(_text, phone.now)
+            ..lag = const Duration(milliseconds: 100);
+          phone.conn.requests.clear();
+          await phone.told('turn_ended', {});
+          await tester.pump(const Duration(milliseconds: 250));
+          await phone.everyFrameHas([_text], time: const Duration(seconds: 5));
+          phone.isRead();
+          expect(phone.kept, isEmpty);
+          expect(phone.reads, [_end, _page]);
+          await phone.close();
+        });
+      }
+
+      testWidgets('the second of two, as an older page is on its way since '
+          'before the end that the first was looked for at', (tester) async {
+        final older = Completer<void>();
+        final phone = await openAtWork(tester, _Computer()..older = older);
+        await phone.queue('And the header');
+        // As a finger at the top asks for it.
+        final chat = phone.app.chatConversations.open('m', 'a', 'session-a');
+        unawaited(chat.loadOlder());
+        expect(chat.loadingOlder, isTrue);
+        phone.conn.requests.clear();
+        phone.computer.has(_text, phone.now);
+        await phone.told('turn_ended', {});
+        final both = [_text, 'And the header'];
+        await phone.everyFrameHas(both);
+        phone.computer.has('Then the readme', phone.now);
+        await phone.told('turn_started', {'userMessage': 'Then the readme'});
+        phone.computer.has('And the header', phone.now);
+        await phone.everyFrameHas(both);
+        expect(_waiting, findsNWidgets(2));
+        expect(phone.reads, [_end]);
+        older.complete();
+        await phone.everyFrameHas(both);
+        expect(_waiting, findsNothing);
+        expect(phone.reads, [_end, _end, _page]);
+        await phone.close();
+      });
+
+      testWidgets('two alike, one of them read: one waits on', (tester) async {
+        final phone = await open(tester);
+        await phone.turnStarts('Fix the page');
+        await phone.runs('make');
+        await phone.queue('go on');
+        await phone.queue('go on');
+        phone.computer.has('go on', phone.now);
+        await phone.answers('Both done.');
+        phone.computer.lag = const Duration(milliseconds: 100);
+        phone.conn.requests.clear();
+        await phone.told('turn_ended', {});
+        await phone.everyFrameHas(['go on', 'go on']);
+        expect(_waiting, findsOneWidget);
+        expect(phone.kept, ['go on']);
+        expect(phone.reads, [_end, _page]);
+        // The other's own turn takes it.
+        await phone.turnStarts('go on');
+        expect(_bubble('go on'), findsNWidgets(2));
+        expect(_waiting, findsNothing);
+        await phone.close();
+      });
+
+      testWidgets('two alike, both read: neither waits', (tester) async {
+        final phone = await open(tester);
+        await phone.turnStarts('Fix the page');
+        await phone.runs('make');
+        await phone.queue('go on');
+        await phone.queue('go on');
+        phone.computer
+          ..has('go on', phone.now)
+          ..has('go on', phone.now)
+          ..lag = const Duration(milliseconds: 100);
+        phone.conn.requests.clear();
+        await phone.told('turn_ended', {});
+        await phone.everyFrameHas(['go on', 'go on']);
+        expect(_waiting, findsNothing);
+        expect(phone.kept, isEmpty);
+        expect(phone.reads, [_end, _page]);
+        await phone.close();
+      });
+    },
+  );
+
+  group("not read by its turn's end, it waits on", () {
+    /// One waits and a command ran in the turn, which the agent ends without it.
+    Future<_Phone> openAtEnd(WidgetTester tester, [String text = _text]) async {
+      final phone = await open(tester);
+      await phone.turnStarts('Fix the page');
+      await phone.runs('make');
+      await phone.queue(text);
+      phone.computer.lag = const Duration(milliseconds: 100);
+      phone.conn.requests.clear();
+      await phone.told('turn_ended', {});
+      return phone;
+    }
+
+    testWidgets('until its own turn begins; the command has its mark', (
+      tester,
+    ) async {
+      final phone = await openAtEnd(tester);
+      await phone.everyFrameHas([_text]);
+      phone.waits();
+      expect(_check, findsOneWidget);
+      expect(phone.reads, [_end, _page]);
+      phone.computer.has(_text, phone.now);
+      await phone.told('turn_started', {'userMessage': _text});
+      await phone.everyFrameHas([_text]);
+      phone.isRead();
+      expect(phone.reads, [_end, _page]);
+      await phone.close();
+    });
+
+    testWidgets('its own turn begins as it is looked for', (tester) async {
+      final phone = await openAtEnd(tester);
+      await tester.pump(const Duration(milliseconds: 50));
+      phone.computer.has(_text, phone.now);
+      await phone.told('turn_started', {'userMessage': _text});
+      await phone.everyFrameHas([_text]);
+      phone.isRead();
+      expect(_check, findsOneWidget);
+      expect(phone.reads, [_end, _page]);
+      await phone.close();
+    });
+
+    testWidgets('and is back 30 s after that end, no sooner', (tester) async {
+      final phone = await openAtEnd(tester);
+      await tester.pump(const Duration(seconds: 29));
+      phone.waits();
+      await tester.pump(const Duration(seconds: 2));
+      await frames(tester);
+      phone.isBack();
+      await phone.close();
+    });
+
+    testWidgets('the same words asked before it are not it', (tester) async {
+      final phone = await open(tester);
+      await phone.turnStarts('go on');
+      await tester.pump(const Duration(seconds: 1));
+      await phone.runs('make');
+      await phone.queue('go on');
+      phone.computer.lag = const Duration(milliseconds: 100);
+      phone.conn.requests.clear();
+      await phone.told('turn_ended', {});
+      await phone.everyFrameHas(['go on', 'go on']);
+      expect(_waiting, findsOneWidget);
+      expect(phone.kept, ['go on']);
+      expect(phone.reads, [_end, _page]);
+      await phone.close();
+    });
+
+    // One before it waits too, so there is a look.
+    for (final (what, begins) in [
+      ('its own turn beginning at once', const Duration(milliseconds: 20)),
+      ('its own turn beginning after it', const Duration(seconds: 1)),
+    ]) {
+      testWidgets('one sent as the look for another is on its way, $what: in '
+          'the chat once, and never back', (tester) async {
+        final phone = await openAtEnd(tester);
+        await tester.pump(const Duration(milliseconds: 20));
+        await phone.send('And the header');
+        await tester.pump(begins);
+        expect(phone.boxText, isEmpty);
+        phone.computer.has('And the header', phone.now);
+        await phone.told('turn_started', {'userMessage': 'And the header'});
+        await phone.everyFrameHas([_text, 'And the header']);
+        phone.waits();
+        expect(_check, findsOneWidget);
+        expect(phone.reads, [_end, _page]);
+        await phone.close();
+      });
+    }
+  });
+
+  testWidgets("its look gets no answer: the command has its mark all the same, "
+      'and it goes by the look after 30 s', (tester) async {
+    final phone = await openWithOneQueued(tester);
+    await phone.runs('make');
+    phone.computer
+      ..has(_text, phone.now)
+      ..endReadable = false;
+    phone.conn.requests.clear();
+    await phone.told('turn_ended', {});
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    expect(_check, findsOneWidget);
+    expect(_waiting, findsOneWidget);
+    expect(phone.reads, [_end, _page]);
+    phone.computer.endReadable = true;
+    await tester.pump(const Duration(seconds: 26));
+    await frames(tester);
+    phone.isRead();
+    expect(phone.reads, [_end, _page, _end, _page]);
+    await phone.close();
+  });
+
+  testWidgets('nothing waits: the page alone is read, at the very end of the '
+      'turn', (tester) async {
+    final phone = await open(tester);
+    await phone.turnStarts('Fix the page');
+    await phone.runs('make');
+    phone.conn.requests.clear();
+    await phone.told('turn_ended', {});
+    expect(phone.reads, [_page]);
+    await tester.pump();
+    expect(_check, findsOneWidget);
+    await tester.pump(const Duration(minutes: 5));
+    expect(phone.reads, [_page]);
+    await phone.close();
   });
 
   testWidgets('sent at rest, it never says it waits', (tester) async {
@@ -735,7 +1263,7 @@ void main() {
       await tester.pump(const Duration(minutes: 5));
       phone.waits();
       expect(phone.computer.panesAsked, greaterThan(5));
-      expect(phone.computer.endsRead, 0);
+      expect(phone.computer.endsRead, 1, reason: "at the turn's end alone");
       phone.computer.pane = 'idle';
       await tester.pump(const Duration(seconds: 30));
       phone.isBack();

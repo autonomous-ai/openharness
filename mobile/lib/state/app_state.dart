@@ -604,12 +604,14 @@ class AppNotifier extends ChangeNotifier {
   /// The agents open as chat (`chat/chat_view.dart`): each one's history, read
   /// a page at a time with `session_get` only when a chat is opened, and the
   /// same live events [sessionPreviews] hears.
-  late final chatConversations = ChatConversations(
+  late final ChatConversations chatConversations = ChatConversations(
     // A turn its chat heard begin goes on to its end, though nothing proves it meanwhile: a long quiet tool, a question.
     isWorking: (machineId, agentId, heard) =>
         heard || agentIsProcessing(machineId, agentId),
     isBackground: _turnWaitsForCommands,
     delivered: deliveredIn,
+    lookFirst: (machineId, agentId, {required anew}) =>
+        sentMessages.lookFirst(machineId, agentId, anew: anew),
     reader: (machineId, sessionId) => (before) async {
       final reply = await _conn(machineId).request(
         'session_get',
