@@ -253,8 +253,8 @@ export function pickAnswer(
  *
  * An approval's says which asking it is too ([asking], kit/turnAsking.ts): the same words asked again after an answer
  * are another request, and the one still open is the same one (#6147). Its parts go in as a list, so none runs into the
- * next. With no asking known it is new every time: told once more is better than never told. The id is 32 bits, a name
- * only: what an answer rests on is the check of the dialog on the screen right before its key (drive).
+ * next. With no asking known it is new every time: told once more is better than never told. The id is a name only:
+ * what an answer rests on is the check of the dialog on the screen right before its key (drive).
  */
 export function questionRequestId(sessionId: string, view: QuestionView, asking?: string | null): string {
   if (namedByWords(view)) return `q_${hash(sessionId + fingerprintOf(view))}`
