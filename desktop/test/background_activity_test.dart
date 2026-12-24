@@ -446,6 +446,22 @@ void main() {
     },
   );
 
+  testWidgets('the word stays as the time grows a digit, at any width', (
+    tester,
+  ) async {
+    final shown = <bool>{};
+    for (var width = 100.0; width <= 300; width += 2) {
+      final words = <bool>[];
+      for (final age in ['now', '9m', '10m', '59m', '1h']) {
+        await tester.pumpWidget(_label(age: age, rowWidth: width));
+        words.add(find.text('Background · $age').evaluate().isNotEmpty);
+      }
+      expect(words.toSet(), hasLength(1), reason: '$width points: $words');
+      shown.add(words.first);
+    }
+    expect(shown, {false, true});
+  });
+
   for (final (width, scale, whole) in [
     (900.0, 1.0, true),
     (320.0, 1.0, true),
