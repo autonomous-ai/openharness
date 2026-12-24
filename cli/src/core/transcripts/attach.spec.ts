@@ -1400,6 +1400,15 @@ describe('attaching a session', () => {
       expect(askedEnd(p)).toBe(20)
     })
 
+    it('drops it for a conversation that names no transcript now', async () => {
+      const p = remoteSetup(), s = session('claude', '/private/transcript')
+      vi.mocked(p.remote.install).mockReturnValueOnce(false)
+      await p.attach.attachSession(s)
+      await p.attach.attachSession(session('claude', undefined, { transcriptPath: null }), true)
+      await p.attach.attachSession(session('claude', '/private/transcript'), true)
+      expect(vi.mocked(p.remote.prepare).mock.calls.map(call => call[1].end)).toEqual([undefined, undefined, undefined])
+    })
+
     it('remembers nothing for a tail the session already has or held, a session with no transcript, or an interpretation recovery', async () => {
       const tailed = remoteSetup(), s = session('claude', '/private/transcript')
       vi.mocked(tailed.remote.install).mockReturnValueOnce(false)

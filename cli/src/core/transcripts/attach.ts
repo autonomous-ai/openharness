@@ -27,7 +27,7 @@ import type { RegisteredSession } from '../../lib/registry.js'
 import type { RuntimeField, RuntimeProfileManager } from '../../lib/runtimeProfile.js'
 import type { ProfileHydration } from '../engines/runtimeProfiles.js'
 import { tailFileCapped, WHOLE_READ_CAP_BYTES } from '../../lib/transcriptTail.js'
-import type { TailHold, Watcher } from '../../watcher/watcher.js'
+import { sameTranscript, type TailHold, type Watcher } from '../../watcher/watcher.js'
 import type { SessionNormalizers } from './normalizers.js'
 import { transcriptSize, type RelaunchMarks } from './relaunch.js'
 import { createSideReads } from './sideReads.js'
@@ -405,9 +405,11 @@ export function createAttach({
       return true
     }
     // An earlier attach of this transcript read it to here and installed no tail (`supersededReads`): history ends
-    // there, and what was written since is the tail's. One kept for another file is a conversation that moved on.
+    // there, and what was written since is the tail's. One kept for another file is a conversation that moved on; the
+    // same file named another way is not (#6088).
     const remembered = supersededReads.get(session.sessionId)
-    if (remembered && remembered.transcriptPath !== session.transcriptPath) supersededReads.delete(session.sessionId)
+    if (remembered && remembered.transcriptPath !== session.transcriptPath
+      && !(session.transcriptPath && await sameTranscript(remembered.transcriptPath, session.transcriptPath))) supersededReads.delete(session.sessionId)
     const unreadFrom = supersededReads.get(session.sessionId)?.offset
     // A surviving shell can leave its old tail installed. Its cursor is the old engine's delivery
     // position; a newly started engine's history ends at the launch boundary instead.
