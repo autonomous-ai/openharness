@@ -54,7 +54,7 @@ class _Conn extends WsConn {
   }
 }
 
-/// A computer that is there, with no agent to list.
+/// A computer that is there, with one agent to list.
 class _Computer extends _Conn {
   @override
   Future<void> waitUntilReady({required Duration timeout}) async {}
@@ -64,7 +64,16 @@ class _Computer extends _Conn {
     String type, {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
-  }) async => const {'agents': <dynamic>[]};
+  }) async => const {
+    'agents': [
+      {
+        'id': 'a1',
+        'name': 'Agent 1',
+        'engine': 'codex',
+        'terminal': {'available': true},
+      },
+    ],
+  };
 }
 
 /// The account's list of computers as the backend gives it, or as it was kept ([stale]).
@@ -375,6 +384,9 @@ void main() {
       expect(app.questionFor('m', 'a1'), isNull);
     }
 
+    void lineBack() =>
+        app.connectionStatusForTest('m', ConnectionStatus.connected);
+
     /// What the daemon says last as the app connects: its open questions, none
     /// of them read yet just after a restart.
     Future<void> openThere(List<String> ids) => app.handleEventForTest('m', {
@@ -386,6 +398,7 @@ void main() {
       await question('a1');
       for (var i = 0; i < 3; i++) {
         lineDrops();
+        lineBack();
         await question('a1');
         await openThere(['req-a1']);
       }
@@ -397,9 +410,33 @@ void main() {
     test('over a restart, whose list of open questions is empty', () async {
       await question('a1');
       lineDrops();
+      lineBack();
       await openThere([]);
       await question('a1');
       expect(alerted, hasLength(1));
+    });
+
+    // Its banner is still up, and is dismissed.
+    test('and read while the line is down, it stays read', () async {
+      await question('a1');
+      lineDrops();
+      app.readAgentNotification('m', 'a1');
+      lineBack();
+      await question('a1');
+      expect(app.questionNotificationRead('m', 'a1'), isTrue);
+      expect(notificationInbox(app), isEmpty);
+      expect(alerted, hasLength(1));
+    });
+
+    test('and a result read while the line is down reads no request', () async {
+      await question('a1');
+      await completed('a1');
+      expect(app.agentUnread.kindFor('m', 'a1'), AlertKind.done);
+      lineDrops();
+      app.readAgentNotification('m', 'a1');
+      lineBack();
+      await question('a1');
+      expect(notificationInbox(app), hasLength(1));
     });
 
     test('and one with another id is another request', () async {
@@ -503,6 +540,36 @@ void main() {
           passes(const Duration(minutes: 2));
           await ask();
           expect(alerted, hasLength(1));
+        });
+
+        // The relay to another computer can outlive this window's line to it:
+        // back on it, the window is told nothing again.
+        test('also where the line came back and no list was said', () async {
+          await ask();
+          lineDrops();
+          lineBack();
+          passes(const Duration(minutes: 2));
+          await ask();
+          expect(alerted, hasLength(2));
+        });
+
+        test('but not by a line that was down for hours', () async {
+          await ask();
+          lineDrops();
+          passes(const Duration(hours: 8));
+          lineBack();
+          await ask();
+          await openThere([id]);
+          expect(alerted, hasLength(1));
+        });
+
+        test('also where the clock was set back meanwhile', () async {
+          await ask();
+          lineDrops();
+          await openThere([]);
+          passes(const Duration(hours: -1));
+          await ask();
+          expect(alerted, hasLength(2));
         });
 
         test('also where this window\'s own line stayed up', () async {
@@ -672,6 +739,40 @@ void main() {
       });
       expect(mark['question'], isTrue);
       expect(mark['text'], 'Needs you');
+    });
+
+    // Its mark is told as the line comes back, before its words are.
+    test('carries its words again after a dropped line', () async {
+      final conn = _Computer();
+      final wired = createApp(
+        connectionForTest: (_) => conn,
+        connected: true,
+        localCliDiscovery: _NoDiscovery(),
+      )..watchedAgents = () => const [];
+      addTearDown(wired.dispose);
+      wired.adoptPoolConnectionForTest('m', conn);
+      Future<void> ask() => wired.handleEventForTest('m', {
+        'type': 'commander_question',
+        'agentId': 'a1',
+        'payload': <String, dynamic>{
+          'requestId': 'd_trust',
+          'questions': <dynamic>[],
+          'dialog': 'trust',
+          'line': 'Trust this folder?',
+        },
+      });
+      Object? words() =>
+          ((conn.sent.lastWhere((f) => f.type == 'app_unread').payload['items']
+                      as List)
+                  .single
+              as Map)['text'];
+      await ask();
+      expect(words(), 'Trust this folder?');
+      wired.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+      wired.connectionStatusForTest('m', ConnectionStatus.connected);
+      expect(words(), '');
+      await ask();
+      expect(words(), 'Trust this folder?');
     });
 
     test('a question\'s mark still carries its own words', () async {

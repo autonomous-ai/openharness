@@ -460,6 +460,21 @@ void main() {
       expect(w.inbox, isEmpty);
     });
 
+    // The agents can be listed before a daemon that started again reads the
+    // question (#6147).
+    test('the limit answered while the link was lost, it stays', () async {
+      final w = _Window();
+      await w.account(_choice);
+      await w.turnStarted();
+      await w.question('may it edit');
+      expect(w.alerts, 2);
+      w.app.connectionStatusForTest('m', ConnectionStatus.disconnected);
+      await w.account(null);
+      expect(w.app.agentUnread.count, 0);
+      await w.question('may it edit');
+      expect(w.inbox, _entry);
+    });
+
     test('read before the limit is heard of, it does not read that', () async {
       final w = _Window();
       await w.question('may it edit');
