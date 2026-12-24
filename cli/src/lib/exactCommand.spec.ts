@@ -1,9 +1,12 @@
 /** An answer to a command's prompt counts for that exact command alone (#6063), on real prompts of both engines. */
-import { readFileSync } from 'node:fs'
-import { describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { stripAnsi } from '../engines/kit/questionPane.js'
 import { parseEngineQuestionPane } from '../engines/screens.js'
 import { AskQuestionController } from './askQuestion.js'
+import { loadOrCreateHookCredential } from './hookAuth.js'
 import { maskPaneView } from './paneQuestionMask.js'
 import { questionRequestId, type QuestionView } from './questionController.js'
 import type { RegisteredSession } from './registry.js'
@@ -64,12 +67,76 @@ describe.each(['claude', 'codex'] as const)('%s', (engine) => {
     expect(viewOf(engine, 'ls').mark).toBe(marks[0])
   })
 
-  it('its id can\'t be worked out outside the process that made it', async () => {
+  it('its mark is another process\'s own where this computer\'s secret can\'t be read', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
     const here = viewOf(engine, 'ls').mark
     vi.resetModules()
     const again = (await import('../engines/screens.js')).parseEngineQuestionPane(engine, running(engine, 'ls')) as QuestionView
     expect(again.mark).toMatch(/^[0-9a-f]{8}$/)
     expect(again.mark).not.toBe(here)
+  })
+})
+
+// The daemon updates itself while an approval waits (#6147): the one still open is the one told, the same words asked again
+// while it was down are another.
+describe.each(['claude', 'codex'] as const)('%s, over a restart of the daemon', (engine) => {
+  let dataDir: string
+  beforeAll(() => {
+    dataDir = mkdtempSync(join(tmpdir(), 'exact-command-'))
+    loadOrCreateHookCredential(dataDir)
+    vi.stubEnv('ADAPTER_DATA_DIR', dataDir)
+  })
+  afterAll(() => { vi.unstubAllEnvs(); vi.resetModules(); rmSync(dataDir, { recursive: true, force: true }) })
+
+  const at = (record: object) => JSON.stringify({ timestamp: '2026-12-24T01:00:00.000Z', ...record })
+  const go = at(engine === 'claude' ? { type: 'user', message: { role: 'user', content: 'go' } } : { type: 'event_msg', payload: { type: 'user_message', message: 'go' } })
+  const call = (id: string) => at(engine === 'claude'
+    ? { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'rm -r Docs' } }], stop_reason: 'tool_use' } }
+    : { type: 'response_item', payload: { type: 'function_call', call_id: id, name: 'exec_command', arguments: '{"cmd":"rm -r Docs"}' } })
+  const result = (id: string) => at(engine === 'claude'
+    ? { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } }
+    : { type: 'response_item', payload: { type: 'function_call_output', call_id: id, output: 'ok' } })
+  /** A daemon started now, over [records] and the prompt for [command] drawn: the id it tells it by, and the keys an answer presses. */
+  const daemon = async (records: string[], command = 'rm -r Docs') => {
+    vi.resetModules()
+    const screens = await import('../engines/screens.js'), controllers = await import('./askQuestion.js')
+    const { live } = engine === 'claude' ? await import('../engines/claude/live.js') : await import('../engines/codex/live.js')
+    const parser = live.create({ engine, codexHome: undefined })
+    for (const record of records) parser.ingest(record)
+    const view = screens.parseEngineQuestionPane(engine, running(engine, command)) as QuestionView
+    const asking = () => parser.snapshot().asking
+    const answer = async (requestId: string) => {
+      const keys: string[] = []
+      const controller = new controllers.AskQuestionController({
+        getSession: () => ({ sessionId: 's1', agentId: 'a1', engine, active: true }) as RegisteredSession, asking,
+        capture: async () => keys.length ? '' : running(engine, command), sendText: async () => true,
+        sendKey: async (_pane, key) => { keys.push(key); return true }, wait: async () => {},
+      })
+      const said = await controller.answer({ sessionId: 's1', requestId, answers: { [view.question]: view.rows[0].label } })
+      return { said, keys }
+    }
+    return { id: controllers.questionRequestId('s1', view, asking()), answer }
+  }
+  const OPEN = [go, call('a'), result('a'), call('b')]
+
+  it('a permission still open keeps its id, and an answer sent before goes into it', async () => {
+    const before = await daemon(OPEN), after = await daemon(OPEN)
+    expect(after.id).toBe(before.id)
+    expect(await after.answer(before.id)).toEqual({ said: { ok: true }, keys: [expect.any(String)] })
+  })
+
+  it('the same words asked again while it was down have another id, and an answer to the one before types nothing', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const before = await daemon(OPEN), after = await daemon([...OPEN, result('b'), call('c')])
+    expect(after.id).not.toBe(before.id)
+    expect(await after.answer(before.id)).toEqual({ said: expect.objectContaining({ ok: false, error: 'STALE_QUESTION' }), keys: [] })
+    expect((await after.answer(after.id)).said).toEqual({ ok: true })
+  })
+
+  it('another command has another id, and one whose turn is not read whole has a new one each time', async () => {
+    expect((await daemon(OPEN, 'rm -r docs')).id).not.toBe((await daemon(OPEN)).id)
+    const cut = [...OPEN, '{"type":"us']
+    expect((await daemon(cut)).id).not.toBe((await daemon(cut)).id)
   })
 })
 
