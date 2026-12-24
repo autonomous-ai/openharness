@@ -144,8 +144,12 @@ export interface ScreenReading {
    *  submitted after next tool call`): a Stop presses its [StopPolicy.waitingKey] then (#6069). Absent otherwise. */
   waiting?: true
   /** How many commands the engine runs in the background, as it counts them, the command the turn waits on among them
-   *  (Codex's `1 background terminal running`): what a Stop leaves running (#6069). Absent when it shows none. */
+   *  (Codex's `1 background terminal running`): what a Stop leaves running (#6069). Antigravity's is what its turn left
+   *  running, never given while a turn or a sub-agent is at work (#6127). Absent when it shows none. */
   background?: number
+  /** Present, and `true`, only where the pane is [busy] because commands run in the background and nothing else is at
+   *  work (Antigravity's tray): with it, [background] is what the ended turn left running (#6127). Absent otherwise. */
+  waits?: true
   /** Present, and `true`, while the turn waits on a command it runs, drawn as the engine draws a command's cell: with
    *  [background] 1, the one a Stop leaves running is this turn's (#6069). Absent otherwise. */
   commandRunning?: true
