@@ -376,6 +376,160 @@ void main() {
       });
     }
 
+    group('a line of the person', () {
+      Future<ChatConversation> opened([
+        List<Map<String, dynamic>> page = const [],
+      ]) async {
+        final chat = ChatConversation(read: (_) async => _page(page));
+        await chat.open();
+        return chat;
+      }
+
+      void starts(ChatConversation chat, String text, {bool replay = false}) =>
+          chat.ingest('turn_started', {
+            'userMessage': text,
+            if (replay) 'replay': true,
+          });
+      void says(ChatConversation chat, String text) =>
+          chat.ingest('user_message', {'content': text});
+      void ends(ChatConversation chat) => chat.ingest('turn_ended', {});
+      Map<String, dynamic> said(String text) =>
+          _event('user_message', {'content': text});
+      List<String> texts(ChatConversation chat) => [
+        for (final row in chat.items) row.text,
+      ];
+
+      test(
+        'two equal messages, one turn right after the other, are two rows',
+        () async {
+          final live = await opened();
+          starts(live, 'go on');
+          ends(live);
+          starts(live, 'go on');
+          expect(texts(live), ['go on', 'go on']);
+
+          final saved = await opened([said('go on'), said('go on')]);
+          expect(texts(saved), ['go on', 'go on']);
+        },
+      );
+
+      test('two equal taken in mid-turn are two rows', () async {
+        final chat = await opened();
+        starts(chat, 'build');
+        chat.ingest('tool_start', {'id': 't', 'tool': 'Bash', 'input': 'make'});
+        says(chat, 'go on');
+        says(chat, 'go on');
+        expect(texts(chat), ['build', 'make', 'go on', 'go on']);
+      });
+
+      // agy and Copilot say a prompt in both.
+      test('a start said again as user_message is still one row', () async {
+        final chat = await opened();
+        for (var turn = 0; turn < 2; turn++) {
+          starts(chat, 'go on');
+          says(chat, 'go on');
+          ends(chat);
+        }
+        expect(texts(chat), ['go on', 'go on']);
+      });
+
+      test(
+        'a start said again as user_message is one row, read between the two '
+        'as well',
+        () async {
+          final read = Completer<ChatHistoryPage>();
+          final chat = ChatConversation(read: (_) => read.future);
+          final opening = chat.open();
+          starts(chat, 'go on');
+          read.complete(_page([said('go on')]));
+          await opening;
+          says(chat, 'go on');
+          expect(texts(chat), ['go on']);
+          says(chat, 'go on');
+          expect(texts(chat), ['go on', 'go on']);
+        },
+      );
+
+      test('a replayed start is still one row', () async {
+        final live = await opened();
+        starts(live, 'go on');
+        starts(live, 'go on', replay: true);
+        expect(texts(live), ['go on']);
+
+        final saved = await opened([said('go on')]);
+        starts(saved, 'go on', replay: true);
+        starts(saved, 'go on', replay: true);
+        expect(texts(saved), ['go on']);
+      });
+
+      test('the page had a line before it was told live: one row, and the next '
+          'in the same words is another', () async {
+        final chat = await opened([said('go on')]);
+        starts(chat, 'go on');
+        expect(texts(chat), ['go on']);
+        ends(chat);
+        starts(chat, 'go on');
+        expect(texts(chat), ['go on', 'go on']);
+      });
+
+      test('told while the page is read, and not in it, a second in the same '
+          'words is a row', () async {
+        final pages = [Completer<ChatHistoryPage>()..complete(_page([]))];
+        final chat = ChatConversation(read: (_) => pages.last.future);
+        await chat.open();
+        starts(chat, 'go on');
+        ends(chat);
+        pages.add(Completer<ChatHistoryPage>());
+        final reading = chat.readNewest();
+        starts(chat, 'go on');
+        pages.last.complete(_page([said('go on')]));
+        await reading;
+        expect(texts(chat), ['go on', 'go on']);
+      });
+
+      for (final marker in [
+        '[Request interrupted by user]',
+        '[Request interrupted by user for tool use]',
+      ]) {
+        test('stopped with one waiting: no "$marker" row over it', () async {
+          final chat = await opened([
+            said('build'),
+            _event('tool_start', {'id': 't', 'tool': 'Bash', 'input': 'make'}),
+            said(marker),
+            said('go on'),
+          ]);
+          expect(texts(chat), ['build', 'make', 'go on']);
+          expect(chat.items[1].toolOver, isTrue);
+        });
+      }
+
+      test('the same words in a sentence of the person stay', () async {
+        const asked = 'why do I see [Request interrupted by user]?';
+        final chat = await opened([said(asked)]);
+        expect(texts(chat), [asked]);
+      });
+
+      test('a pasted message has no marks', () async {
+        const paste =
+            '<pasted_content id="1c18">\nFix it\n</pasted_content id="1c18">';
+        final live = await opened();
+        starts(live, paste);
+        says(live, 'Fix it');
+        expect(texts(live), ['Fix it']);
+
+        final saved = await opened([
+          said(paste),
+          said('Look:\n\n$paste\n\nand go'),
+          said('see <pasted_content id="2"> this </pasted_content id="2"> now'),
+        ]);
+        expect(texts(saved), [
+          'Fix it',
+          'Look:\n\nFix it\n\nand go',
+          'see this now',
+        ]);
+      });
+    });
+
     test('the page before the oldest is put above it', () async {
       final conversation = ChatConversation(
         read: (before) async => before == null
@@ -499,6 +653,110 @@ void main() {
       ]);
       expect(chat.working, isFalse);
       expect(chat.lastTurn, isNotNull);
+    });
+
+    group('read again', () {
+      /// Each read as it was asked, and what the next one answers with.
+      late List<String> reads;
+      late Future<ChatHistoryPage> Function() page;
+      late ChatConversations conversations;
+      setUp(() {
+        reads = [];
+        page = () async => _page([]);
+        conversations = ChatConversations(
+          isWorking: (_, _, heard) => heard,
+          reader: (machineId, sessionId) => (_) {
+            reads.add('$machineId $sessionId');
+            return page();
+          },
+        );
+      });
+      Map<String, dynamic> said(String text) =>
+          _event('user_message', {'content': text});
+
+      test("has the agent's newest page, and no other agent's", () async {
+        final chat = conversations.open('m1', 'a1', 's1');
+        conversations
+          ..open('m1', 'a2', 's2')
+          ..open('m2', 'a1', 's3');
+        await Future<void>.delayed(Duration.zero);
+        reads.clear();
+        page = () async => _page([said('go on')]);
+
+        await conversations.readAgain('m1', 'a1');
+        expect(reads, ['m1 s1']);
+        expect(chat.items.single.text, 'go on');
+        await conversations.readAgain('m1', 'none');
+        expect(reads, ['m1 s1']);
+      });
+
+      test(
+        'asked while its first page is read, reads once more after it',
+        () async {
+          final first = Completer<ChatHistoryPage>();
+          page = () => first.future;
+          final chat = conversations.open('m1', 'a1', 's1');
+          final again = conversations.readAgain('m1', 'a1');
+          page = () async => _page([said('go on')]);
+          first.complete(_page([]));
+          await again;
+          expect(reads, ['m1 s1', 'm1 s1']);
+          expect(chat.items.single.text, 'go on');
+        },
+      );
+
+      test(
+        'failed, keeps the chat as it was, with what came meanwhile',
+        () async {
+          page = () async =>
+              _page([said('build')], hasMore: true, cursor: 'c1');
+          final chat = conversations.open('m1', 'a1', 's1');
+          await Future<void>.delayed(Duration.zero);
+          final failing = Completer<ChatHistoryPage>();
+          page = () => failing.future;
+
+          final again = conversations.readAgain('m1', 'a1');
+          await Future<void>.delayed(Duration.zero);
+          expect(reads, ['m1 s1', 'm1 s1']);
+          conversations.ingest('m1', 'a1', 's1', 'text_delta', {
+            'content': 'Built.',
+          });
+          failing.completeError(StateError('TIMEOUT'));
+          await again;
+          expect(chat.load, ChatLoad.loaded);
+          expect(chat.items.map((row) => row.text), ['build', 'Built.']);
+          expect(chat.hasMore, isTrue);
+        },
+      );
+
+      test('a chat whose first read failed is left to its Retry', () async {
+        page = () async => throw StateError('TIMEOUT');
+        final chat = conversations.open('m1', 'a1', 's1');
+        await Future<void>.delayed(Duration.zero);
+        await conversations.readAgain('m1', 'a1');
+        expect(reads, ['m1 s1']);
+        expect(chat.load, ChatLoad.failed);
+      });
+
+      test('a chat begun with no session reads the session it got', () async {
+        final chat = conversations.open('m1', 'a1', null);
+        await Future<void>.delayed(Duration.zero);
+        conversations.ingest('m1', 'a1', 's1', 'turn_started', {
+          'userMessage': 'hi',
+        });
+        await conversations.readAgain('m1', 'a1');
+        expect(reads, isEmpty);
+        expect(chat.items.single.text, 'hi');
+
+        page = () async => _page([
+          said('hi'),
+          _event('text_delta', {'content': 'Hello!'}),
+        ]);
+        conversations.open('m1', 'a1', 's1');
+        await conversations.readAgain('m1', 'a1');
+        expect(reads, ['m1 s1']);
+        expect(chat.items.map((row) => row.text), ['hi', 'Hello!']);
+      });
     });
   });
 
