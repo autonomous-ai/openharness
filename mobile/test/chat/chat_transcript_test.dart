@@ -112,6 +112,60 @@ void main() {
       expect(conversation.items.single.text, 'Hello');
     });
 
+    test(
+      'read again, a row that is the same message is the same row',
+      () async {
+        Map<String, dynamic> asks(String text) =>
+            _event('user_message', {'content': text});
+        Map<String, dynamic> says(String text) =>
+            _event('text_delta', {'content': text});
+        final make = _event('tool_start', {
+          'id': 't1',
+          'tool': 'Bash',
+          'input': 'make',
+        });
+        final pages = [
+          [asks('go on'), says('Done.'), asks('go on'), make, says('Half.')],
+          // Its oldest rows have gone, its tool has ended, and the same words were said again.
+          [
+            says('Done.'),
+            asks('go on'),
+            make,
+            _event('tool_end', {'id': 't1', 'isError': true}),
+            says('Half.'),
+            asks('Go on, then'),
+            says('Done.'),
+            asks('go on'),
+            says('Whole.'),
+          ],
+        ];
+        final conversation = ChatConversation(
+          read: (_) async => _page(pages.removeAt(0)),
+        );
+        await conversation.open();
+        final was = [...conversation.items];
+        await conversation.readNewest();
+
+        final rows = conversation.items;
+        expect(rows.map((row) => row.text), [
+          'Done.',
+          'go on',
+          'make',
+          'Half.',
+          'Go on, then',
+          'Done.',
+          'go on',
+          'Whole.',
+        ]);
+        for (final (i, row) in rows.indexed) {
+          i < 4
+              ? expect(row, same(was[i + 1]), reason: 'row $i was held')
+              : expect(was, isNot(contains(row)), reason: 'row $i is new');
+        }
+        expect((rows[2].toolDone, rows[2].toolError), (true, true));
+      },
+    );
+
     test('the page before the oldest is put above it', () async {
       final conversation = ChatConversation(
         read: (before) async => before == null

@@ -26,6 +26,7 @@ import '../agent_pager_fixture.dart' show goLive;
 import '../phone_edge/edge_fixture.dart';
 import '../viewer_app_fixture.dart' show agentJson;
 import '../voice_fakes.dart';
+import 'chat_fixture.dart';
 
 Map<String, dynamic> _event(String type, Map<String, dynamic> payload) => {
   'type': type,
@@ -1026,5 +1027,72 @@ void main() {
       expect(sending.boxText, isEmpty);
       await sending.close();
     });
+  });
+
+  group('the place being read, on the whole page', () {
+    /// The page over a conversation some screens long, read [up] points over its end.
+    Future<(_Sending, ChatGlass)> reading(
+      WidgetTester tester,
+      double up,
+    ) async {
+      final sending = _Sending(tester);
+      sending.conn.answers['session_get'] = {
+        'events': chatRows(60),
+        'hasMore': false,
+      };
+      await sending.open();
+      final chat = ChatGlass(tester);
+      await chat.up(up);
+      return (sending, chat);
+    }
+
+    testWidgets('a message box that grows as it is typed in moves nothing', (
+      tester,
+    ) async {
+      final (sending, chat) = await reading(tester, 600);
+      final was = chat.lines, end = chat.end;
+      await sending.type('one\ntwo\nthree\nfour');
+      expect(chat.end, lessThan(end - 20));
+      chat.still(was);
+      await sending.close();
+    });
+
+    testWidgets('words that come back, with their line, move nothing', (
+      tester,
+    ) async {
+      final (sending, chat) = await reading(tester, 600);
+      await sending.send('one\ntwo\nthree\nfour');
+      final was = chat.lines, end = chat.end;
+      await sending.refuse();
+      expect(find.text(_refused), findsOneWidget);
+      expect(chat.end, lessThan(end - 60));
+      chat.still(was);
+      await sending.close();
+    });
+
+    for (final up in [0.0, 600.0]) {
+      testWidgets(
+        'the keyboard takes the lines with the message box, from $up',
+        (tester) async {
+          final (sending, chat) = await reading(tester, up);
+          // Under a line of its own the box is shorter with the keyboard up.
+          await sending.send('one\ntwo\nthree\nfour');
+          await sending.refuse();
+          final was = chat.lines, end = chat.end;
+          for (var inset = 60.0; inset <= 340; inset += 20) {
+            await chat.keyboard(inset);
+            chat.still(was, by: chat.end - end);
+          }
+          expect(chat.end, lessThan(end - 200));
+          for (var inset = 340.0; inset >= 0; inset -= 20) {
+            await chat.keyboard(inset);
+            chat.still(was, by: chat.end - end, bottom: end - 320);
+          }
+          expect(chat.end, end);
+          chat.still(was);
+          await sending.close();
+        },
+      );
+    }
   });
 }
