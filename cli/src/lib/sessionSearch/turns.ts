@@ -179,7 +179,7 @@ function overflows(draft: Draft, events: readonly LiveEvent[], calls: ReadonlyAr
 }
 
 interface Draft {
-  /** The message that opened the turn, as it arrived: a second announcement of it is the same turn. */
+  /** The message that opened the turn, as it arrived: a second announcement of it from the same line is the same turn. */
   opener: string
   turn: number
   offset: number
@@ -221,8 +221,9 @@ export class TurnCollector {
           break
         case 'user_message': {
           const content = event.payload.content
-          // The live normalizers announce a prompt twice (the turn, then the message): one turn.
-          if (this.draft && this.draft.opener === content && this.draft.answerLength === (askKind(content) === 'agent' ? content.length : 0)) break
+          // Some live normalizers announce a prompt twice (the turn, then the message), from its one line: one turn. The
+          // same words from another line are another message. A history read whole has every event at offset 0.
+          if (this.draft && this.draft.offset === offset && this.draft.opener === content && this.draft.answerLength === (askKind(content) === 'agent' ? content.length : 0)) break
           this.open(content, offset, at)
           break
         }
