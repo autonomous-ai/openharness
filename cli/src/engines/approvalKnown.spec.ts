@@ -249,6 +249,7 @@ describe('the dialogs it knows keep their yes from afar', () => {
     ['a rule holding a line of the dialog', 'user-2.1.358-80x30', RULE, RULE.replace('touch:*', 'touch Do you want to proceed')],
     ['a rule holding its own words', 'user-2.1.358-80x30', RULE, RULE.replace('touch:*', 'touch from user settings says to ask. Rule x')],
     ['a rule holding a mark of the box', 'user-2.1.358-80x30', RULE, RULE.replace('touch:*', 'touch \u254c\u254c\u254c')],
+    ['a rule over rows of its own', 'user-2.1.358-80x30', RULE, ' Rule Bash(touch\n \u276f 1. Yes\n   2. No\n :*) from user settings says to ask.'],
     ['a rule over 256 letters', 'user-2.1.358-120x30', RULE, ` \u2502 Rule Bash(touch ${'a/'.repeat(100)}:*)\n \u2502 ${'b/'.repeat(30)} from user settings says to ask.`],
     ['its rows behind a gutter and not', 'user-2.1.358-43x30', ' says to ask.', ' \u2502 says to ask.'],
     ['a blank row inside it', 'user-2.1.358-80x30', UPDATE, `\n${UPDATE}`],
