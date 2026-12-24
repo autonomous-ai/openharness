@@ -409,13 +409,14 @@ class ChatConversation extends ChangeNotifier {
         : 0;
   }
 
-  /// Not while the newest page is read again ([_held]): it brings a cursor of its own.
+  /// Not while the newest page is read again ([_held]), or is about to be ([_again]): it brings a cursor of its own.
   bool get _readsOlder =>
       hasMore &&
       _oldestCursor != null &&
       !loadingOlder &&
       load == ChatLoad.loaded &&
-      _held == null;
+      _held == null &&
+      _again == null;
 
   /// Reads the page before the oldest one held, for a reader scrolled to the top.
   Future<void> loadOlder() {
