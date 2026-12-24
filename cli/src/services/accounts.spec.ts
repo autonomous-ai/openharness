@@ -1988,7 +1988,9 @@ describe('an account whose login no longer works here (#6030)', () => {
     look = UPDATE
     line.heard('c1', 'commander_question')
     await vi.waitFor(() => { expect(pressed).toEqual(['c1']) })
-    expect(logged.mock.calls.flat().filter((each) => String(each).startsWith('[codex-update]'))).toEqual(['[codex-update] skip · taken · 0 launches followed'])
+    expect(logged.mock.calls.flat().filter((each) => String(each).startsWith('[codex-update]'))).toEqual([
+      // The one the core had running as the service started, counted at its first read: at its prompt then.
+      '[codex-update] at the start · 1 Codex · 0 at the screen · 0 unread · 0 working · 1 past', '[codex-update] skip · taken · 0 followed'])
     line.heard('c1', 'commander_question_close')
     line.heard('c1', 'turn_ended')
     service.tell({ kind: 'ended', agentId: 'c1' })
