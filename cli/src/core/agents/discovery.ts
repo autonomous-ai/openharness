@@ -348,8 +348,10 @@ export function createDiscoveryHandlers({
       if (!active) return soon
       // A binding made while this pass looked was made by a registration, and that registration's follow attaches it
       // (agents/bind.ts `handleRegistered`), with the first-turn rule only it knows. A plain attach here could read first
-      // and fold a new agent's first turn as history, which no window was then told (#6073). The attach below is for the
-      // binding the row already had: the daemon's start, a resume still launching, an agent back from the archive, a wake.
+      // and fold a new agent's first turn as history, which no window was then told (#6073). Known limit: a hook that ran
+      // while the daemon was down writes its binding into the registry file, and a save that merges it during this pass
+      // leaves it unattached until the agent's next hook. The attach below is for the binding the row already had: the
+      // daemon's start, a resume still launching, a wake.
       if (unbound(active) || bindingOf(active) !== boundAs) {
         syncRecapPool()
         announceSession(active)
