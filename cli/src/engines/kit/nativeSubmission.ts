@@ -7,7 +7,7 @@
 import type { SubmissionReading } from '../facets/submission.js'
 import type { AgentEngine } from '../types.js'
 import { inspectPane } from './pane.js'
-import { composerHolds, composerShown, normalizedTerminalText, visibleTerminal } from './submission.js'
+import { composerHolds, composerRegion, composerShown, visibleTerminal } from './submission.js'
 
 /** The Device's reading: only `❯` and `›` start a composer, a pane with neither is unreadable rather than read
  *  whole, and the prompt is compared as typed. */
@@ -48,20 +48,33 @@ function readBox(engine: AgentEngine, capture: string, rows: string[] | null, pr
 }
 
 /**
+ * Whether [typed] starts in the box's rows, [shown], and runs on under them, read from the box's first row down: a reader may
+ * end a box above the rest of the message (Codex's unruled box at its first blank row over a numbered list, a box whose rule is
+ * off screen), with the person's words on its first row or a teammate's put back above it, or none. Read from its rows alone,
+ * that message got no Enter and was told sent. The message only as Codex's footer shows the thread's title starts past them.
+ */
+function runsOn(capture: string, shown: string, typed: string): boolean {
+  const region = bare(composerRegion(capture)), at = region.indexOf(shown)
+  const start = at < 0 ? -1 : region.indexOf(typed, at)
+  return start >= 0 && start < at + shown.length
+}
+
+/**
  * [engine]'s reading, the rows of its box found by its own composer reader. Where it finds them, the prompt is still a draft
- * only when they hold it: read from the last prompt marker down, Codex's footer counted, and it shows the thread's title,
- * which in a new thread is the prompt itself (Codex 0.175+, the Dell's 0.177.4), so an empty box held a message Codex had
- * taken, which got Enters and was told refused (#6110). With none found, the pane is read as before; so too when the rows
- * show the prompt's start alone, as the reader may have ended the box above the rest of it (Codex's unruled box at its first
- * blank row over a numbered list, a box whose rule is off screen): read from those rows alone, that message got no Enter and
- * was told sent.
+ * only when the box holds it: its rows, or its label of its own, or its start in them with the rest under them ([runsOn]).
+ * Read from the last prompt marker down, Codex's footer counted, and it shows the thread's title, which in a new thread is
+ * the prompt itself (Codex 0.175+, the Dell's 0.177.4), so an empty box held a message Codex had taken, which got Enters and
+ * was told refused (#6110). Rows that are the prompt's end alone may be the rest of it in a box capped above them (Claude Code
+ * 2.1.339): no draft, so no Enter on them, nor `clear` on the Device's route, which read none there before. With none found,
+ * the pane is read as before.
  */
 export function nativeSubmission(engine: AgentEngine, composerRows: (capture: string) => string[] | null) {
   return (capture: string, prompt: string): SubmissionReading => {
     const rows = composerRows(capture), box = readBox(engine, capture, rows, prompt), composer = composerShown(capture)
-    if (!rows || (box === 'maybe' && bare(prompt).startsWith(bare(rows.join(''))))) return { draft: composerHolds(capture, prompt), composer, nativeDraft: nativeDraft(capture, prompt), box }
-    const expected = normalizedTerminalText(prompt)
-    const holds = !!expected && box !== 'empty' && normalizedTerminalText(rows.join('\n')).includes(expected)
-    return { draft: holds, composer, nativeDraft: holds ? 'pending' : 'clear', box }
+    if (!rows) return { draft: composerHolds(capture, prompt), composer, nativeDraft: nativeDraft(capture, prompt), box }
+    const shown = bare(rows.join('')), typed = bare(prompt)
+    const holds = !!typed && box !== 'empty' && (box === 'own' || shown.includes(typed) || runsOn(capture, shown, typed))
+    const end = !holds && box === 'maybe' && typed.endsWith(shown)
+    return { draft: holds, composer, nativeDraft: holds ? 'pending' : end ? 'unreadable' : 'clear', box }
   }
 }

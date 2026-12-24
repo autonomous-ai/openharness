@@ -14,7 +14,7 @@ export function normalizedTerminalText(value: string): string {
 
 // Composer region = from the last prompt-marker line to the end (mirrors runtimeProfile.currentPaneUi).
 // Marker set covers claude ❯, codex ›, cursor →. A numbered row after the marker is a dialog's, not a prompt.
-function composerRegion(capture: string): string {
+export function composerRegion(capture: string): string {
   const lines = visibleTerminal(capture).split('\n')
   const idx = lines.findLastIndex((line) => {
     const marker = line.search(/[›❯→]/u)
