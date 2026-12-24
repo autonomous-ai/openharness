@@ -424,19 +424,17 @@ class ChatConversation extends ChangeNotifier {
     return _readsOlder ? _reads = _readBefore(_oldestCursor!) : Future.value();
   }
 
-  /// The most pages read in a row that nobody scrolled for ([fill]): each costs the computer and the line something.
+  /// The most pages read since somebody scrolled for one ([fill]): each costs the computer and the line something.
   static const maxFilled = 5;
   int _filled = 0;
 
   /// The page before this cursor could not be read.
   String? _failed;
 
-  /// The room over the oldest row is [inSight], or not, with nobody scrolling there: tools fold, so a page can be shorter
-  /// than the screen. While it is, the page before is read. One that failed is asked for again by a finger alone.
-  void fill({required bool inSight}) {
-    if (!inSight) {
-      _filled = 0;
-    } else if (_readsOlder && _filled < maxFilled && _oldestCursor != _failed) {
+  /// The room over the oldest row is in sight with nobody scrolling there: tools fold, so a page can be shorter than the
+  /// screen. The page before is read. One that failed is asked for again by a finger alone.
+  void fill() {
+    if (_readsOlder && _filled < maxFilled && _oldestCursor != _failed) {
       _filled++;
       unawaited(_reads = _readBefore(_oldestCursor!));
     }

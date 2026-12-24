@@ -141,11 +141,10 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
   /// While that room is in sight, the page before is read into it ([ChatConversation.fill]).
   void _fill() {
     if (!mounted || !_place.hasClients || !_front!.value.enabled) return;
-    widget.conversation.fill(
-      inSight:
-          _place.position.extentAfter <
-          widget.topInset + AppSpace.s + _olderRoom,
-    );
+    if (_place.position.extentAfter <
+        widget.topInset + AppSpace.s + _olderRoom) {
+      widget.conversation.fill();
+    }
   }
 
   void _fillOnceDrawn() =>
