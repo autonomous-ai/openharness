@@ -3682,6 +3682,28 @@ describe('a Codex with two background commands', () => {
   it('by the automatic switch goes without asking, and its restart is asked to end none', async () => {
     expect(await switched({ by: 'auto', stop: codexStop() })).toBe('done')
     expect(restarts).toMatchObject([{ commandsMayEnd: 0 }])
+    expect(said.map(({ text }) => text)).toEqual([MESSAGE])
+  })
+
+  // The person's yes to a number ended them, and Move all's words say that each agent is told to start them again.
+  describe('ended with the person\'s yes to their number', () => {
+    it('is told that they may have stopped, at no limit too', async () => {
+      write(codexTurn(NOW - SECOND))
+      expect(await switched(picked({ mayEnd: 2 }))).toBe('done')
+      expect(said.map(({ text }) => text)).toEqual([MAY_HAVE_STOPPED])
+    })
+
+    it('is told so with the message to go on, at its limit', async () => {
+      expect(await switched({ stop: codexStop(), mayEnd: 2 })).toBe('done')
+      expect(said.map(({ text }) => text)).toEqual([`${MESSAGE} ${MAY_HAVE_STOPPED}`])
+    })
+
+    it('is told nothing where none ran', async () => {
+      screens.set('agent-1', 0)
+      write(codexTurn(NOW - SECOND))
+      expect(await switched(picked())).toBe('done')
+      expect(said).toEqual([])
+    })
   })
 
   // The button said that it stops the commands, with no number: that is the consent, however often the agent is looked at after.
