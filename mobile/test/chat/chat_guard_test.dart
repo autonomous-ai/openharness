@@ -862,7 +862,7 @@ void main() {
         return (chat, older);
       }
 
-      for (final where in ['at the end of the last one', 'under']) {
+      for (final where in ['at the end of the last one', 'under', 'over']) {
         for (final (tap, opens) in [
           ('', null),
           (', in the frame of a tap that opens a run', true),
@@ -955,6 +955,27 @@ void main() {
           expect(plain, moreOrLessEquals(under, epsilon: .01), reason: what);
           expectTold(tester, word);
         }
+      });
+
+      testWidgets('that fails $way and fills the screen asks for no page '
+          'before its own', (tester) async {
+        setPhone(tester, largePhone);
+        final asked = <String>[];
+        final conversation = ChatConversation(
+          read: (before) async {
+            if (before != null) asked.add(before);
+            return (
+              events: [answer('$bad\n\n${paragraphs('on', 20)}')],
+              hasMore: true,
+              oldestCursor: '${asked.length}',
+            );
+          },
+        );
+        await conversation.open();
+        await tester.pumpWidget(phoneApp(ChatPage(conversation)));
+        await frames(tester);
+        expectTold(tester, word);
+        expect(asked, isEmpty);
       });
     }
   });
