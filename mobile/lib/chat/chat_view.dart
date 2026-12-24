@@ -15,6 +15,7 @@ import 'package:harness_mobile/shared/theme/app_space.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/app_type.dart';
 import 'package:harness_mobile/shared/widgets/touch_target.dart';
+import 'package:harness_mobile/state/pending_question.dart';
 import 'package:harness_mobile/terminal/question_pane.dart';
 
 import 'chat_place.dart';
@@ -33,8 +34,10 @@ class ChatTranscriptView extends StatefulWidget {
     this.waiting = const [],
     this.topInset = 0,
     this.question,
+    this.card,
     this.needsYou = false,
     this.onAnswer,
+    this.onCardAnswer,
     this.onAnswerInTerminal,
     this.questionReadOnly = false,
     this.onTouched,
@@ -52,11 +55,19 @@ class ChatTranscriptView extends StatefulWidget {
   /// The dialog open on the agent's screen; null when there is none.
   final QuestionPaneView? question;
 
+  /// The computer's own card of the permission the agent waits on (#6150), drawn in place of [question]: the computer's
+  /// word on it is final, whatever the screen's picture here shows.
+  final PendingQuestion? card;
+
   /// The agent asks something that can't be shown here: a card says so in [question]'s place, and leads to the terminal.
   final bool needsYou;
 
   /// Presses [QuestionPaneRow.number] of [question].
   final void Function(QuestionPaneView view, String number)? onAnswer;
+
+  /// Answers [card] with one of its options through the computer: null once it went in, else what to say.
+  final Future<String?> Function(PendingQuestion card, String option)?
+  onCardAnswer;
 
   /// A dialog a tap cannot answer (several answers at once, a form's field): the terminal.
   final VoidCallback? onAnswerInTerminal;
@@ -170,7 +181,8 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(child: chat),
-            if (question?.answerable ?? widget.needsYou)
+            if (widget.card != null ||
+                (question?.answerable ?? widget.needsYou))
               ConstrainedBox(
                 // Half of what is under the title: the conversation it asks about stays in sight.
                 constraints: BoxConstraints(
@@ -181,10 +193,15 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                 ),
                 child: _QuestionCard(
                   // The next one is a card of its own, from its top.
-                  key: ValueKey((question?.fingerprint, question?.message)),
-                  view: question,
+                  key: ValueKey(
+                    widget.card?.requestId ??
+                        (question?.fingerprint, question?.message),
+                  ),
+                  view: widget.card == null ? question : null,
+                  card: widget.card,
                   onPressed: widget.onTouched,
                   onAnswer: widget.onAnswer,
+                  onCardAnswer: widget.onCardAnswer,
                   onAnswerInTerminal: widget.onAnswerInTerminal,
                   readOnly: widget.questionReadOnly,
                 ),
@@ -740,17 +757,27 @@ String? notWholeWords(QuestionPaneView view) => switch (view) {
 /// waits.
 ///
 /// An answer is pressed only where all of it stands over that edge's fade: a tap on what runs under it shows the rest.
+///
+/// The computer's own [card] of a command's permission (#6150) is drawn in [view]'s place, as the round dial draws it:
+/// its answers only where the computer holds the whole command, and only the rows it leaves to the phone; Answer in
+/// terminal under it, in sight however long the command. An answer goes through the computer, which types it only into
+/// the dialog the card was drawn for, and what it says of one it did not type stays on the card.
 class _QuestionCard extends StatefulWidget {
   const _QuestionCard({
     super.key,
     required this.view,
+    this.card,
     this.onPressed,
     this.onAnswer,
+    this.onCardAnswer,
     this.onAnswerInTerminal,
     this.readOnly = false,
   });
 
   final QuestionPaneView? view;
+  final PendingQuestion? card;
+  final Future<String?> Function(PendingQuestion card, String option)?
+  onCardAnswer;
 
   /// Anything on it was pressed, before that does its own thing.
   final VoidCallback? onPressed;
@@ -767,6 +794,26 @@ class _QuestionCardState extends State<_QuestionCard> {
 
   /// Something of it is below its edge.
   final _cut = ValueNotifier(false);
+
+  /// An answer to [_QuestionCard.card] is on its way, or went in: none other is sent. The next card is another of these.
+  bool _sending = false;
+
+  /// What the computer said of the last answer it did not type.
+  String? _said;
+
+  Future<void> _answerCard(PendingQuestion card, String option) async {
+    if (_sending) return;
+    setState(() {
+      _sending = true;
+      _said = null;
+    });
+    final said = await widget.onCardAnswer!(card, option);
+    if (!mounted) return;
+    setState(() {
+      _sending = said == null;
+      _said = said;
+    });
+  }
 
   @override
   void dispose() {
@@ -806,9 +853,9 @@ class _QuestionCardState extends State<_QuestionCard> {
     }
   }
 
-  /// Presses [number], unless its button, [answer]'s, runs on under the fade: then what is under it comes in sight. A
-  /// screen reader says an answer whole wherever it stands.
-  void _press(BuildContext answer, QuestionPaneView view, String number) {
+  /// Does [press], unless its button, [answer]'s, runs on under the fade: then what is under it comes in sight. A screen
+  /// reader says an answer whole wherever it stands.
+  void _press(BuildContext answer, VoidCallback press) {
     final button = answer.findRenderObject()!, position = _scroll.position;
     final read =
         RenderAbstractViewport.of(button).getOffsetToReveal(button, 1).offset +
@@ -817,15 +864,84 @@ class _QuestionCardState extends State<_QuestionCard> {
         position.extentAfter <= precisionErrorTolerance ||
         MediaQuery.accessibleNavigationOf(context)) {
       widget.onPressed?.call();
-      widget.onAnswer!(view, number);
+      press();
     } else {
       _goOn();
     }
   }
 
+  Widget _answerButton(String label, VoidCallback? press) => Padding(
+    padding: const EdgeInsets.only(top: AppSpace.xs),
+    child: Builder(
+      builder: (answer) => OutlinedButton(
+        style: OutlinedButton.styleFrom(
+          alignment: Alignment.centerLeft,
+          foregroundColor: AppPalette.textPrimary,
+          side: BorderSide(color: AppPalette.divider),
+        ),
+        onPressed: press == null ? null : () => _press(answer, press),
+        child: Text(label),
+      ),
+    ),
+  );
+
+  Widget get _inTerminal => TextButton(
+    onPressed: widget.onAnswerInTerminal == null
+        ? null
+        : () {
+            widget.onPressed?.call();
+            widget.onAnswerInTerminal!();
+          },
+    child: const Text('Answer in terminal'),
+  );
+
+  /// [card]'s words and answers, as the computer sent them.
+  List<Widget> _cardRows(PendingQuestion card) {
+    final command = card.card!;
+    const prefix = '${CommandCard.notWhole}: ';
+    final asked = card.prompt.startsWith(prefix)
+        ? card.prompt.substring(prefix.length)
+        : card.prompt;
+    // Numbered as the dialog numbers them, the rows kept for the computer counted.
+    final answers = widget.readOnly || widget.onCardAnswer == null
+        ? const <(int, String)>[]
+        : card.options.indexed.where((row) => CommandCard.answersHere(row.$2));
+    return [
+      if (!command.whole)
+        Text(
+          CommandCard.notWhole,
+          style: AppType.body(color: AppPalette.textSecondary),
+        ),
+      Text(
+        asked,
+        style: AppType.body(
+          color: AppPalette.textPrimary,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      const SizedBox(height: AppSpace.s),
+      for (final (i, option) in answers)
+        _answerButton(
+          '${i + 1}. $option',
+          _sending ? null : () => unawaited(_answerCard(card, option)),
+        ),
+      if (_said case final said?)
+        Semantics(
+          liveRegion: true,
+          child: Padding(
+            padding: const EdgeInsets.only(top: AppSpace.s),
+            child: Text(
+              said,
+              style: AppType.body(color: AppPalette.textSecondary),
+            ),
+          ),
+        ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
-    final view = widget.view;
+    final view = widget.view, card = widget.card;
     return Padding(
       padding: const EdgeInsets.fromLTRB(AppSpace.l, 0, AppSpace.l, AppSpace.s),
       child: Container(
@@ -835,86 +951,95 @@ class _QuestionCardState extends State<_QuestionCard> {
           borderRadius: BorderRadius.circular(AppCard.radius),
           border: Border.all(color: AppPalette.divider),
         ),
-        child: Scrollbar(
-          controller: _scroll,
-          thumbVisibility: true,
-          child: Stack(
-            children: [
-              NotificationListener<Notification>(
-                onNotification: _moved,
-                child: SingleChildScrollView(
-                  controller: _scroll,
-                  padding: const EdgeInsets.all(AppSpace.m),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (view != null)
-                        if (notWholeWords(view) case final words?)
-                          Text(
-                            words,
-                            style: AppType.body(
-                              color: AppPalette.textSecondary,
-                            ),
-                          ),
-                      Semantics(
-                        // A question is told as it is read off the screen, wherever it shows. This is told here alone.
-                        liveRegion: view == null,
-                        child: Text(
-                          view?.asked ?? 'Needs you',
-                          style: AppType.body(
-                            color: AppPalette.textPrimary,
-                            fontWeight: FontWeight.w600,
-                          ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Flexible(
+              child: Scrollbar(
+                controller: _scroll,
+                thumbVisibility: true,
+                child: Stack(
+                  children: [
+                    NotificationListener<Notification>(
+                      onNotification: _moved,
+                      child: SingleChildScrollView(
+                        controller: _scroll,
+                        padding: const EdgeInsets.all(AppSpace.m),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: card != null
+                              ? _cardRows(card)
+                              : [
+                                  if (view != null)
+                                    if (notWholeWords(view) case final words?)
+                                      Text(
+                                        words,
+                                        style: AppType.body(
+                                          color: AppPalette.textSecondary,
+                                        ),
+                                      ),
+                                  Semantics(
+                                    // A question is told as it is read off the screen, wherever it shows. This is told here alone.
+                                    liveRegion: view == null,
+                                    child: Text(
+                                      view?.asked ?? 'Needs you',
+                                      style: AppType.body(
+                                        color: AppPalette.textPrimary,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: AppSpace.s),
+                                  if (view != null &&
+                                      view.tappable &&
+                                      view.whole &&
+                                      !widget.readOnly)
+                                    for (final row in view.rows)
+                                      _answerButton(
+                                        '${row.number}. ${row.label}',
+                                        widget.onAnswer == null
+                                            ? null
+                                            : () => widget.onAnswer!(
+                                                view,
+                                                row.number,
+                                              ),
+                                      )
+                                  else
+                                    _inTerminal,
+                                ],
                         ),
                       ),
-                      const SizedBox(height: AppSpace.s),
-                      if (view != null &&
-                          view.tappable &&
-                          view.whole &&
-                          !widget.readOnly)
-                        for (final row in view.rows)
-                          Padding(
-                            padding: const EdgeInsets.only(top: AppSpace.xs),
-                            child: Builder(
-                              builder: (answer) => OutlinedButton(
-                                style: OutlinedButton.styleFrom(
-                                  alignment: Alignment.centerLeft,
-                                  foregroundColor: AppPalette.textPrimary,
-                                  side: BorderSide(color: AppPalette.divider),
-                                ),
-                                onPressed: widget.onAnswer == null
-                                    ? null
-                                    : () => _press(answer, view, row.number),
-                                child: Text('${row.number}. ${row.label}'),
-                              ),
-                            ),
-                          )
-                      else
-                        TextButton(
-                          onPressed: widget.onAnswerInTerminal == null
-                              ? null
-                              : () {
-                                  widget.onPressed?.call();
-                                  widget.onAnswerInTerminal!();
-                                },
-                          child: const Text('Answer in terminal'),
-                        ),
-                    ],
-                  ),
+                    ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: ValueListenableBuilder(
+                        valueListenable: _cut,
+                        builder: (context, cut, _) =>
+                            cut ? _More(onTap: _goOn) : const SizedBox.shrink(),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: ValueListenableBuilder(
-                  valueListenable: _cut,
-                  builder: (context, cut, _) =>
-                      cut ? _More(onTap: _goOn) : const SizedBox.shrink(),
+            ),
+            // The computer's card: the way to the terminal stays in sight under a long command.
+            if (card != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpace.xs,
+                  0,
+                  AppSpace.xs,
+                  AppSpace.xs,
+                ),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: _inTerminal,
                 ),
               ),
-            ],
-          ),
+          ],
         ),
       ),
     );

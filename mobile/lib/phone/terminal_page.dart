@@ -3765,6 +3765,12 @@ class _TerminalPageState extends State<TerminalPage>
         widget.agentId,
       );
     }
+    // The computer's card of a command it waits on (#6150): drawn and answered as the computer says, in place of what
+    // the phone reads of the terminal.
+    final card = switch (_askedBy(machine, agent)) {
+      final asked? when asked.card != null && !shared => asked,
+      _ => null,
+    };
     // One's own agent's: with it the messages sent from here that the agent has not read.
     Widget ownChat(ChatConversation chat) => ListenableBuilder(
       listenable: widget.notifier.sentMessages,
@@ -3778,9 +3784,11 @@ class _TerminalPageState extends State<TerminalPage>
         ),
         topInset: _chatTop,
         question: _questionWatcher?.view,
+        card: card,
         needsYou: needsYou,
         onAnswer: (view, number) =>
             _tapAnswer(view, (label: '', number: number)),
+        onCardAnswer: widget.notifier.answerCard,
         onAnswerInTerminal: () => _setShowsChat(false),
       ),
     );
