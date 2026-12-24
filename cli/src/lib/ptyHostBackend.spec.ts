@@ -524,6 +524,12 @@ describe('PtyHostBackend input', () => {
     expect(beforeEnter).toHaveBeenCalledOnce()
   })
 
+  it('submitText tells each step as it is taken, none before its paste goes in', async () => {
+    const { backend, calls } = await ready(), steps: unknown[] = []
+    await backend.submitText(PANE, 'hi', { allowed: () => { steps.push('asked'); return true }, at: (step) => { steps.push([step, calls.length]) } })
+    expect(steps).toEqual(['asked', ['pasting', 0], ['pasted', 1], 'asked', ['entering', 1]])
+  })
+
   it('submitText gives a multi-line paste time to settle before Enter', async () => {
     vi.useFakeTimers()
     const { backend, calls } = await ready()

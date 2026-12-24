@@ -1,15 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { RegisteredSession } from '../lib/registry.js'
-import { LEFT_IN_BOX, LEFT_UNREAD, LEFT_UNREADABLE, LEFT_UNSURE, PANE_WAIT_MAX_MS } from '../lib/sessionInput.js'
+import type { RegisteredSession, WordsInBox } from '../lib/registry.js'
+import { LEFT_IN_BOX, LEFT_UNREAD, LEFT_UNREADABLE, LEFT_UNSURE, NOT_CONFIRMED, PANE_WAIT_MAX_MS } from '../lib/sessionInput.js'
 import { messageBehindText, messageHoldText, messageStillWaitsText, messageWaitsText } from '../lib/messageHolds.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { readInlineScreen } from '../testing/inlineScreen.js'
+import { sameProcessIdentity } from '../lib/terminalRuntime.js'
 import { terminalActionNotStarted, terminalEnterWithheld, TERMINAL_LEASE_REFUSED, type SubmitOptions, type TerminalActionResult } from '../lib/terminalTypes.js'
 import { MoveGate } from '../lib/hostMove/gate.js'
 import { createInput, createKeyRequest, messageWriter, type InputDeps } from './input.js'
-import { LeftInBox } from './leftInBox.js'
+import { LeftInBox, MARK_MAX_MS, MAX_STOPS } from './leftInBox.js'
 
 const ok: TerminalActionResult = { state: 'succeeded', dispatch: 'executed', value: undefined } as never
 const rule = '─'.repeat(60)
@@ -26,7 +27,7 @@ const permission = ['● Bash(rm x)', '', rule, ' Bash command', '', '   rm x', 
 
 /** An agent whose box is what is typed into it: an Enter sends it, as an engine's does, or queues it behind the turn it works on. */
 function agent(engine: 'claude' | 'codex' | 'agy') {
-  const t = { box: '', dialog: null as string | null, readable: true, sent: [] as string[], keys: [] as string[],
+  const t = { box: '', dialog: null as string | null, readable: true, sent: [] as string[], keys: [] as string[], captures: 0,
     working: false, queue: [] as string[], began: undefined as ((text: string) => void) | undefined, stopped: undefined as ((key: string) => void) | undefined,
     session: { agentId: 'a1', engine, sessionId: 's1', boundAt: 1, processIdentity: { pid: 1, startMarker: 'one' }, runtimes: [] } as unknown as RegisteredSession,
     enterLease: true, deaf: false, leased: undefined as (() => void) | undefined,
@@ -46,9 +47,15 @@ function agent(engine: 'claude' | 'codex' | 'agy') {
   }
   const deps = {
     readScreen: readInlineScreen, submission: inlineSubmission, resolve: () => t.session,
+    // As the registry keeps it (`setWordsInBox`): on the row alone, and only of the row's own process.
+    mark: (_id: string, mark: WordsInBox | null): void => {
+      if (!t.session || (mark && !sameProcessIdentity(mark.process, t.session.processIdentity))) return
+      if (mark) t.session.wordsInBox = structuredClone(mark)
+      else delete t.session.wordsInBox
+    },
     terminal: {
       validateTerminal: async () => { t.at?.('checked'); return true },
-      captureTerminal: async () => { t.at?.('read'); return !t.readable ? null : t.dialog ?? drawn() },
+      captureTerminal: async () => { t.captures++; t.at?.('read'); return !t.readable ? null : t.dialog ?? drawn() },
       keyTerminalAction: async (_id: string, key: string, allowed?: () => boolean): Promise<TerminalActionResult> => {
         // The pane's lease is waited for, then [allowed] is asked, as terminals/control.ts does.
         if (key === 'Enter') t.leased?.()
@@ -59,10 +66,13 @@ function agent(engine: 'claude' | 'codex' | 'agy') {
         if (!t.lease) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
         t.at?.('pasted')
         if (options?.allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
+        options?.at?.('pasting')
         t.box += text
+        options?.at?.('pasted')
         during?.()
         const why = await options?.beforeEnter?.()
         if (why) return terminalEnterWithheld(why)
+        options?.at?.('entering')
         press(); return ok
       },
     },
@@ -177,6 +187,26 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
     expect(a.t.sent).toEqual(['the first ask', 'another', 'the next ask'])
   })
 
+  it('the same text sent again: whoever asked hears its Enter go in, and may still refuse it', async () => {
+    const a = agent(engine), steps: string[] = []
+    let goes = false
+    const typing = { goes: () => goes, at: (step: string) => { steps.push(step) } }
+    a.t.box = 'the first ask'
+    a.t.began = () => { steps.push('sent') }
+    a.left.keep('a1', 'the first ask')
+    expect(await a.write('a1', 'the first ask', undefined, undefined, typing)).toMatchObject({ dispatch: 'not_started' })
+    expect([steps, a.t.keys]).toEqual([[], []])
+    goes = true
+    expect(await a.write('a1', 'the first ask', undefined, undefined, typing)).toEqual(ok)
+    expect(steps).toEqual(['entering', 'sent'])
+    // Another's words sent first are none of its own.
+    a.t.box = 'another'
+    a.left.keep('a1', 'another')
+    steps.length = 0
+    expect(await a.write('a1', 'the next ask', undefined, undefined, typing)).toMatchObject({ reason: LEFT_IN_BOX })
+    expect(steps).toEqual(['sent'])
+  })
+
   it('waits while nothing reads its box, and while the engine folds it past proof', async () => {
     const a = await leave()
     a.t.readable = true
@@ -191,6 +221,30 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
     expect(await a.left.look('a1')).toEqual({ end: 'gone' })
     read.mockRestore()
     expect(a.t.keys).toEqual([])
+  })
+
+  it('given up, typed into a process the agent no longer has: the new one\'s box holds none of it', () => {
+    const a = agent(engine), typed = a.t.session
+    a.left.keep('a1', 'the first ask', typed.processIdentity)
+    expect(a.t.session.wordsInBox?.process.pid).toBe(1)
+    a.left.forget('a1')
+    a.t.session = { ...typed, wordsInBox: undefined, processIdentity: { pid: 2, startMarker: 'two' } } as RegisteredSession
+    a.left.keep('a1', 'the first ask', typed.processIdentity)
+    expect([a.left.has('a1'), a.t.session.wordsInBox]).toEqual([false, undefined])
+  })
+
+  // The registry changes a row's process in place (`updateProcessIdentity`): the row alone can't say which was typed into.
+  it.each([['as its Enter is held back', 1, false], ['as it is about to be pasted', 2, true]])('kept by the process it was typed into, the agent in a new one %s', async (when, into, kept) => {
+    const a = agent(engine), told: unknown[] = []
+    const renew = () => { a.t.session.processIdentity = { pid: 2, startMarker: 'two' } as never }
+    a.t.at = (step) => { if (step === 'pasted' && into === 2) renew() }
+    a.whileTyping(() => { if (into === 1) renew(); a.t.dialog = permission })
+    const typing = { goes: () => true, at: (step: string, process?: { pid: number } | null) => { told.push([step, process?.pid]) } }
+    expect(await a.write('a1', 'the first ask', undefined, undefined, typing), when).toMatchObject({ reason: 'enter_withheld:permission_open' })
+    expect(a.t.session.wordsInBox?.process.pid).toBe(kept ? 2 : undefined)
+    expect(told).toEqual([['pasting', into], ['pasted', into]])
+    a.t.dialog = null
+    expect(await a.left.look('a1')).toEqual(kept ? { end: 'sent', result: ok } : { end: 'lost' })
   })
 
   it('is lost with its agent', async () => {
@@ -259,7 +313,7 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
 
   it('in a box that cannot be read, is let go by another conversation in the same process (/clear), never by its first', async () => {
     const a = unread()
-    a.t.session = { ...a.t.session, sessionId: null } as never
+    a.t.session = { ...a.t.session, sessionId: null, wordsInBox: undefined } as never
     a.left.forget('a1'); a.left.keep('a1', 'the first ask')
     a.t.session = { ...a.t.session, sessionId: 's1' } as never
     expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNREAD })
@@ -343,6 +397,369 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
   })
 })
 
+describe.each(['claude', 'codex'] as const)('%s: the mark that words may be in the box (#6058)', (engine) => {
+  const start = 1_800_000_000_000
+  beforeEach(() => {
+    vi.useFakeTimers({ now: start })
+    for (const to of ['log', 'warn'] as const) vi.spyOn(console, to).mockImplementation(() => {})
+  })
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
+  /** Words left in the box, their Enter held back. */
+  const left = () => {
+    const a = agent(engine)
+    a.t.box = 'go on'
+    a.left.typed(a.t.session, 'go on')
+    return a
+  }
+  /** The daemon after a restart: the same row, terminal and reader, and nothing in memory. */
+  const restarted = (a = left()) => {
+    const fresh = new LeftInBox(a.deps as never)
+    return { ...a, left: fresh, write: messageWriter(a.deps as never, fresh) }
+  }
+  const process = (pid: number, more = {}) => ({ pid, startMarker: `${pid}`, ...more }) as never
+
+  it('an Enter held back marks the row, with its process and the time alone', () => {
+    const a = left()
+    expect(a.t.session.wordsInBox).toEqual({ process: a.t.session.processIdentity, at: start })
+  })
+
+  it('an Enter never seen taken marks the row', () => {
+    const a = agent(engine)
+    a.left.keep('a1', 'go on')
+    expect(a.t.session.wordsInBox).toEqual({ process: a.t.session.processIdentity, at: start })
+  })
+
+  it('a row with no process yet is not marked, its words known in memory and sent from there', async () => {
+    const a = agent(engine)
+    const mark = vi.spyOn(a.deps, 'mark')
+    Object.assign(a.t, { box: 'go on', enterLease: false })
+    a.t.session.processIdentity = null
+    a.left.typed(a.t.session, 'go on')
+    expect(a.left.has('a1')).toBe(true)
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_IN_BOX })
+    expect(mark).not.toHaveBeenCalled()
+    a.t.enterLease = true
+    expect(await a.left.look('a1')).toEqual({ end: 'sent', result: ok })
+  })
+
+  it('typed into a launch whose process was found since, marks that process', () => {
+    const a = agent(engine)
+    const typed = { ...a.t.session, launch: { state: 'starting' }, boundAt: null, processIdentity: null } as never
+    a.left.typed(typed, 'go on')
+    expect(a.t.session.wordsInBox).toEqual({ process: a.t.session.processIdentity, at: start })
+  })
+
+  it('goes once the words were sent, or are the person\'s', async () => {
+    const a = left()
+    expect(a.t.session.wordsInBox).toBeDefined()
+    expect(await a.left.look('a1')).toEqual({ end: 'sent', result: ok })
+    expect(a.t.session.wordsInBox).toBeUndefined()
+    const b = left()
+    b.t.box = 'go on, and my own words'
+    expect(await b.left.look('a1')).toEqual({ end: 'theirs' })
+    expect(b.t.session.wordsInBox).toBeUndefined()
+  })
+
+  it.each(['go on', 'a draft of the person\'s'])('after a restart, "%s" in the box makes the next message wait, and gets no Enter', async (box) => {
+    const b = restarted()
+    b.t.box = box
+    expect(b.left.has('a1')).toBe(true)
+    expect(await b.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNSURE })
+    expect(await b.write('a1', 'go on')).toMatchObject({ dispatch: 'not_started' })
+    // Neither a turn nor the same words sent again says whose they are.
+    await b.left.turnStarted('a1', 'go on')
+    expect(b.left.again('a1', 'go on')).toBe(false)
+    b.left.keep('a1', 'go on')
+    expect(await b.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNSURE })
+    expect(b.t).toMatchObject({ box, keys: [], sent: [] })
+    expect(b.t.session.wordsInBox).toBeDefined()
+  })
+
+  it('after a restart, a message given up does not pass for the words already there', async () => {
+    const b = restarted()
+    b.left.keep('a1', 'go on')
+    expect(await b.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNSURE })
+    expect(b.t.keys).toEqual([])
+  })
+
+  it('after a restart, an empty box ends the mark', async () => {
+    const b = restarted()
+    b.t.box = ''
+    expect(b.left.has('a1')).toBe(true)
+    vi.setSystemTime(start + 4_000)
+    expect(await b.left.look('a1')).toEqual({ end: 'gone' })
+    expect(b.t.session.wordsInBox).toBeUndefined()
+    expect(b.left.has('a1')).toBe(false)
+  })
+
+  it('after a restart, a box empty because the words are not drawn yet makes the next message wait', async () => {
+    const b = restarted()
+    b.t.box = ''
+    vi.setSystemTime(start + 3_999)
+    expect(await b.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_IN_BOX })
+    expect(b.t.session.wordsInBox).toBeDefined()
+  })
+
+  it.each<[string, () => ReturnType<typeof agent>]>([
+    ['a restart', restarted],
+    ['/clear', () => { const a = left(); a.t.session = { ...a.t.session, sessionId: 's2' } as never; return a }],
+  ])('after %s, a box captured before the words were drawn and answered later is not empty', async (_what, made) => {
+    const a = made()
+    a.t.box = ''
+    vi.setSystemTime(start + 3_999)
+    const capture = a.deps.terminal.captureTerminal
+    a.deps.terminal.captureTerminal = async () => { vi.setSystemTime(start + 4_000); return capture() }
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_IN_BOX })
+    expect(await a.left.look('a1')).toEqual({ end: 'gone' })
+  })
+
+  it('after a restart, another process ends the mark', async () => {
+    const b = restarted()
+    expect(b.left.has('a1')).toBe(true)
+    b.t.session = { ...b.t.session, processIdentity: process(2) }
+    expect(await b.left.look('a1')).toEqual({ end: 'lost' })
+    expect(b.t.session.wordsInBox).toBeUndefined()
+  })
+
+  it('the same process, its start time read otherwise since the clock moved, keeps it', async () => {
+    const a = agent(engine)
+    a.t.session.processIdentity = process(1, { startTicks: 7 })
+    a.t.box = 'go on'
+    a.left.typed(a.t.session, 'go on', { stopped: true })
+    a.t.session = { ...a.t.session, processIdentity: { ...process(1, { startTicks: 7 }) as object, startMarker: 'moved' } as never }
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNSURE })
+  })
+
+  it('after a restart, a Stop is known as before it', () => {
+    const b = restarted()
+    b.left.stop('a1')
+    expect(b.left.stopped('a1')).toBe(true)
+  })
+
+  it('after a restart, a box unread for PANE_WAIT_MAX_MS refuses, and the mark stays', async () => {
+    const b = restarted()
+    b.t.readable = false
+    expect(await b.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNREAD })
+    vi.setSystemTime(start + PANE_WAIT_MAX_MS)
+    expect(await b.left.look('a1')).toEqual({ end: 'unreadable' })
+    expect(b.t.session.wordsInBox).toBeDefined()
+  })
+
+  it.each<[string, Partial<ReturnType<typeof agent>['t']>, string]>([
+    ['a draft', { box: 'a draft' }, 'waits'],
+    ['an open dialog', { dialog: permission }, 'waits'],
+    ['an unreadable box', { readable: false }, 'unreadable'],
+  ])('%s, 24 hours on: the mark is over', async (_what, shows, before) => {
+    const b = restarted()
+    Object.assign(b.t, shows)
+    vi.setSystemTime(start + MARK_MAX_MS - 1 - PANE_WAIT_MAX_MS)
+    expect(await b.left.look('a1')).toMatchObject({ end: 'waits' })
+    vi.setSystemTime(start + MARK_MAX_MS - 1)
+    expect(await b.left.look('a1')).toMatchObject({ end: before })
+    expect(b.t.session.wordsInBox).toBeDefined()
+    vi.setSystemTime(start + MARK_MAX_MS)
+    expect(await b.left.look('a1')).toEqual({ end: 'gone' })
+    expect(b.t.session.wordsInBox).toBeUndefined()
+    expect(b.t.keys).toEqual([])
+  })
+
+  it('a mark from a clock since moved back is over 24 hours after it is first read, however often the daemon restarts', async () => {
+    const a = left()
+    a.t.session.wordsInBox!.at = start + 7 * MARK_MAX_MS
+    expect(restarted(a).left.has('a1')).toBe(true)
+    expect(a.t.session.wordsInBox).toEqual({ process: a.t.session.processIdentity, at: start })
+    vi.setSystemTime(start + MARK_MAX_MS)
+    expect(await restarted(a).left.look('a1')).toEqual({ end: 'gone' })
+  })
+
+  it('a clock moved back while the daemon runs holds words no longer than 24 hours from then', async () => {
+    const a = left()
+    a.left.stop('a1')
+    vi.setSystemTime(start - 7 * MARK_MAX_MS)
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNSURE })
+    expect(a.t.session.wordsInBox).toMatchObject({ at: start - 7 * MARK_MAX_MS })
+    vi.setSystemTime(start - 6 * MARK_MAX_MS)
+    expect(await a.left.look('a1')).toEqual({ end: 'gone' })
+  })
+
+  it.each<[string, (t: ReturnType<typeof agent>['t'], on: boolean) => void]>([
+    ['a dialog', (t, on) => { t.dialog = on ? permission : null }],
+    ['a blank capture', (t, on) => { t.readable = !on }],
+    ['a refused lease', (t, on) => { t.enterLease = !on }],
+  ])('own words behind %s for over a day are still sent, alone, once it is gone', async (_what, obstacle) => {
+    const a = left()
+    obstacle(a.t, true)
+    vi.setSystemTime(start + MARK_MAX_MS + 1)
+    expect(await a.left.look('a1')).toMatchObject({ end: 'waits' })
+    expect(a.t.session.wordsInBox).toBeDefined()
+    obstacle(a.t, false)
+    expect(await a.write('a1', 'the next ask')).toMatchObject({ reason: LEFT_IN_BOX })
+    expect(await a.write('a1', 'the next ask')).toEqual(ok)
+    expect(a.t.sent).toEqual(['go on', 'the next ask'])
+  })
+
+  it.each<[string, (a: ReturnType<typeof agent>) => void]>([
+    ['stopped', (a) => a.left.stop('a1')],
+    ['not provably its own', (a) => { a.t.box = 'go' }],
+  ])('own words that Harness may not send, %s, are over after 24 hours', async (_what, happens) => {
+    const a = left()
+    happens(a)
+    vi.setSystemTime(start + MARK_MAX_MS - 1)
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNSURE })
+    vi.setSystemTime(start + MARK_MAX_MS)
+    expect(await a.left.look('a1')).toEqual({ end: 'gone' })
+    expect(a.t.session.wordsInBox).toBeUndefined()
+    expect(a.t.keys).toEqual([])
+  })
+
+  it('own words that can be sent are sent, however old', async () => {
+    const a = left()
+    vi.setSystemTime(start + 2 * MARK_MAX_MS)
+    expect(await a.left.look('a1')).toEqual({ end: 'sent', result: ok })
+  })
+
+  it('forget drops the entry in memory and leaves the row\'s mark', async () => {
+    const a = left()
+    a.left.forget('a1')
+    expect(a.t.session.wordsInBox).toBeDefined()
+    // Known by the mark alone from here, so not sent.
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNSURE })
+  })
+
+  it('an old look that ends late leaves the mark of words typed since', async () => {
+    const a = restarted()
+    a.t.dialog = permission
+    vi.setSystemTime(start + MARK_MAX_MS)
+    const looking = a.left.look('a1')
+    a.left.typed(a.t.session, 'newer words')
+    await looking
+    expect(a.left.has('a1')).toBe(true)
+    expect(a.t.session.wordsInBox).toMatchObject({ at: start + MARK_MAX_MS })
+  })
+
+  // A home restart taken back gives the row its process again, not its mark.
+  it.each(['look', 'glance'] as const)('a %s that finds words marks a row that lost its mark, as old as it was', async (how) => {
+    const a = left()
+    a.left.stop('a1')
+    const mark = a.t.session.wordsInBox
+    expect(mark).toBeDefined()
+    delete a.t.session.wordsInBox
+    vi.setSystemTime(start + 60_000)
+    await a.left[how]('a1')
+    expect(a.t.session.wordsInBox).toEqual(mark)
+  })
+
+  describe('glance, as a turn begins', () => {
+    const drawn = () => vi.setSystemTime(start + 4_000)
+
+    it('an empty box ends the mark', async () => {
+      const b = restarted()
+      b.t.box = ''
+      drawn()
+      await b.left.glance('a1')
+      expect(b.t.session.wordsInBox).toBeUndefined()
+      expect(b.left.has('a1')).toBe(false)
+    })
+
+    it.each([['known', left], ['known by the mark alone', restarted]])('words in the box, %s: the mark stays and nothing is pressed', async (_what, made) => {
+      const a = made()
+      drawn()
+      await a.left.glance('a1')
+      a.t.box = 'go on, and my own words'
+      await a.left.glance('a1')
+      expect(a.t.session.wordsInBox).toBeDefined()
+      expect(a.left.has('a1')).toBe(true)
+      expect(a.t.keys).toEqual([])
+    })
+
+    it('words typed before their launch had its process are marked once it has', async () => {
+      const a = agent(engine)
+      const known = a.t.session
+      a.t.box = 'go on'
+      a.t.session = { ...known, launch: { state: 'starting' }, boundAt: null, processIdentity: null } as never
+      a.left.typed(a.t.session, 'go on')
+      a.t.session = { ...a.t.session, processIdentity: known.processIdentity } as never
+      await a.left.glance('a1')
+      expect(a.t.session.wordsInBox).toEqual({ process: known.processIdentity, at: start })
+    })
+
+    it.each<[string, (a: ReturnType<typeof agent>) => void]>([
+      ['a dialog in its place', (a) => { a.t.dialog = permission }],
+      ['a box nothing reads', (a) => { vi.spyOn(a.deps.submission, 'read').mockResolvedValueOnce(null) }],
+    ])('%s says nothing of the box, not even that the words were drawn', async (_what, happens) => {
+      const a = left()
+      a.t.box = ''
+      happens(a)
+      await a.left.glance('a1')
+      a.t.dialog = null
+      await a.left.glance('a1')
+      expect(a.left.has('a1')).toBe(true)
+      expect(a.t.session.wordsInBox).toBeDefined()
+    })
+
+    it('a box empty because the words are not drawn yet keeps it, until they had time to be or were', async () => {
+      const a = left()
+      a.t.box = ''
+      vi.setSystemTime(start + 3_999)
+      // Captured in time, answered late: what counts is when the box was looked at.
+      const capture = a.deps.terminal.captureTerminal
+      a.deps.terminal.captureTerminal = async () => { drawn(); return capture() }
+      await a.left.glance('a1')
+      expect(a.t.session.wordsInBox).toBeDefined()
+      const b = left()
+      vi.setSystemTime(start + 4_001)
+      await b.left.glance('a1')
+      b.t.box = ''
+      await b.left.glance('a1')
+      expect(b.t.session.wordsInBox).toBeUndefined()
+    })
+
+    it.each(['', 'go on'])('words typed while it read "%s" keep their own mark', async (box) => {
+      const b = restarted()
+      b.t.box = box
+      drawn()
+      const glancing = b.left.glance('a1')
+      b.left.typed(b.t.session, 'newer words')
+      await glancing
+      expect(b.left.has('a1')).toBe(true)
+      expect(b.t.session.wordsInBox).toMatchObject({ at: start + 4_000 })
+    })
+
+    it('another process\'s box, or none, says nothing: the next look tells that the words are lost', async () => {
+      const a = left()
+      a.t.box = ''
+      drawn()
+      a.t.session = { ...a.t.session, processIdentity: process(2) }
+      await a.left.glance('a1')
+      expect(a.t.captures).toBe(0)
+      expect(await a.left.look('a1')).toEqual({ end: 'lost' })
+      const b = left()
+      b.t.session = undefined as never
+      await b.left.glance('a1')
+      expect(await b.left.look('a1')).toEqual({ end: 'lost' })
+    })
+
+    it('with no mark nothing is read', async () => {
+      const a = agent(engine)
+      await a.left.glance('a1')
+      expect(a.t.captures).toBe(0)
+    })
+
+    it('a failed read keeps it, and does not throw', async () => {
+      const b = restarted()
+      b.t.box = ''
+      drawn()
+      const capture = vi.spyOn(b.deps.terminal, 'captureTerminal').mockRejectedValueOnce(new Error('the terminal is gone'))
+      await b.left.glance('a1')
+      capture.mockResolvedValueOnce(null)
+      await b.left.glance('a1')
+      vi.spyOn(b.deps.submission, 'read').mockRejectedValueOnce(new Error('the worker is gone'))
+      await b.left.glance('a1')
+      expect(b.t.session.wordsInBox).toBeDefined()
+    })
+  })
+})
+
 describe.each(['claude', 'codex', 'agy'] as const)('%s: which words typed and not entered its box still holds (#6050)', (engine) => {
   const A = 'review 3f2a9c1', B = 'see the log'
   afterEach(() => { vi.restoreAllMocks() })
@@ -409,18 +826,68 @@ it('what the box no longer holds gives way to the others, or to nothing; words t
   expect(kept()).toEqual([true, false])
 })
 
+it('what a Stop put back or let go of never passes for words a daemon before this one left there', async () => {
+  const { t, left, deps } = agent('claude')
+  left.typed(t.session, 'the first ask')
+  const mark = structuredClone(t.session.wordsInBox)
+  for (const texts of [[], ['review 3f2a9c1']]) {
+    const fresh = new LeftInBox(deps as never)
+    fresh.back(t.session, texts)
+    expect([fresh.has('a1'), fresh.hasBack('a1'), t.session.wordsInBox]).toEqual([true, false, mark])
+  }
+})
+
+it('words the box let go of take their mark with them', () => {
+  const { t, left } = agent('claude')
+  left.typed(t.session, 'see the log', { stopped: true })
+  expect(t.session.wordsInBox).toBeDefined()
+  left.back(t.session, [], 'see the log')
+  expect(t.session.wordsInBox).toBeUndefined()
+})
+
+// A turn begins while a Stop still waits to see what its key left in the box, and the box is read empty there first.
+it('words the box let go of, found gone before the Stop says so: nothing is kept, and the next words typed there are', async () => {
+  const { t, left } = agent('claude')
+  left.typed(t.session, 'see the log', { stopped: true })
+  t.box = 'see the log'
+  await left.look('a1')
+  t.box = ''
+  await left.glance('a1')
+  left.back(t.session, [], 'see the log')
+  expect([left.has('a1'), t.session.wordsInBox]).toEqual([false, undefined])
+  left.typed(t.session, 'from the dial')
+  expect([left.has('a1'), left.hasBack('a1'), t.session.wordsInBox]).toEqual([true, false, expect.anything()])
+})
+
+it('a message stopped as it is typed gets no Enter though its agent is closed meanwhile', async () => {
+  const a = agent('claude')
+  a.whileTyping(() => { a.left.stop('a1'); a.left.forget('a1') })
+  expect(await a.write('a1', 'stopped')).toMatchObject({ reason: 'enter_withheld:stopped' })
+  expect(a.t).toMatchObject({ box: 'stopped', sent: [], keys: [] })
+})
+
+it('keeps the last Stop of so many agents, the ones stopped longest ago going first', () => {
+  const { left } = agent('claude')
+  left.stop('a1')
+  const first = left.going('a1')
+  for (let n = 1; n < MAX_STOPS; n++) left.stop(`b${n}`)
+  const again = left.going('b1')
+  left.stop('a1')
+  left.stop('c1')
+  expect([first(), again(), left.going('a1')()]).toEqual([false, false, true])
+})
+
 it('keeps nothing for an engine whose box is not read', () => {
-  const left = new LeftInBox({ submission: inlineSubmission } as never)
+  const left = new LeftInBox({ submission: inlineSubmission, resolve: () => undefined } as never)
   left.typed({ agentId: 'a1', engine: 'gemini' } as never, 'words')
   expect(left.has('a1')).toBe(false)
 })
 
 /** Both routes over one memory, as the core builds them: the person's messages and the dial's. */
-const build = (engine: 'claude' | 'codex' | 'agy' = 'codex') => {
-  const a = agent(engine)
+const build = (engine: 'claude' | 'codex' | 'agy' = 'codex', a = agent(engine)) => {
   const said: string[] = [], events: string[] = [], outcomes: Array<{ messageId: string; state: string; message?: string }> = []
   const { input, deviceInput, messageRequest } = createInput({ ...a.deps, terminal: { ...a.deps.terminal, pinTerminalControl: () => () => {} },
-    byAgent: () => a.t.session, deliveries: { settled: () => {}, canWrite: () => true }, agentIdFor: (id: string) => id, emit: () => {}, openTurn: async () => [],
+    byAgent: () => a.t.session, markWordsInBox: a.deps.mark, deliveries: { settled: () => {}, canWrite: () => true }, agentIdFor: (id: string) => id, emit: () => {}, openTurn: async () => [],
     device: () => ({ delivery: (e: { deliveryId: string; state: string }) => { events.push(`${e.deliveryId} ${e.state}`) }, inputDispatched: () => {}, inputStatus: () => {}, agentGone: () => {} }),
     clients: { send: (f: { type: string; payload: never }) => { f.type === 'message_outcome' ? outcomes.push(f.payload) : said.push((f.payload as { message: string }).message) }, sendCommander: () => {} },
   } as unknown as InputDeps)
@@ -722,9 +1189,9 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
   const ways = { agy: replaces, claude: runs, codex }
   /** The key of a Stop that finds nothing the engine holds for later: Codex's box is kept by it (#6069). */
   const aloneKey = { agy: 'C-c', claude: 'C-c', codex: 'Escape' }
-  /** An agent in a turn, whose engine queues what it is sent meanwhile. */
-  const atWork = (engine: keyof typeof ways, stopped = ways[engine]) => {
-    const r = build(engine)
+  /** [a]'s agent under a daemon of its own, its engine queueing what it is sent in a turn. */
+  const driven = (engine: keyof typeof ways, stopped: StopKey, a?: ReturnType<typeof agent>) => {
+    const r = build(engine, a)
     let sent = 0
     const turn = (text: string): void => { r.input.onTurnStarted('a1', text); r.deviceInput.onTurnStarted('a1', text) }
     const send = async (text: string, from: From = 'teammate') => {
@@ -732,11 +1199,16 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       else r.input.submit('a1', text, from === 'app' ? undefined : `team:${from === 'reply' ? 'reply' : 'msg'}:${++sent}`)
       await pass(1_000)
     }
-    Object.assign(r.t, { working: true, began: (text: string) => { r.t.working = true; setTimeout(turn, 50, text) },
-      stopped: (key: string) => { stopped(r, key) } })
-    r.input.setTurnOpen('a1', true)
+    Object.assign(r.t, { began: (text: string) => { r.t.working = true; setTimeout(turn, 50, text) }, stopped: (key: string) => { stopped(r, key) } })
     return { ...r, turn, send, stop: async () => { r.input.cancel('a1'); await pass(1_000) },
       done: () => { r.input.forget('a1'); r.deviceInput.forget('a1') } }
+  }
+  /** An agent in a turn. */
+  const atWork = (engine: keyof typeof ways, stopped = ways[engine]) => {
+    const r = driven(engine, stopped)
+    r.t.working = true
+    r.input.setTurnOpen('a1', true)
+    return r
   }
   beforeEach(() => { vi.useFakeTimers(); for (const to of ['log', 'warn'] as const) vi.spyOn(console, to).mockImplementation(() => {}) })
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
@@ -1048,16 +1520,105 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
         r.done()
       })
 
-      it('its agent forgotten: so are they', async () => {
+      // The engine runs on, its box as it was: its row still says that words of Harness's may be there (#6058).
+      it('its agent forgotten: whose they are is not known any more, so they are not sent, and the next message waits', async () => {
         const r = atWork(engine)
         await r.send('review 3f2a9c1')
         await r.stop()
         r.done()
         await r.send('. go on', 'app')
         await pass(5_000)
-        expect(r.t).toMatchObject({ sent: ['review 3f2a9c1. go on'], keys: ['C-c'] })
+        expect(r.t).toMatchObject({ box: 'review 3f2a9c1', sent: [], keys: ['C-c'] })
+        expect(r.said).toEqual([messageBehindText(engine)])
         r.done()
       })
+    })
+  })
+
+  // Known by what one daemon remembers alone, they were a person's draft to the next: its first message was sent joined to them (#6058).
+  describe.each(['agy', 'codex'] as const)('%s, over a restart of Harness', (engine) => {
+    const WORDS = 'review 3f2a9c1'
+    const putBack = async () => {
+      const r = atWork(engine)
+      await r.send(WORDS)
+      await r.stop()
+      expect(r.t).toMatchObject({ box: WORDS, keys: ['C-c'] })
+      return r
+    }
+    /** The daemon that takes over: the same pane, row and terminal, and nothing in memory. */
+    const restarted = async (r: ReturnType<typeof atWork>) => {
+      void r.input.answerWaiting()
+      await pass(1_000)
+      return driven(engine, ways[engine], r)
+    }
+
+    it('their row says so, without a word of them; nothing is sent on them, and the next message waits until they are gone', async () => {
+      const r = await putBack()
+      expect(r.t.session.wordsInBox).toEqual({ process: r.t.session.processIdentity, at: expect.any(Number) })
+      const b = await restarted(r), next = await b.ask('go on')
+      await pass(60_000)
+      expect(b.t).toMatchObject({ box: WORDS, sent: [], keys: ['C-c'] })
+      expect(next.told()).toEqual([['waiting', messageBehindText(engine)]])
+      b.t.box = ''
+      await pass(2_000)
+      expect(b.t).toMatchObject({ box: '', sent: ['go on'] })
+      expect(b.t.session.wordsInBox).toBeUndefined()
+      b.done()
+    })
+
+    it('a teammate\'s next message goes back to its mailbox meanwhile', async () => {
+      const b = await restarted(await putBack())
+      await b.send('see the log')
+      expect(b.events).toEqual(['team:msg:1 queued', 'team:msg:1 rejected'])
+      expect(b.t).toMatchObject({ box: WORDS, sent: [], keys: ['C-c'] })
+      b.done()
+    })
+
+    it('sent before the next message: the mark is over with them', async () => {
+      const r = await putBack()
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ sent: [WORDS], queue: ['go on'] })
+      expect(r.t.session.wordsInBox).toBeUndefined()
+      r.done()
+    })
+
+    it('sent by the person\'s Enter: their turn says so, and the box is not read for it', async () => {
+      const r = await putBack(), { captures } = r.t
+      r.t.box = ''
+      r.turn(WORDS)
+      await pass(1_000)
+      expect(r.t.session.wordsInBox).toBeUndefined()
+      expect(r.t.captures).toBe(captures)
+      r.done()
+    })
+
+    it('taken back by the person: the next turn reads the box once, and the mark is over', async () => {
+      const r = await putBack()
+      await pass(4_000)
+      const { captures } = r.t
+      r.t.box = ''
+      r.turn('the person\'s own')
+      await pass(1_000)
+      expect(r.t.session.wordsInBox).toBeUndefined()
+      expect(r.t.captures).toBe(captures + 1)
+      r.done()
+    })
+
+    it('typed as the stop came, its box still not read when the stop has answered: no Enter goes in after that', async () => {
+      const r = atWork(engine)
+      r.whileTyping(() => { r.t.readable = false })
+      const app = await r.ask('one more thing')
+      const answered = r.input.answerWaiting()
+      await pass(1_000)
+      await answered
+      expect(app.told()).toEqual([['in_prompt', messageStillWaitsText(engine)]])
+      // Marked before Harness is gone, for the next daemon to find.
+      expect(r.t.session.wordsInBox).toBeDefined()
+      r.t.readable = true
+      await pass(10_000)
+      expect(r.t).toMatchObject({ box: 'one more thing', queue: [], keys: [] })
+      r.done()
     })
   })
 

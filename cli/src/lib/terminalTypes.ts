@@ -324,7 +324,12 @@ export interface SubmitOptions {
   beforeEnter?: () => Promise<string | null>
   /** Synchronous authority fence, checked immediately before paste/Enter dispatch, including queues. */
   allowed?: () => boolean
+  /** Told each step as it is taken, so that who waits no longer knows how far the text got. */
+  at?: (step: SubmitStep) => void
 }
+/** `waiting`: nothing of the text is typed. `pasting`: some of it may be. `pasted`: it is typed, its Enter not pressed.
+ *  `entering`: its Enter may be. */
+export type SubmitStep = 'waiting' | 'pasting' | 'pasted' | 'entering'
 
 /** The text was typed and its Enter not pressed, for `reason`: it waits in the composer, unsent. */
 export function terminalEnterWithheld(reason: string): { state: 'unknown'; dispatch: 'possibly_executed'; reason: string } {

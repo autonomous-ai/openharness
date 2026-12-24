@@ -3746,6 +3746,7 @@ describe('every field of a row at a bind', () => {
     codexHome: '/tmp/codex', claudeHome: '/tmp/claude', hermesHome: '/tmp/hermes', hermesHomeDerived: true,
     openclawStateDir: '/tmp/claw', openclawLocal: '/tmp/claw', earlierSessionIds: ['earlier'],
     firstTask: 'a task', firstTaskTyped: { text: 'a task', at: 5 },
+    wordsInBox: { process: processIdentity(4242), at: 5 },
     dsh: 'autonomous/fixture', dshRuntime: 'runtime', agent: 'reviewer', bypassPermission: true, permissionMode: 'plan',
     forkedFrom: { agentId: 'p', name: 'Parent', sessionId: 'p-sess', transcriptPath: '/x/p-sess.jsonl' },
     startedBy: 'agent', parentAgentId: 'lead-1', guest: 'kim@acme.io',

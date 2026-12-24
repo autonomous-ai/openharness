@@ -190,6 +190,7 @@ core/guestPolicy.spec.ts
 core/handoffPublication.native.spec.ts
 core/handoffPublication.spec.ts
 core/input.spec.ts
+core/inputRandom.spec.ts
 core/inputRebound.spec.ts
 core/leftInBox.spec.ts
 core/messagesLink.spec.ts
@@ -798,6 +799,7 @@ lib/registry.persistenceCost.spec.ts
 lib/registry.quarantine.spec.ts
 lib/registry.saveMerge.spec.ts
 lib/registry.spec.ts
+lib/registry.wordsInBox.spec.ts
 lib/registryAdmission.golden.spec.ts
 lib/registryLock.publish.spec.ts
 lib/registryPersistence.heldLoop.spec.ts
@@ -836,6 +838,7 @@ lib/sessionGitContext.spec.ts
 lib/sessionGitPullRequest.spec.ts
 lib/sessionInput.spec.ts
 lib/sessionInputLeft.spec.ts
+lib/sessionInputRestart.spec.ts
 lib/sessionRepair.bounds.spec.ts
 lib/sessionRepair.eager.spec.ts
 lib/sessionRepair.metadata.spec.ts

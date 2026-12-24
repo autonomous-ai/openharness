@@ -350,6 +350,7 @@ export class TerminalBackendCoordinator {
       if (result.dispatch === 'possibly_executed') return result
       last = result
       if (result.dispatch !== 'not_started' && result.dispatch !== 'rejected') return result
+      options?.at?.('waiting')
     }
     return last
   }
