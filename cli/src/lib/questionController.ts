@@ -1144,7 +1144,8 @@ export class QuestionWatcher {
   private readonly unread = new Set<string>()
   private timer: NodeJS.Timeout | undefined
   private readonly pendingPolls = new Map<string, { cancelled: boolean }>()
-  private readonly pendingBaselines = new Map<string, { cancelled: boolean }>()
+  /** sessionId → the read its turn's start is taking (noteTurnStart), and the dialog that start found as the turn before's. */
+  private readonly pendingBaselines = new Map<string, { cancelled: boolean; before: string | undefined }>()
   private last = new Map<string, string>() // sessionId → fingerprint of the question last seen
   private lastId = new Map<string, string>()  // sessionId → requestId of the announced question
   /** sessionId → what its id is held by (heldBy), which asking it was told as, what makes the ids of a dialog in doubt this
@@ -1198,7 +1199,10 @@ export class QuestionWatcher {
    * boundary there to reason from.
    */
   noteTurnStart(sessionId: string): void {
-    this.preTurn.delete(sessionId)
+    // Two starts can come in one batch: the first one's read, cancelled below, still says what stood before both.
+    const before = this.preTurn.get(sessionId) ?? this.pendingBaselines.get(sessionId)?.before
+    // The reads that missed it go with it: this start's own read may find it drawn, and a wait said next has its own two.
+    if (this.preTurn.delete(sessionId)) this.misses.delete(sessionId)
     this.cancelPending(sessionId)
     // Queued questions live only within their turn (#5520), and its end drops them, but for those whose block showed,
     // held for an answer that restarts the turn (endTurn says why). Ones whose block never showed came from a hook held
@@ -1213,7 +1217,7 @@ export class QuestionWatcher {
       if (typed.fingerprint) this.preTurn.set(sessionId, typed.fingerprint)
       return
     }
-    const pending = { cancelled: false }
+    const pending = { cancelled: false, before }
     this.pendingBaselines.set(sessionId, pending)
     void (async () => {
       try {
@@ -1229,7 +1233,10 @@ export class QuestionWatcher {
         // Only if nothing has been announced for this turn yet: the capture takes
         // a moment, and a dialog that opened inside that window is this turn's.
         if (this.lastId.has(sessionId)) return
-        this.preTurn.set(sessionId, fingerprintOf(view))
+        const drawn = fingerprintOf(view)
+        // A permission not known for the lead's own is no earlier turn's of it: it waits, unless answered from here (#6172).
+        if (notTheLeads(view, true) && drawn !== before) return
+        this.preTurn.set(sessionId, drawn)
       } catch {
         // A failed read supplies no baseline. Keep watching for a fresh dialog.
       } finally {
@@ -1612,7 +1619,7 @@ export class QuestionWatcher {
 
   /**
    * Close the turn's question, unless a poll has closed or replaced it since. `keepDrawn`: its dialog, if left drawn, is
-   * not announced again in the window, whose end clears that.
+   * not announced again until it leaves (noteGone) or the window ends.
    */
   private closeTurnQuestion(sessionId: string, requestId: string, keepDrawn: boolean): void {
     if (this.lastId.get(sessionId) !== requestId) return
@@ -1953,7 +1960,7 @@ export class QuestionWatcher {
     this.missed(sessionId)
     this.unjoined.delete(sessionId)
     const requestId = this.lastId.get(sessionId)
-    if (!requestId && !this.told.has(sessionId)) return
+    if (!requestId && !this.told.has(sessionId) && !this.preTurn.has(sessionId)) return
     // A join's one read past a launch read's cap (readPastCap) is confirmed by itself: no read follows it, and left at one
     // miss its dialog stayed open until the bind. A capture taken mid-repaint can close it then; the next join's read
     // finds it again, and it rings again under its own id.
@@ -1966,6 +1973,8 @@ export class QuestionWatcher {
       return
     }
     this.misses.delete(sessionId)
+    // The turn before's dialog left: the same words drawn again are asked again (#6172).
+    const left = this.preTurn.delete(sessionId)
     if (requestId) {
       this.lastId.delete(sessionId)
       this.idKey.delete(sessionId)
@@ -1978,6 +1987,8 @@ export class QuestionWatcher {
       this.deps.onQuestionGone?.(sessionId, requestId)
       return
     }
+    // A wait a hook said since that dialog's first miss has two reads of its own.
+    if (left) return
     const asked = this.told.get(sessionId)
     this.told.delete(sessionId)
     // A wait the engine's hook said, with no ask read on its screen: a wording no reader knows, a view scrolled over its
@@ -2260,16 +2271,17 @@ export class QuestionWatcher {
    * replaces, a question or a dialog of another kind, is closed first, or a client would go on showing it.
    */
   private dialogShown(sessionId: string, dialog: PersonDialog, first = false, id?: string): void {
+    this.breakMisses(sessionId)
     // Claude Code's view scrolled up over its ask (#6144). Over the question told, it still waits below the edge: told
     // once, and back at the bottom the same question, in silence. Over one not told, the line alone is no proof: it rings
     // only once its wait is known (awaitDialog, askingOf), and is read again until then. At a watch's first read it
     // is told from the line itself: a wait from before the daemon or the watch began had its hook said to no one here.
     if (dialog === 'scrolled') {
       const held = this.lastId.get(sessionId)
-      if (scrolledOver(held)) { this.breakMisses(sessionId); return }
+      if (scrolledOver(held)) return
       if (held === undefined && !this.told.has(sessionId) && !first) return
-    }
-    this.breakMisses(sessionId)
+    // In the turn before's dialog's place, so that one left, as another question there says it (#6172).
+    } else this.preTurn.delete(sessionId)
     // The wait a hook said is this dialog's: its close is told as a question's, not as clear.
     this.told.delete(sessionId)
     const fingerprint = `${DIALOG_SHOWN}${dialog}`

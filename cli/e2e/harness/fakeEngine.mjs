@@ -1471,6 +1471,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
    *  its history cells are. `text` ends at the start of a line. */
   const say = (text) => {
     if (picker) { erasePicker(); process.stdout.write(text); drawPicker(); return }
+    // A subagent's dialog stays under what its lead goes on to say (#6172).
+    if (dialog?.by) { eraseDialog(); process.stdout.write(text); drawDialog(); return }
     eraseComposer(); process.stdout.write(text); drawComposer()
   }
   // A resize redraws the whole frame, as the TUIs do: the composer measured at the old width cannot be

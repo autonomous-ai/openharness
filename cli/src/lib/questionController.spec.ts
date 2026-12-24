@@ -415,6 +415,50 @@ describe('a hook said a dialog is coming', () => {
     expect(onClear).not.toHaveBeenCalled()
     watcher.stopAll()
   })
+  it('told as the turn before\'s dialog leaves, the wait has two reads of its own before the pane is called clear', async () => {
+    const { watcher, readPane, onQuestion, onClear, id } = watching(view)
+    watcher.noteTurnStart(id)
+    await vi.advanceTimersByTimeAsync(0)
+    readPane.mockResolvedValue({ question: null, dialog: null })
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    watcher.awaitDialog(id)
+    await vi.advanceTimersByTimeAsync(POLL_MS * 2); expect(onClear).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(POLL_MS); expect(onClear).toHaveBeenCalledExactlyOnceWith(id)
+    expect(onQuestion).not.toHaveBeenCalled()
+    watcher.stopAll()
+  })
+  it('a turn that starts between leaves that wait its two reads', async () => {
+    const { watcher, readPane, onClear, id } = watching(view)
+    watcher.noteTurnStart(id)
+    await vi.advanceTimersByTimeAsync(0)
+    readPane.mockResolvedValue({ question: null, dialog: null })
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    watcher.noteTurnStart(id)
+    watcher.awaitDialog(id)
+    await vi.advanceTimersByTimeAsync(POLL_MS); expect(onClear).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(POLL_MS); expect(onClear).toHaveBeenCalledExactlyOnceWith(id)
+    watcher.stopAll()
+  })
+  // What each read finds after the turn's start found the dialog; `start`: a turn starts, and its own read finds that.
+  const DRAWN: PaneAsk = { question: view, dialog: null }, NONE: PaneAsk = { question: null, dialog: null }
+  const SCROLLED: PaneAsk = { question: null, dialog: 'scrolled' }, TRUST: PaneAsk = { question: null, dialog: 'trust' }
+  it.each([
+    ['one read that misses it either side of a turn\'s start that finds it are not two in a row', [NONE, 'start', NONE, DRAWN], 0],
+    ['nor either side of a view scrolled up', [NONE, SCROLLED, NONE, DRAWN], 0],
+    ['a view scrolled up over it says nothing of it', [SCROLLED, SCROLLED, DRAWN], 0],
+    ['another dialog in its place says it left', [TRUST, DRAWN], 1],
+  ] as const)('the turn before\'s dialog: %s', async (_what, reads, told) => {
+    const { watcher, readPane, onQuestion, id } = watching(view)
+    watcher.noteTurnStart(id)
+    await vi.advanceTimersByTimeAsync(0)
+    for (const read of reads) {
+      readPane.mockResolvedValue(read === 'start' ? DRAWN : read)
+      if (read === 'start') watcher.noteTurnStart(id)
+      await vi.advanceTimersByTimeAsync(read === 'start' ? 0 : POLL_MS)
+    }
+    expect(onQuestion).toHaveBeenCalledTimes(told)
+    watcher.stopAll()
+  })
   it.each(['a capture that fails', 'a read that fails', 'a paused poll'] as const)('%s is no read', async (kind) => {
     const { watcher, capture, readPane, onClear, state, id } = watching(null)
     watcher.awaitDialog(id)
@@ -3077,6 +3121,70 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
     t.watcher.noteTurnStart('session')
     await t.polls(3)
     expect(t.ids()).toHaveLength(1)
+    t.watcher.stopAll()
+  })
+
+  it.each([...AGENTS, ['the lead\'s own, taller than its pane', TALL]])('drawn as the lead\'s next turn starts, no call of it open, it is told at the next read: %s', async (_what, pane) => {
+    const state: State = { pane: '', asking: FIRST }
+    const t = daemon(state)
+    await t.polls()
+    Object.assign(state, { pane, asking: NEXT })
+    t.nextTurn()
+    await t.polls()
+    expect(t.ids()).toHaveLength(1)
+    state.call = 'toolu_3'
+    await t.polls(3)
+    expect(t.ids()).toHaveLength(1)
+    t.watcher.stopAll()
+  })
+
+  it.each(AGENTS.flatMap(([what, pane]) => [[what, 1, pane], [what, 2, pane]] as const))('answered as a turn ends and still drawn as the lead\'s next starts, it is not told anew: %s, starts in one batch: %i', async (_what, starts, pane) => {
+    const state: State = { pane, asking: FIRST, call: 'toolu_2', keyed: () => { state.pane = '' } }
+    const t = daemon(state)
+    await t.polls(2)
+    expect(await t.answer(t.ids()[0])).toEqual({ ok: true })
+    Object.assign(state, { pane, asking: NEXT, call: undefined })
+    for (let start = 0; start < starts; start++) t.nextTurn()
+    await t.polls(3)
+    expect(t.ids()).toHaveLength(1)
+    t.watcher.stopAll()
+  })
+
+  it.each(AGENTS.flatMap(([what, pane]) => [[what, 0, pane], [what, 1, pane]] as const))('answered as a turn ends, it leaves, and the same words drawn again with no call of the lead\'s open are told: %s, turns started since: %i', async (_what, starts, pane) => {
+    const state: State = { pane, asking: FIRST, call: 'toolu_2' }
+    const t = daemon(state)
+    await t.polls(2)
+    expect(await t.answer(t.ids()[0])).toEqual({ ok: true })
+    Object.assign(state, { pane, asking: NEXT, call: undefined })
+    if (starts) t.nextTurn()
+    else t.watcher.linger('session', 'turn')
+    await t.polls()
+    // One read that misses it is no proof it left.
+    state.pane = ''
+    await t.polls()
+    state.pane = pane
+    await t.polls()
+    expect(t.ids()).toHaveLength(1)
+    state.pane = ''
+    await t.polls(2)
+    state.pane = pane
+    await t.polls(2)
+    expect(t.ids()).toHaveLength(2)
+    expect(t.ids()[1]).not.toBe(t.ids()[0])
+    t.watcher.stopAll()
+  })
+
+  it.each(AGENTS)('answered in the terminal as the lead\'s next turn starts, and gone by the next read, it is not told: %s', async (_what, pane) => {
+    const state: State = { pane: '', asking: FIRST }
+    const t = daemon(state)
+    await t.polls()
+    Object.assign(state, { pane, asking: NEXT })
+    t.nextTurn()
+    await vi.advanceTimersByTimeAsync(0)
+    state.pane = ''
+    await t.polls(3)
+    expect(t.ids()).toEqual([])
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
     t.watcher.stopAll()
   })
 

@@ -5,7 +5,7 @@
  * is a question too: Yes in the window runs the command, No leaves it unrun. A message a person sends
  * meanwhile is not typed into either: the prompt drops a paste and takes its Enter as the focused row.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, payloadOf, type Frame } from './harness/client.js'
@@ -260,6 +260,42 @@ describe('an agent asks a question', () => {
     expect((await answer(client, agent.id, first.requestId, yes(first))).error).toBe('STALE_QUESTION')
     expect(keys()).toBe(typed)
     expect((await answer(client, agent.id, third.requestId, yes(third))).error).toBeUndefined()
+    client.close()
+  })
+
+  // A prompt typed in the terminal waits out the lead's turn, and its own starts under the dialog and makes no call (#6172).
+  // With no window open meanwhile no poll tells the dialog first, so that start finds it untold every time.
+  it('claude: a subagent\'s permission drawn as its lead\'s next turn starts is told once, and Yes there runs it', async () => {
+    const d = await fresh()
+    let client = await LocalClient.connect(d)
+    const agent = await create(d, client, 'claude', 'permit-subagent-next-turn')
+    const isAsked = (frame: Frame) => frame.type === 'commander_question' && frame.agentId === agent.id
+    const starts = () => d.log().split(' started · engine=claude').length
+    const projects = d.env.CLAUDE_PROJECTS_DIR!
+    const ran = () => readdirSync(projects, { recursive: true, encoding: 'utf8' }).some((file) =>
+      /subagents[\\/]agent-.*\.jsonl$/.test(file) && readFileSync(join(projects, file), 'utf8').includes('"ran printf hi"'))
+
+    await spawnScout(client, agent.id)
+    const started = client.next(isTurn('turn_started', agent.id), 45_000, 'turn_started')
+    client.send('message', { agentId: agent.id, content: '!until lead' })
+    await started
+    await d.tmux.run('send-keys', '-t', agent.tmuxPane, '-l', 'go on')
+    await d.tmux.run('send-keys', '-t', agent.tmuxPane, 'Enter')
+    client.close()
+    await until('the reads to pause', () => d.log().includes('watcher paused · no device'), 30_000, 50)
+    writeFileSync(join(d.root, 'scout.ask'), '')
+    await until('the subagent to ask', async () => /esc to cancel/i.test(await d.capture(agent.tmuxPane)), 15_000, 50)
+    const before = starts()
+    writeFileSync(join(d.root, 'lead.release'), '')
+    await until('the lead\'s next turn to start', () => starts() > before, 30_000, 50)
+
+    client = await LocalClient.connect(d)
+    const asked = payloadOf(await client.waitFor(isAsked, 30_000, 'the subagent\'s permission'))
+    expect(asked.questions[0].q).toContain('printf hi')
+    expect(ran()).toBe(false)
+    expect((await answer(client, agent.id, asked.requestId, { [asked.questions[0].q]: asked.questions[0].options[0] })).error).toBeUndefined()
+    await until('the command to run', ran, 15_000, 50)
+    expect(client.frames.filter(isAsked)).toHaveLength(1)
     client.close()
   })
 
