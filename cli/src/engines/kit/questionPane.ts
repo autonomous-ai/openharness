@@ -1187,9 +1187,10 @@ function findDialog(lines: string[], raw: string[], engine: PlacedEngine | undef
   // short pane cuts its top; Claude Code's fullscreen renderer keeps no history, so a dialog taller than its pane loses its
   // question and row 1 (2.1.327-2.1.337, #4872), and 2.1.339 may show none of its rows at all, only an option's
   // description under the `↑ 26 more lines` it scrolled past (engines/claude/__fixtures__/question-huge-2.1.339-60x12.txt).
-  // Any other footer counts only at the pane's bottom: an answered dialog whose top left the history stays in the
-  // scrollback over the prompt box that came back, and read as open it held that pane.
-  if (start < 0 && (rows.length || scrolledAbove(lines, footer)) && (enterSubmits || footerAtBottom(lines, footer))) {
+  // Its footer counts only at the pane's bottom, Codex's too: an answered dialog whose top left the history stays in the
+  // scrollback over the prompt box that came back, and read as open it held that pane, and rang as a cut question
+  // (#6154). Under Codex's live one is only its `esc to interrupt`.
+  if (start < 0 && (rows.length || scrolledAbove(lines, footer)) && footerAtBottom(lines, footer)) {
     return { view: { kind: 'question', partial: true, ...(enterSubmits ? { enterSubmits } : {}), question: '', rows: answerable, multi: checkbox, typeRow }, at: footer }
   }
   if (start < 0 || rows.length === 0) return null

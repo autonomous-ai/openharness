@@ -538,3 +538,50 @@ asks into the heading, ` · from the <name> agent`, but for 2.1.209's network re
 | permission-ready-plan-2.1.358-100x40.txt | a plan ready to run: `Ready to code?` under a `▔` frame, its question under a rule indented by two |
 | permission-ready-plan-2.1.209-60x40.txt | the same on 2.1.209: the question, under a frame of its own, wraps at 60 columns |
 | sandbox-strip-2.1.358-100x40.txt | the sandbox refused a host: `Allow example.com in the sandbox?` in a strip over the ready prompt, no dialog |
+
+## Claude Code 2.1.358 MCP elicitation (form, choice, URL)
+
+Real captures of Claude Code 2.1.358 (linux-arm64, from its npm package) in a container with no network: a throwaway
+`HOME` and `CLAUDE_CONFIG_DIR`, onboarding done and the work folder trusted, a local stand-in of the Messages API with a
+made-up token, the fullscreen offer answered `Not now`. A small stdio MCP server of our own (`forms`, given with
+`--mcp-config` and `--strict-mcp-config`, its tools allowed) asks with `elicitation/create`: `ask_name` a form with one
+required text field, `ask_size` a form with one choice of three, `ask_link` the URL mode at an `example.invalid` address.
+Format: `tmux capture-pane -p -e -J -S -100`. All fifteen read as `mcp_input`, answered on the computer
+(`waitingDialogs.spec.ts`); the caret on Decline (`Accept  ❯ Decline`, the footer without `backspace to unset`) and the
+URL's wait for the server were told to nobody before #6154. The phone reads the eleven forms as Accept and Decline, the
+empty text field's three as not whole, and the URLs as nothing.
+
+The dialog has no box: a rule, then `MCP server “forms” requests your input` (a URL: `… wants to open a URL`), the
+server's message, the fields, `Accept    Decline`, and a footer of keys. What each key sends the server, as its log shows:
+
+- **Accept** (↓ to its row, Enter): `{action: "accept", content: {…}}` with the values; the turn goes on. With a required
+  field empty it says `This field is required` and sends nothing.
+- **Decline** (→ on that row, Enter): `{action: "decline"}`; the turn goes on.
+- **Esc**, also half typed: `{action: "cancel"}`. The tool returns and the turn ends as usual, not `Interrupted`. At 40
+  columns, Esc on an open choice list only closes the list; a second Esc cancels.
+- **The URL's Accept** opens the browser once and sends `{action: "accept"}`. A second screen follows, `MCP server
+  “forms” — waiting for completion` with `Reopen URL    Skip confirmation`, and stays after the turn has ended; Skip or
+  Esc closes it. Decline and Esc open nothing.
+
+At 40 columns the header wraps (`requests your` / `input`), a field's label and value go on rows of their own, the message
+is cut with `…`, and the URL is broken by Claude Code itself, so `-J` does not join it.
+
+| File | Shows |
+|---|---|
+| `mcp-elicitation-form-text-2.1.358-{80x24,40x24}.txt` | the text field empty: `❯ Display name*:  Type something…`, its description under it |
+| `mcp-elicitation-form-text-typed-2.1.358-80x24.txt` | the same with `Ada Example` typed |
+| `mcp-elicitation-form-text-on-accept-2.1.358-80x24.txt` | ↓ to `❯ Accept`, before Enter |
+| `mcp-elicitation-form-text-on-decline-2.1.358-80x24.txt` | → to `❯ Decline`, the field `not set` |
+| `mcp-elicitation-form-text-required-2.1.358-80x24.txt` | Accept with the field empty: `This field is required` |
+| `mcp-elicitation-form-choice-2.1.358-{80x24,40x24}.txt` | the choice closed: `Size*:  ▸ not set` |
+| `mcp-elicitation-form-choice-expanded-2.1.358-{80x24,40x24}.txt` | → opens it: `▾`, `❯ ◯ Small`, `◯ Medium`, `◯ Large` |
+| `mcp-elicitation-form-choice-picked-2.1.358-80x24.txt` | `Medium` picked with space, the list closed: `▸ Medium` |
+| `mcp-elicitation-url-2.1.358-{80x24,40x24}.txt` | `wants to open a URL`, the message, the address, `❯ Accept    Decline` |
+| `mcp-elicitation-url-waiting-2.1.358-{80x24,40x24}.txt` | after Accept: `waiting for completion`, `❯ Reopen URL    Skip confirmation` |
+| `mcp-elicitation-hooks-2.1.358.jsonl` | the hooks' input for every case, `Elicitation`, `ElicitationResult` and `Notification` only; its ids are written `<…>` |
+
+The hooks, in order: `PreToolUse` for the tool; `Elicitation` with `mcp_server_name`, `message`, `mode` and
+`requested_schema` (a URL: `url` and `elicitation_id`); `Notification` `Claude Code needs your input` with
+`notification_type` `elicitation_dialog` or `elicitation_url_dialog`; at the answer `ElicitationResult` with `mode`,
+`action` and `content`; `Notification` `elicitation_response`; then `PostToolUse` and `Stop`. `ElicitationResult`'s
+`content` holds what the person typed, so Harness must never log it.

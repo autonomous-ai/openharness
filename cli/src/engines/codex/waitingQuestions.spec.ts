@@ -281,6 +281,22 @@ describe('an approval under a live line drawn with • or ◦ (#6124)', () => {
     })
 })
 
+// request_user_input with its rows over row 2 out of a short pane: open, and cut. The same lines left in the scrollback
+// over the ready composer are an answered one, which rang as a cut question (#6154).
+describe('a cut request_user_input (#6154)', () => {
+  const ask = own('request-user-input-0.178.0-60x20.txt').split('\n')
+  const cut = ask.slice(ask.findIndex(line => /^\s*2\. Green/.test(stripVTControlCharacters(line)))).join('\n')
+  const composer = own('stop-idle-0.180.0-80x24.txt').split('\n').filter(line => stripVTControlCharacters(line).trim()).slice(-6).join('\n')
+
+  it('reads as a question cut at its top while it is live', () => {
+    expect(screen.inspect(cut).question).toMatchObject({ kind: 'question', partial: true, question: '' })
+  })
+
+  it('reads as none over the ready composer', () => {
+    expect(screen.inspect(`${cut}\n${composer}`).question).toBeNull()
+  })
+})
+
 // Codex's record says which asking a question is, as it does an approval (#6153): the same words asked again while Harness
 // was down kept the id, told nobody, and took the answer meant for the one before.
 describe('a question of Codex is one asking (#6153)', () => {

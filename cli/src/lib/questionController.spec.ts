@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseEngineQuestionPane, screenFor } from '../engines/screens.js'
 import { parsePermissionPane, stripAnsi } from '../engines/kit/questionPane.js'
 import type { PaneAsk, PaneView, PersonDialog, QuestionView } from '../engines/facets/screen.js'
@@ -448,6 +448,19 @@ describe('the watch after a turn ends, and from an attach', () => {
   const other: PaneView = { kind: 'question', question: 'What do you want to do?', multi: false, typeRow: null,
     rows: [{ number: '1', label: 'Wait', checked: false }, { number: '2', label: 'Stop', checked: false }] }
 
+  // Its words known to nobody, and told to answer on the computer (#6154): a turn's end with it still drawn keeps it.
+  it('a turn\'s end with a cut question told and still drawn keeps it', async () => {
+    const { watcher, pane, onDialog, onQuestionGone, id } = watching()
+    pane.view = { kind: 'question', partial: true, question: '', multi: false, typeRow: null,
+      rows: [{ number: '2', label: 'Stop', checked: false }, { number: '3', label: 'Retry', checked: false }] }
+    watcher.start(id)
+    await vi.advanceTimersByTimeAsync(POLL_MS * 2)
+    expect(onDialog).toHaveBeenCalledOnce()
+    watcher.linger(id, 'turn')
+    await vi.advanceTimersByTimeAsync(POLL_MS * 4)
+    expect(onQuestionGone).not.toHaveBeenCalled()
+    watcher.stopAll()
+  })
   it('announces a dialog drawn after its turn ended, inside the window', async () => {
     const { watcher, pane, onQuestion, id } = watching()
     watcher.start(id)
@@ -1597,6 +1610,274 @@ describe('a cut Claude Code dialog and its hook question', () => {
 // Claude Code 2.1.347's own safety prompt on `rm -rf "$X"/*`, in bypass mode, counts down to an automatic block: the
 // clock ticks every second, and the pane's width decides where it and the reason wrap. One such dialog was announced as
 // 80 questions in 2 minutes (#5599). Real captures, engines/claude/__fixtures__/README.md.
+// A question cut at its top by a short pane, with no words of a hook to make it whole (#6154): told as one to answer on
+// the computer once it stood through a second read, and its words, read whole later, on the same id, so nothing rings
+// again. Codex has no hook words at all; Claude Code's are joined first, as before.
+describe('a cut question nobody can tell whole (#6154)', () => {
+  const session = (engine: RegisteredSession['engine']) => ({ agentId: 'a1', sessionId: 's1', engine, active: true }) as RegisteredSession
+  const tick = (w: QuestionWatcher) => (w as unknown as { tick: (id: string) => Promise<void> }).tick('s1')
+  /** A watched session whose reads find `views` in turn, then the last one again. */
+  const watching = (views: PaneView[], engine: RegisteredSession['engine'] = 'codex') => {
+    const readPane = vi.fn(async (): Promise<PaneAsk> => ({ question: views.at(-1)!, dialog: null }))
+    for (const view of views) readPane.mockResolvedValueOnce({ question: view, dialog: null })
+    const onQuestion = vi.fn(), onDialog = vi.fn(), onQuestionGone = vi.fn()
+    const w = new QuestionWatcher({ getSession: () => session(engine), capture: async () => 'pane', hasDevice: () => true, readPane,
+      onQuestion, onDialog, onQuestionGone })
+    ;(w as unknown as { watch: (id: string) => boolean }).watch('s1')
+    made.push(w)
+    return { w, onQuestion, onDialog, onQuestionGone }
+  }
+  const ASKED = [{ key: REGION, q: REGION, options: HOOK[0].options, multi: false, canText: true }]
+  const told = (onDialog: ReturnType<typeof vi.fn>) => onDialog.mock.calls.map(([, id, dialog]) => [id, dialog])
+  const made: QuestionWatcher[] = []
+  beforeEach(() => { vi.spyOn(console, 'log').mockImplementation(() => {}); vi.spyOn(console, 'warn').mockImplementation(() => {}) })
+  afterEach(() => { for (const w of made.splice(0)) w.stopAll() })
+
+  for (const engine of ['codex', 'claude'] as const) {
+    it(`${engine}: told once it stood through a second read, then its words on the same id with no close`, async () => {
+      const { w, onQuestion, onDialog, onQuestionGone } = watching([CUT, CUT, CUT, WHOLE], engine)
+      await tick(w)
+      expect(onDialog).not.toHaveBeenCalled()
+      await tick(w); await tick(w)
+      expect(told(onDialog)).toEqual([[expect.stringMatching(/^q_/), 'cut']])
+      const id = onDialog.mock.calls[0][1]
+      await tick(w); await tick(w)
+      expect(onQuestion).toHaveBeenCalledExactlyOnceWith('s1', id, ASKED, { permission: false, dialog: REGION })
+      expect(onQuestionGone).not.toHaveBeenCalled()
+      expect(onDialog).toHaveBeenCalledOnce()
+    })
+  }
+
+  // Named as #6153 names a question: by its words where it has no mark, so the same cut view is the same card in a daemon
+  // started again; its words, read whole, keep it, and an answer to it is checked against it.
+  it('the cut card is named by its words, the same after a restart, and its whole words keep it', async () => {
+    const before = watching([CUT, CUT])
+    await tick(before.w); await tick(before.w)
+    const id = before.onDialog.mock.calls[0][1]
+    expect(id).toBe(questionRequestId('s1', CUT))
+    const again = watching([CUT, CUT, WHOLE])
+    await tick(again.w); await tick(again.w)
+    expect(again.onDialog.mock.calls[0][1]).toBe(id)
+    await tick(again.w)
+    expect(again.onQuestion.mock.calls[0][1]).toBe(id)
+    expect(again.w.heldRequestId('s1', WHOLE)).toBe(id)
+  })
+
+  // Nothing of the cut card is kept over a restart: drawn whole at the new daemon's first reads, the question is a new
+  // one under its own words' id, the one ring more of any question whose id a restart changes.
+  it('told cut, the daemon started again, then drawn whole: two alerts in all', async () => {
+    const before = watching([CUT, CUT])
+    await tick(before.w); await tick(before.w)
+    const after = watching([WHOLE])
+    await tick(after.w); await tick(after.w)
+    const ids = [...before.onDialog.mock.calls, ...after.onQuestion.mock.calls].map(([, id]) => id)
+    expect(ids).toEqual([questionRequestId('s1', CUT), questionRequestId('s1', WHOLE)])
+    expect(after.onDialog).not.toHaveBeenCalled()
+  })
+
+  // Builder07's review: that the cut card was told is held on the watch with its id, not in what a join or one blank read
+  // clears. A device that joins is told it again on its id; its words, read whole after, keep it.
+  it('a device that joins while it is cut is told it again on its id, and its words keep it', async () => {
+    const { w, onQuestion, onDialog } = watching([CUT, CUT, CUT, WHOLE])
+    await tick(w); await tick(w)
+    const id = onDialog.mock.calls[0][1]
+    w.reset()
+    await tick(w)
+    expect(told(onDialog)).toEqual([[id, 'cut'], [id, 'cut']])
+    await tick(w)
+    expect(onQuestion).toHaveBeenCalledExactlyOnceWith('s1', id, ASKED, { permission: false, dialog: REGION })
+  })
+
+  it('one blank read between, then its words: on its id still', async () => {
+    const { w, onQuestion, onDialog, onQuestionGone } = watching([CUT, CUT, null, WHOLE])
+    for (let i = 0; i < 4; i++) await tick(w)
+    expect(onQuestion.mock.calls[0][1]).toBe(onDialog.mock.calls[0][1])
+    expect(onQuestionGone).not.toHaveBeenCalled()
+  })
+
+  // Question 1 told whole, answered at the computer, then question 2 of the same ask cut, with no read between: the rows
+  // in view decide it. Rows that can't be question 1's by number and words are another question; rows that could be its
+  // own are a scroll of it, which never rings.
+  const SECOND: QuestionView = { ...CUT, rows: [option('2', 'medium'), option('3', 'large'), option('4', 'Type something.')] }
+  it('question 2 cut after question 1 told whole: question 1 is closed and the cut one told', async () => {
+    const { w, onQuestion, onDialog, onQuestionGone } = watching([WHOLE, SECOND, SECOND])
+    for (let i = 0; i < 3; i++) await tick(w)
+    const first = onQuestion.mock.calls[0][1]
+    expect(onQuestionGone).toHaveBeenCalledExactlyOnceWith('s1', first)
+    expect(told(onDialog)).toEqual([[expect.not.stringMatching(first), 'cut']])
+    // A device that joins is told the cut one, not question 1.
+    w.reset(); await tick(w)
+    expect(onDialog).toHaveBeenCalledTimes(2)
+    expect(onQuestion).toHaveBeenCalledOnce()
+  })
+
+  // Told cut, its rows are only those it showed: a scroll shows others of its own. Another number's other words are another
+  // question; more rows of its own are not.
+  it('question 1 told cut, question 2 cut: question 2 told in its place; question 1 scrolled: nothing', async () => {
+    const OTHER: QuestionView = { ...CUT, rows: [option('3', 'large'), option('4', 'huge'), option('5', 'Type something.')] }
+    const next = watching([CUT, CUT, OTHER, OTHER])
+    for (let i = 0; i < 4; i++) await tick(next.w)
+    const [[, first], [, second]] = next.onDialog.mock.calls
+    expect(second).not.toBe(first)
+    expect(next.onQuestionGone).toHaveBeenCalledExactlyOnceWith('s1', first)
+    const scrolled = watching([CUT, CUT, { ...CUT, rows: [option('2', 'eu-west-1'), ...CUT.rows] }, CUT])
+    for (let i = 0; i < 4; i++) await tick(scrolled.w)
+    expect(scrolled.onDialog).toHaveBeenCalledOnce()
+    expect(scrolled.onQuestionGone).not.toHaveBeenCalled()
+  })
+
+  // Builder07's second read. Words being typed stand in the row for one's own words: its number is that row's,
+  // whatever the words.
+  const typing = (words: string): QuestionView => ({ ...CUT, rows: CUT.rows.map((row) => row.number === '5' ? { ...row, label: words } : row) })
+  it('words typed in its own row over a question told whole or cut ring nothing', async () => {
+    const whole = watching([WHOLE, typing('Mango'), typing('Mango'), typing('Mango and kiwi'), typing('Mango and kiwi')])
+    for (let i = 0; i < 5; i++) await tick(whole.w)
+    expect(whole.onQuestion).toHaveBeenCalledOnce()
+    expect(whole.onDialog).not.toHaveBeenCalled()
+    expect(whole.onQuestionGone).not.toHaveBeenCalled()
+    const cut = watching([CUT, CUT, typing('Mango'), typing('Mango'), typing('Mango and kiwi'), typing('Mango and kiwi')])
+    for (let i = 0; i < 6; i++) await tick(cut.w)
+    expect(cut.onDialog).toHaveBeenCalledOnce()
+    expect(cut.onQuestionGone).not.toHaveBeenCalled()
+  })
+
+  it('read no more, then a device joins: the cut one is told again on its id, and its words keep it', async () => {
+    const { w, onQuestion, onDialog } = watching([CUT, CUT, CUT, WHOLE])
+    await tick(w); await tick(w)
+    const id = onDialog.mock.calls[0][1]
+    // Its slow reads spent: the watch ends, the question stays held.
+    const inner = w as unknown as { unwatch: (s: string) => void; kept: Map<string, string>; lastId: Map<string, string> }
+    inner.unwatch('s1'); inner.kept.set('s1', inner.lastId.get('s1')!)
+    w.reset()
+    await tick(w)
+    expect(told(onDialog)).toEqual([[id, 'cut'], [id, 'cut']])
+    await tick(w)
+    expect(onQuestion).toHaveBeenCalledExactlyOnceWith('s1', id, ASKED, { permission: false, dialog: REGION })
+  })
+
+  it('told cut with no row in view, another question read whole is a new one', async () => {
+    const NEXT: QuestionView = { ...WHOLE, question: 'Which size?', rows: [option('1', 'small'), option('2', 'large')], typeRow: null }
+    const { w, onQuestion, onDialog } = watching([{ ...CUT, rows: [] }, { ...CUT, rows: [] }, NEXT])
+    for (let i = 0; i < 3; i++) await tick(w)
+    expect(onQuestion.mock.calls[0][1]).not.toBe(onDialog.mock.calls[0][1])
+  })
+
+  it('question 1 scrolled so its top is cut: its own rows, so nothing rings', async () => {
+    const { w, onQuestion, onDialog, onQuestionGone } = watching([WHOLE, CUT, CUT, CUT])
+    for (let i = 0; i < 4; i++) await tick(w)
+    expect(onQuestion).toHaveBeenCalledOnce()
+    expect(onDialog).not.toHaveBeenCalled()
+    expect(onQuestionGone).not.toHaveBeenCalled()
+  })
+
+  it('read whole a moment later, as the pane grows: no notice but the question', async () => {
+    const { w, onQuestion, onDialog } = watching([CUT, WHOLE])
+    await tick(w); await tick(w); await tick(w)
+    expect(onDialog).not.toHaveBeenCalled()
+    expect(onQuestion).toHaveBeenCalledOnce()
+  })
+
+  it('one wait is told once: cut, then whole, then cut again', async () => {
+    const { w, onQuestion, onDialog, onQuestionGone } = watching([CUT, CUT, WHOLE, CUT, CUT, CUT])
+    for (let i = 0; i < 6; i++) await tick(w)
+    expect(onDialog).toHaveBeenCalledOnce()
+    expect(onQuestion).toHaveBeenCalledOnce()
+    expect(onQuestion.mock.calls[0][1]).toBe(onDialog.mock.calls[0][1])
+    expect(onQuestionGone).not.toHaveBeenCalled()
+  })
+
+  it('a question told whole stays told as the pane cuts it', async () => {
+    const { w, onQuestion, onDialog } = watching([WHOLE, CUT, CUT, CUT])
+    for (let i = 0; i < 4; i++) await tick(w)
+    expect(onQuestion).toHaveBeenCalledOnce()
+    expect(onDialog).not.toHaveBeenCalled()
+  })
+
+  it('a cut drawn for one read only, as a dialog is drawn or closes, is told to nobody', async () => {
+    const { w, onQuestion, onDialog } = watching([CUT, null, null, null])
+    for (let i = 0; i < 4; i++) await tick(w)
+    expect(onDialog).not.toHaveBeenCalled()
+    expect(onQuestion).not.toHaveBeenCalled()
+  })
+
+  // Said over the cut one as a question over a question is (announce): one row per agent, and a new id rings.
+  it('another question whole after it, its rows not the cut ones, is a new one under a new id', async () => {
+    const other: QuestionView = { ...WHOLE, question: 'Which size?', rows: [option('1', 'small'), option('2', 'large'), option('3', 'ap-south')], typeRow: null }
+    const { w, onQuestion, onDialog } = watching([CUT, CUT, other])
+    for (let i = 0; i < 3; i++) await tick(w)
+    expect(onQuestion).toHaveBeenCalledOnce()
+    expect(onQuestion.mock.calls[0][1]).not.toBe(onDialog.mock.calls[0][1])
+  })
+
+  it('an answer from afar to it is refused, with no key', async () => {
+    const apply = vi.fn(async () => true)
+    const controller = new AskQuestionController({ getSession: () => session('codex'), capture: async () => 'pane', readQuestion: async () => CUT,
+      sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true), acquireControl: () => vi.fn(), wait: async () => {},
+      questionControlFor: () => ({ apply }) })
+    expect(await controller.answer({ requestId: 'q_00000000', sessionId: 's1', answers: { [REGION]: 'us-east-1' } }))
+      .toMatchObject({ ok: false, error: 'ANSWER_FAILED' })
+    expect(apply).not.toHaveBeenCalled()
+  })
+
+  // The readers' own: real captures of a cut question, and what only looks like one over each engine's prompt, ready
+  // for the person: a question answered and left in the scrollback, a reply's numbered list with a footer's words, a
+  // file read out in numbered lines. Codex's cut one is its real 60x20 question with the rows over row 2 out of the pane.
+  describe('as the readers read real screens', () => {
+    const fixture = (engine: string, name: string) => readFileSync(new URL(`../engines/${engine}/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
+    const drawn = (capture: string) => capture.split('\n').filter((line) => stripAnsi(line).trim())
+    const CLAUDE_CUT = fixture('claude', 'question-4opt-2.1.337-60x20')
+    const CLAUDE_BOX = drawn(fixture('claude', 'stop-permission-esc-2.1.358-80x24')).slice(-4).join('\n')
+    const ASK = fixture('codex', 'request-user-input-0.178.0-60x20').split('\n')
+    const CODEX_CUT = ASK.slice(ASK.findIndex((line) => /^\s*2\. Green/.test(stripAnsi(line)))).join('\n')
+    const CODEX_BOX = drawn(fixture('codex', 'stop-idle-0.180.0-80x24')).slice(-6).join('\n')
+    // Rows 2 and 3 and no row 1, as a cut question shows.
+    const LIST = ['  2. Postgres   one store fewer', '  3. In-process   fastest reads']
+    const looksLike = {
+      claude: {
+        'a question answered, in the scrollback': `${CLAUDE_CUT}\n${CLAUDE_BOX}`,
+        'a reply\'s numbered list': [...LIST, '  Enter to select · ↑/↓ to navigate · Esc to cancel', '', CLAUDE_BOX].join('\n'),
+        'a file read out': ['  1. # Cache', '  2. Pick one of the stores below.', '  3. Esc to cancel a run.', '  ⎿  Read 3 lines', '', CLAUDE_BOX].join('\n'),
+      },
+      codex: {
+        'a question answered, in the scrollback': `${CODEX_CUT}\n${CODEX_BOX}`,
+        'a reply\'s numbered list': ['• Pick one:', ...LIST, '  tab to add notes | enter to submit answer', '', CODEX_BOX].join('\n'),
+        'a file read out': ['• Ran cat -n notes.md', '  └ 2. Pick one of the stores below.', '    3. enter to submit answer', '', CODEX_BOX].join('\n'),
+      },
+    }
+    const fromScreen = (engine: 'claude' | 'codex', capture: string) => {
+      const reading = screenFor(engine).inspect(capture)
+      const { w, onQuestion, onDialog } = watching([reading.question], engine)
+      return { w, onQuestion, onDialog, reading }
+    }
+
+    for (const [engine, capture] of [['claude', CLAUDE_CUT], ['codex', CODEX_CUT]] as const) {
+      it(`${engine}: its cut question is told once, to answer on the computer`, async () => {
+        const { w, onQuestion, onDialog, reading } = fromScreen(engine, capture)
+        expect(reading.question).toMatchObject({ kind: 'question', partial: true })
+        for (let i = 0; i < 3; i++) await tick(w)
+        expect(told(onDialog)).toEqual([[expect.stringMatching(/^q_/), 'cut']])
+        expect(onQuestion).not.toHaveBeenCalled()
+      })
+      for (const [what, screen] of Object.entries(looksLike[engine])) {
+        it(`${engine}: ${what} is told to nobody`, async () => {
+          const { w, onQuestion, onDialog } = fromScreen(engine, screen)
+          for (let i = 0; i < 3; i++) await tick(w)
+          expect(onDialog).not.toHaveBeenCalled()
+          expect(onQuestion).not.toHaveBeenCalled()
+        })
+      }
+    }
+  })
+
+  it('Claude Code\'s, with its hook\'s words, is told whole as before', async () => {
+    const { w, onQuestion, onDialog } = watching([CUT, CUT], 'claude')
+    w.noteHookQuestions('s1', HOOK)
+    await tick(w); await tick(w)
+    expect(onQuestion).toHaveBeenCalledOnce()
+    expect(onDialog).not.toHaveBeenCalled()
+  })
+})
+
 describe('a dialog that counts down to an automatic block (#5599)', () => {
   const read = (name: string) => parseEngineQuestionPane('claude', readFileSync(new URL(`../engines/claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')) as QuestionView
   const wide = read('autoblock-2.1.347-100x30'), ticked = read('autoblock-ticked-2.1.347-100x30'), narrow = read('autoblock-2.1.347-60x30')

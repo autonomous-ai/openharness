@@ -25,6 +25,20 @@ const FROM_SOURCE: Array<[file: string, dialog: PersonDialog, hold: MessageHold,
   ['auto-mode-billing-notice-2.1.351-from-source.txt', 'credits', 'credits_open', /^\s*Auto mode switched to its built-in safety check\b/],
 ]
 
+const FORM = /^\s*MCP server “[^”]*” requests your\b/
+const ELICITATION: Array<[name: string, title: RegExp, sizes: string[]]> = [
+  ['form-text', FORM, ['80x24', '40x24']],
+  ['form-text-typed', FORM, ['80x24']],
+  ['form-text-required', FORM, ['80x24']],
+  ['form-text-on-accept', FORM, ['80x24']],
+  ['form-text-on-decline', FORM, ['80x24']],
+  ['form-choice', FORM, ['80x24', '40x24']],
+  ['form-choice-expanded', FORM, ['80x24', '40x24']],
+  ['form-choice-picked', FORM, ['80x24']],
+  ['url', /^\s*MCP server “[^”]*” wants to open a\b/, ['80x24', '40x24']],
+  ['url-waiting', /^\s*MCP server “[^”]*” — waiting for\b/, ['80x24', '40x24']],
+]
+
 const SCREENS: Array<[file: string, dialog: PersonDialog, hold: MessageHold, title: RegExp]> = [
   ...sizes('bypass-warning', 'bypass', 'bypass_open', /^\s*WARNING: Claude Code running in Bypass Permissions mode/),
   ...sizes('apikey-approve', 'api_key', 'api_key_open', /^\s*Detected a custom API key in your environment/),
@@ -35,6 +49,10 @@ const SCREENS: Array<[file: string, dialog: PersonDialog, hold: MessageHold, tit
   ...sizes('cross-session-held', 'held_message', 'held_message_open', /^\s*Held message from another session/),
   ...sizes('mcp-elicitation-form', 'mcp_input', 'mcp_input_open', /^\s*MCP server “[^”]*” requests your input/),
   ...sizes('mcp-elicitation-url', 'mcp_input', 'mcp_input_open', /^\s*MCP server “[^”]*” wants to open a URL/),
+  // 2.1.358's, at 80 and 40 columns, where the title wraps: each step of a form, and the URL's wait for the server after
+  // its Accept (#6154). The caret on Decline and that wait were told to nobody.
+  ...ELICITATION.flatMap(([name, title, sizes]) =>
+    sizes.map(size => [`mcp-elicitation-${name}-2.1.358-${size}.txt`, 'mcp_input', 'mcp_input_open', title] as [string, PersonDialog, MessageHold, RegExp])),
   // Auto mode's safety check unreachable, as through a gateway that does not pass it: captured at 100x30 only.
   ['auto-mode-cant-check-2.1.351-100x30.txt', 'auto_mode', 'auto_mode_open', /^\s*Auto mode can't check actions in this session/],
   ...FROM_SOURCE,
