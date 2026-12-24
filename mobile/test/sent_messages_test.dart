@@ -2401,6 +2401,22 @@ void main() {
       waitsOn(app);
     });
 
+    _run('held by Harness, and the line lost: its ending may not have been '
+        'heard, so it is looked for as any other', (app) {
+      app.working = true;
+      final id = app.send('fix the footer');
+      app.hear(id, 'waiting', _words);
+      app.after(3000);
+      app.sent.reconnected('m', app.now, resting: {'a'});
+      app.read([]);
+      expect(app.rows, ['fix the footer']);
+      app.after(60000);
+      app.read([]);
+      isBack(app, 'fix the footer');
+      // Sent again it has the same id: Harness, if it has it still, sends it once.
+      expect(app.send('fix the footer'), id);
+    });
+
     _run('at work again by the answer: it waits on', (app) {
       queued(app);
       app.rest();
@@ -2665,16 +2681,20 @@ void main() {
       expect(again.sent.box('m', 'a'), '');
     });
 
-    _run("what Harness holds is Harness's after it too", (app) {
-      app.working = true;
-      app.hear(app.send('fix the footer'), 'waiting', _words);
-      final again = app.reopened();
-      again.sent.reconnected('m', app.now, resting: {'a'});
-      again.read([]);
-      again.after(600000);
-      expect(again.reads, hasLength(1));
-      expect(again.rows, ['fix the footer']);
-    });
+    _run(
+      "what Harness held may have ended meanwhile: back once the agent rests",
+      (app) {
+        app.working = true;
+        app.hear(app.send('fix the footer'), 'waiting', _words);
+        final again = app.reopened();
+        again.sent.reconnected('m', app.now, resting: {'a'});
+        again.read([]);
+        waitsOn(again);
+        again.after(60000);
+        again.read([]);
+        isBack(again, 'fix the footer');
+      },
+    );
 
     _run('what was attached to it is still known', (app) {
       app.working = true;
