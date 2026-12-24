@@ -7,6 +7,7 @@ import type { RestartAgentDeps } from '../../lib/restartAgent.js'
 import type { RestoreLaunch } from '../../lib/restoreAgents.js'
 import type { TerminalBackend } from '../../lib/terminalBackend.js'
 import type { ProcessIdentity, TerminalRuntimeRef } from '../../lib/terminalTypes.js'
+import { paneServers } from '../../lib/paneServers.js'
 import { terminalRouteKey } from '../../lib/terminalRuntime.js'
 import { MoveGate } from '../../lib/hostMove/gate.js'
 import { MOVE_MARKER_ENV } from '../../lib/hostMove/moveAgent.js'
@@ -190,6 +191,18 @@ describe('the move, wired to the core', () => {
     expect(target.create).toHaveBeenCalledWith(expect.objectContaining({
       command: ['wait'], cwd: '/w', env: { [MOVE_MARKER_ENV]: 'a1' }, seed: 'seed', current: expect.any(Function),
     }))
+  })
+
+  it('remembers the tmux server a pane was made on, over the one the agent had under that number before', async () => {
+    const { w, target } = wiring()
+    const pane: TerminalRuntimeRef = { backend: 'tmux', paneId: '%1' }
+    paneServers.made('a1', pane, '10:1')
+    // Its row names a pane of another host since: the old server is still known.
+    paneServers.keep([session()])
+    vi.mocked(target.create).mockResolvedValue({ state: 'succeeded', dispatch: 'executed', runtime: pane, server: '20:2' })
+    expect(await hostMoveDeps(session(), () => true, w).createSeeded(session(), 'seed')).toEqual({ ok: true, runtime: pane })
+    expect(paneServers.of('a1', pane)).toBe('20:2')
+    paneServers.keep([])
   })
 
   it('starts the engine in the new pane with the whole launch, its Windows pane launch included', async () => {
