@@ -25,7 +25,8 @@ const CONFIG = 'config.toml'
 const HOOKS = 'hooks.json'
 const SKILLS = 'skills'
 const PLUGINS = 'plugins'
-const DIAL = `${SKILLS}/dial`
+/** The dial skill's name where a run names none, as every one of a flow before it did. */
+const DIAL = 'dial'
 /** Codex's own skills, which it writes, with the folder they are in, where there are none. */
 const SYSTEM = `${SKILLS}/.system`
 
@@ -72,10 +73,10 @@ export function homeFiles(home: string): HomeFiles {
 /** The first thing that is not as it was, and how, or null. Every byte of config.toml counts: 0.172.0 changed none as it ran,
  *  and 0.180.0 writes it on requests the eval makes none of (exec/src/lib.rs:638, app-server/src/request_processors/
  *  thread_processor.rs:1689 at rust-v0.180.0). */
-export function changedFault(before: HomeFiles, now: HomeFiles): string | null {
+export function changedFault(before: HomeFiles, now: HomeFiles, dial = DIAL): string | null {
   for (const name of new Set([...Object.keys(now), ...Object.keys(before)])) {
     const how = change(name, before, now)
-    if (how !== null) return `${area(name)} · ${how}`
+    if (how !== null) return `${area(name, dial)} · ${how}`
   }
   return null
 }
@@ -95,10 +96,10 @@ export function takenFault(home: string): string | null {
 
 /** The first thing in the home its runner did not put there, or null. `staged` is what homeFiles gave once it had: what
  *  takenFault tells is foreign whatever `staged` says of it. Null where nobody knows any more: then the names alone are asked. */
-export function foreignFault(home: string, staged: HomeFiles | null): string | null {
+export function foreignFault(home: string, staged: HomeFiles | null, dial = DIAL): string | null {
   try {
     const names = readdirSync(home)
-    return takenFault(home) ?? namesFault(home, names) ?? (staged && changedFault(staged, homeFiles(home)))
+    return takenFault(home) ?? namesFault(home, names) ?? (staged && changedFault(staged, homeFiles(home), dial))
   } catch {
     return UNREADABLE
   }
@@ -153,8 +154,10 @@ function bytes(path: string): Buffer {
   }
 }
 
-function area(name: string): string {
-  if (name === DIAL || name.startsWith(`${DIAL}/`)) return 'the dial skill'
+/** `dial` is the dial skill's name, which its folder takes. */
+function area(name: string, dial: string): string {
+  const folder = `${SKILLS}/${dial}`
+  if (name === folder || name.startsWith(`${folder}/`)) return 'the dial skill'
   const [top] = name.split('/')
   return top === SKILLS ? 'a skill' : top === PLUGINS ? 'a plugin' : name
 }

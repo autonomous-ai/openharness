@@ -281,7 +281,7 @@ export class CodexRunner {
     if (this.#isRetired()) throw new Stop(6, 'the home is retired', 'foreign_home')
     const others = passFault(this.#home)
     if (others !== null) throw new Stop(6, others, 'home_changed')
-    const foreign = place.staged ? foreignFault(place.codexHome, place.staged) : null
+    const foreign = place.staged ? foreignFault(place.codexHome, place.staged, place.skillName) : null
     if (foreign !== null) throw this.#foreign(foreign)
     if (!linked(this.#home)) throw new Stop(6, notLinked(this.#home), 'link_replaced')
     const not = startFault(this.#home)

@@ -297,11 +297,11 @@ export type Wrote = Readonly<Record<string, readonly string[]>>
 
 /** What a control's run did, where the door refuses its home after it for what the control's own commands wrote there. Any
  *  other no is thrown: it is of somebody else's doing, also where theirs hid it. */
-export function exitOfControl(error: unknown, { codexHome, staged }: Pick<Place, 'codexHome' | 'staged'>, wrote: Wrote): Exit {
+export function exitOfControl(error: unknown, { codexHome, staged, skillName }: Pick<Place, 'codexHome' | 'staged' | 'skillName'>, wrote: Wrote): Exit {
   if (!(error instanceof Refused) || error.cause === undefined || !staged) throw error
   const after = withWritten(codexHome, staged, wrote)
-  if (error.message !== changedFault(staged, after)) throw error
-  const hidden = foreignFault(codexHome, after)
+  if (error.message !== changedFault(staged, after, skillName)) throw error
+  const hidden = foreignFault(codexHome, after, skillName)
   if (hidden !== null) throw new Refused(6, hidden, { cause: error.cause })
   return error.cause as Exit
 }

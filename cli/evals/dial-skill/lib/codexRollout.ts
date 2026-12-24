@@ -17,6 +17,8 @@ export interface Expected {
   /** The staged skills' names: Codex 0.180.0 lists a skill by its name and path alone, its description omitted
    *  (omit_skill_descriptions, on by default from 0.176; ext/skills/src/render.rs at rust-v0.180.0). */
   skills: string[]
+  /** The dial skill's, of them (Staged.skillName). */
+  skillName: string
   agentsMd: string | null
   /** What the hooks give at the start; null for a run with the dial off, given none. */
   line: string | null
@@ -208,7 +210,7 @@ function listedIn(text: string): Listed[] {
   })
 }
 
-function listing(before: Line[], { skills }: Expected): Pick<RolloutRead, 'dial' | 'cut' | 'chars' | 'otherSkill'> {
+function listing(before: Line[], { skills, skillName }: Expected): Pick<RolloutRead, 'dial' | 'cut' | 'chars' | 'otherSkill'> {
   const texts = before.flatMap(textsOf).filter(({ kind }) => kind.includes('skills'))
   const staged = texts.filter(({ kind }) => kind === 'host_skills.instructions')
   const listed = staged.flatMap(({ text }) => listedIn(text))
@@ -217,7 +219,7 @@ function listing(before: Line[], { skills }: Expected): Pick<RolloutRead, 'dial'
   // Its name and nothing more, as `- dial: (file: …)` is without where it lies.
   const isWhole = (name: string): boolean => whole.has(`- ${name}:`)
   return {
-    dial: skills.includes('dial') && isWhole('dial') ? 'full' : named('dial').length > 0 ? 'cut' : 'absent',
+    dial: skills.includes(skillName) && isWhole(skillName) ? 'full' : named(skillName).length > 0 ? 'cut' : 'absent',
     cut: skills.filter((name) => !isWhole(name)).length,
     chars: skills.flatMap(named).join('\n').length,
     otherSkill: texts.length > staged.length || listed.some(({ name, own }) => named(name).length > 1 || !(own || skills.includes(name))),

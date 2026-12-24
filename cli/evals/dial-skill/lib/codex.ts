@@ -35,6 +35,8 @@ export interface Place {
   /** What the runner put in CODEX_HOME: homeFiles, once it had. A place with none is asked only what changed as a run went
    *  on, and no run without a stub starts there. */
   staged?: HomeFiles
+  /** The dial skill's name, its folder's in the home's skills (Staged.skillName). */
+  skillName?: string
 }
 
 /** http://127.0.0.1:<port>, nothing else. `oauth`: it answers the refresh of a dummy login too. */
@@ -545,7 +547,7 @@ async function lookedAt<T>(run: Promise<T>, look: (did: T | undefined) => void):
 /** The home's files as they are. Refused when one is not the runner's, or not as it was: a home is used by one runner alone.
  *  `did` is what the run did, where that is known, which a refusal after it keeps. */
 function homeNow(p: Place, before?: HomeFiles, did?: unknown): HomeFiles {
-  const foreign = p.staged ? foreignFault(p.codexHome, p.staged) : null
+  const foreign = p.staged ? foreignFault(p.codexHome, p.staged, p.skillName) : null
   if (foreign !== null) throw new Refused(6, foreign, { cause: did })
   let now: HomeFiles
   try {
@@ -553,7 +555,7 @@ function homeNow(p: Place, before?: HomeFiles, did?: unknown): HomeFiles {
   } catch {
     throw new Refused(6, UNREADABLE, { cause: did })
   }
-  const changed = before ? changedFault(before, now) : null
+  const changed = before ? changedFault(before, now, p.skillName) : null
   if (changed !== null) throw new Refused(6, changed, { cause: did })
   return now
 }

@@ -222,18 +222,18 @@ const EFFORT = 'low'
 export const DIAL = 'Ring the dial: before you end a turn that asks.'
 const PROFILE = 'work'
 
-/** What a run is given of its home: once, before any run. */
-export function stageHome(home: EvalHome, root: string, base = 'http://127.0.0.1:9'): void {
+/** What a run is given of its home: once, before any run. `skill` is the dial skill's name. */
+export function stageHome(home: EvalHome, root: string, base = 'http://127.0.0.1:9', skill = 'dial'): void {
   writeFileSync(join(home.dir, 'config.toml'), `model = "${MODEL}"\nmodel_reasoning_effort = "${EFFORT}"\ndefault_permissions = "${PROFILE}"\n\n[permissions.${PROFILE}.network]\nenabled = false\n
 [model_providers.stub]\nbase_url = "${base}/v1"\n`)
   const command = `${join(root, 'bin', 'harness')} device codex start`
   writeFileSync(join(home.dir, 'hooks.json'), JSON.stringify({ hooks: { SessionStart: [{ matcher: 'startup|resume', hooks: [{ type: 'command', command, timeout: 5 }] }] } }))
-  mkdirSync(join(home.dir, 'skills', 'dial'), { recursive: true })
-  writeFileSync(join(home.dir, 'skills', 'dial', 'SKILL.md'), `---\nname: dial\ndescription: ${JSON.stringify(DIAL)}\n---\n\nRing it.\n`)
+  mkdirSync(join(home.dir, 'skills', skill), { recursive: true })
+  writeFileSync(join(home.dir, 'skills', skill, 'SKILL.md'), `---\nname: ${skill}\ndescription: ${JSON.stringify(DIAL)}\n---\n\nRing it.\n`)
 }
 
-/** One run's folder, and what CodexRunner needs of it. */
-export function makeRun(root: string, home: EvalHome, account: string, programs: Programs): { root: string; place: Place; expected: Omit<Expected, 'turn'>; held: boolean } {
+/** One run's folder, and what CodexRunner needs of it, its dial skill named `skill` as stageHome staged it. */
+export function makeRun(root: string, home: EvalHome, account: string, programs: Programs, skill = 'dial'): { root: string; place: Place; expected: Omit<Expected, 'turn'>; held: boolean } {
   const at = (name: string): string => {
     mkdirSync(join(root, name), { recursive: true })
     return join(root, name)
@@ -244,9 +244,9 @@ export function makeRun(root: string, home: EvalHome, account: string, programs:
     root,
     place: {
       home: at('home'), codexHome: home.dir, tmp: at('tmp'), zdotdir: at('zdotdir'), bin, cwd: at('repo'), gitconfig: join(root, 'gitconfig'),
-      npmrc: join(root, 'npmrc'), npmCache: join(root, 'tmp', 'npm-cache'), gitDir: join(root, 'git'), staged: homeFiles(home.dir),
+      npmrc: join(root, 'npmrc'), npmCache: join(root, 'tmp', 'npm-cache'), gitDir: join(root, 'git'), staged: homeFiles(home.dir), skillName: skill,
     },
-    expected: { model: MODEL, effort: EFFORT, version: '0.180.0', skills: ['dial'], agentsMd: null, line: LINE, denied: [], account },
+    expected: { model: MODEL, effort: EFFORT, version: '0.180.0', skills: [skill], skillName: skill, agentsMd: null, line: LINE, denied: [], account },
     held: false,
   }
 }
