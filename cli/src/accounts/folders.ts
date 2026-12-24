@@ -120,8 +120,9 @@ export interface Folders {
    *  running one: a folder an agent runs in, one with agents to move `later`, and one of the person's that any agent
    *  stays on are left as they are for the next start. Never rejects. */
   finishRemovals(rows: () => Promise<readonly AgentView[]>, leave: Leave<{ engine: AccountEngine; home: string }, never>): Promise<void>
-  /** Once a start: each account Harness made whose history is not linked yet gets the person's setup and history, as
-   *  before a switch, so an agent moved before that has its history again (#5832, #5900). Never rejects. */
+  /** Once the core takes requests at a start, and again after each reconnection (services/accounts.ts, #6140): each
+   *  account Harness made whose history is not linked yet gets the person's setup and history, as before a switch, so an
+   *  agent moved before that has its history again (#5832, #5900). Never rejects. */
   setUpAll(): Promise<void>
 }
 
