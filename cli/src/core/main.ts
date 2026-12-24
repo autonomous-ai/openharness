@@ -1521,6 +1521,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       canWrite: (deliveryId) => ports.messages?.canWrite(deliveryId) ?? false,
     },
     device: () => wifiCore.feed,
+    // Declared further down: read when a message is refused, never now.
+    openRequestId: (agentId) => asking.openRequestId(agentId),
     clients: backend,
     // Declared further down: read when an error is reported, never now.
     agentIdFor: (sessionId) => agentIdFor(sessionId),

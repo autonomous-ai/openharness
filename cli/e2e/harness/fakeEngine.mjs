@@ -104,7 +104,8 @@
 // first seconds in a clean macOS VM (2026-10-12): every read of its process was refused until then ("the native
 // control descriptor type is unavailable"). `helpDelayMs` is how long its help (`--help` or `-h`) takes to answer, as
 // a fresh Codex's first run held the launch script's help probe open for seconds. `holdsRollout: false` (Codex) keeps
-// no rollout open, so a test can prove the daemon learned its home from something else (enginehomes.e2e.ts).
+// no rollout open, writing each record by itself, so a test can prove the daemon learned its home from something else
+// (enginehomes.e2e.ts).
 // `firstHookDelayMs` is how long its first SessionStart takes to reach the daemon once the engine is up: the hook
 // command starting on a loaded machine, while the daemon has already found the engine and its conversation.
 // `firstHookGate` holds that hook back, a resume's too, until the test writes `<path>.release` (a minute at most), with the
@@ -651,7 +652,11 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // A newer release out (`updateAvailable`): Codex 0.160 asks first, before its session starts
   // (update_prompt.rs, snapshot `update_prompt_modal`). It drops a paste; Enter takes the highlighted row,
   // `Update now`, runs the update and asks to be restarted; Esc, 2 or ctrl+c skip it.
-  if (engine === 'codex' && config.updateAvailable) {
+  // Only a launch with no task asks: given one on its command line, the real Codex 0.175-0.179 prints a one-line notice
+  // and runs it (#6109, seen offline in a container). A resume's or a fork's conversation id is no task.
+  const argvTask = firstPromptOf(args)
+  const anId = ['resume', 'fork'].some((verb) => args.includes(verb) && args[args.indexOf(verb) + 1] === argvTask)
+  if (engine === 'codex' && config.updateAvailable && (!argvTask || anId)) {
     process.stdout.write(`\r\n  \x1b[1mUpdate available\x1b[0m\x1b[2m · \x1b[0m${version} → ${config.updateAvailable}\r\n`
       + '  \x1b[2mRelease notes: \x1b[0mhttps://github.com/openai/codex/releases/latest\r\n\r\n'
       + '\x1b[36m› 1. Update now (runs `npm install -g @openai/codex`)\x1b[39m\r\n  2. Skip\r\n  3. Skip until next version\r\n\r\n'
@@ -917,18 +922,28 @@ export async function run(engine, config = {}, { native = false } = {}) {
   }
   let transcript = resumed && !fork ? engine === 'codex' ? codexRealRollout(resumedFile) : resumedFile : conversationFile(sessionId)
   mkdirSync(dirname(transcript), { recursive: true })
+  // Codex creates its rollout, or opens the one it goes on in, for appending, holds that handle until it exits and writes
+  // every record through it: whoever needs to know which conversation this process is writing finds it open, as the
+  // daemon does when the conversation's start-up hook was lost. A write per open would not be Codex's on Windows, where a
+  // watch hears no write to a file another process holds open (docs/windows-rules.md, #6110). `holdsRollout: false`
+  // holds none and writes each record by itself.
+  const holdsRollout = engine === 'codex' && config.holdsRollout !== false
+  let held = null
+  const holdRollout = () => {
+    if (held !== null) closeSync(held)
+    held = openSync(transcript, 'a')
+  }
   // A fork's conversation is a new one: its transcript is new too.
   if (lateTranscript && (!resumed || fork)) holdTranscript()
+  else if (holdsRollout) holdRollout()
   else if (!existsSync(transcript)) writeFileSync(transcript, '')
   // The person's name for the conversation, a test's by its environment. Claude Code keeps it in the conversation's
   // transcript and says it from any process that goes on in it: herdr that starts again resumes its panes' conversations
   // itself (`resume_agents_on_restore`), in shells no test gave the name (dial eval I14).
   const savedTitle = engine === 'claude' && resumed ? customTitleIn(transcript) : undefined
   const sessionTitle = engine === 'claude' ? process.env.FAKE_CLAUDE_SESSION_TITLE || savedTitle : undefined
-  // What each CLI leaves for whoever needs to know which conversation this process is writing, as the
-  // daemon does when the conversation's start-up hook was lost. Codex holds its rollout open for the
-  // session; Claude Code keeps a record per process, `~/.claude/sessions/<pid>.json`.
-  let held = null
+  // What Claude Code leaves for whoever needs to know which conversation this process is writing: a record per process,
+  // `~/.claude/sessions/<pid>.json` (Codex holds its rollout, `holdRollout`).
   const procStart = (() => { try { return execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)]).toString().trim() } catch { return '' } })()
   const processRecord = join(dirname(projectsDir), 'sessions', `${process.pid}.json`)
   // Written first outside the records' folder, then renamed over: the daemon never reads half a record, and a test
@@ -943,11 +958,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // only with the first prompt there (`lazySessionStart`).
   const noteStart = () => { if (config.root) appendFileSync(join(config.root, 'engine-starts'), `${process.pid} ${sessionId}\n`) }
   const announceProcess = () => {
-    if (engine === 'codex') {
-      if (config.holdsRollout === false) return
-      if (held !== null) closeSync(held)
-      held = openSync(transcript, 'r')
-    } else if (procStart) {
+    if (engine === 'claude' && procStart) {
       // The person's name for the session, which Claude Code keeps in its record: the devices name a session the scan
       // found from there (cable/hosts/record.ts).
       writeProcessRecord({ pid: process.pid, sessionId, cwd: process.cwd(), procStart, status: 'idle',
@@ -971,7 +982,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
   let lagging = null
   const append = (text) => {
     if (unwritten) unwritten.kept.push(text)
-    else appendFileSync(transcript, text)
+    else appendFileSync(held ?? transcript, text)
   }
   const write = (record) => {
     const line = JSON.stringify(record) + '\n'
@@ -2427,7 +2438,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
       sessionId = other ?? randomUUID()
       transcript = conversationFile(sessionId)
       mkdirSync(dirname(transcript), { recursive: true })
-      if (!other) {
+      if (holdsRollout) holdRollout()
+      else if (!other) {
         if (lateTranscript) holdTranscript()
         else writeFileSync(transcript, '')
       }
