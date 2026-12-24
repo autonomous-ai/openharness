@@ -33,6 +33,8 @@ export interface QuestionDeps {
   sessionTurnOpen: (sessionId: string) => boolean
   /** The live reader of a session's transcript, once it is attached (core/transcripts/normalizers.ts). */
   liveTurn: (sessionId: string) => Pick<LiveState, 'engine' | 'snapshot'> | undefined
+  /** Whether subagents of a session run now, by its hooks (core/turns/turnHooks.ts). */
+  subagentsRun: (sessionId: string) => boolean
   /** Whether anyone could answer right now: a device watching, a window on this computer, or an app away. */
   someoneCanAnswer: () => boolean
   /** Whether an agent's `harness wait` or `watch` follows [agentId] by what is pushed it (core/toolWatches.ts). */
@@ -44,19 +46,20 @@ export interface QuestionDeps {
 }
 
 export function createQuestions({
-  questionControlFor, readQuestion, resolve, terminal, acquireTerminalControl, clients, agentIdFor, sessionTurnOpen, liveTurn, someoneCanAnswer, followedByTool, deviceInput,
+  questionControlFor, readQuestion, resolve, terminal, acquireTerminalControl, clients, agentIdFor, sessionTurnOpen, liveTurn, subagentsRun, someoneCanAnswer, followedByTool, deviceInput,
   waitOver,
 }: QuestionDeps) {
   const { captureTerminal, submitTerminal, keyTerminal } = terminal
   // Which asking an approval on [id]'s pane is, by its engine's own records (#6147): null when they can't tell, undefined
-  // while its transcript is not attached yet. Only the engines with a reader of their own say it.
+  // while its transcript is not attached yet. Only the engines with a reader of their own say it, and not while a
+  // subagent runs: it asks in its lead's pane, and a reader that started after its launch doesn't know of it.
   const askingOf = (id: string): string | null | undefined => {
     const session = resolve(id)
     if (!session || session.boundAt === null || !readerEngine(session.engine)) return null
     const live = liveTurn(session.sessionId)
     if (live?.engine !== session.engine) return undefined
     const turn = live.snapshot()
-    return turn.turnOpen ? turn.asking ?? null : null
+    return turn.turnOpen && !subagentsRun(session.sessionId) ? turn.asking ?? null : null
   }
   // AskUserQuestion bridge: mirrors the question to the device's question screen, and keys the device's
   // answer back into the CLI's own terminal dialog.
