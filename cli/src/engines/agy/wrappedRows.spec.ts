@@ -1,6 +1,9 @@
 /** agy's permission and question whose rows wrap (#6060), read off real screens of 1.6.3 (`__fixtures__/`). */
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { loadOrCreateHookCredential } from '../../lib/hookAuth.js'
 import { legacyScreen as readScreen } from '../../lib/legacyScreen.js'
 import { passingHold } from '../../lib/messageHolds.js'
 import { matchRow, questionRequestId } from '../../lib/questionController.js'
@@ -502,17 +505,30 @@ it('a "lines hidden" row that wraps is still one', () => {
 })
 
 describe('the id of a request', () => {
-  const id = (drawn: string[]) => questionRequestId('s1', asked(withRows(COMMAND, drawn)))
+  const id = (drawn: string[]) => questionRequestId('s1', asked(withRows(COMMAND, drawn)), '1|a')
   const key = (letter: string) => `sk-ant-api03-${`${letter}B3dE6gH9k`.repeat(3)}`
   it('is each command\'s own, also when they differ only in what is not shown', () => {
     expect(asked(withRows(COMMAND, [`   curl ${key('x')}`])).question).toBe(asked(withRows(COMMAND, [`   curl ${key('y')}`])).question)
     expect(id([`   curl ${key('x')}`])).not.toBe(id([`   curl ${key('y')}`]))
   })
-  it('can\'t be worked out from the command', async () => {
-    const { dialog } = asked(withRows(COMMAND, ['   echo one']))
-    vi.resetModules()
-    const again = await import('../../lib/legacyScreen.js')
-    expect(again.legacyScreen('agy', withRows(COMMAND, ['   echo one'])).question).not.toMatchObject({ dialog })
+  // It stands on a frame, in the dialog, so no key that lasts past this process makes it (#6147).
+  it('can\'t be worked out from the command, and is another in each process of this computer', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'agy-mark-'))
+    try {
+      loadOrCreateHookCredential(dataDir)
+      vi.stubEnv('ADAPTER_DATA_DIR', dataDir)
+      const dialog = async () => {
+        vi.resetModules()
+        const { question } = (await import('../../lib/legacyScreen.js')).legacyScreen('agy', withRows(COMMAND, ['   echo one']))
+        return question?.kind === 'question' ? question.dialog : undefined
+      }
+      const first = await dialog()
+      expect(first).toMatch(/ command-[0-9a-f]{8}$/)
+      expect(await dialog()).not.toBe(first)
+    } finally {
+      vi.unstubAllEnvs(); vi.resetModules()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
   })
 
   it('is the same however the command wraps, and holds nothing of it', () => {

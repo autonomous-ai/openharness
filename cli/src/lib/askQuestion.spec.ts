@@ -17,6 +17,22 @@ import {
 } from './askQuestion.js'
 import type { RegisteredSession } from './registry.js'
 
+/** The asking every approval here is (#6147): with none known its id is another each time. */
+const ASKING = '1766538000000|toolu_1'
+
+// An approval's id is keyed. For the pins below alone it is told as it was before, by a plain hash of its session and
+// fingerprint, so they hold what the id rests on to what main's parser read.
+vi.mock('../engines/kit/requestMark.js', async (original) => {
+  const real = await original<typeof import('../engines/kit/requestMark.js')>()
+  return { ...real, requestMark: (words: string): string => {
+    if (!words.startsWith('["s1","pinned",')) return real.requestMark(words)
+    const [session, , fingerprint] = JSON.parse(words) as string[]
+    let h = 0x811c9dc5
+    for (const unit of (session + fingerprint).split('')) h = Math.imul(h ^ unit.charCodeAt(0), 0x01000193) >>> 0
+    return h.toString(16).padStart(8, '0')
+  } }
+})
+
 // Real `tmux capture-pane` output from Claude Code 2.1.220 dialogs (the single-select one still carries
 // its SGR codes, exactly as captureTmuxPane returns it).
 const fixture = (name: string): string =>
@@ -216,6 +232,7 @@ function machine(captures: string[], engine?: string): Machine {
   const texts: string[] = []
   let i = 0
   const controller = new AskQuestionController({
+    asking: () => ASKING,
     getSession: () => ({ sessionId: 's1', tmuxPane: '%1', ...(engine ? { engine } : {}) } as RegisteredSession),
     capture: async () => captures[Math.min(i++, captures.length - 1)],
     sendText: async (_pane, text) => { texts.push(text); return true },
@@ -229,7 +246,7 @@ const CLOSED = '❯ \n  ⏸ plan mode on (shift+tab to cycle)'
 
 /** The requestId the watcher announces this capture under — what a client echoes back with its answer. */
 const idOf = (capture: string, engine: Parameters<typeof parseEngineQuestionPane>[0] = 'claude'): string =>
-  questionRequestId('s1', asQuestion(parseEngineQuestionPane(engine, capture)))
+  questionRequestId('s1', asQuestion(parseEngineQuestionPane(engine, capture)), ASKING)
 
 describe('AskQuestionController.answer', () => {
   it('presses the option digit for a single-select answer', async () => {
@@ -934,7 +951,7 @@ const engineOf = (file: string): Parameters<typeof parseEngineQuestionPane>[0] =
 /** What agy's record says waits, for its permission's capture (#6072). */
 const RECORDED = ['echo hello-from-agy']
 const viewIn = (file: string, pane: string): QuestionView => asQuestion(parseEngineQuestionPane(engineOf(file), pane, RECORDED))
-const idIn = (file: string, pane: string): string => questionRequestId('s1', viewIn(file, pane))
+const idIn = (file: string, pane: string): string => questionRequestId('s1', viewIn(file, pane), ASKING)
 /** main's fingerprint — the words, the options, the arity — which never saw the dialog below its first line. */
 const wordsOf = (view: QuestionView): string => `${view.question}|${view.rows.map((r) => r.label).join('|')}|${view.multi}`
 
@@ -1148,6 +1165,7 @@ describe('the review\'s simulation: a real QuestionWatcher and AskQuestionContro
       getSession: () => session,
       capture: async () => screen,
       hasDevice: () => true,
+      asking: () => ASKING,
       onQuestion: (_s, requestId) => { announced.push(requestId) },
       onQuestionGone: (_s, requestId) => { announced.push(`gone:${requestId}`) },
     })
@@ -1162,6 +1180,7 @@ describe('the review\'s simulation: a real QuestionWatcher and AskQuestionContro
       wait: async () => {},
       // As the core wires it: the answer's check reaches the id the watcher holds.
       heldRequestId: (s, v) => watcher.heldRequestId(s, v),
+      asking: () => ASKING,
     })
     return {
       announced,
@@ -1234,7 +1253,9 @@ describe('the review\'s simulation: a real QuestionWatcher and AskQuestionContro
     await w.poll()
     w.show(b); await w.poll()
     expect(w.announced).toEqual([idIn(file, a), idIn(file, b)])
-    expect(w.watcher.heldRequestId('s1', viewIn(file, b))).toBeUndefined()
+    // Held is the one drawn, never the one before it.
+    expect(w.watcher.heldRequestId('s1', viewIn(file, b))).toBe(w.announced[1])
+    expect(w.watcher.heldRequestId('s1', viewIn(file, a))).toBeUndefined()
 
     const r = await w.controller.answer({ agentId: 'a1', requestId: w.announced[0], answers: { x: answer } })
     expect(r).toMatchObject({ ok: false, error: 'STALE_QUESTION' })
@@ -1253,7 +1274,7 @@ describe('the review\'s simulation: a real QuestionWatcher and AskQuestionContro
   // `row <n>` is a line no rule of the signature strips: the stand-in for whatever moved the customer's dialog.
   const drink = (n: number, question = 'Which drink?'): string => `${question}\nrow ${n}\n1. Tea\n2. Coffee`
   const command = (n: number): string => `Run this command?\n$ npm test ${n}\n1. Yes\n2. No`
-  const idOfPainted = (screen: string, permission = false): string => questionRequestId('s1', asQuestion(painted(permission)(screen)))
+  const idOfPainted = (screen: string, permission = false): string => questionRequestId('s1', asQuestion(painted(permission)(screen)), ASKING)
 
   it('a question whose signature moves each poll while its words and options do not is announced once, and its answer is typed', async () => {
     const w = world('claude', drink(1), painted(false))
@@ -1275,7 +1296,7 @@ describe('the review\'s simulation: a real QuestionWatcher and AskQuestionContro
     const r = await w.controller.answer({ agentId: 'a1', requestId: w.announced[0], answers: { x: 'Yes' } })
     expect(r).toMatchObject({ ok: false, error: 'STALE_QUESTION' })
     expect(w.keys).toEqual([])
-    expect(w.watcher.heldRequestId('s1', asQuestion(painted(true)(command(3))))).toBeUndefined()
+    expect([1, 2, 3].map((n) => w.watcher.heldRequestId('s1', asQuestion(painted(true)(command(n)))))).toEqual([undefined, undefined, w.announced[2]])
   })
 
   it('a question whose words change is a new question, under its own id', async () => {
@@ -1390,10 +1411,10 @@ describe('every captured dialog keeps its requestId', () => {
   // a dialog by the one above it only ever cuts what an EARLIER dialog left on the pane, so no capture of a
   // single dialog may change id: a moved id is a question re-announced to every client, and an answer in
   // flight refused as stale. A new fixture is pinned here by being added to the folder. An approval's mark is another
-  // in each process (engines/kit/requestMark.ts), so its id is pinned without it.
+  // on each computer (engines/kit/requestMark.ts), so its id is pinned without it.
   const pinnedIn = (file: string, pane: string): string => {
     const { mark: _, ...view } = viewIn(file, pane)
-    return questionRequestId('s1', { ...view, dialog: view.dialog?.replace(/ command-[0-9a-f]{8}$/, '') })
+    return questionRequestId('s1', { ...view, dialog: view.dialog?.replace(/ command-[0-9a-f]{8}$/, '') }, 'pinned')
   }
   const PINNED: Record<string, string> = {
     'permission-agy.txt': 'q_d17f9d16',
@@ -1464,7 +1485,7 @@ describe('the dialog read is the LAST one on the pane (regression: an answered d
   /** What a client is shown, and the id its answer comes back under. */
   const readIn = (file: string, pane: string) => {
     const view = parseEngineQuestionPane(engineOf(file), pane, RECORDED)
-    return view?.kind === 'question' && view.question ? { ...view, id: questionRequestId('s1', view) } : view
+    return view?.kind === 'question' && view.question ? { ...view, id: questionRequestId('s1', view, ASKING) } : view
   }
   /**
    * The capture cut to its own dialog: the fewest last lines that read as the whole capture does, alone and
