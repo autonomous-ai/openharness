@@ -419,6 +419,7 @@ void main() {
     test('read once each, and only an open one hears live events', () async {
       var reads = 0;
       final conversations = ChatConversations(
+        isWorking: (_, _) => false,
         reader: (machineId, sessionId) => (_) async {
           reads++;
           return _page([]);
@@ -438,6 +439,7 @@ void main() {
     test('an agent nobody has talked to yet is an empty chat, read from nowhere, and its first session a chat of its own', () async {
       final read = <String>[];
       final conversations = ChatConversations(
+        isWorking: (_, _) => false,
         reader: (machineId, sessionId) => (_) async {
           read.add(sessionId);
           return _page([]);
@@ -460,7 +462,9 @@ void main() {
       // Pixel, 2026-11-26: "hi" from Chat UI to a new OpenCode agent got no answer there, though the terminal had one.
       // The daemon sends the session (agent_synced) just before the turn, and the page opens that session's chat a
       // frame later: the turn had already gone by, and the read, made while OpenCode was answering, held only "hi".
+      var working = true;
       final conversations = ChatConversations(
+        isWorking: (_, _) => working,
         reader: (machineId, sessionId) =>
             (_) async => _page([
               _event('user_message', {'content': 'hi'}),
@@ -476,6 +480,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(chat.working, isTrue);
       conversations.ingest('m1', 'a1', 's1', 'turn_ended', {});
+      working = false;
 
       expect(identical(chat, empty), isTrue);
       expect(chat.items.map((i) => (i.role, i.text)), [
@@ -491,6 +496,7 @@ void main() {
     test('is read once, and asked again is the same one', () async {
       var reads = 0;
       final conversations = ChatConversations(
+        isWorking: (_, _) => false,
         reader: (machineId, sessionId) =>
             (_) async => _page([]),
       );
@@ -521,6 +527,7 @@ void main() {
       'live events arrive as a list, and a turn shows working then not',
       () async {
         final conversations = ChatConversations(
+          isWorking: (_, _) => false,
           reader: (machineId, sessionId) =>
               (_) async => _page([]),
         );
@@ -555,6 +562,7 @@ void main() {
       'dropped, it holds nothing, and later events change nothing',
       () async {
         final conversations = ChatConversations(
+          isWorking: (_, _) => false,
           reader: (machineId, sessionId) =>
               (_) async => _page([]),
         );
@@ -592,6 +600,7 @@ void main() {
     test('a read still out when it is dropped lands nowhere', () async {
       final page = Completer<ChatHistoryPage>();
       final conversations = ChatConversations(
+        isWorking: (_, _) => false,
         reader: (machineId, sessionId) =>
             (_) async => _page([]),
       );
@@ -614,6 +623,7 @@ void main() {
       'a read the owner cannot answer is unavailable; any other is failed',
       () async {
         final conversations = ChatConversations(
+          isWorking: (_, _) => false,
           reader: (machineId, sessionId) =>
               (_) async => _page([]),
         );
@@ -636,6 +646,7 @@ void main() {
 
     test("opening more of one's own chats keeps the shared one", () async {
       final conversations = ChatConversations(
+        isWorking: (_, _) => false,
         reader: (machineId, sessionId) =>
             (_) async => _page([]),
       );
@@ -654,6 +665,7 @@ void main() {
 
     test('clear forgets them too', () async {
       final conversations = ChatConversations(
+        isWorking: (_, _) => false,
         reader: (machineId, sessionId) =>
             (_) async => _page([]),
       );

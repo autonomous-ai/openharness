@@ -65,7 +65,11 @@ typedef ChatHistoryReader = Future<ChatHistoryPage> Function(String? before);
 /// the page already holds them.** The read and the stream overlap: an answer written to the
 /// transcript during the read is both in the page and on its way live. See [_alreadyAtTail].
 class ChatConversation extends ChangeNotifier {
-  ChatConversation({required this.read, this.streamsText = false});
+  ChatConversation({
+    required this.read,
+    this.streamsText = false,
+    this.isWorking,
+  });
 
   /// Tells how many history events a page asks for — transcript records, not chat rows.
   static const pageSize = 80;
@@ -79,6 +83,10 @@ class ChatConversation extends ChangeNotifier {
   /// The engine sends its answer in pieces (OpenCode, Kilo) rather than a block at a time.
   final bool streamsText;
 
+  /// Whether the agent works, as every list of the app says it ([ChatConversations.isWorking]). Null for a shared
+  /// agent, whose window says it by the turn events alone.
+  final bool Function()? isWorking;
+
   final List<ChatItem> items = [];
   ChatLoad load = ChatLoad.idle;
 
@@ -89,8 +97,14 @@ class ChatConversation extends ChangeNotifier {
   String? _oldestCursor;
   bool loadingOlder = false;
 
-  /// A turn is under way: the agent is working on what was last asked.
-  bool working = false;
+  /// The agent is at work: "Working…", the typing dots and Stop all go by it.
+  bool get working => isWorking?.call() ?? _heardWorking;
+  bool _heardWorking = false;
+
+  /// [working] as it was last told.
+  bool _toldWorking = false;
+
+  /// When the turn under way began; null when its beginning was not heard.
   DateTime? workingSince;
 
   /// How long the last finished turn took, and whether it was stopped.
@@ -251,7 +265,7 @@ class ChatConversation extends ChangeNotifier {
     _oldestCursor = null;
     loadingOlder = false;
     _held = null;
-    working = false;
+    _heardWorking = false;
     workingSince = null;
     lastTurn = null;
     lastTurnStopped = false;
@@ -268,12 +282,12 @@ class ChatConversation extends ChangeNotifier {
     if (held != null) {
       held.add((type, payload));
       // The turn's state is not in the transcript, so it is not waited for.
-      _turnState(type);
+      _turnState(type, payload);
       _changed();
       return;
     }
     if (load != ChatLoad.loaded) {
-      _turnState(type);
+      _turnState(type, payload);
       _changed();
       return;
     }
@@ -282,14 +296,28 @@ class ChatConversation extends ChangeNotifier {
     _changed();
   }
 
-  void _turnState(String type) {
+  void _turnState(String type, Map<String, dynamic> payload) {
     if (type == 'turn_started') {
-      working = true;
-      workingSince = DateTime.now();
+      _heardWorking = true;
+      // One the computer picked back up began before, and it does not say when.
+      workingSince = payload['replay'] == true ? null : DateTime.now();
+      lastTurn = null;
     } else if (type == 'turn_ended') {
-      working = false;
+      _heardWorking = false;
     }
   }
+
+  /// [isWorking] may answer otherwise now.
+  void workingChanged() {
+    if (working == _toldWorking) return;
+    _toldWorking = working;
+    // At work on what this chat did not hear begin: how long the turn before took is not said of it.
+    if (_toldWorking && workingSince == null) lastTurn = null;
+    _changed();
+  }
+
+  /// The line to the computer went: the turn under way may end, and another begin, unheard.
+  void lineLost() => workingSince = null;
 
   /// The events that say the tools before them are over. Their `tool_end` may never come: the machine sends none while
   /// no terminal app is open (`TUI_ONLY_EVENTS`, cli/src/gateway/gateway.ts).
@@ -323,8 +351,8 @@ class ChatConversation extends ChangeNotifier {
     }
     switch (type) {
       case 'turn_started':
-        working = true;
-        workingSince = DateTime.now();
+        // A page says what was asked, not when, nor that it goes on now.
+        if (live) _turnState(type, payload);
         _addUser(payload['userMessage']);
       case 'user_message':
         _addUser(payload['content']);
@@ -363,11 +391,10 @@ class ChatConversation extends ChangeNotifier {
           }
         }
       case 'turn_ended':
-        working = false;
+        if (!live) return;
+        _turnState(type, payload);
         final since = workingSince;
-        lastTurn = live && since != null
-            ? DateTime.now().difference(since)
-            : null;
+        lastTurn = since == null ? null : DateTime.now().difference(since);
         lastTurnStopped = payload['aborted'] == true;
         workingSince = null;
     }
@@ -459,12 +486,15 @@ String toolInputSummary(Object? input) {
 /// The conversations open as chat, one per agent and session, at most [maxOpen]: the one least
 /// recently opened goes first.
 class ChatConversations {
-  ChatConversations({required this.reader});
+  ChatConversations({required this.reader, required this.isWorking});
 
   static const maxOpen = 6;
 
   /// How a conversation reads its history: [machineId]'s `session_get` for [sessionId].
   final ChatHistoryReader Function(String machineId, String sessionId) reader;
+
+  /// Whether one's own agent is at work: the one place its chat reads that. The turn events it hears only give the time.
+  final bool Function(String machineId, String agentId) isWorking;
 
   final Map<String, ChatConversation> _open = {};
 
@@ -504,6 +534,7 @@ class ChatConversations {
                 )
               : reader(machineId, sessionId),
           streamsText: streamsText,
+          isWorking: () => isWorking(machineId, agentId),
         );
     _open[key] = conversation;
     if (held != null) return conversation;
@@ -513,6 +544,20 @@ class ChatConversations {
     }
     unawaited(conversation.open());
     return conversation;
+  }
+
+  /// [isWorking] may answer otherwise now: only a chat it does for is drawn again.
+  void workingChanged() {
+    for (final conversation in _open.values) {
+      conversation.workingChanged();
+    }
+  }
+
+  /// The line to [machineId] went.
+  void lineLost(String machineId) {
+    for (final MapEntry(:key, value: conversation) in _open.entries) {
+      if (key.startsWith('$machineId\u0000')) conversation.lineLost();
+    }
   }
 
   /// A live event for [agentId]'s session — nothing when it is not open as chat. The empty chat of an agent with no

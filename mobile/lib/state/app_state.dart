@@ -600,6 +600,7 @@ class AppNotifier extends ChangeNotifier {
   /// a page at a time with `session_get` only when a chat is opened, and the
   /// same live events [sessionPreviews] hears.
   late final chatConversations = ChatConversations(
+    isWorking: agentIsProcessing,
     reader: (machineId, sessionId) => (before) async {
       final reply = await _conn(machineId).request(
         'session_get',
@@ -6745,7 +6746,8 @@ class AppNotifier extends ChangeNotifier {
   /// Fed by `turn_started`/`turn_heartbeat`/`turn_ended` and by the same watchdog that clears a
   /// stalled turn, so it answers what the tiles already draw rather than a second opinion.
   ///
-  /// Read by the model menu, which disables itself for exactly the agents the CLI would refuse with
+  /// Read by Chat UI, whose "Working…", typing dots and Stop show while it says so, and by the
+  /// model menu, which disables itself for exactly the agents the CLI would refuse with
   /// AGENT_BUSY. It is deliberately NOT authoritative: only the CLI inspects the pane, and a turn
   /// can begin between a build and a tap. This spares the user the round trip in the common case;
   /// the refusal remains the thing that guarantees no turn is lost.
@@ -6790,6 +6792,7 @@ class AppNotifier extends ChangeNotifier {
   }
 
   void _clearMachineActivity(MachineState machine) {
+    chatConversations.lineLost(machine.machine.machineId);
     for (final agentId in machine.processingAgentIds.toList()) {
       _cancelTurnActivity(machine.machine.machineId, agentId);
     }
@@ -12730,6 +12733,7 @@ class AppNotifier extends ChangeNotifier {
   @override
   void notifyListeners() {
     _seeWatchedAgent();
+    chatConversations.workingChanged();
     if (!kTypingTrace) {
       super.notifyListeners();
       return;
