@@ -166,6 +166,7 @@ PhoneActivity phoneActivityOf(MachineState machine, Agent agent) {
 
 /// What an agent is doing, as its row says it. Waiting on the person outranks a named state, which
 /// outranks working, which outranks everything else: those two are the ones somebody has to act on.
+/// Background is said last, where nothing but the engine's name is left to say.
 ///
 /// [limitLine]: what a row says of an agent that waits at its usage limit ([AppNotifier.limitLine]).
 PhoneSummary phoneAgentSummary(
@@ -179,7 +180,8 @@ PhoneSummary phoneAgentSummary(
   if (agent.namedState case final state?) {
     return (label: state, tone: PhoneTone.attention);
   }
-  if (machine.processingAgentIds.contains(agent.id)) {
+  final activity = phoneActivityOf(machine, agent);
+  if (activity == PhoneActivity.working) {
     return (label: 'Working…', tone: PhoneTone.busy);
   }
   if (!agent.terminalAvailable) {
@@ -187,6 +189,9 @@ PhoneSummary phoneAgentSummary(
       label: agent.terminalUnavailableReason ?? 'No terminal',
       tone: PhoneTone.quiet,
     );
+  }
+  if (activity == PhoneActivity.background) {
+    return (label: 'Background', tone: PhoneTone.quiet);
   }
   return (
     label: agent.engineDisplayName ?? agent.engine ?? 'Agent',
