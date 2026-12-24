@@ -111,8 +111,8 @@ async function order(engine: Engine, seed: number, trace: string[], old = false)
     resolve: (id: string) => id === 'a1' || id === 's1' ? row : undefined, byAgent: () => row, agentIdFor: (id: string) => id,
     readScreen: async (_session: RegisteredSession, capture: string | null) => {
       if (capture === null) return null
-      const { box, dialog, working } = JSON.parse(capture) as typeof pane
-      return { busy: working, waiting: false, messageHold: dialog ? 'permission_open' : null, teamHold: dialog ? 'team_waiting_dialog' : box ? 'team_waiting_draft' : null,
+      const { box, dialog, working, queue } = JSON.parse(capture) as typeof pane
+      return { busy: working, waiting: engine === 'codex' && queue.length > 0, messageHold: dialog ? 'permission_open' : null, teamHold: dialog ? 'team_waiting_dialog' : box ? 'team_waiting_draft' : null,
         pane: { draft: box !== '', idle: !working && !box }, question: null, dialog: null, queued: null }
     },
     submission: { policy: inlineSubmission.policy, echo: async () => null, nextKey: async () => null,
@@ -131,7 +131,8 @@ async function order(engine: Engine, seed: number, trace: string[], old = false)
         if (!pane.lease || process() !== its || allowed?.() === false) return terminalActionNotStarted('lease')
         touched(`key ${key}`)
         if (key === 'Enter') press()
-        else if (!pane.dialog) { pane.working = false; pane.box = '' }
+        // What Codex held behind its turn goes back in its box.
+        else if (!pane.dialog) { pane.working = false; pane.box = engine === 'codex' ? pane.queue.splice(0).join('\n') : '' }
         await later(checks)
         return ok
       },
@@ -217,7 +218,7 @@ async function order(engine: Engine, seed: number, trace: string[], old = false)
   void inputs.answerWaiting().then(() => { answered = true
     note('answered')
     // The next daemon knows of the box by the row alone.
-    const inBox = [...people].some(([id, text]) => ['in_prompt', 'unknown', 'cancelled'].includes(outcomes.get(id)?.at(-1) ?? '') && holds(pane.box, text))
+    const inBox = [...people].some(([id, text]) => ['in_prompt', 'unknown', 'cancelled'].includes(outcomes.get(id)?.at(-1) ?? '') && holds(pane.box, text) && !pane.took.some((words) => holds(words, text)))
     if (inBox && row && !row.wordsInBox && inlineSubmission.policy(engine)) wrong.push('words in the box, and its row says nothing of them')
   })
   if (chance(0.3)) { await vi.advanceTimersByTimeAsync(upTo(ANSWER_WITHIN_MS)); if (chance(0.5) && !closed) steps.at(-1)![1](); else person() }

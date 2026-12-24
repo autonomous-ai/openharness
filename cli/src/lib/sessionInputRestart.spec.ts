@@ -1166,10 +1166,10 @@ describe('a Stop of the person\'s before Harness stops', () => {
 
   /** Codex's screen, which the test changes, each reading taking [slow] ms from when the test says so. */
   const codexScreen = (over: Partial<SessionInputDeps>) => {
-    const now = { busy: false, background: 0, slow: 0 }
-    const screen = () => ({ busy: now.busy, waiting: false, messageHold: null, pane: { draft: false }, ...(now.background ? { background: now.background } : {}), ...(now.busy ? { commandRunning: true } : {}) })
+    const now = { busy: false, waiting: false, draft: false, background: 0, slow: 0, reads: 0 }
+    const screen = () => ({ busy: now.busy, waiting: now.waiting, messageHold: null, pane: { draft: now.draft }, ...(now.background ? { background: now.background } : {}), ...(now.busy ? { commandRunning: true } : {}) })
     const t = setup('codex', { readScreen: (async () => screen()) as never,
-      capture: () => now.slow ? new Promise((read) => setTimeout(read, now.slow, 'a screen')) : Promise.resolve('a screen'), ...over })
+      capture: () => ++now.reads && now.slow ? new Promise((read) => setTimeout(read, now.slow, 'a screen')) : Promise.resolve('a screen'), ...over })
     return { ...t, now }
   }
 
@@ -1198,6 +1198,82 @@ describe('a Stop of the person\'s before Harness stops', () => {
     await pass(60_000)
     expect(injectCommand).not.toHaveBeenCalled()
     expect(t.errors).toEqual([expect.stringContaining('its command still runs')])
+  })
+
+  // #6069: Ctrl-C puts the person's waiting message back in Codex's box, which is watched for it past the Stop's own end.
+  describe('Codex\'s Ctrl-C puts the person\'s message back in its box as Harness stops', () => {
+    const waits = messageStillWaitsText('codex')
+    /** One typed into a turn that runs, then the Stop, [keyMs] on its way: a read takes [slow] ms from its key on. */
+    const stopped = async ({ slow = 0, keyMs = 0, draft = false }) => {
+      const t = codexScreen({}), app = appMessage()
+      Object.assign(t.now, { busy: true, waiting: true })
+      t.sendKey.mockImplementation(async () => {
+        if (keyMs) await new Promise((done) => setTimeout(done, keyMs))
+        Object.assign(t.now, { busy: false, waiting: false, draft, slow })
+        return true
+      })
+      t.controller.submit('a1', 'go on', undefined, app.receipt)
+      await pass(0)
+      t.controller.cancel('a1')
+      return { t, app }
+    }
+    /** What the person was told, and the reads after the answer. */
+    const stops = async (t: ReturnType<typeof codexScreen>) => {
+      await t.controller.answerWaiting()
+      const { reads } = t.now
+      t.now.draft = true
+      await pass(60_000)
+      expect(t.keys).toEqual(['C-c'])
+      return { errors: t.errors, reads: t.now.reads - reads }
+    }
+
+    it('its key on its way: in doubt, and told no more once the words show', async () => {
+      const { t, app } = await stopped({ keyMs: 100, draft: true })
+      await pass(50)
+      expect((await stops(t)).errors).toEqual([NOT_CONFIRMED])
+      expect(app.told.at(-1)).toEqual(['unknown', NOT_CONFIRMED])
+    })
+
+    it('its key in, the first read after it under way: in doubt, and told no more once that read shows the words', async () => {
+      const { t, app } = await stopped({ slow: 200, draft: true })
+      await pass(100)
+      expect(await stops(t)).toEqual({ errors: [NOT_CONFIRMED], reads: 0 })
+      expect(app.told.at(-1)).toEqual(['unknown', NOT_CONFIRMED])
+    })
+
+    it('the first read shows the words before it stops: told so once', async () => {
+      const { t, app } = await stopped({ draft: true })
+      await pass(0)
+      expect(await stops(t)).toEqual({ errors: [waits], reads: 0 })
+      expect(app.told.at(-1)).toEqual(['cancelled'])
+    })
+
+    it.each([['between two reads', 0, 50], ['while it reads', 200, 350]])('watched for them %s: nothing is read or said after', async (_when, slow, at) => {
+      const { t, app } = await stopped({ slow })
+      await pass(at)
+      expect(app.told.at(-1)).toEqual(['cancelled'])
+      expect(await stops(t)).toEqual({ errors: [], reads: 0 })
+    })
+  })
+
+  it('a teammate\'s being typed, the Stop\'s key landing once Harness has answered: its mailbox hears of it once', async () => {
+    const t = codexScreen({}), paste = pasting(t)
+    let lands!: () => void
+    t.now.busy = true
+    t.sendKey.mockImplementation(() => new Promise((done) => { lands = () => done(true) }))
+    t.controller.submit('a1', 'from a teammate', 'team:1')
+    await pass(0)
+    t.controller.cancel('a1')
+    await pass(100)
+    const answered = t.controller.answerWaiting()
+    paste.end(ok)
+    await answered
+    const told = structuredClone(t.ends())
+    t.now.busy = false
+    lands()
+    await pass(60_000)
+    expect(told).toHaveLength(1)
+    expect(t.ends()).toEqual(told)
   })
 
   it('a command of the engine\'s own that waits for the pane as Harness stops may not be typed after', async () => {

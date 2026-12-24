@@ -1723,7 +1723,7 @@ export class SessionInputController {
       // message is told what holds it.
       else if (personsAhead) {
         void this.wordsBack(id, session, state, after, sends, holdEnd)
-          .then((back) => { if (back) this.deps.onError(id, messageStillWaitsText(session.engine)) })
+          .then((back) => { if (back && !this.stopping) this.deps.onError(id, messageStillWaitsText(session.engine)) })
       }
       return result
     })()
@@ -2079,6 +2079,8 @@ export class SessionInputController {
           state.awaitingPersons = personsOwn(underWay)
           state.ambiguousDispatch = result === null || (typeof result !== 'boolean' && result.state !== 'succeeded')
           if (this.answerTyped(sessionId, state)) unknown++
+          // Told: a Stop's key that lands after this has nothing more to say of it.
+          state.deliveryId = undefined
         }
       })
     }
