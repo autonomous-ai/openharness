@@ -671,6 +671,8 @@ class SentMessages extends ChangeNotifier {
     if (kept == null || kept.isEmpty || cleared != _cleared) return;
     _kept = kept;
     for (final one in kept.reversed) {
+      // A sign-in cut short is tried again, with what the first brought still here.
+      if (_find(one.id) != null) continue;
       _agent((machineId: one.machineId, agentId: one.agentId)).messages.insert(
         0,
         _Message(
