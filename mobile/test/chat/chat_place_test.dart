@@ -664,6 +664,29 @@ void main() {
       await chat.close();
     });
 
+    testWidgets('of long turns is filled with no more than the chat keeps: a '
+        'finger can still ask once the agent says something', (tester) async {
+      List<Map<String, dynamic>> turn(String name) => [
+        said('$name asks'),
+        ...toolRows(300, name),
+        answer('Done.'),
+      ];
+      final (chat, asked) = await open(
+        tester,
+        newest: turn('new'),
+        read: (page) => turn('old$page'),
+      );
+      await frames(tester, count: 12);
+      _say(chat, 'new and short');
+      await frames(tester);
+      final before = asked.length;
+      expect(before, greaterThan(0));
+      await tester.drag(chat.list, const Offset(0, 100));
+      await frames(tester);
+      expect(asked.length, greaterThan(before));
+      await chat.close();
+    });
+
     testWidgets('and the one before it not to be had: no spinner, and a finger '
         'alone asks again', (tester) async {
       var fails = true;
