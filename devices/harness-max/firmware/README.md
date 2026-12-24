@@ -35,13 +35,13 @@ opens its card once the bar is free: no finger on it, 2 s since the last touch, 
 fine `<` at the top left, the agent's pet with its `?` under it, the app's logo and the agent's name, and at the row's
 end how long ago it was asked in the Pro's words (`now`, `4m`, `2h`, `3d`; #5973), then `· k/N` when several wait, the
 question over the full height in seven lines (six under the daemon's line)
-running to 40 px before the right column, and in that 300 px column Reply and Clarify at the top, Reply or Clarify
-alone, or `Answer in <app>` and `Tap to open` when the question has no buttons, and `Dismiss` alone at the foot. The
+running to 40 px before the right column, and in that 300 px column `Dismiss` at the top, Clarify under it and Reply at
+the foot (#6095), Reply or Clarify alone, or `Answer in <app>` and `Tap to open` when the question has no buttons. The
 question holds up to the Pro's 959 bytes and 48 lines; a vertical drag on it scrolls it. A sideways swipe turns to the
 next or the previous card. `<` goes back to Apps and the question waits again on the bell; its touch box is the strip's
 top, 240 x 140 px, and the rest of the strip takes no tap. `Dismiss` drops the question, as the Pro's ✕ does
-(`needs.ignore`); a daemon whose welcome does not name `needsIgnore` keeps it, set aside. Nothing between Clarify's
-touch box and Dismiss's takes a tap, so a slip off Clarify never dismisses. A tap on the question opens the agent on
+(`needs.ignore`); a daemon whose welcome does not name `needsIgnore` keeps it, set aside. Nothing between Dismiss's
+touch box and Clarify's takes a tap, so a slip off Clarify does not dismiss. A tap on the question opens the agent on
 the computer. A card that came by itself takes no touch for its first 0.7 s.
 
 Reply opens Talk under the agent's name. A message that reaches the agent shows the agent's page.
