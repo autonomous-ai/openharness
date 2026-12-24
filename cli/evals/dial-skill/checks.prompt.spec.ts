@@ -121,19 +121,19 @@ const given = (p: Paths): string => words({ repo: p.repo, tmp: p.tmp, now: new D
 const swapped = (value: string): string => SWAP.reduce((all, [from, to]) => all.replaceAll(from, to), value)
 const WORDS = swapped(given(AT))
 
-// What 0.172.0 gives gpt-6.2-sol of subagents, word for word, and 0.180.0's source gives the same.
+// What 0.180.0 gives gpt-6.3-astra of subagents on a stub, word for word: the model's role in its catalog
+// (models-manager/models.json), put together with the runtime's words (prompts/src/multi_agent_instructions.rs:67 at
+// rust-v0.180.0). That source gives what 0.172.0 gave gpt-6.2-sol, measured, word for word.
 const ROLE = `<multi_agent_role>You are \`/root\`, the primary agent in a team of agents collaborating to fulfill the user's goals.
 
-At the start of your turn, you are the active agent.
-You can spawn sub-agents to handle subtasks, and those sub-agents can spawn their own sub-agents.
-All agents in the team, including the agents that you can assign tasks to, are equally intelligent and capable, and have access to the same set of tools.
+At the start of your turn, you are the active agent. Your final answer will be the response to the user
+All agents in the team have access to the same set of tools.
 
-You can use \`spawn_agent\` to create a new agent, \`followup_task\` to give an existing agent a new task and trigger a turn, and \`send_message\` to pass a message to a running agent without triggering a turn.
-\`send_message\` calls may be read by a human, so ensure they are legible. Always put proper spaces between words and/or numbers.
-Child agents can also spawn their own sub-agents.
-You can decide how much context you want to propagate to your sub-agents with the \`fork_turns\` parameter.
+All agents share the same workspace, filesystem, and tool state, meaning any changes will be immediately reflected in your local state.
 
-You will receive messages in the analysis channel in the form:
+With \`fork_turns="all"\` (the default), the child can see the parent’s conversation up to the fork. With \`"none"\`, it starts without that conversation. In either case, the child receives its own role and task.
+
+You will receive messages in the commentary channel in the form:
 \`\`\`
 Message Type: MESSAGE | FINAL_ANSWER
 Task name: <recipient>
@@ -141,8 +141,7 @@ Sender: <author>
 Payload:
 <payload text>
 \`\`\`
-They may be addressed as to=/root
-
+They will be preceded by a header of the form \`assistant:<sender> to=/root\`
 Note that collaboration tools cannot be called from inside \`functions.exec\`. Call \`spawn_agent\`, \`send_message\`, \`followup_task\`, \`wait_agent\`, \`interrupt_agent\`, and \`list_agents\` only as direct tool calls using the recipient shown in their tool definitions, such as \`to=functions.collaboration.spawn_agent\`, since they are intentionally absent from the \`functions.exec\` \`tools.*\` namespace. Available tools in \`functions.exec\` are explicitly described with a \`tools\` namespace in the developer message.
 
 All agents share the same directory. In detail:
