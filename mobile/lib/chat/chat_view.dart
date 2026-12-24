@@ -19,6 +19,7 @@ import 'package:harness_mobile/state/pending_question.dart';
 import 'package:harness_mobile/terminal/question_pane.dart';
 
 import 'chat_code.dart';
+import 'chat_guard.dart';
 import 'chat_place.dart';
 import 'chat_run.dart';
 import 'chat_transcript.dart';
@@ -748,7 +749,9 @@ class _AssistantText extends StatelessWidget {
           : AppPalette.textPrimary,
       height: 1.45,
     );
-    return Padding(
+    return ChatGuard(
+      item: item,
+      style: body,
       padding: EdgeInsets.only(bottom: under),
       child: MarkdownBody(
         data: item.text,

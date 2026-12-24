@@ -50,6 +50,12 @@ class ChatItem extends ChatRow {
   /// The code blocks whose long lines somebody wrapped, by their number in the words (`chat/chat_code.dart`).
   late final Set<int> wrapped = {};
 
+  /// The words of an answer that Markdown could not read last: shown plain until others come (`chat/chat_guard.dart`).
+  String? unread;
+
+  /// Drawing the answer in Markdown failed: shown plain from then on, as trying again at each word would blink.
+  bool plain = false;
+
   final String? toolId;
   final String? tool;
 
