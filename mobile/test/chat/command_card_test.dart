@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -51,6 +52,24 @@ Map<String, dynamic> _permission(
 final _longCommand =
     'rm -rf ${[for (var i = 0; i < 60; i++) 'packages/part-$i/build'].join(' ')}';
 
+/// A machine whose answer to an answer waits for [held], while the computer types it.
+class _HeldConn extends EdgeConn {
+  _HeldConn(super.answers, super.respond);
+
+  Completer<Map<String, dynamic>>? held;
+
+  @override
+  Future<Map<String, dynamic>> requestAs(
+    String id,
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final answer = super.requestAs(id, type, payload: payload);
+    return held == null ? answer : held!.future;
+  }
+}
+
 /// The phone's chat over Claude Code's agent `a` of the computer `m`.
 class _Phone {
   _Phone(this.tester, {this.reply, this.textScale = 1});
@@ -58,7 +77,7 @@ class _Phone {
   final WidgetTester tester;
   final double textScale;
   final Map<String, dynamic> Function(Map<String, dynamic> payload)? reply;
-  late final conn = EdgeConn(
+  late final conn = _HeldConn(
     {
       'agents_list': {
         'agents': [agentJson('a', engine: 'claude', sessionId: 'session-a')],
@@ -253,6 +272,22 @@ void main() {
     await tester.tap(_button('3. No'));
     await frames(tester);
     expect(phone.answers.single['requestId'], 'q_run');
+    await phone.close();
+  });
+
+  testWidgets('closed while its answer is on its way, its card goes', (
+    tester,
+  ) async {
+    final phone = await open(tester);
+    phone.conn.held = Completer();
+    await phone.asks(_permission('rm -rf build'));
+    await tester.tap(_button('1. Yes'));
+    await frames(tester);
+    await phone.gone('q_run');
+    expect(find.text('Approve Bash: rm -rf build'), findsNothing);
+    phone.conn.held!.complete({'ok': true});
+    await frames(tester);
+    expect(find.textContaining('Could not confirm'), findsNothing);
     await phone.close();
   });
 
