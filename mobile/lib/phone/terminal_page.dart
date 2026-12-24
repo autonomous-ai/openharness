@@ -229,6 +229,13 @@ bool _keyboardIsUp = false;
 /// tracks the truth again as it always did.
 bool _keyboardDismissing = false;
 
+/// The keyboard on its way down ([_keyboardDismissing]) was a chat's message box's. What is being said was said in sight
+/// of it, and goes on, wherever the person goes meanwhile: the mic is in sight there once the keyboard is gone.
+bool _messageBoxLetGo = false;
+
+/// A chat's message box.
+class _MessageBoxFocus extends FocusNode {}
+
 /// The onboarding hand-over whose first session has had its keyboard raised — once, across every page
 /// a wrapping pager mounts for that agent: each would otherwise raise it again when swiped to.
 ({String machineId, String agentId, String text})? _firstSessionRaisedFor;
@@ -266,9 +273,13 @@ void resetKeyboardSession() {
       );
 }
 
-/// The keyboard up is on its way down, and nobody claims it back — see [dismissKeyboardForSwipe].
-void _keyboardLeaves() {
-  _keyboardDismissing = _keyboardDismissing || _keyboardIsUp;
+/// The keyboard up is on its way down, and nobody claims it back — see [dismissKeyboardForSwipe]. [messageBox]: it was a
+/// chat's message box's.
+void _keyboardLeaves({required bool messageBox}) {
+  if (_keyboardIsUp) {
+    _keyboardDismissing = true;
+    _messageBoxLetGo = messageBox;
+  }
   _keyboardIsUp = false;
 }
 
@@ -286,8 +297,9 @@ void _keyboardLeaves() {
 /// falls to zero to end the hold-off, and it would swallow the rise of the next
 /// keyboard summoned — which the page would then not know it owns.
 void dismissKeyboardForSwipe() {
-  _keyboardLeaves();
-  FocusManager.instance.primaryFocus?.unfocus();
+  final focus = FocusManager.instance.primaryFocus;
+  _keyboardLeaves(messageBox: focus is _MessageBoxFocus);
+  focus?.unfocus();
 }
 
 /// What this page's build reads from [AppNotifier], as one value that can be
@@ -1517,6 +1529,11 @@ class _TerminalPageState extends State<TerminalPage>
     return engine != null && readQuestionPane(session.terminal, engine) != null;
   }
 
+  /// Whether what goes to [session] takes the place of the first session's task, ready in its prompt. Not over a question,
+  /// which the clearing keys would reach.
+  bool _replacesFirstTask(TerminalSession session) =>
+      _firstTaskSession(session) && !_questionOnScreen(session);
+
   /// The first session's mic pretends in the terminal, its task in sight there (owner, 2026-10-23) —
   /// see [TerminalSession.voicePretend]. In its chat the task is not in sight, and the mic records. Set
   /// while this page shows that terminal; [_heardInFirstSession] itself says when a take records after
@@ -1912,7 +1929,7 @@ class _TerminalPageState extends State<TerminalPage>
       return _followSent(await _answerByVoice(session, text, engine), acts);
     }
     // The first session's task replaces what its prompt holds, as Send does: never joined to it.
-    final sent = _firstTaskSession(session)
+    final sent = _replacesFirstTask(session)
         ? await _sendFirstTask(session, text)
         : await session.sendComposerText(text, engine: engine);
     // After the send is acknowledged, never before: a tap felt first would be a promise.
@@ -1997,7 +2014,8 @@ class _TerminalPageState extends State<TerminalPage>
   );
 
   /// Chat's message box: only a tap on it opens the keyboard in a chat. One on its way down is then wanted again.
-  late final FocusNode _messageBox = FocusNode()..addListener(_onMessageBox);
+  late final FocusNode _messageBox = _MessageBoxFocus()
+    ..addListener(_onMessageBox);
 
   final _chatView = GlobalKey<ChatTranscriptViewState>();
 
@@ -2007,15 +2025,17 @@ class _TerminalPageState extends State<TerminalPage>
       _keyboardWanted();
       return;
     }
+    // Gone with its chat: the terminal has the keyboard now.
+    final chat = _chatView.currentState?.focus;
+    if (chat == null) return;
+    _keyboardLeaves(messageBox: true);
     // Something opened over the page: a sheet, a dialog, another page. The page's scope still remembers the box, and
     // would open the keyboard again as that goes. It remembers the conversation instead, which types nothing.
     final page = _messageBox.enclosingScope;
-    final chat = _chatView.currentState?.focus;
-    if (chat == null || page?.focusedChild != _messageBox) return;
+    if (page?.focusedChild != _messageBox) return;
     page!.setFirstFocus(chat);
     // That put the page before what opened, too: whoever has the focus is first again.
     FocusManager.instance.primaryFocus?.requestFocus();
-    _keyboardLeaves();
   }
 
   /// How often the person has done something in the chat: a finger on the conversation, a tap on the message box, a
@@ -2059,8 +2079,7 @@ class _TerminalPageState extends State<TerminalPage>
       return false;
     }
     // A first session's task stands ready in its prompt, out of sight here: the message replaces it, never joins it.
-    // Not over a question, which the clearing keys would reach.
-    final sent = _firstTaskSession(session) && !_questionOnScreen(session)
+    final sent = _replacesFirstTask(session)
         ? await session.sendFirstTask(text)
         : await session.sendComposerText(text, engine: engine);
     return _followSent(sent, acts);
@@ -2685,8 +2704,12 @@ class _TerminalPageState extends State<TerminalPage>
     _keyboardBeforeSearch = _keyboardIsUp && !_showsChat;
     _keyboardUpAtSearch = _keyboardUp && !_showsChat;
     _searchHoldTimer?.cancel();
-    // Release even a hardware keyboard before the search field mounts.
-    FocusManager.instance.primaryFocus?.unfocus();
+    // Release even a hardware keyboard before the search field mounts. The message box's goes for good.
+    if (_showsChat) {
+      dismissKeyboardForSwipe();
+    } else {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
     setState(() {
       _searching = true;
       _heldForSearch = true;
@@ -2888,12 +2911,19 @@ class _TerminalPageState extends State<TerminalPage>
     }
     // One input at a time. Whatever raised the keyboard, voice input yields —
     // the mic's row is hidden under the key bar, and a take nobody can see is a
-    // microphone left on. Over a chat whose mic is in sight it goes on.
-    if (up && !widget.voice.isIdle && widget.isActive && !_chatMicInSight) {
-      widget.voice.clear();
-    }
+    // microphone left on. Over a chat whose mic is in sight it goes on, and
+    // as that chat's keyboard leaves: see [_messageBoxLetGo].
     final previous = _lastInset;
     _lastInset = inset;
+    // It rises again before it was gone: somebody else's.
+    if (previous > 0 && inset > previous) _messageBoxLetGo = false;
+    if (up &&
+        !widget.voice.isIdle &&
+        widget.isActive &&
+        !_chatMicInSight &&
+        !(_keyboardDismissing && _messageBoxLetGo)) {
+      widget.voice.clear();
+    }
     // Search's keyboard has finished leaving: the terminal may read the
     // keyboard as its own again. See [_heldForSearch].
     if (!up && _heldForSearch && !_searching) _releaseSearchHold();
@@ -3040,6 +3070,12 @@ class _TerminalPageState extends State<TerminalPage>
     final heard = await widget.voice.takeTranscript();
     if (!mounted) return;
     if (heard.isNotEmpty && session.acceptsInput) {
+      // Said in the first session's chat ([_syncPretendVoice]), where they replace its task: here too, and the one that
+      // waits for the take to be over ([_tryRaiseForFirstSession]) stays away.
+      if (_replacesFirstTask(session)) {
+        session.clearPrompt();
+        _firstSessionRaisedFor = widget.notifier.firstSessionLine;
+      }
       session.terminal.textInput(heard);
     }
     _keyboardWanted();

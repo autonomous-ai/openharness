@@ -119,8 +119,8 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
     return false;
   }
 
-  /// The finger is only watched, so whatever it is on keeps its own tap, drag and long press. ↓ and an answer say it too:
-  /// a screen reader's tap has no finger, and one pressed slowly is no tap here.
+  /// The finger is only watched, so whatever it is on keeps its own tap, drag and long press. ↓ and the question's card
+  /// say it too: a screen reader's tap has no finger, and one pressed slowly is no tap here.
   @override
   Widget build(BuildContext context) => NotificationListener(
     onNotification: (ScrollStartNotification start) {
@@ -178,10 +178,8 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                   // The next one is a card of its own, from its top.
                   key: ValueKey(question?.fingerprint),
                   view: question,
-                  onAnswer: (view, number) {
-                    widget.onTouched?.call();
-                    widget.onAnswer?.call(view, number);
-                  },
+                  onPressed: widget.onTouched,
+                  onAnswer: widget.onAnswer,
                   onAnswerInTerminal: widget.onAnswerInTerminal,
                   readOnly: widget.questionReadOnly,
                 ),
@@ -692,12 +690,16 @@ class _QuestionCard extends StatefulWidget {
   const _QuestionCard({
     super.key,
     required this.view,
+    this.onPressed,
     this.onAnswer,
     this.onAnswerInTerminal,
     this.readOnly = false,
   });
 
   final QuestionPaneView? view;
+
+  /// Anything on it was pressed, before that does its own thing.
+  final VoidCallback? onPressed;
   final void Function(QuestionPaneView view, String number)? onAnswer;
   final VoidCallback? onAnswerInTerminal;
   final bool readOnly;
@@ -730,6 +732,7 @@ class _QuestionCardState extends State<_QuestionCard> {
 
   /// On by what is in sight. The line at the fade's edge comes along, to be read whole.
   void _goOn() {
+    widget.onPressed?.call();
     final position = _scroll.position, room = position.viewportDimension;
     final line = MediaQuery.textScalerOf(context).scale(AppSpace.xl);
     final to = math.min(
@@ -759,6 +762,7 @@ class _QuestionCardState extends State<_QuestionCard> {
     if (position.pixels >= read ||
         position.extentAfter <= precisionErrorTolerance ||
         MediaQuery.accessibleNavigationOf(context)) {
+      widget.onPressed?.call();
       widget.onAnswer!(view, number);
     } else {
       _goOn();
@@ -828,7 +832,12 @@ class _QuestionCardState extends State<_QuestionCard> {
                           )
                       else
                         TextButton(
-                          onPressed: widget.onAnswerInTerminal,
+                          onPressed: widget.onAnswerInTerminal == null
+                              ? null
+                              : () {
+                                  widget.onPressed?.call();
+                                  widget.onAnswerInTerminal!();
+                                },
                           child: const Text('Answer in terminal'),
                         ),
                     ],
