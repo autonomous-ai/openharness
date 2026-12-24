@@ -292,6 +292,37 @@ void main() {
         );
       });
 
+      // The phone's pager holds an agent's chat on two pages when there are only two agents.
+      testWidgets('is shown plain on both of two pages with its chat', (
+        tester,
+      ) async {
+        setPhone(tester, largePhone);
+        final conversation = ChatConversation(
+          read: (_) async => (
+            events: [answer('Some **words**')],
+            hasMore: false,
+            oldestCursor: null,
+          ),
+          streamsText: true,
+        );
+        await conversation.open();
+        await tester.pumpWidget(
+          phoneApp(
+            Column(
+              children: [
+                for (var i = 0; i < 2; i++)
+                  Expanded(child: ChatPage(conversation)),
+              ],
+            ),
+          ),
+        );
+        conversation.ingest('text_delta', {'content': ' and $word ones'});
+        await frames(tester);
+        expectTold(tester, word);
+        expect(find.text(words).hitTestable(), findsNWidgets(2));
+        expect(log.lines, hasLength(1));
+      });
+
       testWidgets('is read to its last word when it is very long', (
         tester,
       ) async {
