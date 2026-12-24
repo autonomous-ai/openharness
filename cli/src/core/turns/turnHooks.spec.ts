@@ -2121,6 +2121,22 @@ describe('a lead that works on after a subagent ends', () => {
       expect([run.state(), run.ends()]).toEqual(['idle', ABORT])
     })
 
+    // The turn it was launched in is over, told aborted, so nothing is held for the answer its end wakes the lead to.
+    it.each<[string, (run: Lead) => void]>([
+      ['an Esc', () => {}],
+      ['a cancel, whose Esc is read after it', run => run.normalizers.closeTurns('s1')],
+    ])('one outlives %s: its lead\'s answer to its end is a turn, at work to its Stop, and told once', async (_, stopped) => {
+      const run = follow()
+      run.prompt(); run.agent('b'); await run.after(5)
+      stopped(run); run.read(record('user', ESC)); await run.after(60)
+      run.told.length = run.rests.length = 0
+      run.wakes('b'); run.call('b1'); await run.after(180)
+      expect({ rests: run.rests, ends: run.ends() }).toEqual({ rests: [], ends: [] })
+      run.result('b1'); run.says(); run.stop([]); await run.after(2)
+      expect(run.ends()).toEqual(END); expect(run.look()).not.toBe('working')
+      expect(run.told.filter(event => event.type === 'turn_started')).toHaveLength(1)
+    })
+
     it('an Esc with nothing of the lead\'s open or held: the same, told nothing', async () => {
       const run = await rested()
       run.stop(['b']); run.starts('c'); await run.after(5)

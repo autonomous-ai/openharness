@@ -291,6 +291,22 @@ describe('a turn Claude Code starts itself, at a task\'s end', () => {
     expect(lineToEvents(answer('a3'), state)).toEqual([{ type: 'text_delta', payload: { content: 'it passed' } }])
     expect(state.turnOpen).toBe(false)
   })
+
+  // One in the background outlives an Esc, and wakes its lead at its end (Claude Code 2.1.358): the lead's turn is over, so
+  // nothing holds it open for that answer (#6121).
+  it('of a subagent that ran on past an Esc is one, and in the next turn is that turn\'s', () => {
+    const state = newTurnState()
+    lineToEvents(userPrompt('u1', 'count in the background'), state)
+    lineToEvents(asstToolUse('a1', 'toolu_1', 'Agent'), state)
+    lineToEvents(userToolResult('r1', 'toolu_1'), state)
+    expect(lineToEvents(userPrompt('i1', '[Request interrupted by user]'), state)).toEqual([{ type: 'turn_ended', payload: { aborted: true } }])
+    expect(lineToEvents(notice('n1'), state)).toEqual([finished])
+    expect(lineToEvents(answer('a2'), state)).toEqual([{ type: 'turn_started', payload: { userMessage: SUMMARY } },
+      { type: 'text_delta', payload: { content: 'it passed' } }, { type: 'turn_ended', payload: {} }])
+    // That turn had its own end: another's notice is its lead's wrap-up again.
+    expect(lineToEvents(notice('n2'), state)).toEqual([finished])
+    expect(lineToEvents(answer('a3'), state)).toEqual([{ type: 'text_delta', payload: { content: 'it passed' } }])
+  })
 })
 
 describe('bash-mode lines are not turns', () => {
