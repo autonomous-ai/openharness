@@ -537,10 +537,7 @@ class SentMessages extends ChangeNotifier {
         }
       }
     }
-    for (final message in read) {
-      agent.last = message;
-      _read(agent, message);
-    }
+    _said(agent, read);
     agent.errors.removeWhere((message) => message.place != _Place.back);
     _changed(agent);
   }
@@ -558,10 +555,7 @@ class SentMessages extends ChangeNotifier {
     }
     final read = agent.linesOf(text, agent.open);
     if (read.isEmpty) return;
-    for (final message in read) {
-      agent.last = message;
-      _read(agent, message);
-    }
+    _said(agent, read);
     _changed(agent);
   }
 
@@ -1132,6 +1126,16 @@ class SentMessages extends ChangeNotifier {
     final (:machineId, :agentId) = agent.key;
     return answered &&
         (agent.rests || message.heard && !atWork(machineId, agentId));
+  }
+
+  /// A line heard live is that of [messages].
+  void _said(_Agent agent, List<_Message> messages) {
+    for (final message in messages) {
+      // Its text came back and went again, so either copy may be the one read: a look gives this line to the other.
+      if (message.gone && message.given) message.settled = true;
+      agent.last = message;
+      _read(agent, message);
+    }
   }
 
   /// The agent has [message], or no line of it is to come.
