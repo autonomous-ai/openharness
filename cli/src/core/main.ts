@@ -3127,6 +3127,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     stoppedAgents,
     backgroundCommands: (s) => backgroundCommands(s),
     inputUnderWay,
+    waits: waitBackstop.waits,
   })
   backend.closeAgentService = closing.closeAgentService
   backend.closeAgentService.start()

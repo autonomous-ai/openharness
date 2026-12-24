@@ -39,12 +39,15 @@ export interface ClosingDeps {
   /** How many background commands an idle agent still runs, as core/main.ts hands it in; absent, none is read. */
   backgroundCommands?: CloseAgentServiceDeps['backgroundCommands']
   inputUnderWay?: CloseAgentServiceDeps['inputUnderWay']
+  /** Whether a turn is held open only because its engine said it still waits (core/turns/waitBackstop.ts). */
+  waits?: (sessionId: string) => boolean
 }
 
 /** Close's own idle check, for another caller that stops an engine only while it is idle. */
 export interface IdleCheck {
   /** [refusesConversation]: the dialog is one by which the engine refused to open its conversation (#5900). `over`, only
-   *  with [asksOver]: the turn is over, and the reading that says what still runs, so it is read off the same capture. */
+   *  with [asksOver]: the turn is over, or only waits, and this is the reading, off the same capture, that says what
+   *  still runs. */
   activity(s: RegisteredSession, asksOver?: true): Promise<{ activity: CloseActivity; dialog: string | null; refusesConversation?: true
     over?: Inspected['over'] }>
   /** Cheap, for each step after the last `activity` read: false once a turn, a question or a hold began. [refusing]: the
@@ -67,6 +70,7 @@ export const CLOSE_READ_RECONNECT_MS = 10_000
 export function createAgentClosing({
   readScreen, registry, cleanupTabs, watcher, captureTerminal, sessionTurnState, openQuestions, terminals, sessionCheckpoints,
   stopAgent, announceSession, engineReady, stoppedAgents, nativeRecoveryReady = () => true, backgroundCommands, inputUnderWay,
+  waits = () => false,
 }: ClosingDeps): {
   closeAgentService: CloseAgentService
   cleanupPreview: () => Promise<Record<string, unknown>>
@@ -118,8 +122,9 @@ export function createAgentClosing({
       const activity = inspectCloseActivity(s, reading, sessionTurnState(s.sessionId), openQuestions.has(s.sessionId))
       // The dialog's kind, a code and never its words, for `harness show` and `ps` to say needs you (#5479).
       const dialog = activity === 'needs_input' ? reading?.dialog ?? null : null
+      const waiting = activity === 'working' && waits(s.sessionId)
       return { activity, dialog, ...dialog && reading?.refusesConversation ? { refusesConversation: true } : {},
-        ...asksOver && activity === 'idle' ? { over: { screen: reading } } : {} }
+        ...asksOver && (activity === 'idle' || waiting) ? { over: { screen: reading, ...waiting && { waits: true } } } : {} }
     },
     current: (s, refusing) => ready(s) && (!s.sessionId || sessionTurnState(s.sessionId) === false)
       && (refusing === true || !openQuestions.has(s.sessionId)),

@@ -14,9 +14,9 @@ import { OPENCLAW_FIRST_TASK } from '../engines/openclaw/contract.js'
 export type CloseActivity = 'idle' | 'working' | 'needs_input' | 'draft' | 'unknown'
 export type CloseMode = 'inspect' | 'idle' | 'now' | 'after_task' | 'cancel'
 /** What a close's read saw: the activity, and the dialog on screen that waits on the person (#5479), only with
- *  `needs_input`: a code, never its words. `over`, only when asked for and only once the turn is over: the reading that
- *  says what still runs. */
-export interface Inspected { activity: CloseActivity; dialog: PersonDialog | null; over?: { screen: CountedScreen | null } }
+ *  `needs_input`: a code, never its words. `over`, only when asked for and only once the turn is over, or only waits
+ *  on what it runs (`waits`): the reading that says what still runs. */
+export interface Inspected { activity: CloseActivity; dialog: PersonDialog | null; over?: { screen: CountedScreen | null; waits?: true } }
 export type AgentClosePlan = {
   id: string
   requestedAt: number
@@ -335,11 +335,14 @@ export class CloseAgentService {
       const activity = observed === 'idle' && resumeMode(s.engine) !== 'conversation' ? 'unknown' : observed
       if (!current()) return { error: 'AGENT_CHANGED' }
       if (request.mode === 'inspect') {
-        if (activity !== 'idle' || !this.deps.backgroundCommands) return { activity, ...(dialog ? { dialog } : {}), ...coming }
-        const backgroundCommands = await this.backgroundCommands(s)
-        const count = over ? backgroundCount(s.engine, { counted: backgroundCommands, screen: over.screen }) : null
+        if ((activity !== 'idle' && !over) || !this.deps.backgroundCommands) return { activity, ...(dialog ? { dialog } : {}), ...coming }
+        // One that reads working is told by its screen alone: no table or store is read for it.
+        const counted = activity === 'working' ? null : await this.backgroundCommands(s)
         // Rechecked after the count as after the activity: the cleanup preview leaves a changing harness out by this.
-        return current() ? { activity, backgroundCommands, ...(count !== null && { background: { count } }), ...coming } : { error: 'AGENT_CHANGED' }
+        if (!current()) return { error: 'AGENT_CHANGED' }
+        const count = over ? backgroundCount(s.engine, { counted, screen: over.screen }) : null
+        return { activity, ...(activity === 'idle' && { backgroundCommands: counted }),
+          ...(count !== null && { background: { count, ...(over?.waits && { waits: true }) } }), ...coming }
       }
       if (request.mode === 'after_task') {
         if (s.closePlan?.identity === target && s.closePlan.state === 'waiting') return { deferred: true }
