@@ -70,8 +70,9 @@ function requestCount(drawn: string, start: number): { capture: string; nth: num
   const heading = top < 0 ? '' : lines[top + 1].trimEnd()
   const count = COUNTED_RE.exec(heading)
   if (!count || cells(heading) !== cells(lines[top].trimEnd()) - 1) return null
-  const nth = Number(count[2]), waiting = Number(count[3])
-  return waiting < 2 || nth > waiting ? null : { capture: drawn.split('\n').with(top + 1, count[1]).join('\n'), nth, waiting }
+  const nth = Number(count[2]), waiting = Number(count[3]), rows = drawn.split('\n')
+  return waiting < 2 || nth > waiting ? null
+    : { capture: rows.with(top + 1, stripAnsi(rows[top + 1]).slice(0, count[1].length)).join('\n'), nth, waiting }
 }
 
 /** The words of [view] a mask may hide one of. */
