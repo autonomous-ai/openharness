@@ -826,9 +826,11 @@ describe('Claude Code: a Bash card at every width from 40 to 120', () => {
   })
 
   // Each row set a Bash card is known to draw, with folders short and long: whole at every width, and only a folder's
-  // row whose name the wrap broke inside goes to the computer. The longest is 63 letters: a row's words over more than
-  // three lines under it are read as no dialog's (parsePermissionPane), at 40 columns from 67 letters.
-  const folders = ['/home/dev/app', real, `/home/dev/${'work-'.repeat(8)}app`, `/home/dev/${'deep-folder-'.repeat(4)}${'x'.repeat(2)}app`]
+  // row whose name the wrap broke inside goes to the computer. The longest is 217 letters, over six full rows at 40
+  // columns: past eight its joins are too many to try (SCOPE_JOINS), and past 12 lines under a row it is read as no dialog's
+  // (ROW_WRAPS).
+  const folders = ['/home/dev/app', real, `/home/dev/${'work-'.repeat(8)}app`, `/home/dev/${'deep-folder-'.repeat(4)}${'x'.repeat(2)}app`,
+    `/home/dev/${'deep-folder-'.repeat(17)}app`]
   const sets = folders.flatMap((folder) => [['Yes', access(folder), auto, 'No'], ['Yes', access(folder), 'No']])
     .concat([['Yes', auto, 'No'], ['Yes', 'Yes, and don\u2019t ask again for: node *', auto, 'No'], ['Yes', 'Yes, and don\u2019t ask again for: node *', 'No']])
   it.each(widths)('%i columns: every known row set is whole', (w) => {
