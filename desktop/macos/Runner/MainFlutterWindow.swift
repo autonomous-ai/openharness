@@ -109,8 +109,8 @@ class MainFlutterWindow: NSWindow, InstantResizing {
   /// responder, which over a terminal pane is Flutter's text input view: it
   /// holds none of the pane's text, so the item was dimmed. Dart copies a
   /// focused pane's selection as its other ways to copy do and answers true;
-  /// anywhere else, or with another window in front, AppKit's copy: runs as
-  /// before, a text field's own.
+  /// anywhere else, or with another window in front, copy: is passed on as
+  /// AppKit's menu sends it ([MenuBarCopy]), a text field's own.
   ///
   /// Retargeted rather than replaced, as About is, so it keeps its place,
   /// title and localisation from the nib. It still has no key equivalent:
@@ -127,14 +127,13 @@ class MainFlutterWindow: NSWindow, InstantResizing {
   }
 
   @objc private func copyFromMenuBar(_ sender: Any?) {
-    let appKitCopy = NSSelectorFromString("copy:")
     guard NSApp.keyWindow === self, let channel = menuChannel else {
-      NSApp.sendAction(appKitCopy, to: nil, from: sender)
+      MenuBarCopy.send(from: sender)
       return
     }
     channel.invokeMethod("copy", arguments: nil) { answer in
       if (answer as? Bool) != true {
-        NSApp.sendAction(appKitCopy, to: nil, from: sender)
+        MenuBarCopy.send(from: sender)
       }
     }
   }
@@ -543,5 +542,24 @@ enum HarnessAppMenu {
       if menu.numberOfItems > 0 { menu.addItem(.separator()) }
       for item in group { menu.addItem(item) }
     }
+  }
+}
+
+/// Edit ▸ Copy passes copy: on as AppKit's own menu would send it (#6081): only
+/// to a target that says it can copy now. The item no longer has copy: as its
+/// action, so AppKit's validation never asks the field; a Flutter text field's
+/// input view with nothing chosen answers copy: anyway, by emptying the
+/// clipboard, where AppKit's menu would have dimmed the item.
+enum MenuBarCopy {
+  /// `target` nil is the first responder's chain, as for `NSApp.sendAction`.
+  static func send(to target: Any? = nil, from sender: Any?) {
+    let copy = NSSelectorFromString("copy:")
+    guard let receiver = NSApp.target(forAction: copy, to: target, from: sender) as AnyObject? else { return }
+    // Asked about copy: itself, as AppKit asks: the menu's own item runs copyFromMenuBar:.
+    let item = (sender as? NSMenuItem)?.copy() as? NSMenuItem ?? NSMenuItem()
+    item.action = copy
+    // AppKit's order: validateMenuItem:, else validateUserInterfaceItem:, else able.
+    let able = receiver.validateMenuItem?(item) ?? receiver.validateUserInterfaceItem?(item) ?? true
+    if able { NSApp.sendAction(copy, to: receiver, from: sender) }
   }
 }
