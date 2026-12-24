@@ -208,8 +208,9 @@ describe('a question at its edges', () => {
     client.close()
   })
 
-  // Harness updates itself while an agent waits (#6153): a client told twice under two ids alerted twice.
-  it.each(engines)('%s: still open across a daemon restart: the restarted daemon asks again under the same id, and the answer lands', async (engine) => {
+  // Harness updates itself while an agent waits (#6153). A question of Codex's is the same request after it. One of Claude
+  // Code's is another, and alerts again: a fork's is drawn word for word as its lead's, so the old answer types nothing.
+  it.each(engines)('%s: still open across a daemon restart: the restarted daemon asks again, Codex\'s under the same id, and the answer lands', async (engine) => {
     const d = await fresh()
     let client = await LocalClient.connect(d)
     const agent = await create(d, client, engine, `ask-restart-${engine}`)
@@ -220,7 +221,11 @@ describe('a question at its edges', () => {
     await d.restart()
     client = await LocalClient.connect(d)
     const again = await client.waitFor(asked(agent.id), 45_000, 'the question asked again after the restart')
-    expect(again.payload!.requestId).toBe(first.payload!.requestId)
+    expect(again.payload!.requestId === first.payload!.requestId).toBe(engine === 'codex')
+    if (engine === 'claude') {
+      expect((await answer(client, agent.id, first.payload!.requestId, { [first.payload!.questions[0].q]: 'Tea' })).error).toBe('STALE_QUESTION')
+      expect(await d.capture(agent.tmuxPane)).not.toContain('you chose Tea')
+    }
     const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
     const result = await answer(client, agent.id, again.payload!.requestId, { [again.payload!.questions[0].q]: 'Tea' })
     expect(result.error, JSON.stringify(result)).toBeUndefined()

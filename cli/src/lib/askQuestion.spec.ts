@@ -246,7 +246,7 @@ function machine(captures: string[], engine?: string): Machine {
 
 const CLOSED = '❯ \n  ⏸ plan mode on (shift+tab to cycle)'
 
-/** The requestId the watcher announces this capture under — what a client echoes back with its answer. */
+/** The requestId this capture's dialog has by its asking alone. The watcher's own of a Claude Code question is another (#6153). */
 const idOf = (capture: string, engine: Parameters<typeof parseEngineQuestionPane>[0] = 'claude'): string =>
   questionRequestId('s1', asQuestion(parseEngineQuestionPane(engine, capture)), ASKING)
 
@@ -433,7 +433,7 @@ describe('positional answers', () => {
   })
 
   it('match the id the watcher announced the dialog under', async () => {
-    // The two sides must compute the SAME id, or every answer would be refused as stale.
+    // The two sides must know the SAME id, or every answer would be refused as stale: the watcher's own, which it holds (#6153).
     const announced: string[] = []
     const w = new QuestionWatcher({
       getSession: () => ({ sessionId: 's1', tmuxPane: '%1', engine: 'claude' } as RegisteredSession),
@@ -442,7 +442,8 @@ describe('positional answers', () => {
       onQuestion: (_s, requestId) => { announced.push(requestId) },
     })
     await (w as unknown as { tick(id: string): Promise<void> }).tick('s1')
-    expect(announced).toEqual([idOf(fixture('single'))])
+    expect(announced).toEqual([w.heldRequestId('s1', asQuestion(parseEngineQuestionPane('claude', fixture('single'))))])
+    expect(announced[0]).toMatch(/^q_/)
   })
 })
 
