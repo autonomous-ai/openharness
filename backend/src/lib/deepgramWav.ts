@@ -42,6 +42,32 @@ function deepgramFault(err: unknown, code: string): DeepgramError {
   return fault
 }
 
+/** How long a refusal's words are waited for: its status has already decided, and they are only for the Cursor route's
+ *  log, so a body that stalls must not hold up the voice route's fallback. */
+const REFUSAL_WORDS_MS = 1_000
+
+/** A refusal's words: what came within REFUSAL_WORDS_MS, or '' when they cannot be read. A body still open then is let go,
+ *  and its connection with it. */
+async function refusalWords(res: Response): Promise<string> {
+  const reader = res.body?.getReader()
+  if (!reader) return ''
+  // Cancelling ends the read below, as an end of the body does.
+  const timer = setTimeout(() => { reader.cancel().catch(() => { /* already failed: nothing is open */ }) }, REFUSAL_WORDS_MS)
+  const decoder = new TextDecoder()
+  let words = ''
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return words + decoder.decode()
+      words += decoder.decode(value, { stream: true })
+    }
+  } catch {
+    return ''
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /**
  * Deepgram, called directly rather than through lib/deepgram.ts, because that module's `transcribe()`
  * declares `encoding=linear16&sample_rate=…&channels=1` — a headerless PCM stream, which is exactly what
@@ -73,22 +99,24 @@ export async function transcribeWavWithDeepgram(audio: Buffer, contentType: stri
       body: new Uint8Array(audio),
       signal: AbortSignal.timeout(timeoutMs),
     })
-    // A refusal is known by its status, its words read or not.
-    body = res.ok ? await res.text() : await res.text().catch(() => '')
+    body = res.ok ? await res.text() : await refusalWords(res)
   } catch (err) {
     throw deepgramFault(err, 'network')
   }
   if (!res.ok) throw new DeepgramError(String(res.status), `Deepgram HTTP ${res.status}: ${body.slice(0, 200)}`)
   let data: {
     metadata?: { request_id?: unknown; duration?: unknown }
-    results?: { channels?: Array<{ alternatives?: Array<{ transcript?: string; confidence?: unknown }> }> }
+    results?: { channels?: Array<{ alternatives?: Array<{ transcript?: unknown; confidence?: unknown }> }> }
   }
-  let alt: { transcript?: string; confidence?: unknown } | undefined
+  let alt: { transcript?: unknown; confidence?: unknown } | undefined
   let transcript: string
   try {
     data = JSON.parse(body)
     alt = data.results?.channels?.[0]?.alternatives?.[0]
-    transcript = (alt?.transcript ?? '').trim()
+    // No words is an empty transcript, which Deepgram sends as one. An answer that holds none says nothing about the
+    // clip: read as no words, it would be charged and its words lost.
+    if (!Array.isArray(data.results?.channels) || typeof alt?.transcript !== 'string') throw new Error('Deepgram sent no transcript')
+    transcript = alt.transcript.trim()
   } catch (err) {
     throw deepgramFault(err, 'response')
   }

@@ -33,8 +33,9 @@
  * script outside the clip's language is none (#5955). When it failed or timed out, the same upload goes on to Deepgram.
  *
  * A DEEPGRAM FAULT (#6077). When Deepgram gives no answer (refused, a spent balance, timed out, unreachable), the same
- * upload goes to the fallback in the same request, if it takes the clip and this request has not asked it yet. Its
- * answer says `fallback: false`, as the fallback has had the clip. Both failing is one 502 and the seconds back.
+ * upload goes to the fallback in the same request, if it takes the clip, this request has not asked it yet and the
+ * client is still connected. Its answer says `fallback: false`, as the fallback has had the clip. Both failing is one
+ * 502 and the seconds back.
  *
  * WHAT IT COUNTS. Each transcribed clip adds to the day's voice totals (lib/voiceUsage.ts), the dial's apart: the
  * devices' upload alone sends DIAL_VOICE_SURFACE_HEADER. Counts only, under the account's sharing choice.
@@ -249,8 +250,15 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
           // Only Deepgram's own call is inside this try: nothing that fails after its words sends the clip again. A
           // `fallback=1` clip there was no memory for has not been to the fallback: it goes now, if its copies fit.
           if (!offered || asked) throw err
+          const cause = err instanceof DeepgramError ? err.code : 'error'
+          // Nobody is left to read the words, so no second provider gets the clip. The response's side is asked, as
+          // req.raw.destroyed is true once an upload has been read, its client there or not.
+          if (reply.raw.destroyed) {
+            logger.info('voice-stt fallback skipped: client gone', { user: userId, cause })
+            throw err
+          }
           transcript = await askFallback({
-            cause: err instanceof DeepgramError ? err.code : 'error',
+            cause,
             capMs: Math.max(0, DEEPGRAM_FIRST_BUDGET_MS - since(started)),
           })
           if (transcript === undefined) throw err
