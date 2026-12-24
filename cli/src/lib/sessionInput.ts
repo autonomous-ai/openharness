@@ -1019,7 +1019,7 @@ export class SessionInputController {
     const refused = (): TerminalActionResult => ({ state: 'failed', dispatch: 'not_started', reason: 'held' })
     if (held()) return refused()
     if (!current()) return { state: 'failed', dispatch: 'not_started', reason: TERMINAL_LEASE_REFUSED }
-    if (state.controlLocked) {
+    if (state.controlLocked || this.underStop(state)) {
       if (!await this.paneFree(state, current)) return { state: 'failed', dispatch: 'not_started', reason: TERMINAL_LEASE_REFUSED }
       if (held()) return refused()
       deadline = now() + LEASE_WAIT_MS
@@ -1056,7 +1056,7 @@ export class SessionInputController {
           return { state: 'failed', dispatch: 'not_started', reason: GAVE_WAY }
         }
         if (notReady && (state.controlLocked || state.awaitingFingerprint !== null)) continue
-        if (state.controlLocked) {
+        if (state.controlLocked || this.underStop(state)) {
           // The wait for the pane is no part of the lease's.
           const waiting = now()
           if (!await this.paneFree(state, current)) break
@@ -1073,11 +1073,16 @@ export class SessionInputController {
   }
 
   /**
-   * Until no answer or other caller holds the pane, for a write about to type there (#6176): woken as it lets go, the agent
-   * is forgotten or the daemon stops. Whether the write goes on.
+   * Until no answer or other caller holds the pane and no Stop's key goes in, for a write about to type there (#6176): woken
+   * as either ends, the agent is forgotten or the daemon stops. Whether the write goes on.
    */
+  /** A Stop's key goes in, which a person's write waits for; a teammate's is refused then, and its mailbox tries it again. */
+  private underStop(state: InputState): boolean {
+    return state.cancelling > 0 && !state.deliveryId?.startsWith('team:')
+  }
+
   private async paneFree(state: InputState, current: () => boolean): Promise<boolean> {
-    while (state.controlLocked && current() && !this.stopping) {
+    while ((state.controlLocked || this.underStop(state)) && current() && !this.stopping) {
       await new Promise<void>((resolve) => { state.wake = resolve })
       state.wake = undefined
     }
@@ -2563,8 +2568,9 @@ export class SessionInputController {
     state.timer = setTimeout(() => {
       state.timer = null
       if (!state.awaitingFingerprint || state.turnOpen) return
-      // Nothing is read or pressed while an answer holds the pane or a write is in it: looked at again after, uncounted.
-      if (state.controlLocked || state.pasting) { this.armSubmitCheck(sessionId, session, state); return }
+      // Nothing is read or pressed while an answer holds the pane, a write is in it or another check reads it (the message
+      // typed after this one): looked at again after, uncounted.
+      if (state.controlLocked || state.pasting || state.checking) { this.armSubmitCheck(sessionId, session, state); return }
       // Taken in the same tick: an answer waits for the check until it returns, as for a write ([acquireControl]).
       state.checking = true
       const retry = this.retrySubmit(sessionId, session, state).finally(() => { state.checking = false })
@@ -2658,19 +2664,6 @@ export class SessionInputController {
         this.failAmbiguousSubmission(sessionId, state)
         return
       }
-      // Its screen is read before the Enter as the others' are: a question asked there took the message, and the key would
-      // answer it. One not read gets no key either: looked at again, bounded, then the words of one not confirmed (#6176).
-      const capture = await this.deps.capture?.(session.agentId)
-      if (!this.awaited(sessionId, state)) return
-      if (capture !== undefined) {
-        const screen = capture === null ? null : await this.deps.readScreen(this.readingSession(session), capture)
-        if (!this.awaited(sessionId, state)) return
-        const hold = screen ? screen.messageHold : 'screen_unreadable'
-        if (hold === 'screen_unreadable' || ASKED.has(hold)) {
-          await this.overComposer(sessionId, session, state, capture, hold)
-          return
-        }
-      }
     } else {
       // An engine whose policy says its own code reads the pane, and Command Code: verify against the terminal
       // before pressing Enter again or declaring failure.
@@ -2763,7 +2756,7 @@ export class SessionInputController {
     // the blind Enters every engine gets, and no more; none for a task an earlier daemon typed, which may not be in the box.
     if (screen ? inBox
       : !state.adopted && state.retries < SUBMIT_MAX_RETRIES && !state.ambiguousDispatch) {
-      await this.resubmit(sessionId, session, state)
+      await this.resubmit(sessionId, session, state, !screen)
       return
     }
     state.retries++
@@ -2933,9 +2926,8 @@ export class SessionInputController {
     this.deps.onError(sessionId, NOT_ACCEPTED)
   }
 
-  /** One retry of the message awaiting confirmation: its submit key, pressed again. */
-  private async resubmit(sessionId: string, session: RegisteredSession, state: InputState): Promise<void> {
-    state.retries++
+  /** One retry of the message awaiting confirmation: its submit key, pressed again. [unreadPresses]: on a screen not read too. */
+  private async resubmit(sessionId: string, session: RegisteredSession, state: InputState, unreadPresses = false): Promise<void> {
     const valid = await this.deps.validateRuntime(session)
     // Each wait may outlast the message: the agent forgotten, or its turn started, meanwhile. A key pressed then would
     // land in a pane no message of this agent awaits.
@@ -2950,13 +2942,34 @@ export class SessionInputController {
       this.deps.onError(sessionId, words)
       return
     }
+    // Read right before the key, every engine: a question asked there took the message, and the key would answer it. A screen
+    // not read, captured or not, gets no key: looked at again, bounded, then not confirmed; but OpenClaw's, whose own read
+    // chose the blind Enters on a pane it could not read ([retryOpenclaw]) (#6176).
+    const capture = await this.deps.capture?.(session.agentId)
+    if (!this.awaited(sessionId, state)) return
+    if (capture !== undefined) {
+      const screen = capture === null ? null : await this.deps.readScreen(this.readingSession(session), capture)
+      if (!this.awaited(sessionId, state)) return
+      if (!screen && !unreadPresses) {
+        if (!state.ambiguousDispatch && state.observes < SUBMIT_MAX_OBSERVES) {
+          state.observes++
+          this.armSubmitCheck(sessionId, session, state)
+        } else this.failAmbiguousSubmission(sessionId, state)
+        return
+      }
+      if (screen && ASKED.has(screen.messageHold)) {
+        await this.overComposer(sessionId, session, state, capture, screen.messageHold)
+        return
+      }
+    }
+    state.retries++
     // Said once the engine is known to be there: an engine that exited gets no Enter, and the log used
     // to claim one anyway.
     console.log(`[inject] ${sid(sessionId)} resubmit Enter · engine=${session.engine} · retry=${state.retries}/${SUBMIT_MAX_RETRIES}`)
     // Only the submit key is retried. The prompt body is never pasted twice.
     const { awaitingFingerprint } = state
     const delivery = await this.key(session.agentId, 'Enter', () => this.states.get(sessionId) === state
-      && state.awaitingFingerprint === awaitingFingerprint && !state.turnOpen && !state.cancelling)
+      && state.awaitingFingerprint === awaitingFingerprint && !state.turnOpen && !state.cancelling && !state.pasting)
     if (this.states.get(sessionId) !== state || !state.awaitingFingerprint || state.turnOpen) return
     state.ambiguousDispatch = typeof delivery === 'boolean'
       ? !delivery

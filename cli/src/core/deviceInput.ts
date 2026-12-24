@@ -369,6 +369,7 @@ export class AutonomousDeviceInput {
       const asking = item.retry && evidence === 'unreadable' ? this.deps.getSession(id) : undefined
       if (asking && await this.deps.asking?.(asking)) {
         if (this.states.get(id) !== state || state.active !== item || item.started) return
+        if (stopped()) { cancelled(); return }
         item.accepted = true
         this.status(id, item, 'accepted')
         this.deps.left?.keep(id, item.content, item.typedInto)
