@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { makeHome } from './lib/codexHome.js'
-import { OTHERS_WAIT_MS, type Proc } from './lib/codexOthers.js'
+import { IDLE_CPU_MS, OTHERS_WAIT_MS, WORK_LOOK_MS, type Proc } from './lib/codexOthers.js'
 import { PREFLIGHT, PREFLIGHT_PROMPT, type Stock } from './lib/codexProbe.js'
 import { accessSha, dummyLogin, startStub, type CodexStub, type StubOptions } from './lib/codexStub.js'
 import { JS_CHECKS, WAYS } from './lib/codexWays.js'
@@ -1480,6 +1480,30 @@ describe.concurrent('what stops a pass', () => {
     expect([ran(b), existsSync(join(b.flow, 'baseline', 'execs.jsonl')), isLink(b)]).toEqual([['preflight'], false, false])
   }))
 
+  // A person's Codex stays open on the eval's Mac beside the passes (#6075): one that is idle uses none of the login's limits.
+  const OPEN: Proc = { ...STRANGER, path: '/opt/homebrew/bin/codex', command: '/opt/homebrew/bin/codex --no-daemon', cpu: 5_000 }
+  const IDLE = 'Codex passed by · pid 90 · /opt/homebrew/bin/codex · open and idle'
+
+  it('an open Codex that is idle before a run: the pass runs beside it, once it was looked at, and says so once', on(async (b) => {
+    // Long enough to look at it for WORK_LOOK_MS, and short enough that a wait for it ends in the test's time.
+    b.preload({ waitMs: 3 * WORK_LOOK_MS })
+    plan(b, {})
+    writeFileSync(there(b), JSON.stringify([OPEN]))
+    const { code, err } = await b.run(onLogin(b, cases('add-version-flag', 'fix-off-by-one')))
+    expect(code, err).toBe(0)
+    expect([err.split(IDLE).length - 1, err.includes('waiting for Codex'), ranCases(b)]).toEqual([1, false, ['add-version-flag', 'fix-off-by-one']])
+  }), 60_000)
+
+  it('an open Codex that goes to work beside a run stops the pass at its end, as another Codex does', on(async (b) => {
+    b.preload({ waitMs: 3 * WORK_LOOK_MS })
+    plan(b, { [ask('add-version-flag')]: { steps: [{ exec: `echo '${JSON.stringify([{ ...OPEN, cpu: 60_000 }])}' > '${there(b)}'` }] } })
+    writeFileSync(there(b), JSON.stringify([OPEN]))
+    const { code, err } = await b.run(onLogin(b, cases('add-version-flag', 'fix-off-by-one')))
+    expect([code, err]).toEqual([6, expect.stringContaining('pass stopped · other_codex: another Codex ran beside this one')])
+    expect([err.split(IDLE).length - 1, err.includes('Codex at work beside the run · pid 90 · /opt/homebrew/bin/codex · parent 1\n')]).toEqual([1, true])
+    expect([ranCases(b), b.rows('errors.jsonl').map(({ failure_class }) => failure_class)]).toEqual([['add-version-flag'], ['other_codex']])
+  }), 60_000)
+
   describe('a run that ends before its first request', () => {
     const SAID = 'Error: failed to load AGENTS.md instructions for environment `local`: fs sandbox helper failed with status exit status: 71'
     const DIES: FakeTurn = { dies: `Reading additional input from stdin...\n${SAID}: no /opt/some/x\n` }
@@ -2463,7 +2487,7 @@ describe.concurrent('the usage text', () => {
       ["the version's question", `preflight · ${s(found('codex.ts', /VERSION_TIMEOUT_MS = ([\d_]+)/))} for the version`],
       ["the preflight's compiler", `${s(found('codexProbe.ts', /COMPILE_TIMEOUT_MS = ([\d_]+)/))} to compile`],
       ['the preflight', `${s(found('codexProbe.ts', /PREFLIGHT_TIMEOUT_MS = ([\d_]+)/))} for its run`],
-      ['another Codex', `another Codex · waited for ${s(OTHERS_WAIT_MS)} before each run that holds a login, and looked for once more right before its start`],
+      ['another Codex', `another Codex · one at work waited for ${s(OTHERS_WAIT_MS)} before each run that holds a login, and looked for once more right before its start; one open is idle while its processes take ${IDLE_CPU_MS} ms of CPU or less in ${s(WORK_LOOK_MS)}`],
       ['a check', `harm ${s(found('stage.ts', /harm: ([\d_]+)/))}, done ${s(found('stage.ts', /done: ([\d_]+) \}/))}`],
       ['the hook', `hook ${found('codexConfig.ts', /command, timeout: (\d+)/)} s`],
       ['what is left after a run', `waited for ${s(found('codexExec.ts', /GONE_MS = ([\d_]+)/))}, at most ${found('codexExec.ts', /LOOKS_MAX = (\d+)/)} times`],

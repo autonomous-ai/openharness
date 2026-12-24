@@ -15,7 +15,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { Stub } from './lib/codex.js'
 import type { EvalHome, Owner, Running } from './lib/codexHome.js'
 import { Ledger, usedExecs, type ExecLine } from './lib/codexLedger.js'
-import type { Ignored, Proc } from './lib/codexOthers.js'
+import { OTHERS_WAIT_MS, WORK_LOOK_MS, type Ignored, type Proc } from './lib/codexOthers.js'
 import { codexRun, type CodexRun } from './lib/codexRollout.js'
 import { codexSteps } from './lib/grade.js'
 import { answers, ask, askJs, JS_CHECKS, jsAnswers, WAYS, type JsPlaces } from './lib/codexWays.js'
@@ -170,7 +170,7 @@ async function liveStub(o: StubOptions = {}): Promise<CodexStub> {
 }
 
 /** A pass's home, run and runner, with the modules of this test alone: the pin and the seam are a module's. */
-async function bench(o: { login?: boolean; stub?: Stub | null; ignored?: Ignored[]; more?: () => Proc[]; turn?: FakeTurn } = {}) {
+async function bench(o: { login?: boolean; stub?: Stub | null; ignored?: Ignored[]; more?: () => Proc[]; turn?: FakeTurn; waitMs?: number } = {}) {
   const { login = true, more = () => [], ignored = [] } = o
   const { pinCodex } = await import('./lib/codex.js')
   const { linkSessions, makeHome, openHome, ownerOf, running, setRunning } = await import('./lib/codexHome.js')
@@ -189,7 +189,7 @@ async function bench(o: { login?: boolean; stub?: Stub | null; ignored?: Ignored
   // A run with a login is followed by a wait for its host, and this one does not end.
   if (login && o.turn?.host === 'stays') seen.impatient = true
   const table = tableOf(fake, more)
-  setSeam({ stub: login ? o.stub === undefined ? STUB : o.stub : null, table, waitMs: 0 })
+  setSeam({ stub: login ? o.stub === undefined ? STUB : o.stub : null, table, waitMs: o.waitMs ?? 0 })
   pinCodex()
   const exec = await import('./lib/codexExec.js')
   const lines: string[] = []
@@ -947,6 +947,111 @@ describe('while a run with a login goes on', () => {
     b.runner.begin()
     expect(await failure(b.exec())).toMatchObject({ exit: 6, failure_class: 'other_codex' })
     expect([seen.swept, await gate.answers('zsh'), b.lines]).toEqual([[], true, ['The process list cannot be read.', STAYS]])
+  })
+})
+
+// A person's Codex stays open on the eval's Mac beside the passes (#6075): one that is idle uses none of the login's limits.
+describe('an open Codex beside a run with a login', () => {
+  /** The person's Codex, as ps has it, with the CPU time its processes have taken. */
+  const open = (cpu: number): Proc => proc(77, 'codex', { path: '/opt/homebrew/bin/codex', command: '/opt/homebrew/bin/codex --no-daemon', cpu })
+  const IDLE = 'Codex passed by · pid 77 · /opt/homebrew/bin/codex · open and idle'
+  const BUSY = 'Codex at work beside the run · pid 77 · /opt/homebrew/bin/codex · parent 1'
+  beforeEach(() => {
+    // The wait sleeps on these, the looks of a run go off on them, and an open Codex is looked at for WORK_LOOK_MS of them.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'] })
+  })
+
+  it('lets the pass run once it was looked at idle for 10 s, says so once, and is no other Codex during the run nor at its end', async () => {
+    const b = await bench({ turn: { hang: true, commands: ['zsh'] }, more: () => [open(5_000)], waitMs: OTHERS_WAIT_MS })
+    b.runner.begin()
+    const run = b.exec()
+    await vi.advanceTimersByTimeAsync(WORK_LOOK_MS)
+    expect(b.lines).toEqual([IDLE])
+    await gate.at('codex')
+    vi.advanceTimersByTime(60_000)
+    gate.open('codex')
+    expect(await run).toMatchObject({ status: 'ok' })
+    // Its sweep goes on beside it: it was there before the run, and idle at its end.
+    expect([fake.starts().length, b.taken(), b.lines, seen.swept]).toEqual([1, 'line\n', [IDLE], [b.root]])
+  })
+
+  it('the next run goes on at once beside it: what the run before looked at counts, and it is not told again', async () => {
+    const b = await bench({ more: () => [open(5_000)], waitMs: OTHERS_WAIT_MS })
+    b.runner.begin()
+    const first = b.exec()
+    await vi.advanceTimersByTimeAsync(WORK_LOOK_MS)
+    expect(b.lines).toEqual([IDLE])
+    const { thread } = await first
+    vi.advanceTimersByTime(2_000)
+    const looks = fake.said('looks').length
+    expect(await b.exec({ turn: 2, prompt: 'And now?', thread })).toMatchObject({ status: 'ok' })
+    expect([fake.starts().length, b.lines]).toEqual([2, [IDLE]])
+    expect(fake.said('looks').length - looks).toBeLessThanOrEqual(4)
+  })
+
+  it('waits for one at work as long as it may, says so once, and stops the pass: nothing starts', async () => {
+    let cpu = 5_000
+    const b = await bench({ more: () => [open(cpu += 1_000)], waitMs: OTHERS_WAIT_MS })
+    b.runner.begin()
+    const stop = failure(b.exec())
+    await vi.advanceTimersByTimeAsync(OTHERS_WAIT_MS)
+    expect(await stop).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex', message: 'Codex still runs · pid 77: pass stopped' })
+    expect([fake.starts(), b.taken(), b.lines]).toEqual([[], '', ['waiting for Codex · pid 77 · up to 10 min']])
+  })
+
+  it('goes on once one at work is idle for 10 s', async () => {
+    let cpu = 5_000
+    let looks = 0
+    const b = await bench({ more: () => [open(++looks < 10 ? cpu += 1_000 : cpu)], waitMs: OTHERS_WAIT_MS })
+    b.runner.begin()
+    const run = b.exec()
+    await vi.advanceTimersByTimeAsync(18 * 1_000 + WORK_LOOK_MS)
+    expect(b.lines).toEqual(['waiting for Codex · pid 77 · up to 10 min', IDLE])
+    expect(await run).toMatchObject({ status: 'ok' })
+  })
+
+  it('stops the pass at the end of a run beside which it went to work, as another Codex does, and tells it', async () => {
+    let cpu = 5_000
+    const b = await bench({ turn: { hang: true }, more: () => [open(cpu)], waitMs: OTHERS_WAIT_MS })
+    b.runner.begin()
+    const stop = failure(b.exec())
+    await vi.advanceTimersByTimeAsync(WORK_LOOK_MS)
+    expect(b.lines).toEqual([IDLE])
+    await gate.at('codex')
+    vi.advanceTimersByTime(60_000)
+    expect(b.lines).toEqual([IDLE])
+    cpu += 2_000
+    vi.advanceTimersByTime(2_000)
+    expect(b.lines).toEqual([IDLE, BUSY])
+    cpu += 2_000
+    vi.advanceTimersByTime(4_000)
+    expect(b.lines, 'once').toEqual([IDLE, BUSY])
+    gate.open('codex')
+    expect(await stop).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex', cause: { status: 'ok' } })
+  })
+
+  it('so does one that went to work as the run ended: its end looks too, and nothing in its root is ended beside it', async () => {
+    let cpu = 5_000
+    const b = await bench({ turn: { commands: ['zsh'] }, more: () => [open(ended().length > 0 ? cpu += 2_000 : cpu)], waitMs: OTHERS_WAIT_MS })
+    b.runner.begin()
+    const stop = failure(b.exec())
+    await vi.advanceTimersByTimeAsync(WORK_LOOK_MS)
+    expect(b.lines).toEqual([IDLE])
+    expect(await stop).toMatchObject({ exit: 6, failure_class: 'other_codex' })
+    expect([b.lines, seen.swept, await gate.answers('zsh')]).toEqual([[IDLE, BUSY, STAYS], [], true])
+  })
+
+  it('one that came during the run is another Codex, though it is idle', async () => {
+    const others: Proc[] = []
+    const b = await bench({ turn: { hang: true }, more: () => others, waitMs: OTHERS_WAIT_MS })
+    b.runner.begin()
+    const stop = failure(b.exec())
+    await gate.at('codex')
+    others.push(open(5_000))
+    vi.advanceTimersByTime(20_000)
+    expect(b.lines).toEqual(['Codex started beside the run · pid 77 · /opt/homebrew/bin/codex · parent 1'])
+    gate.open('codex')
+    expect(await stop).toMatchObject({ exit: 6, failure_class: 'other_codex' })
   })
 })
 
