@@ -96,6 +96,7 @@ class ChatConversation extends ChangeNotifier {
   ChatConversation({
     required this.read,
     this.streamsText = false,
+    this.saysStartTwice = false,
     this.isWorking,
     this.isBackground,
   }) {
@@ -114,6 +115,9 @@ class ChatConversation extends ChangeNotifier {
 
   /// The engine sends its answer in pieces (OpenCode, Kilo) rather than a block at a time.
   final bool streamsText;
+
+  /// The engine says a turn's prompt with its start, then once more as the person's line (agy, Copilot).
+  final bool saysStartTwice;
 
   /// Whether the agent works, given whether a turn heard here goes on ([ChatConversations.isWorking]). Null for a shared
   /// agent, whose window says it by the turn events alone.
@@ -156,7 +160,7 @@ class ChatConversation extends ChangeNotifier {
 
   bool _disposed = false;
 
-  /// The row the last turn's start said: a `user_message` right after it, in the same words, is that row.
+  /// With [saysStartTwice], the row a turn's start said, until it is said again.
   ChatItem? _started;
 
   /// [open]'s read and those of [readAgain], one after another.
@@ -340,7 +344,6 @@ class ChatConversation extends ChangeNotifier {
   void forget() {
     _generation++;
     items.clear();
-    _started = null;
     hasMore = false;
     _oldestCursor = null;
     loadingOlder = false;
@@ -448,8 +451,6 @@ class ChatConversation extends ChangeNotifier {
       case 'turn_started':
       case 'user_message':
         _addUser(type, payload, live: live);
-      case 'turn_ended':
-        _started = null;
       case 'text_delta':
         final content = payload['content'];
         if (content is! String || content.isEmpty) return;
@@ -487,10 +488,10 @@ class ChatConversation extends ChangeNotifier {
     }
   }
 
-  /// Adds the person's line, unless the newest row is that very line, said again:
-  /// - `user_message` right after the `turn_started` that carried it (agy and Copilot say both);
-  /// - the start of a turn the computer picked back up (`replay`);
-  /// - a line the page read already held, told live for the first time.
+  /// Adds the person's line, unless a row is that very line, said again:
+  /// - by the `user_message` that comes with the turn's start ([saysStartTwice]);
+  /// - by the start of a turn the computer picked back up (`replay`): what the turn did since is under its row;
+  /// - told live for the first time, where the page read ended on it.
   ///
   /// Any other line in the same words is another message.
   void _addUser(
@@ -501,17 +502,18 @@ class ChatConversation extends ChangeNotifier {
     final starts = type == 'turn_started';
     final text = _said(payload[starts ? 'userMessage' : 'content']);
     if (text == null) return;
-    final last = items.lastOrNull;
+    final same = items
+        .where((row) => row.role == ChatRole.user && row.text == text)
+        .lastOrNull;
     final again =
-        last != null &&
-        last.role == ChatRole.user &&
-        last.text == text &&
-        ((starts ? payload['replay'] == true : identical(last, _started)) ||
-            (live && !last._heard));
-    final row = again ? last : ChatItem.user(text);
+        same != null &&
+        (identical(same, _started) ||
+            starts && payload['replay'] == true ||
+            live && !same._heard && identical(same, items.last));
+    final row = again ? same : ChatItem.user(text);
     if (!again) items.add(row);
     if (live) row._heard = true;
-    _started = starts ? row : null;
+    _started = starts && saysStartTwice ? row : null;
   }
 
   /// Whether a live event held during a read is already in what the read returned. A line of the person's is then told.
@@ -526,7 +528,7 @@ class ChatConversation extends ChangeNotifier {
           (i) => i.role == ChatRole.user && i.text == text,
         );
         if (same.isEmpty) return false;
-        if (!starts && same.contains(_started)) {
+        if (same.contains(_started)) {
           _started = null;
           return true;
         }
@@ -534,7 +536,7 @@ class ChatConversation extends ChangeNotifier {
         final row = same.where((i) => !i._heard).lastOrNull;
         if (row == null) return payload['replay'] == true;
         row._heard = true;
-        _started = starts ? row : null;
+        _started = starts && saysStartTwice ? row : null;
         return true;
       case 'text_delta':
         final text = payload['content'];
@@ -638,6 +640,7 @@ class ChatConversations {
     String agentId,
     String? sessionId, {
     bool streamsText = false,
+    bool saysStartTwice = false,
   }) {
     final key = _key(machineId, agentId, sessionId ?? '');
     // Asked on every build of the page showing it: only a conversation not yet held reads anything.
@@ -658,6 +661,7 @@ class ChatConversations {
                 )
               : reader(machineId, sessionId),
           streamsText: streamsText,
+          saysStartTwice: saysStartTwice,
           isWorking: (heard) => isWorking(machineId, agentId, heard),
           isBackground: () => isBackground?.call(machineId, agentId) ?? false,
         );

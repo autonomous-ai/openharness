@@ -55,7 +55,10 @@ void main() {
     test(
       'live events follow the page, and a request said twice is drawn once',
       () async {
-        final conversation = ChatConversation(read: (_) async => _page([]));
+        final conversation = ChatConversation(
+          read: (_) async => _page([]),
+          saysStartTwice: true,
+        );
         await conversation.open();
 
         conversation
@@ -379,8 +382,12 @@ void main() {
     group('a line of the person', () {
       Future<ChatConversation> opened([
         List<Map<String, dynamic>> page = const [],
+        bool saysStartTwice = false,
       ]) async {
-        final chat = ChatConversation(read: (_) async => _page(page));
+        final chat = ChatConversation(
+          read: (_) async => _page(page),
+          saysStartTwice: saysStartTwice,
+        );
         await chat.open();
         return chat;
       }
@@ -442,7 +449,7 @@ void main() {
 
       // agy and Copilot say a prompt in both.
       test('a start said again as user_message is still one row', () async {
-        final chat = await opened();
+        final chat = await opened(const [], true);
         for (var turn = 0; turn < 2; turn++) {
           starts(chat, 'go on');
           says(chat, 'go on');
@@ -456,7 +463,10 @@ void main() {
         'as well',
         () async {
           final read = Completer<ChatHistoryPage>();
-          final chat = ChatConversation(read: (_) => read.future);
+          final chat = ChatConversation(
+            read: (_) => read.future,
+            saysStartTwice: true,
+          );
           final opening = chat.open();
           starts(chat, 'go on');
           read.complete(_page([said('go on')]));
@@ -550,7 +560,7 @@ void main() {
       test('a pasted message has no marks', () async {
         const paste =
             '<pasted_content id="1c18">\nFix it\n</pasted_content id="1c18">';
-        final live = await opened();
+        final live = await opened(const [], true);
         starts(live, paste);
         says(live, 'Fix it');
         expect(texts(live), ['Fix it']);

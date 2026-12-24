@@ -3704,6 +3704,7 @@ class _TerminalPageState extends State<TerminalPage>
             widget.agentId,
             agent.sessionId,
             streamsText: agent.engine == 'opencode' || agent.engine == 'kilo',
+            saysStartTwice: agent.engine == 'agy' || agent.engine == 'copilot',
           );
     final sharedChatCover = showsChat && shared && chat == null
         ? _sharedChatCover(sharedStatus, _facts?.sharedEnded)
