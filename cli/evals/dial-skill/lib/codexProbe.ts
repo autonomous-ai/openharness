@@ -354,11 +354,13 @@ export const STOCK: Stock | null = {
   instructions: '743a24a96365da64cba233f819d0490627b3eb26d2148257c0ff261ef496b809',
   tools: 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840',
 }
-/** What a pass on a stub compares with: what Codex gives the kit's model on a stub with the eval's config. A stub gives
- *  other base instructions than the server does. It takes a run of Codex to have it: at a re-pin it is null until one has
- *  filled it in, and no pass on a stub is let through. 0.172.0's, of gpt-6.2-sol, was measured 2026-11-30; 0.180.0's, of
- *  gpt-6.3-astra, is not yet. */
-export const STUB_STOCK: Stock | null = null
+/** What a pass on a stub compares with: what 0.180.0 gave the kit's model, gpt-6.3-astra at low, on a stub with the eval's
+ *  config, measured 2026-12-24. A stub gives other base instructions than the server does. It takes a run of Codex to have
+ *  it: at a re-pin it is null until one has filled it in, and no pass on a stub is let through. */
+export const STUB_STOCK: Stock | null = {
+  instructions: '6e6fec53f844610a8e2283eb363f6796ac96ae04a6ac9cdbaab04edc1b968655',
+  tools: '63f289cafbf9df4188382761f02918f47b4a8147cfb97066f9ae753f88c62f7d',
+}
 const UNKNOWN = 'stock unknown'
 
 type Json = Record<string, unknown>

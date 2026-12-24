@@ -1217,15 +1217,15 @@ words: in the eval `/tmp` is read only, and `.git` is writable where a stock ses
 is for a pass with a login: what the server gives gpt-6.2-sol through 0.172.0 with a login, re-pinned 2026-12-15 when the
 server changed the base instructions (first measured 2026-12-03; its tools are
 the same as on a stub); gpt-6.2-sol was the kit's model before gpt-6.3-astra. `STUB_STOCK` is for a pass on a stub,
-what Codex gives the kit's model on a stub with the eval's configuration. A server that gives other instructions stops
-a pass after its probe, and a person decides;
+what 0.180.0 gives the kit's model, gpt-6.3-astra at low, on a stub with the eval's configuration, measured 2026-12-24.
+A server that gives other instructions stops a pass after its probe, and a person decides;
 that probe's row in `probes.jsonl` has what it gave, which is what a re-pin of `STOCK` takes, as a login's probe with
 no pin runs nothing.
 
-Neither is of 0.180.0 and gpt-6.3-astra yet. `STOCK` keeps 0.172.0's, so a login's first probe of them runs, and where
-it differs it stops the pass (`base instructions` or `tool list`) with its row to re-pin by. `STUB_STOCK` is null: a
-probe on a stub says `stock unknown` and has the hashes in its row, and `codexProbe.real.spec.ts` prints them where its
-test of `STUB_STOCK` fails. Until it is filled in, no pass on a stub is let through.
+`STOCK` is not of 0.180.0 and gpt-6.3-astra yet. It keeps 0.172.0's, so a login's first probe of them runs, and where
+it differs it stops the pass (`base instructions` or `tool list`) with its row to re-pin by. At a re-pin `STUB_STOCK`
+is null until a run fills it in: a probe on a stub then says `stock unknown` and has the hashes in its row,
+`codexProbe.real.spec.ts` prints them where its test of `STUB_STOCK` fails, and no pass on a stub is let through.
 
 **The scenarios' own words.** The model reads them: `FAKE` in 17 values in 15 scenarios, `fakeRequest` in
 `retry-policy-rollout`, `team: 'eval'` in `silent-vpn-timeout`. `neutral.spec.ts` pins the list.
