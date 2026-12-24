@@ -1392,7 +1392,9 @@ sent. Check the agent first.` where Harness gave no words. One left in the
 agent's own prompt says how to send or clear it there, and the box stays as it is.
 An error outranks a wait, and the newest error shows. While the text that came
 back stands in the box its line stays, and goes as that text is sent or the box
-is emptied; where nothing came back, or the person changed it, at the next send
+is emptied; one that asks for an answer goes also once that question is closed,
+wherever it was answered, or another takes its place, or at the turn's end, and
+the text stays; where nothing came back, or the person changed it, at the next send
 or the agent's next turn. One left in the agent's prompt goes too at the
 person's Enter in that terminal, unless it answers an open question, and at a
 turn's end that finds the message in the conversation. A send that fails brings the text back with its line.

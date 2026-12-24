@@ -23689,6 +23689,7 @@ class AppNotifier extends ChangeNotifier {
             now: DateTime.now(),
           );
           if (asked != null) {
+            sentMessages.questionAsked(machineId, agentId, asked.requestId);
             // The daemon re-announces an open question after a reconnect, and
             // on attaching to a turn that was already mid-dialog. Keep the
             // original clock in that case: this is the same wait continuing,
@@ -23730,6 +23731,7 @@ class AppNotifier extends ChangeNotifier {
         final agentId = _eventAgentId(machine, event, payload);
         final requestId = payload['requestId'];
         if (agentId != null) {
+          sentMessages.questionClosed(machineId, agentId, requestId);
           final open = machine.blockedAgents[agentId];
           if (open != null && open.requestId == requestId) {
             machine.blockedAgents.remove(agentId);
@@ -23744,6 +23746,15 @@ class AppNotifier extends ChangeNotifier {
           }
         }
         break;
+      // Said as the app connects: every question still open there.
+      case 'commander_questions_open':
+        if (payload['requestIds'] case final List<dynamic> open) {
+          sentMessages.questionsOpen(
+            machineId,
+            open.whereType<String>().toSet(),
+          );
+        }
+        return;
       case 'turn_started':
       case 'turn_heartbeat':
         var changed = false;
@@ -23834,7 +23845,11 @@ class AppNotifier extends ChangeNotifier {
         _modelsMenu?.turnEnded(machineId);
         final agentId = _eventAgentId(machine, event, payload);
         if (agentId != null) {
-          sentMessages.turnEnded(machineId, agentId);
+          sentMessages.turnEnded(
+            machineId,
+            agentId,
+            replay: event['replay'] == true,
+          );
           final live = machine.liveTurnAgents.remove(agentId);
           // A SUB-AGENT'S turn end is not news — an Orchestrator specialist, or
           // its Director while specialists are still out. The dial has always
