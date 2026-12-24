@@ -284,11 +284,8 @@ void main() {
     final store = MemorySnapshotStore(document);
     final launchStore = MemorySnapshotStore(document);
     final cache = MachineCache(store: store, launchStore: launchStore);
-    Future<void> save() => cache.save(
-      [machine],
-      isOnline: (_) => true,
-      launchMachineId: 'm',
-    );
+    Future<void> save() =>
+        cache.save([machine], isOnline: (_) => true, launchMachineId: 'm');
     Future<void> expectNoCount() async {
       for (final written in [await store.read(), await launchStore.read()]) {
         expect(written, contains('"id":"a"'));
