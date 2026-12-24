@@ -62,6 +62,12 @@ describe('Claude Code: a question that wraps behind its gutter', () => {
     expect(viewOf(swapped(['  \u2502 Is ghp_abcdefghijklmnop', '  \u2502 qrstuvwxyz0123456789 the one?']))?.question).toBe('Is\u2026')
   })
 
+  it('cuts there too when a later row is full and cut by its reader', () => {
+    const full = `  \u2502 qrstuvwxyz0123456789 the ${'x'.repeat(78 - 29)}`
+    expect(full.length).toBe(78)
+    expect(viewOf(swapped(['  \u2502 Is ghp_abcdefghijklmnop', full, '  \u2502 yy one?']))?.question).toBe('Is\u2026')
+  })
+
   it('joins two rows at a space where their runs read as nothing hidden', () => {
     expect(viewOf(swapped(['  \u2502 Is abcdefghijklmnop', '  \u2502 qrstuvwxyz0123456789 the one?']))?.question)
       .toBe('Is abcdefghijklmnop qrstuvwxyz0123456789 the one?')
