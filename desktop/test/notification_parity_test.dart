@@ -590,6 +590,7 @@ void main() {
 
     test('until its agent is deleted', () async {
       await question('a1');
+      app.readAgentNotification('m', 'a1');
       lineDrops();
       await app.handleEventForTest('m', {
         'type': 'agent_deleted',
@@ -636,6 +637,7 @@ void main() {
       const agents = AgentUnread.capacity + 1;
       for (var i = 0; i < agents; i++) {
         await question('a$i');
+        app.readAgentNotification('m', 'a$i');
       }
       expect(alerted, hasLength(agents));
       lineDrops();
