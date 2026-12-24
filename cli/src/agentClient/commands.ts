@@ -1064,10 +1064,12 @@ async function psMachines(s: Setup, all: boolean, json: boolean): Promise<number
   } finally { o.daemon.close() }
 }
 
-/** What `show` says to do next, from its state and whose it is: never `close` for a harness the caller did not start.
+/** What `show` says to do next, from its state and whose it is: never `close` for a harness the caller did not start, nor
+ *  for one whose commands still run, [background] as `wait` reads them or [runs] as its screen counts them (#6127).
  *  Idle and the caller's: a harness left open after its answer is read sits there for nobody (owner, October 12).
  *  [sentence]: what a held one tells the person. */
-function showNext(env: NodeJS.ProcessEnv, state: State, yours: boolean, at: string, canTell: boolean, background: number | null, sentence?: string): NextStep[] {
+function showNext(env: NodeJS.ProcessEnv, state: State, yours: boolean, at: string, canTell: boolean,
+  { background, runs, sentence }: { background: number | null; runs: Background | undefined; sentence: string | undefined }): NextStep[] {
   if (state === 'held') return [{ tell: `tell the person: ${sentence}` }]
   if (state === 'needs-input') return [{ tell: "tell the person (it waits on a question or a permission), or answer it with harness keys." }]
   if (state === 'working' || state === 'unknown' || state === 'starting' || state === 'installing') return [{ run: step(env, 'wait', at), when: 'until it stops working' }]
@@ -1075,7 +1077,7 @@ function showNext(env: NodeJS.ProcessEnv, state: State, yours: boolean, at: stri
   const tell: NextStep[] = canTell ? [{ run: tellStep(env, at), when: 'to give it more work in the same conversation' }] : []
   // Its engine tells it when they end, and it usually takes a turn to read them: not done yet, whoever started it.
   if (state === 'idle' && background) return [{ run: step(env, 'wait', at), when: 'until its background commands end' }, ...(yours ? tell : [])]
-  if (state === 'idle' && yours) return [...tell, { run: step(env, 'close', at), when: 'once you have what you need' }]
+  if (state === 'idle' && yours) return runs ? tell : [...tell, { run: step(env, 'close', at), when: 'once you have what you need' }]
   return []
 }
 
@@ -1088,14 +1090,15 @@ const tellsHere = (o: Opened, pane: string | undefined): boolean =>
 
 /**
  * What an agent's `ps` ends with: its idle harness to read and then close (one left open after its answer is read sits
- * there for nobody), its busy ones to wait for, or, with none of its own and leave to start one, a start.
+ * there for nobody; one whose commands still run only to read, and only where no other is idle), its busy ones to wait
+ * for, or, with none of its own and leave to start one, a start.
  */
 export function psNext(env: NodeJS.ProcessEnv, rows: readonly Row[], canStart: boolean): NextStep[] {
   const at = (r: Row) => addressOf({ machineId: '', agentId: r.id, name: r.name, engine: '' })
   const open = rows.filter((r) => r.yours && r.state !== 'stopped' && r.state !== 'failed')
   const idle = open.filter((r) => r.state === 'idle'), busy = open.filter((r) => r.state !== 'idle')
-  const steps: NextStep[] = []
-  if (idle.length) steps.push({ run: step(env, 'show', at(idle[0])), when: `read its answer, then close it: ${step(env, 'close', at(idle[0]))}` })
+  const steps: NextStep[] = [], read = idle.find((r) => !r.background) ?? idle[0]
+  if (read) steps.push({ run: step(env, 'show', at(read)), when: read.background ? 'read its answer' : `read its answer, then close it: ${step(env, 'close', at(read))}` })
   if (busy.length) steps.push({ run: step(env, 'wait', busy.map(at).join(',')), when: 'until it stops working' })
   if (!open.length && canStart) {
     steps.push({ run: env[VIA_MCP_ENV] === '1' ? 'harness_start (name: "<name>", task: "<task>")' : 'harness new <agent> --name <name> <project> -- <task>',
@@ -1223,7 +1226,8 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         ? [{ run: `harness reply ${at} -- <the person's answer>`, when: 'it waits for the person: tell them what it asks' }]
         : pendingTell && state !== 'needs-input' && state !== 'held' && state !== 'stopped' ? [{ run: step(s.env, 'wait', at), when: 'until it has taken the work you told it' }]
         // `close` and `tell` take no cloud harness.
-        : showNext(s.env, state, t.yours && t.frame.location !== 'cloud', at, tellsHere(o, s.pane), background, named?.sentence)
+        : showNext(s.env, state, t.yours && t.frame.location !== 'cloud', at, tellsHere(o, s.pane),
+          { background, runs: inBackground.background, sentence: named?.sentence })
       const cloud = cloudMeta(t.frame)
       const failure = failureOf(t.frame)
       const known = await accounts
