@@ -193,10 +193,8 @@ export class MachineListCache {
     }
     // A read that must be fresh (no maxAgeMs: after a rename or `machines_changed`) never takes one that began before it was
     // asked for, which may hold the old list (final review); it waits for that one and reads again.
-    if (this.reading && !options.maxAgeMs && this.readingSince < asked) {
-      await this.reading.catch(() => null)
-      if (this.reading && this.readingSince >= asked) return this.reading
-    }
+    // Not `<`: the clock may have been set back meanwhile. One that began this very millisecond is shared.
+    if (this.reading && !options.maxAgeMs && this.readingSince !== asked) await this.reading.catch(() => null)
     if (!this.reading) {
       this.readingSince = Date.now()
       this.reading = this.read().finally(() => { this.reading = null })
