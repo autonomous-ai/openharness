@@ -1200,8 +1200,8 @@ class SentMessages extends ChangeNotifier {
           // As no answer.
           end = null;
         }
-        // A turn ended meanwhile, and this answer may be from before what it took.
-      } while (agent.due);
+        // A turn ended meanwhile, and this answer may be from before what it took. With no answer the chat waits no longer.
+      } while (agent.due && end != null);
       // Also of an agent forgotten meanwhile, or its chat would never be read. The chat goes on only once this has
       // compared, and asked for the line of what it found.
       looking.complete();
