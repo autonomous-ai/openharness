@@ -13,8 +13,8 @@ import 'chat_transcript.dart';
 /// row of the list is hit only inside its own box, so they are in it, and its neighbours leave them out.
 const double runRowHeight = 32, runRowReach = 6;
 
-/// By the pictures: 44 or 36.
-const double runLineHeight = 44;
+/// Under a finger's 44: the lines read as one list, and a wrong tap only opens the neighbour.
+const double runLineHeight = 36;
 
 /// What a tool does, in the order it is said: what changes files comes first.
 enum _Does { edit, run, read, search, other }
@@ -145,7 +145,7 @@ class ChatToolLine extends StatelessWidget {
     final given = item.input?.given ?? '';
     final open = item.open && given.isNotEmpty;
     final ink = item.toolError
-        ? AppPalette.dangerFill
+        ? Theme.of(context).colorScheme.error
         : AppPalette.textSecondary;
     final line = _Line(
       height: alone ? runRowHeight + 2 * runRowReach : runLineHeight,
@@ -175,7 +175,8 @@ class ChatToolLine extends StatelessWidget {
             Padding(
               padding: EdgeInsets.only(
                 left: _markSize + AppSpace.s,
-                bottom: alone ? runRowReach : 0,
+                // More room than over it: it belongs to its own line, not to what comes next.
+                bottom: AppSpace.s + (alone ? runRowReach : 0),
               ),
               child: SelectableText(
                 given,
@@ -206,6 +207,8 @@ Widget _toolMark(ChatItem tool, Color color) => tool.toolDone || tool.toolOver
       )
     : CircularProgressIndicator(
         strokeWidth: 1.6,
+        // Else half of the stroke lies outside, and it is larger than the other marks.
+        strokeAlign: CircularProgressIndicator.strokeAlignInside,
         color: AppPalette.textSecondary,
       );
 

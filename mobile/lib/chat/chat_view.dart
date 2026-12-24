@@ -502,7 +502,15 @@ class ChatFlash extends StatelessWidget {
   }
 }
 
-/// A message's [text], its first [_folded] lines until it is [open]. One no longer than that is whole, with no button.
+/// The room around the words in a person's bubble.
+const _bubblePadding = EdgeInsets.symmetric(
+  horizontal: AppSpace.m + 2,
+  vertical: AppSpace.s + 2,
+);
+const _bubbleCorner = BorderRadius.all(Radius.circular(18));
+
+/// What a bubble holds: a message's [text], its first [_folded] lines until it is [open]. One no longer than that is
+/// whole, with no button.
 class _FoldingText extends StatelessWidget {
   const _FoldingText({
     required this.text,
@@ -543,23 +551,41 @@ class _FoldingText extends StatelessWidget {
     final style = AppType.body(color: AppPalette.textPrimary, height: 1.4);
     return LayoutBuilder(
       builder: (context, room) {
-        final long = _isLong(context, style, room.maxWidth);
+        final long = _isLong(
+          context,
+          style,
+          room.maxWidth - _bubblePadding.horizontal,
+        );
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SelectableText(
-              text,
-              style: style,
-              maxLines: long && !open ? _folded : null,
-              // A finger on it moves the chat, never the words in it.
-              scrollPhysics: const NeverScrollableScrollPhysics(),
+            Padding(
+              padding: long
+                  ? _bubblePadding.copyWith(bottom: 0)
+                  : _bubblePadding,
+              child: SelectableText(
+                text,
+                style: style,
+                maxLines: long && !open ? _folded : null,
+                // A finger on it moves the chat, never the words in it.
+                scrollPhysics: const NeverScrollableScrollPhysics(),
+              ),
             ),
             if (long)
               TextButton(
-                // As a link in an answer: the button's own accent is hard to read on the dark bubble.
                 style: TextButton.styleFrom(
+                  // As a link in an answer: the button's own accent is hard to read on the dark bubble.
                   foregroundColor: AppPalette.accentOnSurface,
+                  // The bubble's own room is the button's: a finger has its 44 points, and nothing is empty under it.
+                  padding: _bubblePadding,
+                  minimumSize: const Size(0, minTouchTarget),
+                  alignment: Alignment.bottomLeft,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.standard,
+                  shape: const RoundedRectangleBorder(
+                    borderRadius: _bubbleCorner,
+                  ),
                 ),
                 onPressed: () {
                   ChatPlace.hold(context, foot: open);
@@ -598,15 +624,9 @@ class _UserBubble extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: AppSurface.recess,
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: _bubbleCorner,
         ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpace.m + 2,
-            vertical: AppSpace.s + 2,
-          ),
-          child: _FoldingText(text: text.trim(), open: open, onFold: onFold),
-        ),
+        child: _FoldingText(text: text.trim(), open: open, onFold: onFold),
       ),
     ),
   );
