@@ -140,6 +140,30 @@ describe('remote daemon restart recovery', () => {
     session.detach()
   })
 
+  // Each is told its own `connected` first, whether the other's window is still there or closed while it was dialled.
+  it.each([true, false])('hands it to every window that waited on the one dial, the first still there: %s', async there => {
+    const f = await fixture({ opening: [{ type: 'commander_question', payload: { requestId: 'q1' } }, { type: 'commander_questions_open', payload: { requestIds: ['q1'] } }] })
+    const inboxes: string[][] = [[], []]
+    const sessions = await Promise.all(inboxes.map((inbox, i) => f.pool.acquire(machineId, 'prod', f.select,
+      { sendFrame: frame => { inbox.push(String(frame.type)); return there || i > 0 }, sendBinary: () => true }, () => {})))
+    expect(f.hellos()).toBe(1)
+    const told = ['connected', 'commander_question', 'commander_questions_open']
+    expect(inboxes).toEqual([there ? told : told.slice(0, 2), told])
+    for (const session of sessions) session.detach()
+  })
+
+  it('passes it through the viewer proxy, as any later frame: a viewer on the other machine\'s loopback is never opened here', async () => {
+    const viewerUrl = 'http://127.0.0.1:4100/view'
+    const f = await fixture({ opening: [{ type: 'agent_synced', payload: { agent: { id: 'a1', viewerUrl } } }] })
+    const inbox: Frame[] = []
+    const session = await f.pool.acquire(machineId, 'prod', f.select, { sendFrame: frame => { inbox.push(frame as Frame); return true }, sendBinary: () => true }, () => {})
+    await vi.waitFor(() => expect(inbox.map(frame => frame.type)).toEqual(['connected', 'agent_synced']))
+    const agent = inbox[1].payload?.agent as { id: string; viewerUrl: string }
+    expect(agent).toMatchObject({ id: 'a1', viewerError: null })
+    expect(new URL(agent.viewerUrl).origin).not.toBe(new URL(viewerUrl).origin)
+    session.detach()
+  })
+
   // The viewer proxy holds an agents_list_result to rewrite its viewers, and hands it on later through the entry's
   // sink: that reply still reaches only the client that asked (#5299).
   it('the viewer proxy\'s delayed agents_list_result reaches only the client that asked', async () => {
