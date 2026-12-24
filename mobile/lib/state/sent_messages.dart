@@ -610,6 +610,8 @@ class SentMessages extends ChangeNotifier {
   void questionClosed(String machineId, String agentId, Object? id) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
     if (agent == null || id is! String) return;
+    // The agent goes on by the answer, and its first heartbeat may be seconds away.
+    if (agent.count != null) _count(agent, ended: agent.ended);
     _answered(agent, (question) => question.id == id);
   }
 
