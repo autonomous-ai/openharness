@@ -128,7 +128,7 @@ const inWorker = (run: { others: ReturnType<typeof streamsFor> }, sessionId: str
 function setup(over: Partial<AttachDeps> = {}) {
   let deps!: AttachDeps
   const others = streamsFor(() => deps, () => deps.emit)
-  const normalizers = createSessionNormalizers(over.others as never ?? others.streams, { held: () => false, closed: () => {}, forget: () => {} })
+  const normalizers = createSessionNormalizers(over.others as never ?? others.streams, { open: () => false, closed: () => {}, forget: () => {} })
   const service = { needsTranscript: vi.fn(() => false), observeTranscript: vi.fn() }
   const profile = { ingest: vi.fn(), commit: vi.fn() }
   deps = {
@@ -1165,6 +1165,24 @@ describe('attaching a session', () => {
       expect(settled.mock.calls).toEqual([['pi-s'], ['from-end'], ['codex-s']])
     })
 
+    // A lead a subagent's end woke works on in a turn its transcript ended before (core/turns/turnHooks.ts): that end is its
+    // last word here, so a daemon restarted meanwhile tells it as history, once, and holds nothing open for a Stop.
+    it('tells a Claude Code turn over that its lead worked on past, and leaves nothing open', async () => {
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+      const says = (content: unknown[], stop_reason: string) => ({ type: 'assistant', message: { role: 'assistant', content, stop_reason } })
+      const user = (content: unknown) => ({ type: 'user', message: { role: 'user', content } })
+      const run = setup({ settled: vi.fn() }), row = session('claude', transcript([CLAUDE_PROMPT,
+        says([{ type: 'tool_use', id: 'call-a', name: 'Agent', input: {} }], 'tool_use'), user([{ type: 'tool_result', tool_use_id: 'call-a', content: 'ok' }]),
+        says([{ type: 'text', text: 'one runs' }], 'end_turn'),
+        user('<task-notification>\n<tool-use-id>call-a</tool-use-id>\n<status>completed</status>\n</task-notification>'),
+        says([{ type: 'tool_use', id: 'b1', name: 'Bash', input: {} }], 'tool_use')]))
+      await run.attach.attachSession(row)
+      expect(run.deps.settled).toHaveBeenCalledExactlyOnceWith(row.sessionId)
+      expect(run.deps.emit).not.toHaveBeenCalled()
+      expect(run.normalizers.sessionTurnOpen(row.sessionId)).toBe(false)
+      run.attach.forget(row.sessionId)
+    })
+
     it('does not resume a turn left open when its history holds no turn start', async () => {
       vi.spyOn(console, 'log').mockImplementation(() => {})
       const run = setup()
@@ -2138,6 +2156,13 @@ it.each(['cursor', 'commandcode'] as const)('holds a %s catch-hook completion be
   await run.attach.attachSession(row, true)
   expect(row.interpretationHold).toContain('Stop could not be matched')
   expect(run.deps.emit).not.toHaveBeenCalled()
+  run.attach.forget(row.sessionId)
+})
+// Its subagents' hooks can come before any parser of a restarted daemon does (core/turns/turnHooks.ts `open`).
+it('holds a completion before a missing parser though its turn reads open', () => {
+  const run = setup(), row = session('claude', transcript([CLAUDE_PROMPT]))
+  vi.spyOn(run.normalizers, 'sessionTurnState').mockReturnValue(true)
+  expect(run.attach.holdAdmissionStop(row, false)).toBe(true)
   run.attach.forget(row.sessionId)
 })
 it('holds rebuilt admission interpretation even when a parser still exists, preserving normal immediate Stop', async () => {

@@ -128,6 +128,9 @@ describe('engine live checkpoints', () => {
     expect(frames.map(frame => [frame.at, frame.over])).toEqual([[Date.parse('2026-11-17T01:00:00.000Z'), undefined], [undefined, undefined],
       [Date.parse('2026-11-17T01:00:01.000Z'), undefined], [Date.parse('2026-11-17T01:00:02.000Z'), true]])
     expect(frames.map(frame => 'at' in frame || 'over' in frame)).toEqual([true, false, true, true])
+    // An Esc with no turn open has no event: the frame says it all the same.
+    await appendFile(t.file, prompt('claude', '[Request interrupted by user]'))
+    expect((await t.page()).frames.map(frame => [frame.events, frame.over])).toEqual([[[], true]])
   })
 
   it('returns the exact unacknowledged page on a retry, even after new file content arrives', async () => {

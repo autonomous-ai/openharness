@@ -7,7 +7,8 @@
  * with what their worker does to their parsers (core/engines/otherStreams.ts). Once Claude Code has sent a prompt
  * hook or a Stop, or Codex a Stop, the end its transcript reads of a turn is held here for that turn's Stop; their
  * wait hooks withdraw Working while the person is waited on; and Claude Code's subagent hooks keep a lead's turn
- * open while its subagents run (docs/plans/2026-11-16-hook-driven-agent-status-plan.md, Turn rules).
+ * open while its subagents run, and past them while it works on (docs/plans/2026-11-16-hook-driven-agent-status-plan.md,
+ * Turn rules).
  *
  * Moved verbatim out of the hook server's options in `runForeground` (the core boundary, step 9:
  * docs/design/2026-10-03-harnessd.md).
@@ -19,7 +20,8 @@ import type { OtherStreams } from '../engines/otherStreams.js'
 import type { TurnRecaps } from './recaps.js'
 import { errorKind, sid } from '../../lib/log.js'
 import type { LiveEvent } from '../../engines/kit/events.js'
-import type { RegisteredSession } from '../../lib/registry.js'
+import type { ProcessIdentity, RegisteredSession } from '../../lib/registry.js'
+import { sameProcessIdentity } from '../../lib/terminalRuntime.js'
 import type { SessionNormalizers } from '../transcripts/normalizers.js'
 import type { TranscriptRead } from '../transcripts/ingest.js'
 import { isProgressEvent, type TurnActivity } from '../../lib/turnActivity.js'
@@ -45,6 +47,14 @@ const abortedEnd = (): LiveEvent => ({ type: 'turn_ended', payload: { aborted: t
 /** A failed turn's card (core/turns/funnel.ts announceTurnAborted), and its engine's name. */
 interface Failure { engine: string; card: string }
 
+/** What a lead itself wrote after its turn's end was read, until its next Stop: when it last did, its calls with no result
+ *  yet, each with the process that made it, and whether its words came last, as they do when it is done. */
+interface WroteOn { at: number; calls: Map<string, ProcessIdentity | null | undefined>; said: boolean }
+
+/** A turn's own end, read and held for its Stop, and when it was read. Claude Code hands a lead each subagent's end as a
+ *  prompt that opens no turn: it works on in the one this end is of (`on`), and its next Stop ends it (R5, #6121). */
+interface HeldEnd { end: LiveEvent; identity?: string; openedAt?: number; at: number; on?: WroteOn }
+
 /** What a session's hooks have said of its turn. One a session. When the daemon read or heard something (`held.at`,
  *  `hookAt`, `progressAt`) is on the monotonic clock: it times the waits, which a wall clock set back would stretch. */
 interface HookTurn {
@@ -55,8 +65,7 @@ interface HookTurn {
   endsByHook: boolean
   /** It has sent a Stop in this daemon run: an end held for one waits HOOK_SILENCE_MS for it, not FIRST_STOP_MS (R6). */
   stopSent?: true
-  /** The turn's own end, read and held for its Stop, and when it was read. */
-  held?: { end: LiveEvent; identity?: string; openedAt?: number; at: number }
+  held?: HeldEnd
   /** The turn a Stop came for before its end was read, by identity, or by the time the Stop ran when none of its turn
    *  was read yet: that end goes on as it is read (R2). */
   awaited?: string | number
@@ -80,7 +89,7 @@ export interface TurnHookDeps {
   holdStop?: (session: RegisteredSession, force?: boolean) => boolean
   afterStop?: (session: RegisteredSession) => void
   resolve: (id: string) => RegisteredSession | undefined
-  normalizers: Pick<SessionNormalizers, 'liveParsers'>
+  normalizers: Pick<SessionNormalizers, 'liveParsers' | 'sessionTurnOpen'>
   /** The other engines' streams: their parsers are their worker's. */
   others: Pick<OtherStreams, 'get' | 'close' | 'openTurn' | 'task'>
   emit: (sessionId: string, events: LiveEvent[], opts?: { replay?: boolean; resumed?: true }) => void
@@ -96,14 +105,16 @@ export interface TurnHookDeps {
   tell: (sessionId: string) => void
   /** QuestionWatcher.awaitDialog: no pane is read at the hook. */
   awaitDialog: (sessionId: string) => void
+  /** core/turns/heartbeats.ts: subagents at work with no turn open have no turn's heartbeat. */
+  startHeartbeat: (sessionId: string) => void
   log?: (line: string) => void
 }
 
 export function createTurnHooks({
   resolve, normalizers, others, emit, drain, announceTurnAborted, armWaitWatch, clearWaitWatch, mirror, holdStop, afterStop,
-  turnActivity, tell, awaitDialog, log = (line) => console.log(line),
+  turnActivity, tell, awaitDialog, startHeartbeat, log = (line) => console.log(line),
 }: TurnHookDeps) {
-  const { liveParsers } = normalizers
+  const { liveParsers, sessionTurnOpen } = normalizers
   // Command Code's PreToolUse — the one live "a turn is running" signal this engine has. Without it the
   // adapter only learned of a turn from Stop, and emitted turn_started+turn_ended in the same
   // millisecond, so the device tile jumped from idle straight to the recap with no working state.
@@ -154,20 +165,43 @@ export function createTurnHooks({
     // turn's too, whose StopFailure (a 401 on the first prompt) found it gone on as a finished turn (R0, #5620).
     if (hooksFor(resolve(sessionId)?.engine)?.onStop) turn.endsByHook = true
   }
+  /** A call the lead made after its end was read has no result yet: a command is silent for as long as it runs. Not one
+   *  of a process that is gone: nothing answers it. */
+  const calling = (sessionId: string, { on }: HeldEnd): boolean =>
+    !!on && [...on.calls.values()].some(process => sameProcessIdentity(process, resolve(sessionId)?.processIdentity))
+  /** The lead's own words, call or call's result, read with its end held: it works on. A subagent's record, a thought or a
+   *  title says nothing of it. */
+  const writesOn = (sessionId: string, turn: HookTurn, event: LiveEvent): void => {
+    const { held } = turn
+    if (!held) return
+    const calls: WroteOn['calls'] = held.on?.calls ?? new Map()
+    if (event.type === 'tool_start' && !event.payload.parentToolUseId) calls.set(event.payload.id, resolve(sessionId)?.processIdentity)
+    else if (event.type !== 'text_delta' && !(event.type === 'tool_end' && calls.delete(event.payload.id))) return
+    held.on = { at: performance.now(), calls, said: event.type === 'text_delta' }
+    // The prompt that woke it: a Stop run before that is the one of its end before, and ends nothing (kit/stopHook.ts).
+    held.openedAt = Math.max(held.openedAt ?? 0, turn.promptAt ?? 0)
+  }
   /** Every transcript read of a session, on its way to the funnel (R1): a turn's end waits for its Stop. */
   const transcript = (sessionId: string, events: LiveEvent[], read: TranscriptRead = {}): void => {
     const turn = turns.get(sessionId)
+    // An Esc with no turn open in the parser (engines/claude/normalize.ts): the lead worked on after its end was read, so
+    // its turn ends here, aborted, and that end goes untold.
+    const stopped = read.over && !events.length
+    if (stopped && turn?.held) { turn.held = undefined; events = [abortedEnd()] }
     // The person is waited on until the lead writes on after the wait's hook ran (R4): the waited tool's own start,
     // written before it, is often read after it.
     if (turn?.waitAt !== undefined && read.at !== undefined && read.at > turn.waitAt && events.some(leadsOn)) turn.waitAt = undefined
     if (read.replay) {
-      // The transcript was read again: what it says of its turns is the latest word.
+      // The transcript was read again: what it says of its turns is the latest word, and of a call's result, which may come
+      // no other way. The lead's words and calls in it may be from before its end.
       if (turn?.held && events.some(event => event.type === 'turn_started' || event.type === 'turn_ended')) turn.held = undefined
+      if (turn) for (const event of events) if (event.type === 'tool_end') writesOn(sessionId, turn, event)
       return emit(sessionId, events, { replay: true })
     }
     // A turn an attach picks back up: the end held before it goes on first (R1.4).
     if (read.resumed) { deliver(sessionId); return emit(sessionId, events, { resumed: true }) }
     if (turn?.subagents.size && events.some(event => isProgressEvent(event.type))) turn.progressAt = performance.now()
+    if (stopped || events.some(event => event.type === 'turn_ended' && event.payload.aborted)) turn?.subagents.clear()
     if (!turn?.endsByHook || (!turn.held && !events.some(event => event.type === 'turn_ended'))) return emit(sessionId, events)
     // An aborted end, one no Stop follows (a paused /goal pass), and one its Stop came for already go on at once.
     const { awaited } = turn, ofTurn = read.turn
@@ -177,6 +211,7 @@ export function createTurnHooks({
     const out: LiveEvent[] = []
     for (const event of events) {
       if (event.type === 'turn_started' && turn.held) { out.push(turn.held.end); turn.held = undefined }
+      writesOn(sessionId, turn, event)
       if (event.type === 'turn_ended' && ofAwaited && turn.awaitedFailure) {
         out.push(failedEnd(sessionId, turn.awaitedFailure))
         turn.awaitedFailure = undefined
@@ -191,10 +226,19 @@ export function createTurnHooks({
    *  (lib/turnActivity.ts). */
   const withheld = (sessionId: string): boolean => {
     const turn = turns.get(sessionId)
-    return !!turn && (turn.waitAt !== undefined || (turn.endsByHook && !turn.held && !liveParsers.get(sessionId)?.turnOpen))
+    return !!turn && (turn.waitAt !== undefined || (turn.endsByHook && !open(sessionId) && !liveParsers.get(sessionId)?.turnOpen))
   }
   /** The lead's subagents run: work goes on with nothing in its transcript (lib/turnActivity.ts). */
   const atWork = (sessionId: string): boolean => !!turns.get(sessionId)?.subagents.size
+  /** Its turn is open whatever its parser says (R7): its own end is held for its Stop, or its subagents run. */
+  const open = (sessionId: string): boolean => !!turns.get(sessionId)?.held || atWork(sessionId)
+  /** [count] changes which of its subagents run. The first with no turn open have no turn's heartbeat, and it is what tells
+   *  their work and ends them at their limit (R5). */
+  const counting = (sessionId: string, count: () => void): void => {
+    const was = sessionTurnOpen(sessionId)
+    count()
+    if (!was && sessionTurnOpen(sessionId)) startHeartbeat(sessionId)
+  }
   const hookTurns: Omit<HookTurnContext, 'heldBeforeHook' | 'awaitEnd' | 'deliverHeldEnd' | 'announceTurnAborted'> = {
     turnState: (sessionId) => {
       const parser = liveParsers.get(sessionId)
@@ -263,7 +307,11 @@ export function createTurnHooks({
       turn.endsByHook = turn.stopSent = true
       turn.hookAt = performance.now()
       // Before the Stop is acted on, which asks whether any runs; whichever turn it is about, the list is of its time.
-      if (running) turn.subagents.list(running, ran)
+      if (running) counting(sessionId, () => turn.subagents.list(running, ran))
+      // The lead is done, whatever call of it was left unanswered, unless this Stop is the one of its end before.
+      if (turn.held && !(firedAt !== undefined && (turn.held.openedAt ?? 0) > firedAt)) turn.held.on = undefined
+      // The person must see a failure, though its subagents run on. The next Stop names them.
+      if (status === 'error' && !(firedAt !== undefined && (turn.promptAt ?? 0) > firedAt)) turn.subagents.clear()
       if (status === 'interrupted') {
         // Codex's Interrupt (R3): Codex waits for it before it writes turn_aborted, so the open turn ends here, before
         // the route answers, as aborted, the way Claude Code's interrupt line ends one: no drain, no wait, no key. The
@@ -338,13 +386,16 @@ export function createTurnHooks({
   const onSubagent = ({ sessionId, started, subagentId, firedAt }: { sessionId: string; started: boolean; subagentId?: string; firedAt?: number }): void => {
     const turn = record(sessionId)
     turn.hookAt = performance.now()
-    if (!started) turn.subagents.stop(subagentId, firedAt)
-    else if (!turn.subagents.start(subagentId, firedAt)) log(`[turn] ${sid(sessionId)} subagent not counted · ${SUBAGENTS_MAX} running`)
+    counting(sessionId, () => {
+      if (!started) turn.subagents.stop(subagentId, firedAt)
+      else if (!turn.subagents.start(subagentId, firedAt)) log(`[turn] ${sid(sessionId)} subagent not counted · ${SUBAGENTS_MAX} running`)
+    })
   }
   /**
    * The open turn's heartbeat. While subagents run, none is counted after SUBAGENT_TIMEOUT_MS with no hook, no progress
-   * and no write of their own, and the held end goes on (R5); else an end held with no hook since for HOOK_SILENCE_MS
-   * lost its Stop, and goes on (R6), or for FIRST_STOP_MS when its session has sent no Stop yet.
+   * and no write of their own, and the held end goes on (R5); else an end held with no hook since, and nothing the lead
+   * wrote on, for HOOK_SILENCE_MS lost its Stop, and goes on (R6), or for FIRST_STOP_MS when its session has sent no Stop
+   * yet. Neither while a call the lead made since has no result: its command runs.
    */
   const beat = (sessionId: string): void => {
     const turn = turns.get(sessionId)
@@ -358,20 +409,26 @@ export function createTurnHooks({
         if (wrote !== undefined) { turn.progressAt = performance.now() - Math.max(0, Date.now() - wrote); return }
         turn.subagents.clear()
         log(`[turn] ${sid(sessionId)} subagent count reset · no hook or progress in 10 min`)
-        deliver(sessionId)
+        if (turn.held && !calling(sessionId, turn.held)) deliver(sessionId)
       })
       return
     }
-    if (!turn?.held || performance.now() - Math.max(turn.hookAt, turn.held.at) < (turn.stopSent ? HOOK_SILENCE_MS : FIRST_STOP_MS)) return
+    if (!turn?.held || calling(sessionId, turn.held)
+      || performance.now() - Math.max(turn.hookAt, turn.held.at, turn.held.on?.at ?? 0) < (turn.stopSent ? HOOK_SILENCE_MS : FIRST_STOP_MS)) return
     log(`[turn] ${sid(sessionId)} ended by its transcript · no Stop in ${turn.stopSent ? '2 min' : `${FIRST_STOP_MS / 1_000} s`}`)
     deliver(sessionId)
   }
   return {
-    onTurnStart, onToolStart, onTurnStop, onPromptHook, transcript, withheld, beat, onWait, onSubagent, atWork,
-    /** The turn's own end is read and held for its Stop: the turn is still open (R7). */
-    held: (sessionId: string): boolean => !!turns.get(sessionId)?.held,
-    /** The turn was closed without its end (a cancel): what is held goes, unsent, and its wait ends. */
-    closed: (sessionId: string): void => { const turn = turns.get(sessionId); if (turn) turn.held = turn.waitAt = undefined },
+    onTurnStart, onToolStart, onTurnStop, onPromptHook, transcript, withheld, beat, onWait, onSubagent, atWork, open,
+    /** The turn's own end is read and held for its Stop, and its lead rests: an engine that dies now left no work of its
+     *  own (lib/retainExitedSession.ts). One whose call or result came last, its words yet to come, was in its turn. */
+    held: (sessionId: string): boolean => { const held = turns.get(sessionId)?.held; return !!held && held.on?.said !== false },
+    /** The turn was closed without its end (a cancel): what is held goes, unsent, its wait ends, and its subagents hold
+     *  nothing open. */
+    closed: (sessionId: string): void => {
+      const turn = turns.get(sessionId)
+      if (turn) { turn.held = turn.waitAt = undefined; turn.subagents.clear() }
+    },
     /** The watcher: a question closed, or the pane read clear. */
     waitOver,
     forget: (sessionId: string): void => { turns.delete(sessionId) },

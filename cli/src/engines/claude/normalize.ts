@@ -821,7 +821,8 @@ export interface TurnState {
   opened?: number
   /** When Claude Code wrote the last record read (its own `timestamp`), epoch ms; absent when it says none. */
   at?: number
-  /** The last record read was Claude Code's own end of a continued pass (`turn_duration`), which no Stop follows. */
+  /** The last record read was Claude Code's own end of a continued pass (`turn_duration`), or an interrupt with no turn
+   *  open: no Stop follows either. */
   over?: boolean
   /** A task's notice read while no turn was open, by its summary: Claude Code's answer to it starts a turn. */
   notice?: string
@@ -940,7 +941,9 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
     // Interrupt: close the open turn and start NOTHING. This is also the only signal for an ESC pressed
     // straight in the terminal — no cancel frame reaches the adapter there — so the turn has to end here.
     if (isInterruptLine(msg)) {
-      if (!state.turnOpen) return []
+      // With none open here the lead may have worked on after its end, woken by a sub-agent's: that turn is the core's to
+      // end (core/turns/turnHooks.ts).
+      if (!state.turnOpen) { state.over = true; return [] }
       state.turnOpen = false
       state.pendingTools.clear()
       return [{ type: 'turn_ended', payload: { aborted: true } }]

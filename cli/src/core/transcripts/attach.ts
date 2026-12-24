@@ -215,7 +215,7 @@ export function createAttach({
   const holdAdmissionStop = (session: RegisteredSession, unmatched: boolean): boolean => {
     // A catch hook can supply the first transcript path, or arrive before a
     // parser exists. Retain that completion before any recovered fold starts.
-    if (!unmatched && normalizers.sessionTurnState(session.sessionId) !== undefined
+    if (!unmatched && normalizers.hasState(session.sessionId)
       && !session.identityHold && !session.interpretationHold && !pendingAttaches.has(session.sessionId)
       && !relaunchMarks?.read(session.sessionId)) return false
     return holdStop(session, true)

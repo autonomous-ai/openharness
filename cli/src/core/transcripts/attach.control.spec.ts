@@ -70,7 +70,7 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
       row.evidenceRevision = (row.evidenceRevision ?? 0) + 1
     },
     reattach: session => { void attach.attachSession(session, true) } })
-  const normalizers = createSessionNormalizers(others.streams, { held: () => false, closed: () => {}, forget: () => {} }), emit = vi.fn(), settled = vi.fn()
+  const normalizers = createSessionNormalizers(others.streams, { open: () => false, closed: () => {}, forget: () => {} }), emit = vi.fn(), settled = vi.fn()
   let worker = engineLiveRequests('claude')
   const asking = new Set<{ type: string; at: number }>()
   const transport = createLiveTransport({ call: async (_service, type, payload) => {
@@ -116,7 +116,7 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
   const hooks = createTurnHooks({ resolve: () => row, normalizers, others: others.streams, holdStop: attach.holdStop, afterStop: attach.afterStop,
     emit, drain: async () => watcher.pollSession(row.sessionId), announceTurnAborted: vi.fn(),
     armWaitWatch: vi.fn(), clearWaitWatch: vi.fn(), mirror: { noteEngineStopped: vi.fn() },
-    turnActivity: { withdraw: vi.fn() }, tell: vi.fn(), awaitDialog: vi.fn(), log: stopLog })
+    turnActivity: { withdraw: vi.fn() }, tell: vi.fn(), awaitDialog: vi.fn(), startHeartbeat: vi.fn(), log: stopLog })
   const hold = () => { row.identityHold = 'native evidence unavailable'; row.evidenceRevision = (row.evidenceRevision ?? 0) + 1 }
   const recover = (words = 'recovering') => { delete row.identityHold; row.evidenceRevision = (row.evidenceRevision ?? 0) + 1; row.interpretationHold = words }
   cleanups.push(async () => { attach.forget(row.sessionId); await watcher.stop(); await others.stop(); rmSync(root, { recursive: true, force: true }) })
