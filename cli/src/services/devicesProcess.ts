@@ -345,10 +345,11 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
   })
   return {
     stop: async () => {
-      service.stop()
-      // The serial ports first and on the way out: a port this process still held would make the next
-      // devices process, and esptool, fail as if the hardware had died.
-      await port.stop()
+      // The serial ports on the way out: a port this process still held would make the next devices process, and
+      // esptool, fail as if the hardware had died. The link after them: the core's answer to the dial's last words
+      // comes over it while they stop (#6058).
+      try { await port.stop() }
+      finally { service.stop() }
     },
   }
 }

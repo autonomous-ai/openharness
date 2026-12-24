@@ -682,7 +682,7 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
   }
 
   async submitText(runtime: TmuxRuntimeRef, text: string, options?: SubmitOptions): Promise<TerminalActionResult> {
-    const sent = await sendToTmux(runtime.paneId, text, options?.beforeEnter, options?.allowed)
+    const sent = await sendToTmux(runtime.paneId, text, options)
     if (typeof sent === 'boolean') return legacyActionResult(sent, 'tmux submission')
     if ('notPasted' in sent) return terminalActionNotStarted(sent.notPasted)
     return terminalEnterWithheld(sent.withheld)

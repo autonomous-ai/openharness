@@ -4,11 +4,11 @@ import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { sourceFiles } from '../testing/sourceFiles.js'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AutonomousDeviceInput, type DeviceInputDeps } from './deviceInput.js'
 import { MoveGate } from '../lib/hostMove/gate.js'
 import type { RegisteredSession } from '../lib/registry.js'
-import { STOPPED_FIRST, type MessageOutcome, type SessionInputDelivery } from '../lib/sessionInput.js'
+import { ANSWER_WITHIN_MS, STOPPED_FIRST, type MessageOutcome, type SessionInputDelivery } from '../lib/sessionInput.js'
 import type { CloudResult } from './api.js'
 import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, terminalActionPossiblyExecuted, terminalActionRejected, terminalEnterWithheld,
   type ProcessIdentity, type SubmitOptions, type TerminalActionResult, type TerminalPaneRead, type TerminalRuntimeRef } from '../lib/terminalTypes.js'
@@ -26,6 +26,8 @@ import { LeftInBox } from './leftInBox.js'
 import { screenFor } from '../engines/screens.js'
 import { readerEngine } from '../engines/worker/protocol.js'
 import { agentStarting } from '../lib/agentFrame.js'
+import { messageBehindText, messageStillWaitsText } from '../lib/messageHolds.js'
+import { RegistryPersistenceUnavailable } from '../lib/registryPersistence.js'
 
 const ok: TerminalActionResult = { state: 'succeeded', dispatch: 'executed' }
 const fixture = (name: string) => readFileSync(new URL(`../lib/__fixtures__/${name}`, import.meta.url), 'utf8')
@@ -77,6 +79,7 @@ function deps(over: Partial<InputDeps> = {}) {
     agentIdFor: (sessionId) => agents.get(sessionId)?.agentId ?? sessionId,
     openTurn: normalizer.openTurn,
     emit: vi.fn(),
+    markWordsInBox: vi.fn(),
     ...over,
   }
   return { deps: base, calls, device, normalizer, setPane: (next: string | null) => { pane = next } }
@@ -190,6 +193,15 @@ describe('the session input controller\'s dependencies', () => {
     const two = deps({ device: () => undefined })
     sessionInputDeps(two.deps, () => lock([])).onDelivery!(delivery('d2'))
     expect(two.calls).toEqual(['delivery settled d2'])
+  })
+
+  it('tells the caller of a delivery though the device\'s listener throws, and logs no more than the kind', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const one = deps()
+    const { deps: given } = deps({ device: () => ({ ...one.deps.device()!, delivery: () => { throw new TypeError('words nobody may log') } }), deliveries: one.deps.deliveries })
+    sessionInputDeps(given, () => lock([])).onDelivery!({ ...delivery('d1'), sessionId: 'a1' })
+    expect(one.calls).toEqual(['delivery settled d1'])
+    expect(warn.mock.calls).toEqual([[expect.stringMatching(/^\[inject\] \S+ delivery not told to the device · TypeError$/)]])
   })
 
   it('writes and keys through the device\'s pane lock', async () => {
@@ -488,7 +500,7 @@ describe('the session input controller\'s dependencies', () => {
   // Its key goes in while the write still reads the pane: typed behind that look, the message could be cleared from the box
   // unread, its Enter going into an empty one (#6050).
   it('types nothing behind a Stop that came since it was asked for: as it waits for the pane, checks the engine, reads the screen or is pasted', async () => {
-    const run = deps(), left = new LeftInBox(run.deps)
+    const run = deps(), left = new LeftInBox({ ...run.deps, mark: () => {} })
     let stopAt = ''
     const step = (name: string): void => { if (stopAt === name) { stopAt = ''; left.stop('a1') } }
     const { validateTerminal, captureTerminal } = run.deps.terminal
@@ -518,7 +530,7 @@ describe('the session input controller\'s dependencies', () => {
 
   // Refused as a draft before its write, a teammate's message never came to the look that sends those words first (#6050).
   it('lets a team turn come to its write past a teammate\'s words a Stop put back in the box, and past nothing else there', async () => {
-    const run = deps(), left = new LeftInBox(run.deps), a1 = agents.get('a1')!
+    const run = deps(), left = new LeftInBox({ ...run.deps, mark: () => {} }), a1 = agents.get('a1')!
     const wired = sessionInputDeps(run.deps, () => lock([]), left)
     const box = (text: string) => ['────────────', `❯ ${text}`, '────────────', '  ? for shortcuts', ''].join('\n')
     run.setPane(box('review 3f2a9c1'))
@@ -558,7 +570,7 @@ describe('the session input controller\'s dependencies', () => {
       .toEqual({ state: 'failed', dispatch: 'not_started', reason: 'team_waiting_limit' })
     const draftHold = { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
     expect(await wired.inject('a1', 'from the orchestrator', true)).toEqual(draftHold)
-    expect(await device.inject('a1', 'from the lamp')).toEqual(draftHold)
+    expect(await device.inject('a1', 'from the lamp', () => {})).toEqual(draftHold)
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual([])
   })
 
@@ -610,7 +622,7 @@ describe('the session input controller\'s dependencies', () => {
     for (const [id, pane] of drafts) {
       run.setPane(pane)
       expect(await session.inject(id, 'from the orchestrator', true)).toEqual(draftHold)
-      expect(await device.inject(id, 'from the lamp')).toEqual(draftHold)
+      expect(await device.inject(id, 'from the lamp', () => {})).toEqual(draftHold)
     }
     // A dialog's rows read as text in the box: it says so itself, never a draft.
     run.setPane(CLAUDE_PERMISSION)
@@ -631,7 +643,7 @@ describe('the session input controller\'s dependencies', () => {
     const routes = async (id: string, pane: string) => {
       run.setPane(pane)
       return [outcome(await session.inject(id, 'from the app')), outcome(await session.inject(id, 'from the orchestrator', true)),
-        outcome(await device.inject(id, 'from the lamp')), outcome(await session.injectTeam!(id, 'from a teammate', 'd1')),
+        outcome(await device.inject(id, 'from the lamp', () => {})), outcome(await session.injectTeam!(id, 'from a teammate', 'd1')),
         // A command is held by text in the box before a dialog: at full height the person's last message, echoed `❯` over
         // the dialog, reads as such text. Held either way.
         outcome(await session.injectCommand!(id, '/session')) === 'typed' ? 'typed' : 'held']
@@ -647,6 +659,29 @@ describe('the session input controller\'s dependencies', () => {
     expect(short).toEqual(full)
   })
 
+  // The daemon stops while it waits for the pane or its screen: asked last, right before the paste (#6058).
+  it('types no command of the engine\'s own once it no longer may', async () => {
+    const run = deps(), session = sessionInputDeps(run.deps, () => lock(run.calls))
+    let may = true
+    const read = run.deps.readScreen
+    run.deps.readScreen = async (...asked) => { may = false; return read(...asked) }
+    const late = sessionInputDeps(run.deps, () => lock(run.calls))
+    expect(await late.injectCommand!('a1', '/session', () => may)).toMatchObject({ state: 'failed', dispatch: 'not_started' })
+    expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual([])
+    may = true
+    expect(await session.injectCommand!('a1', '/session', () => true)).toMatchObject({ state: 'succeeded' })
+  })
+
+  // It waits for the pane once its screen was read, seconds for one another write holds.
+  it('types no command of the engine\'s own once it no longer may, asked again as the paste begins', async () => {
+    let may = true
+    const run = deps(), submit = vi.fn(async (_id: string, _line: string, options?: SubmitOptions) => { may = false; return options!.allowed!() ? ok : terminalActionNotStarted('revoked') })
+    run.deps.terminal.submitTerminalAction = submit
+    const session = sessionInputDeps(run.deps, () => lock(run.calls))
+    expect(await session.injectCommand!('a1', '/session', () => may)).toMatchObject({ state: 'failed', dispatch: 'not_started' })
+    expect(submit).toHaveBeenCalledOnce()
+  })
+
   // The same through real captures of Claude Code 2.1.327, 2.1.337 and 2.1.339, each at the height it was taken: a dialog
   // whose question line is cut, and the shortest pane that shows it (engines/claude/__fixtures__/README.md). Each holds
   // every route for the question, a command too: the fullscreen dialog draws over the person's echoed `❯` line, so no
@@ -660,7 +695,7 @@ describe('the session input controller\'s dependencies', () => {
     const routes = async (pane: string) => {
       run.setPane(pane)
       return [outcome(await session.inject('a1', 'from the app')), outcome(await session.inject('a1', 'from the orchestrator', true)),
-        outcome(await device.inject('a1', 'from the lamp')), outcome(await session.injectTeam!('a1', 'from a teammate', 'd1')),
+        outcome(await device.inject('a1', 'from the lamp', () => {})), outcome(await session.injectTeam!('a1', 'from a teammate', 'd1')),
         outcome(await session.injectCommand!('a1', '/session'))]
     }
     const held = ['question_open', 'question_open', 'question_open', 'team_waiting_user', 'question_open']
@@ -686,7 +721,7 @@ describe('the session input controller\'s dependencies', () => {
     const device = deviceInputDeps(run.deps, () => ({ acquireControl: () => null, submit: () => {}, cancelDelivery: () => false }))
     const draftHold = { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
     expect(await session.inject('a1', 'from the orchestrator', true)).toEqual(draftHold)
-    expect(await device.inject('a1', 'from the lamp')).toEqual(draftHold)
+    expect(await device.inject('a1', 'from the lamp', () => {})).toEqual(draftHold)
     expect(await session.injectTeam!('a1', 'from a teammate', 'd1')).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'team_waiting_idle' })
     expect(await session.inject('a1', 'from the app')).toBe(ok)
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the app'])
@@ -700,7 +735,7 @@ describe('the session input controller\'s dependencies', () => {
     run.setPane(['', rule, '❯ ', rule, '  ? for shortcuts', '  Starting MCP servers (1/3)…', ''].join('\n'))
     expect(await sessionInputDeps(run.deps, () => lock(run.calls)).inject('a1', 'from the orchestrator', true)).toBe(ok)
     const device = deviceInputDeps(run.deps, () => ({ acquireControl: () => null, submit: () => {}, cancelDelivery: () => false }))
-    expect(await device.inject('a1', 'from the lamp')).toBe(ok)
+    expect(await device.inject('a1', 'from the lamp', () => {})).toBe(ok)
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the orchestrator', 'submit a1 from the lamp'])
   })
 
@@ -780,7 +815,7 @@ describe('the device input\'s dependencies', () => {
     expect(wired.sendKey).toBe(given.terminal.keyTerminalAction)
     expect(wired.capture).toBe(given.terminal.captureTerminal)
     // Its writes are read first, as every message's is.
-    expect(await wired.inject('a1', 'hello')).toBe(ok)
+    expect(await wired.inject('a1', 'hello', () => {})).toBe(ok)
     expect(given.terminal.captureTerminal).toHaveBeenCalledWith('a1')
   })
 
@@ -804,14 +839,14 @@ describe('the device input\'s dependencies', () => {
     expect(await wired.isAwaitingUser!(agents.get('cx')!)).toBe(true)
   })
 
-  it('hands queued input to the controller, answering control included', () => {
+  it('hands queued input to the controller, the control for a message of a Device included', () => {
     const { deps: given } = deps()
     const controller = { acquireControl: vi.fn(() => null), submit: vi.fn(), cancelDelivery: vi.fn(() => true) }
     const wired = deviceInputDeps(given, () => controller)
     wired.acquireControl('a1')
     wired.legacySubmit('a1', 'hi', 'd1')
     expect(wired.legacyCancel('d1')).toBe(true)
-    expect(controller.acquireControl).toHaveBeenCalledWith('a1', { forAnswer: true })
+    expect(controller.acquireControl).toHaveBeenCalledWith('a1', { duringTurn: true })
     expect(controller.submit).toHaveBeenCalledWith('a1', 'hi', 'd1')
     expect(controller.cancelDelivery).toHaveBeenCalledWith('d1')
   })
@@ -908,7 +943,7 @@ describe('the lamp\'s message to a working agent', () => {
 describe('createInput', () => {
   afterEach(() => vi.restoreAllMocks())
 
-  it('wires the two controllers to each other: a queued write takes the device lock, a device answer takes queue control', async () => {
+  it('wires the two controllers to each other: a queued write takes the device lock, a message of a Device takes queue control', async () => {
     const run = deps()
     const inputs = createInput(run.deps)
     const lockWrite = vi.spyOn(inputs.deviceInput, 'legacyWrite')
@@ -918,9 +953,96 @@ describe('createInput', () => {
     expect(await given(inputs.input).inject('a1', 'hello')).toBe(ok)
     expect(lockWrite).toHaveBeenCalledWith('a1', expect.any(Function))
     const release = given(inputs.deviceInput).acquireControl('a1') as (() => void) | null
-    expect(acquire).toHaveBeenCalledWith('a1', { forAnswer: true })
+    expect(acquire).toHaveBeenCalledWith('a1', { duringTurn: true })
     expect(release).toBeTypeOf('function')
     release!()
+  })
+
+  // Command Code's box is not read, so no Stop is kept for it: only the end of the stop's answers holds its Enter (#6058).
+  it('presses no Enter once Harness has answered as it stops, on an engine whose box is not read', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    const steps: string[] = []
+    const run = deps()
+    run.deps.terminal.captureTerminal = async () => '> \n'
+    run.deps.readScreen = (async () => ({ busy: false, waiting: false, messageHold: null, teamHold: null, pane: { draft: false, idle: true } })) as unknown as InputDeps['readScreen']
+    run.deps.terminal.submitTerminalAction = async (_id: string, text: string, options?: SubmitOptions) => {
+      if (!options!.allowed!()) return terminalActionNotStarted('revoked')
+      steps.push(`paste ${text}`)
+      options!.at!('pasted')
+      await new Promise((looked) => setTimeout(looked, 2 * ANSWER_WITHIN_MS))
+      const why = await options!.beforeEnter!()
+      if (why) return terminalEnterWithheld(why)
+      steps.push('Enter')
+      return ok
+    }
+    const inputs = createInput(run.deps), told: unknown[][] = []
+    inputs.submitAgent('cc', 'hello', undefined, (...said: unknown[]) => { told.push(said) })
+    await vi.advanceTimersByTimeAsync(0)
+    const answered = inputs.answerWaiting()
+    await vi.advanceTimersByTimeAsync(ANSWER_WITHIN_MS)
+    await answered
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(steps).toEqual(['paste hello'])
+    expect(told).toEqual([['withheld', messageStillWaitsText('commandcode')]])
+  })
+
+  describe('as Harness stops, by the core\'s own control and coordinator', () => {
+    const pane: TerminalRuntimeRef = { backend: 'tmux', paneId: '%1' }
+    const asked = '00000000-0000-4000-8000-000000000001'
+    beforeEach(() => { vi.useFakeTimers() })
+    afterEach(() => { vi.useRealTimers() })
+
+    /** Claude Code in a pane whose engine is asked for without end once [hangs]. */
+    const agent = () => {
+      const row = { agentId: 'a1', sessionId: 's1', active: true, engine: 'claude', runtimes: [pane], primaryRuntimeKey: terminalRouteKey(pane) } as RegisteredSession
+      const t = { hangs: false, screen: READY_PANE as string | null, held: false, writes: [] as string[] }
+      const backend = {
+        name: 'tmux', instanceId: 'tmux:default',
+        validate: async () => t.hangs ? new Promise(() => {}) : { state: 'alive' },
+        capture: async () => t.screen === null ? { state: 'failed', reason: 'timed out' } : { state: 'succeeded', value: t.screen },
+        submitText: async (_pane: TerminalRuntimeRef, text: string, options?: SubmitOptions) => {
+          t.writes.push(text)
+          options?.at?.('pasted')
+          return terminalEnterWithheld('screen_unreadable')
+        },
+        sendKey: async (_pane: TerminalRuntimeRef, key: string) => { t.writes.push(key); return ok },
+      } as unknown as TerminalBackend
+      const terminals = new TerminalBackendCoordinator([backend], ['tmux']), resolve = (id: string) => id === 'a1' || id === 's1' ? row : undefined
+      const run = deps({ resolve, byAgent: resolve, terminal: createTerminalControl({ resolve, terminals }) })
+      const inputs = createInput(run.deps)
+      return { t, run, terminals, inputs, stop: async () => {
+        const answered = inputs.answerWaiting()
+        await vi.advanceTimersByTimeAsync(ANSWER_WITHIN_MS)
+        await answered
+      }, told: () => vi.mocked(run.deps.clients.send).mock.calls.map(([frame]) => frame).filter(({ type }) => type === 'message_outcome').map(({ payload }) => (payload as { state: string }).state) }
+    }
+
+    it.each(['a person', 'a teammate'])('a message of %s, its pane leased and its engine being asked for: typed nowhere, and never in doubt', async (whose) => {
+      const { t, run, terminals, inputs, stop, told } = agent(), lease = terminals.acquireLease.bind(terminals)
+      vi.spyOn(terminals, 'acquireLease').mockImplementation(async (session) => { const got = await lease(session); t.hangs = true; return got })
+      if (whose === 'a person') inputs.messageRequest({ agentId: 'a1', content: 'hello', messageId: asked, engine: 'claude' })
+      else inputs.submitAgent('a1', 'hello', 'team:msg:1')
+      await vi.advanceTimersByTimeAsync(100)
+      expect(t.hangs).toBe(true)
+      await stop()
+      expect(t.writes).toEqual([])
+      expect(told()).toEqual(whose === 'a person' ? ['refused'] : [])
+      expect(run.deps.deliveries.settled).not.toHaveBeenCalledWith(expect.objectContaining({ state: 'unknown' }))
+    })
+
+    it('one whose Enter was held back, its pane being asked for again to press it: in the prompt, not in doubt', async () => {
+      const { t, inputs, stop, told } = agent()
+      inputs.messageRequest({ agentId: 'a1', content: 'hello', messageId: asked, engine: 'claude' })
+      await vi.advanceTimersByTimeAsync(100)
+      expect(t.writes).toEqual(['hello'])
+      t.screen = READY_PANE.replace('❯', '❯ hello')
+      t.hangs = true
+      await vi.advanceTimersByTimeAsync(5_000)
+      await stop()
+      expect(t.writes).toEqual(['hello'])
+      expect(told().at(-1)).toBe('in_prompt')
+    })
   })
 
   it('takes control of a pane only when both the queue and the terminal grant it, and gives both back', () => {
@@ -1036,6 +1158,63 @@ describe('createInput', () => {
     inputs.submitAgent('s1', 'hello', 'd1')
     const after = log.mock.calls.flat().filter((line) => String(line).includes(' recv · ')).length
     expect(after - before).toBe(257)
+  })
+})
+
+/** An agent whose row says Harness's words may be in its box, as a daemon finds it after a restart (#6058). */
+describe('a row marked with words in its box', () => {
+  const rule = '─'.repeat(60)
+  const box = (text: string) => ['● Done.', '', rule, `❯ ${text}`, rule, '  ? for shortcuts'].join('\n')
+  const marked = (over: Partial<InputDeps> = {}) => {
+    const processIdentity = { pid: 1, executable: '/fixture/claude', startMarker: 'one' }
+    const row = { ...agents.get('a1')!, processIdentity, wordsInBox: { process: processIdentity, at: 1 } } as RegisteredSession
+    const run = deps({ resolve: () => row, byAgent: () => row,
+      markWordsInBox: vi.fn((_id, mark) => { if (mark) row.wordsInBox = mark; else delete row.wordsInBox }), ...over })
+    row.wordsInBox!.at = Date.now() - 60_000
+    run.setPane(box('words from before'))
+    return { ...run, row, inputs: createInput(run.deps) }
+  }
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+
+  it('has its box read once as a turn begins, under the pane\'s write lock, and not again once it is empty', async () => {
+    const run = marked()
+    const lockWrite = vi.spyOn(run.inputs.deviceInput, 'legacyWrite')
+    run.setPane(box(''))
+    run.inputs.input.onTurnStarted('a1', 'words from before')
+    await pass(0)
+    expect(run.deps.terminal.captureTerminal).toHaveBeenCalledTimes(1)
+    expect(lockWrite.mock.calls.map(([id]) => id)).toEqual(['a1'])
+    expect(run.row).not.toHaveProperty('wordsInBox')
+    run.inputs.input.onTurnStarted('a1', 'the next turn')
+    await pass(0)
+    expect(run.deps.terminal.captureTerminal).toHaveBeenCalledTimes(1)
+    expect(lockWrite).toHaveBeenCalledTimes(1)
+    run.inputs.input.forget('a1')
+  })
+
+  it('makes the next message wait, its sender told why, until the box is empty', async () => {
+    const run = marked()
+    run.inputs.submitAgent('a1', 'the next ask')
+    await pass(3_000)
+    expect(run.deps.clients.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', payload: { message: messageBehindText('claude') } }))
+    expect(run.calls).toEqual([])
+    run.setPane(box(''))
+    await pass(2_000)
+    expect(run.calls).toEqual(['submit a1 the next ask'])
+    run.inputs.input.forget('a1')
+  })
+
+  it('that the registry no longer takes fails nothing: the message is typed, and the log names the failure', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const run = marked({ markWordsInBox: () => { throw new RegistryPersistenceUnavailable('registry is closing') } })
+    run.setPane(box(''))
+    run.inputs.submitAgent('a1', 'the next ask')
+    await pass(1_000)
+    expect(run.calls).toEqual(['submit a1 the next ask'])
+    expect(warn.mock.calls.flat().filter((line) => String(line).includes('RegistryPersistenceUnavailable'))).toHaveLength(1)
+    run.inputs.input.forget('a1')
   })
 })
 
@@ -1310,8 +1489,10 @@ describe('a person\'s message to a plain Terminal', () => {
       screen: '$ ls\nREADME.md\n$ ' as string | null,
       refused: false,
       writes: [] as string[],
-      /** Between the text and its Enter. */
+      /** While the text goes in, between it and its Enter, and while that goes in. */
+      inPaste: async () => {},
       pasted: async () => {},
+      entered: async () => {},
       pasting: null as TerminalActionResult | Error | null,
       enter: ok,
     }
@@ -1324,12 +1505,17 @@ describe('a person\'s message to a plain Terminal', () => {
         if (t.pasting instanceof Error) throw t.pasting
         if (t.pasting) return t.pasting
         if (options?.allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
+        options?.at?.('pasting')
         t.writes.push(`${runtime.paneId} ${text}`)
+        await t.inPaste()
+        options?.at?.('pasted')
         await t.pasted()
         const held = await options?.beforeEnter?.()
         if (held) return terminalEnterWithheld(held)
         if (options?.allowed?.() === false) return terminalEnterWithheld('terminal control revoked')
+        options?.at?.('entering')
         t.writes.push(`${runtime.paneId} Enter`)
+        await t.entered()
         return t.enter
       },
       typeLiteral: async () => { t.writes.push('literal'); return ok },
@@ -1613,6 +1799,110 @@ describe('a person\'s message to a plain Terminal', () => {
     expect(t.usage.mock.calls).toEqual([['taken'], ['taken'], ['runtime_gone'], ['held']])
   })
 
+  // #6058: whoever sent one that still waits hears what became of it, and nothing goes in after that.
+  describe('as Harness stops', () => {
+    const RESTARTED = 'Harness restarted before this message was sent. Send it again.'
+    const refused = (n = 1) => [outcome('refused', RESTARTED, n), error(RESTARTED)]
+    const now = () => vi.advanceTimersByTimeAsync(0)
+
+    it('two waiting for the pane are refused in turn, and never typed', async () => {
+      const t = terminal(), other = gate()
+      const writing = t.inputs.deviceInput.legacyWrite('sh', () => other.shut)
+      t.send('one', 1)
+      t.send('two', 2)
+      await t.inputs.answerWaiting()
+      expect(t.told()).toEqual([...refused(1), ...refused(2)])
+      other.open()
+      await writing
+      await minute()
+      expect(t.writes).toEqual([])
+      expect(t.told()).toHaveLength(4)
+      expect(t.usage.mock.calls).toEqual([['held'], ['held']])
+    })
+
+    it.each<[string, (moveGate: MoveGate) => Promise<void>]>([
+      ['its Terminal let go', (moveGate) => moveGate.release('sh')], ['its Terminal refused', (moveGate) => moveGate.refuse('sh')],
+    ])('one waiting while its Terminal changes host is refused, and nothing comes of it after, %s', async (_what, ends) => {
+      const moveGate = new MoveGate(), t = terminal({ moveGate })
+      moveGate.hold('sh')
+      t.send('ls')
+      await t.inputs.answerWaiting()
+      expect(t.told()).toEqual(refused())
+      await ends(moveGate)
+      await minute()
+      expect(t.writes).toEqual([])
+      expect(t.told()).toHaveLength(2)
+    })
+
+    it('one an app gave no id hears the words alone', async () => {
+      const t = terminal(), other = gate()
+      void t.inputs.deviceInput.legacyWrite('sh', () => other.shut)
+      t.inputs.messageRequest({ agentId: 'sh', content: 'ls', engine: 'terminal' })
+      await t.inputs.answerWaiting()
+      other.open()
+      await minute()
+      expect(t.writes).toEqual([])
+      expect(t.told()).toEqual([error(RESTARTED)])
+    })
+
+    it('one being typed is waited for and told sent, the one behind it refused at once', async () => {
+      const t = terminal(), typing = gate()
+      t.pasted = () => typing.shut
+      t.send('one', 1)
+      await now()
+      t.send('two', 2)
+      const answered = t.inputs.answerWaiting()
+      expect(t.told()).toEqual(refused(2))
+      typing.open()
+      await answered
+      expect(t.told()).toEqual([...refused(2), outcome('sent', undefined, 1)])
+      await minute()
+      expect(t.writes).toEqual(['%1 one', '%1 Enter'])
+      expect(t.told()).toHaveLength(3)
+    })
+
+    it.each<[string, 'inPaste' | 'pasted' | 'entered' | null, string[], string, string, string]>([
+      ['not pasted yet', null, [], 'refused', RESTARTED, 'held'],
+      ['being pasted', 'inPaste', ['%1 ls'], 'unknown', NOT_CONFIRMED, 'ambiguous'],
+      ['typed, its Enter not yet', 'pasted', ['%1 ls'], 'in_prompt', messageStillWaitsText('terminal'), 'withheld'],
+      ['its Enter going in', 'entered', ['%1 ls', '%1 Enter'], 'unknown', NOT_CONFIRMED, 'ambiguous'],
+    ])('one still on its way after 1 s (%s) is answered by how far it got, once, and nothing more goes in', async (how, at, writes, state, words, counted) => {
+      const t = terminal(), slow = gate()
+      if (at) t[at] = () => slow.shut
+      else vi.mocked(t.backend.paneState).mockImplementation(async () => { await slow.shut; return t.pane })
+      t.send('ls')
+      await now()
+      const answered = t.inputs.answerWaiting()
+      await vi.advanceTimersByTimeAsync(ANSWER_WITHIN_MS)
+      await answered
+      expect(t.told(), how).toEqual([outcome(state, words), error(words)])
+      slow.open()
+      await minute()
+      expect(t.writes).toEqual(writes)
+      expect(t.told()).toHaveLength(2)
+      expect(t.usage.mock.calls).toEqual([[counted]])
+    })
+
+    it('one that comes after is refused, and a copy of one already sent is told so', async () => {
+      const t = terminal()
+      t.send('ls', 1)
+      await now()
+      await t.inputs.answerWaiting()
+      t.send('ls', 1)
+      t.send('pwd', 2)
+      await minute()
+      expect(t.told()).toEqual([outcome('sent'), outcome('sent'), ...refused(2)])
+      expect(t.writes).toEqual(['%1 ls', '%1 Enter'])
+    })
+
+    it('the agents\' messages are answered by the same step, and none waiting takes no time', async () => {
+      const t = terminal(), agents = vi.spyOn(t.inputs.input, 'answerWaiting'), timers = vi.spyOn(globalThis, 'setTimeout')
+      await t.inputs.answerWaiting()
+      expect(agents).toHaveBeenCalledOnce()
+      expect(timers).not.toHaveBeenCalled()
+    })
+  })
+
   // Only the person's own message goes this way: everything else that writes to an agent finds no engine to write to.
   it.each<[string, (t: ReturnType<typeof terminal>) => unknown, (t: ReturnType<typeof terminal>) => void]>([
     ['a teammate\'s message', (t) => t.inputs.submitAgent('sh', 'ls', 'team:1'),
@@ -1768,7 +2058,7 @@ function afterEnter(shown: Array<string | null>, { idle = false, policy = ASKS, 
     return screens.read(session, capture)
   }
   const run = { submission, resolve, readScreen, terminal: terminal as unknown as InputDeps['terminal'] }
-  const left = new LeftInBox(run)
+  const left = new LeftInBox({ ...run, mark: () => {} })
   const write = messageWriter(run, left)
   /** Sends one message and gives a minute for anything that would still come after it: its answer, and when that came. */
   const send = async (message = 'the ask') => {
@@ -1946,7 +2236,7 @@ describe('the key an engine names after a message\'s Enter', () => {
       return ok
     })
     let endedAt = -2
-    const written = messageWriter(run.deps, new LeftInBox(run.deps))(id, 'the ask').then((result) => { endedAt = Date.now(); return result })
+    const written = messageWriter(run.deps, new LeftInBox({ ...run.deps, mark: () => {} }))(id, 'the ask').then((result) => { endedAt = Date.now(); return result })
     await vi.advanceTimersByTimeAsync(60_000)
     expect(await written).toBe(ok)
     expect(endedAt).toBe(enteredAt)

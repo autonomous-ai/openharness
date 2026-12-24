@@ -4944,7 +4944,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     return { mode }
   }
   // The core's calls failed to none when its link dropped: a transcript for a poll nobody holds would wait for nothing.
-  deps.onCoreGone?.(endHookCalls)
+  deps.onCoreGone?.(() => {
+    endHookCalls()
+    paneDelivery.coreLinked(false)
+  })
 
   /** That agent stopped on its account's quota (#5343): its Needs you row, in the dial's clock, rung within the notify
    *  limits with a dial attached. [card]: its turn's card is here, told next (Codex's, the row's source), and stands for
@@ -5193,7 +5196,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // their link to the core is up, and the lane's token is the core's: that first hold failed with TOKEN_UNAVAILABLE on the
   // real B, and nothing held it again (#5597). So each connection to the core holds it again.
   followHosts()
-  deps.onCoreConnected?.(() => part.call('dial', () => { if (!stopped) followHosts() }))
+  deps.onCoreConnected?.(() => {
+    paneDelivery.coreLinked(true)
+    part.call('dial', () => { if (!stopped) followHosts() })
+  })
   if (deps.cableDisabled) log('[cable] disabled (CABLE_DISABLE=true) — the serial port is left alone')
   else if (!listening) cable.start()
   else {
@@ -5907,10 +5913,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // The mod's poll, as the core checked and bounded it (core/deviceHookCalls.ts).
     inboxPoll: async (poll) => (inboxCalls ? inboxCalls.inboxPoll(poll) : { off: true }),
     inboxGone: (pollId) => inboxCalls?.inboxGone(pollId),
-    // The serial ports first: a port left held makes esptool fail in a way that reads like dead hardware.
+    // The dial's words first, then what is saved, and the serial ports near the end, never left held: that makes esptool fail
+    // in a way that reads like dead hardware.
     stop: async () => {
       // A cable still waiting on the listener never starts, and a stroke's answer landing from here on sends nothing.
       stopped = true
+      // The dial's words the core has not answered yet, while what tells the dial is still open (#6058).
+      await paneDelivery.settle()
       // A stop is not an ending: from here a listing source's emptied list ends no card (its
       // end would be logged now and again in the next start), and the file takes what was waiting and nothing after.
       part.call('notices', () => noticeFile.close())
@@ -5929,7 +5938,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // the timers below are cleared.
       await (await listening)?.close()
       for (const agentId of [...replies.keys()]) endReplies(agentId, false)   // no timer may fire into a stopped cable
-      // A press waiting on the core's delivery is told its agent did not answer, and no delivery is heard from here.
+      // A press still waiting on the core's delivery is told its agent did not answer, and no delivery is heard from here.
       paneDelivery.stop()
       for (const timer of timers) clearInterval(timer)
       for (const timer of [...endings.values(), ...leavings.values()]) clearTimeout(timer)

@@ -1120,8 +1120,8 @@ describe('SessionInputController', () => {
       expect(await controller.typeCommand('s1', command)).toBe('refused')
       controller.onTurnEnded('s1')
       expect(await controller.typeCommand('s1', command)).toBe('typed')
-      expect(inject.mock.calls).toEqual([['h1', 'Say hello']])
-      expect(injectCommand.mock.calls).toEqual([['h1', command]])
+      expect(inject).toHaveBeenCalledExactlyOnceWith('h1', 'Say hello', undefined, expect.any(Object))
+      expect(injectCommand).toHaveBeenCalledExactlyOnceWith('h1', command, expect.any(Function))
       controller.forget('s1')
     })
 
@@ -2957,7 +2957,7 @@ describe('a delivery sent while the agent works', () => {
 
   const held = (reason: string): TerminalActionResult => ({ state: 'failed', dispatch: 'not_started', reason })
 
-  function setup(engine: 'claude' | 'codex' | 'commandcode' | 'agy', overrides: Partial<ConstructorParameters<typeof SessionInputController>[0]> = {}) {
+  function setup(engine: 'claude' | 'codex' | 'commandcode' | 'opencode' | 'agy', overrides: Partial<ConstructorParameters<typeof SessionInputController>[0]> = {}) {
     const onDelivery = vi.fn(), onError = vi.fn(), sendKey = vi.fn(async () => true)
     const inject = vi.fn(async (_target: string, _text: string): Promise<boolean | TerminalActionResult> => true)
     const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
@@ -2978,7 +2978,7 @@ describe('a delivery sent while the agent works', () => {
       t.controller.setTurnOpen('s1', true)
       t.controller.submit('s1', 'from a builder', 'team:service:messages:A')
       await vi.advanceTimersByTimeAsync(1)
-      expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from a builder')
+      expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from a builder', undefined, expect.any(Object))
       expect(t.events('team:service:messages:A')).toEqual(['queued', 'delivered', 'unknown typed_mid_turn'])
       expect(log.mock.calls.some(([line]) => String(line).includes(' queued · '))).toBe(false)
       // Nothing awaits it: no Enter is pressed again while the turn runs, nor once it ends, and the turn's end
@@ -3133,8 +3133,59 @@ describe('a delivery sent while the agent works', () => {
     expect(t.inject).not.toHaveBeenCalled()
     t.controller.onTurnEnded('s1')
     await vi.advanceTimersByTimeAsync(1)
-    expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from a builder')
+    expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from a builder', undefined, expect.any(Object))
     t.controller.forget('s1')
+  })
+
+  // The message waits for the turn, and the turn for the answer: refused behind the message, neither ever moved (#6068).
+  describe.each(['commandcode', 'opencode'] as const)('%s asks something while messages wait for its turn', (engine) => {
+    const asking = () => {
+      vi.useFakeTimers()
+      const t = setup(engine)
+      t.controller.setTurnOpen('s1', true)
+      t.controller.submit('s1', 'first')
+      t.controller.submit('s1', 'second', 'team:service:messages:B')
+      return t
+    }
+
+    it('gives the answer the pane at once, and types nothing into the question', async () => {
+      const t = asking()
+      const release = t.controller.acquireControl('s1', { forAnswer: true })
+      expect(release).not.toBeNull()
+      t.controller.submit('s1', 'third')
+      await vi.advanceTimersByTimeAsync(3_001)
+      release!()
+      // The turn goes on, with another question in it say: still nothing.
+      await vi.advanceTimersByTimeAsync(3_001)
+      expect(t.inject).not.toHaveBeenCalled()
+      t.controller.onTurnEnded('s1')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'first', undefined, expect.any(Object))
+      t.controller.forget('s1')
+    })
+
+    it('types none while the answer goes in, the turn ending meanwhile, then each once and in order', async () => {
+      const t = asking()
+      const release = t.controller.acquireControl('s1', { forAnswer: true })!
+      t.controller.onTurnEnded('s1')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(t.inject).not.toHaveBeenCalled()
+      release()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(t.inject.mock.calls.map(([, text]) => text)).toEqual(['first'])
+      t.controller.onTurnStarted('s1', 'first')
+      t.controller.onTurnEnded('s1')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(t.inject.mock.calls.map(([, text]) => text)).toEqual(['first', 'second'])
+      t.controller.forget('s1')
+    })
+
+    it('still keeps everything that is no answer behind the messages', () => {
+      const t = asking()
+      expect(t.controller.acquireControl('s1')).toBeNull()
+      expect(t.controller.acquireControl('s1', { duringTurn: true })).toBeNull()
+      t.controller.forget('s1')
+    })
   })
 
   it('waits while a control is held, and goes once it is given back, the turn still running', async () => {
@@ -3148,7 +3199,7 @@ describe('a delivery sent while the agent works', () => {
     expect(t.inject).not.toHaveBeenCalled()
     release!()
     await vi.advanceTimersByTimeAsync(1)
-    expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from a builder')
+    expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from a builder', undefined, expect.any(Object))
     expect(t.events('team:service:messages:A')).toEqual(['queued', 'delivered', 'unknown typed_mid_turn'])
     t.controller.forget('s1')
   })
@@ -3170,7 +3221,7 @@ describe('a delivery sent while the agent works', () => {
     pressed(true)
     await vi.advanceTimersByTimeAsync(1_000)
     expect(keys).toEqual(['C-c'])
-    expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from a builder')
+    expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from a builder', undefined, expect.any(Object))
     t.controller.forget('s1')
   })
 
@@ -3332,7 +3383,7 @@ describe('a delivery never typed into a person\'s draft', () => {
     t.controller.setTurnOpen('s1', true)
     t.controller.submit('s1', 'from outside', 'orchestrator-1')
     await vi.waitFor(() => expect(t.events('orchestrator-1')).toEqual(['queued', 'delivered', 'unknown typed_mid_turn']))
-    expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from outside', true)
+    expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from outside', true, expect.any(Object))
     expect(t.run.sleeps).toEqual([])
     t.controller.forget('s1')
   })
@@ -3342,7 +3393,7 @@ describe('a delivery never typed into a person\'s draft', () => {
     t.controller.setTurnOpen('s1', true)
     t.controller.submit('s1', 'from the app')
     await vi.waitFor(() => expect(t.order).toEqual(['write from the app']))
-    expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from the app')
+    expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from the app', undefined, expect.any(Object))
     expect(t.run.sleeps).toEqual([])
     t.controller.forget('s1')
   })
@@ -5516,7 +5567,7 @@ describe('what became of a person\'s message, for its measurement', () => {
     controller.setTurnOpen('s1', true)
     controller.submit('s1', 'Note typed what is this?', undefined, receipt)
     await vi.advanceTimersByTimeAsync(1)
-    expect(inject).toHaveBeenCalledExactlyOnceWith('h1', 'Note typed what is this?')
+    expect(inject).toHaveBeenCalledExactlyOnceWith('h1', 'Note typed what is this?', undefined, expect.any(Object))
     await vi.advanceTimersByTimeAsync(120_000)
     expect(said).toEqual([])
     controller.onTurnEnded('s1')
@@ -6205,7 +6256,7 @@ describe('a message the app gave an id', () => {
       await pass(120_000)
       expect(ahead).toMatchObject(open ? { told: [['sent']], counted: ['started'] } : { told: [['cancelled']], counted: ['cancelled'] })
       expect(app).toMatchObject({ told: [['cancelled']], counted: ['cancelled'] })
-      expect(sendKey.mock.calls).toEqual([['h1', 'C-c']])
+      expect(sendKey.mock.calls).toEqual([['h1', 'C-c', expect.any(Function)]])
       expect(t.onError).not.toHaveBeenCalled()
       t.controller.forget('s1')
     })

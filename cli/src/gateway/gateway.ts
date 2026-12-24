@@ -272,7 +272,7 @@ export class RelayGateway implements GatewayPort {
     // No reconnect from here on, whatever the socket does while the channels below close.
     this.link.close()
     await this.terminalP2p.stop()
-    this.link.stop()
+    await this.link.stop()
   }
 
   /** The link went down: no device can be watching, and every remote client went with it. */

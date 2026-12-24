@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as nativeReads from 'node:fs/promises'
 import { join } from 'node:path'
@@ -1255,4 +1255,29 @@ it.each(Object.keys(causes).flatMap(cause => (causes[cause].engines ?? stopEngin
   await settled(t)
   const kept = engine === 'devin' ? 'store' : 'words', own = causes[cause][kept]?.[control]
   expect(t.held()).toBe(own === undefined ? unresolved[control][kept] : own ?? undefined)
+})
+
+// Codex names a resumed rollout by its real path while its restart follows an account's linked `sessions`: a turn that
+// ended between the restart's attach and the hook's was folded as history by the hook's, and never told (#6088). Under a
+// master the engine worker tails Claude Code and Codex (core/engines/liveSessions.ts), and it takes the same rule.
+it.each(['inline', 'worker'] as const)("%s: a turn that ended before the hook's attach, on the other spelling, is told live once (#6088)", async mode => {
+  const answer = (id: string) => JSON.stringify({ type: 'assistant', uuid: id, message: { role: 'assistant', content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn' } }) + '\n'
+  const t = setup(mode, prompt('first') + answer('a1'))
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  const alias = join(t.file, '..', 'alias')
+  symlinkSync(join(t.file, '..'), alias, win ? 'junction' : 'dir')
+  const restarted = join(alias, 'session.jsonl')
+  t.row.transcriptPath = restarted
+  expect(await t.attach.attachSession(t.row)).toBe(true)
+  appendFileSync(t.file, prompt('and now?') + answer('a2'))
+  // The registry took the hook's path for the same conversation: SessionStart attaches it again (agents/bind.ts).
+  t.row.transcriptPath = t.file
+  expect(await t.attach.attachSession(t.row, true)).toBe(true)
+  await t.watcher.pollSession(t.row.sessionId)
+  const live = t.emit.mock.calls.filter(([, , read]) => !read?.replay && !read?.resumed && !read?.over)
+    .flatMap(([, events]) => events as Array<{ type: string; payload: { userMessage?: string } }>)
+  expect(live.filter(event => event.type === 'turn_started').map(event => event.payload.userMessage)).toEqual(['and now?'])
+  expect(live.filter(event => event.type === 'turn_ended')).toHaveLength(1)
+  expect(userTurns(t)).toEqual(['and now?'])
+  expect([t.watcher.tails(t.row.sessionId, t.file), t.watcher.tails(t.row.sessionId, restarted)]).toEqual([true, true])
 })

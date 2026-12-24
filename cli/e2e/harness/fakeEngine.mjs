@@ -909,7 +909,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
   const codexRealRollout = (file) => {
     for (const top of ['sessions', 'archived_sessions']) {
       const folder = join(codexHome, top)
-      if (!file.startsWith(`${folder}/`)) continue
+      // By `within`, not a `/`: a Windows path is spelled with `\`.
+      if (!within(folder, file)) continue
       try { return lstatSync(folder).isSymbolicLink() ? join(realpathSync(folder), relative(folder, file)) : file } catch { return file }
     }
     return file

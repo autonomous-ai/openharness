@@ -47,6 +47,9 @@ const MAX_DELAY_MS = 30_000
 // a real connection.
 const STABLE_MS = MAX_DELAY_MS
 const QUEUE_MAX = 2_000
+/** How long a stop waits for what is queued to go out. Local writes take far less; a socket that takes nothing must not
+ *  hold the process's own stop, which has a moment for everything. */
+export const DRAIN_WITHIN_MS = 250
 
 export type OutboundEnvelope = Record<string, unknown>
 
@@ -119,6 +122,10 @@ export class UpstreamLink {
   /** The pending redial, kept so a stop cancels it rather than leaving the process waiting up to 30 s. */
   private redialTimer: NodeJS.Timeout | null = null
   private closed = false
+  /** The stop under way or done: a second one waits for the same end. */
+  private stopping: Promise<void> | null = null
+  /** Set while a stop waits for the queue: told once nothing more will go out. */
+  private drained: (() => void) | null = null
   private queue: QueueItem[] = []
   private draining = false
   private nextQueueId = 1
@@ -246,6 +253,9 @@ export class UpstreamLink {
       if (this.heartbeat) { this.heartbeat.stop(); this.heartbeat = null }
       if (this.appPing) { clearInterval(this.appPing); this.appPing = null }
       this.draining = false
+      // A stopped link says nothing more: the backend closes it when this machine's next link connects, and its
+      // "disconnected" would come after that one's "connected".
+      if (this.stopping) { this.drained?.(); return }
       this.events.gone()
       this.events.status(false)
       if (this.closed) return
@@ -326,11 +336,23 @@ export class UpstreamLink {
     if (this.redialTimer) { clearTimeout(this.redialTimer); this.redialTimer = null }
   }
 
-  stop(): void {
-    this.closed = true
-    this.cancelRedial()
+  /** Stop, once what is queued has gone out: the last answers before an update are behind other frames. With nothing
+   *  queued, or no open socket to send it on, the link closes before this returns. */
+  stop(): Promise<void> {
+    return this.stopping ??= this.drainAndClose()
+  }
+
+  private async drainAndClose(): Promise<void> {
+    this.close()
     if (this.heartbeat) this.heartbeat.stop()
     if (this.appPing) clearInterval(this.appPing)
+    if (this.isConnected() && this.queue.length) {
+      await new Promise<void>((resolve) => {
+        const giveUp = setTimeout(resolve, DRAIN_WITHIN_MS)
+        this.drained = () => { clearTimeout(giveUp); resolve() }
+      })
+    }
+    if (this.queue.length) console.warn(`[backend] link stopped; dropped ${this.queue.length} queued frame(s)`)
     try { this.ws?.close() } catch { /* ignore */ }
     this.ws = null
   }
@@ -406,11 +428,14 @@ export class UpstreamLink {
           this.draining = false
           console.error(`[backend] queued send failed (id=${item.id}, attempts=${item.attempts}):`, errorKind(err))
           try { ws.close() } catch { /* ignore */ }
+          this.drained?.()
           return
         }
         if (this.queue[0] === item) this.queue.shift()
         this.draining = false
         this.drainQueue()
+        // Nothing went out after it: the queue is empty, or the socket takes no more.
+        if (!this.draining) this.drained?.()
       })
     } catch (err) {
       item.attempts++
