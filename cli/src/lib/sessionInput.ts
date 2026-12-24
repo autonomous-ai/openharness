@@ -1600,9 +1600,13 @@ export class SessionInputController {
       // Ctrl-C put the waiting message back in the box: the person's, which no command is typed behind.
       if (key === stop.key) await this.leftRunning(id, session, stop, before, after, holdEnd)
       // The person's own among them, typed since the turn began, its Enter in and no turn of it recorded, is theirs: they are
-      // told it waits there (#6057). One a tool call took may have left a teammate's alone there: not known whose, nothing is
-      // said here, and the person's next message is told what holds it.
-      else if (tells && after.pane.draft && this.personsAhead(state)) this.deps.onError(id, messageStillWaitsText(session.engine))
+      // told it waits there (#6057), once its words show ([wordsBack]), as the Stop's result is not held for them. One a tool
+      // call took may have left a teammate's alone there: not known whose, nothing is said here, and the person's next
+      // message is told what holds it.
+      else if (tells && this.personsAhead(state)) {
+        void this.wordsBack(id, session, state, after, sends, holdEnd)
+          .then((back) => { if (back) this.deps.onError(id, messageStillWaitsText(session.engine)) })
+      }
       return result
     })()
     state.stopping = pressing
@@ -1683,6 +1687,21 @@ export class SessionInputController {
       if (screen && !stopGoesOn(stop, screen)) return screen
       if (!screen || this.now() >= deadline) throw new StopUnsure(this.now() < released ? stop.notStoppedText : undefined, this.now() >= released, true)
       await this.pause(STOP_REDRAW_MS)
+    }
+  }
+
+  /** Whether the words Ctrl-C put back show in the box. Codex may draw its turn ended a moment before them, so a first
+   *  read without them is read again until they show, within the Stop's own bound ([holdEnd], before the held messages
+   *  go on); not once a turn shows, or the person sends another message, or the agent goes. */
+  private async wordsBack(id: string, session: RegisteredSession, state: InputState, after: ScreenReading, sends: number | undefined,
+    holdEnd: number): Promise<boolean> {
+    for (let screen: ScreenReading | null = after; ;) {
+      if (!screen || screen.busy) return false
+      if (screen.pane.draft) return true
+      if (this.now() + STOP_REDRAW_MS >= holdEnd) return false
+      await this.pause(STOP_REDRAW_MS)
+      if (this.states.get(id) !== state || state.sends !== sends) return false
+      screen = await this.stopRead(session, holdEnd)
     }
   }
 
