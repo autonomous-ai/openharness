@@ -5323,6 +5323,53 @@ describe('a Codex account an earlier release made, at a start (#5900)', () => {
     await vi.waitFor(() => { expect(history()).toBeDefined() })
     expect(readFileSync(join(home, '.codex', ROLLOUT), 'utf8')).toBe('{"a":1}\n')
   })
+
+  /** A service whose core says its agents only once it takes requests, as the accounts process's does (#6140). */
+  const early = (connected: Promise<void>, reconnected: AccountsDeps['reconnected'] = () => {}, ...agents: AgentView[]): Service => {
+    let up = false
+    void connected.then(() => { up = true })
+    return started({
+      connected, reconnected, env: async () => ({ PATH: '', CODEX_HOME: join(home, '.codex') }),
+      rows: async () => {
+        if (!up) throw Object.assign(new Error('the core did not say its agents'), { code: 'AGENTS_UNREAD' })
+        return agents
+      },
+    })
+  }
+  const histories = (): string[] => logged.filter((line) => line.includes('[accounts] codex history'))
+
+  it('a core that takes requests only later: the move is made then, once, and nothing is asked of it before (#6140)', async () => {
+    const made = await earlier()
+    let connect = (): void => {}
+    early(new Promise((resolve) => { connect = resolve }), () => {}, codex('a1', made, false))
+    await vi.waitFor(() => { expect(logged).toContain('[accounts] setups wait for the core') })
+    expect([histories(), logged.filter((line) => line.includes('AGENTS_UNREAD'))]).toEqual([[], []])
+    connect()
+    await vi.waitFor(() => { expect(histories()).toHaveLength(1) })
+    expect(histories()[0]).toContain('moved 1')
+    expect(readFileSync(join(home, '.codex', ROLLOUT), 'utf8')).toBe('{"a":1}\n')
+  })
+
+  it('a core that goes as the move asks for its agents, and comes back: made then, once (#6140)', async () => {
+    const made = await earlier()
+    const listeners: (() => void)[] = []
+    let back = false
+    started({
+      reconnected: (listener) => { listeners.push(listener) }, env: async () => ({ PATH: '', CODEX_HOME: join(home, '.codex') }),
+      rows: async () => {
+        if (!back) throw Object.assign(new Error('the core did not say its agents'), { code: 'AGENTS_UNREAD' })
+        return [codex('a1', made, false)]
+      },
+    })
+    // Codex's history is left where it is, for the reason (codexHistory.ts).
+    await vi.waitFor(() => { expect(histories()).toHaveLength(1) })
+    expect(histories()[0]).toContain('AGENTS_UNREAD')
+    back = true
+    for (const listener of listeners) listener()
+    await vi.waitFor(() => { expect(histories()).toHaveLength(2) })
+    expect(histories()[1]).toContain('moved 1')
+    expect(readFileSync(join(home, '.codex', ROLLOUT), 'utf8')).toBe('{"a":1}\n')
+  })
 })
 
 describe('a part that fails', () => {
