@@ -102,6 +102,13 @@ describe('read-only engine screen workers', () => {
     for (const value of [undefined, null, 0, 1, 99]) expect(screenReading(asked(value)), String(value)).toBe(true)
     for (const value of [-1, 1.5, 100, '1', true]) expect(screenReading(asked(value)), String(value)).toBe(false)
   })
+  // How many requests wait, by the count on a permission's heading (#6172): none drawn is none sent.
+  it('accepts the count of what waits only as a small whole number from 2', () => {
+    const asked = (waiting: unknown) => ({ ...answer, messageHold: 'permission_open', question: { kind: 'question', permission: true, question: 'Approve Bash command: ls',
+      multi: false, rows: [{ number: '1', label: 'Yes', checked: false }], typeRow: null, waiting } })
+    for (const value of [undefined, 2, 99]) expect(screenReading(asked(value)), String(value)).toBe(true)
+    for (const value of [null, 0, 1, 2.5, 100, '2']) expect(screenReading(asked(value)), String(value)).toBe(false)
+  })
   it('accepts a dialog that waits on the person only as a known kind, drawn, held, and with no question (#5479)', () => {
     const account = screenFor('claude').inspect(CLAUDE_ACCOUNT_PROMPT)
     expect(screenReading(account)).toBe(true)

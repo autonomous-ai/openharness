@@ -369,14 +369,15 @@ describe('the count of the requests that wait', () => {
   }
 
   it.each([
-    ['the lead\'s', LEADS, 'Approve Bash command: touch main.txt', undefined],
-    ['a subagent\'s', FIRST, 'Approve Bash command · from the general-purpose agent: date >> ran.txt', null],
-    ['the second of two', SECOND, 'Approve Bash command · from the general-purpose agent: date >> ran.txt', null],
-    ['one of three', THREE, 'Approve Bash command · from the general-purpose agent: touch a.txt', null],
-  ])('is no word of the dialog, nor of whose it is: %s', (_whose, capture, question, place) => {
+    ['the lead\'s', LEADS, 'Approve Bash command: touch main.txt', undefined, 2],
+    ['a subagent\'s', FIRST, 'Approve Bash command · from the general-purpose agent: date >> ran.txt', null, 2],
+    ['the second of two', SECOND, 'Approve Bash command · from the general-purpose agent: date >> ran.txt', null, 2],
+    ['one of three', THREE, 'Approve Bash command · from the general-purpose agent: touch a.txt', null, 3],
+    ['with no count', withCount(LEADS), 'Approve Bash command: touch main.txt', undefined, undefined],
+  ])('is no word of the dialog, nor of whose it is: %s', (_whose, capture, question, place, waiting) => {
     const view = asked(capture)
     expect(view).toMatchObject({ question, whole: true })
-    expect(view.place).toBe(place)
+    expect([view.place, view.waiting]).toEqual([place, waiting])
     expect(view.dialog).not.toMatch(/\d of \d/)
     expect(screenReading(structuredClone(screen.inspect(capture)))).toBe(true)
   })

@@ -3134,6 +3134,35 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       t.watcher.stopAll()
     })
 
+    // The total may rise with a request that comes; when it falls, another may be drawn.
+    it.each([[['1 of 2', 'none']], [['1 of 3', '1 of 2']], [['none', '1 of 3', '1 of 2']]])('its total falls under a subagent\'s: a new id, and the first card\'s answer types nothing: %j', async (counts) => {
+      const state: State = { pane: counted(FIRST_OF_TWO, counts[0]), asking: FIRST, call: 'toolu_2' }
+      const t = daemon(state)
+      for (const count of counts.slice(0, -1)) {
+        state.pane = counted(FIRST_OF_TWO, count)
+        await t.polls(2)
+      }
+      expect(t.ids()).toHaveLength(1)
+      state.pane = counted(FIRST_OF_TWO, counts.at(-1)!)
+      expect(await t.answer(t.ids()[0], 'Yes')).toMatchObject({ ok: false, error: 'STALE_QUESTION' })
+      expect(t.apply).not.toHaveBeenCalled()
+      await t.polls(2)
+      expect(new Set(t.ids()).size).toBe(2)
+      expect(await t.answer(t.ids()[1], 'Yes')).toEqual({ ok: true })
+      t.watcher.stopAll()
+    })
+
+    it('its total falls under the lead\'s own, its asking the same: one alert, and the first card\'s Yes goes in', async () => {
+      const state: State = { pane: LEADS, asking: FIRST, call: 'toolu_2' }
+      const t = daemon(state)
+      await t.polls(2)
+      state.pane = counted(LEADS, 'none')
+      await t.polls(2)
+      expect(t.ids()).toHaveLength(1)
+      expect(await t.answer(t.ids()[0], 'Yes')).toEqual({ ok: true })
+      t.watcher.stopAll()
+    })
+
     it('the lead\'s own keeps its id over a restart, a count on it since', async () => {
       const before = daemon({ pane: counted(LEADS, 'none'), asking: FIRST, call: 'toolu_2' })
       await before.polls(2)
