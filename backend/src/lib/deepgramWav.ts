@@ -25,6 +25,19 @@ export function pickVoiceLang(value: unknown): string {
   return VOICE_WAV_LANGS.has(v) ? v : 'en'
 }
 
+export type DeepgramWavModel = 'nova-2' | 'nova-3'
+
+/**
+ * Model per language, and this is measured, not assumed. On a real 5s Vietnamese WAV, nova-3 with
+ * `language=vi` returns an EMPTY transcript — no error, confidence 0.0, correct duration in the
+ * metadata, just nothing. nova-2 transcribes the same file almost perfectly. nova-3 does handle `en`
+ * (verified on an English WAV), so it stays for English, where it is the better model.
+ * `language=multi` on nova-3 was also tried and came back as garbled cross-script noise.
+ */
+export function deepgramWavModel(lang: string): DeepgramWavModel {
+  return lang === 'vi' ? 'nova-2' : 'nova-3'
+}
+
 /** A Deepgram call that gave no answer. `code` is safe to log and act on: Deepgram's HTTP status, `timeout`, `network`,
  *  `response` (an answer that cannot be read) or `key` (none set). The message can hold Deepgram's own words. */
 export class DeepgramError extends Error {
@@ -83,12 +96,7 @@ async function refusalWords(res: Response): Promise<string> {
 export async function transcribeWavWithDeepgram(audio: Buffer, contentType: string, lang: string,
   timeoutMs = STT_TIMEOUT_MS): Promise<string> {
   if (!env.DEEPGRAM_API_KEY) throw new DeepgramError('key', 'DEEPGRAM_API_KEY not set')
-  // Model per language, and this is measured, not assumed. On a real 5s Vietnamese WAV, nova-3 with
-  // `language=vi` returns an EMPTY transcript — no error, confidence 0.0, correct duration in the
-  // metadata, just nothing. nova-2 transcribes the same file almost perfectly. nova-3 does handle `en`
-  // (verified on an English WAV), so it stays for English, where it is the better model.
-  // `language=multi` on nova-3 was also tried and came back as garbled cross-script noise.
-  const model = lang === 'vi' ? 'nova-2' : 'nova-3'
+  const model = deepgramWavModel(lang)
   const url = deepgramListenUrl({ model, language: lang, punctuate: true, smart_format: false })
   let res: Response
   let body: string

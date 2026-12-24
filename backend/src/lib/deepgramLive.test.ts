@@ -1,11 +1,12 @@
 // Deepgram's live socket, against a local stand-in (a `ws` server on a free port): what the backend sends it, what it
 // makes of its answers, and every bound on a peer it does not control.
+import { once } from 'node:events'
 import net from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FakeDeepgram, waiter } from './deepgramLive.test-support.js'
 import {
   FINALIZE_TIMEOUT_MS, KEEPALIVE_MS, LIVE_OPEN_TIMEOUT_MS, LIVE_SLOW_BYTES, RESULT_TEXT_MAX_BYTES,
-  openDeepgramLive, type LiveDone, type LiveHandlers, type LiveResult,
+  openDeepgramLive, type DeepgramLive, type LiveDone, type LiveHandlers, type LiveResult,
 } from './deepgramLive.js'
 
 type Call = { kind: 'open' } | { kind: 'result'; result: LiveResult } | { kind: 'done'; done: LiveDone }
@@ -43,9 +44,9 @@ afterEach(async () => {
   await fake.close()
 })
 
-async function opened(lang = 'en') {
+async function opened(lang = 'en', sr = 16000) {
   const rec = recorder()
-  const live = openDeepgramLive({ apiKey: KEY, lang, sr: 16000, url: fake.url }, rec.handlers)
+  const live = openDeepgramLive({ apiKey: KEY, lang, sr, url: fake.url }, rec.handlers)
   await rec.until('open')
   await fake.until(() => fake.peer !== undefined)
   return { rec, live }
@@ -184,6 +185,150 @@ describe('Deepgram live', () => {
     // The stand-in reads nothing, so once the kernel's buffers are full the rest waits in this process.
     for (let i = 0; i < 1024 && rec.of('failed').length === 0; i++) live.send(chunk)
     expect(rec.of('failed')).toEqual([{ kind: 'failed', code: 'UPSTREAM_SLOW', detail: expect.stringContaining(String(LIVE_SLOW_BYTES)) }])
+  })
+
+  describe('a stream Deepgram stops answering (#6077)', () => {
+    // The clock too: the rule reads how long ago the last answer and the last audio were.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'] })
+    })
+
+    const silent = [{ kind: 'failed', code: 'UPSTREAM_SLOW', detail: 'silent' }]
+    const audio = (ms: number, sr = 16_000) => Buffer.alloc((ms * sr * 2) / 1000)
+    /** Speech at its own pace: 100 ms of audio, then 100 ms of time. */
+    const speak = (live: DeepgramLive, ms: number) => {
+      for (let t = 0; t < ms; t += 100) { live.send(audio(100)); vi.advanceTimersByTime(100) }
+    }
+    /** Every frame the stand-in has sent is handled: the backend's pong comes after them. */
+    const handled = async () => {
+      const pong = once(fake.peer!, 'pong')
+      fake.peer!.ping()
+      await pong
+    }
+
+    it('ends 4 s after the first audio when nothing is ever answered, not before', async () => {
+      const { rec, live } = await opened()
+      speak(live, 3_900)
+      live.send(audio(100))
+      vi.advanceTimersByTime(99)
+      expect(rec.of('failed')).toEqual([])
+      vi.advanceTimersByTime(1)
+      expect(rec.of('failed')).toEqual(silent)
+      await fake.until(() => fake.closed)
+    })
+
+    it('ends 4 s after the last answer', async () => {
+      const { rec, live } = await opened()
+      speak(live, 3_000)
+      fake.results({ text: 'open a' })
+      await handled()
+      speak(live, 3_900)
+      live.send(audio(100))
+      vi.advanceTimersByTime(99)
+      expect(rec.of('failed')).toEqual([])
+      vi.advanceTimersByTime(1)
+      expect(rec.of('failed')).toEqual(silent)
+    })
+
+    it('goes on when audio held back by a stall comes in one burst and is answered', async () => {
+      const { rec, live } = await opened()
+      speak(live, 1_000)
+      vi.advanceTimersByTime(8_000)
+      live.send(audio(8_000))
+      vi.advanceTimersByTime(300)
+      expect(rec.of('failed')).toEqual([])
+      fake.results({ text: 'open a' })
+      await handled()
+      vi.advanceTimersByTime(60_000)
+      expect(rec.of('failed')).toEqual([])
+      expect(vi.getTimerCount()).toBe(0)
+      live.close()
+    })
+
+    it('ends 4 s after such a burst when it is not answered', async () => {
+      const { rec, live } = await opened()
+      speak(live, 1_000)
+      vi.advanceTimersByTime(8_000)
+      live.send(audio(8_000))
+      vi.advanceTimersByTime(3_999)
+      expect(rec.of('failed')).toEqual([])
+      vi.advanceTimersByTime(1)
+      expect(rec.of('failed')).toEqual(silent)
+    })
+
+    it('a stall that begins with 4 s already unanswered starts the wait again too, and one of 1 s does not', async () => {
+      const stalled = await opened()
+      stalled.live.send(audio(4_000))
+      vi.advanceTimersByTime(1_001)
+      stalled.live.send(audio(100))
+      vi.advanceTimersByTime(3_999)
+      expect(stalled.rec.of('failed')).toEqual([])
+      vi.advanceTimersByTime(1)
+      expect(stalled.rec.of('failed')).toEqual(silent)
+
+      const steady = await opened()
+      steady.live.send(audio(4_000))
+      vi.advanceTimersByTime(1_000)
+      steady.live.send(audio(100))
+      vi.advanceTimersByTime(3_000)
+      expect(steady.rec.of('failed')).toEqual(silent)
+    })
+
+    it('an answer with no text counts, and a frame that is no answer does not', async () => {
+      const { rec, live } = await opened()
+      for (let i = 0; i < 4; i++) {
+        speak(live, 3_000)
+        fake.results({ text: '' })
+        await handled()
+      }
+      expect(rec.of('failed')).toEqual([])
+      speak(live, 3_000)
+      fake.peer!.send(JSON.stringify({ type: 'Metadata', request_id: 'x' }))
+      await handled()
+      speak(live, 1_000)
+      expect(rec.of('failed')).toEqual(silent)
+    })
+
+    it('never ends for less than 4 s unanswered: the person has only stopped sending', async () => {
+      const { rec, live } = await opened()
+      live.send(audio(3_999))
+      vi.advanceTimersByTime(60_000)
+      expect(rec.of('failed')).toEqual([])
+      expect(vi.getTimerCount()).toBe(0)
+      live.close()
+    })
+
+    it('is off after finalize and after close, with no timer left', async () => {
+      const finalized = await opened()
+      finalized.live.send(audio(4_000))
+      expect(vi.getTimerCount()).toBe(1)
+      vi.advanceTimersByTime(3_000)
+      finalized.live.finalize()
+      // The finalize's own.
+      expect(vi.getTimerCount()).toBe(1)
+      vi.advanceTimersByTime(FINALIZE_TIMEOUT_MS)
+      expect(finalized.rec.calls.map((c) => c.kind)).toEqual(['open', 'done'])
+      await fake.until(() => fake.closed)
+      await vi.waitFor(() => expect(vi.getTimerCount()).toBe(0))
+
+      const closed = await opened()
+      closed.live.send(audio(4_000))
+      closed.live.close()
+      // `ws`'s own, for the other side's close.
+      expect(vi.getTimerCount()).toBe(1)
+      vi.advanceTimersByTime(60_000)
+      expect(closed.rec.calls).toEqual([{ kind: 'open' }])
+    })
+
+    it('counts the audio at its own sample rate', async () => {
+      const { rec, live } = await opened('en', 8_000)
+      live.send(audio(3_999, 8_000))
+      vi.advanceTimersByTime(900)
+      expect(vi.getTimerCount()).toBe(0)
+      live.send(audio(1, 8_000))
+      vi.advanceTimersByTime(3_100)
+      expect(rec.of('failed')).toEqual(silent)
+    })
   })
 
   it('cuts a result past 4 KB on a character boundary', async () => {
