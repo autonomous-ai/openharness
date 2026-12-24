@@ -2299,6 +2299,54 @@ void main() {
       expect(app.panes, ['m/a']);
     });
 
+    // The computer refuses what meets an open question, so one it took went before it.
+    for (final (what, sent) in [
+      ('sent', (_App app, String id) => app.hear(id, 'sent')),
+      ('no word yet', (_App app, String id) {}),
+    ]) {
+      _run('a question within its 2 s, $what: it waits all the same', (app) {
+        final id = app.send('fix the footer');
+        sent(app, id);
+        app.after(1000);
+        app.asking = true;
+        app.after(1100);
+        app.hear(id, 'sent');
+        waitsOn(app);
+        expect(app.kept, ['fix the footer']);
+        app.asking = false;
+        app.says('fix the footer');
+        expect(app.rows, isEmpty);
+        expect(app.kept, isEmpty);
+      });
+    }
+
+    _run('a question open as the phone comes back: it waits all the same', (
+      app,
+    ) {
+      app.hear(app.send('fix the footer'), 'sent');
+      app
+        ..asking = true
+        ..slept = const Duration(minutes: 5);
+      app.sent.reconnected('m', app.now);
+      app.read([]);
+      waitsOn(app);
+    });
+
+    _run('held by Harness, a question open, and the line lost: not back', (
+      app,
+    ) {
+      final id = app.send('fix the footer');
+      app.hear(id, 'waiting');
+      app.asking = true;
+      app.after(2100);
+      app.sent.reconnected('m', app.now);
+      app.read([]);
+      expect(app.sent.box('m', 'a'), '');
+      expect(app.kept, ['fix the footer']);
+      app.hear(id, 'sent');
+      waitsOn(app);
+    });
+
     _run('at work again by the answer: it waits on', (app) {
       queued(app);
       app.rest();
