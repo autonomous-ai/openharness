@@ -2620,6 +2620,8 @@ describe('a Codex with two background commands', () => {
   let agent: AgentView, spare: string, activity: string, service: Service
   /** What each restart was asked, how often Esc was pressed, and how many commands its screen counts. */
   let restarts: Json[], pressed: number, count: number
+  /** Runs as the core is asked for a look: one that throws is a look it can't give. */
+  let looking: () => void
   beforeEach(async () => {
     spare = join(harnessPath('codex-profiles', home), 'spare')
     mkdirSync(spare, { recursive: true })
@@ -2629,7 +2631,7 @@ describe('a Codex with two background commands', () => {
     }
     await linkCodexProfile(spare)
     people = { 'codex default': signedIn(X), spare: signedIn(Y) }
-    restarts = []; pressed = 0; count = 2; activity = 'idle'
+    restarts = []; pressed = 0; count = 2; activity = 'idle'; looking = () => {}
     agent = { agentId: 'one', engine: 'codex', sessionId: CODEX, codexHome: null, claudeHome: null, model: null, transcriptPath: join(home, '.codex', ROLLOUT),
       registeredAt: 1, active: true, frameEpoch: 'core:1' } as AgentView
     mkdirSync(dirname(agent.transcriptPath!), { recursive: true })
@@ -2638,7 +2640,7 @@ describe('a Codex with two background commands', () => {
   /** What the daemon answers, as the core does. */
   const answer = async (type: string, payload: Json): Promise<Json> => {
     switch (type) {
-      case 'agent_close': return activity === 'idle' ? { activity, backgroundCommands: null, background: { count } } : { activity }
+      case 'agent_close': looking(); return activity === 'idle' ? { activity, backgroundCommands: null, background: { count } } : { activity }
       case 'agent_keys': pressed++; activity = 'idle'; return { ok: true }
       case 'agent_restart':
         restarts.push(payload)
@@ -2716,6 +2718,20 @@ describe('a Codex with two background commands', () => {
     expect(await ask()).toMatchObject({ error: 'COMMANDS', commands: 2 })
     expect(await ask({ now: true })).toMatchObject({ state: 'done', account: 'Work' })
     expect(restarts).toEqual([expect.objectContaining({ home: spare, endBackground: 2 })])
+  })
+
+  // Nobody was told of a number, so --now is consent to none: the switch's own look, which works, finds two and holds it.
+  it('by its label with --now, where the core can\'t say how many run: it is held, with those the switch then finds (#6127)', async () => {
+    runs()
+    await service.ask('accounts_update', { engine: 'codex', action: 'rename', id: spareId(), name: 'Work' })
+    const looked: string[] = []
+    looking = () => {
+      looked.push(looked.length ? 'answered' : 'failed')
+      if (looked.length === 1) throw new Error('no answer')
+    }
+    expect(await service.ask('accounts_switch', { agentId: 'one', label: 'Work', by: 'tap', now: true }))
+      .toEqual({ error: 'COMMANDS', account: 'Work', from: 'System default', commands: 2 })
+    expect([looked, restarts]).toEqual([['failed', 'answered'], []])
   })
 
   // Its row says a Now stops its commands, with no number, and that is the consent: its screen counts them only after the turn.
