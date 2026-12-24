@@ -202,17 +202,44 @@ void main() {
         ('turn_started', <String, dynamic>{}),
         ('user_message', {'content': 'And now?'}),
       ]) {
-        test('is over at the next $type, live and in a saved page', () async {
-          final live = await opened([]);
-          hear(live, [start('a')]);
-          expect(tools(live)['a'], 'runs');
-          hear(live, [_event(type, payload)]);
-          expect(tools(live)['a'], 'over');
+        // A saved page holds each end that came: tools with none stand side by side there, and run.
+        final inPage = type == 'tool_start' ? 'runs' : 'over';
+        test(
+          'is over at the next $type, and in a saved page $inPage',
+          () async {
+            final live = await opened([]);
+            hear(live, [start('a')]);
+            expect(tools(live)['a'], 'runs');
+            hear(live, [_event(type, payload)]);
+            expect(tools(live)['a'], 'over');
 
-          final saved = await opened([start('a'), _event(type, payload)]);
-          expect(tools(saved)['a'], 'over');
-        });
+            final saved = await opened([start('a'), _event(type, payload)]);
+            expect(tools(saved)['a'], inPage);
+          },
+        );
       }
+
+      test(
+        'beside one that ended, runs until the conversation goes on',
+        () async {
+          final page = [start('a'), start('b'), end('b')];
+          for (final next in [
+            _event('text_delta', {'content': 'Built.'}),
+            _event('turn_ended', {}),
+            start('c'),
+          ]) {
+            final chat = await opened(page);
+            expect(tools(chat), {'a': 'runs', 'b': 'done'});
+            hear(chat, [next]);
+            expect(tools(chat)['a'], 'over', reason: '${next['type']}');
+          }
+          final saved = await opened([
+            ...page,
+            _event('text_delta', {'content': 'Built.'}),
+          ]);
+          expect(tools(saved), {'a': 'over', 'b': 'done'});
+        },
+      );
 
       test('runs on through what says nothing of it', () async {
         final chat = await opened([start('a'), _event('done', {})]);
@@ -230,28 +257,56 @@ void main() {
         expect(tools(chat), {'a': 'done', 'b': 'failed'});
       });
 
-      test('is over at the foot of an older page', () async {
-        final chat = ChatConversation(
-          read: (before) async => before == null
-              ? _page(
-                  [
-                    _event('text_delta', {'content': 'Built.'}),
-                  ],
-                  hasMore: true,
-                  cursor: 'c1',
-                )
-              : _page([start('a')]),
-        );
-        await chat.open();
-        await chat.loadOlder();
-        expect(tools(chat), {'a': 'over'});
-      });
+      test(
+        'is over at the foot of an older page, and those beside it',
+        () async {
+          final chat = ChatConversation(
+            read: (before) async => before == null
+                ? _page(
+                    [
+                      _event('text_delta', {'content': 'Built.'}),
+                    ],
+                    hasMore: true,
+                    cursor: 'c1',
+                  )
+                : _page([start('a'), start('b')]),
+          );
+          await chat.open();
+          await chat.loadOlder();
+          expect(tools(chat), {'a': 'over', 'b': 'over'});
+        },
+      );
 
       test('read again, stays over', () async {
         final chat = await opened([start('a')]);
         hear(chat, [_event('turn_ended', {})]);
         await chat.readNewest();
         expect(tools(chat), {'a': 'over'});
+      });
+
+      test('read again beside one that ended, runs as the page says', () async {
+        var page = <Map<String, dynamic>>[];
+        final chat = ChatConversation(read: (_) async => _page(page));
+        await chat.open();
+        hear(chat, [start('a'), start('b')]);
+        expect(tools(chat), {'a': 'over', 'b': 'runs'});
+        page = [start('a'), start('b'), end('b')];
+        await chat.readNewest();
+        expect(tools(chat), {'a': 'runs', 'b': 'done'});
+        hear(chat, [_event('turn_ended', {})]);
+        await chat.readNewest();
+        expect(tools(chat), {'a': 'over', 'b': 'done'});
+      });
+
+      test('read while two run, neither is ended by the turn before', () async {
+        final read = Completer<ChatHistoryPage>();
+        final chat = ChatConversation(read: (_) => read.future);
+        final opening = chat.open();
+        final asked = _event('user_message', {'content': 'build'});
+        hear(chat, [_event('turn_ended', {}), asked, start('a'), start('b')]);
+        read.complete(_page([asked, start('a'), start('b'), end('b')]));
+        await opening;
+        expect(tools(chat), {'a': 'runs', 'b': 'done'});
       });
 
       test('read while it runs, is not ended by the turn before it', () async {
