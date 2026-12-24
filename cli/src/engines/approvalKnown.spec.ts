@@ -905,6 +905,8 @@ describe('Claude Code: a permission at a phone\'s width', () => {
     it.each<[string, string[]]>([
       ['a name broken inside a word', [' Bash        \u00b7 from the reviews-of-every-s', ' command     ort agent']],
       ['a name broken inside a word, the rest on a third row', [' Bash        \u00b7 from the review', ' command     agent', '             agent']],
+      ['a name whose rest on a third row starts with a wide blank', [' Bash        \u00b7 from the review', ' command     agent', '             \u3000look agent']],
+      ['a name whose rest on a third row starts with a tab', [' Bash        \u00b7 from the review', ' command     agent', '             \tlook agent']],
       ['a name of two words', [' Bash        \u00b7 from the second', ' command     look agent']],
       ['a name with a no-break space', [' Bash        \u00b7 from the', ' command     second\u00a0look agent']],
       ['a workflow\'s, with no word `agent`', [' Bash        \u00b7 from the "small"', ' command     workflow']],
@@ -917,6 +919,7 @@ describe('Claude Code: a permission at a phone\'s width', () => {
       ['a count beside it', [' Bash        \u00b7 from the general-purpose   1 of 2', ' command     agent']],
       ['words of another agent', [' Bash        \u00b7 for the general-purpose', ' command     agent']],
       ['a kind in two columns with one blank between them', [' Edit \u00b7 from the general-purpose', ' file agent']],
+      ['a kind with a tab before its column', [' Bash\t       \u00b7 from the general-purpose', ' command     agent']],
       ['a kind with nothing under it, its column wider', [' Fetch   \u00b7 from the general-purpose', '         agent']],
     ])('is the computer\'s, and in doubt, as no recording draws it: %s', (_, rows) => {
       const view = read('claude', headed(...rows))
