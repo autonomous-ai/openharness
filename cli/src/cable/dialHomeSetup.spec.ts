@@ -1201,6 +1201,27 @@ describe('what the person removed stays removed, and Harness\'s own is kept curr
     expect(r.counted).toEqual([['codex', 'updated'], ['codex', 'set up']])
   })
 
+  it('an older dial skill that cannot be taken out is said once a run, by its name and code, never its path', () => {
+    const r = rig()
+    const skills = skillsAt(r.codexHome)
+    writeSkill(skills, 'codex')
+    oldSkillIn(skills)
+    // A folder that lets no file in it go.
+    chmodSync(join(skills, 'dial'), 0o500)
+    dialOnce(r.dataDir, { claude: [], codex: [skills] })
+
+    // Each pass brings the recorded folder current, and tries the older one again.
+    r.writer.started()
+    r.writer.started()
+    r.writer.attached()
+    chmodSync(join(skills, 'dial'), 0o700)
+
+    expect(r.lines).toEqual(['dial skill: old dial not removed (EACCES)'])
+    expect(hasSkill(r.codexHome)).toBe(true)
+    expect(existsSync(join(skills, 'dial', 'SKILL.md'))).toBe(true)
+    expect(readSetup(r.dataDir).homes.codex).toEqual([skills])
+  })
+
   it('a new home counts set up; one already holding Codex\'s text is recorded and counts nothing', () => {
     const r = rig()
     const holding = folder()
