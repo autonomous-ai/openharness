@@ -12537,6 +12537,26 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         })
       })
 
+      // Claude Code in another app rang and was killed with no session-end; the person resumes its session in h1, and the
+      // copy holds it only after h1's first turn began: that card is h1's now, its ring an earlier turn's.
+      it('a card its session rang before its turn moves to it, and that turn\'s end rings and its stop is looked at', async () => {
+        const made = early()
+        made.port.swarms(null)
+        await plugged([NEEDS], async () => {
+          const id = ring(made.listener, ASK, 's-h1')
+          await vi.advanceTimersByTimeAsync(1_000)
+          starts(made.port)
+          made.state.next = H1
+          await vi.advanceTimersByTimeAsync(1_000)
+          expect(rows()).toEqual([expect.objectContaining({ id, agentId: 'h1' })])
+          made.port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'summary', text: 'done', recap: 'Built.', tier: 'alert' } })
+          await vi.advanceTimersByTimeAsync(0)
+          expect(calls('summary').map(([agentId, , , tier]) => [agentId, tier])).toEqual([['h1', 'alert']])
+          expect(made.listener.nudge({ engine: 'claude', sessionId: 's-h1', ask: true, again: false }))
+            .toEqual({ nudge: true, cards: [expect.objectContaining({ id })] })
+        })
+      })
+
       // docs/product-measurement.md: as the devices held it when it was shown.
       it('it ends as the kind it was shown as', async () => {
         const made = early()
