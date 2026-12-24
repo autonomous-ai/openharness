@@ -29,22 +29,29 @@ class _Card {
   double get top =>
       tester.getTopLeft(find.text(chat.page.question!.question)).dy;
 
-  bool get chevron =>
-      find.byIcon(LucideIcons.chevronDown).evaluate().isNotEmpty;
+  final _chevron = find.byIcon(LucideIcons.chevronDown);
+  final _fade = find.byWidgetPredicate(
+    (widget) => switch (widget) {
+      DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient())) =>
+        true,
+      _ => false,
+    },
+  );
 
-  /// Its foot fades to the card's own ground.
-  bool get fades => find
-      .byWidgetPredicate(
-        (widget) => switch (widget) {
-          DecoratedBox(
-            decoration: BoxDecoration(gradient: LinearGradient(:final colors)),
-          ) =>
-            colors.last == AppPalette.cardBg,
-          _ => false,
-        },
-      )
-      .evaluate()
-      .isNotEmpty;
+  /// The strip at its foot that fades out, with the chevron on it, while something is below.
+  Rect? get strip =>
+      _fade.evaluate().isEmpty ? null : tester.getRect(_fade.first);
+
+  /// The card itself, as it is drawn.
+  BoxDecoration get drawn =>
+      tester
+              .widget<Container>(
+                find
+                    .ancestor(of: _view, matching: find.byType(Container))
+                    .first,
+              )
+              .decoration!
+          as BoxDecoration;
 
   /// A scrollbar's thumb is painted beside the words.
   bool get thumb {
@@ -61,27 +68,57 @@ class _Card {
     return (painted as Matcher).matches(tester.renderObject(bar.first), {});
   }
 
-  /// All of what says that there is more, or none of it.
+  /// All of what says that there is more, along its foot and in its own ground, or none of it.
   void isCut(bool cut) {
-    expect((chevron, fades), (cut, cut));
+    for (final each in [_chevron, _fade]) {
+      expect(each, cut ? findsOneWidget : findsNothing);
+    }
+    if (!cut) return;
+    final strip = this.strip!, chevron = tester.getRect(_chevron);
+    expect(strip.bottom, moreOrLessEquals(rect.bottom));
+    expect((strip.left, strip.right), (rect.left, rect.right));
+    expect(strip.height, inInclusiveRange(20, 48));
+    expect(strip.expandToInclude(chevron), strip);
+    expect(chevron.center.dx, moreOrLessEquals(strip.center.dx));
+    final fade =
+        (tester.widget<DecoratedBox>(_fade).decoration as BoxDecoration)
+                .gradient!
+            as LinearGradient;
+    final ground = AppTheme.palette.value.card;
+    expect(drawn.color, ground);
+    expect(fade.colors, [ground.withValues(alpha: 0), ground]);
+    expect(
+      (fade.begin, fade.end),
+      (Alignment.topCenter, Alignment.bottomCenter),
+    );
   }
+
+  Rect button(String answer) => tester.getRect(
+    find.ancestor(
+      of: find.text(answer),
+      matching: find.byWidgetPredicate((widget) => widget is ButtonStyleButton),
+    ),
+  );
+
+  /// Nothing of [answer] is under the strip.
+  bool isRead(String answer) =>
+      strip == null || button(answer).bottom <= strip!.top;
 
   Future<void> drag(double points) async {
     await tester.drag(_view, Offset(0, points));
     await frames(tester);
   }
 
-  /// Scrolls to [answer] and taps it once.
+  /// Scrolls to the end of [answer] and taps it once.
   Future<void> tapAnswer(String answer) async {
-    final row = find.text(answer);
-    for (var i = 0; i < 200; i++) {
-      final seen = tester.getRect(row).intersect(rect);
-      if (seen.height >= 12) {
+    for (var i = 0; i < 400; i++) {
+      final seen = button(answer).intersect(rect);
+      if (seen.height >= 12 && isRead(answer)) {
         await tester.tapAt(seen.center);
         await tester.pump();
         return;
       }
-      await drag(-rect.height / 2 - kDragSlopDefault);
+      await drag(-rect.height / 4 - kDragSlopDefault);
     }
     fail('"$answer" is never in sight');
   }
@@ -124,7 +161,7 @@ void main() {
   for (final brightness in Brightness.values) {
     testWidgets('a long command on a small phone with large text shows that it '
         'is cut, untouched, ${brightness.name}', (tester) async {
-      setBrightness(brightness);
+      setLook(brightness);
       final card = await _asked(
         tester,
         questionOf(_longCommand, ['Yes', "Yes, and don't ask again", 'No']),
@@ -135,6 +172,11 @@ void main() {
       // Long after a scrollbar that comes and goes would have gone.
       await tester.pump(const Duration(seconds: 5));
       card.isCut(true);
+      expect(
+        card.drawn.color!.computeLuminance() > .5,
+        brightness == Brightness.light,
+      );
+      expect(card.drawn.borderRadius, BorderRadius.circular(AppCard.radius));
       expect(card.thumb, isTrue);
       final room = tester.getRect(find.byKey(const ValueKey('box'))).top;
       expect(card.rect.height, lessThanOrEqualTo((room - titleRoom) / 2));
@@ -158,6 +200,170 @@ void main() {
       await card.chat.close();
     }, variant: phoneSystems);
   }
+
+  group('of a cut one, no tap presses an answer not read to its end:', () {
+    for (final (name, phone, scale) in [
+      ('small phone', smallestPhone, 1.0),
+      ('small phone, large text', smallestPhone, 2.0),
+      ('large phone', largePhone, 1.0),
+      ('large phone, large text', largePhone, 2.0),
+    ]) {
+      testWidgets(name, (tester) async {
+        final card = await _asked(
+          tester,
+          questionOf('Go on?'),
+          phone: phone,
+          textScale: scale,
+        );
+        final page = card.chat.page;
+        var asked = 0, cut = 0, near = 0;
+
+        /// Taps [at] of the card that asks to run [words] words; how far it went on.
+        Future<void> tap(int words, double Function(Rect card) at) async {
+          // Another each time, from its top.
+          final command = [
+            'Run ${++asked}',
+            for (var i = 0; i < words; i++) 'part$i',
+          ].join(' ');
+          page.change(() => page.question = questionOf(command));
+          await tester.pump();
+          await tester.pump();
+          final strip = card.strip;
+          if (strip == null) return;
+          cut++;
+          final top = card.top, foot = card.rect.bottom;
+          final below = tester.getRect(find.text('2. No')).bottom - foot;
+          final y = at(card.rect);
+          final read = [
+            for (final (number, answer) in [('1', '1. Yes'), ('2', '2. No')])
+              if (card.isRead(answer)) number,
+          ];
+          if (tester.getRect(find.text('1. Yes')).top < foot) near++;
+          await tester.tapAt(Offset(card.rect.left + 60, y));
+          await frames(tester);
+          final reason =
+              '$words words, tapped at ${y - strip.top} of the strip';
+          if (y >= strip.top) {
+            expect(page.pressed, isEmpty, reason: reason);
+            // On by most of its height, or to its end; and nothing goes by unread.
+            final went = top - card.top;
+            if (card.strip != null) {
+              expect(went, greaterThan(card.rect.height * .45), reason: reason);
+            } else {
+              expect(went, greaterThan(below - 1), reason: reason);
+            }
+            expect(
+              went,
+              lessThanOrEqualTo(card.rect.height - strip.height + .01),
+              reason: reason,
+            );
+          } else {
+            expect(read, containsAll(page.pressed), reason: reason);
+          }
+          page.pressed.clear();
+        }
+
+        for (var words = 1; words <= 60; words += 2) {
+          for (final up in [1.0, 13.0, 25.0, 35.0, 44.0, 56.0]) {
+            await tap(words, (card) => card.bottom - up);
+          }
+        }
+        expect(cut, greaterThan(50));
+        expect(near, greaterThan(0), reason: 'answers under the strip');
+        await card.chat.close();
+      });
+    }
+
+    testWidgets('one tapped beside its words shows the rest of it', (
+      tester,
+    ) async {
+      const long =
+          'Yes, and keep the header at its height on a small phone, then move '
+          'the rest of the page under it, a line at a time, and read it again';
+      final card = await _asked(
+        tester,
+        questionOf('Which way?', [long, 'No']),
+        phone: smallestPhone,
+        textScale: 1.5,
+      );
+      expect(card.isRead('1. $long'), isFalse);
+      final at = tester.getTopLeft(find.text('1. $long')) + const Offset(20, 8);
+      expect(at.dy, lessThan(card.strip!.top));
+      await tester.tapAt(at);
+      await frames(tester);
+      expect(card.chat.page.pressed, isEmpty);
+      await card.tapAnswer('1. $long');
+      expect(card.chat.page.pressed, ['1']);
+      await card.chat.close();
+    });
+
+    testWidgets('a drag that starts on the strip moves it', (tester) async {
+      final card = await _asked(tester, questionOf(_longCommand));
+      final top = card.top;
+      await tester.dragFrom(
+        card.strip!.center,
+        const Offset(0, -100 - kDragSlopDefault),
+      );
+      await tester.pump();
+      expect(card.top, lessThan(top - 90));
+      expect(card.chat.page.pressed, isEmpty);
+      await card.chat.close();
+    });
+
+    testWidgets('with motion off it goes on at once', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      final card = await _asked(tester, questionOf(_longCommand));
+      final top = card.top;
+      await tester.tapAt(card.strip!.center);
+      await tester.pump();
+      expect(card.top, lessThan(top - 200));
+      await card.chat.close();
+    });
+
+    testWidgets('a screen reader, which says it whole, presses it', (
+      tester,
+    ) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(accessibleNavigation: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      final semantics = tester.ensureSemantics();
+      final card = await _asked(
+        tester,
+        questionOf('Which way?', [for (var i = 0; i < 12; i++) 'Way $i']),
+      );
+      final hidden = [
+        for (var i = 0; i < 12; i++)
+          if (!card.isRead('${i + 1}. Way $i')) i,
+      ].first;
+      tester.semantics.tap(
+        find.semantics.byLabel('${hidden + 1}. Way $hidden'),
+      );
+      await tester.pump();
+      expect(card.chat.page.pressed, ['${hidden + 1}']);
+      semantics.dispose();
+      await card.chat.close();
+    });
+  });
+
+  testWidgets('a cut one takes the look the app is given', (tester) async {
+    setLook(Brightness.dark);
+    final card = await _asked(tester, questionOf(_longCommand));
+    await card.chat.up(300);
+    card.isCut(true);
+    setLook(Brightness.light);
+    await tester.pump();
+    card.isCut(true);
+    expect(card.drawn.color!.computeLuminance(), greaterThan(.5));
+    final down = find.descendant(of: toEnd, matching: find.byType(Material));
+    expect(tester.widget<Material>(down).color, card.drawn.color);
+    await card.chat.close();
+  });
 
   testWidgets('five long answers over the keyboard: cut at rest, each reached '
       'and tapped', (tester) async {

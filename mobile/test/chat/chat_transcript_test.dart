@@ -166,6 +166,46 @@ void main() {
       },
     );
 
+    for (final (what, before, after, held) in [
+      (
+        'words said anew after the rows that stayed',
+        ['Done.', 'b', 'x'],
+        ['b', 'x', 'c', 'Done.'],
+        [1, 2, null, null],
+      ),
+      (
+        'words said before and after them, of which the last were held',
+        ['a', 'b', 'Done.'],
+        ['Done.', 'a', 'b', 'Done.'],
+        [null, 0, 1, 2],
+      ),
+      (
+        'words said before and after them, of which the first were held',
+        ['Done.', 'b', 'x'],
+        ['Done.', 'b', 'x', 'c', 'Done.'],
+        [0, 1, 2, null, null],
+      ),
+    ]) {
+      test('read again, a new message is not taken for an old one: '
+          '$what', () async {
+        final pages = [before, after];
+        final conversation = ChatConversation(
+          read: (_) async => _page([
+            for (final text in pages.removeAt(0))
+              _event('text_delta', {'content': text}),
+          ]),
+        );
+        await conversation.open();
+        final was = [...conversation.items];
+        await conversation.readNewest();
+        expect(conversation.items.map((row) => row.text), after);
+        expect([
+          for (final row in conversation.items)
+            was.contains(row) ? was.indexOf(row) : null,
+        ], held);
+      });
+    }
+
     test('the page before the oldest is put above it', () async {
       final conversation = ChatConversation(
         read: (before) async => before == null

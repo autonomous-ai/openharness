@@ -9,6 +9,8 @@ import 'package:harness_mobile/chat/chat_transcript.dart';
 import '../phone_edge/edge_fixture.dart';
 import 'chat_fixture.dart';
 
+const _frame = Duration(milliseconds: 16);
+
 typedef _Change = FutureOr<void> Function(OpenChat chat);
 
 void _say(OpenChat chat, String text) =>
@@ -25,14 +27,7 @@ final _changes = <(String, {double below, _Change change})>[
   (
     'many rows at once',
     below: 0,
-    change: (chat) {
-      for (final event in chatRows(38, 'new')) {
-        chat.conversation.ingest(
-          event['type'] as String,
-          event['payload'] as Map<String, dynamic>,
-        );
-      }
-    },
+    change: (chat) => chat.hear(chatRows(38, 'new')),
   ),
   (
     'many tools at once, a line each',
@@ -80,6 +75,25 @@ final _changes = <(String, {double below, _Change change})>[
     change: (chat) => chat.conversation.readNewest(),
   ),
 ];
+
+/// Many rows that come while a reader is up: what they are, and how many.
+final _arrivals = <String, List<Map<String, dynamic>>>{
+  '100 tools': toolRows(100, 'new'),
+  '40 rows of every kind': [...chatRows(40, 'new'), answer('The newest')],
+};
+
+/// The chat is at its end, and so is the newest row.
+void _atNewest(OpenChat chat, String newest) {
+  expect(chat.offset, 0);
+  expect(chat.inSight, contains(newest));
+  expect(chat.inSight[newest], greaterThan(chat.end - 140));
+}
+
+void _motionOff(WidgetTester tester) {
+  tester.platformDispatcher.accessibilityFeaturesTestValue =
+      const FakeAccessibilityFeatures(disableAnimations: true);
+  addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+}
 
 void main() {
   group('scrolled up, the lines being read stand still:', () {
@@ -364,11 +378,268 @@ void main() {
     });
   });
 
+  group('↓ after many rows came goes to the newest:', () {
+    for (final points in [20.0, 60.0, 300.0, 1500.0, 5000.0]) {
+      for (final MapEntry(key: what, value: events) in _arrivals.entries) {
+        final newest = what == '100 tools' ? 'new99 make' : 'The newest';
+        testWidgets('$what, from $points', (tester) async {
+          final chat = await openChat(tester);
+          await chat.up(points);
+          chat.hear(events);
+          await frames(tester);
+          await tester.tap(toEnd);
+          await frames(tester, count: 6);
+          _atNewest(chat, newest);
+          expect(toEnd, findsNothing);
+          _say(chat, 'newer still');
+          await tester.pump();
+          _atNewest(chat, 'newer still');
+          await chat.close();
+        });
+      }
+
+      testWidgets('with motion off, from $points', (tester) async {
+        _motionOff(tester);
+        final chat = await openChat(tester);
+        await chat.up(points);
+        chat.hear(toolRows(100, 'new'));
+        await tester.pump();
+        await tester.tap(toEnd);
+        await tester.pump();
+        _atNewest(chat, 'new99 make');
+        await chat.close();
+      });
+
+      testWidgets('in a flick, from $points', (tester) async {
+        final chat = await openChat(tester);
+        await chat.up(points);
+        chat.hear(toolRows(100, 'new'));
+        await tester.pump();
+        await tester.fling(chat.list, const Offset(0, 120), 1800);
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.tap(toEnd);
+        await frames(tester);
+        _atNewest(chat, 'new99 make');
+        await chat.close();
+      }, variant: phoneSystems);
+
+      testWidgets('tapped twice, more coming on the way, from $points', (
+        tester,
+      ) async {
+        final chat = await openChat(
+          tester,
+          events: [...chatRows(203), answer('The last answer')],
+          streamsText: true,
+        );
+        await chat.up(points);
+        chat.hear(toolRows(100, 'new'));
+        await tester.pump();
+        await tester.tap(toEnd);
+        for (var i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          if (i == 2) await tester.tap(toEnd, warnIfMissed: false);
+          if (i == 4) chat.hear(toolRows(30, 'more'));
+          // An answer that grows by a screen, out of sight.
+          if (i == 5) _say(chat, 'Said');
+          if (i == 6) _say(chat, '\n\n${paragraphs('grown', 30)}');
+          if (i == 8) chat.hear(toolRows(30, 'last'));
+        }
+        await frames(tester);
+        _atNewest(chat, 'last29 make');
+        await chat.close();
+      });
+    }
+
+    testWidgets('and builds none of those between', (tester) async {
+      final chat = await openChat(tester);
+      await chat.up(1500);
+      chat.hear(toolRows(600, 'new'));
+      await tester.pump();
+      final built = <Key>{};
+      debugOnRebuildDirtyWidget = (element, _) {
+        if (element.widget.key case final ObjectKey row) built.add(row);
+      };
+      try {
+        await tester.tap(toEnd);
+        await frames(tester, count: 40, duration: _frame);
+      } finally {
+        debugOnRebuildDirtyWidget = null;
+      }
+      _atNewest(chat, 'new599 make');
+      expect(built.length, inInclusiveRange(1, 120));
+      await chat.close();
+    });
+
+    testWidgets('a finger on the way there stops it, and is followed no more', (
+      tester,
+    ) async {
+      final chat = await openChat(tester);
+      await chat.up(1500);
+      chat.hear(toolRows(100, 'new'));
+      await tester.pump();
+      await tester.tap(toEnd);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 48));
+      await tester.drag(chat.list, const Offset(0, 300));
+      await frames(tester);
+      expect(chat.offset, greaterThan(100));
+      final was = chat.lines;
+      _say(chat, 'newer still');
+      await tester.pump();
+      chat.still(was);
+      await chat.close();
+    });
+  });
+
+  group('the way down by hand, through many rows that came,', () {
+    /// From 3,000 up: how many times [move] has it take to the end, [came] having come while the reader was up, or there
+    /// from the start. Each frame shows lines, all of them going the same way.
+    Future<int> down(
+      WidgetTester tester,
+      List<Map<String, dynamic>> events, {
+      required bool came,
+      required Duration frame,
+      required Future<void> Function(OpenChat chat) move,
+    }) async {
+      final chat = await openChat(
+        tester,
+        events: [...chatRows(200), if (!came) ...events],
+      );
+      await chat.up(3000);
+      if (came) {
+        chat.hear(events);
+        await tester.pump();
+      } else {
+        // The same row in sight as when they came later.
+        while (!chat.inSight.keys.any((line) => line.startsWith('r'))) {
+          chat.position.jumpTo(chat.offset + 700);
+          await tester.pump();
+        }
+        await chat.up(chat.offset + 3000);
+      }
+      final newest = chat.conversation.items.last.text;
+      var moves = 0;
+      while (chat.inSight[newest] == null || chat.offset > 0) {
+        expect(++moves, lessThan(60), reason: 'the end is never reached');
+        var was = chat.lines;
+        await move(chat);
+        for (var i = 0; i < 400; i++) {
+          final now = chat.lines;
+          expect(tester.takeException(), isNull);
+          expect(chat.inSight, isNotEmpty, reason: 'a blank frame');
+          final went = [
+            for (final MapEntry(key: line, value: top) in now.entries)
+              if (was[line] case final before?) top - before,
+          ];
+          // At the end an iPhone's list comes back from past it, and an Android's stretches.
+          if (chat.offset > 0) {
+            expect(went, isNotEmpty, reason: 'every line jumped');
+            expect(went.first, lessThan(.01));
+            for (final each in went) {
+              expect(each, moreOrLessEquals(went.first, epsilon: .01));
+            }
+          }
+          if (!tester.binding.hasScheduledFrame) break;
+          was = now;
+          await tester.pump(frame);
+        }
+      }
+      await chat.close();
+      return moves;
+    }
+
+    for (final MapEntry(key: what, value: events) in _arrivals.entries) {
+      for (final ms in [16, 50]) {
+        testWidgets(
+          'is as long as if they had been there: $what, $ms ms a frame',
+          (tester) async {
+            // As fast as a flick gets.
+            Future<void> flick(OpenChat chat) =>
+                tester.fling(chat.list, const Offset(0, -300), 8000);
+            final frame = Duration(milliseconds: ms);
+            final there = await down(
+              tester,
+              events,
+              came: false,
+              frame: frame,
+              move: flick,
+            );
+            final came = await down(
+              tester,
+              events,
+              came: true,
+              frame: frame,
+              move: flick,
+            );
+            expect(came, lessThanOrEqualTo(there + 1));
+          },
+          variant: phoneSystems,
+        );
+      }
+    }
+
+    testWidgets('is as short for a screen reader', (tester) async {
+      Future<int> pages({required bool came}) => down(
+        tester,
+        toolRows(100, 'new'),
+        came: came,
+        frame: const Duration(milliseconds: 50),
+        move: (chat) async {
+          tester.semantics.scrollUp();
+          await tester.pump();
+        },
+      );
+      final semantics = tester.ensureSemantics();
+      expect(
+        await pages(came: true),
+        lessThanOrEqualTo(await pages(came: false) + 1),
+      );
+      semantics.dispose();
+    }, variant: phoneSystems);
+  });
+
+  testWidgets('a line selected and out of sight stays there as the keyboard '
+      'rises, though its row has moved', (tester) async {
+    final chat = await openChat(tester);
+    await chat.up(600);
+    // Low on the screen, where what is offered for it is out of a drag's way.
+    final words =
+        (chat.inSight.entries.toList()
+              ..retainWhere((line) => line.key.contains('.'))
+              ..sort((a, b) => a.value.compareTo(b.value)))
+            .last
+            .key;
+    await tester.longPressAt(
+      tester.getTopLeft(find.text(words, findRichText: true)) +
+          const Offset(30, 8),
+    );
+    await tester.pump();
+    await chat.up(3000);
+    _say(chat, 'new and short');
+    await tester.pump();
+    final selected = tester
+        .stateList<EditableTextState>(
+          find.byType(EditableText, skipOffstage: false),
+        )
+        .where((text) => !text.textEditingValue.selection.isCollapsed);
+    expect(selected.single.widget.focusNode.hasFocus, isTrue);
+    expect(chat.lines, isNot(contains(words)));
+
+    final was = chat.lines, end = chat.end;
+    for (var inset = 60.0; inset <= 340; inset += 40) {
+      await chat.keyboard(inset);
+      expect(tester.takeException(), isNull);
+      chat.still(was, by: chat.end - end);
+    }
+    await chat.close();
+  });
+
   group('↓', () {
     for (final brightness in Brightness.values) {
       testWidgets('shows away from the end, ${brightness.name}, and a tap goes '
           'there and follows', (tester) async {
-        setBrightness(brightness);
+        setLook(brightness);
         final chat = await openChat(tester, brightness: brightness);
         expect(toEnd, findsNothing);
         await chat.up(700);
@@ -410,11 +681,7 @@ void main() {
     });
 
     testWidgets('goes there at once with motion off', (tester) async {
-      tester.platformDispatcher.accessibilityFeaturesTestValue =
-          const FakeAccessibilityFeatures(disableAnimations: true);
-      addTearDown(
-        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
-      );
+      _motionOff(tester);
       final chat = await openChat(tester);
       await chat.up(3000);
       await tester.tap(toEnd);

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_transcript.dart';
 import 'package:harness_mobile/chat/chat_view.dart';
+import 'package:harness_mobile/shared/theme/app_theme.dart';
+import 'package:harness_mobile/shared/theme/color_palette.dart';
 import 'package:harness_mobile/terminal/question_pane.dart';
 
 import '../phone_edge/edge_fixture.dart';
@@ -37,6 +39,16 @@ List<Map<String, dynamic>> chatRows(int count, [String name = 'r']) => [
     },
 ];
 
+/// [count] tools run, a line each, named after [name].
+List<Map<String, dynamic>> toolRows(int count, String name) => [
+  for (var i = 0; i < count; i++)
+    chatEvent('tool_start', {
+      'id': '$name$i',
+      'tool': 'Read',
+      'input': {'command': '$name$i make'},
+    }),
+];
+
 /// [count] paragraphs of a line to several, each named after [name].
 String paragraphs(String name, int count) => [
   for (var i = 0; i < count; i++)
@@ -56,6 +68,16 @@ QuestionPaneView questionOf(String text, [List<String> answers = yesNo]) =>
     );
 
 const yesNo = ['Yes', 'No'];
+
+/// The app's look, light or dark: its palette too, which the chat's grounds come from.
+void setLook(Brightness brightness) {
+  setBrightness(brightness);
+  final before = AppTheme.palette.value;
+  AppTheme.palette.value = brightness == Brightness.light
+      ? HarnessPalette.paper
+      : HarnessPalette.graphite;
+  addTearDown(() => AppTheme.palette.value = before);
+}
 
 /// The first iPhone SE, the smallest phone there is.
 const Phone smallestPhone = (
@@ -142,17 +164,27 @@ class ChatGlass {
   double get offset => position.pixels;
   double get end => tester.getRect(list).bottom;
 
-  /// Each line's top on the glass, by its words: those a reader sees.
+  /// Each line's top on the glass, by its words: those a reader sees. One only kept alive has no place.
   Map<String, double> get lines => {
     for (final element in find.byType(EditableText).evaluate())
       if (element.widget case final EditableText line)
-        line.controller.text: tester.getTopLeft(find.byWidget(line)).dy,
+        if (_topOf(element) case final top when !top.isNaN)
+          line.controller.text: top,
     for (final element
         in find.descendant(of: list, matching: find.byType(Text)).evaluate())
-      if (element.widget case Text(:final data?) && final line)
-        if (data.contains(' make'))
-          data: tester.getTopLeft(find.byWidget(line)).dy,
+      if (element.widget case Text(:final data?))
+        if (data.contains(' make')) data: _topOf(element),
   };
+
+  double _topOf(Element line) =>
+      (line.renderObject! as RenderBox).localToGlobal(Offset.zero).dy;
+
+  /// Those of [lines] that are in sight, none of them under the list's edges.
+  Map<String, double> get inSight {
+    final glass = tester.getRect(list);
+    return lines
+      ..removeWhere((_, top) => top < glass.top || top > glass.bottom - 1);
+  }
 
   /// Every line of [was] between the list's top and [bottom] stands [by] from where it stood.
   void still(Map<String, double> was, {double by = 0, double? bottom}) {
@@ -209,6 +241,16 @@ class OpenChat extends ChatGlass {
   final ChatConversation conversation;
 
   ChatPageState get page => tester.state(find.byType(ChatPage));
+
+  /// [events] come live, at once.
+  void hear(List<Map<String, dynamic>> events) {
+    for (final event in events) {
+      conversation.ingest(
+        event['type'] as String,
+        event['payload'] as Map<String, dynamic>,
+      );
+    }
+  }
 
   Future<void> close() => tester.pumpWidget(const SizedBox());
 }
