@@ -42,6 +42,7 @@ import { isMenuKey, MENU_LINES, type MenuKey, type MenuOpt, picksPastLimitMenu }
 import { NeedsDial, needsFrames, questionRowId, QUOTA_ROW_ID, type NeedRow, type QuotaNew } from './needs.js'
 import { CLOCK_EVERY_MS, clockFrame } from './dialClock.js'
 import type { ReplyPin } from './notices.js'
+import type { DialRang } from './dialRangFile.js'
 import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
 import { NOTICE_CARD_ID } from '../lib/dialNotice.js'
 import type { RowKind } from './noticeFrames.js'
@@ -167,6 +168,8 @@ const ATTACH_READS_MS = 500
  *  welcome, where the count restarts (a Pro's keepalive hello comes every 15 s), and bounded all the same: an attach's
  *  restores alone are every agent's history. A gap older than this many summaries is past repair, as it was before. */
 const SUMMARY_SEQS = 256
+/** The rings a dial's next frame says it heard: more than one frame's worth of rows, as a frame comes every 5 s. */
+const RINGS_HEARD = 64
 /** A resync's `lost`: the lowest and highest seq the Pro or Max saw its gaps skip since its last resync. Anything but two
  *  whole seqs, first to last, is read as none, the answer an older firmware gets, which sends no `lost`. */
 function lostRange(value: unknown): [number, number] | undefined {
@@ -727,6 +730,9 @@ export interface CableHost {
   failedRows?(opts?: { needs?: boolean }): Array<{ agentId: string; text: string }>
   /** The Needs you rows, oldest first, read for a dial that says `needs` alone. Absent: no dial is sent any. */
   needRows?(): NeedRow[]
+  /** Which Harness pane request rang on which dial, kept over a restart of the devices (dial-rang.json, #6157). Absent:
+   *  nothing is kept, and a restart rings again. */
+  readonly rang?: DialRang
   /** The person cleared that row from a dial (docs/plans/2026-12-11-pro-needs-ignore-design.md): a card goes as
    *  `ignored`, and a wait or a pane question is hidden from every dial until its prompt is over. Nothing reaches its
    *  agent. True when this press cleared it, false when it was gone or cleared already. Absent: no dial is offered it. */
@@ -980,6 +986,9 @@ export class CableSession {
   private get plain(): DialPlainText { return this.plainText ??= new DialPlainText(this.dialLog.dir) }
   private timer: NodeJS.Timeout | null = null
   private greetedMac: string | null = null
+  /** The requests a ringing frame was written whole for, waiting for the dial's next frame to say it was heard (#6157):
+   *  a hello or a closed link in between says the dial lost it (a reboot, a pulled cable), and it is not kept. */
+  private ringsHeard: string[] = []
   /** This session has spoken with a real dial at least once. Never reset: a port that has been a dial
    *  can go quiet (a hung firmware, a reboot) without ever becoming somebody else's. */
   private everGreeted = false
@@ -1667,6 +1676,7 @@ export class CableSession {
     this.decoder.reset()
     this.greetedMac = null
     this.greetedFw = null
+    this.ringsHeard = []
     this.appFocusGeneration += 1
     this.drivingAppFocus = false
     this.expectedAppFocusEcho = ''
@@ -1724,6 +1734,7 @@ export class CableSession {
     this.link = null
     this.greetedMac = null
     this.greetedFw = null
+    this.ringsHeard = []
     this.appFocusGeneration += 1
     // The generation above ends a follow in flight before its focus, and nothing else would clear its mark: kept, the next
     // attach would read a follow still in flight and land nothing, leaving the dial on "Choose a pane" (syncAgentsNow).
@@ -1929,6 +1940,7 @@ export class CableSession {
       const said = str(key)
       return said === undefined ? 'no reason given' : codeOrLength(said)
     }
+    this.heard(msg.t === 'hello')
 
     switch (msg.t) {
       case 'hello': {
@@ -4251,7 +4263,16 @@ export class CableSession {
         this.picks, this.ages, this.rows20)
       if (!frame) return
       this.needsList = this.needsList % 999 + 1
-      for (const part of needsFrames(frame, this.needsList)) await this.send(part)
+      let whole = true
+      for (const part of needsFrames(frame, this.needsList)) whole = await this.send(part) && whole
+      if (!whole) return
+      // A pane request's row that rang is kept by its request's id, as its question frame is: no other row is.
+      const requests = new Map(this.questionInbox.open().map(({ id }) => [questionRowId(id), id]))
+      // NeedsDial.frame's items, each with its id and, when it rings, `ring`.
+      for (const item of frame.items as ReadonlyArray<{ id: string; ring?: true }>) {
+        const request = item.ring ? requests.get(item.id) : undefined
+        if (request !== undefined) this.ringWritten(request)
+      }
     })
   }
 
@@ -4290,14 +4311,33 @@ export class CableSession {
     const send = async (tier: Record<string, unknown>) => {
       if (this.isRow(id)) return
       const { name, machine } = this.whoIs(agentId)
-      await this.send({ t: 'question', agentId, name, machine, id, ...tier,
+      const sent = await this.send({ t: 'question', agentId, name, machine, id, ...tier,
         questions: [{ key: '', q: noticeSummary(words), options: [] }] })
+      if (sent && tier.tier !== 'list') this.ringWritten(id)
     }
     if (!inbox.told(agentId, id)) {
       if (inbox.ask(agentId, id)) await send({})
     } else if ((this.questionTier || (this.seqOn && !inbox.held(agentId, id))) && inbox.refile(agentId, id)) {
       await send(this.questionTier ? { tier: 'list' } : {})
     }
+  }
+
+  /** A ringing frame for request [id] was written whole: kept once the dial answers after it (heard). */
+  private ringWritten(id: string): void {
+    // Do not disturb or quiet hours, as the dial last reported them (its hello, or settings.state, which it also sends
+    // after a change on its glass): it held its sound back, so nothing rang.
+    if (this.greetedSettings?.muted || this.greetedSettings?.quiet || this.ringsHeard.includes(id)) return
+    this.ringsHeard.push(id)
+    if (this.ringsHeard.length > RINGS_HEARD) this.ringsHeard.shift()
+  }
+
+  /** The dial sent a frame: what rang before it was heard, unless it is a greeting, which says the dial lost it. */
+  private heard(greets: boolean): void {
+    if (this.ringsHeard.length === 0) return
+    const heard = this.ringsHeard
+    this.ringsHeard = []
+    if (greets || this.greetedMac === null) return
+    for (const id of heard) this.host.rang?.rang(this.greetedMac, id)
   }
 
   /** Whether a question is a Needs you row of this dial, in place of its frame and its drawer row: a card or a wait, on one

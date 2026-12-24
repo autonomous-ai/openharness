@@ -17650,17 +17650,18 @@ describe('a ring is kept once the dial answers after it (#6157)', () => {
     const NID = `${SHOWN_ONLY_PREFIX}n1`
     try {
       port.say(RANG_ROUND)
-      await session.question('h2', 'req-2', RANG_ASK)
-      await rung(port, 'req-2')
+      // Eight rung fill the drawer, so a ninth is given as a frame of its own.
+      for (let i = 0; i < 8; i++) await session.question(`q${i}`, `id${i}`, RANG_ASK)
+      await rung(port, 'id7')
       port.say(PONG)
-      expect(rang.rang.mock.calls).toEqual([[MAC_A, 'req-2']])
-      // Rang before the devices restarted (notices.ts): told, so a drawer gives it back as a row with no ring.
+      expect(rang.rang).toHaveBeenCalledTimes(8)
+      // Rang before the devices restarted (notices.ts): told, so past the drawer it goes back as a row with no ring.
       await session.hold('h1', NID, [{ key: 'notice', q: 'Tests pass.', options: ['In Terminal'] }])
       await session.replaceNotifications([])
       expect(questionsOf(port, NID)).toEqual([expect.objectContaining({ tier: 'list' })])
       await settle()
       port.say(PONG)
-      expect(rang.rang).toHaveBeenCalledTimes(1)
+      expect(rang.rang).toHaveBeenCalledTimes(8)
     } finally { await session.stop() }
   })
 
