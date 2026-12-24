@@ -108,11 +108,11 @@ stays as it is.
 | Word | It stands when | Desktop | Phone |
 | --- | --- | --- | --- |
 | **Done** | The last turn finished and the person has not seen it in that app yet. | Done (a tab's hint: `Done · unread`) | done |
-| **Needs you** | A question, a permission or an engine's own dialog, a sign-in among them, waits for the person. | Needs you | needs you |
+| **Needs you** | A question, a permission or an engine's own dialog, a sign-in among them, waits for the person; or the agent stopped at its usage limit, and no switch of account is planned or runs. | Needs you | needs you |
 | **Working** | A turn is open, and not only waiting for its commands. | Working | working |
 | **Background** | The turn is over and commands the agent started still run. | Background | background |
 | **Idle** | None of the others: a finished turn once it is seen. | Idle | no word |
-| **Failed** | The start failed, or the last turn ended in an error, until the next turn. | Failed | no word of its own |
+| **Failed** | The start failed, or the last turn ended in an error, until the next turn. A turn the person stopped did not fail. | Failed | failed (a turn's error) |
 | **Stopped** | The agent is stopped. | Stopped | stopped |
 | **Offline** | Its computer is offline or not connected. | Offline | the computer's word |
 

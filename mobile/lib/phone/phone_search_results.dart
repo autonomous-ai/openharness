@@ -775,6 +775,9 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     if (activity == PhoneActivity.working) {
       return (word: 'working', color: tty.green);
     }
+    if (entry.machine.failedTurnAgents.contains(entry.agent.id)) {
+      return (word: 'failed', color: tty.red);
+    }
     final unread = widget.notifier.agentNotices.unread.kindFor((
       machineId: entry.machineId,
       agentId: entry.agent.id,

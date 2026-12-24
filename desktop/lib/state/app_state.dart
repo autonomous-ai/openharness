@@ -23983,7 +23983,8 @@ class AppNotifier extends ChangeNotifier {
             // Activity belongs to the harness, even if its pane is currently
             // detached. The zoo counters below still count only our own work.
             if (agent != null && !isTerminalEngine(agent.engine)) {
-              if (failed) {
+              // A turn the person stopped did not fail (#6170).
+              if (failed && payload['aborted'] != true) {
                 machine.failedTurnAgents.add(agentId);
               } else {
                 machine.failedTurnAgents.remove(agentId);

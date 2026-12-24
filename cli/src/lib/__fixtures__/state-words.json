@@ -6,7 +6,7 @@
     { "state": "working", "desktop": "Working", "phone": "working" },
     { "state": "background", "desktop": "Background", "phone": "background" },
     { "state": "idle", "desktop": "Idle", "phone": "" },
-    { "state": "failed", "desktop": "Failed", "phone": null },
+    { "state": "failed", "desktop": "Failed", "phone": "failed" },
     { "state": "stopped", "desktop": "Stopped", "phone": "stopped" },
     { "state": "offline", "desktop": "Offline", "phone": null }
   ],

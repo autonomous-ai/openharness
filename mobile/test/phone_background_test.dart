@@ -517,6 +517,37 @@ void main() {
       await close(tester, rig);
     });
 
+    testWidgets('says failed after a turn that ended in an error, until the '
+        'next turn; a turn the person stopped is not failed (#6170)', (
+      tester,
+    ) async {
+      setPhone(tester, largePhone);
+      final rig = await signIn(tester);
+      await row(tester, rig);
+      await openFind(tester, rig);
+      await event(tester, rig, 'turn_started', {'agentId': 'a'});
+      await event(tester, rig, 'turn_ended', {'agentId': 'a', 'error': 'x'});
+      expect(ends('work-m', 'failed · 4m'), findsOneWidget);
+      // Over done: the turn's end did not go well, whatever it said.
+      rig.app.agentNotices.unread.mark((
+        machineId: 'm',
+        agentId: 'a',
+      ), NoticeKind.done);
+      await openFind(tester, rig);
+      expect(ends('work-m', 'failed · 4m'), findsOneWidget);
+      rig.app.agentNotices.seen((machineId: 'm', agentId: 'a'));
+
+      await event(tester, rig, 'turn_started', {'agentId': 'a'});
+      expect(ends('work-m', 'working · 4m'), findsOneWidget);
+      await event(tester, rig, 'turn_ended', {
+        'agentId': 'a',
+        'aborted': true,
+        'error': 'x',
+      });
+      expect(ends('work-m', '4m'), findsOneWidget);
+      await close(tester, rig);
+    });
+
     testWidgets('says working beside a command that runs along, and background '
         'for a turn that only waits', (tester) async {
       setPhone(tester, largePhone);
