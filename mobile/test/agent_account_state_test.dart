@@ -70,6 +70,7 @@ void main() {
       ('not_ready', SwitchWhy.notReady),
       ('paused', SwitchWhy.paused),
       ('home_unknown', SwitchWhy.homeUnknown),
+      ('login_expired', SwitchWhy.loginExpired),
     ]) {
       expect(_agent({'show': 'refused', 'why': said}).accountState!.why, why);
     }

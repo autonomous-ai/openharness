@@ -561,6 +561,25 @@ void main() {
     await page.close();
   });
 
+  // Its first turn there was refused as that login could not be renewed (#6030): the daemon lists the account signed out.
+  testWidgets(
+    "a switch whose login there no longer works says to sign in, and Sign in opens that computer's accounts",
+    (tester) async {
+      final page = _Page(tester);
+      await page.open({
+        ...choiceState,
+        'show': 'refused',
+        'why': 'login_expired',
+      });
+      expect(page.shown, 'Sign in to Work on studio | Sign in | Not now');
+      await page.tap('Sign in');
+      await frames(tester);
+      expect(find.byType(AccountsPage), findsOneWidget);
+      expect(page.sent, isEmpty);
+      await page.close();
+    },
+  );
+
   // Codex refused the conversation there (#5900): on that account it goes back, and back already, it goes nowhere.
   testWidgets('a Codex refusal offers Go back, and none once it is back', (
     tester,

@@ -152,6 +152,15 @@ export class LocalClient {
     (this.ws as unknown as { _socket?: { pause(): void } })._socket?.pause()
   }
 
+  /** Once the daemon has read every frame sent so far, whatever its requests still wait for: a pong comes in the order of
+   *  the frames, where a request's answer waits for the requests before it (backendSocket.ts `enqueueDown`). */
+  async allRead(): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      this.ws.once('pong', () => resolve())
+      this.ws.ping((error?: Error) => { if (error) reject(error) })
+    })
+  }
+
   close(): void {
     try { this.ws.close() } catch { /* already closed */ }
   }

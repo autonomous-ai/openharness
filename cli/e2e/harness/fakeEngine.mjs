@@ -23,7 +23,8 @@
 //     Interrupt before a stopped turn's turn_aborted; a question runs PreToolUse (AskUserQuestion, request_user_input)
 //     before its dialog; a permission runs PermissionRequest, Codex's before its dialog, Claude Code's beside it (and
 //     for AskUserQuestion's dialog too); Claude Code runs Elicitation before an MCP server's input dialog, Notification
-//     after a permission or input dialog waited 6 s, and SubagentStart and SubagentStop for its subagents. Codex runs no subagent hook: Harness installs none for it;
+//     after a permission or input dialog waited 6 s, and SubagentStart and SubagentStop for its subagents, with what still
+//     runs beside its lead in `background_tasks` on each Stop and SubagentStop (see `inBackground`). Codex runs no subagent hook: Harness installs none for it;
 //   - draws a composer, turns on bracketed paste, and treats Enter as submit; Codex shades its composer as 0.162 does on
 //     a dark pane, or not with `unshadedComposer` in its config, as in a pane that answers no background query;
 //   - writes its conversation to a transcript in the engine's real record shapes, so the daemon's
@@ -84,8 +85,8 @@
 // `safetyRecourse`),
 // `!queued` (Codex) queues a question under its working line as
 // 0.175.0 does (`request_user_input_async`, #5520) and works on until the test writes `queued.release`, `!queued two` two
-// in one call (see `QUEUED`), `!spawn [name] [helper|resume]` (Claude Code) starts a background subagent that runs past its lead's Stop
-// until the test writes `<name>.release` (see the directive), and `!spawn [name]` (Codex) one that ends in its lead's turn;
+// in one call (see `QUEUED`), `!spawn [name,name] [helper|resume|workflow|handback|killed]` (Claude Code) starts background subagents that run past their
+// lead's Stop, each until the test writes its `<name>.release` (see the directive), and `!spawn [name]` (Codex) one that ends in its lead's turn;
 // `model=<model>`, and in Codex `effort=<effort>`, after the name is what it is asked to run, `!exit` ends the process. A task `harness new` started it with is read for its directive below the line
 // it puts before the task (`[from …, the harness that started you. …]`), as an agent acts on its task, not on that line.
 // Everything else is echoed as the answer. Codex's `/model` is not a prompt: it opens 0.160's model
@@ -119,7 +120,7 @@
 // notes so in its hook log, as Codex 0.169 warns and loads none. `root` is the
 // test's throwaway root, the only place whose hooks it will run, and `hookLog` where it notes every hook
 // it ran. `withoutHooks` lists the hook events this release does not have, which it never runs (Codex 0.144.0:
-// `['Interrupt']`).
+// `['Interrupt']`). `withoutTaskList` (Claude Code) is a release that sends no `background_tasks` with its hooks.
 // `trustPrompt` makes it ask whether to trust a folder its own config has no answer for. Codex
 // refuses to resume a conversation it archived, as the real one does.
 //
@@ -1009,6 +1010,14 @@ export async function run(engine, config = {}, { native = false } = {}) {
   }
 
   /**
+   * What runs in the background, by id, in the shape Claude Code 2.1.357 lists it in `background_tasks` (measured
+   * 2026-12-23, #6054): on every Stop and SubagentStop, empty when nothing runs, and on no other event. A subagent is
+   * still in it at its own SubagentStop, and gone from the next Stop. A workflow is one entry, its agents are not named.
+   */
+  const inBackground = new Map()
+  const listsTasks = (event) => engine === 'claude' && !config.withoutTaskList && (event === 'Stop' || event === 'SubagentStop')
+
+  /**
    * The JSON an event hands its hooks on stdin, in each CLI's own shape: what notify.mjs reads (session,
    * transcript, folder, the event and its source, prompt or reason) and the rest of what the real CLIs
    * were recorded sending (Claude Code's prompt id and permission mode, Codex's turn id, model and
@@ -1022,6 +1031,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     ...(engine === 'codex' ? { model: current.model, permission_mode: permissionMode } : {}),
     // A Claude app session's Claude Code names the app's title for it, and any session the name the person gave it.
     ...(sessionTitle ? { session_title: sessionTitle } : {}),
+    ...(listsTasks(event) ? { background_tasks: [...inBackground.values()] } : {}),
     ...fields,
   })
   /**
@@ -1257,6 +1267,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
     }
     return [...rows, row]
   })
+  // The open turn's id, or null; declared before the composer, whose first draw reads it.
+  let open = null
+  /** Codex's working line, as 0.175.0 draws it; its spinner and seconds animate in the real one, and only the words count. */
+  const CODEX_WORKING = '\x1b[2m•\x1b[0m \x1b[2mWorking\x1b[0m \x1b[2m(1s • \x1b[0;1mesc\x1b[0;2m to interrupt)\x1b[0m'
   /** What the composer draws, row by row. */
   const composerLines = () => {
     if (bottom?.screen) return bottom.screen()
@@ -1270,7 +1284,9 @@ export async function run(engine, config = {}, { native = false } = {}) {
       return [rule, input, ...rest, rule, ...(popup ? popupRows(popup) : [bottom?.footer ?? (text ? '' : '  \x1b[2m? for shortcuts\x1b[0m')])]
     }
     // `!queued`: the working line and the queued block over the composer, or, with its view open, in the composer's place.
-    const block = queuedAsk ? queuedLines() : []
+    // Any other turn open: its working line over the composer, as Codex draws one while its turn goes on (0.175.0 and
+    // 0.180.0, engines/codex/__fixtures__/stop-working-*), which the app's Stop reads before its key (#6069).
+    const block = queuedAsk ? queuedLines() : open ? [CODEX_WORKING, ''] : []
     if (queuedAsk?.view) return block
     const input = bottom?.dim ? '\x1b[2m› Ask Codex to do anything\x1b[0m'
       : text ? `\x1b[1m›\x1b[0m ${first}` : '\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m'
@@ -1293,7 +1309,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     const { questions, waiting, answered, view } = queuedAsk
     const mac = process.platform === 'darwin'
     const left = mac ? '⇧←' : 'shift+←', right = mac ? '⇧→' : 'shift+→', skip = mac ? '⌃]' : 'ctrl+]'
-    const lines = ['\x1b[2m•\x1b[0m \x1b[2mWorking\x1b[0m \x1b[2m(1s • \x1b[0;1mesc\x1b[0;2m to interrupt)\x1b[0m', '']
+    const lines = [CODEX_WORKING, '']
     if (answered.length) {
       // Wrapped two columns in where the pane is narrower than the header, as the 80-column capture shows it.
       const [head, ...wrap] = wrapWords('Messages to be submitted after next tool call (press esc to interrupt and send immediately)', columns() - 2)
@@ -1373,7 +1389,6 @@ export async function run(engine, config = {}, { native = false } = {}) {
   if (!lazySessionStart) await runHooks('SessionStart', { source: resumed ? 'resume' : 'startup' })
 
   let turn = 0
-  let open = null
   // The limit this conversation met last (`!limit`, Claude Code), for `/rate-limit-options`.
   let limited = null
   // The conversation came to this process by a resume: what `refuse-organization` and `refuse-history` refuse the turns of.
@@ -2067,6 +2082,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
    */
   const subagentInput = (agentId, { type = 'general-purpose', stop = false } = {}) =>
     ({ agent_id: agentId, agent_type: type, ...(stop ? { stop_hook_active: false } : {}) })
+  /** A running subagent as `inBackground` lists it. */
+  const subagentTask = (id, description) => ({ id, type: 'subagent', status: 'running', description, agent_type: 'general-purpose' })
 
   // A permission asked for in a turn, answered: the command run (and written as the engine writes it)
   // or not. Returns what the turn says of it. `turnOf` is the turn that asked.
@@ -2311,6 +2328,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
     }
     turn++
     open = `turn-${turn}`
+    // Codex draws its working line as the turn starts.
+    if (engine === 'codex') draw()
     sayStatus('busy')
     const limit = /^!limit(?:\s+(\S+))?(?:\s+(\S+))?$/.exec(prompt.replace(START_HEADER, ''))
     if (limit || broughtHere && refusesTurns) {
@@ -2395,12 +2414,14 @@ export async function run(engine, config = {}, { native = false } = {}) {
       const name = directive[2] || 'scout'
       const id = `toolu_${turn}_bg`
       claude({ type: 'assistant', message: { id: `msg_${turn}_bg`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'Agent', input: { description: `Count for ${name}`, prompt: `Count the files for ${name}.`, run_in_background: true } }], stop_reason: 'tool_use' } })
+      inBackground.set('a0f1e2d3c4b5a6978', subagentTask('a0f1e2d3c4b5a6978', `Count for ${name}`))
       await runHooks('SubagentStart', subagentInput('a0f1e2d3c4b5a6978'))
       claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'Async agent launched successfully.\nagentId: a0f1e2d3c4b5a6978' }] }, toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'a0f1e2d3c4b5a6978' } })
       const edit = `toolu_${turn}_ed`
       claude({ type: 'assistant', message: { id: `msg_${turn}_ed`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id: edit, name: 'Bash', input: { command: 'true' } }], stop_reason: 'tool_use' } })
       claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: edit, content: 'ran true' }] } })
       await runHooks('SubagentStop', subagentInput('a0f1e2d3c4b5a6978', { stop: true }))
+      inBackground.delete('a0f1e2d3c4b5a6978')
       const notification = `<task-notification>\n<task-id>a0f1e2d3c4b5a6978</task-id>\n<tool-use-id>${id}</tool-use-id>\n<output-file>${join(cwd, '.tasks', 'a0f1e2d3c4b5a6978.output')}</output-file>\n<status>completed</status>\n<summary>Agent "Count for ${name}" finished</summary>\n<result>${name} found 3 files</result>\n</task-notification>`
       claude({ type: 'attachment', attachment: { type: 'queued_command', prompt: notification, commandMode: 'task-notification', origin: { kind: 'task-notification', producer: 'session-task' } } })
     }
@@ -2757,45 +2778,86 @@ export async function run(engine, config = {}, { native = false } = {}) {
       return
     }
     if (engine === 'claude' && directive?.[1] === 'spawn') {
-      // A background subagent that outlives its lead's turn (the Agent tool's `run_in_background`): its start, then the
-      // lead's answer and Stop while it runs. It ends once the test writes `<name>.release`: its SubagentStop, its
-      // `<task-notification>` handed to the idle lead as a user record (which opens no turn), and the lead's wrap-up
-      // and its Stop. The lead is idle meanwhile, as in Claude Code. A word after the name adds what else Claude Code
-      // sends while it runs (facts-claude §5): `helper`, one of its own forked agents ending, a SubagentStop with an
-      // empty agent_type and no start; `resume`, another subagent resumed and ending, a start with its own stop.
-      const { name, extra, model: askedModel } = spawnOf(directive[2])
+      // Background subagents that outlive their lead's turn (the Agent tool's `run_in_background`): each one's start, then
+      // the lead's answer and Stop while they run. Each ends once the test writes its `<name>.release`: its SubagentStop,
+      // its `<task-notification>` handed to the idle lead as a user record (which opens no turn), and the lead's wrap-up and its Stop. The lead is idle meanwhile, as in Claude Code.
+      // A word after the names adds what else Claude Code sends while they run (facts-claude §5): `helper`, one of its
+      // own forked agents ending, a SubagentStop with an empty agent_type and no start; `resume`, another subagent
+      // resumed and ending, a start with its own stop. `workflow` starts a workflow whose one agent this is: the list
+      // names the workflow alone, and it outlives its agent's stop. `handback` hands each
+      // report to the lead as 2.1.357 does: a prompt of its own (its UserPromptSubmit, and a record that opens a turn),
+      // answered, with the notice written after that turn's Stop. `killed` has the lead stop it with TaskStop, in the
+      // turn that started it, once the release is written: no SubagentStop comes, and its notice (`killed`) is handed
+      // over after that turn's Stop, once the test writes `<name>.notice`.
+      const { name: names, extra, model: askedModel } = spawnOf(directive[2])
       const agentOf = () => randomUUID().replaceAll('-', '').slice(0, 17)
-      const agentId = agentOf()
       const lead = turn
-      const id = `toolu_${lead}_sp`
-      const description = `Count for ${name}`
-      if (keepsAccounts) {
-        const asks = { isSidechain: true, agentId, sessionId, cwd, version, timestamp: now() }
-        const definition = definitionOf(ownHome, name)
-        keepSubagent(transcript, agentId, [
-          { ...asks, type: 'user', uuid: randomUUID(), message: { role: 'user', content: `Count the files for ${name}.` } },
-          { ...asks, type: 'assistant', uuid: randomUUID(), message: { role: 'assistant', model: askedModel ?? definition?.model ?? claudeModel, content: [{ type: 'text', text: 'Counting.' }], stop_reason: 'end_turn' } },
-        ], { agentType: definition ? name : 'general-purpose', description, ...(askedModel ? { model: askedModel } : {}) })
+      const type = extra === 'workflow' ? 'workflow-subagent' : 'general-purpose'
+      const spawned = names.split(',').map((name, at) => {
+        const agentId = agentOf()
+        return { name, agentId, taskId: extra === 'workflow' ? agentOf() : agentId, key: `${lead}_sp${at || ''}`, description: `Count for ${name}` }
+      })
+      for (const { name, agentId, taskId, key, description } of spawned) {
+        const id = `toolu_${key}`
+        if (keepsAccounts) {
+          const asks = { isSidechain: true, agentId, sessionId, cwd, version, timestamp: now() }
+          const definition = definitionOf(ownHome, name)
+          keepSubagent(transcript, agentId, [
+            { ...asks, type: 'user', uuid: randomUUID(), message: { role: 'user', content: `Count the files for ${name}.` } },
+            { ...asks, type: 'assistant', uuid: randomUUID(), message: { role: 'assistant', model: askedModel ?? definition?.model ?? claudeModel, content: [{ type: 'text', text: 'Counting.' }], stop_reason: 'end_turn' } },
+          ], { agentType: definition ? name : 'general-purpose', description, ...(askedModel ? { model: askedModel } : {}) })
+        }
+        const call = extra === 'workflow' ? { name: 'Workflow', input: { name } }
+          : { name: 'Agent', input: { description, prompt: `Count the files for ${name}.`, run_in_background: true } }
+        claude({ type: 'assistant', message: { id: `msg_${key}`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, ...call }], stop_reason: 'tool_use' } })
+        inBackground.set(taskId, extra === 'workflow' ? { id: taskId, type: 'workflow', status: 'running', description, name } : subagentTask(taskId, description))
+        await runHooks('SubagentStart', subagentInput(agentId, { type }))
+        if (extra === 'workflow') claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `Workflow launched in background. Task ID: ${taskId}` }] } })
+        else claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `Async agent launched successfully.\nagentId: ${agentId}` }] }, toolUseResult: { isAsync: true, status: 'async_launched', agentId } })
       }
-      claude({ type: 'assistant', message: { id: `msg_${lead}_sp`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'Agent', input: { description, prompt: `Count the files for ${name}.`, run_in_background: true } }], stop_reason: 'tool_use' } })
-      await runHooks('SubagentStart', subagentInput(agentId))
-      claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `Async agent launched successfully.\nagentId: ${agentId}` }] }, toolUseResult: { isAsync: true, status: 'async_launched', agentId } })
-      await finish(`started ${name} in the background`)
-      void (async () => {
+      const handOver = async ({ name, taskId, key, description }, wrapUp) => {
+        const killed = extra === 'killed'
+        const notice = `<task-notification>\n<task-id>${taskId}</task-id>\n<tool-use-id>toolu_${key}</tool-use-id>\n<status>${killed ? 'killed' : 'completed'}</status>\n<summary>Agent "${description}" ${killed ? 'was stopped by Claude' : 'finished'}</summary>${killed ? '' : `\n<result>${name} found 3 files</result>`}\n</task-notification>`
+        const report = extra === 'handback' ? `Another Claude session sent a message:\n<agent-message from="${taskId}">\n[Subagent hand-back] The report follows:\n  ${name} found 3 files\n</agent-message>` : notice
+        if (extra === 'handback' || killed) await runHooks('UserPromptSubmit', { prompt_id: randomUUID(), permission_mode: permissionMode, prompt: report })
+        claude({ type: 'user', ...(extra === 'handback' ? { isMeta: true, promptSource: 'system', origin: { kind: 'peer', from: taskId, handback: true } } : {}), message: { role: 'user', content: report } })
+        claude({ type: 'assistant', message: { id: `msg_${key}_end`, role: 'assistant', model: claudeModel, content: [{ type: 'text', text: wrapUp }], stop_reason: 'end_turn' } })
+        say(`\r\n${wrapUp}\r\n\r\n`)
+        await runHooks('Stop', { stop_hook_active: false })
+        if (extra === 'handback') claude({ type: 'user', promptSource: 'system', origin: { kind: 'task-notification' }, message: { role: 'user', content: notice } })
+      }
+      if (extra === 'killed') {
+        for (const { name, taskId, key } of spawned) {
+          await released(join(config.root, `${name}.release`))
+          const id = `toolu_${key}_kill`
+          claude({ type: 'assistant', message: { id: `msg_${key}_kill`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'TaskStop', input: { task_id: taskId } }], stop_reason: 'tool_use' } })
+          inBackground.delete(taskId)
+          claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `Successfully stopped task: ${taskId}` }] } })
+        }
+        await finish(`stopped ${names}`)
+        void (async () => {
+          for (const task of spawned) {
+            await released(join(config.root, `${task.name}.notice`))
+            await handOver(task, `${task.name} was stopped`)
+          }
+        })()
+        return
+      }
+      await finish(`started ${names} in the background`)
+      for (const task of spawned) void (async () => {
+        const { name, agentId, taskId, description } = task
         if (extra === 'helper') await runHooks('SubagentStop', subagentInput(agentOf(), { type: '', stop: true }))
         if (extra === 'resume') {
           const resumed = agentOf()
+          inBackground.set(resumed, subagentTask(resumed, description))
           await runHooks('SubagentStart', subagentInput(resumed))
           await runHooks('SubagentStop', subagentInput(resumed, { stop: true }))
+          inBackground.delete(resumed)
         }
         await released(join(config.root, `${name}.release`))
-        await runHooks('SubagentStop', subagentInput(agentId, { stop: true }))
-        const notification = `<task-notification>\n<task-id>${agentId}</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n<summary>Agent "Count for ${name}" finished</summary>\n<result>${name} found 3 files</result>\n</task-notification>`
-        claude({ type: 'user', message: { role: 'user', content: notification } })
-        const wrapUp = `${name} found 3 files`
-        claude({ type: 'assistant', message: { id: `msg_${lead}_sp2`, role: 'assistant', model: claudeModel, content: [{ type: 'text', text: wrapUp }], stop_reason: 'end_turn' } })
-        say(`\r\n${wrapUp}\r\n\r\n`)
-        await runHooks('Stop', { stop_hook_active: false })
+        await runHooks('SubagentStop', subagentInput(agentId, { type, stop: true }))
+        inBackground.delete(taskId)
+        await handOver(task, `${name} found 3 files`)
       })()
       return
     }

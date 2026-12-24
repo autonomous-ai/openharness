@@ -337,6 +337,9 @@ describe('the two routes into one box', () => {
   }
   const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
   beforeEach(() => { vi.useFakeTimers() })
+  // Codex's Stop presses nothing on a box no turn reads: the words stay there, unsent, and an idle Codex is not quit (#6069).
+  const stopping = ['claude', 'codex'] as const
+  const stopKeys = { claude: ['C-c'], codex: [] }
   afterEach(() => { vi.useRealTimers() })
 
   it('a person\'s message left there is sent before the dial\'s, each alone', async () => {
@@ -387,15 +390,16 @@ describe('the two routes into one box', () => {
     r.input.forget('a1'); r.deviceInput.forget('a1')
   })
 
-  it.each([false, true])('a Stop while the dial\'s is being typed sends nothing afterwards (screen read: %s)', async (readable) => {
-    const r = build()
+  it.each(stopping.flatMap((engine) => [false, true].map((readable) => [engine, readable] as const)))(
+    '%s: a Stop while the dial\'s is being typed sends nothing afterwards (screen read: %s)', async (engine, readable) => {
+    const r = build(engine)
     r.whileTyping(() => { r.t.readable = readable; r.input.cancel('a1') })
     r.deviceInput.submit('a1', 'from the dial', 'd1')
     await pass(5_000)
     r.whileTyping()
     r.t.readable = true
     await pass(5_000)
-    expect(r.t).toMatchObject({ box: 'from the dial', sent: [], keys: ['C-c'] })
+    expect(r.t).toMatchObject({ box: 'from the dial', sent: [], keys: stopKeys[engine] })
     expect(r.events).toEqual(['d1 queued', 'd1 unknown'])
     r.input.forget('a1'); r.deviceInput.forget('a1')
   })
@@ -414,26 +418,27 @@ describe('the two routes into one box', () => {
     r.input.forget('a1'); r.deviceInput.forget('a1')
   })
 
-  it.each(['app', 'dial'] as const)('a Stop on its way ends the %s\'s second Enter', async (from) => {
-    const r = build()
+  it.each(stopping.flatMap((engine) => (['app', 'dial'] as const).map((from) => [engine, from] as const)))(
+    '%s: a Stop on its way ends the %s\'s second Enter', async (engine, from) => {
+    const r = build(engine)
     r.t.deaf = true
     if (from === 'app') r.input.submit('a1', 'never taken')
     else r.deviceInput.submit('a1', 'never taken', 'd1')
     await pass(100)
     r.t.leased = () => { r.input.cancel('a1') }
     await pass(20_000)
-    expect(r.t.keys).toEqual(['C-c'])
+    expect(r.t.keys).toEqual(stopKeys[engine])
     r.input.forget('a1'); r.deviceInput.forget('a1')
   })
 
-  it('a Stop before the dial\'s second Enter ends its wait, so the Stop\'s key goes in at once', async () => {
-    const r = build()
+  it.each(stopping)('%s: a Stop before the dial\'s second Enter ends its wait, so the Stop\'s key goes in at once', async (engine) => {
+    const r = build(engine)
     r.t.deaf = true
     r.deviceInput.submit('a1', 'never taken', 'd1')
     await pass(100)
     r.input.cancel('a1')
     await pass(2_000)
-    expect(r.t.keys).toEqual(['C-c'])
+    expect(r.t.keys).toEqual(stopKeys[engine])
     expect(r.events.at(-1)).toBe('d1 unknown')
     r.input.forget('a1'); r.deviceInput.forget('a1')
   })

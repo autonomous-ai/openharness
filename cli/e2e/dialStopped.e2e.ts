@@ -345,7 +345,8 @@ describe('a turn whose engine died with no end', () => {
     // engine's death once it took the key is no stop.
     await holding(cancelled)
     window.send('cancel', { agentId: cancelled.agentId })
-    await until('the cancel\'s Ctrl-C taken', () => interrupts(d, 'C-c', cancelled.pid) > 0 || null, 10_000, 20)
+    // Codex's Stop is Esc, read from its screen (#6069); Claude Code's is Ctrl-C.
+    await until('the cancel\'s key taken', () => interrupts(d, engine === 'codex' ? 'Escape' : 'C-c', cancelled.pid) > 0 || null, 10_000, 20)
     const cancelledLeft = deleted(cancelled.agentId)
     process.kill(cancelled.pid, 'SIGKILL')
     expect(await cancelledLeft, 'the pane keeps its shell').toBeTruthy()

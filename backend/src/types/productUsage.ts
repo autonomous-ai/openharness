@@ -274,7 +274,8 @@ export const PRODUCT_USAGE_CLONE_METRICS = ['clone_started', 'clone_ok', 'clone_
 /** Why a switch did not go over (cli/src/accounts/types.ts `SwitchWhy`): the one list the CLI, the Desktop and the phone
  * read from the daemon (#5993). */
 export const ACCOUNT_SWITCH_WHYS = ['draft', 'commands', 'other_copy', 'two_panes', 'signed_out', 'busy', 'asks', 'waited',
-  'disk', 'went_back', 'lab_refused', 'unsure', 'stopped', 'no_room', 'history_apart', 'not_ready', 'paused', 'home_unknown'] as const
+  'disk', 'went_back', 'lab_refused', 'unsure', 'stopped', 'no_room', 'history_apart', 'not_ready', 'paused', 'home_unknown',
+  'login_expired'] as const
 /** Switches between the person's own accounts (#5661), counted by the accounts service: each switch once, by engine, by who
  * asked (the person's tap, an agent, the automatic setting) and by how it ended: `refused` before the agent was restarted,
  * `went_back` after it, `server_refused` by the lab in the new account, `no_account` with none to go to. One its agent's

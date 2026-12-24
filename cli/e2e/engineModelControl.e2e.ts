@@ -83,40 +83,47 @@ describe('engine model-control workers', () => {
     expect((await typedIn('claude')).length).toBeGreaterThan(0)
   })
 
-  it.each(['claude', 'codex'] as const)('revokes an interrupted %s model change, keeps the CLI alive, and accepts a new intent after recovery', async engine => {
-    const { d, c, agent, selected, turn, commands, commandsPath } = await fresh(engine, { modelControlGate: true,
-      env: { HARNESSD_SERVICE_HEARTBEAT_TIMEOUT_MS: '4000', HARNESSD_SERVICE_STOP_GRACE_MS: '100' } })
-    const core = d.corePid(), worker = harnessdProcesses(d).get(`engine-${engine}`)!
+  it.each(['claude', 'codex'] as const)('revokes an interrupted %s model change, keeps the CLI alive, and makes a retry sent before the worker is back once', async engine => {
+    const { d, c, agent, selected, turn, commands, commandsPath } = await fresh(engine, { modelControlGate: true })
+    const core = d.corePid(), master = d.pid!, worker = harnessdProcesses(d).get(`engine-${engine}`)!
+    const first = engine === 'claude' ? 'claude /model sonnet' : 'codex /model'
     const panePid = (await d.tmux.run('display-message', '-p', '-t', agent.tmuxPane, '#{pane_pid}')).trim()
     const pending = c.request('agent_update', { agentId: agent.id, selectedModel: selected }, 45_000)
     // The native CLI has received the command, but has not answered it. Core must revoke this
-    // operation when the engine worker stops, even though the CLI's later answer is still real.
+    // operation when the engine worker goes, even though the CLI's later answer is still real.
     await until('command reached the engine', () => commands().length > 0 || null, 15_000, 20)
-    process.kill(worker, 'SIGSTOP')
-    const answer = await pending
-    expect(answer.error, JSON.stringify(answer)).toBe('BUSY')
-    await until('replacement worker', () => {
-      const pid = harnessdProcesses(d).get(`engine-${engine}`)
-      return pid && pid !== worker ? pid : null
-    }, 20_000, 100)
-    writeFileSync(`${commandsPath}.release`, 'continue')
-    if (engine === 'codex') {
-      await until('still-open picker, with no late digit', async () => /Select Model|Select a model/.test(await d.capture(agent.tmuxPane)) || null, 15_000, 100)
-      await new Promise(resolve => setTimeout(resolve, 500))
-      expect(await d.capture(agent.tmuxPane)).toMatch(/Select Model|Select a model/)
-      // The user closes an interrupted picker before making a new request. Core never guesses an Escape.
-      await d.tmux.run('send-keys', '-t', agent.tmuxPane, 'Escape')
-    } else {
-      await until('actual model evidence after the worker recovers', async () => {
-        const row = (await c.request('agents_list', {})).agents.find((row: any) => row.id === agent.id)
-        return row?.selectedModel?.includes(':sonnet@') || null
-      }, 15_000, 100)
-      expect(commands()).toEqual(['claude /model sonnet']) // no resumed /effort from the cancelled worker
-    }
-    const retried = await c.request('agent_update', { agentId: agent.id, selectedModel: selected }, 45_000)
+    // Only the master starts a worker again, so with the master held the worker stays away until the test has sent the
+    // retry: before, the retry came before or after the new worker's link by chance (#6061).
+    process.kill(master, 'SIGSTOP')
+    let retry: Promise<any>
+    try {
+      process.kill(worker, 'SIGKILL')
+      const answer = await pending
+      expect(answer.error, JSON.stringify(answer)).toBe('ENGINE_RESTARTING')
+      writeFileSync(`${commandsPath}.release`, 'continue')
+      if (engine === 'codex') {
+        const picker = async () => /Select Model|Select a model/.test(await d.capture(agent.tmuxPane))
+        await until('still-open picker, with no late digit', picker, 15_000, 100)
+        // The user closes an interrupted picker before making a new request. Core never guesses an Escape.
+        await d.tmux.run('send-keys', '-t', agent.tmuxPane, 'Escape')
+        await until('the picker closed', async () => !await picker(), 15_000, 100)
+      } else {
+        await until('the CLI\'s own late answer', async () => (await d.capture(agent.tmuxPane)).includes('Set model to sonnet'), 15_000, 100)
+      }
+      retry = c.request('agent_update', { agentId: agent.id, selectedModel: selected }, 45_000)
+      await c.allRead() // the core has the retry, and no worker to make it with
+      expect(commands()).toEqual([first]) // nothing more from the interrupted change, nothing yet from the retry
+    } finally { process.kill(master, 'SIGCONT') }
+    const retried = await retry
     expect(retried.error, JSON.stringify(retried)).toBeUndefined()
     expect(retried.agent.selectedModel).toBe(selected)
+    expect(harnessdProcesses(d).get(`engine-${engine}`)).not.toBe(worker)
     await turn('after worker recovery')
+    // The retry made its change once. Claude Code's model took from the interrupted one, so the retry types it again only
+    // when the new worker has not read that yet.
+    if (engine === 'codex') expect(commands()).toEqual([first, first])
+    else expect(commands().slice(1).filter(command => command !== first)).toEqual(['claude /effort high'])
+    expect(commands().length).toBeLessThanOrEqual(3)
     expect((await d.tmux.run('display-message', '-p', '-t', agent.tmuxPane, '#{pane_pid}')).trim()).toBe(panePid)
     expect(d.corePid()).toBe(core)
     expect(d.coresStarted()).toBe(1)

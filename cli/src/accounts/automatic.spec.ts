@@ -518,6 +518,21 @@ describe('Move all', () => {
     expect(automatic.batch('claude')).toMatchObject({ left: 0, stayed: [{ agentId: 'a', why: 'signed_out' }, { agentId: 'b', why: 'signed_out' }, { agentId: 'c', why: 'signed_out' }] })
   })
 
+  // Its first agent's turn there was refused as the login could not be renewed (#6030): the switch's check reads it signed
+  // out from then on, and none of the rest is asked for.
+  it('Now, with that account\'s login found to no longer work midway: no later agent\'s turn is stopped, and the rest stay', async () => {
+    agents = [on('a'), on('b'), on('c')]
+    looks = { a: WORKING, b: WORKING, c: WORKING }
+    await move('m1', { now: true })
+    await settle()
+    states.a = { show: 'refused', why: 'login_expired' }
+    await done('refused')
+    expect(ids()).toEqual(['a'])
+    expect(automatic.batch('claude')).toMatchObject({
+      left: 0, stayed: [{ agentId: 'a', why: 'login_expired' }, { agentId: 'b', why: 'login_expired' }, { agentId: 'c', why: 'login_expired' }],
+    })
+  })
+
   it('Now, with that account signed out already: no turn is stopped, as each is checked before it is asked for', async () => {
     agents = [on('a'), on('b')]
     looks = { a: WORKING, b: WORKING }

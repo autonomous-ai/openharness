@@ -33,7 +33,7 @@ export interface ClosingDeps {
   stopAgent: CloseAgentServiceDeps['stop']
   announceSession: CloseAgentServiceDeps['changed']
   /** Once the engine's worker is linked again, or the wait is over (core/engines/engineLinks.ts). */
-  engineReady: (engine: string, ms: number) => Promise<void>
+  engineReady: (engine: string, ms: number) => Promise<unknown>
   /** The agents stopped and kept: a close of one already closed is answered closed. */
   stoppedAgents?: Pick<StoppedAgentStore, 'get' | 'resumeReservedAt'>
   /** How many background commands an idle agent still runs, as core/main.ts hands it in; absent, none is read. */

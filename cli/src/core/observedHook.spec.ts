@@ -54,6 +54,30 @@ describe('parseObservedHook', () => {
   })
 })
 
+// Which subagents run (#6054): said by Claude Code's subagent events and its Stop, and a bad word of them never costs the event.
+describe('parseObservedHook: subagents', () => {
+  const started = { ...full, event: 'subagent-start' }
+
+  it('takes a subagent\'s id, a Stop\'s list, and when the hook ran, and keeps nothing else of the list', () => {
+    expect(parseObservedHook({ ...started, subagentId: 'a1', firedAt: 5 })).toEqual({ ...started, subagentId: 'a1', firedAt: 5 })
+    expect(parseObservedHook({ ...full, running: { ids: ['a1'], unnamed: true, command: 'x' }, firedAt: 5 }))
+      .toEqual({ ...full, running: { ids: ['a1'], unnamed: true }, firedAt: 5 })
+  })
+
+  it.each([
+    ['an id that is a path', started, { subagentId: '../x' }],
+    ['an id on another event', full, { subagentId: 'a1' }],
+    ['a list on another event', started, { running: { ids: [] } }],
+    ['a list with an id that is none', full, { running: { ids: [7] } }],
+    ['a list that is an array', full, { running: ['a1'] }],
+    ['a time that is none', full, { firedAt: '5' }],
+    ['a time of 0', full, { firedAt: 0 }],
+    ['a time of 1.5', full, { firedAt: 1.5 }],
+  ])('%s is as if absent', (_name, event, patch) => {
+    expect(parseObservedHook({ ...event, ...patch })).toStrictEqual(parseObservedHook(event))
+  })
+})
+
 // A permission prompt that waits, from the plugin's hook client (deviceClaude/asked.ts): it sends no process and no
 // environment, and where the session runs stays its own hooks' to say.
 describe('parseObservedHook: asked', () => {

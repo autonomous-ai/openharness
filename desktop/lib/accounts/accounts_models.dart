@@ -46,6 +46,10 @@ enum SwitchWhy {
   paused('paused'),
   homeUnknown('home_unknown'),
 
+  /// Its first turn there was refused as that login could not be renewed: the account has to be signed in to again on
+  /// that computer (#6030).
+  loginExpired('login_expired'),
+
   /// One only a newer Harness has: still a switch that was not made, so its row says that, never nothing (#5993). Its
   /// code is none the daemon sends.
   newer('');

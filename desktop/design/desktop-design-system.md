@@ -1343,7 +1343,10 @@ disk. Still on Personal.` and `Work is paused` have `Not now` alone, as a switch
 on the person, so trying again alone never helps: `The agent is asking you something. Answer it first.`, with
 `Switch to Work` and `Not now`, also where a switch waited 30 minutes for that answer. `Couldn't switch just now. Try again.`
 (something couldn't be read just now, or its history is linked at the next try) keeps `Switch to Work`, as does
-`Couldn't switch. Try again.` for a reason only a newer Harness has: a refused switch never shows nothing. `Claude Code
+`Couldn't switch. Try again.` for a reason only a newer Harness has: a refused switch never shows nothing. Where Claude
+Code's first turn on the account was refused as that login could not be renewed, the line is the signed-out one,
+`Sign in to Work on Mac Studio` with `Sign in` and `Not now`, and the account reads `Signed out` on that computer
+alone; the agent goes on by itself once it is signed in there. `Claude Code
 can't continue this conversation on Work` has `Go back to Personal`. A Codex agent is offered the switch as Claude Code is, with the same
 lines and buttons in its own name (`Codex can't continue this conversation on Work`). Where Harness took it back
 after that, the line goes on `. Still on Personal.` and has `Not now` alone: it is where it was. That is only where

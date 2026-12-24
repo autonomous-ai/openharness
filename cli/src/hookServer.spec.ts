@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { request, type IncomingMessage, type Server } from 'node:http'
 import type { Socket } from 'node:net'
-import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, onTestFinished, vi, type MockInstance } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -46,7 +46,9 @@ async function start(overrides: Partial<HookServerHandlers> = {}, options: HookS
     onSessionEnd: vi.fn(),
     ...overrides,
   }
-  const started = await startHookServer(0, handlers, options)
+  // Who is calling answered at once: the real lookup (lsof, lib/peerAccount.ts) takes a second or more on a busy Mac and
+  // answers 503 past LSOF_MS, and a test of many requests waited it out each time (#6071). A test of the lookup passes its own.
+  const started = await startHookServer(0, handlers, { peerAccount: async () => true, ...options })
   server = started.server
   const credential = readHookCredential(env.ADAPTER_DATA_DIR)
   if (!credential) throw new Error('hook credential was not created')
@@ -56,6 +58,21 @@ async function start(overrides: Partial<HookServerHandlers> = {}, options: HookS
     base: `http://127.0.0.1:${started.port}`,
     headers: { 'content-type': 'application/json', 'x-harness-hook-token': credential },
   }
+}
+
+/** Resolves at the first call of `spy` that `match` takes, counting the calls before: what a route does after its answer is
+ *  waited for as it happens, not for vi.waitFor's second, which a busy Mac can pass (#6071). Set before the request; the
+ *  spy goes on doing what it did. */
+function called<A extends any[], R>(spy: MockInstance<(...args: A) => R>, match: (...args: A) => boolean = () => true, times = 1): Promise<void> {
+  const before = spy.getMockImplementation()
+  let seen = spy.mock.calls.filter((args) => match(...args)).length
+  return new Promise((resolve) => {
+    if (seen >= times) { resolve(); return }
+    spy.mockImplementation((...args: A) => {
+      if (match(...args) && ++seen >= times) resolve()
+      return before?.(...args) as R
+    })
+  })
 }
 
 /** Who is calling, answered only once the test lets it go: on a busy Mac the real lookup (lsof, lib/peerAccount.ts)
@@ -209,21 +226,21 @@ describe('process-owned hook server', () => {
     })
     const { handlers, base, headers } = await start({ resolveHookAgent: resolveHookAgent as HookServerHandlers['resolveHookAgent'] })
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const ignored = '[hooks] session- session-start ignored · no_matching_engine_process'
+    const logged = called(log, (line) => line === ignored)
     try {
-      const reply = await Promise.race([
-        fetch(`${base}/api/hook/session-start`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ engine: 'claude', tmuxPane: '%7', sessionId: 'session-7', callerPid: 4242 }),
-        }),
-        new Promise<'held'>((resolve) => setTimeout(() => resolve('held'), 2_000)),
-      ])
-      expect(reply).not.toBe('held')
-      expect((reply as Response).status).toBe(202)
-      expect(await (reply as Response).json()).toMatchObject({ pending: false, retry: true })
+      // Answered while its agent is still being found: held for it, the reply would never come.
+      const reply = await fetch(`${base}/api/hook/session-start`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ engine: 'claude', tmuxPane: '%7', sessionId: 'session-7', callerPid: 4242 }),
+      })
+      expect(reply.status).toBe(202)
+      expect(await reply.json()).toMatchObject({ pending: false, retry: true })
       // The wait ends with no agent for it: said in the log, and nothing is answered twice.
       found(null)
-      await vi.waitFor(() => expect(log).toHaveBeenCalledWith('[hooks] session- session-start ignored · no_matching_engine_process'))
+      await logged
+      expect(log).toHaveBeenCalledWith(ignored)
       expect(handlers.onRegistered).not.toHaveBeenCalled()
     } finally { log.mockRestore() }
   })
@@ -310,9 +327,12 @@ describe('process-owned hook server', () => {
     const onAdmissionHeld = vi.fn()
     const { base, headers } = await start({ resolveHookAgent: async () => agent, onAdmissionHeld })
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const reason = 'Waiting for durable hook admission: the store at /Users/sentinel/x is gone'
+    const held = called(onAdmissionHeld, (_agent, line) => line === reason)
     await fetch(`${base}/api/hook/session-start`, { method: 'POST', headers,
       body: JSON.stringify({ engine: 'codex', tmuxPane: '%41', sessionId: 'session-held', hookEvent: 'SessionStart' }) })
-    await vi.waitFor(() => expect(onAdmissionHeld).toHaveBeenCalledWith('parent', 'Waiting for durable hook admission: the store at /Users/sentinel/x is gone'))
+    await held
+    expect(onAdmissionHeld).toHaveBeenCalledWith('parent', reason)
     const lines = log.mock.calls.map((call) => call.map(String).join(' ')).join('\n')
     expect(lines).not.toContain('sentinel')
     expect(lines).toContain('[hooks] session- SessionStart held · DURABLE_ADMISSION_WAIT · Error')
@@ -325,9 +345,12 @@ describe('process-owned hook server', () => {
     const onAdmissionHeld = vi.fn()
     const { base, headers } = await start({ resolveHookAgent: async () => agent, onAdmissionHeld, hookAdmissionBlocked: () => true })
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const reason = 'Waiting for Stop to settle before admitting the hook.'
+    const held = called(onAdmissionHeld, (_agent, line) => line === reason)
     await fetch(`${base}/api/hook/session-start`, { method: 'POST', headers,
       body: JSON.stringify({ engine: 'codex', tmuxPane: '%41', sessionId: 'session-held', hookEvent: 'SessionStart' }) })
-    await vi.waitFor(() => expect(onAdmissionHeld).toHaveBeenCalledWith('parent', 'Waiting for Stop to settle before admitting the hook.'))
+    await held
+    expect(onAdmissionHeld).toHaveBeenCalledWith('parent', reason)
     expect(log.mock.calls.map((call) => call.map(String).join(' '))).toContain('[hooks] session- SessionStart held · STOP_SETTLING')
   })
 
@@ -481,10 +504,21 @@ describe('process-owned hook server', () => {
       onTestFinished(() => { vi.useRealTimers() })
       let watching = false
       const calls = createDeviceHookCalls({ ready: () => watching, devices: () => undefined, newId: () => 'p1' })
-      const { base, headers } = await start({ onInbox: calls.onInbox })
+      // The poll is waited for where the calls take it, not for a second: a busy Mac's peer lookup takes longer (#6071).
+      let take!: () => void
+      const taken = new Promise<void>((resolve) => { take = resolve })
+      const onInbox: typeof calls.onInbox = (body, gone) => {
+        const answer = calls.onInbox(body, gone)
+        take()
+        return answer
+      }
+      const peer = slowPeer()
+      const { base, headers } = await start({ onInbox }, { peerAccount: peer.peerAccount })
       let answered = false
       const response = post(base, INBOX, headers, JSON.stringify(POLL)).finally(() => { answered = true })
-      await vi.waitFor(() => expect(calls.open().polls).toBe(1))
+      peer.release()
+      await taken
+      expect(calls.open().polls).toBe(1)
       await vi.advanceTimersByTimeAsync(2_000)
       expect(answered).toBe(false)
       watching = true
@@ -526,13 +560,16 @@ describe('process-owned hook server', () => {
       const started = await startHookServer(0, { onRegistered: vi.fn(), onSessionEnd: vi.fn(), onInbox: handler }, { peerAccount })
       server = started.server
       const arrived: IncomingMessage[] = []
-      server.prependListener('request', (req: IncomingMessage) => { arrived.push(req) })
+      let arrive!: () => void
+      const reached = new Promise<void>((resolve) => { arrive = resolve })
+      server.prependListener('request', (req: IncomingMessage) => { arrived.push(req); arrive() })
       const client = new AbortController()
       const request = fetch(`http://127.0.0.1:${started.port}${INBOX}`, {
         method: 'POST', body: JSON.stringify(POLL), signal: client.signal,
         headers: { 'content-type': 'application/json', 'x-harness-hook-token': readHookCredential(env.ADAPTER_DATA_DIR)! },
       }).catch(() => 'gone')
-      await vi.waitFor(() => expect(arrived).toHaveLength(1))
+      await reached
+      expect(arrived).toHaveLength(1)
       client.abort()
       expect(await request).toBe('gone')
       await lookedUp
@@ -603,9 +640,11 @@ describe('process-owned hook server', () => {
     server?.close()
     const held = await start({ onTurnStop, resolveHookAgent, stopHookDelayMs: 50 })
     onTurnStop.mockClear()
+    const handedOn = called(onTurnStop)
     expect((await stop(held.base, held.headers)).status).toBe(200)
     expect(onTurnStop).not.toHaveBeenCalled()
-    await vi.waitFor(() => expect(onTurnStop).toHaveBeenCalledOnce())
+    await handedOn
+    expect(onTurnStop).toHaveBeenCalledOnce()
   })
 
   // #5620: the kind of a Claude Code StopFailure decides its card's words (engines/kit/stopHook.ts).
@@ -675,6 +714,30 @@ describe('process-owned hook server', () => {
       }
       expect(onSubagent).not.toHaveBeenCalled()
       expect(resolveHookAgent).not.toHaveBeenCalled()
+    })
+
+    // In headers, as every fact a daemon of an older build does not know: it refuses a body with a field it does not list,
+    // and would lose the hook during an update.
+    it('a subagent hook names its subagent, and a Stop what runs; what is not one is as if absent', async () => {
+      const onSubagent = vi.fn(), onTurnStop = vi.fn()
+      const { base, headers } = await start({ onSubagent, onTurnStop, resolveHookAgent: bound() })
+      const started = async (id: string) => {
+        expect((await hook(base, { ...headers, 'x-harness-hook-subagent': id }, '/api/hook/subagent', { hookEvent: 'SubagentStart' })).status).toBe(200)
+        return onSubagent.mock.lastCall![0]
+      }
+      expect(await started('a0f1')).toStrictEqual({ sessionId: 'real-session', started: true, subagentId: 'a0f1' })
+      for (const bad of ['', '../x', 'x'.repeat(65)]) expect(await started(bad), bad).toStrictEqual({ sessionId: 'real-session', started: true })
+      const stopped = async (list: string) => {
+        expect((await hook(base, { ...headers, 'x-harness-hook-running': list }, '/api/hook/turn-stop')).status).toBe(200)
+        return onTurnStop.mock.lastCall![0].running
+      }
+      expect(await stopped('{"ids":["a0f1","wf"],"unnamed":true,"command":"x"}')).toStrictEqual({ ids: ['a0f1', 'wf'], unnamed: true })
+      expect(await stopped('{"ids":[]}')).toStrictEqual({ ids: [] })
+      const many = JSON.stringify({ ids: Array.from({ length: 65 }, (_, i) => `a${i}`) })
+      for (const bad of ['', 'a0f1', '[]', '{"ids":["../x"]}', '{"ids":[],"unnamed":1}', many]) expect(await stopped(bad), bad).toBeUndefined()
+      // The longest list there is fits Node's limit for a request's headers.
+      const most = { ids: Array.from({ length: 64 }, (_, i) => `${i}`.padStart(64, 'x')), unnamed: true }
+      expect(await stopped(JSON.stringify(most))).toEqual(most)
     })
 
     // What the person is asked is theirs: a wait says only that the engine waits, and when.
@@ -1179,8 +1242,10 @@ describe('what a hook says of its own environment', () => {
     const { register, post } = await registering('claude')
     // What the start said (the dial's prompts are off with no Unix socket, as here) is not this request's.
     vi.mocked(console.warn).mockClear()
+    const registered = called(register)
     expect((await post({ [GATEWAY]: 'vendor', [HOME]: 'secret/place' })).status).toBe(200)
-    await vi.waitFor(() => expect(register).toHaveBeenCalledOnce())
+    await registered
+    expect(register).toHaveBeenCalledOnce()
     expect(register.mock.calls[0][0]).not.toHaveProperty('gateway')
     expect(register.mock.calls[0][0]).not.toHaveProperty('codexHome')
     expect(vi.mocked(console.warn).mock.calls).toEqual([
@@ -1193,8 +1258,10 @@ describe('what a hook says of its own environment', () => {
   it('registers with the gateway it took', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const { register, post } = await registering('claude')
+    const registered = called(register)
     await post({ [GATEWAY]: 'ori' })
-    await vi.waitFor(() => expect(register).toHaveBeenCalledOnce())
+    await registered
+    expect(register).toHaveBeenCalledOnce()
     expect(register.mock.calls[0][0]).toMatchObject({ gateway: 'ori' })
   })
 
@@ -1203,8 +1270,10 @@ describe('what a hook says of its own environment', () => {
     const home = `/${'あ'.repeat(1023)}`
     expect(Buffer.byteLength(encodeURIComponent(home))).toBe(9_210)
     const { register, post } = await registering('codex')
+    const registered = called(register)
     expect((await post({ [HOME]: encodeURIComponent(home) })).status).toBe(200)
-    await vi.waitFor(() => expect(register).toHaveBeenCalledOnce())
+    await registered
+    expect(register).toHaveBeenCalledOnce()
     expect(register.mock.calls[0][0]).toMatchObject({ codexHome: home })
   })
 
@@ -1212,9 +1281,13 @@ describe('what a hook says of its own environment', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { register, post } = await registering('codex', { refusedHome: true })
+    const refusal = '[hooks] session- SessionStart header refused · x-harness-hook-codex-home'
+    const registered = called(register), refused = called(warn, (line) => line === refusal)
     await post({ [HOME]: '/home/u/.codex-work' })
-    await vi.waitFor(() => expect(register).toHaveBeenCalledOnce())
-    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('[hooks] session- SessionStart header refused · x-harness-hook-codex-home'))
+    await registered
+    expect(register).toHaveBeenCalledOnce()
+    await refused
+    expect(warn).toHaveBeenCalledWith(refusal)
     expect(JSON.stringify(warn.mock.calls)).not.toContain('codex-work')
   })
 
@@ -1258,10 +1331,14 @@ describe('what a hook says of its own environment', () => {
   it('ignores a header it does not read', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const { register, post } = await registering('claude')
+    const first = called(register)
     await post({})
-    await vi.waitFor(() => expect(register).toHaveBeenCalledOnce())
+    await first
+    expect(register).toHaveBeenCalledOnce()
+    const second = called(register, () => true, 2)
     await post({ 'X-Harness-Hook-Next': '1' })
-    await vi.waitFor(() => expect(register).toHaveBeenCalledTimes(2))
+    await second
+    expect(register).toHaveBeenCalledTimes(2)
     expect(register.mock.calls[1][0]).toEqual(register.mock.calls[0][0])
     expect(register.mock.calls[0][1]?.current).toBeTypeOf('function')
     expect(register.mock.calls[1][1]).toEqual({ ...register.mock.calls[0][1], current: expect.any(Function) })
@@ -1595,6 +1672,7 @@ describe('requests must name this server', () => {
     expect(unwritable.status).toBe(200)
     expect(await unwritable.text()).toBe('')
     // After the response ended: nothing more to send, and nothing breaks.
+    const failed = called(error, (line, kind) => line === '[hooks] POST failed:' && kind === 'string')
     const hook = await fetch(`${base}/api/hook/session-start`, {
       method: 'POST', headers, body: JSON.stringify({ engine: 'codex', tmuxPane: '%41', sessionId: '019fea92-e31a-7692-9c35-f616e9d458b7' }),
     })
@@ -1602,7 +1680,8 @@ describe('requests must name this server', () => {
     expect(await hook.json()).toMatchObject({ pending: false, retry: true })
     expect(error).toHaveBeenCalledWith('[hooks] GET failed:', 'Error')
     expect(error).toHaveBeenCalledWith('[hooks] GET failed:', 'TypeError')
-    await vi.waitFor(() => expect(error).toHaveBeenCalledWith('[hooks] POST failed:', 'string'))
+    await failed
+    expect(error).toHaveBeenCalledWith('[hooks] POST failed:', 'string')
     error.mockRestore()
   })
 

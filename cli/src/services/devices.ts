@@ -21,10 +21,12 @@ import { existsSync, realpathSync, statSync, writeFileSync, type BigIntStats } f
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { env } from '../config/env.js'
+import { hooks as claudeHooks } from '../engines/claude/hookContract.js'
 import { cursorDataDir } from '../engines/cursor/contract.js'
 import type { PersonDialog } from '../engines/facets/screen.js'
 import { TERMINAL_ENGINE } from '../engines/types.js'
 import { nativeFileKey } from '../engines/kit/nativePaths.js'
+import { newestWrite } from '../engines/kit/runningSubagents.js'
 import { DEVICES_FALLBACKS, DEVICES_REQUESTS, type AgentView, type CoreApi, type CorePorts, type DeviceHookPort, type DevicesPort, type RouteAnswer, type SendResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
 import { CableFleet, testDialDiscovery, type CableFleetOptions } from '../cable/cableFleet.js'
 import { createEye } from '../cable/eye/eye.js'
@@ -500,6 +502,7 @@ function observedSource(
     }),
     ...stops,
     fileStamp,
+    subagentsWroteAt: (path, ids) => newestWrite(claudeHooks.subagentFiles!, path, ids),
     log,
     actions,
     apps: learnApps,

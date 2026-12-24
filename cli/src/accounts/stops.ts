@@ -110,6 +110,17 @@ export function endedInError(engine: AccountEngine, lines: readonly string[]): b
 /** Whether Claude Code was refused its last turn as the conversation is of an organization that lets no other account have it. */
 export const isOrganizations = (lines: readonly string[]): boolean => record(lines[claudeEnd(lines)])?.error === 'oauth_org_not_allowed'
 
+/** Whether Claude Code was refused its last turn as its login could not be renewed: it renews and tries again by itself, and
+ *  says this only once the renewal itself was refused, so that login no longer works (#6030). Only that line as 2.1.357
+ *  writes it counts. One with the server's status is a renewal that failed for a moment, as on a 500 or no connection, with
+ *  a good login; any other shape, as a later Claude Code may write, is taken for that one. [since]: only one written from
+ *  then on, as a conversation taken along to another account still ends in the refusal it stood at. */
+export function isLoginExpired(lines: readonly string[], since?: number): boolean {
+  const row = record(lines[claudeEnd(lines)])
+  return row?.isApiErrorMessage === true && row.error === 'authentication_failed' && row.apiErrorStatus === undefined
+    && object(row.apiErrorParams)?.login_expired === true && (since === undefined || Date.parse(String(row.timestamp)) >= since)
+}
+
 /** The line that a turn's end is told by: the last that is the agent's or the person's. */
 const claudeEnd = (lines: readonly string[]): number =>
   lines.findLastIndex((line) => asks('claude', line) || ofAgent(record(line))?.type === 'assistant')

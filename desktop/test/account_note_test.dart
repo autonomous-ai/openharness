@@ -964,6 +964,12 @@ void main() {
         'Sign in to Work on Mac Studio',
         ['Sign in', 'Not now'],
       ),
+      // Its login there no longer works (#6030): as one signed out.
+      (
+        _refused('login_expired', stop: 'stop-1'),
+        'Sign in to Work on Mac Studio',
+        ['Sign in', 'Not now'],
+      ),
       (
         _refused('unsure'),
         "Couldn't switch to Work. Check the agent.",
@@ -1020,6 +1026,22 @@ void main() {
       expect(pane.buttons, ['Sign in', 'Not now']);
       await pane.tap('Sign in');
       expect(opened, ['book']);
+    },
+  );
+
+  // Its first turn there was refused as that login could not be renewed (#6030): the daemon lists the account signed out.
+  testWidgets(
+    'one whose login there no longer works opens its computer\'s accounts to sign in',
+    (tester) async {
+      final pane = _Pane(tester, on: 'book');
+      final opened = <String>[];
+      pane.app.openAccounts = (computer, {signInTo}) => opened.add(computer);
+      await pane.open(_refused('login_expired', stop: 'stop-1'));
+      expect(pane.line, 'Sign in to Work on Ada’s MacBook');
+      expect(pane.buttons, ['Sign in', 'Not now']);
+      await pane.tap('Sign in');
+      expect(opened, ['book']);
+      expect(pane.computer.switches, isEmpty);
     },
   );
 
