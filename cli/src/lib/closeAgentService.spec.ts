@@ -1166,6 +1166,21 @@ describe('background commands', () => {
     expect(deps.stop).not.toHaveBeenCalled()
   })
 
+  it('only an inspect asks what runs once the turn is over, and no close answers it', async () => {
+    const { svc } = withCount(async () => 1)
+    vi.mocked(deps.activity).mockResolvedValue({ ...seen('idle'), over: { screen: { busy: false, background: 1 } } })
+    vi.mocked(deps.stop).mockImplementation(async (_id, options) => { await options.beforeStop?.(row) })
+    expect(await svc.request({ ...request('idle'), background: 'refuse' })).toEqual({ error: 'SESSION_NOT_IDLE', activity: 'idle', backgroundCommands: 1 })
+    expect(await svc.request(request('idle'))).toEqual({ closed: true })
+    expect(await svc.request(request('now'))).toEqual({ closed: true })
+    expect(await svc.request(request('after_task'))).toEqual({ deferred: true })
+    await svc.tick()
+    for (const asked of vi.mocked(deps.activity).mock.calls) expect(asked).toEqual([row])
+    expect(await svc.request(request('inspect'))).toEqual({ activity: 'idle', backgroundCommands: 1, background: { count: 1 } })
+    expect(deps.activity).toHaveBeenLastCalledWith(row, true)
+    svc.dispose()
+  })
+
   // The cleanup preview leaves a changing harness out of the batch it reviews by this answer (core/agents/close.ts).
   it('an inspect of a harness replaced while the count was read says it changed', async () => {
     const { svc } = withCount(async () => { row.sessionId = 'another'; return 2 })
