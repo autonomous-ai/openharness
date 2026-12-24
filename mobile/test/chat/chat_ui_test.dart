@@ -1070,6 +1070,23 @@ void main() {
       await sending.close();
     });
 
+    testWidgets('a question opens under the lines, and its first tap answers', (
+      tester,
+    ) async {
+      final (sending, chat) = await reading(tester, 600);
+      final was = chat.lines, end = chat.end;
+      sending.session.terminal.write(permissionDialog);
+      await frames(tester);
+      expect(chat.end, lessThan(end - 60));
+      chat.still(was);
+
+      final typed = <String>[];
+      sending.session.terminal.onOutput = typed.add;
+      await tester.tap(find.text('1. Yes'));
+      expect(typed, ['1']);
+      await sending.close();
+    });
+
     for (final up in [0.0, 600.0]) {
       testWidgets(
         'the keyboard takes the lines with the message box, from $up',
