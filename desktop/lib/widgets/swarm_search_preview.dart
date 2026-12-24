@@ -728,19 +728,26 @@ class _AgentPreview extends StatelessWidget {
     final working =
         status == HarnessActivity.working ||
         waiting != null && machine.processingAgentIds.contains(agent.id);
-    // Another account's agents are told working or idle only.
-    final told = working || !machine.belongsToOtherAccount ? status : null;
+    final told = switch (status) {
+      // The preview does not name these states: they read Idle. A question
+      // that waits says `Needs you` below.
+      null ||
+      HarnessActivity.needsInput ||
+      HarnessActivity.paused ||
+      HarnessActivity.unknown ||
+      HarnessActivity.starting => HarnessActivity.idle,
+      // Another account's agents are told working or idle only.
+      _ when machine.belongsToOtherAccount && !working => HarnessActivity.idle,
+      _ => status,
+    };
     final failed = waiting == null && told == HarnessActivity.failed;
-    final quiet =
-        waiting == null &&
-        (told == HarnessActivity.paused || told == HarnessActivity.unknown);
     final state =
         unavailable ??
         (waiting != null
             ? 'Needs you'
             // Its first part, as a List row has it: `Finished`.
-            : (told ?? HarnessActivity.idle).label.split(' · ').first);
-    final color = offline || quiet
+            : told.label.split(' · ').first);
+    final color = offline
         ? muted.color!
         : desktop
         ? waiting != null
