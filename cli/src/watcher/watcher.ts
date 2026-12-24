@@ -628,6 +628,9 @@ export class Watcher extends EventEmitter {
    *  those, and it is looked at again. */
   private async lookAt(state: FileState): Promise<void> {
     const filePath = state.transcriptPath
+    // Its next look is due an interval after this one was asked, not after it answered: a moment later, it would be due
+    // after the next tick, and past FOLLOW_BATCH that tick would leave it to the one after.
+    const asked = performance.now()
     let look: BigIntStats | undefined
     state.looking = true
     try { look = await this.statFile(filePath) } catch { /* looked at again when due */ }
@@ -648,7 +651,7 @@ export class Watcher extends EventEmitter {
       // A read chokidar asked for comes within DEBOUNCE_MS and reads the same change; one that fails marks it unread.
       if (!state.debounce) void this.readNew(filePath)
     }
-    state.due = now + (hot ? FOLLOW_TICK_MS : FOLLOW_QUIET_MS)
+    state.due = asked + (hot ? FOLLOW_TICK_MS : FOLLOW_QUIET_MS)
     // The tick armed while it looked may come later than it is due now, or none is armed: every look was out.
     if (!this.followTimer || state.due < this.followAt) this.follow()
   }
