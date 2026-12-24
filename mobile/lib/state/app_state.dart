@@ -3,6 +3,7 @@ import '../accounts/accounts_controller.dart';
 import '../accounts/accounts_models.dart';
 import '../accounts/automatic_setting.dart';
 import '../chat/chat_transcript.dart';
+import '../chat/teammate_message.dart';
 import '../core/agent_command.dart';
 import '../core/agent_model_choice.dart';
 import '../core/app_version.dart';
@@ -9294,6 +9295,41 @@ class AppNotifier extends ChangeNotifier {
 
   /// The computer answers within 12 s, having asked the others; past this the phone stops waiting.
   static const _closeChildrenWait = Duration(seconds: 15);
+
+  /// Which of [ids], heads in the rows of [agentId]'s chat, name messages Harness typed into it from a teammate, as its
+  /// computer [machineId] knows them (#6168): at most [deliveredIds] distinct ids an ask. Null when the computer can't
+  /// say, being older or not the owner's: every row stays the person's, as before. Any other failure knows nothing, so
+  /// only a head in Harness's own form at a row's start counts.
+  Future<DeliveredAnswer?> deliveredIn(
+    String machineId,
+    String agentId,
+    Iterable<String> ids,
+  ) async {
+    final asked = ids.toSet().take(deliveredIds).toList();
+    if (asked.isEmpty) return const DeliveredAnswer();
+    try {
+      final reply = await _conn(machineId).request(
+        'agent_messages',
+        payload: {'action': 'delivered', 'agentId': agentId, 'ids': asked},
+      );
+      return DeliveredAnswer.fromJson(reply);
+    } catch (error) {
+      final kind = switch (error) {
+        WsRequestFailure(code: 'UNKNOWN_ACTION') => 'old',
+        WsRequestFailure(code: 'OWNER_REQUIRED' || 'GUEST_NOT_ALLOWED') =>
+          'not owner',
+        WsRequestTimeout() => 'timeout',
+        _ => 'error',
+      };
+      appLog.warn('messages', 'delivered ask: $kind');
+      return kind == 'old' || kind == 'not owner'
+          ? null
+          : const DeliveredAnswer();
+    }
+  }
+
+  /// The computer reads at most this many ids an ask (cli messages/service.ts `DELIVERED_IDS`).
+  static const deliveredIds = 50;
 
   /// Logs why a close's ask about its children failed, by kind only (no names, no ids), and gives
   /// the kind. [error] null is an answer that could not be read.

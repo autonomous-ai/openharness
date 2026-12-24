@@ -1665,6 +1665,31 @@ void main() {
     expect(app.sent.returned('m', 'a'), 'this row');
   });
 
+  _run("a teammate's message that ends the same is not the person's (#6168)", (
+    app,
+  ) {
+    void look(String text, String ask, {Attached? attached}) {
+      app.hear(app.send(text, attached: attached), 'unknown');
+      app.read([app.asked(ask)]);
+    }
+
+    const head = '[m0abc123 from Builder03-c484 · Claude Code · MacbookPro]';
+    look('please run the tests', '$head\nWhen you can, please run the tests');
+    expect(app.sent.returned('m', 'a'), 'please run the tests');
+    app.sent.dropReturned('m', 'a');
+    look(
+      'this row',
+      '[Harness] Agent Messages are on.\n\n$head\nLook: this row',
+      attached: Attached.picture,
+    );
+    expect(app.sent.returned('m', 'a'), 'this row');
+    app.sent.dropReturned('m', 'a');
+
+    // The person's own words with a head in them are theirs.
+    look('$head\nhi', '$head\nhi');
+    expect(app.sent.returned('m', 'a'), isNull);
+  });
+
   _run(
     'an ask with no time is that of the last that went, not of the same words sent since',
     (app) {
