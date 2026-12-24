@@ -1783,7 +1783,7 @@ describe('the daemon socket', () => {
     const dir = mkdtempSync('/tmp/hsock-')
     const socketPath = join(dir, 'daemon.sock')
     const onServiceRoute = vi.fn((_path: string, _request: DoorRequest, _localOk: boolean, socket: boolean) => Promise.resolve({ status: socket ? 200 : 403, body: {} }))
-    const started = await startHookServer(0, { onRegistered: vi.fn(), onSessionEnd: vi.fn(), onServiceRoute }, { socketPath })
+    const started = await startHookServer(0, { onRegistered: vi.fn(), onSessionEnd: vi.fn(), onServiceRoute }, { socketPath, peerAccount: async () => true })
     server = started.server
     try {
       const local = { 'x-adapter-local': '1' }
@@ -1806,7 +1806,7 @@ describe('the daemon socket', () => {
     const dir = mkdtempSync('/tmp/hsock-')
     const socketPath = join(dir, 'daemon.sock')
     const onDaemonStop = vi.fn(async () => ({ status: 202, body: { ok: true } }))
-    const started = await startHookServer(0, { onRegistered: vi.fn(), onSessionEnd: vi.fn(), onDaemonStop }, { socketPath })
+    const started = await startHookServer(0, { onRegistered: vi.fn(), onSessionEnd: vi.fn(), onDaemonStop }, { socketPath, peerAccount: async () => true })
     server = started.server
     try {
       const local = { 'x-adapter-local': '1' }
@@ -2058,7 +2058,7 @@ describe('the loopback port wants this OS user\'s local credential', () => {
     const started = await startHookServer(0, {
       onRegistered: vi.fn(), onSessionEnd: vi.fn(), onMachinesList,
       onStatus: () => ({ version: '9.9.9', pid: 42, corePid: 43, computerId: 'c1', machineId: 'm1', dataDir: '/secret/data', signedIn: true, localWs: { path: '/api/local-ws' }, localSocket: null }),
-    } as Partial<HookServerHandlers> as HookServerHandlers)
+    } as Partial<HookServerHandlers> as HookServerHandlers, { peerAccount: async () => true })
     server = started.server
     const port = started.port
     const credential = readHookCredential(env.ADAPTER_DATA_DIR)!
