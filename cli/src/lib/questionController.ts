@@ -1039,8 +1039,8 @@ export class QuestionWatcher {
   /** The dialog of the open card, when its command was known whole. */
   private readonly wholeDialog = new Map<string, string>()
   private misses = new Map<string, number>()  // sessionId → consecutive polls with no dialog
-  /** Watched sessions known to wait with nothing told of it since: a hook said so, or, `true`, a read found an approval
-   *  that waits for its transcript (askingOf). */
+  /** Watched sessions known to wait with nothing told of it since: a hook said so, or, `true`, a read found a dialog
+   *  named by its asking that waits for its transcript (askingOf). */
   private readonly told = new Map<string, boolean>()
   private readonly blocked = new Map<string, string>()
   /** sessionId → the dialog that was ALREADY on the pane when this turn began. */
@@ -1465,6 +1465,8 @@ export class QuestionWatcher {
     const drawn = dialog !== null ? dialogRequestId(this.idKey.get(sessionId) ?? sessionId, dialog) === requestId
         || (dialog === 'scrolled' && scrolledOver(requestId))
       : view?.kind === 'question' && (fingerprintOf(view) === this.shown.get(sessionId) || this.heldRequestId(sessionId, view) === requestId)
+    // Its hook's words went with the turn (endTurn), so from here it is held as the screen alone has it (#6153).
+    if (drawn && view?.kind === 'question' && this.lastWords.get(sessionId)?.startsWith(ASKING_HELD)) this.lastWords.set(sessionId, heldBy(view))
     const misses = drawn ? 0 : (this.misses.get(sessionId) ?? 0) + 1
     if (drawn || (misses < GONE_TICKS && this.deps.hasDevice(sessionId))) {
       // Drawn, it ends a run of misses as a poll's read does: one flicker after is one miss, not a close.
@@ -2071,7 +2073,7 @@ export class QuestionWatcher {
     this.last.set(sessionId, fingerprint)
     const requestId = dialogRequestId(this.idKey.get(sessionId) ?? sessionId, dialog)
     const held = this.lastId.get(sessionId)
-    // Told already: its approval was drawn between, and waited for its transcript, so nothing else was told (askingOf).
+    // Told already: its dialog was drawn between, and waited for its transcript, so nothing else was told (askingOf).
     if (held === requestId && last?.startsWith(UNATTACHED)) return
     if (held && held !== requestId) this.deps.onQuestionGone?.(sessionId, held)
     this.lastId.set(sessionId, requestId)

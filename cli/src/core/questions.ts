@@ -50,7 +50,7 @@ export function createQuestions({
   waitOver,
 }: QuestionDeps) {
   const { captureTerminal, submitTerminal, keyTerminal } = terminal
-  // Which asking an approval on [id]'s pane is, by its engine's own records (#6147): null when they can't tell, undefined
+  // Which asking a dialog on [id]'s pane is, by its engine's own records (#6147): null when they can't tell, undefined
   // while its transcript is not attached yet. Only the engines with a reader of their own say it, and not while a
   // subagent runs: it asks in its lead's pane, and a reader that started after its launch doesn't know of it.
   const askingOf = (id: string): string | null | undefined => {
