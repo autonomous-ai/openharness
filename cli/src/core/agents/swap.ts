@@ -14,7 +14,7 @@ import { windowsLaunchRefusal } from '../../lib/windows/launch.js'
 import { isWindowsHeldPane, windowsPaneLaunch } from '../../lib/windows/engineStart.js'
 import { mergedLaunchEnv } from './launchEnv.js'
 import type { ProcessIdentity, RegisteredSession } from '../../lib/registry.js'
-import { AgentRestartCoordinator, type RelaunchArgvOptions, type RestartAgentDeps } from '../../lib/restartAgent.js'
+import { AgentRestartCoordinator, engineEnded, type RelaunchArgvOptions, type RestartAgentDeps } from '../../lib/restartAgent.js'
 import { processRows } from '../../lib/terminalAgentDiscovery.js'
 import type { RestartTarget } from '../../lib/terminalBackend.js'
 import { ENGINE_SETTLE_MS, lookupPaneEngineProcess, resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
@@ -133,7 +133,8 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
         kept = await askRunning(reopened, launch)
       },
       // The conversation the swap meant to reopen: the one a fallback to a fresh start leaves behind.
-      keepAbandoned: () => keepAbandonedConversation(session),
+      keepAbandoned: () => keepAbandonedConversation(target),
+      engineEnded: async () => engineEnded(await backend.paneState(runtime)),
       // Only a backend that can refuse is asked (tmux, too old for `-e`); the pty host takes any environment.
       ...(backend.respawnRefusal ? { respawnRefusal: () => backend.respawnRefusal!(launch.env ? { env: launch.env } : {}) } : {}),
       holdOpen: async () => {

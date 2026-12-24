@@ -229,6 +229,21 @@ describe('the pane-process swap', () => {
     expect(setup().swap.restartJobs).toBeDefined()
   })
 
+  // #6146: the row can be in the fresh engine's conversation by the time the one it left is kept.
+  it('keeps the conversation it began in, and asks the pane itself whether its engine ended', async () => {
+    const { deps, swap, tmuxBackend } = setup(), row = session()
+    const paneState = vi.fn(async () => ({ dead: false, engineExit: 1 } as unknown))
+    Object.assign(tmuxBackend, { paneState })
+    const swapDeps = swap.paneSwapDeps(row, place())
+    row.sessionId = 's2'
+    swapDeps.keepAbandoned?.()
+    expect(deps.keepAbandonedConversation).toHaveBeenCalledWith(session())
+    expect(await swapDeps.engineEnded()).toBe(true)
+    paneState.mockResolvedValue('unknown')
+    expect(await swapDeps.engineEnded()).toBe(false)
+    expect(paneState).toHaveBeenCalledWith(runtime)
+  })
+
   it('prepares the resume, holds the pane open and respawns it in the home folder, saying why when tmux will not', async () => {
     const { deps, tmuxBackend, swap } = setup()
     const swapDeps = swap.paneSwapDeps(session(), place(), { env: { GRID_KEY: 'k' } })

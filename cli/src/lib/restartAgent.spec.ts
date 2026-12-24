@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ResumePreparationError } from '../engines/facets/resumeRepair.js'
-import { AgentRestartCoordinator, bypassPermissionFor, restartAgent, type RestartAgentDeps } from './restartAgent.js'
+import { AgentRestartCoordinator, bypassPermissionFor, engineEnded, restartAgent, type RestartAgentDeps } from './restartAgent.js'
 import type { ProcessIdentity } from './registry.js'
 
 const IDENTITY: ProcessIdentity = { pid: 555, executable: 'claude', startMarker: 'Mon Aug  3 09:05:00 2026' }
@@ -14,6 +14,7 @@ interface Overrides {
   prepareResume?: RestartAgentDeps['prepareResume']
   stopConflictingJob?: RestartAgentDeps['stopConflictingJob']
   relaunching?: RestartAgentDeps['relaunching']
+  engineEnded?: RestartAgentDeps['engineEnded']
 }
 
 /** Every primitive records its own call, even when overridden — so `calls` always reflects the real
@@ -36,6 +37,7 @@ function deps(over: Overrides = {}): RestartAgentDeps & { calls: string[] } {
     waitForProcess: async () => { calls.push('waitForProcess'); return waitForProcessImpl() },
     buildArgv: (opts) => { calls.push('buildArgv'); return buildArgvImpl(opts) },
     log: () => {},
+    engineEnded: over.engineEnded ?? (async () => true),
     keepAbandoned: () => { calls.push('keepAbandoned') },
   }
 }
@@ -301,6 +303,25 @@ describe('restartAgent', () => {
     expect(d.calls.filter(call => call === 'respawn')).toHaveLength(1)
     expect(d.calls).not.toContain('keepAbandoned')
   })
+
+  // #6146: a resume of a long conversation can take longer than the look, and its engine is writing in it.
+  it('starts nothing over a resumed engine that has not ended, which keeps its conversation', async () => {
+    const d = deps({ waitForProcess: async () => null, engineEnded: async () => false })
+    expect(await restartAgent({ engine: 'codex', sessionId: 's1' }, false, d)).toEqual({ ok: false, detail: 'codex did not come back up after restart' })
+    expect(d.calls.filter((call) => call === 'respawn')).toHaveLength(1)
+    expect(d.calls).not.toContain('keepAbandoned')
+  })
+
+  it('keeps the conversation a fresh engine left also when that one was not seen, and may come up yet', async () => {
+    const ended = [true, false]
+    const d = deps({ waitForProcess: async () => null, engineEnded: async () => ended.shift()! })
+    expect(await restartAgent({ engine: 'codex', sessionId: 's1' }, false, d)).toEqual({ ok: false, detail: 'codex did not come back up after restart' })
+    expect(d.calls.filter((call) => call === 'respawn')).toHaveLength(2)
+    expect(d.calls.at(-1)).toBe('keepAbandoned')
+  })
+
+  it.each([['gone', true], ['unknown', false], [{ dead: true }, true], [{ dead: false }, false], [{ dead: false, engineExit: null }, false], [{ dead: false, engineExit: 0 }, true]] as const)(
+    'a pane that says %j has an engine that ended: %s', (state, ended) => { expect(engineEnded(state)).toBe(ended) })
 
   it('fails outright when even the fresh fallback relaunch never comes up', async () => {
     const d = deps({ waitForProcess: async () => null })

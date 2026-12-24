@@ -147,11 +147,15 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
     expect(stopped).toMatchObject({ agentId: row.agentId, sessionId: 's1', cwd: directory })
     expect(registry.displayName(stopped)).toBe(registry.displayName(row))
   }
+  /** The other stopped harnesses' conversations. */
+  const kept = () => store.list().filter(({ agentId }) => agentId !== row.agentId).map(({ sessionId }) => sessionId)
   /** [respawned]: told of each respawn, by its number. [look]: what the operation's own look for the engine answers. */
   const swap = (respawned: (count: number) => void, look: () => Promise<ProcessIdentity | null>): (() => RestartAgentDeps) => () => {
     let count = 0
     return { holdOpen: async () => ({ ok: true }), terminate: async () => { running = null; return 'gone' },
-      respawn: async () => { respawned(++count); return { ok: true } }, waitForProcess: look, buildArgv: () => [engine], keepAbandoned: () => {}, log: () => {} }
+      respawn: async () => { respawned(++count); return { ok: true } }, waitForProcess: look, buildArgv: () => [engine], log: () => {},
+      engineEnded: async () => engineEnded(await backend.paneState(pane)),
+      keepAbandoned: () => createKeepAbandonedConversation({ stoppedAgents: store, publishStoppedAgent: async () => {} })(row) }
   }
   const operation = (kind: 'restart' | 'retarget', reconciler: TerminalAgentReconciler, paneSwapDeps: () => RestartAgentDeps, current: () => boolean, launchArgs?: string[]) => {
     const native = { token: '11111111-1111-1111-1111-111111111111', current } as NativeLaunch
@@ -183,6 +187,32 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
       const reconciler = discovery(engine)
       const reply = await operation(kind, reconciler, swap(() => { if (found !== 'still starting') running = next }, async () => null), () => true)
       expect(reply).toMatchObject({ ok: false, detail: `${engine} did not come back up after restart` })
+      await passes(reconciler)
+      running = next
+      await passes(reconciler)
+      onlyAgent()
+    })
+
+    // A resume of a long conversation can take longer than the look: nothing is started over it.
+    it.each(['long after', 'between the look and the next step'] as const)('starts nothing over a resumed engine that comes up %s', async when => {
+      const reconciler = discovery(engine), launches: number[] = []
+      const reply = await operation(kind, reconciler, swap(count => { launches.push(count) }, async () => { if (when !== 'long after') running = next; return null }), () => true)
+      expect(reply).toMatchObject({ ok: false })
+      await passes(reconciler)
+      running = next
+      await passes(reconciler)
+      expect(launches).toEqual([1])
+      expect(kept()).toEqual([])
+      onlyAgent()
+    })
+
+    it.each(['unreadable', 'ended'] as const)('starts a fresh engine only once the pane says the resumed one ended: %s', async state => {
+      const reconciler = discovery(engine), launches: number[] = []
+      await operation(kind, reconciler, swap(count => { launches.push(count); if (count > 1) engineExit = null; else if (state === 'ended') engineExit = 1; else unreadable = true }, async () => null), () => true)
+      expect(launches).toEqual(state === 'ended' ? [1, 2] : [1])
+      // The fresh one is not seen yet: it comes up in a conversation of its own, and the one it left is still listed.
+      expect(kept()).toEqual(state === 'ended' ? ['s1'] : [])
+      unreadable = false
       await passes(reconciler)
       running = next
       await passes(reconciler)

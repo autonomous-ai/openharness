@@ -21,11 +21,11 @@ import type { RestoreTerminals } from '../../lib/restoreTerminals.js'
 import { restartTargetOf, type TerminalBackend } from '../../lib/terminalBackend.js'
 import type { TerminalBackendCoordinator } from '../../lib/terminalBackendCoordinator.js'
 import { terminalRouteKey } from '../../lib/terminalRuntime.js'
-import { commitRelaunchedEngine } from './restart.js'
+import { commitRelaunchedEngine, namingEnded, namingNone } from './restart.js'
 import type { PaneSwap } from './swap.js'
 
 export interface HostMoveWiring {
-  registry: Pick<typeof registry, 'byAgent' | 'confirmLaunch'>
+  registry: Pick<typeof registry, 'byAgent' | 'confirmLaunch' | 'clearProcessIdentity' | 'updateProcessIdentity'>
   terminals: Pick<TerminalBackendCoordinator, 'backendFor' | 'capture'>
   /** The backend new panes are made on: the target host's. */
   createBackend(): TerminalBackend | null
@@ -162,12 +162,16 @@ export function hostMoveDeps(session: RegisteredSession, current: () => boolean,
       // built with. The conversation was prepared before the respawn when that step ran; otherwise here.
       if (!owns()) return false
       const swap = w.paneSwapDeps(recorded, place, deferred.overrides, deferred.permission.permissionMode ?? null, owns)
+      const stopped = recorded.processIdentity
       const outcome = await restartAgent(
         { engine: recorded.engine, sessionId: recorded.sessionId, ...(recorded.resumeOnly ? { resumeOnly: true as const } : {}) },
         deferred.permission.bypassPermission === true,
-        { ...swap, isCurrent: owns, prepareResume: prepared ? undefined : () => deferred.prepare() },
+        { ...swap, isCurrent: owns, prepareResume: prepared ? undefined : () => deferred.prepare(),
+          respawn: namingNone(w.registry, agentId, swap.respawn, owns,
+            () => { recorded.processIdentity = w.registry.byAgent(agentId)?.processIdentity ?? null }) },
       )
       if (!outcome.ok) {
+        if (outcome.held && owns()) namingEnded(w.registry, agentId, stopped)
         w.log(`[terminal] move ${agentId}: the relaunch in the old pane failed: ${codeOrLength(outcome.error ?? outcome.detail)}`)
         return false
       }

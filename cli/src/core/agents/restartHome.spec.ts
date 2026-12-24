@@ -1199,7 +1199,7 @@ describe('the hold', () => {
         },
         paneSwapDeps: (_row, _place, _launch, _mode, _current, into) => ({
           holdOpen: async () => ({ ok: true }), terminate: () => terminate(into!),
-          respawn, waitForProcess: never, buildArgv: () => [], log: () => {},
+          respawn, waitForProcess: never, engineEnded: never, buildArgv: () => [], log: () => {},
         }),
         retainExitedSession: async () => {},
       })

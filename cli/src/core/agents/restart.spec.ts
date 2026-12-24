@@ -456,7 +456,7 @@ describe('restarting an agent', () => {
     const keepAbandoned = vi.fn(), buildArgv = vi.fn(options => ['fixture-engine', options.resumeSessionId ?? 'fresh'])
     const run = setup(agent({ resumeOnly: true }), { paneSwapDeps: () => ({
       holdOpen: async () => ({ ok: true }), terminate: async () => 'gone', respawn,
-      waitForProcess: async () => null, buildArgv, keepAbandoned, log: () => {},
+      waitForProcess: async () => null, engineEnded: async () => true, buildArgv, keepAbandoned, log: () => {},
     }) })
     expect(await run.restart('a1')).toMatchObject({ ok: false, error: 'RESTART_FAILED' })
     expect(respawn).toHaveBeenCalledExactlyOnceWith(['fixture-engine', 's1'])
@@ -478,7 +478,7 @@ describe('restarting an agent', () => {
         native: (async () => ({ ok: true, launch: native })) as never,
         relaunchOverrides: (async () => ({ ok: true, overrides: { native, env: {}, extraArgs: [], clearEnv: [] } })) as never,
         paneSwapDeps: () => ({ holdOpen: async () => ({ ok: true }), terminate: async () => 'gone', respawn,
-          waitForProcess: async () => null, heldShell, buildArgv: () => ['codex'], keepAbandoned: vi.fn(), log: () => {} }),
+          waitForProcess: async () => null, engineEnded: async () => true, heldShell, buildArgv: () => ['codex'], keepAbandoned: vi.fn(), log: () => {} }),
         startAgain: vi.fn(),
       } as Partial<RestartDeps>)
       return { ...run, respawn }
@@ -532,7 +532,7 @@ describe('restarting an agent', () => {
         const run = setup(agent({ engine: 'codex' }), {
           native: async () => ({ ok: true, launch: native }), startAgain: vi.fn(),
           relaunchOverrides: async () => ({ ok: true, overrides: { native, env: {}, extraArgs: [], clearEnv: [] } }),
-          paneSwapDeps: () => ({ holdOpen: async () => ({ ok: true }), terminate: async () => 'gone', buildArgv: () => ['codex'], log: () => {},
+          paneSwapDeps: () => ({ holdOpen: async () => ({ ok: true }), terminate: async () => 'gone', engineEnded: async () => true, buildArgv: () => ['codex'], log: () => {},
             respawn: async () => {
               if (when === 'before') change()
               pane = execFileSync('/bin/sh', ['-c', nativeLaunchGuard(native, process.execPath, 'printf held; exit 0') + 'printf engine'], { encoding: 'utf8' })

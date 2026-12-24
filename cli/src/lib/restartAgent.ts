@@ -113,6 +113,9 @@ export interface RestartAgentDeps {
   respawnRefusal?: () => Promise<string | null>
   /** Poll the pane for a recognizable engine process, up to an internal budget. Null on timeout. */
   waitForProcess: () => Promise<ProcessIdentity | null>
+  /** Whether the pane says the engine started in it ended (`engineEnded`): the fresh fallback is started only then, as an
+   *  engine still coming up is writing in the conversation. */
+  engineEnded: () => Promise<boolean>
   /** Whether the pane is the native guard's held shell under this swap's own launch token. Left out: never asked. */
   heldShell?: () => Promise<boolean | 'unknown'>
   /** Prepare persisted history only once the old writer is confirmed stopped. A failure must
@@ -137,7 +140,8 @@ export interface RestartAgentDeps {
    *  cmd.exe would read, lib/windows/launch.ts), asked before anything is stopped; null when it is not. */
   launchRefusal?: (opts: RelaunchArgvOptions) => string | null
   log: (message: string) => void
-  /** Keeps the conversation the fresh fallback left as a stopped harness (keepAbandonedConversation.ts). */
+  /** Keeps the conversation the fresh fallback left as a stopped harness (keepAbandonedConversation.ts). Told also of one
+   *  whose engine was not seen, unless that ended too: it can come up later, in its new conversation. */
   keepAbandoned?: () => void
 }
 
@@ -239,20 +243,21 @@ export async function restartAgent(
   // The new engine writes to its own settings as it starts: asked for the evidence here, a restart that had worked
   // answered "changed", and discovery opened the engine as another agent (#6146).
   if (!owned()) return changed
-  // A second launch, so its evidence is asked again. Stale, nothing more is started: the conversation stays the agent's.
-  if (!identity && resumed && !session.resumeOnly && current()) {
+  // Only over an engine that ended: one that refused its resume. One still coming up in a long conversation is waited
+  // for by its row. And a second launch, so its evidence is asked again: stale, nothing more is started either.
+  if (!identity && resumed && !session.resumeOnly && current() && await deps.engineEnded() && current()) {
     // Safe degradation: a working agent with a FRESH session under the same agentId/pane beats a dead
     // pane. Retry once with no resume attempt before giving up entirely.
     deps.log(`[restart] ${session.engine} did not come back up resuming its session — retrying fresh`)
     resumed = false
     identity = await spawnAndWait(false)
+    // The agent works on in a new conversation; the one it was in, which the engine could not reopen, is kept as a
+    // stopped harness to read and to resume once it can (round 24). A /clear keeps nothing.
+    if (identity ? identity !== 'held' : !await deps.engineEnded()) deps.keepAbandoned?.()
   }
   const failed = `${session.engine} did not come back up after restart`
   if (!owned()) return changed
   if (identity === 'held') return { ok: false, held: true, detail: failed }
   if (!identity) return { ok: false, detail: failed }
-  // The agent works on in a new conversation; the one it was in, which the engine could not reopen, is
-  // kept as a stopped harness to read and to resume once it can (round 24). A /clear keeps nothing.
-  if (resumeSessionId && !resumed) deps.keepAbandoned?.()
   return { ok: true, processIdentity: identity, resumed }
 }

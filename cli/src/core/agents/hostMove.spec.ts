@@ -57,6 +57,7 @@ function wiring(overrides: Partial<HostMoveWiring> = {}) {
     terminate: vi.fn(async () => 'terminated' as const),
     respawn: vi.fn(async () => ({ ok: true })),
     waitForProcess: vi.fn(async () => ({ ...OLD_ID, pid: 44 })),
+    engineEnded: vi.fn(async () => true),
     buildArgv: vi.fn(() => ['claude', '--resume', 's1']),
     prepareResume: vi.fn(),
     log: vi.fn(),
@@ -65,6 +66,8 @@ function wiring(overrides: Partial<HostMoveWiring> = {}) {
   const w: HostMoveWiring = {
     registry: {
       byAgent: vi.fn(() => row),
+      clearProcessIdentity: vi.fn((_id: string, awaited?: boolean) => { row.processIdentity = null; if (awaited) row.awaitsEngine = true; else delete row.awaitsEngine; return true }),
+      updateProcessIdentity: vi.fn((_id: string, identity: RegisteredSession['processIdentity']) => { row.processIdentity = identity; delete row.awaitsEngine; return true }),
       confirmLaunch: vi.fn<HostMoveWiring['registry']['confirmLaunch']>(async (_id, input, authority) => {
         if (authority?.current?.() === false) return { state: 'not-published' }
         Object.assign(row, input, { active: true, launch: { state: 'ready' } })
@@ -345,6 +348,17 @@ describe('the move, wired to the core', () => {
     await deps.buildLaunch(row, { resumeSessionId: 's1', current: () => true, prepare: false })
     expect(await deps.relaunchOld(row)).toBe(false)
     expect(w.registry.confirmLaunch).not.toHaveBeenCalled()
+  })
+
+  // #6146: as a restart's, the engine that comes up later in the old pane is this agent's.
+  it.each(['starting', 'held'] as const)('after a relaunch whose engine was not seen, %s, the row names the process it should', async (left) => {
+    const { w, swapDeps, row } = wiring()
+    vi.mocked(w.paneSwapDeps).mockReturnValue({ ...swapDeps, waitForProcess: async () => null, engineEnded: async () => false, heldShell: async () => left === 'held' } as never)
+    const deps = hostMoveDeps(row, () => true, w)
+    await deps.buildLaunch(row, { resumeSessionId: 's1', current: () => true, prepare: false })
+    expect(await deps.relaunchOld(row)).toBe(false)
+    expect(swapDeps.respawn).toHaveBeenCalledOnce()
+    expect([row.processIdentity, row.awaitsEngine]).toEqual(left === 'starting' ? [null, true] : [OLD_ID, undefined])
   })
 
   it('a relaunch in the old pane that failed is logged by its code, or its detail\'s length', async () => {

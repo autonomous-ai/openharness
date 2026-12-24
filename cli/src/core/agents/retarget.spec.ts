@@ -225,7 +225,7 @@ describe('retargeting an agent', () => {
         return { ok: true, overrides: { native, env: {}, extraArgs: [], clearEnv: [] } }
       },
       paneSwapDeps: () => ({ holdOpen: async () => { valid = false; return { ok: true } }, terminate, respawn,
-        waitForProcess: async () => null, buildArgv: () => ['fixture-engine'], log: () => {} }),
+        waitForProcess: async () => null, engineEnded: async () => true, buildArgv: () => ['fixture-engine'], log: () => {} }),
     })
     if (phase === 'clearing') vi.mocked(run.tmux.clearEnv).mockImplementationOnce(async (_pane, _vars, current) => {
       valid = false
@@ -245,7 +245,7 @@ describe('retargeting an agent', () => {
     const keepAbandoned = vi.fn(), buildArgv = vi.fn(options => ['fixture-engine', options.resumeSessionId ?? 'fresh'])
     const run = setup(agent({ resumeOnly: true }), { paneSwapDeps: () => ({
       holdOpen: async () => ({ ok: true }), terminate: async () => 'gone', respawn,
-      waitForProcess: async () => null, buildArgv, keepAbandoned, log: () => {},
+      waitForProcess: async () => null, engineEnded: async () => true, buildArgv, keepAbandoned, log: () => {},
     }) })
     expect(await run.retarget({ agentId: 'a1', grid })).toMatchObject({ ok: false, error: 'RESPAWN_FAILED' })
     expect(respawn).toHaveBeenCalledExactlyOnceWith(['fixture-engine', 's1'])
