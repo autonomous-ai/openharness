@@ -298,6 +298,13 @@ final RegExp _claudeFrame = RegExp(r'^[─▔]{6,}$');
 
 /// The first row under it, of a question of the model's: its chip, or its tab bar.
 final RegExp _claudeChip = RegExp(r'^(?:←\s+)?[☐☒✔] |[☐☒✔].*→$');
+
+/// Or since 2.1.339 its `Ask` line (#6161): `Ask · Drink` over one question, or the names of its tabs, the last `Submit`,
+/// on rows of their own under it, indented one more where the line wraps, a blank row under them.
+final RegExp _claudeAskOne = RegExp(r'^  Ask · \S');
+final RegExp _claudeAskTabs = RegExp(r'^  Ask  \S');
+final RegExp _claudeAskWrapped = RegExp(r'^   \S');
+final RegExp _claudeAskEnd = RegExp(r'(?:^\s*|\s{2,}|✔ )Submit$');
 final RegExp _claudeCommand = RegExp(r'^\S+ command\b');
 
 /// What Claude Code says of an approval it doesn't show in full, and where it cuts a long name.
@@ -771,21 +778,24 @@ _Asked _claudeAsked(
   final said = over.lastIndexWhere(
     (line) => _claudeSaid.hasMatch(line) || _footer.hasMatch(line),
   );
-  bool isChip(int rule) => _claudeChip.hasMatch(
-    over
-        .skip(rule + 1)
-        .firstWhere((line) => line.trim().isNotEmpty, orElse: () => '')
-        .trim(),
-  );
+  bool isChip(int rule) =>
+      _askRows(over, rule + 1) > 0 ||
+      _claudeChip.hasMatch(
+        over
+            .skip(rule + 1)
+            .firstWhere((line) => line.trim().isNotEmpty, orElse: () => '')
+            .trim(),
+      );
   final rules = [
     for (var i = said + 1; i < start; i++)
       if (_claudeFrame.hasMatch(over[i])) i,
   ];
   final frame = rules.lastOrNull ?? said;
+  final bar = rules.isNotEmpty ? _askRows(over, frame + 1) : 0;
   final chip = rules.isNotEmpty && isChip(frame);
   final under = over.skip(frame + 1).skipWhile((line) => line.trim().isEmpty);
   final asked = under
-      .skip(chip ? 1 : 0)
+      .skip(bar > 0 ? bar : (chip ? 1 : 0))
       .where((line) => !_dashedRule.hasMatch(line))
       .toList();
   final models = rows.any(
@@ -807,12 +817,53 @@ _Asked _claudeAsked(
                   asked.every(
                     (line) => line.isEmpty || line.startsWith(' '),
                   )) &&
-        !(approval && asked.any(_claudeHidden.hasMatch)),
+        !(approval && asked.any(_claudeHidden.hasMatch)) &&
+        // Its tabs drawn, rows that may be its Submit tab's, which send the answers as they stand. Plain text can't
+        // tell which tab is open, but a key picks the row the person sees; a tab without its ` ✔` is a question not
+        // answered, which would go in with a gap, so that one is answered in the terminal.
+        !(bar > 0 &&
+            rows.map((row) => row.label).join('\n') ==
+                'Submit answers\nCancel' &&
+            !_everyTabAnswered(over.sublist(frame + 1, frame + 1 + bar))),
     command:
         approval &&
         (rules.isEmpty ||
             _claudeCommand.hasMatch(asked.firstOrNull?.trim() ?? '')),
   );
+}
+
+/// How many rows Claude Code's `Ask` line takes right at [at], under its rule: 0 where it isn't one for sure.
+int _askRows(List<String> lines, int at) {
+  if (at >= lines.length) return 0;
+  final first = lines[at];
+  var end = at;
+  if (_claudeAskTabs.hasMatch(first)) {
+    while (!_claudeAskEnd.hasMatch(lines[end])) {
+      if (++end >= lines.length || end - at > 3) return 0;
+      if (!_claudeAskWrapped.hasMatch(lines[end])) return 0;
+    }
+  } else if (!_claudeAskOne.hasMatch(first)) {
+    return 0;
+  }
+  return end + 1 < lines.length && lines[end + 1].trim().isEmpty
+      ? end + 1 - at
+      : 0;
+}
+
+/// Whether every tab of an `Ask` line's [rows], before its Submit, is drawn answered, ` ✔`. A tab's name may hold one
+/// space; two or more part the tabs.
+bool _everyTabAnswered(List<String> rows) {
+  final tabs = rows
+      .map((row) => row.trim())
+      .where((row) => row.isNotEmpty)
+      .join('   ')
+      .replaceFirst(RegExp(r'^Ask'), '')
+      .split(RegExp(r'\s{2,}'))
+      .where((tab) => tab.isNotEmpty)
+      .toList();
+  return tabs.length >= 2 &&
+      tabs.last == 'Submit' &&
+      tabs.sublist(0, tabs.length - 1).every((tab) => tab.endsWith(' ✔'));
 }
 
 /// [lines] without the blank ones, in the runs those part.
