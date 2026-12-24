@@ -44,6 +44,36 @@ ConversationEnd? conversationEnd(
   ];
 }
 
+/// How many pages of a conversation are read for one look.
+const _pagesRead = 8;
+
+/// The [conversationEnd] that goes back to [since], by THIS device's [clock]: [read] gives the last page, or the one before a
+/// turn. No further than the rows are dated, nor than [_pagesRead]. Null when a page can't be read.
+Future<ConversationEnd?> conversationBackTo(
+  DateTime since,
+  DateTime Function() clock,
+  Future<Map<String, dynamic>> Function(int? beforeTurn) read,
+) async {
+  final last = await read(null), heardAt = clock();
+  final end = last['rows'], now = last['now'];
+  if (end is! List || now is! num) return null;
+  final from = now - heardAt.difference(since).inMilliseconds;
+  List<Object?> rows = end;
+  var more = last['hasMore'] == true;
+  for (var pages = 1; more && pages < _pagesRead; pages++) {
+    final turn = switch (rows.firstOrNull) {
+      {'turn': final int turn, 'at': final num at} when at >= from => turn,
+      _ => null,
+    };
+    if (turn == null) break;
+    final page = await read(turn), older = page['rows'];
+    if (older is! List) return null;
+    rows = [...older, ...rows];
+    more = page['hasMore'] == true;
+  }
+  return conversationEnd({...last, 'rows': rows}, heardAt);
+}
+
 typedef SentLine = ({String text, bool error});
 
 /// A message that waits, as the chat shows it. [says] is false while the line over the box gives its reason.
@@ -87,6 +117,7 @@ class _Message {
     required this.at,
     required this.boxed,
     required this.attached,
+    required this.session,
     required this.failed,
     required this.question,
     required this.heard,
@@ -103,6 +134,9 @@ class _Message {
 
   /// What went into the agent's own prompt before it, and stays there when the text comes back.
   final Attached? attached;
+
+  /// The conversation it was first sent in: after a `/clear` its line is there, and not in the agent's own.
+  final String? session;
 
   /// The error line of the text it came back as and is sent again: back with it if this can't go.
   String? failed;
@@ -279,6 +313,7 @@ class SentMessages extends ChangeNotifier {
     required this.answers,
     required this.asking,
     required this.atWork,
+    required this.session,
     required this.readEnd,
     required this.lineRead,
     required this.paneRests,
@@ -295,8 +330,16 @@ class SentMessages extends ChangeNotifier {
   /// Whether the chat shows the agent at work.
   final bool Function(String machineId, String agentId) atWork;
 
-  /// Reads the end of the agent's conversation; null when it can't.
-  final Future<ConversationEnd?> Function(String machineId, String agentId)
+  /// The conversation the agent is in; null while it has none.
+  final String? Function(String machineId, String agentId) session;
+
+  /// Reads the end of the agent's conversation and of the others in [sessions], back to [since]; null when it can't.
+  final Future<ConversationEnd?> Function(
+    String machineId,
+    String agentId,
+    DateTime since,
+    Set<String> sessions,
+  )
   readEnd;
 
   /// Reads the agent's chat again: done when it has what the conversation has, or can't be read.
@@ -384,6 +427,7 @@ class SentMessages extends ChangeNotifier {
       boxed: agent.box != held,
       attached:
           attached ?? again.map((one) => one.attached).nonNulls.lastOrNull,
+      session: first?.session ?? session(machineId, agentId),
       failed: failed == null ? null : failed.words ?? kMayNotHaveBeenSent,
       question: failed?.question,
       heard: !answers(machineId),
@@ -683,6 +727,7 @@ class SentMessages extends ChangeNotifier {
             at: one.at,
             boxed: false,
             attached: one.attached,
+            session: one.session,
             failed: null,
             question: null,
             heard: false,
@@ -920,6 +965,7 @@ class SentMessages extends ChangeNotifier {
               text: message.text,
               at: message.since,
               attached: message.attached,
+              session: message.session,
               sent: message.sent,
             ),
     ];
@@ -1023,15 +1069,27 @@ class SentMessages extends ChangeNotifier {
     final (:machineId, :agentId) = agent.key;
     Iterable<_Message> asked() => agent.messages.followedBy(agent.left);
     while (asked().any((message) => message.look == _Look.next)) {
-      final rows = <_Message>[];
-      for (final message in asked()) {
-        if (message.look != _Look.next) continue;
+      final looked = [
+        for (final message in asked())
+          if (message.look == _Look.next) message,
+      ];
+      for (final message in looked) {
         message.look = _Look.now;
-        if (message.row && !message.gone) rows.add(message);
       }
+      final rows = [
+        for (final message in looked)
+          if (message.row && !message.gone) message,
+      ];
       ConversationEnd? end;
       try {
-        end = await readEnd(machineId, agentId);
+        end = await readEnd(
+          machineId,
+          agentId,
+          looked
+              .map((message) => message.since)
+              .reduce((a, b) => a.isBefore(b) ? a : b),
+          {for (final message in looked) ?message.session},
+        );
       } catch (_) {
         // As no answer.
       }

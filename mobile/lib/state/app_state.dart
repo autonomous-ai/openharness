@@ -639,6 +639,10 @@ class AppNotifier extends ChangeNotifier {
         stateOf(machineId)?.messageOutcomeAvailable ?? false,
     asking: (machineId, agentId) => questionFor(machineId, agentId) != null,
     atWork: chatConversations.showsWork,
+    session: (machineId, agentId) => switch (stateOf(machineId)) {
+      final machine? => _knownAgent(machine, agentId)?.sessionId,
+      null => null,
+    },
     readEnd: _readConversationEnd,
     lineRead: chatConversations.readAgain,
     paneRests: _paneRests,
@@ -669,22 +673,41 @@ class AppNotifier extends ChangeNotifier {
     );
   }
 
+  /// [SentMessages.readEnd]. A conversation in which nobody asked anything yet is read, and empty.
   Future<ConversationEnd?> _readConversationEnd(
     String machineId,
     String agentId,
+    DateTime since,
+    Set<String> sessions,
   ) async {
-    final sessionId = stateOf(machineId)?.agents
-        .where((agent) => agent.id == agentId)
-        .firstOrNull
-        ?.sessionId;
-    if (sessionId == null) return null;
-    final reply = await _conn(machineId).request(
-      'session_tail',
-      // As much as it gives: a long answer would push the question looked for off the end.
-      payload: {'sessionId': sessionId, 'maxChars': 64000},
-      timeout: const Duration(seconds: 4),
-    );
-    return conversationEnd(reply, syncClock());
+    final machine = stateOf(machineId);
+    final agent = machine == null ? null : _knownAgent(machine, agentId);
+    if (agent == null) return null;
+    final ConversationEnd asked = [];
+    // The newest first, and its lines last.
+    for (final sessionId in {?agent.sessionId, ...sessions.toList().reversed}) {
+      try {
+        final end = await conversationBackTo(
+          since,
+          syncClock,
+          (beforeTurn) => _conn(machineId).request(
+            'session_tail',
+            // As much as it gives: fewer pages to read.
+            payload: {
+              'sessionId': sessionId,
+              'maxChars': 64000,
+              'beforeTurn': ?beforeTurn,
+            },
+            timeout: const Duration(seconds: 4),
+          ),
+        );
+        if (end == null) return null;
+        asked.insertAll(0, end);
+      } on WsRequestFailure catch (error) {
+        if (error.code != 'NOT_INDEXED') rethrow;
+      }
+    }
+    return asked;
   }
 
   /// What a finished turn or a question is worth — a tap, an unread mark, a

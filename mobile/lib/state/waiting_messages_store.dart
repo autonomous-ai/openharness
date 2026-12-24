@@ -13,6 +13,9 @@ typedef WaitingMessage = ({
   DateTime at,
   Attached? attached,
 
+  /// The conversation it was sent in.
+  String? session,
+
   /// It is in the agent's own queue, by the computer's last word on it.
   bool sent,
 });
@@ -60,6 +63,10 @@ class WaitingMessagesStore {
                 text: text,
                 at: DateTime.fromMillisecondsSinceEpoch(at),
                 attached: Attached.values.asNameMap()[message['attached']],
+                session: switch (message['session']) {
+                  final String session => session,
+                  _ => null,
+                },
                 sent: message['sent'] == true,
               ),
         ];
@@ -99,6 +106,7 @@ class WaitingMessagesStore {
                 'text': message.text,
                 'at': message.at.millisecondsSinceEpoch,
                 'attached': ?message.attached?.name,
+                'session': ?message.session,
                 'sent': message.sent,
               },
           ],

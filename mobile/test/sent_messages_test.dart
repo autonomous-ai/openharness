@@ -564,7 +564,7 @@ void main() {
   });
 
   group('a conversation read back to where a message was sent', () {
-    final sentAt = DateTime(2026, 12, 23, 9);
+    final sentAt = DateTime(2026, 12, 23, 9, 0, 0, 250);
     final heardAt = sentAt.add(const Duration(hours: 5));
     // The computer's clock is ten minutes ahead.
     int at(int minutes) =>
