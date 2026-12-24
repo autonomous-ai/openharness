@@ -436,8 +436,11 @@ DIAL_HOST_FILES = ("cli/e2e/dialHost*.e2e.ts", "cli/e2e/deviceHerdr.e2e.ts")
 DIAL_HOST_PATHS = (
     "cli/e2e/harness/dialHosts.ts", "cli/vitest.e2e.dialHosts.config.ts", "cli/src/cable/hosts/",
     "cli/src/testing/dialCarousel.ts",
-    *(f"cli/src/cable/{name}.ts" for name in ("cableFrame", "dialClock", "dialogLines", "noticeRules", "portAccess",
-                                              "quotaStop", "roundGlyphs")),
+    # The stand-in dial finds its console user as the real one does (fakeDial.ts imports usbConsoleUser.ts, #6122), and
+    # with it the serial code that runs on the computer.
+    *(f"cli/src/cable/{name}.ts" for name in ("cableFrame", "devWatch", "dialClock", "dialogLines", "noticeRules",
+                                              "portAccess", "portStream", "quotaStop", "roundGlyphs", "serial",
+                                              "usbConsoleUser", "windowsSerial")),
     "cli/src/cable/__fixtures__/heardClip.ts",
     *(f"cli/e2e/harness/{name}.ts" for name in ("desk", "fakeBackend", "fakeDial", "fakeOrca", "herdrServer", "inOrca",
                                                  "kittyWindow", "modInbox", "orcaHost", "outsideAgent", "runLog", "swayDesk",
@@ -753,8 +756,9 @@ PR_READS = {
                "backend/src/types/productUsage.ts", "cli/src/core/api.ts", "cli/src/engines/",
                # account_lines_test.dart holds an agent at work's line to the dial's (#6005).
                "cli/src/accounts/__fixtures__/lines.json",
-               # The phone's dialog tests read the lines the daemon sends (#5694).
-               "cli/src/lib/dialogLines.ts",
+               # The phone's dialog tests read the lines the daemon sends (#5694), and question_pane_whole_test.dart the
+               # captures the computer's reader reads: cli/src/engines/'s above, and these.
+               "cli/src/lib/dialogLines.ts", "cli/src/lib/__fixtures__/",
                "cli/src/lib/e2ee/applicationFrames.ts", "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineLaunch.ts",
                # sign_in_copies_test.dart holds the phone's sign-in page check and catcher to the Desktop's, and
                # sign_in_page_test.dart the check to the daemon's pins (#5897).
