@@ -464,6 +464,28 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
       expect(store.get(row.agentId)).toMatchObject({ agentId: row.agentId, sessionId })
     })
 
+    // No engine is left at work with no agent to show it: the shell that would start it ends first, then the agent.
+    it.each(['stop', 'close'] as const)('takes a %s only once its pane has closed; until then the engine that comes up is its own', async act => {
+      const reconciler = await discovery(engine)
+      await operation('restart', reconciler, swap(() => {}, async () => null), () => true)
+      conversation()
+      vi.mocked(backend.kill).mockResolvedValueOnce({ state: 'unknown', reason: 'fixture' } as never)
+      expect(await lifecycle(reconciler)[act]()).toMatchObject({ error: expect.any(String) })
+      running = next
+      await passes(reconciler)
+      expect(registry.list()).toEqual([expect.objectContaining({ agentId: row.agentId, sessionId: 's1', processIdentity: next })])
+
+      vi.mocked(backend.kill).mockImplementationOnce(async () => {
+        expect(registry.byAgent(row.agentId)).toBeDefined()
+        paneGone = true; running = null
+        return { state: 'succeeded' }
+      })
+      expect(await lifecycle(reconciler)[act]()).toEqual(act === 'stop' ? { deleted: true } : { closed: true })
+      await passes(reconciler)
+      expect(registry.list()).toEqual([])
+      expect(store.get(row.agentId)).toMatchObject({ agentId: row.agentId, sessionId: 's1' })
+    })
+
     it('is a stopped harness that can be opened again once its pane is closed', async () => {
       const reconciler = await discovery(engine)
       await operation('restart', reconciler, swap(() => {}, async () => null), () => true)
