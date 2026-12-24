@@ -302,6 +302,30 @@ void main() {
     expect(find.text('Say what to build, or send this:'), findsOneWidget);
   });
 
+  testWidgets('a new OpenCode, its box empty, offers the first task, and still '
+      'does once words typed there are taken out again', (tester) async {
+    void drawBox(String words) => session.terminal.write(
+      '\x1b[H\x1b[2J       ┃\r\n       ┃  $words\r\n       ┃'
+      '\x1b[2;${11 + words.length}H',
+    );
+    session.terminal.resize(88, 30);
+    drawBox('');
+    await open(tester, line: OnboardingCopy.micSendIt);
+    expect(find.text(ideas.first), findsOneWidget);
+    expect(sendButton, findsOneWidget);
+
+    for (final words in ['ma', '']) {
+      drawBox(words);
+      session.notifyListeners();
+      await tester.pump();
+    }
+    await tester.tap(sendButton);
+    await settleSend(tester);
+    expect(messages(), [ideas.first]);
+    await tester.pump(const Duration(seconds: 1));
+    await leave(tester);
+  });
+
   group('a starter Desktop typed into OpenCode', () {
     testWidgets(
       'is the one suggestion, and Send clears the box before sending it',

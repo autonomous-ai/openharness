@@ -3,14 +3,17 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/phone/agent_home.dart';
+import 'package:harness_mobile/core/first_task.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/agent_swipe.dart';
+import 'package:harness_mobile/phone/first_task_suggestion.dart';
 import 'package:harness_mobile/phone/machines_tab.dart';
 import 'package:harness_mobile/phone/welcome/onboarding_copy.dart';
 import 'package:harness_mobile/phone/welcome/pick_up_page.dart';
 import 'package:harness_mobile/phone/phone_shell_scope.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/desk_sync.dart';
+import 'package:harness_mobile/terminal/terminal_session.dart';
 
 import 'agent_pager_fixture.dart';
 import 'desk_fixture.dart';
@@ -142,6 +145,149 @@ void main() {
       await tester.pump(const Duration(seconds: 30));
     });
   });
+
+  /// What stands by the mic as the tour hands over the first session of the computer it waited for.
+  /// Each frame is the computer's own, as it sends an agent: it always carries both times.
+  group('the first session of the computer the tour waited for', () {
+    const made = '2026-12-24T09:29:27.284Z';
+
+    /// The frame of a session Harness just started with [engine], nothing said in it: no
+    /// conversation is known, and both times are the moment it was made.
+    Map<String, dynamic> fresh(String engine) => {
+      'id': 'a',
+      'name':
+          '${{'claude': 'Claude', 'codex': 'Codex', 'opencode': 'OpenCode'}[engine]} '
+          'harness 12-24 9:29',
+      'nameChosen': false,
+      'title': null,
+      'engine': engine,
+      'sessionId': '',
+      'status': 'active',
+      'launch': {'state': 'ready'},
+      'project': {'name': 'work', 'cwd': '/work', 'worktree': '/work'},
+      'terminal': {'available': true},
+      'tokenUsage': null,
+      'createdAt': made,
+      'updatedAt': made,
+    };
+
+    /// The tour, from no computer to the page of the session [frame] tells of.
+    Future<AppNotifier> tour(
+      WidgetTester tester,
+      Map<String, dynamic> frame,
+    ) async {
+      final app = pagerApp(PagerConn());
+      addTearDown(app.dispose);
+      final machine = app.machines.single;
+      final state = app.stateOf('m')!
+        ..agents = []
+        ..terminalCapabilityAvailable = false;
+      app
+        ..machines = []
+        ..machineStates.clear();
+      await mountHome(tester, app);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text(OnboardingCopy.goToHeadline), findsOneWidget);
+
+      app
+        ..machines = [machine]
+        ..machineStates['m'] = state;
+      final session =
+          TerminalSession(
+              machineId: 'm',
+              agentId: 'a',
+              agentName: 'a',
+              engineId: frame['engine'] as String,
+              send: (_, _) async => true,
+              sendBinary: (_) async => true,
+            )
+            ..status = TerminalSessionStatus.controlling
+            ..streamId = 'stream';
+      app.adoptSessionForTest(session);
+      await app.handleEventForTest('m', {
+        'type': 'agent_synced',
+        'payload': {'agent': frame},
+      });
+      await tester.pump();
+      expect(find.text(OnboardingCopy.ready('Test host')), findsOneWidget);
+      // The computer's moment, then its session grows in.
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(pager(tester).agentId, 'a');
+      return app;
+    }
+
+    Future<void> leave(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 30));
+    }
+
+    final send = find.byKey(FirstSessionSuggestion.sendKey);
+
+    for (final engine in ['claude', 'codex', 'opencode']) {
+      testWidgets('a new $engine session is offered its first task', (
+        tester,
+      ) async {
+        await tour(tester, fresh(engine));
+        expect(find.text(OnboardingCopy.micPickUp), findsNothing);
+        expect(find.text(firstTaskIdeas.first), findsOneWidget);
+        expect(send, findsOneWidget);
+        await leave(tester);
+      });
+    }
+
+    /// Each differs from a new session in what the computer sends for it, and in that alone.
+    final past = <String, Map<String, dynamic>>{
+      'a conversation resumed': {
+        ...fresh('claude'),
+        'sessionId': 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa',
+      },
+      'its first message just sent': {
+        ...fresh('claude'),
+        'sessionId': 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa',
+        'updatedAt': '2026-12-24T09:29:29.901Z',
+      },
+      'activity since it was made, its conversation not known': {
+        ...fresh('codex'),
+        'updatedAt': '2026-12-24T09:31:02.118Z',
+      },
+      'an outside conversation being taken in, not verified yet': {
+        ...fresh('claude'),
+        'project': null,
+        'launch': {'state': 'held', 'service': 'search'},
+      },
+      'one being taken in under its own title': {
+        ...fresh('claude'),
+        'name': 'Fix login',
+      },
+      'an engine found running in a terminal': {
+        ...fresh('codex'),
+        'name': 'work · 11f3',
+      },
+      'an engine started by hand in a Harness terminal': {
+        ...fresh('claude'),
+        'name': 'Terminal harness 12-24 9:29',
+      },
+      'a fork': {
+        ...fresh('claude'),
+        'name': 'Claude harness 12-24 9:29 - fork',
+      },
+      'an older computer that does not say when it was made': {
+        ...fresh('claude')..remove('createdAt'),
+      },
+    };
+    for (final MapEntry(key: what, value: frame) in past.entries) {
+      testWidgets('may have a past: $what', (tester) async {
+        await tour(tester, frame);
+        expect(find.text(OnboardingCopy.micPickUp), findsOneWidget);
+        expect(send, findsNothing);
+        expect(find.text(firstTaskIdeas.first), findsNothing);
+        await leave(tester);
+      });
+    }
+  });
+
   group('the pick follows the agent opened', () {
     final tabs = [
       deskTab('t1', 'Desktop', ['a']),
