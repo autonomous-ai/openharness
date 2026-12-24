@@ -452,6 +452,27 @@ void main() {
     });
   }
 
+  testWidgets('an answer that fails in the frame the chat goes far up from it '
+      'is plain when the chat is back', (tester) async {
+    final chat = await openChat(
+      tester,
+      streamsText: true,
+      events: [...chatRows(60), _asked('before it'), answer('Some **words**')],
+    );
+    final told = await collectErrors(() async {
+      chat.hear([answer(' and unbuildable ones')]);
+      chat.position.jumpTo(3000);
+      await frames(tester);
+      expect(find.byType(ChatGuard), findsWidgets);
+      expect(chat.lines, isNot(contains('before it')));
+      chat.position.jumpTo(0);
+      await frames(tester);
+    });
+    expect(told, everyElement(contains('cannot read')));
+    expectPlain(chat, 'Some **words** and unbuildable ones');
+    expect(log.lines, hasLength(1));
+  });
+
   testWidgets('a button pressed in a live answer as its next words come leaves '
       'it in Markdown', (tester) async {
     final chat = await openChat(
