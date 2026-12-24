@@ -99,7 +99,8 @@ export function createLiveWatcher(local: Watcher, deps: Omit<LiveSessionDeps, 'w
       if (bound?.transcriptPath === session.transcriptPath) await live.follow(bound)
     },
     async removeSession(id) { await Promise.all([local.removeSession(id), live.removeSession(id)]) },
-    hold: (id, path, timeout) => live.tails(id, path) ? live.hold(id, path, timeout) : local.hold(id, path, timeout),
+    // The engine worker's tail first: a spelling other than its own may name its file still (#6088).
+    hold: async (id, path, timeout) => await live.hold(id, path, timeout) ?? local.hold(id, path, timeout),
     tails: (id, path) => live.tails(id, path) || local.tails(id, path),
     setTail(id, offset) { local.setTail(id, offset); live.setTail(id, offset) },
     async pollSession(id) { await Promise.all([local.pollSession(id), live.pollSession(id), others.drain(id)]) },

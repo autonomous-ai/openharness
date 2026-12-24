@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { LiveState } from '../../engines/facets/live.js'
 import type { LiveFrame, LivePage, LivePull } from '../../engines/worker/liveProtocol.js'
 import type { RegisteredSession } from '../../lib/registry.js'
-import { HOLD_TIMEOUT_MS, type TailHold } from '../../watcher/watcher.js'
+import { HOLD_TIMEOUT_MS, sameTranscript, type TailHold } from '../../watcher/watcher.js'
 import { transcriptReadIdentity } from '../transcripts/readIdentity.js'
 import { EngineLiveError, type LiveTransport } from './liveTransport.js'
 import type { TranscriptClose } from '../../lib/transcriptControls.js'
@@ -16,6 +16,9 @@ interface SessionState {
 }
 interface Tail {
   path: string
+  /** The spelling the session's last attach named its file by, which may be another than the one it is read by (#6088):
+   *  known with no look again. */
+  named: string
   dirty: boolean
   running: Promise<void> | null
   /** A caller asked while a read ran: its records may postdate that read's page, so the read takes one more. */
@@ -213,6 +216,13 @@ export function createLiveSessions(deps: LiveSessionDeps) {
       if (tail.dirty) schedule(id, failed ? 1_000 : 40)
     }
   }
+  /** Whether [path] names the file [tail] reads, looked up on the disk, the tail still the session's once it has: said
+   *  once a spelling, as the tail is taken over (#6088). */
+  const namedAnotherWay = async (id: string, tail: Tail, path: string): Promise<boolean> => {
+    if (!await sameTranscript(tail.path, path) || tails.get(id) !== tail) return false
+    ;(deps.log ?? console.log)(`[engine] ${id.slice(0, 8)} named another way · took over its tail`)
+    return true
+  }
   const removeSession = async (id: string): Promise<void> => {
     firstLive.delete(id)
     const state = states.get(id); states.delete(id)
@@ -282,24 +292,32 @@ export function createLiveSessions(deps: LiveSessionDeps) {
       const id = session.sessionId, path = session.transcriptPath
       if (!path || !states.has(id)) return
       const previous = tails.get(id)
-      if (previous?.path === path) { rewatch(previous); schedule(id); return }
+      // The same file under another spelling keeps its tail and the holds on it (#6088).
+      const kept = !!previous && (previous.path === path || previous.named === path || await namedAnotherWay(id, previous, path))
+      // Forgotten, or followed anew, while it looked: that is the session's tail now.
+      if (tails.get(id) !== previous) return
+      if (kept) { previous.named = path; rewatch(previous); schedule(id); return }
       if (previous) {
         tails.delete(id)
         if (previous.timer) clearTimeout(previous.timer)
         for (const hold of [...previous.holds]) hold.release()
         if (![...tails.values()].some(other => other.path === previous.path)) deps.unwatch(previous.path)
       }
-      tails.set(id, { path, dirty: false, running: null, again: false, timer: null, holds: new Set(), unheld: null,
+      tails.set(id, { path, named: path, dirty: false, running: null, again: false, timer: null, holds: new Set(), unheld: null,
         release: null, moves: 0, offset: null, rewritten: false, unwatched: false })
       deps.watch(path)
       // First-turn delivery follows activation. It never builds one unbounded initialEvents array.
       await pollSession(id).catch(error => { report(id, error); schedule(id, 1_000) })
     },
     changed(path: string): void { for (const [id, tail] of tails) if (tail.path === path) schedule(id) },
-    tails(id: string, path: string): boolean { return tails.get(id)?.path === path },
+    tails(id: string, path: string): boolean {
+      const tail = tails.get(id)
+      return !!tail && (tail.path === path || tail.named === path)
+    },
     async hold(id: string, path: string, timeoutMs = HOLD_TIMEOUT_MS): Promise<TailHold | null> {
       const tail = tails.get(id)
-      if (!tail || tail.path !== path) return null
+      if (!tail || (tail.path !== path && tail.named !== path && !await namedAnotherWay(id, tail, path))) return null
+      tail.named = path
       let expired = false, released = false
       let offset = 0
       const hold: TailHold = {
