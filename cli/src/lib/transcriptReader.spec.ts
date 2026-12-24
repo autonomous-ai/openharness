@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'no
 import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -162,6 +163,8 @@ describe("the person's words outside Claude's prompt records", () => {
     type: 'attachment', uuid: `q${minute}`, timestamp: at(minute),
     attachment: { type: 'queued_command', prompt, commandMode, origin: { kind: origin }, humanTurn: true },
   })
+  /** Lines Claude Code 2.1.358 wrote itself, whole but for the masked working folder. */
+  const recorded = (name: string) => fileURLToPath(new URL(`./__fixtures__/claude-2.1.358-${name}.jsonl`, import.meta.url))
   const meta = (text: string, minute: number) => JSON.stringify({ type: 'user', isMeta: true, uuid: `m${minute}`, timestamp: at(minute), message: { role: 'user', content: text } })
 
   it('indexes a message typed while the agent worked, and a /goal, as asks', async () => {
@@ -184,27 +187,19 @@ describe("the person's words outside Claude's prompt records", () => {
   })
 
   it('indexes the same words sent twice while the agent worked as two asks', async () => {
-    const path = file([
-      claude.prompt('fix the dial scroll', 0),
-      claude.toolUse('t1', 'npm test', 1),
-      queued('go on', 2),
-      queued('go on', 3),
-      claude.answer('Going on.', 4),
-    ].join('\n') + '\n')
-    const turns = await turnsOf('claude', path, true)
-    expect(turns.map((turn) => [turn.ask, turn.at, turn.answer])).toEqual([
-      ['fix the dial scroll', Date.parse(at(0)), ''],
-      ['go on', Date.parse(at(2)), ''],
-      ['go on', Date.parse(at(3)), 'Going on.'],
+    const turns = await turnsOf('claude', recorded('two-alike'), true)
+    expect(turns.map((turn) => [turn.ask, turn.at])).toEqual([
+      ['go on', Date.parse('2026-12-24T22:03:28.333Z')],
+      ['go on', Date.parse('2026-12-24T22:03:28.963Z')],
     ])
   })
 
   it("indexes a message in the words of the turn's own prompt, sent before any answer, as an ask of its own", async () => {
-    const path = file([claude.prompt('go on', 0), queued('go on', 1), claude.answer('Going on.', 2)].join('\n') + '\n')
-    const turns = await turnsOf('claude', path, true)
-    expect(turns.map((turn) => [turn.ask, turn.at, turn.answer])).toEqual([
-      ['go on', Date.parse(at(0)), ''],
-      ['go on', Date.parse(at(1)), 'Going on.'],
+    // A command and its result stood between the two lines, and no answer's text.
+    const turns = await turnsOf('claude', recorded('prompt-again'), true)
+    expect(turns.map((turn) => [turn.ask, turn.at])).toEqual([
+      ['T21: go on with it', Date.parse('2026-12-24T22:03:44.321Z')],
+      ['T21: go on with it', Date.parse('2026-12-24T22:03:46.517Z')],
     ])
   })
 

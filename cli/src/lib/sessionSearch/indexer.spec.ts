@@ -215,23 +215,20 @@ describe('SessionSearchIndex', () => {
   })
 
   it('answers with both of two messages alike in one turn, also when a pass stopped between them', async () => {
-    const queued = (text: string, minute: number) => JSON.stringify({
-      type: 'attachment', timestamp: at(minute),
-      attachment: { type: 'queued_command', prompt: text, commandMode: 'prompt', origin: { kind: 'human' } },
-    }) + '\n'
-    const upToFirst = prompt('fix the dial scroll', 0) + answer('Reading ui.c.', 1) + queued('go on', 2)
-    const fromSecond = queued('go on', 3) + answer('Fixed it.', 4)
-    const whole = (await setup(upToFirst + fromSecond).index.tail('s1'))!.rows
+    // The two messages as Claude Code 2.1.358 wrote them, one line each.
+    const [first, second] = readFileSync(new URL('../__fixtures__/claude-2.1.358-two-alike.jsonl', import.meta.url), 'utf8').split('\n')
+    const upToFirst = prompt('fix the dial scroll', 0) + answer('Reading ui.c.', 1) + first + '\n'
+    const whole = (await setup(upToFirst + second + '\n').index.tail('s1'))!.rows
     expect(whole).toEqual([
       { turn: 0, at: Date.parse(at(0)), ask: 'fix the dial scroll', answer: 'Reading ui.c.', tools: '' },
-      { turn: 1, at: Date.parse(at(2)), ask: 'go on', answer: '', tools: '' },
-      { turn: 2, at: Date.parse(at(3)), ask: 'go on', answer: 'Fixed it.', tools: '' },
+      { turn: 1, at: Date.parse('2026-12-24T22:03:28.333Z'), ask: 'go on', answer: '', tools: '' },
+      { turn: 2, at: Date.parse('2026-12-24T22:03:28.963Z'), ask: 'go on', answer: '', tools: '' },
     ])
 
     const { path, index, store, settle } = setup(upToFirst)
     await settle()
     expect(store.session('s1')).toMatchObject({ turns: 2, resumeTurn: 1 })
-    appendFileSync(path, fromSecond)
+    appendFileSync(path, second + '\n')
     expect((await index.tail('s1'))!.rows).toEqual(whole)
   })
 
