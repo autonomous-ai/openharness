@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
+import { stripVTControlCharacters } from 'node:util'
 import { describe, expect, it, vi } from 'vitest'
 import {
   AskQuestionController,
@@ -15,6 +16,9 @@ import {
   type ReviewView,
 } from './askQuestion.js'
 import type { RegisteredSession } from './registry.js'
+
+// Salted anew in each process, so it is the one part of a reading that can't be recorded.
+vi.mock('../engines/agy/requestMark.js', () => ({ requestMark: (words: string) => `of-${words.length}` }))
 
 // Real `tmux capture-pane` output from Claude Code 2.1.220 dialogs (the single-select one still carries
 // its SGR codes, exactly as captureTmuxPane returns it).
@@ -1390,7 +1394,7 @@ describe('every captured dialog keeps its requestId', () => {
   // in each process (engines/kit/requestMark.ts), so its id is pinned without it.
   const pinnedIn = (file: string, pane: string): string => questionRequestId('s1', { ...viewIn(file, pane), mark: undefined })
   const PINNED: Record<string, string> = {
-    'permission-agy.txt': 'q_bca21c05',
+    'permission-agy.txt': 'q_e10837b4',
     'permission-claude-edit.txt': 'q_1e726361',
     'permission-claude-plan.txt': 'q_5a686475',
     'permission-claude.txt': 'q_3e2bb796',
@@ -1488,8 +1492,12 @@ describe('the dialog read is the LAST one on the pane (regression: an answered d
     expect(readIn(file, own)).toEqual(alone)
     for (const other of ALL.filter((name) => name !== file)) {
       // The whole capture under the other's whole capture, and this dialog alone right under the other's.
-      expect({ other, read: readIn(file, [paneOf(other), paneOf(file)].join('\n')) }).toEqual({ other, read: alone })
-      expect({ other, read: readIn(file, [paneOf(other).trimEnd(), own].join('\n')) }).toEqual({ other, read: alone })
+      const under = [[paneOf(other), paneOf(file)], [paneOf(other).trimEnd(), own]].map((both) => readIn(file, both.join('\n')))
+      // Under the end of a dialog, which a command can hold, or a row that reads as a question agy repeats, an agy command is
+      // approved on the computer alone (#6060).
+      if (file === 'permission-agy.txt' && /^(?: {2}↑\/↓ Navigate|\? )/m.test(stripVTControlCharacters(paneOf(other)))) {
+        for (const read of under) expect(read).toMatchObject({ permission: true, whole: false, rows: [{ onComputer: true }, { onComputer: true }, { onComputer: true }, { number: '4' }] })
+      } else expect({ other, under }).toEqual({ other, under: [alone, alone] })
     }
   })
 })

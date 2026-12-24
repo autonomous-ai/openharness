@@ -21,7 +21,7 @@ import { screenLines } from '../kit/composer.js'
  *
  *     ▸ wait for the deploy (alt+m to send immediately)
  */
-const RULE = /^─{8,}$/
+export const RULE = /^─{8,}$/
 /** The box's bottom rule with the context used in it, an opt-in setting: ` ctx 0% ──`. */
 const USAGE_RULE = /^─+ ?ctx [^─]+─*$/
 const HINT = /^\? for shortcuts(?:\s|$)/
@@ -102,7 +102,7 @@ function queued(above: string[]): AgyQueued[] | null {
 /** The last box on screen with only its own rows under it, or null: over a dialog, or what agy says as it ends, it is a box
  *  that nothing may be typed into. Over a shell's prompt alone it is a box: whether agy still runs is asked before the screen
  *  is read (core/input.ts). */
-function liveBox(lines: string[], raw: string[]): Box | null {
+export function liveBox(lines: string[], raw: string[]): Box | null {
   for (let top = lines.length - 3; top >= 0; top--) {
     if (!RULE.test(lines[top]) || !/^[>!](?: |$)/.test(lines[top + 1]) || PICKED_IN_TRAY.test(lines[top + 1])) continue
     const closes = (row: string) => row === lines[top] || USAGE_RULE.test(row)
@@ -128,9 +128,9 @@ function liveBox(lines: string[], raw: string[]): Box | null {
   return null
 }
 
-/** Whether [rows], all that is under a box, can be its footer: one unbroken block, whatever the person's own rows in it say,
+/** Whether [rows], all that is under a box or a dialog's keys, can be its footer: one unbroken block, whatever the person's own rows in it say,
  *  with nothing of a dialog, a list or a box in it. */
-function isFooter(rows: string[]): boolean {
+export function isFooter(rows: string[]): boolean {
   return rows.length <= FOOTER_ROWS && rows.every((row, index) => row !== '' && !row.startsWith('>') && !RULE.test(row) && !USAGE_RULE.test(row)
     && !KEYS.test(row) && !(index > 0 && OWN_ROW.test(row)))
 }
