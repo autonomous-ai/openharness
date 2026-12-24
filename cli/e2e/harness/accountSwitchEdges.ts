@@ -5,7 +5,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect } from 'vitest'
@@ -30,7 +30,7 @@ export type Step = SwitchRecord['step'] | 'said' | 'over'
  * The accounts service held at a step of a switch: once that step is in `accounts-state.json` and before anything of it is
  * done, or just before it is written there. So whatever is ended then is ended at that step, however fast the computer is.
  * Each process of the daemon loads this by NODE_OPTIONS, and it changes nothing but that one file's rename, which only the
- * accounts service makes. What is held is never let go: the test ends it.
+ * accounts service makes. What is held stays so until the test ends its process, or lets it go (`release`).
  */
 export class StepGate {
   private constructor(private readonly folder: string) {}
@@ -39,10 +39,10 @@ export class StepGate {
   static install(d: IsolatedDaemon): StepGate {
     const folder = join(d.root, 'step-gate'), preload = join(folder, 'preload.mjs')
     mkdirSync(folder, { mode: 0o700 })
-    writeFileSync(preload, `import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+    writeFileSync(preload, `import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import promises from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
-const armed = ${JSON.stringify(join(folder, 'armed'))}, held = ${JSON.stringify(join(folder, 'held'))}
+const armed = ${JSON.stringify(join(folder, 'armed'))}, held = ${JSON.stringify(join(folder, 'held'))}, released = ${JSON.stringify(join(folder, 'released'))}
 const read = (file) => { try { return readFileSync(file, 'utf8') } catch { return null } }
 const stepIn = (file) => {
   const [record] = JSON.parse(read(file) ?? '{}').switches ?? []
@@ -55,7 +55,8 @@ promises.rename = async (from, to) => {
   rmSync(armed)
   if (when === 'after') await rename(from, to)
   writeFileSync(held, String(process.pid))
-  return new Promise(() => {})
+  while (!existsSync(released)) await new Promise((done) => setTimeout(done, 20))
+  if (when === 'before') await rename(from, to)
 }
 syncBuiltinESMExports()
 `)
@@ -65,6 +66,7 @@ syncBuiltinESMExports()
 
   /** Holds the next switch that comes to [step]. */
   arm(when: 'before' | 'after', step: Step): void {
+    rmSync(join(this.folder, 'released'), { force: true })
     writeFileSync(join(this.folder, 'held'), '')
     writeFileSync(join(this.folder, 'armed'), `${when} ${step}`)
   }
@@ -73,6 +75,9 @@ syncBuiltinESMExports()
   held(): Promise<number> {
     return until('the switch to be held at its step', () => Number(readFileSync(join(this.folder, 'held'), 'utf8')), 60_000, 5)
   }
+
+  /** It goes on from there. */
+  release(): void { writeFileSync(join(this.folder, 'released'), '') }
 }
 
 /** The accounts service held at a rename of the move of an earlier release's Codex conversations (src/accounts/codexHistory.ts),
