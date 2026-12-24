@@ -10,9 +10,11 @@ import type { RegisteredSession } from '../../lib/registry.js'
 import { processRows } from '../../lib/terminalAgentDiscovery.js'
 import { ENGINE_SETTLE_MS, resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
 import { bypassPermissionActive } from '../../lib/processTable.js'
-import { AgentRestartCoordinator } from '../../lib/restartAgent.js'
+import { AgentRestartCoordinator, restartAgent } from '../../lib/restartAgent.js'
 import { setAgentSignaller } from '../../lib/processSignals.js'
 import { createPaneSwap, type PaneSwapDeps } from './swap.js'
+import { createLaunchHelpers } from './launch.js'
+import type { RestartAsk } from '../../engines/worker/restartProtocol.js'
 import type { NativeLaunch } from '../../engines/nativeLaunch.js'
 import { NATIVE_LAUNCH_MARKER } from '../../lib/nativePaneHold.js'
 
@@ -54,6 +56,7 @@ function setup(row: RegisteredSession | null = session(), over: Partial<PaneSwap
     keepAbandonedConversation: vi.fn(),
     stopNative: vi.fn(async () => {}),
     stopBackgroundJob: stopBackgroundJob,
+    askRunning: vi.fn(async () => null),
     ...over,
   }
   return { deps, tmuxBackend, swap: createPaneSwap(deps) }
@@ -540,6 +543,101 @@ describe('the pane-process swap', () => {
         swap.paneSwapDeps(row({ engine, transcriptPath: here }), place(), {}, null, () => true, into({ row: row({ engine, transcriptPath: there }) })).relaunching!()
         expect(note).toHaveBeenCalledExactlyOnceWith('s1', 16, true)
       } finally { rmSync(folder, { recursive: true, force: true }) }
+    })
+  })
+
+  describe('what the conversation runs now (#6038)', () => {
+    const KEPT = { args: ['--effort', 'max'], rule: 'command' } as const
+    /** The core's ask as main.ts gives it (core/agents/launch.ts `askRunning`), its worker's answer [answer]. */
+    const asking = (answer: unknown = KEPT, calls: string[] = []) => {
+      const readRunning = vi.fn(async (_engine: string, _ask: RestartAsk) => { calls.push('read'); return answer })
+      const { askRunning } = createLaunchHelpers({ authority: () => () => true, prepareApiTools: () => {}, launchOverridesDeps: {} as never,
+        setGridLaunch: () => true, prepareResume: async () => ({ repairedItems: 0 }), readRunning, runningHosted: () => true })
+      return { readRunning, askRunning }
+    }
+    const running = (over: Partial<RegisteredSession> = {}) => session({ transcriptPath: '/projects/-work/s1.jsonl', cliVersion: '2.1.357', ...over })
+    const built = () => vi.mocked(buildEngineLaunchArgv).mock.lastCall![1]!
+    beforeEach(() => { vi.spyOn(console, 'log').mockImplementation(() => {}) })
+    afterEach(() => { vi.mocked(console.log).mockRestore() })
+
+    it('a restart asks after the old engine stopped and its conversation is prepared, and passes the answer', async () => {
+      const calls: string[] = []
+      const { readRunning, askRunning } = asking(KEPT, calls)
+      vi.mocked(terminateDeletedAgent).mockImplementationOnce(async () => { calls.push('stop'); return 'terminated' })
+      vi.mocked(buildEngineLaunchArgv).mockImplementationOnce(() => { calls.push('argv'); return ['claude'] })
+      const { swap } = setup(running(), { askRunning, prepareSessionResume: vi.fn(async () => { calls.push('prepare') }) })
+      const identity = { pid: 9, startMarker: 'new', executable: 'claude' }
+      const outcome = await restartAgent({ engine: 'claude', sessionId: 's1', resumeOnly: true }, false,
+        { ...swap.paneSwapDeps(running(), place(), { extraArgs: ['--mcp-config', '/c.json'] }), waitForProcess: async () => identity })
+      expect(outcome).toMatchObject({ ok: true })
+      expect(calls).toEqual(['stop', 'prepare', 'read', 'argv'])
+      expect(readRunning).toHaveBeenCalledExactlyOnceWith('claude', { sessionId: 's1', transcriptPath: '/projects/-work/s1.jsonl', cliVersion: '2.1.357', launchMode: false })
+      expect(built()).toMatchObject({ resumeSessionId: 's1', extraArgs: ['--mcp-config', '/c.json', '--effort', 'max'] })
+    })
+
+    it('no answer: the relaunch has the words it was built with', async () => {
+      for (const extraArgs of [['--model', 'opus', '--effort', 'high'], undefined]) {
+        const { askRunning } = asking(null)
+        const prepared = setup(running(), { askRunning }).swap.paneSwapDeps(running(), place(), extraArgs ? { extraArgs } : {})
+        await prepared.prepareResume!()
+        prepared.buildArgv({ resumeSessionId: 's1', bypassPermission: false })
+        if (extraArgs) expect(built().extraArgs).toEqual(extraArgs)
+        else expect(built()).not.toHaveProperty('extraArgs')
+      }
+    })
+
+    it('the answer takes the place of the launch model\'s words and Codex\'s remembered -m; the owner\'s words stay last', async () => {
+      const cases = [
+        { engine: 'claude', extraArgs: ['--model', 'opus', '--mcp-config', '/c.json', '--effort', 'high'], answer: KEPT,
+          kept: ['--mcp-config', '/c.json', '--effort', 'max'] },
+        { engine: 'codex', extraArgs: ['-c', 'model_provider="own"', '-m', 'gpt-5.4'],
+          answer: { args: ['-m', 'gpt-5.5', '-c', 'model_reasoning_effort="xhigh"'], rule: 'thread' },
+          kept: ['-c', 'model_provider="own"', '-m', 'gpt-5.5', '-c', 'model_reasoning_effort="xhigh"'] },
+        // `/effort auto` with no reply since: the model's default, so the launch's own pairs go and none come.
+        { engine: 'claude', extraArgs: ['--model', 'opus', '--effort', 'high'], answer: { args: [], rule: 'auto' }, kept: [] },
+      ] as const
+      for (const { engine, extraArgs, answer, kept } of cases) {
+        const row = running({ engine, transcriptPath: engine === 'codex' ? '/sessions/rollout-2026-12-23T10-00-00-s1.jsonl' : '/projects/-work/s1.jsonl' })
+        const { askRunning } = asking(answer)
+        const prepared = setup(row, { askRunning }).swap.paneSwapDeps(row, place(), { extraArgs: [...extraArgs], ownerArgs: ['--chrome'] })
+        await prepared.prepareResume!()
+        prepared.buildArgv({ resumeSessionId: 's1', bypassPermission: false })
+        expect(built().extraArgs ?? []).toEqual(kept)
+        expect(built().ownerArgs).toEqual(['--chrome'])
+      }
+    })
+
+    it('a swap onto or off a grid asks nothing', async () => {
+      const grid = { launch: { grid: 'g' } } as never
+      for (const [row, launch] of [[running({ gridLaunch: grid }), {}], [running(), { gridLaunchRecord: grid }]] as const) {
+        const { readRunning, askRunning } = asking()
+        const prepared = setup(row, { askRunning }).swap.paneSwapDeps(row, place(), { ...launch, extraArgs: ['--grid'] })
+        await prepared.prepareResume!()
+        prepared.buildArgv({ resumeSessionId: 's1', bypassPermission: false })
+        expect(readRunning).not.toHaveBeenCalled()
+        expect(built().extraArgs).toEqual(['--grid'])
+      }
+    })
+
+    it('a restart with no conversation to resume asks nothing', async () => {
+      const { readRunning, askRunning } = asking()
+      const { swap } = setup(running({ sessionId: '' }), { askRunning })
+      vi.mocked(terminateDeletedAgent).mockImplementationOnce(async () => 'terminated')
+      const outcome = await restartAgent({ engine: 'claude', sessionId: '' }, false,
+        { ...swap.paneSwapDeps(running({ sessionId: '' }), place()), waitForProcess: async () => ({ pid: 9, startMarker: 'new', executable: 'claude' }) })
+      expect(outcome).toMatchObject({ ok: true, resumed: false })
+      expect(readRunning).not.toHaveBeenCalled()
+    })
+
+    it('the read is of the conversation the swap reopens: a home restart\'s copy', async () => {
+      const original = running({ transcriptPath: '/home-a/projects/-work/s1.jsonl' }), copy = running({ transcriptPath: '/home-b/projects/-work/s1.jsonl' })
+      const { readRunning, askRunning } = asking()
+      const { swap } = setup(original, { askRunning })
+      const into = { process: null, row: copy, stopping: () => {}, signalled: () => {} }
+      await swap.paneSwapDeps(original, place(), {}, null, () => true, into).prepareResume!()
+      // Its way back, the second try, reopens the original.
+      await swap.paneSwapDeps(original, place(), {}, null, () => true).prepareResume!()
+      expect(readRunning.mock.calls.map(([, ask]) => ask.transcriptPath)).toEqual(['/home-b/projects/-work/s1.jsonl', '/home-a/projects/-work/s1.jsonl'])
     })
   })
 

@@ -2,11 +2,12 @@
  * A model switch on the real daemon (task #2354): onto a grid model and back keeps the conversation, as the same agent. The
  * fake Claude Code (e2e/harness/fakeEngine.mjs) resumes the session `--resume` names, as the real one does.
  */
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, type Frame } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
+import { launchesOf } from './harness/movedHomes.js'
 
 /** A grid as the models service resolves one (gridLaunchWire.ts GridLaunchOverride): the fake engine never calls it. */
 const GRID = { networkId: 'net-fixture', networkName: 'fixture-grid', baseUrl: 'https://fixture.invalid/g/net-fixture/relay',
@@ -56,7 +57,7 @@ it('moves onto a grid model and back in the same conversation, whatever an older
 
   // A fresh move is no longer offered (#3901): a request that still asks for one resumes the conversation.
   // The fake engine records every launch's argv (e2e/harness/fakeEngine.mjs): the move's relaunch resumes s1.
-  const launches = (): Array<{ engine: string; args: string[] }> => readFileSync(join(d.root, 'launch-argv'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  const launches = (): Array<{ engine: string; args: string[] }> => launchesOf(d)
   const before = launches().length
   expect(await client.request('agent_retarget', { agentId, grid: GRID, fresh: true }, 60_000)).toMatchObject({ retargeted: true })
   await until('the move\'s relaunch', () => launches().length > before || null, 60_000, 200)
