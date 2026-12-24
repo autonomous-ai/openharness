@@ -1987,10 +1987,18 @@ class _TerminalPanelState extends State<TerminalPanel>
                         // it in — `RemoteScrollMirror`. The slide above is
                         // what is left when it is off.
                         altBufferScrollMirror: true,
-                        // Claude Code takes Page Up/Down as half a screen of its
-                        // transcript at once, past its wheel's ~150 rows a
-                        // second; another program may take them otherwise.
-                        altBufferScrollPageKeys: session.engineId == 'claude',
+                        // ⚠️ **No page keys, for any program.** With them the
+                        // mirror pressed Page Up in Claude Code on a quiet
+                        // screen, to read ahead, and Page Down to come back. A
+                        // keyframe in between (the keyboard raised, a take
+                        // over) dropped the way back: Claude Code stayed
+                        // scrolled up on a screen nobody had scrolled, and a
+                        // fling that ended on a page key left the mirror
+                        // drawing a row off the program (a Pixel 8a,
+                        // 2026-12-24; the panel against Claude Code 2.1.358 in
+                        // tmux). Wheel events alone top out at ~150 rows a
+                        // second, and leave every screen as the program has it.
+                        altBufferScrollPageKeys: false,
                         // What the mirror knew of this agent's rows, kept by the
                         // app across keyframes and reopens.
                         altBufferScrollMemory: session.scrollMemory,
