@@ -34,7 +34,7 @@ class ChatItem {
   /// The conversation went on past it. Without its end too, how it went is not known.
   bool toolOver = false;
 
-  /// A live event said this message. One read from a page may still be told live: the page can be ahead.
+  /// A live event said these words. One read from a page may still be told live: the page can be ahead.
   bool _heard = false;
 }
 
@@ -164,8 +164,9 @@ class ChatConversation extends ChangeNotifier {
   /// With [saysStartTwice], the row a turn's start said, until it is said again.
   ChatItem? _started;
 
-  /// [open]'s read and those of [readAgain], one after another.
+  /// The reads of [open], [loadOlder] and [readAgain], one after another, and the one of [readAgain] not begun yet.
   Future<void> _reads = Future.value();
+  Future<void>? _again;
 
   /// Moves on at each [forget] and each read of the newest page: a read that went out before it lands nowhere.
   int _generation = 0;
@@ -178,7 +179,8 @@ class ChatConversation extends ChangeNotifier {
 
   /// Reads the newest page of a loaded chat once more, after any read under way. It runs by itself, so somebody may be
   /// reading further up: the older pages stay where the page joins onto them, and all of the chat does when it fails.
-  Future<void> readAgain() => _reads = _reads.then((_) async {
+  Future<void> readAgain() => _again ??= _reads = _reads.then((_) async {
+    _again = null;
     if (load == ChatLoad.loaded) await readNewest(again: true);
   });
 
@@ -305,7 +307,7 @@ class ChatConversation extends ChangeNotifier {
   }
 
   /// Reads the page before the oldest one held, for a reader scrolled to the top.
-  Future<void> loadOlder() async {
+  Future<void> loadOlder() {
     final cursor = _oldestCursor;
     // Not while the newest page is read again ([_held]): it brings a cursor of its own.
     if (!hasMore ||
@@ -313,8 +315,12 @@ class ChatConversation extends ChangeNotifier {
         loadingOlder ||
         load != ChatLoad.loaded ||
         _held != null) {
-      return;
+      return Future.value();
     }
+    return _reads = _readBefore(cursor);
+  }
+
+  Future<void> _readBefore(String cursor) async {
     loadingOlder = true;
     _changed();
     final generation = _generation;
@@ -463,7 +469,9 @@ class ChatConversation extends ChangeNotifier {
             last.commentary == commentary) {
           last.text += content;
         } else {
-          items.add(ChatItem.assistant(content, commentary: commentary));
+          items.add(
+            ChatItem.assistant(content, commentary: commentary).._heard = live,
+          );
         }
       case 'tool_start':
         final id = payload['id'];
@@ -516,32 +524,30 @@ class ChatConversation extends ChangeNotifier {
     _started = starts && saysStartTwice ? row : null;
   }
 
-  /// Whether a live event held during a read is already in what the read returned. A line of the person's is then told.
+  /// Whether a live event held during a read is already in what the read returned. Its row is then told.
   bool _alreadyAtTail(String type, Map<String, dynamic> payload) {
     final tail = items.length > 12 ? items.sublist(items.length - 12) : items;
     switch (type) {
       case 'turn_started':
       case 'user_message':
+      case 'text_delta':
         final starts = type == 'turn_started';
-        final text = _said(payload[starts ? 'userMessage' : 'content']);
-        final same = tail.where(
-          (i) => i.role == ChatRole.user && i.text == text,
-        );
+        final answers = type == 'text_delta';
+        final role = answers ? ChatRole.assistant : ChatRole.user;
+        final said = payload[starts ? 'userMessage' : 'content'];
+        final text = answers ? said : _said(said);
+        final same = tail.where((i) => i.role == role && i.text == text);
         if (same.isEmpty) return false;
         if (same.contains(_started)) {
           _started = null;
           return true;
         }
-        // Each row is one line's: with every one of them told, this is another message.
+        // Each row is one event's: with every one of them told, these are the same words said anew.
         final row = same.where((i) => !i._heard).lastOrNull;
         if (row == null) return payload['replay'] == true;
         row._heard = true;
         _started = starts && saysStartTwice ? row : null;
         return true;
-      case 'text_delta':
-        final text = payload['content'];
-        return text is String &&
-            tail.any((i) => i.role == ChatRole.assistant && i.text == text);
       case 'tool_start':
         return tail.any(
           (i) => i.role == ChatRole.tool && i.toolId == payload['id'],
