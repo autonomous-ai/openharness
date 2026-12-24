@@ -1087,7 +1087,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   /** The switch that a tool asks for, and the start of a new agent, by an account's label. */
   const asks = createAskByLabel({
     store, switcher, door, home, env, now, identity: identityOf, readNow, canMove, rows: async () => eachOnce(await rows()),
-    commands: async (row) => (await background(row))?.count ?? 0,
+    // Where this process can't count them, as a Codex's, the core's look may. One that fails is made again by the switch's
+    // check, which says so.
+    commands: async (row) => (await background(row))?.count ?? await door.look(row).then(({ commands }) => commands, () => 0),
   })
 
   // Whether the core takes requests yet: a setup's step asks it for the agents (#6140).

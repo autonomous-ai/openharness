@@ -701,6 +701,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
           : null,
       state: state.word,
       stateColor: state.color,
+      stateYields: state.word == _background,
       // `idle · 2m` on line 1, where a long folder and branch on line 2 cannot cut the age off.
       stateTail: asking
           ? null
@@ -749,6 +750,10 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     };
   }
 
+  /// The word of a harness whose turn is over while its commands run ([phoneActivityOf]): in idle's
+  /// colour, and the one word that gives way to a name short of room ([FindRow.stateYields]).
+  static const _background = 'background';
+
   /// The word at a harness row's right edge, or null for an idle one.
   ///
   /// ⚠️ **Idle says nothing (owner, 2026-09-30).** It is what a harness is when none of the words
@@ -767,12 +772,18 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
       return (word: openable ? 'paused' : 'stopped', color: tty.faint);
     }
     if (!openable) return (word: 'exited', color: tty.red);
-    if (entry.isWorking) return (word: 'working', color: tty.green);
+    final activity = phoneActivityOf(entry.machine, entry.agent);
+    if (activity == PhoneActivity.working) {
+      return (word: 'working', color: tty.green);
+    }
     final unread = widget.notifier.agentNotices.unread.kindFor((
       machineId: entry.machineId,
       agentId: entry.agent.id,
     ));
     if (unread == NoticeKind.done) return (word: 'done', color: tty.faint);
+    if (activity == PhoneActivity.background) {
+      return (word: _background, color: tty.faint);
+    }
     return (word: null, color: tty.faint);
   }
 

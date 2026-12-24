@@ -26,8 +26,11 @@ export function legacyScreen(engine: AgentEngine, capture: string | null, waitin
   // agy's reader drops a key broken over two rows itself: it knows how agy wraps, and a choice is not cut for ending at the edge.
   // A boxed dialog is masked off the text it was read from, its border peeled, as its rows' lines are there.
   const view = parseEngineQuestionPane(engine, capture, waiting)
-  const reading = assembleScreen(engine, capture, (openclaw ?? agy)?.pane ?? inspectPane(engine, capture),
-    maskPaneView(view, agy ? '' : questionText(engine, capture), questionCounter(capture, view)), null, agy?.composer, (openclaw ?? agy)?.activity ?? null)
+  const reading = {
+    ...assembleScreen(engine, capture, (openclaw ?? agy)?.pane ?? inspectPane(engine, capture),
+      maskPaneView(view, agy ? '' : questionText(engine, capture), questionCounter(capture, view)), null, agy?.composer, (openclaw ?? agy)?.activity ?? null),
+    ...(agy?.background && { background: agy.background, waits: true as const }),
+  }
   // agy takes typing whenever its box is there: at work, or where its idle hint can't be read. A dialog, a question and a
   // draft have holds of their own, so they still hold. That it works is then said by `busy`.
   if (agy?.composer !== 'ready' || reading.teamHold !== 'team_waiting_idle') return reading

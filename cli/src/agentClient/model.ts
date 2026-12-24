@@ -3,6 +3,7 @@
  * a harness's row in `harness ps`, which harness a name means, and its last turn from a page of its transcript.
  */
 import { PTY_HOST_PANE } from '../lib/ptyHost/instance.js'
+import type { Background } from '../lib/backgroundCommands.js'
 import type { AgentLaunch } from '../lib/registry.js'
 import type { EngineLiveness } from '../lib/paneEngineProcess.js'
 import { MISSING_HELPER, REPLACED_PROGRAM, TRANSCRIPT_REPLACED } from '../engines/kit/identityScan.js'
@@ -11,6 +12,8 @@ import { cutText, shownOneLine } from '../lib/cleanText.js'
 import { engineName } from '../messages/model.js'
 import type { AgentAccount } from './agentAccounts.js'
 import type { Ledger, LedgerMember } from './ledger.js'
+
+export type { Background }
 
 /** The part of the daemon's `AgentFrame` (lib/agentFrame.ts) the verbs read. */
 export interface Frame {
@@ -21,6 +24,9 @@ export interface Frame {
   engine?: string
   status?: string
   activity?: { state?: string } | null
+  /** The commands it still runs with its turn over, from the background service. Another computer may have sent it, so
+   *  `backgroundOf` reads it. */
+  background?: unknown
   /** The daemon's sentence for a state it names (lib/agentFrame.ts): a hold, or a reader rebuilding. */
   namedState?: string
   /** Its launch; `failed`, live or stopped, is one that started nothing, with its code and words. */
@@ -74,6 +80,8 @@ export interface Row extends AgentAccount {
   agent: string
   machine: string
   state: State
+  /** The commands it still runs, only with its turn over (`backgroundIn`): beside `working` too, that is what it means. */
+  background?: Background
   folder: string | null
   branch: string | null
   /** 'person', 'you' (the caller), or the name of the harness that started it. */
@@ -139,6 +147,22 @@ export function stateOf(frame: Frame): State {
   const state = frame.activity?.state
   return state === 'working' ? 'working' : state === 'idle' ? 'idle' : 'unknown'
 }
+
+/** The frame's count, or null when it has none or it is no whole number from 1 up. */
+export function backgroundOf(frame: Pick<Frame, 'background'>): Background | null {
+  const { count, waits } = (frame.background ?? {}) as { count?: unknown; waits?: unknown }
+  return Number.isInteger(count) && (count as number) > 0 ? { count: count as number, ...(waits === true ? { waits } : {}) } : null
+}
+
+/** The one place that says the word: idle with a count, or working with one that `waits`. A turn's start and the count's
+ *  end cross on their way here, so `working` with a bare count is an agent at work. */
+export function stateShown(state: State, background: Background | null | undefined): State | 'background' {
+  return background && (state === 'idle' || (state === 'working' && background.waits)) ? 'background' : state
+}
+
+/** What a JSON answer says beside [state]: the count, only where the state shown is background. */
+export const backgroundIn = (state: State, background: Background | null): { background?: Background } =>
+  background && stateShown(state, background) === 'background' ? { background } : {}
 
 /** The sentences only the person can clear. Any other is a state Harness recovers from by itself: a sentence from a
  *  newer daemon is one too, so a client never tells the person to fix what it does not know. */
@@ -245,6 +269,7 @@ export function rowsOf(frames: Frame[], ctx: RowContext): Row[] {
       agent: engineName(frame.engine ?? ''),
       machine: ctx.machine,
       state,
+      ...backgroundIn(state, backgroundOf(frame)),
       folder: frame.project?.worktree && frame.project.root ? frame.project.root : frame.project?.cwd ?? null,
       branch: frame.project?.branch ?? null,
       startedBy: yours ? 'you' : parent ? parent.by.name || parent.by.agentId.slice(0, 8) : 'person',

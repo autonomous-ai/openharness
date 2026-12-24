@@ -677,26 +677,32 @@ Future<Future<void> Function()> _show(
   };
 }
 
-/// A List tab of four harnesses on Studio and a Finder whose owner is in
+/// A List tab of five harnesses on Studio and a Finder whose owner is in
 /// another tab: a0, a Claude, working for 5 minutes and selected (the app
 /// and its turn are the caller's to end), a1 asking for 2, a2
-/// idle for 3 hours, a3 working since a time this window never saw; and the
-/// clock its ages read, held at one moment.
+/// idle for 3 hours, a3 working since a time this window never saw, a4 in
+/// Background for 4 minutes; and the clock its ages read, held at one moment.
 Future<(AppNotifier, MinuteClock)> _listApp() async {
   const studio = Machine(
     machineId: 'm',
     authMode: MachineAuthMode.remote,
     name: 'Studio',
   );
-  // a2 was last active at [idleSince].
-  List<Agent> agents([DateTime? idleSince]) => [
-    for (var i = 0; i < 4; i++)
+  // a2 was last active at [idleSince]; a4's turn ended at [endedAt], a command
+  // of it still running.
+  List<Agent> agents([DateTime? idleSince, DateTime? endedAt]) => [
+    for (var i = 0; i < 5; i++)
       Agent(
         id: 'a$i',
         name: 'Agent $i',
         engine: i == 0 ? 'claude' : 'codex',
         terminalAvailable: true,
-        lastActivityAt: i == 2 ? idleSince : null,
+        lastActivityAt: switch (i) {
+          2 => idleSince,
+          4 => endedAt,
+          _ => null,
+        },
+        background: i == 4 ? const AgentBackground(1) : null,
       ),
   ];
   final app = createApp(connected: true);
@@ -708,7 +714,7 @@ Future<(AppNotifier, MinuteClock)> _listApp() async {
     ..agents = agents();
   app.machineStates['m'] = machine;
   final panes = [
-    for (var i = 0; i < 4; i++) app.adoptSessionForTest(terminal('a$i', [])),
+    for (var i = 0; i < 5; i++) app.adoptSessionForTest(terminal('a$i', [])),
   ];
   app.setPreset(panes.length, PanePreset.list);
   app.activeSwarm.panes.add(
@@ -730,7 +736,10 @@ Future<(AppNotifier, MinuteClock)> _listApp() async {
       .agentWorkingSince('m', 'a0')!
       .add(const Duration(minutes: 5, seconds: 10));
   machine
-    ..agents = agents(now.subtract(const Duration(hours: 3)))
+    ..agents = agents(
+      now.subtract(const Duration(hours: 3)),
+      now.subtract(const Duration(minutes: 4)),
+    )
     ..processingAgentIds.add('a3')
     ..blockedAgents['a1'] = PendingQuestion(
       machineId: 'm',
@@ -1294,32 +1303,32 @@ class _Gallery extends StatelessWidget {
           section(
             'pane-list',
             'List: its column, a row working and selected (Claude), asking, '
-                'idle, working since a time unknown, and a viewer; the Layout '
+                'idle, working since a time unknown, in Background, and a '
+                'viewer; the Layout '
                 'palette with List last and the cursor on it; List current; '
                 'the palette past 20 panes, Main left then List; an agent and its Browser on a portrait screen (narrow), then '
                 'on a landscape one (70%), drawn at half size',
             [
               SizedBox(
                 width: kPaneListWidth,
-                height: 272,
+                height: 326,
                 child: PaneListColumn(app: listApp, clock: listClock),
               ),
               const SizedBox(height: 16),
-              // The palette's strip as it lays out its cards, four over three.
+              // The palette's strip as it lays out five panes' cards, four over
+              // three.
               SizedBox(
                 width: 4 * 108 + 3 * 10,
                 child: Wrap(
                   spacing: 10,
                   runSpacing: 10,
                   children: [
-                    for (final (i, preset) in PanePreset.paletteFor(
-                      listApp.panes.length,
-                    ).indexed)
+                    for (final (i, preset) in PanePreset.paletteFor(5).indexed)
                       SizedBox(
                         width: 108,
                         child: LayoutChoiceCard(
                           preset: preset,
-                          count: listApp.panes.length,
+                          count: 5,
                           index: i + 1,
                           selected: i == 0,
                           cursor: preset == PanePreset.list,
@@ -1334,8 +1343,8 @@ class _Gallery extends StatelessWidget {
                 width: 108,
                 child: LayoutChoiceCard(
                   preset: PanePreset.list,
-                  count: listApp.panes.length,
-                  index: PanePreset.paletteFor(listApp.panes.length).length,
+                  count: 5,
+                  index: PanePreset.paletteFor(5).length,
                   selected: true,
                   cursor: false,
                   onTap: () {},

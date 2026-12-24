@@ -381,7 +381,8 @@ class MachineState {
 
   /// When this machine last answered `agents_list` over the socket it is on now — null before the
   /// first answer, and again once that socket drops, since the pushes that keep a list current
-  /// went nowhere while it was down. What Find asks before asking again (`_listStillCurrent`).
+  /// went nowhere while it was down. What Find asks before asking again (`_listStillCurrent`), and
+  /// what a count of commands still running stands on (`phoneActivityOf`).
   DateTime? agentsListedAt;
 
   /// When it came back; null once its list of agents was read since ([AppNotifier._lookForSentMessages]).
@@ -3859,6 +3860,7 @@ class AppNotifier extends ChangeNotifier {
       final agents = rawAgents
           .map((item) => Agent.fromJson(item as Map<String, dynamic>))
           .toList();
+      final heldThroughDrop = _listHeldThroughDrop(machine);
       // Answered over this socket, changed or not: the list is current as of now. Only once the
       // machine's list has been confirmed — a tick never stands in for that first one.
       if (machine.agentLoadStatus == AgentLoadStatus.loaded &&
@@ -3877,6 +3879,8 @@ class AppNotifier extends ChangeNotifier {
           _accountRead(machine, agent);
         }
         _lookForSentMessages(machine);
+        // The counts on it stand again (`phoneActivityOf`), and nothing else would draw them.
+        if (heldThroughDrop) notifyListeners();
         return;
       }
       // The machine's own list for the next launch too: what changed reached this phone without a
@@ -3962,6 +3966,7 @@ class AppNotifier extends ChangeNotifier {
           prev.terminalUnavailableReason != agent.terminalUnavailableReason ||
           prev.namedState != agent.namedState ||
           prev.accountState != agent.accountState ||
+          prev.background != agent.background ||
           // A row's stats line (`sheet_agent_lines.dart`) — the desktop
           // compares these three too.
           prev.tokensUsed != agent.tokensUsed ||

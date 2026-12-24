@@ -9,6 +9,7 @@ import 'package:harness_mobile/logging/typing_trace.dart';
 import 'package:harness_mobile/state/app_state.dart';
 
 import 'agent_index.dart';
+import 'phone_status.dart';
 
 /// What the daemon watches on this phone, read off the app's own state.
 ///
@@ -16,7 +17,7 @@ import 'agent_index.dart';
 ///   its account's usage limit, or a question
 ///   dialog read off a terminal on screen ([DaemonHostState.noteQuestion]):
 ///   the machine's own question frame never reaches a phone on the relay.
-/// - **work**: a harness mid-turn.
+/// - **work**: a harness at work, as its row says it ([phoneActivityOf]).
 /// - **fail**: a harness open here that failed to start. A machine asleep or
 ///   out of reach is not a failure (`daemons/README.md`, Moods).
 ({DaemonWatch watch, DaemonFacts facts}) observeDaemon(
@@ -43,7 +44,7 @@ import 'agent_index.dart';
       waitingAgents.add(key);
       waiting.add((who: e.agent.displayName, q: null));
     }
-    if (e.isWorking) {
+    if (phoneActivityOf(e.machine, e.agent) == PhoneActivity.working) {
       working.add(key);
       workingNames.add(e.agent.displayName);
     }

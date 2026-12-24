@@ -3,10 +3,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/shared/theme/app_icons.dart';
+import 'package:harness/state/app_state.dart';
 import 'package:harness/state/harness_activity.dart';
 import 'package:harness/state/pending_question.dart';
 import 'package:harness/state/swarm.dart';
 import 'package:harness/state/terminal_pane.dart';
+import 'package:harness/terminal/terminal_theme.dart';
 import 'package:harness/widgets/harness_activity_mark.dart';
 import 'package:harness/widgets/terminal_panel.dart';
 
@@ -23,6 +25,19 @@ PendingQuestion activityQuestion(String id) => PendingQuestion(
   multi: false,
   since: DateTime(2026, 9, 28),
 );
+
+/// An agent as its frame reads, with [background] when the frame has one.
+Agent agentFrame(
+  String id, {
+  Object? background,
+  Map<String, dynamic> more = const {},
+}) => Agent.fromJson({
+  'id': id,
+  'name': id,
+  'engine': 'claude',
+  'background': ?background,
+  ...more,
+});
 
 void main() {
   test('a blocked turn outranks working; a new turn hides an old result', () {
@@ -134,6 +149,138 @@ void main() {
     machine.agents = const [Agent(id: 'a0', name: 'Shell', engine: 'terminal')];
     expect(tabActivity(app, tab), isNull);
     expect(tabActivity(app, Swarm(id: 'store', kind: 'store')), isNull);
+  });
+
+  group('Background (#6127)', () {
+    late AppNotifier app;
+    late MachineState machine;
+
+    setUp(() {
+      app = createApp(connected: true);
+      addTearDown(app.dispose);
+      machine = app.stateOf('m')!;
+    });
+
+    void show(Object? background, {Map<String, dynamic> more = const {}}) =>
+        machine.agents = [agentFrame('a0', background: background, more: more)];
+    String? label() => harnessActivity(app, 'm', 'a0')?.label;
+
+    test('a count makes an idle agent Background, and Idle once it goes', () {
+      show({'count': 1});
+      expect(label(), 'Background');
+      show(null);
+      expect(label(), 'Idle');
+    });
+
+    test('working with a count is Working, and Background only with waits', () {
+      machine.processingAgentIds.add('a0');
+      show({'count': 1, 'waits': true});
+      expect(label(), 'Background');
+      show({'count': 1});
+      expect(label(), 'Working');
+      show({'count': 1, 'waits': 'true'});
+      expect(label(), 'Working');
+    });
+
+    test('Finished until read, then Background', () {
+      app.agentUnread.mark('m', 'a0', AlertKind.done);
+      show({'count': 1});
+      expect(label(), 'Finished · unread');
+      machine.processingAgentIds.add('a0');
+      show({'count': 1, 'waits': true});
+      expect(label(), 'Finished · unread');
+      app.markAgentSeen('m', 'a0');
+      expect(label(), 'Background');
+    });
+
+    test('every state that says more comes before Background', () {
+      const count = {'count': 1, 'waits': true};
+      show(count);
+      expect(label(), 'Background');
+      machine.unknownActivityAgentIds.add('a0');
+      expect(label(), 'Status unavailable');
+      machine.failedTurnAgents.add('a0');
+      expect(label(), 'Failed');
+      machine.blockedAgents['a0'] = activityQuestion('a0');
+      expect(label(), 'Needs your input');
+      show(
+        count,
+        more: {
+          'launch': {'state': 'starting'},
+        },
+      );
+      expect(label(), 'Starting');
+      show(count, more: {'status': 'stopped'});
+      expect(label(), 'Stopped');
+      machine.connectionStatus = ConnectionStatus.reconnecting;
+      expect(label(), 'Offline');
+    });
+
+    test('a tab: Working, then Background, then Idle', () {
+      final tab = Swarm(id: 'background');
+      for (var i = 0; i < 3; i++) {
+        tab.panes.add(TerminalPane(id: i, machineId: 'm', agentId: 'a$i'));
+      }
+      machine.agents = [
+        agentFrame('a0'),
+        agentFrame('a1', background: {'count': 2}),
+        agentFrame('a2'),
+      ];
+      machine.processingAgentIds.add('a2');
+      expect(tabActivity(app, tab)?.label, 'Working');
+      machine.processingAgentIds.clear();
+      expect(tabActivity(app, tab)?.label, 'Background');
+      machine.agents = [for (var i = 0; i < 3; i++) agentFrame('a$i')];
+      expect(tabActivity(app, tab)?.label, 'Idle');
+    });
+
+    test('a count that is no count is none', () {
+      show({'count': 1});
+      expect(label(), 'Background');
+      for (final bad in <Object>[
+        {'count': 0},
+        {'count': -1},
+        {'count': '2'},
+        {'count': 1.5},
+        <Object>[],
+        <String, Object>{},
+        2,
+      ]) {
+        show(bad);
+        expect(label(), 'Idle', reason: '$bad');
+      }
+    });
+
+    test('agentsEqual sees a changed count and a changed waits', () {
+      bool equal(Object? a, Object? b) => AppNotifier.agentsEqual(
+        [agentFrame('a0', background: a)],
+        [agentFrame('a0', background: b)],
+      );
+      expect(equal({'count': 1}, {'count': 1}), isTrue);
+      expect(equal({'count': 1}, null), isFalse);
+      expect(equal({'count': 1}, {'count': 2}), isFalse);
+      expect(equal({'count': 1}, {'count': 1, 'waits': true}), isFalse);
+    });
+
+    test('a copy of the agent keeps its count', () {
+      show({'count': 1});
+      machine.agents = [machine.agents.single.copyWith(name: 'Renamed')];
+      expect(label(), 'Background');
+    });
+
+    test('Background has the look of Idle: its colour and no mark', () {
+      show({'count': 1});
+      final state = harnessActivity(app, 'm', 'a0')!;
+      expect(nativeActivityPayload(state), {
+        'mark': '',
+        'label': 'Background',
+        'working': false,
+      });
+      expect(
+        activityColor(state, darkTerminalTheme),
+        activityColor(HarnessActivity.idle, darkTerminalTheme),
+      );
+    });
   });
 
   test(

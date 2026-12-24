@@ -1155,7 +1155,7 @@ export class BackendSocket {
 
         // A tool follows the harnesses it names by what is pushed it (core/toolWatches.ts).
         case 'agents_watch':
-          reply(type, requestId, this.toolWatches.watch(connId, this.toolClients.has(connId), payload.agentIds))
+          reply(type, requestId, this.toolWatches.watch(connId, this.toolClients.has(connId), payload.agentIds, payload.turnsOnly))
           return
 
         // The conversation an agent holds, and how long it is (core/transcripts/history.ts, bound by cli.ts).

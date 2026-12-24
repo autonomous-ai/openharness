@@ -11,7 +11,8 @@ import type { AccountEngine, UsageWindow } from './types.js'
 
 /** What an agent does now. `asks`: it waits on the person, at the dialog of that code when it has one. `unreadable`: the core
  *  can't read it, as for a second after its own start. `unknown`: it is no longer the agent of that row. `commands`: how many
- *  background commands an idle one runs. `coming`: a message is on its way to it, and may not show in its conversation yet. */
+ *  background commands an idle one runs, as far as that look counts them. `coming`: a message is on its way to it, and may not
+ *  show in its conversation yet. */
 export interface Look { state: 'idle' | 'working' | 'asks' | 'draft' | 'unreadable' | 'unknown'; dialog: string | null; commands: number; coming?: true }
 
 /** What runs after a restart was asked for. `none`: no engine, as last seen; the core may start the old one again by itself.
@@ -25,9 +26,12 @@ export type Restarted =
 export type UsageAsked = 'fresh' | 'known'
 
 export interface CoreDoor {
-  look(row: AgentView): Promise<Look>
-  /** The first look that is neither `working` nor `unreadable`. It ends with [signal]. WATCHES at once: one more waits its turn. */
-  settled(row: AgentView, signal: AbortSignal): Promise<Look>
+  /** What it does now. [drawn]: its `commands` are also those that its screen alone counts, as Codex's, unless that is false;
+   *  without them they are those the core's restart counts itself. */
+  look(row: AgentView, drawn?: boolean): Promise<Look>
+  /** The first look that is neither `working` nor `unreadable`. It ends with [signal]. WATCHES at once: one more waits its turn.
+   *  [drawn]: as [look] has it, and only when it is true. */
+  settled(row: AgentView, signal: AbortSignal, drawn?: boolean): Promise<Look>
   /** The first look that is `idle` or `draft`, as [settled]. */
   rested(row: AgentView, signal: AbortSignal): Promise<Look>
   /** Closes Claude Code's usage-limit menu, and waits until the core has let go of its question, MENU_MS at most. One that the
@@ -130,15 +134,19 @@ function rowsOf({ questions }: Record<string, unknown>): string[] {
   return more.length || multi || canText || !Array.isArray(options) ? [] : options.filter((each): each is string => typeof each === 'string')
 }
 
-async function lookOn(line: Daemon, { agentId, sessionId, registeredAt }: AgentView): Promise<Look> {
-  const { activity, dialog, backgroundCommands, inputUnderWay } = await line.request('agent_close', {
+/** [drawn]: with the commands that its screen alone counts. */
+async function lookOn(line: Daemon, { agentId, sessionId, registeredAt }: AgentView, drawn: boolean): Promise<Look> {
+  const { activity, dialog, backgroundCommands, background, inputUnderWay } = await line.request('agent_close', {
     agentId, sessionId, createdAt: new Date(registeredAt).toISOString(), mode: 'inspect',
   })
   const state = STATES.get(activity) ?? 'unknown'
+  // An agent whose turn is held open has the count as well, and is at work.
+  const shown = drawn && state === 'idle' ? (background as { count?: unknown } | undefined)?.count : undefined
+  const commands = shown ?? backgroundCommands
   return {
     state, dialog: state === 'asks' && typeof dialog === 'string' ? dialog : null,
     // Null: the engine can't say. The restart then goes ahead too.
-    commands: typeof backgroundCommands === 'number' ? backgroundCommands : 0,
+    commands: typeof commands === 'number' ? commands : 0,
     ...(inputUnderWay === true ? { coming: true as const } : {}),
   }
 }
@@ -213,7 +221,7 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
   }
 
   /** The first look that [is] so. */
-  async function follow(line: Daemon, row: AgentView, signal: AbortSignal, is: (look: Look) => boolean | Promise<boolean>): Promise<Look> {
+  async function follow(line: Daemon, row: AgentView, signal: AbortSignal, is: (look: Look) => boolean | Promise<boolean>, drawn: boolean): Promise<Look> {
     let changed = false, broken: AgentClientError | null = null, wake = () => {}
     const heard = (agentId: string) => { if (agentId === row.agentId) { changed = true; wake() } }
     const lost = (error: AgentClientError) => { broken = error; wake() }
@@ -236,13 +244,13 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
     for (let again = 0; ; again++) {
       if (changed) again = 0
       changed = false
-      const seen = await until(signal, lookOn(line, row))
+      const seen = await until(signal, lookOn(line, row, drawn))
       if (await until(signal, Promise.resolve(is(seen)))) return seen
       await next(LOOK_AGAIN_MS[again])
     }
   }
 
-  async function watched(row: AgentView, signal: AbortSignal, is: (look: Look) => boolean | Promise<boolean>): Promise<Look> {
+  async function watched(row: AgentView, signal: AbortSignal, is: (look: Look) => boolean | Promise<boolean>, drawn = false): Promise<Look> {
     await enter(signal)
     try {
       const opening = open()
@@ -252,7 +260,7 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
         opening.then((late) => { late.close() }, () => {})
         throw error
       }
-      try { return await follow(line, row, signal, is) } finally { line.close() }
+      try { return await follow(line, row, signal, is, drawn) } finally { line.close() }
     } finally { leave() }
   }
 
@@ -270,7 +278,7 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
   async function asking(row: AgentView): Promise<readonly string[] | 'untold' | null> {
     let rows: readonly string[] | 'untold' = 'untold'
     const line = await open((agentId, payload) => { if (agentId === row.agentId) rows = rowsOf(payload) })
-    try { return asksUnnamed(await lookOn(line, row)) ? rows : null } finally { line.close() }
+    try { return asksUnnamed(await lookOn(line, row, false)) ? rows : null } finally { line.close() }
   }
 
   /** The rows of the question that is open, waited for while the core hasn't read it yet. Null: none that could be the menu. */
@@ -284,11 +292,11 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
   }
 
   return {
-    async look(row) {
+    async look(row, drawn = true) {
       const line = await open()
-      try { return await lookOn(line, row) } finally { line.close() }
+      try { return await lookOn(line, row, drawn) } finally { line.close() }
     },
-    settled: (row, signal) => watched(row, signal, ({ state }) => state !== 'working' && state !== 'unreadable'),
+    settled: (row, signal, drawn) => watched(row, signal, ({ state }) => state !== 'working' && state !== 'unreadable', drawn),
     rested: (row, signal) => watched(row, signal, ({ state }) => state === 'idle' || state === 'draft'),
     async closeLimitMenu(row) {
       const rows = await openRows(row), stop = rows && limitMenuAnswer(rows, 'stop')

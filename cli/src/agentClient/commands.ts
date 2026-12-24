@@ -44,7 +44,7 @@ import { TELL_BY_CODE, TELL_OFF_TEXT } from '../messages/tell.js'
 import { sendPane } from '../messages/command.js'
 import { helpAsked } from '../lib/helpAsked.js'
 import { PROGRAM_TOKEN_FLAG, ProgramRecords, programMay, readProgramToken, sameHash, type ProgramHarness, type ProgramInput } from './program.js'
-import { asSaid, callerOf, clip, cloudMeta, cloudTurn, failureOf, forAgent, isAgent, lastTurn, listedStateOf, matching, namedStateOf, outsideCaller, rowsOf, stateOf, STOPPED_WITHIN_MS, type Caller, type CloudMeta, type Failure, type Frame, type HistoryEvent, shownName, type Row, type State } from './model.js'
+import { asSaid, backgroundIn, backgroundOf, callerOf, clip, cloudMeta, cloudTurn, failureOf, forAgent, isAgent, lastTurn, listedStateOf, matching, namedStateOf, outsideCaller, rowsOf, stateOf, STOPPED_WITHIN_MS, type Caller, type CloudMeta, type Failure, type Frame, type HistoryEvent, shownName, stateShown, type Background, type Row, type State } from './model.js'
 
 export { PS_USAGE, SHOW_USAGE, WAIT_USAGE } from './readUsage.js'
 
@@ -589,16 +589,20 @@ export type Screen = 'working' | 'needs-input' | 'idle' | 'draft'
 
 /** What the screen says now (the windows' read, `agent_close` `inspect`); null when it cannot be read. `draft`:
  *  text waits in its box, the person's or a message being typed, so the agent is about to work. `background`: how many
- *  background commands an idle harness still runs; null when the daemon cannot say (an older one sends no field). */
-export async function inspect(t: { daemon: Daemon; frame: Frame }, waitMs?: number): Promise<{ screen: Screen | null; background: number | null; dialog: PersonDialog | null }> {
+ *  background commands an idle harness still runs; null when the daemon cannot say (an older one sends no field).
+ *  `runs`: the commands of an agent whose turn is over, for `ps` and `show` alone. The daemon gives them only then, in
+ *  the same read, so beside `working` they mean that it waits for them, whether or not a turn is still held open. */
+export async function inspect(t: { daemon: Daemon; frame: Frame }, waitMs?: number): Promise<{ screen: Screen | null; background: number | null; runs: Background | null; dialog: PersonDialog | null }> {
   const reply = await t.daemon.request('agent_close', {
     agentId: t.frame.id, sessionId: t.frame.sessionId ?? '', createdAt: t.frame.createdAt ?? '', mode: 'inspect',
   }, waitMs).catch(() => ({} as Record<string, unknown>))
   const screen = reply.activity === 'working' ? 'working' : reply.activity === 'needs_input' ? 'needs-input'
     : reply.activity === 'idle' ? 'idle' : reply.activity === 'draft' ? 'draft' : null
   const n = reply.backgroundCommands
+  const runs = backgroundOf({ background: reply.background })
   return {
     screen, background: screen === 'idle' && Number.isInteger(n) && (n as number) >= 0 ? n as number : null,
+    runs: runs && screen === 'working' ? { ...runs, waits: true } : runs,
     // The dialog the person must answer, by its code (#5479): one this client has no line for is none, and the state
     // alone says the person is needed.
     dialog: screen === 'needs-input' && isPersonDialog(reply.dialog) ? reply.dialog : null,
@@ -885,7 +889,7 @@ export function formatRows(rows: Row[], now: number, on = 'this machine'): strin
   const account = (value: string): string => accounts ? `${clip(value, accounts).padEnd(accounts)}  ` : ''
   const head = `${'NAME'.padEnd(width)}  ${'AGENT'.padEnd(11)}  ${'STATE'.padEnd(11)}  ${'STARTED BY'.padEnd(12)}  ${'ACTIVE'.padEnd(6)}  ${account('ACCOUNT')}FOLDER`
   const lines = shown.map((r) => {
-    const line = `${clip(r.name, width).padEnd(width)}  ${clip(r.agent, 11).padEnd(11)}  ${r.state.padEnd(11)}  ${clip(r.self ? `${r.startedBy} (you)` : r.startedBy, 12).padEnd(12)}  ${ago(r.lastActive, now).padEnd(6)}  ${account(r.account || '-')}${folderSaid(r.folder, r.branch)}`
+    const line = `${clip(r.name, width).padEnd(width)}  ${clip(r.agent, 11).padEnd(11)}  ${stateShown(r.state, r.background).padEnd(11)}  ${clip(r.self ? `${r.startedBy} (you)` : r.startedBy, 12).padEnd(12)}  ${ago(r.lastActive, now).padEnd(6)}  ${account(r.account || '-')}${folderSaid(r.folder, r.branch)}`
     // Why it started nothing comes first: what it was about never ran. Then the dialog it waits on, the one thing to do.
     const about = r.failure ? failedLine(r.failure) : r.needsYou ? needsYouSaid(r.needsYou) : r.about ?? (r.asks?.length ? `asked: ${r.asks[0]}` : '')
     return about ? `${line}\n${' '.repeat(2)}${clip(shownOneLine(about), 200)}` : line
@@ -904,7 +908,7 @@ const screenRead = (frame: Frame): boolean => !['held', 'starting', 'failed', 's
 /**
  * What the screens of [rows]' live harnesses show, filled in place: `show`'s state, so a dialog or an open question
  * reads needs-input and not the frame's idle (#5479). Only the first INSPECT_MAX in [rows]' order, the order they are
- * shown in, each within 3 s: a read that fails or does not come keeps the frame's state.
+ * shown in, each within 3 s: a read that fails or does not come keeps the frame's state and its count.
  */
 async function inspectRows(daemon: Daemon, rows: Row[], frames: readonly Frame[]): Promise<void> {
   const byId = new Map(frames.map((f) => [f.id, f]))
@@ -913,8 +917,12 @@ async function inspectRows(daemon: Daemon, rows: Row[], frames: readonly Frame[]
     return frame && (row.state === 'idle' || row.state === 'working') && screenRead(frame) ? [{ row, frame }] : []
   })
   await Promise.all(live.slice(0, INSPECT_MAX).map(async ({ row, frame }) => {
-    const { screen, dialog } = await inspect({ daemon, frame }, 3_000)
-    row.state = screen === 'draft' ? 'idle' : screen ?? row.state
+    const { screen, runs, dialog } = await inspect({ daemon, frame }, 3_000)
+    if (screen) {
+      row.state = screen === 'draft' ? 'idle' : screen
+      delete row.background
+      Object.assign(row, backgroundIn(row.state, runs))
+    }
     if (dialog) row.needsYou = dialogLine(dialog)
   }))
 }
@@ -1056,10 +1064,12 @@ async function psMachines(s: Setup, all: boolean, json: boolean): Promise<number
   } finally { o.daemon.close() }
 }
 
-/** What `show` says to do next, from its state and whose it is: never `close` for a harness the caller did not start.
+/** What `show` says to do next, from its state and whose it is: never `close` for a harness the caller did not start, nor
+ *  for one whose commands still run, [background] as `wait` reads them or [runs] as its screen counts them (#6127).
  *  Idle and the caller's: a harness left open after its answer is read sits there for nobody (owner, October 12).
  *  [sentence]: what a held one tells the person. */
-function showNext(env: NodeJS.ProcessEnv, state: State, yours: boolean, at: string, canTell: boolean, background: number | null, sentence?: string): NextStep[] {
+function showNext(env: NodeJS.ProcessEnv, state: State, yours: boolean, at: string, canTell: boolean,
+  { background, runs, sentence }: { background: number | null; runs: Background | undefined; sentence: string | undefined }): NextStep[] {
   if (state === 'held') return [{ tell: `tell the person: ${sentence}` }]
   if (state === 'needs-input') return [{ tell: "tell the person (it waits on a question or a permission), or answer it with harness keys." }]
   if (state === 'working' || state === 'unknown' || state === 'starting' || state === 'installing') return [{ run: step(env, 'wait', at), when: 'until it stops working' }]
@@ -1067,7 +1077,7 @@ function showNext(env: NodeJS.ProcessEnv, state: State, yours: boolean, at: stri
   const tell: NextStep[] = canTell ? [{ run: tellStep(env, at), when: 'to give it more work in the same conversation' }] : []
   // Its engine tells it when they end, and it usually takes a turn to read them: not done yet, whoever started it.
   if (state === 'idle' && background) return [{ run: step(env, 'wait', at), when: 'until its background commands end' }, ...(yours ? tell : [])]
-  if (state === 'idle' && yours) return [...tell, { run: step(env, 'close', at), when: 'once you have what you need' }]
+  if (state === 'idle' && yours) return runs ? tell : [...tell, { run: step(env, 'close', at), when: 'once you have what you need' }]
   return []
 }
 
@@ -1080,14 +1090,15 @@ const tellsHere = (o: Opened, pane: string | undefined): boolean =>
 
 /**
  * What an agent's `ps` ends with: its idle harness to read and then close (one left open after its answer is read sits
- * there for nobody), its busy ones to wait for, or, with none of its own and leave to start one, a start.
+ * there for nobody; one whose commands still run only to read, and only where no other is idle), its busy ones to wait
+ * for, or, with none of its own and leave to start one, a start.
  */
 export function psNext(env: NodeJS.ProcessEnv, rows: readonly Row[], canStart: boolean): NextStep[] {
   const at = (r: Row) => addressOf({ machineId: '', agentId: r.id, name: r.name, engine: '' })
   const open = rows.filter((r) => r.yours && r.state !== 'stopped' && r.state !== 'failed')
   const idle = open.filter((r) => r.state === 'idle'), busy = open.filter((r) => r.state !== 'idle')
-  const steps: NextStep[] = []
-  if (idle.length) steps.push({ run: step(env, 'show', at(idle[0])), when: `read its answer, then close it: ${step(env, 'close', at(idle[0]))}` })
+  const steps: NextStep[] = [], read = idle.find((r) => !r.background) ?? idle[0]
+  if (read) steps.push({ run: step(env, 'show', at(read)), when: read.background ? 'read its answer' : `read its answer, then close it: ${step(env, 'close', at(read))}` })
   if (busy.length) steps.push({ run: step(env, 'wait', busy.map(at).join(',')), when: 'until it stops working' })
   if (!open.length && canStart) {
     steps.push({ run: env[VIA_MCP_ENV] === '1' ? 'harness_start (name: "<name>", task: "<task>")' : 'harness new <agent> --name <name> <project> -- <task>',
@@ -1190,16 +1201,18 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       const accounts = flags.has('--work') ? null : agentAccounts(t.daemon, [t.frame.id])
       // A cloud harness has no screen: its state is the cloud service's. A held, starting or failed one is that whatever
       // its screen shows.
-      const { screen, background, dialog } = screenRead(t.frame) ? await inspect(t) : { screen: null, background: null, dialog: null }
+      const { screen, background, runs, dialog } = screenRead(t.frame) ? await inspect(t) : { screen: null, background: null, runs: null, dialog: null }
       const state: State = screen === 'draft' ? 'idle' : screen ?? listed
+      const inBackground = backgroundIn(state, screen ? runs : backgroundOf(t.frame))
+      const shown = stateSaid(stateShown(state, inBackground.background))
       const needsYou = dialog ? dialogLine(dialog) : null
       const parent = o.ledger.parentOf({ machineId: t.machineId, agentId: t.frame.id })
       const startedBy = p ? 'program' : t.yours ? 'you' : parent ? parent.by.name : 'person'
       if (flags.has('--work')) {
         const work = await workOf(t)
-        const head = { name: t.frame.name, id: t.frame.id, agent: engineName(t.frame.engine ?? ''), machine: t.machine, state, startedBy }
+        const head = { name: t.frame.name, id: t.frame.id, agent: engineName(t.frame.engine ?? ''), machine: t.machine, state, ...inBackground, startedBy }
         if (flags.has('--json')) s.out(JSON.stringify({ ...head, work }, null, 1))
-        else for (const line of [shownOneLine(`${shownName(head.name, head.id)} on ${head.machine}: ${stateSaid(state)} · ${head.agent} · started by ${startedBy}`), ...workLines(work)]) s.out(line)
+        else for (const line of [shownOneLine(`${shownName(head.name, head.id)} on ${head.machine}: ${shown} · ${head.agent} · started by ${startedBy}`), ...workLines(work)]) s.out(line)
         return EXIT.ok
       }
       const turn = await readLastTurn(t)
@@ -1213,12 +1226,13 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         ? [{ run: `harness reply ${at} -- <the person's answer>`, when: 'it waits for the person: tell them what it asks' }]
         : pendingTell && state !== 'needs-input' && state !== 'held' && state !== 'stopped' ? [{ run: step(s.env, 'wait', at), when: 'until it has taken the work you told it' }]
         // `close` and `tell` take no cloud harness.
-        : showNext(s.env, state, t.yours && t.frame.location !== 'cloud', at, tellsHere(o, s.pane), background, named?.sentence)
+        : showNext(s.env, state, t.yours && t.frame.location !== 'cloud', at, tellsHere(o, s.pane),
+          { background, runs: inBackground.background, sentence: named?.sentence })
       const cloud = cloudMeta(t.frame)
       const failure = failureOf(t.frame)
       const known = await accounts
       const result = {
-        name: t.frame.name, id: t.frame.id, agent: engineName(t.frame.engine ?? ''), machine: t.machine, state, startedBy,
+        name: t.frame.name, id: t.frame.id, agent: engineName(t.frame.engine ?? ''), machine: t.machine, state, ...inBackground, startedBy,
         folder: t.frame.project?.cwd ?? null, branch: t.frame.project?.branch ?? null,
         ask: turn?.ask ?? null, answer: clip(answer, chars), truncated: answer.length > chars, tools: turn?.tools ?? 0, next,
         ...(state === 'idle' ? { backgroundCommands: background } : {}),
@@ -1233,7 +1247,7 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       }
       if (flags.has('--json')) s.out(JSON.stringify(result, null, 1))
       else {
-        s.out(shownOneLine(`${shownName(result.name, result.id)} on ${result.machine}: ${needsYou ? needsYouSaid(needsYou) : stateSaid(state)} · ${result.agent} · started by ${startedBy}`))
+        s.out(shownOneLine(`${shownName(result.name, result.id)} on ${result.machine}: ${needsYou ? needsYouSaid(needsYou) : shown} · ${result.agent} · started by ${startedBy}`))
         for (const line of accountLines(known?.get(t.frame.id), s.now())) s.out(line)
         if (named) s.out(shownOneLine(named.held ? `held: ${named.sentence}` : named.sentence))
         s.out(`folder: ${folderSaid(result.folder, result.branch)}`)
@@ -1247,7 +1261,8 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         }
         for (const link of result.links ?? []) s.out(shownOneLine(`${link.label}: ${link.url}`))
         if (pendingTell) s.out(`It has not taken the work you told it ${ago(new Date(pendingTell.at).toISOString(), s.now())} ago yet: this answer is to the work before.`)
-        if (background) s.out(backgroundSaid(background))
+        const running = inBackground.background?.count ?? background
+        if (running) s.out(backgroundSaid(running))
         const said = formatNext(next)
         if (said) s.out(said)
       }
