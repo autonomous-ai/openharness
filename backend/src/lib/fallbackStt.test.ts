@@ -11,7 +11,7 @@ vi.mock('../config/env.js', () => ({ env }))
 const KEY = 'test-openrouter-key'
 const ENDPOINT = 'https://openrouter.test/api/v1/audio/transcriptions'
 
-interface Call { url: string; init: RequestInit; body: { model: string; input_audio: { data: string; format: string }; language: string } }
+interface Call { url: string; init: RequestInit; body: { model: string; input_audio: { data: string; format: string }; language: string; provider: unknown } }
 let calls: Call[]
 /** Answers the call at this index (0 first); the default answers `{ text: 'words <index>' }`. */
 let answer: (index: number, signal: AbortSignal) => Promise<Response>
@@ -74,7 +74,7 @@ describe('sttFallback', () => {
 })
 
 describe('the fallback client', () => {
-  it('posts the uploaded WAV exactly as it came, with the model, the language and the bearer key', async () => {
+  it('posts the uploaded WAV exactly as it came, with the model, the language, the provider rules and the bearer key', async () => {
     env.JEV_OPENROUTER_API_KEY = ` ${KEY}\n`
     // Another chunk before the samples and a 24 kHz rate: every byte goes up as uploaded, header and chunk included.
     const fllr = Buffer.concat([Buffer.from('FLLR', 'ascii'), Buffer.from([4, 0, 0, 0]), Buffer.alloc(4)])
@@ -86,8 +86,10 @@ describe('the fallback client', () => {
     expect(url).toBe(ENDPOINT)
     expect(init.method).toBe('POST')
     expect(init.headers).toEqual({ authorization: `Bearer ${KEY}`, 'content-type': 'application/json' })
-    expect(Object.keys(body).sort()).toEqual(['input_audio', 'language', 'model'])
-    expect(body.model).toBe('openai/gpt-4o-transcribe')
+    expect(Object.keys(body).sort()).toEqual(['input_audio', 'language', 'model', 'provider'])
+    expect(body.model).toBe('elevenlabs/scribe-v3')
+    // Only a host that keeps no audio and does not train on it, and no sound tags such as "[laughs]" typed as words.
+    expect(body.provider).toStrictEqual({ zdr: true, data_collection: 'deny', options: { elevenlabs: { tag_audio_events: false } } })
     expect(body.language).toBe('vi')
     expect(body.input_audio.format).toBe('wav')
     expectBytes(sentBytes(), clip)

@@ -102,6 +102,7 @@ vi.mock('../lib/prisma.js', () => {
 })
 
 import { voiceRoutes, VOICE_STT_PATH } from './voice.js'
+import { FALLBACK_MODEL } from '../lib/fallbackStt.js'
 import { wavFile } from '../lib/wav.test-support.js'
 import { errorHandler } from '../middlewares/errorHandler.js'
 import { registerAuthMiddleware } from '../middlewares/authMiddleware.js'
@@ -457,7 +458,7 @@ describe('POST /api/voice/stt', () => {
       expect(transcribeFallback).toHaveBeenCalledWith(expect.any(Buffer), 'vi')
       expect(transcribeWavWithDeepgram).not.toHaveBeenCalled()
       expect(logged[1]).toHaveBeenCalledWith('voice-stt fallback',
-        { user: 'user-1', model: 'openai/gpt-4o-transcribe', lang: 'vi', ms: 840, chars: 8, outcome: 'text' })
+        { user: 'user-1', model: FALLBACK_MODEL, lang: 'vi', ms: 840, chars: 8, outcome: 'text' })
       const lines = JSON.stringify(logged.map((spy) => spy.mock.calls))
       expect(lines).not.toContain('xin')
       expect(lines).not.toContain('test-openrouter-key')
@@ -476,7 +477,7 @@ describe('POST /api/voice/stt', () => {
       expect(transcribeFallback).toHaveBeenCalledWith(expect.any(Buffer), 'ja')
       expect(transcribeWavWithDeepgram).not.toHaveBeenCalled()
       expect(info).toHaveBeenCalledWith('voice-stt fallback',
-        { user: 'user-1', model: 'openai/gpt-4o-transcribe', lang: 'ja', ms: 610, chars: 5, outcome: 'text' })
+        { user: 'user-1', model: FALLBACK_MODEL, lang: 'ja', ms: 610, chars: 5, outcome: 'text' })
     })
 
     it('fallback=1 with no key goes to Deepgram', async () => {
@@ -638,8 +639,8 @@ describe('POST /api/voice/stt', () => {
       }
       expect(transcribeWavWithDeepgram).toHaveBeenLastCalledWith(expect.any(Buffer), 'audio/wav', 'vi', 60_000)
       expect(info.mock.calls.filter(([line]) => line === 'voice-stt fallback')).toEqual([
-        ['voice-stt fallback', { user: 'user-1', model: 'openai/gpt-4o-transcribe', lang: 'vi', ms: 120, chars: 0, outcome: 'failed', status: '402' }],
-        ['voice-stt fallback', { user: 'user-1', model: 'openai/gpt-4o-transcribe', lang: 'vi', ms: 5000, chars: 0, outcome: 'timeout' }],
+        ['voice-stt fallback', { user: 'user-1', model: FALLBACK_MODEL, lang: 'vi', ms: 120, chars: 0, outcome: 'failed', status: '402' }],
+        ['voice-stt fallback', { user: 'user-1', model: FALLBACK_MODEL, lang: 'vi', ms: 5000, chars: 0, outcome: 'timeout' }],
       ])
       // Each upload then has the Deepgram path's own line, as any upload Deepgram answers.
       expect(info.mock.calls.filter(([line]) => line === 'voice-stt')).toHaveLength(2)
@@ -677,7 +678,7 @@ describe('POST /api/voice/stt', () => {
       expect(res.json().data).toEqual({ transcript: '', lang: 'vi', fallback: true })
       expect(transcribeWavWithDeepgram).not.toHaveBeenCalled()
       expect(info).toHaveBeenCalledWith('voice-stt fallback',
-        { user: 'user-1', model: 'openai/gpt-4o-transcribe', lang: 'vi', ms: 900, chars: 0, outcome: 'script' })
+        { user: 'user-1', model: FALLBACK_MODEL, lang: 'vi', ms: 900, chars: 0, outcome: 'script' })
       expect(info).not.toHaveBeenCalledWith('voice-stt', expect.anything())
       expect(statuses()).toEqual(['committed'])
     })
@@ -744,7 +745,7 @@ describe('POST /api/voice/stt', () => {
       expect(statuses()).toEqual(['committed'])
       expect(recordVoiceUsage).toHaveBeenCalledOnce()
       expect(lines('voice-stt fallback')).toEqual([
-        { user: 'user-1', model: 'openai/gpt-4o-transcribe', lang: 'vi', ms: 840, chars: 8, outcome: 'text', cause },
+        { user: 'user-1', model: FALLBACK_MODEL, lang: 'vi', ms: 840, chars: 8, outcome: 'text', cause },
       ])
       expect(lines('voice-stt')).toEqual([])
       expect(lines('voice-stt failed')).toEqual([])
@@ -780,7 +781,7 @@ describe('POST /api/voice/stt', () => {
       expect(statuses()).toEqual(['released'])
       expect(recordVoiceUsage).not.toHaveBeenCalled()
       expect(lines('voice-stt fallback')).toEqual([
-        { user: 'user-1', model: 'openai/gpt-4o-transcribe', lang: 'vi', ms: 120, chars: 0, outcome: 'failed', status: '403', cause: '402' },
+        { user: 'user-1', model: FALLBACK_MODEL, lang: 'vi', ms: 120, chars: 0, outcome: 'failed', status: '403', cause: '402' },
       ])
       expect(lines('voice-stt failed')).toEqual([{ user: 'user-1', error: '402', sttMs: expect.any(Number) }])
       expect(voiceInflightBytes()).toBe(0)
