@@ -2273,6 +2273,26 @@ void main() {
       expect(app._time.pendingTimers, isEmpty);
     });
 
+    _run('sent since the person asked for a new engine: looked for only once '
+        'that one rests', (app) {
+      queued(app);
+      app.after(1000);
+      final asked = app.now;
+      app.after(1000);
+      app.hear(app.send('then the header'), 'sent');
+      app.after(1000);
+      app.sent.engineGone('m', 'a', asked: asked);
+      app.read([]);
+      expect(app.rows, ['then the header']);
+      expect(app.sent.box('m', 'a'), 'fix the footer');
+      app.after(59900);
+      expect(app.reads, hasLength(1));
+      app.after(200);
+      app.read([]);
+      expect(app.rows, isEmpty);
+      expect(app.sent.box('m', 'a'), 'fix the footer\n\nthen the header');
+    });
+
     _run('held by Harness: never looked for', (app) {
       app.working = true;
       app.hear(app.send('fix the footer'), 'waiting');
