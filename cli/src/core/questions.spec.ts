@@ -537,7 +537,9 @@ describe('questions', () => {
     /** An agent whose pane shows a question, until `question` is null; `someone` is whether any client is here to be told. */
     const drawn = (someone: boolean) => {
       const here = { someone, question: SHIP as QuestionView | null }
-      const { deps, asking } = setup({ readQuestion: async () => ({ question: here.question, dialog: null }), someoneCanAnswer: () => here.someone })
+      // Its transcript attached, as an agent's is by then: a question that offers a yes is told by its asking (#6147).
+      const live = { engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, asking: '7|c1' }) } as const
+      const { deps, asking } = setup({ readQuestion: async () => ({ question: here.question, dialog: null }), someoneCanAnswer: () => here.someone, liveTurn: () => live })
       const remote = vi.mocked(deps.clients.sendRemote)
       const questionsSent = () => remote.mock.calls.filter(([frame]) => frame.type === 'commander_question').map(([frame]) => frame.agentId)
       return { deps, asking, here, remote, questionsSent }
