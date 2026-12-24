@@ -1965,6 +1965,37 @@ describe('an account whose login no longer works here (#6030)', () => {
     await vi.waitFor(() => { expect(closed).toBe(1) })
   })
 
+  // #6109: the launch of a Codex it started is followed on a line of its own, and its update screen gets Skip at its question.
+  it('presses Skip at the update screen a Codex launch asks, on a line of its own that is tried again, and lets the launch go at its end', async () => {
+    const UPDATE: Look = { state: 'asks', dialog: 'update', commands: 0 }
+    const c1 = { agentId: 'c1', engine: 'codex', sessionId: '', registeredAt: 1, active: true, frameEpoch: 'core:1', launch: { state: 'starting' } } as AgentView
+    let look: Look = IDLE
+    const pressed: string[] = [], lines: { agentIds: readonly string[]; heard: (agentId: string, type: string) => void }[] = []
+    const logged = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const service = started({
+      door: { ...CORE, look: async () => look, interrupt: async ({ agentId }) => { pressed.push(agentId); look = IDLE; return 'taken' },
+        usage: async () => null, endSignIn: async () => {}, signInStands: async () => 'none' },
+      local: async () => ({ machineId: 'here', request: vi.fn(), close: () => {}, watch: async (agentIds, heard) => {
+        lines.push({ agentIds, heard: (agentId, type) => { heard(agentId, { type, payload: {} }) } })
+        // The first line is refused: it says so, and is tried again a second later.
+        return lines.length > 1
+      } }),
+    })
+    service.tell({ kind: 'running', session: c1 })
+    await vi.waitFor(() => { expect(lines.map(({ agentIds }) => agentIds)).toEqual([['c1'], ['c1']]) }, { timeout: 5_000 })
+    expect(logged.mock.calls.flat()).toContain('[accounts] turns not followed · WATCH_REFUSED')
+    const line = lines.at(-1)!
+    look = UPDATE
+    line.heard('c1', 'commander_question')
+    await vi.waitFor(() => { expect(pressed).toEqual(['c1']) })
+    expect(logged.mock.calls.flat().filter((each) => String(each).startsWith('[codex-update]'))).toEqual(['[codex-update] skip · taken · 0 launches followed'])
+    line.heard('c1', 'commander_question_close')
+    line.heard('c1', 'turn_ended')
+    service.tell({ kind: 'ended', agentId: 'c1' })
+    await settled()
+    expect(pressed).toEqual(['c1'])
+  })
+
   // A mark can stand for 30 days, and every agent that runs meanwhile asks for a look: they are joined, one under way and one
   // waiting at most, however many ask.
   it('looks at the agents on it one look at a time, with one more at most however many run meanwhile', async () => {
