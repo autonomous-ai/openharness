@@ -3647,9 +3647,9 @@ describe('a Codex with two background commands', () => {
     commands.set('agent-1', null)
   })
   /** At work, and picked by name: the switch waits for its turn, and its row says that a Now stops its commands. */
-  const parked = async (): Promise<{ ended: Promise<string> }> => {
+  const parked = async (over: Partial<Want> = {}): Promise<{ ended: Promise<string> }> => {
     does(WORKING)
-    const { ended } = take(picked())
+    const { ended } = take(picked(over))
     await until(() => switcher.state('agent-1')?.show === 'waiting' && switcher.waits('agent-1') === 'turn')
     expect(switcher.state('agent-1')).toMatchObject({ uncounted: true })
     return { ended }
@@ -3695,6 +3695,32 @@ describe('a Codex with two background commands', () => {
       await switcher.hurry('agent-1', 0)
       expect(await ended).toBe('done')
       expect([copies(), pressed, restarts.map(({ commandsMayEnd }) => commandsMayEnd)]).toEqual([2, ['agent-1'], [0]])
+    })
+
+    // The end of its turn is heard while its screen still draws the work, so the look then on its way counts what the screen
+    // draws. `harness switch --now` joins the switch that waits by the same Now.
+    it.each(['tap', 'agent'] as const)('goes where it came while its agent was looked at already, asked for by %s', async (by) => {
+      const { ended } = await parked({ by })
+      switcher.turnEnded(rowOf(), false)
+      await until(() => did.calls.at(-1) === 'settled' && watching === 1)
+      expect(switcher.meets('agent-1', { to: account('b', 'codex'), by: 'agent', named: true, now: true })).toBe('same')
+      expect(await switcher.hurry('agent-1', 0)).toBe('ok')
+      does(IDLE)
+      expect(await ended).toBe('done')
+      expect([pressed, restarts.map(({ commandsMayEnd }) => commandsMayEnd)]).toEqual([[], [0]])
+    })
+
+    it('stops the turn of one that is at work again by then', async () => {
+      const { ended } = await parked()
+      switcher.turnEnded(rowOf(), false)
+      await until(() => did.calls.at(-1) === 'settled' && watching === 1)
+      await switcher.hurry('agent-1', 0)
+      // At rest for that look alone.
+      const look = door.look
+      vi.spyOn(door, 'look').mockImplementationOnce(async (...asked) => { does(WORKING); return look(...asked) })
+      does(IDLE)
+      expect(await ended).toBe('done')
+      expect([pressed, restarts.length]).toEqual([['agent-1'], 1])
     })
 
     it('goes with a service that starts again after its Esc', async () => {
