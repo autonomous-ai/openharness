@@ -198,7 +198,7 @@ void main() {
       times.sort();
       debugPrint(
         'CHAT_SMOOTH $count frames, $built rows built, µs a frame: middle ${times[count ~/ 2]}, '
-        'p90 ${times[count * 9 ~/ 10]}, p99 ${times[count * 99 ~/ 100]}, all the way up ${sum ~/ 1000} ms',
+        'p90 ${times[count * 9 ~/ 10]}, p99 ${times[count * 99 ~/ 100]}, slowest ${times.last}, all the way up ${sum ~/ 1000} ms',
       );
       // Fewer rows than items: the chat folds, and makes its rows of them.
       if (built != _items) {
