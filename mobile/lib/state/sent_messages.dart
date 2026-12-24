@@ -449,6 +449,7 @@ class SentMessages extends ChangeNotifier {
         message
           ..held = false
           ..sent = true
+          ..row = message.row || message.late
           ..words = null;
       case 'sent' || 'cancelled' || 'in_prompt':
         message.heard = true;
@@ -925,14 +926,11 @@ class SentMessages extends ChangeNotifier {
       !message.command &&
       !asking(agent.key.machineId, agent.key.agentId);
 
-  /// [message] has waited [waitShownAfter], and its turn did not start.
+  /// [message] has waited [waitShownAfter], and its turn did not start. One that was `sent` was so before any question
+  /// that is open now: the computer refuses what meets one.
   void _late(_Agent agent, _Message message) {
     message.late = true;
-    if (_mayWait(agent, message)) {
-      message.row = true;
-    } else if (message.sent) {
-      _read(agent, message);
-    }
+    if (message.sent || _mayWait(agent, message)) message.row = true;
   }
 
   /// Whether `sent` says of [message] only that it is in the agent's own queue: at rest it comes right behind its turn's
@@ -942,7 +940,6 @@ class SentMessages extends ChangeNotifier {
     return message.open &&
         !message.heard &&
         !message.command &&
-        (message.row || !message.late) &&
         (begunAt == null || _now().difference(begunAt) >= waitShownAfter);
   }
 
@@ -1114,14 +1111,15 @@ class SentMessages extends ChangeNotifier {
     return read;
   }
 
-  /// Whether [message], looked for and not found, goes back to the person. One with a row waits on until the agent rests,
-  /// or the computer can't say what became of it and the agent doesn't work. No answer is no proof, nor is one at work.
+  /// Whether [message], looked for and not found, goes back to the person. Not one that Harness holds. One with a row
+  /// waits on until the agent rests, or the computer can't say what became of it and the agent doesn't work. No answer is
+  /// no proof, nor is one at work.
   bool _notTaken(_Agent agent, _Message message, {required bool answered}) {
+    if (message.held) return false;
     if (message.place == _Place.back && !message.heard) return false;
     if (!message.row) return true;
     final (:machineId, :agentId) = agent.key;
     return answered &&
-        !message.held &&
         (agent.rests || message.heard && !atWork(machineId, agentId));
   }
 
