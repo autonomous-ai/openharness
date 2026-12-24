@@ -663,8 +663,8 @@ function notProgramOwned(o: Opened, t: Target): Target {
 
 type ProgramTarget = Target & { record: ProgramHarness }
 
-/** The program's harness [name] means: by the name the program gave it (the harness's own name changes once its agent
- *  titles its session), or by its id; a live one before a stopped one, the newest first. One held without the token is
+/** The program's harness [name] means: by the name the program gave it (the harness's own name changes once a person
+ *  renames it), or by its id; a live one before a stopped one, the newest first. One held without the token is
  *  NOT_YOURS. */
 async function programTarget(o: Opened, p: Program, name: string): Promise<ProgramTarget> {
   if (!o.stopped) { o.frames = await list(o.daemon, true, o.engineLiveness); o.stopped = true }
