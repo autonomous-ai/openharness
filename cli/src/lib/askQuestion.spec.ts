@@ -1411,7 +1411,7 @@ describe('every captured dialog keeps its requestId', () => {
   // a dialog by the one above it only ever cuts what an EARLIER dialog left on the pane, so no capture of a
   // single dialog may change id: a moved id is a question re-announced to every client, and an answer in
   // flight refused as stale. A new fixture is pinned here by being added to the folder. An approval's mark is another
-  // in each process (engines/kit/requestMark.ts), so its id is pinned without it.
+  // on each computer (engines/kit/requestMark.ts), so its id is pinned without it.
   const pinnedIn = (file: string, pane: string): string => {
     const { mark: _, ...view } = viewIn(file, pane)
     return questionRequestId('s1', { ...view, dialog: view.dialog?.replace(/ command-[0-9a-f]{8}$/, '') }, 'pinned')

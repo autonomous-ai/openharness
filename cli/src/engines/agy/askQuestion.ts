@@ -24,7 +24,7 @@ import type { FoundDialog, PaneView, QuestionRow } from '../../lib/askQuestion.j
 import { maskSecrets } from '../../lib/secretMask.js'
 import { screenLines } from '../kit/composer.js'
 import { permissionCard } from '../kit/questionPane.js'
-import { requestMark } from '../kit/requestMark.js'
+import { processMark } from '../kit/requestMark.js'
 import { isFooter, RULE } from './pane.js'
 import { beforeKey, brokenKeyAt, joined, locateAgySubagentPermission } from './subagentPermission.js'
 
@@ -175,7 +175,7 @@ function permission(said: string[], choices: QuestionRow[], sure: boolean, waiti
   const card = permissionCard({ header: PERMISSION.slice(0, -1), command: text, rows, whole, declineRow: DECLINES.test(last.label) ? last.number : null })
   // Two commands can read alike with a key taken out of each, and an answer to one must not be taken for the other: the id
   // rests on `dialog`, which clients are sent, so it says which command this is, its spaces too, and nothing of it.
-  const which = requestMark([...drawn, ...choices.map((row) => row.label)].join('').replace(/\s/g, '') + `\0${record?.command ?? read}`)
+  const which = processMark([...drawn, ...choices.map((row) => row.label)].join('').replace(/\s/g, '') + `\0${record?.command ?? read}`)
   return { kind: 'question', permission: true, ...card, command: text, whole, multi: false, typeRow: null, dialog: `${PERMISSION} command-${which}` }
 }
 

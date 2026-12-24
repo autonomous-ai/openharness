@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -48,14 +48,15 @@ describe('a request\'s mark', () => {
     expect(logged).toEqual([])
   })
 
-  it('is this process\'s alone when the computer\'s secret can\'t be read: said once, and no secret is made', async () => {
+  it.each([null, 'not a secret'])('is this process\'s alone when the computer\'s secret can\'t be read (%s): said once in fixed words, and none is made', async (written) => {
     const dataDir = folder()
+    if (written !== null) writeFileSync(hookCredentialPath(dataDir), written, { mode: 0o600 })
     const marks = await processOver(dataDir)
     const mark = marks.requestMark('npm test')
     expect(marks.requestMark('npm test')).toBe(mark)
     expect(logged).toEqual([expect.stringMatching(/^\[question\] /)])
-    expect(logged[0]).not.toContain('npm test')
-    expect(existsSync(hookCredentialPath(dataDir))).toBe(false)
+    for (const kept of ['npm test', 'not a secret', dataDir]) expect(logged[0]).not.toContain(kept)
+    expect(existsSync(hookCredentialPath(dataDir)) ? readFileSync(hookCredentialPath(dataDir), 'utf8') : null).toBe(written)
     expect((await processOver(dataDir)).requestMark('npm test')).not.toBe(mark)
   })
 
