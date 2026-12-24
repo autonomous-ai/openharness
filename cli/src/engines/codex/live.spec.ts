@@ -65,3 +65,52 @@ describe('the Codex live parser', () => {
     expect(stray.over).toBeUndefined()
   })
 })
+
+// An approval's id rests on it (lib/questionController.ts), so it has to read the same after a restart (#6147).
+describe('which asking an approval of Codex is', () => {
+  const START = '2026-12-24T01:00:00.000Z'
+  const item = (payload: object) => JSON.stringify({ timestamp: START, type: 'response_item', payload })
+  const go = (message = 'go', timestamp: string | undefined = START) => line(timestamp, { type: 'user_message', message })
+  const call = (id: string, name = 'exec_command') => item({ type: 'function_call', call_id: id, name, arguments: '{"cmd":"npm test"}' })
+  const script = (id: string, input: string) => item({ type: 'custom_tool_call', call_id: id, name: 'exec', input })
+  const output = (id: string, type = 'function_call_output') => item({ type, call_id: id, output: 'ok' })
+  const asking = (...lines: string[]) => {
+    const parser = live.create({ engine: 'codex', codexHome: undefined })
+    for (const text of lines) parser.ingest(text)
+    return parser.snapshot().asking
+  }
+
+  it('is its turn and the last call settled in it, one Codex shows nobody too', () => {
+    const before = asking(go(), call('a'), output('a'))
+    expect(before).toEqual(expect.any(String))
+    expect(asking(go(), call('a'), output('a'), call('b'))).toBe(before)
+    const settled = asking(go(), call('a'), output('a'), call('b'), output('b'))
+    const hidden = asking(go(), call('a'), output('a'), script('h', 'text(ALL_TOOLS.length)'), output('h', 'custom_tool_call_output'))
+    expect(hidden).toEqual(expect.any(String))
+    expect(new Set([before, settled, hidden, asking(go()), asking(go('go', '2026-12-24T02:00:00.000Z'))]).size).toBe(5)
+  })
+
+  it('is not told before a turn opens, with no opening time, past a cut record or a call with no id, nor while two calls are open', () => {
+    expect(asking()).toBeUndefined()
+    expect(asking(call('a'), output('a'))).toBeUndefined()
+    expect(asking(line(undefined, { type: 'user_message', message: 'go' }))).toBeUndefined()
+    expect(asking(go(), '{"type":"respo')).toBeUndefined()
+    expect(asking(go(), output(''))).toBeUndefined()
+    expect(asking(go(), call(''))).toBeUndefined()
+    expect(asking(go(), call('a'), call('b'))).toBeUndefined()
+    expect(asking(go(), '', call('a'))).toBe(asking(go()))
+  })
+
+  it('is not told while a script runs that can ask more than once; one that is a single call asks once', () => {
+    const once = 'text(await tools.exec_command({cmd: "npm test"}))'
+    expect(asking(go(), script('s', once))).toBe(asking(go()))
+    const loop = 'for (const n of [1, 2]) await tools.exec_command({cmd: "npm test"})'
+    expect(asking(go(), script('s', loop))).toBeUndefined()
+    expect(asking(go(), script('s', loop), output('s', 'custom_tool_call_output'))).toEqual(expect.any(String))
+  })
+
+  it.each(['spawn_agent', 'send_message', 'wait_agent'])('is not told once a child is at work (%s), in later turns too: one outlives its turn', (tool) => {
+    expect(asking(go(), call('s', tool))).toBeUndefined()
+    expect(asking(go(), call('s', tool), output('s'), line(START, { type: 'task_complete', turn_id: 't' }), go('next'))).toBeUndefined()
+  })
+})

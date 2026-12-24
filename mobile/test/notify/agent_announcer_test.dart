@@ -480,6 +480,37 @@ void main() {
       expect(system.shown.last.quiet, isTrue);
     });
 
+    // #6147: Harness updates itself while a permission waits. Its list of open
+    // questions is empty until it has read its terminals again.
+    test(
+      'one open for an hour is told once over a restart, a new one again',
+      () {
+        var now = DateTime(2026, 12, 24, 9);
+        final a = AgentAnnouncer(
+          system: system,
+          inFront: () => false,
+          now: () => now,
+        );
+        addTearDown(a.dispose);
+        AgentNotice permit(String id) => a.questionAsked(
+          agent,
+          requestId: id,
+          prompt: 'Approve Bash command: npm test',
+          watching: () => false,
+        );
+        expect(permit('q1'), AgentNotice.alert);
+        now = now.add(const Duration(hours: 1));
+        a.questionsOpen('m', {});
+        now = now.add(const Duration(seconds: 3));
+        expect(permit('q1'), AgentNotice.quiet);
+        expect([for (final m in system.shown) m.quiet], [false, true]);
+
+        a.questionsOpen('m', {});
+        expect(permit('q2'), AgentNotice.alert);
+        expect(system.shown.last.quiet, isFalse);
+      },
+    );
+
     // #6063: a command's card is one question of many lines, a blank one among
     // them in a script. Read from its start, what it is shows: what is being
     // approved, and whether it is all of it, cut where the lock screen is.

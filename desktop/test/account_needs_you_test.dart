@@ -387,6 +387,22 @@ void main() {
     });
   });
 
+  // #6147: the question alerted before the limit did, and is not told again.
+  test('a limit that came while the link was lost takes the question told '
+      'before it', () async {
+    final w = _Window();
+    await w.question('q');
+    w.app.connectionStatusForTest('m', ConnectionStatus.disconnected);
+    await w.account(_choice);
+    expect(w.alerts, 2);
+    await w.question('q');
+    expect(w.inbox, _entry);
+    expect(w.alerts, 2);
+    await w.account(null);
+    expect(w.app.questionFor('m', 'a1'), isNotNull);
+    expect(w.inbox, isEmpty);
+  });
+
   group('a question of the agent\'s own, at a limit with no answer yet', () {
     for (final (what, goesOn) in [
       for (final why in ['went_back', 'unsure', 'draft'])
@@ -442,6 +458,35 @@ void main() {
       expect(w.alerts, 1);
       await w.closed('may it edit');
       expect(w.inbox, isEmpty);
+    });
+
+    // The agents can be listed before a daemon that started again reads the
+    // question (#6147).
+    test('the limit answered while the link was lost, it stays', () async {
+      final w = _Window();
+      await w.account(_choice);
+      await w.turnStarted();
+      await w.question('may it edit');
+      expect(w.alerts, 2);
+      w.app.connectionStatusForTest('m', ConnectionStatus.disconnected);
+      await w.account(null);
+      expect(w.app.agentUnread.count, 0);
+      await w.question('may it edit');
+      expect(w.inbox, _entry);
+    });
+
+    test('the limit read while the link was lost reads only that', () async {
+      final w = _Window();
+      await w.question('may it edit');
+      w.app.connectionStatusForTest('m', ConnectionStatus.disconnected);
+      await w.account({..._choice, 'show': 'refused', 'why': 'went_back'});
+      expect(w.alerts, 2);
+      w.app.readAgentNotification('m', 'a1');
+      expect(w.inbox, isEmpty);
+      await w.question('may it edit');
+      expect(w.app.questionNotificationRead('m', 'a1'), isFalse);
+      expect(w.inbox, _entry);
+      expect(w.alerts, 3);
     });
 
     test('read before the limit is heard of, it does not read that', () async {

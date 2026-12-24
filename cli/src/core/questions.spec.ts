@@ -29,6 +29,8 @@ function setup(over: Partial<QuestionDeps> = {}) {
     followedByTool: () => false,
     deviceInput: { setUserAction: vi.fn() },
     waitOver: vi.fn(),
+    liveTurn: () => undefined,
+    subagentsRun: () => false,
     ...over,
   }
   return { deps, asking: createQuestions(deps) }
@@ -436,6 +438,38 @@ describe('questions', () => {
     expect(noteAnswered).toHaveBeenCalledExactlyOnceWith('s1', requestId)
   })
 
+  // What an approval's id rests on (#6147): the watcher names it by this and an answer is checked by the same.
+  it('says which asking an agent\'s turn is at by its live reader, in doubt when it can\'t, and nothing before the transcript is attached', () => {
+    const row = (over: object) => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: 1, ...over }) as RegisteredSession
+    const read = (turn: object, engine = 'claude') => ({ engine, snapshot: () => ({ identity: 't', turnOpen: true, continued: false, ...turn }) })
+    const asked = (session: RegisteredSession | undefined, live: ReturnType<typeof read> | undefined) => {
+      const { asking } = setup({ resolve: () => session, liveTurn: (sessionId) => sessionId === 's1' ? live : undefined })
+      const said = given(asking.questionWatcher).asking('a1')
+      expect(given(asking.questions).asking('a1')).toBe(said)
+      return said
+    }
+    expect(asked(row({}), read({ asking: '7|c1' }))).toBe('7|c1')
+    expect(asked(row({ engine: 'codex' }), read({ asking: '7|c1' }, 'codex'))).toBe('7|c1')
+    expect(asked(row({}), read({}))).toBeNull()
+    expect(asked(row({}), read({ asking: '7|c1', turnOpen: false }))).toBeNull()
+    expect(asked(row({ boundAt: null }), read({ asking: '7|c1' }))).toBeNull()
+    expect(asked(row({ engine: 'opencode' }), undefined)).toBeNull()
+    expect(asked(undefined, undefined)).toBeNull()
+    expect(asked(row({}), undefined)).toBeUndefined()
+    expect(asked(row({ engine: 'codex' }), read({ asking: '7|c1' }))).toBeUndefined()
+  })
+
+  // Its reader may have started past the call that launched it: a restart, or Claude Code's compaction (#6147).
+  it('is in doubt which asking it is while a subagent runs, whatever its reader says', () => {
+    const live = { engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, asking: '7|c1' }) } as const
+    const run = new Set(['s1'])
+    const { asking } = setup({ resolve: () => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: 1 }) as RegisteredSession,
+      liveTurn: () => live, subagentsRun: (sessionId) => run.has(sessionId) })
+    expect(given(asking.questionWatcher).asking('a1')).toBeNull()
+    run.clear()
+    expect(given(asking.questionWatcher).asking('a1')).toBe('7|c1')
+  })
+
   it('answers from the hook questions the watcher keeps', () => {
     const { asking } = setup()
     asking.questionWatcher.noteHookQuestions('s1', HOOK)
@@ -503,7 +537,9 @@ describe('questions', () => {
     /** An agent whose pane shows a question, until `question` is null; `someone` is whether any client is here to be told. */
     const drawn = (someone: boolean) => {
       const here = { someone, question: SHIP as QuestionView | null }
-      const { deps, asking } = setup({ readQuestion: async () => ({ question: here.question, dialog: null }), someoneCanAnswer: () => here.someone })
+      // Its transcript attached, as an agent's is by then: a question that offers a yes is told by its asking (#6147).
+      const live = { engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, asking: '7|c1' }) } as const
+      const { deps, asking } = setup({ readQuestion: async () => ({ question: here.question, dialog: null }), someoneCanAnswer: () => here.someone, liveTurn: () => live })
       const remote = vi.mocked(deps.clients.sendRemote)
       const questionsSent = () => remote.mock.calls.filter(([frame]) => frame.type === 'commander_question').map(([frame]) => frame.agentId)
       return { deps, asking, here, remote, questionsSent }

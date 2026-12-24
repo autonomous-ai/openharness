@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { liveCursor, liveStamp, type LiveCursor } from './liveProtocol.js'
+import { liveCursor, liveStamp, liveTurn, type LiveCursor } from './liveProtocol.js'
 
 // An NTFS file id past 2^53, which a Number would round to 10414574138342296 (Windows 11, 2026-12-02).
 const stamp = { device: '1962730360', inode: '10414574138342295', bytes: 5, digest: 'a'.repeat(64) }
@@ -19,4 +19,10 @@ it('refuses a stamp whose ids are numbers, other text or more than 20 digits', (
     expect(liveStamp({ ...stamp, device: id }), `device ${id}`).toBe(false)
     expect(liveStamp({ ...stamp, inode: id }), `inode ${id}`).toBe(false)
   }
+})
+
+it('takes a turn\'s asking as short text, or none', () => {
+  const turn = { identity: 't:1', turnOpen: true, continued: false }
+  for (const asking of [undefined, '1766538000000|toolu_1']) expect(liveTurn({ ...turn, asking })).toBe(true)
+  for (const asking of [7, null, 'x'.repeat(201)]) expect(liveTurn({ ...turn, asking })).toBe(false)
 })

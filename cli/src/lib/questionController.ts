@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import type { QuestionStep } from '../engines/facets/questionControl.js'
 import type { QuestionControlFor, QuestionControlSession, QuestionStepFailure } from './questionControl.js'
 import type { RegisteredSession } from './registry.js'
@@ -7,6 +8,7 @@ export type { ShapedQuestion, QuestionRow, QuestionView, ReviewView, PaneView, F
 import { contract as amp } from '../engines/amp/contract.js'
 import { contract as kilo } from '../engines/kilo/contract.js'
 import { CHAT_ROW, isApprovalDialog, offersApproval, TYPE_ROW, walkKeys } from '../engines/kit/questionPane.js'
+import { requestMark } from '../engines/kit/requestMark.js'
 import { errorKind, sid } from './log.js'
 import { DIALOG_LINES } from './dialogLines.js'
 function multiSubmitKey(engine: AgentEngine): string { return engine === 'devin' ? 'Enter' : 'Tab' }
@@ -249,9 +251,15 @@ export function pickAnswer(
  * The id a dialog is announced under — the SAME function the watcher names it with, so the answer's
  * requestId can be checked against the dialog on screen at the moment of typing rather than against
  * whatever the watcher last saw (it polls every 1.5s, and forgets on a reset).
+ *
+ * An approval's says which asking it is too ([asking], kit/turnAsking.ts): the same words asked again after an answer
+ * are another request, and the one still open is the same one (#6147). Its parts go in as a list, so none runs into the
+ * next. With no asking known it is new every time: told once more is better than never told. The id is short, so
+ * two requests could in theory share one: what counts is the check of the screen right before the key (drive), never the id.
  */
-export function questionRequestId(sessionId: string, view: QuestionView): string {
-  return `q_${hash(sessionId + fingerprintOf(view))}`
+export function questionRequestId(sessionId: string, view: QuestionView, asking?: string | null): string {
+  if (namedByWords(view)) return `q_${hash(sessionId + fingerprintOf(view))}`
+  return `q_${asking ? requestMark(JSON.stringify([sessionId, asking, fingerprintOf(view)])) : randomBytes(4).toString('hex')}`
 }
 
 /**
@@ -265,6 +273,16 @@ export function dialogRequestId(sessionId: string, dialog: PersonDialog): string
 const QUEUED_ID = 'qu_'
 /** What a dialog the person answers in the terminal is last seen as (QuestionWatcher.last), its kind after it. */
 const DIALOG_SHOWN = 'dialog|'
+/** What an approval waiting for its transcript is last seen as (QuestionWatcher.last), the reads it waited after it. */
+const UNATTACHED = 'unattached|'
+/** The reads an approval waits at most, just after a start, for the transcript that says which asking it is (#6147). */
+const UNATTACHED_READS = 3
+/** The same for an answer, in looks STEP_MS apart. */
+const UNATTACHED_LOOKS = 6
+/** What holds an approval's id is its whole body (QuestionWatcher.lastWords), never a question's words. */
+const APPROVAL_HELD = 'approval|'
+/** Set before it once a poll found the approval gone (QuestionWatcher.missed). */
+const APPROVAL_MISSED = 'missed|'
 
 /**
  * The id a question queued while the turn goes on is announced under (#5520): its session, the call that asked it and
@@ -346,6 +364,8 @@ export interface AskQuestionDeps {
   sendKey: (terminalTarget: string, key: string) => Promise<boolean>
   /** Pins one backend locator for the whole multi-step dialog drive. */
   acquireControl?: (sessionId: string, opts?: { forAnswer?: boolean }) => (() => void) | null
+  /** Which asking an approval on this session's pane is now, as the watcher named it by (QuestionWatcherDeps.asking). */
+  asking?: (sessionId: string) => string | null | undefined
   /** The id the watcher still holds for this session's question when `view` is that question (QuestionWatcher.heldRequestId). */
   heldRequestId?: (sessionId: string, view: QuestionView) => string | undefined
   /** The questions of this session's latest AskUserQuestion hook the watcher keeps (QuestionWatcher.hookQuestions). */
@@ -530,6 +550,7 @@ export class AskQuestionController {
     let lastQuestion = ''
     let repeats = 0
     let blanks = 0
+    let unattached = 0
     let answered = 0
 
     const generation = questionCaptureGeneration(this.deps.getSession(terminalTarget))
@@ -599,11 +620,20 @@ export class AskQuestionController {
 
       // Is this the question the answer was for? Only the FIRST one needs the id: every later screen is
       // one our own keys advanced to, and must be named by its text (below). A question whose dialog moved
-      // since it was announced keeps the id the watcher announced; an approval never does (keepsIdByWords).
+      // since it was announced keeps the id the watcher announced; an approval never does (keepsIdByWords), and the
+      // same words asked again since are another one (#6147).
       let positional = false
       if (answered === 0 && asked.requestId) {
-        if (!asked.owners.some((owner) => questionRequestId(owner, view) === asked.requestId
+        if (!asked.owners.some((owner) => questionRequestId(owner, view, this.deps.asking?.(owner)) === asked.requestId
           || this.deps.heldRequestId?.(owner, view) === asked.requestId)) {
+          // Just after a start, which asking this is can't be told until its transcript is attached: look again.
+          if (!namedByWords(view) && unattached < UNATTACHED_LOOKS
+            && asked.owners.some((owner) => this.deps.asking && this.deps.asking(owner) === undefined)) {
+            unattached++
+            lastQuestion = ''
+            await wait(STEP_MS)
+            continue
+          }
           console.warn(`[question] ${terminalTarget.slice(0, 8)} answer for req=${asked.requestId} arrived after the dialog changed to a question of ${view.question.length} chars — nothing typed`)
           return STALE_CHANGED
         }
@@ -840,6 +870,9 @@ export interface QuestionWatcherDeps {
   capture: (terminalTarget: string, historyLines?: number) => Promise<string | null>
   /** Skip the capture entirely when nobody is listening for [sessionId]'s question — nothing would consume it. */
   hasDevice: (sessionId: string) => boolean
+  /** Which asking an approval on this session's pane is now, by its engine's own records (kit/turnAsking.ts, #6147).
+   *  Null: not known, as with no reader given. Undefined: its transcript is not attached yet. */
+  asking?: (sessionId: string) => string | null | undefined
   /** A dialog is open on screen. Fires ONCE per distinct question (until it changes or closes). `queued`: one asked while
    *  the turn goes on, which holds no message behind it (#5520). */
   onQuestion: (sessionId: string, requestId: string, questions: ShapedQuestion[], detail?: { permission: boolean; dialog: string; queued?: true; command?: string; whole?: boolean }) => void
@@ -995,12 +1028,13 @@ export class QuestionWatcher {
   private readonly pendingBaselines = new Map<string, { cancelled: boolean }>()
   private last = new Map<string, string>() // sessionId → fingerprint of the question last seen
   private lastId = new Map<string, string>()  // sessionId → requestId of the announced question
-  private lastWords = new Map<string, string>() // sessionId → its words, kept only when it is a question (questionWords)
+  private lastWords = new Map<string, string>() // sessionId → what its id is held by while it is drawn (heldBy)
   /** The dialog of the open card, when its command was known whole. */
   private readonly wholeDialog = new Map<string, string>()
   private misses = new Map<string, number>()  // sessionId → consecutive polls with no dialog
-  /** Watched sessions a hook said wait, with no dialog of this turn read since. */
-  private readonly told = new Set<string>()
+  /** Watched sessions known to wait with nothing told of it since: a hook said so, or, `true`, a read found an approval
+   *  that waits for its transcript (askingOf). */
+  private readonly told = new Map<string, boolean>()
   private readonly blocked = new Map<string, string>()
   /** sessionId → the dialog that was ALREADY on the pane when this turn began. */
   private readonly preTurn = new Map<string, string>()
@@ -1018,7 +1052,7 @@ export class QuestionWatcher {
   private readonly launches = new Map<string, LaunchRead>()
   /** The one timeout every launch read's next read waits on: no clock runs between them. */
   private launchTimer: NodeJS.Timeout | undefined
-  /** sessionId → the launch read's key its dialog rang under before the bind (rekey): its id stays that key's while held. */
+  /** sessionId → the launch read's key it was read under before the bind (rekey): a dialog's id stays that key's. */
   private readonly idKey = new Map<string, string>()
 
   constructor(private readonly deps: QuestionWatcherDeps) {}
@@ -1322,6 +1356,10 @@ export class QuestionWatcher {
     const announced = this.lastId.get(sessionId)
     if (!announced || (requestId && requestId !== announced)) return
     this.answered.set(sessionId, announced)
+    this.letGo(sessionId)
+    // A poll that read the pane before the answer went in would take what it read for a new asking.
+    const poll = this.pendingPolls.get(sessionId)
+    if (poll && poll !== this.turnEndReads.get(sessionId)) poll.cancelled = true
     // A question kept past its turn is read no more once its window is spent, and an answer to it can start no turn
     // ("Stop and wait"): one window more of reads sees its dialog go, so every client is told it closed. Still drawn
     // at that window's end, it stays announced and unread, as before (endTurn). A turn's own watch is left alone.
@@ -1473,7 +1511,7 @@ export class QuestionWatcher {
    * no poll to tell, so nothing is kept for it.
    */
   awaitDialog(sessionId: string): void {
-    if (this.watching.has(sessionId)) this.told.add(sessionId)
+    if (this.watching.has(sessionId)) this.told.set(sessionId, false)
   }
 
   /**
@@ -1681,17 +1719,48 @@ export class QuestionWatcher {
   }
 
   /**
-   * The id this session's question was announced under, while it is held (no confirmed miss), when `view` is
-   * that question: one that may keep its id (keepsIdByWords), with the words announced. Undefined for anything
-   * else, and for an approval, whose id is its whole body's (questionRequestId), but one rung before its session bound
-   * (#5650): its whole body the same, it keeps the id it rang under, its launch read's key's (idKey).
+   * The id this session's question was announced under, while it is held, when `view` is that question: one that may
+   * keep its id (keepsIdByWords), with the words announced, until a miss is confirmed; an approval, its whole body the
+   * same, while every poll finds it drawn, and past one that missed it (missed) only where the records don't say which
+   * asking it is. So another call that settles beside it, its session's bind (#5650) or a device that joins never names
+   * it anew. Undefined for anything else.
    */
   heldRequestId(sessionId: string, view: QuestionView): string | undefined {
-    const words = this.lastWords.get(sessionId)
-    if (words !== undefined && keepsIdByWords(view) && words === questionWords(view)) return this.lastId.get(sessionId)
-    const from = this.idKey.get(sessionId)
-    const held = this.lastId.get(sessionId)
-    return from !== undefined && held === questionRequestId(from, view) ? held : undefined
+    const held = this.lastWords.get(sessionId), by = heldBy(view)
+    const inDoubt = (): boolean => (this.deps.asking?.(sessionId) ?? null) === null
+    return held === by || (held === `${APPROVAL_MISSED}${by}` && inDoubt()) ? this.lastId.get(sessionId) : undefined
+  }
+
+  /** An approval was answered from here: the same words drawn after that are asked again, and never keep its id (#6147).
+   *  A question keeps its id by its words. */
+  private letGo(sessionId: string): void {
+    const held = this.lastWords.get(sessionId)
+    if (held?.startsWith(APPROVAL_HELD) || held?.startsWith(APPROVAL_MISSED)) this.lastWords.delete(sessionId)
+  }
+
+  /**
+   * A poll found the approval gone: answered in the terminal, or missed mid-repaint. The same words drawn before its
+   * close is told are named by which asking they are, and keep its id where that is not known (heldRequestId): its row is
+   * still open on every client, where another id would ring for it again and an answer to it be refused.
+   */
+  private missed(sessionId: string): void {
+    const held = this.lastWords.get(sessionId)
+    if (held?.startsWith(APPROVAL_HELD)) this.lastWords.set(sessionId, `${APPROVAL_MISSED}${held}`)
+  }
+
+  /**
+   * Which asking the approval in `view` is, null when that is not known. Undefined: its transcript is not attached yet,
+   * so it is left for the next read, UNATTACHED_READS times at most and never at a window's last, then it is not known.
+   */
+  private askingOf(sessionId: string, view: QuestionView): string | null | undefined {
+    if (namedByWords(view) || !this.deps.asking) return null
+    const asking = this.deps.asking(sessionId)
+    if (asking !== undefined) return asking
+    const last = this.last.get(sessionId)
+    const waited = last?.startsWith(UNATTACHED) ? Number(last.slice(UNATTACHED.length)) : 0
+    if (waited >= UNATTACHED_READS || this.readsLeft.get(sessionId) === 0) return null
+    this.last.set(sessionId, `${UNATTACHED}${waited + 1}`)
+    return undefined
   }
 
   private forget(sessionId: string): void {
@@ -1734,6 +1803,7 @@ export class QuestionWatcher {
    */
   private noteGone(sessionId: string, confirmed = false): void {
     this.last.delete(sessionId)   // unchanged: a dialog that comes back announces fresh
+    this.missed(sessionId)
     this.unjoined.delete(sessionId)
     const requestId = this.lastId.get(sessionId)
     if (!requestId && !this.told.has(sessionId)) return
@@ -1760,10 +1830,11 @@ export class QuestionWatcher {
       this.deps.onQuestionGone?.(sessionId, requestId)
       return
     }
+    const asked = this.told.get(sessionId)
     this.told.delete(sessionId)
     // A wait the engine's hook said, with no ask read on its screen: a wording no reader knows, a view scrolled over its
     // ask in a version that draws another line (#6144). Counted by engine alone, never a word of the screen.
-    console.log(`[question] wait said, no ask read · ${this.deps.getSession(sessionId)?.engine ?? 'unknown'} · ${++this.unreadWaits}`)
+    if (!asked) console.log(`[question] wait said, no ask read · ${this.deps.getSession(sessionId)?.engine ?? 'unknown'} · ${++this.unreadWaits}`)
     this.deps.onClear?.(sessionId)
   }
 
@@ -1910,7 +1981,11 @@ export class QuestionWatcher {
     if (onScreen?.kind === 'question') this.shown.set(sessionId, fingerprintOf(onScreen))
     // This turn's dialog is on screen: its close is told as a question's (onQuestionGone), not as clear.
     this.told.delete(sessionId)
-    if (this.last.get(sessionId) === fingerprint) {
+    // The question announced, its dialog moved but not its words: the same question, under the same id. Pushed
+    // again only when nothing was seen since a reset or an unconfirmed miss, as a new dialog would be.
+    const held = this.heldRequestId(sessionId, view)
+    const same = this.last.get(sessionId) === fingerprint
+    if (same && (held || keepsIdByWords(view))) {
       if (view.whole && view.dialog) this.wholeDialog.set(sessionId, view.dialog)
       return
     }
@@ -1920,15 +1995,23 @@ export class QuestionWatcher {
       this.wholeDialog.delete(sessionId)
       return
     }
-    const seen = this.last.has(sessionId)
-    this.last.set(sessionId, fingerprint)
-    // The question announced, its dialog moved but not its words: the same question, under the same id. Pushed
-    // again only when nothing was seen since a reset or an unconfirmed miss, as a new dialog would be.
-    const held = this.heldRequestId(sessionId, view)
     if (held) {
+      const seen = this.last.has(sessionId)
+      this.last.set(sessionId, fingerprint)
       if (!seen) this.announce(sessionId, held, view)
       return
     }
+    const asking = this.askingOf(sessionId, view)
+    if (asking === undefined) {
+      // Not announced yet, it has no close to tell: its wait ends as clear, and scrolled up over meanwhile it is told as
+      // that view, as a wait a hook said is (dialogShown).
+      this.told.set(sessionId, true)
+      return
+    }
+    this.last.set(sessionId, fingerprint)
+    const requestId = questionRequestId(sessionId, view, asking)
+    // Answered from here and still drawn, its call not settled yet: the same asking, told already.
+    if (same && requestId === this.lastId.get(sessionId)) return
 
     // A pane-derived question has no tool_use id. The key only has to round-trip through the device and
     // back (the answer is keyed into the pane, not matched to a tool call), so the question's own text
@@ -1937,7 +2020,7 @@ export class QuestionWatcher {
     // (and none the watcher holds for it) means a different dialog, and the answer is refused
     // (STALE_QUESTION) instead of keyed into it.
     if (joined && onScreen?.kind === 'question' && onScreen.partial) console.log(`[question] ${sid(sessionId)} cut dialog announced from its hook question`)
-    this.announce(sessionId, questionRequestId(sessionId, view), view)
+    this.announce(sessionId, requestId, view)
   }
 
   /**
@@ -1965,7 +2048,7 @@ export class QuestionWatcher {
   private dialogShown(sessionId: string, dialog: PersonDialog, first = false): void {
     // Claude Code's view scrolled up over its ask (#6144). Over the question told, it still waits below the edge: told
     // once, and back at the bottom the same question, in silence. Over one not told, the line alone is no proof: it rings
-    // only once the engine's hook said it waits (awaitDialog), and is read again until then. At a watch's first read it
+    // only once its wait is known (awaitDialog, askingOf), and is read again until then. At a watch's first read it
     // is told from the line itself: a wait from before the daemon or the watch began had its hook said to no one here.
     if (dialog === 'scrolled') {
       const held = this.lastId.get(sessionId)
@@ -1976,10 +2059,13 @@ export class QuestionWatcher {
     // The wait a hook said is this dialog's: its close is told as a question's, not as clear.
     this.told.delete(sessionId)
     const fingerprint = `${DIALOG_SHOWN}${dialog}`
-    if (this.last.get(sessionId) === fingerprint) return
+    const last = this.last.get(sessionId)
+    if (last === fingerprint) return
     this.last.set(sessionId, fingerprint)
     const requestId = dialogRequestId(this.idKey.get(sessionId) ?? sessionId, dialog)
     const held = this.lastId.get(sessionId)
+    // Told already: its approval was drawn between, and waited for its transcript, so nothing else was told (askingOf).
+    if (held === requestId && last?.startsWith(UNATTACHED)) return
     if (held && held !== requestId) this.deps.onQuestionGone?.(sessionId, held)
     this.lastId.set(sessionId, requestId)
     // Nothing of a question it replaced stays: the turn's end reads this dialog, not that question's drawing (endTurn).
@@ -2057,9 +2143,7 @@ export class QuestionWatcher {
     // joined, a question kept past its turn is still the one kept, and still read for the window only.
     this.answered.delete(sessionId)
     if (this.kept.get(sessionId) !== requestId) this.kept.delete(sessionId)
-    // An approval leaves no words, so it can never keep an id past a change of its body.
-    if (keepsIdByWords(view)) this.lastWords.set(sessionId, questionWords(view))
-    else this.lastWords.delete(sessionId)
+    this.lastWords.set(sessionId, heldBy(view))
     const baseline = this.pendingBaselines.get(sessionId)
     if (baseline) baseline.cancelled = true
     // Counted by engine alone, to see how many approvals lose their yes from afar to a dialog the reader doesn't know.
@@ -2164,6 +2248,17 @@ function questionWords(view: QuestionView): string {
  */
 function keepsIdByWords(view: QuestionView): boolean {
   return !isApprovalDialog(view) && !offersApproval(view.rows)
+}
+
+/** What a dialog's id is held by while it is drawn: a question's words, an approval's whole body. */
+function heldBy(view: QuestionView): string {
+  return keepsIdByWords(view) ? questionWords(view) : `${APPROVAL_HELD}${fingerprintOf(view)}`
+}
+
+/** Whether a dialog's id is its words' alone: a question's no row of which says yes. One with such a row is marked as an
+ *  approval is (questionPane.ts exactRows), and is named by its asking as one is. */
+function namedByWords(view: QuestionView): boolean {
+  return view.mark === undefined && keepsIdByWords(view)
 }
 
 // A live status group: an elapsed time (`21s`, `30.5s`, `01m30s`, `1h02m`), a token counter (`↓ 82 tok`,

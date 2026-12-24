@@ -886,10 +886,25 @@ class AppNotifier extends ChangeNotifier {
   // Delivery deduplication only. The daemon owns notification eligibility for
   // both desktop and device; a raw turn_ended is not a completed result.
   final Set<String> _deliveredNotifications = {};
-  // Read receipts suppress a restored question's notification, never the
-  // question itself. A matching close or replacement gives the next one a
-  // fresh identity; reconnecting the same question keeps it read.
-  final Map<String, String> _readQuestionNotifications = {};
+  // The last question told of each agent, by machine and agent, and whether it
+  // was read. It suppresses a restored question's notification, never the
+  // question itself. A dropped line takes none away. A matching close or
+  // replacement gives the next one a fresh identity, and so does not being said
+  // again within [_questionReturns] of `missingSince`, when its line came back
+  // or its computer's open questions left it out.
+  final _toldQuestions =
+      <
+        (String, String),
+        ({String requestId, bool isRead, DateTime? missingSince})
+      >{};
+
+  /// A daemon that has just started lists no question until it has read its panes, seconds later; one missing for longer
+  /// was answered, and the next with its id (made of its words, or of its dialog's kind) is news.
+  static const _questionReturns = Duration(minutes: 1);
+
+  /// The clock [_questionReturns] is counted by. Injected so a test can move it.
+  @visibleForTesting
+  DateTime Function() questionClock = DateTime.now;
 
   AppConfig config;
   late ApiClient api;
@@ -5305,6 +5320,8 @@ class AppNotifier extends ChangeNotifier {
     machine._selectedConnection =
         connectionForTest?.call(machineId) ?? _pool?[machineId];
     _rereadDevicesAfterDaemonReconnect(machineId);
+    // What is still open there is said next, but a relay that outlived this window's line says nothing.
+    _noteQuestionsOpen(machineId, const {});
     // The daemon may have restarted: read the shared tabs again now, not in 60 s.
     if (viewer == null && machine.isLocalMachine) sharedTabs.changed();
     // A viewer build keeps its own trust group (a CLI build's daemon keeps one for it): any session
@@ -7713,6 +7730,7 @@ class AppNotifier extends ChangeNotifier {
   /// In particular, multiple emptied tabs must not prevent the next restore.
   void _clearAccountWorkspace({bool notices = true}) {
     if (notices) _clearDeviceNoticeState();
+    _toldQuestions.clear();
     experimentalFeatures.bind(null);
     agentMessages.reset();
     sharedTabs.reset();
@@ -10060,6 +10078,9 @@ class AppNotifier extends ChangeNotifier {
       }
     }
     machineStates.removeWhere((id, _) => !visible.contains(id));
+    if (!machinesAreStale) {
+      _toldQuestions.removeWhere((agent, _) => !visible.contains(agent.$1));
+    }
     // A retired id the fresh list no longer carries has been re-keyed or removed — its 4403 verdict
     // is over with it. One the list STILL carries keeps the verdict: on the loopback the daemon is
     // the authority for which id it serves, and re-dialing on every 15s refresh would be a 4403
@@ -14452,8 +14473,15 @@ class AppNotifier extends ChangeNotifier {
       return;
     }
     final stop = machineStates[machineId]?._accountStops[agentId];
+    final readsLimit = unreadAccountStop(machineId, agentId) != null;
     stop?.isRead = true;
     final asked = _readQuestion(machineId, agentId) || stop != null;
+    // With the line down its question is not here, and its mark is what was read, unless that said a limit.
+    if (_toldQuestions[(machineId, agentId)] case final told?
+        when !readsLimit &&
+            agentUnread.kindFor(machineId, agentId) == AlertKind.needsYou) {
+      _noteQuestionTold(machineId, agentId, told.requestId, isRead: true);
+    }
     _forgetUnread(machineId, agentId);
     if (asked) notifyListeners();
   }
@@ -14462,21 +14490,79 @@ class AppNotifier extends ChangeNotifier {
   bool _readQuestion(String machineId, String agentId) {
     final question = questionFor(machineId, agentId);
     if (question == null) return false;
-    final key = AgentUnread.keyFor(machineId, agentId);
-    _readQuestionNotifications
-      ..remove(key)
-      ..[key] = question.requestId;
-    while (_readQuestionNotifications.length > AgentUnread.capacity) {
-      _readQuestionNotifications.remove(_readQuestionNotifications.keys.first);
-    }
+    _noteQuestionTold(machineId, agentId, question.requestId, isRead: true);
     return true;
+  }
+
+  void _noteQuestionTold(
+    String machineId,
+    String agentId,
+    String requestId, {
+    required bool isRead,
+  }) {
+    final key = (machineId, agentId);
+    final before = _toldQuestions.remove(key);
+    _toldQuestions[key] = (
+      requestId: requestId,
+      isRead: isRead,
+      missingSince: before?.requestId == requestId
+          ? before?.missingSince
+          : null,
+    );
+    while (_toldQuestions.length > AgentUnread.capacity) {
+      _toldQuestions.remove(_toldQuestions.keys.first);
+    }
+  }
+
+  /// [machineId] said which of its questions are open, or is back and has said none yet.
+  void _noteQuestionsOpen(String machineId, Set<String> requestIds) {
+    final now = questionClock();
+    _toldQuestions.updateAll(
+      (agent, told) => agent.$1 != machineId
+          ? told
+          : (
+              requestId: told.requestId,
+              isRead: told.isRead,
+              missingSince: requestIds.contains(told.requestId)
+                  ? null
+                  : told.missingSince ?? now,
+            ),
+    );
+  }
+
+  /// [requestId] is asked, told before or not: one back after it was missing goes on, or is forgotten and so is new.
+  void _noteQuestionBack(
+    MachineState machine,
+    String agentId,
+    String requestId,
+  ) {
+    final key = (machine.machine.machineId, agentId);
+    final told = _toldQuestions[key];
+    final missingSince = told?.missingSince;
+    if (told == null || missingSince == null || told.requestId != requestId) {
+      return;
+    }
+    final missing = questionClock().difference(missingSince);
+    // A clock set back by more says nothing: in doubt it is new.
+    if (missing.abs() > _questionReturns) {
+      _toldQuestions.remove(key);
+      machine.blockedAgents.remove(agentId);
+    } else {
+      _toldQuestions[key] = (
+        requestId: requestId,
+        isRead: told.isRead,
+        missingSince: null,
+      );
+    }
   }
 
   bool questionNotificationRead(String machineId, String agentId) {
     final question = questionFor(machineId, agentId);
+    final told = _toldQuestions[(machineId, agentId)];
     return question != null &&
-        _readQuestionNotifications[AgentUnread.keyFor(machineId, agentId)] ==
-            question.requestId;
+        told != null &&
+        told.requestId == question.requestId &&
+        told.isRead;
   }
 
   /// Tell the daemon this harness has been looked at, so the dial drops its
@@ -16987,6 +17073,7 @@ class AppNotifier extends ChangeNotifier {
         _stopAgentSyncTimer(machineId);
         _usageMachineGone(machineId, removed: true);
         machineStates.remove(machineId);
+        _toldQuestions.removeWhere((agent, _) => agent.$1 == machineId);
         machines.removeWhere((machine) => machine.machineId == machineId);
         _confirmedMachineEdits[machineId] = (++_machineEditRevision, null);
         if (selectedMachineId == machineId) selectedMachineId = null;
@@ -23646,9 +23733,7 @@ class AppNotifier extends ChangeNotifier {
         final goneId = _eventAgentId(machine, event, payload);
         if (goneId != null) {
           agentUnread.forget(machineId, goneId);
-          _readQuestionNotifications.remove(
-            AgentUnread.keyFor(machineId, goneId),
-          );
+          _toldQuestions.remove((machineId, goneId));
         }
         final agentId = _eventAgentId(machine, event, payload);
         final successor = payload['successor'];
@@ -23691,6 +23776,7 @@ class AppNotifier extends ChangeNotifier {
           );
           if (asked != null) {
             sentMessages.questionAsked(machineId, agentId, asked.requestId);
+            _noteQuestionBack(machine, agentId, asked.requestId);
             // The daemon re-announces an open question after a reconnect, and
             // on attaching to a turn that was already mid-dialog. Keep the
             // original clock in that case: this is the same wait continuing,
@@ -23704,9 +23790,19 @@ class AppNotifier extends ChangeNotifier {
             // reconnect and when attaching to a turn that was already mid-dialog, and a window
             // that beeped at those would sound an alarm every time the network hiccuped.
             if (!repeat && !questionNotificationRead(machineId, agentId)) {
-              _readQuestionNotifications.remove(
-                AgentUnread.keyFor(machineId, agentId),
-              );
+              // With its mark gone, as a limit's answer takes it, nothing would show it.
+              final isTold =
+                  _toldQuestions[(machineId, agentId)]?.requestId ==
+                      asked.requestId &&
+                  agentUnread.kindFor(machineId, agentId) != null;
+              if (!isTold) {
+                _noteQuestionTold(
+                  machineId,
+                  agentId,
+                  asked.requestId,
+                  isRead: false,
+                );
+              }
               final stop = machine._accountStops[agentId];
               if (stop != null &&
                   stop.isOpen &&
@@ -23714,6 +23810,9 @@ class AppNotifier extends ChangeNotifier {
                 // That limit has alerted already.
                 stop.questionId = asked.requestId;
                 if (stop.isRead) _readQuestion(machineId, agentId);
+              } else if (isTold) {
+                // The dial was told its mark as the line came back, before its words.
+                _announceUnreadToDial();
               } else if (stop == null ||
                   stop.isPast ||
                   stop.questionId != asked.requestId) {
@@ -23733,12 +23832,13 @@ class AppNotifier extends ChangeNotifier {
         final requestId = payload['requestId'];
         if (agentId != null) {
           sentMessages.questionClosed(machineId, agentId, requestId);
+          // Told before the line dropped, it can close before it is said again.
+          if (_toldQuestions[(machineId, agentId)]?.requestId == requestId) {
+            _toldQuestions.remove((machineId, agentId));
+          }
           final open = machine.blockedAgents[agentId];
           if (open != null && open.requestId == requestId) {
             machine.blockedAgents.remove(agentId);
-            _readQuestionNotifications.remove(
-              AgentUnread.keyFor(machineId, agentId),
-            );
             // An old question close cannot erase a newer completed result.
             if (agentUnread.kindFor(machineId, agentId) == AlertKind.needsYou &&
                 unreadAccountStop(machineId, agentId) == null) {
@@ -23750,10 +23850,9 @@ class AppNotifier extends ChangeNotifier {
       // Said as the app connects: every question still open there.
       case 'commander_questions_open':
         if (payload['requestIds'] case final List<dynamic> open) {
-          sentMessages.questionsOpen(
-            machineId,
-            open.whereType<String>().toSet(),
-          );
+          final requestIds = open.whereType<String>().toSet();
+          _noteQuestionsOpen(machineId, requestIds);
+          sentMessages.questionsOpen(machineId, requestIds);
         }
         return;
       case 'turn_started':

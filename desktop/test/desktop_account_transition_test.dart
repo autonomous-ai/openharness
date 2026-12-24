@@ -267,6 +267,39 @@ void main() {
     },
   );
 
+  // #6147: a request is told once, to one account.
+  test('a sign-out forgets which requests were told', () async {
+    final app = _Desktop(MemoryStore(), _Login());
+    addTearDown(app.dispose);
+    await app.arrange();
+    final alerted = <String?>{};
+    app.agentUnread.addListener(
+      () => alerted.add(
+        app.agentUnread.readTokenFor('account-local', 'local-agent'),
+      ),
+    );
+    Future<void> ask() => app.handleMachineEventForTest('account-local', {
+      'type': 'commander_question',
+      'agentId': 'local-agent',
+      'payload': {
+        'requestId': 'q',
+        'questions': [
+          {
+            'q': 'Which one?',
+            'options': ['a', 'b'],
+          },
+        ],
+      },
+    });
+    await ask();
+    expect(alerted, hasLength(1));
+    await app.logout();
+    await _settle();
+    await app.login();
+    await ask();
+    expect(alerted, hasLength(2));
+  });
+
   for (final expires in [false, true]) {
     test(
       'desktop ${expires ? 'expiry' : 'sign-out'} preserves local work',

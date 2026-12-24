@@ -1591,6 +1591,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     // Declared further down: read when a question is shown, never now.
     agentIdFor: (sessionId) => agentIdFor(sessionId),
     sessionTurnOpen,
+    liveTurn: (sessionId) => normalizers.liveParsers.get(sessionId),
+    subagentsRun: (sessionId) => turnHooksRef?.atWork(sessionId) ?? false,
     someoneCanAnswer,
     followedByTool: (agentId) => backend.followedByTool(agentId),
     deviceInput,

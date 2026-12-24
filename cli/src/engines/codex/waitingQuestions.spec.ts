@@ -237,7 +237,7 @@ describe('an approval under a live line drawn with • or ◦ (#6124)', () => {
   const FILLED = own('approval-live-bullet-0.175.0-178x39.txt')
   const HOLLOW = own('approval-live-bullet-hollow-0.175.0-178x39.txt')
   const asked = (capture: string) => screen.inspect(capture).question as QuestionView
-  const idOf = (capture: string) => questionRequestId('s1', asked(capture))
+  const idOf = (capture: string) => questionRequestId('s1', asked(capture), '1|a')
   const session = { sessionId: 's1', agentId: 'a1', engine: 'codex', active: true, tmuxPane: '%1' } as RegisteredSession
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
@@ -259,7 +259,7 @@ describe('an approval under a live line drawn with • or ◦ (#6124)', () => {
     let reads = 0
     const onQuestion = vi.fn(), onQuestionGone = vi.fn()
     const watcher = new QuestionWatcher({ getSession: () => session, capture: async () => reads++ % 2 ? HOLLOW : FILLED,
-      hasDevice: () => true, onQuestion, onQuestionGone })
+      hasDevice: () => true, asking: () => '1|a', onQuestion, onQuestionGone })
     watcher.start('s1')
     await vi.advanceTimersByTimeAsync(9_000)
     watcher.stopAll()
@@ -271,7 +271,7 @@ describe('an approval under a live line drawn with • or ◦ (#6124)', () => {
   it.each([['•', FILLED, '◦', HOLLOW], ['◦', HOLLOW, '•', FILLED]])(
     'types the answer to the approval announced with %s while the pane shows another bullet', async (_told, told, _shown, shown) => {
       const keys: string[] = []
-      const controller = new AskQuestionController({ getSession: () => session, wait: async () => {},
+      const controller = new AskQuestionController({ getSession: () => session, wait: async () => {}, asking: () => '1|a',
         capture: async () => keys.length ? own('codex-0.175.0-idle-100x30.txt') : shown,
         sendText: async () => true, sendKey: async (_pane, key) => { keys.push(key); return true } })
       const { question, rows } = asked(told)
