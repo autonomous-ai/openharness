@@ -1129,6 +1129,52 @@ class _TerminalPageState extends State<TerminalPage>
     // Which of the page's rebuilds an inherited widget asked for — against
     // `page.update` (its parent) and `page.build` (all of them).
     if (kTypingTrace) typingCount('page.deps');
+    // Heard, not depended on: a page that opens over this one, or closes, builds nothing here.
+    final mode = TickerMode.getValuesNotifier(context);
+    if (!identical(mode, _tickerMode)) {
+      _tickerMode?.removeListener(_readOwed);
+      _tickerMode = mode..addListener(_readOwed);
+    }
+  }
+
+  /// One's own agent's chat, while this page shows it. A guest's copy owes nothing: no tool's end is kept from it.
+  ChatConversation? _ownChat;
+
+  /// On while no other page is in front of this one.
+  ValueListenable<TickerModeData>? _tickerMode;
+
+  void _watchOwed(ChatConversation? chat) {
+    if (!identical(chat, _ownChat)) {
+      _ownChat?.removeListener(_readOwed);
+      _ownChat = chat?..addListener(_readOwed);
+    }
+    _readOwed();
+  }
+
+  /// Reads what [_ownChat] owes ([ChatConversation.owesRead]), if somebody can see it and its computer answers. Asked
+  /// as any of that changes: its computer in reach again comes with a build ([_PageFacts]).
+  void _readOwed() {
+    if (!(_ownChat?.owesRead ?? false) ||
+        !widget.isActive ||
+        _lifecycle != AppLifecycleState.resumed ||
+        !(_tickerMode?.value.enabled ?? true)) {
+      return;
+    }
+    final machine = widget.notifier.stateOf(widget.machineId);
+    if (machine == null ||
+        phoneMachineStatusOf(machine) != PhoneMachineStatus.ready) {
+      return;
+    }
+    final agent = machine.agents
+        .where((a) => a.id == widget.agentId)
+        .firstOrNull;
+    unawaited(
+      widget.notifier.chatConversations.readAgain(
+        widget.machineId,
+        widget.agentId,
+        agent?.sessionId,
+      ),
+    );
   }
 
   /// Releases the resize hold when this page is parked mid-animation.
@@ -1168,6 +1214,8 @@ class _TerminalPageState extends State<TerminalPage>
 
   @override
   void dispose() {
+    _ownChat?.removeListener(_readOwed);
+    _tickerMode?.removeListener(_readOwed);
     chatViewStore.removeListener(_onChatView);
     _endCardTimer?.cancel();
     // A take started here must not come back to a page that is gone.
@@ -3219,6 +3267,7 @@ class _TerminalPageState extends State<TerminalPage>
       }
       return;
     }
+    _readOwed();
     if (!_keyboardHeldForBackground) return;
     _keyboardHeldForBackground = false;
     _restoreKeyboard();
@@ -3706,6 +3755,7 @@ class _TerminalPageState extends State<TerminalPage>
             streamsText: agent.engine == 'opencode' || agent.engine == 'kilo',
             saysStartTwice: agent.engine == 'agy' || agent.engine == 'copilot',
           );
+    _watchOwed(shared ? null : chat);
     final sharedChatCover = showsChat && shared && chat == null
         ? _sharedChatCover(sharedStatus, _facts?.sharedEnded)
         : null;

@@ -690,7 +690,9 @@ went.
 **Phone chat's tools** (`mobile/lib/chat/chat_view.dart`, #6101): a tool's line
 starts with a 14-point mark: a spinner while it runs or waits for permission, a
 check mark once it went well, an x in red once it failed, and a small dot where
-the conversation went on and the phone was not told how it went.
+the conversation went on and the phone was not told how it went. Once the turn is
+over the chat on the screen reads its newest page again, and the dot becomes what
+it was. Not where that page would hold more than 100 tools.
 
 **Phone chat's work** (`mobile/lib/chat/chat_view.dart`, #6134): `Working…`, the
 typing dots and Stop show from the start of a turn the phone heard to its end,

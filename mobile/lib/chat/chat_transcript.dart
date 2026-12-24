@@ -36,6 +36,18 @@ class ChatItem {
 
   /// A live event said these words. One read from a page may still be told live: the page can be ahead.
   bool _heard = false;
+
+  /// A tool whose end may be in the conversation and was not told here ([ChatConversation.owesRead]).
+  bool _owed = false;
+
+  /// This row, kept as [read] is read of it again: what the page says of it. Heard live, a tool's words come cut.
+  void _takeOver(ChatItem read) {
+    text = read.text;
+    commentary = read.commentary;
+    toolDone = read.toolDone;
+    toolError = read.toolError;
+    toolOver = read.toolOver;
+  }
 }
 
 /// The marks Claude Code puts around a paste, with its id (`PASTE_MARKS`, cli/src/engines/kit/submission.ts): one on a
@@ -108,6 +120,10 @@ class ChatConversation extends ChangeNotifier {
   /// The most rows kept: older ones go when more arrive, as a terminal's scrollback does.
   static const maxItems = 1500;
 
+  /// The most tools in the newest page for it to be read again on a turn's end: the page brings each one's output too,
+  /// about 1 KB a tool.
+  static const maxToolsRead = 100;
+
   /// Reads a page of this conversation's history. A chat begun with no session is given its session's reader once there
   /// is one ([ChatConversations.open]).
   ChatHistoryReader read;
@@ -169,6 +185,32 @@ class ChatConversation extends ChangeNotifier {
   /// Moves on at each [forget] and each read of the newest page: a read that went out before it lands nowhere.
   int _generation = 0;
 
+  /// The newest page was asked for since the agent was last in its turn, whatever came of it.
+  bool _asked = false;
+
+  /// The turn is over, and tools ran in it whose end was not told: the machine keeps each to itself while no terminal
+  /// app is open (`TUI_ONLY_EVENTS`, cli/src/gateway/gateway.ts). The newest page has them ([readAgain]). Once a turn,
+  /// and not where the page would hold more than [maxToolsRead].
+  bool get owesRead =>
+      load == ChatLoad.loaded &&
+      !_asked &&
+      !inTurn &&
+      items.any((row) => row._owed) &&
+      _toolsInPage <= maxToolsRead;
+
+  /// The most tools the newest page can hold: it runs back over [pageSize] records, two of them a tool, and on to the
+  /// message that began that turn (`pageBefore`, cli/src/lib/transcriptPages.ts).
+  int get _toolsInPage {
+    var records = 0, tools = 0;
+    for (final row in items.reversed) {
+      final tool = row.role == ChatRole.tool;
+      if (tool) tools++;
+      records += tool ? 2 : 1;
+      if (row.role == ChatRole.user && records >= pageSize) break;
+    }
+    return tools;
+  }
+
   /// Reads the newest page, once; a failed read can be asked again.
   Future<void> open() async {
     if (load == ChatLoad.loading || load == ChatLoad.loaded) return;
@@ -192,6 +234,7 @@ class ChatConversation extends ChangeNotifier {
     // A page before an older cursor lands nowhere: this one brings its own.
     loadingOlder = false;
     if (load != ChatLoad.loaded) load = ChatLoad.loading;
+    _asked = !inTurn;
     _held = [];
     // As the read begins: what comes from now on is held, and said again of the page.
     final before = [...items], started = _started;
@@ -212,6 +255,8 @@ class ChatConversation extends ChangeNotifier {
         row._heard = told.contains(row);
       }
       _started = started;
+      // Those the page ends on may still be running. Of any other it has the end, or there is none.
+      final owed = _running.where((tool) => !tool.toolDone).toSet();
       // Its turn's end was heard live only: the page does not say it.
       if (over && identical(items.lastOrNull, newest)) _endTools();
       final joins = again ? _joinsAt(before) : 0;
@@ -220,6 +265,9 @@ class ChatConversation extends ChangeNotifier {
       } else {
         hasMore = page.hasMore;
         _oldestCursor = page.oldestCursor;
+      }
+      for (final row in items) {
+        row._owed = owed.contains(row);
       }
       load = ChatLoad.loaded;
       final held = _held ?? const [];
@@ -253,13 +301,14 @@ class ChatConversation extends ChangeNotifier {
 
   /// Puts each of [before] that was read again back in its place, so that the chat knows the row somebody is reading.
   ///
-  /// Words said once in both say which row they are. Those said more than once ("go on") go by the row beside them. The
-  /// rows kept stay in their order: words said again after them are a new message.
+  /// Words said once in both say which row they are, and of a tool its id: heard live, its words come cut. Those said
+  /// more than once ("go on") go by the row beside them. The rows kept stay in their order: words said again after them
+  /// are a new message.
   void _keepRows(List<ChatItem> before) {
-    (ChatRole, String?, String) said(ChatItem row) =>
-        (row.role, row.toolId, row.text);
-    Map<(ChatRole, String?, String), int> once(List<ChatItem> rows) {
-      final places = <(ChatRole, String?, String), int>{};
+    (ChatRole, String?, String?) said(ChatItem row) =>
+        (row.role, row.toolId, row.toolId == null ? row.text : null);
+    Map<(ChatRole, String?, String?), int> once(List<ChatItem> rows) {
+      final places = <(ChatRole, String?, String?), int>{};
       for (final (i, row) in rows.indexed) {
         places.update(said(row), (_) => -1, ifAbsent: () => i);
       }
@@ -288,11 +337,7 @@ class ChatConversation extends ChangeNotifier {
     }
     for (final (i, place) in places.indexed) {
       if (place == null) continue;
-      items[i] = before[place]
-        ..commentary = items[i].commentary
-        ..toolDone = items[i].toolDone
-        ..toolError = items[i].toolError
-        ..toolOver = items[i].toolOver;
+      items[i] = before[place].._takeOver(items[i]);
     }
   }
 
@@ -365,6 +410,7 @@ class ChatConversation extends ChangeNotifier {
     lastTurnStopped = false;
     load = ChatLoad.idle;
     updateOn = null;
+    _asked = false;
     _changed();
   }
 
@@ -485,7 +531,7 @@ class ChatConversation extends ChangeNotifier {
                 ? payload['tool'] as String
                 : 'Tool',
             text: toolInputSummary(payload['input']),
-          ),
+          ).._owed = live,
         );
       case 'tool_end':
         final id = payload['id'];
@@ -494,6 +540,7 @@ class ChatConversation extends ChangeNotifier {
           if (item.role == ChatRole.tool && item.toolId == id) {
             item.toolDone = true;
             item.toolError = payload['isError'] == true;
+            item._owed = false;
             break;
           }
         }
@@ -568,6 +615,7 @@ class ChatConversation extends ChangeNotifier {
   }
 
   void _changed() {
+    if (inTurn) _asked = false;
     if (!_disposed) notifyListeners();
   }
 
