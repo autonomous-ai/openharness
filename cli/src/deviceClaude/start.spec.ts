@@ -12,7 +12,7 @@ import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS, DIAL_SKILL_DESCRIPTION, DIAL_SKIL
 import { CODEX_START_LINE, DIAL_START_LINE, ownSkillIn, runStart, startOutput } from './start.js'
 
 const LINE = 'The person has a Harness dial. Before you end a turn that leaves them something to decide, answer, do or give, load the dial skill and follow it. Not for finished work or progress.'
-/** Codex's line as #6075's eval measured it (its sealed-val arm's start.ts), word for word. */
+/** Codex's line as issue #6075's eval measured it, word for word. */
 const CODEX_LINE = 'The person has a Harness dial; the skill ring-the-dial-when-you-need-the-person says how to use it. A turn that ends leaving them something to decide, answer or do, in any task, code or not, and also when the need turned up mid-work, runs once: harness device notify "<the ask first, then why>" --suggest "<your pick>" --waiting (or --proceeding when you go on with your pick). Finished work, progress and what the task already settles ring nothing. Anyone near the dial can read the line, so it never holds a secret, a token or file content.'
 /** The skill 0.6.58 wrote, with its marker line: homes still hold it. */
 const OLD_SKILL = '---\nname: dial\ndescription: older\n# Written by Harness. Turn off the agent in Harness Device to remove it.\n---\n\nOlder.\n'

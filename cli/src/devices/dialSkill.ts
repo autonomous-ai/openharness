@@ -32,8 +32,8 @@ const DIAL_SKILL_MARKER = `${MARKER_START} Remove it with harness device claude 
 export const DIAL_SKILL_NAMES: Record<DialEngine, string> = { claude: 'dial', codex: 'ring-the-dial-when-you-need-the-person' }
 const OTHER: Record<DialEngine, DialEngine> = { claude: 'codex', codex: 'claude' }
 
-/** Codex's text, byte for byte as #6075's eval measured it (the eval kit's flow-codex-sealed-val/v1/SKILL.md). The
- *  description is quoted: its `: ` ends a plain YAML scalar, and the engine would skip the skill without a word. */
+/** Codex's text, byte for byte as issue #6075's eval measured it. The description is quoted: its `: ` ends a plain YAML
+ *  scalar, and the engine would skip the skill without a word. */
 const CODEX_SKILL = `---
 name: ${DIAL_SKILL_NAMES.codex}
 description: ${JSON.stringify(CODEX_SKILL_DESCRIPTION)}

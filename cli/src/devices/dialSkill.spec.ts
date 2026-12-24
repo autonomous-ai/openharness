@@ -184,8 +184,8 @@ When the person must choose among options, never pick for them in an act that ca
     expect(createHash('sha256').update(CLAUDE_SKILL).digest('hex')).toBe('300b3820ee4bd1e37a6a76e9b24cadc2fcd4c6a5efa059907661b670258e64b7')
   })
 
-  // The text #6075's eval measured, cli/evals/dial-skill/flow-codex-sealed-val/v1/SKILL.md, byte for byte: a change is
-  // a new eval round, never an accident. The hash is that file's own.
+  // The text issue #6075's eval measured, byte for byte: a change is a new eval round, never an accident. The hash is
+  // that text's own.
   it('Codex\'s text is the one its eval measured, pinned by its hash', () => {
     expect(createHash('sha256').update(CODEX_SKILL).digest('hex')).toBe('37622be122ae43337931b569db6bb249d7153fdcbdf7cdb849759e8ed531d551')
   })
