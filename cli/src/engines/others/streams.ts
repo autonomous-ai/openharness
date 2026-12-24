@@ -662,6 +662,11 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
       stream.reader?.paneRead?.(reading)
       return stream.reader?.paneDue?.() === false ? QUIET_PANE_MS : 0
     },
+    /** The commands its transcript says wait for the person in a pane [rows] high, for an engine whose record tells. */
+    async waiting(stream: Stream, rows: number | null): Promise<string[] | null> {
+      const path = stream.session.transcriptPath
+      return path ? await (stream.code as Partial<InProcessModules['agy']>).waitingCommands?.(path, stream.session.sessionId, rows) ?? null : null
+    },
     async release(stream: Stream): Promise<void> {
       stream.held = false
       if (stream.session.transcriptPath) await deps.watcher.pollSession(stream.session.sessionId)

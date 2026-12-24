@@ -43,6 +43,21 @@ export interface QuestionView {
    * dialog is STILL OPEN — the watcher must not close it — and not enough to announce as a question.
    */
   partial?: boolean
+  /** An approval of Claude Code or Codex the reader doesn't know (kit/questionPane.ts `placeApproval`): its yes is the
+   *  computer's, and the core counts it by engine so we see what people lose (#6063). */
+  unplaced?: true
+  /**
+   * A command's permission card (#6063): the command as the reader has it, never the model's description, and whether
+   * the reader is sure that is all of it (both ends of its box on the screen, or the hook's whole command). The question
+   * is then `permissionCard`'s line; the dial shows `command` alone.
+   */
+  command?: string
+  whole?: boolean
+  /**
+   * An approval's mark of its exact words and rows, before any masking (kit/requestMark.ts, lib/paneQuestionMask.ts). Two can
+   * read alike masked, or in what `dialog` keeps, and an answer to one must not go into the other: its id rests on this too.
+   */
+  mark?: string
   /** The footer says a digit only highlights and Enter commits (`enter to submit answer` — Codex's
    *  request_user_input). Absent where one digit selects and submits, which is every other dialog. */
   enterSubmits?: boolean

@@ -643,7 +643,8 @@ it('leaves no engine\'s real idle screen unknown: a screen with no hold shows it
 })
 
 // The other `idle-*` screens show no idle hint Harness can read (a status line of the person's in its place), or a
-// background task.
+// background task. A sub-agent's permission answered, denied or its agent killed leaves agy at its idle prompt, as does
+// an answer quoting such a card (#6060).
 it('reads agy\'s own screens as idle where its idle prompt can be read, and no other', () => {
   const folder = join(import.meta.dirname, '..', 'engines', 'agy', '__fixtures__')
   const idle = readdirSync(folder).sort().filter(name => name.endsWith('.txt')
@@ -651,7 +652,8 @@ it('reads agy\'s own screens as idle where its idle prompt can be read, and no o
   expect(idle).toEqual(['after-cancel-1.6.3-110x32', 'after-quote-1.6.3-110x46', 'after-skip-1.6.3-110x52',
     'after-turn-1.6.3-110x32', 'error-card-1.6.3-110x36', 'esc-hint-1.6.3-110x40', 'first-1.6.3-110x32', 'first-1.6.3-30x24',
     'first-1.6.3-42x18', 'gauge-1.6.3-110x30', 'plan-1.6.3-110x32', 'short-1.6.3-80x9', 'side-card-1.6.3-110x40',
-    'stacked-statusline-1.6.3-110x30', 'vim-normal-1.6.3-110x30'].map(name => `idle-${name}.txt`))
+    'stacked-statusline-1.6.3-110x30', 'vim-normal-1.6.3-110x30'].map(name => `idle-${name}.txt`).concat(
+    ['approved-1.6.3-110x32', 'denied-1.6.3-110x32', 'killed-1.6.3-110x32', 'quoted-1.6.3-110x40'].map(name => `subagent-${name}.txt`)))
 })
 
 it.each(['working', 'draft', 'unknown'] as const)('retains an unused chat that becomes %s while saving', async activity => {

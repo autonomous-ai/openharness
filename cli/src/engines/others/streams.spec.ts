@@ -70,6 +70,7 @@ const code = {
   KiloReader: class extends FakeReader { constructor(opts: never) { super(opts); readers.push(this) } },
   HermesReader: class extends FakeReader { constructor(opts: never) { super(opts); readers.push(this) } },
   DevinReader: class extends FakeReader { constructor(opts: never) { super(opts); readers.push(this) } },
+  waitingCommands: async (path: string, id: string, rows: number | null) => [`${path} ${id} ${rows}`],
   loadCursorPendingTasks: async () => [], removeCursorPendingTasks: async () => {},
 }
 
@@ -101,6 +102,19 @@ function setup(over: { waitMs?: number; answerBytes?: number; dataDir?: string; 
 }
 
 describe('the other engines\' live streams, in their worker', () => {
+  it('says which commands wait in the session a stream follows', async () => {
+    const run = setup()
+    const path = join(mkdtempSync(join(tmpdir(), 'agy-waits-')), 'x.jsonl')
+    writeFileSync(path, '')
+    await run.open('t', 'agy', path)
+    expect((await run.ask(STREAM_OP, { op: 'waiting', token: 't', rows: 24 })).answer).toMatchObject({ waiting: [`${path} s-t 24`], frames: [] })
+    // A core of an older build says no height, and nothing else is one.
+    for (const rows of [undefined, null, '24']) {
+      expect((await run.ask(STREAM_OP, { op: 'waiting', token: 't', rows })).answer).toMatchObject({ waiting: [`${path} s-t null`] })
+    }
+    expect(await run.ask(STREAM_OP, { op: 'waiting', token: 'nobody' })).toMatchObject({ error: 'ENGINE_STREAM_GONE' })
+  })
+
   it('answers only the core\'s own call, and checks what it is sent', async () => {
     const run = setup()
     for (const type of [STREAM_OPEN, STREAM_OP, STREAMS_WAIT]) {

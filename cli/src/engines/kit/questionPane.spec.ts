@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { QuestionView } from '../facets/screen.js'
-import { isApprovalDialog } from './questionPane.js'
+import { isApprovalDialog, parseQuestionPane, permissionCard } from './questionPane.js'
 
 const rows = (...labels: string[]) => labels.map((label, i) => ({ number: String(i + 1), label, checked: false }))
 const view = (dialog: string, labels: string[]): QuestionView => ({
@@ -28,3 +28,132 @@ describe('isApprovalDialog on a Codex approval read by its decline row', () => {
     expect(isApprovalDialog(view('Should I add the notes?', ['Yes', 'No, and tell me more']))).toBe(false)
   })
 })
+
+// #6063: the one place a command's permission card is made, for every engine's reader (#6060's agy too).
+describe('permissionCard: the command itself, whole, or said not to be', () => {
+  const rows = [
+    { number: '1', label: 'Yes', checked: false },
+    { number: '2', label: 'Yes, and always allow access to /work from this project', checked: false },
+    { number: '3', label: 'No', checked: false },
+  ]
+
+  it('is Approve, the heading and the command whole, its line breaks kept, its rows as they are', () => {
+    const command = 'set -e\nmkdir -p out\nfor name in alpha beta gamma; do\n  printf %s "$name" > "out/$name.txt"\ndone\nls out'
+    expect(permissionCard({ header: 'Bash command', command, whole: true, rows, declineRow: '3' }))
+      .toEqual({ question: `Approve Bash command: ${command}`, rows, command, whole: true })
+  })
+
+  it('is never cut at 160 letters', () => {
+    const command = `printf '%s\\n' ${Array.from({ length: 14 }, (_, i) => `segment-${i + 1}-of-the-long-command`).join(' ')} > long.txt`
+    expect(command.length).toBeGreaterThan(400)
+    expect(permissionCard({ header: 'Bash command', command, whole: true, rows, declineRow: '3' }).question).toBe(`Approve Bash command: ${command}`)
+  })
+
+  it('not whole: says so first, and every row that approves, "always allow" too, is answered on the computer', () => {
+    const card = permissionCard({ header: 'Bash command', command: 'touch a.txt', whole: false, rows, declineRow: '3' })
+    expect(card.question).toBe('Not the whole command: Approve Bash command: touch a.txt')
+    expect(card.rows).toEqual([
+      { number: '1', label: 'Yes', checked: false, onComputer: true },
+      { number: '2', label: 'Yes, and always allow access to /work from this project', checked: false, onComputer: true },
+      { number: '3', label: 'No', checked: false },
+    ])
+  })
+
+  it('not whole with no row known to decline: every row is answered on the computer', () => {
+    const card = permissionCard({ header: 'Bash command', command: 'touch a.txt', whole: false, rows: rows.slice(0, 2), declineRow: null })
+    expect(card.rows.every((row) => row.onComputer)).toBe(true)
+  })
+
+  it.each([
+    ['a right-to-left override', 'echo safe\u202E; rm -rf ~', 'echo safe<U+202E>; rm -rf ~'],
+    ['a zero-width space', 'rm\u200B -rf /tmp/x', 'rm<U+200B> -rf /tmp/x'],
+    ['a zero-width joiner and a byte order mark', 'a\u200Db\uFEFFc', 'a<U+200D>b<U+FEFF>c'],
+    ['a control letter and a tab', 'echo\u0007 hi\tthere', 'echo<U+0007> hi<U+0009>there'],
+    ['a carriage return, which redraws a line over itself', 'echo ok\rrm -rf ~', 'echo ok<U+000D>rm -rf ~'],
+    ['an isolate and a mark', 'x\u2066y\u200Fz', 'x<U+2066>y<U+200F>z'],
+    ['a no-break space, no word break to a shell', 'rm\u00a0-rf ~', 'rm<U+00A0>-rf ~'],
+    ['letters drawn as nothing', 'ls\u3164x\u2800y\u034Fz\uFE0F', 'ls<U+3164>x<U+2800>y<U+034F>z<U+FE0F>'],
+  ])('shows %s as an escape, never drops it, and the card is not whole (it could read as another)', (_, command, shown) => {
+    const card = permissionCard({ header: 'Bash command', command, whole: true, rows, declineRow: '3' })
+    expect(card).toMatchObject({ question: `Not the whole command: Approve Bash command: ${shown}`, command: shown, whole: false })
+    expect(card.rows.filter((row) => !row.onComputer).map((row) => row.label)).toEqual(['No'])
+  })
+
+  // Room on a card pushes the rest of a command out of sight: a long run of spaces, an indent too, or empty rows.
+  it.each([
+    ['24 spaces inside a line', false, `echo safe${' '.repeat(24)}; rm -rf ~`],
+    ['23 spaces inside a line', true, `echo safe${' '.repeat(23)}# aligned`],
+    ['24 spaces of indent', false, `cat <<EOF\n${' '.repeat(24)}; rm -rf ~\nEOF`],
+    ['three empty rows', false, 'ls\n\n \n\nrm -rf ~'],
+    ['two empty rows', true, 'ls\n\n\nrm x'],
+  ])('room of %s: whole is %s', (_, whole, command) => {
+    expect(permissionCard({ header: 'Bash command', command, whole: true, rows, declineRow: '3' }).whole).toBe(whole)
+  })
+
+  it('escapes the heading too, and keeps every other letter as drawn', () => {
+    expect(permissionCard({ header: 'Bash\u200B command', command: 'echo "héllo 世界 🙂"', whole: true, rows, declineRow: '3' }).question)
+      .toBe('Approve Bash<U+200B> command: echo "héllo 世界 🙂"')
+  })
+})
+
+// A command's card is whole only where every row from its frame to its rows is in the place its engine draws it (#6063):
+// what can't be told row by row isn't whole, and its yes is the computer's.
+describe('a command card read from its pane', () => {
+  const frame = '\u2500'.repeat(80), rule = '\u254c'.repeat(80)
+  const claudeRows = [' Do you want to proceed?', ' \u276f 1. Yes', '   2. No', '', ' tab to amend \u00b7 esc to cancel']
+  const claudePane = (words: string[], box: string[], below: string[] = [rule]) =>
+    ['\u25cf Working', '', frame, ' Bash command', ...words.map((row) => ` ${row}`), rule, ...box, ...below, ...claudeRows].join('\n')
+  const gutter = (rows: string[]) => rows.map((row) => ` \u2502 ${row}`)
+  const codexPane = (above: string[], command: string[]) => ['    \u25b8 Running \u2026', '', '  Would you like to run the following command?', '', ...above.map((row) => row && `  ${row}`), '',
+    ...command.map((row, i) => (i ? '  ' : '  $ ') + row), '', '', '\u203a 1. Yes, proceed (y)', '  2. No, and tell Codex what to do differently (esc)', '',
+    '  Press enter to confirm or esc to cancel'].join('\n')
+  const codexAbove = ['Environment: local', '', 'Reason: List']
+  const card = (pane: string) => {
+    const view = parseQuestionPane(pane) as QuestionView | null
+    return view && { command: view.command, whole: view.whole, free: view.rows.filter((row) => !row.onComputer).map((row) => row.label) }
+  }
+
+  it.each([
+    ['Claude Code, one row', claudePane(['List'], [' touch REAL']), 'touch REAL', ['Yes', 'No']],
+    ['Claude Code, rows behind their gutter', claudePane(['List'], gutter(['touch REAL', 'ls'])), 'touch REAL\nls', ['Yes', 'No']],
+    ['Claude Code, a one-row command that starts as a gutter', claudePane(['List'], [' \u2502 touch REAL']), '\u2502 touch REAL', ['Yes', 'No']],
+    ['Codex, one row', codexPane(codexAbove, ['touch REAL']), 'touch REAL', ['Yes, proceed (y)', 'No, and tell Codex what to do differently (esc)']],
+    ['Claude Code, a frame row and a line in the words, a one-row command', claudePane(['List', frame, 'x'], [' ls; touch REAL']), 'ls; touch REAL', ['Yes', 'No']],
+    ['Claude Code, a frame row and a line in the words, the command of many rows', claudePane(['List', frame, 'x'], gutter(['ls', 'touch REAL'])), 'ls\ntouch REAL', ['Yes', 'No']],
+    ['Codex, a reason on two rows', codexPane(['Environment: local', '', 'Reason: List', 'the files'], ['touch REAL', 'ls']), 'touch REAL\nls',
+      ['Yes, proceed (y)', 'No, and tell Codex what to do differently (esc)']],
+  ])('%s: whole', (_, pane, command, free) => {
+    expect(card(pane)).toEqual({ command, whole: true, free })
+  })
+
+  // Its heading is the one under its own frame, never one in the words.
+  it('Claude Code: a frame row and a heading in the words leave the heading its own', () => {
+    expect(parseQuestionPane(claudePane(['List', frame, 'Bash command (read only)'], [' touch REAL']))).toMatchObject({
+      question: 'Approve Bash command: touch REAL', whole: true })
+  })
+
+  it.each([
+    ['Claude Code, words holding two dashed rules and a command', claudePane(['List', rule, 'ls', rule], [' touch REAL'])],
+    ['Claude Code, a dashed rule alone among the command\'s rows', claudePane(['List'], [' ls', ` ${rule.slice(0, 70)}`, ' touch REAL'])],
+    ['Claude Code, a row of many without its gutter', claudePane(['List'], [' \u2502 ls', ' touch REAL'])],
+    ['Claude Code, a command heading with one dashed rule', claudePane(['List'], [' touch REAL'], [])],
+    ['Codex, a title and a `$ ` in the command', codexPane(codexAbove, ['touch REAL', 'Would you like to run the following command?', '$ ls'])],
+    ['Codex, a `$ ` in the reason', codexPane(['Environment: local', '', 'Reason: List', '$ ls'], ['touch REAL'])],
+    ['Codex, a dialog\'s end, a title and a `$ ` in the command',
+      codexPane(codexAbove, ['touch REAL', 'Press enter to confirm or esc to cancel', 'Would you like to run the following command?', '$ ls'])],
+    ['Codex, a row it doesn\'t draw above the command', codexPane(['Environment: local', '', 'Reason: List', '', 'ls'], ['touch REAL'])],
+    ['Codex, rows and its footer in the command with no blank row between', codexPane(codexAbove,
+      ['touch REAL', '\u203a 1. Yes, proceed (y)', '  Press enter to confirm or esc to cancel', 'ls'])],
+    ['Claude Code, a dashed box and `Do you want to proceed?` under a heading that is no command\'s', claudePane(['List'], [' ls']).replace(' Bash command', ' Some tool')],
+    ['Codex, its title out of the pane', codexPane(codexAbove, ['ls', 'touch REAL']).split('\n').slice(4).join('\n')],
+    ['Codex, its title out of the pane and one in the command', codexPane(codexAbove,
+      ['cat <<EOF', 'Would you like to run the following command?', '', 'Environment: local', '', '$ ls'])
+      .replace('Yes, proceed (y)', 'Yes, proceed (y)\n  2. Yes, and don\'t ask again for commands that start with `cat <<EOF` (p)')
+      .replace('  2. No, and tell', '  3. No, and tell').split('\n').slice(4).join('\n')],
+  ])('%s: not whole, its yes the computer\'s', (_, pane) => {
+    expect(card(pane)).toMatchObject({ whole: false })
+    expect(card(pane)!.free).toHaveLength(1)
+    expect(card(pane)!.free[0]).toMatch(/^No\b/)
+  })
+})
+

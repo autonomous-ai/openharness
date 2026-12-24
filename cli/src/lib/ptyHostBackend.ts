@@ -923,7 +923,7 @@ export class PtyHostBackend implements TerminalBackend<PtyRuntimeRef> {
     const client = this.clientFor(runtime)
     if (!client) return null
     const result = await client.call({ op: 'paneInfo', pane: runtime.paneId })
-    return result.state === 'ok' ? result.value.info : null
+    return result.state === 'ok' ? { ...result.value.info, rows: result.value.info.rows ?? null } : null
   }
 
   /**

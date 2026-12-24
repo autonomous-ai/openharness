@@ -13,7 +13,7 @@ export function questionPane(capture: string): PaneView {
   // Claude Code's walked screens first, by their own rows: the shared parser reads numbered rows only, and read auto
   // mode's setup review, cut at its top, as a question with no rows (2.1.351, #5640).
   const walked = walkedChoice(capture)
-  const found = walked ?? goalProposal(capture, locateQuestionPane(capture))
+  const found = walked ?? goalProposal(capture, locateQuestionPane(capture, 'claude'))
   if (!found) return null
   // Claude Code draws a live dialog in its prompt box's place, nothing ruled under it. A footer over a box is an answered
   // dialog's, left in the scrollback; one inside the box, between its `❯` row and its bottom rule, is a draft quoting a

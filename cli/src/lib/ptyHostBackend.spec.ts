@@ -415,7 +415,9 @@ describe('PtyHostBackend reads', () => {
 
   it('paneInfo passes the host\'s answer on, null otherwise', async () => {
     const info = { command: 'sh', path: '/w', pid: 42, tty: '/dev/ttys001' }
-    expect(await (await ready({ paneInfo: { state: 'ok', value: { info } } })).backend.paneInfo(PANE)).toEqual(info)
+    expect(await (await ready({ paneInfo: { state: 'ok', value: { info: { ...info, rows: 24 } } } })).backend.paneInfo(PANE)).toEqual({ ...info, rows: 24 })
+    // A host of an older build doesn't say the pane's height.
+    expect(await (await ready({ paneInfo: { state: 'ok', value: { info } } })).backend.paneInfo(PANE)).toEqual({ ...info, rows: null })
     expect(await (await ready({ paneInfo: { state: 'failed', dispatch: 'not_started', code: 'no_pane', reason: 'x' } })).backend.paneInfo(PANE)).toBeNull()
   })
 
