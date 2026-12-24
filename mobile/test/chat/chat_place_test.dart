@@ -1185,6 +1185,207 @@ void main() {
     });
   });
 
+  group('a command alone, as other tools join it:', () {
+    final command = [for (var i = 0; i < 60; i++) 'step $i of it'].join('\n');
+    Map<String, dynamic> run(String id, [String given = 'make']) =>
+        chatEvent('tool_start', {
+          'id': id,
+          'tool': 'Bash',
+          'input': {'command': given},
+        });
+
+    /// What the command was given, under its line: what is read.
+    final given = find.byWidgetPredicate(
+      (widget) => widget is SelectableText && widget.data == command,
+    );
+    double top(WidgetTester tester) => tester.getTopLeft(given).dy;
+    Matcher at(double place) => moreOrLessEquals(place, epsilon: .01);
+
+    /// The agent is at work on [command], the only one since it was asked to go, and somebody opens it at the chat's end.
+    Future<OpenChat> open(
+      WidgetTester tester, {
+      List<Map<String, dynamic>>? events,
+    }) async {
+      final chat = await openChat(
+        tester,
+        events:
+            events ??
+            [
+              ...chatRows(24),
+              chatEvent('user_message', {'content': 'go'}),
+            ],
+      );
+      chat.hear([chatEvent('turn_started', {}), run('a', command)]);
+      await frames(tester);
+      await tester.tap(find.text('step 0 of it'));
+      await frames(tester);
+      return chat;
+    }
+
+    /// [change] leaves the command's text where it is, in the same frame.
+    Future<void> stays(OpenChat chat, FutureOr<void> Function() change) async {
+      final was = top(chat.tester);
+      await change();
+      await chat.tester.pump();
+      expect(top(chat.tester), at(was));
+      await frames(chat.tester);
+      expect(top(chat.tester), at(was));
+    }
+
+    testWidgets('opened at the end, a second one', (tester) async {
+      final chat = await open(tester);
+      await stays(chat, () => chat.hear([run('b')]));
+      expect(find.text('Ran 2 commands'), findsNothing);
+      await chat.close();
+    });
+
+    // Its line in sight, or only the middle of its text.
+    for (final points in [300.0, 30.0]) {
+      testWidgets('read from $points, a second one, and what is selected in it '
+          'stays so', (tester) async {
+        final chat = await open(tester);
+        await chat.down();
+        await chat.up(points);
+        await tester.longPressAt(
+          Offset(tester.getTopLeft(given).dx + 20, chat.end - 200),
+        );
+        await frames(tester);
+        TextSelection selected() => tester
+            .state<EditableTextState>(
+              find.descendant(of: given, matching: find.byType(EditableText)),
+            )
+            .textEditingValue
+            .selection;
+        final words = selected();
+        expect(words.isCollapsed, isFalse);
+
+        await stays(chat, () => chat.hear([run('b')]));
+        expect(selected(), words);
+        await stays(chat, () => chat.hear([answer('Built.')]));
+        expect(
+          find.text('Ran 2 commands'),
+          points == 300 ? findsOne : findsNothing,
+        );
+        await chat.close();
+      });
+    }
+
+    testWidgets('older ones, from an older page', (tester) async {
+      final older = Completer<void>();
+      final chat = await openChat(
+        tester,
+        events: [run('a', command), ...chatRows(12)],
+        older: [...chatRows(30, 'old'), ...toolRows(20, 'older')],
+        olderComes: older.future,
+      );
+      for (var i = 0; i < 12; i++) {
+        await tester.drag(chat.list, const Offset(0, 400));
+        await tester.pump();
+      }
+      await frames(tester);
+      await tester.tap(find.text('step 0 of it'));
+      await frames(tester);
+      await tester.drag(chat.list, const Offset(0, -300));
+      await frames(tester);
+      expect(chat.conversation.loadingOlder, isTrue);
+      await stays(chat, older.complete);
+      expect(chat.conversation.items.first.text, startsWith('old0'));
+      await chat.close();
+    });
+
+    testWidgets('a second one in the frame of the tap that opens it, then of '
+        'one that folds it', (tester) async {
+      final line = find.text('step 0 of it').first;
+      for (final folds in [false, true]) {
+        final chat = await openChat(tester);
+        chat.hear([chatEvent('turn_started', {}), run('a', command)]);
+        await frames(tester);
+        if (folds) await tester.tap(line);
+        await frames(tester);
+        final was = tester.getTopLeft(line);
+        await tester.tap(line);
+        chat.hear([run('b')]);
+        await tester.pump();
+        final now = folds ? find.text('make') : line;
+        expect(tester.getTopLeft(now).dy, at(was.dy));
+        await frames(tester);
+        expect(tester.getTopLeft(now).dy, at(was.dy));
+        await chat.close();
+      }
+    });
+
+    // As near to the end as its line is in sight.
+    for (final points in [20.0, 60.0]) {
+      testWidgets("folded, from $points: the run's row stands where it stood", (
+        tester,
+      ) async {
+        final chat = await openChat(tester);
+        chat.hear([
+          chatEvent('user_message', {'content': 'go'}),
+          chatEvent('turn_started', {}),
+          run('a', command),
+        ]);
+        await frames(tester);
+        await chat.up(points);
+        final line = tester.getTopLeft(find.text('step 0 of it'));
+        final was = chat.lines;
+        chat.hear([run('b')]);
+        await tester.pump();
+        expect(tester.getTopLeft(find.text('make')), line);
+        chat.still(was);
+        await frames(tester);
+        chat.still(was);
+        await chat.close();
+      });
+    }
+
+    testWidgets('and alone again, as the page has a message before it', (
+      tester,
+    ) async {
+      final page = [
+        ...chatRows(24),
+        chatEvent('user_message', {'content': 'go'}),
+      ];
+      final chat = await open(tester, events: page);
+      chat.hear([run('b')]);
+      await frames(tester);
+      await chat.down();
+      await chat.up(300);
+      page.addAll([
+        run('a', command),
+        chatEvent('user_message', {'content': 'and push'}),
+        run('b'),
+      ]);
+      await stays(chat, chat.conversation.readAgain);
+      expect(chat.conversation.items.reversed.skip(1).first.text, 'and push');
+      await chat.close();
+    });
+
+    testWidgets('and alone again, as the oldest are let go of', (tester) async {
+      final chat = await openChat(
+        tester,
+        events: [
+          run('b'),
+          run('a', command),
+          ...lineRows(ChatConversation.maxItems - 2, 'r'),
+        ],
+      );
+      while (chat.position.extentAfter > 0) {
+        chat.position.jumpTo(chat.position.maxScrollExtent);
+        await tester.pump();
+      }
+      await tester.tap(find.text('Ran 2 commands'));
+      await frames(tester);
+      await tester.tap(find.text('step 0 of it'));
+      await frames(tester);
+      await tester.drag(chat.list, const Offset(0, -200));
+      await frames(tester);
+      await stays(chat, () => _say(chat, 'new and short'));
+      expect(chat.conversation.items.first.text, startsWith('step 0'));
+      await chat.close();
+    });
+  });
+
   testWidgets('a line selected and out of sight stays there as the keyboard '
       'rises, though its row has moved', (tester) async {
     final chat = await openChat(tester);
