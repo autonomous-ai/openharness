@@ -27,6 +27,10 @@ class _App {
   final reads = <String>[];
   final _pending = <Completer<ConversationEnd?>>[];
 
+  /// The session of the agents' conversations, and what the last read was to go back to.
+  String? session = 'session';
+  ({DateTime since, Set<String> sessions})? back;
+
   /// The agents whose screen was asked for, and the answers still out.
   final panes = <String>[];
   final _panes = <Completer<bool?>>[];
@@ -56,8 +60,10 @@ class _App {
       return pane.future;
     },
     store: WaitingMessagesStore(file),
-    readEnd: (machineId, agentId) {
+    session: (_, _) => session,
+    readEnd: (machineId, agentId, since, sessions) {
       reads.add('$machineId/$agentId');
+      back = (since: since, sessions: sessions);
       final read = Completer<ConversationEnd?>();
       _pending.add(read);
       return read.future;
@@ -555,6 +561,85 @@ void main() {
     expect(conversationEnd({'error': 'NOT_INDEXED'}, heardAt), isNull);
     // Without the computer's clock a line can't be placed.
     expect(conversationEnd({'rows': <Object>[]}, heardAt), isNull);
+  });
+
+  group('a conversation read back to where a message was sent', () {
+    final sentAt = DateTime(2026, 12, 23, 9);
+    final heardAt = sentAt.add(const Duration(hours: 5));
+    // The computer's clock is ten minutes ahead.
+    int at(int minutes) =>
+        sentAt.add(Duration(minutes: minutes + 10)).millisecondsSinceEpoch;
+    Map<String, dynamic> page(
+      List<(int turn, int? minutes, String ask)> rows, {
+      bool hasMore = true,
+      Map<String, Object?>? lastAsk,
+    }) => {
+      'now': at(300),
+      'hasMore': hasMore,
+      'rows': [
+        for (final (turn, minutes, ask) in rows)
+          {
+            'turn': turn,
+            'at': minutes == null ? null : at(minutes),
+            'ask': ask,
+          },
+      ],
+      'lastAsk': ?lastAsk,
+    };
+
+    /// Reads [pages], the last one first, the oldest again and again; and which were asked for.
+    Future<(ConversationEnd?, List<int?>)> readBack(
+      List<Map<String, dynamic>> pages,
+    ) async {
+      final asked = <int?>[];
+      final end = await conversationBackTo(sentAt, () => heardAt, (
+        before,
+      ) async {
+        asked.add(before);
+        return asked.length > pages.length
+            ? pages.last
+            : pages[asked.length - 1];
+      });
+      return (end, asked);
+    }
+
+    test('page by page, until one begins before it', () async {
+      final (end, asked) = await readBack([
+        page([(8, 240, '')], lastAsk: {'turn': 6, 'at': at(90), 'ask': 'next'}),
+        page([(6, 90, 'next'), (7, 120, '')]),
+        page([(4, -1, 'before'), (5, 2, 'fix the footer')]),
+      ]);
+      expect(asked, [null, 8, 6]);
+      expect(
+        [for (final row in end!) row.ask],
+        ['before', 'fix the footer', 'next', '', ''],
+      );
+      expect(end[1].at, sentAt.add(const Duration(minutes: 2)));
+    });
+
+    test('no further than it goes, than its rows are dated, or than 8 '
+        'pages', () async {
+      for (final (last, pages) in [
+        (page([(8, 240, 'next')], hasMore: false), 1),
+        (page([(8, null, 'next')]), 1),
+        (page([(8, 240, 'next')]), 8),
+      ]) {
+        final (end, asked) = await readBack([last]);
+        expect(end, isNotNull);
+        expect(asked, hasLength(pages));
+      }
+    });
+
+    test('a page with no rows is no answer', () async {
+      expect((await readBack([{}])).$1, isNull);
+      expect(
+        (await readBack([
+          page([(8, 240, 'next')]),
+          {},
+        ])).$1,
+        isNull,
+      );
+    });
   });
 
   _run("a conversation read whole has the first one's line in it", (app) {
@@ -2274,6 +2359,26 @@ void main() {
       isBack(app, 'fix the footer');
       expect(app.panes, isEmpty);
       expect(app._time.pendingTimers, isEmpty);
+    });
+
+    _run('looked for back to the first send, and in the conversation each was '
+        'sent in', (app) {
+      final sentAt = app.now;
+      app.session = 'before /clear';
+      queued(app);
+      app.after(1000);
+      app.session = 'after';
+      app.send('then the header');
+      app.after(1000);
+      app.sent.reconnected('m', app.now);
+      expect(app.back?.since, sentAt);
+      expect(app.back?.sessions, {'before /clear', 'after'});
+
+      // The next launch too.
+      final again = app.reopened();
+      again.sent.reconnected('m', app.now);
+      expect(again.back?.since, sentAt);
+      expect(again.back?.sessions, {'before /clear', 'after'});
     });
 
     _run('sent since the person asked for a new engine: looked for only once '
