@@ -514,6 +514,44 @@ describe('harness device notify', () => {
     window.close()
   })
 
+  // #6066: a round dial that says `questionLong` keeps 1,000 bytes of a question's words; any other keeps 255 (#6063).
+  it('a command of about 600 bytes is read whole and allowed on a dial that holds a long question, and cut on one beside it, whose yes is the app\'s', async () => {
+    const { d, desk } = await fresh()
+    const window = await LocalClient.connect(d)
+    const { id } = await create(d, window, 'permit-long')
+    const long = await plugged(desk, { questionLong: 'v1' })
+    const plain = await plugged(desk, undefined, 'E2E-B', 'e2:e0:00:00:00:0b')
+    await listed(long, id)
+    const command = `printf ${Array.from({ length: 60 }, (_, i) => `part-${String(i).padStart(3, '0')}`).join('+')}`
+    expect(Buffer.byteLength(command)).toBeGreaterThan(500)
+    const since = long.messages.length
+    window.send('message', { agentId: id, content: `!permit ${command}` })
+    await long.next((m) => m.t === 'question' && m.agentId === id, 45_000, 'the permission asked', since)
+    await plain.next((m) => m.t === 'question' && m.agentId === id, 45_000, 'the permission asked of the dial beside it')
+
+    const whole = await opened(long, id)
+    expect(whole).toMatchObject({ ok: true })
+    const [asked] = whole.questions as Array<{ q: string; options: string[] }>
+    expect(asked.q).toBe(`Allow: ${command}`)
+    expect(asked.options[0]).toBe('Yes')
+
+    const cut = await opened(plain, id)
+    const [shown] = cut.questions as Array<{ q: string; options: string[] }>
+    expect(Buffer.byteLength(shown.q)).toBeLessThanOrEqual(255)
+    expect(shown.q.endsWith('\u2026')).toBe(true)
+    expect(shown.options[0]).toBe('Yes (in the app)')
+    plain.send({ t: 'answer.reviewed', agentId: id, requestId: 'send-plain', token: cut.token, choices: [1] })
+    expect(await plain.next((m) => m.t === 'answer.receipt' && m.requestId === 'send-plain', 45_000, 'its yes refused'))
+      .toMatchObject({ ok: false })
+
+    long.send({ t: 'answer.reviewed', agentId: id, requestId: 'send-long', token: whole.token, choices: [1] })
+    expect(await long.next((m) => m.t === 'answer.receipt' && m.requestId === 'send-long', 45_000, 'its yes taken'))
+      .toMatchObject({ ok: true })
+    await long.next((m) => m.t === 'question.close' && m.agentId === id, 45_000, 'the ask closed', since)
+    await until('the command run', async () => (await d.capture(String((await row(window, id))?.tmuxPane))).includes('ran printf part-000'), 45_000, 200)
+    window.close()
+  })
+
   it('a Codex session\'s notice is its own card', async () => {
     const { d, desk } = await fresh()
     const dial = await plugged(desk)
