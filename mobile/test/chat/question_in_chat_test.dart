@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/chat/chat_composer.dart';
 import 'package:harness_mobile/chat/chat_mic_button.dart';
 import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
@@ -217,6 +218,37 @@ void main() {
       expect(find.byType(ChatTranscriptView), findsNothing);
       expect(phone.keys.toString(), isEmpty);
       semantics.dispose();
+      await phone.close();
+    });
+
+    testWidgets('leaves the words typed as it is answered in the terminal', (
+      tester,
+    ) async {
+      addTearDown(() => chatViewStore.setShowsChat('m', 'a', true));
+      final phone = await open(tester);
+      final box = find.descendant(
+        of: find.byType(ChatComposer),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(box, 'half a thought');
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'half a thought',
+          selection: TextSelection.collapsed(offset: 6),
+        ),
+      );
+      await phone.draws(_cutCommand);
+      await tester.tap(_inTerminal);
+      await frames(tester);
+      expect(box, findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('terminal-title')));
+      await frames(tester);
+      await tester.tap(find.text('Show chat'));
+      await frames(tester);
+      final field = tester.widget<TextField>(box).controller!;
+      expect(field.text, 'half a thought');
+      expect(field.selection.extentOffset, 6);
       await phone.close();
     });
 

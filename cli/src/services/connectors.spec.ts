@@ -13,7 +13,6 @@ import { Store } from '../lib/connectors/store.js'
 import * as gateway from '../lib/connectors/gateway.js'
 import { FakeGateway } from '../testing/connectorServers.js'
 import { serveBridgeSocket } from '../lib/connectors/bridge.js'
-import { LSOF_MS } from '../lib/peerAccount.js'
 import { keepAlive } from '../lib/connectors/renew.js'
 
 // The real socket, but for a failure with no Error to say why, which nothing here can provoke.
@@ -21,6 +20,11 @@ vi.mock('../lib/connectors/bridge.js', async (original) => {
   const real = await original<typeof import('../lib/connectors/bridge.js')>()
   return { ...real, serveBridgeSocket: vi.fn(real.serveBridgeSocket) }
 })
+
+// Who is calling answers at once, asked where the bridge asks it by default: the real lookup is lsof, which on a busy Mac passes
+// its limit, and the answer is then a 503 to try again (#6138). lib/peerAccount.spec.ts tests the lookup.
+vi.mock('../lib/peerAccount.js', async (original) => ({ ...await original<typeof import('../lib/peerAccount.js')>(), peerIsThisAccount: async () => true }))
+// Whose a taken port is (portHolderIsThisAccount) stays real: a test below asks it, and takes a lookup that gave no answer.
 
 // The real renewal, but for a round that fails outright, which nothing here can provoke.
 vi.mock('../lib/connectors/renew.js', async (original) => {
@@ -31,11 +35,8 @@ vi.mock('../lib/connectors/renew.js', async (original) => {
 const OWNER = { local: true, owner: true }
 /** Another program's words: long, with markup and a stack line. They reach no answer or log (#5366). */
 const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
-/**
- * How long the bridge may take to answer: a known key is answered only once it has asked who is calling, which on a Mac is
- * lsof, about a second at load 28 and allowed LSOF_MS. A second cut that lookup off on a loaded Mac (cli-core gate, load 30).
- */
-const ANSWER_MS = LSOF_MS + 1_000
+/** How long the bridge may take to answer: far more than it needs, for a loaded Mac. */
+const ANSWER_MS = 4_000
 
 describe('the connectors service', () => {
   let home: string

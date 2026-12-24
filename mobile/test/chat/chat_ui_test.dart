@@ -304,14 +304,17 @@ void main() {
       setPhone(tester, largePhone);
       final sent = <String>[];
       var stopped = 0, attached = 0, models = 0;
+      final agent = composerAgent();
       Widget composer({required bool working}) => phoneApp(
         Scaffold(
           body: Align(
             alignment: Alignment.bottomCenter,
             child: ChatComposer(
+              agent: agent,
               working: working,
               onSend: (text) async {
                 sent.add(text);
+                agent.sent.took('m', 'a', text);
                 return true;
               },
               onStop: () => stopped++,
@@ -376,6 +379,7 @@ void main() {
             body: Align(
               alignment: Alignment.bottomCenter,
               child: ChatComposer(
+                agent: composerAgent(),
                 working: true,
                 onSend: (text) async {
                   sent.add(text);

@@ -33,12 +33,12 @@ class ChatComposer extends StatefulWidget {
     this.mic,
     this.commands,
     this.sheetCommands = const {},
-    this.agent,
+    required this.agent,
     this.focusNode,
     this.onTyped,
   });
 
-  /// Sends the text; false when it did not go, and the text is kept.
+  /// Sends the text, and takes it out of [agent]'s box as it goes; false when it did not go, and the text is kept.
   final Future<bool> Function(String text) onSend;
 
   /// Esc to the agent: what stops a turn in every agent's own terminal. Null leaves Stop out (a shared agent's
@@ -71,9 +71,8 @@ class ChatComposer extends StatefulWidget {
   /// instead. The agent's picker would open in the terminal Chat UI hides, and wait there for a key nobody sees.
   final Set<String> sheetCommands;
 
-  /// The agent whose text this is: what did not go comes back into it. Null for a shared agent's, whose chat answers
-  /// each message itself.
-  final ComposerAgent? agent;
+  /// The agent whose text this is: it is kept while no composer shows it, and what did not go comes back into it.
+  final ComposerAgent agent;
 
   /// The text field's, for the page that puts the keyboard away.
   final FocusNode? focusNode;
@@ -90,7 +89,7 @@ final _typingCommand = RegExp(r'^/(\S*)$');
 
 class _ChatComposerState extends State<ChatComposer> {
   final _text = TextEditingController();
-  SentBox? _box;
+  late final _box = SentBox(widget.agent.sent, _text);
   bool _sending = false;
   List<AgentCommand> _commands = const [];
   bool _askedCommands = false;
@@ -111,14 +110,7 @@ class _ChatComposerState extends State<ChatComposer> {
     _follow();
   }
 
-  void _follow() {
-    if (widget.agent case final agent?) {
-      (_box ??= SentBox(
-        agent.sent,
-        _text,
-      )).follow(agent.machineId, agent.agentId);
-    }
-  }
+  void _follow() => _box.follow(widget.agent.machineId, widget.agent.agentId);
 
   void _askCommands() {
     final ask = widget.commands;
@@ -152,22 +144,9 @@ class _ChatComposerState extends State<ChatComposer> {
 
   @override
   void dispose() {
-    _box?.dispose();
+    _box.dispose();
     _text.dispose();
     super.dispose();
-  }
-
-  /// [sent] leaves the box. Answered late, the box may hold what was typed since: what follows [sent] stays, the caret at
-  /// its place in it, and a text that begins with anything else is left as it is ([sentIn]).
-  void _take(String sent) {
-    final at = sentIn(_text.text, sent);
-    if (at == null) return;
-    final rest = _text.text.substring(at.end);
-    final caret = _text.selection.extentOffset - at.end;
-    _text.value = TextEditingValue(
-      text: rest,
-      selection: TextSelection.collapsed(offset: caret.clamp(0, rest.length)),
-    );
   }
 
   Future<void> _send() async {
@@ -179,11 +158,9 @@ class _ChatComposerState extends State<ChatComposer> {
       sheet();
       return;
     }
-    final box = _box;
     setState(() => _sending = true);
     try {
-      final sent = await (box?.send(widget.onSend) ?? widget.onSend(text));
-      if (mounted && sent && box == null) _take(text);
+      await _box.send(widget.onSend);
     } finally {
       if (mounted) setState(() => _sending = false);
     }

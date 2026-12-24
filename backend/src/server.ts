@@ -95,7 +95,7 @@ const app = Fastify({
       pendingUpgrades++
       // The slot covers only the PRE-auth handshake (the expensive, unauthenticated phase: an open socket
       // plus one outbound SSO call). It is released the instant that phase settles — on a successful
-      // upgrade (createWss fires RELEASE_UPGRADE_SLOT from the wss 'connection' event) or on the socket
+      // upgrade (createWss calls RELEASE_UPGRADE_SLOT as the handshake completes) or on the socket
       // dying (auth-fail destroy / ws.close) — NOT held for the connection's life or a fixed window, so a
       // burst of completed reconnects never starves new handshakes. The timer is only a backstop for a
       // handshake that neither completes nor closes (a hung peer mid-negotiation).
