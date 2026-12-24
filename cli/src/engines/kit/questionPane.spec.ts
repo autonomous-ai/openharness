@@ -266,6 +266,20 @@ describe('the `Ask` line over a Claude Code question (#6158)', () => {
     expect(barOf(capture)).toBeNull()
   })
 
+  it('says nothing for a wrapped bar with a tab open on two of its rows', () => {
+    const first = ask('ask-four-first-2.1.357-43x24')
+    const twice = first.replace('   Garden seats ', '  \u001b[7m Garden seats \u001b[0m')
+    expect(twice).not.toBe(first)
+    expect(barOf(twice)).toBeNull()
+  })
+
+  it('says nothing where the dialog\'s rule is the last row there is', () => {
+    const rows = second.split('\n')
+    const rule = rows.findIndex((row) => /^\u2500+$/.test(row.replace(/\u001b\[[0-9;]*m/g, '').trim()))
+    expect(rule).toBeGreaterThanOrEqual(0)
+    expect(askBar(rows.slice(0, rule + 1), rule)).toBeNull()
+  })
+
   it('takes no bar from the words of a message or of the question', () => {
     const quoted = ask('ask-submit-2.1.357-80x24')
     expect(barOf(`${quoted}\n${ask('ask-one-2.1.357-80x24')}`)).toEqual({ answered: [], open: 0 })
