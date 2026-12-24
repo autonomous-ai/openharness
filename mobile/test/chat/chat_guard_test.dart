@@ -40,7 +40,7 @@ class _Unread implements Exception {
 }
 
 class _Words extends md.InlineSyntax {
-  _Words() : super('unreadable|unbuildable|undrawable');
+  _Words() : super('unreadable|unbuildable|undrawable|unframed');
 
   @override
   bool onMatch(md.InlineParser parser, Match match) {
@@ -72,9 +72,11 @@ class _Part extends MarkdownElementBuilder {
     md.Element element,
     TextStyle? preferredStyle,
     TextStyle? parentStyle,
-  ) => element.textContent == 'unbuildable'
-      ? const _Unbuildable()
-      : const _Undrawable();
+  ) => switch (element.textContent) {
+    'unbuildable' => const _Unbuildable(),
+    'undrawable' => const _Undrawable(),
+    _ => const SizedBox(width: 200, height: 40, child: _Unbuildable()),
+  };
 }
 
 class _Unbuildable extends StatelessWidget {
@@ -117,6 +119,7 @@ const _ways = {
   'unreadable': 'as it is read',
   'unbuildable': 'as a part of it is built',
   'undrawable': 'as a part of it is laid out',
+  'unframed': 'as a part of it is built in a frame of a set height',
 };
 
 const _table = '| a head | b head |\n|---|---|\n| a cell | b cell |';
@@ -336,28 +339,30 @@ void main() {
     expect(find.byType(Table), findsOneWidget);
   });
 
-  for (final word in ['unbuildable', 'undrawable']) {
+  for (final word in ['unbuildable', 'undrawable', 'unframed']) {
     testWidgets('a live answer with an $word part takes no more room in that '
-        'frame, is plain in the next, and stays plain', (tester) async {
+        'frame, though it grows in it, is plain in the next, and stays plain', (
+      tester,
+    ) async {
       final chat = await openChat(
         tester,
         streamsText: true,
         events: chatRows(30),
       );
-      chat.hear([_asked('before it'), answer('Some **words**')]);
+      chat.hear([_asked('before it'), answer('First\n\nSome **words**')]);
       await tester.pump();
       final before = chat.inSight['before it']!;
 
-      chat.hear([answer(' and $word ones')]);
+      chat.hear([answer(' and $word ones\n\nAnd on')]);
       await tester.pump();
       expect(tester.takeException(), isNotNull);
       expect(chat.inSight['before it'], before);
 
+      var said = 'First\n\nSome **words** and $word ones\n\nAnd on';
       await tester.pump();
-      expectPlain(chat, 'Some **words** and $word ones');
+      expectPlain(chat, said);
       expect(chat.inSight, contains('before it'));
 
-      var said = 'Some **words** and $word ones';
       for (final more in [' and', ' more', '\n\n$_table']) {
         chat.hear([answer(more)]);
         await tester.pump();
