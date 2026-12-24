@@ -182,6 +182,29 @@ void main() {
     expect(state.ground, paper.background);
   });
 
+  testWidgets(
+    'a page that goes from its chat to its terminal and back repaints '
+    'what stays the same widget in it, and never remounts it',
+    (tester) async {
+      themeLight();
+      Future<void> show({required bool chat}) => tester.pumpWidget(
+        app(
+          TerminalLook(
+            child: AppLook(applies: chat, child: const _Probe()),
+          ),
+        ),
+      );
+      await show(chat: true);
+      final state = tester.state<_ProbeState>(find.byType(_Probe));
+      expect(state.ground, paper.background);
+      for (final chat in [false, true]) {
+        await show(chat: chat);
+        expect(tester.state(find.byType(_Probe)), same(state));
+        expect(state.ground, (chat ? paper : graphite).background);
+      }
+    },
+  );
+
   testWidgets('a Theme switched, which the app fades to over many frames, '
       'builds a terminal once', (tester) async {
     const page = TerminalLook(child: AppLook(applies: false, child: _Probe()));
