@@ -25,6 +25,7 @@ import { daemonFetch } from '../lib/localTransport.js'
 import { createAskByLabel, stillOn } from '../accounts/askByLabel.js'
 import { accountOf, createChoices, homeHeard, type Choice } from '../accounts/choices.js'
 import { accountMachines, isLinked } from '../accounts/computers.js'
+import { createCodexUpdateSkip } from '../accounts/codexUpdateSkip.js'
 import { createCoreDoor, type CoreDoor, type UsageAsked } from '../accounts/coreDoor.js'
 import { createEvents } from '../accounts/events.js'
 import { createExchange, type ExchangeDeps } from '../accounts/exchange.js'
@@ -301,6 +302,14 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     rests: (agentId) => { switcher.rests(agentId) },
     caughtUp: () => { void goOn() },
   })
+  // A Codex Harness launched that stops on its update screen goes on by Skip (#6109): its launch's questions on a line of
+  // their own.
+  const updateQuestions = createTurnWatch({
+    open: local, log: (line) => { console.log(line) },
+    ended: (agentId) => { updateSkip.ended(agentId) }, rests: () => {}, caughtUp: () => { updateSkip.caughtUp() },
+    asked: (agentId) => { updateSkip.asked(agentId) },
+  })
+  const updateSkip = createCodexUpdateSkip({ door, follow: (agentIds) => { updateQuestions.follow(agentIds) }, log: (line) => { console.log(line) } })
   /** The ends of the turns of the agents the automatic setting waits for, on a line of their own. */
   let movesTurns: ReturnType<typeof createTurnWatch> | undefined
   const automatic = createAutomatic({
@@ -663,6 +672,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   }
 
   core.agents.follow?.((event) => {
+    updateSkip.heard(event)
     if (event.kind === 'running') events.row(event.session)
     if (event.kind === 'running' && isEngine(event.session.engine)) {
       if (!running.has(event.session.agentId)) choices.back(event.session.agentId)
@@ -1103,6 +1113,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   reconnected(() => {
     turns.again()
     movesTurns?.again()
+    updateQuestions.again()
     void goOn()
   })
 

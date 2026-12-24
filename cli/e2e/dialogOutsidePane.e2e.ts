@@ -18,7 +18,7 @@ import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { dialogLine } from '../src/cable/dialogLines.js'
 import { agentPlaceName, UNKNOWN_APP } from '../src/cable/hosts/hostDetect.js'
 import { DIAL_USAGE_FILE } from '../src/lib/dialUsageContract.js'
-import { LocalClient, payloadOf } from './harness/client.js'
+import { LocalClient } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 import { Desk } from './harness/desk.js'
 import { acrossDays } from './harness/dialUsageDays.js'
@@ -163,24 +163,17 @@ describe('a startup dialog outside a pane', () => {
     keptInside(d, dial, MARKER[engine])
   }, 300_000)
 
-  it('Codex at its update prompt, in a Harness pane and in a person\'s own tmux, is on no dial, one plugged in again neither, while the window is told; the trust prompt after it rings from both (#6016)', async () => {
+  it('Codex at its update prompt in a person\'s own tmux is on no dial, one plugged in again neither; in a Harness pane Harness skips it (#6109); the trust prompt after it rings from both (#6016)', async () => {
     const d = await fresh()
     updateWaiting(d)
     const dial = await plugged()
     await plugged('E2E-B', 'e2:e0:00:00:00:2b')
     const window = await LocalClient.connect(d, { machineId: ME.machineId })
     try {
-      const cwd = join(d.projectsDir, 'in-harness')
-      mkdirSync(cwd, { recursive: true })
-      const created = await window.request('agent_create', { engine: 'codex', cwd, bypassPermission: true }, 90_000)
-      expect(created.error, JSON.stringify(created)).toBeUndefined()
-      const agentId = String(created.agent.id)
-      const told = await window.waitFor((frame) => frame.type === 'commander_question' && frame.agentId === agentId, LOOK_MS, 'the window told')
-      expect(payloadOf(told)).toMatchObject({ dialog: 'update', line: dialogLine('update') })
       const own = await InOwnTmux.atDialog(d, 'person', 'in-own-tmux', 'codex')
       await until('a look that read it at its prompt', () => looks(d).some((look) => look.found > 0) || null, LOOK_MS, 200)
 
-      // Plugged in again while both wait: its first list has none either.
+      // Plugged in again while it waits: its first list has none either.
       await desk!.unplug('E2E-B')
       const again = await plugged('E2E-B', 'e2:e0:00:00:00:2b')
       await again.next((m) => m.t === 'needs', SEEN_MS, 'its rows')
@@ -189,10 +182,19 @@ describe('a startup dialog outside a pane', () => {
         expect(each.messages.filter((m) => m.t === 'question')).toEqual([])
       }
 
-      // Skipped in each pane, Codex asks to trust the folder: another dialog, which rings.
-      const { agents } = await window.request<{ agents: Array<Record<string, unknown>> }>('agents_list', { includeStopped: true }, 30_000)
-      const pane = String(agents.find((agent) => agent.id === agentId)?.tmuxPane)
-      for (const each of [pane, own]) await d.tmux.run('send-keys', '-t', each, 'Escape')
+      // In a Harness pane, Harness skips it with nobody's key: Codex asks there to trust the folder, another dialog,
+      // which rings.
+      const cwd = join(d.projectsDir, 'in-harness')
+      mkdirSync(cwd, { recursive: true })
+      const created = await window.request('agent_create', { engine: 'codex', cwd, bypassPermission: true }, 90_000)
+      expect(created.error, JSON.stringify(created)).toBeUndefined()
+      const agentId = String(created.agent.id)
+      const first = await dial.next((m) => m.t === 'needs' && rowsOf(m).length === 1, LOOK_MS, 'its trust row')
+      expect(rowsOf(first).map((each) => [each.agentId, each.text])).toEqual([[agentId, LINE]])
+      expect(d.log().match(/\[codex-update\] skip · taken · /g)).toHaveLength(1)
+
+      // Skipped by the person in their own pane, theirs asks the same.
+      await d.tmux.run('send-keys', '-t', own, 'Escape')
       const both = await dial.next((m) => m.t === 'needs' && rowsOf(m).length === 2, LOOK_MS, 'both trust rows')
       expect(rowsOf(both).map(({ text, engine }) => [text, engine])).toEqual([[LINE, 'codex'], [LINE, 'codex']])
       expect(rowsOf(both).map((each) => each.agentId)).toContain(agentId)
