@@ -408,6 +408,9 @@ describe('questions', () => {
     const held = vi.spyOn(asking.questionWatcher, 'heldRequestId').mockReturnValue('r1')
     expect(given(asking.questions).heldRequestId('s1', view)).toBe('r1')
     expect(held).toHaveBeenCalledWith('s1', view)
+    const words = vi.spyOn(asking.questionWatcher, 'heldQuestion').mockReturnValue('Which drink, then?')
+    expect(given(asking.questions).heldQuestion('s1', 'r1', view)).toBe('Which drink, then?')
+    expect(words).toHaveBeenCalledWith('s1', 'r1', view)
   })
 
   // A Claude Code dialog taller than its pane has lost its question off the top (#4874): the words its

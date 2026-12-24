@@ -3017,6 +3017,7 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
     const controller = new AskQuestionController({ getSession: row, capture: async () => state.pane, acquireControl: () => () => {}, wait: waits, ...records,
       readQuestion: async (_session, pane) => inspect(pane).question, sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true),
       questionControlFor: () => ({ apply }), heldRequestId: (id, view) => watcher.heldRequestId(id, view),
+      heldQuestion: (id, requestId, view) => watcher.heldQuestion(id, requestId, view),
       onKeyed: (id, requestId) => watcher.noteKeyed(id, requestId), onAnswered: (id, requestId) => watcher.noteAnswered(id, requestId) })
     // Its last row, a No, unless [label] says another: the only one the network request takes from afar.
     const answer = (requestId: string, label?: string) => {

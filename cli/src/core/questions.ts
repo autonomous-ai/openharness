@@ -87,6 +87,8 @@ export function createQuestions({
     // The watcher keeps a question's id while its words stay, so an answer is checked against that id too.
     // Read when an answer comes, by when the watcher exists.
     heldRequestId: (sessionId, view): string | undefined => questionWatcher.heldRequestId(sessionId, view),
+    // A permission drawn at another width since is answered by the words its card has. Read as heldRequestId is.
+    heldQuestion: (sessionId, requestId, view): string | undefined => questionWatcher.heldQuestion(sessionId, requestId, view),
     // A cut Claude Code dialog is answered with the words its hook sent, which the watcher keeps (#4874). Read as
     // heldRequestId is.
     hookQuestions: (sessionId): readonly HookQuestion[] | undefined => questionWatcher.hookQuestions(sessionId),

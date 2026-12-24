@@ -65,6 +65,10 @@ export interface QuestionView {
   /** How many requests wait, where the screen counts them on the dialog's heading (Claude Code 2.1.358's `1 of 2`, #6172). It
    *  moves while the dialog stays, so it is in none of its words or its mark. */
   waiting?: number
+  /** How many cells wide the frame of a permission known for the lead's own is drawn (Claude Code): the same request breaks
+   *  its words elsewhere at another width (#6172). Absent on the second of several that wait, which only its count tells
+   *  from the first. */
+  width?: number
   /** The footer says a digit only highlights and Enter commits (`enter to submit answer` — Codex's
    *  request_user_input). Absent where one digit selects and submits, which is every other dialog. */
   enterSubmits?: boolean

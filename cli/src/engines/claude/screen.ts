@@ -27,11 +27,13 @@ const plainRows = (capture: string): string[] => stripAnsi(capture).replace(/\u0
 const ownTop = (lines: string[], start: number): number =>
   lines.slice(start).some((line) => SCROLLED_RE.test(line)) ? -1 : claudeTop(lines, start)
 
-/** Whether the permission whose first row is at [start] is known for the lead's own. Claude Code writes a subagent's name into
- *  its heading (`Bash command · from the worker agent`), so the row under its frame is, whole, a heading of the lead's. */
-function leadAsks(capture: string, start: number): boolean {
+/** How wide the permission whose first row is at [start] is drawn, or 0 where it isn't known for the lead's own. Claude Code
+ *  writes a subagent's name into its heading (`Bash command · from the worker agent`), so the row under its frame is, whole, a
+ *  heading of the lead's. */
+function leadsWidth(capture: string, start: number): number {
   const lines = plainRows(capture), top = ownTop(lines, start)
   return top >= 0 && LEAD_HEADINGS.has(lines[top + 1].trim()) && !NAMES_AGENT_RE.test(lines[top + 2])
+    ? cells(lines[top].trimEnd()) : 0
 }
 
 /** A heading with the count of the requests that wait at its end: `Bash command`, blanks, `1 of 2` (2.1.358,
@@ -82,8 +84,11 @@ export function questionPane(drawn: string): PaneView {
   const masked = !count ? read
     : { ...read, waiting: count.waiting, ...(count.nth > 1 && { mark: requestMark(JSON.stringify([read.mark, count.nth])) }) }
   // The model's own question has a place, or null, by now.
-  if (masked.place === undefined && (isApprovalDialog(masked) || offersApproval(masked.rows))
-    && !(found.start !== undefined && leadAsks(capture, found.start))) return { ...masked, place: null }
+  if (masked.place === undefined && (isApprovalDialog(masked) || offersApproval(masked.rows))) {
+    const width = found.start === undefined ? 0 : leadsWidth(capture, found.start)
+    if (!width) return { ...masked, place: null }
+    return count && count.nth > 1 ? masked : { ...masked, width }
+  }
   return masked.multi && onSubmitRow(capture, found.at) ? { ...masked, atSubmit: true } : masked
 }
 
