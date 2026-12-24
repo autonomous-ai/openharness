@@ -825,35 +825,33 @@ void main() {
       expect(keysBeforeMessage(), contains('\x15'));
     });
 
-    testWidgets('left and come back to, its task still unsent there: what is '
-        'said replaces it, and never words typed there', (tester) async {
-      drawPrompt();
-      await open(
-        tester,
-        line: OnboardingCopy.micSayWhat,
-        agent: 'c',
-        page: 'c',
-      );
-      await settleSend(tester);
-      drawPrompt(ideas.first);
-      await leave(tester);
-      sent.clear();
+    for (final left in [ideas.first, 'in the web folder,']) {
+      testWidgets('left and come back to with "$left" in its prompt: what is '
+          'said replaces the task alone', (tester) async {
+        drawPrompt();
+        await open(
+          tester,
+          line: OnboardingCopy.micSayWhat,
+          agent: 'c',
+          page: 'c',
+        );
+        await settleSend(tester);
+        drawPrompt(left);
+        await leave(tester);
+        sent.clear();
 
-      await open(tester, page: 'c');
-      expect(app.firstSessionLine, isNull);
-      await speak(tester, 'add a login page');
-      expect(messages(), ['add a login page']);
-      expect(keysBeforeMessage(), contains('\x15'));
-      await tester.pump(const Duration(seconds: 3));
-      sent.clear();
-
-      drawPrompt('in the web folder,');
-      await speak(tester, 'add a test');
-      expect(messages(), ['add a test']);
-      expect(keysBeforeMessage(), isEmpty);
-      await tester.pump(const Duration(seconds: 1));
-      await leave(tester);
-    });
+        await open(tester, page: 'c');
+        expect(app.firstSessionLine, isNull);
+        await speak(tester, 'add a login page');
+        expect(messages(), ['add a login page']);
+        expect(
+          keysBeforeMessage(),
+          left == ideas.first ? contains('\x15') : isEmpty,
+        );
+        await tester.pump(const Duration(seconds: 1));
+        await leave(tester);
+      });
+    }
 
     testWidgets('words said on top of an answer replace the task that came as '
         'the question went', (tester) async {

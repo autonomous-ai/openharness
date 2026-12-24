@@ -1545,10 +1545,25 @@ class _TerminalPageState extends State<TerminalPage>
     return engine != null && readQuestionPane(session.terminal, engine) != null;
   }
 
-  /// Whether what goes to [session] takes the place of the first session's task, ready in its prompt. Not over a question,
-  /// which the clearing keys would reach.
+  /// Whether what goes to [session] takes the place of the first session's task, ready in its prompt, or left there
+  /// ([_typedTaskLeft]). Not over a question, which the clearing keys would reach.
   bool _replacesFirstTask(TerminalSession session) =>
-      _firstTaskSession(session) && !_questionOnScreen(session);
+      (_firstTaskSession(session) || _typedTaskLeft(session)) &&
+      !_questionOnScreen(session);
+
+  /// Whether the task [_raiseForFirstSession] typed still stands in [session]'s prompt, unsent and as it was typed.
+  /// Leaving the page spends the line, not the task: words sent after that would join it.
+  static bool _typedTaskLeft(TerminalSession session) =>
+      session.typedTask != null &&
+      session.typedTask ==
+          typedPromptText(session.terminal.buffer, session.engineId);
+
+  /// Sends what was said to [session]'s prompt, in place of the first session's task where that stands ready: never
+  /// joined to it.
+  Future<bool> _sendSaid(TerminalSession session, String text, String engine) =>
+      _replacesFirstTask(session)
+      ? _sendFirstTask(session, text)
+      : session.sendComposerText(text, engine: engine);
 
   /// Whether the first session's task is there to send while the voice has something to say: the microphone
   /// refused, or a take with no words, leaves it with its Send, and is said in place of its line. Not over
@@ -1556,6 +1571,7 @@ class _TerminalPageState extends State<TerminalPage>
   bool get _firstTaskStands {
     final session = _facts?.session;
     return session != null &&
+        _offersFirstTask &&
         _replacesFirstTask(session) &&
         widget.voice.isIdle &&
         widget.voice.kept == null &&
@@ -1629,6 +1645,7 @@ class _TerminalPageState extends State<TerminalPage>
         const ['claude', 'codex'].contains(session.engineId) &&
         emptyPromptAtCursor(buffer)) {
       session.terminal.textInput(firstTaskIdeas.first);
+      session.typedTask = firstTaskIdeas.first;
       session.resetInputBuffer();
     }
     _raiseKeyboardForQuestion();
@@ -1986,10 +2003,7 @@ class _TerminalPageState extends State<TerminalPage>
         acts,
       );
     }
-    // In the first session what is said replaces the task in its prompt: never joined to it.
-    final sent = _replacesFirstTask(session)
-        ? await _sendFirstTask(session, text)
-        : await session.sendComposerText(text, engine: engine);
+    final sent = await _sendSaid(session, text, engine);
     // After the send is acknowledged, never before: a tap felt first would be a promise.
     if (sent && mounted) HapticFeedback.lightImpact();
     return _followSent(sent, acts);
@@ -2014,7 +2028,7 @@ class _TerminalPageState extends State<TerminalPage>
     if (!open) return false;
     final session = notifier.paneOfAgent(machineId, agentId)?.session;
     if (session == null || !session.acceptsInput) return false;
-    return session.sendComposerText(text, engine: engine);
+    return _sendSaid(session, text, engine);
   }
 
   /// The mic's tap on what came back to this agent: sent again as a take is, into a terminal that takes input now. A send
@@ -2417,7 +2431,7 @@ class _TerminalPageState extends State<TerminalPage>
     if (match.rest case final rest?) {
       Timer(const Duration(milliseconds: 900), () {
         if (!mounted || _questionWatcher?.view != null) return;
-        unawaited(session.sendComposerText(rest, engine: engine));
+        unawaited(_sendSaid(session, rest, engine));
       });
     }
     return true;

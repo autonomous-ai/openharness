@@ -1765,6 +1765,10 @@ class TerminalSession extends ChangeNotifier {
   /// (`phone/terminal_page.dart`); null the rest of the time.
   VoidCallback? onLineSent;
 
+  /// The task the phone typed into this new session's prompt, until a line goes from here. Kept here, as it outlives
+  /// the page that typed it (`phone/terminal_page.dart`).
+  String? typedTask;
+
   /// Hears of each message this pane sends, to tell what became of it. Set by the app as it makes the session; null for
   /// a harness somebody shared, whose agent isn't this app's.
   SentMessages? sent;
@@ -1799,6 +1803,7 @@ class TerminalSession extends ChangeNotifier {
       });
     } finally {
       if (left) {
+        typedTask = null;
         onLineSent?.call();
       } else {
         _attached ??= attached;
@@ -2106,6 +2111,7 @@ class TerminalSession extends ChangeNotifier {
     if (!acceptsInput || data.isEmpty) return;
     if (data.contains('\r')) {
       _attached = null;
+      typedTask = null;
       // Enter alone: ⌥⏎ breaks the line, and a paste has its own.
       if (data == '\r') sent?.entered(machineId, agentId);
       onLineSent?.call();
