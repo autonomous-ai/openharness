@@ -2,6 +2,7 @@ import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child
 import { patientDeadline } from './patientExec.js'
 import { SgrCarry } from './sgrCarry.js'
 import { REWRAP_MIN_WIDTH, rewrapTmuxHistory } from './historyRewrap.js'
+import { TMUX_SERVER_FORMAT, tmuxServerIn } from './paneServers.js'
 import { pasteRawIntoTmux } from './tmux.js'
 import { enterTmuxRoom, inTmuxRoom, needsControlGate } from './tmuxControlGate.js'
 import { tmuxFeatures, tmuxFeaturesOf, type TmuxFeatures } from './tmuxVersion.js'
@@ -30,8 +31,8 @@ const MAX_ROWS = 120
 const INPUT_CHUNK_BYTES = 2 * 1024
 const CONTROL_COMMAND_TIMEOUT_MS = 3_000
 /** The longest a control client keeps every other one and every paste waiting while it attaches, on a
- *  tmux before 3.7 (tmuxControlGate.ts): tmux answers an attach in milliseconds, and one that has not in
- *  this long has its first command time out and its stream closed anyway. */
+ *  tmux before 3.7 (tmuxControlGate.ts), and an open waits for it: tmux answers an attach in milliseconds, and
+ *  the stream of one that has not in this long is closed. */
 const ATTACH_HOLD_MAX_MS = CONTROL_COMMAND_TIMEOUT_MS
 /** How long a going control client gets to exit, after `detach-client` and again after SIGTERM. */
 const CLOSE_EXIT_WAIT_MS = 500
@@ -161,10 +162,11 @@ function execTmux(args: string[], timeout = 2_000): Promise<{ ok: boolean; stdou
   })
 }
 
-async function paneMeta(paneId: string): Promise<PaneMeta | null> {
-  const result = await execTmux(['display-message', '-p', '-t', paneId, PANE_META_FORMAT])
-  if (!result.ok) return null
-  return parsePaneMeta(result.stdout)
+/** [paneId]'s metadata, null when tmux has no such pane, and the server that answered. */
+async function paneMeta(paneId: string): Promise<{ meta: PaneMeta | null; server?: string }> {
+  const { stdout } = await execTmux(['display-message', '-p', '-t', paneId, `${PANE_META_FORMAT}|${TMUX_SERVER_FORMAT}`])
+  const cut = stdout.lastIndexOf('|')
+  return { meta: parsePaneMeta(stdout.subarray(0, Math.max(cut, 0))), server: tmuxServerIn(stdout.subarray(cut + 1).toString()) }
 }
 
 function parsePaneMeta(bytes: Uint8Array): PaneMeta | null {
@@ -635,6 +637,10 @@ export class TmuxControlStream implements TerminalStreamHandle<TmuxRuntimeRef> {
   // `tmux -C attach-session` emits its own initial %begin/%end transaction.
   // Do not assign that command number to our first queued command.
   private readonly commands: ControlCommandQueue
+  /** Whether this client is attached to the server its pane is on: the first thing asked on it (`open`). */
+  private readonly onServer: Promise<boolean>
+  /** The server said it is. No byte goes to the sink before, nor waits for it: the first keyframe is captured after. */
+  private verified = false
   private operationTail: Promise<void> = Promise.resolve()
   private snapshotGated = false
   private snapshotPostCut: Buffer[] = []
@@ -664,6 +670,7 @@ export class TmuxControlStream implements TerminalStreamHandle<TmuxRuntimeRef> {
 
   private constructor(
     paneId: string,
+    server: string,
     child: ChildProcessWithoutNullStreams,
     private readonly sink: TerminalStreamSink,
     private readonly readOnly = false,
@@ -693,13 +700,18 @@ export class TmuxControlStream implements TerminalStreamHandle<TmuxRuntimeRef> {
       this.notifyClose(this.closed ? 'closed' : `tmux control input failed: ${error.message}`)
       void this.close()
     })
+    this.onServer = this.runControlCommand(`display-message -p '${TMUX_SERVER_FORMAT}'`)
+      .then((said) => this.verified = said.ok && tmuxServerIn(said.stdout.toString()) === server)
     child.once('error', (error) => this.notifyClose(`tmux control client error: ${error.message}`))
     child.once('close', (code) => this.notifyClose(this.closed ? 'closed' : `tmux control client exited (${code ?? 'signal'})`))
   }
 
-  static async open(paneId: string, size: TerminalStreamSize, sink: TerminalStreamSink, readOnly = false): Promise<TerminalReadResult<TmuxControlStream>> {
-    const original = await paneMeta(paneId)
+  /** A stream of [paneId] on [server] (paneServers.ts), and on no other: the next server gives the number out again. */
+  static async open(paneId: string, server: string, size: TerminalStreamSize, sink: TerminalStreamSink, readOnly = false): Promise<TerminalReadResult<TmuxControlStream>> {
+    const { meta: original, server: answered } = await paneMeta(paneId)
     if (!original) return { state: 'failed', reason: 'tmux pane metadata is unavailable' }
+    // Attaching alone makes the pane's window its session's current one, so not to a server already seen to be another.
+    if (answered !== server) return { state: 'failed', reason: 'TERMINAL_RUNTIME_UNAVAILABLE' }
     if (original.windowPanes !== 1) return { state: 'failed', reason: 'TERMINAL_MULTI_PANE_UNSUPPORTED' }
     const features = await tmuxFeatures()
     // `ignore-size` keeps this client's size out of the window's. Client flags are tmux 3.2; before it
@@ -721,17 +733,21 @@ export class TmuxControlStream implements TerminalStreamHandle<TmuxRuntimeRef> {
       leave()
       return { state: 'failed', reason: 'tmux control client could not start' }
     }
-    const stream = new TmuxControlStream(paneId, child, sink, readOnly, features)
-    const held = setTimeout(leave, ATTACH_HOLD_MAX_MS)
-    held.unref()
+    const stream = new TmuxControlStream(paneId, server, child, sink, readOnly, features)
+    // No command goes out, nor is timed, before the attach is answered: one that never is ends here.
+    const attachDue = patientDeadline(ATTACH_HOLD_MAX_MS, () => {
+      stream.notifyClose('tmux did not answer the attach')
+      void stream.close()
+    })
     void stream.attached.then(() => {
-      clearTimeout(held)
+      attachDue()
       leave()
     })
     const resized = readOnly ? TERMINAL_ACTION_SUCCEEDED : await stream.resize(size)
-    if (resized.state !== 'succeeded') {
+    const own = await stream.onServer
+    if (!own || resized.state !== 'succeeded') {
       await stream.close()
-      return { state: 'failed', reason: resized.reason }
+      return { state: 'failed', reason: own && resized.state !== 'succeeded' ? resized.reason : 'TERMINAL_RUNTIME_UNAVAILABLE' }
     }
     return { state: 'succeeded', value: stream }
   }
@@ -751,7 +767,7 @@ export class TmuxControlStream implements TerminalStreamHandle<TmuxRuntimeRef> {
   private onControlLine(line: Buffer): void {
     const output = parseTmuxControlOutput(line)
     if (output) {
-      if (output.paneId === this.runtime.paneId) this.routeOutput(output.data)
+      if (this.verified && output.paneId === this.runtime.paneId) this.routeOutput(output.data)
       return
     }
     const text = line.toString('ascii')
@@ -1048,7 +1064,9 @@ export class TmuxControlStream implements TerminalStreamHandle<TmuxRuntimeRef> {
     if (this.readOnly) return terminalActionNotStarted('VIEW_ONLY')
     if (this.closed) return terminalActionNotStarted('terminal stream is closed')
     if (text.length === 0) return TERMINAL_ACTION_SUCCEEDED
-    const pasted = await pasteRawIntoTmux(this.runtime.paneId, text, () => !this.closed && (allowed?.() ?? true))
+    // On this client, whose server is the pane's: a `tmux` of its own could reach the next server's pane of that number.
+    const pasted = await pasteRawIntoTmux(this.runtime.paneId, text, () => !this.closed && (allowed?.() ?? true),
+      async (args) => (await this.runControlCommand(args.join(' '))).ok)
     return pasted
       ? TERMINAL_ACTION_SUCCEEDED
       : terminalActionNotStarted('tmux paste-buffer could not be sent')
@@ -1091,7 +1109,8 @@ export class TmuxControlStream implements TerminalStreamHandle<TmuxRuntimeRef> {
       const metadata = await this.runControlCommand(
         `display-message -p -t ${this.runtime.paneId} '${PANE_META_FORMAT}'`,
       )
-      if (!metadata.ok) return terminalActionNotStarted('tmux pane disappeared')
+      // Asked together with the server at the open, so it costs that open no wait of its own.
+      if (!metadata.ok || !await this.onServer) return terminalActionNotStarted('tmux pane disappeared')
       const meta = parsePaneMeta(metadata.stdout)
       if (!meta) return terminalActionNotStarted('tmux pane disappeared')
       if (meta.windowPanes !== 1) return terminalActionNotStarted('TERMINAL_MULTI_PANE_UNSUPPORTED')
