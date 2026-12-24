@@ -56,6 +56,17 @@ describe('Claude Code: a question that wraps behind its gutter', () => {
     expect(viewOf(swapped([full, '  \u2502 yz fruits?']))?.question).toBe('Which of these\u2026')
   })
 
+  // Short of the wrap too, a run that reads as one with the next row's first run where the mask would hide it whole is
+  // cut there, as a command's rows are (lib/paneQuestionMask.ts).
+  it('cuts before a run that the next row\'s first run completes as one the mask hides', () => {
+    expect(viewOf(swapped(['  \u2502 Is ghp_abcdefghijklmnop', '  \u2502 qrstuvwxyz0123456789 the one?']))?.question).toBe('Is\u2026')
+  })
+
+  it('joins two rows at a space where their runs read as nothing hidden', () => {
+    expect(viewOf(swapped(['  \u2502 Is abcdefghijklmnop', '  \u2502 qrstuvwxyz0123456789 the one?']))?.question)
+      .toBe('Is abcdefghijklmnop qrstuvwxyz0123456789 the one?')
+  })
+
   it('takes no gutter from rows that are not right under the Ask line', () => {
     const view = viewOf(swapped(['  Say which:', '  \u2502 Which of these', '  \u2502 fruits?']))
     expect(view?.question).toBe('\u2502 fruits?')
