@@ -854,6 +854,7 @@ lib/sessionCheckpoint.sqlite.spec.ts
 lib/sessionGitContext.spec.ts
 lib/sessionGitPullRequest.spec.ts
 lib/sessionInput.spec.ts
+lib/sessionInputAnswer.spec.ts
 lib/sessionInputLeft.spec.ts
 lib/sessionInputRestart.spec.ts
 lib/sessionRepair.bounds.spec.ts
