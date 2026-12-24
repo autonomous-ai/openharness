@@ -43,6 +43,9 @@ const seen = vi.hoisted(() => ({
   compiled: null as { timeout?: number; env?: object } | null,
   /** How long each Codex may run, as it is started. */
   bounds: [] as number[],
+  /** Each Codex is told to have run past its bound, as one the door cut after its turn ended: 0.180.0 then exits 0
+   *  (exec/src/lib.rs:1667 at rust-v0.180.0). */
+  cut: false,
   /** The stub that was made last, and what is called with its whole script at its first request. */
   stub: null as unknown,
   onAsked: null as ((steps: unknown[]) => void) | null,
@@ -122,9 +125,10 @@ vi.mock('./lib/agents.js', async (original) => {
   const agents = await original<typeof import('./lib/agents.js')>()
   return {
     ...agents,
-    spawnGroup: (...all: Parameters<typeof agents.spawnGroup>) => {
+    spawnGroup: async (...all: Parameters<typeof agents.spawnGroup>) => {
       seen.bounds.push(all[3])
-      return agents.spawnGroup(...all)
+      const exit = await agents.spawnGroup(...all)
+      return seen.cut ? { ...exit, timedOut: true } : exit
     },
   }
 })
@@ -229,7 +233,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  Object.assign(seen, { compiler: 'none', stub: null, onAsked: null })
+  Object.assign(seen, { compiler: 'none', stub: null, onAsked: null, cut: false })
   seen.made.clear()
   seen.bounds.length = 0
   seen.there.clear()
@@ -944,6 +948,11 @@ describe('the preflight', () => {
 
   it.each<[string, FakeTurn]>([['an exit that is not 0', { exit: 3 }], ['a turn that fails', { failed: 'stream closed', exit: 1 }]])('its run must end well: %s', async (_, turn) => {
     expect(await flight(turn)).toEqual(['exit'])
+  })
+
+  it('its run must end well: one cut at its bound has not, whatever it exited with', async () => {
+    seen.cut = true
+    expect(await flight()).toEqual(['exit'])
   })
 
   it.each<[string, FakeTurn]>([

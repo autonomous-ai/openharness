@@ -955,6 +955,15 @@ describe('run', () => {
     expect(readdirSync(dir)).toEqual([])
   })
 
+  // 0.180.0 ends its turn at the door's SIGTERM, and exits 1, or 0 where the turn ended first (exec/src/lib.rs:1439 and :1862 at
+  // rust-v0.180.0).
+  it.each([1, 0])('a run the door cut is no side, whatever it exited with: %s', async (code) => {
+    exit = (side) => side === 'eval' ? { ...ended(code), timedOut: true } : ended(0)
+    await expect(claims()).rejects.toThrow('codex exec · eval · cut · said at its end')
+    expect(starts.map((one) => one.side)).toEqual(['eval'])
+    expect(readdirSync(dir)).toEqual([])
+  })
+
   it('a run that made no request ends the check', async () => {
     made.start = async () => ended(0)
     await expect(claims()).rejects.toThrow('codex exec · eval · no request')
