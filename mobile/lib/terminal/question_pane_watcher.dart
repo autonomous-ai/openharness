@@ -114,12 +114,13 @@ class QuestionPaneWatcher extends ChangeNotifier {
     final terminal = _terminal;
     final engine = this.engine;
     if (terminal == null || engine == null) return;
-    // One copy of the buffer for both readings.
-    final lines = questionPaneLines(terminal);
+    // One copy of the buffer for every reading.
+    final drawn = questionPaneLines(terminal);
+    final lines = plainSpaces(drawn);
     final dialog = _readDialog(
-      lines.isEmpty
+      drawn.isEmpty
           ? null
-          : parseQuestionLines(lines, engine, screen: terminal.viewHeight),
+          : parseQuestionLines(drawn, engine, screen: terminal.viewHeight),
     );
     final queue = _readQueued(
       engine == QuestionEngine.codex && lines.isNotEmpty

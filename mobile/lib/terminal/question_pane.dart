@@ -217,7 +217,7 @@ final RegExp _asyncOtherRow = RegExp(
 );
 
 /// `❯ 1. Label` — with the caret optional and any checkbox peeled off.
-final RegExp _row = RegExp(r'^\s*[❯›>]?\s*(\d+)\.\s+(.+?)\s*$');
+final RegExp _row = RegExp(r'^\s*(?:[❯›>]\s*)?(\d+)\.\s+(.+?)\s*$');
 
 final RegExp _checkbox = RegExp(r'^\[([^\]])\]\s*(.*)$');
 
@@ -239,9 +239,9 @@ final RegExp _ruleTop = RegExp(r'^[─━-]{6,}$');
 /// whitespace before it paints.
 final RegExp _codexDescription = RegExp(r'^(.+?)\s{2,}\S');
 
-/// The answer of an engine's own approval, which no question of a model's has.
+/// The answer of an engine's own approval.
 final RegExp _approvalRow = RegExp(
-  r'^No, (?:and tell (?:Codex|Claude)|continue without permissions)\b',
+  r'^No, (?:and tell (?:Codex|Claude)|continue without)\b',
 );
 
 /// What Codex heads its dialogs with. Not every one: see [_codexAsked].
@@ -270,8 +270,10 @@ final RegExp _codexDollar = RegExp(r'^\s*\$(?: |$)');
 final RegExp _codexEnvironment = RegExp(r'^Environment: ');
 final RegExp _codexReason = RegExp(r'^Reason: ');
 
-/// What Codex draws for the rows it left out.
-final RegExp _codexHidden = RegExp(r'^\s*\[… \d+ lines?\]');
+/// What an engine draws for the rows it left out: of a command, of a dialog longer than the pane, of its answers.
+final RegExp _leftOut = RegExp(
+  r'^\s*(?:\[… \d+ lines?\]|[↑↓] \d+ more\b|option \d+/\d+\b)',
+);
 
 /// The start of the commands an answer would let run unasked.
 final RegExp _codexAllowed = RegExp(r'commands that start with `([^`]*)`');
@@ -283,17 +285,21 @@ final RegExp _claudeFrame = RegExp(r'^[─▔]{6,}$');
 final RegExp _claudeChip = RegExp(r'^(?:←\s+)?[☐☒✔] |[☐☒✔].*→$');
 final RegExp _claudeCommand = RegExp(r'^\S+ command\b');
 
-/// What Claude Code says of an approval it doesn't show in full.
+/// What Claude Code says of an approval it doesn't show in full, and where it cuts a long name.
 final RegExp _claudeHidden = RegExp(
-  r'cannot be (?:reviewed|shown in full)|too large to preview|could not be parsed for preview|was not previewed',
+  r'cannot be (?:reviewed|shown in full)|too large to preview|could not be parsed for preview|was not previewed|…',
 );
+
+/// The line it draws beside a question's words.
+final RegExp _claudeGutter = RegExp(r'^\s*│ ?');
 
 /// The conversation's own rows, which no dialog goes on over.
 final RegExp _claudeSaid = RegExp(r'^[⏺●❯✻]|^\s*⎿');
 
-/// Letters a terminal draws as nothing, or that turn others around: a command with one reads as another.
+/// Letters a terminal draws as nothing or as a space they are not, or that turn others around: a command with one reads
+/// as another. The computer's reader has the same (`UNSEEN`, cli/src/engines/kit/questionPane.ts).
 final RegExp _unseen = RegExp(
-  r'[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]',
+  r'[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\u2800]',
   unicode: true,
 );
 
@@ -392,10 +398,10 @@ QuestionPaneView? readQuestionPane(Terminal terminal, QuestionEngine engine) {
   return parseQuestionLines(lines, engine, screen: terminal.viewHeight);
 }
 
-/// The buffer as plain text, oldest line first — what every parser here reads.
+/// The buffer as plain text, oldest line first, its letters as they came: [parseQuestionLines] tells a space from a
+/// letter that looks like one, and every other parser reads [plainSpaces] of it.
 ///
-/// Public so one read of the buffer can serve both [parseQuestionLines] and
-/// [parseQueuedQuestions] rather than each copying it out again.
+/// Public so one read of the buffer can serve them all rather than each copying it out again.
 ///
 /// ⚠️ **Reads the buffer, not the viewport.** Someone scrolled up to read
 /// history is still being asked the question, and a pad that vanished when they
@@ -412,10 +418,15 @@ List<String> questionPaneLines(Terminal terminal) {
   final from = math.max(0, total - scan);
   final out = <String>[];
   for (var i = from; i < total; i++) {
-    out.add(lines[i].toString().replaceAll('\u00a0', ' ').trimRight());
+    out.add(lines[i].toString().trimRight());
   }
   return out;
 }
+
+/// [lines] with the space an engine's own rows may be drawn with, which breaks no line, as a plain one.
+List<String> plainSpaces(List<String> lines) => [
+  for (final line in lines) line.replaceAll('\u00a0', ' '),
+];
 
 /// How much of the buffer to read back.
 ///
@@ -429,28 +440,22 @@ const int _bufferScan = 80;
 /// Separated from [readQuestionPane] so the shape can be reasoned about against
 /// a captured pane without a live terminal.
 ///
-/// The last [screen] of [lines] are on the screen, all of them unless told; the others are its scrollback.
+/// The last [screen] of the lines [drawn] are on the screen, all of them unless told; the others are its scrollback.
 QuestionPaneView? parseQuestionLines(
-  List<String> lines,
+  List<String> drawn,
   QuestionEngine engine, {
   int? screen,
 }) {
+  final lines = plainSpaces(drawn);
   final top = lines.length - (screen ?? lines.length);
   // An MCP server's own question has no digits and no `Enter to …`, so nothing below would ever
   // see it — and with nothing seeing it, the phone had no way to answer it (openharness#1272).
   if (engine == QuestionEngine.claude) {
     final elicitation = _parseElicitation(lines, top);
     if (elicitation != null) return elicitation;
+    final review = _parseReview(lines);
+    if (review != null) return review;
   }
-
-  // ⚠️ **The review screen paints no footer**, so it has to be found first or
-  // not at all. After the last question the dialog becomes "Ready to submit
-  // your answers?" over `1. Submit answers` / `2. Cancel` — still open, still
-  // waiting, still driven by the same arrows and Enter. Anchoring only on a
-  // footer made the pad vanish the moment the caret reached Submit, which is
-  // exactly when it is still needed. Measured on pane %8.
-  final review = _parseReview(lines);
-  if (review != null) return review;
 
   final footer = lines.lastIndexWhere((l) => _footer.hasMatch(l));
   if (footer < 0) return null;
@@ -466,15 +471,15 @@ QuestionPaneView? parseQuestionLines(
   // it. One line of ordinary output down there means the engine has moved on.
   if (!_isLastThingOnScreen(lines, footer)) return null;
 
-  final rows = <QuestionPaneRow>[];
-  final drawnAt = <int>[];
+  var rows = <QuestionPaneRow>[];
+  final rowsAt = <int>[];
   var checkbox = false;
   var start = -1;
   for (var i = footer - 1; i >= 0 && footer - i <= _maxRowScan; i--) {
     final row = _parseRow(lines[i], engine);
     if (row == null) continue;
     rows.insert(0, row);
-    drawnAt.insert(0, i);
+    rowsAt.insert(0, i);
     if (_checkboxRow.hasMatch(lines[i])) checkbox = true;
     if (row.number == '1') {
       start = i;
@@ -513,12 +518,12 @@ QuestionPaneView? parseQuestionLines(
 
   // Any other run of numbers holds a row that is some other text's.
   final inOrder = rows.indexed.every((row) => row.$2.number == '${row.$1 + 1}');
-  final approval = rows.any((row) => _approvalRow.hasMatch(row.label));
-  if (approval) {
-    for (final (i, at) in drawnAt.indexed) {
-      rows[i] = _wholeAnswer(lines, at);
-    }
-  }
+  // Codex's forms and its queue ask what the model asks, whatever an answer there says.
+  final answers = enterSubmits || asyncQuestion
+      ? const <QuestionPaneRow>[]
+      : [for (final at in rowsAt) _wholeAnswer(lines, at)];
+  final approval = answers.any((row) => _approvalRow.hasMatch(row.label));
+  if (approval) rows = answers;
   final asked = switch (engine) {
     QuestionEngine.codex => _codexAsked(
       lines,
@@ -543,25 +548,52 @@ QuestionPaneView? parseQuestionLines(
       .toList(growable: false);
   if (answerable.isEmpty) return null;
 
+  final shown = drawn.sublist(asked.from, start);
   return QuestionPaneView(
     question: asked.text,
     rows: answerable,
     multi: checkbox,
     enterSubmits: enterSubmits,
     partial: false,
-    whole: asked.whole && inOrder,
+    whole:
+        asked.whole &&
+        inOrder &&
+        _areAnswers(lines, rowsAt) &&
+        !drawn.sublist(asked.from, footer + 1).any(_leftOut.hasMatch) &&
+        !((approval || asked.command) && shown.any(_unseen.hasMatch)),
     command: asked.command,
   );
 }
 
-/// What a dialog says over its answers: see [QuestionPaneView.whole] and [QuestionPaneView.command].
-typedef _Asked = ({String text, bool whole, bool command});
+/// What a dialog says over its answers, which starts on line [from]: see [QuestionPaneView.whole] and
+/// [QuestionPaneView.command].
+typedef _Asked = ({String text, int from, bool whole, bool command});
+
+/// Whether the rows on lines [at] are the dialog's answers, every one.
+///
+/// ⚠️ **What stands under an answer may start with a number too:** its description, or a command it names, wrapped. Its
+/// digit is another answer's. It stands under the words of the answer it belongs to, where no answer of the dialog does.
+bool _areAnswers(List<String> lines, List<int> at) {
+  int number(int i) => lines[i].indexOf(RegExp(r'\d'));
+  final column = number(at.first);
+  if (at.any((i) => number(i) != column)) return false;
+  for (var i = at.first - 1; i >= 0; i--) {
+    final line = lines[i];
+    if (line.isEmpty) continue;
+    final words = _row.firstMatch(line)?.group(2);
+    if (words != null && line.length - words.length <= column) return false;
+    if (line.length - line.trimLeft().length < column) return true;
+  }
+  return true;
+}
 
 /// Codex's, from its title down to its first row at [start]; the screen begins at [top].
 ///
 /// ⚠️ **Codex indents a dialog by two, its command's rows too:** what is in the first column is the conversation's. So
 /// a title over the nearest such row is another dialog's, left in the scrollback, and nothing a command prints can make
-/// its own title read as one. Of two titles under it no one can say which is Codex's.
+/// its own title read as one. Of two titles under it no one can say which is Codex's; nor whether the only one is, where
+/// it is not seen to stand under a blank row, as the title of a dialog does: Codex cuts a form too tall for the pane at
+/// its top. And an approval's `›` is in the first column: without it, its own answers are not drawn yet.
 ///
 /// A dialog with a title not known here is whole when that row of the conversation is on the screen, as everything
 /// under it then is. Not an approval, nor a form's question: they always have theirs, so without it something is off.
@@ -586,16 +618,17 @@ _Asked _codexAsked(
   ];
   if (titles.isEmpty) {
     final ended = lines.take(start).toList().lastIndexWhere(_footer.hasMatch);
-    final asked = lines.sublist(math.max(said, ended) + 1, start);
+    final from = math.max(said, ended) + 1;
+    final asked = lines.sublist(from, start);
     return (
       text: approval ? _drawn(asked) : _joined(asked),
+      from: from,
       whole:
           !approval &&
           !form &&
           said >= math.max(top, ended) &&
           !_row.hasMatch(lines[said]) &&
-          (!async || _codexQueue.hasMatch(lines[said])) &&
-          !asked.any(_codexHidden.hasMatch),
+          (!async || _codexQueue.hasMatch(lines[said])),
       command: approval,
     );
   }
@@ -608,9 +641,9 @@ _Asked _codexAsked(
   final dollar = asked.indexWhere(_codexDollar.hasMatch);
   final whole =
       titles.length == 1 &&
-      titles.first >= top &&
-      RegExp(r'^ {2}\S').hasMatch(asked.first) &&
-      !asked.any(_codexHidden.hasMatch);
+      titles.first > top &&
+      lines[titles.first - 1].isEmpty &&
+      RegExp(r'^ {2}\S').hasMatch(asked.first);
   if (!run && !approval) {
     return (
       text: _codexUpdate.hasMatch(title)
@@ -620,6 +653,7 @@ _Asked _codexAsked(
                   ? asked.sublist(1)
                   : asked,
             ),
+      from: titles.first,
       whole: whole,
       command: false,
     );
@@ -637,12 +671,13 @@ _Asked _codexAsked(
           paragraph.join('\n'),
       if (dollar >= 0) command,
     ].join('\n'),
+    from: titles.first,
     whole:
         whole &&
+        lines.skip(start).any((line) => line.startsWith('›')) &&
         // One `$ ` starts a command, under Codex's own rows alone; no other approval has one.
         asked.where(_codexDollar.hasMatch).length == (run ? 1 : 0) &&
         (!run || _codexOverCommand(head)) &&
-        !asked.any(_unseen.hasMatch) &&
         rows.every((row) => _allowsOnly(row.label, command)),
     command: run,
   );
@@ -707,7 +742,12 @@ _Asked _claudeAsked(
     (row) => _chatRow.hasMatch(row.label) || _typeRow.hasMatch(row.label),
   );
   return (
-    text: approval ? _drawn(asked) : _joined(asked),
+    text: approval
+        ? _drawn(asked)
+        : _joined([
+            for (final line in asked) line.replaceFirst(_claudeGutter, ''),
+          ]),
+    from: frame + 1,
     whole:
         rules.isNotEmpty &&
         frame >= top &&
@@ -717,10 +757,7 @@ _Asked _claudeAsked(
                   asked.every(
                     (line) => line.isEmpty || line.startsWith(' '),
                   )) &&
-        !(approval &&
-            asked.any(
-              (line) => _claudeHidden.hasMatch(line) || _unseen.hasMatch(line),
-            )),
+        !(approval && asked.any(_claudeHidden.hasMatch)),
     command:
         approval &&
         (rules.isEmpty ||
@@ -801,9 +838,14 @@ QuestionPaneRow _wholeAnswer(List<String> lines, int at) {
 
 /// The review step, which closes a multi-question dialog.
 ///
-/// It has no footer of its own — `Ready to submit your answers?` and its two
-/// rows are the whole frame — so it is anchored on that line instead, and only
-/// when it is the last thing on screen.
+/// ⚠️ **It paints no footer** — `Ready to submit your answers?` over
+/// `1. Submit answers` / `2. Cancel` is the whole frame — so it is anchored on
+/// that line instead, and only when it is the last thing on screen. Anchoring
+/// only on a footer made the pad vanish the moment the caret reached Submit,
+/// which is exactly when it is still needed. Measured on pane %8.
+///
+/// Claude Code's alone, and not over a footer: a command Codex asks about can
+/// print the same two lines right over its answers, whose digits they then took.
 ///
 /// Returned as an ordinary question: the pad drives it exactly as it drives any
 /// other, and calling it something else would only make the caller ask why.
@@ -815,6 +857,7 @@ QuestionPaneView? _parseReview(List<String> lines) {
   for (var i = at + 1; i < lines.length && i - at <= _maxReviewScan; i++) {
     final line = lines[i].trim();
     if (line.isEmpty) continue;
+    if (_footer.hasMatch(line)) return null;
     final row = _parseRow(lines[i], QuestionEngine.claude);
     if (row == null) {
       // Anything else under the prompt means this review has been answered and
