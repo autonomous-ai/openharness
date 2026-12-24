@@ -14,8 +14,8 @@ MarkdownBody Function(MarkdownBody answer)? answerReaderInTest;
 /// One answer in Markdown, or in its plain words once that fails, so that the messages around it stay where they are:
 /// what Flutter puts in the place of something that failed is 100,000 points high in a list.
 ///
-/// It fails in two ways, each caught where it shows: as the words are read, in [_Read], and later, as a part of the
-/// answer is built or laid out, in [_Drawn].
+/// It fails in two ways, each caught where it shows: as the words are read, in [_GuardedElement], and later, as a part
+/// of the answer is built or laid out, in [_RenderGuarded].
 class ChatGuard extends StatefulWidget {
   const ChatGuard({
     super.key,
@@ -62,9 +62,12 @@ class _ChatGuardState extends State<ChatGuard> {
       padding: widget.padding,
       child: item.plain
           ? words
-          : _Drawn(
+          : _Guarded(
+              item: item,
+              words: words,
               onFailed: _failed,
-              child: _Read(item: item, words: words, child: answer),
+              // Words that could not be read are not read again until others come.
+              child: item.unread == item.text ? words : answer,
             ),
     );
   }
@@ -73,26 +76,35 @@ class _ChatGuardState extends State<ChatGuard> {
 /// The first time an answer fails, so one line each. Never the error's own words: they can quote the answer.
 void _tell(String why) => appLog.warn('chat', 'an answer is shown plain: $why');
 
-/// Reads the answer. Markdown reads the words as its state begins or is updated, and what it throws there comes out of
-/// the element over it, where Flutter would put its error: here the plain [words] go in, in the same frame.
-class _Read extends StatelessWidget {
-  const _Read({required this.item, required this.words, required this.child});
+/// Holds the answer as Markdown reads it and Flutter draws it, for its element and its render object to see it fail.
+class _Guarded extends SingleChildRenderObjectWidget {
+  const _Guarded({
+    required this.item,
+    required this.words,
+    required this.onFailed,
+    required super.child,
+  });
 
   final ChatItem item;
   final Widget words;
-  final Widget child;
-
-  /// Words that could not be read are not read again until others come.
-  @override
-  Widget build(BuildContext context) =>
-      item.unread == item.text ? words : child;
+  final VoidCallback onFailed;
 
   @override
-  StatelessElement createElement() => _ReadElement(this);
+  SingleChildRenderObjectElement createElement() => _GuardedElement(this);
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderGuarded(onFailed);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderGuarded renderObject) =>
+      renderObject.onFailed = onFailed;
 }
 
-class _ReadElement extends StatelessElement {
-  _ReadElement(_Read super.widget);
+/// Markdown reads the words as its state begins or is updated, and what it throws there comes out here, before Flutter
+/// puts its error in: the plain words go in, in the same frame.
+class _GuardedElement extends SingleChildRenderObjectElement {
+  _GuardedElement(_Guarded super.widget);
 
   static final _place = RegExp(r'\((package:[^:)]+)');
 
@@ -101,7 +113,7 @@ class _ReadElement extends StatelessElement {
     try {
       return super.updateChild(child, newWidget, newSlot);
     } catch (error, stack) {
-      final _Read(:item, :words) = widget as _Read;
+      final _Guarded(:item, :words) = widget as _Guarded;
       if (item.unread == null) {
         final place = _place.firstMatch('$stack')?[1] ?? 'an unknown place';
         _tell('${error.runtimeType} at $place');
@@ -118,22 +130,8 @@ class _ReadElement extends StatelessElement {
 
 /// Looks at the answer as it is laid out: Flutter has put an error's box in the place of a part that could not be
 /// built, and left one that could not be laid out without a size.
-class _Drawn extends SingleChildRenderObjectWidget {
-  const _Drawn({required this.onFailed, required super.child});
-
-  final VoidCallback onFailed;
-
-  @override
-  RenderObject createRenderObject(BuildContext context) =>
-      _RenderDrawn(onFailed);
-
-  @override
-  void updateRenderObject(BuildContext context, _RenderDrawn renderObject) =>
-      renderObject.onFailed = onFailed;
-}
-
-class _RenderDrawn extends RenderProxyBox {
-  _RenderDrawn(this.onFailed);
+class _RenderGuarded extends RenderProxyBox {
+  _RenderGuarded(this.onFailed);
 
   VoidCallback onFailed;
 
