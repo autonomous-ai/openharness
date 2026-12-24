@@ -3268,5 +3268,61 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       expect(new Set([...t.ids(), ...t.onDialog.mock.calls.map(([, id]) => id)]).size).toBe(2 + t.onDialog.mock.calls.length)
       t.watcher.stopAll()
     })
+
+    it.each([0, 1, 3])('cut as the next turn starts, then whole, its words are not told anew: reads that find it cut: %i', async (reads) => {
+      const { state, t } = await answered()
+      state.pane = CUT
+      t.nextTurn()
+      await vi.advanceTimersByTimeAsync(0)
+      await t.polls(reads)
+      state.pane = WHOLE
+      await t.polls(3)
+      expect(t.ids()).toHaveLength(1)
+      t.watcher.stopAll()
+    })
+
+    it.each([['cut', CUT], ['whole', WHOLE]])('told cut, and %s as one more turn starts, its words are not told anew', async (_what, pane) => {
+      const { state, t } = await answered()
+      t.nextTurn()
+      await t.polls()
+      state.pane = CUT
+      await t.polls(2)
+      state.pane = pane
+      await t.polls()
+      t.nextTurn()
+      await t.polls()
+      state.pane = WHOLE
+      await t.polls(3)
+      expect(t.ids()).toHaveLength(1)
+      t.watcher.stopAll()
+    })
+
+    it('a cut read between two that miss it: not two in a row, so its words are not told anew', async () => {
+      const { state, t } = await answered()
+      t.nextTurn()
+      for (const pane of [WHOLE, '', CUT, '', WHOLE, WHOLE]) { state.pane = pane; await t.polls() }
+      expect(t.ids()).toHaveLength(1)
+      t.watcher.stopAll()
+    })
+  })
+
+  // Its heading and its question off the pane, a subagent's network request is told as cut, and by its words once whole.
+  it.each([1, 3])('a subagent\'s permission cut by its pane as the lead\'s next turn starts, no call of it open, is told once: reads that find it cut: %i', async (reads) => {
+    const whole = AGENTS[1][1], cut = whole.trimEnd().split('\n').slice(-5).join('\n')
+    expect(inspect(cut).question).toMatchObject({ partial: true, place: null })
+    const state: State = { pane: '', asking: FIRST }
+    const t = daemon(state)
+    await t.polls()
+    Object.assign(state, { pane: cut, asking: NEXT })
+    t.nextTurn()
+    await t.polls(reads)
+    const told = t.onDialog.mock.calls.map(([, id, dialog]) => [id, dialog])
+    expect(told).toEqual(reads > 1 ? [[expect.stringMatching(/^q_/), 'cut']] : [])
+    state.pane = whole
+    await t.polls(3)
+    expect(t.ids()).toEqual(reads > 1 ? [told[0][0]] : [expect.stringMatching(/^q_/)])
+    expect(t.onDialog).toHaveBeenCalledTimes(told.length)
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    t.watcher.stopAll()
   })
 })
