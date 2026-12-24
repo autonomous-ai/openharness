@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -30,6 +31,62 @@ List<int> _promptRows(Terminal terminal) => [
 Terminal _raw(String text) => Terminal()
   ..resize(42, 12)
   ..write(text);
+
+/// A program's colours, as a capture keeps them.
+final _colours = RegExp('\x1b\\[[0-9;]*m');
+
+/// A screen captured from the real program, drawn on a terminal of its own size with the cursor just
+/// past the glyph of [promptRow], where the program keeps it.
+Terminal _captured(List<String> rows, int promptRow) {
+  final width = rows
+      .map((row) => row.replaceAll(_colours, '').length)
+      .reduce(max);
+  return Terminal()
+    ..resize(width + 1, rows.length)
+    ..write(rows.join('\r\n'))
+    ..write('\x1b[${promptRow + 1};3H');
+}
+
+List<File> _captures(String folder) => [
+  for (final file in Directory('../cli/src/$folder').listSync())
+    if (file is File && file.path.endsWith('.txt')) file,
+];
+
+/// The row Claude Code's prompt is on in a capture, read off how it is drawn and not by its space:
+/// the glyph, under a rule and with a rule below it. Null where no prompt stands.
+int? _claudePromptRow(List<String> rows) {
+  final plain = [for (final row in rows) row.replaceAll(_colours, '')];
+  for (var row = plain.length - 1; row > 0; row--) {
+    if (RegExp(r'^[❯>][ \u00a0]').hasMatch(plain[row]) &&
+        plain[row - 1].startsWith('────') &&
+        plain.skip(row + 1).any((below) => below.startsWith('────'))) {
+      return row;
+    }
+  }
+  return null;
+}
+
+/// What Codex draws under the conversation in its composer's place: a question or a list of answers,
+/// a sign-in, or a notice with keys of its own.
+final _codexView = RegExp(
+  r'^\s*[›>]? ?\d+[.)] |submit|enter to continue|r retry|to resume it',
+  caseSensitive: false,
+);
+
+/// The row Codex's composer is on in a capture, whichever its space: the last with its glyph, with
+/// no view under it. Null where a view stands in its place.
+int? _codexPromptRow(List<String> rows) {
+  final plain = [
+    for (final row in rows) row.replaceAll(_colours, '').trimRight(),
+  ];
+  final row = plain.lastIndexWhere(RegExp(r'^›(?:$|[ \u00a0])').hasMatch);
+  return row < 0 ||
+          plain
+              .skip(row)
+              .any((below) => _codexView.hasMatch(below.replaceFirst('› ', '')))
+      ? null
+      : row;
+}
 
 void main() {
   test('Codex: the prompt, a row of slack, and the footer under it', () {
@@ -288,5 +345,163 @@ void main() {
       expect(holdsPasteMarker('make a small web page'), isFalse);
       expect(holdsPasteMarker('see [the docs] #1'), isFalse);
     });
+  });
+
+  /// Claude Code draws a no-break space after its glyph, and Codex a plain one.
+  group('the space after the glyph', () {
+    for (final (name, folders, promptRow, least) in [
+      (
+        'claude',
+        ['engines/claude/__fixtures__', 'lib/__fixtures__'],
+        _claudePromptRow,
+        8,
+      ),
+      ('codex', ['engines/codex/__fixtures__'], _codexPromptRow, 100),
+    ]) {
+      test(
+        'is either one, in every capture of $name that holds its prompt',
+        () {
+          var found = 0;
+          for (final file in folders.expand(_captures)) {
+            final rows = file.readAsStringSync().trimRight().split('\n');
+            final row = promptRow(rows);
+            if (row == null) continue;
+            found++;
+            for (final space in [' ', '\u00a0']) {
+              final screen = _captured([
+                ...rows.take(row),
+                rows[row].replaceFirstMapped(
+                  RegExp('([❯>›])[ \u00a0]?'),
+                  (glyph) => '${glyph[1]}$space',
+                ),
+                ...rows.skip(row + 1),
+              ], row);
+              final code = space.codeUnitAt(0);
+              expect(
+                cursorInPrompt(screen.buffer, name),
+                isTrue,
+                reason: '${file.path}, space $code',
+              );
+            }
+          }
+          expect(found, greaterThanOrEqualTo(least));
+        },
+      );
+    }
+
+    test('no other: a line that only begins like a prompt is not one', () {
+      for (final space in ['\u2009', '\u202f', '\u3000']) {
+        final line = _raw('❯${space}hello\x1b[1;9H');
+        expect(cursorInPrompt(line.buffer, 'claude'), isFalse);
+        expect(promptInputRange(line.buffer), isNull);
+      }
+    });
+  });
+
+  // OpenCode's box has no glyph. No capture of its own box is kept: this one is of Kilo, its fork.
+  test('the box of OpenCode, as captured, is read as before', () {
+    final rows = File(
+      '../cli/src/engines/kilo/__fixtures__/draft-7.8.40-110x34.txt',
+    ).readAsStringSync().trimRight().split('\n');
+    final row = rows.indexWhere((row) => row.contains('half a thought'));
+    final screen = _captured(rows, row)..write('\x1b[${row + 1};36H');
+    expect(cursorInPrompt(screen.buffer, 'opencode'), isTrue);
+    expect(typedPromptText(screen.buffer, 'opencode'), 'half a thought');
+  });
+
+  group("Claude Code's own prompt", () {
+    const claude = '../cli/src/engines/claude/__fixtures__';
+
+    /// A capture, with [typed] typed at its prompt.
+    (Terminal, int) capture(String path, {String typed = ''}) {
+      final rows = File(path).readAsStringSync().trimRight().split('\n');
+      final row = _claudePromptRow(rows)!;
+      return (_captured(rows, row)..write(typed), row);
+    }
+
+    for (final size in ['120', '60']) {
+      test(
+        'is the row the cursor is on, not the line of the conversation above '
+        'it that begins with the same glyph ($size)',
+        () {
+          final path = '$claude/renamed-session-2.1.317-$size.txt';
+          final (empty, row) = capture(path);
+          final above = [
+            for (var y = 0; y < row; y++)
+              if (empty.buffer.lines[y].getText().startsWith('❯ ')) y,
+          ];
+          expect(above, hasLength(1), reason: 'the capture holds such a line');
+          expect(emptyPromptAtCursor(empty.buffer), isTrue);
+          expect(typedPromptText(empty.buffer, 'claude'), isNull);
+          expect(promptRowsBound(empty.buffer), empty.buffer.height - row);
+
+          final (typed, _) = capture(path, typed: 'fix it');
+          expect(emptyPromptAtCursor(typed.buffer), isFalse);
+          expect(typedPromptText(typed.buffer, 'claude'), 'fix it');
+          expect(
+            promptInputRange(typed.buffer),
+            BufferRangeLine(CellOffset(2, row), CellOffset(8, row)),
+          );
+        },
+      );
+    }
+
+    test('holds the words alone, wrapped rows included', () {
+      final (screen, row) = capture(
+        '$claude/multiline-draft-dialog-words-2.1.339-100x30.txt',
+      );
+      final range = promptInputRange(screen.buffer)!;
+      expect(range.begin, CellOffset(2, row));
+      expect(range.end.y, greaterThan(row));
+      expect(
+        screen.buffer.getText(range),
+        startsWith('please look at the deploy script before tomorrow'),
+      );
+    });
+
+    test('inside the box older ones draw, holds the words alone', () {
+      final screen = _raw(
+        '╭────────────╮\r\n│ >\u00a0fix it   │\r\n╰────────────╯\x1b[2;11H',
+      );
+      expect(
+        promptInputRange(screen.buffer),
+        BufferRangeLine(const CellOffset(4, 1), const CellOffset(10, 1)),
+      );
+      final empty = _raw(
+        '╭────────────╮\r\n│ >\u00a0         │\r\n╰────────────╯\x1b[2;5H',
+      );
+      expect(emptyPromptAtCursor(empty.buffer), isTrue);
+    });
+
+    test('is empty with blanks drawn after it', () {
+      final (screen, _) = capture(
+        '$claude/sandbox-network-blocked-notice-2.1.351-100x30.txt',
+      );
+      expect(promptInputRange(screen.buffer), isNull);
+      expect(emptyPromptAtCursor(screen.buffer), isTrue);
+    });
+
+    test(
+      "is empty with the editor's chip alone in it, and the chip is not among "
+      'the words after it',
+      () {
+        const chip = '../cli/src/lib/__fixtures__/claude-ide-chip-idle.txt';
+        final (alone, row) = capture(chip);
+        expect(emptyPromptAtCursor(alone.buffer), isTrue);
+        expect(typedPromptText(alone.buffer, 'claude'), isNull);
+
+        final (screen, _) = capture(chip, typed: '\x1b[12Cfix it');
+        expect(typedPromptText(screen.buffer, 'claude'), 'fix it');
+        expect(promptInputRange(screen.buffer)!.begin, CellOffset(14, row));
+
+        // On a phone's narrow pane it wraps.
+        const wrapped =
+            '❯\u00a0[⧉ Selected 3 lines from\r\n  terminal_session.dart]';
+        final narrow = _raw('$wrapped\x1b[1;3H');
+        expect(emptyPromptAtCursor(narrow.buffer), isTrue);
+        final words = _raw('$wrapped fix it\x1b[2;32H');
+        expect(typedPromptText(words.buffer, 'claude'), 'fix it');
+      },
+    );
   });
 }

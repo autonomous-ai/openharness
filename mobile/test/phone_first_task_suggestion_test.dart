@@ -644,12 +644,13 @@ void main() {
     String keys() => sent.where((e) => e.$1 == 'keys').map((e) => e.$2).join();
 
     /// Claude Code's prompt between its rules, with [typed] in it and the cursor after it — written
-    /// as the session writes output: the tick first, then the text.
+    /// as the session writes output: the tick first, then the text. Its glyph is followed by a
+    /// no-break space, as Claude Code draws it.
     void drawPrompt([String typed = '']) {
       claude.terminal.resize(60, 20);
       claude.outputTicks.value++;
       claude.terminal.write(
-        '\x1b[H\x1b[2J${'─' * 60}\r\n❯ $typed\r\n${'─' * 60}'
+        '\x1b[H\x1b[2J${'─' * 60}\r\n❯\u00a0$typed\r\n${'─' * 60}'
         '\x1b[2;${3 + typed.length}H',
       );
     }
@@ -679,7 +680,7 @@ void main() {
 
       // A keyframe swaps the screen and notifies the session; no output tick.
       claude.terminal.resize(60, 20);
-      claude.terminal.write('${'─' * 60}\r\n❯ \r\n${'─' * 60}\x1b[2;3H');
+      claude.terminal.write('${'─' * 60}\r\n❯\u00a0\r\n${'─' * 60}\x1b[2;3H');
       claude.notifyListeners();
       await settleSend(tester);
       expect(keys(), contains(ideas.first));

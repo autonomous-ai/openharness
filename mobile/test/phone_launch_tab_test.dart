@@ -171,6 +171,14 @@ void main() {
       'updatedAt': made,
     };
 
+    /// What the phone typed into the session, and what it sent.
+    late StringBuffer typed;
+    late List<String> messages;
+    setUp(() {
+      typed = StringBuffer();
+      messages = [];
+    });
+
     /// The tour, from no computer to the page of the session [frame] tells of.
     Future<AppNotifier> tour(
       WidgetTester tester,
@@ -198,8 +206,14 @@ void main() {
               agentId: 'a',
               agentName: 'a',
               engineId: frame['engine'] as String,
-              send: (_, _) async => true,
-              sendBinary: (_) async => true,
+              send: (type, _) async {
+                if (type == 'message') messages.add(type);
+                return true;
+              },
+              sendBinary: (frame) async {
+                typed.write(utf8.decode(frame.bytes));
+                return true;
+              },
             )
             ..status = TerminalSessionStatus.controlling
             ..streamId = 'stream';
@@ -235,6 +249,33 @@ void main() {
         expect(send, findsOneWidget);
         await leave(tester);
       });
+    }
+
+    for (final words in ['', 'my own words']) {
+      testWidgets(
+        words.isEmpty
+            ? 'at the prompt a new Claude Code draws, the task is typed, unsent'
+            : 'words already at that prompt are left alone',
+        (tester) async {
+          final app = await tour(tester, fresh('claude'));
+          final session = app.paneOfAgent('m', 'a')!.session!;
+          session.outputTicks.value++;
+          session.terminal.write(
+            '\x1b[H\x1b[2J────────────\r\n❯\u00a0$words\r\n────────────'
+            '\x1b[2;${3 + words.length}H',
+          );
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(typed.toString(), words.isEmpty ? firstTaskIdeas.first : '');
+          expect(messages, isEmpty);
+          // The task the page offers is what the prompt holds.
+          expect(
+            find.text(words.isEmpty ? firstTaskIdeas.first : words),
+            findsOneWidget,
+          );
+          await leave(tester);
+        },
+      );
     }
 
     /// Each differs from a new session in what the computer sends for it, and in that alone.
