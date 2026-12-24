@@ -21,6 +21,10 @@ const { FakeDial } = await import('../../e2e/harness/fakeDial.js' as string) as 
     listen(endpoint: string, options?: { settings?: Record<string, unknown>; keepsSettings?: boolean }): Promise<{
       readonly messages: unknown[]
       greet(ms?: number, since?: number): Promise<unknown>
+      next(test: (message: { t: string }) => boolean, ms?: number): Promise<unknown>
+      send(message: object): void
+      keepGreeting(): void
+      hush(on: boolean): void
       close(): Promise<void>
     }>
   }
@@ -182,4 +186,52 @@ it.skipIf(process.platform === 'win32')('answers nothing on a pseudo-terminal it
     process.off('uncaughtException', onError)
   }
   expect(failed).toEqual([])
+})
+
+// The e2e of a ring the dial never answers (a pulled cable) and of a greeting held while the daemon restarts needs a
+// dial that hears everything and says nothing for a while. Nothing it says while hushed may reach the daemon: its
+// silence is proved by the pong after it, the first frame the daemon gets, as the socket keeps the dial's order.
+it('a hushed dial answers no ping and greets not; spoken again, it does', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fakedial-'))
+  dirs.push(dir)
+  const endpoint = process.platform === 'win32' ? `\\\\.\\pipe\\fakedial-hush-${process.pid}` : join(dir, 'dial.sock')
+  const dial = await FakeDial.listen(endpoint)
+  const daemon = connect(endpoint)
+  const heard: Record<string, unknown>[] = []
+  let first: (message: Record<string, unknown>) => void = () => {}
+  const firstHeard = new Promise<Record<string, unknown>>((resolve) => { first = resolve })
+  const send = (message: object): void => {
+    daemon.write(encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify(message), 'utf8')))
+  }
+  try {
+    await new Promise<void>((resolve, reject) => { daemon.once('connect', resolve); daemon.once('error', reject) })
+    const decoder = new CableDecoder()
+    daemon.on('data', (chunk: Buffer) => decoder.feed(chunk, (frame) => {
+      if (frame.type !== CableType.Json) return
+      const message = JSON.parse(Buffer.from(frame.payload).toString('utf8')) as Record<string, unknown>
+      heard.push(message)
+      first(message)
+    }))
+
+    dial.hush(true)
+    dial.keepGreeting()
+    send({ t: 'ping' })
+    // The daemon welcomes on its own, so `greet` ends though its hello never left.
+    send({ t: 'welcome' })
+    await dial.greet(10_000)
+    dial.send({ t: 'focus', agentId: 'a' })
+
+    dial.hush(false)
+    send({ t: 'ping' })
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([firstHeard, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('the spoken dial did not answer the ping')), 10_000)
+    })]).finally(() => clearTimeout(timer))
+  } finally {
+    daemon.destroy()
+    await dial.close()
+  }
+
+  expect(dial.messages).toEqual([{ t: 'ping' }, { t: 'welcome' }, { t: 'ping' }])
+  expect(heard).toEqual([{ t: 'pong' }])
 })

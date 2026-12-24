@@ -2310,3 +2310,20 @@ describe('the Eye', () => {
     expect(ports.map(isEyePort)).toEqual([false, true, false])
   })
 })
+
+// dial-rang.json (#6157): the fleet tells it what the core asks and closes, whether or not a dial is plugged in, so a
+// request closed while no dial was there leaves nothing to keep silent after a restart.
+describe('which request rang on which dial', () => {
+  it('a question and a hold open their request in the file, a close drops it, with no dial plugged in', async () => {
+    const f = fixture()
+    const rang = { knows: vi.fn(() => false), rang: vi.fn(), open: vi.fn(), closed: vi.fn() }
+    Object.assign(f.host, { rang })
+    const questions = [{ key: 'k', q: 'Run printf hi?', options: ['Yes', 'No'] }]
+    await f.fleet.question('a', 'req-1', questions)
+    await f.fleet.hold('a', 'req-1', questions)
+    await f.fleet.questionClose('a', 'req-1')
+    expect(f.ports).toEqual([])
+    expect(rang.open.mock.calls).toEqual([['req-1'], ['req-1']])
+    expect(rang.closed.mock.calls).toEqual([['req-1']])
+  })
+})

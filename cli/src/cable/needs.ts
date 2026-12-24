@@ -746,6 +746,14 @@ export class NeedsDial {
     this.trim()
   }
 
+  /** That row became new at [newAt] for a request this dial rang before the devices restarted (dial-rang.json, #6157): it
+   *  is told as rung and as left, as a row the dial forgot as it went, so it neither rings nor takes the screen. */
+  rangBefore(id: string, newAt: number): void {
+    this.told.delete(id)
+    this.told.set(id, { rang: newAt, left: newAt })
+    this.trim()
+  }
+
   /** The kind of a row of the last frame sent, for `needs.ignore`. */
   kind(id: string): NeedRow['kind'] | undefined {
     return this.kinds.get(id)

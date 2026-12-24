@@ -51,6 +51,11 @@ export class NoticeReminder {
   /** It rang, whatever the answer, or ran `--done` this turn. */
   looked(agentId: string): void { remember(this.lookedAt, agentId, true) }
 
+  /** What [from] looked at this turn is [to]'s: a card it rang moved to its agent (cable/notices.ts look). */
+  moved(from: string, to: string): void {
+    if (this.lookedAt.delete(from)) remember(this.lookedAt, to, true)
+  }
+
   /** Its turn's mark, or it left: what it looked at before is not this turn's, and its window ends. */
   turnMarked(agentId: string): void {
     this.lookedAt.delete(agentId)
