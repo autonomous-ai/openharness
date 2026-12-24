@@ -82,6 +82,9 @@ CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
 CONFIG_ESP_DEBUG_OCDAWARE=n
 CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y
 CONFIG_ESP_SYSTEM_PANIC_REBOOT_DELAY_SECONDS=0
+# As the Pro: the panic handler and its print functions run from internal RAM, not from PSRAM like the rest of the code,
+# as PSRAM may not answer during a panic (#4851). The backtrace walker stays in PSRAM.
+CONFIG_ESP_PANIC_HANDLER_IRAM=y
 # The frame-pointer unwinder: a panic prints a whole backtrace, not only the faulting frame.
 CONFIG_ESP_SYSTEM_USE_FRAME_POINTER=y
 # Both watchdogs are the IDF defaults, stated so a changed default cannot switch them off.
