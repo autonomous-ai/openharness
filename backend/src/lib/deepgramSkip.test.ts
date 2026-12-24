@@ -17,6 +17,14 @@ beforeEach(() => {
 })
 afterEach(() => { vi.restoreAllMocks() })
 
+/** A call that begins now and faults when the test says. */
+const begin = (code: string) => {
+  let fault!: () => void
+  const call = expect(skip.watch('open', () => new Promise((_resolve, reject) => {
+    fault = () => reject(new DeepgramError(code, 'its words'))
+  }))).rejects.toMatchObject({ code })
+  return async () => { fault(); await call }
+}
 const answers = (place: DeepgramPlace = 'open') => skip.watch(place, async () => 'words')
 const faults = (code: string, place: DeepgramPlace = 'open') =>
   expect(skip.watch(place, async () => { throw new DeepgramError(code, 'its words') })).rejects.toMatchObject({ code })
@@ -67,6 +75,51 @@ describe('the skip starts', () => {
     await faults('503')
     await faults('400')
     await faults('503')
+    expect(skip.place()).toBe('skip')
+  })
+})
+
+describe('a fault of a call that began before Deepgram last answered', () => {
+  it('starts nothing: one begun while it was down, timing out after the skip ended', async () => {
+    await faults('timeout')
+    now += 30_000
+    const late = begin('timeout')
+    now += 30_000
+    await answers(skip.place())
+    now += 30_000
+    await late()
+    expect(skip.place()).toBe('open')
+    expect(warn).toHaveBeenCalledOnce()
+  })
+
+  it('starts nothing: one slow clip while others are answered', async () => {
+    const slow = begin('timeout')
+    now += 5_000
+    await answers()
+    now += 15_000
+    await slow()
+    expect(skip.place()).toBe('open')
+  })
+
+  it('is not one of the three either', async () => {
+    const late = begin('503')
+    now += 1_000
+    await answers()
+    now += 1_000
+    await faults('503')
+    await faults('503')
+    await late()
+    expect(skip.place()).toBe('open')
+    await faults('503')
+    expect(skip.place()).toBe('skip')
+  })
+
+  it('counts as ever when the answer came before it began', async () => {
+    await answers()
+    now += 1
+    const slow = begin('timeout')
+    now += 20_000
+    await slow()
     expect(skip.place()).toBe('skip')
   })
 })
