@@ -606,7 +606,8 @@ console.log('shown')`)
 
 describe('codex', () => {
   it("pins Codex's model and effort", () => {
-    expect(AGENT_CONFIG).toMatchObject({ codexModel: 'gpt-6.2-sol', codexEffort: 'low' })
+    // Codex 0.180.0's own default model, and that model's own default effort.
+    expect(AGENT_CONFIG).toMatchObject({ codexModel: 'gpt-6.3-astra', codexEffort: 'low' })
   })
 
   it('runs no Codex here', async () => {

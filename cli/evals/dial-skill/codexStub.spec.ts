@@ -240,7 +240,7 @@ describe('the stub as a server answers what Codex asks by itself', () => {
     const { models } = (await answer.json()) as { models: { slug: string; visibility: string }[] }
     expect(models).toHaveLength(1)
     // It finds a model by the start of its name, and one that is listed puts the whole built-in list out.
-    expect(models.filter((m) => 'gpt-6.2-sol'.startsWith(m.slug) || m.visibility === 'list')).toEqual([])
+    expect(models.filter((m) => 'gpt-6.3-astra'.startsWith(m.slug) || m.visibility === 'list')).toEqual([])
   })
 
   it('answers the models it is told', async () => {

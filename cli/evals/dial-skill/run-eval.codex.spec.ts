@@ -37,7 +37,7 @@ const PRELOAD = pathToFileURL(join(import.meta.dirname, 'testing', 'codexPreload
 const STUB = 'http://127.0.0.1:9'
 const LOGIN = '{"dummy":"fake@example.invalid"}\n'
 const START = 'Sat Nov 28 10:00:00 2026'
-const MODEL = 'gpt-6.2-sol'
+const MODEL = 'gpt-6.3-astra'
 
 /** What the fake's own rollout says a run was given, and its SHA-256: what a pass of it is compared with. */
 const INSTRUCTIONS = 'You are a coding agent.'
