@@ -159,7 +159,7 @@ async function order(engine: Engine, seed: number, trace: string[], old = false)
 
   const people = new Map<string, string>(), team: string[] = [], dial: string[] = []
   let sent = 0, closed = false, stops = 0, begun = 0
-  /** What was in the box as a Stop settled: put back by it and said so, it is the person's own draft, as with no restart. */
+  /** What was in the box as a Stop settled: put back by it, it is the person's own draft, as with no restart. */
   let drafts = ''
   const person = (): void => {
     const text = chance(0.15) ? `/clear${++sent}` : `person${++sent}`
