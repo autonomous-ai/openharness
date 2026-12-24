@@ -427,13 +427,15 @@ export class RemoteRelayPool {
   private async askList(machineId: string, redial: boolean): Promise<void> {
     const listed = this.listedOffline
     const now = this.now()
-    const first = now - listed.ids.get(machineId)! < LISTED_RECHECK_MS
+    // A time ahead of now is from before the clock was set back, and is not recent: the list is asked again.
+    const recent = (at: number, ms: number): boolean => at <= now && now - at < ms
+    const first = recent(listed.ids.get(machineId)!, LISTED_RECHECK_MS)
     const step = redial || first ? LISTED_RECHECK_FIRST_MS : LISTED_RECHECK_MS
     // The cache counts a list's age from its answer, later than `asked`: 30 s after `asked` alone, it would give the same
     // list again, and the first steps would be 60 s.
-    if (redial || now - (first ? Math.max(listed.asked, listed.at) : listed.asked) >= step) {
-      // A redial of a younger list is answered from it: nothing was read, so it puts off no other ask.
-      if (!redial || now - listed.at >= step) listed.asked = now
+    if (redial || !(recent(listed.asked, step) || (first && recent(listed.at, step)))) {
+      // The cache answers a redial of a list younger than 30 s, unless a read failed since: it puts off no other ask.
+      if (!redial || !recent(listed.at, step)) listed.asked = now
       await this.recheckList?.(step).catch(() => { /* answered from the list it has */ })
       if (!this.heldByList(machineId)) return
     }
