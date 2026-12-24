@@ -211,6 +211,73 @@ describe('a teammate\'s permission prompt in its lead\'s pane', () => {
 })
 
 /**
+ * Whose permission is drawn, by its heading (#6153): Claude Code writes a subagent's name into it, ` · from the <name>
+ * agent`, and nothing beside the lead's own. One is taken for the lead's only where the row under its frame is, whole, a
+ * heading recorded from the lead; any other says no place (`null`), as a question whose tabs are off the pane does, so it
+ * is told again after a restart rather than taken for another.
+ */
+describe('whose permission it is', () => {
+  const shared = (name: string) => readFileSync(new URL(`../../lib/__fixtures__/${name}`, import.meta.url), 'utf8')
+  const placeOf = (capture: string) => {
+    const { question } = screen.inspect(capture)
+    if (question?.kind !== 'question') throw new Error('no question read')
+    return question.place
+  }
+  /** [capture] with the row under its frame drawn as [heading], and the row under that as [next]. */
+  const headed = (capture: string, heading: string, next?: string) => {
+    const lines = capture.split('\n'), plain = lines.map(line => stripVTControlCharacters(line))
+    const first = plain.findLastIndex(line => /^\s*❯ 1\. /.test(line))
+    const top = plain.slice(0, first).findLastIndex(line => /^[─▔]{6,}\s*$/.test(line))
+    expect(top).toBeGreaterThan(-1)
+    lines[top + 1] = plain[top + 1].replace(/\S.*$/, heading)
+    if (next !== undefined) lines[top + 2] = ` ${next}`
+    return lines.join('\n')
+  }
+  const ORDINARY = own('permission-ordinary-2.1.357-100x30.txt')
+
+  it.each(['100x30', '120x34', '60x20'].map(size => `teammate-permission-2.1.351-${size}.txt`)
+    .concat(['100x30', '80x24'].map(size => `permission-teammate-2.1.357-${size}.txt`)))(
+    'one that names an agent says no place: %s', (name) => {
+      expect(placeOf(own(name))).toBeNull()
+      expect(screenReading(structuredClone(screen.inspect(own(name))))).toBe(true)
+    })
+
+  // In doubt always, the lead's own too: its call can ask more than once.
+  it.each([['a subagent\'s', 'Network request outside of sandbox · from the worker agent'], ['the lead\'s', 'Network request outside of sandbox']])(
+    'the sandbox\'s network request says no place: %s', (_whose, heading) => {
+      expect(placeOf(headed(own('teammate-network-host-lead-2.1.351-100x30.txt'), heading))).toBeNull()
+    })
+
+  it.each(['New tool request', 'Bash command · from the x agent', 'Bash command · something else', 'Bash command ·', 'Bash command from the x agent',
+    'Bash command · from the general-pur…'])('under a heading not recorded from the lead, it says no place: %s', (heading) => {
+    expect(placeOf(headed(ORDINARY, heading))).toBeNull()
+  })
+
+  it.each([['permission-edit-2.1.357-100x30.txt', 'Edit file'], ['permission-create-2.1.357-100x30.txt', 'Create file'],
+    ['permission-notebook-2.1.357-100x30.txt', 'Edit notebook'], ['permission-read-2.1.357-100x30.txt', 'Read file'],
+    ['permission-fetch-2.1.357-100x30.txt', 'Fetch'], ['permission-mcp-2.1.357-100x30.txt', 'Tool use'],
+    ['permission-search-2.1.357-100x30.txt', 'Tool use'], ['permission-powershell-2.1.357-win-100x30.txt', 'PowerShell command'],
+    ['permission-exit-plan-2.1.357-100x30.txt', 'Exit plan mode?']])('an agent named in it says no place, whatever it asks: %s', (name, heading) => {
+    expect(placeOf(headed(own(name), `${heading} · from the general-purpose agent`))).toBeNull()
+  })
+
+  // No pane recorded is too narrow for a name: one that wraps leaves the lead's heading whole on its row.
+  it.each(['· from the general-purpose agent', 'from the general-purpose agent'])('a name wrapped onto the next row says no place: %s', (next) => {
+    expect(placeOf(headed(ORDINARY, 'Bash command', next))).toBeNull()
+  })
+
+  it.each([
+    ['cut by its pane, a command of six rows', own('permission-rows-cut-2.1.357-100x12.txt')],
+    ['cut by its pane, a long command', own('permission-long-cut-2.1.357-100x12.txt')],
+    ['its frame alone off the pane', ORDINARY.slice(ORDINARY.lastIndexOf('Bash command'))],
+    // Claude Code draws a command's rows behind a gutter: a rule among them is none of the dialog's.
+    ['its command\'s rows drawing a rule of their own', ` │ ${'─'.repeat(90)}\n │ Bash command\n${own('permission-rows-cut-2.1.357-100x12.txt').replace(/^\n+/, '')}`],
+  ])('with its heading off the pane it says no place: %s', (_how, capture) => {
+    expect(placeOf(capture)).toBeNull()
+  })
+})
+
+/**
  * Claude Code 2.1.351's iTerm2-or-tmux choice in the lead's pane (#5640), drawn while the lead's Agent call that opens a
  * teammate waits at `Initializing…`. Real captures (__fixtures__/README.md). Its rows are Claude Code's own words,
  * stacked and numbered by nothing, each over a description of its own, so the answer walks to a row with Down from the
