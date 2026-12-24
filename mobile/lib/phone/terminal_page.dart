@@ -1189,6 +1189,7 @@ class _TerminalPageState extends State<TerminalPage>
     _sharedQuestionWatcher?.dispose();
     _cardLeft?.cancel();
     _reading?.cancel();
+    _answerLands?.cancel();
     _elicitationPress.cancel();
     _cancelSettle();
     _searchHoldTimer?.cancel();
@@ -1848,6 +1849,21 @@ class _TerminalPageState extends State<TerminalPage>
         : null;
   }
 
+  /// [_stillAsked], looked at again for a moment where it isn't: a screen that is being drawn again has nothing on it,
+  /// and an answer to the card that stands meanwhile would be lost without a word. As long as the watcher takes to let
+  /// that card go. Over the terminal the person sees it.
+  Future<QuestionPaneView?> _askedOnceDrawn(
+    TerminalSession session,
+    QuestionPaneView view,
+  ) async {
+    for (var looks = 1; ; looks++) {
+      final now = _stillAsked(session, view);
+      if (now != null || !_showsChat || looks == 3) return now;
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      if (!mounted) return null;
+    }
+  }
+
   /// A tapped answer: pressed at once on a terminal this phone holds, else once it is taken back.
   ///
   /// In the chat only while the screen under it still asks what the card says; over the terminal the person sees that.
@@ -1861,12 +1877,17 @@ class _TerminalPageState extends State<TerminalPage>
     final session = widget.notifier
         .paneOfAgent(widget.machineId, widget.agentId)
         ?.session;
-    if (session != null && session.acceptsInput) {
-      if (!_showsChat || _stillAsked(session, view) != null) _answer(view, key);
+    if (!_showsChat && session != null && session.acceptsInput) {
+      _answer(view, key);
       return;
     }
     unawaited(_answerOnceTaken(view, key));
   }
+
+  /// The card an answer was just pressed on, for as long as its screen may take to follow: see [_answer]. After that
+  /// the press never landed, and another is one more try.
+  QuestionPaneView? _answered;
+  Timer? _answerLands;
 
   /// Set while a tapped answer waits for the terminal to come back, so a second tap in that wait
   /// does not press a second answer once it has.
@@ -1877,7 +1898,7 @@ class _TerminalPageState extends State<TerminalPage>
   ///
   /// Taking the terminal back answers with a keyframe of the screen as it is now, and the watcher keeps a
   /// dialog it no longer finds for one more read (its close debounce) — so a question the computer
-  /// answered in the meantime would still be the watcher's at the moment the press goes out: [_stillAsked].
+  /// answered in the meantime would still be the watcher's at the moment the press goes out: [_askedOnceDrawn].
   Future<void> _answerOnceTaken(QuestionPaneView view, QuestionKey key) async {
     if (_answerWaiting) return;
     _answerWaiting = true;
@@ -1888,8 +1909,8 @@ class _TerminalPageState extends State<TerminalPage>
         _flash('✗ not sent', error: true);
         return;
       }
-      final now = _stillAsked(session, view);
-      if (now == null) return;
+      final now = await _askedOnceDrawn(session, view);
+      if (now == null || !mounted) return;
       for (final pressed in questionKeys(now)) {
         if (pressed.number == key.number) {
           _answer(now, pressed);
@@ -1904,11 +1925,21 @@ class _TerminalPageState extends State<TerminalPage>
   /// Presses an answer: its digit, and Return only where the dialog asks for one (Codex's
   /// `request_user_input`) — a chosen Return, never a blind one. An MCP server's Accept or Decline
   /// has no digit: the caret is moved onto it and Enter pressed — see [ElicitationPress].
+  ///
+  /// ⚠️ **In the chat once a card.** The screen here is behind the agent by the way there and back, and until it follows,
+  /// a second tap on the card that still stands would answer whatever comes next.
   void _answer(QuestionPaneView view, QuestionKey key) {
     final session = widget.notifier
         .paneOfAgent(widget.machineId, widget.agentId)
         ?.session;
     if (session == null) return;
+    if (_showsChat) {
+      final card = _questionWatcher?.view;
+      if (card != null && identical(card, _answered)) return;
+      _answered = card;
+      _answerLands?.cancel();
+      _answerLands = Timer(const Duration(seconds: 2), () => _answered = null);
+    }
     if (view.kind == QuestionPaneKind.elicitation) {
       _elicitationPress.press(key.number);
       return;
@@ -1951,15 +1982,19 @@ class _TerminalPageState extends State<TerminalPage>
   /// in the prompt, and a tap is felt. Only what went wrong is said (see [_flash]).
   Future<bool> _deliverVoice(String text, {String? engine}) async {
     engine ??= _engine;
-    final acts = _actsAtMic ?? _acts;
-    _actsAtMic = null;
+    final atMic = _atMic;
+    final acts = atMic?.acts ?? _acts;
+    _atMic = null;
     // ⚠️ **A take's words go to this page's agent, or nowhere** (#5734): a Retry tapped here and
     // answered after the page went is not taken over by whatever is on screen by then.
     if (!mounted) return _deliverWithoutPage(text, engine);
     final session = await _sessionForInput();
     if (session == null) return false;
     if (_questionWatcher?.view != null) {
-      return _followSent(await _answerByVoice(session, text, engine), acts);
+      return _followSent(
+        await _answerByVoice(session, text, engine, atMic),
+        acts,
+      );
     }
     // The first session's task replaces what its prompt holds, as Send does: never joined to it.
     final sent = _replacesFirstTask(session)
@@ -2075,8 +2110,9 @@ class _TerminalPageState extends State<TerminalPage>
   /// change to its text.
   int _acts = 0;
 
-  /// [_acts] as the mic was last let go of: its words can go seconds later, once they are heard.
-  int? _actsAtMic;
+  /// [_acts], and the question open, as the mic was last let go of: its words can go seconds later, once they are heard.
+  /// Null where no finger was on it: a screen reader's press.
+  ({int acts, QuestionPaneView? asked})? _atMic;
 
   /// The message box lets the keyboard go, its words kept. Nobody else's: a field over the chat keeps its own.
   void _leaveMessageBox() {
@@ -2355,11 +2391,21 @@ class _TerminalPageState extends State<TerminalPage>
     TerminalSession session,
     String text,
     String engine,
+    ({int acts, QuestionPaneView? asked})? atMic,
   ) async {
     final view = _questionWatcher?.view;
     if (view == null) return session.sendComposerText(text, engine: engine);
-    // Nor one the chat doesn't show whole, or that went under its card: "yes" there is to what was not seen.
-    if (!view.tappable || (_showsChat && _stillAsked(session, view) == null)) {
+    var seen = view.tappable;
+    if (seen && _showsChat) {
+      // Nor one the chat doesn't show whole, that went under its card or that came after the words: "yes" there is to
+      // what was not seen.
+      seen =
+          view.whole &&
+          (atMic == null || (atMic.asked?.isSameAs(view) ?? false)) &&
+          await _askedOnceDrawn(session, view) != null;
+      if (!mounted) return false;
+    }
+    if (!seen) {
       _flash('✗ answer on screen', error: true);
       return false;
     }
@@ -4143,8 +4189,10 @@ class _TerminalPageState extends State<TerminalPage>
                                   mic: session == null || blocked
                                       ? null
                                       : Listener(
-                                          onPointerUp: (_) =>
-                                              _actsAtMic = _acts,
+                                          onPointerUp: (_) => _atMic = (
+                                            acts: _acts,
+                                            asked: _questionWatcher?.view,
+                                          ),
                                           child: ChatMicButton(
                                             voice: widget.voice,
                                             session: session,
