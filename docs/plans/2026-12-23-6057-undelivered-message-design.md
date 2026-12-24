@@ -44,8 +44,9 @@ does today when a message did not go (`ChatFlash`, and the words stay in the com
 - The error line stays until the person sends or empties the box. It takes the lines it needs and is
   never cut: the longest is about 160 letters, 240 with a picture's words on the phone, and what to do comes last.
 - **A message refused for an open permission or question** (`question`, below) loses its line sooner (#6124): when that
-  question closes (`commander_question_close`, or no longer in `commander_questions_open`), or at the turn's end. The text
-  stays in the box and nothing is sent. Any other refusal's line stays as above.
+  question closes (`commander_question_close`, or no longer in `commander_questions_open`), when another takes its place (a
+  `commander_question` with another id: no close is sent then), or at the turn's end, not one replayed. The text stays in
+  the box and nothing is sent. Any other refusal's line stays as above.
 - **The line of a message left in the agent's prompt** gave the box nothing back. It goes at the next send, at the
   agent's next turn, and at the person's Enter in that agent's terminal here, unless a question of the agent's is open:
   that Enter answers it. A message that joins the turn that runs starts none, and the computer says no more of it. For an
