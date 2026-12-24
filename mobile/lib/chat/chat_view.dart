@@ -32,6 +32,7 @@ class ChatTranscriptView extends StatefulWidget {
     required this.conversation,
     this.topInset = 0,
     this.question,
+    this.needsYou = false,
     this.onAnswer,
     this.onAnswerInTerminal,
     this.questionReadOnly = false,
@@ -45,6 +46,9 @@ class ChatTranscriptView extends StatefulWidget {
 
   /// The dialog open on the agent's screen; null when there is none.
   final QuestionPaneView? question;
+
+  /// The agent asks something that can't be shown here: a card says so in [question]'s place, and leads to the terminal.
+  final bool needsYou;
 
   /// Presses [QuestionPaneRow.number] of [question].
   final void Function(QuestionPaneView view, String number)? onAnswer;
@@ -161,7 +165,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(child: chat),
-            if (question != null && question.answerable)
+            if (question?.answerable ?? widget.needsYou)
               ConstrainedBox(
                 // Half of what is under the title: the conversation it asks about stays in sight.
                 constraints: BoxConstraints(
@@ -172,7 +176,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                 ),
                 child: _QuestionCard(
                   // The next one is a card of its own, from its top.
-                  key: ValueKey(question.fingerprint),
+                  key: ValueKey(question?.fingerprint),
                   view: question,
                   onAnswer: (view, number) {
                     widget.onTouched?.call();
@@ -680,7 +684,8 @@ String _duration(Duration d) {
 /// of it.
 ///
 /// One that isn't whole ([QuestionPaneView.whole]) says so first, and has no answers here: nobody says yes to what they
-/// were not shown. They are in the terminal, where the dialog itself is.
+/// were not shown. They are in the terminal, where the dialog itself is. With no [view] at all it only says that the agent
+/// waits.
 ///
 /// An answer is pressed only where all of it stands over that edge's fade: a tap on what runs under it shows the rest.
 class _QuestionCard extends StatefulWidget {
@@ -692,7 +697,7 @@ class _QuestionCard extends StatefulWidget {
     this.readOnly = false,
   });
 
-  final QuestionPaneView view;
+  final QuestionPaneView? view;
   final void Function(QuestionPaneView view, String number)? onAnswer;
   final VoidCallback? onAnswerInTerminal;
   final bool readOnly;
@@ -746,7 +751,7 @@ class _QuestionCardState extends State<_QuestionCard> {
 
   /// Presses [number], unless its button, [answer]'s, runs on under the fade: then what is under it comes in sight. A
   /// screen reader says an answer whole wherever it stands.
-  void _press(BuildContext answer, String number) {
+  void _press(BuildContext answer, QuestionPaneView view, String number) {
     final button = answer.findRenderObject()!, position = _scroll.position;
     final read =
         RenderAbstractViewport.of(button).getOffsetToReveal(button, 1).offset +
@@ -754,7 +759,7 @@ class _QuestionCardState extends State<_QuestionCard> {
     if (position.pixels >= read ||
         position.extentAfter <= precisionErrorTolerance ||
         MediaQuery.accessibleNavigationOf(context)) {
-      widget.onAnswer!(widget.view, number);
+      widget.onAnswer!(view, number);
     } else {
       _goOn();
     }
@@ -785,7 +790,7 @@ class _QuestionCardState extends State<_QuestionCard> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (!view.whole)
+                      if (view != null && !view.whole)
                         Text(
                           view.command
                               ? 'Not the whole command'
@@ -793,14 +798,17 @@ class _QuestionCardState extends State<_QuestionCard> {
                           style: AppType.body(color: AppPalette.textSecondary),
                         ),
                       Text(
-                        view.question,
+                        view?.question ?? 'Needs you',
                         style: AppType.body(
                           color: AppPalette.textPrimary,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
                       const SizedBox(height: AppSpace.s),
-                      if (view.tappable && view.whole && !widget.readOnly)
+                      if (view != null &&
+                          view.tappable &&
+                          view.whole &&
+                          !widget.readOnly)
                         for (final row in view.rows)
                           Padding(
                             padding: const EdgeInsets.only(top: AppSpace.xs),
@@ -813,7 +821,7 @@ class _QuestionCardState extends State<_QuestionCard> {
                                 ),
                                 onPressed: widget.onAnswer == null
                                     ? null
-                                    : () => _press(answer, row.number),
+                                    : () => _press(answer, view, row.number),
                                 child: Text('${row.number}. ${row.label}'),
                               ),
                             ),

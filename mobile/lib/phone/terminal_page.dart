@@ -42,6 +42,7 @@ import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/widgets/skeleton.dart';
 import 'package:harness_mobile/sharing/shared_window.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/state/pending_question.dart';
 import 'package:harness_mobile/state/sent_messages.dart' show SentLine;
 import 'package:harness_mobile/terminal/image_transcode.dart';
 import 'package:harness_mobile/terminal/terminal_font_store.dart';
@@ -308,6 +309,7 @@ typedef _PageFacts = ({
   AgentProject? agentProject,
   bool agentPresent,
   bool accountSaid,
+  String? asked,
   bool agentsFromCache,
   AgentLoadStatus? agentLoadStatus,
   bool machinePresent,
@@ -660,6 +662,84 @@ class _TerminalPageState extends State<TerminalPage>
     _questionWatcher?.attach(session?.terminal);
   }
 
+  /// What the computer says [agent] waits for the person to answer, but for a usage limit, which has a card of its own
+  /// ([_accountCard]).
+  PendingQuestion? _askedBy(MachineState? machine, Agent? agent) {
+    final asked = machine?.blockedAgents[widget.agentId];
+    return agent == null ||
+            asked?.limitMenu != null ||
+            machine!.asksAtLimit(agent)
+        ? null
+        : asked;
+  }
+
+  /// The question last read off this page's terminal, and forgotten [_wordOfCard] after it left.
+  QuestionPaneView? _card;
+  Timer? _cardLeft;
+
+  /// How late the computer may still say of a question already answered here that it is open: it looks every 1.5 s, and
+  /// this leaves its word time to come.
+  static const _wordOfCard = Duration(seconds: 4);
+
+  /// The computer's question that [_card] was. It has had its card: when that went, it was answered, whatever the
+  /// computer still says.
+  String? _carded;
+
+  /// What the last question the computer told was read against, and the time the phone's own reader has to find it there.
+  (String, bool)? _askedOver;
+  Timer? _reading;
+  static const _readingTakes = Duration(seconds: 1);
+
+  /// Whether the chat says "Needs you": the agent asks, and what it asks has and had no card here.
+  ///
+  /// ⚠️ **The computer's word and the terminal's screen come apart.** The word can be first, and the card is a moment
+  /// behind; or last, about a question whose card was just answered. Neither may show this for that moment.
+  bool _needsYou(PendingQuestion? asked, TerminalSession? session) {
+    final card = _questionWatcher?.view;
+    if (card != null) {
+      _card = card;
+      _cardLeft?.cancel();
+      _cardLeft = null;
+    } else if (_card != null) {
+      _cardLeft ??= Timer(_wordOfCard, () => _card = _cardLeft = null);
+    }
+    if (asked == null) return false;
+    if (_questionEngine == null) return true;
+    final over = (asked.requestId, session?.hasScreen ?? false);
+    if (over != _askedOver) {
+      _askedOver = over;
+      _reading?.cancel();
+      _reading = Timer(_readingTakes, () {
+        if (mounted) setState(() {});
+      });
+    }
+    final read = over.$2 && !_reading!.isActive;
+    // A card that still stands once there was time to read the question is that question's.
+    if (read && card != null || _card != null && _sameQuestion(asked, _card!)) {
+      _carded = asked.requestId;
+    }
+    return read && card == null && asked.requestId != _carded;
+  }
+
+  /// By their answers and words, of which the computer may tell fewer answers, and longer ones: it reads each to its end.
+  /// Of an approval it tells words of its own, and the answers alone say which it is.
+  static bool _sameQuestion(PendingQuestion asked, QuestionPaneView card) {
+    final rows = card.rows.iterator;
+    bool offered(String answer) {
+      while (rows.moveNext()) {
+        if (answer.startsWith(rows.current.label)) return true;
+      }
+      return false;
+    }
+
+    String bare(String words) => words.replaceAll(RegExp(r'\s+'), '');
+    final said = bare(asked.prompt), read = bare(card.question);
+    return asked.options.every(offered) &&
+        (read.contains(said) ||
+            said.contains(read) ||
+            card.rows.last.label.startsWith('No, '));
+  }
+
   /// Reads another account's agent's terminal for a question, for its chat's card alone (#5676).
   ///
   /// ⚠️ **Not [_questionWatcher].** A guest answers in the terminal, as on the Desktop: this one raises no
@@ -879,6 +959,7 @@ class _TerminalPageState extends State<TerminalPage>
       accountSaid:
           agent != null &&
           notifier.accountLine(widget.machineId, agent, h24: false) != null,
+      asked: _askedBy(machine, agent)?.requestId,
       agentsFromCache: machine?.agentsFromCache ?? true,
       agentLoadStatus: machine?.agentLoadStatus,
       machinePresent: machine != null,
@@ -1075,6 +1156,8 @@ class _TerminalPageState extends State<TerminalPage>
     _questionWatcher?.dispose();
     _sharedQuestionWatcher?.removeListener(_onSharedQuestion);
     _sharedQuestionWatcher?.dispose();
+    _cardLeft?.cancel();
+    _reading?.cancel();
     _elicitationPress.cancel();
     _cancelSettle();
     _searchHoldTimer?.cancel();
@@ -3338,6 +3421,7 @@ class _TerminalPageState extends State<TerminalPage>
     // Not another account's: its question is answered by typing, as on the Desktop, with no band,
     // no ring and no word to the daemon ([_tellDaemon]).
     _syncQuestionWatcher(shared ? null : agent?.engine, session);
+    final needsYou = !shared && _needsYou(_askedBy(machine, agent), session);
     // While the agent's question is open, a voice take answers it — never a paste and a blind
     // Return into the dialog. See [_answerByVoice].
     //
@@ -3786,6 +3870,7 @@ class _TerminalPageState extends State<TerminalPage>
                                                 topInset: _chatTop,
                                                 question:
                                                     _questionWatcher?.view,
+                                                needsYou: needsYou,
                                                 onAnswer: (view, number) =>
                                                     _tapAnswer(view, (
                                                       label: '',
@@ -3842,6 +3927,7 @@ class _TerminalPageState extends State<TerminalPage>
                                           conversation: chat,
                                           topInset: _chatTop,
                                           question: _questionWatcher?.view,
+                                          needsYou: needsYou,
                                           onAnswer: (view, number) =>
                                               _tapAnswer(view, (
                                                 label: '',
