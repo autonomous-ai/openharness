@@ -653,8 +653,8 @@ Where Chat shows a waiting message's bubble, the line never says only that it
 waits (`Waiting to send`, `2 messages waiting`): the bubble does, under Phone
 chat's waiting message. The line says why one waits, and that one waits which
 has no bubble: sent while a question is open, or while the chat's lines are
-being read or couldn't be. A `/` command has none either: the line says only why
-it waits. The terminal view, which has no bubbles, says all of it.
+being read or couldn't be. A `/` or `!` command has none either: the line says
+only why it waits. The terminal view, which has no bubbles, says all of it.
 
 **Phone chat's waiting message** (`mobile/lib/chat/chat_view.dart`, #6149): a
 message the agent hasn't read yet stands at the chat's foot, under `Working…`,
