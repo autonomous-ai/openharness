@@ -2731,6 +2731,30 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
     t.watcher.stopAll()
   })
 
+  it.each(AGENTS.flatMap(([what, pane]) => [[what, 0, pane], [what, 1, pane]] as const))('answered as a turn ends, it leaves, and the same words drawn again with no call of the lead\'s open are told: %s, turns started since: %i', async (_what, starts, pane) => {
+    const state: State = { pane, asking: FIRST, call: 'toolu_2' }
+    const t = daemon(state)
+    await t.polls(2)
+    expect(await t.answer(t.ids()[0])).toEqual({ ok: true })
+    Object.assign(state, { pane, asking: NEXT, call: undefined })
+    if (starts) t.nextTurn()
+    else t.watcher.linger('session', 'turn')
+    await t.polls()
+    // One read that misses it is no proof it left.
+    state.pane = ''
+    await t.polls()
+    state.pane = pane
+    await t.polls()
+    expect(t.ids()).toHaveLength(1)
+    state.pane = ''
+    await t.polls(2)
+    state.pane = pane
+    await t.polls(2)
+    expect(t.ids()).toHaveLength(2)
+    expect(t.ids()[1]).not.toBe(t.ids()[0])
+    t.watcher.stopAll()
+  })
+
   it.each(AGENTS)('answered in the terminal as the lead\'s next turn starts, and gone by the next read, it is not told: %s', async (_what, pane) => {
     const state: State = { pane: '', asking: FIRST }
     const t = daemon(state)

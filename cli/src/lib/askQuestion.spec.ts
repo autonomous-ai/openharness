@@ -550,6 +550,17 @@ describe('QuestionWatcher', () => {
     expect(w.seen).toHaveLength(1);
   });
 
+  it('...and the same one asked again once two reads in a row found it gone (#6172)', async () => {
+    const w = watcher([fixture('single'), fixture('single'), '', fixture('single'), '', '', fixture('single')])
+    w.instance.noteTurnStart('s1')
+    await Promise.resolve()
+    await Promise.resolve()
+    for (let read = 0; read < 5; read++) await w.tick()
+    expect(w.seen).toHaveLength(0)
+    await w.tick()
+    expect(w.seen).toHaveLength(1)
+  })
+
   it('announces a question ONCE while it stays on screen', async () => {
     const w = watcher([fixture('single')])
     await w.tick(); await w.tick(); await w.tick()
