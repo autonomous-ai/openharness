@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_transcript.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../phone_edge/edge_fixture.dart';
 import 'chat_fixture.dart';
@@ -1077,6 +1078,48 @@ void main() {
         expect(toEnd, findsNothing);
         await chat.close();
       });
+    }
+
+    final code = 'final rows = ${'_rowsOf(items) + ' * 60}1;';
+    final wrapTaps = <String, Future<void> Function(WidgetTester)>{
+      'a finger': (tester) => tester.tap(find.byIcon(LucideIcons.textWrap)),
+      'a screen reader': (tester) async =>
+          tester.semantics.tap(find.semantics.byLabel('Wrap')),
+    };
+    for (final MapEntry(key: who, value: tap) in wrapTaps.entries) {
+      for (final (points, what, before) in [
+        (0.0, 'an answer', 1),
+        (400.0, 'an answer', 1),
+        (0.0, 'an answer that begins over the screen', 30),
+      ]) {
+        testWidgets('code in $what wrapped, then not, from $points, by $who', (
+          tester,
+        ) async {
+          final chat = await openChat(
+            tester,
+            events: [
+              ...lineRows(24, 'r'),
+              answer('${paragraphs('over', before)}\n\n```\n$code\n```'),
+              for (var i = 0; i < 5; i++) ...[
+                chatEvent('user_message', {'content': 'ask $i'}),
+                answer('done $i'),
+              ],
+            ],
+          );
+          await chat.up(points);
+          final height = tester.getSize(find.text(code)).height;
+          await stands(chat, code, () => tap(tester));
+          expect(
+            tester.getSize(find.text(code)).height,
+            greaterThan(5 * height),
+          );
+          expect(toEnd, findsOneWidget);
+          await stands(chat, code, () => tap(tester));
+          expect(tester.getSize(find.text(code)).height, height);
+          if (points == 0) expect(chat.offset, 0);
+          await chat.close();
+        });
+      }
     }
 
     // Rows that move take no tap, a screen reader's neither: a finger's first one only stops them.
