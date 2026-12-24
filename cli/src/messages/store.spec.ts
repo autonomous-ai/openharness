@@ -51,6 +51,20 @@ function savedByReleaseWithoutFiles(path: string): void {
 }
 
 describe('Agent Messages\' saved state', () => {
+  // #6168: what was typed into an agent, by its hash, lives and goes with the message's entry.
+  it('keeps the hash of what was typed into an agent through a restart, and reads back only hashes', () => {
+    const store = new MessageStore(join(dir, 'state'))
+    store.record(message(1))
+    store.typedInto('m0000001', 'b', 'a'.repeat(64))
+    store.typedInto('m0000009', 'b', 'b'.repeat(64))
+    store.save()
+    expect(new MessageStore(join(dir, 'state')).entry('m0000001')!.typed).toEqual({ b: 'a'.repeat(64) })
+    writeFileSync(join(dir, 'state', 'state.json'), JSON.stringify({ history: [{ message: message(2), typed: { b: 'not a hash', c: 'c'.repeat(64) } }, { message: message(3), typed: 'x' }] }))
+    const read = new MessageStore(join(dir, 'state'))
+    expect(read.entry('m0000002')!.typed).toEqual({ c: 'c'.repeat(64) })
+    expect(read.entry('m0000003')!.typed).toBeUndefined()
+  })
+
   it('starts empty, saves privately, and reads back only what parses', () => {
     const store = new MessageStore(join(dir, 'state'))
     expect(store.state).toEqual({ history: [], local: [], outbox: [], fileOutbox: [], noted: {}, notes: {} })
