@@ -150,7 +150,8 @@ class _CodeFrameState extends State<_CodeFrame> {
       // A line with letters of another font, as a drawn box has, is no higher.
       strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
     );
-    const padding = EdgeInsets.all(AppSpace.m);
+    // None over it: the head is as high as a finger needs, and that is room enough.
+    const padding = EdgeInsets.fromLTRB(AppSpace.m, 0, AppSpace.m, AppSpace.m);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -229,7 +230,10 @@ class _Button extends StatelessWidget {
           child: Icon(
             icon,
             size: AppIconSize.besideText,
-            color: AppPalette.textSecondary,
+            // On short code nothing else shows that a tap switched it.
+            color: on == true
+                ? AppPalette.textPrimary
+                : AppPalette.textSecondary,
           ),
         ),
       ),
