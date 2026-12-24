@@ -272,6 +272,7 @@ describe('a stop while a message waits in the engine\'s queue', () => {
     expect(t.read()).toEqual([[HOLD], ['my own askthe next ask']])
     expect(t.sent()).toEqual([HOLD, 'my own ask', 'my own askthe next ask'])
     expect(t.pressed()).toEqual(['C-c'])
-    expect(t.told()).toEqual([])
+    // Told once, at the Stop, that their own words wait in the box (#6057, #6069); the next message is told nothing.
+    expect(t.told()).toEqual(["Your message still waits in Codex's prompt. Press Enter in its terminal to send it, or clear it there."])
   })
 })

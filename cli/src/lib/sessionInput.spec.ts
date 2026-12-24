@@ -3862,6 +3862,61 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       t.controller.forget('s1')
     })
 
+    // Codex may draw its turn ended before the words Ctrl-C put back: the Stop reads on, within its own bound, until they
+    // show, and says so once; nothing when they never show, or a turn or a message of the person's comes first (a real
+    // Codex, batch D's e2e run, stopWithWaiting.e2e.ts:275).
+    it.each([
+      ['drawn a moment after its turn ended', 300, undefined, 1],
+      ['never drawn', Infinity, undefined, 0],
+      ['drawn after a new turn began', 300, 'turn', 0],
+      ['drawn after the person sent another message', 300, 'message', 0],
+    ] as const)('says the person\'s message waits in the box when its words are %s', async (_when, after, first, told) => {
+      let pressedAt: number | null = null, turn = false
+      const t = reading((ms, keys) => {
+        if (!keys.includes('C-c')) return screen('message-waiting')
+        pressedAt ??= ms
+        // A turn of the person's own, the words in its box as it works.
+        if (turn) return screen('words-in-box-working')
+        return ms - pressedAt >= after ? screen('words-in-box-interrupted') : screen('idle')
+      })
+      t.controller.submit('s1', 'later 1')
+      await vi.advanceTimersByTimeAsync(1_000)
+      const stopped = t.controller.cancel('s1')
+      await vi.waitUntil(() => pressedAt !== null)
+      if (first === 'turn') turn = true
+      if (first === 'message') t.controller.submit('s1', 'later 2')
+      expect(await settle(stopped)).toBe(true)
+      expect(t.keys).toEqual(['C-c'])
+      expect(t.onError.mock.calls.filter(([, text]) => text === messageStillWaitsText('codex'))).toHaveLength(told)
+      t.controller.forget('s1')
+    })
+
+    // Found in review: the watch outlasts the Stop, whose held and new messages go on 250 ms after it ends. A teammate's
+    // typed while the box is read is not the person's: once Harness writes there, nothing more is read or said.
+    it('says nothing of the box once a teammate\'s message is typed there as it is read, the person\'s words never shown', async () => {
+      let reads = 0
+      const t = reading(() => null, {
+        beforeTeamWrite: async () => null,
+        injectTeam: async (_id, text) => { t.typed.push(text); return true },
+        // A pane read takes a moment, as tmux's does: the teammate's message comes and is typed during the fifth read after
+        // the key, once the Stop's hold let go.
+        capture: async () => {
+          if (!t.keys.includes('C-c')) return screen('message-waiting')
+          if (++reads === 5) {
+            t.controller.submit('s1', 'from a teammate', 'team:1')
+            await new Promise((done) => setTimeout(done, 50))
+          }
+          return t.typed.includes('from a teammate') ? screen('words-in-box-interrupted') : screen('idle')
+        },
+      })
+      t.controller.submit('s1', 'later 1')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(await settle(t.controller.cancel('s1'))).toBe(true)
+      expect(t.typed).toContain('from a teammate')
+      expect(t.onError.mock.calls.filter(([, text]) => text === messageStillWaitsText('codex'))).toHaveLength(0)
+      t.controller.forget('s1')
+    })
+
     afterEach(() => vi.useRealTimers())
     // A pane read as the app reads it now, on the test's clock: [shown] gives the screen for the time since the test began.
     // [shown] is given the keys pressed so far too, as Codex draws its turn ended once its Stop's key goes in.
