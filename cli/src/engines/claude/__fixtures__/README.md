@@ -505,3 +505,16 @@ capture-pane -e -p -J -S -100`. Nothing was edited; the work folder is a throwaw
 | `ticks-at-submit-2.1.357-60x24.txt` | the same at 60 columns | `1`, then Tab |
 | `ticks-at-submit-light-2.1.357-80x24.txt` | the same in the light theme | `1`, then Tab |
 | `ticks-two-at-submit-2.1.357-80x24.txt` | Apple and Plum ticked, the cursor on `Submit` | `1`, `3`, then Tab |
+
+## A Submit tab with a question unanswered (#6158)
+
+Real captures of Claude Code 2.1.337, 2.1.339 and 2.1.357, taken as the captures above: two questions in one
+`AskUserQuestion` (made-up Drink and With), the Submit tab reached in the terminal with a question left unanswered.
+
+| File | Shows | Reached by |
+|---|---|---|
+| `gap-asked-2.1.357-80x24.txt` | the first question, its tab open | the ask |
+| `gap-at-submit-2.1.357-80x24.txt` | Submit open, `Drink ✔` and `With` with no ` ✔`, `With: Not answered` | Enter on `Tea`, then → |
+| `gap-none-at-submit-2.1.357-80x24.txt` | Submit open, both tabs with no ` ✔` | → twice |
+| `gap-at-submit-2.1.339-80x24.txt` | the first gap on 2.1.339 | Enter on `Tea`, then → |
+| `gap-at-submit-2.1.337-80x24.txt` | `☒ Drink  ☐ With`, `⚠ Some questions are unanswered` | Enter on `Tea`, then → |

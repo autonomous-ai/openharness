@@ -11,6 +11,7 @@ import type { RegisteredSession } from './registry.js'
 
 const fixture = (name: string): string => readFileSync(join(__dirname, '__fixtures__', `question-${name}.txt`), 'utf8')
 const CLOSED = '❯ \n  ⏸ plan mode on (shift+tab to cycle)'
+const PERMISSION = readFileSync(join(__dirname, '__fixtures__', 'permission-claude.txt'), 'utf8')
 const idOf = (capture: string) => questionRequestId('s1', parseQuestionPane(capture) as QuestionView)
 
 function rig(captures: string[]) {
@@ -42,6 +43,31 @@ describe('an answer taken (#6158)', () => {
     const r = rig([fixture('single'), CLOSED, CLOSED])
     expect(await r.controller.answer(drink)).toEqual({ ok: true })
     expect(r.keys).toEqual(['2'])
+  })
+
+  // A fast model asks its next at once: gone for one read, then a dialog that isn't ours, with every answer used.
+  // From a dial too, which answers no permission (core/wifiAgents.ts).
+  it.each([['a permission', PERMISSION, true], ['a permission, from a dial', PERMISSION, false], ['a new question', fixture('multi'), true],
+    ['a new question, from a dial', fixture('multi'), false]] as const)('is taken when, gone for a read, the next dialog is %s', async (_what, next, allowPermissions) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const r = rig([fixture('single'), CLOSED, next])
+    expect(await r.controller.answer({ ...drink, allowPermissions })).toEqual({ ok: true })
+    expect(r.keys).toEqual(['2'])
+  })
+
+  it('is not taken when, gone for a read, the next question is the form\'s own, still to answer', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const r = rig([fixture('tabs'), CLOSED, fixture('single'), CLOSED, CLOSED])
+    expect(await r.controller.answer({ requestId: idOf(fixture('tabs')), sessionId: 's1',
+      answers: { 'Which colors do you like?': 'Blue', 'Which drink would you like?': 'Tea' } })).toEqual({ ok: true })
+    expect(r.keys.length).toBeGreaterThan(1)
+  })
+
+  it('is taken when the review is still there at the first look after its row, and gone at the next', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const r = rig([fixture('multi'), fixture('review'), fixture('review'), CLOSED])
+    expect(await r.controller.answer(toppings)).toEqual({ ok: true })
+    expect(r.keys).toEqual(['1', '3', 'Tab', '1'])
   })
 
   it('is not taken when the review is still there after its row was pressed', async () => {

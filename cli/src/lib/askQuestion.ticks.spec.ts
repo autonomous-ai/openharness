@@ -73,6 +73,23 @@ describe('a Claude Code question with boxes to tick, asked alone (#6158)', () =>
     expect(r.keys).toEqual(['1', 'Tab', 'Enter'])
   })
 
+  // A repaint can be slow before the Submit row and after its Enter: the answer is sent once, and taken once it is gone.
+  it.each([['before', [ASKED, ASKED, AT_SUBMIT, AT_SUBMIT, CLOSED]], ['after', [ASKED, AT_SUBMIT, AT_SUBMIT, AT_SUBMIT, CLOSED]]])
+  ('sends one tick with the screen slow %s its Enter', async (_when, captures) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const r = rig(captures)
+    expect(await r.controller.answer(answer(['Apple']))).toEqual({ ok: true })
+    expect(r.keys).toEqual(['1', 'Tab', 'Enter'])
+  })
+
+  it('says the answer was not sent when its Submit row stays after Enter', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const r = rig([ASKED, AT_SUBMIT])
+    expect(await r.controller.answer(answer(['Apple']))).toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'The answers could not be submitted.' })
+    expect(r.keys).toEqual(['1', 'Tab', 'Enter'])
+  })
+
   it('sends two ticks by Enter on its Submit row', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const r = rig([ASKED, TWO_AT_SUBMIT, CLOSED])
