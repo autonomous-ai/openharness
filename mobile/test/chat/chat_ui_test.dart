@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_attach_sheet.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
@@ -825,6 +827,250 @@ void main() {
         ]);
         await says('Stopped after');
         await chat.close();
+      });
+    }
+  });
+
+  group("a long message of the person's", () {
+    final more = find.text('Show more'), less = find.text('Show less');
+    final long = [for (var i = 0; i < 40; i++) 'line $i of mine'].join('\n');
+
+    RenderEditable drawn(WidgetTester tester, String text) =>
+        tester.state<EditableTextState>(find.text(text)).renderEditable;
+
+    /// How many lines of [text] are in sight, a part of one counted.
+    double lines(WidgetTester tester, String text) {
+      final words = drawn(tester, text);
+      return words.size.height / words.preferredLineHeight;
+    }
+
+    Map<String, dynamic> said(String text) =>
+        _event('user_message', {'content': text});
+
+    for (final (phone, scale) in [
+      for (final phone in [smallestPhone, largePhone])
+        for (final scale in [1.0, 2.0]) (phone, scale),
+      // A letter is 17 wide here: at one of these a line ends within the 3 points a selectable text keeps free.
+      for (var width = 360.0; width < 377; width += 2)
+        (
+          (size: Size(width, 700), top: 20.0, bottom: 0.0, keyboard: 260.0),
+          1.0,
+        ),
+    ]) {
+      testWidgets('of 9 lines shows 8 and Show more, of 8 all of them, '
+          '${phone.size.width} wide at text size $scale', (tester) async {
+        final chat = await openChat(
+          tester,
+          events: const [],
+          phone: phone,
+          textScale: scale,
+        );
+        // Longer by a word each time: its lines break at the bubble's edge.
+        const words = ['so', 'the', 'page', 'is', 'a', 'mess', 'fix', 'it'];
+        var text = 'Now', before = 0.0;
+        chat.hear([said(text)]);
+        await tester.pump();
+        while (more.evaluate().isEmpty) {
+          before = lines(tester, text);
+          expect(before, lessThan(8.5), reason: 'it never folds');
+          text += ' ${words[text.length % words.length]}';
+          chat.hear([said(text)]);
+          await tester.pump();
+        }
+        expect(before, moreOrLessEquals(8, epsilon: .01));
+        expect(lines(tester, text), moreOrLessEquals(8, epsilon: .01));
+        await tester.tap(more);
+        await frames(tester);
+        expect(lines(tester, text), moreOrLessEquals(9, epsilon: .01));
+        await chat.close();
+      });
+    }
+
+    for (final brightness in Brightness.values) {
+      testWidgets('opens and folds by its button, on ${brightness.name}', (
+        tester,
+      ) async {
+        setLook(brightness);
+        final chat = await openChat(
+          tester,
+          events: [said(long), answer('Read.')],
+          brightness: brightness,
+        );
+        expect(lines(tester, long), moreOrLessEquals(8, epsilon: .01));
+        expect(less, findsNothing);
+        await expectReadable(tester, more);
+        expect(
+          tester
+              .getSize(
+                find.ancestor(of: more, matching: find.byType(TextButton)),
+              )
+              .height,
+          greaterThanOrEqualTo(44),
+        );
+
+        await tester.tap(more);
+        await frames(tester);
+        expect(lines(tester, long), moreOrLessEquals(40, epsilon: .01));
+        expect(more, findsNothing);
+        await chat.down();
+        await expectReadable(tester, less);
+
+        await tester.tap(less);
+        await frames(tester);
+        expect(lines(tester, long), moreOrLessEquals(8, epsilon: .01));
+        expect(more, findsOneWidget);
+        await chat.close();
+      });
+    }
+
+    testWidgets('opened, it stays open as the page is read again', (
+      tester,
+    ) async {
+      final chat = await openChat(
+        tester,
+        events: [said(long), answer('Read.')],
+      );
+      await tester.tap(more);
+      await frames(tester);
+      await chat.conversation.readAgain();
+      await frames(tester);
+      expect(lines(tester, long), moreOrLessEquals(40, epsilon: .01));
+      await chat.close();
+    });
+
+    testWidgets('a paste of 5,000 letters in one line folds', (tester) async {
+      final paste = 'log ' * 1250;
+      final chat = await openChat(tester, events: [said(paste)]);
+      expect(lines(tester, paste.trim()), moreOrLessEquals(8, epsilon: .01));
+      expect(more, findsOneWidget);
+      await chat.close();
+    });
+
+    testWidgets('folded, a finger on it moves the chat', (tester) async {
+      final chat = await openChat(
+        tester,
+        events: [...chatRows(30), said(long), answer('Read.')],
+      );
+      expect(more, findsOneWidget);
+      await tester.drag(find.text(long), const Offset(0, 120));
+      await frames(tester);
+      expect(chat.offset, greaterThan(90));
+      expect(drawn(tester, long).offset.pixels, 0);
+      await chat.close();
+    });
+
+    // The last of the words is far under the bubble, or just under its last line.
+    for (final count in [40, 9]) {
+      testWidgets('Select all, then Copy, gives all of it, and moves nothing: '
+          '$count lines', (tester) async {
+        String? copied;
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(SystemChannels.platform, (
+          call,
+        ) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String;
+          }
+          return call.method == 'Clipboard.hasStrings'
+              ? {'value': false}
+              : null;
+        });
+        addTearDown(
+          () =>
+              messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+        );
+        final text = long.split('\n').take(count).join('\n');
+        final chat = await openChat(
+          tester,
+          events: [
+            ...chatRows(30),
+            said(text),
+            for (var i = 0; i < 4; i++) said('ask $i'),
+          ],
+        );
+        expect(more, findsOneWidget);
+        // Its last line in sight stands on the screen's foot.
+        await chat.up(
+          chat.offset + chat.end - 4 - tester.getRect(find.text(text)).bottom,
+        );
+        final top = tester.getTopLeft(find.text(text)), offset = chat.offset;
+
+        await tester.longPressAt(top + const Offset(20, 60));
+        await frames(tester);
+        if (defaultTargetPlatform == TargetPlatform.android) {
+          await tester.tap(find.text('Select all'));
+        } else {
+          // Not offered on an iPhone once a word is selected; a keyboard's ⌘A selects all there.
+          tester
+              .state<EditableTextState>(find.text(text))
+              .selectAll(SelectionChangedCause.toolbar);
+        }
+        await frames(tester);
+        await tester.tap(find.text('Copy'));
+        await frames(tester);
+
+        expect(copied, text);
+        expect(tester.getTopLeft(find.text(text)), top);
+        expect(chat.offset, offset);
+        expect(drawn(tester, text).offset.pixels, 0);
+        expect(lines(tester, text), moreOrLessEquals(8, epsilon: .01));
+        await chat.close();
+      }, variant: phoneSystems);
+    }
+
+    testWidgets('one that waits folds too, and is folded once it is read', (
+      tester,
+    ) async {
+      final chat = await openChat(tester, events: [said('Fix the page')]);
+      chat.hear([_event('turn_started', {})]);
+      chat.page.change(
+        () => chat.page.waiting = [(id: '1', text: long, says: true)],
+      );
+      await frames(tester);
+      expect(lines(tester, long), moreOrLessEquals(8, epsilon: .01));
+      await tester.tap(more);
+      await frames(tester);
+      expect(lines(tester, long), moreOrLessEquals(40, epsilon: .01));
+
+      chat.hear([said(long)]);
+      chat.page.change(() => chat.page.waiting = const []);
+      await frames(tester);
+      expect(lines(tester, long), moreOrLessEquals(8, epsilon: .01));
+      expect(more, findsOneWidget);
+      await chat.close();
+    });
+
+    testWidgets('an answer never folds', (tester) async {
+      final chat = await openChat(
+        tester,
+        events: [answer(paragraphs('said', 40))],
+      );
+      expect(find.textContaining('said.39', findRichText: true), findsWidgets);
+      expect(more, findsNothing);
+      await chat.close();
+    });
+
+    for (final reader in [false, true]) {
+      testWidgets('its button closes the keyboard, by '
+          '${reader ? 'a screen reader' : 'a finger'}', (tester) async {
+        final sending = _Sending(tester);
+        sending.conn.answers['session_get'] = {
+          'events': [said(long)],
+          'hasMore': false,
+        };
+        await sending.open();
+        await sending.type('half a tho');
+        expect(tester.testTextInput.isVisible, isTrue);
+        if (reader) {
+          tester.semantics.tap(find.semantics.byLabel('Show more'));
+        } else {
+          await tester.tap(more);
+        }
+        await frames(tester);
+        expect(less, findsOneWidget);
+        expect(tester.testTextInput.isVisible, isFalse);
+        expect(sending.boxText, 'half a tho');
+        await sending.close();
       });
     }
   });

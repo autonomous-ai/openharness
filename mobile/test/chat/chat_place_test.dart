@@ -680,6 +680,248 @@ void main() {
     }, variant: phoneSystems);
   });
 
+  group('what is tapped stays under the finger:', () {
+    String mine(int count) =>
+        [for (var i = 0; i < count; i++) 'line $i of mine'].join('\n');
+    final long = mine(40);
+    final more = find.text('Show more');
+    Matcher at(double place) => moreOrLessEquals(place, epsilon: .01);
+
+    final taps = <String, Future<void> Function(WidgetTester, String)>{
+      'a finger': (tester, words) => tester.tap(find.text(words)),
+      // One that waits is one item with its Waiting.
+      'a screen reader': (tester, words) async =>
+          tester.semantics.tap(find.semantics.byLabel(RegExp('^$words'))),
+    };
+
+    /// [long] among the last rows, folded, with [under] short requests under it, each answered: about 100 points.
+    Future<OpenChat> open(WidgetTester tester, {int under = 5}) => openChat(
+      tester,
+      events: [
+        ...chatRows(24),
+        chatEvent('user_message', {'content': long}),
+        for (var i = 0; i < under; i++) ...[
+          chatEvent('user_message', {'content': 'ask $i'}),
+          answer('done $i'),
+        ],
+      ],
+    );
+
+    Finder rowOf(OpenChat chat) => find.byKey(
+      ObjectKey(chat.conversation.items.singleWhere((row) => row.text == long)),
+    );
+
+    /// [open], unfolded, read [points] over the end.
+    Future<OpenChat> unfolded(WidgetTester tester, double points) async {
+      final chat = await open(tester);
+      await tester.tap(more);
+      await frames(tester);
+      await chat.down();
+      await chat.up(points);
+      return chat;
+    }
+
+    /// The lines that stand over [place], or under it.
+    Map<String, double> over(OpenChat chat, double place) =>
+        chat.inSight..removeWhere((_, top) => top > place);
+    Map<String, double> under(OpenChat chat, double place) =>
+        chat.inSight..removeWhere((_, top) => top < place);
+
+    for (final MapEntry(key: who, value: tap) in taps.entries) {
+      for (final points in [0.0, 400.0]) {
+        testWidgets('Show more, from $points, by $who', (tester) async {
+          final chat = await open(tester);
+          await chat.up(points);
+          final row = rowOf(chat), top = tester.getTopLeft(row).dy;
+          final was = over(chat, tester.getTopLeft(more).dy);
+          expect(was.keys, contains(long));
+          await tap(tester, 'Show more');
+          await tester.pump();
+          expect(tester.getTopLeft(row).dy, at(top));
+          chat.still(was);
+          await frames(tester);
+          expect(tester.getTopLeft(row).dy, at(top));
+          chat.still(was);
+          expect(toEnd, findsOneWidget);
+          await chat.close();
+        });
+
+        testWidgets('Show less keeps what stands under the message, from '
+            '$points, by $who', (tester) async {
+          final chat = await unfolded(tester, points);
+          final row = rowOf(chat), foot = tester.getBottomLeft(row).dy;
+          final was = under(chat, foot);
+          await tap(tester, 'Show less');
+          await tester.pump();
+          expect(tester.getBottomLeft(row).dy, at(foot));
+          chat.still(was);
+          await frames(tester);
+          expect(tester.getBottomLeft(row).dy, at(foot));
+          chat.still(was);
+          expect(more, findsOneWidget);
+          await chat.close();
+        });
+
+        testWidgets('an answer that comes in the same frame changes nothing, '
+            'from $points, by $who', (tester) async {
+          final chat = await open(tester);
+          await chat.up(points);
+          final row = rowOf(chat), top = tester.getTopLeft(row).dy;
+          await tap(tester, 'Show more');
+          _say(chat, 'new and short');
+          await tester.pump();
+          expect(tester.getTopLeft(row).dy, at(top));
+          await chat.down();
+          await chat.up(points);
+          final foot = tester.getBottomLeft(row).dy;
+          await tap(tester, 'Show less');
+          _say(chat, paragraphs('newer', 4));
+          await tester.pump();
+          expect(tester.getBottomLeft(row).dy, at(foot));
+          await frames(tester);
+          expect(tester.getBottomLeft(row).dy, at(foot));
+          await chat.close();
+        });
+      }
+
+      testWidgets('one that waits, by $who', (tester) async {
+        final chat = await openChat(tester);
+        chat.conversation.ingest('turn_started', {});
+        chat.page.change(
+          () =>
+              chat.page.waiting = [(id: '1', text: long, says: true), _second],
+        );
+        await frames(tester);
+        var was = over(chat, tester.getTopLeft(more).dy);
+        await tap(tester, 'Show more');
+        await tester.pump();
+        chat.still(was);
+
+        await chat.down();
+        final last = find.text(_second.text);
+        was = under(chat, tester.getTopLeft(last).dy);
+        await tap(tester, 'Show less');
+        await tester.pump();
+        chat.still(was);
+        await chat.close();
+      });
+
+      // At its end the message is longer than the screen, or not.
+      for (final count in [12, 40]) {
+        testWidgets("in a chat shorter than the screen the chat's ends win, in "
+            'the same frame: $count lines, by $who', (tester) async {
+          final chat = await openChat(
+            tester,
+            events: [
+              chatEvent('user_message', {'content': mine(count)}),
+              answer('Read.'),
+            ],
+          );
+          expect(chat.position.maxScrollExtent, 0);
+          Future<void> fold(String words) async {
+            await tap(tester, words);
+            await tester.pump();
+            final offset = chat.offset, was = chat.lines;
+            expect(offset, inInclusiveRange(0, chat.position.maxScrollExtent));
+            await frames(tester);
+            expect(chat.offset, offset);
+            chat.still(was);
+          }
+
+          await fold('Show more');
+          expect(chat.offset, count == 12 ? 0 : greaterThan(100));
+          await chat.down();
+          if (count == 40) await chat.up(20);
+          await fold('Show less');
+          expect(chat.offset, 0);
+          await chat.close();
+        });
+      }
+
+      testWidgets('opened at the end, ↓, then folded: at the end, never past '
+          'it, by $who', (tester) async {
+        final chat = await open(tester);
+        await tap(tester, 'Show more');
+        await frames(tester);
+        await tester.tap(toEnd);
+        await frames(tester, count: 6);
+        expect(chat.offset, 0);
+        await tap(tester, 'Show less');
+        await tester.pump();
+        expect(chat.offset, 0);
+        await frames(tester);
+        expect(chat.offset, 0);
+        expect(toEnd, findsNothing);
+        _say(chat, 'new and short');
+        await tester.pump();
+        _atNewest(chat, 'new and short');
+        await chat.close();
+      });
+    }
+
+    // Rows that move take no tap, a screen reader's neither: a finger's first one only stops them.
+    testWidgets('on the way of ↓: the way is over, and the row stands', (
+      tester,
+    ) async {
+      final chat = await open(tester);
+      await chat.up(300);
+      await tester.tap(toEnd);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 48));
+      expect(chat.moves, isTrue);
+      final row = rowOf(chat), top = tester.getTopLeft(row).dy;
+      await tester.tap(more, warnIfMissed: false);
+      await tester.tap(more);
+      await tester.pump(_frame);
+      expect(tester.getTopLeft(row).dy, at(top));
+      expect(chat.moves, isFalse);
+      await frames(tester);
+      expect(tester.getTopLeft(row).dy, at(top));
+      expect(toEnd, findsOneWidget);
+      await chat.close();
+    });
+
+    testWidgets('opened at the end, a new answer moves nothing; ↓, and it '
+        'follows again', (tester) async {
+      final chat = await open(tester);
+      await tester.tap(more);
+      await tester.pump();
+      final was = chat.lines;
+      _say(chat, 'new and short');
+      await tester.pump();
+      chat.still(was);
+      await frames(tester);
+      chat.still(was);
+
+      await tester.tap(toEnd);
+      await frames(tester, count: 6);
+      _atNewest(chat, 'new and short');
+      _say(chat, 'newer still');
+      await tester.pump();
+      _atNewest(chat, 'newer still');
+      await chat.close();
+    });
+
+    testWidgets('with the keyboard up, and only that moves it as it goes', (
+      tester,
+    ) async {
+      final chat = await open(tester, under: 1);
+      await chat.keyboard(340);
+      final row = rowOf(chat), top = tester.getTopLeft(row).dy;
+      await tester.tap(more);
+      await tester.pump(_frame);
+      expect(tester.getTopLeft(row).dy, at(top));
+
+      final was = chat.lines, end = chat.end;
+      for (var inset = 320.0; inset >= 0; inset -= 20) {
+        await chat.keyboard(inset);
+        chat.still(was, by: chat.end - end);
+      }
+      expect(chat.end - end, moreOrLessEquals(306, epsilon: .01));
+      await chat.close();
+    });
+  });
+
   testWidgets('a line selected and out of sight stays there as the keyboard '
       'rises, though its row has moved', (tester) async {
     final chat = await openChat(tester);
