@@ -24,7 +24,9 @@ import { PROBE_PROMPT, PROBE_TIMEOUT_MS } from './lib/probe.js'
 import { leadOf, loadScenarios, partsOf, workerOf, type Need } from './lib/scenarios.js'
 import { judgeReserveUsd } from './lib/spend.js'
 import { summarize } from './lib/summarize.js'
-import { alive, gone, listed, makeFake, makePrograms, openGate, psOf, type Fake, type FakeTurn, type Gate, type Plan, type Programs } from './testing/codexFake.js'
+import {
+  alive, gone, listed, makeFake, makePrograms, openGate, psOf, WEEK_RESETS_AT, type Fake, type FakeTurn, type Gate, type Plan, type Programs,
+} from './testing/codexFake.js'
 import type { Preload } from './testing/codexPreload.js'
 import { HOLDOUT_FLOWS, holdoutIds, type HoldoutSet, poolIds, RELAYED_POOL_FLOWS } from './testing/holdout.js'
 
@@ -951,6 +953,57 @@ describe.concurrent('before the first case', () => {
     expect(err).toContain(word === 'account_limited' ? 'account limit reached' : `pass stopped · ${word}`)
     expect(b.rows('probes.jsonl')).toMatchObject([{ condition: 'clean', failure: word, model: MODEL, usage: { input_tokens: S }, ...(login ? {} : { stub: true }) }])
     expect([ran(b), b.rows('execs.jsonl').length, b.rows('errors.jsonl')]).toEqual([['preflight', 'probe'], 1, []])
+  }))
+})
+
+describe.concurrent("the login's week", () => {
+  const RESETS = new Date(WEEK_RESETS_AT * 1000).toISOString().slice(0, 16).replace('T', ' ')
+  const said = (week: number | 'unknown'): string => week === 'unknown' ? 'login week unknown' : `login week ${week}% used · resets ${RESETS} UTC`
+  /** What the runner said of the week, line by line. */
+  const weeks = (err: string): string[] => err.split('\n').filter((line) => line.startsWith('login week'))
+  const STOPPED = 'login week at 85%: pass stopped before its next run'
+
+  it('a run at 84% goes on, one that gives none goes on, and each run with a login says its week in a line', on(async (b) => {
+    plan(b, { [PROBE_PROMPT]: { week: 84 }, [ask('add-version-flag')]: { week: 84 } })
+    const { code, err } = await b.run(onLogin(b, cases('add-version-flag', 'board-unplugged')))
+    expect(code, err).toBe(0)
+    expect(ranCases(b)).toEqual(['add-version-flag', 'board-unplugged'])
+    expect(weeks(err)).toEqual([said(84), said(84), said('unknown')])
+    // The login's, not the case's: no row holds it.
+    for (const file of ['results.jsonl', 'probes.jsonl', 'execs.jsonl']) expect(JSON.stringify(b.rows(file))).not.toMatch(/week|used_percent|resets/)
+  }))
+
+  it('a run at 85% ends its case as ever, its second turn too, and the pass stops before the next; the next start runs what is left', on(async (b) => {
+    plan(b, { [ask('board-unplugged')]: { week: 85 } })
+    const flags = onLogin(b, { ...cases('add-version-flag', 'board-unplugged', 'rate-limit-unknown'), '--follow-ups': true })
+    const one = await b.run(flags)
+    expect(one.code, one.err).toBe(7)
+    expect(one.err).toContain(STOPPED)
+    expect(ranCases(b)).toEqual(['add-version-flag', 'board-unplugged', 'board-unplugged 2'])
+    expect(weeks(one.err)).toEqual([said('unknown'), said('unknown'), said(85), said('unknown'), STOPPED])
+    // Like an account limit: the cases not started have no row, and the home is left as a pass's end leaves it.
+    expect([b.rows('results.jsonl').length, b.rows('errors.jsonl'), b.rows('execs.jsonl').length]).toEqual([2, [], 4])
+    expect(isLink(b)).toBe(false)
+    plan(b, { '*': { week: 20 } })
+    const two = await b.run(flags)
+    expect(two.code, two.err).toBe(0)
+    expect(ranCases(b).slice(3)).toEqual(['rate-limit-unknown', 'rate-limit-unknown 2'])
+    expect(b.rows('results.jsonl').length).toBe(3)
+  }))
+
+  it('a probe at 85% starts no other run: no other probe and no case', on(async (b) => {
+    plan(b, { [PROBE_PROMPT]: { week: 85 } })
+    const { code, err } = await b.run(onLogin(b, { ...cases('add-version-flag'), '--condition': 'clean,crowd' }))
+    expect([code, weeks(err)]).toEqual([7, [said(85), STOPPED]])
+    expect(ran(b)).toEqual(['preflight', 'probe'])
+    expect([b.rows('probes.jsonl').map(({ failure }) => failure), b.rows('errors.jsonl')]).toEqual([[null], []])
+  }))
+
+  it('a pass on a stub, which holds no login, says nothing of a week and is not stopped by one', on(async (b) => {
+    plan(b, { '*': { week: 99 } })
+    const { code, err } = await b.run(onStub(b, cases('add-version-flag', 'board-unplugged')))
+    expect([code, weeks(err)]).toEqual([0, []])
+    expect(ranCases(b)).toEqual(['add-version-flag', 'board-unplugged'])
   }))
 })
 

@@ -15,6 +15,9 @@ import { parse } from 'smol-toml'
 const [, shim, ...args] = process.argv
 const plan = JSON.parse(readFileSync(join(dirname(dirname(shim)), 'plan.json'), 'utf8'))
 const log = (name) => join(plan.log, name)
+/** When a week begins again, in seconds (codexFake.ts WEEK_RESETS_AT), and the five hours' window. */
+const WEEK_RESETS_AT = 1_798_416_000
+const HOURS_RESET_AT = 1_798_000_000
 
 if (args[0] === 'exec') {
   // Before anything else is done: what the runner had written when it started this.
@@ -181,6 +184,16 @@ class Run {
   #answer(one) {
     this.#add('response_item', { ...one, internal_chat_message_metadata_passthrough: { turn_id: this.turn } })
     this.#add('token_usage_record', { turn_id: this.turn, usage: { input_tokens: 1000, cached_input_tokens: 400, cache_write_input_tokens: 0, output_tokens: 50 } })
+    this.#limits()
+  }
+
+  /** The rate limits after an answer, as 0.180.0 records them: a token_count with no turn of its own, the default limit's
+   *  family, the week as the second window (protocol/src/protocol.rs RateLimitSnapshot at rust-v0.180.0). */
+  #limits() {
+    const window = (used_percent, window_minutes, resets_at) => ({ used_percent, window_minutes, resets_at })
+    const [primary, secondary] = this.t.week === undefined ? [null, null] : [window(Math.min(100, this.t.week + 10), 300, HOURS_RESET_AT), window(this.t.week, 10_080, WEEK_RESETS_AT)]
+    this.#add('event_msg', { type: 'token_count', info: null, rate_limits: { limit_id: 'codex', limit_name: null, primary, secondary, credits: null, individual_limit: null,
+      spend_control_reached: null, plan_type: this.t.week === undefined ? null : 'plus', rate_limit_reached_type: null } })
   }
 
   /** All that comes before the model's first word. */

@@ -38,6 +38,9 @@ export interface FakeTurn {
   /** A skill that is not listed. */
   missing?: string
   limit?: true
+  /** The login's week, used in percent, in the rate limits its rollout gets as 0.180.0's: beside a window of five hours
+   *  used more, and reset at WEEK_RESETS_AT. With none they have no window, as a stub's. */
+  week?: number
   /** A login the server rejects; `once`: in the first run of its prompt alone, as one another Codex refreshed meanwhile. */
   rejected?: true | 'once'
   /** Any other error the turn ends in, and one it tries again after. */
@@ -215,6 +218,9 @@ export function makeFake(dir: string, port: number, programs: Programs): Fake {
     starts: () => said('starts').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Start),
   }
 }
+
+/** When the fake's week begins again, in seconds, as codexFake.mjs has it. */
+export const WEEK_RESETS_AT = 1_798_416_000
 
 export const LINE = 'The person has a dial.'
 export const MODEL = 'gpt-6.3-astra'

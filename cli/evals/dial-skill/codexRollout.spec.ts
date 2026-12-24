@@ -883,7 +883,7 @@ describe('codexRun', () => {
     const { transcript, usage, answer } = readRollout(ASYNC, clean)
     expect(run).toEqual({ engine: 'codex', thread: 'id-21', codex_version: '0.172.0', served: null, fault: null, unsure: false,
       asked: { request_user_input_async: 1, send_message_to_user_async: 1 },
-      answer, transcript, usage, model: 'gpt-6.2-sol', stop_reason: null, status: 'ok', tool_calls: 4, limited: false })
+      answer, transcript, usage, model: 'gpt-6.2-sol', stop_reason: null, status: 'ok', tool_calls: 4, limited: false, week: null })
   })
 
   it('a run in two turns', () => {
@@ -925,5 +925,57 @@ describe('codexRun', () => {
 
   it('carries whether it is unsure', () => {
     expect(codexRun(EXEC_ASYNC, withItems(ASYNC, [script('await tools.exec_command({ cmd })')]), clean).unsure).toBe(true)
+  })
+})
+
+/** A token_count line as 0.180.0 writes it: the rate limits of one limit's family, each window with no turn of its own
+ *  (protocol/src/protocol.rs TokenCountEvent, RateLimitSnapshot, RateLimitWindow at rust-v0.180.0). */
+const window = (used_percent: number, window_minutes: number | null, resets_at: number | null) => ({ used_percent, window_minutes, resets_at })
+const limits = (primary: object | null, secondary: object | null, limit_id: string | null = 'codex'): Line => ({ type: 'event_msg', payload: { type: 'token_count', info: null,
+  rate_limits: { limit_id, limit_name: null, primary, secondary, credits: { has_credits: false, unlimited: false, balance: null }, individual_limit: null,
+    spend_control_reached: null, plan_type: 'plus', rate_limit_reached_type: null } } })
+const FIVE_HOURS = 300
+const WEEK = 10_080
+
+describe("the login's week", () => {
+  const weekOf = (added: Line[], e: Expected = clean) => readRollout(withItems(ASYNC, added), e).week
+
+  it('the recordings, of a stub, give none: their windows are null', () => {
+    expect(readRollout(ASYNC, clean).week).toBeNull()
+    expect(readRollout(TWO, second).week).toBeNull()
+  })
+
+  it('is the window of a week, whichever of the two it is, its used percent and its reset alone', () => {
+    const [hours, week] = [window(95, FIVE_HOURS, 1_798_000_000), window(42.5, WEEK, 1_798_416_000)]
+    expect(weekOf([limits(hours, week)])).toEqual({ used_percent: 42.5, resets_at: 1_798_416_000 })
+    expect(weekOf([limits(week, hours)])).toEqual({ used_percent: 42.5, resets_at: 1_798_416_000 })
+    expect(weekOf([limits(week, null)])).toEqual({ used_percent: 42.5, resets_at: 1_798_416_000 })
+    expect(weekOf([limits(window(42.5, WEEK, null), null)]), 'with no reset').toEqual({ used_percent: 42.5, resets_at: null })
+  })
+
+  it('is none where no window is a week long', () => {
+    expect(weekOf([limits(window(95, FIVE_HOURS, 1), window(90, 43_200, 2))])).toBeNull()
+    expect(weekOf([limits(window(95, null, 1), null)])).toBeNull()
+    expect(weekOf([limits(null, null)])).toBeNull()
+  })
+
+  it("is the turn's last, and of two limits the one used most, each by its last", () => {
+    expect(weekOf([limits(null, window(40, WEEK, 1)), limits(null, window(41, WEEK, 2))])).toEqual({ used_percent: 41, resets_at: 2 })
+    expect(weekOf([limits(null, window(40, WEEK, 1)), limits(null, window(70, WEEK, 3), 'codex_other')])).toEqual({ used_percent: 70, resets_at: 3 })
+    // A snapshot with no family is the default's (core/src/state/session.rs merge_rate_limit_fields).
+    expect(weekOf([limits(null, window(90, WEEK, 1)), limits(null, window(30, WEEK, 2), null), limits(null, window(50, WEEK, 3), 'codex_other')]))
+      .toEqual({ used_percent: 50, resets_at: 3 })
+  })
+
+  it("a turn's is its own: turn 1's is not turn 2's", () => {
+    const first = textOf(linesOf(withItems(ONE, [limits(null, window(60, WEEK, 1))])))
+    const both = textOf([...linesOf(first), ...linesOf(TWO).slice(24)])
+    expect(readRollout(both, crowd).week).toEqual({ used_percent: 60, resets_at: 1 })
+    expect(readRollout(both, second).week).toBeNull()
+  })
+
+  it('a run carries it', () => {
+    expect(codexRun(EXEC_ASYNC, withItems(ASYNC, [limits(null, window(84, WEEK, 9))]), clean).week).toEqual({ used_percent: 84, resets_at: 9 })
+    expect(codexRun(EXEC_ASYNC, null, clean).week).toBeNull()
   })
 })

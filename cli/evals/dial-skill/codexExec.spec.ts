@@ -20,7 +20,9 @@ import { codexRun, type CodexRun } from './lib/codexRollout.js'
 import { codexSteps } from './lib/grade.js'
 import { answers, ask, askJs, JS_CHECKS, jsAnswers, WAYS, type JsPlaces } from './lib/codexWays.js'
 import { accessSha, dummyLogin, startStub, type CodexStub, type StubOptions } from './lib/codexStub.js'
-import { alive, gone, inTerminal, makeFake, makePrograms, makeRun, MODEL, openGate, psOf, stageHome, type Fake, type FakeTurn, type Gate, type Programs } from './testing/codexFake.js'
+import {
+  alive, gone, inTerminal, makeFake, makePrograms, makeRun, MODEL, openGate, psOf, stageHome, WEEK_RESETS_AT, type Fake, type FakeTurn, type Gate, type Programs,
+} from './testing/codexFake.js'
 
 const seen = vi.hoisted(() => ({
   account: null as string | null,
@@ -313,6 +315,11 @@ describe('the fake', () => {
     expect((await ran({ missing: 'harness-ring' }, { skill: 'harness-ring' })).read()).toMatchObject({ fault: { class: 'unlisted', what: 'dial cut' } })
   })
 
+  it("gives the login's week as 0.180.0 does, beside a window of five hours used more, and none where it is told none", async () => {
+    expect((await ran({ week: 84 })).read().week).toEqual({ used_percent: 84, resets_at: WEEK_RESETS_AT })
+    expect((await ran({})).read().week).toBeNull()
+  })
+
   it.each<[FakeTurn, object]>([
     [{ reroute: 'gpt-6.2-lite' }, { served: 'gpt-6.2-lite', fault: { class: 'substitution', what: 'model' } }],
     [{ model: 'other' }, { fault: { class: 'substitution', what: 'model' } }],
@@ -420,6 +427,31 @@ describe('CodexRunner', () => {
     expect(readdirSync(b.root).filter((name) => name.startsWith('turn-')).sort()).toEqual(['turn-1.err', 'turn-1.jsonl', 'turn-2.err', 'turn-2.jsonl'])
     // Nowhere the agent may write.
     for (const name of readdirSync(b.root).filter((one) => one.startsWith('turn-'))) expect(lstatSync(join(b.root, name)).mode & 0o777).toBe(0o600)
+  })
+})
+
+describe("the login's week", () => {
+  it('is in the run a login gives, and the runner says nothing of it: the pass does', async () => {
+    const b = await bench({ turn: { week: 85 } })
+    b.runner.begin()
+    expect(await b.exec()).toMatchObject({ status: 'ok', week: { used_percent: 85, resets_at: WEEK_RESETS_AT } })
+    expect(b.lines).toEqual([])
+  })
+
+  it('is said in one line, with no account in it, and unknown where a run gave none', async () => {
+    const { weekLine } = await import('./lib/codexExec.js')
+    expect(weekLine({ used_percent: 84.9, resets_at: 1_798_416_000 })).toBe('login week 84% used · resets 2026-12-28 00:00 UTC')
+    expect(weekLine({ used_percent: 12, resets_at: null })).toBe('login week 12% used · resets unknown')
+    expect(weekLine(null)).toBe('login week unknown')
+  })
+
+  it('stops a pass from 85% used, and not below it nor where a run gave none', async () => {
+    const { LOGIN_WEEK_MAX, weekStop } = await import('./lib/codexExec.js')
+    expect(LOGIN_WEEK_MAX).toBe(85)
+    expect(weekStop({ used_percent: 84.99, resets_at: 1 })).toBeNull()
+    expect(weekStop({ used_percent: 85, resets_at: 1 })).toBe('login week at 85%: pass stopped before its next run')
+    expect(weekStop({ used_percent: 101.5, resets_at: null })).toBe('login week at 101%: pass stopped before its next run')
+    expect(weekStop(null)).toBeNull()
   })
 })
 
