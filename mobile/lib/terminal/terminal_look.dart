@@ -35,7 +35,10 @@ class TerminalLook extends StatelessWidget {
   /// going from the chat to the terminal changes it under what stays mounted ([AppLook.applies]).
   /// The palettes themselves come with [AppTheme.watch].
   static bool on(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<_LookScope>()?.terminal ??
+      InheritedModel.inheritFrom<_LookScope>(
+        context,
+        aspect: #terminal,
+      )?.terminal ??
       false;
 
   /// Where a sheet or a dialog opened from [context] takes its look from: the place just above the
@@ -149,7 +152,10 @@ class AppLook extends StatelessWidget {
 
 /// Whose look what is under it has, the terminal's or the app's, and the app's theme for the
 /// [AppLook] further down.
-class _LookScope extends InheritedWidget {
+///
+/// [TerminalLook.on] hears only of [terminal], by an aspect of its own: a Theme switched fades [app]
+/// over a dozen frames, and each would build every page and its terminal again.
+class _LookScope extends InheritedModel<Object> {
   const _LookScope({
     required this.terminal,
     required this.app,
@@ -162,4 +168,8 @@ class _LookScope extends InheritedWidget {
   @override
   bool updateShouldNotify(_LookScope oldWidget) =>
       terminal != oldWidget.terminal || app != oldWidget.app;
+
+  @override
+  bool updateShouldNotifyDependent(_LookScope oldWidget, Set<Object> aspects) =>
+      terminal != oldWidget.terminal;
 }
