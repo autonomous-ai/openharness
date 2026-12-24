@@ -392,6 +392,14 @@ describe('foreignFault', () => {
     expect(isChanged(word)).toBe(word === own)
   })
 
+  it('knows the dial skill by the name it was staged by', () => {
+    renameSync(at('skills/dial'), at('skills/harness-ring'))
+    const before = homeFiles(home)
+    append('skills/harness-ring/SKILL.md', 'more\n')()
+    expect([changedFault(before, homeFiles(home), 'harness-ring'), foreignFault(home, before, 'harness-ring')]).toEqual(Array(2).fill('the dial skill · changed'))
+    expect([changedFault(before, homeFiles(home)), foreignFault(home, before)], 'a dial skill by its own name').toEqual(Array(2).fill('a skill · changed'))
+  })
+
   it.each(FOREIGN.filter(([, , word]) => !word.includes(' · ')))('tells %s by its names alone, whatever was staged there', (_, change, word) => {
     change()
     expect(foreignFault(home, null)).toBe(word)

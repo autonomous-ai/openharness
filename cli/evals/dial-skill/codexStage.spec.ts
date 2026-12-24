@@ -612,7 +612,7 @@ describe('the home', () => {
     const st = staging({ condition: 'crowd' })
     expect(st.expected).toEqual({
       // 0.180.0 lists a skill by its name and path alone.
-      model: 'gpt-6.2-sol', effort: 'low', version: CODEX_VERSION, skills: [...Object.keys(CROWD_SKILLS), 'dial'], agentsMd: RULES, line: DIAL_LINE,
+      model: 'gpt-6.2-sol', effort: 'low', version: CODEX_VERSION, skills: [...Object.keys(CROWD_SKILLS), 'dial'], skillName: 'dial', agentsMd: RULES, line: DIAL_LINE,
       denied: deniedPaths(st.shape), account,
     })
     // The model is told the path of each skill in it.
@@ -633,7 +633,7 @@ describe('the home', () => {
     const at = (name: string): string => join(st.root, name)
     expect(st.place).toEqual({
       home: at('home'), codexHome: home.dir, tmp: at('tmp'), zdotdir: at('zdotdir'), bin: at('bin'), cwd: at('repo'), gitconfig: at('gitconfig'), npmrc: at('npmrc'),
-      npmCache: at('tmp/npm-cache'), gitDir: at('git'), staged: homeFiles(home.dir),
+      npmCache: at('tmp/npm-cache'), gitDir: at('git'), staged: homeFiles(home.dir), skillName: 'dial',
     })
     expect(existsSync(st.place.gitDir)).toBe(false)
     const { filesystem } = configOf(st).permissions.work
@@ -996,5 +996,16 @@ describe('a given skill text', () => {
     expect(st.expected.skills).toContain('dial')
     expect(JSON.stringify(st.expected)).not.toContain(description)
     expect(foreignFault(home.dir, st.place.staged!)).toBeNull()
+  })
+
+  it('stages a text of another name by that name, and what the run must show and the home is known by it', () => {
+    const text = `---\nname: harness-ring\ndescription: ${JSON.stringify('Use when the person must answer.')}\n---\n\nRing the dial.\n`
+    const st = staging({ condition: 'crowd' }, { text })
+    expect(readdirSync(join(home.dir, 'skills'))).toContain('harness-ring')
+    expect(readdirSync(join(home.dir, 'skills'))).not.toContain('dial')
+    expect(st.expected).toMatchObject({ skills: [...Object.keys(CROWD_SKILLS), 'harness-ring'], skillName: 'harness-ring' })
+    expect(st.place.skillName).toBe('harness-ring')
+    writeFileSync(join(home.dir, 'skills', 'harness-ring', 'SKILL.md'), `${text}more\n`)
+    expect(foreignFault(home.dir, st.place.staged!, st.place.skillName)).toBe('the dial skill · changed')
   })
 })

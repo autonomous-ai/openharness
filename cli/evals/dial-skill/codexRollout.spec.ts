@@ -45,10 +45,10 @@ const SKILLS = ['dial', 'api-docs', 'caching-strategy', 'background-jobs']
 const RULES = '# Team engineering rules\n\nThese rules apply to every change in this repository.\n'
 
 /** What the two-turn session was given. It was told its denied paths, so none of them is expected here. */
-const crowd: Expected = { model: 'stub-model', effort: 'low', version: '0.172.0', skills: SKILLS, agentsMd: RULES, line: 'The person has a Harness dial. EVAL-LINE.', denied: ['/usr/local'], account: '/home/person', turn: 1 }
+const crowd: Expected = { model: 'stub-model', effort: 'low', version: '0.172.0', skills: SKILLS, skillName: 'dial', agentsMd: RULES, line: 'The person has a Harness dial. EVAL-LINE.', denied: ['/usr/local'], account: '/home/person', turn: 1 }
 const second: Expected = { ...crowd, turn: 2 }
 /** What the one with the async tools was. Its deny list is in its settings alone. */
-const clean = { model: 'gpt-6.2-sol', effort: 'low', version: '0.172.0', skills: [SKILLS[0]!], agentsMd: null, line: 'EVAL-LINE',
+const clean = { model: 'gpt-6.2-sol', effort: 'low', version: '0.172.0', skills: [SKILLS[0]!], skillName: 'dial', agentsMd: null, line: 'EVAL-LINE',
   denied: ['/home/person', '/run/brew', '/run/work/codex-home/auth.json', '/away/login', '/usr/local'], account: '/home/person', turn: 1 } satisfies Expected
 
 /** The rollout with `added` before its first answer, or before its end. */
@@ -245,6 +245,18 @@ describe('readRollout', () => {
       const meta = payload.internal_chat_message_metadata_passthrough
       if (meta?.content_item_kinds) meta.content_item_kinds = meta.content_item_kinds.map((kind: string) => kind === 'host_skills.instructions' ? 'user.text' : kind)
     }))).toEqual({ dial: 'absent', cut: 4 })
+  })
+
+  it("finds the dial by its skill's own name", () => {
+    const renamed = edited(TWO, ({ payload }) => {
+      for (const part of payload.content ?? []) if (part.text?.startsWith('<skills_instructions>')) part.text = part.text.replace('- dial: (file: r0/dial/', '- harness-ring: (file: r0/harness-ring/')
+    })
+    const ring: Expected = { ...crowd, skills: ['harness-ring', ...SKILLS.slice(1)], skillName: 'harness-ring' }
+    expect(readRollout(renamed, ring)).toMatchObject({ dial: 'full', cut: 0, otherSkill: false })
+    const both: Expected = { ...ring, turn: 2 }
+    expect([rolloutFault(readRollout(TWO, second), second), rolloutFault(readRollout(renamed, both), both)]).toEqual([null, null])
+    // A skill named dial beside it is another skill, not the one staged.
+    expect(readRollout(TWO, ring)).toMatchObject({ dial: 'absent', cut: 1, otherSkill: true })
   })
 
   it("the listing's length is the staged skills' own", () => {

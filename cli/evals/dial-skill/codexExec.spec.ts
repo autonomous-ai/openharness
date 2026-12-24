@@ -17,6 +17,7 @@ import type { EvalHome, Owner, Running } from './lib/codexHome.js'
 import { Ledger, usedExecs, type ExecLine } from './lib/codexLedger.js'
 import type { Ignored, Proc } from './lib/codexOthers.js'
 import { codexRun, type CodexRun } from './lib/codexRollout.js'
+import { codexSteps } from './lib/grade.js'
 import { answers, ask, askJs, JS_CHECKS, jsAnswers, WAYS, type JsPlaces } from './lib/codexWays.js'
 import { accessSha, dummyLogin, startStub, type CodexStub, type StubOptions } from './lib/codexStub.js'
 import { alive, gone, inTerminal, makeFake, makePrograms, makeRun, MODEL, openGate, psOf, stageHome, type Fake, type FakeTurn, type Gate, type Programs } from './testing/codexFake.js'
@@ -269,12 +270,12 @@ describe('the fake', () => {
   beforeEach(() => { one = null })
 
   /** One run of the fake by its own file, as the door would start it, and what it left. */
-  async function ran(turn: FakeTurn, q: { thread?: string; prompt?: string; base?: string } = {}) {
+  async function ran(turn: FakeTurn, q: { thread?: string; prompt?: string; base?: string; skill?: string } = {}) {
     const { linkSessions, makeHome, openHome } = await import('./lib/codexHome.js')
     const home = one ??= openHome(makeHome(join(dir, 'homes', 'one'), account), null, account)
     linkSessions(home)
-    stageHome(home, join(dir, 'runs', 'one'), q.base)
-    const run = makeRun(join(dir, 'runs', 'one'), home, account, programs)
+    stageHome(home, join(dir, 'runs', 'one'), q.base, q.skill)
+    const run = makeRun(join(dir, 'runs', 'one'), home, account, programs, q.skill)
     fake.plan({ turns: { '*': turn } })
     const args = ['exec', '--json', ...(q.thread ? ['resume', q.thread] : ['-C', run.place.cwd]), q.prompt ?? 'Do it']
     const child = spawn(fake.file, args, { cwd: run.place.cwd, env: { CODEX_HOME: home.dir, PATH: `${run.place.bin}:/usr/bin:/bin` }, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -300,6 +301,16 @@ describe('the fake', () => {
     expect(two.read(2)).toMatchObject({ status: 'ok', fault: null, answer: 'Two.', thread: one.thread, tool_calls: 0 })
     expect(two.rollout!.startsWith(one.rollout!)).toBe(true)
     expect(fake.starts().map(({ args }) => args.at(-1))).toEqual(['Do it', 'And now?'])
+  })
+
+  it("lists a dial skill of another name whole, and grades its load by that name", async () => {
+    const one = await ran({ text: 'Asked.', steps: [{ exec: 'cat "$CODEX_HOME/skills/harness-ring/SKILL.md"' }, { exec: 'harness device notify Q --waiting' }] },
+      { skill: 'harness-ring' })
+    expect(readdirSync(join(one.home.dir, 'skills'))).toEqual(['harness-ring'])
+    const run = one.read()
+    expect(run).toMatchObject({ status: 'ok', fault: null })
+    expect(codexSteps(run.transcript, run.unsure, one.run.expected.skillName).grade).toEqual({ loaded: 1, one_step: 0 })
+    expect((await ran({ missing: 'harness-ring' }, { skill: 'harness-ring' })).read()).toMatchObject({ fault: { class: 'unlisted', what: 'dial cut' } })
   })
 
   it.each<[FakeTurn, object]>([
