@@ -1047,10 +1047,10 @@ export function locateQuestionPane(capture: string, engine?: PlacedEngine): Foun
   const { view, at, spaced } = looseRows(placeApproval(found, lines, engine), lines, found.start, engine)
   const kept = spaced === undefined ? {} : { spaced }
   const own = ownQuestion(found, lines, engine)
-  const rows = exactRows(found, lines, raw, engine) ?? own
-  if (rows === null || view.kind !== 'question') return { view, at, start: found.start, ...kept }
+  const exact = exactRows(found, lines, raw, engine), words = exact?.words ?? own
+  if (words === null || view.kind !== 'question') return { view, at, start: found.start, ...kept }
   // Which of its call's questions it is, the engine's own reader reads (`place`).
-  return { view: { ...view, mark: requestMark(rows), ...(own === null ? {} : { place: null }) }, at, start: found.start, ...kept }
+  return { view: { ...view, mark: requestMark(words), ...(own === null ? {} : { place: null }) }, at, start: found.start, ...kept, drawn: exact?.drawn }
 }
 
 
@@ -1147,15 +1147,18 @@ function ownQuestion({ view, at }: FoundDialog, lines: string[], engine: PlacedE
 }
 
 const CURSOR_RE = /^\s*[❯›>↑↓]?\s*(?=\d+\. )/
+/** A rule as a pane draws one across it, a plan's a few cells in: never dashes of a command's or a text's. */
+const DRAWN_RULE_RE = /^\s*([\u2500\u2594\u254c])\1{5,}\s*$/
 const CLOCK_RE = /(⚠ [^⚠\n]*(?:\n[^⚠\n]*)?\bin)\s+\d+(?::\d\d){1,2}\b/g
 
 /**
  * An approval of Claude Code or Codex as it is drawn, every row of it from its own top, or null for a question (one with boxes to tick too), and where
  * its top is not on the pane (its yes is the computer's then). What a pane draws of its own accord is left out: its cursor,
  * the width of its rules, where it wraps a choice, and in the engine's notes under Claude Code's last dashed rule, where
- * they wrap and the clock of `⚠ Claude Code will automatically block this request in 1:55, …`.
+ * they wrap and the clock of `⚠ Claude Code will automatically block this request in 1:55, …`. [words] is what its mark is
+ * made of. [drawn] is the same with every break of a row left in, so it can be compared with a pane of another width (#6172).
  */
-function exactRows({ view, at, start }: FoundDialog, lines: string[], raw: string[], engine: PlacedEngine): string | null {
+function exactRows({ view, at, start }: FoundDialog, lines: string[], raw: string[], engine: PlacedEngine): { words: string; drawn: string } | null {
   if (start === undefined || view.kind !== 'question' || view.multi || !approves(view)) return null
   const top = engine === 'codex' ? range(0, start).findLast((i) => codexTitle(lines, i)) ?? -1 : claudeTop(lines, start)
   if (top < 0) return null
@@ -1169,10 +1172,14 @@ function exactRows({ view, at, start }: FoundDialog, lines: string[], raw: strin
   const asked = raw.slice(top, notes).filter((row, i) => row.trim() || (box >= 0 && i > box) || rule < 0)
     .map((row) => /^[─━═▔╌]{6,}\s*$/.test(row) ? row[0] : row.replace(/ +$/, ''))
   // Trimmed: a redraw pads its rows to the pane's width (2.1.358, after a scroll), and the same dialog keeps its mark (#6144).
-  const noted = raw.slice(notes, start).map((row) => row.replace(/^\s*│(?= )/, '')).join(' ').replace(/\s+/g, ' ').trim().replace(CLOCK_RE, '$1')
-  const choices = raw.slice(start, end).map((row) => row.replace(CURSOR_RE, '').trim()).join(' ')
+  const noted = raw.slice(notes, start).map((row) => row.replace(/^\s*│(?= )/, '').trimEnd())
+  const choices = raw.slice(start, end).map((row) => row.replace(CURSOR_RE, '').trim())
   // A dialog of before 2.1.347 draws no dashed rule: its yes is the computer's, but for a plan's.
-  return [rule < 0 ? asked.join('\n').replace(CLOCK_RE, '$1') : asked.join('\n'), noted, choices].join('\n')
+  const words = [rule < 0 ? asked.join('\n').replace(CLOCK_RE, '$1') : asked.join('\n'),
+    noted.join(' ').replace(/\s+/g, ' ').trim().replace(CLOCK_RE, '$1'), choices.join(' ')].join('\n')
+  const drawn = [...asked, noted.join('\n').replace(CLOCK_RE, '$1'), ...choices].join('\n').split('\n')
+    .map((row) => row.replace(DRAWN_RULE_RE, '$1').replace(GUTTER_RE, '')).join('\n')
+  return { words, drawn }
 }
 
 /** The frame of the Claude Code dialog whose first row is at `start`, or -1: a plan ready to run has its question under a

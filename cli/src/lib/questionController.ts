@@ -1611,7 +1611,7 @@ export class QuestionWatcher {
       : view?.kind === 'question' && (fingerprintOf(view) === this.shown.get(sessionId) || this.heldRequestId(sessionId, view) === requestId)
     // Its hook's words went with the turn (endTurn), so from here it is held as the screen alone has it (#6153).
     const held = this.lastWords.get(sessionId)
-    if (drawn && view?.kind === 'question' && held) Object.assign(held, { by: heldBy(view), width: view.width })
+    if (drawn && view?.kind === 'question' && held) Object.assign(held, { by: heldBy(view), width: view.drawn?.width })
     const misses = drawn ? 0 : (this.misses.get(sessionId) ?? 0) + 1
     if (drawn || (misses < GONE_TICKS && this.deps.hasDevice(sessionId))) {
       // Drawn, it ends a run of misses as a poll's read does: one flicker after is one miss, not a close.
@@ -1899,30 +1899,24 @@ export class QuestionWatcher {
 
   /**
    * The words the permission in [view] was told with, while [requestId] is the id it is held under: every client has them,
-   * wherever its pane breaks them now (#6172). Undefined where the screen says no width.
+   * wherever its pane breaks them now (#6172). Undefined for any other dialog (facets/screen.ts `drawn`).
    */
   heldQuestion(sessionId: string, requestId: string, view: QuestionView): string | undefined {
-    if (view.width === undefined || this.heldRequestId(sessionId, view) !== requestId) return undefined
-    return this.lastWords.get(sessionId)?.lead?.question
+    if (!view.drawn || this.heldRequestId(sessionId, view) !== requestId) return undefined
+    return this.lastWords.get(sessionId)?.lead?.told.question
   }
 
   /**
-   * Whether [view] is the permission of the lead's that is [held], drawn at another width since the last read (#6172): the
-   * records name the call it was told for still open, and its words are the same but for where the pane breaks them. The
-   * records are read a little behind the screen, so at one width a blank apart is another request.
+   * Whether [view] is the permission of the lead's that is held, drawn at another width since the last read (#6172): by the
+   * records the call it was told for is still the one open, and it says the same but for where its pane breaks it. The
+   * records are read a little behind the screen, so at one width a row that breaks elsewhere is another request's.
    */
-  private sameOverWidth(sessionId: string, held: Asked & { width?: number }, view: QuestionView): boolean {
-    return view.width !== undefined && held.width !== undefined && view.width !== held.width
-      && held.lead?.call !== undefined && held.lead.call === this.deps.openCall?.(sessionId) && held.lead.words === unbrokenWords(view)
-  }
-
-  /** The call the permission told asks for, from when the records name it: none settled since it was told, so the one open
-   *  is its. */
-  private nameCall(sessionId: string): void {
-    const held = this.lastWords.get(sessionId)
-    if (!held?.lead || held.lead.call !== undefined) return
+  private sameOverWidth(sessionId: string, { lead, asking, width }: Asked & { width?: number }, view: QuestionView): boolean {
+    if (!lead || !view.drawn || view.drawn.width === width) return false
     const call = this.deps.openCall?.(sessionId)
-    if (call !== undefined && this.deps.asking?.(sessionId) === held.asking) held.lead.call = call
+    // Told before the records named its call: with none settled since, the one open is its.
+    return call !== undefined && (lead.call === undefined ? this.deps.asking?.(sessionId) === asking : lead.call === call)
+      && sameButBreaks(lead.told, view)
   }
 
   /** A key from here went into a dialog named by its asking: the same words drawn after that are it only while the records
@@ -2196,8 +2190,7 @@ export class QuestionWatcher {
     if (held) {
       const words = this.lastWords.get(sessionId)!
       words.waiting = waitingWith(view)
-      if (words.width !== view.width) Object.assign(words, { by: heldBy(view), width: view.width })
-      this.nameCall(sessionId)
+      if (words.width !== view.drawn?.width) Object.assign(words, { by: heldBy(view), width: view.drawn?.width })
     }
     const same = this.last.get(sessionId) === fingerprint
     if (same && (held || namedByWords(view))) {
@@ -2431,16 +2424,15 @@ export class QuestionWatcher {
     this.answered.delete(sessionId)
     if (this.kept.get(sessionId) !== requestId) this.kept.delete(sessionId)
     // Told again under its id, it keeps the words and the call it was first told with (#6172).
-    const leads = view.width === undefined ? undefined : lead ?? { question: view.question, words: unbrokenWords(view) }
-    this.lastWords.set(sessionId, { by: heldBy(view), asking, own, waiting: waitingWith(view), width: view.width, lead: leads })
-    this.nameCall(sessionId)
+    const leads = view.drawn && (lead ?? { told: view, call: this.deps.openCall?.(sessionId) })
+    this.lastWords.set(sessionId, { by: heldBy(view), asking, own, waiting: waitingWith(view), width: view.drawn?.width, lead: leads })
     this.toldRows.set(sessionId, { id: requestId, rows: [...view.rows, ...(view.typeRow ? [view.typeRow] : [])], cut: false,
       typeRow: view.typeRow?.number ?? view.rows.find((row) => TYPE_ROW.test(row.label))?.number, asked: { asking, own } })
     const baseline = this.pendingBaselines.get(sessionId)
     if (baseline) baseline.cancelled = true
     // Counted by engine alone, to see how many approvals lose their yes from afar to a dialog the reader doesn't know.
     if (view.unplaced) console.log(`[question] approval not known · ${this.deps.getSession(sessionId)?.engine ?? 'unknown'}`)
-    const question = leads?.question ?? view.question
+    const question = leads?.told.question ?? view.question
     this.deps.onQuestion(sessionId, requestId, [{
       key: question,
       q: question,
@@ -2480,9 +2472,9 @@ interface Told {
 interface Asked {
   asking: string | null
   own?: string
-  /** Of a permission of the lead's (facets/screen.ts `width`): the question it was told with, its words wherever the pane
-   *  breaks them (unbrokenWords), and the call it asks for, once known (#6172). */
-  lead?: { question: string; words: string; call?: string }
+  /** Of a permission of the lead's (facets/screen.ts `drawn`): as it was told, and the call the records named open then, if
+   *  any (#6172). */
+  lead?: { told: QuestionView; call?: string }
 }
 
 /** A dialog's id, of the view as the screen has it and what it is asked by. */
@@ -2583,10 +2575,19 @@ function questionWords(view: QuestionView): string {
   return `${view.question}|${view.rows.map((r) => r.label).join('|')}|${view.multi}`
 }
 
-/** What a permission says, but for where its pane breaks it (#6172): its choices are read alike at every width. */
-function unbrokenWords(view: QuestionView): string {
-  const unbroken = (words: string) => words.replace(/\s+/g, '')
-  return JSON.stringify([view.rows.map(offeredLabel), unbroken(view.question), unbroken(dialogSignature(view.dialog ?? ''))])
+/** Whether two views are one permission but for where its pane breaks it (#6172): its choices, which are read alike at every
+ *  width, to the letter, and its question and every row it is drawn with but for their breaks. */
+function sameButBreaks(a: QuestionView, b: QuestionView): boolean {
+  return JSON.stringify(a.rows.map(offeredLabel)) === JSON.stringify(b.rows.map(offeredLabel))
+    && unbroken(a.question, b.question) && unbroken(a.drawn?.rows ?? '', b.drawn?.rows ?? '')
+}
+
+/** Whether [a] and [b] are the same letters and blanks but where a row of either breaks: there the other may go on with
+ *  blanks or none, as a pane breaks a row at a blank or inside a word. */
+function unbroken(a: string, b: string): boolean {
+  const [one, other] = [a, b].map((text) => [...text.matchAll(/(\s*)(\S)/g)])
+  return one.length === other.length && one.every(([, gap, letter], i) => letter === other[i][2]
+    && (gap === other[i][1] || gap.includes('\n') || other[i][1].includes('\n')))
 }
 
 /**

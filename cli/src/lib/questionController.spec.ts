@@ -3394,6 +3394,17 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
         t.watcher.stopAll()
       })
 
+      it('another call settled beside it, its own still open', async () => {
+        const { t, state } = await told(WIDE)
+        state.asking = '1766538000000|toolu_9'
+        await t.polls(2)
+        state.pane = NARROW
+        await t.polls(2)
+        expect(t.ids()).toHaveLength(1)
+        expect(await first(t, how)).toEqual({ ok: true })
+        t.watcher.stopAll()
+      })
+
       it('its pane goes back before the poll after that read', async () => {
         const { t, state } = await told(WIDE)
         state.pane = NARROW
@@ -3483,7 +3494,7 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       t.watcher.stopAll()
     })
 
-    // What the mask hides says nothing of whether it is the same: two that differ there alone would count as one.
+    // Its card doesn't show all of it, so it is told anew though its words are the same.
     describe('with words the mask hides, told anew at a new width', () => {
       const key = (n: number) => ['sk-', `F4keKey${n}`.repeat(4)].join('')
       const hidden = (width: number, ...rows: string[]) => {
@@ -3494,7 +3505,6 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       it.each<[string, () => string, () => string]>([
         ['the same words', () => hidden(100, `deploy ${key(1)}`), () => hidden(60, `deploy ${key(1)}`)],
         ['another key', () => hidden(100, `deploy ${key(1)}`), () => hidden(60, `deploy ${key(2)}`)],
-        // A row that ends as a status line does is left out of what is compared of the dialog.
         ['another key on a row that reads as a status line', () => hidden(100, 'echo a b', `${key(1)} (5s)`), () => hidden(60, 'echo a b', `${key(2)} (5s)`)],
         ['a key at the new width alone', () => WIDE, () => hidden(60, `deploy ${key(1)}`)],
       ])('%s', async (_what, before, after) => {
@@ -3541,7 +3551,7 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
     it.each([['codex', 'approval-command-rows-0.180.0-100x30'], ['codex', 'approval-command-rows-0.180.0-80x24']] as const)('another engine\'s says no width: %s, %s', (engine, name) => {
       const pane = readFileSync(new URL(`../engines/${engine}/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
       expect(screenFor(engine).inspect(pane).question).toMatchObject({ kind: 'question' })
-      expect(screenFor(engine).inspect(pane).question).not.toHaveProperty('width')
+      expect(screenFor(engine).inspect(pane).question).not.toHaveProperty('drawn')
     })
   })
 

@@ -65,10 +65,11 @@ export interface QuestionView {
   /** How many requests wait, where the screen counts them on the dialog's heading (Claude Code 2.1.358's `1 of 2`, #6172). It
    *  moves while the dialog stays, so it is in none of its words or its mark. */
   waiting?: number
-  /** How many cells wide the frame of a permission known for the lead's own is drawn (Claude Code): the same request breaks
-   *  its words elsewhere at another width (#6172). Absent on the second of several that wait, which only its count tells
-   *  from the first, and on one the mask hides a word of. */
-  width?: number
+  /** A permission known for the lead's own as it is drawn (Claude Code): how many cells wide its frame is, and every row from
+   *  that frame to its last choice, but for what the pane draws of its own accord (kit/questionPane.ts `exactRows`): the same
+   *  request breaks its words elsewhere at another width (#6172). Absent on the second of several that wait, which only its
+   *  count tells from the first, and on one the mask hides a word of. */
+  drawn?: { width: number; rows: string }
   /** The footer says a digit only highlights and Enter commits (`enter to submit answer` — Codex's
    *  request_user_input). Absent where one digit selects and submits, which is every other dialog. */
   enterSubmits?: boolean
@@ -161,8 +162,8 @@ export interface QueuedReading {
 }
 /** `at`: the line it is anchored on, its footer mostly; `start`: its first row's, where the reader has one. `spaced`: the
  *  rows whose every wrap its reader proved was at a space, so none broke a word, a key's neither (lib/paneQuestionMask.ts,
- *  #6166). */
-export interface FoundDialog { view: QuestionView | ReviewView; at: number; start?: number; spaced?: ReadonlySet<string> }
+ *  #6166). `drawn`: an approval's rows, to compare with those of a pane of another width (QuestionView `drawn`). */
+export interface FoundDialog { view: QuestionView | ReviewView; at: number; start?: number; spaced?: ReadonlySet<string>; drawn?: string }
 export interface ScreenReading {
   activity: { label: string; indicator: string } | null
   busy: boolean

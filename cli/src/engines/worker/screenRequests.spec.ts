@@ -109,6 +109,14 @@ describe('read-only engine screen workers', () => {
     for (const value of [undefined, 2, 99]) expect(screenReading(asked(value)), String(value)).toBe(true)
     for (const value of [null, 0, 1, 2.5, 100, '2']) expect(screenReading(asked(value)), String(value)).toBe(false)
   })
+  // A permission as its pane draws it, to be known again at another width (#6172): how wide and its rows, together.
+  it('accepts a permission as drawn only with its width and its rows', () => {
+    const asked = (drawn: unknown) => ({ ...answer, messageHold: 'permission_open', question: { kind: 'question', permission: true, question: 'Approve Bash command: ls',
+      multi: false, rows: [{ number: '1', label: 'Yes', checked: false }], typeRow: null, drawn } })
+    for (const value of [undefined, { width: 43, rows: 'Bash command\nls' }]) expect(screenReading(asked(value)), JSON.stringify(value)).toBe(true)
+    for (const value of [null, 43, { width: 43 }, { rows: 'ls' }, { width: 0, rows: 'ls' }, { width: 43.5, rows: 'ls' }, { width: 43, rows: ['ls'] },
+      { width: 43, rows: 'ls', more: 1 }, { width: 43, rows: 'x'.repeat(256 * 1024 + 1) }]) expect(screenReading(asked(value)), JSON.stringify(value)?.slice(0, 80)).toBe(false)
+  })
   it('accepts a dialog that waits on the person only as a known kind, drawn, held, and with no question (#5479)', () => {
     const account = screenFor('claude').inspect(CLAUDE_ACCOUNT_PROMPT)
     expect(screenReading(account)).toBe(true)

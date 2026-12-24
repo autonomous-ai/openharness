@@ -111,9 +111,9 @@ export function questionPane(drawn: string): PaneView {
   if (masked.place === undefined && (isApprovalDialog(masked) || offersApproval(masked.rows))) {
     const width = found.start === undefined ? 0 : leadsWidth(capture, found.start)
     if (!width) return { ...masked, place: null }
-    // Nor one the mask changed: two that differ in what it hides alone would read as one at another width.
+    // Nor one the mask changed: its card doesn't show all of it, so at another width it is told anew.
     const hidden = view?.kind !== 'question' || shownWords(view) !== shownWords(read)
-    return hidden || (count && count.nth > 1) ? masked : { ...masked, width }
+    return hidden || found.drawn === undefined || (count && count.nth > 1) ? masked : { ...masked, drawn: { width, rows: found.drawn } }
   }
   return masked.multi && onSubmitRow(capture, found.at) ? { ...masked, atSubmit: true } : masked
 }

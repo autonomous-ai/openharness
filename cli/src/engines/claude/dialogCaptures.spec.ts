@@ -429,7 +429,7 @@ describe('the width a permission is drawn at', () => {
   const widthOf = (name: string) => {
     const read = screen.inspect(own(name))
     expect(screenReading(structuredClone(read))).toBe(true)
-    return read.question?.kind === 'question' ? read.question.width : null
+    return read.question?.kind === 'question' ? read.question.drawn?.width : null
   }
 
   it.each([['permission-width', 100], ['permission-width', 60], ['permission-width', 43], ['permission-width-edit', 100], ['permission-width-edit', 60],
