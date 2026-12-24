@@ -519,3 +519,22 @@ Real captures of Claude Code 2.1.337, 2.1.339 and 2.1.357, taken as the captures
 | `gap-none-at-submit-2.1.357-80x24.txt` | Submit open, both tabs with no ` ✔` | → twice |
 | `gap-at-submit-2.1.339-80x24.txt` | the first gap on 2.1.339 | Enter on `Tea`, then → |
 | `gap-at-submit-2.1.337-80x24.txt` | `☒ Drink  ☐ With`, `⚠ Some questions are unanswered` | Enter on `Tea`, then → |
+
+## Who asks, by a permission's heading (#6153)
+
+Real captures of Claude Code 2.1.358 and 2.1.209 in a container with no network, a throwaway home and a stand-in Messages API.
+Format: `tmux capture-pane -e -p`. Nothing was edited; the work folder is a throwaway one under `/tmp`. Claude Code writes who
+asks into the heading, ` · from the <name> agent`, but for 2.1.209's network request, and nothing beside the lead's.
+
+| File | Shows |
+|---|---|
+| permission-subagent-2.1.358-43x24.txt | at 43 columns the heading stands in two columns over two rows: `Bash` and `· from the general-purpose`, `command` and `agent` |
+| permission-subagent-long-2.1.358-{43x24,100x40}.txt | a long type name, cut: `from the a-kind-of-agent-with-a-… agent` |
+| permission-subagent-workflow-2.1.358-100x40.txt | a workflow's: `Bash command · from the "small" workflow`, with no word `agent` |
+| permission-ordinary-2.1.209-100x40.txt | the lead's own command as 2.1.209 draws it, no dashed rules |
+| permission-notebook-2.1.209-100x40.txt | `Edit notebook` over a box |
+| permission-overwrite-2.1.358-100x40.txt | `Overwrite file`: a write to a file that is there |
+| permission-run-workflow-2.1.358-100x40.txt | `Run a dynamic workflow?`, the lead's own ask to start one |
+| permission-ready-plan-2.1.358-100x40.txt | a plan ready to run: `Ready to code?` under a `▔` frame, its question under a rule indented by two |
+| permission-ready-plan-2.1.209-60x40.txt | the same on 2.1.209: the question, under a frame of its own, wraps at 60 columns |
+| sandbox-strip-2.1.358-100x40.txt | the sandbox refused a host: `Allow example.com in the sandbox?` in a strip over the ready prompt, no dialog |
