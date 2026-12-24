@@ -726,6 +726,13 @@ the phone can't read what, the card says `Needs you`, with the same button: a
 second after the computer says so, or 10 while the terminal has no screen yet or
 after a card of the same question went. A screen reader hears each of these as
 it comes, `Not the whole command` first.
+Where the computer sends its own card of a command it waits on (#6150), that
+card stands in this one's place: the words and rows the computer sent,
+`Not the whole command` first when it doesn't hold all of it, and then only the
+rows it leaves to the phone (`No`). An answer goes through the computer, which
+types it only into the dialog the card was drawn for; what it says of one it
+didn't type stays on the card, and one that went in takes no other. `Answer in
+terminal` stands under the card's scroll, in sight however long the command.
 
 **Phone chat's keyboard** (`mobile/lib/phone/terminal_page.dart`, #6101): opens
 only at a tap on the message box, never for a question, a first task, words that

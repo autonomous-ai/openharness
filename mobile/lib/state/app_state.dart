@@ -6925,6 +6925,42 @@ class AppNotifier extends ChangeNotifier {
   PendingQuestion? questionFor(String machineId, String agentId) =>
       machineStates[machineId]?.blockedAgents[agentId];
 
+  /// Answers [asked]'s command card with [option] as the round dial does (#6150): through the computer, which types it
+  /// only into the dialog the card was drawn for, as the card showed it, and only a row its card leaves to the phone.
+  /// Null once it went in; else what the computer said, or that nothing is known of it.
+  Future<String?> answerCard(PendingQuestion asked, String option) async {
+    final card = asked.card;
+    if (card == null ||
+        !asked.options.contains(option) ||
+        !CommandCard.answersHere(option)) {
+      return CommandCard.onComputer;
+    }
+    try {
+      final reply = await _conn(asked.machineId).requestAs(
+        asked.requestId,
+        'question_response',
+        payload: {
+          'agentId': asked.agentId,
+          'answers': {asked.answerKey: option},
+          'expectedQuestions': [card.asked],
+          'selectedLabels': {
+            asked.answerKey: [option],
+          },
+        },
+      );
+      if (reply['ok'] == true) return null;
+      final detail = reply['detail'];
+      return detail is String && detail.isNotEmpty ? detail : _notConfirmed;
+    } on WsRequestFailure catch (failure) {
+      return failure.detail ?? _notConfirmed;
+    } catch (_) {
+      return _notConfirmed;
+    }
+  }
+
+  static const _notConfirmed =
+      'Could not confirm the answer. Check the terminal.';
+
   /// The agent's work is over. What it asks stands: see [_cancelTurnActivity].
   void _endWork(String machineId, String agentId) {
     final key = _turnActivityKey(machineId, agentId);

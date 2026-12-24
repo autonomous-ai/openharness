@@ -1215,8 +1215,26 @@ class WsConn {
     String type, {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
-  }) {
-    final requestId = _newRequestId();
+  }) => _request(_newRequestId(), type, payload, timeout);
+
+  /// [request] under [id], for a request the machine knows by its own id: `question_response` names the question it
+  /// answers so, and its reply comes back under it (cli core/questions.ts). One still waiting for its reply is not sent
+  /// again.
+  Future<Map<String, dynamic>> requestAs(
+    String id,
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) => _pending.containsKey(id)
+      ? Future.error(StateError('WS request already waiting: $type'))
+      : _request(id, type, payload, timeout);
+
+  Future<Map<String, dynamic>> _request(
+    String requestId,
+    String type,
+    Map<String, dynamic> payload,
+    Duration timeout,
+  ) {
     final completer = Completer<Map<String, dynamic>>();
     final timer = Timer(timeout, () {
       _pending.remove(requestId);
