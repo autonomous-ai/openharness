@@ -319,13 +319,13 @@ it('agy takes typing in a turn, and names the key after an Enter', () => {
 describe('a message whose end opens agy\'s list of files', () => {
   const opens = (text: string) => AGY_SUBMISSION.opensList!.test(text)
 
-  // These ends, and those below that do not, were typed into a real agy 1.6.3.
+  // These ends, and those below that do not, were typed into a real agy 1.6.3 (for notes/, another folder's name).
   it.each(['@', '@not', '.@not', '-@not', '_@not', '/@not', ':@not', ',@not', '[@not', "'@not", '`@not', '=@not', '…@not', '“@not', '(@not', '"@not',
     '@@not', '@docs/@not', '(see @not)', '@not.', '@not,', '@not?', '**@not**', '<@not>'])('%s does, alone, after words and on a last line', (end) => {
     for (const text of [end, `thanks ${end}`, `thanks\n${end}`]) expect(opens(text), text).toBe(true)
   })
 
-  it.each(['1@not', 'ế@not', '@x@not', 'a.b@not', 'joe@not', 'joe@', '/not', './not', 'docs/', '#not', '!not', '@not ', '@not now', '@not\nnow', '/model ', ''])(
+  it.each(['1@not', 'ế@not', '@x@not', 'a.b@not', 'joe@not', 'joe@', '/not', './not', 'notes/', '#not', '!not', '@not ', '@not now', '@not\nnow', '/model ', ''])(
     '%j does not', (end) => {
       for (const text of [end, `thanks ${end}`]) expect(opens(text), text).toBe(false)
     })

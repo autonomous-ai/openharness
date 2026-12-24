@@ -483,14 +483,14 @@
    "text": "› draft text\nGoal stalled (/goal resume)\n? for shortcuts"
   },
   {
-   "id": "lib/runtimeActivity.spec.ts#337beea6bd41",
-   "sha256": "337beea6bd4151bf56b390c28e591de086d5f00ee810749ae75123bdcfee7153",
-   "text": "• \u001b[2mWorking\u001b[0m (30s · esc to interrupt)\n› \u001b[2mAsk Codex to do anything\u001b[0m\n? for shortcuts"
+   "id": "lib/runtimeActivity.spec.ts#6691af3c8121",
+   "sha256": "6691af3c8121138d6e207f2cc065160c3eb7ddce0591899f85599879851cf616",
+   "text": "• Working \u001b[2m(30s · \u001b[0;1mesc\u001b[0;2m to interrupt)\u001b[0m\n› \u001b[2mAsk Codex to do anything\u001b[0m\n? for shortcuts"
   },
   {
-   "id": "lib/runtimeActivity.spec.ts#f5cb30c8480e",
-   "sha256": "f5cb30c8480e472c26218465325d481397510cb9e2999f68b21449014d77c642",
-   "text": "• \u001b[2mWorking\u001b[0m (35s · esc to interrupt)\n› \u001b[2mAsk Codex to do anything\u001b[0m\n? for shortcuts"
+   "id": "lib/runtimeActivity.spec.ts#eea5a08f3962",
+   "sha256": "eea5a08f396294d11adc21b1126a54cc2cf0413fa84596128c8ea5c726ae1945",
+   "text": "• Working \u001b[2m(35s · \u001b[0;1mesc\u001b[0;2m to interrupt)\u001b[0m\n› \u001b[2mAsk Codex to do anything\u001b[0m\n? for shortcuts"
   },
   {
    "id": "lib/runtimeProfileController.spec.ts#032948391497",
@@ -5659,7 +5659,7 @@
    "openclaw": "d5d8c52354c94cfe",
    "terminal": "2980d78697bbe5db"
   },
-  "lib/runtimeActivity.spec.ts#337beea6bd41": {
+  "lib/runtimeActivity.spec.ts#6691af3c8121": {
    "opencode": "d5d8c52354c94cfe",
    "cursor": "d5d8c52354c94cfe",
    "kilo": "d5d8c52354c94cfe",
@@ -5675,7 +5675,7 @@
    "openclaw": "d5d8c52354c94cfe",
    "terminal": "41cbc9ac9d6e7c21"
   },
-  "lib/runtimeActivity.spec.ts#f5cb30c8480e": {
+  "lib/runtimeActivity.spec.ts#eea5a08f3962": {
    "opencode": "d5d8c52354c94cfe",
    "cursor": "d5d8c52354c94cfe",
    "kilo": "d5d8c52354c94cfe",

@@ -18,9 +18,9 @@ const screens = {
   codex: (...rows: string[]) => ['• Done.', '', rule, `\u001b[1m›\u001b[22m ${rows[0] ?? ''}`, ...rows.slice(1).map((row) => `  ${row}`), rule, '  gpt-5.2 default · ~/work'].join('\n'),
   agy: (...rows: string[]) => ['  Done.', '', rule, `> ${rows[0] ?? ''}`, ...rows.slice(1).map((row) => `  ${row}`), rule, ...rows[0] ? [] : ['? for shortcuts      Gemini 4 Neon · high']].join('\n'),
 }
-/** What Codex draws over its box in a turn: its working line, its words dim, and what it holds for the turn's next step
+/** What Codex draws over its box in a turn: its working line, its seconds and `to interrupt)` dim, and what it holds for the turn's next step
  *  (engines/codex/__fixtures__/stop-message-waiting-*): its Stop reads both (#6069). */
-const codexAtWork = (waiting: string[]) => ['• \u001b[2mWorking\u001b[0m (2s • esc to interrupt) · 1 background terminal running · /ps to view…', '', ...waiting.length
+const codexAtWork = (waiting: string[]) => ['• Working \u001b[2m(2s • \u001b[0;1mesc\u001b[0;2m to interrupt)\u001b[0m · 1 background terminal running · /ps to view…', '', ...waiting.length
   ? ['• Messages to be submitted after next tool call (press esc to interrupt and send', '  immediately)', ...waiting.map((text) => `  ↳ ${text.replaceAll('\n', '\n    ')}`), ''] : [], ''].join('\n')
 const permission = ['● Bash(rm x)', '', rule, ' Bash command', '', '   rm x', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel'].join('\n')
 
