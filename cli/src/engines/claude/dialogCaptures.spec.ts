@@ -275,6 +275,50 @@ describe('whose permission it is', () => {
   ])('with its heading off the pane it says no place: %s', (_how, capture) => {
     expect(placeOf(capture)).toBeNull()
   })
+
+  /** Every heading recorded from the lead, and the captures it is in. What a tool, a server or a file is called stands on the
+   *  rows under it, so each is one fixed row. */
+  const LEADS: Record<string, string[]> = {
+    'Bash command': ['autoblock-2.1.347-100x30', 'autoblock-2.1.347-60x30', 'autoblock-2.1.351-100x30', 'autoblock-2.1.351-60x20', 'autoblock-2.1.351-60x30',
+      'autoblock-2.1.351-80x24', 'autoblock-ticked-2.1.347-100x30', 'autoblock-ticked-2.1.351-100x30', 'permission-breaks-2.1.357-100x30',
+      'permission-described-2.1.357-100x30', 'permission-described-2.1.357-80x24', 'permission-first-drawn-2.1.358-80x24', 'permission-long-2.1.357-100x30',
+      'permission-long-2.1.357-80x24', 'permission-ordinary-2.1.357-100x30', 'permission-ordinary-2.1.357-80x24', 'permission-reason-braces-2.1.357-100x30',
+      'permission-reason-quoted-2.1.357-100x30', 'permission-reason-variable-2.1.357-100x30', 'permission-redrawn-2.1.358-80x24', 'permission-rows-2.1.357-100x30',
+      'permission-rows-2.1.357-80x24', 'scrolled-permission-bottom-2.1.358-100x30', 'scrolled-permission-bottom-2.1.358-80x24', 'stop-permission-2.1.358-80x24'],
+    'PowerShell command': ['permission-powershell', 'permission-powershell-described', 'permission-powershell-rows']
+      .flatMap(name => ['100x30', '60x20', '80x24'].map(size => `${name}-2.1.357-win-${size}`)),
+    'Edit file': ['permission-edit-2.1.357-100x30', 'permission-edit-2.1.357-60x20', 'permission-edit-long-2.1.357-80x24', 'permission-edit-path-cut-2.1.357-80x24',
+      'permission-edit-path100-2.1.357-80x24', 'permission-edit-path160-2.1.357-100x30', 'permission-edit-path160-2.1.357-80x24'],
+    'Create file': ['permission-create-2.1.357-100x30', 'permission-create-space-2.1.357-80x24', 'permission-create-space-edge-2.1.357-80x24'],
+    'Edit notebook': ['permission-notebook-2.1.357-100x30'],
+    'Read file': ['permission-read-2.1.357-100x30', 'permission-read-2.1.357-80x24', 'permission-read-path160-2.1.357-100x30', 'permission-read-path160-2.1.357-80x24',
+      'permission-read-path60-2.1.357-80x24'],
+    Fetch: ['permission-fetch-2.1.357-100x30', 'permission-fetch-2.1.357-60x20', 'permission-fetch-long-2.1.357-80x24'],
+    'Tool use': ['permission-mcp-2.1.357-100x30', 'permission-mcp-long-2.1.357-60x20', 'permission-search-2.1.357-100x30'],
+    'Exit plan mode?': ['permission-exit-plan-2.1.357-100x30'],
+  }
+  const LEAD = Object.entries(LEADS).flatMap(([heading, names]) => names.map(name => [`${name}.txt`, heading]))
+
+  it('knows every permission of the lead\'s recorded here with its heading on the pane', () => {
+    const names = readdirSync(new URL('./__fixtures__/', import.meta.url))
+      .filter(name => /^(?:permission|autoblock|scrolled-permission-bottom|stop-permission)-(?!teammate-|(?:rows|long)-cut-|esc-)/.test(name))
+    expect(LEAD.map(([name]) => name).sort()).toEqual(names.sort())
+  })
+
+  it.each(LEAD)('one of the lead\'s own says nothing of a place: %s, %s', (name, heading) => {
+    expect(headed(own(name), heading).split('\n').map(line => stripVTControlCharacters(line).trimEnd()))
+      .toEqual(own(name).split('\n').map(line => stripVTControlCharacters(line).trimEnd()))
+    expect(placeOf(own(name))).toBeUndefined()
+  })
+
+  // Claude Code 2.1.232's, and its plan ready to run, headed `Ready to code?` over the plan.
+  it.each(['permission-claude.txt', 'permission-claude-edit.txt', 'permission-claude-plan.txt'])('nor does an older one: %s', (name) => {
+    expect(placeOf(shared(name))).toBeUndefined()
+  })
+
+  it.each(['Copy it · from the x agent', 'From the docs, copy the marker'])('the model\'s words under it name no agent: %s', (words) => {
+    expect(placeOf(headed(ORDINARY, 'Bash command', words))).toBeUndefined()
+  })
 })
 
 /**
