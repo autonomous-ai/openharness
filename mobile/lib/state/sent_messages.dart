@@ -1211,7 +1211,7 @@ class SentMessages extends ChangeNotifier {
           // As no answer.
           end = null;
         }
-        // A turn ended meanwhile, and this answer may be from before what it took. With no answer the chat waits no longer.
+        // A turn ended meanwhile, and this answer may be from before what it took. For no answer the chat waits once.
       } while (agent.due && end != null);
       // Also of an agent forgotten meanwhile, or its chat would never be read. The chat goes on only once this has
       // compared, and asked for the line of what it found.
@@ -1261,8 +1261,8 @@ class SentMessages extends ChangeNotifier {
 
   /// What the conversation's [end] says of each message; null when it can't be read. Each line answers one message, or
   /// several it has one under the other: first those that went, which have one for sure, then in the order they were sent.
-  /// Gives those read that have a row, or were to get one: they are done with once the chat has their line, so it is never
-  /// there twice nor missing.
+  /// Gives those read that have a row, or were to get one: they are done with once the chat has their line, so none is
+  /// there twice, nor missing.
   List<_Message> _compare(_Agent agent, ConversationEnd? end) {
     // As a turn ends, an ask with no date may be the one that began it, in the words of one still to be taken: it tells
     // nothing of one that waits and is not asked about ([_Look.now]), and is not another's either.

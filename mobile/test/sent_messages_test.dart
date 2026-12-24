@@ -2553,6 +2553,27 @@ void main() {
       },
     );
 
+    _run('looked for anew while the chat is read for one that was found: still '
+        'one read at a time', (app) {
+      queued(app);
+      app.hear(app.send('then the header'), 'sent');
+      app.after(1000);
+      app.end();
+      app.chat = Completer();
+      app.read([app.asked('fix the footer')]);
+      unawaited(app.sent.lookFirst('m', 'a', anew: true));
+      expect(app.reads, hasLength(2));
+      app.chat!.complete(true);
+      app.after(0);
+      waitsOn(app, 'then the header');
+      app.end();
+      expect(app.reads, hasLength(2));
+      app.read([]);
+      expect(app.reads, hasLength(3));
+      app.read([app.asked('then the header')]);
+      expect(app.rows, isEmpty);
+    });
+
     _run('its words came back once and were changed: its row goes, theirs '
         'stay', (app) {
       final box = _Box(app);
