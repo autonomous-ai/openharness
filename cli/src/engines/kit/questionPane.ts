@@ -1257,9 +1257,9 @@ function findDialog(lines: string[], raw: string[], engine: PlacedEngine | undef
   // for one capture, and walking on would pick up the PREVIOUS question still sitting in scrollback and
   // pair a stale title with the live options. An empty result just means "look again next tick". The
   // end of an earlier dialog is a top too: its footer is not this dialog's question. So is Claude Code's `Ask` line.
-  let question = ''
+  let question = engine === 'claude' ? gutteredQuestion(lines, start) ?? '' : ''
   const top = Math.max(earlierDialogEnd(lines, start, 12), engine === 'claude' ? askBarEnd(lines, start) : -1)
-  for (let i = start - 1; i > top && start - i <= 12; i--) {
+  for (let i = start - 1; i > top && start - i <= 12 && !question; i--) {
     const line = lines[i].trim()
     if (!line) continue
     if (/[←→]/.test(line) || /^[☐☒✔✓]/.test(line) || /^[─━-]{6,}$/.test(line)) break
@@ -1280,6 +1280,29 @@ function findDialog(lines: string[], raw: string[], engine: PlacedEngine | undef
     at: footer,
     start,
   }
+}
+
+/** A row of Claude Code's question behind its gutter. */
+const QUESTION_GUTTER_RE = /^ {2}\u2502 /
+
+/**
+ * The question of Claude Code's dialog whose first row is at [start], where it wraps: 2.1.357 draws each of its lines
+ * behind a `│ ` gutter, from the row under its `Ask` line's blank to the row over row 1 (#6166). The gutter is the
+ * frame's by that place: two rows at least (one line has none), every row between them behind it. Its words joined as
+ * Claude Code wrapped them, at a space; a row full to the wrap may have broken a word, so the question is cut before that
+ * row's last run. Null for any other.
+ */
+function gutteredQuestion(lines: string[], start: number): string | null {
+  const blank = askBarEnd(lines, start)
+  if (blank < 0 || start - blank - 1 < 2 || range(blank + 1, start).some((i) => !QUESTION_GUTTER_RE.test(lines[i]))) return null
+  const rule = lines.slice(0, start).findLastIndex((line) => CLAUDE_FRAME_RE.test(line))
+  const wrap = cells(lines[rule].trimEnd()) - 1
+  let words = ''
+  for (const i of range(blank + 1, start)) {
+    words = `${words}${words ? ' ' : ''}${lines[i].trimEnd().replace(QUESTION_GUTTER_RE, '')}`
+    if (i + 1 < start && cells(lines[i].trimEnd()) >= wrap) return `${words.slice(0, Math.max(0, words.lastIndexOf(' ')))}\u2026`
+  }
+  return words
 }
 
 /** The blank row under the `Ask` line (`askBar`) of the dialog whose first row is at [start], or -1. What stands over it is
