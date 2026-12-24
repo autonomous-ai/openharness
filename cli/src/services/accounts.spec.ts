@@ -1995,7 +1995,9 @@ describe('an account whose login no longer works here (#6030)', () => {
     look = UPDATE
     line.heard('c1', 'commander_question')
     await vi.waitFor(() => { expect(pressed).toEqual(['c1']) })
-    expect(logged.mock.calls.flat().filter((each) => String(each).startsWith('[codex-update]'))).toEqual(['[codex-update] skip · taken · 0 launches followed'])
+    expect(logged.mock.calls.flat().filter((each) => String(each).startsWith('[codex-update]'))).toEqual([
+      // The one the core had running as the service started, counted at its first read: at its prompt then.
+      '[codex-update] at the start · 1 Codex · 0 at the screen · 0 unread · 0 working · 1 past', '[codex-update] skip · taken · 0 followed'])
     // The program behind it is to be updated (#6109, part 2).
     expect(updates).toBe(1)
     line.heard('c1', 'commander_question_close')
@@ -2617,7 +2619,7 @@ function refused(at: number): string {
   }).join('')
 }
 
-const SESSION = '00000000-0000-4000-8000-000000000001'
+const SESSION = '00000000-0000-4000-8000-000000000001', OTHER_SESSION = '00000000-0000-4000-8000-000000000002'
 
 describe('an agent that stops at its limit', () => {
   let path = '', at = 0
@@ -4577,6 +4579,31 @@ describe('an agent that stops at its limit', () => {
         expect(logged.join('\n')).not.toContain('npm run watch')
       })
 
+      // The core reads an agent idle once its turn failed, though its subagents run (core/turns/turnHooks.ts, R5), so only the
+      // failure's kind says whether it is moved. Looked at one after another: the one at no limit has been, as the other moves.
+      it('with a subagent at work: it goes at a usage limit, and after no other failure', async () => {
+        const failed = (sessionId: string, change: Json = {}): string => refused(at).split('\n').filter(Boolean).flatMap((each) => {
+          const line = JSON.parse(each)
+          if (line.isApiErrorMessage !== true) return [each]
+          const by = (type: string, content: Json, more: Json = {}) => JSON.stringify({ type, sessionId, timestamp: line.timestamp, message: { role: type, content: [content] }, ...more })
+          return [
+            by('assistant', { type: 'tool_use', id: 'toolu_1', name: 'Agent', input: {} }),
+            by('user', { type: 'tool_result', tool_use_id: 'toolu_1', content: 'ok' }, { toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'a1' } }),
+            JSON.stringify({ ...line, ...change }),
+          ]
+        }).map((each) => `${each}\n`).join('')
+        const other = row({ agentId: 'other', sessionId: OTHER_SESSION, claudeHome: join(places(), 'spare'), transcriptPath: join(folder('spare/projects/p'), `${OTHER_SESSION}.jsonl`) })
+        begin({ rows: async () => [other, agent] })
+        at = Date.now()
+        writeFileSync(other.transcriptPath!, failed(OTHER_SESSION, { error: 'server_error', apiError: undefined, apiErrorParams: undefined, apiErrorStatus: 529,
+          message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: 'API Error: 529 Overloaded' }], stop_reason: 'stop_sequence' } }))
+        service.tell({ kind: 'running', session: other })
+        writeFileSync(path, failed(SESSION))
+        service.tell({ kind: 'running', session: agent })
+        await isMoved()
+        expect(restarts.map(({ row: { agentId }, home: to }) => [agentId, to])).toEqual([['one', join(places(), 'spare')]])
+      })
+
       it('with unsent text: the switch\'s own row says so, and nothing is ended or thrown away', async () => {
         doing = { ...IDLE, state: 'draft' }
         const id = await stopsThere()
@@ -5305,6 +5332,53 @@ describe('a Codex account an earlier release made, at a start (#5900)', () => {
     logged = []
     at(codex('a1', made, false))
     await vi.waitFor(() => { expect(history()).toBeDefined() })
+    expect(readFileSync(join(home, '.codex', ROLLOUT), 'utf8')).toBe('{"a":1}\n')
+  })
+
+  /** A service whose core says its agents only once it takes requests, as the accounts process's does (#6140). */
+  const early = (connected: Promise<void>, reconnected: AccountsDeps['reconnected'] = () => {}, ...agents: AgentView[]): Service => {
+    let up = false
+    void connected.then(() => { up = true })
+    return started({
+      connected, reconnected, env: async () => ({ PATH: '', CODEX_HOME: join(home, '.codex') }),
+      rows: async () => {
+        if (!up) throw Object.assign(new Error('the core did not say its agents'), { code: 'AGENTS_UNREAD' })
+        return agents
+      },
+    })
+  }
+  const histories = (): string[] => logged.filter((line) => line.includes('[accounts] codex history'))
+
+  it('a core that takes requests only later: the move is made then, once, and nothing is asked of it before (#6140)', async () => {
+    const made = await earlier()
+    let connect = (): void => {}
+    early(new Promise((resolve) => { connect = resolve }), () => {}, codex('a1', made, false))
+    await vi.waitFor(() => { expect(logged).toContain('[accounts] setups wait for the core') })
+    expect([histories(), logged.filter((line) => line.includes('AGENTS_UNREAD'))]).toEqual([[], []])
+    connect()
+    await vi.waitFor(() => { expect(histories()).toHaveLength(1) })
+    expect(histories()[0]).toContain('moved 1')
+    expect(readFileSync(join(home, '.codex', ROLLOUT), 'utf8')).toBe('{"a":1}\n')
+  })
+
+  it('a core that goes as the move asks for its agents, and comes back: made then, once (#6140)', async () => {
+    const made = await earlier()
+    const listeners: (() => void)[] = []
+    let back = false
+    started({
+      reconnected: (listener) => { listeners.push(listener) }, env: async () => ({ PATH: '', CODEX_HOME: join(home, '.codex') }),
+      rows: async () => {
+        if (!back) throw Object.assign(new Error('the core did not say its agents'), { code: 'AGENTS_UNREAD' })
+        return [codex('a1', made, false)]
+      },
+    })
+    // Codex's history is left where it is, for the reason (codexHistory.ts).
+    await vi.waitFor(() => { expect(histories()).toHaveLength(1) })
+    expect(histories()[0]).toContain('AGENTS_UNREAD')
+    back = true
+    for (const listener of listeners) listener()
+    await vi.waitFor(() => { expect(histories()).toHaveLength(2) })
+    expect(histories()[1]).toContain('moved 1')
     expect(readFileSync(join(home, '.codex', ROLLOUT), 'utf8')).toBe('{"a":1}\n')
   })
 })

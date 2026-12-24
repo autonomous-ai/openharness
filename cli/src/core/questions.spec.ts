@@ -183,6 +183,13 @@ describe('questions', () => {
     expect(asking.openQuestions.get('s1')).toBe(frame)
   })
 
+  it('a command\'s card carries its command and whether it is whole, beside the dialog (#6063)', () => {
+    const { deps, asking } = setup()
+    given(asking.questionWatcher).onQuestion('s1', 'r1', [], { permission: true, dialog: 'Bash command', command: 'ls out', whole: false })
+    const frame = vi.mocked(deps.clients.sendCommander).mock.calls[1][0]
+    expect(frame.payload.permission).toEqual({ dialog: 'Bash command', resolution: 'desktop', command: 'ls out', whole: false })
+  })
+
   // A question the agent asks while its turn goes on (#5520): every client shows it as a question with its own options,
   // but the agent waits on no answer to go on, so no message of the person's is held behind it.
   it('shows a queued question as a question with its own options, flagged queued, holding no message behind it (#5520)', async () => {

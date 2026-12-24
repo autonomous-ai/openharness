@@ -221,6 +221,33 @@ describe('the pane writer lock, at its edges', () => {
     expect(forgotten.states('d3')).toEqual(['queued', 'unknown:agent_gone'])
   })
 
+  // The registry changes a row's process in place: by then the row names another, whose box holds none of it (core/leftInBox.ts).
+  it.each([['given up', (f: ReturnType<typeof lock>) => vi.advanceTimersByTimeAsync(20_000).then(() => f)], ['in another conversation since', async (f: ReturnType<typeof lock>) => { f.device.rebound('agent') }]])('keeps what was typed by the process it was typed into, %s', async (_when, ends) => {
+    vi.useFakeTimers()
+    const process = { pid: 1, executable: 'claude', startMarker: 'one' }, keep = vi.fn()
+    const f = lock({ capture: async () => null, inject: async (_id, _text, at) => { at('pasting', process); return executed },
+      left: { look: async () => ({ end: 'gone' }), keep, has: () => true, stopped: () => false, going: () => () => true } })
+    f.device.submit('agent', 'hello', 'd1')
+    await vi.advanceTimersByTimeAsync(0)
+    await ends(f)
+    expect(keep).toHaveBeenCalledExactlyOnceWith('agent', 'hello', process)
+    f.device.forget('agent')
+  })
+
+  it('goes on after one given up whose words are not kept, its agent in a new process', async () => {
+    vi.useFakeTimers()
+    const inject = vi.fn<DeviceInputDeps['inject']>(async () => executed)
+    const f = lock({ capture: async () => null, inject, left: { look: async () => ({ end: 'gone' }), keep: () => {}, has: () => false, stopped: () => false, going: () => () => true } })
+    f.device.submit('agent', 'hello', 'd1')
+    f.device.submit('agent', 'and then', 'd2')
+    const app = vi.fn(async () => true)
+    void f.device.legacyWrite('agent', app)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(inject.mock.calls.map((call) => call[1])).toEqual(['hello', 'and then'])
+    expect(app).toHaveBeenCalledOnce()
+    f.device.forget('agent')
+  })
+
   it('keeps reading a pane that cannot be read, and gives up saying so', async () => {
     vi.useFakeTimers()
     const f = lock({ capture: async () => { throw new Error('capture failed') } })

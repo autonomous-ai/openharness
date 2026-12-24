@@ -480,6 +480,32 @@ void main() {
       expect(system.shown.last.quiet, isTrue);
     });
 
+    // #6063: a command's card is one question of many lines, a blank one among
+    // them in a script. Read from its start, what it is shows: what is being
+    // approved, and whether it is all of it, cut where the lock screen is.
+    test('a command card is told from its start, cut and saying so', () {
+      front = false;
+      final command = List.generate(
+        52,
+        (i) => i == 3 ? '' : 'echo row-$i ${'é世🙂x' * 48}',
+      ).join('\n');
+      announcer.questionAsked(
+        agent,
+        requestId: 'q9',
+        prompt: 'Not the whole command: Approve Bash command: $command',
+        watching: () => false,
+      );
+      final body = system.shown.last.body;
+      expect(
+        body.startsWith(
+          'Not the whole command: Approve Bash command: echo row-0 ',
+        ),
+        isTrue,
+      );
+      expect(body.length, lessThanOrEqualTo(180));
+      expect(body.endsWith('…'), isTrue);
+    });
+
     test('an open list leaves a finished turn\'s mark alone', () {
       announcer.turnEnded(agent, news, watching: () => false);
       announcer.questionsOpen('m', {});

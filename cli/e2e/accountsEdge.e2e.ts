@@ -12,7 +12,6 @@ import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { QUOTA_CASES } from '../src/cable/__fixtures__/quotaStops.js'
 import { QUOTA_ROW_ID } from '../src/cable/needs.js'
-import { isUsbConsoleUser } from '../src/cable/usbConsoleUser.js'
 import { harnessPath } from '../src/config/harnessHome.js'
 import { LocalClient } from './harness/client.js'
 import { fakeEngineShim, IsolatedDaemon, until } from './harness/daemon.js'
@@ -90,9 +89,7 @@ describe('the accounts beside the other services of the edge host', () => {
     expect([starts(d), d.coresStarted()]).toEqual([1, 1])
   })
 
-  // Harness leaves a dial on USB to the account at the computer's screen (cable/usbConsoleUser.ts), so a run under another
-  // account hears no dial, the fake one either.
-  it.skipIf(!isUsbConsoleUser())('not started: a Codex at its limit rings the dial once, as today', async () => {
+  it('not started: a Codex at its limit rings the dial once, as today', async () => {
     const d = await fresh({ HARNESSD_TEST_FAULTS: 'accounts', CABLE_DISABLE: 'false' })
     const dials = d.env.HARNESSD_TEST_DIAL_PORT = join(d.root, 'dials.json')
     writeFileSync(dials, '[]')

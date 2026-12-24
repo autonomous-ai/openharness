@@ -403,6 +403,14 @@ describe('a plain Terminal\'s shell', () => {
     expect(t.terminals.submitTextLease).toHaveBeenCalledExactlyOnceWith(lease, 'ls', { beforeEnter, allowed: expect.any(Function) })
     t.current = false
     expect(vi.mocked(t.terminals.submitTextLease).mock.calls[0]![2]!.allowed!()).toBe(false)
+    t.current = true
+    // Its sender was answered as Harness stopped, say (#6058).
+    let may = true
+    await type('ls', { allowed: () => may })
+    const { allowed } = vi.mocked(t.terminals.submitTextLease).mock.calls[1]![2]!
+    expect(allowed!()).toBe(true)
+    may = false
+    expect(allowed!()).toBe(false)
     expect(t.terminals.acquireLease).not.toHaveBeenCalled()
   })
 })

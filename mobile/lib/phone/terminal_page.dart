@@ -42,6 +42,7 @@ import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/widgets/skeleton.dart';
 import 'package:harness_mobile/sharing/shared_window.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/state/pending_question.dart';
 import 'package:harness_mobile/state/sent_messages.dart' show SentLine;
 import 'package:harness_mobile/terminal/image_transcode.dart';
 import 'package:harness_mobile/terminal/terminal_font_store.dart';
@@ -228,6 +229,13 @@ bool _keyboardIsUp = false;
 /// tracks the truth again as it always did.
 bool _keyboardDismissing = false;
 
+/// The keyboard on its way down ([_keyboardDismissing]) was a chat's message box's. What is being said was said in sight
+/// of it, and goes on, wherever the person goes meanwhile: the mic is in sight there once the keyboard is gone.
+bool _messageBoxLetGo = false;
+
+/// A chat's message box.
+class _MessageBoxFocus extends FocusNode {}
+
 /// The onboarding hand-over whose first session has had its keyboard raised — once, across every page
 /// a wrapping pager mounts for that agent: each would otherwise raise it again when swiped to.
 ({String machineId, String agentId, String text})? _firstSessionRaisedFor;
@@ -265,6 +273,16 @@ void resetKeyboardSession() {
       );
 }
 
+/// The keyboard up is on its way down, and nobody claims it back — see [dismissKeyboardForSwipe]. [messageBox]: it was a
+/// chat's message box's.
+void _keyboardLeaves({required bool messageBox}) {
+  if (_keyboardIsUp) {
+    _keyboardDismissing = true;
+    _messageBoxLetGo = messageBox;
+  }
+  _keyboardIsUp = false;
+}
+
 /// Puts the keyboard away for a swipe between agents, and keeps it away.
 ///
 /// ⚠️ **Dropping focus alone does nothing here, and neither does clearing the
@@ -279,9 +297,9 @@ void resetKeyboardSession() {
 /// falls to zero to end the hold-off, and it would swallow the rise of the next
 /// keyboard summoned — which the page would then not know it owns.
 void dismissKeyboardForSwipe() {
-  _keyboardDismissing = _keyboardDismissing || _keyboardIsUp;
-  _keyboardIsUp = false;
-  FocusManager.instance.primaryFocus?.unfocus();
+  final focus = FocusManager.instance.primaryFocus;
+  _keyboardLeaves(messageBox: focus is _MessageBoxFocus);
+  focus?.unfocus();
 }
 
 /// What this page's build reads from [AppNotifier], as one value that can be
@@ -303,6 +321,7 @@ typedef _PageFacts = ({
   AgentProject? agentProject,
   bool agentPresent,
   bool accountSaid,
+  String? asked,
   bool agentsFromCache,
   AgentLoadStatus? agentLoadStatus,
   bool machinePresent,
@@ -655,6 +674,100 @@ class _TerminalPageState extends State<TerminalPage>
     _questionWatcher?.attach(session?.terminal);
   }
 
+  /// What the computer says [agent] waits for the person to answer, but for a usage limit, which has a card of its own
+  /// ([_accountCard]).
+  PendingQuestion? _askedBy(MachineState? machine, Agent? agent) {
+    final asked = machine?.blockedAgents[widget.agentId];
+    return agent == null ||
+            asked?.limitMenu != null ||
+            machine!.asksAtLimit(agent)
+        ? null
+        : asked;
+  }
+
+  /// The question last read off this page's terminal, and the computer's that it was ([PendingQuestion.requestId]).
+  /// When its card went it was answered, whatever the computer still says.
+  ///
+  /// ⚠️ **Forgotten [_wordOfCard] after it left:** a card goes too when its dialog is redrawn in a way the phone doesn't
+  /// read, with the agent still waiting.
+  QuestionPaneView? _card;
+  String? _carded;
+  Timer? _cardLeft;
+
+  /// How late the computer may still say of a question already answered here that it is open: it looks every 1.5 s, and
+  /// this leaves its word time to come over a slow connection.
+  static const _wordOfCard = Duration(seconds: 10);
+
+  /// The last question the computer told and whether the terminal had a screen, and the time the phone's own reader has
+  /// to find the one on the other: more where the screen is still to come.
+  (String, bool)? _askedOver;
+  Timer? _reading;
+  static const _readingTakes = Duration(seconds: 1);
+  static const _screenTakes = Duration(seconds: 10);
+
+  /// Whether the chat says "Needs you": the agent asks, and what it asks has and had no card here.
+  ///
+  /// ⚠️ **The computer's word and the terminal's screen come apart.** The word can be first, and the card is a moment
+  /// behind; or last, about a question whose card was just answered. Neither may show this for that moment.
+  bool _needsYou(PendingQuestion? asked, TerminalSession? session) {
+    final card = _questionWatcher?.view;
+    if (card != null) {
+      _card = card;
+      _cardLeft?.cancel();
+      _cardLeft = null;
+    } else if (_card != null) {
+      _cardLeft ??= Timer(
+        _wordOfCard,
+        () => setState(() => _card = _carded = _cardLeft = null),
+      );
+    }
+    if (asked == null) {
+      // The same question asked again has the same id, and is a new one.
+      _askedOver = _carded = null;
+      _reading?.cancel();
+      return false;
+    }
+    if (_questionEngine == null) return true;
+    final over = (asked.requestId, session?.hasScreen ?? false);
+    if (over != _askedOver) {
+      // A screen that lands after the wait for it takes nothing back: what it shows has its card in a moment.
+      final waited = over.$1 == _askedOver?.$1 && !_reading!.isActive;
+      _askedOver = over;
+      if (!waited) {
+        _reading?.cancel();
+        _reading = Timer(
+          over.$2 ? _readingTakes : _screenTakes,
+          () => setState(() {}),
+        );
+      }
+    }
+    final read = !_reading!.isActive;
+    // A card that still stands once there was time to read the question is that question's.
+    if (read && card != null || _card != null && _sameQuestion(asked, _card!)) {
+      _carded = asked.requestId;
+    }
+    return read && card == null && asked.requestId != _carded;
+  }
+
+  /// By their answers and words, of which the computer may tell fewer answers, and longer ones: it reads each to its end.
+  /// Of an approval it tells words of its own, and the answers alone say which it is.
+  static bool _sameQuestion(PendingQuestion asked, QuestionPaneView card) {
+    final rows = card.rows.iterator;
+    bool offered(String answer) {
+      while (rows.moveNext()) {
+        if (answer.startsWith(rows.current.label)) return true;
+      }
+      return false;
+    }
+
+    String bare(String words) => words.replaceAll(RegExp(r'\s+'), '');
+    final said = bare(asked.prompt), read = bare(card.question);
+    return asked.options.every(offered) &&
+        (read.contains(said) ||
+            said.contains(read) ||
+            card.rows.last.label.startsWith('No, '));
+  }
+
   /// Reads another account's agent's terminal for a question, for its chat's card alone (#5676).
   ///
   /// ⚠️ **Not [_questionWatcher].** A guest answers in the terminal, as on the Desktop: this one raises no
@@ -696,18 +809,21 @@ class _TerminalPageState extends State<TerminalPage>
     _tellDaemon(open ? view : null);
     // VoiceOver hears it too, once per question: the answers lighting up in the terminal say
     // nothing to someone who cannot see them.
-    if (open && view.question != _questionAnnounced) {
-      _questionAnnounced = view.question;
+    final told = !open
+        ? null
+        : _showsChat
+        ? [?notWholeWords(view), view.asked].join('. ')
+        : view.question;
+    if (told != null && told != _questionAnnounced) {
       unawaited(
         SemanticsService.sendAnnouncement(
           View.of(context),
-          'Asking: ${view.question}',
+          'Asking: $told',
           Directionality.of(context),
         ),
       );
-    } else if (!open) {
-      _questionAnnounced = null;
     }
+    _questionAnnounced = told;
     setState(() {
       // Cleared as the dialog goes, so the NEXT question raises the keyboard
       // again even if it words itself identically.
@@ -768,9 +884,11 @@ class _TerminalPageState extends State<TerminalPage>
   /// Marking in either moment spent the one raise on nothing. So neither marks:
   /// this is asked again when the session starts taking input ([_onNotifier])
   /// and when the keyboard stops moving ([_endSettle]), and decides then.
+  ///
+  /// Nor does a chat, where only the message box opens the keyboard: asked again as the terminal shows ([_onChatView]).
   void _raiseForQuestion() {
     final watcher = _questionWatcher;
-    if (watcher == null || _keyboardSettling) return;
+    if (watcher == null || _keyboardSettling || _showsChat) return;
     if (!(_readFacts().session?.acceptsInput ?? false)) return;
     final view = watcher.view;
     // ⚠️ **A dialog the page can answer raises nothing.** Its answers are a tap on their own lines
@@ -872,6 +990,7 @@ class _TerminalPageState extends State<TerminalPage>
       accountSaid:
           agent != null &&
           notifier.accountLine(widget.machineId, agent, h24: false) != null,
+      asked: _askedBy(machine, agent)?.requestId,
       agentsFromCache: machine?.agentsFromCache ?? true,
       agentLoadStatus: machine?.agentLoadStatus,
       machinePresent: machine != null,
@@ -1053,6 +1172,7 @@ class _TerminalPageState extends State<TerminalPage>
     _barMessage.dispose();
     HardwareKeyboard.instance.removeHandler(_onSharedKey);
     _keysIgnored.dispose();
+    _messageBox.dispose();
     _scrollback.dispose();
     _dropFindBack();
     _find?.dispose();
@@ -1067,6 +1187,9 @@ class _TerminalPageState extends State<TerminalPage>
     _questionWatcher?.dispose();
     _sharedQuestionWatcher?.removeListener(_onSharedQuestion);
     _sharedQuestionWatcher?.dispose();
+    _cardLeft?.cancel();
+    _reading?.cancel();
+    _answerLands?.cancel();
     _elicitationPress.cancel();
     _cancelSettle();
     _searchHoldTimer?.cancel();
@@ -1373,7 +1496,7 @@ class _TerminalPageState extends State<TerminalPage>
         const ['claude', 'codex', 'opencode'].contains(session.engineId);
   }
 
-  /// The first session's task as it stands — what its Send sends, and what its mic is heard as
+  /// The first session's task as it stands — what its Send sends, and what the terminal's mic is heard as
   /// ([_heardInFirstSession]): what the prompt holds now — Desktop's starter in OpenCode's box, the
   /// task [_raiseForFirstSession] typed into Claude Code or Codex, or whatever it was changed to —
   /// and with an empty prompt the task it opened on. Null outside the first session, and for an
@@ -1405,10 +1528,10 @@ class _TerminalPageState extends State<TerminalPage>
     return true;
   }
 
-  /// What a take in the first session is heard as, read as it starts and as it ends: the task in
-  /// the prompt ([_firstTask]; empty when there is none to send, which is heard as nothing). Null —
-  /// an ordinary recording — once the first send has gone, or while a question is on screen that a
-  /// spoken answer is for ([_deliverVoice] answers it).
+  /// What a take begun in the first session's terminal is heard as, read as it starts and as it ends,
+  /// even in its chat: the task in the prompt ([_firstTask]; empty when there is none to send, which is
+  /// heard as nothing). Null — an ordinary recording — once the first send has gone, or while a question
+  /// is on screen that a spoken answer is for ([_deliverVoice] answers it).
   String? _heardInFirstSession() {
     final session = widget.notifier
         .paneOfAgent(widget.machineId, widget.agentId)
@@ -1426,12 +1549,18 @@ class _TerminalPageState extends State<TerminalPage>
     return engine != null && readQuestionPane(session.terminal, engine) != null;
   }
 
-  /// The first session's mic pretends (owner, 2026-10-23) — see [TerminalSession.voicePretend]. Set
-  /// while this page shows that session; [_heardInFirstSession] itself says when a take records after
+  /// Whether what goes to [session] takes the place of the first session's task, ready in its prompt. Not over a question,
+  /// which the clearing keys would reach.
+  bool _replacesFirstTask(TerminalSession session) =>
+      _firstTaskSession(session) && !_questionOnScreen(session);
+
+  /// The first session's mic pretends in the terminal, its task in sight there (owner, 2026-10-23) —
+  /// see [TerminalSession.voicePretend]. In its chat the task is not in sight, and the mic records. Set
+  /// while this page shows that terminal; [_heardInFirstSession] itself says when a take records after
   /// all.
   void _syncPretendVoice(TerminalSession? session) {
     if (session == null) return;
-    if (_firstTaskSession(session)) {
+    if (_firstTaskSession(session) && !_showsChat) {
       session.voicePretend = _heardInFirstSession;
     } else if (session.voicePretend == _heardInFirstSession) {
       session.voicePretend = null;
@@ -1445,8 +1574,8 @@ class _TerminalPageState extends State<TerminalPage>
   /// The first session opens with the keyboard up over its task (owner, 2026-10-23): Return sends it
   /// as it stands, and the words are there to change. A fresh Claude Code or Codex gets the first
   /// New Harness idea typed into its empty prompt, unsent; OpenCode's starter is Desktop's. Once per
-  /// hand-over ([_firstSessionRaisedFor]): put away, the keyboard stays away, and Send and the mic
-  /// send the same task.
+  /// hand-over ([_firstSessionRaisedFor]): put away, the keyboard stays away, and the terminal's Send
+  /// and mic send the same task.
   ///
   /// ⚠️ **Not before the cursor is in the prompt** ([cursorInPrompt]). A pane still starting has no
   /// prompt to type into, and a dialog drawn first — Claude Code's trust prompt, its cursor on an
@@ -1455,8 +1584,9 @@ class _TerminalPageState extends State<TerminalPage>
   /// and a keyframe moves only the session.
   ///
   /// Asked as the page first draws, when its session starts taking input ([_onNotifier]), when it
-  /// becomes the page on screen ([didUpdateWidget]), when a question goes ([_onQuestionPane]) and
-  /// when the keyboard stops moving ([_endSettle]).
+  /// becomes the page on screen ([didUpdateWidget]), when a question goes ([_onQuestionPane]), when
+  /// the keyboard stops moving ([_endSettle]), when its chat gives way to it ([_onChatView]) and when a
+  /// take is over.
   void _raiseForFirstSession() {
     if (_firstSessionLine() == null || !widget.isActive) return;
     if (widget.notifier.firstSessionLine == _firstSessionRaisedFor) return;
@@ -1471,6 +1601,7 @@ class _TerminalPageState extends State<TerminalPage>
       _promptWait = soon;
       session.outputTicks.addListener(soon);
       session.addListener(soon);
+      widget.voice.addListener(soon);
     }
     _tryRaiseForFirstSession();
   }
@@ -1485,8 +1616,15 @@ class _TerminalPageState extends State<TerminalPage>
       _stopPromptWait();
       return;
     }
-    // Parked, reconnecting, or the keyboard still moving: wait on — the next change asks again.
-    if (!widget.isActive || !session.acceptsInput || _keyboardSettling) return;
+    // Parked, a chat, reconnecting, the keyboard still moving, or a take the keyboard would end: wait on — the next
+    // change asks again.
+    if (!widget.isActive ||
+        _showsChat ||
+        !widget.voice.isIdle ||
+        !session.acceptsInput ||
+        _keyboardSettling) {
+      return;
+    }
     final buffer = session.terminal.buffer;
     if (!cursorInPrompt(buffer, session.engineId)) return;
     _stopPromptWait();
@@ -1506,6 +1644,7 @@ class _TerminalPageState extends State<TerminalPage>
     if (session != null && wait != null) {
       session.outputTicks.removeListener(wait);
       session.removeListener(wait);
+      widget.voice.removeListener(wait);
     }
     _promptWaitOn = null;
     _promptWait = null;
@@ -1605,8 +1744,9 @@ class _TerminalPageState extends State<TerminalPage>
     final firstTask = session != null && _firstTaskSession(session);
     if (!_spendFirstSessionLine()) return;
     // The first session's task is on its way: the keyboard goes once it has gone (owner,
-    // 2026-10-23). Only this once — Return in a session at work keeps it up.
-    if (firstTask) _dismissOnceSent(session);
+    // 2026-10-23). Only this once — Return in a session at work keeps it up. Chat's went as it was
+    // sent ([_followSent]), and the box may have been tapped again since.
+    if (firstTask && !_showsChat) _dismissOnceSent(session);
     setState(() {});
   }
 
@@ -1688,7 +1828,45 @@ class _TerminalPageState extends State<TerminalPage>
 
   static final _optionLine = RegExp(r'^\s*(?:[❯›>]\s*)?(\d{1,2})[.)]\s');
 
+  /// The dialog [view] as [session]'s screen has it now, or null where an answer to [view] is no answer to it: it went,
+  /// another came, or less of it is there.
+  ///
+  /// ⚠️ **Read off the screen, not the watcher's view,** which is a moment behind it: a digit pressed on that one goes to
+  /// whatever the agent asks by now.
+  QuestionPaneView? _stillAsked(
+    TerminalSession session,
+    QuestionPaneView view,
+  ) {
+    final engine = _questionEngine;
+    final now = engine == null
+        ? null
+        : readQuestionPane(session.terminal, engine);
+    return now != null &&
+            now.isSameAs(view) &&
+            _answersTappable(now) &&
+            (!_showsChat || now.whole)
+        ? now
+        : null;
+  }
+
+  /// [_stillAsked], looked at again for a moment where it isn't: a screen that is being drawn again has nothing on it,
+  /// and an answer to the card that stands meanwhile would be lost without a word. As long as the watcher takes to let
+  /// that card go. Over the terminal the person sees it.
+  Future<QuestionPaneView?> _askedOnceDrawn(
+    TerminalSession session,
+    QuestionPaneView view,
+  ) async {
+    for (var looks = 1; ; looks++) {
+      final now = _stillAsked(session, view);
+      if (now != null || !_showsChat || looks == 3) return now;
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      if (!mounted) return null;
+    }
+  }
+
   /// A tapped answer: pressed at once on a terminal this phone holds, else once it is taken back.
+  ///
+  /// In the chat only while the screen under it still asks what the card says; over the terminal the person sees that.
   ///
   /// ⚠️ **A tap on an answer is a claim on the terminal, as speaking one is ([_sessionForInput]).**
   /// The bands are drawn on a terminal only being watched too — after the computer took it, or
@@ -1699,12 +1877,17 @@ class _TerminalPageState extends State<TerminalPage>
     final session = widget.notifier
         .paneOfAgent(widget.machineId, widget.agentId)
         ?.session;
-    if (session != null && session.acceptsInput) {
+    if (!_showsChat && session != null && session.acceptsInput) {
       _answer(view, key);
       return;
     }
     unawaited(_answerOnceTaken(view, key));
   }
+
+  /// The card an answer was just pressed on, for as long as its screen may take to follow: see [_answer]. After that
+  /// the press never landed, and another is one more try.
+  QuestionPaneView? _answered;
+  Timer? _answerLands;
 
   /// Set while a tapped answer waits for the terminal to come back, so a second tap in that wait
   /// does not press a second answer once it has.
@@ -1713,10 +1896,9 @@ class _TerminalPageState extends State<TerminalPage>
   /// Takes the terminal back, then presses [key] — only on the same question still open: one
   /// answered on the computer meanwhile has closed, and a digit then would land in the prompt.
   ///
-  /// ⚠️ **Read off the screen the stream came back with, not the watcher's view.** Taking the
-  /// terminal back answers with a keyframe of the screen as it is now, and the watcher keeps a
+  /// Taking the terminal back answers with a keyframe of the screen as it is now, and the watcher keeps a
   /// dialog it no longer finds for one more read (its close debounce) — so a question the computer
-  /// answered in the meantime would still be the watcher's at the moment the press goes out.
+  /// answered in the meantime would still be the watcher's at the moment the press goes out: [_askedOnceDrawn].
   Future<void> _answerOnceTaken(QuestionPaneView view, QuestionKey key) async {
     if (_answerWaiting) return;
     _answerWaiting = true;
@@ -1727,15 +1909,8 @@ class _TerminalPageState extends State<TerminalPage>
         _flash('✗ not sent', error: true);
         return;
       }
-      final engine = _questionEngine;
-      final now = engine == null
-          ? null
-          : readQuestionPane(session.terminal, engine);
-      if (now == null ||
-          now.fingerprint != view.fingerprint ||
-          !_answersTappable(now)) {
-        return;
-      }
+      final now = await _askedOnceDrawn(session, view);
+      if (now == null || !mounted) return;
       for (final pressed in questionKeys(now)) {
         if (pressed.number == key.number) {
           _answer(now, pressed);
@@ -1750,11 +1925,21 @@ class _TerminalPageState extends State<TerminalPage>
   /// Presses an answer: its digit, and Return only where the dialog asks for one (Codex's
   /// `request_user_input`) — a chosen Return, never a blind one. An MCP server's Accept or Decline
   /// has no digit: the caret is moved onto it and Enter pressed — see [ElicitationPress].
+  ///
+  /// ⚠️ **In the chat once a card.** The screen here is behind the agent by the way there and back, and until it follows,
+  /// a second tap on the card that still stands would answer whatever comes next.
   void _answer(QuestionPaneView view, QuestionKey key) {
     final session = widget.notifier
         .paneOfAgent(widget.machineId, widget.agentId)
         ?.session;
     if (session == null) return;
+    if (_showsChat) {
+      final card = _questionWatcher?.view;
+      if (card != null && identical(card, _answered)) return;
+      _answered = card;
+      _answerLands?.cancel();
+      _answerLands = Timer(const Duration(seconds: 2), () => _answered = null);
+    }
     if (view.kind == QuestionPaneKind.elicitation) {
       _elicitationPress.press(key.number);
       return;
@@ -1797,21 +1982,27 @@ class _TerminalPageState extends State<TerminalPage>
   /// in the prompt, and a tap is felt. Only what went wrong is said (see [_flash]).
   Future<bool> _deliverVoice(String text, {String? engine}) async {
     engine ??= _engine;
+    final atMic = _atMic;
+    final acts = atMic?.acts ?? _acts;
+    _atMic = null;
     // ⚠️ **A take's words go to this page's agent, or nowhere** (#5734): a Retry tapped here and
     // answered after the page went is not taken over by whatever is on screen by then.
     if (!mounted) return _deliverWithoutPage(text, engine);
     final session = await _sessionForInput();
     if (session == null) return false;
     if (_questionWatcher?.view != null) {
-      return _answerByVoice(session, text, engine);
+      return _followSent(
+        await _answerByVoice(session, text, engine, atMic),
+        acts,
+      );
     }
     // The first session's task replaces what its prompt holds, as Send does: never joined to it.
-    final sent = _firstTaskSession(session)
+    final sent = _replacesFirstTask(session)
         ? await _sendFirstTask(session, text)
         : await session.sendComposerText(text, engine: engine);
     // After the send is acknowledged, never before: a tap felt first would be a promise.
     if (sent && mounted) HapticFeedback.lightImpact();
-    return sent;
+    return _followSent(sent, acts);
   }
 
   /// This page's words, arriving after the page is gone: the pager keeps only the pages beside the
@@ -1858,7 +2049,10 @@ class _TerminalPageState extends State<TerminalPage>
   /// Interrupt; [why] names which in the log. Null when it cannot be had in 6s.
   /// Settings ▸ Chat UI or this agent's own switch moved.
   void _onChatView() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    _raiseForQuestion();
+    _raiseForFirstSession();
   }
 
   /// This agent shows as chat (`chat/chat_view.dart`) — when it is chosen, and the agent keeps a
@@ -1887,10 +2081,60 @@ class _TerminalPageState extends State<TerminalPage>
     chatViewStore.setShowsChat(widget.machineId, widget.agentId, chat),
   );
 
+  /// Chat's message box: only a tap on it opens the keyboard in a chat. One on its way down is then wanted again.
+  late final FocusNode _messageBox = _MessageBoxFocus()
+    ..addListener(_onMessageBox);
+
+  final _chatView = GlobalKey<ChatTranscriptViewState>();
+
+  void _onMessageBox() {
+    if (_messageBox.hasFocus) {
+      _acts++;
+      _keyboardWanted();
+      return;
+    }
+    // Gone with its chat: the terminal has the keyboard now.
+    final chat = _chatView.currentState?.focus;
+    if (chat == null) return;
+    _keyboardLeaves(messageBox: true);
+    // Something opened over the page: a sheet, a dialog, another page. The page's scope still remembers the box, and
+    // would open the keyboard again as that goes. It remembers the conversation instead, which types nothing.
+    final page = _messageBox.enclosingScope;
+    if (page?.focusedChild != _messageBox) return;
+    page!.setFirstFocus(chat);
+    // That put the page before what opened, too: whoever has the focus is first again.
+    FocusManager.instance.primaryFocus?.requestFocus();
+  }
+
+  /// How often the person has done something in the chat: a finger on the conversation, a tap on the message box, a
+  /// change to its text.
+  int _acts = 0;
+
+  /// [_acts], and the question open, as the mic was last let go of: its words can go seconds later, once they are heard.
+  /// Null where no finger was on it: a screen reader's press.
+  ({int acts, QuestionPaneView? asked})? _atMic;
+
+  /// The message box lets the keyboard go, its words kept. Nobody else's: a field over the chat keeps its own.
+  void _leaveMessageBox() {
+    if (_messageBox.hasFocus) _dismissInput();
+  }
+
+  /// A message from Chat that [went] takes the keyboard with it, and the chat goes to its end; one that did not leaves
+  /// both, and its words. So does one that went late, when the person has gone on in the chat since it was sent, at
+  /// [acts]. In the terminal's view there is neither.
+  bool _followSent(bool went, int acts) {
+    if (went && mounted && acts == _acts) {
+      // With none up the phone has a keyboard of its own: the next message is typed on.
+      if (_keyboardIsUp) _leaveMessageBox();
+      _chatView.currentState?.toEnd();
+    }
+    return went;
+  }
+
   /// A message from Chat UI's composer: the same `message` the mic's words go as, on a terminal this
   /// phone takes back first if another has it.
   Future<bool> _sendChat(String text) async {
-    final engine = _engine;
+    final engine = _engine, acts = _acts;
     final session = await _sessionForInput(why: 'chat');
     // Harness turned out to have it, or some of it: what is left is in the box.
     if (!widget.notifier.sentMessages.sending(
@@ -1903,23 +2147,41 @@ class _TerminalPageState extends State<TerminalPage>
       if (mounted) _flash('✗ not sent', error: true);
       return false;
     }
-    return session.sendComposerText(text, engine: engine);
+    // A first session's task stands ready in its prompt, out of sight here: the message replaces it, never joins it.
+    final sent = _replacesFirstTask(session)
+        ? await session.sendFirstTask(text)
+        : await session.sendComposerText(text, engine: engine);
+    return _followSent(sent, acts);
   }
 
   /// A message from another account's agent's chat: sent through its window as its chat's send, never typed into
   /// the terminal, once this phone controls the terminal, as a typed key needs. False keeps the text, and the
   /// refusal's words flash.
   Future<bool> _sendSharedChat(String text) async {
+    final acts = _acts;
+    // Of the agent it was typed to, whatever the page shows once it is answered.
+    final TerminalPage(:notifier, :machineId, :agentId) = widget;
     final session = await _sessionForInput(why: 'chat');
-    final pane = widget.notifier.paneOfAgent(widget.machineId, widget.agentId);
+    final pane = notifier.paneOfAgent(machineId, agentId);
     if (session == null || pane == null) {
       if (mounted) _flash('✗ not sent', error: true);
       return false;
     }
-    final refused = await widget.notifier.sendSharedChat(pane, text);
-    if (refused != null && mounted) _flash(refused, error: true);
-    return refused == null;
+    final refused = await notifier.sendSharedChat(pane, text);
+    if (refused == null) {
+      notifier.sentMessages.took(machineId, agentId, text);
+    } else if (mounted) {
+      _flash(refused, error: true);
+    }
+    return _followSent(refused == null, acts);
   }
+
+  /// Whose words the page's composer holds, one's own agent or another account's.
+  ComposerAgent get _composerAgent => (
+    sent: widget.notifier.sentMessages,
+    machineId: widget.machineId,
+    agentId: widget.agentId,
+  );
 
   /// Where Chat begins, under the title, which floats over the page's top as it does over a terminal.
   static const _chatTop = 72.0;
@@ -1930,11 +2192,16 @@ class _TerminalPageState extends State<TerminalPage>
 
   /// Chat with [_sentLine] at its foot, over the composer: the words take the lines they need up to the title, and past
   /// that they scroll from their end, which says what to do. So Send stays over the keyboard on a small phone.
+  ///
+  /// Another account's chat answers each message itself, so there it is what [_flash] says. One's own keeps the words in
+  /// its composer, and flashes nothing over them.
   Widget _overSentLine(Widget chat) => LayoutBuilder(
     builder: (context, room) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(child: chat),
+        Expanded(
+          child: Listener(onPointerDown: (_) => _acts++, child: chat),
+        ),
         ConstrainedBox(
           constraints: BoxConstraints(
             maxHeight: max(0, room.maxHeight - _chatTop),
@@ -1943,8 +2210,13 @@ class _TerminalPageState extends State<TerminalPage>
             primary: false,
             reverse: true,
             child: ListenableBuilder(
-              listenable: widget.notifier.sentMessages,
-              builder: (context, _) => switch (_sentLine) {
+              listenable: Listenable.merge([
+                widget.notifier.sentMessages,
+                _barMessage,
+              ]),
+              builder: (context, _) => switch (_shared
+                  ? _barMessage.value
+                  : _sentLine) {
                 null => const SizedBox.shrink(),
                 (:final text, :final error) => ChatFlash(text, error: error),
               },
@@ -2132,10 +2404,21 @@ class _TerminalPageState extends State<TerminalPage>
     TerminalSession session,
     String text,
     String engine,
+    ({int acts, QuestionPaneView? asked})? atMic,
   ) async {
     final view = _questionWatcher?.view;
     if (view == null) return session.sendComposerText(text, engine: engine);
-    if (!view.tappable) {
+    var seen = view.tappable;
+    if (seen && _showsChat) {
+      // Nor one the chat doesn't show whole, that went under its card or that came after the words: "yes" there is to
+      // what was not seen.
+      seen =
+          view.whole &&
+          (atMic == null || (atMic.asked?.isSameAs(view) ?? false)) &&
+          await _askedOnceDrawn(session, view) != null;
+      if (!mounted) return false;
+    }
+    if (!seen) {
       _flash('✗ answer on screen', error: true);
       return false;
     }
@@ -2509,11 +2792,16 @@ class _TerminalPageState extends State<TerminalPage>
   /// Hold the terminal before Find takes the keyboard — see [_heldForSearch].
   void _openSearch({bool animate = true}) {
     if (_searching) return;
-    _keyboardBeforeSearch = _keyboardIsUp;
-    _keyboardUpAtSearch = _keyboardUp;
+    // The message box's is not the terminal's to have back.
+    _keyboardBeforeSearch = _keyboardIsUp && !_showsChat;
+    _keyboardUpAtSearch = _keyboardUp && !_showsChat;
     _searchHoldTimer?.cancel();
-    // Release even a hardware keyboard before the search field mounts.
-    FocusManager.instance.primaryFocus?.unfocus();
+    // Release even a hardware keyboard before the search field mounts. The message box's goes for good.
+    if (_showsChat) {
+      dismissKeyboardForSwipe();
+    } else {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
     setState(() {
       _searching = true;
       _heldForSearch = true;
@@ -2682,10 +2970,6 @@ class _TerminalPageState extends State<TerminalPage>
     // finish. Spending it this early is the point: it is off long before any
     // Back press can arrive.
     final requested = _keyboardRequested && !up;
-    // One input at a time. Whatever raised the keyboard, voice input yields —
-    // the mic's row is hidden under the key bar, and a take nobody can see is a
-    // microphone left on.
-    if (up && !widget.voice.isIdle) widget.voice.clear();
 
     // Every tick that MOVES the inset is the animation still running; the run
     // ends when one window passes without another move. Gated on a real change
@@ -2717,8 +3001,21 @@ class _TerminalPageState extends State<TerminalPage>
     } else if (!up) {
       _heldForCover = false;
     }
+    // One input at a time. Whatever raised the keyboard, voice input yields —
+    // the mic's row is hidden under the key bar, and a take nobody can see is a
+    // microphone left on. Over a chat whose mic is in sight it goes on, and
+    // as that chat's keyboard leaves: see [_messageBoxLetGo].
     final previous = _lastInset;
     _lastInset = inset;
+    // It rises again before it was gone: somebody else's.
+    if (previous > 0 && inset > previous) _messageBoxLetGo = false;
+    if (up &&
+        !widget.voice.isIdle &&
+        widget.isActive &&
+        !_chatMicInSight &&
+        !(_keyboardDismissing && _messageBoxLetGo)) {
+      widget.voice.clear();
+    }
     // Search's keyboard has finished leaving: the terminal may read the
     // keyboard as its own again. See [_heldForSearch].
     if (!up && _heldForSearch && !_searching) _releaseSearchHold();
@@ -2754,6 +3051,17 @@ class _TerminalPageState extends State<TerminalPage>
     });
   }
 
+  /// Whether Chat's mic stands in sight over the keyboard: the keyboard is the
+  /// message box's, not that of Find, Find in terminal or a page over this one,
+  /// each until it is gone.
+  bool get _chatMicInSight =>
+      _showsChat &&
+      !_shared &&
+      _find == null &&
+      !_heldForSearch &&
+      !_heldForCover &&
+      (ModalRoute.of(context)?.isCurrent ?? true);
+
   /// Leaves the page as it was found: the keyboard the app went away with is the
   /// keyboard it comes back to.
   ///
@@ -2778,6 +3086,8 @@ class _TerminalPageState extends State<TerminalPage>
         _keyboardHeldForBackground =
             _find == null &&
             !_heldForSearch &&
+            // Nor is Chat's message box: it is tapped again.
+            !_showsChat &&
             (_ownsInput || _keyboardRequested);
       }
       return;
@@ -2852,6 +3162,12 @@ class _TerminalPageState extends State<TerminalPage>
     final heard = await widget.voice.takeTranscript();
     if (!mounted) return;
     if (heard.isNotEmpty && session.acceptsInput) {
+      // Said in the first session's chat ([_syncPretendVoice]), where they replace its task: here too, and the one that
+      // waits for the take to be over ([_tryRaiseForFirstSession]) stays away.
+      if (_replacesFirstTask(session)) {
+        session.clearPrompt();
+        _firstSessionRaisedFor = widget.notifier.firstSessionLine;
+      }
       session.terminal.textInput(heard);
     }
     _keyboardWanted();
@@ -3233,9 +3549,12 @@ class _TerminalPageState extends State<TerminalPage>
     // Not another account's: its question is answered by typing, as on the Desktop, with no band,
     // no ring and no word to the daemon ([_tellDaemon]).
     _syncQuestionWatcher(shared ? null : agent?.engine, session);
+    final needsYou = !shared && _needsYou(_askedBy(machine, agent), session);
     // While the agent's question is open, a voice take answers it — never a paste and a blind
     // Return into the dialog. See [_answerByVoice].
-    session?.voiceDeliver = _deliverVoice;
+    //
+    // On the page on screen: with two agents the pager holds a second page of this one, whose chat nobody sees.
+    if (widget.isActive) session?.voiceDeliver = _deliverVoice;
     _syncPretendVoice(session);
     // What this page sends: the first send on the phone asks for notifications, and answers the
     // onboarding's line by the mic. See [_onLineSent].
@@ -3459,6 +3778,7 @@ class _TerminalPageState extends State<TerminalPage>
                                     child: ClipRect(
                                       child: _AnchoredTerminal(
                                         terminal: session?.terminal,
+                                        covered: showsChat,
                                         enabled: !_keyBarUp && !_ownsInput,
                                         reading: _scrollback,
                                         clearBottom: _clearAboveMic,
@@ -3586,7 +3906,12 @@ class _TerminalPageState extends State<TerminalPage>
                                                   onLineTap: _onLineTap,
                                                   // The open question's answers, each a band
                                                   // across its lines — see [_answersOnScreen].
-                                                  lineBands: _answersOnScreen
+                                                  // Not under Chat UI, whose card
+                                                  // has them, or says why not: a
+                                                  // screen reader finds a band there.
+                                                  lineBands:
+                                                      _answersOnScreen &&
+                                                          !showsChat
                                                       ? _answerBands
                                                       : null,
                                                   onBandTap: _onAnswerBand,
@@ -3667,10 +3992,13 @@ class _TerminalPageState extends State<TerminalPage>
                                           builder: (context, _) {
                                             if (!signInNow()) {
                                               return ChatTranscriptView(
+                                                key: _chatView,
+                                                onTouched: _leaveMessageBox,
                                                 conversation: chat,
                                                 topInset: _chatTop,
                                                 question:
                                                     _questionWatcher?.view,
+                                                needsYou: needsYou,
                                                 onAnswer: (view, number) =>
                                                     _tapAnswer(view, (
                                                       label: '',
@@ -3704,22 +4032,30 @@ class _TerminalPageState extends State<TerminalPage>
                                     )
                                   else if (chat != null && shared)
                                     Positioned.fill(
-                                      child: ChatTranscriptView(
-                                        conversation: chat,
-                                        topInset: _chatTop,
-                                        question: _sharedQuestionWatcher?.view,
-                                        questionReadOnly: true,
-                                        onAnswerInTerminal: () =>
-                                            _setShowsChat(false),
+                                      child: _overSentLine(
+                                        ChatTranscriptView(
+                                          key: _chatView,
+                                          onTouched: _leaveMessageBox,
+                                          conversation: chat,
+                                          topInset: _chatTop,
+                                          question:
+                                              _sharedQuestionWatcher?.view,
+                                          questionReadOnly: true,
+                                          onAnswerInTerminal: () =>
+                                              _setShowsChat(false),
+                                        ),
                                       ),
                                     )
                                   else if (chat != null)
                                     Positioned.fill(
                                       child: _overSentLine(
                                         ChatTranscriptView(
+                                          key: _chatView,
+                                          onTouched: _leaveMessageBox,
                                           conversation: chat,
                                           topInset: _chatTop,
                                           question: _questionWatcher?.view,
+                                          needsYou: needsYou,
                                           onAnswer: (view, number) =>
                                               _tapAnswer(view, (
                                                 label: '',
@@ -3735,28 +4071,6 @@ class _TerminalPageState extends State<TerminalPage>
                                       child: ColoredBox(
                                         color: AppPalette.windowBg,
                                         child: sharedChatCover,
-                                      ),
-                                    ),
-                                  // A shared chat's message that did not go says why, at the chat's foot over its
-                                  // composer, in Chat's own style: the line above the mic is not drawn over a chat
-                                  // ([_flash]). One's own keeps the words in its composer, and says nothing.
-                                  if (chat != null && shared)
-                                    Positioned(
-                                      left: 0,
-                                      right: 0,
-                                      bottom: 0,
-                                      child: ListenableBuilder(
-                                        listenable: _barMessage,
-                                        builder: (context, _) {
-                                          final message = _barMessage.value;
-                                          return message == null
-                                              ? const SizedBox.shrink()
-                                              : IgnorePointer(
-                                                  child: ChatFlash(
-                                                    message.text,
-                                                  ),
-                                                );
-                                        },
                                       ),
                                     ),
                                   // The mic and Search, floating in the
@@ -3809,7 +4123,7 @@ class _TerminalPageState extends State<TerminalPage>
                           // attaches to the owner's agent.
                           else if (chat != null && shared && sharedChatWritable)
                             ListenableBuilder(
-                              listenable: chat,
+                              listenable: Listenable.merge([chat, _barMessage]),
                               // An owner's or a carrying computer from before shared chat takes no message
                               // either: nothing to type under its notice.
                               builder: (context, _) =>
@@ -3817,7 +4131,16 @@ class _TerminalPageState extends State<TerminalPage>
                                   ? const SizedBox.shrink()
                                   : ChatComposer(
                                       working: chat.working,
+                                      focusNode: _messageBox,
+                                      onTyped: () => _acts++,
+                                      // The words over it need the room ([_overSentLine]).
+                                      maxLines:
+                                          _keyboardUp &&
+                                              _barMessage.value != null
+                                          ? 2
+                                          : 6,
                                       onSend: _sendSharedChat,
+                                      agent: _composerAgent,
                                     ),
                             )
                           else if (chat != null && !shared)
@@ -3838,6 +4161,8 @@ class _TerminalPageState extends State<TerminalPage>
                                 final blocked = signInNow();
                                 final composer = ChatComposer(
                                   working: chat.working,
+                                  focusNode: _messageBox,
+                                  onTyped: () => _acts++,
                                   enabled: !blocked,
                                   // The words over it need the room ([_overSentLine]).
                                   maxLines: _keyboardUp && _sentLine != null
@@ -3877,9 +4202,15 @@ class _TerminalPageState extends State<TerminalPage>
                                   // The phone's own voice input, as the terminal's mic.
                                   mic: session == null || blocked
                                       ? null
-                                      : ChatMicButton(
-                                          voice: widget.voice,
-                                          session: session,
+                                      : Listener(
+                                          onPointerUp: (_) => _atMic = (
+                                            acts: _acts,
+                                            asked: _questionWatcher?.view,
+                                          ),
+                                          child: ChatMicButton(
+                                            voice: widget.voice,
+                                            session: session,
+                                          ),
                                         ),
                                   commands: () => widget.notifier.agentCommands(
                                     widget.machineId,
@@ -3887,11 +4218,7 @@ class _TerminalPageState extends State<TerminalPage>
                                   ),
                                   sheetCommands:
                                       _sheetCommands[agent?.engine] ?? const {},
-                                  agent: (
-                                    sent: widget.notifier.sentMessages,
-                                    machineId: widget.machineId,
-                                    agentId: widget.agentId,
-                                  ),
+                                  agent: _composerAgent,
                                 );
                                 return Column(
                                   mainAxisSize: MainAxisSize.min,
@@ -5892,6 +6219,7 @@ typedef _Anchor = ({int height, int last});
 class _AnchoredTerminal extends StatefulWidget {
   const _AnchoredTerminal({
     required this.terminal,
+    required this.covered,
     required this.enabled,
     required this.reading,
     required this.clearBottom,
@@ -5899,6 +6227,9 @@ class _AnchoredTerminal extends StatefulWidget {
   });
 
   final Terminal? terminal;
+
+  /// Chat stands over it: it holds no focus, so nothing typed reaches it unseen.
+  final bool covered;
   final bool enabled;
 
   /// Non-null while the history is read back: the terminal is where it is drawn, then.
@@ -6050,7 +6381,7 @@ class _AnchoredTerminalState extends State<_AnchoredTerminal> {
         curve: const Cubic(0.2, 0, 0, 1),
         builder: (context, dy, child) =>
             Transform.translate(offset: Offset(0, dy), child: child),
-        child: widget.child,
+        child: ExcludeFocus(excluding: widget.covered, child: widget.child),
       );
     },
   );

@@ -240,7 +240,8 @@ describe('through the bridge', () => {
     vault = new Store(join(home, 'connections'))
     vault.save('gmail', tokenFrom({ access_token: 'ya29.secret', rest_entry: GMAIL, transport: 'rest' }))
     key = bridgeKey(vault)
-    const bridge = createBridge(vault, { key: () => String(vault.file('bridge.json').key) })
+    // Who is calling answers at once: the real lookup is lsof, which on a busy Mac passes its limit (#6138).
+    const bridge = createBridge(vault, { key: () => String(vault.file('bridge.json').key), peerAccount: async () => true })
     await new Promise<void>(resolve => bridge.listen(0, '127.0.0.1', resolve))
     port = (bridge.address() as { port: number }).port
     closers.push(() => { bridge.close(); bridge.closeAllConnections() })

@@ -3,7 +3,10 @@
 // - Claude Code runs its SessionStart hooks as it starts, each a program with its arguments and no shell, and keeps a record
 //   of its process, which says there when it started as a FILETIME (2.1.332);
 // - Codex runs its own through PowerShell: with its first prompt when it resumes, as the real one does. It names its
-//   transcript by the real path of a CODEX_HOME it was given, however that was typed (codex-rs/utils/home-dir).
+//   transcript by the real path of a CODEX_HOME it was given, however that was typed (codex-rs/utils/home-dir), and a
+//   resumed one by `\\?\` and the rollout's own long real path, even with no link: through an added account's
+//   `sessions` junction, System default's (codex-cli 0.177.4 on Windows 11 ARM64, measured 2026-12-24, #6088's Windows
+//   table; on macOS with no prefix, fakeEngine.mjs `codexRealRollout`). Harness takes that path in its plain form (#6111).
 // Its transcript is known by the folder it works in, so two agents never share one.
 import { execFile, spawn } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -55,7 +58,7 @@ function codex(home) {
   once(() => transcriptIn(join(home, 'sessions', '2026', '10', '03'), (path) => readFileSync(path, 'utf8').includes(JSON.stringify(cwd))), (transcript) => {
     const { size } = statSync(transcript)
     once(() => !resumes || statSync(transcript).size > size, () => {
-      sessionStarts(join(home, 'hooks.json'), transcript, resumes, ({ command }) => ['powershell.exe', ['-NoProfile', '-Command', command]])
+      sessionStarts(join(home, 'hooks.json'), resumes ? `\\\\?\\${realpathSync.native(transcript)}` : transcript, resumes, ({ command }) => ['powershell.exe', ['-NoProfile', '-Command', command]])
     })
   })
 }

@@ -57,8 +57,9 @@ export class AccountsDaemon {
   }
 
   /** Nobody is signed in to either System default. [signedIn]: the daemon is signed in to Harness, the fake backend, as that
-   *  machine, where its account's experiments are (the automatic switch's `switch_accounts`). */
-  static async start(signedIn?: { backend: FakeBackend; machine: FakeMachine }): Promise<AccountsDaemon> {
+   *  machine, where its account's experiments are (the automatic switch's `switch_accounts`). [before]: what is put in before
+   *  it starts. */
+  static async start(signedIn?: { backend: FakeBackend; machine: FakeMachine }, before?: (d: IsolatedDaemon) => void): Promise<AccountsDaemon> {
     const env = signedIn ? { BACKEND_WS_URL: signedIn.backend.wsUrl, WEB_URL: signedIn.backend.httpUrl, ADAPTER_COMPUTER_ID: signedIn.machine.computerId } : {}
     const d = await IsolatedDaemon.create({ submissionGate: true, env })
     // Where System default really keeps Claude Code's conversations: an account's folder has them in it.
@@ -72,6 +73,7 @@ export class AccountsDaemon {
           machineId: machine.machineId, expiresAt: Date.now() + 30 * 24 * 3600_000, updatedAt: Date.now(), signInEpoch: 'e2e',
         }), { mode: 0o600 })
       }
+      before?.(d)
       await d.start()
       if (signedIn) await until('signed in to the fake backend', () => signedIn.backend.nodeUp(signedIn.machine.machineId) || null, 60_000, 250)
       return await AccountsDaemon.over(d, signedIn?.machine.machineId)
@@ -200,6 +202,7 @@ export class AccountsDaemon {
       if (answer.error && !answer.retryable) throw new Error(`${type}: ${JSON.stringify(answer)}`)
       return answer
     }
+    const deleted = new Set<string>()
     for (const { id, sessionId, createdAt } of await this.agents()) {
       const agent = { agentId: id, sessionId, createdAt: Date.parse(createdAt) }
       // One whose conversation was another a moment ago is not deleted before the core is sure of it.
@@ -207,10 +210,18 @@ export class AccountsDaemon {
         const { reviewId } = await done('agent_purge', { ...agent, mode: 'inspect' })
         return reviewId && !(await done('agent_purge', { ...agent, mode: 'delete', reviewId })).retryable
       }, 60_000, 250)
+      deleted.add(id)
     }
     for (const account of this.accounts.splice(0)) {
       if (account.home !== null) {
-        await done('accounts_remove', { id: account.id })
+        // An agent's switch ends a moment after the agent is deleted, and holds the account it goes to until then (#6122). Any
+        // other refusal is thrown outside the wait, which would ask again after a throw.
+        const answer = await until(`no switch of a deleted agent to go to ${account.id}`, async () => {
+          const said = await this.client.request('accounts_remove', { id: account.id }, 90_000)
+          if (said.error === 'IN_USE' && said.agents?.length && said.agents.every((id: string) => deleted.has(id))) throw new Error(JSON.stringify(said))
+          return said
+        }, 60_000)
+        if (answer.error) throw new Error(`accounts_remove: ${JSON.stringify(answer)}`)
         continue
       }
       rmSync(join(account.settings, 'fake-account.json'))

@@ -4,7 +4,7 @@ import type { TerminalBackend } from './terminalBackend.js'
 import { prepareTerminalBackends, TerminalBackendCoordinator, terminalLogicalKey } from './terminalBackendCoordinator.js'
 import { TMUX_KEYS } from './terminalKeys.js'
 import { terminalRouteKey } from './terminalRuntime.js'
-import { TERMINAL_LEASE_REFUSED, type TerminalPaneRead, type TerminalRuntimeRef, type TerminalStreamHandle, type TerminalStreamSink } from './terminalTypes.js'
+import { TERMINAL_LEASE_REFUSED, type SubmitOptions, type TerminalPaneRead, type TerminalRuntimeRef, type TerminalStreamHandle, type TerminalStreamSink } from './terminalTypes.js'
 
 const tmux: TerminalRuntimeRef = { backend: 'tmux', paneId: '%1' }
 const second: TerminalRuntimeRef = { backend: 'tmux', paneId: '%2' }
@@ -317,6 +317,17 @@ describe('TerminalBackendCoordinator', () => {
     expect(await coordinator.submitTextForLease(current, acquired.value, 'hello', { allowed: () => allowed }))
       .toMatchObject({ state: 'failed', dispatch: 'not_started', reason: 'terminal control revoked' })
     expect(submit).not.toHaveBeenCalled()
+  })
+
+  it('a pane that turned the text away has none of it: told as waiting again, for the next one', async () => {
+    const steps: string[] = [], submit = vi.fn(async (runtime: TerminalRuntimeRef, _text: string, options?: SubmitOptions) => {
+      options!.at!('pasting')
+      return runtime.paneId === '%1' ? { state: 'failed' as const, dispatch: 'rejected' as const, reason: 'gone' } : { state: 'succeeded' as const, dispatch: 'executed' as const }
+    })
+    const coordinator = new TerminalBackendCoordinator([backend('tmux:default', submit)], ['tmux']), current = session(), acquired = await coordinator.acquireLease(current)
+    if (acquired.state !== 'succeeded') throw new Error('no lease')
+    expect(await coordinator.submitTextForLease(current, acquired.value, 'hello', { at: (step) => { steps.push(step) } })).toMatchObject({ state: 'succeeded' })
+    expect(steps).toEqual(['pasting', 'waiting', 'pasting'])
   })
 
   it('hands the check before the Enter to the backend, on every way a text is submitted', async () => {

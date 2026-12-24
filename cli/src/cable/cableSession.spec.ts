@@ -19,6 +19,7 @@ import { CableSession, echoesCodeMoves, fitDrawer, SHOWN_ONLY_PREFIX, SWIPE_REST
 import { DeviceLine } from './deviceLine.js'
 import { DialLog } from './dialLog.js'
 import { noticeSummary } from './dialText.js'
+import { dialCommandCard } from './dialCommand.js'
 import { quotaLine } from './quotaStop.js'
 import type { Transcription } from './voiceSegments.js'
 import type { MenuOpt } from './limitMenu.js'
@@ -212,6 +213,137 @@ const NEXT_TICKS = { timeout: 5_000 }
 
 /** The dial each send names, told later what came of words held for a busy agent outside a pane (#5177). */
 const TELL = expect.objectContaining({ device: expect.stringMatching(/^dial-\d+$/), say: expect.any(Function) })
+
+/** A port that takes each write only when told to, and closes over one it has not taken, as the serial link does
+ *  (serial.ts: `close` destroys the stream, and what was not written yet goes with it). */
+class HeldPort extends LoopbackPort {
+  held = false
+  /** The writes taken and the close, in order. */
+  readonly events: string[] = []
+  private readonly waiting: Array<{ take: () => void; drop: () => void }> = []
+
+  override async write(bytes: Uint8Array): Promise<void> {
+    if (this.held) await new Promise<void>((resolve, reject) => {
+      this.waiting.push({ take: resolve, drop: () => reject(new Error('port closed')) })
+    })
+    await super.write(bytes)
+    this.events.push('written')
+  }
+
+  override async close(why?: string): Promise<void> {
+    this.events.push('closed')
+    for (const { drop } of this.waiting.splice(0)) drop()
+    // The serial link's order: each write fails before the close is told.
+    await new Promise((resolve) => setImmediate(resolve))
+    await super.close(why)
+  }
+
+  /** The dial takes the oldest write waiting. */
+  take(): void { this.waiting.shift()!.take() }
+}
+
+// What the core said of the dial's last words is written as the devices stop (#6058), and the serial link drops a write
+// it has not finished when it closes.
+describe('cable session stopping', () => {
+  /** A session on a HeldPort, open and idle, on a clock the spec moves. */
+  const idle = async () => {
+    let port: HeldPort | undefined
+    const session = new CableSession(makeHost(), tmpLog(), async (onData, onClosed) => (port = new HeldPort(onData, onClosed)))
+    session.start()
+    await vi.waitFor(() => expect(port).toBeDefined())
+    await settle()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    port!.events.length = 0
+    return { session, port: port! }
+  }
+  const due = () => new Promise((resolve) => setImmediate(resolve))
+
+  it('stop: a line being written goes out before the port closes', async () => {
+    const { session, port } = await idle()
+    port.held = true
+    // Two at once: the port takes them in order, so the last one's end is both of theirs.
+    const lines = [session.toast({ kind: 'answer_here' }), session.toast({ kind: 'fork_gone' })]
+    const stopping = session.stop()
+    await due()
+    expect(port.events).toEqual([])
+    port.take()
+    await due()
+    expect(port.events).toEqual(['written'])
+    port.take()
+    await Promise.all([stopping, ...lines])
+    expect(port.events).toEqual(['written', 'written', 'closed'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('stop: a line behind one taken before the stop goes out too', async () => {
+    const { session, port } = await idle()
+    port.held = true
+    const lines = [session.toast({ kind: 'answer_here' }), session.toast({ kind: 'fork_gone' })]
+    port.take()
+    await lines[0]
+    const stopping = session.stop()
+    await due()
+    expect(port.events).toEqual(['written'])
+    port.take()
+    await Promise.all([stopping, ...lines])
+    expect(port.events).toEqual(['written', 'written', 'closed'])
+  })
+
+  it('stop: a port that takes nothing is closed after LAST_WRITE_MS', async () => {
+    const { session, port } = await idle()
+    port.held = true
+    const line = session.toast({ kind: 'answer_here' })
+    const stopping = session.stop()
+    await vi.advanceTimersByTimeAsync(99)
+    expect(port.events).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    await due()
+    expect(port.events[0]).toBe('closed')
+    await Promise.all([stopping, line])
+    expect(port.events).not.toContain('written')
+  })
+
+  // As a firmware image's slices do: each is taken in time, and the next is always there.
+  it('stop: a port that always has a next write is closed after LAST_WRITE_MS, from the stop and not from each write', async () => {
+    const { session, port } = await idle()
+    port.held = true
+    const sending = (async () => { while (!port.events.includes('closed')) await session.toast({ kind: 'answer_here' }) })()
+    const stopping = session.stop()
+    for (let taken = 1; taken <= 9; taken++) {
+      await vi.advanceTimersByTimeAsync(10)
+      port.take()
+      await due()
+      expect(port.events).toEqual(Array(taken).fill('written'))
+    }
+    await vi.advanceTimersByTimeAsync(10)
+    await due()
+    expect(port.events.at(-1)).toBe('closed')
+    await Promise.all([stopping, sending])
+  }, 5_000)
+
+  it('stop: a write that fails meanwhile ends the wait', async () => {
+    const { session, port } = await idle()
+    port.held = true
+    const line = session.toast({ kind: 'answer_here' })
+    const stopping = session.stop()
+    await due()
+    expect(port.events).toEqual([])
+    // Pulled out: the write fails with the port.
+    await port.close('unplugged')
+    await Promise.all([stopping, line])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('stop: closes at once with nothing being written', async () => {
+    const { session, port } = await idle()
+    await session.toast({ kind: 'answer_here' })
+    const stopping = session.stop()
+    expect(vi.getTimerCount()).toBe(0)
+    expect(port.events).toEqual(['written', 'closed'])
+    await stopping
+  })
+})
 
 describe('cable session', () => {
   const companionSettings = {
@@ -552,6 +684,101 @@ describe('cable session', () => {
         expect(answerReviewed).toHaveBeenCalledWith(expect.objectContaining({
           answers: { 'Ship \ud83d it?': '\ud83dyes' }, selections: { 'Ship \ud83d it?': ['\ud83dyes'] } }))
       } finally { await session.stop() }
+    })
+    // #6063: a command too long for the dial reads `(in the app)` on its yes rows (cableHost.ts cableQuestionFor).
+    describe('a command card too long for the dial', () => {
+      const card = [{ key: 'Approve Bash command: x', q: 'Allow: x…', options: ['Yes (in the app)', 'No'], multi: false }]
+
+      it('refuses its yes, picked, and takes its No', async () => {
+        const { session, port, host } = await asked(card)
+        try {
+          port.say({ t: 'answer', agentId: 'a1', requestId: 'q1', answers: { [card[0].key]: 'Yes (in the app)' } })
+          await vi.waitFor(() => expect(port.types()).toContain('toast'))
+          expect(host.answer).not.toHaveBeenCalled()
+          port.say({ t: 'answer', agentId: 'a1', requestId: 'q1', answers: { [card[0].key]: 'No' } })
+          await vi.waitFor(() => expect(host.answer).toHaveBeenCalledWith('a1', 'q1', { [card[0].key]: 'No' }))
+        } finally { await session.stop() }
+      })
+
+      it('reviewed: refuses its yes before anything is sent, and takes its No', async () => {
+        const answerReviewed = vi.fn<NonNullable<CableHost['answerReviewed']>>(async () => ({ ok: true }))
+        const { session, port } = await asked(card, { answerReviewed })
+        try {
+          port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
+          await vi.waitFor(() => expect(port.types()).toContain('question.state'))
+          const { token } = port.sent.find((m) => m.t === 'question.state')!
+          port.say({ t: 'answer.reviewed', agentId: 'a1', requestId: 'send-1', token, choices: [1] })
+          await vi.waitFor(() => expect(port.types()).toContain('answer.receipt'))
+          expect(port.sent.find((m) => m.t === 'answer.receipt')).toMatchObject({ ok: false })
+          expect(answerReviewed).not.toHaveBeenCalled()
+          port.say({ t: 'answer.reviewed', agentId: 'a1', requestId: 'send-2', token, choices: [2] })
+          await vi.waitFor(() => expect(answerReviewed).toHaveBeenCalledWith(expect.objectContaining({ selections: { [card[0].key]: ['No'] } })))
+        } finally { await session.stop() }
+      })
+
+      // The drawer row of the same question is in the core's words (the Desktop's line): the ring's are too, or a question
+      // read on the dial would come back unread.
+      it('rings in the core\'s words, not the dial\'s card', async () => {
+        const command = `echo ${'x'.repeat(300)}`, line = `Approve Bash command: ${command}`
+        const dial = dialCommandCard('a1', 'q1', [{ key: line, q: line, options: ['Yes', 'No'], multi: false }],
+          { dialog: 'Bash command', resolution: 'desktop', command, whole: true })
+        const { session, port } = await asked(dial)
+        try {
+          await vi.waitFor(() => expect(port.types()).toContain('question'))
+          expect(port.sent.find((m) => m.t === 'question')!.questions).toEqual([{ key: '', q: noticeSummary(line), options: [] }])
+        } finally { await session.stop() }
+      })
+    })
+
+    // #6066: a round dial that says `questionLong` keeps 1,000 bytes of a question's words and scrolls them, the answers
+    // after their end. It reads a command of up to there whole and says yes to it; a dial that does not say it reads the
+    // card #6063 cut, whose yes is the app's.
+    describe('a command of up to 1,000 bytes', () => {
+      const command = `git commit -m '${'é世🙂x'.repeat(88)}'`, line = `Approve Bash command: ${command}`
+      const core = [{ key: line, q: line, options: ['Yes', 'No'], multi: false }]
+      async function read(hello: Record<string, unknown>) {
+        const answerReviewed = vi.fn<NonNullable<CableHost['answerReviewed']>>(async () => ({ ok: true }))
+        const c = await connect(makeHost({ answerReviewed }))
+        c.port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...hello })
+        await vi.waitFor(() => expect(c.port.types()).toContain('agents.end'))
+        await c.session.question('a1', 'q1', dialCommandCard('a1', 'q1', core, { dialog: 'Bash command', resolution: 'desktop', command, whole: true }))
+        c.port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
+        await vi.waitFor(() => expect(c.port.types()).toContain('question.state'))
+        const state = c.port.sent.find((m) => m.t === 'question.state')!
+        return { ...c, answerReviewed, state, asked: (state.questions as Array<{ key: string; q: string; options: string[] }>)[0] }
+      }
+
+      it('is read whole by a dial that says questionLong, and its yes is taken', async () => {
+        const { session, port, answerReviewed, state, asked } = await read({ questionLong: 'v1' })
+        try {
+          expect(asked.q).toBe(`Allow: ${command}`)
+          expect(asked.options).toEqual(['Yes', 'No'])
+          port.say({ t: 'answer.reviewed', agentId: 'a1', requestId: 'send-1', token: state.token, choices: [1] })
+          await vi.waitFor(() => expect(answerReviewed).toHaveBeenCalledWith(expect.objectContaining({ selections: { [asked.key]: ['Yes'] } })))
+          expect(port.sent.find((m) => m.t === 'answer.receipt')).toMatchObject({ ok: true })
+        } finally { await session.stop() }
+      })
+
+      it('is cut for a dial that does not say it, and its yes stays the app\'s', async () => {
+        const { session, port, answerReviewed, state, asked } = await read({})
+        try {
+          expect(Buffer.byteLength(asked.q)).toBeLessThanOrEqual(255)
+          expect(asked.options).toEqual(['Yes (in the app)', 'No'])
+          port.say({ t: 'answer.reviewed', agentId: 'a1', requestId: 'send-1', token: state.token, choices: [1] })
+          await vi.waitFor(() => expect(port.types()).toContain('answer.receipt'))
+          expect(port.sent.find((m) => m.t === 'answer.receipt')).toMatchObject({ ok: false })
+          expect(answerReviewed).not.toHaveBeenCalled()
+        } finally { await session.stop() }
+      })
+
+      it('rings in the core\'s words on both', async () => {
+        for (const hello of [{ questionLong: 'v1' }, {}]) {
+          const { session, port } = await read(hello)
+          try {
+            expect(port.sent.find((m) => m.t === 'question')!.questions).toEqual([{ key: '', q: noticeSummary(line), options: [] }])
+          } finally { await session.stop() }
+        }
+      })
     })
   })
 
@@ -4951,6 +5178,26 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
           expect(other).not.toHaveBeenCalled()
         }
       })
+
+    // The rows go out first, then the answer: the port closed between the two (#6058).
+    it('that reach their agent as the session stops: the rows and the answer both go out before the port closes', async () => {
+      const reached = held<void>()
+      const { host, state } = desk({ sendReply: async () => { await reached.value; state.rows = []; return { ok: true } } })
+      const { session, port, press, order } = await dial(host)
+      const uploadId = press()
+      port.say({ t: 'voice.end', uploadId })
+      await settled()
+      order.length = 0
+      const turn = () => new Promise((resolve) => setImmediate(resolve))
+      // A dial takes a frame in its own time, never within the turn that wrote it.
+      const { write, close } = port
+      port.write = async (bytes) => { await turn(); await write(bytes) }
+      port.close = async (why) => { order.push('closed'); await close.call(port, why) }
+      reached.give()
+      await turn()
+      await session.stop()
+      expect(order).toEqual(['needs', 'voice.transcript', 'closed'])
+    })
 
     // #5343, D5: a quota stop's row is a pane row of its own id, and its Reply is pinned as a card's.
     it('a press on a quota row pins it by its id', async () => {

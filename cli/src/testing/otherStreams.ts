@@ -6,7 +6,7 @@ export function noOtherStreams(): OtherStreams {
     unavailable: () => {},
     locateStore: async () => ({ store: null }),
     open: async () => null, get: () => undefined, has: () => false, follows: () => false, close: async () => [], closeIf: async () => false, drain: async () => {}, drainAll: async () => {},
-    tail: async () => {}, openTurn: async () => [], task: () => {}, paneRead: () => false, paneDue: () => true, release: () => {},
+    tail: async () => {}, openTurn: async () => [], task: () => {}, paneRead: () => false, paneDue: () => true, release: () => {}, waiting: async () => null,
     forget: () => {}, connected: () => {}, disconnected: () => {}, stop: () => {},
   }
 }

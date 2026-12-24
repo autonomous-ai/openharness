@@ -1,0 +1,317 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/chat/chat_composer.dart';
+import 'package:harness_mobile/chat/chat_transcript.dart';
+import 'package:harness_mobile/chat/chat_view.dart';
+import 'package:harness_mobile/shared/theme/app_theme.dart';
+import 'package:harness_mobile/shared/theme/color_palette.dart';
+import 'package:harness_mobile/state/sent_messages.dart';
+import 'package:harness_mobile/terminal/question_pane.dart';
+
+import '../phone_edge/edge_fixture.dart';
+
+/// The agent of a composer that stands alone.
+ComposerAgent composerAgent() => (
+  sent: SentMessages(
+    answers: (_) => false,
+    asking: (_, _) => false,
+    readEnd: (_, _) async => null,
+  ),
+  machineId: 'm',
+  agentId: 'a',
+);
+
+Map<String, dynamic> chatEvent(String type, Map<String, dynamic> payload) => {
+  'type': type,
+  'payload': payload,
+};
+
+Map<String, dynamic> answer(String text) =>
+    chatEvent('text_delta', {'content': text});
+
+/// [count] rows named after [name], as a real conversation has them: requests, tools, and answers in Markdown from a
+/// line to a screen. No answer follows another, which would be a piece of the one before it. Every line of text is its
+/// own, so its place on the glass can be told.
+List<Map<String, dynamic>> chatRows(int count, [String name = 'r']) => [
+  for (var i = 0; i < count; i++)
+    switch (i % 6) {
+      0 => chatEvent('user_message', {
+        'content': '$name$i asks for the next one',
+      }),
+      1 => answer('$name$i is done.'),
+      2 || 4 => chatEvent('tool_start', {
+        'id': '$name$i',
+        'tool': 'Bash',
+        'input': {'command': '$name$i make'},
+      }),
+      3 => answer(
+        '## $name$i heading\n\n${paragraphs('$name$i', 1 + i % 7)}\n\n'
+        '- $name$i one\n- $name$i two\n\n```\n$name$i code\n```',
+      ),
+      _ => answer(paragraphs('$name$i', 2)),
+    },
+];
+
+/// [count] tools run, a line each, named after [name].
+List<Map<String, dynamic>> toolRows(int count, String name) => [
+  for (var i = 0; i < count; i++)
+    chatEvent('tool_start', {
+      'id': '$name$i',
+      'tool': 'Read',
+      'input': {'command': '$name$i make'},
+    }),
+];
+
+/// [count] paragraphs of a line to several, each named after [name].
+String paragraphs(String name, int count) => [
+  for (var i = 0; i < count; i++)
+    '$name.$i ${'the header keeps its height on a small phone ' * (1 + i % 3)}',
+].join('\n\n');
+
+QuestionPaneView questionOf(
+  String text, [
+  List<String> answers = yesNo,
+  bool whole = true,
+  bool command = false,
+]) => QuestionPaneView(
+  question: text,
+  rows: [
+    for (final (i, answer) in answers.indexed)
+      QuestionPaneRow(number: '${i + 1}', label: answer, checked: false),
+  ],
+  multi: false,
+  enterSubmits: false,
+  partial: false,
+  whole: whole,
+  command: command,
+);
+
+const yesNo = ['Yes', 'No'];
+
+/// The app's look, light or dark: its palette too, which the chat's grounds come from.
+void setLook(Brightness brightness) {
+  setBrightness(brightness);
+  final before = AppTheme.palette.value;
+  AppTheme.palette.value = brightness == Brightness.light
+      ? HarnessPalette.paper
+      : HarnessPalette.graphite;
+  addTearDown(() => AppTheme.palette.value = before);
+}
+
+/// The first iPhone SE, the smallest phone there is.
+const Phone smallestPhone = (
+  size: Size(320, 568),
+  top: 20,
+  bottom: 0,
+  keyboard: 253,
+);
+
+const phoneSystems = TargetPlatformVariant({
+  TargetPlatform.iOS,
+  TargetPlatform.android,
+});
+
+/// Room under the title, as the page gives it.
+const titleRoom = 72.0;
+
+/// The chat over a message box, in the frame the phone's pages stand in.
+class ChatPage extends StatefulWidget {
+  const ChatPage(
+    this.conversation, {
+    super.key,
+    this.question,
+    this.readOnly = false,
+  });
+
+  final ChatConversation conversation;
+  final QuestionPaneView? question;
+  final bool readOnly;
+
+  @override
+  State<ChatPage> createState() => ChatPageState();
+}
+
+class ChatPageState extends State<ChatPage> {
+  late QuestionPaneView? question = widget.question;
+  double box = 80;
+  String? line;
+  final List<String> pressed = [];
+  int inTerminal = 0;
+
+  void change(VoidCallback change) => setState(change);
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(
+      top: false,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: ChatTranscriptView(
+              conversation: widget.conversation,
+              topInset: titleRoom,
+              question: question,
+              questionReadOnly: widget.readOnly,
+              onAnswer: (_, number) => pressed.add(number),
+              onAnswerInTerminal: () => inTerminal++,
+            ),
+          ),
+          if (line case final line?) ChatFlash(line),
+          SizedBox(key: const ValueKey('box'), height: box),
+        ],
+      ),
+    ),
+  );
+}
+
+/// A chat as it stands on the phone's glass, whatever page it is in.
+class ChatGlass {
+  ChatGlass(this.tester);
+
+  final WidgetTester tester;
+  final list = find.byWidgetPredicate(
+    (widget) => widget is ScrollView && widget.reverse,
+  );
+
+  /// The scroll position, only to get somewhere: what is held is measured on the glass.
+  ScrollPosition get position => tester
+      .state<ScrollableState>(
+        find.descendant(of: list, matching: find.byType(Scrollable)).first,
+      )
+      .position;
+  double get offset => position.pixels;
+
+  /// On its way by a flick or a scroll. A frame asked for says nothing of it: a tool that runs spins in every one.
+  bool get moves => position.isScrollingNotifier.value;
+  double get end => tester.getRect(list).bottom;
+
+  /// Each line's top on the glass, by its words: those a reader sees. One only kept alive has no place.
+  Map<String, double> get lines => {
+    for (final element in find.byType(EditableText).evaluate())
+      if (element.widget case final EditableText line)
+        if (_topOf(element) case final top when !top.isNaN)
+          line.controller.text: top,
+    for (final element
+        in find.descendant(of: list, matching: find.byType(Text)).evaluate())
+      if (element.widget case Text(:final data?))
+        if (data.contains(' make')) data: _topOf(element),
+  };
+
+  double _topOf(Element line) =>
+      (line.renderObject! as RenderBox).localToGlobal(Offset.zero).dy;
+
+  /// Those of [lines] that are in sight, none of them under the list's edges.
+  Map<String, double> get inSight {
+    final glass = tester.getRect(list);
+    return lines
+      ..removeWhere((_, top) => top < glass.top || top > glass.bottom - 1);
+  }
+
+  /// Every line of [was] between the list's top and [bottom] stands [by] from where it stood.
+  void still(Map<String, double> was, {double by = 0, double? bottom}) {
+    final now = lines, first = tester.getRect(list).top;
+    var seen = 0;
+    for (final MapEntry(key: line, value: top) in was.entries) {
+      final to = top + by;
+      if (to < first || to > (bottom ?? end) - 1) continue;
+      expect(now[line], isNotNull, reason: '"$line" is still on the screen');
+      expect(now[line]!, moreOrLessEquals(to, epsilon: .01), reason: line);
+      seen++;
+    }
+    expect(seen, greaterThan(0), reason: 'a line of the chat is on the screen');
+  }
+
+  /// A finger takes the conversation [points] up, towards what was said before.
+  Future<void> up(double points) async {
+    while (offset < points) {
+      final before = offset;
+      // A drag's first points only say that it is one.
+      await tester.drag(
+        list,
+        Offset(0, (points - offset).clamp(1, 400) + kDragSlopDefault),
+      );
+      await tester.pump();
+      if (offset == before) break;
+    }
+    await frames(tester);
+    expect(offset, greaterThanOrEqualTo(points - 1));
+  }
+
+  Future<void> down() async {
+    for (var i = 0; offset > 0 && i < 100; i++) {
+      await tester.drag(list, const Offset(0, -400));
+      await tester.pump();
+    }
+    await frames(tester, count: 8);
+  }
+
+  /// The keyboard's step at [inset]: the engine gives the home indicator's room up to it.
+  Future<void> keyboard(double inset, {double indicator = 34}) async {
+    tester.view.viewInsets = FakeViewPadding(bottom: inset * 3);
+    tester.view.padding = FakeViewPadding(
+      top: tester.view.viewPadding.top,
+      bottom: (indicator - inset).clamp(0, indicator) * 3,
+    );
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+}
+
+class OpenChat extends ChatGlass {
+  OpenChat(super.tester, this.conversation);
+
+  final ChatConversation conversation;
+
+  ChatPageState get page => tester.state(find.byType(ChatPage));
+
+  /// [events] come live, at once.
+  void hear(List<Map<String, dynamic>> events) {
+    for (final event in events) {
+      conversation.ingest(
+        event['type'] as String,
+        event['payload'] as Map<String, dynamic>,
+      );
+    }
+  }
+
+  Future<void> close() => tester.pumpWidget(const SizedBox());
+}
+
+final toEnd = find.bySemanticsLabel('Jump to latest');
+
+/// A chat of [rows] rows, or of [events], open on the phone.
+Future<OpenChat> openChat(
+  WidgetTester tester, {
+  int rows = 200,
+  List<Map<String, dynamic>>? events,
+  List<Map<String, dynamic>> older = const [],
+  bool streamsText = false,
+  QuestionPaneView? question,
+  bool readOnly = false,
+  Phone phone = largePhone,
+  double textScale = 1,
+  Brightness brightness = Brightness.dark,
+}) async {
+  setPhone(tester, phone);
+  final newest = events ?? chatRows(rows);
+  final conversation = ChatConversation(
+    read: (before) async => before == null
+        ? (
+            events: newest,
+            hasMore: older.isNotEmpty,
+            oldestCursor: older.isEmpty ? null : 'older',
+          )
+        : (events: older, hasMore: false, oldestCursor: null),
+    streamsText: streamsText,
+  );
+  await conversation.open();
+  await tester.pumpWidget(
+    phoneApp(
+      ChatPage(conversation, question: question, readOnly: readOnly),
+      textScale: textScale,
+      brightness: brightness,
+    ),
+  );
+  await frames(tester);
+  return OpenChat(tester, conversation);
+}

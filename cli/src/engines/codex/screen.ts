@@ -16,7 +16,7 @@ import { policy } from './submissionPolicy.js'
 // Codex's usage upsell ends in a footer the kit reads as a question's, but its rows buy credits or upgrade, never a
 // dial's to pick: it is no question, and a message is still held under it (#5653).
 export function questionPane(capture: string): PaneView {
-  const found = locateQuestionPane(capture)
+  const found = locateQuestionPane(capture, 'codex')
   if (!found || isQueuedView(capture) || composerState(capture.split('\n').slice(found.at + 1).join('\n')) !== 'absent') return null
   if (isUpsell(paneLines(capture))) return null
   const view = withCodexLabels(found.view)

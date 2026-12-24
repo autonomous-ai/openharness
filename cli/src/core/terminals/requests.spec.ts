@@ -14,7 +14,7 @@ const agents = new Map([
 function setup(over: Partial<TerminalRequestDeps> = {}) {
   const deps: TerminalRequestDeps = {
     resolve: vi.fn((id: string) => agents.get(id)),
-    paneInfo: vi.fn(async () => ({ command: 'zsh', path: '/work/app', pid: 4242, tty: '/dev/ttys004' })),
+    paneInfo: vi.fn(async () => ({ command: 'zsh', path: '/work/app', pid: 4242, tty: '/dev/ttys004', rows: 24 })),
     applyTheme: vi.fn(),
     ...over,
   }
@@ -31,10 +31,10 @@ describe('terminal_info', () => {
     ask({ agentId: 'a1' })
     expect(deps.paneInfo).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%7' })
     expect(replies).toEqual([])
-    answer({ command: 'node', path: '/work/app', pid: 4242, tty: '/dev/ttys004' })
+    answer({ command: 'node', path: '/work/app', pid: 4242, tty: '/dev/ttys004', rows: 24 })
     await vi.waitFor(() => expect(replies).toHaveLength(1))
-    expect(replies[0]).toStrictEqual({ command: 'node', path: '/work/app', pid: 4242, tty: '/dev/ttys004' })
-    expect(Object.keys(replies[0])).toEqual(['command', 'path', 'pid', 'tty'])
+    expect(replies[0]).toStrictEqual({ command: 'node', path: '/work/app', pid: 4242, tty: '/dev/ttys004', rows: 24 })
+    expect(Object.keys(replies[0])).toEqual(['command', 'path', 'pid', 'tty', 'rows'])
   })
 
   it('asks a ptyhost row\'s own pane, never a tmux pane of the same id', async () => {

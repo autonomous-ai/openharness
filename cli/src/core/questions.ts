@@ -133,7 +133,9 @@ export function createQuestions({
         // recaps keep to hold back the turn's own "done").
         payload: { requestId, questions: shaped, notification: { id: requestId, kind: 'needsYou' },
           // Robot clients need to distinguish a permission notice from an answerable question.
-          ...(detail?.permission ? { permission: { dialog: detail.dialog, resolution: 'desktop' } } : {}),
+          ...(detail?.permission ? { permission: { dialog: detail.dialog, resolution: 'desktop',
+            // A command's card (#6063): the command, masked as the card is, and whether the card is sure it is whole.
+            ...(detail.command !== undefined ? { command: detail.command, whole: detail.whole === true } : {}) } } : {}),
           // Clients answer it as any question; the dial rings once for the agent's row, not for each next one (#5520).
           ...(detail?.queued ? { queued: true } : {}),
         },

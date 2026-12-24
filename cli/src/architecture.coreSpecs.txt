@@ -190,6 +190,7 @@ core/guestPolicy.spec.ts
 core/handoffPublication.native.spec.ts
 core/handoffPublication.spec.ts
 core/input.spec.ts
+core/inputRandom.spec.ts
 core/inputRebound.spec.ts
 core/leftInBox.spec.ts
 core/messagesLink.spec.ts
@@ -292,7 +293,12 @@ e2e/harnessLocal.spec.ts
 engines/agy/contract.spec.ts
 engines/agy/messages.spec.ts
 engines/agy/pane.spec.ts
+engines/agy/subagentPermission.spec.ts
 engines/agy/submission.spec.ts
+engines/agy/waitingCommands.spec.ts
+engines/agy/wrappedRows.spec.ts
+engines/approvalKnown.spec.ts
+engines/approvalRules.spec.ts
 engines/claude/backgroundCommands.spec.ts
 engines/claude/cappedDraft.spec.ts
 engines/claude/dialogCaptures.spec.ts
@@ -619,6 +625,7 @@ lib/engineSignIn.real.spec.ts
 lib/engineSignIn.windows.real.spec.ts
 lib/engineSignIn.windows.spec.ts
 lib/engineStop.real.spec.ts
+lib/exactCommand.spec.ts
 lib/externalOwnerControl.spec.ts
 lib/externalProcessGeneration.spec.ts
 lib/externalResume.spec.ts
@@ -798,6 +805,7 @@ lib/registry.persistenceCost.spec.ts
 lib/registry.quarantine.spec.ts
 lib/registry.saveMerge.spec.ts
 lib/registry.spec.ts
+lib/registry.wordsInBox.spec.ts
 lib/registryAdmission.golden.spec.ts
 lib/registryLock.publish.spec.ts
 lib/registryPersistence.heldLoop.spec.ts
@@ -836,6 +844,7 @@ lib/sessionGitContext.spec.ts
 lib/sessionGitPullRequest.spec.ts
 lib/sessionInput.spec.ts
 lib/sessionInputLeft.spec.ts
+lib/sessionInputRestart.spec.ts
 lib/sessionRepair.bounds.spec.ts
 lib/sessionRepair.eager.spec.ts
 lib/sessionRepair.metadata.spec.ts

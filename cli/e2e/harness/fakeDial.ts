@@ -15,12 +15,15 @@ import { readFileSync } from 'node:fs'
 import { createServer, type Socket } from 'node:net'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { TestRunner } from 'vitest'
 import { CableDecoder, CableType, encodeCableFrame } from '../../src/cable/cableFrame.js'
+import { isUsbConsoleUser } from '../../src/cable/usbConsoleUser.js'
 import { CAROUSEL_REFRESH_MS, DialCarousel, type DialMessage } from '../../src/testing/dialCarousel.js'
 
 export type { DialMessage }
 
 const here = dirname(fileURLToPath(import.meta.url))
+const SCREEN_IS_ANOTHERS = "this computer's screen belongs to another user, and the daemon leaves a dial to them"
 
 /**
  * The firmware version it greets with: the round firmware in this repo, so the daemon treats it as a dial of today, whose
@@ -126,7 +129,14 @@ export class FakeDial {
     this.send({ t: 'settings.state', ok: true, settings: { ...settings } })
   }
 
+  /** Skips the test it is called from where the daemon would never open the dial (usbConsoleUser.ts), before it starts
+   *  anything: the test would wait for it in vain. A `beforeAll` has no test to skip, so there it throws. In CI it
+   *  always throws: skipping there would leave CI green with no dial tested. */
   static async open(options: FakeDialOptions = {}): Promise<FakeDial> {
+    if (!isUsbConsoleUser()) {
+      if (!process.env.CI) TestRunner.getCurrentTest()?.context.skip(SCREEN_IS_ANOTHERS)
+      throw new Error(SCREEN_IS_ANOTHERS)
+    }
     const bridge = spawn('python3', [join(here, 'ptyBridge.py')], { stdio: ['pipe', 'pipe', 'pipe'] })
     const path = await new Promise<string>((resolve, reject) => {
       let said = ''
