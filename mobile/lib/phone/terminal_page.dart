@@ -4291,7 +4291,9 @@ class _TerminalPageState extends State<TerminalPage>
                                   // A terminal another app holds is taken back by the send
                                   // itself ([_sendChat]), as a tap on it would be.
                                   onSend: _sendChat,
-                                  onStop: () => unawaited(_interrupt()),
+                                  onStop: chat.inTurn
+                                      ? () => unawaited(_interrupt())
+                                      : null,
                                   onAttach: session != null && !blocked
                                       ? () => _attachToChat(session, machine)
                                       : null,

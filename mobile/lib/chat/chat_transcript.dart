@@ -69,8 +69,9 @@ class ChatConversation extends ChangeNotifier {
     required this.read,
     this.streamsText = false,
     this.isWorking,
+    this.isBackground,
   }) {
-    _toldWorking = working;
+    _told = (inTurn, working);
   }
 
   /// Tells how many history events a page asks for — transcript records, not chat rows.
@@ -89,6 +90,9 @@ class ChatConversation extends ChangeNotifier {
   /// agent, whose window says it by the turn events alone.
   final bool Function(bool heard)? isWorking;
 
+  /// Whether the turn is held open for its commands alone ([ChatConversations.isBackground]).
+  final bool Function()? isBackground;
+
   final List<ChatItem> items = [];
   ChatLoad load = ChatLoad.idle;
 
@@ -99,14 +103,17 @@ class ChatConversation extends ChangeNotifier {
   String? _oldestCursor;
   bool loadingOlder = false;
 
-  /// The agent is at work: "Working…", the typing dots and Stop all go by it.
-  bool get working => isWorking?.call(_heardWorking) ?? _heardWorking;
+  /// The agent's turn is open: Stop goes by it.
+  bool get inTurn => isWorking?.call(_heardWorking) ?? _heardWorking;
+
+  /// The agent is at work in its turn: "Working…", the typing dots and the composer's spinner go by it.
+  bool get working => inTurn && !(isBackground?.call() ?? false);
 
   /// A turn heard begin has not been heard to end, with the conversation in hearing since.
   bool _heardWorking = false;
 
-  /// [working] as it was last told, or as the chat opened.
-  late bool _toldWorking;
+  /// [inTurn] and [working] as they were last told, or as the chat opened.
+  late (bool, bool) _told;
 
   /// When the turn under way began; null when its beginning was not heard.
   DateTime? workingSince;
@@ -321,12 +328,13 @@ class ChatConversation extends ChangeNotifier {
     }
   }
 
-  /// [isWorking] may answer otherwise now.
+  /// [isWorking] or [isBackground] may answer otherwise now.
   void workingChanged() {
-    if (working == _toldWorking) return;
-    _toldWorking = working;
+    final now = (inTurn, working);
+    if (now == _told) return;
+    _told = now;
     // At work on what this chat did not hear begin: how long the turn before took is not said of it.
-    if (_toldWorking && workingSince == null) lastTurn = null;
+    if (inTurn && workingSince == null) lastTurn = null;
     _changed();
   }
 
@@ -495,7 +503,11 @@ String toolInputSummary(Object? input) {
 /// The conversations open as chat, one per agent and session, at most [maxOpen]: the one least
 /// recently opened goes first.
 class ChatConversations {
-  ChatConversations({required this.reader, required this.isWorking});
+  ChatConversations({
+    required this.reader,
+    required this.isWorking,
+    this.isBackground,
+  });
 
   static const maxOpen = 6;
 
@@ -505,6 +517,9 @@ class ChatConversations {
   /// Whether one's own agent is at work, given whether its chat [heard] a turn begin that goes on: the one place that is
   /// said for its chat.
   final bool Function(String machineId, String agentId, bool heard) isWorking;
+
+  /// Whether one's own agent holds its turn open for its commands alone: its chat then has the look of idle, and Stop.
+  final bool Function(String machineId, String agentId)? isBackground;
 
   final Map<String, ChatConversation> _open = {};
 
@@ -545,6 +560,7 @@ class ChatConversations {
               : reader(machineId, sessionId),
           streamsText: streamsText,
           isWorking: (heard) => isWorking(machineId, agentId, heard),
+          isBackground: () => isBackground?.call(machineId, agentId) ?? false,
         );
     _open[key] = conversation;
     if (held != null) return conversation;
@@ -556,7 +572,7 @@ class ChatConversations {
     return conversation;
   }
 
-  /// [isWorking] may answer otherwise now: only a chat it does for is drawn again.
+  /// [isWorking] or [isBackground] may answer otherwise now: only a chat one does for is drawn again.
   void workingChanged() {
     for (final conversation in _open.values) {
       conversation.workingChanged();

@@ -97,6 +97,7 @@ import '../usage/remote_usage.dart';
 import '../usage/usage_accounts.dart';
 import '../usage/usage_summary.dart';
 import '../phone/phone_name_store.dart';
+import '../phone/phone_status.dart' show PhoneActivity, phoneActivityOf;
 import '../phone/voice_input_controller.dart';
 import '../phone/voice_stream.dart';
 import '../viewer/device_log.dart';
@@ -604,6 +605,7 @@ class AppNotifier extends ChangeNotifier {
     // A turn its chat heard begin goes on to its end, though nothing proves it meanwhile: a long quiet tool, a question.
     isWorking: (machineId, agentId, heard) =>
         heard || agentIsProcessing(machineId, agentId),
+    isBackground: _turnWaitsForCommands,
     reader: (machineId, sessionId) => (before) async {
       final reply = await _conn(machineId).request(
         'session_get',
@@ -6770,6 +6772,18 @@ class AppNotifier extends ChangeNotifier {
   /// the refusal remains the thing that guarantees no turn is lost.
   bool agentIsProcessing(String machineId, String agentId) =>
       machineStates[machineId]?.processingAgentIds.contains(agentId) ?? false;
+
+  /// Whether this agent is Background with its turn held open. A count without `waits` says nothing of a turn: one the
+  /// chat heard begin is at work, whatever the turn before left running.
+  bool _turnWaitsForCommands(String machineId, String agentId) {
+    final machine = machineStates[machineId];
+    final agent = machine?.agents
+        .where((agent) => agent.id == agentId)
+        .firstOrNull;
+    return machine != null &&
+        agent?.background?.waits == true &&
+        phoneActivityOf(machine, agent!) == PhoneActivity.background;
+  }
 
   // ── blocked agents ────────────────────────────────────────────────────────
 
