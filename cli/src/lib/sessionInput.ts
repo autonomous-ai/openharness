@@ -812,6 +812,8 @@ export class SessionInputController {
       return settle('cancelled', 'unknown', 'cancelled_after_paste')
     }
     if (end.end === 'gone') return settle('ambiguous', 'unknown', 'dispatch_ambiguous')
+    // A known limit: the box was not read here, but Harness typed these words and never pressed Enter, so "still waits in
+    // the prompt" is the likelier truth. Told `unknown`, the apps would hand the words back for a double send (#6110).
     if (end.end === 'unreadable') return settle('withheld', 'unknown', 'enter_withheld', messageStillWaitsText(session.engine))
     if (end.end === 'theirs') return settle('withheld', 'rejected', 'enter_withheld', messageChangedText(session.engine))
     if (refused()) {
