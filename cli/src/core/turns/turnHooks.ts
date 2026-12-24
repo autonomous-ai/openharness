@@ -79,6 +79,9 @@ interface HookTurn {
   subagents: RunningSubagents
   /** When progress was last read while they run, or they were last seen to write. */
   progressAt: number
+  /** One in the background ended, and its lead is yet to be told: at work, by an attachment, else by a prompt that wakes
+   *  it, right after a Stop that lists it no more (R5, #6121). */
+  waking?: true
 }
 
 /** A turn's end, or the lead's own progress: a subagent's tool, or its end, is not the lead writing on (R4). */
@@ -161,6 +164,9 @@ export function createTurnHooks({
     const turn = record(sessionId)
     turn.promptAt = firedAt
     turn.subagents.prompt(firedAt)
+    // A Stop run before the prompt that wakes the lead is not of what it does next.
+    if (turn.waking && turn.held) turn.held.openedAt = firedAt
+    turn.waking = undefined
     // Its hooks run, so an engine whose Stop closes its turns sends one for this turn: its end waits for it, the first
     // turn's too, whose StopFailure (a 401 on the first prompt) found it gone on as a finished turn (R0, #5620).
     if (hooksFor(resolve(sessionId)?.engine)?.onStop) turn.endsByHook = true
@@ -184,9 +190,10 @@ export function createTurnHooks({
   /** Every transcript read of a session, on its way to the funnel (R1): a turn's end waits for its Stop. */
   const transcript = (sessionId: string, events: LiveEvent[], read: TranscriptRead = {}): void => {
     const turn = turns.get(sessionId)
-    // Which of its subagents outlive an Esc (R5).
+    // Which of its subagents outlive an Esc, and that it was told of one's end (R5).
     if (turn) for (const { type, payload } of events) {
       if (type === 'tool_end' && payload.subagent?.agentId) turn.subagents.launched(payload.subagent.agentId)
+      else if (type === 'subagent_finished') turn.waking = undefined
     }
     // An Esc with no turn open in the parser (engines/claude/normalize.ts): the lead worked on after its end was read, so
     // its turn ends here, aborted, and that end goes untold.
@@ -308,8 +315,8 @@ export function createTurnHooks({
     if (hooks) {
       // Its engine sends Stops: from this one on, its turns end by hook (R0).
       const turn = record(sessionId)
-      // Taken before this Stop counts as a hook: the lead wrote on after its end was read (R5).
-      const heldBeforeHook = !!turn.held && turn.held.at < turn.hookAt
+      // Taken before this Stop counts as a hook: the lead wrote on after its end was read, or is about to be woken (R5).
+      const heldBeforeHook = !!turn.waking || (!!turn.held && turn.held.at < turn.hookAt)
       turn.endsByHook = turn.stopSent = true
       turn.hookAt = performance.now()
       // Before the Stop is acted on, which asks whether any runs; whichever turn it is about, the list is of its time.
@@ -392,6 +399,7 @@ export function createTurnHooks({
   const onSubagent = ({ sessionId, started, subagentId, firedAt }: { sessionId: string; started: boolean; subagentId?: string; firedAt?: number }): void => {
     const turn = record(sessionId)
     turn.hookAt = performance.now()
+    if (!started && subagentId !== undefined && turn.subagents.inBackground(subagentId)) turn.waking = true
     counting(sessionId, () => {
       if (!started) turn.subagents.stop(subagentId, firedAt)
       else if (!turn.subagents.start(subagentId, firedAt)) log(`[turn] ${sid(sessionId)} subagent not counted · ${SUBAGENTS_MAX} running`)
