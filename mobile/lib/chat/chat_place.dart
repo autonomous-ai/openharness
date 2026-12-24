@@ -300,26 +300,29 @@ class _RenderChatRows extends RenderSliverList {
   /// Puts the held row's edge back where it was, and the rows under it one under the other. True when the scroll offset
   /// has to follow, and the list is laid out again with it.
   bool _hold() {
+    var there = _onScreen.where(
+      (each) => each.row.parent == this && !_keptAlive(each.row),
+    );
     if (_onScreen
         case [
-          (row: final tapped, :final edge, :final foot, :final at, over: _),
+          (row: final tapped, :final edge, :final foot, at: final was, over: _),
           ...,
         ]
         when position._tapped && tapped.parent != this) {
-      // A command folded as another tool joins it: the row of their run is a new one, in its place.
+      // A command folded as another tool joins it: the row of their run is a new one, in its place. Any other tells how
+      // many rows came under it.
+      final other = there.firstOrNull;
+      final at = was + (other == null ? 0 : indexOf(other.row) - other.at);
       var row = firstChild;
       while (row != null && indexOf(row) != at) {
         row = childAfter(row);
       }
-      if (row != null) {
-        _onScreen = [
+      if (row != null && at <= rows) {
+        there = [
           (row: row, edge: edge, foot: foot, at: at, over: overText(at)),
         ];
       }
     }
-    final there = _onScreen.where(
-      (each) => each.row.parent == this && !_keptAlive(each.row),
-    );
     final box = constraints.asBoxConstraints();
     if (there.isEmpty) {
       final place = constraints.scrollOffset;
