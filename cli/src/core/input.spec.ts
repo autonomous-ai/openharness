@@ -1207,6 +1207,44 @@ describe('what became of a message, told to the app that sent it', () => {
     into.input.forget('a1')
   })
 
+  // The box as each engine's own screen draws it, read right before the paste (#6124).
+  describe('typed behind the person\'s draft', () => {
+    const real = (engine: string, name: string) => readFileSync(new URL(`../engines/${engine}/__fixtures__/${name}`, import.meta.url), 'utf8')
+    const CLAUDE_DRAFT = real('claude', 'multiline-draft-dialog-words-2.1.339-100x30.txt')
+    const CLAUDE_WORDS = 'please look at the deploy script before tomorrow\nit asks Do you want to proceed? before each step\nand the last line says Do you want to allow it'
+    const CODEX_DRAFT = real('codex', 'codex-0.175.0-draft-100x30.txt')
+
+    it.each([
+      ['Claude Code', 'a1', CLAUDE_DRAFT, CLAUDE_WORDS],
+      ['Codex', 'cx', CODEX_DRAFT, 'fix the login bug'],
+    ])('it is sent, the draft untouched and nothing of it logged: %s', async (_name, agentId, pane, draft) => {
+      const lines: string[] = []
+      for (const level of ['log', 'warn', 'error', 'info'] as const) vi.spyOn(console, level).mockImplementation((...line) => { lines.push(line.join(' ')) })
+      const run = deps(), inputs = createInput(run.deps)
+      run.setPane(pane)
+      inputs.messageRequest({ agentId, content: 'ok, go', messageId }, () => {})
+      await vi.waitFor(() => expect(inputs.input.awaitingConfirmation(agentId)).toBe(true))
+      inputs.input.onTurnStarted(agentId, `${draft}ok, go`)
+      await vi.waitFor(() => expect(run.deps.clients.send).toHaveBeenCalled())
+      expect(vi.mocked(run.deps.clients.send).mock.calls).toEqual([[frame('sent', undefined, agentId)]])
+      expect(run.calls).toEqual([`submit ${agentId} ok, go`])
+      expect(lines.length).toBeGreaterThan(0)
+      for (const row of draft.split('\n')) expect(lines.join('\n')).not.toContain(row)
+      inputs.input.forget(agentId)
+    })
+
+    it('the pane is kept with the message only when its box held a draft its engine\'s reader reads', async () => {
+      const run = deps(), write = messageWriter(run.deps)
+      const typedOver = async (agentId: string, pane: string) => { run.setPane(pane); return write(agentId, 'ok, go') }
+      expect(await typedOver('a1', CLAUDE_DRAFT)).toEqual({ ...ok, over: CLAUDE_DRAFT })
+      expect(await typedOver('cx', CODEX_DRAFT)).toEqual({ ...ok, over: CODEX_DRAFT })
+      expect(await typedOver('a1', READY_PANE)).toEqual(ok)
+      expect(await typedOver('cx', real('codex', 'codex-0.175.0-idle-100x30.txt'))).toEqual(ok)
+      // Capped, its first rows are out of the box.
+      expect(await typedOver('a1', real('claude', 'capped-draft-2.1.339-60x40.txt'))).toEqual(ok)
+    })
+  })
+
   it('a copy of one already sent is answered sent, typed once and counted once', async () => {
     for (const level of ['log', 'warn'] as const) vi.spyOn(console, level).mockImplementation(() => {})
     const run = deps(), inputs = createInput(run.deps), usage = vi.fn(), copied = vi.fn()

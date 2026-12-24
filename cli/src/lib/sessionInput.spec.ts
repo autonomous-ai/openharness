@@ -6507,6 +6507,106 @@ describe('a message the app gave an id', () => {
     ])('it is not known: %s', async (_other, content, prompt) => {
       expect(await began('claude', content, prompt)).toEqual([['prompt_mismatch']])
     })
+
+    // Engines record the two with nothing between them. What the box was read to hold right before the paste is the proof (#6124).
+    describe('with the box read to hold a draft right before the paste', () => {
+      const DONE = '⏺ Done.\n\n'
+      const boxed = {
+        claude: (...rows: string[]) => claudeBox(rows.join('\n  '), DONE),
+        codex: (...rows: string[]) => DONE + codexComposer(rows.join('\n  ')),
+        agy: (...rows: string[]) => DONE + agyBox(rows.join('\n  ')),
+      }
+      type Boxed = keyof typeof boxed
+      const over = (screen: string): Partial<SessionInputDeps> => ({ inject: async () => ({ state: 'succeeded', dispatch: 'executed', over: screen }) })
+      const beganOver = async (engine: Boxed, screen: string, content: string, prompt: string) => {
+        const t = setup(engine, over(screen)), { said, receipt } = message()
+        t.controller.submit('s1', content, undefined, receipt)
+        await pass(0)
+        t.controller.onTurnStarted('s1', prompt)
+        await pass(0)
+        t.controller.forget('s1')
+        return said
+      }
+      const box = 'message from the box'
+
+      describe.each(['claude', 'codex', 'agy'] as const)('%s', (engine) => {
+        it.each<[string, string[], string, string]>([
+          ['no blank at its end', ['half a thought'], box, `half a thought${box}`],
+          ['a line break in it', ['half', 'a thought'], box, `half\na thought${box}`],
+          ['a row that wraps inside a word', ['half a tho', 'ught'], box, `half a thought${box}`],
+          ['a short message', ['half a thought'], 'ok, go', 'half a thoughtok, go'],
+          ['a short message, a line break at its end', ['half a thought', ''], 'ok, go', 'half a thought\nok, go'],
+        ])('it is sent, and counted as before: %s', async (_held, rows, content, prompt) => {
+          expect(await beganOver(engine, boxed[engine](...rows), content, prompt)).toEqual([['sent'], ['prompt_mismatch']])
+        })
+
+        it.each<[string, string, string, string]>([
+          ['their own prompt ends in the same words, and the box was empty', boxed[engine](''), box, `half a thought${box}`],
+          ['the box held another draft', boxed[engine]('some other words'), box, `half a thought${box}`],
+          ['the box held more than stands before it', boxed[engine]('and half a thought'), box, `half a thought${box}`],
+          ['the box held a part of what stands before it', boxed[engine]('half a'), box, `half a thought${box}`],
+          ['a prompt that only holds it', boxed[engine]('half a thought'), box, `half a thought${box}, never mind`],
+          ['no box was found', `${DONE}half a thought`, box, `half a thought${box}`],
+          ['nothing is drawn over the box, so its draft may begin out of sight', boxed[engine]('half a thought').replace(DONE, ''), box, `half a thought${box}`],
+        ])('it is not known: %s', async (_other, screen, content, prompt) => {
+          expect(await beganOver(engine, screen, content, prompt)).toEqual([['prompt_mismatch']])
+        })
+
+        it('one turn settles one of two alike, the box still drawn with the draft as the second was typed', async () => {
+          const t = setup(engine, over(boxed[engine]('half a thought'))), first = message('m1'), second = message('m2')
+          for (const { receipt } of [first, second]) {
+            t.controller.submit('s1', box, undefined, receipt)
+            await pass(0)
+          }
+          t.controller.onTurnStarted('s1', `half a thought${box}`)
+          await pass(0)
+          expect([first.said, second.said]).toEqual([[['taken']], [['prompt_mismatch']]])
+          t.controller.forget('s1')
+        })
+
+        it('a draft read for one message says nothing of the next', async () => {
+          const t = setup(engine), first = message('m1'), second = message('m2')
+          t.inject.mockResolvedValueOnce({ state: 'succeeded', dispatch: 'executed', over: boxed[engine]('half a thought') })
+          for (const { receipt } of [first, second]) {
+            t.controller.submit('s1', box, undefined, receipt)
+            await pass(0)
+            t.controller.onTurnStarted('s1', `half a thought${box}`)
+            await pass(0)
+            t.controller.onTurnEnded('s1')
+          }
+          expect([first.said, second.said]).toEqual([[['sent'], ['prompt_mismatch']], [['prompt_mismatch']]])
+          t.controller.forget('s1')
+        })
+      })
+
+      it('a short one inside Claude Code\'s marks around a paste is sent', async () => {
+        const prompt = 'half a thought\n\n<pasted_content id="1c18">\nok, go\n</pasted_content id="1c18">\n'
+        expect(await beganOver('claude', boxed.claude('half a thought'), 'ok, go', prompt)).toEqual([['sent'], ['prompt_mismatch']])
+      })
+
+      it.each<[string, Boxed, string, string]>([
+        // Codex's label counts characters, and other words have as many.
+        ['Codex drew a paste as its label', 'codex', boxed.codex('[Pasted Content 1200 chars]'), 'x'.repeat(1200)],
+        ['Codex drew its placeholder', 'codex', boxed.codex('\u001b[2mAsk Codex to do anything\u001b[0m'), 'Ask Codex to do anything'],
+        ['Claude Code drew a suggestion', 'claude', boxed.claude('\u001b[2mrun the tests\u001b[22m'), 'run the tests'],
+        ['Claude Code capped the draft, its last rows alone in the box', 'claude',
+          `${DONE}─── ↑ 12 more ${'─'.repeat(26)}\n  half a\n  thought\n${'─'.repeat(40)}\n  ? for shortcuts`, 'half a thought'],
+      ])('it is not known: %s', async (_drawn, engine, screen, before) => {
+        expect(await beganOver(engine, screen, box, before + box)).toEqual([['prompt_mismatch']])
+      })
+
+      it('it is not known when the engine\'s reader does not answer', async () => {
+        const read = vi.fn(async () => { throw new Error('PRIVATE') })
+        const t = setup('claude', { ...over(boxed.claude('half a thought')), submission: { ...inlineSubmission, read } }), { said, receipt } = message()
+        t.controller.submit('s1', box, undefined, receipt)
+        await pass(0)
+        t.controller.onTurnStarted('s1', `half a thought${box}`)
+        await pass(0)
+        expect(read).toHaveBeenCalledOnce()
+        expect(said).toEqual([['prompt_mismatch']])
+        t.controller.forget('s1')
+      })
+    })
   })
 
   // It starts no turn of its own to say it was taken.
