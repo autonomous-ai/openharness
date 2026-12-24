@@ -1114,8 +1114,8 @@ function findDialog(lines: string[], raw: string[], engine: PlacedEngine | undef
   // Command Code's review screen has neither Claude's "Ready to submit your answers" line nor a footer:
   // it is a "Submit"/"Cancel" pair under a summary that is itself numbered. Anchor on that PAIR — the two
   // rows adjacent, in that order — because the summary lines above are numbered too and reading them as
-  // options is how the device answered everything and then sat there, never submitting. Claude Code's own has had neither
-  // since 2.1.327.
+  // options is how the device answered everything and then sat there, never submitting. Claude Code's own had neither
+  // from 2.1.327 until its `Ask` line.
   const submit = engine === 'claude' ? findSubmitTab(capture, lines) : engine ? null : findSubmitPair(lines)
   // Command Code paints the SAME dialog with no footer at all — the pane simply ends at the last option.
   // Its tab bar is the only thing above the rows that is unmistakably part of the dialog, so it anchors

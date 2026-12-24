@@ -234,7 +234,7 @@ cut to start at the dialog's rule.
 | ask-four-first-2.1.357-43x24.txt, ask-four-second-2.1.357-43x24.txt, ask-four-third-2.1.357-43x24.txt, ask-four-fourth-2.1.357-43x24.txt | 43 × 24 | four questions, each open in turn, the bar on two or three lines |
 | ask-four-submit-2.1.357-43x24.txt | 43 × 24 | their Submit tab, the bar on three lines |
 
-### Their Submit tab before 2.1.357
+### Their Submit tab before 2.1.339
 
 The last step of a call with several questions, or with one that takes several answers, under the older bar
 `←  ☒ Drink  ☒ With  ✔ Submit  →`: the open tab filled, a bold `Review your answers`, each question with its answer, and
