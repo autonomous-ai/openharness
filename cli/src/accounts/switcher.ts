@@ -84,7 +84,7 @@ export const HOLD_MS = 10 * 60_000
 /** Who goes first. */
 const RANK: Record<SwitchBy, number> = { tap: 0, agent: 1, auto: 2 }
 const MESSAGE = 'Continue where you left off. Use the same models as before, subagents too.'
-/** Where the background commands a restart ended can't be read, as on Windows: said to one told to go on (#5926). */
+/** Where the background commands a restart ended can't be read, as a Codex's or on Windows (#5926, #6127). */
 const MAY_HAVE_STOPPED = 'Your background commands may have stopped with the switch; start again the ones you still need.'
 /** The most background commands one message names; the rest are counted. */
 const NAMED_MAX = 5
@@ -189,7 +189,8 @@ interface Job {
   /** Its agent's background commands as it was last parked, or as a Now found more than it may stop. Null: they can't be counted
    *  here, so its row says a Now stops them rather than a count. */
   commands?: number | null
-  /** A Now that stops nothing yet, as the pane didn't take its Esc, was the consent to end commands nobody could count. */
+  /** A Now that stops nothing yet, as the pane didn't take its Esc, was the consent to end commands nobody could count. In
+   *  memory alone: a service that starts again asks once more, and ends nothing unasked. */
   mayEndAny?: boolean
   /** How many turns had ended as Esc was pressed: the one it stopped ends after. */
   pressed?: number
@@ -872,9 +873,10 @@ export function createSwitcher(deps: SwitchDeps): {
   const mayEndOf = ({ record: { by, mayEnd } }: Job, read: number): number => by === 'auto' ? read : mayEnd
 
   /** What [job]'s agent is told of the background commands its restart ended (#5926): each named, NAMED_MAX at most, then how
-   *  many more. Where they couldn't be read, that they may have stopped, only to one [told] to go on. */
-  function commandsLine({ ended, record: { engine } }: Job, told: boolean): string | null {
-    if (!ended) return told && engine === 'claude' ? MAY_HAVE_STOPPED : null
+   *  many more. Where they couldn't be read, that they may have stopped: to one switched with a yes to their number (#6127),
+   *  which an automatic switch never has, and to a Claude Code [told] to go on. */
+  function commandsLine({ ended, record: { engine, mayEnd } }: Job, told: boolean): string | null {
+    if (!ended) return mayEnd > 0 || told && engine === 'claude' ? MAY_HAVE_STOPPED : null
     if (!ended.lines.length) return null
     const named = ended.lines.flatMap((line, at) => line === null ? [] : [`\`${line}\`${ended.still[at] ? ' (still running)' : ''}`])
       .slice(0, NAMED_MAX)
