@@ -558,7 +558,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // On Windows the devices run in the core's process and this is the core's own; elsewhere it is the devices
     // process's, which asks the core (services/paneAgent.ts). A core without it, or one that fails, names no one.
     ofPane: (pane, ancestors) => (core.agents.ofPane?.(pane, ancestors) ?? Promise.resolve(null)).catch(() => null),
-    refresh: deps.refresh,
+    // Through the one read of the core's agents, which looks for the cards it may move (refresh).
+    refresh: deps.refresh && (() => refresh()),
     log,
     changed: () => sayStatus(cableHost.currentDialStatus()),
   }) : undefined
@@ -633,10 +634,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // the trust group read; this copy writes no file of its own, so `machines.json` has one writer.
   const machines = new MachineListCache(() => core.account.machines(), () => core.machine.computerId(),
     (line) => log(`[cable] ${line}`), core.dataDir, () => null, false)
-  // Each read of the core's agents, as a list is built (once a second with a dial attached), lets a restored notice
-  // waiting for a Harness agent find it (`lookHarness`): a dial can attach before the first read. Inside the core's
-  // process the agents are read directly, with no refresh, and the look runs all the same: on Windows the devices there
-  // have their listener (services/inline.ts), so a notice is made and restored there too.
+  // Each read of the core's agents, as a list is built (once a second with a dial attached) or anything else reads them,
+  // lets a restored notice waiting for a Harness agent find it (`lookHarness`), and a card filed before the copy held its
+  // session move to its agent (#6175): every read goes through this one. A dial can attach before the first read. Inside
+  // the core's process the agents are read directly, with no refresh, and the look runs all the same: on Windows the
+  // devices there have their listener (services/inline.ts), so a notice is made and restored there too.
   // The same read starts the dial's first-agent clock once a Harness agent runs on this computer, as just read: the cable
   // host's total is the account's, every machine's, from the list before. Only a coming is said here: the agents outside a
   // pane are read at each attach and each change of theirs.
@@ -671,7 +673,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const [over, since] = [new Set<string>(), monotonic()]
     unlistedNeeds.add(over)
     if (unlistedNeeds.size > FAILED_KEPT) unlistedNeeds.delete(unlistedNeeds.values().next().value!)
-    void deps.refresh().then(() => {
+    void refresh().then(() => {
       if (unlistedNeeds.delete(over) && monotonic() - since <= QUOTA_TURN_MS) part.call('notices', () => made(over))
     })
   }
@@ -2229,6 +2231,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const noteCard = (agentId: string): void => { markNewest(cardThisTurn, agentId) }
   /** Its turn's start, or it left (session-end, agent_deleted): its card was an earlier turn's ring. */
   const clearCard = (agentId: string): void => { cardThisTurn.delete(agentId) }
+  /** A card filed under [from], a caller no list held or an outside entry, moved to its agent [to] (cable/notices.ts look):
+   *  that it rang, showed a card and looked at its list in this turn is its agent's, whose turn's end and stop read them. */
+  const carryTurn = (from: string, to: string): void => {
+    for (const marks of [rangThisTurn, cardThisTurn]) if (marks.delete(from)) markNewest(marks, to)
+    reminder.moved(from, to)
+  }
 
   // ── once an agent (docs/plans/2026-11-26-needs-you-right-design.md, Part 5) ─────────────────────────────────────────────
   //
@@ -3128,9 +3136,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // Its wait outlives its agent's leaving (noticeWait), and a tap or words to the agent it was found under answer it.
     // Only a waiting or plain card's wait is its own: a proceeding card's is its new agent's key, already that agent's.
     // Found again, its agent back (Q8): posted again to the dials elsewhere, restored, so it shows there with no ring.
-    moved: (agentId, card) => {
+    // Filed under another caller before a list held its session: what that caller did in this turn is its agent's.
+    moved: (agentId, card, from) => {
       count((usage) => usage.waitMoved(noticeWait(agentId, card), agentId))
       posts.repost(asPost(notices.card(card.id)!, false))
+      if (from !== undefined && from !== agentId) carryTurn(from, agentId)
     },
     // Its agent left: off the dials elsewhere, as off this one (Q8).
     away: (ids) => { for (const id of ids) posts.closed(id) },
@@ -3572,8 +3582,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const rowTapped = (usage: DialUsage, agentId: string, rowId: string): void => {
     const card = notices.card(rowId)
     if (card) {
-      if (card.agentId !== agentId) return
-      const key = noticeWait(agentId, card)
+      // A dial's row may still name the id a card was filed under before it moved to its agent.
+      if (!notices.ownedBy(rowId, agentId)) return
+      const key = noticeWait(card.agentId, card)
       usage.answeredOnDial(key)
       usage.waitEnded(key, 'answered')
       return
@@ -5056,7 +5067,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (turnEngines.size > FAILED_KEPT) turnEngines.delete(turnEngines.keys().next().value!)
       return engine
     }
-    if (!note()) void deps.refresh?.().then(note)
+    if (!note() && deps.refresh) void refresh().then(note)
   }
   /** The core's word that [agentId]'s engine left its pane mid-turn, the shell [stoppedIn] keeping the pane (#5545):
    *  Claude Code's and Codex's alone. The core may no longer list the agent (the devices' own process reads its live
@@ -5136,7 +5147,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (core.agents.advertised().some((session) => session.engine === ask.engine && session.sessionId === ask.sessionId)) return noticeNow(ask)
     let timer: ReturnType<typeof setTimeout> | undefined
     const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, NOTICE_VIEW_WAIT_MS) })
-    return Promise.race([deps.refresh(), late]).then(() => {
+    return Promise.race([refresh(), late]).then(() => {
       clearTimeout(timer)
       return noticeNow(ask)
     })
@@ -5213,6 +5224,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // real B, and nothing held it again (#5597). So each connection to the core holds it again.
   followHosts()
   deps.onCoreConnected?.(() => {
+    // The core's agents are read as it connects: through the one read, which moves the cards filed before.
+    void refresh()
     paneDelivery.coreLinked(true)
     part.call('dial', () => { if (!stopped) followHosts() })
   })
@@ -6038,7 +6051,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // A pick names a row alone (cable/noticeFrames.ts parseNoticeAnswer).
       answered: (_from, answer) => 'pick' in answer || ROW_CARD_ID.test(answer.id)
         ? answerRow(rowPresses, replySends, answer) : answerNotice(notices, replySends, answer),
-      viewed: () => deps.refresh?.() ?? Promise.resolve(),
+      viewed: refresh,
       now: monotonic,
       log,
     }),

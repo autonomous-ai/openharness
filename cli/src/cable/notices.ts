@@ -264,7 +264,7 @@ const seeks = (card: Pending, harness: boolean): boolean => namesSession(card)
  *  list may still name that one. */
 const heldBy = (card: Pending, agentId: string): boolean => card.agentId === agentId || card.filedUnder === agentId
 
-/** No agent's card held again by a change but those whose place changed (settle). */
+/** A change that moved no card to its agent (look): an agent's card shown is held again only as its place changes. */
 const NONE: ReadonlySet<string> = new Set()
 
 /** Whether that card's conversation is over in its pane: its agent's entry names a session, the card one of the same
