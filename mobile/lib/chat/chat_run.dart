@@ -1,4 +1,3 @@
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -203,12 +202,18 @@ Widget _toolMark(ChatItem tool, Color color) => tool.toolDone || tool.toolOver
             : LucideIcons.check,
         size: _markSize,
         color: color,
+        semanticLabel: tool.toolDone && tool.toolError ? 'Failed' : null,
       )
-    : CircularProgressIndicator(
-        strokeWidth: 1.6,
-        // Else half of the stroke lies outside, and it is larger than the other marks.
-        strokeAlign: CircularProgressIndicator.strokeAlignInside,
-        color: AppPalette.textSecondary,
+    : Semantics(
+        label: 'Running',
+        // Its own say would make a spinner of the button it is in.
+        excludeSemantics: true,
+        child: CircularProgressIndicator(
+          strokeWidth: 1.6,
+          // Else half of the stroke lies outside, and it is larger than the other marks.
+          strokeAlign: CircularProgressIndicator.strokeAlignInside,
+          color: AppPalette.textSecondary,
+        ),
       );
 
 /// What the agent says of a tool, else its name and what it was given: cut at the line's end, or [whole].
@@ -340,27 +345,12 @@ class _FoldButton extends StatelessWidget {
       button: true,
       expanded: open,
       onTap: tap,
-      child: RawGestureDetector(
+      child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         excludeFromSemantics: true,
-        gestures: {
-          _Tap: GestureRecognizerFactoryWithHandlers<_Tap>(
-            _Tap.new,
-            (recognizer) => recognizer.onTap = tap,
-          ),
-        },
+        onTap: tap,
         child: child,
       ),
     );
   }
-}
-
-/// A tap that is no long press. One heard as such, beside a plain tap, would keep a finger that rests here first from
-/// moving the chat.
-class _Tap extends TapGestureRecognizer {
-  @override
-  Duration get deadline => kLongPressTimeout;
-
-  @override
-  void didExceedDeadline() => resolve(GestureDisposition.rejected);
 }
