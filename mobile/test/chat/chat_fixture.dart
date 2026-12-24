@@ -21,7 +21,7 @@ ComposerAgent composerAgent() => (
     atWork: (_, _) => false,
     session: (_, _) => null,
     readEnd: (_, _, _, _) async => null,
-    lineRead: (_, _) async {},
+    lineRead: (_, _) async => true,
     paneRests: (_, _) async => null,
   ),
   machineId: 'm',

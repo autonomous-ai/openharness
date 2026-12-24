@@ -37,7 +37,7 @@ class _App {
 
   /// The chats read again, and the read that is still out, if one is to be.
   final chats = <String>[];
-  Completer<void>? chat;
+  Completer<bool>? chat;
 
   /// The phone's disk.
   final MemorySnapshotStore file;
@@ -51,7 +51,7 @@ class _App {
     atWork: (machineId, agentId) => working && '$machineId/$agentId' == 'm/a',
     lineRead: (machineId, agentId) async {
       chats.add('$machineId/$agentId');
-      await chat?.future;
+      return await chat?.future ?? true;
     },
     paneRests: (machineId, agentId) {
       panes.add('$machineId/$agentId');
@@ -2263,21 +2263,53 @@ void main() {
       app.read([app.asked('fix the footer')]);
       expect(app.chats, ['m/a']);
       waitsOn(app);
-      app.chat!.complete();
+      app.chat!.complete(true);
       app._time.flushMicrotasks();
       expect(app.rows, isEmpty);
       expect(app.sent.box('m', 'a'), '');
       expect(app.line, isNull);
     });
 
-    _run('there, and the chat cannot be read: no row either', (app) {
+    _run('there, and the chat cannot be read: its row stays until the chat '
+        'has its line, looked for again as the agent rests on', (app) {
       queued(app);
-      app.sent.engineGone('m', 'a');
+      final its = app.asked('fix the footer');
+      app.rest();
+      app.after(30000);
+      app.pane(true);
+      for (var tried = 1; tried <= 3; tried++) {
+        app.chat = Completer();
+        app.read([its]);
+        tried == 2
+            ? app.chat!.completeError(StateError('closed'))
+            : app.chat!.complete(false);
+        app._time.flushMicrotasks();
+        waitsOn(app);
+        app.after(59900);
+        expect(app.reads, hasLength(tried));
+        app.after(200);
+        expect(app.reads, hasLength(tried + 1));
+      }
+      app.chat = null;
+      app.read([its]);
+      expect(app.rows, isEmpty);
+      expect(app.sent.box('m', 'a'), '');
+      expect(app.panes, hasLength(1));
+      expect(app._time.pendingTimers, isEmpty);
+    });
+
+    _run('there while the agent works on, and the chat cannot be read: its row '
+        'stays, and that is no rest', (app) {
+      queued(app);
+      app.after(1000);
+      app.sent.reconnected('m', app.now);
       app.chat = Completer();
       app.read([app.asked('fix the footer')]);
-      app.chat!.completeError(StateError('closed'));
+      app.chat!.complete(false);
       app._time.flushMicrotasks();
-      expect(app.rows, isEmpty);
+      app.after(600000);
+      waitsOn(app);
+      expect(app.reads, hasLength(1));
     });
 
     _run('a line said again may be an older one: it is looked for, and waits '

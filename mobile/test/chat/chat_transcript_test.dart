@@ -772,10 +772,10 @@ void main() {
         reads.clear();
         page = () async => _page([said('go on')]);
 
-        await conversations.readAgain('m1', 'a1');
+        expect(await conversations.readAgain('m1', 'a1'), isTrue);
         expect(reads, ['m1 s1']);
         expect(chat.items.single.text, 'go on');
-        await conversations.readAgain('m1', 'none');
+        expect(await conversations.readAgain('m1', 'none'), isTrue);
         expect(reads, ['m1 s1']);
       });
 
@@ -811,7 +811,7 @@ void main() {
             'content': 'Built.',
           });
           failing.completeError(StateError('TIMEOUT'));
-          await again;
+          expect(await again, isFalse);
           expect(chat.load, ChatLoad.loaded);
           expect(chat.items.map((row) => row.text), ['build', 'Built.']);
           expect(chat.hasMore, isTrue);
