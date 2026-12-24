@@ -2508,6 +2508,7 @@ void main() {
       app.start('go on');
       app.after(1000);
       queued(app, 'go on');
+      app.after(1000);
       app.hear(app.send('and the header'), 'in_prompt', _words);
       app.after(1000);
       app.end();

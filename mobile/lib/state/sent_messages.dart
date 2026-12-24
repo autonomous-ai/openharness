@@ -1251,16 +1251,9 @@ class SentMessages extends ChangeNotifier {
   /// Gives those read that have a row, or were to get one: they are done with once the chat has their line, so it is never
   /// there twice nor missing.
   List<_Message> _compare(_Agent agent, ConversationEnd? end) {
-    // As a turn ends, an ask with no date may be the one that began it, in the words of one still to be taken: where only
-    // what is found counts, a date has to tell.
-    final asks = agent.messages
-        .followedBy(agent.left)
-        .any((message) => message.look == _Look.now);
-    final lines = [
-      for (final line in [...?end])
-        if (asks || line.dated) line,
-    ];
-    final joined = <_Message>{}, read = <_Message>[];
+    // As a turn ends, an ask with no date may be the one that began it, in the words of one still to be taken: it tells
+    // nothing of one that waits and is not asked about ([_Look.now]), and is not another's either.
+    final lines = [...?end], joined = <_Message>{}, read = <_Message>[];
     for (final line in [...lines]) {
       final several = agent.linesOf(
         line.ask,
@@ -1273,7 +1266,10 @@ class SentMessages extends ChangeNotifier {
                   !joined.contains(message) && !line.at.isBefore(message.since),
             ),
       );
-      if (several.length < 2) continue;
+      if (several.length < 2 ||
+          !line.dated && !several.any((one) => one.look == _Look.now)) {
+        continue;
+      }
       lines.remove(line);
       joined.addAll(several);
     }
@@ -1302,8 +1298,10 @@ class SentMessages extends ChangeNotifier {
                   message.isLine(row.ask) &&
                   (row.dated || last?.isLine(row.ask) != true),
             );
-      if (line >= 0) lines.removeAt(line);
-      final found = line >= 0 || joined.contains(message);
+      final its = line < 0 ? null : lines.removeAt(line);
+      final found =
+          joined.contains(message) ||
+          its != null && (its.dated || asked || !message.mayBeRead);
       if (!asked && !(found && (message.open || left))) continue;
       message.look = _Look.no;
       if (found) {
