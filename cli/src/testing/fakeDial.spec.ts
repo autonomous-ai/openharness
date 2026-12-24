@@ -29,6 +29,7 @@ const { FakeDial } = await import('../../e2e/harness/fakeDial.js' as string) as 
 const roundFw = readFileSync(join(process.cwd(), '../devices/harness-device/firmware/version.txt'), 'utf8').trim()
 const dirs: string[] = []
 afterEach(() => {
+  vi.unstubAllEnvs()
   screen.isOurs = true
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
@@ -37,12 +38,23 @@ afterEach(() => {
 // another user waited a minute for it and failed.
 const ANOTHERS = "this computer's screen belongs to another user, and the daemon leaves a dial to them"
 it("skips the test it is called from, saying why and starting nothing, when the screen is another user's", async () => {
+  vi.stubEnv('CI', undefined)
   screen.isOurs = false
   const skipped = new Error('skipped')
   const skip = vi.spyOn(TestRunner.getCurrentTest()!.context, 'skip').mockImplementation(() => { throw skipped })
   vi.mocked(spawn).mockClear()
   await expect(FakeDial.open()).rejects.toBe(skipped)
   expect(skip).toHaveBeenCalledExactlyOnceWith(ANOTHERS)
+  expect(spawn).not.toHaveBeenCalled()
+})
+
+it("fails in CI when the screen is another user's, so a run that tested no dial is never green", async () => {
+  vi.stubEnv('CI', 'true')
+  screen.isOurs = false
+  const skip = vi.spyOn(TestRunner.getCurrentTest()!.context, 'skip').mockImplementation(() => { throw new Error('skipped') })
+  vi.mocked(spawn).mockClear()
+  await expect(FakeDial.open()).rejects.toEqual(new Error(ANOTHERS))
+  expect(skip).not.toHaveBeenCalled()
   expect(spawn).not.toHaveBeenCalled()
 })
 
