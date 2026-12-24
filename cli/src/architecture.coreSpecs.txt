@@ -1039,6 +1039,7 @@ services/agentBrowser/streams.spec.ts
 services/agentBrowserProcess.spec.ts
 services/agentCleanup.spec.ts
 services/agentUsage.spec.ts
+services/background.spec.ts
 services/cloud.spec.ts
 services/connectors.spec.ts
 services/devices.spec.ts
