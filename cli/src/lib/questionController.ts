@@ -603,11 +603,15 @@ export class AskQuestionController {
       if (engine === 'claude' && view?.kind === 'question') {
         view = joinHookQuestion(view, this.deps.hookQuestions?.(current.sessionId) ?? []) ?? view
       }
+      // A choice is sent by its own key, Claude Code's boxes to tick by the Enter or the review after them, its form by its
+      // review alone: until that key ours never went in, and another hand ended a dialog that is over or gone (#6158).
+      const form = !!lastAsked?.place
+      const unsent = engine === 'claude' && !submitUncertain && (!!ticks || form)
       if (!view) {
         // Nothing on screen: either the dialog was already gone, or the last keystroke submitted it. A screen caught mid-
         // repaint reads as nothing too, so the answer is taken only once nothing is there on two reads in a row (#6158).
         if (answered === 0 || !reviewedComplete()) return STALE_GONE
-        if (++gone >= 2) return { ok: true }
+        if (++gone >= 2) return unsent ? STALE_GONE : { ok: true }
         await wait(STEP_MS)
         continue
       }
@@ -617,18 +621,16 @@ export class AskQuestionController {
       // known to be over, or they stand at another place of its call (#6153): in doubt they are ours, not taken yet.
       const now = { asking: this.deps.asking?.(current.sessionId) ?? null, call: this.deps.openCall?.(current.sessionId), place: onScreen?.place }
       const over = !!lastAsked?.asking && !!now.asking && askingOver(lastAsked.asking, lastAsked.call, now.asking)
-      // A choice is sent by its own key, boxes to tick by the Enter or the review after them, Claude Code's form by its
-      // review alone.
-      const form = engine === 'claude' && !!lastAsked?.place
-      const unsent = !submitUncertain && (!!ticks || form)
+      // Ours unsent, no key goes to what is drawn now once it is another's: the same words once ours is over, other words
+      // where ours was asked alone, a permission always. A form over is looked at again, as in doubt: the records can be a
+      // call late, and its review would stand there untold.
+      if (view.kind === 'question' && view.question && unsent && (view.question === lastQuestion ? over && !form
+        : lastAsked?.place === 0 || (!view.typeRow && !keepsIdByWords(view)))) return STALE_CHANGED
       if (view.kind === 'question' && view.question && (view.question !== lastQuestion
         ? gone > 0 && Object.keys(answers).every((key) => used.has(key))
         : !namedByWords(view) && ((over && !unsent) || (lastAsked?.place && now.place && now.place !== lastAsked.place)))) {
         return reviewedComplete() ? { ok: true } : STALE_CHANGED
       }
-      // Over before the key that sends it: another hand ended it, ours never went in, and no key goes to what is drawn now.
-      // A form is looked at again, as in doubt: the records can be a call late, and its review would stand there untold.
-      if (view.kind === 'question' && view.question === lastQuestion && over && unsent && !form) return STALE_CHANGED
       gone = 0
       if (!allowPermissions && view.kind === 'question' && view.permission) return failed('Permission prompts cannot be answered from here.')
       if (view.kind === 'question' && view.partial) {
@@ -664,7 +666,7 @@ export class AskQuestionController {
       // Mid-repaint the question line can read blank for a capture (see parseQuestionPane). Neither its id
       // nor its text can be checked against a blank, so look again rather than judge the dialog by it.
       if (!view.question) {
-        if (++blanks > 2) return answered > 0 && reviewedComplete() ? { ok: true } : failed('The question could not be read.')
+        if (++blanks > 2) return answered > 0 && reviewedComplete() && !unsent ? { ok: true } : failed('The question could not be read.')
         await wait(STEP_MS)
         continue
       }
