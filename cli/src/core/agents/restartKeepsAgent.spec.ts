@@ -313,6 +313,21 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
     expect(vi.mocked(console.log).mock.calls.concat(vi.mocked(console.warn).mock.calls)).toEqual([])
   })
 
+  /** Stop and Close as the core wires them, over a Codex server of the person's own that runs beside. */
+  const lifecycle = (reconciler: TerminalAgentReconciler) => {
+    const daemon = { pid: 90, parentPid: 1, executable: 'codex', startMarker: 'start-90', args: 'codex app-server' }
+    const controls = createNativeControls({ call: vi.fn(), servers: { codex: codexLaunch.sharedServer! }, handles: () => false, home: () => directory,
+      inline: () => ({ activity: async () => 'idle', stop: async () => {}, recover: async () => {}, close: () => {} }), argv: argvTokens, log: () => {},
+      rows: async () => [daemon, ...running ? [{ ...running, parentPid: 1, args: engine }] : []], readFile: async () => JSON.stringify({ pid: 90, processStartTime: 'start-90' }) })
+    const stop = createStopAgentService({ registry, stoppedAgents: store, restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(), backendFor: () => backend,
+      agentReconciler: reconciler, forgetSession: forget,
+      markDeleted: () => {}, clearDeleted: () => {}, stopNative: (session, current, unused) => controls.stop(session, current, unused) })
+    const { closeAgentService } = createAgentClosing({ registry, readScreen: async () => null, captureTerminal: async () => null, sessionTurnState: () => false,
+      cleanupTabs: {}, watcher: { pollSession: async () => {} }, openQuestions: new Set(), terminals: { captureRetained: async () => null }, sessionCheckpoints: { save: async () => {} },
+      stopAgent: stop, announceSession: vi.fn(), engineReady: async () => {} } as unknown as ClosingDeps)
+    return { stop: () => createStopRequest({ byAgent: id => registry.byAgent(id), stop })({ agentId: row.agentId }),
+      close: () => closeAgentService.request({ agentId: row.agentId, sessionId: registry.byAgent(row.agentId)!.sessionId, createdAt: new Date(row.registeredAt).toISOString(), mode: 'now' }) }
+  }
   /** Its conversation as its engine keeps it, for the row. */
   const conversation = () => {
     const folder = join(directory, engine === 'codex' ? 'sessions/2026/12/24' : 'projects/fixture'), file = join(folder, engine === 'codex' ? 'rollout-2026-12-24T10-00-00-s1.jsonl' : 's1.jsonl')
@@ -321,6 +336,56 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
     env.CLAUDE_PROJECTS_DIR = join(directory, 'projects')
     Object.assign(registry.byAgent(row.agentId)!, { transcriptPath: file, ...(engine === 'codex' ? { codexHome: directory } : {}) })
   }
+
+  describe('a restart whose engine never comes, its shell standing', () => {
+    it('is shown ready, its terminal open to look at', async () => {
+      const reconciler = discovery(engine)
+      const reply = await operation('restart', reconciler, swap(() => {}, async () => null), () => true)
+      expect(reply).toEqual({ ok: false, error: 'RESTART_FAILED', detail: `${engine} did not come back up after restart` })
+      for (let n = 0; n < 10; n++) await reconciler.trigger()
+      const frame = await agentFrame(registry.byAgent(row.agentId)!, { selectedModel: null, terminalAvailable: registry.terminalAvailable(row.agentId) })
+      expect(frame).toMatchObject({ id: row.agentId, sessionId: 's1', status: 'active', launch: { state: 'ready' }, starting: false, waitingFor: null, terminal: { available: true } })
+    })
+
+    // `hangs`: its engine is up in the pane and never gets further, before discovery has recorded it.
+    it.each((['stop', 'close'] as const).flatMap(act => ['s1', ''].flatMap(sessionId => [false, true].map(hangs => [act, sessionId, hangs] as const))))('takes a %s at once, its conversation %j, its engine there: %s', async (act, sessionId, hangs) => {
+      const reconciler = discovery(engine)
+      if (!sessionId) registry.byAgent(row.agentId)!.sessionId = ''
+      await operation('restart', reconciler, swap(() => {}, async () => null), () => true)
+      if (sessionId) conversation()
+      if (hangs) running = next
+      const reply = await lifecycle(reconciler)[act]()
+      expect(reply).toEqual(act === 'stop' ? { deleted: true } : sessionId ? { closed: true } : { closed: true, withoutConversation: true })
+      expect(backend.kill).toHaveBeenCalledOnce()
+      expect(running).toBeNull()
+      expect(registry.byAgent(row.agentId)).toBeUndefined()
+      expect(store.get(row.agentId)).toMatchObject({ agentId: row.agentId, sessionId })
+    })
+
+    it('is a stopped harness that can be opened again once its pane is closed', async () => {
+      const reconciler = discovery(engine)
+      await operation('restart', reconciler, swap(() => {}, async () => null), () => true)
+      paneGone = true
+      forgotten.mockImplementation(forget)
+      await passes(reconciler)
+      expect(registry.byAgent(row.agentId)).toBeUndefined()
+      expect(store.get(row.agentId)).toMatchObject({ agentId: row.agentId, sessionId: 's1' })
+      expect(resumesConversation(engine, store.get(row.agentId)!.sessionId)).toBe(true)
+    })
+
+    it('is started again by the next core as any agent whose pane has gone', async () => {
+      await operation('restart', discovery(engine), swap(() => {}, async () => null), () => true)
+      conversation()
+      await registry.flush()
+      nextCore()
+      paneGone = true
+      const buildLaunch = vi.fn(async () => ({ held: 'native' as const, detail: 'fixture' })), fresh = { backend: 'tmux' as const, paneId: '%36' }
+      await restoreAgents({ registry, livePane: async () => false, liveProcess: async () => null, retainStopped: vi.fn(), paneState: () => backend.paneState(pane), log: () => {},
+        createPane: async () => ({ ok: true, runtime: fresh }), buildLaunch, holdRoute: () => {}, releaseRoute: () => {} } as unknown as RestoreAgentsDeps)
+      expect(buildLaunch).toHaveBeenCalledWith(expect.objectContaining({ agentId: row.agentId }), expect.objectContaining({ resumeSessionId: 's1' }))
+      expect(registry.list()).toEqual([expect.objectContaining({ agentId: row.agentId, sessionId: 's1', runtimes: [fresh] })])
+    })
+  })
 
   // Typed by a person into their own shell: no launcher of ours marks its exit there, so nothing would end the wait.
   it('does not wait for an engine no restart started', async () => {
