@@ -1817,8 +1817,13 @@ describe('SessionInputController', () => {
         // agent was held for text Harness did not type, and a hand-over once the box emptied would type it a second time.
         it.each([
           ['its first Ctrl+U is refused', (fake: ReturnType<typeof openclaw>) => { fake.sendKey.mockResolvedValueOnce(false) }],
+          // Its pane went as the key was written: a key that throws is one refused.
+          ['its first Ctrl+U throws', (fake: ReturnType<typeof openclaw>) => { fake.sendKey.mockRejectedValueOnce(new Error('pane gone')) }],
           ['its box cannot be read after the keys', (fake: ReturnType<typeof openclaw>) => {
             fake.beforeKey = () => { fake.capture.mockResolvedValueOnce(null) }
+          }],
+          ['its box\'s read throws after the keys', (fake: ReturnType<typeof openclaw>) => {
+            fake.beforeKey = () => { fake.capture.mockRejectedValueOnce(new Error('pane gone')) }
           }],
           ['a turn ends while its row is written', (fake: ReturnType<typeof openclaw>) => {
             fake.untypeFirstTask.mockImplementationOnce(async () => {
@@ -1863,11 +1868,16 @@ describe('SessionInputController', () => {
           fake.controller.forget('s1')
         })
 
-        it('a clear cut short whose row cannot be typed again is left to its row: no key from here', async () => {
+        it.each([
+          ['cannot be typed again', (fake: ReturnType<typeof openclaw>) => { fake.retypeFirstTask.mockResolvedValue(false) }],
+          // Its row's write threw: said in the log by its kind, never its words.
+          ['throws as it is typed again', (fake: ReturnType<typeof openclaw>) => { fake.retypeFirstTask.mockRejectedValue(new Error('Say hello')) }],
+        ])('a clear cut short whose row %s is left to its row: no key from here', async (_, row) => {
           vi.useFakeTimers()
+          const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
           const fake = openclaw()
           fake.sendKey.mockResolvedValueOnce(false)
-          fake.retypeFirstTask.mockResolvedValue(false)
+          row(fake)
 
           fake.controller.expectFirstTask('s1')
           fake.controller.submitFirstTask('s1', 'Say hello')
@@ -1877,7 +1887,9 @@ describe('SessionInputController', () => {
           await vi.advanceTimersByTimeAsync(5 * 60_000)
           expect(fake.keys).toEqual([])
           expect(fake.typed).toEqual(['Say hello'])
+          expect(warn.mock.calls.flat().join('\n')).not.toContain('Say hello')
           fake.controller.forget('s1')
+          warn.mockRestore()
         })
 
         it('is cleared once, across its hand-over again', async () => {
@@ -5757,6 +5769,25 @@ describe('a message the app gave an id', () => {
     t.controller.forget('s1')
     await pass(1_000)
     expect(t.said).toHaveLength(1)
+  })
+
+  // As the daemon wires it (core/main.ts): a move that ends uncertain refuses its agent's input, and so what waits behind
+  // its turn, which no later turn's end types.
+  it('a move that ends uncertain refuses a message queued behind its turn, says so once and never types it', async () => {
+    let refuse = (_agentId: string) => {}
+    const gate = new MoveGate(undefined, (agentId) => refuse(agentId))
+    const t = setup('commandcode', { moveGate: gate })
+    refuse = (agentId) => t.controller.refuse(agentId)
+    t.controller.setTurnOpen('s1', true)
+    t.send()
+    gate.hold('h1')
+    await gate.refuse('h1')
+    expect(t.said).toEqual([['held', 'This harness is held until the daemon restarts.']])
+    t.controller.onTurnEnded('s1')
+    await pass(60_000)
+    expect(t.inject).not.toHaveBeenCalled()
+    expect(t.said).toHaveLength(1)
+    t.controller.forget('s1')
   })
 
   // Once typed, its words may be in the agent's prompt still, or with the agent. Told as refused, or as sent when nothing shows
