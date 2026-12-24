@@ -402,3 +402,13 @@ folder is drawn `~/work`.
 |---|---|---|
 | `renamed-session-2.1.358-40x24.txt` | an empty box under the rule named `my-renamed-buddy`, `⏵⏵ auto mode on` under it | `hello` sent, then `/rename my-renamed-buddy` |
 | `multiline-draft-2.1.358-40x24.txt` | a draft of two lines in the box | the first line typed with a closing `\`, Enter, then the second |
+
+## Claude Code 2.1.358 Stop on a permission (#6141)
+
+Captured with `tmux capture-pane -e -p`, a plain Bash permission in an 80 × 24 pane. Ctrl-C leaves the dialog as it was,
+right after and 2 s later; Esc closes it and ends the turn, the same 2 s later.
+
+| File | Shows |
+|---|---|
+| stop-permission-2.1.358-80x24.txt | the permission as the Stop comes: `node scripts/check-links.mjs --write report.txt` |
+| stop-permission-esc-2.1.358-80x24.txt | right after Esc: `Did not run 1 call`, `Interrupted · What should Claude do instead?`, an idle box |

@@ -252,6 +252,22 @@ describe('questions', () => {
     expect(log.mock.calls[0][0]).toContain('answered elsewhere · closing on every client · req=r1')
   })
 
+  // Moved to another conversation (/clear) while it was asked, the old session no longer names the agent: its close names
+  // the agent it was asked of, which every client finds the question by (#6141).
+  it('closes a question under the agent it was asked of, though its session no longer names that agent', () => {
+    const { deps, asking } = setup()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const session = agents.get('s1')!
+    given(asking.questionWatcher).onQuestion('s1', 'r1', [{ q: REGION, options: ['us-east-1'] }])
+    agents.delete('s1')
+    try {
+      given(asking.questionWatcher).onQuestionGone('s1', 'r1')
+      const closed = { type: 'commander_question_close', agentId: 'a1', dbSessionId: 's1', payload: { requestId: 'r1' } }
+      for (const send of [deps.clients.sendCommander, deps.clients.sendLocal, deps.clients.sendRemote]) expect(send).toHaveBeenLastCalledWith(closed)
+      expect(deps.deviceInput.setUserAction).toHaveBeenLastCalledWith('a1', false)
+    } finally { agents.set('s1', session) }
+  })
+
   // A dialog the engine waits on the person to answer in its terminal (#5479): said as needs-you with its kind, a code;
   // never its words, which can name the person's accounts.
   it('shows a dialog on the dial, the windows here and the apps away as needs-you, with its kind and no words (#5479)', () => {

@@ -202,10 +202,13 @@ export function createQuestions({
     heard?.('answered', sessionId, requestId)
     pending.delete(sessionId)
     waitOver(sessionId)
-    deviceInput.setUserAction(agentIdFor(sessionId), false)
+    // Under the agent it was asked of, which every client finds it by: moved to another conversation since (/clear), the
+    // old session names no agent (#6141).
+    const agentId = (openQuestions.get(sessionId)?.agentId as string | undefined) ?? agentIdFor(sessionId)
+    deviceInput.setUserAction(agentId, false)
     const closed = {
       type: 'commander_question_close',
-      agentId: agentIdFor(sessionId),
+      agentId,
       dbSessionId: sessionId,
       payload: { requestId },
     }

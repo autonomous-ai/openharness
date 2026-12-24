@@ -11,7 +11,7 @@ function setup(over: Partial<CancelDeps> = {}) {
     input: { cancel: vi.fn(async () => true), cancelConfirmed: vi.fn(async () => true), stopReadsScreen: vi.fn(() => false) },
     device: () => service,
     stopHeartbeat: vi.fn(),
-    questionWatcher: { stop: vi.fn() },
+    questionWatcher: { stop: vi.fn(), linger: vi.fn() },
     mirror: { cancel: vi.fn() },
     turnActivity: { observe: vi.fn(() => { calls.push('observe') }) },
     turnStartedAt: new Map([['s1', 1]]),
@@ -30,8 +30,16 @@ describe('cancelling a turn', () => {
     expect(deps.input.cancelConfirmed).not.toHaveBeenCalled()
     expect(service.turnEnded).toHaveBeenCalledWith('a1', true)
     expect(deps.stopHeartbeat).toHaveBeenCalledWith('s1')
-    expect(deps.questionWatcher.stop).toHaveBeenCalledWith('s1')
     expect(deps.mirror.cancel).toHaveBeenCalledWith('s1')
+  })
+
+  // Its key read nothing of the screen, so it isn't known to have closed a question asked (#6141): Claude Code's stays open
+  // at Ctrl-C, and a screen unread is Ctrl-C. The question is read as a turn's end reads it, and goes once it is gone.
+  it('leaves a question asked to the turn\'s end read, which closes it only once its dialog is gone', async () => {
+    const { deps, cancelAgent } = setup()
+    await cancelAgent('a1')
+    expect(deps.questionWatcher.linger).toHaveBeenCalledExactlyOnceWith('s1', 'turn')
+    expect(deps.questionWatcher.stop).not.toHaveBeenCalled()
   })
 
   it('tells every window the agent is idle now, without a turn_ended that would recap a killed turn', async () => {

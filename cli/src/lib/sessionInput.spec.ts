@@ -3694,6 +3694,51 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     controller.forget('s1')
   })
 
+  // Claude Code 2.1.358 keeps asking at Ctrl-C, and closes its permission or question at Esc, which ends the turn (#6141).
+  // Only the engines measured so take Esc there: agy, not yet measured, keeps Ctrl-C.
+  describe('a Stop on an engine asking the person (#6141)', () => {
+    const claude = (name: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'engines', 'claude', '__fixtures__', name), 'utf8')
+    const agy = (name: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'engines', 'agy', '__fixtures__', name), 'utf8')
+    const stopping = (engine: 'claude' | 'agy', capture: () => Promise<string | null>) => {
+      const keys: string[] = [], onError = vi.fn()
+      let reads = 0
+      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+        getSession: () => session(engine), validateRuntime: async () => true, inject: async () => true,
+        sendKey: async (_id, key) => { keys.push(key); return true }, capture: async () => { reads++; return capture() }, onError })
+      return { controller, keys, onError, reads: () => reads }
+    }
+
+    it.each([
+      ['a permission', 'stop-permission-2.1.358-80x24.txt'],
+      ['a described permission', 'permission-described-2.1.357-80x24.txt'],
+      ['a question', 'question-2opt-2.1.339-60x13.txt'],
+    ])('presses Esc, once, on Claude Code asking %s', async (_what, name) => {
+      const t = stopping('claude', async () => claude(name))
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+      expect(t.reads()).toBe(1)
+    })
+
+    it.each([
+      ['at work', async () => claudeBox('', '✻ Working (esc to interrupt)\n\n')],
+      ['whose turn its Esc ended', async () => claude('stop-permission-esc-2.1.358-80x24.txt')],
+      ['whose screen can\'t be read', async () => null],
+      ['whose capture fails', async () => { throw new Error('no pane') }],
+    ])('presses Ctrl-C, as before, on Claude Code %s', async (_what, capture) => {
+      const t = stopping('claude', capture as () => Promise<string | null>)
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.keys).toEqual(['C-c'])
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
+    it('presses Ctrl-C on Antigravity asking a permission, and reads nothing first: what its Esc does there is not measured', async () => {
+      const t = stopping('agy', async () => agy('permission-1.6.3-80x30.txt'))
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.keys).toEqual(['C-c'])
+      expect(t.reads()).toBe(0)
+    })
+  })
+
   // The app's Stop on a real Codex 0.175.0 and 0.180.0, by their screens through Harness (#6069): Ctrl-C quits a Codex that is
   // idle, so a Stop that lands as its turn ends lost the agent; Esc ends the turn, and presses nothing on an idle one.
   describe.each(['0.175.0', '0.180.0'])("Codex %s's Stop (#6069)", (version) => {
