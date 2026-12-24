@@ -77,6 +77,8 @@ export interface DeviceInputDeps {
   /** The engine's reading of its composer after a paste, from its own code; core decides on it. */
   submission: Pick<SubmissionReader, 'read' | 'policy'>
   isAwaitingUser?: (session: RegisteredSession) => Promise<boolean>
+  /** Whether a permission or a question the agent asks is open on its screen, read now: not when it cannot be read. */
+  asking?: (session: RegisteredSession) => Promise<boolean>
   acquireControl: (id: string) => (() => void) | null
   legacySubmit: (id: string, text: string, deliveryId: string) => void
   legacyCancel: (deliveryId: string) => boolean

@@ -1490,10 +1490,14 @@ describe('SessionInputController', () => {
         vi.useFakeTimers()
         const fake = openclaw()
         const receipt = vi.fn()
+        // No answer goes in between the clear's keys (#6176).
+        const answered: boolean[] = []
+        fake.beforeKey = () => { answered.push(fake.controller.acquireControl('s1', { forAnswer: true }) !== null) }
 
         fake.controller.submit('s1', 'Say hello', deliveryId, receipt)
         await vi.advanceTimersByTimeAsync(10_000)
         expect(fake.keys).toEqual(['C-u'])
+        expect(answered).toEqual([false])
         expect(fake.box()).toBe('')
         expect(fake.controller.awaitingConfirmation('s1')).toBe(false)
         expect(fake.controller.waitsForPane('s1')).toBe(true)

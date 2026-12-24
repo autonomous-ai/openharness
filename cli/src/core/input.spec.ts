@@ -1135,6 +1135,11 @@ describe('createInput', () => {
     expect(acquire).toHaveBeenLastCalledWith('unknown-agent', undefined)
     release()
     expect(released).toEqual(['input', 'terminal', 'input'])
+    // A pin that throws keeps nothing: the queue's control is given back, so the next answer gets the pane.
+    acquire.mockReturnValueOnce(() => { released.push('input') })
+    vi.mocked(run.deps.terminal.pinTerminalControl).mockImplementationOnce(() => { throw new Error('pin failed') })
+    expect(() => inputs.acquireTerminalControl('a1', { forAnswer: true })).toThrow('pin failed')
+    expect(released).toEqual(['input', 'terminal', 'input', 'input'])
   })
 
   it('says input is on its way into a pane for a control held on it, a Device\'s write and a client\'s keys, and for no other pane', async () => {
