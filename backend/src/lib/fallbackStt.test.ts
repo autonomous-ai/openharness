@@ -214,6 +214,21 @@ describe('the fallback client', () => {
     }
   })
 
+  it('a cap shortens the deadline and never lengthens it (#6077)', async () => {
+    vi.useFakeTimers()
+    answer = hang
+    const production = createFallbackStt({ ...FALLBACK_TARGET, fetch: stubFetch as unknown as typeof fetch })
+    // Its own deadline is 90 s for a 5-minute take and 9 s for 10 s of audio.
+    for (const [seconds, capMs, deadline] of [[300, 80_000, 80_000], [10, 80_000, 9_000]] as const) {
+      let result: unknown
+      void production(wavFile({ seconds }), 'vi', capMs).then((r) => { result = r })
+      await vi.advanceTimersByTimeAsync(deadline - 1)
+      expect(result).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(result).toStrictEqual({ transcript: '', outcome: 'timeout', ms: expect.any(Number) })
+    }
+  })
+
   it('a clip whose length cannot be read from its bytes is failed AUDIO, with no call', async () => {
     const mp3 = wavFile()
     mp3.writeUInt16LE(85, 20) // a compressed format inside the WAV

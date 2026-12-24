@@ -94,3 +94,39 @@ describe('transcribeWavWithDeepgram on an empty transcript', () => {
     expect(Object.keys(warn.mock.calls[0][1]).sort()).toEqual([...FIELDS].sort())
   })
 })
+
+// #6077: what the voice route logs and acts on is the code. The message stays as it was, for the Cursor route's log.
+describe('transcribeWavWithDeepgram on a fault', () => {
+  const ask = () => transcribeWavWithDeepgram(pcmWav(1000), 'audio/wav', 'en')
+  const failing = (error: unknown) => vi.stubGlobal('fetch', vi.fn(async () => { throw error }))
+  /** A 200 whose body fails as it is read. */
+  const cutShort = (error: unknown) => vi.stubGlobal('fetch', vi.fn(async () =>
+    new Response(new ReadableStream({ start: (body) => body.error(error) }), { status: 200 })))
+  const timedOut = () => new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+
+  it.each([402, 503])('carries the HTTP status %i as its code', async (status) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('no credit', { status })))
+    await expect(ask()).rejects.toMatchObject({ code: String(status), message: `Deepgram HTTP ${status}: no credit` })
+  })
+
+  it('is timeout past its deadline, before the answer or inside it', async () => {
+    failing(timedOut())
+    await expect(ask()).rejects.toMatchObject({ code: 'timeout', name: 'TimeoutError' })
+    cutShort(timedOut())
+    await expect(ask()).rejects.toMatchObject({ code: 'timeout', name: 'TimeoutError' })
+  })
+
+  it('is network when the connection fails, before the answer or inside it', async () => {
+    failing(new TypeError('fetch failed'))
+    await expect(ask()).rejects.toMatchObject({ code: 'network', message: 'fetch failed' })
+    cutShort(new TypeError('terminated'))
+    await expect(ask()).rejects.toMatchObject({ code: 'network', message: 'terminated' })
+  })
+
+  it('is response for an answer it cannot read', async () => {
+    for (const body of ['<html>busy</html>', 'null', '{"results":{"channels":[{"alternatives":[{"transcript":5}]}]}}']) {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status: 200 })))
+      await expect(ask()).rejects.toMatchObject({ code: 'response' })
+    }
+  })
+})
