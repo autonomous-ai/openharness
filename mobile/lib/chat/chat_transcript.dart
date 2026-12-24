@@ -30,6 +30,9 @@ class ChatItem {
   /// A tool's end has arrived.
   bool toolDone = false;
   bool toolError = false;
+
+  /// The conversation went on past it. Without its end too, how it went is not known.
+  bool toolOver = false;
 }
 
 /// Where a conversation's first read stands. [unavailable]: the machine cannot give this chat at all (a shared
@@ -133,7 +136,12 @@ class ChatConversation extends ChangeNotifier {
       final held = _held ?? const [];
       _held = null;
       for (final (type, payload) in held) {
-        if (!_alreadyAtTail(type, payload)) _apply(type, payload, live: true);
+        if (!_alreadyAtTail(type, payload)) {
+          _apply(type, payload, live: true);
+        } else if (type == 'tool_start' && items.last.toolId == payload['id']) {
+          // The end of the turn before it, held too, was not this tool's.
+          items.last.toolOver = false;
+        }
       }
     } catch (error) {
       if (_disposed || generation != _generation) return;
@@ -185,7 +193,9 @@ class ChatConversation extends ChangeNotifier {
       items[i] = before[place]
         ..commentary = items[i].commentary
         ..toolDone = items[i].toolDone
-        ..toolError = items[i].toolError;
+        ..toolError = items[i].toolError
+        // The turn's end may have been heard live only: over once, it stays over.
+        ..toolOver |= items[i].toolOver;
     }
   }
 
@@ -210,6 +220,8 @@ class ChatConversation extends ChangeNotifier {
       for (final event in page.events) {
         older._apply(event['type'], event['payload'], live: false);
       }
+      // What is held goes on after it.
+      older._endTool();
       items.insertAll(0, older.items);
       older.dispose();
       hasMore = page.hasMore;
@@ -273,11 +285,27 @@ class ChatConversation extends ChangeNotifier {
     }
   }
 
+  /// The events that say the tool before them is over. Its `tool_end` may never come: the machine sends none while no
+  /// terminal app is open (`TUI_ONLY_EVENTS`, cli/src/gateway/gateway.ts).
+  static const _endsTool = {
+    'turn_started',
+    'user_message',
+    'text_delta',
+    'tool_start',
+    'turn_ended',
+  };
+
+  /// Only the newest row can be a tool that still runs: each row after one ended it.
+  void _endTool() {
+    if (items.isNotEmpty) items.last.toolOver = true;
+  }
+
   void _apply(Object? type, Object? rawPayload, {required bool live}) {
     if (type is! String) return;
     final payload = rawPayload is Map
         ? rawPayload.cast<String, dynamic>()
         : const <String, dynamic>{};
+    if (_endsTool.contains(type)) _endTool();
     switch (type) {
       case 'turn_started':
         working = true;

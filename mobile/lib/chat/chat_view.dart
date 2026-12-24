@@ -520,9 +520,14 @@ class _ToolLine extends StatelessWidget {
         children: [
           SizedBox.square(
             dimension: 14,
-            child: item.toolDone
+            child: item.toolDone || item.toolOver
                 ? Icon(
-                    item.toolError ? LucideIcons.x : LucideIcons.check,
+                    // Its end not heard, it is not said to have gone well.
+                    !item.toolDone
+                        ? LucideIcons.dot
+                        : item.toolError
+                        ? LucideIcons.x
+                        : LucideIcons.check,
                     size: 14,
                     color: color,
                   )
