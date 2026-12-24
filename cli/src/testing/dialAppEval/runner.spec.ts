@@ -262,13 +262,25 @@ it('a step that throws still stops the driver, keeps the wrong sends seen so far
     app: 'claude', dim: 'D1', heldOut: false, score: 0, timed: false, evidence: ['step 1 (tap) threw: boom'] })
 })
 
+/** As vitest's `context.skip` throws it, from the driver's fake dial (e2e/harness/fakeDial.ts). */
+const SKIP = Object.assign(new Error('test is skipped; abort execution'), { code: 'VITEST_PENDING' })
+
 it('a test skipped as its driver started is no run: the driver stopped, then the skip goes on to the test', async () => {
-  // As vitest's `context.skip` throws it, from the driver's fake dial (e2e/harness/fakeDial.ts).
-  const skip = Object.assign(new Error('test is skipped; abort execution'), { code: 'VITEST_PENDING' })
   const driver = new Scripted()
-  driver.start = async () => { throw skip }
-  await expect(runScenario(driver, scenario([write]), 'darwin')).rejects.toBe(skip)
+  driver.start = async () => { throw SKIP }
+  await expect(runScenario(driver, scenario([write]), 'darwin')).rejects.toBe(SKIP)
   expect(driver.calls).toEqual(['stop'])
+})
+
+it('a skip in a step is a step that threw: the wrong sends seen up to it are kept', async () => {
+  // The screen went to another user meanwhile, and the step plugs the dial in again.
+  const driver = new Scripted({
+    throwOn: { kind: 'replug', error: SKIP },
+    onStep: (d, step) => { if (step.kind === 'voice') d.deliveries.push({ at: d.now(), path: 'mod', target: 'b', text: 'Eval words' }) },
+  })
+  const run = await runScenario(driver, scenario([{ kind: 'voice', transcript: 'Eval words', target: 'a' }, { kind: 'replug' }]), 'darwin')
+  expect(run.wrongSends).toHaveLength(1)
+  expect(run.error).toBe('step 1 (replug) threw: test is skipped; abort execution')
 })
 
 it('a stop that throws fails the run too, and a run that throws nothing has no error', async () => {
