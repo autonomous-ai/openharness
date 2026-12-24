@@ -21,8 +21,10 @@ it('refuses a stamp whose ids are numbers, other text or more than 20 digits', (
   }
 })
 
-it('takes a turn\'s asking as short text, or none', () => {
+it('takes a turn\'s asking and its open call as short text, or none', () => {
   const turn = { identity: 't:1', turnOpen: true, continued: false }
   for (const asking of [undefined, '1766538000000|toolu_1']) expect(liveTurn({ ...turn, asking })).toBe(true)
   for (const asking of [7, null, 'x'.repeat(201)]) expect(liveTurn({ ...turn, asking })).toBe(false)
+  for (const call of [undefined, 'toolu_2']) expect(liveTurn({ ...turn, call })).toBe(true)
+  for (const call of [7, null, 'x'.repeat(201)]) expect(liveTurn({ ...turn, call })).toBe(false)
 })

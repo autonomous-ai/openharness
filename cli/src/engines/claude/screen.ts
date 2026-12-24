@@ -1,7 +1,7 @@
 import { activity, backgroundCommands } from './activity.js'
 import type { EngineScreen, FoundDialog, PaneTakeover, PaneView } from '../facets/screen.js'
 import { claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
-import { locateQuestionPane, parseRow } from '../kit/questionPane.js'
+import { askBar, locateQuestionPane, parseRow } from '../kit/questionPane.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
 import { maskPaneView } from '../../lib/paneQuestionMask.js'
@@ -247,17 +247,28 @@ const TAB_BAR = /^←\s.*\s→$/
 /** How far above the line its dialog is anchored on a tab bar can be: the dialog's rows (40 lines) and its question
  *  (12), as kit/questionPane.ts reads them. */
 const TAB_BAR_REACH = 52
+/** The key to the other questions in the footer of a dialog with that bar (to 2.1.337). A dialog's only question names just
+ *  the keys up and down its rows. 2.1.339 draws the `Ask` line over a footer that still writes `Esc`: of its keys a narrow
+ *  pane drops those of the rows first, then the switch, so the first without the second is one question. The later ones write
+ *  `esc`, and are told by their line alone. */
+const TABS_KEY = /Tab\/Arrow keys/, ROW_KEYS = /↑\/↓ to navigate/, SWITCH_KEYS = /←\/→/, OLDER = /Esc to cancel/
 
 /**
- * The place, from 1, of the question on screen among its dialog's questions: null when its tab bar holds fewer than
- * two, or paints none as the current one. Claude Code paints the current tab on a background, as it paints a lone
- * question's (`ESC[48;5;153m ☐ Drink ESC[49m`, lib/__fixtures__/question-single.txt); the glyphs cannot tell it, since a
- * person may go back to an answered tab. A capture's SGR is a diff (lib/sgrCarry.ts), so the rows above the bar are
- * read for the state it starts in.
+ * The place, from 1, of the question on screen among its dialog's questions, 0 for its only one, null when the screen
+ * doesn't say. The line over it says it since 2.1.339 (kit/questionPane.ts `askBar`). An older dialog's tab bar may be cut by
+ * the pane, but its footer, always on screen, names no key to another question where there is none. It paints the current
+ * tab on a background, as it paints a lone question's (`ESC[48;5;153m ☐ Drink ESC[49m`,
+ * lib/__fixtures__/question-single.txt); the glyphs cannot tell it, since a person may go back to an answered tab. A
+ * capture's SGR is a diff (lib/sgrCarry.ts), so the rows above the bar are read for the state it starts in.
  */
 function questionTab(capture: string, at: number): number | null {
   const rows = capture.split('\n')
+  const ask = askBar(rows, at)
+  if (ask) return ask.open === 'submit' ? null : ask.open
   const plain = (row: string) => stripAnsi(row).replace(/\u00a0/g, ' ')
+  const footer = plain(rows.slice(at).join(' ')).replace(/\s+/g, ' ')
+  // Only this footer stands under such a bar: over any other, one is a message's words or an earlier dialog's.
+  if (!TABS_KEY.test(footer)) return OLDER.test(footer) && ROW_KEYS.test(footer) && !SWITCH_KEYS.test(footer) ? 0 : null
   let bar = -1
   for (let i = at; i >= 0 && at - i <= TAB_BAR_REACH; i--) {
     if (TAB_BAR.test(plain(rows[i]).trim())) { bar = i; break }

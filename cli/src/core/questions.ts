@@ -50,7 +50,7 @@ export function createQuestions({
   waitOver,
 }: QuestionDeps) {
   const { captureTerminal, submitTerminal, keyTerminal } = terminal
-  // Which asking an approval on [id]'s pane is, by its engine's own records (#6147): null when they can't tell, undefined
+  // Which asking a dialog on [id]'s pane is, by its engine's own records (#6147): null when they can't tell, undefined
   // while its transcript is not attached yet. Only the engines with a reader of their own say it, and not while a
   // subagent runs: it asks in its lead's pane, and a reader that started after its launch doesn't know of it.
   const askingOf = (id: string): string | null | undefined => {
@@ -60,6 +60,11 @@ export function createQuestions({
     if (live?.engine !== session.engine) return undefined
     const turn = live.snapshot()
     return turn.turnOpen && !subagentsRun(session.sessionId) ? turn.asking ?? null : null
+  }
+  // The call it asks for, where that is told: open in the turn's own records.
+  const openCallOf = (id: string): string | undefined => {
+    const session = resolve(id)
+    return session && askingOf(id) ? liveTurn(session.sessionId)?.snapshot().call : undefined
   }
   // AskUserQuestion bridge: mirrors the question to the device's question screen, and keys the device's
   // answer back into the CLI's own terminal dialog.
@@ -75,12 +80,15 @@ export function createQuestions({
     sendKey: keyTerminal,
     acquireControl: acquireTerminalControl,
     asking: askingOf,
+    openCall: openCallOf,
     // The watcher keeps a question's id while its words stay, so an answer is checked against that id too.
     // Read when an answer comes, by when the watcher exists.
     heldRequestId: (sessionId, view): string | undefined => questionWatcher.heldRequestId(sessionId, view),
     // A cut Claude Code dialog is answered with the words its hook sent, which the watcher keeps (#4874). Read as
     // heldRequestId is.
     hookQuestions: (sessionId): readonly HookQuestion[] | undefined => questionWatcher.hookQuestions(sessionId),
+    // The same words drawn after an answer's key are told by which asking they are.
+    onKeyed: (sessionId, requestId) => questionWatcher.noteKeyed(sessionId, requestId),
     // What lets a turn's end close a dialog answered here but still drawn, and leave one still waiting open.
     onAnswered: (sessionId, requestId) => questionWatcher.noteAnswered(sessionId, requestId),
     // A question queued while the turn goes on (#5520) is typed behind the pane's queued part, for the question the
@@ -140,6 +148,7 @@ export function createQuestions({
     hasDevice: (sessionId) => someoneCanAnswer() || followedByTool(agentIdFor(sessionId)),
     isDriving: (sessionId) => questions.isDriving(sessionId),
     asking: askingOf,
+    openCall: openCallOf,
     onQuestion: (sessionId, requestId, shaped, detail) => {
       deviceInput.setUserAction(agentIdFor(sessionId), true)
       questions.remember(requestId, sessionId)

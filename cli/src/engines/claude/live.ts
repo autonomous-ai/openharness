@@ -24,7 +24,8 @@ function create(session: Parameters<EngineLive['create']>[0]): LiveParser {
       return { events, ...(state.at === undefined ? {} : { at: state.at }), ...(state.over ? { over: true as const } : {}) }
     },
     snapshot: () => ({ identity: `${generation}:${state.opened ?? 0}`, turnOpen: state.turnOpen, continued: state.continued === true,
-      ...(openedAt === undefined ? {} : { openedAt }), ...(asking.value === undefined ? {} : { asking: asking.value }) }),
+      ...(openedAt === undefined ? {} : { openedAt }), ...(asking.value === undefined ? {} : { asking: asking.value }),
+      ...(asking.call === undefined ? {} : { call: asking.call }) }),
     closeTurn(reason) {
       state.turnOpen = false
       // Its end is told with this: nothing holds it open for a subagent's (normalize.ts).

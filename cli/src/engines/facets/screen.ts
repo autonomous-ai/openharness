@@ -56,8 +56,11 @@ export interface QuestionView {
   /**
    * An approval's mark of its exact words and rows, before any masking (kit/requestMark.ts, lib/paneQuestionMask.ts). Two can
    * read alike masked, or in what `dialog` keeps, and an answer to one must not go into the other: its id rests on this too.
+   * A question of an engine whose records say which asking it is carries one of its words, and is named as an approval is (#6153).
    */
   mark?: string
+  /** That question's place among its call's, from 1: 0 for its call's only one, null where the screen doesn't say. */
+  place?: number | null
   /** The footer says a digit only highlights and Enter commits (`enter to submit answer` — Codex's
    *  request_user_input). Absent where one digit selects and submits, which is every other dialog. */
   enterSubmits?: boolean

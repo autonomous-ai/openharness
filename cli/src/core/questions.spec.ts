@@ -425,17 +425,19 @@ describe('questions', () => {
   })
 
   // What lets a turn's end, or a window's, close a dialog answered here but still drawn (QuestionWatcher.noteAnswered).
-  it('tells the watcher of an answer that went in, under its session and request id', async () => {
+  it('tells the watcher of an answer\'s key and that it went in, under its session and request id', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const question: QuestionView = { kind: 'question', question: 'Drink?', multi: false, typeRow: null,
       rows: [option('1', 'Tea'), option('2', 'Coffee')] }
     const readQuestion = vi.fn(async (): Promise<PaneAsk> => ({ question: null, dialog: null }))
       .mockResolvedValueOnce({ question, dialog: null })
     const { asking } = setup({ readQuestion, questionControlFor: () => ({ apply: async () => true }) })
-    const noteAnswered = vi.spyOn(asking.questionWatcher, 'noteAnswered')
+    const noteKeyed = vi.spyOn(asking.questionWatcher, 'noteKeyed'), noteAnswered = vi.spyOn(asking.questionWatcher, 'noteAnswered')
     const requestId = questionRequestId('s1', question)
     expect(await asking.answer({ requestId, sessionId: 's1', answers: { 'Drink?': 'Tea' } })).toEqual({ ok: true })
     expect(noteAnswered).toHaveBeenCalledExactlyOnceWith('s1', requestId)
+    expect(noteKeyed).toHaveBeenCalledWith('s1', requestId)
+    expect(noteKeyed.mock.invocationCallOrder[0]).toBeLessThan(noteAnswered.mock.invocationCallOrder[0])
   })
 
   // What an approval's id rests on (#6147): the watcher names it by this and an answer is checked by the same.
@@ -468,6 +470,22 @@ describe('questions', () => {
     expect(given(asking.questionWatcher).asking('a1')).toBeNull()
     run.clear()
     expect(given(asking.questionWatcher).asking('a1')).toBe('7|c1')
+  })
+
+  // What tells this turn's own dialog from one left drawn, and an answer taken from another call's end beside it (#6153).
+  it('says the call open in an asking it knows, and none in doubt', () => {
+    const call = (turn: object, bound = true) => {
+      const { asking } = setup({ resolve: () => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: bound ? 1 : null }) as RegisteredSession,
+        liveTurn: () => ({ engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, call: 'c2', ...turn }) }) })
+      const said = given(asking.questionWatcher).openCall('a1')
+      expect(given(asking.questions).openCall('a1')).toBe(said)
+      return said
+    }
+    expect(call({ asking: '7|c1' })).toBe('c2')
+    expect(call({ asking: '7|c1', call: undefined })).toBeUndefined()
+    expect(call({})).toBeUndefined()
+    expect(call({ asking: '7|c1', turnOpen: false })).toBeUndefined()
+    expect(call({ asking: '7|c1' }, false)).toBeUndefined()
   })
 
   it('answers from the hook questions the watcher keeps', () => {

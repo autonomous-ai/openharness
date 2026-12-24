@@ -133,7 +133,7 @@ function maskBroken(text: string, head: boolean, tail: boolean): string {
 
 /**
  * The place, from 1, of [view]'s question among its call's questions, from the `Question n/m` counter on the question's
- * own line or the lines right above it: null with no counter there, or a counter of fewer than two questions.
+ * own line or the lines right above it: 0 for its call's only one, null with no counter there.
  */
 export function questionCounter(capture: string, view: PaneView): number | null {
   if (view?.kind !== 'question' || !view.question) return null
@@ -141,7 +141,7 @@ export function questionCounter(capture: string, view: PaneView): number | null 
   const at = lines.findLastIndex((line) => line.endsWith(view.question))
   for (let i = at; i >= 0 && at - i <= COUNTER_REACH && lines[i]; i--) {
     const counter = COUNTER.exec(lines[i])
-    if (counter) return Number(counter[2]) >= 2 ? Number(counter[1]) : null
+    if (counter) return Number(counter[2]) >= 2 ? Number(counter[1]) : 0
   }
   return null
 }
@@ -154,11 +154,12 @@ export function questionCounter(capture: string, view: PaneView): number | null 
  * row's number (`(2) Use [secret]`), or the second would select the first. The number goes first: the dial keeps a
  * label to 80 bytes and answers by its start. A question the mask changed gains [place], its place among its dialog's
  * questions (Claude Code's tab, or `questionCounter`): the core keys an answer to a question by its words, and the
- * reading sees one question at a time, so two masked alike would read as one.
+ * reading sees one question at a time, so two masked alike would read as one. 0, a call's only question, gains none. One
+ * named by its asking carries [place] besides, masked or not (#6153).
  */
 export function maskPaneView(view: PaneView, capture: string, place: number | null): PaneView {
   if (view?.kind !== 'question') return view
-  const shown = maskQuestion(view, capture, place)
+  const shown = { ...maskQuestion(view, capture, place), ...(view.place === undefined ? {} : { place }) }
   if (!view.permission && !offersApproval(view.rows)) return shown
   return { ...shown, mark: requestMark(JSON.stringify([view.question, view.command, view.rows.map((row) => row.label), view.mark])) }
 }
@@ -201,7 +202,7 @@ function maskQuestion(view: QuestionView, capture: string, place: number | null)
   }
   return {
     ...view,
-    question: question !== view.question && place !== null ? `(${place}) ${question}` : question,
+    question: question !== view.question && place ? `(${place}) ${question}` : question,
     rows: view.rows.map((row, i) => ({
       ...row,
       label: read.some((other, j) => alike(other, read[i]) && !alike(raw[j], raw[i])) ? `(${rowPlace(row)}) ${masked[i]}` : masked[i],

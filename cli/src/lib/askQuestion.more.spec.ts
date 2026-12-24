@@ -33,7 +33,7 @@ const asQuestion = (view: ReturnType<typeof parseQuestionPane>): QuestionView =>
   expect(view?.kind).toBe('question')
   return view as QuestionView
 }
-/** The asking every approval here is (#6147): with none known its id is another each time. */
+/** The asking every dialog here is (#6147): with none known its id is another each time. */
 const ASKING = '1766538000000|toolu_1'
 const idOf = (capture: string, engine: AgentEngine = 'claude'): string =>
   questionRequestId('s1', asQuestion(parseEngineQuestionPane(engine, capture)), ASKING)
@@ -457,6 +457,7 @@ describe('AskQuestionController — refusing before anything is typed', () => {
     let n = 0
     const keys: string[] = []
     const controller = new AskQuestionController({
+      asking: () => ASKING,
       getSession: () => ({ sessionId: 's1', tmuxPane: '%1', engine: 'claude' } as unknown as RegisteredSession),
       capture: async () => { if (n++ === 0) { await gate; return DRINK } return CLOSED },
       sendText: async () => true,
@@ -635,6 +636,7 @@ describe('AskQuestionController — a dialog that will not settle', () => {
     let i = 0
     const captures = [DRINK, CLOSED]
     const controller = new AskQuestionController({
+      asking: () => ASKING,
       getSession: () => ({ sessionId: 's1', tmuxPane: '%1', engine: 'claude' } as unknown as RegisteredSession),
       capture: async () => captures[Math.min(i++, 1)],
       sendText: async () => true,
@@ -668,6 +670,7 @@ describe('QuestionWatcher — polling', () => {
     let current: RegisteredSession | undefined = session()
     const capture = vi.fn(async () => DRINK)
     const w = new QuestionWatcher({
+      asking: () => ASKING,
       getSession: () => current, capture, hasDevice: () => true,
       onQuestion: (_s, requestId) => { seen.push(requestId) }, onQuestionGone: (_s, requestId) => { gone.push(requestId) },
     })
@@ -705,7 +708,7 @@ describe('QuestionWatcher — polling', () => {
   it('stops itself — and takes back what it announced — when the session is gone', async () => {
     let current: RegisteredSession | undefined = session()
     const gone: string[] = []
-    const w = new QuestionWatcher({ getSession: () => current, capture: async () => DRINK, hasDevice: () => true, onQuestion: () => {}, onQuestionGone: (_s, id) => { gone.push(id) } })
+    const w = new QuestionWatcher({ asking: () => ASKING, getSession: () => current, capture: async () => DRINK, hasDevice: () => true, onQuestion: () => {}, onQuestionGone: (_s, id) => { gone.push(id) } })
     const tick = (): Promise<void> => (w as unknown as { tick: (s: string) => Promise<void> }).tick('s1')
     await tick()
     current = undefined
@@ -775,6 +778,7 @@ describe('QuestionWatcher — what it announces', () => {
     let i = 0
     const seen: Array<{ id: string; detail?: { permission: boolean; dialog: string } }> = []
     const engineless = new QuestionWatcher({
+      asking: () => ASKING,
       getSession: () => ({ sessionId: 's1' } as unknown as RegisteredSession),
       capture: async () => DRINK, hasDevice: () => true,
       onQuestion: (_s, id, _q, detail) => { seen.push({ id, detail }) },
@@ -813,7 +817,7 @@ describe('QuestionWatcher.noteTurnStart — the edges', () => {
     const capture = vi.fn(async () => CLOSED)
     let current: RegisteredSession | undefined
     const seen: string[] = []
-    const w = new QuestionWatcher({ getSession: () => current, capture, hasDevice: () => true, onQuestion: (_s, id) => { seen.push(id) } })
+    const w = new QuestionWatcher({ asking: () => ASKING, getSession: () => current, capture, hasDevice: () => true, onQuestion: (_s, id) => { seen.push(id) } })
     w.noteTurnStart('s1')
     await settle()
     expect(capture).not.toHaveBeenCalled()
@@ -837,6 +841,7 @@ describe('QuestionWatcher.noteTurnStart — the edges', () => {
     let calls = 0
     const seen: string[] = []
     const w = new QuestionWatcher({
+      asking: () => ASKING,
       getSession: () => ({ sessionId: 's1', engine: 'claude' } as unknown as RegisteredSession),
       capture: async () => { if (calls++ === 0) await late; return DRINK },
       hasDevice: () => true,
@@ -860,6 +865,7 @@ describe('QuestionWatcher.notePrompt — the pane before a prompt the daemon typ
     const seen: string[] = []
     const read = vi.fn(async () => capture())
     const w = new QuestionWatcher({
+      asking: () => ASKING,
       getSession: () => session as RegisteredSession | undefined,
       capture: read, hasDevice: () => true,
       onQuestion: (_s, id) => { seen.push(id) },

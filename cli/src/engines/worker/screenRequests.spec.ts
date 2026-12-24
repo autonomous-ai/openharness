@@ -95,6 +95,13 @@ describe('read-only engine screen workers', () => {
     expect(screenReading(asked([marked(true)]))).toBe(true)
     for (const value of [false, 'true', 1, null]) expect(screenReading(asked([marked(value)])), String(value)).toBe(false)
   })
+  // A question's place in its call (#6153): 0 for its only one, null where the screen doesn't say.
+  it('accepts a question\'s place only as a small whole number or null', () => {
+    const asked = (place: unknown) => ({ ...answer, messageHold: 'question_open', question: { kind: 'question', question: 'Which?', multi: false,
+      rows: [{ number: '1', label: 'This', checked: false }], typeRow: null, place } })
+    for (const value of [undefined, null, 0, 1, 99]) expect(screenReading(asked(value)), String(value)).toBe(true)
+    for (const value of [-1, 1.5, 100, '1', true]) expect(screenReading(asked(value)), String(value)).toBe(false)
+  })
   it('accepts a dialog that waits on the person only as a known kind, drawn, held, and with no question (#5479)', () => {
     const account = screenFor('claude').inspect(CLAUDE_ACCOUNT_PROMPT)
     expect(screenReading(account)).toBe(true)

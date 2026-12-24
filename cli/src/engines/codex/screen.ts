@@ -10,7 +10,8 @@ import { isQueuedView, readQueued, withCodexLabels } from './asyncQuestions.js'
 import { policy } from './submissionPolicy.js'
 
 // Codex shows a call's questions one a screen, so two that mask alike cannot be told apart by comparing them: each
-// gains its place from the `Question 1/2` line Codex paints over it (lib/paneQuestionMask.ts).
+// gains its place from the `Question 1/2` line Codex paints over it (lib/paneQuestionMask.ts). Its id rests on that place
+// too (#6153).
 // The view a queued question opens (#5520) ends in the same `enter submit` footer, but it waits on no one: the turn goes
 // on under it, and it is read as the queued question it is.
 // Codex's usage upsell ends in a footer the kit reads as a question's, but its rows buy credits or upgrade, never a

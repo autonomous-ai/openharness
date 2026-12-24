@@ -1,5 +1,7 @@
 import type { FoundDialog, PaneView, QuestionRow, QuestionView } from '../facets/screen.js'
 import { cellAdvance } from '../../lib/cellAdvance.js'
+import { SgrCarry } from '../../lib/sgrCarry.js'
+import { ruled } from './pane.js'
 import { requestMark } from './requestMark.js'
 import { earlierDialogEnd, HINT_START_RE, PERMISSION_FOOTER_RE, QUESTION_FOOTER_RE } from '../../lib/dialogEnd.js'
 
@@ -126,6 +128,110 @@ function findSubmitPair(lines: string[]): { row: string; index: number } | null 
     if (next && /^cancel$/i.test(next.label)) return { row: row.number, index: i }
   }
   return null
+}
+
+/**
+ * Claude Code's Submit tab under the bar it drew before its `Ask` line, by the row that submits, or null. 2.1.327 dropped
+ * its line `Ready to submit your answers?` (claude/__fixtures__/README.md, #6158). A message may quote its words and a
+ * model may name an option by them, so it is told by how it is drawn: its two rows the last text on the pane, and right
+ * under the dialog's rule its bar, `✔ Submit` alone filled, then its bold heading.
+ */
+function findSubmitTab(capture: string, lines: string[]): { row: string; index: number } | null {
+  const last = lines.findLastIndex((line) => line.trim())
+  const submit = parseRow(lines[last - 1] ?? '')
+  if (submit?.label !== 'Submit answers' || parseRow(lines[last])?.label !== 'Cancel') return null
+  const rows = capture.split('\n')
+  const rule = rows.slice(0, last).findLastIndex(ruled)
+  if (rule < 0) return null
+  const sgr = new SgrCarry()
+  for (const row of rows.slice(0, rule + 1)) sgr.feed(row)
+  const drawn = rows.slice(rule + 1, last - 1).map((row) => drawnRow(row, sgr))
+  const heading = drawn.findIndex(({ text, bold }) => /^Review your answers\s*$/.test(text) && bold.startsWith('*'.repeat(19)))
+  // A full bar wraps, so it is every row over the heading.
+  const words = (row: string[]) => row.join(' ').replace(/\s+/g, ' ').trim()
+  const bar = drawn.slice(0, Math.max(0, heading))
+  const open = bar.map(({ text, filled }) => [...filled].map((on, i) => on === '*' ? text[i] : '').join(''))
+  return /^← .* →/.test(words(bar.map(({ text }) => text))) && words(open) === '✔ Submit' ? { row: submit.number, index: last - 1 } : null
+}
+
+/** What the `Ask` line over a Claude Code question says (seen since 2.1.339, claude/__fixtures__/README.md). */
+export interface AskBar {
+  /** Each question's tab in order, whether it is drawn answered (` ✔`): none for one question, whose line has no tabs. */
+  answered: boolean[]
+  /** The tab on screen: a question's, from 1, or Submit's. 0 for one question without tabs. */
+  open: number | 'submit'
+}
+
+/** Stands for the reversed tab while its row is split, as no header holds it. */
+const REVERSED = '\u0000'
+
+/**
+ * The `Ask` line of the dialog drawn over row [at], or null where there is none or it can't be told for sure. Found by its
+ * place, right under the dialog's rule, and its bold `Ask`, never by words: a message may quote one. A header is the
+ * model's own words, so a tab is told by how it is drawn: a space on both sides of its header, one more between two tabs,
+ * and the open one reversed, which nothing else says. A full line wraps, so tabs go on until a row that isn't tabs alone.
+ * Three spaces inside a header read as two tabs: the places after it move on by one, the same at every look.
+ */
+export function askBar(rows: string[], at: number): AskBar | null {
+  let rule = at
+  while (rule >= 0 && !ruled(rows[rule])) rule--
+  if (rule < 0 || !/^ {2}Ask /.test(plainRow(rows[rule + 1] ?? ''))) return null
+  // An answered dialog's, left in the scrollback over one whose own top is gone.
+  const dialog = rows.slice(rule, at).map(plainRow)
+  if (earlierDialogEnd(dialog, dialog.length, dialog.length) >= 0) return null
+  const sgr = new SgrCarry()
+  for (const row of rows.slice(0, rule + 1)) sgr.feed(row)
+  const first = drawnRow(rows[rule + 1], sgr)
+  if (!first.bold.startsWith('  ***')) return null
+  if (first.text.startsWith('  Ask · ')) return { answered: [], open: 0 }
+  const tabs: string[] = []
+  let open = 0
+  for (let i = rule + 1; i < at; i++) {
+    const drawn = i === rule + 1 ? first : drawnRow(rows[i], sgr)
+    const row = barTabs(drawn, i === rule + 1 ? 6 : 2)
+    if (!row) {
+      // Under the bar stands a blank row, or words from the dialog's margin on. Any other row is more of the bar, and the
+      // tab before it, whose header may be `Submit`, isn't its last.
+      if (drawn.text.trim() && (drawn.text.startsWith('   ') || drawn.inverse.includes('*'))) return null
+      break
+    }
+    if (row.open >= 0) {
+      if (open) return null
+      open = tabs.length + row.open + 1
+    }
+    tabs.push(...row.tabs)
+  }
+  if (!open || tabs.length < 2 || tabs.pop() !== 'Submit') return null
+  return { answered: tabs.map((tab) => tab.endsWith(' ✔')), open: open > tabs.length ? 'submit' : open }
+}
+
+/** The headers on one row of the bar after its [margin], and which is reversed (-1: none), or null for any other row. */
+function barTabs({ text, inverse }: { text: string; inverse: string }, margin: number): { tabs: string[]; open: number } | null {
+  const from = inverse.indexOf('*'), to = inverse.lastIndexOf('*') + 1
+  const reversed = from < 0 ? '' : text.slice(from, to)
+  if (from >= 0 && (from < margin || inverse.slice(from, to).includes(' ') || !/^ \S(?:.*\S)? ?$/.test(reversed))) return null
+  const row = from < 0 ? text : `${text.slice(0, from)} ${REVERSED} ${text.slice(to)}`
+  const tabs = row.slice(margin).trimEnd().slice(1).split('   ')
+  const open = tabs.indexOf(REVERSED)
+  if (!row.startsWith('  ') || row[margin] !== ' ' || tabs.some((tab) => !/^\S(?:.*\S)?$/.test(tab)) || (from >= 0 && open < 0)) return null
+  if (open >= 0) tabs[open] = reversed.trim()
+  return { tabs, open }
+}
+
+const plainRow = (row: string): string => stripAnsi(row).replace(/\u00a0/g, ' ')
+
+/** [row]'s text, and under each of its characters a `*` where it is bold, where it is reversed and where it is filled. */
+function drawnRow(row: string, sgr: SgrCarry): { text: string; bold: string; inverse: string; filled: string } {
+  const drawn = { text: '', bold: '', inverse: '', filled: '' }
+  row.split(/(\u001b\[[0-9;:]*m)/).forEach((part, i) => {
+    if (i % 2) return sgr.feed(part)
+    const text = plainRow(part)
+    drawn.text += text
+    drawn.bold += (sgr.has('bold') ? '*' : ' ').repeat(text.length)
+    drawn.inverse += (sgr.has('inverse') ? '*' : ' ').repeat(text.length)
+    drawn.filled += (sgr.filled ? '*' : ' ').repeat(text.length)
+  })
+  return drawn
 }
 
 /** The tab bar of a footer-less dialog: "● Loại game | ◯ Review". Returns its LAST occurrence, or -1. */
@@ -885,11 +991,14 @@ export function locateQuestionPane(capture: string, engine?: PlacedEngine): Foun
   // read as drawn (`raw`), where one is no word break to a shell, so the card shows it and is not whole (#6063).
   const raw = stripAnsi(capture).split('\n')
   const lines = raw.map((line) => line.replace(/\u00a0/g, ' '))
-  const found = findDialog(lines, raw, engine)
+  const found = findDialog(lines, raw, engine, capture)
   if (!found || !engine) return found && { view: found.view, at: found.at }
   const { view, at } = looseRows(placeApproval(found, lines, engine), lines, found.start, engine)
-  const rows = exactRows(found, lines, raw, engine)
-  return { view: rows === null || view.kind !== 'question' ? view : { ...view, mark: requestMark(rows) }, at }
+  const own = ownQuestion(found, lines, engine)
+  const rows = exactRows(found, lines, raw, engine) ?? own
+  if (rows === null || view.kind !== 'question') return { view, at }
+  // Which of its call's questions it is, the engine's own reader reads (`place`).
+  return { view: { ...view, mark: requestMark(rows), ...(own === null ? {} : { place: null }) }, at }
 }
 
 
@@ -953,6 +1062,22 @@ function looseRows(found: FoundDialog, lines: string[], start: number | undefine
   return { view: { ...joined, rows: joined.rows.map((r) => loose.has(r.number) && !DECLINE_RE.test(r.label) ? { ...r, onComputer: true } : r) }, at }
 }
 
+/** A row the pane cuts at its bottom (`↓ 2. Postgres`, Claude Code 2.1.339): the dialog's other rows are under its edge. */
+const CUT_BELOW_RE = /^\s*↓\s*\d+\.\s/
+/** The keys Claude Code's question names in its footer. Its other dialogs write theirs small (`enter to confirm`). */
+const ANSWER_KEYS_RE = /Enter to select|Space to toggle/
+
+/** The model's own question by its words, its boxes ticked or not, or null for any other dialog: Claude Code's has a row to
+ *  type an answer in, on the pane or under its edge, and Codex's an Enter to submit. It is named by which asking it is
+ *  (lib/questionController.ts `namedByWords`). */
+function ownQuestion({ view, at }: FoundDialog, lines: string[], engine: PlacedEngine): string | null {
+  if (view.kind !== 'question') return null
+  const cutBelow = () => ANSWER_KEYS_RE.test(lines[at]) && CUT_BELOW_RE.test(lines.slice(0, at).findLast((line) => parseRow(line)) ?? '')
+  if (!(engine === 'codex' ? view.enterSubmits : view.typeRow || cutBelow())) return null
+  // Codex draws what an option does beside its label, two spaces on, and how much of it was read hangs on the lines above.
+  return JSON.stringify([view.question, view.rows.map((row) => engine === 'codex' ? row.label.split(/\s{2,}/)[0] : row.label), view.multi])
+}
+
 const CURSOR_RE = /^\s*[❯›>↑↓]?\s*(?=\d+\. )/
 const CLOCK_RE = /(⚠ [^⚠\n]*(?:\n[^⚠\n]*)?\bin)\s+\d+(?::\d\d){1,2}\b/g
 
@@ -993,7 +1118,7 @@ function claudeTop(lines: string[], start: number): number {
 }
 
 /** The live dialog, with the line of its first row where it has one. */
-function findDialog(lines: string[], raw: string[], engine: PlacedEngine | undefined): (FoundDialog & { start?: number }) | null {
+function findDialog(lines: string[], raw: string[], engine: PlacedEngine | undefined, capture: string): (FoundDialog & { start?: number }) | null {
   // Each CLI words its own footer, and OpenCode rewords it PER SCREEN — `enter submit` on a single
   // question, `enter toggle` on a multi-select, `enter confirm` on a step of a multi-question. They all
   // mark the same thing: the bottom of a live dialog.
@@ -1008,8 +1133,9 @@ function findDialog(lines: string[], raw: string[], engine: PlacedEngine | undef
   // Command Code's review screen has neither Claude's "Ready to submit your answers" line nor a footer:
   // it is a "Submit"/"Cancel" pair under a summary that is itself numbered. Anchor on that PAIR — the two
   // rows adjacent, in that order — because the summary lines above are numbered too and reading them as
-  // options is how the device answered everything and then sat there, never submitting.
-  const submit = engine ? null : findSubmitPair(lines)
+  // options is how the device answered everything and then sat there, never submitting. Claude Code's own had neither
+  // from 2.1.327 until its `Ask` line.
+  const submit = engine === 'claude' ? findSubmitTab(capture, lines) : engine ? null : findSubmitPair(lines)
   // Command Code paints the SAME dialog with no footer at all — the pane simply ends at the last option.
   // Its tab bar is the only thing above the rows that is unmistakably part of the dialog, so it anchors
   // that dialog, read DOWNWARD. Nothing else on either CLI's screen looks like "● X | ◯ Y" followed by a
@@ -1073,14 +1199,21 @@ function findDialog(lines: string[], raw: string[], engine: PlacedEngine | undef
   // a label's words that read as a row.
   if (engine && (lines.slice(footer + 1).some((line) => parseRow(line)) || rows.some((row, k) => row.number !== String(k + 1)))) return null
 
+  // Claude Code's Submit tab since 2.1.339, which has a footer and no "Ready to submit your answers" (#6158). By its open tab
+  // and its row together: a model may name an option, or a header, either way.
+  const submitRow = engine === 'claude' ? rows.find((row) => /^submit answers$/i.test(row.label)) : undefined
+  if (submitRow && askBar(capture.split('\n'), start)?.open === 'submit') {
+    return { view: { kind: 'review', submitRow: submitRow.number }, at: footer }
+  }
+
   // The question is the nearest real text line above the rows. The dialog paints it between its header
   // and its rows — `[tab bar | header chip] · blank · question · blank · rows` — so those, and a rule,
   // are the TOP of this frame. Stop there, never skip past: mid-repaint the question line can be blank
   // for one capture, and walking on would pick up the PREVIOUS question still sitting in scrollback and
   // pair a stale title with the live options. An empty result just means "look again next tick". The
-  // end of an earlier dialog is a top too: its footer is not this dialog's question.
+  // end of an earlier dialog is a top too: its footer is not this dialog's question. So is Claude Code's `Ask` line.
   let question = ''
-  const top = earlierDialogEnd(lines, start, 12)
+  const top = Math.max(earlierDialogEnd(lines, start, 12), engine === 'claude' ? askBarEnd(lines, start) : -1)
   for (let i = start - 1; i > top && start - i <= 12; i--) {
     const line = lines[i].trim()
     if (!line) continue
@@ -1097,11 +1230,19 @@ function findDialog(lines: string[], raw: string[], engine: PlacedEngine | undef
       ...commandCard(engine === 'claude' ? claudeCommand(lines, start, raw, engine) : codexCommand(lines, start, raw), answerable, question),
       multi: checkbox,
       typeRow,
-      dialog: dialogAbove(lines, start, footer),
+      dialog: dialogAbove(lines, start, footer, top),
     },
     at: footer,
     start,
   }
+}
+
+/** The blank row under the `Ask` line (`askBar`) of the dialog whose first row is at [start], or -1. What stands over it is
+ *  none of the question: its tabs change as its call's others are answered, and wrap with the pane (#6153). */
+function askBarEnd(lines: string[], start: number): number {
+  const rule = lines.slice(0, start).findLastIndex((line) => CLAUDE_FRAME_RE.test(line))
+  if (rule < 0 || !/^ {2}Ask /.test(lines[rule + 1])) return -1
+  return lines.slice(0, start).findIndex((line, i) => i > rule && !line.trim())
 }
 
 /** The mark Claude Code puts over its footer when a short pane hides part of a dialog: `↑ 26 more lines` (2.1.337, 2.1.339). */
@@ -1121,14 +1262,13 @@ function footerAtBottom(lines: string[], footer: number): boolean {
 
 /**
  * A footer-anchored dialog, whole: up to 12 lines above its rows — stopping at a rule, a tab bar, the
- * agent's own output (a `•`/`⏺` bullet) or the end of an earlier dialog — down to its last row. Codex puts
+ * agent's own output (a `•`/`⏺` bullet) or [floor], the end of an earlier dialog — down to its last row. Codex puts
  * the command it asks about here (`$ …`, wrapped over as many lines as it takes), with its reason and
  * environment. Its live line above is drawn with `•` or `◦`, whichever it is at a redraw: with `◦` read as the
  * dialog's, the same approval had a second id (#6124).
  */
-function dialogAbove(lines: string[], start: number, footer: number): string {
+function dialogAbove(lines: string[], start: number, footer: number, floor: number): string {
   let top = start
-  const floor = earlierDialogEnd(lines, start, 12)
   for (let i = start - 1; i > floor && start - i <= 12; i--) {
     const line = lines[i].trim()
     if (/^[•◦⏺●]/.test(line) || /[←→]/.test(line) || /^[─━═-]{6,}$/.test(line)) break

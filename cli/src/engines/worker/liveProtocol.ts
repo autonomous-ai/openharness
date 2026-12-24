@@ -90,6 +90,7 @@ export function liveTurn(value: unknown): value is LiveTurn {
     && typeof value.turnOpen === 'boolean' && typeof value.continued === 'boolean'
     && (value.openedAt === undefined || Number.isSafeInteger(value.openedAt))
     && (value.asking === undefined || (typeof value.asking === 'string' && value.asking.length <= 200))
+    && (value.call === undefined || (typeof value.call === 'string' && value.call.length <= 200))
 }
 export function liveStamp(value: unknown): value is LiveStamp | null {
   return value === null || (record(value) && fileId(value.device) && fileId(value.inode)
