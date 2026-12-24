@@ -91,7 +91,9 @@ export interface TerminalBackendCapabilities {
  * retried on another runtime. `possibly_executed` must be observed before any further side effect.
  */
 export type TerminalActionResult =
-  | { state: 'succeeded'; dispatch: 'executed' }
+  /** `over`: the pane as read right before a message's paste, when its box held a draft (core/input.ts `messageWriter`).
+   *  It holds the person's words: never logged, and let go with the message. */
+  | { state: 'succeeded'; dispatch: 'executed'; over?: string }
   | { state: 'failed'; dispatch: 'not_started' | 'rejected'; reason: string }
   | { state: 'unknown'; dispatch: 'possibly_executed'; reason: string }
 
