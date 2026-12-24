@@ -326,7 +326,7 @@ describe('two Codex questions that mask to the same words', () => {
     const { controller, apply, sendText, current } = answering('codex', [first, second], (s, v) => watcher?.heldRequestId(s, v))
     const announced: Array<{ requestId: string; shaped: ShapedQuestion }> = []
     let pane = first
-    watcher = new QuestionWatcher({ getSession: () => current, capture: async () => pane, hasDevice: () => true,
+    watcher = new QuestionWatcher({ getSession: () => current, capture: async () => pane, hasDevice: () => true, asking: () => '1|a',
       readPane: (_session, capture) => screenFor('codex').inspect(capture),
       onQuestion: (_session, requestId, shaped) => { announced.push({ requestId, shaped: shaped[0] }) } })
     watcher.start(current.sessionId)

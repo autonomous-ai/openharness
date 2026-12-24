@@ -280,3 +280,99 @@ describe('an approval under a live line drawn with • or ◦ (#6124)', () => {
       expect(keys).toEqual(['1'])
     })
 })
+
+// Codex's record says which asking a question is, as it does an approval (#6153): the same words asked again while Harness
+// was down kept the id, told nobody, and took the answer meant for the one before.
+describe('a question of Codex is one asking (#6153)', () => {
+  const FIRST = '1766538000000|call_1', SECOND = '1766538000000|call_2'
+  const ONE = readFileSync(new URL('../../lib/__fixtures__/question-codex.txt', import.meta.url), 'utf8')
+  const edit = (capture: string, from: string, to: string) => {
+    expect(capture.split(from)).toHaveLength(2)
+    return capture.replace(from, to)
+  }
+  /** The question on [place] of a call of two. */
+  const ofTwo = (place: 1 | 2) => edit(ONE, 'Question 1/1 (1 unanswered)', `Question ${place}/2 (1 unanswered)`)
+  const viewOf = (capture: string) => screen.inspect(capture).question as QuestionView
+  const session = { sessionId: 's1', agentId: 'a1', engine: 'codex', active: true, tmuxPane: '%1' } as RegisteredSession
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+
+  /** A daemon over [state]'s pane: its watcher, and the answers wired to it as core/questions.ts wires them. */
+  const daemon = (state: { pane: string; asking: string | null }) => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const ids: string[] = [], keys: string[] = []
+    const watcher = new QuestionWatcher({ getSession: () => session, capture: async () => state.pane, hasDevice: () => true,
+      asking: () => state.asking, onQuestion: (_session, id) => { ids.push(id) } })
+    const controller = new AskQuestionController({ getSession: () => session, wait: async () => {}, asking: () => state.asking,
+      capture: async () => keys.length ? own('codex-0.175.0-idle-100x30.txt') : state.pane, sendText: async () => true,
+      sendKey: async (_pane, key) => { keys.push(key); return true }, heldRequestId: (id, view) => watcher.heldRequestId(id, view),
+      onAnswered: (id, requestId) => watcher.noteAnswered(id, requestId) })
+    watcher.start('s1')
+    return { watcher, ids, keys, polls: (count = 1) => vi.advanceTimersByTimeAsync(1_500 * count),
+      answer: (requestId: string) => controller.answer({ requestId, sessionId: 's1', answers: { [viewOf(ONE).question]: 'Green' } }) }
+  }
+  const told = async (state: { pane: string; asking: string | null }) => {
+    const { watcher, ids, polls } = daemon(state)
+    await polls(3)
+    watcher.stopAll()
+    expect(ids).toHaveLength(1)
+    return ids[0]
+  }
+
+  it('the same words after an answer are another question, and the old answer types nothing', async () => {
+    const before = await told({ pane: ONE, asking: FIRST })
+    const t = daemon({ pane: ONE, asking: SECOND })
+    await t.polls(3)
+    expect(t.ids).toHaveLength(1)
+    expect(t.ids[0]).not.toBe(before)
+    expect(await t.answer(before)).toMatchObject({ ok: false, error: 'STALE_QUESTION' })
+    expect(t.keys).toEqual([])
+    expect(await t.answer(t.ids[0])).toEqual({ ok: true })
+    expect(t.keys).toEqual(['2', 'Enter'])
+    t.watcher.stopAll()
+  })
+
+  it('one asking keeps its id in a daemon started again, its cursor on another option too', async () => {
+    const before = await told({ pane: ONE, asking: FIRST })
+    const moved = [['› 1. Red ', '  1. Red '], ['  2. Green ', '› 2. Green '], ['option 1/4', 'option 2/4']].reduce((pane, [from, to]) => edit(pane, from, to), ONE)
+    expect(await told({ pane: ONE, asking: FIRST })).toBe(before)
+    expect(await told({ pane: moved, asking: FIRST })).toBe(before)
+  })
+
+  it('two questions of one call that read alike are two, and an answer to the first types nothing into the second', async () => {
+    const state = { pane: ofTwo(1), asking: FIRST }
+    const t = daemon(state)
+    await t.polls(2)
+    // Answered in the terminal between two reads, so no read missed it.
+    state.pane = ofTwo(2)
+    expect(await t.answer(t.ids[0])).toMatchObject({ ok: false, error: 'STALE_QUESTION' })
+    await t.polls(2)
+    expect(new Set(t.ids).size).toBe(2)
+    expect(t.keys).toEqual([])
+    t.watcher.stopAll()
+  })
+
+  it('answered from here and still drawn, its call not settled yet, it does not ring again', async () => {
+    const t = daemon({ pane: ONE, asking: FIRST })
+    await t.polls(2)
+    t.watcher.noteAnswered('s1', t.ids[0])
+    await t.polls(3)
+    expect(t.ids).toHaveLength(1)
+    t.watcher.stopAll()
+  })
+
+  it('in doubt it is told again after a restart: no asking known, or its place in its call not on screen', async () => {
+    expect(await told({ pane: ONE, asking: null })).not.toBe(await told({ pane: ONE, asking: null }))
+    const counterCut = ONE.split('\n').slice(ONE.split('\n').findIndex((line) => line.includes('Question 1/1')) + 1).join('\n')
+    expect(viewOf(counterCut).question).toBe('Which colour should the demo use?')
+    expect(await told({ pane: counterCut, asking: FIRST })).not.toBe(await told({ pane: counterCut, asking: FIRST }))
+  })
+
+  it('is read with a mark and its place in its call, as every recorded one is', () => {
+    const marked = (place: number) => ({ mark: expect.stringMatching(/^[0-9a-f]{8}$/), place })
+    for (const file of sizes('request-user-input')) expect(viewOf(own(file)), file).toMatchObject(marked(0))
+    expect([ONE, ofTwo(1), ofTwo(2)].map(viewOf)).toMatchObject([marked(0), marked(1), marked(2)])
+    for (const file of sizes('mcp-elicitation')) expect(viewOf(own(file)), file).not.toHaveProperty('place')
+  })
+})
