@@ -3508,6 +3508,43 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       t.watcher.stopAll()
     })
 
+    // A draft typed over it as the next turn starts hides its words the same way (#6173).
+    it.each([[false, 1], [false, 4], [true, 0], [true, 2]])('a draft over it as the next turn starts, then cleared, its words are not told anew: before the start %s, reads that find the draft after: %i', async (first, reads) => {
+      const OVER = screen('draft-question-2.1.358-80x24'), CLEARED = screen('draft-question-cleared-2.1.358-80x24')
+      const state: State = { pane: CLEARED, asking: FIRST, call: 'toolu_2', question: true }
+      const t = daemon(state)
+      await t.polls(2)
+      expect(await t.answer(t.ids()[0])).toEqual({ ok: true })
+      Object.assign(state, { pane: first ? OVER : CLEARED, asking: NEXT, call: undefined, question: false })
+      t.nextTurn()
+      if (first) await vi.advanceTimersByTimeAsync(0)
+      else await t.polls()
+      state.pane = OVER
+      await t.polls(reads)
+      state.pane = CLEARED
+      await t.polls(3)
+      expect(t.ids()).toHaveLength(1)
+      t.watcher.stopAll()
+    })
+
+    it.each([['cut', 'question-4opt-2.1.337-60x20', 'question-4opt-2.1.337-60x27'], ['over a draft', 'draft-question-2.1.358-80x24', 'draft-question-cleared-2.1.358-80x24']])('a wait said as the next turn starts, then it drawn %s, then whole: its words are not told anew', async (_what, over, whole) => {
+      const OVER = screen(over), CLEARED = screen(whole)
+      const state: State = { pane: CLEARED, asking: FIRST, call: 'toolu_2', question: true }
+      const t = daemon(state)
+      await t.polls(2)
+      expect(await t.answer(t.ids()[0])).toEqual({ ok: true })
+      Object.assign(state, { pane: CLEARED, asking: NEXT, call: undefined, question: false })
+      t.nextTurn()
+      await t.polls()
+      t.watcher.awaitDialog('session')
+      state.pane = OVER
+      await t.polls(3)
+      state.pane = CLEARED
+      await t.polls(3)
+      expect(t.ids()).toHaveLength(1)
+      t.watcher.stopAll()
+    })
+
     it.each([0, 1, 3])('cut as the next turn starts, then whole, its words are not told anew: reads that find it cut: %i', async (reads) => {
       const { state, t } = await answered()
       state.pane = CUT

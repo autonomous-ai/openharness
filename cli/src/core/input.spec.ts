@@ -411,7 +411,7 @@ describe('the session input controller\'s dependencies', () => {
   })
 
   // A long message is drawn as its label, or capped to its last rows: the box can be no one else's where it read empty before
-  // the paste, so its Enter goes in too; over a box that held words before, it is held (#6173).
+  // the paste, so its Enter goes in too; over a box that held words before, a person's capped draft too, it is held (#6173).
   it('presses the Enter of its own long or capped message under a dialog over it, where the box was empty before', async () => {
     const fixture = (name: string) => readFileSync(new URL(`../engines/claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
     const over = fixture('draft-permission-2.1.358-80x24')
@@ -439,13 +439,13 @@ describe('the session input controller\'s dependencies', () => {
     vi.useFakeTimers()
     try {
       for (const [before, screen, text] of [[READY_PANE, labelled, long], [READY_PANE, capped, `The start of it. ${tail}`],
-        [`────────────\n❯ my own words\n────────────`, labelled, long]] as const) {
+        [`────────────\n❯ my own words\n────────────`, labelled, long], [fixture('capped-draft-2.1.339-100x27'), labelled, long]] as const) {
         const written = writing([before, screen])('a1', text)
         await vi.advanceTimersByTimeAsync(5_000)
         await written
       }
     } finally { vi.useRealTimers() }
-    expect(answers).toEqual([null, null, 'draft_open'])
+    expect(answers).toEqual([null, null, 'draft_open', 'draft_open'])
   })
 
   it('hands the pane as it read it to the question watcher right before typing a prompt, and not when it holds the prompt', async () => {
