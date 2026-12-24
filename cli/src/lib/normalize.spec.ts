@@ -124,6 +124,10 @@ describe('an interrupted turn', () => {
     const state = newTurnState()
     expect(lineToEvents(userPrompt(INTERRUPTS[0]), state)).toEqual([])
     expect(state.turnOpen).toBe(false)
+    // It says so: a lead that worked on after its turn's end was read is the core's to end (core/turns/turnHooks.ts).
+    expect(state.over).toBe(true)
+    lineToEvents(userPrompt('go'), state)
+    expect(state.over).toBe(false)
   })
 
   it('still treats a real prompt that only mentions an interrupt as a prompt', () => {

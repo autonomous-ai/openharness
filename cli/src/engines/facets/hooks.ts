@@ -43,7 +43,8 @@ export interface HookTurnContext {
   announceTurnAborted(sessionId: string, message: string): void
   /** Subagents of the session run: a Stop leaves its turn open. */
   subagentsRun(sessionId: string): boolean
-  /** The held end was read before an earlier hook of its turn: what the lead wrote since lands after this Stop. */
+  /** The held end was read before an earlier hook of its turn: what the lead wrote since lands after this Stop. Or a
+   *  subagent ended that the lead is yet to be told of: the prompt that wakes it does. */
   heldBeforeHook: boolean
 }
 
