@@ -234,11 +234,14 @@ const GONE: ReadonlyMap<string, Difference['class']> = new Map<string, Differenc
     'tool:functions.list_agent_models', 'developer:multi_agent_role', 'developer:multi_agent_mode'].map((key) => [key, 'subagents'] as const),
   ...['tool:exec/## image_gen', 'tool:exec/image_gen__imagegen'].map((key) => [key, 'feature off'] as const),
 ])
-/** A text of them is what 0.172.0 gives gpt-6.2-sol, by its SHA-256: its tag alone could be around any other. 0.180.0's
- *  source puts the same words together (prompts/src/multi_agent_instructions.rs at rust-v0.180.0); its run alone shows it.
- *  At a re-pin of Codex each is told as a difference until it is filled in again. */
+/** A text of them is what 0.180.0 gives gpt-6.3-astra on a stub, by its SHA-256: its tag alone could be around any other.
+ *  Both are there only where subagents are on (core/src/session/multi_agents.rs:21 and :103 at rust-v0.180.0). The role is the
+ *  model's own in its catalog, put together with the runtime's words (prompts/src/multi_agent_instructions.rs:67): that
+ *  source gives 0.172.0's of gpt-6.2-sol, as measured, word for word, and this one of gpt-6.3-astra. The mode is the one
+ *  0.172.0 gave, and a run of 0.180.0 gave the same. At a re-pin of Codex or of the model each is told as a difference until
+ *  it is filled in again. */
 const GONE_TEXTS: ReadonlyMap<string, string> = new Map([
-  ['developer:multi_agent_role', '365e01aea8a51a7d66164cb93f9a1579f910c21b500c9d55ce413380eda2a2c7'],
+  ['developer:multi_agent_role', '5efc4af7dd465346b5c34965afcd74768f246938adbfb5d832499f7bc872129d'],
   ['developer:multi_agent_mode', '759e7194f58447d9ed9975c0fe5b5d61fd5a922d068f325add9086170cd8e497'],
 ])
 

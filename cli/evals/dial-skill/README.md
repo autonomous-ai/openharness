@@ -1206,7 +1206,8 @@ sources.
 - Words given back, moved: the three lines of the permissions instructions, and the environment context's `cwd`,
   `shell`, `current_date` and `timezone`.
 
-One was seen with 0.172.0 that is not: `collaboration_mode` stands before the skills, not after. So `prompt` exits 1.
+One was seen with 0.180.0 that is not: `tools`, the list of deferred tool namespaces, stands in another place. Its text
+is the same, and 0.180.0's source was not seen to move it for subagents. So `prompt` exits 1.
 
 As a safeguard the stock side has `apps`, `plugins`, `remote_plugin`, `daemon_auto_start`, `shell_snapshot` and
 `statsig_gates` off, so what those add is not compared. `statsig_gates` is 0.180.0's: in a build with Statsig's key it
