@@ -1538,6 +1538,33 @@ void main() {
       }
     });
 
+    testWidgets('a second one in the frame of the tap that folds it, with no '
+        'other row in sight', (tester) async {
+      final chat = await open(tester);
+      final line = find.text('step 0 of it').first;
+      await tester.drag(
+        chat.list,
+        Offset(0, 4 - tester.getTopLeft(line).dy - kDragSlopDefault),
+      );
+      await frames(tester);
+      expect(chat.inSight.keys, [command]);
+      // More than a screen of them, so that its row has the room to stay.
+      chat.page.change(
+        () => chat.page.waiting = [
+          for (var i = 0; i < 12; i++) (id: '$i', text: 'waits $i', says: true),
+        ],
+      );
+      await frames(tester);
+      final was = tester.getTopLeft(line).dy;
+      await tester.tapAt(tester.getTopLeft(line) + const Offset(30, 8));
+      chat.hear([run('b')]);
+      await tester.pump();
+      expect(tester.getTopLeft(find.text('make')).dy, at(was));
+      await frames(tester);
+      expect(tester.getTopLeft(find.text('make')).dy, at(was));
+      await chat.close();
+    });
+
     // As near to the end as its line is in sight.
     for (final points in [20.0, 60.0]) {
       testWidgets("folded, from $points: the run's row stands where it stood", (
