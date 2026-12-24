@@ -52,6 +52,9 @@ List<_PreviewAgent> _agents(AppNotifier app, SwarmDestination row) {
       ? 0
       : switch (_activityOf(app, item)) {
           HarnessActivity.working => 1,
+          // Reading what finished leaves it in its place.
+          HarnessActivity.done ||
+          HarnessActivity.failed ||
           HarnessActivity.background => 2,
           _ => 3,
         };
