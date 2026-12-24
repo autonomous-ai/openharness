@@ -5,8 +5,7 @@
  * person's choice into their Codex settings. Codex then goes on with the launch it was given, its task in its
  * arguments, so the task starts once and nothing is typed. Nothing is kept of it.
  *
- * Only an agent of Harness's own launch (`launch`, which a Codex the person started in a terminal of their own never
- * has). Its screen is read by the daemon as it is now (`agent_close` `inspect`, accounts/coreDoor.ts `look`): once when
+ * Only a Codex Harness started (harnessCodex). Its screen is read by the daemon as it is now (`agent_close` `inspect`, accounts/coreDoor.ts `look`): once when
  * this service first hears of it, which finds one that waited from before this version, as its launch starts, and each
  * time it asks a question while its launch may still show the screen (the core's launch read, LAUNCH_READ_MS). It is
  * read again right before the key: an answer of the person's, or any other screen meanwhile, gets nothing. The key goes
@@ -34,8 +33,15 @@ export const SKIP_CHECK_MS = { rejected: 2_000, taken: 5_000, possibly: 5_000 } 
 /** From a read that failed, or that the daemon could not make, to the next: then it is left. */
 export const SKIP_REREAD_MS: readonly number[] = [2_000, 10_000, 60_000]
 
-const harnessCodex = (row: RegisteredSession): boolean =>
-  row.engine === 'codex' && (row.launch?.state === 'starting' || row.launch?.state === 'ready')
+/**
+ * A Codex Harness started. Every row is a pane Harness made: discovery keeps only the panes this daemon tagged
+ * (lib/tmuxAgentDiscovery.ts `ownedHere`), so a Codex in a terminal of the person's own is never a row. Whatever its
+ * launch says (none on rows older than launch records, held, failed past its start timeout), Codex stands there because
+ * Harness launched, restored, restarted, resumed or moved it. But not in a terminal Harness opened for the person
+ * (`terminalHost`): there the person typed `codex`, and a restore brings back the shell, never Codex. Nor a guest's,
+ * whom only that guest drives.
+ */
+const harnessCodex = (row: RegisteredSession): boolean => row.engine === 'codex' && !row.terminalHost && !row.guest
 
 type Screen = 'update' | 'other' | 'unread'
 
@@ -64,14 +70,15 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
   /** Keys pressed, and reads failed in a row, in this launch. */
   const keys = new Map<string, number>()
   const failed = new Map<string, number>()
-  /** A read due later (after a key, or a failed read): no other reads it meanwhile. */
-  const due = new Map<string, NodeJS.Timeout>()
-  /** Left at the screen in this launch: read no more until it launches again. */
-  const left = new Set<string>()
+  /** A read due later, after a key or a failed read: no other reads it meanwhile, but a question after a failed read. */
+  const due = new Map<string, { timer: NodeJS.Timeout; after: 'key' | 'read' }>()
+  /** Left at the screen in this launch: read no more until it launches again, or, left unread, until it asks. */
+  const left = new Map<string, 'keys' | 'unread'>()
   const queued: string[] = []
   const reading = new Set<string>()
-  /** Asked again while it was read: read once more after. */
+  /** Told again while it was read: read once more after. Asked: as a question does. */
   const again = new Set<string>()
+  const askedAgain = new Set<string>()
   /** Followed since the watch last caught up: a question asked between its read and the watch was not heard. */
   const fresh = new Set<string>()
 
@@ -86,18 +93,18 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
     while (reading.size < SKIP_AT_ONCE && queued.length) void skip(queued.shift()!)
   }
 
-  function later(agentId: string, ms: number): void {
+  function later(agentId: string, ms: number, after: 'key' | 'read'): void {
     const timer = setTimeout(() => {
       due.delete(agentId)
       look(agentId)
     }, ms)
     timer.unref?.()
-    due.set(agentId, timer)
+    due.set(agentId, { timer, after })
   }
 
-  function leave(agentId: string, why: string): void {
-    left.add(agentId)
-    log(`[codex-update] left at the screen · ${why}`)
+  function leave(agentId: string, why: 'keys' | 'unread', pressed = 0): void {
+    left.set(agentId, why)
+    log(`[codex-update] left at the screen · ${why === 'keys' ? `${pressed} keys` : 'unread'}`)
   }
 
   async function read(row: RegisteredSession): Promise<Screen> {
@@ -109,6 +116,22 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
       log(`[codex-update] read failed · ${errorKind(error)}`)
       return 'unread'
     }
+  }
+
+  /**
+   * Its question opened: the best sign there is that a screen is drawn, so it wins over reads that failed (a launch not
+   * drawn yet reads as unknown) and is read now. Never over the wait after a key, nor once its keys are used up.
+   */
+  function asked(agentId: string): void {
+    if (reading.has(agentId)) { askedAgain.add(agentId); return }
+    const wait = due.get(agentId)
+    if (wait?.after === 'read') {
+      clearTimeout(wait.timer)
+      due.delete(agentId)
+    }
+    if (left.get(agentId) === 'unread') left.delete(agentId)
+    failed.delete(agentId)
+    look(agentId)
   }
 
   /** Both reads say the screen, the second right before the key, or what else they say. */
@@ -132,23 +155,25 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
         const n = failed.get(agentId) ?? 0
         if (n >= SKIP_REREAD_MS.length) { leave(agentId, 'unread'); return }
         failed.set(agentId, n + 1)
-        later(agentId, SKIP_REREAD_MS[n])
+        later(agentId, SKIP_REREAD_MS[n], 'read')
         return
       }
       failed.delete(agentId)
       if (screen === 'other') return
       const pressed = keys.get(agentId) ?? 0
-      if (pressed >= SKIP_TRIES) { leave(agentId, `${pressed} keys`); return }
+      if (pressed >= SKIP_TRIES) { leave(agentId, 'keys', pressed); return }
       keys.set(agentId, pressed + 1)
       again.delete(agentId)
+      askedAgain.delete(agentId)
       unfollow(agentId)
       const result = await door.interrupt(rows.get(agentId)!)
       log(`[codex-update] skip · ${result} · ${launching.size + waiting.length} launches followed`)
       // Read once more a little later: still at the screen, Codex did not take it.
-      if (rows.has(agentId)) later(agentId, SKIP_CHECK_MS[result])
+      if (rows.has(agentId)) later(agentId, SKIP_CHECK_MS[result], 'key')
     } finally {
       reading.delete(agentId)
-      if (again.delete(agentId)) look(agentId)
+      if (askedAgain.delete(agentId)) asked(agentId)
+      else if (again.delete(agentId)) look(agentId)
       next()
     }
   }
@@ -187,8 +212,9 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
     keys.delete(agentId)
     failed.delete(agentId)
     left.delete(agentId)
-    clearTimeout(due.get(agentId))
+    clearTimeout(due.get(agentId)?.timer)
     due.delete(agentId)
+    askedAgain.delete(agentId)
   }
 
   function forget(agentId: string): void {
@@ -216,7 +242,7 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
         look(row.agentId)
       } else if (!was) look(row.agentId)
     },
-    asked: look,
+    asked,
     ended: unfollow,
     caughtUp() {
       const ids = [...fresh]

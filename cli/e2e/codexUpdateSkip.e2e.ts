@@ -1,8 +1,9 @@
 /**
  * A Codex Harness launched that stops on "Update available" goes on by Skip (#6109), on the real daemon with the fake
  * Codex (harness/fakeEngine.mjs `updateAvailable`, whose Esc is Skip): nobody presses a key.
- * - Several launched at once, each with its task: each skipped once, its conversation binds, its task runs once, and
- *   Codex is never updated. A Codex the person started in a tmux of their own, at the same screen, gets no key.
+ * Codex asks only at a launch with no task on its command line (a new agent, a resume): one given a task runs it.
+ * - Several launched at once: each skipped once, its conversation binds, a message then runs once, and Codex is never
+ *   updated. A Codex the person started in a tmux of their own, at the same screen, gets no key.
  * - One already at the screen before the accounts service could hear of it (a version without Skip, or a service that
  *   was down): read as the service comes back, and skipped.
  */
@@ -22,12 +23,16 @@ const SKIPS = /\[codex-update\] skip · taken · /g
 const rows = async (client: LocalClient): Promise<Array<Record<string, any>>> =>
   (await client.request<{ agents: Array<Record<string, any>> }>('agents_list', { includeStopped: true }, 30_000)).agents
 const isTurn = (type: string, agentId: string) => (frame: Frame) => frame.type === type && frame.agentId === agentId
+const bound = (client: LocalClient, agentId: string) => until(`${agentId.slice(0, 8)} to bind its conversation`, async () => {
+  const agent = (await rows(client)).find((each) => each.id === agentId)
+  return agent?.sessionId && agent.status === 'active' ? agent : null
+}, SKIPPED_MS, 500)
 
 describe('a Codex Harness launched at its update screen goes on by Skip (#6109)', () => {
   let daemon: IsolatedDaemon | undefined
   afterEach(async () => { await daemon?.close(); daemon = undefined })
 
-  it(`${AGENTS} launched at once are each skipped once and run their task once; a Codex in a person's own tmux gets no key`, async () => {
+  it(`${AGENTS} launched at once are each skipped once, bind, and run a message once; a Codex in a person's own tmux gets no key`, async () => {
     const d = daemon = await IsolatedDaemon.create()
     onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-150).join('\n')}`) })
     updateWaiting(d)
@@ -37,17 +42,15 @@ describe('a Codex Harness launched at its update screen goes on by Skip (#6109)'
     await until('the person\'s Codex at its update screen', async () => (await d.capture(own)).includes('Update available') || null, 30_000, 250)
 
     const tasks = Array.from({ length: AGENTS }, (_, i) => `task number ${i}`)
-    const ids = await Promise.all(tasks.map(async (prompt, i) => {
+    const ids = await Promise.all(tasks.map(async (_, i) => {
       const cwd = join(d.projectsDir, `skip-${i}`)
       mkdirSync(cwd, { recursive: true })
-      const created = await client.request('agent_create', { engine: 'codex', cwd, bypassPermission: true, prompt }, 90_000)
+      const created = await client.request('agent_create', { engine: 'codex', cwd, bypassPermission: true }, 90_000)
       expect(created.error, JSON.stringify(created)).toBeUndefined()
       return String(created.agent.id)
     }))
-    for (const [i, agentId] of ids.entries()) {
-      const ended = await client.waitFor(isTurn('turn_ended', agentId), SKIPPED_MS, `the task of agent ${i} to end`)
-      expect(ended).toBeTruthy()
-    }
+    for (const agentId of ids) await bound(client, agentId)
+    for (const [i, agentId] of ids.entries()) await client.turn(agentId, tasks[i], SKIPPED_MS)
     const listed = await rows(client)
     for (const [i, agentId] of ids.entries()) {
       const started = client.frames.filter(isTurn('turn_started', agentId))
@@ -73,7 +76,7 @@ describe('a Codex Harness launched at its update screen goes on by Skip (#6109)'
     const client = await LocalClient.connect(d)
     const cwd = join(d.projectsDir, 'waited')
     mkdirSync(cwd, { recursive: true })
-    const created = await client.request('agent_create', { engine: 'codex', cwd, bypassPermission: true, prompt: 'the task' }, 90_000)
+    const created = await client.request('agent_create', { engine: 'codex', cwd, bypassPermission: true }, 90_000)
     expect(created.error, JSON.stringify(created)).toBeUndefined()
     const agentId = String(created.agent.id)
     const [edge] = d.servicePids('edge')
@@ -89,7 +92,8 @@ describe('a Codex Harness launched at its update screen goes on by Skip (#6109)'
       // Ended while held, as a version without Skip ends at an update: its master starts it again.
       process.kill(edge, 'SIGKILL')
     }
-    await client.waitFor(isTurn('turn_ended', agentId), SKIPPED_MS, 'the task to end')
+    await bound(client, agentId)
+    await client.turn(agentId, 'the task', SKIPPED_MS)
     expect(client.frames.filter(isTurn('turn_started', agentId)).map((frame) => frame.payload?.userMessage)).toEqual(['the task'])
     expect(d.log().match(SKIPS)).toHaveLength(1)
     client.close()

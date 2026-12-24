@@ -116,10 +116,22 @@ describe('a Codex Harness launched that stops at its update screen goes on by Sk
     expect(t.lines).toEqual(['[codex-update] skip not sent · the screen changed'])
   })
 
+  // Every row is a pane Harness made (lib/tmuxAgentDiscovery.ts keeps only the panes this daemon tagged): whatever its
+  // launch says, Codex stands at its screen there because Harness started it.
   it.each([
-    ['a Codex the person started in a terminal of their own, with no launch of Harness\'s', { launch: undefined }],
-    ['a Codex whose launch failed', { launch: { state: 'failed', error: 'x' } as AgentLaunch }],
-    ['a Codex whose launch is held', { launch: { state: 'held', service: 'models', detail: 'x' } as AgentLaunch }],
+    ['a row from before launch records (none at all)', { launch: undefined }],
+    ['a launch that failed as it timed out', { launch: { state: 'failed', error: 'START_TIMEOUT' } as AgentLaunch }],
+    ['a launch held, its pane starting it again', { launch: { state: 'held', service: 'native', detail: 'x', startsAgain: true } as AgentLaunch }],
+  ])('presses Skip for a Codex at the screen in a pane Harness made: %s', async (_, over) => {
+    const t = setup({ a1: [UPDATE] })
+    t.start('a1', over)
+    await t.settled()
+    expect(t.pressed()).toEqual(['a1'])
+  })
+
+  it.each([
+    ['a Codex the person typed into a terminal Harness opened for them', { terminalHost: true }],
+    ['a guest\'s Codex, which only that guest drives', { guest: 'guest@example.test' }],
     ['another engine', { engine: 'claude' as const }],
   ])('never reads or presses a key for %s', async (_, over) => {
     const t = setup({ a1: [UPDATE] })
@@ -249,9 +261,74 @@ describe('a Codex Harness launched that stops at its update screen goes on by Sk
     await t.settled()
     expect(t.door.look).toHaveBeenCalledTimes(SKIP_REREAD_MS.length + 1)
     expect(t.lines.at(-1)).toBe('[codex-update] left at the screen · unread')
-    t.skip.asked('a1')
+    // Until it asks: then it is read again.
+    vi.advanceTimersByTime(3_600_000)
     await t.settled()
     expect(t.door.look).toHaveBeenCalledTimes(SKIP_REREAD_MS.length + 1)
+    t.skip.asked('a1')
+    await t.settled()
+    expect(t.door.look).toHaveBeenCalledTimes(SKIP_REREAD_MS.length + 2)
+  })
+
+  const UNKNOWN: Look = { state: 'unknown', dialog: null, commands: 0 }
+
+  it('presses at the question of a launch that read blank for 80 s, past every reread', async () => {
+    const t = setup({ a1: [UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN, UPDATE] })
+    t.start('a1')
+    for (const ms of [...SKIP_REREAD_MS, 8_000]) {
+      await t.settled()
+      vi.advanceTimersByTime(ms)
+    }
+    await t.settled()
+    expect(t.lines.at(-1)).toBe('[codex-update] left at the screen · unread')
+    expect(t.pressed()).toEqual([])
+    t.skip.asked('a1')
+    await t.settled()
+    expect(t.pressed()).toEqual(['a1'])
+  })
+
+  it('presses at a question 5 s into the 60 s wait after failed reads, not at the wait\'s end', async () => {
+    const t = setup({ a1: [UNKNOWN, UNKNOWN, UNKNOWN, UPDATE] })
+    t.start('a1')
+    for (const ms of [SKIP_REREAD_MS[0], SKIP_REREAD_MS[1], 5_000]) {
+      await t.settled()
+      vi.advanceTimersByTime(ms)
+    }
+    await t.settled()
+    t.skip.asked('a1')
+    await t.settled()
+    expect(t.pressed()).toEqual(['a1'])
+    // The reread it cleared does not read it again: the key's own read is next, 5 s on.
+    vi.advanceTimersByTime(SKIP_REREAD_MS[2])
+    await t.settled()
+    expect(t.door.look).toHaveBeenCalledTimes(3 + 2 + 2)
+  })
+
+  it('presses at once for a question that came while a read ran and failed, with no wait for the reread', async () => {
+    const t = setup({ a1: [UNKNOWN, UPDATE] })
+    t.start('a1')
+    t.skip.asked('a1')
+    await t.settled()
+    expect(t.pressed()).toEqual(['a1'])
+  })
+
+  it('a question wins over neither the wait after a key nor keys used up', async () => {
+    const t = setup({ a1: [UPDATE] })
+    t.start('a1')
+    await t.settled()
+    t.skip.asked('a1')
+    await t.settled()
+    expect(t.pressed()).toEqual(['a1'])
+    for (let i = 0; i < SKIP_TRIES; i++) {
+      vi.advanceTimersByTime(SKIP_CHECK_MS.taken)
+      await t.settled()
+    }
+    expect(t.lines.at(-1)).toBe(`[codex-update] left at the screen · ${SKIP_TRIES} keys`)
+    const reads = t.door.look.mock.calls.length
+    t.skip.asked('a1')
+    await t.settled()
+    expect(t.door.look).toHaveBeenCalledTimes(reads)
+    expect(t.pressed()).toEqual(Array(SKIP_TRIES).fill('a1'))
   })
 
   it('says a look that failed by its kind, never its words, and presses nothing', async () => {
