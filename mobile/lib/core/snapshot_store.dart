@@ -17,6 +17,7 @@ library;
 
 import 'dart:io';
 
+import '../logging/app_log.dart';
 import 'harness_file_store.dart';
 
 abstract interface class SnapshotStore {
@@ -66,9 +67,10 @@ class FileSnapshotStore implements SnapshotStore {
       final temporary = File('${file.path}.tmp');
       await temporary.writeAsString(contents, flush: true);
       await temporary.rename(file.path);
-    } on Object {
-      // A snapshot that could not be written costs the next launch a recompute
-      // and nothing else, so it must not turn good work into a failure.
+    } on Object catch (error) {
+      // The next launch goes without it, which must not turn good work into a
+      // failure. Not the error's own text: it names the person's folder.
+      appLog.warn('store', '$name.json not written · ${error.runtimeType}');
     }
   }
 
