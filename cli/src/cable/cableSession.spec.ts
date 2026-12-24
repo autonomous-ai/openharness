@@ -17511,3 +17511,198 @@ describe('a question before the dial greets (#6157)', () => {
     } finally { await session.stop() }
   })
 })
+
+// What dial-rang.json is told and asked (#6157): a recording stand-in, each test its own.
+const MAC_A = 'e2:e0:00:00:00:0a'
+const MAC_B = 'e2:e0:00:00:00:0b'
+const RANG_ROUND = { t: 'hello', product: 'harness', mac: MAC_A, fw: '0.1.6', proto: 3, appFilter: 'v1', questionTier: 'v1' }
+const RANG_ASK = [{ key: 'k', q: 'Run printf hi?', options: ['Yes', 'No'] }]
+const RANG_SETTINGS = {
+  brightness: 80, character: 0, face: 240, muted: false, quiet: false, straightTitle: false,
+  focusFace: false, scrollReversed: false, round: true, voiceLang: 'en',
+}
+const PONG = { t: 'pong' }
+/** [kept]: the (mac, request) pairs the file holds from before a restart. */
+const rangFile = (kept: Array<[string, string]> = []) => ({
+  knows: vi.fn((mac: string, id: string) => kept.some(([m, i]) => m === mac && i === id)),
+  rang: vi.fn<(mac: string, id: string) => void>(),
+  open: vi.fn<(id: string) => void>(),
+  closed: vi.fn<(id: string) => void>(),
+})
+const questionsOf = (port: LoopbackPort, id: string) => port.sent.filter((m) => m.t === 'question' && m.id === id)
+/** A session whose port, once closed, the tick opens again: the ports in the order they opened. */
+async function reopening(host: CableHost, refuseQuestions = false) {
+  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'] })
+  onTestFinished(() => { vi.useRealTimers() })
+  const ports: LoopbackPort[] = []
+  const session = new CableSession(host, tmpLog(), async (onData, onClosed) => {
+    const port = new LoopbackPort(onData, onClosed)
+    // The first port's write fails for a question frame, as a serial write does on a pulled cable.
+    if (refuseQuestions && ports.length === 0) {
+      const write = port.write.bind(port)
+      port.write = async (bytes) => {
+        if (Buffer.from(bytes).toString('latin1').includes('"t":"question"')) throw Object.assign(new Error('refused'), { code: 'EIO' })
+        return write(bytes)
+      }
+    }
+    ports.push(port)
+    return port
+  })
+  onTestFinished(() => session.stop())
+  session.start()
+  await vi.waitFor(() => expect(ports).toHaveLength(1))
+  const reopened = () => vi.waitFor(() => {
+    vi.advanceTimersByTime(1_000)
+    expect(ports).toHaveLength(2)
+  })
+  return { session, ports, reopened }
+}
+
+describe('a ring is kept once the dial answers after it (#6157)', () => {
+  /** That question rung on [port], and the session done with its frame. */
+  const rung = async (port: LoopbackPort, id: string) => {
+    await vi.waitFor(() => expect(questionsOf(port, id)).toHaveLength(1))
+    await settle()
+  }
+
+  it.each(['muted', 'quiet'] as const)('a ring while the dial says %s is not kept; unmuted, the next is', async (flag) => {
+    const rang = rangFile()
+    const { session, port } = await connect(makeHost({ rang }))
+    try {
+      port.say({ ...RANG_ROUND, settings: { ...RANG_SETTINGS, [flag]: true } })
+      await session.question('h1', 'req-1', RANG_ASK)
+      await rung(port, 'req-1')
+      port.say(PONG)
+      expect(rang.rang).not.toHaveBeenCalled()
+      // As after a change on its glass.
+      port.say({ t: 'settings.state', ok: true, settings: RANG_SETTINGS })
+      await session.question('h2', 'req-2', RANG_ASK)
+      await rung(port, 'req-2')
+      port.say(PONG)
+      expect(rang.rang.mock.calls).toEqual([[MAC_A, 'req-2']])
+    } finally { await session.stop() }
+  })
+
+  it('a question frame written whole and then a pong: kept for that dial', async () => {
+    const rang = rangFile()
+    const { session, port } = await connect(makeHost({ rang }))
+    try {
+      port.say(RANG_ROUND)
+      await session.question('h1', 'req-1', RANG_ASK)
+      await rung(port, 'req-1')
+      expect(rang.rang).not.toHaveBeenCalled()
+      port.say(PONG)
+      expect(rang.rang.mock.calls).toEqual([[MAC_A, 'req-1']])
+      // Kept once: the next frame finds nothing waiting.
+      port.say(PONG)
+      expect(rang.rang).toHaveBeenCalledTimes(1)
+    } finally { await session.stop() }
+  })
+
+  it('a ring followed by a hello is not kept, keepalive or not', async () => {
+    const rang = rangFile()
+    const { session, port } = await connect(makeHost({ rang }))
+    try {
+      port.say(RANG_ROUND)
+      await session.question('h1', 'req-1', RANG_ASK)
+      await rung(port, 'req-1')
+      // A dial that rebooted with its port open greets with the same mac and firmware: its RAM, and the ring, are gone.
+      port.say(RANG_ROUND)
+      port.say(PONG)
+      expect(rang.rang).not.toHaveBeenCalled()
+      await session.question('h2', 'req-2', RANG_ASK)
+      await rung(port, 'req-2')
+      port.say(PONG)
+      expect(rang.rang.mock.calls).toEqual([[MAC_A, 'req-2']])
+    } finally { await session.stop() }
+  })
+
+  it('a ring and then the link closes is not kept', async () => {
+    const rang = rangFile()
+    const { session, ports, reopened } = await reopening(makeHost({ rang }))
+    ports[0].say(RANG_ROUND)
+    await session.question('h1', 'req-1', RANG_ASK)
+    await rung(ports[0], 'req-1')
+    await ports[0].close('unplugged')
+    await reopened()
+    // Another dial on the port: its greeting rings the question again, and its answer is its own.
+    ports[1].say({ ...RANG_ROUND, mac: MAC_B })
+    await rung(ports[1], 'req-1')
+    ports[1].say(PONG)
+    expect(rang.rang.mock.calls).toEqual([[MAC_B, 'req-1']])
+  })
+
+  it('a frame the port refused to write is not kept', async () => {
+    const rang = rangFile()
+    const { session, ports, reopened } = await reopening(makeHost({ rang }), true)
+    ports[0].say(RANG_ROUND)
+    await session.question('h1', 'req-1', RANG_ASK)
+    await reopened()
+    ports[1].say({ ...RANG_ROUND, mac: MAC_B })
+    await rung(ports[1], 'req-1')
+    ports[1].say(PONG)
+    expect(rang.rang.mock.calls).toEqual([[MAC_B, 'req-1']])
+  })
+
+  it('a silent row (tier list) is not kept', async () => {
+    const rang = rangFile()
+    const { session, port } = await connect(makeHost({ rang }))
+    const NID = `${SHOWN_ONLY_PREFIX}n1`
+    try {
+      port.say(RANG_ROUND)
+      await session.question('h2', 'req-2', RANG_ASK)
+      await rung(port, 'req-2')
+      port.say(PONG)
+      expect(rang.rang.mock.calls).toEqual([[MAC_A, 'req-2']])
+      // Rang before the devices restarted (notices.ts): told, so a drawer gives it back as a row with no ring.
+      await session.hold('h1', NID, [{ key: 'notice', q: 'Tests pass.', options: ['In Terminal'] }])
+      await session.replaceNotifications([])
+      expect(questionsOf(port, NID)).toEqual([expect.objectContaining({ tier: 'list' })])
+      await settle()
+      port.say(PONG)
+      expect(rang.rang).toHaveBeenCalledTimes(1)
+    } finally { await session.stop() }
+  })
+
+  it('a needs row that rang for a pane request is kept by its request', async () => {
+    const rang = rangFile()
+    const row = (requestId: string, agentId: string, rings: boolean): NeedRow => ({
+      id: questionRowId(requestId), agentId, engine: 'claude', text: 'Run printf hi?', at: Date.now(), kind: 'pane', act: '',
+      where: 'Harness', takes: false, ...(rings ? { newAt: performance.now() } : {}),
+    })
+    // Read at each frame: a time of now is past the greeting's.
+    const needRows = () => [row('req-1', 'h1', true), row('req-x', 'h2', true), row('req-3', 'h3', false)]
+    const { session, port } = await connect(makeHost({ rang, needRows }))
+    try {
+      // Held: the dial has no question frame of them, so only the needs rows ring.
+      await session.hold('h1', 'req-1', RANG_ASK)
+      await session.hold('h3', 'req-3', RANG_ASK)
+      port.say({ ...RANG_ROUND, needs: 'v1' })
+      await vi.waitFor(() => expect(port.types()).toContain('needs'))
+      await settle()
+      const items = port.sent.find((m) => m.t === 'needs')!.items as Array<{ id: string; ring?: true }>
+      expect(items.filter((item) => item.ring).map(({ id }) => id)).toEqual(expect.arrayContaining([questionRowId('req-1'), questionRowId('req-x')]))
+      port.say(PONG)
+      expect(rang.rang.mock.calls).toEqual([[MAC_A, 'req-1']])
+    } finally { await session.stop() }
+  })
+
+  it('two dials, one file: each answer marks its own dial', async () => {
+    const rang = rangFile()
+    const a = await connect(makeHost({ rang }))
+    const b = await connect(makeHost({ rang }))
+    try {
+      a.port.say(RANG_ROUND)
+      b.port.say({ ...RANG_ROUND, mac: MAC_B })
+      await a.session.question('h1', 'req-1', RANG_ASK)
+      await b.session.question('h1', 'req-1', RANG_ASK)
+      await rung(a.port, 'req-1')
+      await rung(b.port, 'req-1')
+      a.port.say(PONG)
+      expect(rang.rang.mock.calls).toEqual([[MAC_A, 'req-1']])
+    } finally {
+      await a.session.stop()
+      await b.session.stop()
+    }
+  })
+})
