@@ -555,7 +555,7 @@ class SentMessages extends ChangeNotifier {
         }
         if (message.at.isAfter(backAt)) continue;
         if (message.held) {
-          // Harness may have let go of it since, and said so to nobody. Taken once, it was not refused for a question.
+          // Harness may have let go of it since, and said so to nobody. It is not one that a question refuses: it has a row.
           message
             ..state = _State.untold
             ..row = !message.command;
