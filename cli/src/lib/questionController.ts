@@ -532,6 +532,7 @@ export class AskQuestionController {
     let repeats = 0
     let blanks = 0
     let answered = 0
+    let gone = 0
 
     const generation = questionCaptureGeneration(this.deps.getSession(terminalTarget))
     for (let step = 0; step < MAX_STEPS; step++) {
@@ -550,9 +551,14 @@ export class AskQuestionController {
         view = joinHookQuestion(view, this.deps.hookQuestions?.(current.sessionId) ?? []) ?? view
       }
       if (!view) {
-        // Nothing on screen: either the dialog was already gone, or the last keystroke submitted it.
-        return answered > 0 && reviewedComplete() ? { ok: true } : STALE_GONE
+        // Nothing on screen: either the dialog was already gone, or the last keystroke submitted it. A screen caught mid-
+        // repaint reads as nothing too, so the answer is taken only once nothing is there on two reads in a row (#6158).
+        if (answered === 0 || !reviewedComplete()) return STALE_GONE
+        if (++gone >= 2) return { ok: true }
+        await wait(STEP_MS)
+        continue
       }
+      gone = 0
       if (!allowPermissions && view.kind === 'question' && view.permission) return failed('Permission prompts cannot be answered from here.')
       if (view.kind === 'question' && view.partial) {
         // The dialog's top is out of the pane. If we have keyed an answer it has not been taken yet;
@@ -569,10 +575,9 @@ export class AskQuestionController {
         if (!reviewedComplete()) return STALE_CHANGED
         if (submitUncertain) return failed('The answers could not be submitted.')
         const outcome = await apply({ kind: 'review', key: view.submitRow })
-        if (outcome === 'done') return { ok: true }
         if (outcome === 'refused') return BUSY
         if (outcome === 'failed') return failed('The answers could not be submitted.')
-        // Read the pane once more: the review gone is the form submitted.
+        // Read the pane again: the review gone is the form submitted, and one still there is an answer not taken.
         submitUncertain = true
         await wait(STEP_MS)
         continue

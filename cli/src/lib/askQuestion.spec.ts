@@ -248,7 +248,8 @@ describe('AskQuestionController.answer', () => {
   })
 
   it('toggles each selected checkbox then Tabs on, and submits from the review screen', async () => {
-    const h = machine([fixture('multi'), fixture('review')])
+    // The review gone once its row is pressed is the form submitted (#6158).
+    const h = machine([fixture('multi'), fixture('review'), CLOSED])
     const r = await h.controller.answer({ requestId: idOf(fixture('multi')), sessionId: 's1', answers: { 'Which toppings do you want?': 'Cheese, Basil' } })
     expect(r.ok).toBe(true)
     expect(h.keys).toEqual(['1', '3', 'Tab', '1'])
