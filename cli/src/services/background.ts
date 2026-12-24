@@ -1,7 +1,8 @@
 /**
  * What an agent still runs once its turn is over: how many commands, on its row as `background`
  * (docs/plans/2026-12-24-background-state-design.md). The daemon pushes a turn's start and end, and no engine says when one
- * of its commands is over, so this looks 2 s after a turn's end, and each minute from then on while some run.
+ * of its commands is over, so this looks 2 s after a turn's end, and each minute from then on while some run. An Antigravity
+ * at work is looked at too, as its open turn may only wait on them.
  *
  * In the edge host, and on Windows in the core's process. It holds a small record of each live agent, in memory alone, and
  * one timer, only while a look is due. Of what it reads, a process table or the answer to an `inspect`, it keeps the number:
@@ -16,8 +17,9 @@ import { errorKind } from '../lib/log.js'
 import { processRows, type ProcessRow } from '../lib/processTable.js'
 import { sameProcessIdentity } from '../lib/terminalRuntime.js'
 
-/** After a turn's end: for the process table and Antigravity's screen, and so that turns in quick succession are looked at
- *  once. Codex needs none of it: the redraw that ends its turn has its line of what still runs (20 ms, 0.180.0). */
+/** After a turn's end, for the process table and Antigravity's screen, and so that turns in quick succession are looked at
+ *  once; and after an Antigravity is told at work. Codex needs none of it: the redraw that ends its turn has its line of
+ *  what still runs (20 ms, 0.180.0). */
 export const LOOK_AFTER_MS = 2_000
 export const LOOK_EVERY_MS = 60_000
 /** Measured in a Linux container with stand-in engines: a look costs the daemon 10 ms at the median, and 49 ms at most with
@@ -87,18 +89,19 @@ export function startBackground(core: CoreApi, {
   }
 
   /** Only an Antigravity's open turn may be one that waits on its commands, and the daemon doesn't tell when that begins or
-   *  is over: it is looked at each minute. [began]: this turn did just now, so what is shown was the last one's. */
-  function working(a: Agent, began: boolean): void {
+   *  is over: it is looked at soon, then each minute. What is shown stays until that look, also as a turn starts: its start is
+   *  told 5 s in, when a look may have seen it wait already. A count the turn before left has no `waits`, so beside a turn at
+   *  work every app reads it as Working. */
+  function working(a: Agent): void {
     a.at = 'work'
-    const mayWait = a.row.engine === 'agy'
-    if (began || !mayWait) show(a, null)
-    if (mayWait) a.due = now() + (began ? LOOK_EVERY_MS : LOOK_AFTER_MS)
+    if (a.row.engine === 'agy') a.due = now() + LOOK_AFTER_MS
+    else show(a, null)
   }
 
   /** What the daemon's list says of it. */
   function place(a: Agent, state: unknown): void {
     a.missed = false
-    if (state === 'working') working(a, false)
+    if (state === 'working') working(a)
     else if (state === 'idle') { a.at = 'rest'; a.due = now() + LOOK_AFTER_MS }
     // Its turn is open and nobody can tell what it does: the next thing told of it says.
     else show(a, null)
@@ -206,9 +209,8 @@ export function startBackground(core: CoreApi, {
     // Told again of one at work already once others are followed too: no new turn.
     works: (id) => about([id], (a) => {
       if (a.at === 'work') return
-      const began = a.at === 'rest'
       turned(a, 'work')
-      working(a, began)
+      working(a)
     }),
     // A turn's start is told at its first beat, 5 s in, so of a shorter one only the end is: a look meanwhile counted what
     // that turn ran itself.
