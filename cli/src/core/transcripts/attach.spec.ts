@@ -1,5 +1,5 @@
 import { liveFor } from '../../engines/live.js'
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -1741,6 +1741,78 @@ describe('attaching a session', () => {
         expect(log.mock.calls).toEqual([[`[agent] claude-a attach retry failed: ${kind}`]])
         expect(vi.getTimerCount()).toBe(0)
       })
+    })
+  })
+
+  // Codex 0.177.4 names a resumed rollout by its real path: after a switch into an account Harness made, whose `sessions`
+  // links to System default's, the restart follows `<account>/sessions/…` and the SessionStart hook names System default's
+  // (measured 2026-12-24). A turn that ended between the two attaches was folded as history by the hook's, and its tail
+  // replaced: the turn was never told live (#6088).
+  describe('a transcript its hook names another way (#6088)', () => {
+    const turn = (engine: 'codex' | 'claude', prompt: string, n: number): unknown[] => engine === 'codex'
+      ? [{ events: [started(prompt)], open: true }, { events: [{ type: 'turn_ended', payload: {} }], close: true }]
+      : [{ type: 'user', message: { role: 'user', content: prompt }, uuid: `u${n}` },
+        { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn' }, uuid: `a${n}` }]
+    const write = (file: string, lines: unknown[]): void => appendFileSync(file, lines.map((line) => `${JSON.stringify(line)}\n`).join(''))
+    /** A conversation's folder and an account's link to it, with the transcript's history by its real path. */
+    const folders = (engine: 'codex' | 'claude') => {
+      const dir = mkdtempSync(join(tmpdir(), 'core-attach-'))
+      dirs.push(dir)
+      const real = join(dir, 'default', 'sessions')
+      mkdirSync(real, { recursive: true })
+      mkdirSync(join(dir, 'account'))
+      symlinkSync(real, join(dir, 'account', 'sessions'), process.platform === 'win32' ? 'junction' : 'dir')
+      const byRealPath = join(real, 'rollout.jsonl')
+      write(byRealPath, turn(engine, 'first', 1))
+      return { dir, byLink: join(dir, 'account', 'sessions', 'rollout.jsonl'), byRealPath }
+    }
+    /** The restart's attach on [restarted], the next turn written and left unread, then the hook's reset attach on [hooked]. */
+    const restartThenHook = async (engine: 'codex' | 'claude', restarted: string, hooked: string, written: string) => {
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const watcher = new Watcher(), run = setup({ watcher }), emit = vi.fn()
+      const row = session(engine, restarted)
+      createIngest({ liveFor, has: () => true, bySession: () => bindings.get(row.agentId), device: () => undefined,
+        runtimeProfiles: { ingest: vi.fn(), evidence: vi.fn() }, tokenUsage: { changed: vi.fn() }, normalizers: run.normalizers,
+        announceTurnAborted: vi.fn(), setIdentityHold: vi.fn(), announceSession: vi.fn(), emit, attachSession: run.attach.attachSession }).wireWatcher(watcher)
+      try {
+        expect(await run.attach.attachSession(row)).toBe(true)
+        write(written, turn(engine, 'and now?', 2))
+        // The registry took the hook's path for the same conversation: SessionStart attaches it again (agents/bind.ts).
+        const bound = session(engine, hooked)
+        expect(await run.attach.attachSession(bound, true)).toBe(true)
+        await watcher.pollSession(bound.sessionId)
+        const events = (calls: unknown[][]) => calls.flatMap(([, events]) => events as Array<{ type: string; payload?: { userMessage?: string } }>)
+        return {
+          live: events(emit.mock.calls), attached: events(vi.mocked(run.deps.emit).mock.calls),
+          tails: log.mock.calls.filter(([line]) => /^\[watcher\] tail /.test(String(line))).length,
+          // Whether the session's tail is the file by the hook's path, and by the restart's.
+          tailed: [watcher.tails(bound.sessionId, hooked), watcher.tails(bound.sessionId, restarted)],
+        }
+      } finally { await watcher.stop() }
+    }
+    const asked = (prompt: string) => expect.objectContaining({ type: 'turn_started', payload: expect.objectContaining({ userMessage: prompt }) })
+
+    it.each(['codex', 'claude'] as const)("%s: a turn that ended before the hook's attach is told live, once", async (engine) => {
+      const { byLink, byRealPath } = folders(engine)
+      const run = await restartThenHook(engine, byLink, byRealPath, byRealPath)
+      expect(run.live.filter((event) => event.type === 'turn_started')).toEqual([asked('and now?')])
+      expect(run.live.filter((event) => event.type === 'turn_ended')).toHaveLength(1)
+      expect(run.attached).not.toContainEqual(asked('and now?'))
+      expect(run.tails).toBe(1)
+      expect(run.tailed).toEqual([true, true])
+    })
+
+    it('a hook naming another file is another conversation, as today', async () => {
+      const { dir, byLink, byRealPath } = folders('codex')
+      // A copy in another home: the same name, its own file.
+      const copy = join(dir, 'other', 'sessions', 'rollout.jsonl')
+      mkdirSync(join(dir, 'other', 'sessions'), { recursive: true })
+      writeFileSync(copy, readFileSync(byRealPath))
+      const run = await restartThenHook('codex', byLink, copy, copy)
+      expect(run.tails).toBe(2)
+      expect(run.tailed).toEqual([true, false])
+      expect(run.live).not.toContainEqual(asked('and now?'))
     })
   })
 
