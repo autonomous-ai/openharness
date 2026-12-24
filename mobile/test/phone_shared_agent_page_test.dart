@@ -14,12 +14,17 @@ import 'package:harness_mobile/phone/terminal_action_column.dart';
 import 'package:harness_mobile/phone/terminal_input_dock.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
+import 'package:harness_mobile/shared/theme/color_palette.dart';
 import 'package:harness_mobile/sharing/shared_window.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
+import 'package:harness_mobile/terminal/terminal_look.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
+import 'package:harness_mobile/terminal/terminal_theme_store.dart';
 import 'package:harness_mobile/ws/ws_conn.dart' show WsRequestFailure;
 import 'package:xterm/xterm.dart' show TerminalView;
 
+import 'chat/chat_fixture.dart'
+    show expectReadable, lookApp, lookStore, themeLight;
 import 'sharing/fake_shared_dial.dart' as shared;
 import 'viewer_app_fixture.dart';
 import 'voice_fakes.dart';
@@ -1230,6 +1235,42 @@ void main() {
     expect(
       tester.getTopLeft(find.text('Live')).dx,
       lessThan(tester.getTopLeft(find.text('Fix x')).dx + 20),
+    );
+    await leave(tester);
+  });
+
+  testWidgets("in a light app the shared bar over the chat is the app's, on "
+      "the title's ground", (tester) async {
+    terminalThemeStore.value = TerminalThemeChoice.light;
+    addTearDown(() => terminalThemeStore.value = TerminalThemeChoice.fallback);
+    await openShared(tester, permission: 'read', relayRead: true);
+    await showChat(tester);
+    await tester.pumpWidget(
+      lookApp(
+        lookStore(themeLight),
+        TerminalLook(
+          child: TerminalPage(
+            notifier: rig.app,
+            machineId: 'om',
+            agentId: 'x',
+            voice: voice,
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(find.byType(ChatTranscriptView), findsOneWidget);
+    for (final words in ['Live', 'View only']) {
+      await expectReadable(tester, find.text(words));
+    }
+    final bar = find.ancestor(
+      of: find.text('Live'),
+      matching: find.byType(ColoredBox),
+    );
+    expect(
+      tester.widget<ColoredBox>(bar.first).color,
+      HarnessPalette.paper.background,
     );
     await leave(tester);
   });

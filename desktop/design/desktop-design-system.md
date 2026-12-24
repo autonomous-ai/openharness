@@ -707,6 +707,16 @@ nothing and moves nothing once the person has gone on in the chat. In the first
 session the chat's mic records, and what is said or typed replaces the task that
 stands ready in the agent's prompt; only the terminal's mic sends that task.
 
+**Phone chat's look** (`mobile/lib/terminal/terminal_look.dart`, #6151): while
+an agent shows as chat its whole page has the app's look, light or dark: the
+conversation, the message box and its keyboard, the header with the shared bar,
+the lines and cards over the message box, and the phone's status bar. Showing
+its terminal, the page is the terminal's: dark whenever Settings ▸ Appearance ▸
+Theme is chosen, in a light app too. With App colors, or Theme on Dark, both
+are the one palette; the header, the shared bar and the account's card then
+have the terminal's ground over a chat too, and with it the colors chosen in
+Settings ▸ Terminal.
+
 **Phone agent's account** (`mobile/lib/phone/terminal_page.dart`,
 `mobile/lib/accounts/agent_account_line.dart`, #5852): the phone has no
 footer, so the agent page's menu has an `Account` row in its first card, its

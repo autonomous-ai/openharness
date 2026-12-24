@@ -4,11 +4,14 @@ import 'package:harness_mobile/chat/chat_composer.dart';
 import 'package:harness_mobile/chat/chat_transcript.dart';
 import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
+import 'package:harness_mobile/shared/theme/appearance_builder.dart';
+import 'package:harness_mobile/shared/theme/appearance_prefs_store.dart';
 import 'package:harness_mobile/shared/theme/color_palette.dart';
 import 'package:harness_mobile/state/sent_messages.dart';
 import 'package:harness_mobile/terminal/question_pane.dart';
 
 import '../phone_edge/edge_fixture.dart';
+import '../voice_fakes.dart' show MemoryKeyValueStore;
 
 /// The agent of a composer that stands alone.
 ComposerAgent composerAgent() => (
@@ -96,6 +99,60 @@ void setLook(Brightness brightness) {
       ? HarnessPalette.paper
       : HarnessPalette.graphite;
   addTearDown(() => AppTheme.palette.value = before);
+}
+
+/// A chat's looks: what is chosen for them, and the phone's own light or dark.
+const themeLight = AppearancePrefs(themeMode: AppThemeMode.light);
+const themeDark = AppearancePrefs(themeMode: AppThemeMode.dark);
+const Map<String, (AppearancePrefs, Brightness)> looks = {
+  'Theme on Light': (themeLight, Brightness.dark),
+  'Theme on Dark': (themeDark, Brightness.light),
+  'System on a light phone': (
+    AppearancePrefs(themeMode: AppThemeMode.system),
+    Brightness.light,
+  ),
+  'a light palette from App colors': (
+    AppearancePrefs(palette: HarnessPalette.mist),
+    Brightness.dark,
+  ),
+};
+
+/// Appearance's choices, to be changed while a chat is open.
+AppearancePrefsStore lookStore(AppearancePrefs prefs) =>
+    AppearancePrefsStore(storage: MemoryKeyValueStore())..value = prefs;
+
+/// [home] in the app as `HarnessApp` builds it on [look]: a terminal's page then has the look it has on a phone.
+Widget lookApp(AppearancePrefsStore look, Widget home) {
+  addTearDown(() {
+    AppTheme.palette.value = HarnessPalette.graphite;
+    AppTheme.brightness.value = Brightness.dark;
+    AppTheme.terminalPaletteOverride.value = null;
+  });
+  return AppearanceBuilder(
+    store: look,
+    builder: (_, _, palette) {
+      AppTheme.brightness.value = palette.brightness;
+      return phoneApp(home, brightness: palette.brightness);
+    },
+  );
+}
+
+/// All words [of] shows: its own, and those selected or typed in it.
+Finder wordsIn(Finder of) => find.descendant(
+  of: of,
+  matching: find.byWidgetPredicate(
+    (widget) => widget is Text || widget is EditableText,
+  ),
+);
+
+/// Every one of [words] in sight can be read against what is drawn behind it.
+Future<void> expectReadable(WidgetTester tester, Finder words) async {
+  final inSight = words.hitTestable();
+  expect(inSight, findsWidgets);
+  await expectLater(
+    tester,
+    meetsGuideline(CustomMinimumContrastGuideline(finder: inSight)),
+  );
 }
 
 /// The first iPhone SE, the smallest phone there is.
