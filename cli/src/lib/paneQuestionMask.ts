@@ -142,7 +142,7 @@ function gutterCut(lines: string[], question: string): string | null {
     const rows = lines.slice(start, end + 1).map((line) => line.trimEnd().replace(QUESTION_GUTTER, ''))
     const shown = question.endsWith('\u2026') ? question.slice(0, -1) : question
     if (rows.length < 2 || (rows.join(' ') !== question && !(shown !== question && rows.join(' ').startsWith(shown)))) { end = start; continue }
-    for (let k = 0, at = rows[0].length; k + 1 < rows.length && at < shown.length; at += 1 + rows[++k].length) {
+    for (let k = 0, at = rows[0].length; k + 1 < rows.length && at <= shown.length; at += 1 + rows[++k].length) {
       if (maskSecrets(`${lastRun(rows[k])}${/^\S*/.exec(rows[k + 1])![0]}`).count === 0) continue
       const words = rows.slice(0, k + 1).join(' ')
       return `${words.slice(0, Math.max(0, words.lastIndexOf(' ')))}\u2026`
