@@ -4,7 +4,7 @@ import { parseEngineQuestionPane, screenFor } from '../engines/screens.js'
 import { parsePermissionPane, stripAnsi } from '../engines/kit/questionPane.js'
 import type { PaneAsk, PaneView, PersonDialog, QuestionView } from '../engines/facets/screen.js'
 import type { RegisteredSession } from './registry.js'
-import { AskQuestionController, QuestionWatcher, dialogRequestId, joinHookQuestion, partitionLabels, partitionTexts, questionRequestId, type AskQuestionDeps, type QuestionAnswerPayload } from './questionController.js'
+import { AskQuestionController, QuestionWatcher, dialogRequestId, joinHookQuestion, partitionLabels, partitionTexts, questionRequestId, type AskQuestionDeps, type QuestionAnswerPayload, type QuestionWatcherDeps } from './questionController.js'
 
 const capture = readFileSync(new URL('./__fixtures__/permission-claude.txt', import.meta.url), 'utf8')
 const view = screenFor('claude').inspect(capture).question
@@ -1617,12 +1617,13 @@ describe('a cut question nobody can tell whole (#6154)', () => {
   const session = (engine: RegisteredSession['engine']) => ({ agentId: 'a1', sessionId: 's1', engine, active: true }) as RegisteredSession
   const tick = (w: QuestionWatcher) => (w as unknown as { tick: (id: string) => Promise<void> }).tick('s1')
   /** A watched session whose reads find `views` in turn, then the last one again. */
-  const watching = (views: PaneView[], engine: RegisteredSession['engine'] = 'codex') => {
+  const watching = (views: PaneView[], engine: RegisteredSession['engine'] = 'codex',
+    records: Pick<QuestionWatcherDeps, 'asking' | 'questionOpen'> = {}) => {
     const readPane = vi.fn(async (): Promise<PaneAsk> => ({ question: views.at(-1)!, dialog: null }))
     for (const view of views) readPane.mockResolvedValueOnce({ question: view, dialog: null })
     const onQuestion = vi.fn(), onDialog = vi.fn(), onQuestionGone = vi.fn()
     const w = new QuestionWatcher({ getSession: () => session(engine), capture: async () => 'pane', hasDevice: () => true, readPane,
-      onQuestion, onDialog, onQuestionGone })
+      onQuestion, onDialog, onQuestionGone, ...records })
     ;(w as unknown as { watch: (id: string) => boolean }).watch('s1')
     made.push(w)
     return { w, onQuestion, onDialog, onQuestionGone }
@@ -1661,6 +1662,37 @@ describe('a cut question nobody can tell whole (#6154)', () => {
     await tick(again.w)
     expect(again.onQuestion.mock.calls[0][1]).toBe(id)
     expect(again.w.heldRequestId('s1', WHOLE)).toBe(id)
+  })
+
+  // As #6153 names a dialog by the screen: one with a mark whose place is drawn may be a subagent's, as Claude Code draws a
+  // fork's question as its lead's. While the lead has no question of its own open, its records say nothing of it; with
+  // one open, the asking is held with a word of the daemon's own, so a restart names it anew.
+  const MARKED = { mark: 'm1', place: 1 }
+  it('a cut question in doubt, the lead with none of its own open: its id is not of the lead\'s asking, and its words keep it', async () => {
+    const records = { asking: () => 'toolu_lead', questionOpen: () => false }
+    const cut = { ...CUT, ...MARKED }, whole = { ...WHOLE, ...MARKED }
+    const { w, onDialog, onQuestion } = watching([cut, cut, whole], 'claude', records)
+    await tick(w); await tick(w)
+    const id = onDialog.mock.calls[0][1]
+    expect(id).not.toBe(questionRequestId('s1', cut, 'toolu_lead'))
+    await tick(w)
+    expect(onQuestion.mock.calls[0][1]).toBe(id)
+    expect(w.heldRequestId('s1', whole)).toBe(id)
+  })
+
+  it('a cut question in doubt, the lead\'s own open: a new id over a restart, and its words keep the one told', async () => {
+    const records = { asking: () => 'toolu_lead', questionOpen: () => true }
+    const cut = { ...CUT, ...MARKED }, whole = { ...WHOLE, ...MARKED }
+    const before = watching([cut, cut, whole], 'claude', records)
+    await tick(before.w); await tick(before.w)
+    const id = before.onDialog.mock.calls[0][1]
+    expect(id).not.toBe(questionRequestId('s1', cut, 'toolu_lead'))
+    await tick(before.w)
+    expect(before.onQuestion.mock.calls[0][1]).toBe(id)
+    expect(before.w.heldRequestId('s1', whole)).toBe(id)
+    const again = watching([cut, cut], 'claude', records)
+    await tick(again.w); await tick(again.w)
+    expect(again.onDialog.mock.calls[0][1]).not.toBe(id)
   })
 
   // Nothing of the cut card is kept over a restart: drawn whole at the new daemon's first reads, the question is a new
