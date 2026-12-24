@@ -483,14 +483,14 @@
    "text": "› draft text\nGoal stalled (/goal resume)\n? for shortcuts"
   },
   {
-   "id": "lib/runtimeActivity.spec.ts#7c28852bf442",
-   "sha256": "7c28852bf442a228213d7077343fa1c5c7961ec3aabe1aadda76f4647a42e41d",
-   "text": "• Working (35s · esc to interrupt)\n› \u001b[2mAsk Codex to do anything\u001b[0m\n? for shortcuts"
+   "id": "lib/runtimeActivity.spec.ts#6691af3c8121",
+   "sha256": "6691af3c8121138d6e207f2cc065160c3eb7ddce0591899f85599879851cf616",
+   "text": "• Working \u001b[2m(30s · \u001b[0;1mesc\u001b[0;2m to interrupt)\u001b[0m\n› \u001b[2mAsk Codex to do anything\u001b[0m\n? for shortcuts"
   },
   {
-   "id": "lib/runtimeActivity.spec.ts#bac1b4a534fd",
-   "sha256": "bac1b4a534fd1b220848bc5e52debadf8c1a58cc0da13d59abfe5c27886ea468",
-   "text": "• Working (30s · esc to interrupt)\n› \u001b[2mAsk Codex to do anything\u001b[0m\n? for shortcuts"
+   "id": "lib/runtimeActivity.spec.ts#eea5a08f3962",
+   "sha256": "eea5a08f396294d11adc21b1126a54cc2cf0413fa84596128c8ea5c726ae1945",
+   "text": "• Working \u001b[2m(35s · \u001b[0;1mesc\u001b[0;2m to interrupt)\u001b[0m\n› \u001b[2mAsk Codex to do anything\u001b[0m\n? for shortcuts"
   },
   {
    "id": "lib/runtimeProfileController.spec.ts#032948391497",
@@ -603,6 +603,16 @@
    "text": "Select Model and Effort\n  1. gpt-5.6-sol (current)\n  2. gpt-5.6-terra"
   },
   {
+   "id": "lib/sessionInput.spec.ts#0b916f9ac07d",
+   "sha256": "0b916f9ac07dc64501ec37b5e92cb6bf474a24bd7ef7d1573b6273fd466e33dc",
+   "text": "❯ hello\n✧ Sculpting…  esc to interrupt • 59s\n────\n❯ Ask your question..."
+  },
+  {
+   "id": "lib/sessionInput.spec.ts#0badb072e023",
+   "sha256": "0badb072e023e45a07120eff01e9e3c3abdefe94dda74dce3de8ce7f32e7da5b",
+   "text": "Select Model and Effort\n› 1. gpt-5.6-sol (current)\n  2. gpt-5.6-terra"
+  },
+  {
    "id": "lib/sessionInput.spec.ts#1ae4a7d90a72",
    "sha256": "1ae4a7d90a7298e44d6be5f89c8a8472c972bd6fa51bcc5caedd1632dc4e3fa5",
    "text": "<pasted_content id=\"04e3\">\npeer question\n</pasted_content id=\"04e3\">"
@@ -611,6 +621,11 @@
    "id": "lib/sessionInput.spec.ts#1e3179279294",
    "sha256": "1e317927929480f08afad4766b032c1bc757feba0e6c657e1b5f0a7bcbaa68db",
    "text": "❯ build me a game\n✧ Sculpting…  esc to interrupt • 59s\n────\n❯ Ask your question..."
+  },
+  {
+   "id": "lib/sessionInput.spec.ts#2143cc6d08fc",
+   "sha256": "2143cc6d08fcd130899b8905643264e725caeaed1dcbdeadc7a2287025b37cb7",
+   "text": "$ hello\nzsh: command not found: hello\n$ "
   },
   {
    "id": "lib/sessionInput.spec.ts#317238f7959e",
@@ -626,6 +641,11 @@
    "id": "lib/sessionInput.spec.ts#5c1c6a3d9bdf",
    "sha256": "5c1c6a3d9bdf92106194ea134dd414d4016ee5e7fe56e838dee082ae92427b0a",
    "text": "<pasted_content id=\"aa\">\nsecond\n</pasted_content id=\"aa\">"
+  },
+  {
+   "id": "lib/sessionInput.spec.ts#6947a238fb6d",
+   "sha256": "6947a238fb6d9b6451296629ab32bd5642b250a1b7527b61f1580f1fa5d2f101",
+   "text": "  /model     choose what model\n\u001b[1;7m› /memories  configure memory\u001b[0m\n\n\u001b[1m›\u001b[0m /m\n\n  ? for shortcuts"
   },
   {
    "id": "lib/sessionInput.spec.ts#74ad262be4ef",
@@ -661,6 +681,11 @@
    "id": "lib/sessionInput.spec.ts#c164934b3503",
    "sha256": "c164934b3503a1ddcb5261e300c1ef691e2ea825be9d46eb517470cccd052a23",
    "text": "<pasted_content id=\"04e3\">\npeer question\n</pasted_content id=\"ffff\">"
+  },
+  {
+   "id": "lib/sessionInput.spec.ts#f566efcf341c",
+   "sha256": "f566efcf341ca3840958354f1d86cb007a807b9ca7e15f229991831754cd8d74",
+   "text": "[Image #1]\n\n<pasted_content id=\"1c18\">\nwhy?\n</pasted_content id=\"1c18\">\n"
   }
  ],
  "readings": {
@@ -673,6 +698,21 @@
    },
    "question": null,
    "messageHold": null,
+   "teamHold": "team_waiting_unavailable",
+   "activity": null,
+   "busy": false,
+   "stoppedGoal": false,
+   "dialog": null
+  },
+  "52cce330a969be9f": {
+   "pane": {
+    "idle": false,
+    "plan": false,
+    "dialog": false,
+    "draft": false
+   },
+   "question": null,
+   "messageHold": "screen_unreadable",
    "teamHold": "team_waiting_unavailable",
    "activity": null,
    "busy": false,
@@ -3898,7 +3938,7 @@
    "devin": "67684a7f7e08f3eb",
    "hermes": "67684a7f7e08f3eb",
    "amp": "67684a7f7e08f3eb",
-   "agy": "67684a7f7e08f3eb",
+   "agy": "52cce330a969be9f",
    "grok": "67684a7f7e08f3eb",
    "copilot": "67684a7f7e08f3eb",
    "commandcode": "67684a7f7e08f3eb",
@@ -5619,7 +5659,7 @@
    "openclaw": "d5d8c52354c94cfe",
    "terminal": "2980d78697bbe5db"
   },
-  "lib/runtimeActivity.spec.ts#7c28852bf442": {
+  "lib/runtimeActivity.spec.ts#6691af3c8121": {
    "opencode": "d5d8c52354c94cfe",
    "cursor": "d5d8c52354c94cfe",
    "kilo": "d5d8c52354c94cfe",
@@ -5635,7 +5675,7 @@
    "openclaw": "d5d8c52354c94cfe",
    "terminal": "41cbc9ac9d6e7c21"
   },
-  "lib/runtimeActivity.spec.ts#bac1b4a534fd": {
+  "lib/runtimeActivity.spec.ts#eea5a08f3962": {
    "opencode": "d5d8c52354c94cfe",
    "cursor": "d5d8c52354c94cfe",
    "kilo": "d5d8c52354c94cfe",
@@ -6003,6 +6043,38 @@
    "openclaw": "d5d8c52354c94cfe",
    "terminal": "75377d5a3c7fb011"
   },
+  "lib/sessionInput.spec.ts#0b916f9ac07d": {
+   "opencode": "d5d8c52354c94cfe",
+   "cursor": "d5d8c52354c94cfe",
+   "kilo": "d5d8c52354c94cfe",
+   "devin": "2980d78697bbe5db",
+   "hermes": "2980d78697bbe5db",
+   "amp": "2980d78697bbe5db",
+   "agy": "9e56dbfe686420e6",
+   "grok": "d5d8c52354c94cfe",
+   "copilot": "d5d8c52354c94cfe",
+   "commandcode": "2980d78697bbe5db",
+   "muse": "2980d78697bbe5db",
+   "pi": "d5d8c52354c94cfe",
+   "openclaw": "d5d8c52354c94cfe",
+   "terminal": "2980d78697bbe5db"
+  },
+  "lib/sessionInput.spec.ts#0badb072e023": {
+   "opencode": "d5d8c52354c94cfe",
+   "cursor": "75377d5a3c7fb011",
+   "kilo": "d5d8c52354c94cfe",
+   "devin": "75377d5a3c7fb011",
+   "hermes": "75377d5a3c7fb011",
+   "amp": "75377d5a3c7fb011",
+   "agy": "9e56dbfe686420e6",
+   "grok": "d5d8c52354c94cfe",
+   "copilot": "d5d8c52354c94cfe",
+   "commandcode": "75377d5a3c7fb011",
+   "muse": "75377d5a3c7fb011",
+   "pi": "d5d8c52354c94cfe",
+   "openclaw": "d5d8c52354c94cfe",
+   "terminal": "75377d5a3c7fb011"
+  },
   "lib/sessionInput.spec.ts#1ae4a7d90a72": {
    "opencode": "d5d8c52354c94cfe",
    "cursor": "d5d8c52354c94cfe",
@@ -6034,6 +6106,22 @@
    "pi": "d5d8c52354c94cfe",
    "openclaw": "d5d8c52354c94cfe",
    "terminal": "2980d78697bbe5db"
+  },
+  "lib/sessionInput.spec.ts#2143cc6d08fc": {
+   "opencode": "d5d8c52354c94cfe",
+   "cursor": "d5d8c52354c94cfe",
+   "kilo": "d5d8c52354c94cfe",
+   "devin": "d5d8c52354c94cfe",
+   "hermes": "d5d8c52354c94cfe",
+   "amp": "d5d8c52354c94cfe",
+   "agy": "9e56dbfe686420e6",
+   "grok": "d5d8c52354c94cfe",
+   "copilot": "d5d8c52354c94cfe",
+   "commandcode": "d5d8c52354c94cfe",
+   "muse": "d5d8c52354c94cfe",
+   "pi": "d5d8c52354c94cfe",
+   "openclaw": "d5d8c52354c94cfe",
+   "terminal": "d5d8c52354c94cfe"
   },
   "lib/sessionInput.spec.ts#317238f7959e": {
    "opencode": "d5d8c52354c94cfe",
@@ -6082,6 +6170,22 @@
    "pi": "d5d8c52354c94cfe",
    "openclaw": "d5d8c52354c94cfe",
    "terminal": "d5d8c52354c94cfe"
+  },
+  "lib/sessionInput.spec.ts#6947a238fb6d": {
+   "opencode": "d5d8c52354c94cfe",
+   "cursor": "d5d8c52354c94cfe",
+   "kilo": "d5d8c52354c94cfe",
+   "devin": "2980d78697bbe5db",
+   "hermes": "2980d78697bbe5db",
+   "amp": "2980d78697bbe5db",
+   "agy": "9e56dbfe686420e6",
+   "grok": "d5d8c52354c94cfe",
+   "copilot": "d5d8c52354c94cfe",
+   "commandcode": "2980d78697bbe5db",
+   "muse": "2980d78697bbe5db",
+   "pi": "d5d8c52354c94cfe",
+   "openclaw": "d5d8c52354c94cfe",
+   "terminal": "2980d78697bbe5db"
   },
   "lib/sessionInput.spec.ts#74ad262be4ef": {
    "opencode": "d5d8c52354c94cfe",
@@ -6180,6 +6284,22 @@
    "terminal": "d5d8c52354c94cfe"
   },
   "lib/sessionInput.spec.ts#c164934b3503": {
+   "opencode": "d5d8c52354c94cfe",
+   "cursor": "d5d8c52354c94cfe",
+   "kilo": "d5d8c52354c94cfe",
+   "devin": "d5d8c52354c94cfe",
+   "hermes": "d5d8c52354c94cfe",
+   "amp": "d5d8c52354c94cfe",
+   "agy": "9e56dbfe686420e6",
+   "grok": "d5d8c52354c94cfe",
+   "copilot": "d5d8c52354c94cfe",
+   "commandcode": "d5d8c52354c94cfe",
+   "muse": "d5d8c52354c94cfe",
+   "pi": "d5d8c52354c94cfe",
+   "openclaw": "d5d8c52354c94cfe",
+   "terminal": "d5d8c52354c94cfe"
+  },
+  "lib/sessionInput.spec.ts#f566efcf341c": {
    "opencode": "d5d8c52354c94cfe",
    "cursor": "d5d8c52354c94cfe",
    "kilo": "d5d8c52354c94cfe",
@@ -9069,7 +9189,7 @@
   "permission-hermes+question-hermes": "02127896e08c7892",
   "permission-hermes+question-kilo": "2ef973f4bb1a4653",
   "permission-hermes+question-multi": "c04c0585f033d163",
-  "permission-hermes+question-muse": "11e82b29be6cb594",
+  "permission-hermes+question-muse": "e17b13ed2d3d36a8",
   "permission-hermes+question-opencode-review": "aef23aa342ba04d7",
   "permission-hermes+question-opencode": "8e8d0495a5b558d0",
   "permission-hermes+question-review": "6f6b2906cd00f513",
@@ -9498,7 +9618,7 @@
   "question-hermes-lock+question-hermes": "ae3d33ef0186da68",
   "question-hermes-lock+question-kilo": "ae6308b28fb842d8",
   "question-hermes-lock+question-multi": "0b7dc50e974595a5",
-  "question-hermes-lock+question-muse": "221418f0f9edc088",
+  "question-hermes-lock+question-muse": "03c8bb8e5952fca0",
   "question-hermes-lock+question-opencode-review": "8e16e1d34e4ce911",
   "question-hermes-lock+question-opencode": "4b041c2f2a80ec32",
   "question-hermes-lock+question-review": "50cba91076d797c0",
@@ -9531,7 +9651,7 @@
   "question-hermes+question-hermes-lock": "92e125275efe19db",
   "question-hermes+question-kilo": "ae6308b28fb842d8",
   "question-hermes+question-multi": "0b7dc50e974595a5",
-  "question-hermes+question-muse": "d6bcce6a6a814df6",
+  "question-hermes+question-muse": "6a2c03c4aa26aa2e",
   "question-hermes+question-opencode-review": "8e16e1d34e4ce911",
   "question-hermes+question-opencode": "4b041c2f2a80ec32",
   "question-hermes+question-review": "50cba91076d797c0",
@@ -9597,7 +9717,7 @@
   "question-multi+question-hermes-lock": "69c614a43dbe6eb8",
   "question-multi+question-hermes": "93a28139bed6449d",
   "question-multi+question-kilo": "c2cc1551bdfa8c84",
-  "question-multi+question-muse": "c267a975eb90ce8a",
+  "question-multi+question-muse": "bb3ad1e9a8cb0cc4",
   "question-multi+question-opencode-review": "bcc41501d63d9ddb",
   "question-multi+question-opencode": "8e387e15c21248f2",
   "question-multi+question-review": "06f2bf0c26b0dc95",
@@ -9796,7 +9916,7 @@
   "question-tabs+question-hermes": "d6ec49435ea8349b",
   "question-tabs+question-kilo": "c2cc1551bdfa8c84",
   "question-tabs+question-multi": "0b7dc50e974595a5",
-  "question-tabs+question-muse": "c267a975eb90ce8a",
+  "question-tabs+question-muse": "bb3ad1e9a8cb0cc4",
   "question-tabs+question-opencode-review": "a777846d40362023",
   "question-tabs+question-opencode": "37ed86ff0d2c90af",
   "question-tabs+question-review": "06f2bf0c26b0dc95",

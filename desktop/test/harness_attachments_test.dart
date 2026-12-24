@@ -85,8 +85,12 @@ class _RecordingSession extends TerminalSession {
     return true;
   }
 
+  /// The engine the last message was meant for.
+  String? meantFor;
+
   @override
-  Future<bool> sendComposerText(String text) async {
+  Future<bool> sendComposerText(String text, {String? engine}) async {
+    meantFor = engine;
     calls.add('send:$text');
     return true;
   }
@@ -131,6 +135,22 @@ AppNotifier _app({
         ];
   return app;
 }
+
+/// The machine says [engine] runs in `a1`'s pane now.
+Future<void> _runs(AppNotifier app, String engine) =>
+    app.handleEventForTest('box', {
+      'type': 'agent_synced',
+      'payload': {
+        'agent': {
+          'id': 'a1',
+          'name': 'Weather',
+          'engine': engine,
+          'status': 'active',
+          'launch': {'state': 'ready'},
+          'terminal': {'available': true},
+        },
+      },
+    });
 
 void main() {
   group('HarnessAttachments', () {
@@ -691,6 +711,31 @@ void main() {
       await tester.pump(kAttachedTaskOpenTimeout + const Duration(seconds: 1));
     });
 
+    // Its pane is a terminal then, which would run the task (#6067).
+    testWidgets('a task whose agent ends in the wait is still meant for it', (
+      tester,
+    ) async {
+      final app = _app(engine: 'claude');
+      addTearDown(app.dispose);
+      final session = _RecordingSession();
+      app.adoptSessionForTest(session);
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ),
+      );
+      await _runs(app, 'terminal');
+      await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
+      await tester.pump();
+      expect(session.engineId, 'terminal');
+      expect(session.calls.last, 'send:Look');
+      expect(session.meantFor, 'claude');
+    });
+
     testWidgets('takes the terminal without moving focus', (tester) async {
       final app = _app();
       addTearDown(app.dispose);
@@ -903,6 +948,45 @@ void main() {
   });
 
   group('deliverTask', () {
+    // A terminal refuses a message that names no engine, and would run one that names `terminal` (#6067).
+    for (final (what, before, named) in [
+      ('its agent', 'claude', 'claude'),
+      ('none where the agent is not known', null, null),
+      ('none where the agent has ended already', 'terminal', null),
+    ]) {
+      testWidgets('names $what, whatever its pane has become', (tester) async {
+        final app = _app(engine: before);
+        addTearDown(app.dispose);
+        final messages = <Map<String, dynamic>>[];
+        app.adoptSessionForTest(
+          TerminalSession(
+              machineId: 'box',
+              agentId: 'a1',
+              agentName: 'Weather',
+              engineId: before,
+              send: (type, payload) async {
+                if (type == 'message') messages.add(payload);
+                return true;
+              },
+              sendBinary: (_) async => true,
+            )
+            ..status = TerminalSessionStatus.controlling
+            ..streamId = 's1',
+        );
+        unawaited(
+          deliverTask(app, machineId: 'box', agentId: 'a1', task: 'Look'),
+        );
+        await _runs(app, 'terminal');
+        await tester.pump(
+          kAttachedTaskSettle + const Duration(milliseconds: 10),
+        );
+        await tester.pump();
+        expect(messages.single['content'], 'Look');
+        expect(messages.single['engine'], named);
+        expect(messages.single.containsKey('engine'), named != null);
+      });
+    }
+
     testWidgets('leaves a guest\'s terminal with the guest, and says so', (
       tester,
     ) async {

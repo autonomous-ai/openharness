@@ -37,6 +37,35 @@ void main() {
     }
   });
 
+  // Harness's words for a message name what the agent was doing, and the end of
+  // a conversation is what the person asked and what was answered.
+  test('what became of a message, and the read that looks for it, never reach '
+      'the log', () async {
+    expect(WsConn.worthLogging('message_outcome'), isFalse);
+    const asked = 'also update the changelog';
+    final lines = <String>[];
+    final conn = await _connected(lines, (type, payload, send) {
+      final answer = {
+        'requestId': payload['requestId'],
+        'rows': <Object>[],
+        'lastAsk': {'ask': asked},
+      };
+      send('${type}_result', answer);
+      // Late: nobody waits for it any more.
+      send('${type}_result', answer);
+    });
+    await conn.request('session_tail', payload: {'sessionId': 's'});
+    await conn.request('agents_list');
+    expect(lines.where((line) => line.contains('agents_list')), isNotEmpty);
+    expect(lines.where((line) => line.contains('session_tail')), isEmpty);
+    expect(
+      lines.where(
+        (line) => line.contains(asked) && !line.contains('agents_list'),
+      ),
+      isEmpty,
+    );
+  });
+
   // A sign-in's frames carry its page, its redirect and its code (#5910), as
   // the Desktop's do (#5722): no request, answer, refusal or late answer of
   // one is written.

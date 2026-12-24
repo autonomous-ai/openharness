@@ -160,6 +160,12 @@
 // the first may be the one that stopped the turn): Claude Code runs SessionEnd (`prompt_input_exit`) first, as `!exit`
 // does; Codex runs none.
 //
+// What was sent while the stopped turn ran then goes on by itself, each a turn of its own, which neither real one does. With
+// `realStop` in the config it goes as theirs does (fakeEngineStop.mjs): Claude Code reads it all at once in one turn, as Codex
+// does at an Esc, and Codex puts it back in its box at a Ctrl-C. Codex then lists what waits under its working line too, which
+// Harness picks its key by. Each request's texts are noted in `read-prompts` under the test's root as its turn begins, a
+// JSON array a line: what the model was given, whoever sent it and however often.
+//
 // Codex runs as npm installs it: a Node wrapper, the command the pane starts, with the engine as its
 // child in the same process group and terminal (`codexWrapper`).
 import { execFileSync, spawn } from 'node:child_process'
@@ -172,6 +178,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { accountCommand, accountIn, answerClaudeUsage } from './fakeEngineAccounts.mjs'
 import { claudeLimit, codexLimit } from './fakeEngineLimits.mjs'
 import { definitionOf, keepSubagent, lastRun, runLines, settingsRun } from './fakeEngineModels.mjs'
+import { codexAtWork, messagesWaiting, STOPPED_LINE, unsentAtStop } from './fakeEngineStop.mjs'
 
 /**
  * The events each CLI fires that the daemon installs hooks for (engines/<engine>/hookContract.ts), or will: Claude
@@ -1159,6 +1166,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // `queuedTurn` is the turn `!queued` runs in.
   let queuedAsk = null
   let queuedTurn = null
+  // The turn that runs, or null. Before the first drawing, which asks (`composerLines`).
+  let open = null
   const columns = () => Math.max(20, process.stdout.columns || 80)
   // Cut to the pane's width, as Codex fits its status line to one row. It names the model and effort the
   // thread runs on, which `/model` changes.
@@ -1267,10 +1276,6 @@ export async function run(engine, config = {}, { native = false } = {}) {
     }
     return [...rows, row]
   })
-  // The open turn's id, or null; declared before the composer, whose first draw reads it.
-  let open = null
-  /** Codex's working line, as 0.175.0 draws it; its spinner and seconds animate in the real one, and only the words count. */
-  const CODEX_WORKING = '\x1b[2m•\x1b[0m \x1b[2mWorking\x1b[0m \x1b[2m(1s • \x1b[0;1mesc\x1b[0;2m to interrupt)\x1b[0m'
   /** What the composer draws, row by row. */
   const composerLines = () => {
     if (bottom?.screen) return bottom.screen()
@@ -1285,9 +1290,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
     }
     // `!queued`: the working line and the queued block over the composer, or, with its view open, in the composer's place.
     // Any other turn open: its working line over the composer, as Codex draws one while its turn goes on (0.175.0 and
-    // 0.180.0, engines/codex/__fixtures__/stop-working-*), which the app's Stop reads before its key (#6069).
-    const block = queuedAsk ? queuedLines() : open ? [CODEX_WORKING, ''] : []
-    if (queuedAsk?.view) return block
+    // 0.180.0, engines/codex/__fixtures__/stop-working-*), which the app's Stop reads before its key (#6069); under it, with
+    // `realStop`, the messages waiting.
+    const block = queuedAsk ? queuedLines() : open ? atWork(config.realStop ? waiting.listed() : []) : []
+    if (queuedAsk?.view || hidden) return block
     const input = bottom?.dim ? '\x1b[2m› Ask Codex to do anything\x1b[0m'
       : text ? `\x1b[1m›\x1b[0m ${first}` : '\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m'
     const popup = suggestions(text)
@@ -1298,6 +1304,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     const shaded = (row) => `${CODEX_SHADE}${row.replace(/\x1b\[0m/g, `\x1b[0m${CODEX_SHADE}`)}\x1b[K`
     return [...block, ...(popup ? popupRows(popup) : ['']), shaded(''), shaded(input), ...rest.map(shaded), shaded(''), `\x1b[0m${footer}`]
   }
+  const atWork = (submitted) => codexAtWork(submitted, (text) => wrapWords(text, columns() - 2))
   /**
    * `!queued`'s rows as Codex 0.175.0 draws them (engines/codex/__fixtures__/async-question-*-0.175.0-*.txt): its working
    * line, the answers waiting under `Messages to be submitted after next tool call`, then under `Queued follow-up inputs`
@@ -1309,14 +1316,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
     const { questions, waiting, answered, view } = queuedAsk
     const mac = process.platform === 'darwin'
     const left = mac ? '⇧←' : 'shift+←', right = mac ? '⇧→' : 'shift+→', skip = mac ? '⌃]' : 'ctrl+]'
-    const lines = [CODEX_WORKING, '']
-    if (answered.length) {
-      // Wrapped two columns in where the pane is narrower than the header, as the 80-column capture shows it.
-      const [head, ...wrap] = wrapWords('Messages to be submitted after next tool call (press esc to interrupt and send immediately)', columns() - 2)
-      lines.push(`\x1b[2m•\x1b[0m ${head}`, ...wrap.map((part) => `  ${part}`))
-      for (const { title, answer } of answered) lines.push(`  ↳ > ${title}`, '', `    \x1b[2m${answer}\x1b[0m`)
-      lines.push('')
-    }
+    const lines = atWork(answered.map(({ title, answer }) => [`  ↳ > ${title}`, '', `    \x1b[2m${answer}\x1b[0m`]))
+    if (answered.length) lines.push('')
     if (!waiting.length) return lines
     lines.push('\x1b[2m•\x1b[0m Queued follow-up inputs')
     if (!view) {
@@ -1339,7 +1340,11 @@ export async function run(engine, config = {}, { native = false } = {}) {
     process.stdout.write(`${composerRows > 1 ? `\x1b[${composerRows - 1}A` : ''}\r\x1b[0J`)
     composerRows = 0
   }
+  // `composer.hide` in the test's root: the next paste goes in with the composer not drawn, as one caught between two frames, until
+  // a key that stops the turn, or a Ctrl-C. Harness holds its Enter back meanwhile. Codex's working line stays (`composerLines`).
+  let hidden = false
   const drawComposer = () => {
+    if (hidden && engine === 'claude') return
     if (bottom?.pager) { process.stdout.write(bottom.pager); composerRows = 0; return }
     // A dialog takes the composer's place, as the CLIs draw theirs, until it is answered; so does Codex's
     // model picker, until a choice or Esc closes it.
@@ -1428,7 +1433,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     sayStatus('idle')
     // Its queued questions go with the turn, unanswered (async-question-interrupted-0.175.0-100x30.txt).
     queuedAsk = null
-    say('(interrupted)\r\n')
+    say(`${config.realStop ? STOPPED_LINE[engine] : '(interrupted)'}\r\n`)
     interruptSlow?.()
   }
   /** Leaving, as `!exit` and Ctrl-C twice do: the CLI reads no more input, and says so to its hooks first (Claude Code's
@@ -2206,7 +2211,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
     if (limit && !limit.waits) await askLimit()
   }
 
-  const handle = async (raw) => {
+  /** One request: [raw] is what was sent, and [texts] its messages when a stop sent several together. */
+  const handle = async (raw, texts = [raw]) => {
     // A stopped Codex turn is written aborted before the next prompt is taken.
     await aborting
     const prompt = raw.trim()
@@ -2214,7 +2220,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     if (!prompt) return
     history.push(prompt)
     // The prompt the CLI took, in the conversation, where both CLIs show what was sent.
-    say(`> ${prompt.replace(/\n/g, '\r\n  ')}\r\n`)
+    for (const text of texts) say(`${config.realStop && engine === 'claude' ? '❯' : '>'} ${text.trim().replace(/\n/g, '\r\n  ')}\r\n`)
     if (prompt === '!exit') await quit()
     if (engine === 'claude' && /^\/(?:model|effort) \S+$/.test(prompt)) {
       await modelGate(prompt)
@@ -2328,8 +2334,9 @@ export async function run(engine, config = {}, { native = false } = {}) {
     }
     turn++
     open = `turn-${turn}`
-    // Codex draws its working line as the turn starts.
+    // Codex draws its working line as the turn starts: on screen by the time the test knows of the turn.
     if (engine === 'codex') draw()
+    if (config.realStop) appendFileSync(join(config.root, 'read-prompts'), `${JSON.stringify(texts)}\n`)
     sayStatus('busy')
     const limit = /^!limit(?:\s+(\S+))?(?:\s+(\S+))?$/.exec(prompt.replace(START_HEADER, ''))
     if (limit || broughtHere && refusesTurns) {
@@ -2339,7 +2346,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     }
     if (engine === 'claude') {
       if (/^!lagwrite(?:\s|$)/.test(prompt.replace(START_HEADER, ''))) lagging = []
-      claude({ type: 'user', message: { role: 'user', content: prompt } })
+      claude({ type: 'user', message: { role: 'user', content: texts.length > 1 ? texts.map((text) => ({ type: 'text', text })) : prompt } })
       claude({ type: 'assistant', message: { id: `msg_${turn}_t`, role: 'assistant', model: claudeModel, content: [{ type: 'thinking', thinking: `considering: ${prompt}` }], stop_reason: null } })
       if (late) {
         await released(join(config.root, 'late-stop.release'))
@@ -2955,6 +2962,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // Raw input: bracketed paste brackets the text, Enter (\r) submits, Ctrl-C interrupts, Ctrl+Z suspends.
   process.stdin.setEncoding('utf8')
   let queue = Promise.resolve()
+  const waiting = messagesWaiting()
   // Inside a bracketed paste a carriage return or newline is a newline in the prompt, as Ink and
   // ratatui read it; only one typed outside a paste submits. The paste's markers say which.
   let pasting = false
@@ -3101,6 +3109,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
       if (part === '\x1b[201~') {
         pasting = false
         buffer += placeholder(pasted)
+        const hide = config.root && join(config.root, 'composer.hide')
+        if (hide && existsSync(hide)) { rmSync(hide); hidden = true }
         draw()
         askOnPaste()
         // What follows the paste goes to the request, once it is up.
@@ -3115,6 +3125,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
         // Noted after the stop is in the transcript (Claude Code's interrupt line; Codex's `turn_aborted` when it runs no
         // Interrupt hook, which otherwise comes once they end): a test that kills the engine after the note kills a
         // stopped turn.
+        if (config.realStop) waiting.sendAll(engine)
+        hidden = false
         interrupt()
         noteInterrupt('Escape')
         continue
@@ -3147,14 +3159,21 @@ export async function run(engine, config = {}, { native = false } = {}) {
         continue
       }
       if (part === '\x03') {
-        // Ctrl-C ends a running turn, and empties the composer either way; a second within 1 s at an empty composer with no
-        // turn open quits.
+        // Ctrl-C ends a running turn, and empties the composer either way, but as `unsentAtStop` says with `realStop`; a second
+        // within 1 s at an empty composer with no turn open quits.
         const at = Date.now()
         const twice = !open && !buffer && at - lastCtrlC <= 1_000
         lastCtrlC = at
-        buffer = ''
+        const { box, stops } = open && config.realStop ? unsentAtStop(engine, buffer) : { box: '', stops: true }
+        buffer = box
+        hidden = false
         noteInterrupt('C-c')
         if (twice) { void quit(); return }
+        if (!stops) { draw(); continue }
+        if (open && config.realStop) {
+          if (engine === 'codex') buffer = waiting.giveBack()
+          else waiting.sendAll(engine)
+        }
         if (open) interrupt()
         else draw()
       } else if (part === '\r' || part === '\n') {
@@ -3173,9 +3192,15 @@ export async function run(engine, config = {}, { native = false } = {}) {
           })
           return
         }
+        const sent = waiting.add(line)
+        // Codex lists it under its working line, on screen by the time the test knows of the Enter.
+        if (config.realStop) draw()
         // What the test counts: every Enter that sent the composer's text, an empty one included.
         if (config.submissionGate) appendFileSync(join(config.root, 'submitted-prompts'), `${JSON.stringify(line)}\n`)
-        queue = queue.then(() => handle(line))
+        queue = queue.then(() => {
+          const texts = waiting.take(sent)
+          return texts && handle(texts.join('\n'), texts)
+        })
       } else if (part) {
         buffer += part
         draw()

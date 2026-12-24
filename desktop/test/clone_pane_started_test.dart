@@ -49,7 +49,7 @@ class _Terminal extends TerminalSession {
   Future<bool> pasteText(String text) async => true;
 
   @override
-  Future<bool> sendComposerText(String text) async {
+  Future<bool> sendComposerText(String text, {String? engine}) async {
     calls.add('send:$text');
     return true;
   }

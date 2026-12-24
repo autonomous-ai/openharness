@@ -18,6 +18,7 @@ import 'find_models.dart';
 import 'tty.dart';
 import 'tty_controls.dart';
 import 'voice_input_controller.dart';
+import 'voice_mic_action.dart' show beginWords;
 import 'phone_search_actions.dart';
 import 'phone_search_controller.dart';
 import 'phone_search_results.dart';
@@ -651,6 +652,7 @@ class _TerminalSearchOverlayState extends State<TerminalSearchOverlay>
       return;
     }
     if (voice.status == VoiceInputStatus.idle) {
+      beginWords(voice);
       unawaited(voice.startListening());
     }
   }

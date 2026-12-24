@@ -65,6 +65,7 @@ import 'package:harness/state/harness_share_status.dart';
 import 'package:harness/state/pane_arrangement.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/pending_question.dart';
+import 'package:harness/state/sent_message_words.dart';
 import 'package:harness/state/swarm_search.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/state/workspace_pane_account.dart';
@@ -86,6 +87,7 @@ import 'package:harness/widgets/layout_palette.dart';
 import 'package:harness/widgets/new_harness_form.dart';
 import 'package:harness/widgets/pane_grid.dart';
 import 'package:harness/widgets/pane_list.dart';
+import 'package:harness/widgets/sent_message_line.dart';
 import 'package:harness/widgets/swarm_switcher.dart';
 import 'package:harness/widgets/web_pane_panel.dart';
 import 'package:harness/widgets/workspace_accounts_menu.dart';
@@ -1736,11 +1738,42 @@ class _Gallery extends StatelessWidget {
                   _accountNote(accountsApp, agent, width: 300, scale: scale),
             ],
           ),
+          section(
+            'message-line',
+            'What became of a message, over the message box: it waits, three wait, it was refused; then left in the '
+                'agent\'s prompt, also 320 wide',
+            [
+              for (final (line, width) in const [
+                ((text: kWaitingToSend, error: false), 720.0),
+                ((text: '3 messages waiting', error: false), 720.0),
+                (
+                  (
+                    text:
+                        'Claude Code is asking for permission. Answer it first, in the app or in its terminal, then '
+                        'send the message again.',
+                    error: true,
+                  ),
+                  720.0,
+                ),
+                (_leftInPrompt, 720.0),
+                (_leftInPrompt, 320.0),
+              ])
+                SizedBox(width: width, child: SentMessageLine(line)),
+            ],
+          ),
         ],
       ),
     );
   }
 }
+
+/// A message left in the agent's prompt (`messageWithheldText`, cli/src/lib/messageHolds.ts).
+const _leftInPrompt = (
+  text:
+      'Not sent: Claude Code asked you a question first. Answer it, then press Enter in its terminal to send your '
+      'message, or clear it there.',
+  error: true,
+);
 
 /// What each agent's frame says of its account: a limit with a switch, with commands that end, with a sign-in first, with
 /// no other account, also with Claude Code's own menu open ([_atMenu]), with every account at its limit, or the others

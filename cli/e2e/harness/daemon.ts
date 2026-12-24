@@ -62,6 +62,8 @@ export interface EngineConfig {
   modelControlGate?: boolean
   /** Note every submitted prompt and hold a `!latestart` turn's start at a file gate (submission tests). */
   submissionGate?: boolean
+  /** Treat what was sent while a turn ran, at its stop, as the real engines do, and note each request read (fakeEngine.mjs). */
+  realStop?: boolean
   codexModel?: string
   /** Keep the real interpreter/entrypoint argv, so macOS ps can also read the fixture environment. */
   preserveProcessArgs?: boolean
@@ -118,6 +120,8 @@ export interface DaemonOptions {
   modelControlGate?: boolean
   /** Note every submitted prompt and hold a `!latestart` turn's start at a file gate (submission tests). */
   submissionGate?: boolean
+  /** Treat what was sent while a turn ran, at its stop, as the real engines do, and note each request read (fakeEngine.mjs). */
+  realStop?: boolean
   codexModel?: string
   /** Process-evidence tests need the real entrypoint; Node's process.title hides its env on macOS. */
   preserveProcessArgs?: boolean
@@ -421,6 +425,7 @@ export class IsolatedDaemon {
       claudeModel: options.claudeModel, codexModel: options.codexModel, modelControlGate: options.modelControlGate,
       ...(options.preserveProcessArgs ? { preserveProcessArgs: true } : {}),
       ...(options.submissionGate ? { submissionGate: true } : {}),
+      ...(options.realStop ? { realStop: true } : {}),
       root, hookLog: join(own, 'fake-engine-hooks.log'),
       ...(options.trustPrompt ? { trustPrompt: true } : {}),
       ...(options.graphicsQuery ? { graphicsQuery: options.graphicsQuery } : {}),

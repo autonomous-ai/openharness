@@ -1969,7 +1969,7 @@ it.each(['inline', 'worker'] as const)('preserves eager cancel while the %s reco
   const pending = run.attach.attachSession(row)
   await vi.waitFor(() => expect(run.deps.watcher.addSession).toHaveBeenCalledOnce())
   const cancel = createCancel({ resolve: () => row, normalizers: run.normalizers,
-    input: { cancel: vi.fn(), cancelConfirmed: vi.fn(async () => true) },
+    input: { cancel: vi.fn(async () => true), cancelConfirmed: vi.fn(async () => true), stopReadsScreen: () => false },
     device: () => undefined, stopHeartbeat: vi.fn(), questionWatcher: { stop: vi.fn() }, mirror: { cancel: vi.fn() },
     turnActivity: { observe: vi.fn() }, turnStartedAt: new Map(), tell: vi.fn(),
   })
