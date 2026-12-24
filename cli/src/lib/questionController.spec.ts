@@ -2686,4 +2686,91 @@ describe('a permission not known for the lead\'s (#6153)', () => {
     expect(t.onQuestionGone).not.toHaveBeenCalled()
     t.watcher.stopAll()
   })
+
+  /** The one id [pane] is told under before a restart, and after it, by the daemon started again. */
+  const overRestart = async (pane: string) => {
+    const before = daemon({ pane, asking: FIRST, call: 'toolu_2' })
+    await before.polls(2)
+    before.watcher.stopAll()
+    const again = daemon({ pane, asking: FIRST, call: 'toolu_2' })
+    await again.polls(2)
+    expect([before.ids().length, again.ids().length]).toEqual([1, 1])
+    return { told: before.ids()[0], toldAgain: again.ids()[0], again }
+  }
+
+  it('the lead\'s own keeps its id over a restart while a subagent works', async () => {
+    const { told, toldAgain, again } = await overRestart(LEAD)
+    expect(toldAgain).toBe(told)
+    again.watcher.stopAll()
+  })
+
+  it.each([...AGENTS, ['the lead\'s own, taller than its pane', TALL]])('gets a new id over a restart, and the old one types nothing: %s', async (_what, pane) => {
+    const { told, toldAgain, again } = await overRestart(pane)
+    expect(toldAgain).not.toBe(told)
+    expect(await again.answer(told)).toMatchObject({ ok: false, error: 'STALE_QUESTION' })
+    expect(again.apply).not.toHaveBeenCalled()
+    again.watcher.stopAll()
+  })
+
+  // A message that waited in the queue starts a turn, and what it asks for is drawn before that start is read.
+  it.each([['the lead\'s own, taller than its pane', TALL], ...AGENTS])('drawn as the lead\'s next turn starts, with a call of it open, it is told once: %s', async (_what, pane) => {
+    const state: State = { pane: '', asking: FIRST }
+    const t = daemon(state)
+    await t.polls()
+    t.watcher.linger('session', 'turn')
+    Object.assign(state, { pane, asking: NEXT, call: 'toolu_3' })
+    t.watcher.start('session')
+    t.watcher.noteTurnStart('session')
+    await t.polls(3)
+    expect(t.ids()).toHaveLength(1)
+    t.watcher.stopAll()
+  })
+
+  it.each(AGENTS)('answered as a turn ends and still drawn as the lead\'s next opens a call, it rings once more, then closes: %s', async (_what, pane) => {
+    const state: State = { pane, asking: FIRST, call: 'toolu_2', keyed: () => { state.pane = '' } }
+    const t = daemon(state)
+    await t.polls(2)
+    expect(await t.answer(t.ids()[0])).toEqual({ ok: true })
+    Object.assign(state, { pane, asking: NEXT, call: 'toolu_3' })
+    t.nextTurn()
+    await t.polls(2)
+    expect(t.ids()).toHaveLength(2)
+    expect(t.ids()[1]).not.toBe(t.ids()[0])
+    state.pane = ''
+    await t.polls(2)
+    expect(t.onQuestionGone.mock.calls).toEqual(t.ids().map((id) => ['session', id]))
+    t.watcher.stopAll()
+  })
+
+  it('the lead\'s own, taller than its pane, still drawn after a key from here, gets a new id', async () => {
+    const t = daemon({ pane: TALL, asking: FIRST, call: 'toolu_2', keyed: () => {} })
+    await t.polls(2)
+    expect(await t.answer(t.ids()[0])).toMatchObject({ ok: false, error: 'ANSWER_FAILED' })
+    await t.polls(3)
+    expect(t.ids()).toHaveLength(2)
+    expect(t.ids()[1]).not.toBe(t.ids()[0])
+    t.watcher.stopAll()
+  })
+
+  // A question's place is null where the pane cut its tabs, and it is the lead's own all the same, a row of it a yes or not.
+  it.each([['', (text: string) => text], [', answered yes or no', (text: string) => text.replace('Redis', 'Yes').replace('Postgres', 'No')]])(
+    'a question whose place the pane cut is none%s: told once as its turn starts, and as another once its call settled', async (_what, drawn) => {
+      const pane = drawn(screen('question-tabs-2.1.339-60x24'))
+      expect(screenFor('claude').inspect(pane).question).toMatchObject({ place: null, typeRow: expect.anything() })
+      const state: State = { pane: '', asking: FIRST }
+      const t = daemon(state)
+      await t.polls()
+      t.watcher.linger('session', 'turn')
+      Object.assign(state, { pane, asking: NEXT, call: 'toolu_3' })
+      t.watcher.start('session')
+      t.watcher.noteTurnStart('session')
+      await t.polls(3)
+      expect(t.ids()).toHaveLength(1)
+      Object.assign(state, { pane: '', asking: `${NEXT}toolu_3`, call: 'toolu_4' })
+      await t.polls()
+      state.pane = pane
+      await t.polls(2)
+      expect(new Set(t.ids()).size).toBe(2)
+      t.watcher.stopAll()
+    })
 })
