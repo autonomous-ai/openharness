@@ -605,6 +605,59 @@ describe('composite terminal reconciliation', () => {
       expect(await run.reconciler.serverOf({ instanceId: 'tmux:default', ...(now === undefined ? {} : { server: async () => now }) })).toBe(said)
     })
 
+    /** [setup], both agents waiting for the engine a restart started on server 7:100 (`awaitsEngine`), no pass made yet. */
+    function waiting() {
+      const run = setup()
+      for (const row of run.agents) Object.assign(row, { processIdentity: null, awaitsEngine: '7:100' })
+      const silent: TerminalInventoryResult = { state: 'available', roots: [], serverGone: true }
+      const answers = (server?: string): TerminalInventoryResult => ({ state: 'available', roots: roots(panes), ...(server ? { server } : {}) })
+      const pass = async (said: TerminalInventoryResult, times = 1) => { run.inventory(said); for (let n = 0; n < times; n++) await run.reconciler.trigger() }
+      return { ...run, pass, silent, answers, ended: () => run.agents.map((row) => run.reconciler.endedWithServer(row)) }
+    }
+
+    // tmux says "no server" whenever its socket refuses once, and the same server is back at the next pass (#6146).
+    it.each(['no server', 'no word of which'] as const)('ends no wait on a pass that hears of no other server: %s', async (heard) => {
+      const run = waiting()
+      await run.pass(run.answers('7:100'))
+      await run.pass(heard === 'no server' ? run.silent : run.answers())
+      expect(run.ended()).toEqual([false, false])
+      await run.pass(run.answers('7:100'), 4)
+      expect(run.ended()).toEqual([false, false])
+      expect(run.onRemoved).not.toHaveBeenCalled()
+    })
+
+    it('ends a wait whose server is really gone, by the same two confirmed scans', async () => {
+      const run = waiting()
+      await run.pass(run.answers('7:100'))
+      await run.pass(run.silent)
+      expect(run.onRemoved).not.toHaveBeenCalled()
+      await run.pass(run.silent)
+      expect(run.onRemoved.mock.calls).toEqual(run.agents.map((agent) => [agent, 'terminal server gone']))
+    })
+
+    it.each(['no server', 'no word of which'] as const)('keeps a wait ended once another server has answered, whatever the next pass hears: %s', async (heard) => {
+      const run = waiting()
+      await run.pass(run.answers('8:200'))
+      expect(run.ended()).toEqual([true, true])
+      await run.pass(heard === 'no server' ? run.silent : run.answers())
+      expect(run.ended()).toEqual([true, true])
+      expect(run.onRemoved.mock.calls).toEqual(run.agents.map((agent) => [agent, 'terminal server gone']))
+    })
+
+    it('takes an agent opened again on the new server, under its old pane id, for no wait that ended', async () => {
+      const run = waiting()
+      const { awaitsEngine: _ended, ...again } = run.agents[0]!
+      await run.pass(run.answers('8:200'), 2)
+      expect(run.onRemoved).toHaveBeenCalledTimes(2)
+      // Both retired, one opened again before the next pass.
+      run.agents.splice(0, 2, { ...again, launch: { state: 'starting' } })
+      // At once: a Stop before the next pass closes its pane.
+      expect(run.ended()).toEqual([false])
+      await run.pass(run.answers('8:200'), 3)
+      expect(run.ended()).toEqual([false])
+      expect(run.onRemoved).toHaveBeenCalledTimes(2)
+    })
+
     it('counts a server that is back with the pane as no miss', async () => {
       const run = setup()
       run.inventory({ state: 'available', roots: [], serverGone: true })

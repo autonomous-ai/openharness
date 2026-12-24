@@ -51,8 +51,9 @@ let engineExit: number | null
 /** Neither tmux nor the process table answers. */
 let unreadable: boolean
 let paneGone: boolean
-/** The tmux server that answers: another hands the pane's id to a shell of its own. */
-let server: string
+/** The tmux server that answers: another hands the pane's id to a shell of its own. Null: none does. Undefined: one that
+ *  does not say which it is. */
+let server: string | null | undefined
 let directory: string
 let store: StoppedAgentStore
 let row: RegisteredSession
@@ -68,7 +69,7 @@ const backend = {
   paneState: vi.fn<TerminalBackend['paneState']>(readPane),
   validate: async () => ({ state: 'alive' }),
   kill: vi.fn(async () => { paneGone = true; running = null; return { state: 'succeeded' } }),
-  server: async () => unreadable ? null : server, respawnRefusal: async () => null,
+  server: async () => unreadable ? null : server ?? null, respawnRefusal: async () => null,
 } as unknown as TerminalBackend
 
 /** The core's own forgetting, which archives the row; what else it lets go of is nothing here. */
@@ -87,7 +88,8 @@ async function discovery(engine: 'codex' | 'claude', opened = true): Promise<Ter
   const reconciler = new TerminalAgentReconciler({
     current: () => registry.list(), backends: [backend], backendOrder: ['tmux'], transaction: apply => registry.transaction(apply),
     probe: async () => ({ processTableAvailable: true, ambiguousPlacements: new Set<string>(),
-      targets: [{ instanceId: 'tmux:default', result: { state: 'available' as const, server, roots: paneGone ? [] : [{ runtime: pane, rootPid: 1, cwd: directory }] } }],
+      targets: [{ instanceId: 'tmux:default', result: { state: 'available' as const, ...(server === null ? { serverGone: true as const } : server ? { server } : {}),
+        roots: paneGone || server === null ? [] : [{ runtime: pane, rootPid: 1, cwd: directory }] } }],
       agents: running ? [{ engine, cwd: directory, processIdentity: running, args: engine, resumeSessionId: null, runtimes: [pane], primaryRuntimeKey: terminalRouteKey(pane) }] : [] }),
     ...createDiscoveryHandlers({ registry, attach: vi.fn(), taken: vi.fn(), forgetSession: forgotten, announceSession: vi.fn(),
       bindObservedAgent: async () => {}, bindDue: async () => false, syncRecapPool: vi.fn(), attachSession: async () => true,
@@ -164,7 +166,7 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
       keepAbandoned: () => createKeepAbandonedConversation({ stoppedAgents: store, publishStoppedAgent: async () => {} })(row) }
   }
   /** The core's own stop of what the pane runs, for a second press. [releasing]: what else happens as it lets the conversation go. */
-  const stopping = (releasing = () => {}) => coreSwap(async () => server, releasing).terminate
+  const stopping = (releasing = () => {}) => coreSwap(async () => server ?? null, releasing).terminate
   const coreSwap = (serverOf: PaneSwapDeps['serverOf'], releasing = () => {}) => createPaneSwap({ byAgent: id => registry.byAgent(id), prepareSessionResume: async () => {},
     keepAbandonedConversation: () => {}, stopNative: async () => releasing(), askRunning: async () => null, serverOf }).paneSwapDeps(registry.byAgent(row.agentId)!, { backend, runtime: pane } as never)
   const operation = (kind: 'restart' | 'retarget', reconciler: TerminalAgentReconciler, paneSwapDeps: () => RestartAgentDeps, current: () => boolean, launchArgs?: string[]) => {
@@ -374,6 +376,33 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
     expect(registry.list()).toEqual([expect.objectContaining({ engine, processIdentity: running })])
     expect(registry.list()[0]!.agentId).not.toBe(row.agentId)
     expect(backend.kill).not.toHaveBeenCalled()
+  })
+
+  // tmux says "no server" whenever its socket refuses once: the same server is back at the next pass, and its engine comes.
+  it.each((['restart', 'retarget'] as const).flatMap(kind => ([null, undefined] as const).map(heard => [kind, heard] as const)))('waits on for the engine of a %s when a pass hears %s of its server', async (kind, heard) => {
+    const reconciler = await discovery(engine), own = server
+    await operation(kind, reconciler, swap(() => {}, async () => null), () => true)
+    await passes(reconciler)
+    server = heard
+    await reconciler.trigger()
+    server = own
+    await passes(reconciler)
+    running = next
+    await passes(reconciler)
+    onlyAgent()
+    expect(store.list()).toEqual([])
+  })
+
+  it('ends as a stopped harness, its conversation kept, once its server is really gone', async () => {
+    const reconciler = await discovery(engine)
+    await operation('restart', reconciler, swap(() => {}, async () => null), () => true)
+    await passes(reconciler)
+    conversation()
+    forgotten.mockImplementation(forget)
+    server = null
+    await passes(reconciler)
+    stoppedAsItWas()
+    expect(registry.list()).toEqual([])
   })
 
   it.each(['restart', 'retarget'] as const)('waits for the engine of a %s made before any pass has seen its server', async kind => {

@@ -213,6 +213,8 @@ export class TerminalAgentReconciler {
    * server says. Only while the agent holds it with that process: started again, it runs in a pane of its own, whatever
    * its id. A held launch, or a row restore did not reach, is kept with no second look: it waits on its old pane id for
    * days if need be, and is opened again in a pane that may get that id.
+   * A row that waits for its engine (`awaitsEngine`) names no process: it is marked once another server answers, and
+   * only for as long as it waits (#6146).
    */
   private ended = new Map<string, string | null>()
   /** The server each backend instance last answered from, where it says (`TerminalInventoryResult.server`). */
@@ -313,6 +315,8 @@ export class TerminalAgentReconciler {
   endedWithServer(row: RegisteredSession): boolean {
     const processKey = currentProcessKey(row)
     return row.runtimes.some((runtime) => this.ended.get(`${row.agentId}\u0000${terminalPlacementKey(runtime)}`) === processKey)
+      // Whether it waits is asked of the row as it is now: a restart asks with the one it began with.
+      && (processKey !== null || this.deps.current().some((live) => live.agentId === row.agentId && !!live.awaitsEngine))
   }
 
   /** The server [backend]'s panes are on now, `true` where they need none (`TerminalBackend.server`). Null when a pane there
@@ -536,13 +540,16 @@ export class TerminalAgentReconciler {
     // Rebuilt only while one is kept: an idle pass builds no key for it (#5674).
     if (this.ended.size) this.ended = new Map(this.deps.current().flatMap((agent) => {
       const processKey = currentProcessKey(agent)
+      if (processKey === null && !agent.awaitsEngine) return []
       return agent.runtimes.map((runtime) => `${agent.agentId}\u0000${terminalPlacementKey(runtime)}`)
         .filter((key) => this.ended.get(key) === processKey).map((key) => [key, processKey] as const)
     }))
     // A row that waits for its engine ended with its server too, also for the next core, which never saw that one (#6146).
+    // Only another server's answer says so: tmux says "no server" when its socket refuses once, and the same one is back
+    // at the next pass. One really gone is counted by the misses below.
     for (const row of this.deps.current()) for (const runtime of row.awaitsEngine ? row.runtimes : []) {
       const on = targetForRuntime(probe, runtime)?.result
-      if (on?.state !== 'available' || !(on.serverGone || (on.server && on.server !== row.awaitsEngine))) continue
+      if (on?.state !== 'available' || !on.server || on.server === row.awaitsEngine) continue
       this.ended.set(`${row.agentId}\u0000${terminalPlacementKey(runtime)}`, currentProcessKey(row))
     }
     const endedPlacements = new Set([...this.ended.keys()].map((key) => key.slice(key.indexOf('\u0000') + 1)))
