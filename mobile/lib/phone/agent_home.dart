@@ -12,6 +12,7 @@ import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/desk_sync.dart' show DeskPaneRef;
+import 'package:harness_mobile/widgets/engine_identity.dart';
 
 import 'agent_index.dart';
 import 'agent_swipe.dart';
@@ -1327,11 +1328,31 @@ class _AgentHomeState extends State<AgentHome>
     if (!_awaitedComputer) return OnboardingCopy.micTalk;
     final agent = target.agent;
     // A conversation with a past — Claude Code or Codex resumed where it was left.
-    if (agent.updatedAt != null) return OnboardingCopy.micPickUp;
-    // OpenCode with the desktop's starter task typed into it, not sent.
+    if (!_unspoken(agent)) return OnboardingCopy.micPickUp;
+    // OpenCode, with whatever stands in its box.
     if (agent.engine == 'opencode') return OnboardingCopy.micSendIt;
     // A fresh session, at an empty prompt.
     return OnboardingCopy.micSayWhat;
+  }
+
+  /// Whether the computer's own word on [agent] leaves no doubt that nothing was said in it yet. In
+  /// doubt it is not, and an older computer, which may not say, is always in doubt: a task offered in
+  /// a conversation with a past is worse than none in a new one.
+  ///
+  /// ⚠️ **No one field says it** (#6137). The computer always sends [Agent.updatedAt]; before the
+  /// first message it is [Agent.createdAt]. A conversation is named only once it has a message, but
+  /// one the computer is still taking in, or found running in a terminal, is not named yet either:
+  /// the first has no folder until it is verified, and neither has the name Harness gives a session
+  /// it starts with this engine (`Claude harness 12-24 9:29`).
+  static bool _unspoken(Agent agent) {
+    final made = agent.createdAt;
+    final startedHere = '${engineIdentity(agent.engine).label} harness ';
+    return agent.sessionId == null &&
+        made != null &&
+        agent.updatedAt == made &&
+        agent.project != null &&
+        isAutomaticHarnessName(agent.name) &&
+        agent.name.startsWith(startedHere);
   }
 
   /// Bumped whenever the pager is thrown away and rebuilt, and part of its key.

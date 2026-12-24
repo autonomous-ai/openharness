@@ -240,8 +240,8 @@ class _MessageBoxFocus extends FocusNode {}
 /// a wrapping pager mounts for that agent: each would otherwise raise it again when swiped to.
 ({String machineId, String agentId, String text})? _firstSessionRaisedFor;
 
-/// Desktop's starter as the first session's OpenCode box was first read, and the hand-over it was
-/// read under — see `_TerminalPageState._firstTask`.
+/// Desktop's starter as the first session's OpenCode box was first read, null for an empty box, and
+/// the hand-over it was read under — see `_TerminalPageState._firstTask`.
 ({String machineId, String agentId, String text})? _starterFor;
 String? _starter;
 
@@ -1499,8 +1499,7 @@ class _TerminalPageState extends State<TerminalPage>
   /// The first session's task as it stands — what its Send sends, and what the terminal's mic is heard as
   /// ([_heardInFirstSession]): what the prompt holds now — Desktop's starter in OpenCode's box, the
   /// task [_raiseForFirstSession] typed into Claude Code or Codex, or whatever it was changed to —
-  /// and with an empty prompt the task it opened on. Null outside the first session, and for an
-  /// OpenCode box that has shown no starter.
+  /// and with an empty prompt the task it opened on. Null outside the first session.
   String? _firstTask(TerminalSession session) {
     if (!_firstTaskSession(session)) return null;
     final line = widget.notifier.firstSessionLine;
@@ -1508,13 +1507,18 @@ class _TerminalPageState extends State<TerminalPage>
     if (_firstSessionLine() == OnboardingCopy.micSayWhat) {
       return typed ?? firstTaskIdeas.first;
     }
-    // OpenCode's box as first read is Desktop's starter: kept, so a box emptied on the keyboard
-    // still offers it, never a task the screen did not show.
-    if (typed != null && line != _starterFor) {
+    // OpenCode's box as first read holds Desktop's starter, or nothing in a new session, which is
+    // offered the same task as the others. Kept, so a box emptied on the keyboard still offers it,
+    // never what was half typed there.
+    if (line != _starterFor &&
+        (typed != null ||
+            cursorInPrompt(session.terminal.buffer, session.engineId))) {
       _starterFor = line;
       _starter = typed;
     }
-    return typed ?? (line == _starterFor ? _starter : null);
+    return typed ??
+        (line == _starterFor ? _starter : null) ??
+        firstTaskIdeas.first;
   }
 
   /// Sends the first session's task, replacing what its prompt holds — never joined to it
@@ -1529,16 +1533,16 @@ class _TerminalPageState extends State<TerminalPage>
   }
 
   /// What a take begun in the first session's terminal is heard as, read as it starts and as it ends,
-  /// even in its chat: the task in the prompt ([_firstTask]; empty when there is none to send, which is
-  /// heard as nothing). Null — an ordinary recording — once the first send has gone, or while a question
-  /// is on screen that a spoken answer is for ([_deliverVoice] answers it).
+  /// even in its chat: the task in the prompt ([_firstTask]). Null — an ordinary recording — once the
+  /// first send has gone, or while a question is on screen that a spoken answer is for ([_deliverVoice]
+  /// answers it).
   String? _heardInFirstSession() {
     final session = widget.notifier
         .paneOfAgent(widget.machineId, widget.agentId)
         ?.session;
     if (session == null || !_firstTaskSession(session)) return null;
     if (_questionOnScreen(session)) return null;
-    return _firstTask(session) ?? '';
+    return _firstTask(session);
   }
 
   /// Whether [session]'s screen shows a question its engine asks — read off its terminal now, not
