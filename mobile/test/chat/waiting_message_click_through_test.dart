@@ -35,7 +35,7 @@ const _reason =
 const _mayNotBeSent = 'This may not have been sent. Check the agent first.';
 const _waitingToSend = 'Waiting to send';
 const _inPrompt =
-    "Your message still waits in the agent's prompt. Press Enter in its terminal to send it, or clear it there.";
+    "Your message still waits in Codex's prompt. Press Enter in its terminal to send it, or clear it there.";
 
 const _stopped = <String, dynamic>{
   'status': 'stopped',
