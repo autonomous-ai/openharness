@@ -629,7 +629,7 @@ class AppNotifier extends ChangeNotifier {
   late final sentMessages = SentMessages(
     answers: (machineId) =>
         stateOf(machineId)?.messageOutcomeAvailable ?? false,
-    asking: (machineId, agentId) => questionFor(machineId, agentId) != null,
+    asking: (machineId, agentId) => questionFor(machineId, agentId)?.requestId,
     readEnd: _readConversationEnd,
     now: () => syncClock(),
   );
@@ -12548,6 +12548,7 @@ class AppNotifier extends ChangeNotifier {
         final agentId = _eventAgentId(machine, event, payload);
         final requestId = payload['requestId'];
         if (agentId != null) {
+          sentMessages.questionClosed(machineId, agentId, requestId);
           final open = machine.blockedAgents[agentId];
           // Only if it is the one being closed: a stale close must not wipe the
           // question that replaced it when a dialog advanced to its next page.
@@ -12574,6 +12575,7 @@ class AppNotifier extends ChangeNotifier {
           (_, asked) => !open.contains(asked.requestId),
         );
         agentNotices.questionsOpen(machine.machine.machineId, open);
+        sentMessages.questionsOpen(machineId, open);
         break;
       case 'turn_started':
       case 'turn_heartbeat':

@@ -23,7 +23,8 @@ class _App {
 
   late final sent = SentMessages(
     answers: (_) => answers,
-    asking: (machineId, agentId) => asking && '$machineId/$agentId' == 'm/a',
+    asking: (machineId, agentId) =>
+        asking && '$machineId/$agentId' == 'm/a' ? 'q' : null,
     readEnd: (machineId, agentId) {
       reads.add('$machineId/$agentId');
       final read = Completer<ConversationEnd?>();
@@ -830,6 +831,27 @@ void main() {
     expect(app.line, (text: _words, error: true));
     ends([app.asked('go on'), app.asked('go on')]);
     expect(app.line, isNull);
+  });
+
+  _run('what one computer has open says nothing of another', (app) {
+    final box = _Box(app);
+    app.sent.outcome('m', {
+      'messageId': box.send('one'),
+      'state': 'refused',
+      'message': _words,
+      'question': {'id': 'q'},
+    });
+    app.sent.questionsOpen('n', {});
+    app.sent.questionClosed('n', 'a', 'q');
+    app.sent.questionClosed('m', 'b', 'q');
+    app.sent.turnEnded('m', 'b');
+    expect(app.line?.text, _words);
+
+    // Changed by the person, the text stays too.
+    box.type(' more');
+    app.sent.questionsOpen('m', {});
+    expect(app.line, isNull);
+    expect(box.text, 'one more');
   });
 
   _run('a gone agent takes its messages and its text', (app) {

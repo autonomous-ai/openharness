@@ -5136,7 +5136,7 @@ class AppNotifier extends ChangeNotifier {
   late final sentMessages = SentMessages(
     answers: (machineId) =>
         machineStates[machineId]?.messageOutcomeAvailable == true,
-    asking: (machineId, agentId) => questionFor(machineId, agentId) != null,
+    asking: (machineId, agentId) => questionFor(machineId, agentId)?.requestId,
     readEnd: _readConversationEnd,
     onNeedsBox: _openMessageBoxes,
     now: () => clock.now(),
@@ -23730,6 +23730,7 @@ class AppNotifier extends ChangeNotifier {
         final agentId = _eventAgentId(machine, event, payload);
         final requestId = payload['requestId'];
         if (agentId != null) {
+          sentMessages.questionClosed(machineId, agentId, requestId);
           final open = machine.blockedAgents[agentId];
           if (open != null && open.requestId == requestId) {
             machine.blockedAgents.remove(agentId);
@@ -23744,6 +23745,15 @@ class AppNotifier extends ChangeNotifier {
           }
         }
         break;
+      // Said as the app connects: every question still open there.
+      case 'commander_questions_open':
+        if (payload['requestIds'] case final List<dynamic> open) {
+          sentMessages.questionsOpen(
+            machineId,
+            open.whereType<String>().toSet(),
+          );
+        }
+        return;
       case 'turn_started':
       case 'turn_heartbeat':
         var changed = false;

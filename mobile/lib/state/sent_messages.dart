@@ -42,6 +42,9 @@ typedef SentLine = ({String text, bool error});
 
 typedef _Key = ({String machineId, String agentId});
 
+/// What a message was refused for: the question the app heard under this id. With no id, only the turn's end closes it.
+typedef _Question = ({String? id});
+
 /// Where a message is: no ending heard and not found, in the agent's hands or the person's, or in the message box again.
 enum _Place { waiting, gone, back }
 
@@ -57,6 +60,7 @@ class _Message {
     required this.boxed,
     required this.attached,
     required this.failed,
+    required this.question,
     required this.heard,
   }) : settled = heard;
 
@@ -72,7 +76,10 @@ class _Message {
   final Attached? attached;
 
   /// The error line of the text it came back as and is sent again: back with it if this can't go.
-  final String? failed;
+  String? failed;
+
+  /// What its error line, or [failed], asks the person to answer: the line goes once that is no longer asked.
+  _Question? question;
 
   _Place place = _Place.waiting;
   _Look look = _Look.no;
@@ -147,6 +154,9 @@ class _Agent {
   /// it, when it was only left in the agent's prompt.
   _Message? last, beforeLeft;
 
+  /// The last question that closed: a refusal for it may be heard after.
+  String? closed;
+
   bool reading = false;
   Timer? timer;
 
@@ -188,8 +198,8 @@ class SentMessages extends ChangeNotifier {
   /// Whether the computer says what became of a message.
   final bool Function(String machineId) answers;
 
-  /// Whether the agent has a question open.
-  final bool Function(String machineId, String agentId) asking;
+  /// The question the agent has open.
+  final String? Function(String machineId, String agentId) asking;
 
   /// Reads the end of the agent's conversation; null when it can't.
   final Future<ConversationEnd?> Function(String machineId, String agentId)
@@ -251,6 +261,7 @@ class SentMessages extends ChangeNotifier {
       attached:
           attached ?? again.map((one) => one.attached).nonNulls.lastOrNull,
       failed: failed == null ? null : failed.words ?? kMayNotHaveBeenSent,
+      question: failed?.question,
       heard: !answers(machineId),
     );
     agent.errors.removeWhere((message) => message.place != _Place.back);
@@ -272,7 +283,7 @@ class SentMessages extends ChangeNotifier {
     if (agent == null || message?.place != _Place.waiting) return;
     if (message!.boxed) _putBack(agent, message);
     if (message.failed case final words?) {
-      _fail(agent, message, words);
+      _fail(agent, message, words, message.question);
     } else if (!message.boxed || message.heard) {
       // Who sent it keeps it: the mic, a first task. On an older computer it is the person's text, as typed.
       agent.messages.remove(message);
@@ -307,7 +318,17 @@ class SentMessages extends ChangeNotifier {
         if (state == 'in_prompt') _fail(agent, message, words);
       case 'refused':
         message.heard = true;
-        _giveBack(agent, message, words);
+        final _Question? question = switch (payload['question']) {
+          {'id': final String id} when id.isNotEmpty => (id: id),
+          final Map said when !said.containsKey('id') => (id: null),
+          _ => null,
+        };
+        _giveBack(agent, message, words, question);
+        // Its answer came first. One asked again with the same words has the same id.
+        if (agent.closed case final closed?
+            when closed != asking(machineId, agent.key.agentId)) {
+          _answered(agent, (question) => question.id == closed);
+        }
       case 'unknown':
         message
           ..heard = true
@@ -345,17 +366,38 @@ class SentMessages extends ChangeNotifier {
   /// What joins a running turn starts none, and the computer says no more of it.
   void entered(String machineId, String agentId) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
-    if (agent == null || asking(machineId, agentId)) return;
+    if (agent == null || asking(machineId, agentId) != null) return;
     final left = agent.left.toList();
     if (left.isEmpty) return;
     agent.errors.removeWhere(left.contains);
     _changed(agent);
   }
 
-  /// The person may have pressed that Enter at another computer: what was left is looked for once.
+  /// The agent's question [id] is no longer asked, wherever it was answered.
+  void questionClosed(String machineId, String agentId, Object? id) {
+    final agent = _agents[(machineId: machineId, agentId: agentId)];
+    if (agent == null || id is! String) return;
+    agent.closed = id;
+    _answered(agent, (question) => question.id == id);
+  }
+
+  /// [ids] are all the questions open on the computer: any other was answered while the app was away.
+  void questionsOpen(String machineId, Set<String> ids) {
+    for (final agent in _agents.values.toList()) {
+      if (agent.key.machineId != machineId) continue;
+      _answered(
+        agent,
+        (question) => question.id != null && !ids.contains(question.id),
+      );
+    }
+  }
+
+  /// It takes the lines that asked for an answer. And the person may have pressed that Enter at another computer: what
+  /// was left is looked for once.
   void turnEnded(String machineId, String agentId) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
     if (agent == null) return;
+    _answered(agent, (_) => true);
     for (final message in agent.left) {
       message.look = _Look.next;
     }
@@ -576,16 +618,45 @@ class SentMessages extends ChangeNotifier {
     if (block != null) _splice(agent, block.start, block.end, '');
   }
 
-  void _giveBack(_Agent agent, _Message message, String? words) {
+  /// The lines whose question is [over] go, and don't come back with a send that fails. Only the lines: the text that
+  /// came back stays, and is still that message.
+  void _answered(_Agent agent, bool Function(_Question question) over) {
+    final answered = {
+      for (final message in agent.messages.followedBy(agent.errors))
+        if (message.question case final question? when over(question)) message,
+    };
+    if (answered.isEmpty) return;
+    for (final message in answered) {
+      message
+        ..failed = null
+        ..question = null;
+    }
+    agent.errors.removeWhere(answered.contains);
+    _changed(agent);
+  }
+
+  void _giveBack(
+    _Agent agent,
+    _Message message,
+    String? words, [
+    _Question? question,
+  ]) {
     message.look = _Look.no;
     final stood = agent.errors.contains(message);
     if (!message.given) _putBack(agent, message);
     // Not of text the person changed or deleted, once its line went.
-    if (stood || !message.gone) _fail(agent, message, words);
+    if (stood || !message.gone) _fail(agent, message, words, question);
   }
 
-  void _fail(_Agent agent, _Message message, String? words) {
-    message.words = words;
+  void _fail(
+    _Agent agent,
+    _Message message,
+    String? words, [
+    _Question? question,
+  ]) {
+    message
+      ..words = words
+      ..question = question;
     agent.errors
       ..remove(message)
       ..add(message);
