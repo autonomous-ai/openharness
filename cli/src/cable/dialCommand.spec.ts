@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { answersYesInApp, coreAnswer, coreReviewed, dialCommandCard, IN_APP, saysYesInApp } from './dialCommand.js'
+import { answersYesInApp, coreAnswer, coreReviewed, coreWords, dialCommandCard, dialForm, IN_APP, saysYesInApp } from './dialCommand.js'
 
 // #6063: a dial's yes to a command too long for it is the app's, picked or spoken; its No is the dial's.
 describe('saysYesInApp', () => {
@@ -89,6 +89,83 @@ describe('dialCommandCard and the answer back', () => {
     const reviewed = coreReviewed({ agentId, requestId, questions: [asked], answers: { [asked.key]: asked.options[1] }, selections: { [asked.key]: [asked.options[1]] } })
     expect(Object.values(reviewed.selections)).toEqual([[asked.options[1]]])
     expect(Object.values(coreAnswer(agentId, requestId, { [asked.key]: 'No' }))).toEqual(['No'])
+  })
+
+  // #6066: a round dial that says `questionLong` keeps 1,000 bytes of a question's words and scrolls them, the answers
+  // after their end. Its card holds the command whole up to there, with its yes; any other dial's stays as #6063 cut it.
+  describe('a dial that holds a long question', () => {
+    const long = `git commit -m '${'é世🙂x'.repeat(88)}'`
+    it('gets a command of up to 1,000 bytes whole, with its yes, while another dial\'s card stays cut', () => {
+      const { agentId, requestId } = ids()
+      expect(bytes(`Allow: ${long}`)).toBeGreaterThan(900)
+      expect(bytes(`Allow: ${long}`)).toBeLessThanOrEqual(1000)
+      const card = dialCommandCard(agentId, requestId, core(long, ['Yes', 'No']), permission(long)) as ReturnType<typeof core>
+      expect(bytes(card[0].q)).toBeLessThanOrEqual(255)
+      expect(card[0].options).toEqual([`Yes${IN_APP}`, 'No'])
+      const [asked] = dialForm(agentId, requestId, card, true) as ReturnType<typeof core>
+      expect(asked.q).toBe(`Allow: ${long}`)
+      expect(asked.options).toEqual(['Yes', 'No'])
+      // The dial sends its key back with every answer: it stays within the older field.
+      expect(bytes(asked.key)).toBeLessThanOrEqual(255)
+      // Either form, given to the other kind of dial, is that dial's own again: a dial beside it is filled from its inbox.
+      expect(dialForm(agentId, requestId, [asked], false)).toEqual(card)
+      expect(dialForm(agentId, requestId, card, false)).toEqual(card)
+      expect(dialForm(agentId, requestId, [asked], true)).toEqual([asked])
+    })
+
+    it('its yes goes back as the core asked it, by key and reviewed, and its drawer row reads the core\'s words', () => {
+      const { agentId, requestId } = ids()
+      const [question] = core(long, ['Yes', 'No'])
+      const [asked] = dialForm(agentId, requestId, dialCommandCard(agentId, requestId, [question], permission(long)), true) as ReturnType<typeof core>
+      expect(coreAnswer(agentId, requestId, { [asked.key]: 'Yes' })).toEqual({ [question.key]: 'Yes' })
+      const answer = { agentId, requestId, questions: [asked], answers: { [asked.key]: 'Yes' }, selections: { [asked.key]: ['Yes'] } }
+      expect(saysYesInApp(answer)).toBe(false)
+      expect(coreReviewed(answer)).toEqual({ agentId, requestId, questions: [question], answers: { [question.key]: 'Yes' }, selections: { [question.key]: ['Yes'] } })
+      expect(coreWords(agentId, requestId, asked.q)).toBe(question.q)
+    })
+
+    it('a command past 1,000 bytes is cut for it too, and its yes is the app\'s', () => {
+      const { agentId, requestId } = ids()
+      const [asked] = dialForm(agentId, requestId, dialCommandCard(agentId, requestId, core(filling, ['Yes', 'No']), permission(filling)), true) as ReturnType<typeof core>
+      expect(bytes(asked.q)).toBeLessThanOrEqual(1000)
+      expect(bytes(asked.q)).toBeGreaterThan(990)
+      expect(asked.q).toMatch(/^Allow: echo row-0 .*\u2026$/s)
+      expect(asked.q).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/)
+      expect(asked.options).toEqual([`Yes${IN_APP}`, 'No'])
+    })
+
+    it('a row past the dial\'s 255 bytes is still the app\'s: only the words grew', () => {
+      const { agentId, requestId } = ids()
+      const [asked] = dialForm(agentId, requestId, dialCommandCard(agentId, requestId, core(long, codexRows), permission(long)), true) as ReturnType<typeof core>
+      expect(asked.options.map((label) => label.endsWith(IN_APP))).toEqual([false, true, false])
+      for (const label of asked.options) expect(bytes(label)).toBeLessThanOrEqual(255)
+    })
+
+    it('anything that is not such a card goes as it came', () => {
+      const other = [{ key: 'k', q: 'Which?', options: ['a'], multi: false }]
+      expect(dialForm('a9', 'q_y', other, true)).toBe(other)
+      expect(dialForm('a9', 'q_y', 'not a list', true)).toBe('not a list')
+    })
+  })
+
+  // The cards' rule (#6063): a command the card is not sure it holds whole is said so, and its yes is the computer's.
+  describe('a command the card is not sure is whole', () => {
+    const unsure = (command: string) => ({ ...permission(command), whole: false })
+    it.each([['a dial of 255 bytes', false], ['a dial that holds a long question', true]])('%s says so, and no yes is the dial\'s', (_, longDial) => {
+      const { agentId, requestId } = ids()
+      const question = { ...core('ls -la', ['Yes (answer on the computer)', 'No'])[0], q: 'Not the whole command: Approve Bash command: ls -la' }
+      const [asked] = dialForm(agentId, requestId, dialCommandCard(agentId, requestId, [question], unsure('ls -la')), longDial) as ReturnType<typeof core>
+      expect(asked.q).toBe('Not the whole command: ls -la')
+      expect(asked.options).toEqual(['Yes (answer on the computer)', 'No'])
+      expect(coreWords(agentId, requestId, asked.q)).toBe(question.q)
+    })
+
+    it('a row that approves and is not the computer\'s already is the app\'s', () => {
+      const { agentId, requestId } = ids()
+      const [asked] = dialCommandCard(agentId, requestId, core('ls', ['Yes', 'No']), unsure('ls')) as ReturnType<typeof core>
+      expect(asked.options).toEqual([`Yes${IN_APP}`, 'No'])
+      expect(answersYesInApp([asked], { [asked.key]: asked.options[0] })).toBe(true)
+    })
   })
 
   it('an answer to anything else goes as it came', () => {
