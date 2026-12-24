@@ -13,6 +13,7 @@
  */
 import type { AgentEngine } from '../engines/types.js'
 import { lookupPaneEngineProcess, resolvePaneEngineProcess } from './paneEngineProcess.js'
+import { paneServers } from './paneServers.js'
 import { restoreRuntimeOf, terminalSurvey, type RestoreAgentsDeps, type SurveyListing } from './restoreAgents.js'
 import { canRestart, type RestartableBackend, type TerminalBackend } from './terminalBackend.js'
 import { terminalRuntimeLabel } from './terminalRuntime.js'
@@ -81,7 +82,9 @@ export function restoreTerminals(options: RestoreTerminalsOptions): RestoreTermi
         ...(launch.env ? { env: launch.env } : {}),
         ...launch.paneLaunch,
       })
-      return created.state === 'succeeded' ? { ok: true, runtime: created.runtime } : { ok: false, reason: created.reason }
+      if (created.state !== 'succeeded') return { ok: false, reason: created.reason }
+      paneServers.made(entry.agentId, created.runtime, created.server)
+      return { ok: true, runtime: created.runtime }
     },
     respawn: async (runtime, launch, control) => {
       const result = await backendOf(runtime).respawn(runtime, {

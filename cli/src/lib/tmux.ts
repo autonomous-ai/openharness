@@ -420,11 +420,14 @@ function tmuxDeleteBuffer(name: string): Promise<void> {
  *  crashed the server while one was attaching: the paste waits for none to be (tmuxControlGate.ts). */
 type PasteResult = 'pasted' | 'not_pasted' | 'uncertain'
 
-function tmuxPasteText(pane: string, content: string, bracketed: boolean, allowed?: () => boolean, at?: SubmitOptions['at']): Promise<PasteResult> {
-  return inTmuxRoom('notify', () => pasteThroughBuffer(pane, content, bracketed, allowed, at))
+/** Runs the `paste-buffer` command [args]; false when it failed. */
+type RunPaste = (args: readonly string[]) => Promise<boolean>
+
+function tmuxPasteText(pane: string, content: string, bracketed: boolean, allowed?: () => boolean, at?: SubmitOptions['at'], paste?: RunPaste): Promise<PasteResult> {
+  return inTmuxRoom('notify', () => pasteThroughBuffer(pane, content, bracketed, allowed, at, paste))
 }
 
-async function pasteThroughBuffer(pane: string, content: string, bracketed: boolean, allowed?: () => boolean, at?: SubmitOptions['at']): Promise<PasteResult> {
+async function pasteThroughBuffer(pane: string, content: string, bracketed: boolean, allowed?: () => boolean, at?: SubmitOptions['at'], paste?: RunPaste): Promise<PasteResult> {
   let bufferName = ''
   for (let attempt = 0; attempt < 2; attempt++) {
     if (allowed && !allowed()) return 'not_pasted'
@@ -444,7 +447,7 @@ async function pasteThroughBuffer(pane: string, content: string, bracketed: bool
   if (bracketed) args.push('-p')
   args.push('-d')
   at?.('pasting')
-  const pasted = await new Promise<boolean>((resolve) => {
+  const pasted = paste ? await paste(args) : await new Promise<boolean>((resolve) => {
     run('tmux', args, { timeout: 2_000 }, (err) => {
       if (err) console.error(`[tmux] paste-buffer to ${pane} failed:`, errorKind(err))
       resolve(!err)
@@ -506,9 +509,12 @@ export function sendLiteralToTmux(pane: string, text: string, allowed?: () => bo
  * `tmuxPasteText`'s stdin-loaded buffer has no such length limit, so it is the same single-shot
  * mechanism `sendToTmux` already uses for composer messages — just without the trailing Enter, since a
  * paste into a live terminal must not auto-submit.
+ *
+ * The stream runs the `paste-buffer` itself ([paste]), on its own client. A buffer loaded into another server is not
+ * there for it, and is deleted where it was loaded.
  */
-export function pasteRawIntoTmux(pane: string, text: string, allowed?: () => boolean): Promise<boolean> {
-  return tmuxPasteText(pane, text, true, allowed).then((result) => result === 'pasted')
+export function pasteRawIntoTmux(pane: string, text: string, allowed?: () => boolean, paste?: RunPaste): Promise<boolean> {
+  return tmuxPasteText(pane, text, true, allowed, undefined, paste).then((result) => result === 'pasted')
 }
 
 export function sendKeyToTmux(pane: string, key: string, allowed?: () => boolean): Promise<boolean> {
