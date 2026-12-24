@@ -523,7 +523,8 @@ describe('restarting an agent', () => {
         writeFileSync(files['the executable'], '#!/bin/sh\n', { mode: 0o700 })
         const executable = executableSnapshot(nativeVersionProbe({ args: [], output: /^$/, timeoutMs: 100 }, () => files['the executable']))!
         const proofs: HookPreparationProof[] = [], settings = [files['hooks.json'], files['config.toml']]
-        await runHookPreparation(settings, async (attempt) => { for (const file of settings) inspectHookFile(file).replace('prepared', attempt) }, { confirmed: (proof) => proofs.push(proof) })
+        await runHookPreparation(settings, async (attempt) => { for (const file of settings) await inspectHookFile(file).replace('prepared', attempt) }, { confirmed: (proof) => proofs.push(proof) })
+        expect(proofs).not.toHaveLength(0)
         const native = { token: 'tok-1', executable, proofs, ready: () => true, current: () => executable.current() && proofs.every((proof) => proof.current()) } as unknown as NativeLaunch
         const actual = await vi.importActual<typeof import('../../lib/restartAgent.js')>('../../lib/restartAgent.js')
         vi.mocked(restartAgent).mockImplementationOnce(actual.restartAgent)
