@@ -1,6 +1,7 @@
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { appMessage } from '../testing/appMessage.js'
+import { narrowPane, scrolledBack } from '../testing/paneShapes.js'
 import { readFileSync } from 'node:fs'
 import { AsyncResource, createHook, executionAsyncId } from 'node:async_hooks'
 import { dirname, join } from 'node:path'
@@ -17,6 +18,7 @@ import { createSubmissions } from '../core/engines/submissions.js'
 import { screenFor } from '../engines/screens.js'
 import { submissionFor } from '../engines/submissions.js'
 import { submissionPolicy } from '../engines/submissionPolicies.js'
+import { visibleTerminal } from '../engines/kit/submission.js'
 
 function session(engine: RegisteredSession['engine'] = 'codex'): RegisteredSession {
   return {
@@ -5972,6 +5974,54 @@ describe('a message the app gave an id', () => {
       ['the first task is confirmed', 'openclaw', t => { t.controller.expectFirstTask('s1'); t.controller.firstTaskConfirmed('s1') }],
     ])('a paste that only may have gone in is not known where any other was taken: %s', async (_how, engine, drive, pane = claudeBox('')) => {
       expect(await ended(engine, { inject: maybe, capture: async () => pane }, drive)).toEqual({ told: [['unknown', NOT_CONFIRMED]], counted: ['taken'], errors: [] })
+    })
+
+    const engineScreen = (engine: string, name: string) => readFileSync(new URL(`../engines/${engine}/__fixtures__/${name}`, import.meta.url), 'utf8')
+
+    /** [content] sent with [pane] on screen: all it was told a minute on, its id kept if it was sent. */
+    const typed = async (engine: Parameters<typeof session>[0], pane: string, content: string, over: Partial<SessionInputDeps> = {}) => {
+      const t = setup(engine, { capture: async () => pane, ...over }), { told, counted, receipt } = appMessage()
+      t.controller.submit('s1', content, undefined, receipt)
+      await pass(60_000)
+      t.controller.forget('s1')
+      return { told, counted, errors: t.onError.mock.calls.map(([, words]) => words) }
+    }
+
+    // Codex shows a new thread's title, its first prompt, under its empty box (#6110): read as still in the box, a message
+    // Codex took got Enters on its empty box and was told refused.
+    it('a Codex message taken, its box empty and its words only in the footer\'s title, gets no Enter and is told sent', async () => {
+      const sendKey = vi.fn(async () => true)
+      expect(await typed('codex', engineScreen('codex', 'stop-idle-0.180.0-80x24.txt'), 'hello', { sendKey }))
+        .toEqual({ told: [['sent']], counted: ['taken'], errors: [] })
+      expect(sendKey).not.toHaveBeenCalled()
+    })
+
+    // Only a box its engine read holding the words can say they wait there: with none found the whole pane was read.
+    it.each(['codex', 'claude'] as const)('never taken, read as a draft but with no box found, it is not said to wait there: %s', async (engine) => {
+      const read = async () => ({ draft: true, composer: true, nativeDraft: 'pending' as const, box: 'unreadable' as const })
+      const pane = engine === 'codex' ? codexComposer('hello') : claudeBox('hello')
+      expect(await ended(engine, { capture: async () => pane, submission: { ...inlineSubmission, read } }))
+        .toEqual({ told: [['unknown', NOT_CONFIRMED]], counted: ['not_submitted'], errors: [NOT_ACCEPTED] })
+    })
+
+    // A box that cannot be read is not an empty one: a message on such a screen ends as it did before the box's own rows were
+    // read alone, never told sent nor counted taken where it was not. Shapes no capture was taken of are made from real ones
+    // (testing/paneShapes.ts).
+    const idle = engineScreen('codex', 'stop-idle-0.180.0-80x24.txt')
+    const unsure = { told: [['unknown', NOT_CONFIRMED]], counted: ['ambiguous'], errors: [NOT_CONFIRMED] }
+    const taken = { told: [['sent']], counted: ['taken'], errors: [] }
+    it.each<[string, Parameters<typeof session>[0], string, string, { told: string[][], counted: string[], errors: string[] }]>([
+      ['unreadable, its capture without colours', 'codex', visibleTerminal(idle), 'hello', unsure],
+      // The sent message's own row is read as the box.
+      ['scrolled away by 4 rows', 'codex', scrolledBack(idle, 4), 'hello', { told: [['in_prompt', still('Codex')]], counted: ['not_submitted'], errors: [NOT_ACCEPTED] }],
+      ['scrolled away by 4 rows', 'claude', scrolledBack(engineScreen('claude', 'renamed-session-2.1.317-120.txt'), 4), '/rename my-renamed-buddy', { told: [['sent']], counted: ['ambiguous'], errors: [] }],
+      // A permission on screen took the message, as before.
+      ['covered by a permission', 'codex', engineScreen('codex', 'stop-approval-0.180.0-80x24.txt'), 'DO:exec_command', taken],
+      ['covered by a permission', 'claude', permission, 'Run this exact command with Bash, nothing else: curl -s https://api.coingecko.com/api/v3/simple/price?ids=bitcoin', taken],
+      ['too narrow: 24 columns', 'codex', narrowPane(idle, 24), 'hello', unsure],
+      ['too narrow: 24 columns', 'claude', narrowPane(engineScreen('claude', 'renamed-session-2.1.317-60.txt'), 24), 'auto mode on', unsure],
+    ])('a box that cannot be read is not an empty one: %s, %s', async (_how, engine, pane, content, before) => {
+      expect(await typed(engine, pane, content)).toEqual(before)
     })
   })
 

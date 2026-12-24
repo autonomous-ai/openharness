@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs'
+import { stripVTControlCharacters } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { submission as claude } from '../claude/submission.js'
 import { submission as codex } from '../codex/submission.js'
+import { narrowPane, scrolledBack } from '../../testing/paneShapes.js'
 
 const fixture = (engine: string, name: string): string => readFileSync(new URL(`../${engine}/__fixtures__/${name}`, import.meta.url), 'utf8')
 const rule = '─'.repeat(60)
@@ -93,4 +95,101 @@ describe('real screens', () => {
     expect(claude.read(drawn, prompt).box).toBe('maybe')
     expect(claude.read(drawn, 'another message').box).toBe('other')
   })
+})
+
+/** [capture] with its footer's model row, the last row naming `<tmp>/work` (the first is the header), ending in the thread's
+ *  title as Codex 0.175+ draws it; unchanged with no such row. */
+const titled = (capture: string, title: string): string => {
+  const lines = capture.split('\n'), at = lines.findLastIndex((line) => line.includes('<tmp>/work'))
+  if (at <= lines.findIndex((line) => line.includes('<tmp>/work'))) return capture
+  return lines.with(at, `${lines[at]}\u001b[38;5;247m · \u001b[38;5;183m${title}\u001b[39m`).join('\n')
+}
+const holding = (reading: { draft: boolean, nativeDraft: string, box: string }) => ({ draft: reading.draft, nativeDraft: reading.nativeDraft, box: reading.box })
+
+/** Codex shows a thread's title under its box, and a new thread's title is its first prompt (#6110): an empty box read whole
+ *  from its `›` down held the message, and a message Codex took was refused. */
+describe('words under the box are not in it', () => {
+  it.each(['stop-idle-0.175.0-80x24.txt', 'stop-idle-0.180.0-80x24.txt'])('codex %s, its prompt only as the thread title', (name) => {
+    expect(holding(codex.read(fixture('codex', name), 'hello'))).toEqual({ draft: false, nativeDraft: 'clear', box: 'empty' })
+  })
+
+  // 0.178.0's plain idle screen draws no model row, so its harness-flags one stands for it.
+  it.each(['codex-0.172.0-idle-100x30.txt', 'codex-0.175.0-idle-100x30.txt', 'codex-0.175.0-idle-harness-flags-100x30.txt',
+    'codex-0.177.4-idle-100x30.txt', 'codex-0.177.4-idle-harness-flags-100x30.txt', 'codex-0.178.0-idle-harness-flags-100x30.txt',
+  ])('codex %s with a first prompt as its title', (name) => {
+    const prompt = 'first message: say ANSWER-ONE', drawn = titled(fixture('codex', name), prompt)
+    expect(drawn).not.toBe(fixture('codex', name))
+    expect(holding(codex.read(drawn, prompt))).toEqual({ draft: false, nativeDraft: 'clear', box: 'empty' })
+  })
+
+  it.each(['codex-0.172.0-idle-100x30.txt', 'codex-0.178.0-idle-100x30.txt'])('codex %s: its placeholder is not a draft', (name) => {
+    expect(holding(codex.read(fixture('codex', name), 'Ask Codex to do anything'))).toEqual({ draft: false, nativeDraft: 'clear', box: 'empty' })
+  })
+
+  it('claude: its mode line under the box', () => {
+    expect(holding(claude.read(fixture('claude', 'renamed-session-2.1.317-120.txt'), '⏵⏵ auto mode on (shift+tab to cycle)')))
+      .toEqual({ draft: false, nativeDraft: 'clear', box: 'empty' })
+  })
+})
+
+describe('a draft in the box is still one', () => {
+  it.each([
+    ['codex', 'codex-0.175.0-draft-100x30.txt', 'fix the login bug'],
+    ['codex', 'codex-0.177.4-draft-100x30.txt', 'fix the login bug'],
+    ['codex', 'codex-0.178.0-draft-100x30.txt', 'fix the login bug'],
+    ['codex', 'codex-0.178.0-draft-paragraphs-100x30.txt', 'From lead: the cleanup leaves workers running.\n\nSee 3f2a9c1, cli/src/workers.ts.\n\nAnswer with harness send lead.'],
+    ['claude', 'multiline-draft-dialog-words-2.1.339-100x30.txt', 'please look at the deploy script before tomorrow\nit asks Do you want to proceed? before each step\nand the last line says Do you want to allow it'],
+  ] as const)('%s %s', (engine, name, prompt) => {
+    expect(engines[engine].read(fixture(engine, name), prompt)).toMatchObject({ draft: true, nativeDraft: 'pending' })
+  })
+
+  it.each(['claude', 'codex'] as const)('%s: with the person\'s words before it', (engine) => {
+    expect(holding(engines[engine].read(boxes[engine]('my draft fix the login bug'), 'fix the login bug'))).toEqual({ draft: true, nativeDraft: 'pending', box: 'other' })
+  })
+})
+
+/**
+ * A box the reader cannot read is not an empty one: each reads as it did before the box's own rows were read alone, never
+ * `empty`, so no message is told sent on it. Where no capture of the shape was taken, it is made from a real one (paneShapes).
+ */
+describe('a box that cannot be read', () => {
+  const idle = fixture('codex', 'stop-idle-0.180.0-80x24.txt')
+  type Case = readonly [string, 'claude' | 'codex', string, string, { draft: boolean, nativeDraft: string, box: string }]
+  const unsure = { draft: true, nativeDraft: 'pending', box: 'unreadable' }
+  const reads = (engine: 'claude' | 'codex', capture: string, prompt: string, before: Case[4]) => {
+    const reading = holding(engines[engine].read(capture, prompt))
+    expect(reading).toEqual(before)
+    expect(reading.box).not.toBe('empty')
+  }
+
+  it.each<Case>([
+    ['no box drawn', 'codex', '• Working', 'hello', { draft: false, nativeDraft: 'unreadable', box: 'unreadable' }],
+    ['no box drawn', 'claude', '• Working', 'hello', { draft: false, nativeDraft: 'unreadable', box: 'unreadable' }],
+    ['nothing on screen', 'codex', '', 'hello', { draft: false, nativeDraft: 'unreadable', box: 'unreadable' }],
+    ['nothing on screen', 'claude', '', 'hello', { draft: false, nativeDraft: 'unreadable', box: 'unreadable' }],
+    // A capture without its colours: Codex's box is found by its bold `›`.
+    ['stop-idle-0.180.0 uncoloured', 'codex', stripVTControlCharacters(idle), 'hello', unsure],
+    ['its message above, no box yet', 'claude', '❯ hello\n\n⏺ Working…', 'hello', unsure],
+  ])('unreadable: %s, %s', (_how, engine, capture, prompt, before) => reads(engine, capture, prompt, before))
+
+  // Scrolled back 4 rows, as copy mode shows it: the box and the footer under it are off screen.
+  it.each<Case>([
+    // The sent message's own row is read as the box, as it was.
+    ['stop-idle-0.180.0', 'codex', scrolledBack(idle, 4), 'hello', { draft: true, nativeDraft: 'pending', box: 'own' }],
+    ['renamed-session-2.1.317-120', 'claude', scrolledBack(fixture('claude', 'renamed-session-2.1.317-120.txt'), 4), '/rename my-renamed-buddy', unsure],
+  ])('scrolled away: %s, %s', (_how, engine, capture, prompt, before) => reads(engine, capture, prompt, before))
+
+  it.each<Case>([
+    ['stop-approval-0.180.0', 'codex', fixture('codex', 'stop-approval-0.180.0-80x24.txt'), 'DO:exec_command', unsure],
+    ['permission', 'claude', readFileSync(new URL('../../lib/__fixtures__/permission-claude.txt', import.meta.url), 'utf8'),
+      'Run this exact command with Bash, nothing else: curl -s https://api.coingecko.com/api/v3/simple/price?ids=bitcoin', unsure],
+    ['trust-2.1.351', 'claude', fixture('claude', 'trust-2.1.351-100x30.txt'), 'trust this folder', unsure],
+  ])('covered by a dialog: %s, %s', (_how, engine, capture, prompt, before) => reads(engine, capture, prompt, before))
+
+  // Drawn wider than its pane, each row runs on into the next: Codex's footer takes more rows than a box has under it, and
+  // Claude Code's named rule keeps too few `─` before the name on its row.
+  it.each<Case>([
+    ['stop-idle-0.180.0 in 24 columns', 'codex', narrowPane(idle, 24), 'hello', unsure],
+    ['renamed-session-2.1.317-60 in 24 columns', 'claude', narrowPane(fixture('claude', 'renamed-session-2.1.317-60.txt'), 24), 'auto mode on', unsure],
+  ])('too narrow: %s, %s', (_how, engine, capture, prompt, before) => reads(engine, capture, prompt, before))
 })
