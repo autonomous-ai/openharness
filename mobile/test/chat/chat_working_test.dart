@@ -1032,6 +1032,33 @@ void main() {
       },
     );
 
+    // Claude Code's page doesn't begin at a message given in the middle of a turn (`claudePageLine`,
+    // cli/src/engines/claude/normalize.ts).
+    testWidgets(
+      'after a turn of 101 tools with a message in the middle of it: no read for a short one, one for a turn that fills the page',
+      (tester) async {
+        final all = tools(101);
+        final phone = _Phone(tester)
+          ..page = [
+            ..._turn(all.take(61)),
+            chatEvent('user_message', {'content': 'And the footer'}),
+            ..._turn(all.skip(61)).skip(1),
+          ]
+          ..hasMore = true;
+        await phone.open();
+        await phone.turn(['t']);
+        expect(phone.pagesRead, 1);
+        expect(_dot, findsOneWidget);
+
+        final fills = [for (var i = 0; i < 40; i++) 'u$i'];
+        phone.page = _turn(fills);
+        await phone.turn(fills);
+        expect(_check, findsWidgets);
+        expect(phone.pagesRead, 2);
+        await phone.close();
+      },
+    );
+
     // A turn, and more after it than a page holds.
     List<Map<String, dynamic>> farBack(Iterable<String> tools) => [
       ..._turn(tools),
