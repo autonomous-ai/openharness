@@ -1,34 +1,40 @@
-import { chmodSync, existsSync, realpathSync, statSync } from 'fs'
-import { appendFile, mkdir, mkdtemp, open, rename, rm, symlink, writeFile } from 'fs/promises'
+import { chmodSync, existsSync, realpathSync, statSync, type BigIntStats } from 'fs'
+import { appendFile, mkdir, mkdtemp, open, rename, rm, stat, symlink, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { openTranscript, TranscriptRefused, transcriptRealpath } from '../engines/kit/transcriptOpen.js'
+import { openTranscript, TranscriptRefused, transcriptRealpath, transcriptStat } from '../engines/kit/transcriptOpen.js'
+import type { AgentEngine } from '../engines/types.js'
 import { stampOf } from '../engines/worker/liveFiles.js'
 import type { PathToWatchDeps } from '../lib/pathToWatch.js'
 import { transcriptWaits } from '../lib/transcriptWaits.js'
 import { inChild } from '../testing/inChild.js'
 import { inoHandle, LARGE_INO } from '../testing/largeFileId.js'
 import { notAFile } from '../testing/notAFile.js'
-import { HOLD_TIMEOUT_MS, SAME_TRANSCRIPT_MS, sameTranscript, Watcher, type HistoryEvent, type LineEvent, type RewrittenEvent, type TailHold } from './watcher.js'
+import { FOLLOW_BATCH, FOLLOW_HOT_MS, FOLLOW_QUIET_MS, FOLLOW_TICK_MS, HOLD_TIMEOUT_MS, SAME_TRANSCRIPT_MS, sameTranscript, Watcher, type HistoryEvent, type LineEvent, type RewrittenEvent, type TailHold } from './watcher.js'
 
 /** Each path chokidar is given to watch, its own walk up to a missing file's folder too. */
 const added = vi.hoisted(() => [] as string[])
 /** Each folder that reaches fs.watch: asked below the guard (lib/pathToWatch.ts), which wraps chokidar's ask later. */
 const folders = vi.hoisted(() => [] as string[])
+/** What chokidar hears of a file. `writes` off: no write to it, as Windows' watch of a file another process holds open
+ *  (docs/windows-rules.md), though chokidar still says it added it. `adds` off: not even that it is there. */
+const hears = vi.hoisted(() => ({ writes: true, adds: true }))
 vi.mock('chokidar', async (importOriginal) => {
   const actual = await importOriginal<typeof import('chokidar')>()
   const watch = ((...args: Parameters<typeof actual.watch>) => {
     const watcher = actual.watch(...args)
     const handler = watcher._nodeFsHandler, next = handler._watchWithNodeFs.bind(handler)
     handler._watchWithNodeFs = (path, listener) => {
-      if (statSync(path, { throwIfNoEntry: false })?.isDirectory()) folders.push(path)
+      const info = statSync(path, { throwIfNoEntry: false })
+      if (info?.isDirectory()) folders.push(path)
+      if (!hears.writes && info?.isFile()) return undefined
       return next(path, listener)
     }
     const add = watcher.add.bind(watcher)
     watcher.add = (paths, ...rest) => {
       added.push(...[paths].flat())
-      return add(paths, ...rest)
+      return hears.adds ? add(paths, ...rest) : watcher
     }
     return watcher
   }) as typeof actual.watch
@@ -47,6 +53,8 @@ vi.mock('../lib/pathToWatch.js', async (importOriginal) => {
 })
 
 const cleanup: string[] = []
+/** The real one, for a wait on fake timers that must not move their clock. */
+const realTimeout = setTimeout
 
 /** Waits for what a timer delivers — a released hold's read, an expired hold — however slow the machine. */
 const until = async (what: string, test: () => boolean, ms = 10_000): Promise<void> => {
@@ -59,6 +67,7 @@ const until = async (what: string, test: () => boolean, ms = 10_000): Promise<vo
 
 afterEach(async () => {
   toWatch.deps = undefined
+  hears.writes = hears.adds = true
   added.length = 0
   folders.length = 0
   await Promise.all(cleanup.splice(0).map((path) => rm(path, { recursive: true, force: true })))
@@ -1669,5 +1678,578 @@ describe('Watcher, waiting for its transcript', () => {
     internals(watcher).watcher!.emit('unlink', kept)
     expect(wait.mock.calls.map(([path]) => path)).toEqual([kept])
     await watcher.stop()
+  })
+})
+
+describe('Watcher, following by size (Windows)', () => {
+  // Windows' watch hears no write to a file another process holds open (docs/windows-rules.md), and Codex holds its
+  // rollout open from its creation: every turn of a new conversation went unheard until the 5-minute reconcile (#6110).
+  // Here the watch is made as deaf (`hears`), and each transcript is written through one handle held from its creation.
+  const SID = 'f6110a01-5e55-4d0e-9a11-000000000001'
+  const win = process.platform === 'win32'
+  const ends: (() => Promise<unknown>)[] = []
+  afterEach(async () => {
+    for (const end of ends.splice(0).reverse()) await end()
+    vi.useRealTimers()
+  })
+  type Options = ConstructorParameters<typeof Watcher>[0]
+  // Private state, read only to know the add's own read is done, and to tell the watcher what chokidar would.
+  const internals = (watcher: Watcher) => watcher as unknown as {
+    watcher: { once(event: string, listener: () => void): unknown; emit(event: string, ...args: unknown[]): boolean } | null
+    files: Map<string, { debounce: unknown; reading: boolean }>
+  }
+  const realStat = (path: string) => transcriptStat(path, process.platform, { bigint: true })
+  const failure = (code: string) => Object.assign(new Error(code), { code })
+  /** A promise and the call that settles it. */
+  const gate = () => {
+    let open = (): void => {}
+    const shut = new Promise<void>((resolve) => { open = resolve })
+    return { shut, open }
+  }
+
+  /** Tails a transcript, and waits out chokidar's add and the read it asks for: what is written after is heard by its
+   *  size alone. */
+  const tail = async (watcher: Watcher, sessionId: string, engine: AgentEngine, transcriptPath: string) => {
+    const add = new Promise<void>((resolve) => internals(watcher).watcher!.once('add', resolve))
+    await watcher.addSession({ sessionId, engine, transcriptPath })
+    await add
+    await until('the add\'s read', () => {
+      const state = internals(watcher).files.get(transcriptPath)
+      return !!state && !state.debounce && !state.reading
+    })
+  }
+
+  /** A transcript its writer holds open, tailed by a watcher that follows by size and whose watch hears no write. */
+  const followed = async (options: Options = {}, engine: AgentEngine = 'codex') => {
+    hears.writes = false
+    const dir = await mkdtemp(join(tmpdir(), 'machine-watcher-follow-'))
+    cleanup.push(dir)
+    const transcriptPath = join(dir, 'rollout.jsonl')
+    const writer = await open(transcriptPath, 'a')
+    ends.push(() => writer.close())
+    await writer.appendFile('{"n":0}\n')
+    const watcher = new Watcher({ followBySize: true, ...options })
+    ends.push(() => watcher.stop())
+    const lines: string[] = []
+    const history: string[] = []
+    watcher.on('line', (event: LineEvent) => lines.push(event.text))
+    watcher.on('history', (event: HistoryEvent) => history.push(...event.lines.map((line) => line.text)))
+    watcher.start()
+    await tail(watcher, SID, engine, transcriptPath)
+    return { dir, transcriptPath, writer, watcher, lines, history, write: (text: string) => writer.appendFile(text) }
+  }
+
+  /** The real look, counted, and held at a gate while one is closed: what is written meanwhile lands between two looks. */
+  const gated = () => {
+    let closed: ReturnType<typeof gate> | undefined
+    let waiting = 0
+    const looked: string[] = []
+    const statFile = async (path: string) => {
+      looked.push(path)
+      if (closed) { waiting++; await closed.shut; waiting-- }
+      return realStat(path)
+    }
+    const close = async (): Promise<() => void> => {
+      const shut = gate()
+      closed = shut
+      await until('a look to wait at the gate', () => waiting > 0)
+      return () => { closed = undefined; shut.open() }
+    }
+    return { statFile, looked, close }
+  }
+
+  /** `n` transcripts nobody writes, followed by size on fake timers. The watch is not even told they are there, and the
+   *  follow's look answers from `looks`, with no disk: every tick runs as the clock is moved. */
+  const quiet = async (n: number, options: Options = {}) => {
+    hears.adds = false
+    const dir = await mkdtemp(join(tmpdir(), 'machine-watcher-quiet-'))
+    cleanup.push(dir)
+    const paths = Array.from({ length: n }, (_, i) => join(dir, `rollout-${i}.jsonl`))
+    const looks = new Map<string, BigIntStats>()
+    for (const path of paths) {
+      await writeFile(path, '{"n":0}\n')
+      looks.set(path, await stat(path, { bigint: true }))
+    }
+    let held: (ReturnType<typeof gate> & { only?: string }) | undefined
+    let growing = false
+    let lookMs = 0
+    /** Every look asked for, with the clock's time. */
+    const asked: { path: string; at: number }[] = []
+    const statFile = async (path: string) => {
+      asked.push({ path, at: Date.now() })
+      if (held && (held.only ?? path) === path) await held.shut
+      if (lookMs) await new Promise((resolve) => setTimeout(resolve, lookMs))
+      if (growing) looks.set(path, grown(looks.get(path)!))
+      return looks.get(path)!
+    }
+    vi.useFakeTimers()
+    const watcher = new Watcher({ followBySize: true, statFile, ...options })
+    ends.push(() => watcher.stop())
+    const add = async () => {
+      for (const [i, transcriptPath] of paths.entries()) await watcher.addSession({ sessionId: `s${i}`, engine: 'codex', transcriptPath })
+    }
+    /** Holds the next looks, or those at [only], until the function it returns is called. */
+    const holdLooks = (only?: string) => {
+      const shut = gate()
+      held = { ...shut, only }
+      return () => { held = undefined; shut.open() }
+    }
+    /** From now, each transcript has grown at each look. */
+    const grow = () => { growing = true }
+    /** From now, each look answers a millisecond after it is asked, as one on disk does. */
+    const slow = () => { lookMs = 1 }
+    return { paths, looks, asked, watcher, add, holdLooks, grow, slow }
+  }
+  /** The same file grown by one byte, as a write would leave it. */
+  const grown = (look: BigIntStats): BigIntStats => ({ ...look, size: look.size + 1n }) as BigIntStats
+
+  it('ticks, batches and cools down by the bounds it names', () => {
+    expect({ FOLLOW_TICK_MS, FOLLOW_HOT_MS, FOLLOW_QUIET_MS, FOLLOW_BATCH }).toEqual({
+      FOLLOW_TICK_MS: 250, FOLLOW_HOT_MS: 10_000, FOLLOW_QUIET_MS: 1_000, FOLLOW_BATCH: 64,
+    })
+  })
+
+  it('a turn no watch reports is read by its size, and so are the next two turns of the writer that holds it open', async () => {
+    const { watcher, lines, write } = await followed()
+    const pollAll = vi.spyOn(watcher, 'pollAll')
+    const told: string[] = []
+    for (const turn of [1, 2, 3]) {
+      const records = [`{"turn":${turn},"type":"task_started"}`, `{"turn":${turn},"type":"agent_message"}`, `{"turn":${turn},"type":"task_complete"}`]
+      for (const record of records) await write(`${record}\n`)
+      told.push(...records)
+      await until(`turn ${turn}`, () => lines.length === told.length)
+    }
+    expect(lines).toEqual(told)
+    expect(pollAll).not.toHaveBeenCalled()
+  })
+
+  it.each([['win32', true], ['darwin', false], ['linux', false]] as const)('follows by size by default on %s: %s', async (platform, follows) => {
+    const given = Object.getOwnPropertyDescriptor(process, 'platform')!
+    let made: ReturnType<typeof quiet> | undefined
+    Object.defineProperty(process, 'platform', { ...given, value: platform })
+    try {
+      // Only the default is asked of the platform, as the watcher is made.
+      made = quiet(1, { followBySize: undefined })
+      await made
+    } finally { Object.defineProperty(process, 'platform', given) }
+    const { asked, watcher, add } = await made
+    watcher.start()
+    await add()
+    const looks = asked.length
+    await vi.advanceTimersByTimeAsync(3 * FOLLOW_QUIET_MS)
+    expect(asked.length - looks, 'looks by size').toBe(follows ? 3 : 0)
+  })
+
+  describe('its bounds', () => {
+    it('looks at no more than its batch a tick, the longest due first', async () => {
+      const { paths, asked, watcher, add, grow } = await quiet(100)
+      watcher.start()
+      await add()
+      // Each grows at each look, so each is due at every tick.
+      grow()
+      const from = asked.length
+      const perTick: number[] = []
+      for (let tick = 0; tick < 8; tick++) {
+        const before = asked.length
+        await vi.advanceTimersByTimeAsync(FOLLOW_TICK_MS)
+        perTick.push(asked.length - before)
+      }
+      // Quiet for its first second, then a full batch at every tick.
+      expect(perTick).toEqual([0, 0, 0, 64, 64, 64, 64, 64])
+      // The 36 the first batch left are the first of the next.
+      const second = asked.slice(from + 64, from + 128).map(({ path }) => path)
+      expect(new Set([...asked.slice(from, from + 64).map(({ path }) => path), ...second.slice(0, 36)])).toEqual(new Set(paths))
+    })
+
+    it('past its batch, a full batch a tick still, when each look answers a moment after its tick', async () => {
+      // A look on disk answers a moment after the tick that asked it, so one being written was next due a moment after the
+      // next tick, and past the batch that tick left it to the one after: 65 being written were each looked at every
+      // 500 ms, not every 250.
+      const { asked, watcher, add, grow, slow } = await quiet(FOLLOW_BATCH + 1)
+      watcher.start()
+      await add()
+      grow()
+      slow()
+      await vi.advanceTimersByTimeAsync(2 * FOLLOW_QUIET_MS)
+      const from = asked.length
+      await vi.advanceTimersByTimeAsync(8 * FOLLOW_TICK_MS)
+      expect(asked.length - from).toBe(8 * FOLLOW_BATCH)
+    })
+
+    it('one timer follows them all', async () => {
+      const { watcher, add } = await quiet(100)
+      watcher.start()
+      await add()
+      await vi.advanceTimersByTimeAsync(3 * FOLLOW_QUIET_MS)
+      expect(vi.getTimerCount()).toBe(1)
+    })
+
+    it('wakes only when a look is due: once a quiet interval while every transcript is quiet', async () => {
+      // Idle daemon work is a hot path: a tick that finds nothing due is a wakeup for nothing, on a battery all day.
+      const { watcher, add } = await quiet(3)
+      watcher.start()
+      const from = Date.now()
+      await add()
+      const wakes: number[] = []
+      while (Date.now() - from < 5 * FOLLOW_QUIET_MS) {
+        await vi.advanceTimersToNextTimerAsync()
+        wakes.push(Date.now() - from)
+      }
+      expect(wakes).toEqual([1, 2, 3, 4, 5].map((n) => n * FOLLOW_QUIET_MS))
+    })
+
+    it('quiet transcripts added a moment apart share one wakeup a quiet interval', async () => {
+      // A tick looks at what would be due before the next could come: one followed 100 ms after another is not left to a
+      // tick of its own (20 quiet files: 146 wakeups a minute, not 60, macOS bench, 2026-12-24).
+      const { paths, asked, watcher } = await quiet(2)
+      watcher.start()
+      const from = Date.now()
+      await watcher.addSession({ sessionId: 's0', engine: 'codex', transcriptPath: paths[0] })
+      await vi.advanceTimersByTimeAsync(100)
+      await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: paths[1] })
+      const looked = asked.length
+      const wakes: number[] = []
+      while (Date.now() - from < 5 * FOLLOW_QUIET_MS) {
+        await vi.advanceTimersToNextTimerAsync()
+        wakes.push(Date.now() - from)
+      }
+      expect(wakes).toEqual([1, 2, 3, 4, 5].map((n) => n * FOLLOW_QUIET_MS))
+      expect(asked.length - looked, 'each looked at once a wakeup').toBe(10)
+    })
+
+    it('past its batch, a tick looks at none before its time, which would take the place of one due', async () => {
+      // 200 quiet files were each looked at about every 860 ms, not every second, as each tick filled its batch with those
+      // due in the next 250 ms (macOS bench, 2026-12-24).
+      // Its tick armed half a millisecond into one comes a moment early, as in the case below: those due then are still due.
+      const { paths, asked, watcher } = await quiet(100)
+      const from = performance.now()
+      for (const [i, transcriptPath] of paths.entries()) {
+        if (i === 50) await vi.advanceTimersByTimeAsync(100)
+        await watcher.addSession({ sessionId: `s${i}`, engine: 'codex', transcriptPath })
+      }
+      const looked = asked.length
+      vi.advanceTimersByTime(0.5)
+      watcher.start()
+      await vi.advanceTimersToNextTimerAsync()
+      expect(performance.now() - from).toBe(FOLLOW_QUIET_MS - 0.5)
+      expect(asked.slice(looked).map(({ path }) => paths.indexOf(path)).sort((a, b) => a - b), 'those due').toEqual([...Array(50).keys()])
+    })
+
+    it('a tick its timer brings a moment early looks at what is due then', async () => {
+      // Node counts a timer in whole milliseconds from a start it truncates, so a tick may come up to one early (1 of 6 did,
+      // macOS bench, 2026-12-24). The fake clock truncates a delay as well: armed half a millisecond into one, it comes so.
+      const { asked, watcher, add } = await quiet(1)
+      await add()
+      const looked = asked.length
+      vi.advanceTimersByTime(0.5)
+      watcher.start()
+      await vi.advanceTimersByTimeAsync(FOLLOW_QUIET_MS - 0.5)
+      expect(asked.length - looked, 'looked at when due').toBe(1)
+    })
+
+    it('a wall clock moved back holds up no look', async () => {
+      // A virtual machine resumed, or an NTP correction, moves it back (e2e/clockjump.e2e.ts): its turns are still heard.
+      const { asked, watcher, add } = await quiet(1)
+      watcher.start()
+      await add()
+      await vi.advanceTimersByTimeAsync(FOLLOW_QUIET_MS)
+      const from = asked.length
+      vi.setSystemTime(Date.now() - 60 * 60_000)
+      await vi.advanceTimersByTimeAsync(3 * FOLLOW_QUIET_MS)
+      expect(asked.length - from).toBe(3)
+    })
+
+    it('a look that has not answered holds up no other transcript, and is not asked again while it is out', async () => {
+      // A slow disk or a network folder: its stat may take seconds, and the others' turns go on meanwhile.
+      const { paths: [slow, other], asked, watcher, add, holdLooks } = await quiet(2)
+      watcher.start()
+      await add()
+      const from = asked.length
+      const looksAt = (path: string) => asked.slice(from).filter((look) => look.path === path).length
+      const release = holdLooks(slow)
+      await vi.advanceTimersByTimeAsync(5 * FOLLOW_QUIET_MS)
+      expect([looksAt(slow), looksAt(other)], 'while one look is out').toEqual([1, 5])
+      release()
+      await vi.advanceTimersByTimeAsync(FOLLOW_QUIET_MS)
+      expect([looksAt(slow), looksAt(other)], 'once it answered').toEqual([2, 6])
+    })
+
+    it('looks at nothing and keeps no timer before its start, with nothing followed, after the last goes, and after its stop', async () => {
+      const { paths, asked, watcher, add } = await quiet(2)
+      const looksAt = (path: string) => asked.filter((look) => look.path === path).length
+      await add()
+      await vi.advanceTimersByTimeAsync(3 * FOLLOW_QUIET_MS)
+      expect({ looks: asked.length, timers: vi.getTimerCount() }, 'before its start').toEqual({ looks: 2, timers: 0 })
+      for (const [i] of paths.entries()) await watcher.removeSession(`s${i}`)
+      watcher.start()
+      await vi.advanceTimersByTimeAsync(3 * FOLLOW_QUIET_MS)
+      expect({ looks: asked.length, timers: vi.getTimerCount() }, 'nothing followed').toEqual({ looks: 2, timers: 0 })
+
+      await add()
+      await vi.advanceTimersByTimeAsync(FOLLOW_QUIET_MS)
+      expect(paths.map(looksAt), 'each looked at once since its add').toEqual([3, 3])
+      await watcher.removeSession('s0')
+      await vi.advanceTimersByTimeAsync(FOLLOW_QUIET_MS)
+      expect(paths.map(looksAt), 'the one left looked at').toEqual([3, 4])
+      await watcher.removeSession('s1')
+      let looked = asked.length
+      await vi.advanceTimersByTimeAsync(3 * FOLLOW_QUIET_MS)
+      expect({ looks: asked.length - looked, timers: vi.getTimerCount() }, 'after the last goes').toEqual({ looks: 0, timers: 0 })
+
+      await add()
+      await vi.advanceTimersByTimeAsync(FOLLOW_QUIET_MS)
+      expect(asked.length - looked, 'followed again').toBe(4)
+      await watcher.stop()
+      looked = asked.length
+      await vi.advanceTimersByTimeAsync(3 * FOLLOW_QUIET_MS)
+      expect({ looks: asked.length - looked, timers: vi.getTimerCount() }, 'after its stop').toEqual({ looks: 0, timers: 0 })
+    })
+
+    it('looks at a transcript at every tick for its hot spell after a change, then once in its quiet interval', async () => {
+      const { paths: [path], looks, asked, watcher, add } = await quiet(1)
+      watcher.start()
+      const from = Date.now()
+      await add()
+      await vi.advanceTimersByTimeAsync(1_500)
+      looks.set(path, grown(looks.get(path)!))
+      await vi.advanceTimersByTimeAsync(12_500)
+      const at = asked.slice(1).map((look) => look.at - from)
+      expect(at.slice(1).map((time, i) => time - at[i])).toEqual([1_000, ...Array(40).fill(250), 1_000, 1_000])
+      expect(at[0]).toBe(1_000)
+    })
+
+    it('a quiet transcript is looked at, never opened, and a Cursor one is read whole once at each change, by whichever read comes first', async () => {
+      const opened: string[] = []
+      const openFile = async (path: string) => { opened.push(path); return openTranscript(path) }
+      const { paths: [codex, cursor], looks, asked, watcher } = await quiet(2, { openFile })
+      const lines: string[] = []
+      watcher.on('line', (event: LineEvent) => lines.push(event.text))
+      watcher.start()
+      await watcher.addSession({ sessionId: 'x', engine: 'codex', transcriptPath: codex })
+      // Its add reads a Cursor transcript whole, once.
+      await watcher.addSession({ sessionId: 'c', engine: 'cursor', transcriptPath: cursor })
+      expect(opened).toEqual([cursor])
+      await vi.advanceTimersByTimeAsync(3 * FOLLOW_QUIET_MS)
+      expect(asked.filter((look) => look.path === codex), 'looks at the quiet one').toHaveLength(4)
+      expect(opened).toEqual([cursor])
+
+      for (const change of [1, 2]) {
+        await appendFile(cursor, `{"c":${change}}\n`)
+        looks.set(cursor, await stat(cursor, { bigint: true }))
+        await vi.advanceTimersByTimeAsync(FOLLOW_QUIET_MS)
+        await vi.waitFor(() => expect(lines).toHaveLength(change))
+        await vi.advanceTimersByTimeAsync(3 * FOLLOW_QUIET_MS)
+        expect(opened, `after change ${change}`).toEqual([cursor, ...Array(change).fill(cursor)])
+      }
+
+      // Read by a drain before its look: the look finds what that read took, and reads nothing.
+      await appendFile(cursor, '{"c":3}\n')
+      looks.set(cursor, await stat(cursor, { bigint: true }))
+      await watcher.pollSession('c')
+      const drained = asked.length
+      await vi.advanceTimersByTimeAsync(3 * FOLLOW_QUIET_MS)
+      expect(asked.length - drained, 'looked at since').toBeGreaterThan(0)
+      expect(opened, 'after a drain').toHaveLength(4)
+
+      // Its watch heard it, and the read it asked for is due as the look comes: the look leaves the change to that read.
+      await appendFile(cursor, '{"c":4}\n')
+      looks.set(cursor, await stat(cursor, { bigint: true }))
+      const last = asked.filter((look) => look.path === cursor).at(-1)!.at
+      await vi.advanceTimersByTimeAsync(last + FOLLOW_TICK_MS - 10 - Date.now())
+      internals(watcher).watcher!.emit('change', cursor)
+      await vi.advanceTimersByTimeAsync(FOLLOW_TICK_MS)
+      await vi.waitFor(() => expect(lines).toHaveLength(4))
+      await vi.advanceTimersByTimeAsync(3 * FOLLOW_QUIET_MS)
+      expect(asked.filter((look) => look.path === cursor).at(-1)!.at - last, 'looked at since').toBeGreaterThan(FOLLOW_TICK_MS)
+      expect(opened, 'after its watch\'s read').toHaveLength(5)
+      expect(lines).toEqual(['{"c":1}', '{"c":2}', '{"c":3}', '{"c":4}'])
+      expect(opened.includes(codex)).toBe(false)
+    })
+  })
+
+  it.skipIf(win)('a transcript gone, or no longer a regular file, is looked at in silence: nothing said refused, nothing read', async () => {
+    const { statFile, looked } = gated()
+    const { dir, transcriptPath: gone, watcher, lines, history } = await followed({ statFile })
+    const fifo = join(dir, 'fifo.jsonl')
+    await writeFile(fifo, '{"n":0}\n')
+    await tail(watcher, 'p', 'codex', fifo)
+    const refused = vi.fn()
+    watcher.on('refused', refused)
+    await rm(gone)
+    notAFile(fifo)
+    const from = looked.length
+    const looksAt = (path: string) => looked.slice(from).filter((at) => at === path).length
+    await until('two looks at each', () => looksAt(gone) >= 2 && looksAt(fifo) >= 2)
+    expect({ refused: refused.mock.calls, lines, history }).toEqual({ refused: [], lines: [], history: [] })
+  })
+
+  it('a held tail is looked at but not read, and its release delivers every line once', async () => {
+    const { statFile, looked } = gated()
+    const { transcriptPath, watcher, lines, write } = await followed({ statFile })
+    const hold = (await watcher.hold(SID, transcriptPath))!
+    await write('{"n":1}\n{"n":2}\n')
+    const from = looked.length
+    await until('two looks while held', () => looked.length - from >= 2)
+    expect(lines).toEqual([])
+    hold.release()
+    await until('the lines', () => lines.length === 2)
+    await watcher.pollAll()
+    expect(lines).toEqual(['{"n":1}', '{"n":2}'])
+  })
+
+  it.each(['removed', 'stopped'] as const)('a transcript %s while its look waits is not read, and no timer is left', async (end) => {
+    const opened: string[] = []
+    const openFile = async (path: string) => { opened.push(path); return openTranscript(path) }
+    const { paths: [path], looks, asked, watcher, add, holdLooks } = await quiet(1, { openFile })
+    const lines: string[] = []
+    watcher.on('line', (event: LineEvent) => lines.push(event.text))
+    watcher.start()
+    await add()
+    const release = holdLooks()
+    await appendFile(path, '{"n":1}\n')
+    looks.set(path, await stat(path, { bigint: true }))
+    await vi.advanceTimersByTimeAsync(FOLLOW_QUIET_MS)
+    expect(asked, 'the add\'s look, and one that waits').toHaveLength(2)
+    if (end === 'removed') await watcher.removeSession('s0')
+    else await watcher.stop()
+    release()
+    await vi.advanceTimersByTimeAsync(3 * FOLLOW_QUIET_MS)
+    expect({ looks: asked.length, opened, lines, timers: vi.getTimerCount() }).toEqual({ looks: 2, opened: [], lines: [], timers: 0 })
+  })
+
+  it.each([['look', 'EBUSY', 'codex'], ['read', 'EPERM', 'codex'], ['look', 'ENOENT', 'codex'], ['read', 'ENOENT', 'codex'],
+    ['read', 'EBUSY', 'cursor']] as const)('a %s that fails with %s for a moment is tried again at the next look, and the %s tail goes on', async (where, code, engine) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => error.mockRestore())
+    let failing = 0
+    let failed = 0
+    const fails = (at: typeof where): void => {
+      if (where !== at || failing === 0) return
+      failing--
+      failed++
+      throw failure(code)
+    }
+    const { watcher, lines, write } = await followed({
+      statFile: async (path) => { fails('look'); return realStat(path) },
+      openFile: async (path) => { fails('read'); return openTranscript(path) },
+    }, engine)
+    failing = 2
+    await write('{"n":1}\n')
+    await until('the line', () => lines.length === 1)
+    expect(failed).toBe(2)
+    await write('{"n":2}\n')
+    await until('the next line', () => lines.length === 2)
+    await watcher.pollAll()
+    expect(lines).toEqual(['{"n":1}', '{"n":2}'])
+    // A failed look is silent; a failed read is said as it is today, at each read (a Cursor one is not).
+    expect(error.mock.calls).toEqual(where === 'read' && engine === 'codex' ? Array(2).fill([`[watcher] read failed · ${code}`]) : [])
+  })
+
+  it('a read whose own look finds the transcript gone for a moment is read again at the next look, which saw no change', async () => {
+    const { paths: [path], looks, watcher, add } = await quiet(1)
+    const lines: string[] = []
+    watcher.on('line', (event: LineEvent) => lines.push(event.text))
+    watcher.start()
+    await add()
+    // The follow's look sees it grow; the read that follows finds it gone.
+    await rm(path)
+    looks.set(path, grown(looks.get(path)!))
+    await vi.advanceTimersByTimeAsync(FOLLOW_QUIET_MS)
+    await vi.waitFor(() => expect(internals(watcher).files.get(path)?.reading).toBe(false))
+    await writeFile(path, '{"n":0}\n{"n":1}\n')
+    await vi.advanceTimersByTimeAsync(FOLLOW_TICK_MS)
+    await vi.waitFor(() => expect(lines).toEqual(['{"n":1}']))
+  })
+
+  it('a read that keeps failing is tried again through its hot spell only, then waits for the next change', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => error.mockRestore())
+    let opens = 0
+    let refuse = true
+    const openFile = async (path: string) => {
+      opens++
+      if (refuse) throw failure('EACCES')
+      return openTranscript(path)
+    }
+    const { paths: [path], looks, watcher, add } = await quiet(1, { openFile })
+    const lines: string[] = []
+    watcher.on('line', (event: LineEvent) => lines.push(event.text))
+    // Tick by tick, each read's own look (on disk) done before the next tick. Waited for in real time: vi.waitFor moves
+    // the fake clock as it waits, which on a loaded machine brought the next look while that read was still out, and the
+    // look left the change to it (39 tries of 40, 2 runs of 6).
+    const ticks = async (ms: number) => {
+      for (let at = 0; at < ms; at += FOLLOW_TICK_MS) {
+        await vi.advanceTimersByTimeAsync(FOLLOW_TICK_MS)
+        for (let waited = 0; internals(watcher).files.get(path)?.reading; waited += 5) {
+          if (waited > 10_000) throw new Error('timed out waiting for the read')
+          await new Promise((resolve) => realTimeout(resolve, 5))
+        }
+      }
+    }
+    const change = async (line: string) => {
+      await appendFile(path, `${line}\n`)
+      looks.set(path, await stat(path, { bigint: true }))
+    }
+    watcher.start()
+    await add()
+    await change('{"n":1}')
+    // Seen at the first look, then tried at every tick of its hot spell.
+    await ticks(FOLLOW_QUIET_MS + FOLLOW_HOT_MS)
+    expect(opens, 'tried while hot').toBe(FOLLOW_HOT_MS / FOLLOW_TICK_MS)
+    // Quiet now: not opened again, nor said again.
+    await ticks(5 * FOLLOW_QUIET_MS)
+    expect(opens, 'opened while quiet').toBe(FOLLOW_HOT_MS / FOLLOW_TICK_MS)
+    expect(error).toHaveBeenCalledTimes(opens)
+    // The next change is read, the one before with it.
+    refuse = false
+    await change('{"n":2}')
+    await vi.advanceTimersByTimeAsync(FOLLOW_QUIET_MS)
+    await vi.waitFor(() => expect(lines).toEqual(['{"n":1}', '{"n":2}']))
+  })
+
+  it('a new file put at its path is read from there, and followed on', async () => {
+    const { transcriptPath, writer, watcher, lines, history, write } = await followed()
+    await write('{"n":1}\n')
+    await until('the line', () => lines.length === 1)
+    // Its writer gone, a new one makes a file shorter than what was read, holds it open, and puts it at the path.
+    await writer.close()
+    const next = await open(`${transcriptPath}.new`, 'a')
+    ends.push(() => next.close())
+    await next.appendFile('{"r":1}\n')
+    await rename(`${transcriptPath}.new`, transcriptPath)
+    await until('the new file', () => history.length === 1)
+    await next.appendFile('{"r":2}\n')
+    await until('the new file\'s next line', () => lines.length === 2)
+    await watcher.pollAll()
+    expect({ lines, history }).toEqual({ lines: ['{"n":1}', '{"r":2}'], history: ['{"r":1}'] })
+  })
+
+  it('a transcript cut and written shorter is read once from its first byte, as history, and followed on', async () => {
+    const { statFile, close } = gated()
+    const { writer, watcher, lines, history, write } = await followed({ statFile })
+    await write('{"n":1}\n{"n":2}\n')
+    await until('the lines', () => lines.length === 2)
+    // Between two looks: cut, and written again shorter than what the tail had read.
+    let looks = await close()
+    await writer.truncate(0)
+    await write('{"r":1}\n')
+    looks()
+    await until('the rewrite', () => history.length === 1)
+    await write('{"r":2}\n')
+    await until('the line after it', () => lines.length === 3)
+    await watcher.pollAll()
+    expect({ lines, history }).toEqual({ lines: ['{"n":1}', '{"n":2}', '{"r":2}'], history: ['{"r":1}'] })
+
+    // Rewritten in place by a producer that moves the tail to its new length (setTail, the Codex resume repair):
+    // nothing is read again, and the next line is read once.
+    looks = await close()
+    await writer.truncate(0)
+    await write('{"r":1}\n')
+    watcher.setTail(SID, Buffer.byteLength('{"r":1}\n'))
+    looks()
+    await write('{"r":3}\n')
+    await until('the line after the repair', () => lines.length === 4)
+    await watcher.pollAll()
+    expect({ lines, history }).toEqual({ lines: ['{"n":1}', '{"n":2}', '{"r":2}', '{"r":3}'], history: ['{"r":1}'] })
   })
 })

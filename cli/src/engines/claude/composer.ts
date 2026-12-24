@@ -52,8 +52,9 @@ export function composerState(capture: string): ComposerState {
   return claudePopupOpen(box.draft, lines.slice(box.bottom + 1)) ? 'popup' : 'ready'
 }
 
-/** The rows of the prompt box, as many as it shows; null with no box on screen. */
-export function composerRows(capture: string): string[] | null {
-  return composerBox(screenLines(capture).lines)?.draft ?? null
+/** The rows of the prompt box, as many as it shows, none under them its own: its bottom rule ends it. Null with no box on screen. */
+export function composerRows(capture: string): { rows: string[]; under: string[] } | null {
+  const box = composerBox(screenLines(capture).lines)
+  return box && { rows: box.draft, under: [] }
 }
 

@@ -66,7 +66,7 @@ describe('what became of a message, told to the app that sent it', () => {
     c.send('message', { agentId: agent.id, content, messageId: refused })
     const outcome = await c.waitFor(outcomeOf(refused), 30_000, 'its outcome')
     expect(outcome.agentId).toBe(agent.id)
-    expect(outcome.payload).toEqual({ messageId: refused, state: 'refused', message: ASKING })
+    expect(outcome.payload).toEqual({ messageId: refused, state: 'refused', message: ASKING, question: { id: payloadOf(question).requestId } })
     // An older app hears it as before.
     expect(payloadOf(await c.waitFor(of('error', agent.id), 30_000, 'the error', from)).message).toBe(ASKING)
     expect(await d.capture(agent.tmuxPane)).not.toContain(content)
@@ -117,11 +117,11 @@ describe('what became of a message, told to the app that sent it', () => {
     await mobile.open(30_000)
     const asked = mobile.next(of('commander_question', agent.id), 45_000, 'commander_question')
     expect(mobile.send('message', { agentId: agent.id, content: '!permit printf hi' })).toBe(true)
-    await asked
+    const { requestId } = payloadOf(await asked)
     const messageId = randomUUID()
     expect(mobile.send('message', { agentId: agent.id, content: 'what will that command do?', messageId })).toBe(true)
     await mobile.waitFor(outcomeOf(messageId), 30_000, 'its outcome')
-    expect(outcomes(mobile, messageId)).toEqual([{ messageId, state: 'refused', message: ASKING }])
+    expect(outcomes(mobile, messageId)).toEqual([{ messageId, state: 'refused', message: ASKING, question: { id: requestId } }])
 
     // On the wire: the outcome is ciphertext. The `error` older apps hear carries the same words in the clear, as before.
     const relayed = backend.webReceived.get(mobile.connId!) ?? []
