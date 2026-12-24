@@ -3672,9 +3672,8 @@ class AppNotifier extends ChangeNotifier {
   @visibleForTesting
   static const staleProbesBeforeRedial = 2;
 
-  /// The clock the agent list's tick, the silence watch and [sentMessages] read: a field only so a
-  /// test under a fake clock moves it.
-  @visibleForTesting
+  /// The clock the agent list's tick, the silence watch, [sentMessages] and an agent page's Interrupt read: a field
+  /// only so a test under a fake clock moves it.
   DateTime Function() syncClock = DateTime.now;
 
   /// Per machine, the silence watch's look ([_checkSilence]), on its agent-list timer's lifetime.
@@ -12660,10 +12659,17 @@ class AppNotifier extends ChangeNotifier {
         }
         return;
       // Idle is said of a turn that is over, never of one that waits on the person, which reads as unknown
-      // (cli/src/lib/turnActivity.ts). The lists go by the heartbeats alone.
+      // (cli/src/lib/turnActivity.ts). A turn cancelled through Harness ends with this word alone, and any other may
+      // be told it again after its end: nothing to redraw then.
       case 'agent_activity':
         if (payload case {'activity': {'state': 'idle'}}) {
+          final agentId = _eventAgentId(machine, event, payload);
+          final worked = machine.processingAgentIds.contains(agentId);
+          if (worked) {
+            _cancelTurnActivity(machineId, agentId!, keepDialog: true);
+          }
           _ingestPreview(machine, event, type, payload);
+          if (worked) break;
         }
         return;
       // ⚠️ Everything else changed nothing here, so it must not redraw. The machine streams every

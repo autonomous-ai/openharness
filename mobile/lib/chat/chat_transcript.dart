@@ -286,6 +286,12 @@ class ChatConversation extends ChangeNotifier {
       // Cancelled through Harness, a turn ends with this word alone (cli/src/core/turns/cancel.ts). Its time is kept for
       // a `turn_ended` that comes right after it.
       _heardWorking = false;
+      if (_held case final held?) {
+        held.add((type, payload));
+      } else if (_running.isNotEmpty) {
+        _apply(type, payload, live: true);
+        _changed();
+      }
       workingChanged();
       return;
     }
@@ -337,6 +343,7 @@ class ChatConversation extends ChangeNotifier {
     'user_message',
     'text_delta',
     'turn_ended',
+    'agent_activity',
   };
 
   /// The tools at the end of the conversation that it has not gone on past, newest first.

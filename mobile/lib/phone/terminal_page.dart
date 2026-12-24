@@ -2362,12 +2362,6 @@ class _TerminalPageState extends State<TerminalPage>
     return true;
   }
 
-  /// Stop from Chat UI: Esc, as in the agent's own terminal.
-  Future<void> _stopChat() async {
-    final session = await _sessionForInput(why: 'chat');
-    session?.terminal.keyInput(TerminalKey.escape);
-  }
-
   Future<TerminalSession?> _sessionForInput({String why = 'voice'}) async {
     TerminalSession? current() =>
         widget.notifier.paneOfAgent(widget.machineId, widget.agentId)?.session;
@@ -4157,7 +4151,7 @@ class _TerminalPageState extends State<TerminalPage>
                                   // A terminal another app holds is taken back by the send
                                   // itself ([_sendChat]), as a tap on it would be.
                                   onSend: _sendChat,
-                                  onStop: () => unawaited(_stopChat()),
+                                  onStop: () => unawaited(_interrupt()),
                                   onAttach: session != null && !blocked
                                       ? () => _attachToChat(session, machine)
                                       : null,
@@ -5231,20 +5225,23 @@ class _TerminalPageState extends State<TerminalPage>
     );
   }
 
-  /// The sheet's Interrupt: Esc, on a terminal taken back first when another client holds it.
+  /// The sheet's Interrupt and the chat's Stop: Esc, on a terminal taken back first when another client holds it.
   ///
   /// ⚠️ **Offered while the terminal is only watched, so it takes it.** The row shows whenever the
   /// agent works, and a terminal held by the computer drops a key the phone sends — so Interrupt,
   /// wanted most when something has to stop now, used to do nothing there and say nothing.
+  ///
+  /// ⚠️ **One pressed again within a second of the last Esc, or while the first waits for the terminal, sends none.** On
+  /// Claude Code's empty prompt, Esc twice at most 0.75 s apart opens the rewind to an earlier message, which the chat
+  /// does not show. After that second it sends its own, which closes a rewind that stands.
   Future<void> _interrupt() async {
-    final held = widget.notifier
-        .paneOfAgent(widget.machineId, widget.agentId)
-        ?.session;
-    if (held != null && held.acceptsInput) {
-      held.terminal.keyInput(TerminalKey.escape);
+    final last = _interruptedAt;
+    if (_interruptWaiting ||
+        last != null &&
+            widget.notifier.syncClock().difference(last).abs() <
+                const Duration(seconds: 1)) {
       return;
     }
-    if (_interruptWaiting) return;
     _interruptWaiting = true;
     try {
       final session = await _sessionForInput(why: 'interrupt');
@@ -5253,16 +5250,15 @@ class _TerminalPageState extends State<TerminalPage>
         _flash('✗ not sent', error: true);
         return;
       }
+      _interruptedAt = widget.notifier.syncClock();
       session.terminal.keyInput(TerminalKey.escape);
     } finally {
       _interruptWaiting = false;
     }
   }
 
-  /// Set while an Interrupt waits for the terminal to come back, so a second one pressed in that
-  /// wait — the sheet opened again because nothing seemed to happen — adds no second Esc once it
-  /// has: on Claude Code's empty prompt, Esc twice opens the rewind to an earlier message.
   bool _interruptWaiting = false;
+  DateTime? _interruptedAt;
 
   /// Restarting is a round trip that can fail, and the phone has no status rail to fail into — so
   /// the answer lands as a snackbar, which is the one surface a pushed page here always has.
