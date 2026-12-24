@@ -88,7 +88,8 @@
 // `!queued` (Codex) queues a question under its working line as
 // 0.175.0 does (`request_user_input_async`, #5520) and works on until the test writes `queued.release`, `!queued two` two
 // in one call (see `QUEUED`), `!spawn [name,name] [helper|resume|workflow|handback|killed]` (Claude Code) starts background subagents that run past their
-// lead's Stop, each until the test writes its `<name>.release` (see the directive), and `!spawn [name]` (Codex) one that ends in its lead's turn;
+// lead's Stop, each until the test writes its `<name>.release` (see the directive), `!spawn <name> asks <command>` (Claude Code)
+// one that asks in its lead's pane to run that command each time the test writes its `<name>.ask`, and `!spawn [name]` (Codex) one that ends in its lead's turn;
 // `model=<model>`, and in Codex `effort=<effort>`, after the name is what it is asked to run, `!exit` ends the process. A task `harness new` started it with is read for its directive below the line
 // it puts before the task (`[from …, the harness that started you. …]`), as an agent acts on its task, not on that line.
 // Everything else is echoed as the answer. Codex's `/model` is not a prompt: it opens 0.160's model
@@ -1714,16 +1715,17 @@ export async function run(engine, config = {}, { native = false } = {}) {
    * (src/engines/claude/__fixtures__/permission-ordinary-2.1.357-80x24.txt, permission-long-, permission-rows-): its frame
    * across the pane, the heading, the model's words, the command between two dashed rules (one row behind a space, or
    * every row behind a `│ ` gutter when it has more than one, its text a cell short of the frame), the question and its
-   * rows. Not as a real one draws it, the reader offers no yes from afar (#6063).
+   * rows. Not as a real one draws it, the reader offers no yes from afar (#6063). A subagent's, drawn in its lead's pane,
+   * says whose it is in its heading, and how to stop it in its footer (2.1.358, permission-subagent-long-2.1.358-100x40.txt).
    */
-  const claudePermit = (command, cursor) => {
+  const claudePermit = (command, cursor, agentType) => {
     const wide = columns(), dashed = '╌'.repeat(wide)
     const one = !command.includes('\n') && command.length + 1 <= wide - 1
     const box = one ? [` ${command}`] : command.split('\n').flatMap((line) => boxRows(line, wide - 4)).map((row) => ` │ ${row}`)
-    return ['─'.repeat(wide), ' Bash command', ' Run shell command', dashed, ...box, dashed, ' Do you want to proceed?',
+    return ['─'.repeat(wide), ` Bash command${agentType ? ` · from the ${agentType} agent` : ''}`, ' Run shell command', dashed, ...box, dashed, ' Do you want to proceed?',
       ...['Yes', 'Yes, and switch to auto mode · auto mode handles these prompts for you', 'No']
         .map((label, i) => `${cursor === i ? ' ❯ ' : '   '}${i + 1}. ${label}`),
-      '', ' tab to amend · esc to cancel']
+      '', ` tab to amend · ${agentType ? 'ctrl+x ctrl+k twice to stop background agents · ' : ''}esc to cancel`]
   }
   /**
    * A command's approval as Codex 0.180.0 draws it, at the pane's width
@@ -1763,7 +1765,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     // A permission prompt, as the CLIs draw one (__fixtures__/permission-claude.txt, permission-codex.txt).
     const command = dialog.command
     const lines = dialog.kind === 'permit' ? (engine === 'claude'
-      ? claudePermit(command, dialog.cursor)
+      ? claudePermit(command, dialog.cursor, dialog.by?.agent_type)
       : codexPermit(command, dialog.cursor))
       // `!elicit` (Claude Code): an MCP server's request for input. Not recorded from a real Claude Code: drawn in the
       // shape of its other dialogs, with rows the question watcher has no name for.
@@ -2297,11 +2299,12 @@ export async function run(engine, config = {}, { native = false } = {}) {
   const permitInput = (command) => engine === 'claude'
     ? { tool_name: 'Bash', tool_input: { command }, permission_suggestions: [] }
     : { turn_id: open, tool_name: 'exec_command', tool_input: { cmd: command } }
-  const permitDialog = (command, resolve, noticeMs) => {
-    noticeDialog({ kind: 'permit', command, resolve }, { message: 'Claude needs your permission to use Bash', notification_type: 'permission_prompt' }, noticeMs)
+  /** [by]: the subagent that asks (`subagentInput`), in its lead's pane; the lead itself when absent. */
+  const permitDialog = (command, resolve, noticeMs, by) => {
+    noticeDialog({ kind: 'permit', command, by, resolve }, { message: 'Claude needs your permission to use Bash', notification_type: 'permission_prompt' }, noticeMs)
     // Claude Code runs its PermissionRequest hooks beside the dialog it has just drawn, not before it, in the lead's
-    // own session (2.1.209 and 2.1.326, facts-claude §2).
-    if (engine === 'claude') void runHooks('PermissionRequest', permitInput(command))
+    // own session (2.1.209 and 2.1.326, facts-claude §2), a subagent's with its id and type.
+    if (engine === 'claude') void runHooks('PermissionRequest', { ...by, ...permitInput(command) })
   }
   /**
    * Asks permission to run [command]: Codex first runs its PermissionRequest hooks and waits for them (facts-codex §2),
@@ -3005,8 +3008,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
       // report to the lead as 2.1.357 does: a prompt of its own (its UserPromptSubmit, and a record that opens a turn),
       // answered, with the notice written after that turn's Stop. `killed` has the lead stop it with TaskStop, in the
       // turn that started it, once the release is written: no SubagentStop comes, and its notice (`killed`) is handed
-      // over after that turn's Stop, once the test writes `<name>.notice`.
-      const { name: names, extra, model: askedModel, effort: askedEffort } = spawnOf(directive[2])
+      // over after that turn's Stop, once the test writes `<name>.notice`. `asks <command>` has it ask to run that command
+      // each time the test writes `<name>.ask`: the dialog stands in the lead's pane, while the call and its result are in
+      // the subagent's own transcript alone, so the lead's reads the same however often it asked (#6153).
+      const { name: names, extra, command, model: askedModel, effort: askedEffort } = spawnOf(directive[2])
       const agentOf = () => randomUUID().replaceAll('-', '').slice(0, 17)
       const lead = turn
       const type = extra === 'workflow' ? 'workflow-subagent' : 'general-purpose'
@@ -3062,7 +3067,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
       }
       await finish(`started ${names} in the background`)
       for (const task of spawned) void (async () => {
-        const { name, agentId, taskId, description } = task
+        const { name, agentId, taskId, key, description } = task
         if (extra === 'helper') await runHooks('SubagentStop', subagentInput(agentOf(), { type: '', stop: true }))
         if (extra === 'resume') {
           const resumed = agentOf()
@@ -3070,6 +3075,24 @@ export async function run(engine, config = {}, { native = false } = {}) {
           await runHooks('SubagentStart', subagentInput(resumed))
           await runHooks('SubagentStop', subagentInput(resumed, { stop: true }))
           inBackground.delete(resumed)
+        }
+        if (extra === 'asks') {
+          const records = []
+          const record = (message) => {
+            records.push({ isSidechain: true, agentId, sessionId, cwd, version, timestamp: now(), type: message.role, uuid: randomUUID(), message })
+            keepSubagent(transcript, agentId, records, { agentType: type, description })
+          }
+          record({ role: 'user', content: `Count the files for ${name}.` })
+          const ask = join(config.root, `${name}.ask`)
+          for (;;) {
+            await released(ask, join(config.root, `${name}.release`))
+            if (!existsSync(ask)) break
+            rmSync(ask)
+            const id = `toolu_${key}_${records.length}`
+            record({ role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }], stop_reason: 'tool_use' })
+            const row = await new Promise((resolve) => permitDialog(command, resolve, undefined, subagentInput(agentId, { type })))
+            record({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `${row === 0 || row === 1 ? 'ran' : 'did not run'} ${command}` }] })
+          }
         }
         await released(join(config.root, `${name}.release`))
         await runHooks('SubagentStop', subagentInput(agentId, { type, stop: true }))
@@ -3447,12 +3470,13 @@ const EFFORT_LINES = {
 /** The line `harness new` puts before an agent's task (agentClient/commands.ts `startHeader`). */
 const START_HEADER = /^\[from [^\]\n]*, the harness that started you\. It reads your answer itself\.\]\n\n/
 
-/** What `!spawn` is asked for: the subagent's name, what it is to run where that is said, and the word after the name. */
+/** What `!spawn` is asked for: the subagent's name, what it is to run where that is said, the word after the name, and the
+ *  command after `asks`. */
 function spawnOf(asked) {
   const words = asked.split(/\s+/).filter(Boolean)
   const said = (key) => words.find((word) => word.startsWith(`${key}=`))?.slice(key.length + 1)
-  const [name = 'scout', extra] = words.filter((word) => !word.includes('='))
-  return { name, extra, model: said('model'), effort: said('effort') }
+  const [name = 'scout', extra, ...command] = words.filter((word) => !word.includes('='))
+  return { name, extra, command: command.join(' '), model: said('model'), effort: said('effort') }
 }
 
 /** The options both CLIs read a value after, and Codex's `resume <id>` and `fork <id>`: the word after one is not a
