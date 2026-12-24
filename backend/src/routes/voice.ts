@@ -30,7 +30,8 @@
  * clip is within FALLBACK_MAX_MS and FALLBACK_MAX_BYTES. The daemon's one retry of a heard clip then sends
  * `fallback=1`, and that upload goes to the fallback as it came instead of Deepgram, paid on OpenRouter's key and
  * bounded by the same three checks. Its seconds are kept when the fallback answered, words or none; an answer in a
- * script outside the clip's language is none (#5955). When it failed or timed out, the same upload goes on to Deepgram.
+ * script outside the clip's language is none (#5955). When it failed or timed out, the same upload goes on to Deepgram,
+ * if the client is still connected.
  *
  * A DEEPGRAM FAULT (#6077). When Deepgram gives no answer (refused, a spent balance, timed out, unreachable), the same
  * upload goes to the fallback in the same request, if it takes the clip, this request has not asked it yet and the
@@ -40,7 +41,7 @@
  * WHILE DEEPGRAM IS DOWN (#6077, lib/deepgramSkip.ts). After a timeout, or three other faults in a row, a clip the
  * fallback takes goes there first, and to Deepgram only when the fallback fails, so nobody waits out the same fault
  * again. A minute later one clip at a time tries Deepgram first, until it answers. Every Deepgram call here counts,
- * each for the model it is sent to alone. A client gone by the time the fallback fails is not sent on to Deepgram.
+ * each for the model it is sent to alone.
  *
  * WHAT IT COUNTS. Each transcribed clip adds to the day's voice totals (lib/voiceUsage.ts), the dial's apart: the
  * devices' upload alone sends DIAL_VOICE_SURFACE_HEADER. Counts only, under the account's sharing choice.
@@ -256,11 +257,10 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
       // An answer in another script is none, and stands: Deepgram is not asked after it.
       let transcript: string | undefined
       if (viaFallback) transcript = await askFallback()
-      else if (place === 'skip') {
-        // Deepgram's time is kept back, should the fallback fail.
-        transcript = await askFallback({ cause: 'skip', capMs: DEEPGRAM_FIRST_BUDGET_MS - DEEPGRAM_FIRST_MS })
-        if (transcript === undefined && clientGone('deepgram', 'skip')) throw new Error('client gone')
-      }
+      // Deepgram's time is kept back, should the fallback fail.
+      else if (place === 'skip') transcript = await askFallback({ cause: 'skip', capMs: DEEPGRAM_FIRST_BUDGET_MS - DEEPGRAM_FIRST_MS })
+      const fallbackFirst = viaFallback ? 'fallback' : place === 'skip' ? 'skip' : undefined
+      if (fallbackFirst && transcript === undefined && clientGone('deepgram', fallbackFirst)) throw new Error('client gone')
       let viaDeepgram = false
       let afterFault = false
       // The fallback down, out of credit, past its deadline or with no memory for it: the upload goes to Deepgram as any
