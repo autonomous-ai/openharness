@@ -190,6 +190,7 @@ export type TerminalLogicalKey =
   | 'ctrl-d'
   | 'ctrl-u'
   | 'ctrl-w'
+  | 'alt-m'
   | 'space'
   | '0'
   | '1'

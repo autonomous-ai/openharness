@@ -2,10 +2,18 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TERMINAL_LEASE_REFUSED } from '../lib/terminalTypes.js'
+import { createInput } from '../core/input.js'
+import { hookContracts } from '../engines/hooks.js'
+import { submissionPolicy } from '../engines/submissionPolicies.js'
+import { PROCESS_ENGINES } from '../engines/types.js'
+import type { RegisteredSession } from '../lib/registry.js'
+import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, terminalEnterWithheld, type SubmitOptions, type TerminalActionResult } from '../lib/terminalTypes.js'
+import { readInlineScreen } from '../testing/inlineScreen.js'
+import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { PaneInbox } from './inbox.js'
 import { ATTEMPT_MS, deliveryKey, FINISHED_KEEP_MS, HOLD_LOG_MS, HOOKLESS_MS, Mailbox, MAX_BACKOFF_MS, PARK_MS, PARKED_MAX_MS, PUMP_MS, TURN_FRESH_MS, type MailboxAgent, type MailboxDeps } from './mailbox.js'
 import { deliveryLine, LIMITS, NOTICE_TEXT, paneNotice, type DeliveryStatus, type Message, type Why } from './model.js'
+import { REPLIED_TAB } from './replyLocal.js'
 import { MessageStore, type LocalDelivery } from './store.js'
 import { LEFT_UNREADABLE } from '../lib/sessionInput.js'
 
@@ -69,6 +77,14 @@ function setup(over: Partial<MailboxDeps> = {}) {
 }
 
 describe('Agent Messages\' mailbox', () => {
+  // The core sends a teammate's words by itself after a Stop, never the person's (lib/sessionInput.ts `teamUnread`).
+  it('types a program\'s reply for the person under an id that says whose words they are', () => {
+    const t = setup()
+    const delivery = t.accept({ ...message(), tabId: REPLIED_TAB })
+    expect(t.delivered.map(([, , id]) => id)).toEqual([`team:reply:${delivery.key}:1`])
+    expect(t.mailbox.canWrite(`team:reply:${delivery.key}:1`)).toBe(true)
+  })
+
   it('types a message at once into an idle agent, taken back from the hook while it is typed', () => {
     const t = setup()
     const delivery = t.accept()
@@ -967,5 +983,297 @@ describe('a held delivery is logged on the computer it waits on (#5747)', () => 
     refuse(t, deliveries[0], 'team_waiting_idle')
     await settled()
     expect(turnClosed).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('an agent whose engine has no messages hook (#6050)', () => {
+  const IN_TURN = { state: 'queued', reason: 'working: arrives when its turn ends', code: 'AGENT_IN_TURN' }
+  const WRITE = { state: 'queued', reason: 'waiting to be written', code: 'PANE_WRITE_WAITING' }
+  const WORKING = { state: 'queued', reason: 'working: arrives at its next tool call', code: 'AGENT_WORKING' }
+  const UNREAD = { state: 'queued', reason: "idle, but its prompt can't be read: arrives when it reads its messages", code: 'PROMPT_UNREAD' }
+  const NOT_READY = { state: 'queued', reason: "idle, but its pane isn't ready: arrives when it next runs", code: 'PANE_NOT_READY' }
+  const at = (engine: string, over: Partial<MailboxDeps> = {}) => {
+    const t = setup(over)
+    t.setAgent({ pane: '%3', session: 's1', available: true, engine })
+    return t
+  }
+  const last = (t: ReturnType<typeof setup>) => { const { state, reason, code } = t.statuses.at(-1)!; return { state, reason, code } }
+  const settled = () => new Promise((done) => setImmediate(done))
+
+  it('at work, its message arrives when its turn ends, however long it waits, and no tool call is ever named', () => {
+    // Eight messages to a working agent read "arrives at its next tool call", which no tool call of its engine's ever took.
+    const t = at('copilot')
+    const delivery = t.accept()
+    t.event(delivery.attempt!.id, 'rejected', 'team_waiting_idle')
+    expect(last(t)).toEqual(IN_TURN)
+    t.tick(HOOKLESS_MS)
+    t.mailbox.pump()
+    expect(last(t)).toEqual(IN_TURN)
+    t.event(delivery.attempt!.id, 'rejected', 'team_waiting_idle')
+    expect(last(t)).toEqual(IN_TURN)
+    // The core holds the next behind the turn, and writes it as the turn ends.
+    t.tick(MAX_BACKOFF_MS)
+    t.mailbox.pump()
+    t.event(delivery.attempt!.id, 'queued')
+    t.tick(PARK_MS)
+    t.mailbox.pump()
+    expect(last(t)).toEqual(IN_TURN)
+    t.event(delivery.attempt!.id, 'started')
+    expect(delivery).toMatchObject({ state: 'delivered', via: 'prompt' })
+    expect(t.statuses.map((s) => s.code)).not.toContain('NO_TOOL_CALL')
+  })
+
+  it('at work, one typed into as it works waits to be written, however long: its turn\'s end is never named', async () => {
+    const t = at('agy', { turnClosed: async () => false })
+    const delivery = t.accept()
+    // Its input box is not on the screen.
+    t.event(delivery.attempt!.id, 'rejected', 'team_waiting_idle')
+    await settled()
+    expect(last(t)).toEqual(WRITE)
+    t.tick(HOOKLESS_MS)
+    t.mailbox.pump()
+    expect(last(t)).toEqual(WRITE)
+    for (const [refusal, code] of [['team_waiting_user', 'PANE_DIALOG'], ['team_waiting_draft', 'PANE_DRAFT']] as const) {
+      t.event(delivery.attempt!.id, 'rejected', refusal)
+      expect(last(t)).toEqual({ state: 'queued', reason: deliveryLine(code), code })
+      t.tick(MAX_BACKOFF_MS)
+      t.mailbox.pump()
+    }
+    // The core holds it behind another message.
+    t.event(delivery.attempt!.id, 'queued')
+    t.tick(PARK_MS)
+    t.mailbox.pump()
+    expect(last(t)).toEqual(WRITE)
+    t.event(delivery.attempt!.id, 'started')
+    expect(delivery).toMatchObject({ state: 'delivered', via: 'prompt' })
+    expect(t.statuses.map((s) => s.code)).not.toContain('AGENT_IN_TURN')
+  })
+
+  it.each(['claude', 'codex'])('%s keeps its words: its next tool call, until none has come for a long while', (engine) => {
+    const t = at(engine)
+    const delivery = t.accept()
+    t.event(delivery.attempt!.id, 'rejected', 'team_waiting_idle')
+    expect(last(t)).toEqual(WORKING)
+    t.tick(HOOKLESS_MS)
+    t.mailbox.pump()
+    expect(last(t)).toEqual({ state: 'queued', reason: HOOKLESS_REASON, code: 'NO_TOOL_CALL' })
+  })
+
+  it('is told by what installs the hook, then by what is typed into at work, for every engine: one that gains either takes its words with it', () => {
+    const installed: Readonly<Record<string, { settings: { inbox?: unknown } }>> = hookContracts
+    for (const engine of PROCESS_ENGINES) {
+      const t = at(engine)
+      t.event(t.accept().attempt!.id, 'rejected', 'team_waiting_idle')
+      expect(last(t), engine).toEqual(installed[engine]?.settings.inbox ? WORKING
+        : submissionPolicy(engine)?.typesWhileBusy ? WRITE : IN_TURN)
+    }
+  })
+
+  it.each(['agy', 'copilot'])('%s, its turn known to be closed: arrives when it reads its messages, however long it waits; the core\'s other reasons stay', async (engine) => {
+    // No run of its own takes it: "arrives when it next runs" is the messages hook's promise.
+    const lines: string[] = []
+    const t = at(engine, { turnClosed: async () => true, log: (line) => { lines.push(line) } })
+    const delivery = t.accept()
+    t.event(delivery.attempt!.id, 'rejected', 'team_waiting_idle')
+    await settled()
+    expect(last(t)).toEqual(UNREAD)
+    expect(lines).toEqual([`[agent-messages] held · PROMPT_UNREAD · engine=${engine}`])
+    t.tick(HOOKLESS_MS)
+    t.mailbox.pump()
+    expect(last(t)).toEqual(UNREAD)
+    t.event(delivery.attempt!.id, 'rejected', 'team_waiting_idle')
+    await settled()
+    expect(last(t)).toEqual(UNREAD)
+    for (const [refusal, code] of [['team_waiting_draft', 'PANE_DRAFT'], ['team_waiting_user', 'PANE_DIALOG']] as const) {
+      t.tick(MAX_BACKOFF_MS)
+      t.mailbox.pump()
+      t.event(delivery.attempt!.id, 'rejected', refusal)
+      expect(last(t)).toEqual({ state: 'queued', reason: deliveryLine(code), code })
+    }
+  })
+
+  it.each(['claude', 'codex'])('%s, its turn known to be closed, keeps its words: arrives when it next runs', async (engine) => {
+    const t = at(engine, { turnClosed: async () => true })
+    t.event(t.accept().attempt!.id, 'rejected', 'team_waiting_idle')
+    await settled()
+    expect(last(t)).toEqual(NOT_READY)
+  })
+
+  it('an agent gone before the core answers has no engine to tell by: its pane is not ready', async () => {
+    const t = at('agy', { turnClosed: async () => true })
+    t.event(t.accept().attempt!.id, 'rejected', 'team_waiting_idle')
+    t.setAgent(null)
+    await settled()
+    expect(last(t)).toEqual(NOT_READY)
+  })
+
+  it('news to it arrives only as it reads its messages, and is never typed', () => {
+    const t = at('agy')
+    const news = t.accept({ ...message(), fyi: true })
+    expect(last(t)).toEqual({ state: 'queued', reason: 'news: arrives when it reads its messages; it starts no turn', code: 'NEWS_UNTIL_READ' })
+    t.tick(HOOKLESS_MS)
+    t.mailbox.pump()
+    expect(t.delivered).toEqual([])
+    expect(t.statuses).toHaveLength(1)
+    t.mailbox.read('api', ['m0000001'])
+    expect(news).toMatchObject({ state: 'delivered', via: 'read' })
+  })
+
+  it.each([['agy', WRITE], ['copilot', IN_TURN]] as const)('%s: a message an earlier release left waiting on its next tool call says the true reason at the first look', (engine, words) => {
+    const t = at(engine)
+    const delivery = t.accept()
+    delivery.reason = deliveryLine('AGENT_WORKING')
+    t.mailbox.pump()
+    expect(delivery.reason).toBe(words.reason)
+  })
+
+  it.each([['agy', WRITE], ['copilot', IN_TURN]] as const)('%s: its hold is logged by its own code', (engine, { code }) => {
+    const lines: string[] = []
+    const t = at(engine, { log: (line) => { lines.push(line) } })
+    t.event(t.accept().attempt!.id, 'rejected', 'team_waiting_idle')
+    expect(lines).toEqual([`[agent-messages] held · ${code} · engine=${engine}`])
+  })
+})
+
+// Through the core's whole input path (core/input.ts), into an agent at work. On a real one a Stop 0.1 s after the send lost
+// the message: never typed, nothing logged, and its sender read it delivered, unconfirmed (#6050).
+describe('a Stop while a message is on its way into the pane', () => {
+  type Moment = 'its process is checked' | 'its pane is looked at' | 'the pane\'s lease is refused' | 'its write reads the pane' | 'it is typed' | 'its Enter is in' | 'it is over'
+  /** What a real engine does at the one Ctrl-C (measured, #6050): puts what it queued back in its box, in place of what that held,
+   *  as Antigravity does; runs what it queued at once and leaves its box as it is, as Claude Code; or, as Codex when Harness starts
+   *  it, clears a box with something in it and works on, else stops as Antigravity does. */
+  type Way = 'replaces' | 'keeps' | 'clears'
+  const TEXT = '[m0000001] review 3f2a9c1', OTHER = '[m0000000] the build is red', NEXT = 'go on', rule = '─'.repeat(40)
+  const ok: TerminalActionResult = { state: 'succeeded', dispatch: 'executed' }
+  const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+  /** What became of one message with a Stop at [moment], whose key goes in [keyMs] after its own check of the process: the box a
+   *  second later, what the agent read in the half minute after, its turn over 15 s into it if it still ran, what it read once the
+   *  person sent it one more message, and what the sender read. Each check, look and paste takes 10 ms. [queued]: another message,
+   *  a teammate's or the person's own, which the engine queued before it. */
+  async function stopped(moment: Moment, keyMs: number, way: Way, queued?: 'a teammate' | 'the person') {
+    vi.useFakeTimers()
+    const pane = { box: '', queued: [] as string[], working: true, read: [] as string[] }
+    const seen = { checks: 0, looks: 0, asked: 0, stops: 0 }
+    let sent = !queued
+    const at = (now: Moment, first: boolean): void => { if (sent && first && now === moment && seen.stops++ === 0) void input.cancel('api') }
+    const read = (text: string): void => { pane.read.push(text); void wait(10).then(() => input.onTurnStarted('api', text)) }
+    const enter = (): void => {
+      if (pane.box && pane.working) pane.queued.push(pane.box)
+      else if (pane.box) read(pane.box)
+      pane.box = ''
+    }
+    const ctrlC = (): void => {
+      if (way === 'clears' && pane.box) { pane.box = ''; return }
+      pane.working = false
+      if (way === 'keeps') pane.queued.splice(0).forEach(read)
+      else if (pane.queued.length) pane.box = pane.queued.splice(0).join('\n')
+    }
+    const session = { agentId: 'api', sessionId: 's1', engine: 'claude' } as RegisteredSession
+    const { input } = createInput({
+      readScreen: readInlineScreen, submission: inlineSubmission, resolve: () => session, byAgent: () => session, markWordsInBox: () => {},
+      terminal: {
+        validateTerminal: async () => { at('its process is checked', seen.checks++ === 0); await wait(10); return true },
+        captureTerminal: async () => {
+          const look = ++seen.looks
+          at('its pane is looked at', look === 1); at('its write reads the pane', look === 2)
+          await wait(10)
+          return ['● Done.', '', rule, `❯ ${pane.box}`, rule, '  ? for shortcuts'].join('\n')
+        },
+        submitTerminalAction: async (_id: string, text: string, options?: SubmitOptions) => {
+          if (moment === 'the pane\'s lease is refused' && seen.asked++ === 0) { at(moment, true); return terminalActionNotStarted(TERMINAL_LEASE_REFUSED) }
+          await wait(10)
+          if (options?.allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
+          pane.box += text
+          at('it is typed', true)
+          await wait(10)
+          const why = await options?.beforeEnter?.()
+          if (why) return terminalEnterWithheld(why)
+          enter()
+          at('its Enter is in', true)
+          await wait(300)
+          return ok
+        },
+        keyTerminalAction: async (_id: string, key: string) => {
+          if (key === 'Enter') { enter(); return ok }
+          await wait(keyMs)
+          ctrlC()
+          return ok
+        },
+        pinTerminalControl: () => () => {},
+      },
+      deliveries: { settled: (event) => { t.mailbox.observe(event); at('it is over', event.reason === 'typed_mid_turn') }, canWrite: (id) => t.mailbox.canWrite(id) },
+      device: () => undefined, clients: { send: vi.fn(), sendCommander: vi.fn() }, agentIdFor: () => 'api', openTurn: async () => [], emit: vi.fn(),
+    })
+    const t = setup({ now: () => Date.now(), deliver: (agentId, text, id) => input.submit(agentId, text, id) })
+    for (const to of ['log', 'warn'] as const) vi.spyOn(console, to).mockImplementation(() => {})
+    input.setTurnOpen('api', true)
+    if (queued) {
+      if (queued === 'the person') input.submit('api', OTHER)
+      else t.accept({ ...message('m0000000'), text: 'the build is red' })
+      await vi.advanceTimersByTimeAsync(1_000)
+      Object.assign(seen, { checks: 0, looks: 0, asked: 0 })
+      sent = true
+    }
+    const { messageId } = t.accept()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const { box } = pane
+    const pump = async (seconds: number): Promise<void> => { for (let i = 0; i < seconds; i++) { await vi.advanceTimersByTimeAsync(1_000); t.mailbox.pump() } }
+    await pump(15)
+    if (pane.working) {
+      pane.working = false
+      input.onTurnEnded('api')
+      pane.queued.splice(0).forEach(read)
+    }
+    await pump(15)
+    const before = [...pane.read]
+    input.submit('api', NEXT)
+    await pump(40)
+    input.forget('api')
+    return { box, read: before, then: pane.read.slice(before.length), sender: t.statuses.filter((status) => status.messageId === messageId).map(({ state, code }) => code ? `${state} ${code}` : state) }
+  }
+  afterEach(() => vi.restoreAllMocks())
+
+  const WAITS = ['queued PANE_WRITE_WAITING', 'delivered']
+  const UNCONFIRMED = ['delivered PANE_UNCONFIRMED']
+  const ONCE = { box: '', read: [TEXT], then: [NEXT] }
+  type Row = [Moment, number, { box: string; read: string[]; then: string[]; sender: string[] }]
+  describe.each<Way>(['replaces', 'keeps', 'clears'])('whose Ctrl-C %s the box', (way) => {
+    it.each<Row>([
+      ['its process is checked', 5, { ...ONCE, sender: WAITS }],
+      ['its process is checked', 200, { ...ONCE, sender: WAITS }],
+      ['its pane is looked at', 5, { ...ONCE, sender: WAITS }],
+      ['its pane is looked at', 200, { ...ONCE, sender: WAITS }],
+      ['the pane\'s lease is refused', 5, { ...ONCE, sender: WAITS }],
+      ['the pane\'s lease is refused', 400, { ...ONCE, sender: WAITS }],
+      ['its write reads the pane', 5, { ...ONCE, sender: WAITS }],
+      ['its write reads the pane', 200, { ...ONCE, sender: WAITS }],
+      // Its Enter never in, it is typed again only once the box let it go: what the box holds goes first, once a message comes.
+      ...[5, 200].map((keyMs): Row => ['it is typed', keyMs,
+        way === 'clears' ? { ...ONCE, sender: WAITS } : { box: TEXT, read: [], then: [TEXT, NEXT], sender: UNCONFIRMED }]),
+      // Queued by the engine: back in the box, or read at once.
+      ...(['its Enter is in', 'it is over'] as const).flatMap((moment) => [5, 200].map((keyMs): Row => [moment, keyMs,
+        { ...way === 'keeps' ? ONCE : { box: TEXT, read: [], then: [TEXT, NEXT] }, sender: moment === 'it is over' ? ['delivered'] : UNCONFIRMED }])),
+    ])('as %s, its key in after %i ms', async (moment, keyMs, expected) => {
+      expect(await stopped(moment, keyMs, way)).toEqual(expected)
+    })
+
+    // Its Enter never in, it was read by nobody: gone from the box it is typed again, and still there it is not.
+    it.each([5, 200])('as it is typed behind another\'s the engine queued, its key in after %i ms: each is read once, on its own', async (keyMs) => {
+      expect(await stopped('it is typed', keyMs, way, 'a teammate')).toEqual({
+        replaces: { box: OTHER, read: [OTHER, TEXT], then: [NEXT], sender: WAITS },
+        keeps: { box: TEXT, read: [OTHER], then: [TEXT, NEXT], sender: UNCONFIRMED },
+        clears: { box: '', read: [OTHER, TEXT], then: [NEXT], sender: WAITS },
+      }[way])
+    })
+
+    // The person's own, back in their box, are theirs to go on with: nothing of a teammate's is typed there meanwhile.
+    it.each([5, 200])('as it is typed behind the person\'s own the engine queued, its key in after %i ms: it is read once, on its own', async (keyMs) => {
+      expect(await stopped('it is typed', keyMs, way, 'the person')).toEqual({
+        replaces: { box: OTHER, read: [], then: [OTHER + NEXT, TEXT], sender: ['queued PANE_WRITE_WAITING', 'queued PANE_DRAFT', 'delivered'] },
+        keeps: { box: TEXT, read: [OTHER], then: [TEXT, NEXT], sender: UNCONFIRMED },
+        clears: { box: '', read: [OTHER, TEXT], then: [NEXT], sender: WAITS },
+      }[way])
+    })
   })
 })

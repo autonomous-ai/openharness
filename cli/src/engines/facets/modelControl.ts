@@ -4,6 +4,8 @@ import type { PaneInspection } from './screen.js'
 export type RuntimeProfileErrorCode =
   | 'AGENT_NOT_FOUND' | 'INVALID_RUNTIME_PROFILE' | 'BUSY' | 'UNSUPPORTED_CLI_VERSION'
   | 'MODEL_UNAVAILABLE' | 'EFFORT_UNSUPPORTED' | 'PLAN_SCOPE_AMBIGUOUS' | 'CONFIRM_TIMEOUT' | 'TMUX_FAILED'
+  // Core's own word for a worker that is down or went under the change (lib/runtimeControl.ts): no worker sends it.
+  | 'ENGINE_RESTARTING'
 
 export class RuntimeProfileControlError extends Error {
   constructor(readonly code: RuntimeProfileErrorCode) { super(code) }

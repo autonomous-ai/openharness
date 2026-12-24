@@ -119,10 +119,11 @@ describe('the automatic setting', () => {
   describe('at a stop that has a destination', () => {
     beforeEach(() => { automatic.on(true) })
 
-    it('switches that agent with its stop, to the next account, and never ends its background commands', async () => {
+    // Its background commands are the switch's to end (switcher.ts, #5926): none is agreed to here.
+    it('switches that agent with its stop, to the next account', async () => {
       const stop = stopOf('a')
       automatic.stop(row('a'), stop)
-      expect(asked.map(({ want }) => want)).toEqual([{ row: row('a'), stop, to: null, by: 'auto', mayEnd: 0 }])
+      expect(asked.map(({ want }) => want)).toEqual([{ row: row('a'), stop, to: null, by: 'auto' }])
       expect(automatic.left('claude')).toBe(1)
       expect(automatic.left('codex')).toBe(0)
       await done()
@@ -171,7 +172,7 @@ describe('the automatic setting', () => {
       agents = [on('a'), on('b'), on('c', L), on('d', K, { engine: 'codex' })]
       cools()
       await settle()
-      expect(asked.map(({ want }) => want)).toEqual([{ row: row('a'), stop: null, to: null, by: 'auto', mayEnd: 0 }])
+      expect(asked.map(({ want }) => want)).toEqual([{ row: row('a'), stop: null, to: null, by: 'auto' }])
       expect(automatic.left('claude')).toBe(2)
       await done()
       expect(open().map(({ want }) => want.row.agentId)).toEqual(['b'])
@@ -319,14 +320,17 @@ describe('the automatic setting', () => {
       expect([ids(), automatic.left('claude'), followed]).toEqual([['a'], 0, []])
     })
 
-    // Nobody has seen a Codex go on with a conversation from another account's folder (accounts/shared.ts `switchesAgents`):
-    // new Codex agents start on the next account, and the running ones stay.
-    it('moves no Codex agent: neither at its own stop nor for its account\'s limit', async () => {
+    // A Codex agent switches as a Claude Code one does (#5900): at its own stop, and for its account's limit.
+    it('moves a Codex agent at its own stop, and the others on its account for its limit', async () => {
       agents = [on('x', K, { engine: 'codex' }), on('y', K, { engine: 'codex' })]
-      automatic.stop(row('x', { engine: 'codex' }), stopOf('x', { engine: 'codex' }))
+      const stop = stopOf('x', { engine: 'codex' })
+      automatic.stop(row('x', { engine: 'codex' }), stop)
+      expect(asked.map(({ want }) => want)).toEqual([{ row: row('x', { engine: 'codex' }), stop, to: null, by: 'auto' }])
+      await done()
       cools(limit({ engine: 'codex' }))
       await settle()
-      expect([asked, automatic.left('codex'), followed]).toEqual([[], 0, []])
+      expect(ids()).toEqual(['x', 'y'])
+      expect(open().map(({ want }) => [want.row.engine, want.by, want.stop])).toEqual([['codex', 'auto', null]])
     })
 
     it('turned off on another computer: the account is asked before each move, and the rest stay', async () => {
@@ -422,12 +426,17 @@ describe('Move all', () => {
     expect(automatic.batch('claude')).toMatchObject({ moveId: 'm2', moved: ['b', 'c'] })
   })
 
-  it('counts and moves none on that account, a guest\'s, one on an API key or a local model, nor a Codex agent', async () => {
+  it('counts and moves none on that account, a guest\'s, one on an API key or a local model, nor another engine\'s', async () => {
     agents = [on('a', L), on('b', K, { guest: 'g' }), on('c', null), on('d', K, { grid: {} as AgentView['grid'] }), on('e', K, { engine: 'codex' })]
     expect(await move()).toBe(0)
-    expect(await automatic.moveAll({ engine: 'codex', to: { ...TO, engine: 'codex' }, moveId: 'm', at: NOW, now: false })).toBe(0)
     await settle()
-    expect([asked, automatic.batch('claude'), automatic.batch('codex')]).toEqual([[], null, null])
+    expect([asked, automatic.batch('claude')]).toEqual([[], null])
+  })
+
+  // Codex agents switch as Claude Code's (#5900): Move all of Codex moves them.
+  it('moves a Codex agent in Codex\'s own batch', async () => {
+    agents = [on('a', L), on('e', K, { engine: 'codex' })]
+    expect(await automatic.moveAll({ engine: 'codex', to: { ...TO, engine: 'codex' }, moveId: 'm', at: NOW, now: false })).toBe(1)
   })
 
   it('one the switch leaves stays, with the switch\'s own reason: unsent text is never cleared', async () => {
@@ -439,6 +448,18 @@ describe('Move all', () => {
     states.b = { show: 'refused', why: 'commands', commands: 2 }
     await done('refused')
     expect(automatic.batch('claude')).toMatchObject({ left: 0, moved: [], stayed: [{ agentId: 'a', why: 'draft' }, { agentId: 'b', why: 'commands' }] })
+  })
+
+  // Codex refused one there (#5900): back where it was, the batch's line says so, and where; one left there, nowhere.
+  it('one Codex refused on that account stays with the account it is back on, and one still there with none', async () => {
+    agents = [on('a', K, { engine: 'codex' }), on('b', K, { engine: 'codex' })]
+    expect(await automatic.moveAll({ engine: 'codex', to: { ...TO, engine: 'codex' }, moveId: 'm', at: NOW, now: false })).toBe(2)
+    await settle()
+    states.a = { show: 'refused', why: 'lab_refused', from: 'acc-k', to: TO.id, back: true }
+    await done('went_back')
+    states.b = { show: 'refused', why: 'lab_refused', from: 'acc-k', to: TO.id }
+    await done('went_back')
+    expect(automatic.batch('codex')?.stayed).toEqual([{ agentId: 'a', why: 'lab_refused', from: 'acc-k' }, { agentId: 'b', why: 'lab_refused' }])
   })
 
   it('goes past the background commands it read, as the person was told they stop', async () => {
@@ -495,6 +516,21 @@ describe('Move all', () => {
     await done('refused')
     expect(ids()).toEqual(['a'])
     expect(automatic.batch('claude')).toMatchObject({ left: 0, stayed: [{ agentId: 'a', why: 'signed_out' }, { agentId: 'b', why: 'signed_out' }, { agentId: 'c', why: 'signed_out' }] })
+  })
+
+  // Its first agent's turn there was refused as the login could not be renewed (#6030): the switch's check reads it signed
+  // out from then on, and none of the rest is asked for.
+  it('Now, with that account\'s login found to no longer work midway: no later agent\'s turn is stopped, and the rest stay', async () => {
+    agents = [on('a'), on('b'), on('c')]
+    looks = { a: WORKING, b: WORKING, c: WORKING }
+    await move('m1', { now: true })
+    await settle()
+    states.a = { show: 'refused', why: 'login_expired' }
+    await done('refused')
+    expect(ids()).toEqual(['a'])
+    expect(automatic.batch('claude')).toMatchObject({
+      left: 0, stayed: [{ agentId: 'a', why: 'login_expired' }, { agentId: 'b', why: 'login_expired' }, { agentId: 'c', why: 'login_expired' }],
+    })
   })
 
   it('Now, with that account signed out already: no turn is stopped, as each is checked before it is asked for', async () => {

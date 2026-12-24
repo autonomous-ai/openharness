@@ -18121,10 +18121,18 @@ class AppNotifier extends ChangeNotifier {
 
   /// Whether [source] already runs [engine] with [profile], or is switched to it from its model chip instead: a change to
   /// it does nothing.
-  bool _onAgent(Agent source, String engine, String? profile) =>
+  bool _onAgent(
+    String machineId,
+    Agent source,
+    String engine,
+    String? profile,
+  ) =>
       source.engine == engine &&
       (profile == null ||
-          AccountEngine.switchesAgentsOf(engine) ||
+          switch (AccountEngine.values.asNameMap()[engine]) {
+            final engine? => accounts.switchesAgents(machineId, engine),
+            null => false,
+          } ||
           sameAgentProfile(
             profile,
             source.engine == 'claude' ? source.claudeHome : source.codexHome,
@@ -18177,7 +18185,7 @@ class AppNotifier extends ChangeNotifier {
         .where((a) => a.id == agentId)
         .firstOrNull;
     if (source == null ||
-        _onAgent(source, engine, profile) ||
+        _onAgent(machineId, source, engine, profile) ||
         _agentChangeRefusal(machineId, source, engine) != null) {
       return false;
     }
@@ -18203,7 +18211,7 @@ class AppNotifier extends ChangeNotifier {
     if (source == null) {
       return Future.value('This harness is no longer available.');
     }
-    if (_onAgent(source, engine, profile)) return Future.value();
+    if (_onAgent(machineId, source, engine, profile)) return Future.value();
     if (_agentChangeRefusal(machineId, source, engine) case final refusal?) {
       return Future.value(refusal);
     }

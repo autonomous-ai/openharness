@@ -2,10 +2,12 @@
  * Agent Messages' deliveries to this machine's own agents (docs/design/2026-10-10-agent-messages.md,
  * "Delivery"). Each waits until it is delivered or fails, at the latest at 7 days (`EXPIRED`), its inbox file taken
  * so it is never typed later. Two routes race for it, decided by one rename in the pane's inbox (inbox.ts):
- * 1. the messages hook takes it at the agent's next tool call (engines/kit/messagesHook.ts), while it works;
+ * 1. the messages hook takes it at the agent's next tool call (engines/kit/messagesHook.ts), while it works, where its
+ *    engine has that hook (`HOOKS`): Claude Code and Codex;
  * 2. the core types it into the agent's pane: a team delivery (`team:` id), written only into an empty composer,
- *    never over a draft or a dialog (engines/kit/screen.ts `teamHold`), and never twice. Claude Code and Codex take
- *    typing while a turn runs, as a person's, and get it at once (#4836); any other engine, only once its turn ends.
+ *    never over a draft or a dialog (engines/kit/screen.ts `teamHold`), and never twice. An engine whose submission
+ *    policy says `typesWhileBusy` is typed into while a turn runs, as a person types, and gets it at once (#4836,
+ *    #6050); any other engine, only once its turn ends.
  * Before handing the core a typed attempt the mailbox takes the file back from the hook; a refusal that proves
  * nothing was typed gives it back, and the next attempt waits a little longer. A refusal that may have left
  * text in the composer ends the delivery there, its hook copy withdrawn: never delivered twice.
@@ -16,12 +18,18 @@
  */
 import { createHash } from 'node:crypto'
 import type { TurnDelivery } from '../core/api.js'
+import { hooks as claude } from '../engines/claude/hookContract.js'
+import { hooks as codex } from '../engines/codex/hookContract.js'
+import type { HookContract } from '../engines/facets/hooks.js'
+import type { hookContracts } from '../engines/hooks.js'
+import { submissionPolicy } from '../engines/submissionPolicies.js'
 import { errorKind } from '../lib/log.js'
 import { isMessageHold } from '../lib/messageHolds.js'
 import { TERMINAL_LEASE_REFUSED } from '../lib/terminalTypes.js'
 import type { PaneInbox } from './inbox.js'
 import type { DeliveryCode } from './messageLines.js'
 import { deliveryLine, expiredReason, LIMITS, ownReason, paneNotice, why, type DeliveryStatus, type Message, type Why } from './model.js'
+import { REPLIED_TAB } from './replyLocal.js'
 import type { LocalDelivery, MessageStore } from './store.js'
 
 export const PUMP_MS = 2_000
@@ -32,8 +40,8 @@ export const MAX_BACKOFF_MS = 30_000
 export const ATTEMPT_MS = 120_000
 /**
  * How long the core may hold a typed attempt it said it queued before the mailbox takes it for one held behind a
- * running turn. The core queues a delivery while the agent's turn is open and writes it only once the turn ends
- * (lib/sessionInput.ts `submit`), for every engine but Claude Code and Codex, which it types into at once (#4836);
+ * running turn or another message. The core queues a delivery while the agent's turn is open and writes it only once the
+ * turn ends (lib/sessionInput.ts `submit`), for every engine it does not type into at work (`typesWhileBusy`, #4836);
  * one it can write now it writes within seconds, a lease wait and a slow paste included. Found end to end: a message
  * for an agent twenty seconds into a turn sat in the core's queue, out of the hook's reach, and was typed at the end.
  * Long enough that a write in progress is never taken for one.
@@ -94,6 +102,13 @@ export interface MailboxDeps {
   now?(): number
 }
 
+/** The hook contracts as the installer reads them, whose `inbox` installs the messages hook: data alone, without the
+ *  installer (engines/hooks.ts), whose own list keys them, so an engine that joins it must join here to compile. */
+const HOOKS: Readonly<Record<keyof typeof hookContracts, HookContract>> = { claude, codex }
+/** Whether [engine] has the messages hook. Without it no tool call takes a message, and none is promised (#6050). */
+const takesAtToolCall = (engine: string): boolean =>
+  Object.hasOwn(HOOKS, engine) && HOOKS[engine as keyof typeof HOOKS].settings.inbox !== undefined
+
 /** The reasons a refused typed attempt waits, by their codes (`why`): the sender tells them by those (#5463). */
 const WAITING: Readonly<Record<string, DeliveryCode>> = {
   team_waiting_idle: 'AGENT_WORKING',
@@ -107,7 +122,7 @@ const WAITING: Readonly<Record<string, DeliveryCode>> = {
   [TERMINAL_LEASE_REFUSED]: 'PANE_LEASE',
 }
 /** The codes the core holds a delivery by as it refuses a typed attempt, and the next waits (#5747). */
-const HELD: ReadonlySet<string> = new Set([...Object.values(WAITING), 'NO_TOOL_CALL', 'PANE_NOT_READY'])
+const HELD: ReadonlySet<string> = new Set([...Object.values(WAITING), 'AGENT_IN_TURN', 'NO_TOOL_CALL', 'PANE_NOT_READY', 'PROMPT_UNREAD'])
 /** A held delivery's log lines: the engine, the code its last line named and when, and the newest code. It is held
  *  since its own `heldAt`, which is kept with it through a restart. */
 interface Hold { engine: string; logged: string; loggedAt: number; newest: string }
@@ -119,7 +134,8 @@ function heldFor(ms: number): string {
   return minutes % 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes / 60} h`
 }
 
-/** The words a waiting delivery's reason is looked at for at each pump: a working agent's, and a stopped harness's. */
+/** The words a waiting delivery's reason is looked at for at each pump: a working agent's next tool call, and a stopped
+ *  harness's. */
 const WORKING = deliveryLine('AGENT_WORKING')
 const STOPPED = deliveryLine('STOPPED')
 
@@ -282,8 +298,8 @@ export class Mailbox {
   }
 
   /**
-   * A pane that does not read as ready for a typed message: a working agent's, whose next tool call takes it, unless the
-   * core says its turn is closed. Then no tool call may come before the agent runs again: an idle target's messages
+   * A pane that does not read as ready for a typed message: a working agent's, unless the core says its turn is closed
+   * (`idleReason`). Then no tool call may come before the agent runs again: an idle target's messages
    * read "arrives at its next tool call" for 10-12 hours on one reporter's computer (#5747). Told once the core answers,
    * and only while that refusal is still the delivery's last word: no later attempt began, nothing ended it, and no other
    * reason came meanwhile (its tab let go of it). [held]: the refusal is the core's hold, logged (`report`).
@@ -292,7 +308,7 @@ export class Mailbox {
     const { tries, reason } = delivery
     void this.turnClosed(delivery.agentId).then((closed) => {
       if (delivery.state !== 'queued' || delivery.attempt || delivery.tries !== tries || delivery.reason !== reason) return
-      this.report(delivery, why(closed ? 'PANE_NOT_READY' : this.idleReason(delivery)), held)
+      this.report(delivery, why(this.idleReason(delivery, closed)), held)
       this.save()
     })
     this.save()
@@ -364,12 +380,14 @@ export class Mailbox {
         if (wasHeld || delivery.reason === STOPPED) this.report(delivery, undefined)
         this.save()
       }
-      // News waits for the hook, or for the agent to read it: typed, it would start a turn of its own.
-      if (message.fyi) { this.report(delivery, why('NEWS_WAITS')); continue }
+      // News waits for the hook, where its engine has one, or for the agent to read it: typed, it would start a turn.
+      if (message.fyi) { this.report(delivery, why(takesAtToolCall(agent.engine) ? 'NEWS_WAITS' : 'NEWS_UNTIL_READ')); continue }
       if (this.now() < delivery.nextTryAt) continue
       if (!this.deps.inbox.reclaim(delivery.pane, delivery.key)) continue
       delivery.tries += 1
-      delivery.attempt = { id: `team:msg:${delivery.key}:${delivery.tries}`, at: this.now() }
+      // The person's own words, from a program, are never sent by themselves after a Stop, as a teammate's are (lib/sessionInput.ts).
+      const whose = message.tabId === REPLIED_TAB ? 'reply' : 'msg'
+      delivery.attempt = { id: `team:${whose}:${delivery.key}:${delivery.tries}`, at: this.now() }
       this.deps.store.saveNow()
       this.deps.deliver(delivery.agentId, this.deps.text(delivery, message), delivery.attempt.id)
     }
@@ -443,8 +461,16 @@ export class Mailbox {
     return marked
   }
 
-  /** Why a message waits for a working agent: its next tool call, until that has not come for a long while. */
-  private idleReason(delivery: LocalDelivery): DeliveryCode {
+  /** Why a message waits for a working agent: its next tool call, until that has not come for a long while; without
+   *  that hook its turn's end, or its input box's being free where its engine is typed into at work, however long that is
+   *  (#6050). With its turn known to be [closed], its next run, whose hook takes the message, or without that hook its
+   *  reading its messages. */
+  private idleReason(delivery: LocalDelivery, closed = false): DeliveryCode {
+    const engine = this.deps.agent(delivery.agentId)?.engine
+    if (engine !== undefined && !takesAtToolCall(engine)) {
+      return closed ? 'PROMPT_UNREAD' : submissionPolicy(engine)?.typesWhileBusy ? 'PANE_WRITE_WAITING' : 'AGENT_IN_TURN'
+    }
+    if (closed) return 'PANE_NOT_READY'
     return this.now() - delivery.at >= HOOKLESS_MS ? 'NO_TOOL_CALL' : 'AGENT_WORKING'
   }
 

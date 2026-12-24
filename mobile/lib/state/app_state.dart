@@ -6449,6 +6449,7 @@ class AppNotifier extends ChangeNotifier {
               agentAccountLine(
                 choice.state,
                 engine: choice.engine,
+                switchesAgents: choice.switchesAgents,
                 computer: machine.machine.displayName,
                 from: choice.from,
                 to: choice.to,
@@ -8538,6 +8539,8 @@ class AppNotifier extends ChangeNotifier {
       // The machine changes a model only at an empty, idle prompt: never over words typed and not sent, and never
       // mid-turn. Seen on a Claude Code whose prompt still held a word typed from the phone.
       'BUSY' => agentModelBusy,
+      'ENGINE_RESTARTING' =>
+        'Harness is reconnecting to the agent. Try again in a moment.',
       'MODEL_UNAVAILABLE' => "That model isn't available here.",
       'EFFORT_UNSUPPORTED' => "That model doesn't take this effort.",
       'UNSUPPORTED_CLI_VERSION' => 'Update the agent to change its model here.',

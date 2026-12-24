@@ -28,6 +28,8 @@ const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 function setup(engine: Engine = 'codex', over: Partial<SessionInputDeps> = {}) {
   const gate = new MoveGate()
   const left = new Set<string>()
+  /** Each agent's last Stop, as core/leftInBox.ts keeps it. */
+  const stops = new Map<string, object>()
   const t = {
     gate, left,
     /** What the pane took, whole: a try that typed nothing is not here. */
@@ -52,7 +54,9 @@ function setup(engine: Engine = 'codex', over: Partial<SessionInputDeps> = {}) {
     onError: (_id, words) => { t.errors.push(words) },
     onDelivery: ({ deliveryId, state, reason }) => { t.deliveries.push({ deliveryId, state, ...(reason ? { reason } : {}) }) },
     left: { look: t.look, has: (id) => left.has(id), stopped: () => false, entered: () => true, turnStarted: async () => {},
-      keep: (id, text) => { t.leftCalls.push(`keep ${id} ${text}`) }, stop: (id) => { t.leftCalls.push(`stop ${id}`) }, forget: (id) => { t.leftCalls.push(`forget ${id}`) } },
+      keep: (id, text) => { t.leftCalls.push(`keep ${id} ${text}`) }, stop: (id) => { t.leftCalls.push(`stop ${id}`); stops.set(id, {}) },
+      going: (id) => { const last = stops.get(id); return () => stops.get(id) === last },
+      back: (session, texts) => { t.leftCalls.push(`back ${session.agentId} ${texts.join('+')}`) }, holds: async () => null, forget: (id) => { t.leftCalls.push(`forget ${id}`) } },
     ...over,
   })
   /** A person's message, and each thing its receipt hears. */
@@ -94,12 +98,12 @@ const logged = () => said.filter((line) => line.startsWith('[inject] stopping'))
 const none = () => ({})
 /** Each way a message waits, typed nowhere: the engine, and what makes it wait. `send` puts it there. */
 const WAITS: Array<[string, Engine, () => Partial<SessionInputDeps>, (t: Rig, send: () => void) => void]> = [
-  ['queued behind a turn', 'agy', none, (t, send) => { t.controller.setTurnOpen('a1', true); send() }],
+  ['queued behind a turn', 'opencode', none, (t, send) => { t.controller.setTurnOpen('a1', true); send() }],
   ['behind another write', 'codex', none, (t, send) => {
     t.paste.mockImplementation(async () => terminalActionNotStarted(TERMINAL_LEASE_REFUSED))
     t.controller.submit('a1', 'the write ahead of it'); send()
   }],
-  ['held by a cancel', 'codex', none, (t, send) => { t.sendKey.mockImplementation(() => never()); t.controller.cancel('a1'); send() }],
+  ['held by a cancel', 'claude', none, (t, send) => { t.sendKey.mockImplementation(() => never()); t.controller.cancel('a1'); send() }],
   ['held by a move', 'codex', none, (t, send) => { t.gate.hold('a1'); send() }],
   ['behind words left in the box', 'codex', none, (t, send) => { t.paste.mockImplementation(async () => terminalActionNotStarted(LEFT_IN_BOX)); send() }],
   ['for its pane', 'openclaw', none, (t, send) => { t.paste.mockImplementation(async () => terminalActionNotStarted(OPENCLAW_NOT_READY)); send() }],

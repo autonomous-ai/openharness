@@ -397,6 +397,14 @@ describe('what the person is told', () => {
     expect(isMessageHold('safety_open')).toBe(true)
   })
 
+  it('tells the person why Codex did not open the conversation, and what to do (#5900)', () => {
+    expect(messageHoldText('codex', 'open_elsewhere_open'))
+      .toBe('Codex has this conversation open in another app. Close it there, then send the message again.')
+    expect(messageHoldText('codex', 'other_account_open'))
+      .toBe("Codex won't open this conversation on this account. Go back to its own, then send the message again.")
+    expect([isMessageHold('open_elsewhere_open'), isMessageHold('other_account_open')]).toEqual([true, true])
+  })
+
   it('tells a hold from any other refusal', () => {
     for (const hold of holds) expect(isMessageHold(hold)).toBe(true)
     expect(isMessageHold('team_waiting_user')).toBe(false)
@@ -419,6 +427,9 @@ describe('what the person is told when their message was typed and its Enter wit
     expect(messageWaitsText('codex', 'transcript_open')).toBe('Codex opened another screen just as your message was typed. Finish it in its terminal, and your message is sent.')
     expect(messageStillWaitsText('codex')).toBe('Your message still waits in Codex\'s prompt. Press Enter in its terminal to send it, or clear it there.')
     expect(messageBehindText('codex')).toBe('Your message waits: Codex\'s prompt still holds an earlier one. Press Enter in its terminal to send that one, or clear it there.')
+    // Over an open dialog, an Enter would answer it.
+    expect(messageStillWaitsText('codex', true)).toBe('Your message still waits in Codex\'s prompt. Finish what\'s on its screen in its terminal, then press Enter there to send it, or clear it.')
+    expect(messageBehindText('codex', true)).toBe('Your message waits: Codex\'s prompt still holds an earlier one. Finish what\'s on its screen in its terminal, then press Enter there to send that one, or clear it.')
     expect(messageChangedText('claude')).toBe('Your message was changed in Claude Code\'s prompt, so it was not sent. Press Enter in its terminal to send it.')
   })
 })

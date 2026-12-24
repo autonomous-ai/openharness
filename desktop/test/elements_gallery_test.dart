@@ -19,7 +19,7 @@ import 'package:harness/accounts/account_lines.dart'
         staysLine;
 import 'package:harness/accounts/account_note.dart';
 import 'package:harness/accounts/accounts_models.dart'
-    show AccountEngine, EngineAccount, MoveAll, SwitchWhy;
+    show AccountEngine, EngineAccount, EngineAccounts, MoveAll, SwitchWhy;
 import 'package:harness/accounts/account_sign_in.dart';
 import 'package:harness/accounts/redirect_catcher.dart';
 import 'package:harness/agent_messages/agent_messages.dart';
@@ -145,6 +145,9 @@ void main() {
         // Every section is compared, so one run names every image that moved.
         final problems = <String>[];
         for (final id in sections) {
+          // It holds the New Harness form, which has its own layout on Windows; the image is the
+          // Mac's (#6047).
+          if (Platform.isWindows && id == 'models-accounts') continue;
           final section = find.byKey(_Gallery.section(id));
           (goldenFileComparator as _NearlyComparator).words = _within(
             words,
@@ -485,7 +488,7 @@ Future<Future<void> Function()> _show(
         'agent': {
           'id': agent,
           'name': agent,
-          'engine': 'claude',
+          'engine': _codexAgents.contains(agent) ? 'codex' : 'claude',
           'terminal': {'available': true},
           'accountState': state,
         },
@@ -1454,7 +1457,8 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'copied-chip',
-            'Copied, by the pointer after a mouse selection in a terminal',
+            'Copied, by the pointer after a selection, by the text cursor '
+                'after a program copies',
             [
               // Without the shadow it shares with tooltips: a test draws one
               // as a black frame.
@@ -1839,6 +1843,12 @@ final _accountStates = () {
       'home_unknown',
     ])
       why: state('refused', why: why),
+    // Codex refused it there, and it is back where it was (#5900): a Codex agent, on Codex's own accounts.
+    'refused-back': {
+      ...state('refused', why: 'lab_refused'),
+      'from': 'default',
+      'back': true,
+    },
     'refused-commands': state('refused', why: 'commands', commands: 1),
     'refused-at-no-limit': state(
       'refused',
@@ -1988,7 +1998,7 @@ class _AccountsElements extends StatelessWidget {
                 moveId: 'g',
                 to: 'work',
                 moved: ['b1', 'b2'],
-                stayed: [(agentId: 'b3', why: SwitchWhy.draft)],
+                stayed: [(agentId: 'b3', why: SwitchWhy.draft, from: null)],
               ),
             ])
               SizedBox(
@@ -1996,6 +2006,7 @@ class _AccountsElements extends StatelessWidget {
                 child: MoveProgress(
                   moving: moving,
                   to: 'Work',
+                  engine: const EngineAccounts(engine: AccountEngine.claude),
                   nameOf: (_) => 'Builder03',
                   onStop: () {},
                 ),
@@ -2244,6 +2255,7 @@ Widget _paneContext(AppNotifier app, Color foreground, String id) {
   );
   final shown = PaneAccount(
     engine: AccountEngine.claude,
+    opens: true,
     usage: WorkspaceSubscriptionAccount.of(
       account,
       id: id,
@@ -2323,6 +2335,9 @@ class _SwitchAccountsOn implements ExperimentalSettingsTransport {
   ) => read();
 }
 
+/// The gallery's Codex agents: the rest are Claude Code's.
+const _codexAgents = {'refused-back'};
+
 /// This computer's System default for Claude Code, by the id an agent with no folder of its own has too.
 final _ownAccount = accountId('claude', 'default');
 
@@ -2359,6 +2374,12 @@ class _AccountsDaemon extends WsConn {
           'agentId': 'none',
           'state': {'stop': 'stop'},
           'codex': true,
+        },
+        // Its Codex account that refused the conversation, by the name its computer gives it.
+        {
+          'agentId': 'refused-back',
+          'state': {'stop': 'stop'},
+          'to': 'Work',
         },
       ],
     'engines': [

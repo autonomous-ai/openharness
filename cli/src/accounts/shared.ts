@@ -154,12 +154,5 @@ export const isName = (value: unknown): value is string | null => value === null
 export const nameOf = (its: { name: string | null; number: number | null } | null | undefined): string | null =>
   its ? its.name ?? (its.number === null ? 'System default' : `Account ${its.number}`) : null
 
-/**
- * Whether an agent of [engine] is switched by its account's label, or offered to be. Not Codex yet: nobody has seen a real one go
- * on with a conversation from another account's folder. The Desktop and the phone offer none either (`switchesAgents`,
- * desktop/lib/accounts/accounts_models.dart). Once it is seen, this goes, and all that asks it.
- */
-export const switchesAgents = (engine: string | undefined): boolean => engine !== 'codex'
-
 export const fields = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' ? value as Record<string, unknown> : {}

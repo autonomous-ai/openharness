@@ -16,15 +16,6 @@ enum AccountEngine {
   const AccountEngine(this.label, {required this.lab});
 
   final String label, lab;
-
-  /// Whether a switch of its agents is offered. Not for Codex yet: nobody has checked that it resumes a real conversation
-  /// from another account's folder. What its computer says of a switch asked for elsewhere is shown all the same, with
-  /// `Go back` where the lab refused it: that is the way out of one, not an offer.
-  bool get switchesAgents => this == claude;
-
-  /// The same of an agent of [engine], which may be one without accounts.
-  static bool switchesAgentsOf(String? engine) =>
-      values.asNameMap()[engine]?.switchesAgents ?? false;
 }
 
 /// Who an account's folder is signed in as. [apiKey]: not a subscription. [missing]: the folder is gone.
@@ -55,6 +46,10 @@ enum SwitchWhy {
   paused('paused'),
   homeUnknown('home_unknown'),
 
+  /// Its first turn there was refused as that login could not be renewed: the account has to be signed in to again on
+  /// that computer (#6030).
+  loginExpired('login_expired'),
+
   /// One only a newer Harness has: still a switch that was not made, so its row says that, never nothing (#5993). Its
   /// code is none the daemon sends.
   newer('');
@@ -79,6 +74,7 @@ class AgentAccountState {
     this.stoppedTurn = false,
     this.survivors = 0,
     this.paused = false,
+    this.back = false,
   });
 
   final AgentAccountShow show;
@@ -97,7 +93,7 @@ class AgentAccountState {
   /// Its background commands can't be counted on its computer (Windows), so a Now says it stops them, with no count.
   final bool uncounted;
 
-  /// A switch was made at once: the agent's turn was stopped for it, and it rests at its prompt.
+  /// A switch was made at once: the agent's turn was stopped for it, and it is told to go on (#5926).
   final bool stoppedTurn;
 
   /// The background commands still running after a switch made at once.
@@ -105,6 +101,9 @@ class AgentAccountState {
 
   /// Of [AgentAccountShow.none]: an account would have been offered but for the person's Pause.
   final bool paused;
+
+  /// Of [SwitchWhy.labRefused]: it is on [from] again, as Codex refused the conversation on [to] (#5900). Nothing to go back to.
+  final bool back;
 
   /// Null also for a state that only a newer Harness knows: nothing is said then, and nothing is offered. A reason it
   /// knows only is [SwitchWhy.newer].
@@ -124,7 +123,7 @@ class AgentAccountState {
     if (show == null || said != null && why == null) return null;
     // A switch that went through asks nothing, and its line stayed until the agent's next turn ended (#5852). This
     // release's daemon sends none; an older one's is none here too, wherever it runs.
-    // One a Now made stays: the agent rests at its prompt, as its turn was stopped (#5869).
+    // One a Now made stays: its turn was stopped (#5869).
     if (show == AgentAccountShow.moved &&
         why == null &&
         value['stoppedTurn'] != true)
@@ -143,6 +142,7 @@ class AgentAccountState {
       stoppedTurn: value['stoppedTurn'] == true,
       survivors: survivors > 0 ? survivors : 0,
       paused: value['paused'] == true,
+      back: value['back'] == true,
     );
   }
 
@@ -190,6 +190,7 @@ class AgentAccountState {
     stoppedTurn: stoppedTurn,
     survivors: survivors,
     paused: paused,
+    back: back,
   );
 
   Object get _all => (
@@ -204,6 +205,7 @@ class AgentAccountState {
     stoppedTurn,
     survivors,
     paused,
+    back,
   );
 
   @override
@@ -233,6 +235,7 @@ class AccountChoice {
     this.signsIn = false,
     this.busy = false,
     this.error,
+    this.switches = true,
   });
 
   final String machineId, agentId;
@@ -256,6 +259,11 @@ class AccountChoice {
 
   /// Why the last answer was not taken.
   final String? error;
+
+  /// Its computer switches it ([EngineAccounts.switchesAgents]): where it doesn't, no switch is offered, and what that
+  /// computer says of one asked for elsewhere is shown all the same, with `Go back` where the lab refused it: that is the
+  /// way out of one, not an offer.
+  final bool switches;
 }
 
 /// The account's two limits, and one model's own weekly one.
@@ -593,10 +601,20 @@ class EngineAccounts {
     this.notHere = const [],
     this.left = 0,
     this.moving,
-  });
+    bool? switchesAgents,
+  }) : _switches = switchesAgents;
 
   final AccountEngine engine;
   final List<EngineAccount> accounts;
+
+  /// What its computer said of [switchesAgents], or null where it said nothing.
+  final bool? _switches;
+
+  /// Whether its agents switch to another of these accounts in their conversation, as its computer's list says
+  /// (`switchesAgents`, cli/src/services/accounts.ts `engineShown`). Claude Code's do on every Harness; Codex's only where
+  /// it says so: Harness 0.7.85 takes a tap on a Codex agent and copies its conversation, with no writer's lock looked at
+  /// and no way back (#5982). Where they don't, no switch of them is offered, nor Move all.
+  bool get switchesAgents => _switches ?? engine == AccountEngine.claude;
 
   /// Agents still to move to another account by themselves, at a usage limit; 0 when none are.
   final int left;
@@ -623,6 +641,7 @@ class EngineAccounts {
     notHere: notHere ?? this.notHere,
     left: left,
     moving: moving,
+    switchesAgents: _switches,
   );
 
   /// With [left] agents still to move, and Move all's [moving].
@@ -637,6 +656,7 @@ class EngineAccounts {
           notHere: notHere,
           left: left.left,
           moving: left.moving,
+          switchesAgents: _switches,
         );
 
   /// The engines' counts of an `accounts_list {left: true}` answer, or null when it holds no list of them.
@@ -652,12 +672,14 @@ class EngineAccounts {
     };
   }
 
-  /// The agents on other accounts that Move all would move to [account], by id: none on a Harness too old to say.
+  /// The agents on other accounts that Move all would move to [account], by id: none on a Harness too old to say, nor
+  /// where they don't switch.
   List<String> toMove(EngineAccount account) => [
-    for (final each in accounts)
-      if (each.id != account.id &&
-          (each.key == null || each.key != account.key))
-        ...?each.agents,
+    if (switchesAgents)
+      for (final each in accounts)
+        if (each.id != account.id &&
+            (each.key == null || each.key != account.key))
+          ...?each.agents,
   ];
 
   /// With new agents starting on the account [id], when it is here.
@@ -723,6 +745,7 @@ class EngineAccounts {
       ], (account) => account.key),
       left: _left(value['left']),
       moving: MoveAll.from(value['moving']),
+      switchesAgents: value['switchesAgents'] == true ? true : null,
     );
   }
 }
@@ -749,8 +772,9 @@ class MoveAll {
   final int left;
   final List<String> moved;
 
-  /// Each agent that stayed, by its id, and why: null for a reason only a newer Harness knows.
-  final List<({String agentId, SwitchWhy? why})> stayed;
+  /// Each agent that stayed, by its id, and why: null for a reason only a newer Harness knows. [from]: the account it is
+  /// back on, as Codex refused it on [to] (#5900).
+  final List<({String agentId, SwitchWhy? why, String? from})> stayed;
 
   bool get ended => left == 0;
 
@@ -776,6 +800,7 @@ class MoveAll {
               why: SwitchWhy.values
                   .where((why) => why.code == each['why'])
                   .firstOrNull,
+              from: _text(each['from']),
             ),
       ],
     );

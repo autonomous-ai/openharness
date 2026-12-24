@@ -88,6 +88,22 @@ describe('TerminalBackendCoordinator', () => {
     expect(native.sendKey).toHaveBeenCalledWith(expect.anything(), 'shift-left', undefined)
   })
 
+  // An engine can bind an action to Alt+M. As two keys its Escape would cut the turn, so it is one key by name; no
+  // other Alt key is a door the core opens (#6050).
+  it('names Alt+M as one key for both backends, and no other Alt key (#6050)', async () => {
+    expect(terminalLogicalKey('M-m')).toBe('alt-m')
+    expect(terminalLogicalKey('M-x')).toBeNull()
+    expect(terminalLogicalKey('M-M')).toBeNull()
+    expect(TMUX_KEYS['alt-m']).toBe('M-m')
+    const native = backend('tmux:default', vi.fn())
+    native.sendKey = vi.fn<TerminalBackend['sendKey']>(async () => ({ state: 'succeeded', dispatch: 'executed' }))
+    const coordinator = new TerminalBackendCoordinator([native], ['tmux'])
+    const lease = await coordinator.acquireLease(session())
+    if (lease.state !== 'succeeded') throw new Error('fixture lease was refused')
+    expect(await coordinator.sendLegacyKeyLease(lease.value, 'M-m')).toMatchObject({ state: 'succeeded' })
+    expect(native.sendKey).toHaveBeenCalledWith(expect.anything(), 'alt-m', undefined)
+  })
+
   // What every object inherits (`toString`, `constructor`, `__proto__`) is no key: found in the table, it was handed on
   // to the terminal as a function or an object.
   it.each(['toString', 'constructor', '__proto__', 'hasOwnProperty'])('takes %s for no key, on either route', async name => {

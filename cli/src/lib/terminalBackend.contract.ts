@@ -90,6 +90,20 @@ export function runTerminalBackendContract(name: string, make: () => Promise<{ b
       await backend.kill(r)
     }, CASE_TIMEOUT_MS)
 
+    // Read apart, the ESC is an Escape press, which cuts a running turn (#6050).
+    it.skipIf(process.platform === 'win32')('alt-m reaches the program as ESC and m in one read', async () => {
+      const r = await pane()
+      const program = 'process.stdin.setRawMode(true);process.stdin.on("data",(b)=>console.log("<"+b.toString("hex")+">"));console.log("ready")'
+      await backend.submitText(r, `'${process.execPath}' -e '${program}'`)
+      // Whole lines: the shell's echo of the command holds the word too.
+      const lines = async () => (await text(r)).split('\n').map((line) => line.trim())
+      expect(await until(lines, (l) => l.includes('ready'))).toContain('ready')
+      expect((await backend.sendKey(r, 'alt-m')).state).toBe('succeeded')
+      const read = await until(lines, (l) => l.some((line) => /^<[0-9a-f]+>$/.test(line)))
+      expect(read).toContain('<1b6d>')
+      expect(read).not.toContain('<1b>')
+    }, CASE_TIMEOUT_MS)
+
     it('holdOpen keeps a pane whose process exited, respawn reuses it, releaseHold lets it go', async () => {
       const r = await pane()
       expect((await backend.holdOpen!(r)).state).toBe('succeeded')

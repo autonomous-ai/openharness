@@ -18,7 +18,7 @@ export interface SubmissionDeps {
   handles(engine: AgentEngine): boolean
   transport: Pick<SubmissionTransport, 'read' | 'echo'>
   resolve(id: string): RegisteredSession | undefined
-  /** Explicit inline mode and older masters only; a failed worker never selects it. */
+  /** An engine no worker reads, explicit inline mode and older masters; a failed worker never selects it. */
   inline(engine: AgentEngine): EngineSubmission | undefined
 }
 
@@ -37,5 +37,8 @@ export function createSubmissions(deps: SubmissionDeps): SubmissionReader {
       : fenced(session, engine => deps.handles(engine) ? deps.transport.read(engine, capture, prompt) : deps.inline(engine)?.read(capture, prompt)),
     echo: (session, recorded) => !submissionText(recorded) ? Promise.resolve(null)
       : fenced(session, engine => deps.handles(engine) ? deps.transport.echo(engine, recorded) : deps.inline(engine)?.echo(recorded)),
+    // The worker's wire carries no key: an engine read there is never asked, and none is pressed.
+    nextKey: (session, capture, text) => !submissionCapture(capture) || !submissionText(text) ? Promise.resolve(null)
+      : fenced(session, engine => deps.handles(engine) ? null : deps.inline(engine)?.nextKey?.(capture, text)),
   }
 }

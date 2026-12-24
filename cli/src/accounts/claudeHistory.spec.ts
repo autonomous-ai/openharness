@@ -2,7 +2,7 @@ import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSyn
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { HISTORY_FOLDERS, HISTORY_LIMITS, shareHistory } from './claudeHistory.js'
+import { HISTORY_FOLDERS, HISTORY_LIMITS, MERGING, shareHistory } from './claudeHistory.js'
 
 const PROJECT = '-Users-person-work-app'
 const windows = process.platform === 'win32'
@@ -160,6 +160,32 @@ describe('what the account held already (an earlier release, or an agent that ra
     // Kept at the next call too, and nothing fails for it.
     expect(await share()).toMatchObject({ kept: 1, left: 0 })
     expect(read(home, 'plans.harness-merge/p.md')).toBe('mine\n')
+  })
+
+  // Made again in System default's, a link that says its target from where it stands would lead somewhere else (#5900).
+  it('a link of the account\'s is never made again in System default\'s: it stays beside the link, kept', async () => {
+    put(root, 'elsewhere/notes.md', 'theirs\n')
+    put(home, 'plans/p.md', 'mine\n')
+    symlinkSync('../../elsewhere', join(home, 'plans', 'notes'), windows ? 'junction' : 'dir')
+    expect(await share()).toMatchObject({ kept: 1, left: 0 })
+    expect([readdirSync(join(source, 'plans')), read(source, 'plans/p.md')]).toEqual([['p.md'], 'mine\n'])
+    expect(lstatSync(join(home, 'plans.harness-merge', 'notes')).isSymbolicLink()).toBe(true)
+    expect(read(root, 'elsewhere/notes.md')).toBe('theirs\n')
+  })
+
+  // Renamed whole, a folder would take a link in it along, and one that says its target from where it stands would lead
+  // somewhere else (#5900). What a call cut short left beside the link is moved by folder where System default has none.
+  it('a folder holding a link moves entry by entry: the link stays beside the link, kept, and the rest comes', async () => {
+    await share()
+    put(home, 'elsewhere/notes.md', 'theirs\n')
+    const waiting = join(home, `projects${MERGING}`, PROJECT)
+    put(waiting, 'session-9.jsonl', '{"a":9}\n')
+    symlinkSync('../../elsewhere', join(waiting, 'notes'), windows ? 'junction' : 'dir')
+    expect(await share()).toMatchObject({ kept: 1, left: 0 })
+    // Looked at, not followed: a link that leads nowhere from there is there all the same.
+    expect([readdirSync(join(source, 'projects', PROJECT)), read(source, `projects/${PROJECT}/session-9.jsonl`)]).toEqual([['session-9.jsonl'], '{"a":9}\n'])
+    expect(lstatSync(join(waiting, 'notes')).isSymbolicLink()).toBe(true)
+    expect(read(home, 'elsewhere/notes.md')).toBe('theirs\n')
   })
 
   it("a memory joins System default's: beside its namesake with a line in the index, and the index's lines it lacks", async () => {

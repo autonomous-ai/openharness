@@ -9,7 +9,7 @@ import { createEvents, type LabelledAgent } from './events.js'
 import { cooldownOf, type Candidate } from './rules.js'
 import type { FoundStop } from './stops.js'
 import { createAccountStore, type AccountStore } from './store.js'
-import type { AccountState, Identity, SwitchBy, UsageWindow } from './types.js'
+import type { Account, AccountState, Identity, SwitchBy, UsageWindow } from './types.js'
 
 /** The questions to the disk, and those of a folder that are held until `answer` is called. */
 const disk = vi.hoisted(() => ({ asks: 0, silent: '', answer: () => {} }))
@@ -33,7 +33,11 @@ let store: AccountStore, events: ReturnType<typeof createEvents>
 /** The agents whose switch is shown as one that moves, and waits behind another's. */
 const queued = new Set<string>()
 let people: Record<string, Identity>, windows: Record<string, UsageWindow[]>, states: Map<string, { state: AccountState; by: SwitchBy }>
-let looked: string[][], look: () => Promise<void>
+/** What the transcripts' look does, and whether it read them: it did where it doesn't say. */
+let looked: string[][], look: () => Promise<boolean | void>
+/** Accounts the candidates leave out, as labels.ts does one the switch would not take; and more they offer. */
+const notOffered = new Set<string>()
+let offeredToo: Candidate[] = []
 
 const id = (name: string): string => profileId('claude', name === 'default' ? 'default' : join(home, name))
 const folder = (name: string): string => { const path = join(home, name); mkdirSync(path, { recursive: true }); return path }
@@ -52,9 +56,10 @@ async function begin(): Promise<void> {
       state: (agentId) => states.get(agentId)?.state ?? null, by: (agentId) => states.get(agentId)?.by ?? null,
       waits: (agentId) => queued.has(agentId) ? 'queue' : states.get(agentId)?.state.show === 'waiting' ? 'turn' : null,
     },
-    candidates: async (engine) => store.list(engine).map((account): Candidate =>
+    candidates: async (engine) => [...store.list(engine).filter(({ id }) => !notOffered.has(id)).map((account): Candidate =>
       ({ account, identity: identity(account.id), windows: windows[account.home === null ? 'default' : basename(account.home)] ?? null })),
-    lookNow: async (agentIds) => { looked.push([...agentIds]); await look() },
+    ...offeredToo.filter(({ account }) => account.engine === engine)],
+    lookNow: async (agentIds) => { looked.push([...agentIds]); return await look() ?? true },
   })
   await ask({ agents: 'all' })
 }
@@ -65,7 +70,7 @@ beforeEach(async () => {
   now = NOW; lines = []; looked = []; look = async () => {}
   people = { default: signedIn(W), work: signedIn(X), spare: signedIn(Y) }
   windows = { default: [read(100)], work: [read(100)], spare: [read(10)] }
-  disk.silent = ''; queued.clear()
+  disk.silent = ''; queued.clear(); notOffered.clear(); offeredToo = []
   for (const name of ['work', 'spare']) await linkClaudeProfile(folder(name))
   await begin()
   await store.rename(id('work'), 'Work')
@@ -150,6 +155,17 @@ describe('a stop at a limit', () => {
     await stops(old)
     expect(await told()).toEqual([])
     expect(await its()).toMatchObject({ limit: { window: 'week', resetsAt: NOW + DAY, next: 'Account 2' } })
+  })
+
+  // Its conversations are its own still: the switch would wait for them, so the screen offers none (#5900).
+  it('of a Codex agent on an account the switch would not take names no next account', async () => {
+    const spare: Account = { id: 'id-spare', engine: 'codex', home: join(home, 'spare'), name: 'Spare', made: true, key: 'key-spare', number: 2 }
+    offeredToo = [{ account: spare, identity: { ...signedIn('key-spare') }, windows: [read(10)] }]
+    events.row(codex())
+    await stops(limit({}, { agentId: 'cody', engine: 'codex' }), codex(), async () => {})
+    expect(await its('cody')).toMatchObject({ limit: { next: 'Spare' } })
+    notOffered.add(store.list('codex').find(({ home }) => home === null)!.id)
+    expect(await its('cody')).toMatchObject({ limit: { next: null } })
   })
 
   it("of a Codex agent is one, though a copy of its conversation has only the second of it", async () => {
@@ -332,6 +348,33 @@ describe('a stop and what follows it', () => {
     const late = its()
     await vi.advanceTimersByTimeAsync(1_500)
     expect(await late).toEqual({ id: 'one', account: 'Work', limit: { window: '5h', resetsAt: NOW + HOUR, next: 'Account 2' } })
+  })
+
+  it('an agent whose transcript was not read in 1.5 s is answered with that, and not as one at no limit; read, with its limit (#6048)', async () => {
+    events.row(row())
+    let go = (): void => {}
+    look = () => new Promise<void>((resolve) => { go = resolve })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const late = ask()
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(await late).toEqual({ labels: true, cursor: 0, agents: [{ id: 'one', account: 'Work' }], events: [], unread: true })
+    vi.useRealTimers()
+    // The look ends, and only then the stop is told.
+    await stops()
+    go()
+    look = async () => {}
+    const next = await ask()
+    expect(next.agents).toEqual([{ id: 'one', account: 'Work', limit: { window: '5h', resetsAt: NOW + HOUR, next: 'Account 2' } }])
+    expect(next).not.toHaveProperty('unread')
+  })
+
+  it('nor is one whose transcript could not be read; one that was read, and all of them by memory, have no word of it (#6048)', async () => {
+    events.row(row())
+    look = async () => false
+    expect(await ask()).toEqual({ labels: true, cursor: 0, agents: [{ id: 'one', account: 'Work' }], events: [], unread: true })
+    expect(await ask({ agents: 'all' })).not.toHaveProperty('unread')
+    look = async () => {}
+    expect(await ask()).not.toHaveProperty('unread')
   })
 
   it('the numbers never go back while a stop from before a restart is worked again', async () => {
@@ -569,6 +612,20 @@ describe('an ask with the last number', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('whose look took longer than 1.5 s says so only where it is not over by the answer (#6048)', async () => {
+    faked()
+    let go = (): void => {}
+    look = () => new Promise<void>((resolve) => { go = resolve })
+    const late = ask({ after: 0 })
+    await passes()
+    const never = ask({ after: 0 }), first = go
+    await passes()
+    await vi.advanceTimersByTimeAsync(1_500)
+    first()
+    await vi.advanceTimersByTimeAsync(23_500)
+    expect([await late, await never].map((answer) => answer.unread)).toEqual([undefined, true])
+  })
+
   it('whose connection closes leaves no timer, and its place is free, also while it looks', async () => {
     faked()
     for (const looks of [async () => {}, () => new Promise<void>(() => {})]) {
@@ -732,7 +789,7 @@ describe('the agents of an answer', () => {
     store = createAccountStore(join(root, 'data'), { now: () => now, home, env: async () => ({}) })
     events = createEvents({
       store, home, env: async () => ({}), now: () => now, log: () => {}, identity: () => ({ state: 'unknown' }), switcher: { state: () => null, by: () => null, waits: () => null },
-      candidates: async () => [], lookNow: async () => {},
+      candidates: async () => [], lookNow: async () => true,
     })
     events.row(row())
     await expect(ask()).rejects.toThrow('accounts.json could not be read')

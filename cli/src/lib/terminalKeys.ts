@@ -26,6 +26,8 @@ export const TMUX_KEYS: Record<TerminalLogicalKey, string> = {
   'ctrl-d': 'C-d',
   'ctrl-u': 'C-u',
   'ctrl-w': 'C-w',
+  // One key, never Escape and then `m`: an ESC on its own is Escape, which cuts a running turn.
+  'alt-m': 'M-m',
   space: 'Space',
   '0': '0',
   '1': '1',

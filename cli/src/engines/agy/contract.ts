@@ -5,6 +5,7 @@ import { env as hookEnvironment } from '../../config/env.js'
  * (docs/design/2026-10-08-other-engines-out-of-core.md). It imports nothing of agy's code.
  */
 import { join } from 'node:path'
+import type { SubmissionPolicy } from '../facets/submission.js'
 import type { ProcessSessionLocation, TranscriptLocation } from '../kit/sessionLocation.js'
 
 /** A conversation id: its folder's name. */
@@ -21,6 +22,23 @@ export const AGY_PROCESS_SESSION: ProcessSessionLocation = {
 export function agyTranscriptPath(agyHome: string, conversationId: string): string | null {
   if (!CONVERSATION_ID.test(conversationId)) return null
   return join(agyHome, 'brain', conversationId, '.system_generated', 'logs', 'transcript_full.jsonl')
+}
+
+/**
+ * How a message typed into agy is timed. In a turn agy queues it itself, to be read when the turn ends, or at its next step
+ * once the key its row names is pressed, which its own code answers (submission.ts). Its first `PreInvocation` is what shows
+ * the message was taken, and it fires only once the model call starts: 3 to 5 s after Enter on a warm session. 8 s leaves
+ * headroom without making a message that was dropped wait too long for its error.
+ */
+export const AGY_SUBMISSION: SubmissionPolicy = {
+  typesWhileBusy: true,
+  verifyMs: 8_000,
+  busyInput: { mode: 'native_input' },
+  keyAfterEnter: true,
+  // An `@` with no letter or digit before it opens agy's list of files, and the message's Enter then picks its first row
+  // instead of sending: `thanks @sam` became `thanks @docs/plan.md` (1.6.3). Not a space after every message: `/model ` takes
+  // the current model instead of opening its list.
+  opensList: /(?:^|[^\p{L}\p{N}])@[^@\s]*$/u,
 }
 
 /** Hooks live in the shared customization root. Pre/PostToolUse can deny tools, so omit them; PostInvocation is a model round, not a turn. Only our named block is replaced. */

@@ -60,6 +60,7 @@ import { quotaLine, quotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { RING_SETTLE_MS } from '../cable/ringCounts.js'
 import { env } from '../config/env.js'
 import { cursorDataDir } from '../engines/cursor/contract.js'
+import { newestWrite, SUBAGENT_TIMEOUT_MS } from '../engines/kit/runningSubagents.js'
 import { routeVoiceTask } from '../lib/voiceRouter.js'
 import { DIAL_FILE_METRICS, DIAL_USAGE_FILE } from '../lib/dialUsageContract.js'
 import { NOTICE_AGENT_MS } from '../lib/dialNotice.js'
@@ -136,6 +137,10 @@ const seen = vi.hoisted(() => ({
   fleet: null as null | { deps: FleetDeps; events: ((event: FleetEvent) => void) | null; fail: boolean; calls: Array<[string, unknown[]]>; answers: Record<string, (...args: never[]) => unknown> },
   voice: { sessions: vi.fn(), connected: vi.fn(), shutdown: vi.fn() },
 }))
+
+// When subagents last wrote, given by its test: the read is runningSubagents.spec.ts's.
+vi.mock('../engines/kit/runningSubagents.js', async (real: () => Promise<typeof import('../engines/kit/runningSubagents.js')>) =>
+  ({ ...await real(), newestWrite: vi.fn() }))
 
 // Copies of the modules, so a spec can watch the daemon's own lookups of Claude Code and Codex run.
 vi.mock('../devices/claudePlugin.js', async (real) => ({ ...await real<object>() }))
@@ -3882,6 +3887,20 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     expect(core.questions.answerReviewed).not.toHaveBeenCalled()
     expect(calls('question')).toEqual([])
     expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sv' }])
+  })
+
+  // #6054: a subagent sends no hook while it works, and its transcript says it does.
+  it('a lead\'s subagent silent for 10 minutes: when it last wrote is read by Claude Code\'s layout', async () => {
+    vi.useFakeTimers()
+    const wrote = vi.mocked(newestWrite).mockResolvedValue(undefined)
+    onTestFinished(() => { wrote.mockReset() })
+    const { port } = startHere()
+    attach(port)
+    port.observed(hook('turn-start'))
+    port.observed(hook('subagent-start', { subagentId: 'a1', firedAt: Date.now() }))
+    await vi.advanceTimersByTimeAsync(SUBAGENT_TIMEOUT_MS + 3_000)
+    expect(wrote).toHaveBeenCalledExactlyOnceWith({ folder: 'subagents', runs: 'workflows', prefix: 'agent-' }, '/t/sess-1.jsonl', ['a1'])
+    expect(logs).toContain('[observed] subagent count reset · no event in 10 min')
   })
 
   it('a core that goes ends its poll with {}', async () => {
