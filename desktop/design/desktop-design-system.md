@@ -701,13 +701,15 @@ that step's mark. Open, each tool is a line under the row, 36 points high. A
 tool alone is a line with no row over it. A tap on a line shows all the tool was
 given, in the small code type under it, with 8 points more room under than over
 it: it belongs to its own line. The row, and a tool alone, is drawn 32 points
-high; a touch reaches 6 points over and under it, so 44. All of it is in the
-meta size and the secondary color, a tool's name semibold in the text color. A
-tool's line starts with a 14-point mark: a spinner while it runs or waits for
-permission, a check mark once it went well, an x in red once it failed, and a
-small dot where the conversation went on and the phone was not told how it went.
-Once the turn is over the chat on the screen reads its newest page again, and
-the dot becomes what it was. Not where that page would hold more than 100 tools.
+high; a touch reaches 6 points over and under it, so 44. The words are in the
+meta size and the secondary color, what a tool was given in the small code type;
+in a line its name is semibold in the text color. A tool's line starts with a
+14-point mark: a spinner while it runs or waits for permission, a check mark
+once it went well, an x once it failed, the x and its words in red, and a small
+dot where the conversation went on and the phone was not told how it went. A
+screen reader hears `Failed` and `Running`. Once the turn is over the chat on
+the screen reads its newest page again, and the dot becomes what it was. Not
+where that page would hold more than 100 tools.
 
 **Phone chat's long message** (`mobile/lib/chat/chat_view.dart`, #6163): a
 message of the person's longer than 8 lines shows 8 and `Show more`, a text
