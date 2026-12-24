@@ -767,6 +767,8 @@ PR_READS = {
                "daemons/banner.json", "daemons/frames.json", "daemons/plates.json", "daemons/roster.json",
                # #5910: the phone's log mask is held to the Desktop's.
                "desktop/lib/logging/redact.dart",
+               # first_task_test.dart holds the first session's task and its folder's name to the Desktop's (#6137).
+               "desktop/lib/core/project_folder.dart", "desktop/lib/state/first_arrival.dart",
                "desktop/lib/state/desk_sync.dart", "desktop/lib/widgets/engine_identity.dart",
                "docs/performance/"),
     # pty-checks also runs the CLI's ptyhost contract, which imports CLI code.
