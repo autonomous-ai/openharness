@@ -1387,6 +1387,33 @@ void main() {
       }
     }
 
+    testWidgets('the oldest row, gone in the frame of the tap: a shorter page '
+        'took the place of all there was', (tester) async {
+      setPhone(tester, largePhone);
+      final page = [
+        chatEvent('user_message', {'content': long}),
+        answer('Read.'),
+        chatEvent('user_message', {'content': 'and push'}),
+      ];
+      final conversation = ChatConversation(
+        read: (before) async => before == null
+            ? (events: page, hasMore: true, oldestCursor: 'older')
+            : throw StateError('out of reach'),
+      );
+      await conversation.open();
+      await tester.pumpWidget(phoneApp(ChatPage(conversation)));
+      await frames(tester);
+      page.replaceRange(0, 3, lineRows(2, 'new'));
+      await tester.tap(more);
+      await conversation.readNewest();
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      final chat = OpenChat(tester, conversation);
+      expect(chat.inSight, hasLength(2));
+      expect(chat.offset, 0);
+      await chat.close();
+    });
+
     // Rows that move take no tap, a screen reader's neither: a finger's first one only stops them.
     testWidgets('on the way of ↓: the way is over, and the row stands', (
       tester,
@@ -1603,6 +1630,30 @@ void main() {
       expect(tester.getTopLeft(find.text('make')).dy, at(was));
       await frames(tester);
       expect(tester.getTopLeft(find.text('make')).dy, at(was));
+      await chat.close();
+    });
+
+    testWidgets('a second one, an answer and a message in the frame of the tap '
+        'that folds it', (tester) async {
+      final chat = await openChat(tester);
+      chat.hear([chatEvent('turn_started', {}), run('a', command)]);
+      await frames(tester);
+      final line = find.text('step 0 of it').first;
+      await tester.tap(line);
+      await frames(tester);
+      final was = tester.getTopLeft(line).dy;
+      final over = chat.inSight..removeWhere((_, top) => top > was);
+      await tester.tap(line);
+      chat.hear([
+        run('b'),
+        answer('Built.'),
+        chatEvent('user_message', {'content': 'and push'}),
+      ]);
+      await tester.pump();
+      expect(tester.getTopLeft(find.text('Ran 2 commands')).dy, at(was));
+      chat.still(over);
+      await frames(tester);
+      chat.still(over);
       await chat.close();
     });
 
