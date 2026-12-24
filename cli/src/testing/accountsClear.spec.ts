@@ -59,6 +59,7 @@ describe('the end of a test that made accounts', () => {
     ['an agent it did not delete beside the one it did', { error: 'IN_USE', agents: [AGENT, 'agent-2'] }],
     ['no agent by name', { error: 'IN_USE', agents: [] }],
     ['a sign-out that failed', { error: 'SIGN_OUT_FAILED' }],
+    ['a service that is away for a moment', { error: 'SERVICE_UNAVAILABLE', service: 'accounts', retryable: true }],
   ])('fails at once for %s', async (_, answer) => {
     const { on, asked } = daemon(answer), { error, ms } = await cleared(on)
     expect(error).toContain(`accounts_remove: ${JSON.stringify(answer)}`)
