@@ -798,6 +798,20 @@ it('words the box let go of take their mark with them', () => {
   expect(t.session.wordsInBox).toBeUndefined()
 })
 
+// A turn begins while a Stop still waits to see what its key left in the box, and the box is read empty there first.
+it('words the box let go of, found gone before the Stop says so: nothing is kept, and the next words typed there are', async () => {
+  const { t, left } = agent('claude')
+  left.typed(t.session, 'see the log', { stopped: true })
+  t.box = 'see the log'
+  await left.look('a1')
+  t.box = ''
+  await left.glance('a1')
+  left.back(t.session, [], 'see the log')
+  expect([left.has('a1'), t.session.wordsInBox]).toEqual([false, undefined])
+  left.typed(t.session, 'from the dial')
+  expect([left.has('a1'), left.hasBack('a1'), t.session.wordsInBox]).toEqual([true, false, expect.anything()])
+})
+
 it('keeps nothing for an engine whose box is not read', () => {
   const left = new LeftInBox({ submission: inlineSubmission, resolve: () => undefined } as never)
   left.typed({ agentId: 'a1', engine: 'gemini' } as never, 'words')
