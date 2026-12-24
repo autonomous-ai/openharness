@@ -40,14 +40,14 @@ const deskDir = join(out, 'cli', 'scripts', 'windows-dial-e2e')
 execFileSync(process.execPath, ['build-bundle.mjs', '--test-home'], { cwd: cliRoot, env: { ...process.env, BUNDLE_OUT_DIR: deskDir }, stdio: 'inherit' })
 
 // The e2e harness's artifacts.ts imports vitest but uses it only once its vitest setup file calls keepArtifacts, which
-// the desk never does, and placeNode.ts injects a global setup's value only under vitest: the desk, which runs outside
-// vitest, gets a vitest that does nothing.
+// the desk never does, placeNode.ts injects a global setup's value only under vitest, and fakeDial.ts asks for the
+// current test only to skip it: the desk, which runs outside vitest, gets a vitest that does nothing.
 const noVitest = {
   name: 'no-vitest',
   setup(build) {
-    build.onResolve({ filter: /^vitest$/ }, () => ({ path: 'vitest', namespace: 'no-vitest' }))
+    build.onResolve({ filter: /^vitest(\/suite)?$/ }, () => ({ path: 'vitest', namespace: 'no-vitest' }))
     build.onLoad({ filter: /.*/, namespace: 'no-vitest' }, () => ({
-      contents: 'export const afterAll = () => {}, beforeEach = () => {}, expect = { getState: () => ({}) }, inject = () => undefined',
+      contents: 'export const afterAll = () => {}, beforeEach = () => {}, expect = { getState: () => ({}) }, inject = () => undefined, getCurrentTest = () => undefined',
       loader: 'js',
     }))
   },

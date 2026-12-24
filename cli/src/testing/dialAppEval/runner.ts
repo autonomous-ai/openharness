@@ -39,6 +39,7 @@ export async function runScenario(driver: EvalDriver, scenario: Scenario, platfo
   const waited: Array<{ index: number; held: boolean; evidence: string[] }> = []
   // A throw ends the steps, never the run: what was seen up to it still holds the wrong-session sends the gate must see.
   let error: string | undefined
+  let skipped: unknown
   let doing = 'start'
   try {
     await driver.start(scenario, platform)
@@ -57,6 +58,8 @@ export async function runScenario(driver: EvalDriver, scenario: Scenario, platfo
     await driver.settle(SETTLE_END_MS)
   } catch (thrown) {
     error = `${doing} threw: ${firstLine(thrown)}`
+    // vitest's own skip of the test, by the driver's fake dial (e2e/harness/fakeDial.ts): no run, so no result to grade.
+    if ((thrown as { code?: unknown } | undefined)?.code === 'VITEST_PENDING') skipped = thrown
   }
   try {
     await driver.stop()
@@ -64,6 +67,7 @@ export async function runScenario(driver: EvalDriver, scenario: Scenario, platfo
     // A stop that fails after a step did is most likely that step's doing: the step's is the one named.
     error ??= `stop threw: ${firstLine(thrown)}`
   }
+  if (skipped) throw skipped
   // Read after stop: tier B measures its cost through the end of stop.
   const seen = driver.seen()
   const { tier } = driver
