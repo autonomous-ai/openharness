@@ -11,7 +11,7 @@ let info: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
   now = 1_000
-  skip = createDeepgramSkip(() => now)
+  skip = createDeepgramSkip('nova-2', () => now)
   warn = vi.spyOn(logger, 'warn').mockImplementation(() => {})
   info = vi.spyOn(logger, 'info').mockImplementation(() => {})
 })
@@ -34,7 +34,7 @@ describe('the skip starts', () => {
     expect(skip.place()).toBe('open')
     await faults('timeout')
     expect(skip.place()).toBe('skip')
-    expect(warn.mock.calls).toEqual([['voice-stt deepgram skip started', { cause: 'timeout' }]])
+    expect(warn.mock.calls).toEqual([['voice-stt deepgram skip started', { model: 'nova-2', cause: 'timeout' }]])
   })
 
   it.each(['network', 'key', '401', '402', '403', '429', '500', '503'])('after three %s in a row, not two', async (code) => {
@@ -43,7 +43,7 @@ describe('the skip starts', () => {
     expect(skip.place()).toBe('open')
     await faults(code)
     expect(skip.place()).toBe('skip')
-    expect(warn.mock.calls).toEqual([['voice-stt deepgram skip started', { cause: code }]])
+    expect(warn.mock.calls).toEqual([['voice-stt deepgram skip started', { model: 'nova-2', cause: code }]])
   })
 
   it('not when an answer comes between them', async () => {
@@ -124,6 +124,28 @@ describe('a fault of a call that began before Deepgram last answered', () => {
   })
 })
 
+it('each model has its own: faults, answers, trial and lines', async () => {
+  const other = createDeepgramSkip('nova-3', () => now)
+  await faults('503')
+  await faults('503')
+  now += 1
+  await other.watch('open', async () => 'words')
+  await faults('503')
+  expect([skip.place(), other.place()]).toEqual(['skip', 'open'])
+  now += 60_000
+  expect(other.place()).toBe('open')
+  await other.watch('open', async () => 'words')
+  expect([skip.place(), skip.place()]).toEqual(['trial', 'skip'])
+  await expect(other.watch('open', async () => { throw new DeepgramError('timeout', 'its words') })).rejects.toThrow()
+  await answers('trial')
+  expect([skip.place(), other.place()]).toEqual(['open', 'skip'])
+  expect(warn.mock.calls).toEqual([
+    ['voice-stt deepgram skip started', { model: 'nova-2', cause: '503' }],
+    ['voice-stt deepgram skip started', { model: 'nova-3', cause: 'timeout' }],
+  ])
+  expect(info.mock.calls).toEqual([['voice-stt deepgram skip ended', { model: 'nova-2', ms: 60_000, skipped: 2 }]])
+})
+
 describe('while skipping', () => {
   beforeEach(() => faults('timeout'))
 
@@ -143,7 +165,7 @@ describe('while skipping', () => {
     await answers('trial')
     expect([skip.place(), skip.place()]).toEqual(['open', 'open'])
     await answers()
-    expect(info.mock.calls).toEqual([['voice-stt deepgram skip ended', { ms: 62_000, skipped: 2 }]])
+    expect(info.mock.calls).toEqual([['voice-stt deepgram skip ended', { model: 'nova-2', ms: 62_000, skipped: 2 }]])
   })
 
   it('a trial that fails gives another 60 s, and says nothing', async () => {
