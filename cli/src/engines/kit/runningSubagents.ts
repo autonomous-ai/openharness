@@ -52,6 +52,8 @@ export class RunningSubagents {
   private wholeAt?: number
   /** Those their lead launched in the background, the last SUBAGENTS_MAX: they outlive its turn. */
   private readonly background = new Set<string>()
+  /** When the latest Esc stopped their lead. */
+  private interruptedAt?: number
   /** Those of an older hook script, which says no id: a number, up at a start and down at a stop. */
   private count = 0
   /** When a stop taken with none counted ran: a start its engine ran before, taken after, is its. */
@@ -76,8 +78,9 @@ export class RunningSubagents {
       return true
     }
     const said = this.running.get(id)
-    // Over already: its stop, or a list of all that ran, came first.
-    if (this.after(this.stopped.get(id), at) || (!said && this.after(this.wholeAt, at))) return true
+    // Over already: its stop, a list of all that ran, or the Esc that ended it with its lead, came first.
+    if (this.after(this.stopped.get(id), at) || (!said && this.after(this.wholeAt, at))
+      || (!said && !this.background.has(id) && this.after(this.interruptedAt, at))) return true
     if (!said && this.size >= SUBAGENTS_MAX) return false
     if (!this.after(said?.at, at)) this.running.set(id, { at })
     return true
@@ -133,11 +136,15 @@ export class RunningSubagents {
     if (this.background.size > SUBAGENTS_MAX) this.background.delete(this.background.keys().next().value!)
   }
 
-  /** An Esc stopped the lead. Claude Code (2.1.358) ends the subagents it waited on with it, and sends no stop for them;
-   *  those in the background, launched so or named by a Stop, run on and send their own. A number tells none apart. */
-  interrupted(): void {
+  /** An Esc stopped the lead, at [at]. Claude Code (2.1.358) ends the subagents it waited on with it, and sends no stop for
+   *  them; those in the background, launched so or named by a Stop, run on and send their own, and one whose start ran after
+   *  the Esc is not of the turn it ended. A number tells none apart. */
+  interrupted(at = Infinity): void {
     this.count = 0
-    for (const [id, { listed }] of this.running) if (!listed && !this.background.has(id)) this.running.delete(id)
+    this.interruptedAt = at
+    for (const [id, said] of this.running) {
+      if (!said.listed && !this.background.has(id) && !this.after(said.at, at)) this.running.delete(id)
+    }
   }
 
   clear(): void { this.running.clear(); this.count = 0 }

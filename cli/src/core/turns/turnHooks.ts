@@ -192,6 +192,9 @@ export function createTurnHooks({
     // its turn ends here, aborted, and that end goes untold.
     const stopped = read.over && !events.length
     if (stopped && turn?.held) { turn.held = undefined; events = [abortedEnd()] }
+    // One read as history counts by its own time, or not at all.
+    if ((stopped || events.some(event => event.type === 'turn_ended' && event.payload.aborted))
+      && (!read.replay || read.at !== undefined)) turn?.subagents.interrupted(read.at)
     // The person is waited on until the lead writes on after the wait's hook ran (R4): the waited tool's own start,
     // written before it, is often read after it.
     if (turn?.waitAt !== undefined && read.at !== undefined && read.at > turn.waitAt && events.some(leadsOn)) turn.waitAt = undefined
@@ -205,7 +208,6 @@ export function createTurnHooks({
     // A turn an attach picks back up: the end held before it goes on first (R1.4).
     if (read.resumed) { deliver(sessionId); return emit(sessionId, events, { resumed: true }) }
     if (turn?.subagents.size && events.some(event => isProgressEvent(event.type))) turn.progressAt = performance.now()
-    if (stopped || events.some(event => event.type === 'turn_ended' && event.payload.aborted)) turn?.subagents.interrupted()
     if (!turn?.endsByHook || (!turn.held && !events.some(event => event.type === 'turn_ended'))) return emit(sessionId, events)
     // An aborted end, one no Stop follows (a paused /goal pass), and one its Stop came for already go on at once.
     const { awaited } = turn, ofTurn = read.turn

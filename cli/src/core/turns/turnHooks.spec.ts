@@ -2162,7 +2162,7 @@ describe('a lead that works on after a subagent ends', () => {
       stopped(run); run.read(record('user', ESC))
       run.hooks.onSubagent({ sessionId: 's1', started: true, subagentId: 'c', firedAt: ranAt })
       expect(run.look()).not.toBe('working')
-      await run.after(5); expect(run.state()).toBe('idle')
+      await run.after(WORK_EVIDENCE_MS / 1_000 + 5); expect(run.state()).toBe('idle')
     })
 
     it('an Esc read as history: the one its lead waited on is gone, and one started since runs', async () => {
