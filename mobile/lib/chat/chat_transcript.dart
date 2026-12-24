@@ -681,6 +681,16 @@ class ChatConversations {
     ]);
   }
 
+  /// Whether [agentId]'s chat shows it at work ([ChatConversation.working]), or would once it is opened.
+  bool showsWork(String machineId, String agentId) {
+    if (isBackground?.call(machineId, agentId) ?? false) return false;
+    final agent = _key(machineId, agentId, '');
+    return isWorking(machineId, agentId, false) ||
+        _open.entries.any(
+          (open) => open.key.startsWith(agent) && open.value.inTurn,
+        );
+  }
+
   /// [isWorking] or [isBackground] may answer otherwise now: only a chat one does for is drawn again.
   void workingChanged() {
     for (final conversation in _open.values) {

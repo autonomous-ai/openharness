@@ -638,13 +638,36 @@ class AppNotifier extends ChangeNotifier {
     answers: (machineId) =>
         stateOf(machineId)?.messageOutcomeAvailable ?? false,
     asking: (machineId, agentId) => questionFor(machineId, agentId) != null,
-    atWork: (_, _) => false,
+    atWork: chatConversations.showsWork,
     readEnd: _readConversationEnd,
-    lineRead: (_, _) async {},
-    paneRests: (_, _) async => null,
+    lineRead: chatConversations.readAgain,
+    paneRests: _paneRests,
     store: _waitingMessages,
     now: () => syncClock(),
   );
+
+  /// The messages that waited as the app closed, still being read from the phone's disk; null once they are.
+  Future<void>? _sentRestoring;
+
+  void _restoreSentMessages() {
+    late final Future<void> restoring;
+    restoring = sentMessages.restore().whenComplete(() {
+      if (identical(_sentRestoring, restoring)) _sentRestoring = null;
+    });
+    _sentRestoring = restoring;
+  }
+
+  /// Runs [then] once [_sentRestoring] is over, for the same sign-in: at once, but as the app opens.
+  void _onceSentRestored(void Function() then) {
+    final restoring = _sentRestoring;
+    if (restoring == null) return then();
+    final revision = _authRevision;
+    unawaited(
+      restoring.then((_) {
+        if (_authWorkCurrent(revision)) then();
+      }),
+    );
+  }
 
   Future<ConversationEnd?> _readConversationEnd(
     String machineId,
@@ -2187,6 +2210,8 @@ class AppNotifier extends ChangeNotifier {
     // end in a read of the device log, which must be judged by THIS sign-in (a hand sign-in mints its
     // id here), not the previous account's. Synchronous: no await may come first.
     _beginDeviceLogSignIn(revision);
+    // Before any computer lists its agents.
+    _restoreSentMessages();
     // Signed in again: a removal the log reads from here on was made by another device. Not before
     // this line — the last Sign out by hand may still be reading its own removal back until the log
     // knows about this sign-in, which the line above just told it.
@@ -2736,6 +2761,8 @@ class AppNotifier extends ChangeNotifier {
     // The Settings row's usage figure was this account's — see [lastUsageSummary]. Here, before the
     // awaits below: a sign-in started meanwhile ends this early, and must not inherit the figure.
     lastUsageSummary.value = null;
+    // Nor the messages, which that sign-in reads from the phone's disk.
+    sentMessages.clear();
     _closedHistory.clear();
     // Best-effort and fire-and-forget: local state is cleared below regardless, but the saved
     // session goes too, so the NEXT launch doesn't silently sign back in without ever showing the
@@ -2775,7 +2802,6 @@ class AppNotifier extends ChangeNotifier {
     _keptScreenStore?.clear();
     sessionPreviews.clear();
     chatConversations.clear();
-    sentMessages.clear();
     _modelChoices.clear();
     _commands.clear();
     agentNotices.reset();
@@ -3375,6 +3401,13 @@ class AppNotifier extends ChangeNotifier {
       sentMessages.machineGone(id);
       return true;
     });
+    // One that left while the app was closed has no state here to go.
+    _onceSentRestored(() {
+      final listed = {for (final machine in machines) machine.machineId};
+      for (final (:machineId, agentId: _) in sentMessages.unseen) {
+        if (!listed.contains(machineId)) sentMessages.machineGone(machineId);
+      }
+    });
     for (final machine in machines) {
       final isNew = !machineStates.containsKey(machine.machineId);
       final state = machineStates.update(
@@ -3895,7 +3928,7 @@ class AppNotifier extends ChangeNotifier {
         for (final agent in machine.agents) {
           _accountRead(machine, agent);
         }
-        _lookForSentMessages(machine);
+        _lookForSentMessages(machine, machine.agents, rawAgents);
         // The counts on it stand again (`phoneActivityOf`), and nothing else would draw them.
         if (heldThroughDrop) notifyListeners();
         return;
@@ -3915,8 +3948,9 @@ class AppNotifier extends ChangeNotifier {
           _saveMachineCacheSoon();
         }
       }
+      final before = machine.agents;
       _replaceAgents(machine, agents);
-      _lookForSentMessages(machine);
+      _lookForSentMessages(machine, before, rawAgents);
       notifyListeners();
       if (handling != null) {
         typingEvent(
@@ -6018,8 +6052,9 @@ class AppNotifier extends ChangeNotifier {
           ' in ${asked.elapsedMilliseconds}ms (${agents.length} agents)',
         );
       }
+      final before = machine.agents;
       _replaceAgents(machine, agents);
-      _lookForSentMessages(machine);
+      _lookForSentMessages(machine, before, rawAgents);
       machine.agentLoadStatus = AgentLoadStatus.loaded;
       machine.agentsListedAt = syncClock();
       machine.agentsRefreshing = false;
@@ -6361,13 +6396,65 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// [machine] has listed its agents: each conversation is read under the session the list names. Before the list
-  /// an agent may have none, and a message that could not be looked for reads as one that is not there.
-  void _lookForSentMessages(MachineState machine) {
-    final backAt = machine._backAt;
-    if (backAt == null) return;
-    machine._backAt = null;
-    sentMessages.reconnected(machine.machine.machineId, backAt);
+  /// [machine] has [listed] its agents, those it had [before] in their place: each conversation is read under the session
+  /// the list names. Before the list an agent may have none, and a message that could not be looked for reads as one that
+  /// is not there.
+  void _lookForSentMessages(
+    MachineState machine,
+    List<Agent> before,
+    List<dynamic> listed,
+  ) => _onceSentRestored(() {
+    final machineId = machine.machine.machineId;
+    if (!identical(machineStates[machineId], machine)) return;
+    if (machine._backAt case final backAt?) {
+      machine._backAt = null;
+      final ids = {for (final agent in machine.agents) agent.id};
+      // One that went while the app was closed is in no list before this one.
+      for (final sent in sentMessages.unseen) {
+        if (sent.machineId == machineId && !ids.contains(sent.agentId)) {
+          sentMessages.agentGone(machineId, sent.agentId);
+        }
+      }
+      sentMessages.reconnected(
+        machineId,
+        backAt,
+        resting: {
+          for (final row in listed)
+            if (row case {'id': final String id, 'activity': final Object said})
+              if (_saysRest(machineId, id, row['engine'], said)) id,
+        },
+      );
+    }
+    final held = {for (final agent in before) agent.id: agent};
+    for (final agent in machine.agents) {
+      _engineOf(machine, held[agent.id], agent);
+    }
+  });
+
+  /// Whether [activity] says that the agent rests. `unknown` does of these two alone: other engines read so while quietly
+  /// at work. Not with a turn held open for commands.
+  bool _saysRest(
+    String machineId,
+    String agentId,
+    Object? engine,
+    Object? activity,
+  ) =>
+      switch (activity) {
+        {'state': 'idle'} => true,
+        {'state': 'unknown'} => engine == 'claude' || engine == 'codex',
+        _ => false,
+      } &&
+      !_turnWaitsForCommands(machineId, agentId);
+
+  /// Tells [sentMessages] when [agent] has no engine any more, or one that starts in place of the one it had [before]:
+  /// neither has what the old one had not read. An agent's first engine, still starting, may have a message to read.
+  void _engineOf(MachineState machine, Agent? before, Agent agent) {
+    if (agent.isStopped ||
+        agent.launchState == 'starting' &&
+            before != null &&
+            before.launchState != 'starting') {
+      sentMessages.engineGone(machine.machine.machineId, agent.id);
+    }
   }
 
   void _replaceAgents(MachineState machine, List<Agent> agents) {
@@ -6624,6 +6711,7 @@ class AppNotifier extends ChangeNotifier {
     machine.agentLoadStatus = AgentLoadStatus.loaded;
     machine.agentsLoadError = null;
     _accountRead(machine, agent);
+    _engineOf(machine, previous, agent);
     if (agent.launchState == 'failed' && previous?.launchState != 'failed') {
       _lastError = agent.launchDetail ?? 'Failed to start ${agent.name}';
       // The launch already ran and failed (e.g. the engine's automatic
@@ -8662,6 +8750,7 @@ class AppNotifier extends ChangeNotifier {
     } catch (_) {
       return "The computer didn't confirm the restart. Open the harness to check.";
     }
+    sentMessages.engineGone(machineId, agentId);
     return null;
   }
 
@@ -8734,6 +8823,36 @@ class AppNotifier extends ChangeNotifier {
     return request;
   }
 
+  Future<Map<String, dynamic>> _askClose(
+    String machineId,
+    Agent agent,
+    String mode,
+  ) => _conn(machineId).request(
+    'agent_close',
+    payload: {
+      'agentId': agent.id,
+      'sessionId': agent.sessionId ?? '',
+      'createdAt': agent.createdAt!.toUtc().toIso8601String(),
+      'mode': mode,
+    },
+    timeout: const Duration(seconds: 15),
+  );
+
+  /// Whether the agent's screen is at rest, nothing being typed into it; null when its computer can't tell.
+  Future<bool?> _paneRests(String machineId, String agentId) async {
+    final agent = stateOf(machineId)?.agents
+        .where((agent) => agent.id == agentId)
+        .firstOrNull;
+    if (agent == null || !canStopAfterTask(agent)) return null;
+    final seen = await _askClose(machineId, agent, 'inspect');
+    if (seen['inputUnderWay'] == true) return false;
+    return switch (seen['activity']) {
+      'idle' || 'draft' => true,
+      'working' || 'needs_input' => false,
+      _ => null,
+    };
+  }
+
   Future<String?> _sendClosePlan(
     String machineId,
     String agentId,
@@ -8750,16 +8869,7 @@ class AppNotifier extends ChangeNotifier {
     final revision = _authRevision;
     final Map<String, dynamic> result;
     try {
-      result = await _conn(machineId).request(
-        'agent_close',
-        payload: {
-          'agentId': agent.id,
-          'sessionId': agent.sessionId ?? '',
-          'createdAt': agent.createdAt!.toUtc().toIso8601String(),
-          'mode': mode,
-        },
-        timeout: const Duration(seconds: 15),
-      );
+      result = await _askClose(machineId, agent, mode);
     } on WsRequestFailure catch (failure) {
       if (failure.code == 'AGENT_CHANGED') {
         return 'The harness changed. Open its menu again.';
@@ -9298,6 +9408,7 @@ class AppNotifier extends ChangeNotifier {
       return const RestartAgentResult();
     }
     _upsertAgent(machine, resumed, json: json);
+    sentMessages.engineGone(machine.machine.machineId, resumed.id);
     notifyListeners();
     return const RestartAgentResult();
   }
@@ -9420,6 +9531,7 @@ class AppNotifier extends ChangeNotifier {
         // Malformed reply agent — harmless, the CLI's own agent_synced push still lands.
       }
     }
+    sentMessages.engineGone(machineId, agentId);
     // Absent (older daemon build) reads as true — assume resumed rather than warn about a fresh
     // session that may not have happened, since this field is purely additive UI polish.
     final resumed = result['resumed'];
@@ -12383,6 +12495,13 @@ class AppNotifier extends ChangeNotifier {
     }
     if (SessionPreviewStore.eventTypes.contains(type)) {
       _ingestPreview(machine, event, type, payload);
+      if (type == 'user_message' && event['replay'] != true) {
+        final agentId = _eventAgentId(machine, event, payload);
+        final said = payload['content'];
+        if (agentId != null && said is String) {
+          sentMessages.lineHeard(machineId, agentId, said);
+        }
+      }
       // Content belongs to the preview's notifier. It must not invalidate the
       // whole app for every token or tool event.
       if (type != 'turn_started' && type != 'turn_ended') return;
@@ -12688,6 +12807,8 @@ class AppNotifier extends ChangeNotifier {
                 _turnActivityKey(machine.machine.machineId, agentId),
               );
             }
+          } else {
+            sentMessages.worked(machineId, agentId);
           }
         } else {
           final sessionId = _eventSessionId(event, payload);
@@ -12706,11 +12827,9 @@ class AppNotifier extends ChangeNotifier {
         onTurnEnded?.call(machine.machine.machineId);
         final agentId = _eventAgentId(machine, event, payload);
         if (agentId != null) {
-          sentMessages.turnEnded(
-            machineId,
-            agentId,
-            replay: event['replay'] == true,
-          );
+          final replay = event['replay'] == true;
+          sentMessages.turnEnded(machineId, agentId, replay: replay);
+          if (!replay) sentMessages.rested(machineId, agentId, ended: true);
           // The answer just landed — the moment a recency sort should follow.
           machine.agentActivityAt[agentId] = DateTime.now();
           _cancelTurnActivity(
@@ -12748,6 +12867,15 @@ class AppNotifier extends ChangeNotifier {
       // be told it again after its end: nothing to redraw then. What the agent asks stays: a cancel says idle before
       // its dialog closes, if it does, and the computer tells that itself (`commander_question_close`).
       case 'agent_activity':
+        if (_eventAgentId(machine, event, payload) case final agentId?) {
+          final engine = machine.agents
+              .where((agent) => agent.id == agentId)
+              .firstOrNull
+              ?.engine;
+          if (_saysRest(machineId, agentId, engine, payload['activity'])) {
+            sentMessages.rested(machineId, agentId, ended: false);
+          }
+        }
         if (payload case {'activity': {'state': 'idle'}}) {
           final agentId = _eventAgentId(machine, event, payload);
           final worked = machine.processingAgentIds.contains(agentId);

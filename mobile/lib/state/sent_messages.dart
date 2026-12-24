@@ -694,6 +694,12 @@ class SentMessages extends ChangeNotifier {
     _keep();
   }
 
+  /// The agents of what waited as the app closed ([restore]) and was not looked for since: one may be gone by now.
+  Set<({String machineId, String agentId})> get unseen => {
+    for (final agent in _agents.values)
+      if (agent.messages.any((message) => message.unseen)) agent.key,
+  };
+
   /// The messages that wait, in the order they were sent.
   List<WaitingRow> rows(String machineId, String agentId) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];

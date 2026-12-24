@@ -26,7 +26,8 @@ import 'package:harness_mobile/chat/agent_settings_sheet.dart';
 import 'package:harness_mobile/chat/chat_attach_sheet.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
 import 'package:harness_mobile/chat/chat_mic_button.dart';
-import 'package:harness_mobile/chat/chat_transcript.dart' show ChatLoad;
+import 'package:harness_mobile/chat/chat_transcript.dart'
+    show ChatConversation, ChatLoad;
 import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/chat/engine_sign_in.dart';
@@ -2311,9 +2312,12 @@ class _TerminalPageState extends State<TerminalPage>
   /// Where Chat begins, under the title, which floats over the page's top as it does over a terminal.
   static const _chatTop = 72.0;
 
-  /// What is said of the messages sent to this agent (#6057).
-  SentLine? get _sentLine =>
-      widget.notifier.sentMessages.line(widget.machineId, widget.agentId);
+  /// What is said of the messages sent to this agent (#6057). Chat shows itself which ones wait (#6149).
+  SentLine? get _sentLine => widget.notifier.sentMessages.line(
+    widget.machineId,
+    widget.agentId,
+    inChat: _showsChat,
+  );
 
   /// Chat with [_sentLine] at its foot, over the composer: the words take the lines they need up to the title, and past
   /// that they scroll from their end, which says what to do. So Send stays over the keyboard on a small phone.
@@ -3756,6 +3760,25 @@ class _TerminalPageState extends State<TerminalPage>
         widget.agentId,
       );
     }
+    // One's own agent's: with it the messages sent from here that the agent has not read.
+    Widget ownChat(ChatConversation chat) => ListenableBuilder(
+      listenable: widget.notifier.sentMessages,
+      builder: (context, _) => ChatTranscriptView(
+        key: _chatView,
+        onTouched: _leaveMessageBox,
+        conversation: chat,
+        waiting: widget.notifier.sentMessages.rows(
+          widget.machineId,
+          widget.agentId,
+        ),
+        topInset: _chatTop,
+        question: _questionWatcher?.view,
+        needsYou: needsYou,
+        onAnswer: (view, number) =>
+            _tapAnswer(view, (label: '', number: number)),
+        onAnswerInTerminal: () => _setShowsChat(false),
+      ),
+    );
     final scaffold = Scaffold(
       // On the terminal's palette, which stays dark in a light app — see [TerminalLook]. Under a
       // chat it is the chat's.
@@ -4116,22 +4139,7 @@ class _TerminalPageState extends State<TerminalPage>
                                               chat,
                                           builder: (context, _) {
                                             if (!signInNow()) {
-                                              return ChatTranscriptView(
-                                                key: _chatView,
-                                                onTouched: _leaveMessageBox,
-                                                conversation: chat,
-                                                topInset: _chatTop,
-                                                question:
-                                                    _questionWatcher?.view,
-                                                needsYou: needsYou,
-                                                onAnswer: (view, number) =>
-                                                    _tapAnswer(view, (
-                                                      label: '',
-                                                      number: number,
-                                                    )),
-                                                onAnswerInTerminal: () =>
-                                                    _setShowsChat(false),
-                                              );
+                                              return ownChat(chat);
                                             }
                                             return EngineSignInPanel(
                                               notifier: widget.notifier,
@@ -4173,23 +4181,7 @@ class _TerminalPageState extends State<TerminalPage>
                                     )
                                   else if (chat != null)
                                     Positioned.fill(
-                                      child: _overSentLine(
-                                        ChatTranscriptView(
-                                          key: _chatView,
-                                          onTouched: _leaveMessageBox,
-                                          conversation: chat,
-                                          topInset: _chatTop,
-                                          question: _questionWatcher?.view,
-                                          needsYou: needsYou,
-                                          onAnswer: (view, number) =>
-                                              _tapAnswer(view, (
-                                                label: '',
-                                                number: number,
-                                              )),
-                                          onAnswerInTerminal: () =>
-                                              _setShowsChat(false),
-                                        ),
-                                      ),
+                                      child: _overSentLine(ownChat(chat)),
                                     )
                                   else if (sharedChatCover != null)
                                     Positioned.fill(
