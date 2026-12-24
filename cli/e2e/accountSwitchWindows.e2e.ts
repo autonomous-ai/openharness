@@ -10,6 +10,7 @@
  * - Claude Code's agent in a folder with spaces and Vietnamese letters, where the conversation's path is longer than Windows'
  *   old 260;
  * - the core, with the service in it, is killed while a switch waits: the next one goes on with it;
+ * - Codex on System default, restarted: the resumed conversation it names by `\\?\` and its long path is taken at once (#6111);
  * - while a Codex conversation of 100 MB switches, another agent's typing is answered at once;
  * - an agent's own commands, in its pane and in a plain console: the accounts, a switch of another agent and of itself to an
  *   account whose label has a space, and a wait that ends at a limit, with no console window.
@@ -181,6 +182,28 @@ describe.runIf(process.platform === 'win32')('a switch between accounts on Windo
       const [ours, theirs] = [defaultHome(engine), accounts[engine].made.home].map((home) => beside(agent, home).map((path) => readFileSync(path, 'utf8')))
       expect(theirs).toEqual(ours)
     })).toBe('')
+  })
+
+  // #6111: real Codex names a resumed rollout `\\?\C:\…` on Windows (windowsSession.mjs). The switch cases above do not
+  // show it: there the hook maps a rollout named through the account's `sessions` junction back to the account's spelling,
+  // which drops the prefix. System default has no link, so its restart is where the daemon meets the prefixed path.
+  it('codex on System default, restarted: the resumed conversation Codex names by \\?\ and its long path is taken at once', async () => {
+    showLog()
+    const agent = await agentOf('codex', 'restart-codex'), logged = d.log().length
+    expect((await client.request('agent_restart', { agentId: agent.id }, 90_000)).error).toBeUndefined()
+    // Codex names its conversation at its first prompt after a resume. The turn is waited for after the hook, so a hold
+    // fails on the line that names it.
+    const turned = client.turn(agent.id, 'and now?')
+    turned.catch(() => {}) // Its failure is the test's below, once the hook was seen.
+    await until('the resumed conversation to be taken', () => /\[hooks\] \S+ SessionStart · engine=codex/.test(d.log().slice(logged)), 30_000, 100)
+    expect(d.log().slice(logged)).not.toMatch(/SessionStart held · /)
+    await turned
+    const there = await row(agent.id)
+    expect(there).toMatchObject({ id: agent.id, sessionId: agent.sessionId, status: 'active' })
+    expect(there!.identityHold).toBeUndefined()
+    const asked = readFileSync(transcriptOf('codex', defaultHome('codex'), agent), 'utf8').split('\n')
+      .filter((line) => line.includes('"UserMessage"') && line.includes('and now?'))
+    expect(asked).toHaveLength(1)
   })
 
   // #6018: Claude Code 2.1.357's menu for an account out of usage credits, whose third row Harness did not know: the switch
