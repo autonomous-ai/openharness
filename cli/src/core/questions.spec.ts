@@ -1,4 +1,6 @@
-import { parseEngineQuestionPane } from '../engines/screens.js'
+import { readFileSync } from 'node:fs'
+import { stripAnsi } from '../engines/kit/questionPane.js'
+import { parseEngineQuestionPane, screenFor } from '../engines/screens.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LAUNCH_READ_MS, questionRequestId, type QuestionView } from '../lib/questionController.js'
 import type { PaneAsk, PersonDialog } from '../engines/facets/screen.js'
@@ -499,6 +501,67 @@ describe('questions', () => {
     expect(open({ asking: '7|c1', question: true })).toBe(true)
     expect(open({ asking: '7|c1' })).toBe(false)
     expect(open({ asking: '7|c1', question: true, turnOpen: false })).toBe(false)
+  })
+
+  // A permission's rows as they are drawn (facets/screen.ts `drawn`) are not masked: they tell one request at two widths, in
+  // this process alone. A plan's words are in no other field, so any sent or logged would have come from there (#6172).
+  it('sends, logs and keeps in a file nothing of a permission\'s rows as drawn: over a draft, told, at a new width, told again, answered, closed', async () => {
+    vi.useFakeTimers()
+    const own = (name: string) => readFileSync(new URL(`../engines/claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
+    const key = ['sk-', 'F4keKey1'.repeat(4)].join('')
+    const plan = (width: number) => stripAnsi(own('permission-ready-plan-2.1.358-100x40')).replace('1. Make a file', () => `1. Use ${key}`)
+      .replace(/([\u2594\u254c\u2500])\1{90,}/g, (rule, one: string) => one.repeat(rule.length - 100 + width))
+    const drawn = [100, 60].map((width) => (screenFor('claude').inspect(plan(width)).question as QuestionView).drawn!)
+    expect(drawn.map(({ width }) => width)).toEqual([100, 60])
+    for (const { rows } of drawn) expect(rows).toContain(key)
+
+    const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) => vi.spyOn(console, level).mockImplementation(() => {}))
+    let pane = own('draft-permission-2.1.358-100x30')
+    const heard = vi.fn(), apply = vi.fn(async () => false)
+    const { deps, asking } = setup({
+      terminal: { captureTerminal: async () => pane, submitTerminal: vi.fn(async () => true), keyTerminal: vi.fn(async () => true) },
+      resolve: () => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: 1 }) as RegisteredSession,
+      liveTurn: () => ({ engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, asking: '7|c1', call: 'c2' }) }),
+      readQuestion: (_session, capture) => { const { question, dialog } = screenFor('claude').inspect(capture); return { question, dialog } },
+      questionControlFor: () => ({ apply }),
+    })
+    asking.hearQuestions(heard)
+    const polls = (count: number) => vi.advanceTimersByTimeAsync(1_500 * count)
+    const sent = () => [deps.clients.sendCommander, deps.clients.sendLocal, deps.clients.sendRemote].flatMap((send) => vi.mocked(send).mock.calls)
+    const told = () => sent().map(([frame]) => frame as { type: string; payload: { requestId?: string; questions?: Array<{ q: string; options: string[] }> } })
+      .filter((frame) => frame.type === 'commander_question')
+    const answered: unknown[] = []
+    const answer = async (): Promise<void> => {
+      const { payload } = told().at(-1)!, [question] = payload.questions ?? []
+      const result = asking.answer({ sessionId: 's1', requestId: payload.requestId!, answers: { [question?.q ?? 'any']: question?.options.at(-1) ?? 'No' } })
+      await polls(8)
+      answered.push(await result)
+    }
+    asking.questionWatcher.start('s1')
+    await polls(2)
+    await answer()
+    for (const width of [100, 60]) { pane = plan(width); await polls(2) }
+    await answer()
+    asking.questionWatcher.reset()
+    await polls(2)
+    asking.reannounceRemote('app')
+    const open = asking.openQuestionFrames()
+    pane = ''
+    await polls(3)
+    // The draft's card, its words on its id, and the same at the new width: told on one id throughout.
+    expect(new Set(told().map(({ payload }) => payload.requestId)).size).toBe(1)
+    expect(open).toHaveLength(1)
+    expect(answered).toEqual([{ ok: false, error: 'ANSWER_FAILED', detail: DIALOG_LINES.draft }, expect.objectContaining({ ok: false })])
+    expect(sent().map(([frame]) => (frame as { type: string }).type)).toContain('commander_question_close')
+    asking.questionWatcher.stopAll()
+    const out = JSON.stringify([sent(), open, answered, heard.mock.calls, vi.mocked(deps.deviceInput.setUserAction).mock.calls,
+      vi.mocked(deps.waitOver).mock.calls, logs.flatMap((log) => log.mock.calls)])
+    expect(out).toContain('Would you like to proceed?')
+    expect(out).not.toContain(key)
+    expect(out).not.toContain('"drawn"')
+    // Neither the watcher nor this module writes a file: a file is kept of the frames alone.
+    for (const file of ['./questions.ts', '../lib/questionController.ts']) expect(readFileSync(new URL(file, import.meta.url), 'utf8')).not.toMatch(/['"](?:node:)?fs(?:\/promises)?['"]/)
+    vi.useRealTimers()
   })
 
   it('answers from the hook questions the watcher keeps', () => {

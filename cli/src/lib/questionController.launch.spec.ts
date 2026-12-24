@@ -584,6 +584,26 @@ describe('a pane read from its launch until it binds (#5650)', () => {
       t.watcher.stopAll()
     })
 
+    // What it is known by goes with it (#6172): its words and its call at a new width, and how many waited with it.
+    it.each([
+      ['at a new width', 'permission-width-2.1.358-100x40', 'permission-width-2.1.358-60x40', 1],
+      ['fewer waiting', 'permission-subagent-count-first-2.1.358-100x40', '', 2],
+    ])('an approval asked before the bind, after it drawn %s', async (_how, before, after, asked) => {
+      const own = (name: string) => readFileSync(new URL(`../engines/claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
+      const t = launching('claude')
+      Object.assign(t.deps, { asking: () => '1766538000000|', openCall: () => 'toolu_1' })
+      t.state.screen = own(before)
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS * 2)
+      t.bind()
+      await t.advance(POLL_MS)
+      t.state.screen = after ? own(after) : own(before).replace(/ {2,}((?:\u001b\[[0-9;]*m)*)1 of 2/, '$1')
+      await t.advance(POLL_MS * 2)
+      expect(new Set(ids(t.calls, 'question')).size).toBe(asked)
+      expect(t.calls.filter(([what]) => what === 'rekey')).toHaveLength(1)
+      t.watcher.stopAll()
+    })
+
     it('a launch key left unread for want of a client is not read beside the session once the bind\'s attach took it over', async () => {
       const t = launching('claude')
       t.state.screen = CLAUDE_TRUST_PROMPT
