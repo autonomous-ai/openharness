@@ -410,7 +410,7 @@ Show `account  machine  project`, then `(branch)` and PR when known at the right
 focused pane runs on, `Work 65%`, only for a person's own Claude Code or Codex pane whose computer has 2 or
 more accounts of that engine ([the rules](desktop-design-system.md)). Its percent uses `usageLow` and
 `usageCritical` as the subscription icons do; its tooltip lists the windows and resets; a click opens the
-Models picker for that pane (not for Codex, which only shows). Its computer is asked
+Models picker for that pane. Its computer is asked
 (`accounts_list {agentId}`) as the pane gets the focus and again when the pane's folder or conversation
 changes; one that didn't answer, at the next focus and once when it connects again; no timer, nothing in the
 core. Put the

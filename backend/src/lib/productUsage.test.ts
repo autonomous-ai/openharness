@@ -172,13 +172,13 @@ it('keeps a report naming the account switch\'s counters, before any CLI sends o
   // with every account at its own. #5993: each refused switch once more by why. #6023: one refused as its agent asks, and a
   // limit menu no form knows. The backend deploys first: an older one drops these from a report.
   const whys = ['draft', 'commands', 'other_copy', 'two_panes', 'signed_out', 'busy', 'asks', 'waited', 'disk', 'went_back',
-    'lab_refused', 'unsure', 'stopped', 'no_room', 'history_apart', 'not_ready', 'paused', 'home_unknown']
+    'lab_refused', 'unsure', 'stopped', 'no_room', 'history_apart', 'not_ready', 'paused', 'home_unknown', 'login_expired']
   const names = [...['claude', 'codex'].flatMap(engine => ['tap', 'agent', 'auto'].flatMap(by =>
     ['done', 'went_back', 'refused', 'server_refused', 'no_account'].map(end => `account_switch_${engine}_${by}_${end}`))),
     ...whys.map(why => `account_switch_refused_${why}`),
     'account_offered_claude', 'account_offered_codex', 'account_all_limited_claude', 'account_all_limited_codex',
     'account_limit_menu_unknown']
-  expect(names).toHaveLength(53)
+  expect(names).toHaveLength(54)
   expect(PRODUCT_USAGE_METRICS.filter(m => /^account_(switch|offered|all_limited|limit_menu)_/.test(m))).toEqual(names)
   const counters = Object.fromEntries(names.map(name => [name, 1]))
   expect(await ingestProductUsage('private-account', { ...report, counters }, now)).toEqual({ accepted: true })

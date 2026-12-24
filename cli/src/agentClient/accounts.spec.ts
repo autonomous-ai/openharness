@@ -407,14 +407,12 @@ describe('the next step, for an agent', () => {
     expect(await nextOf(here([standing('a'), standing('b', late), standing('c', { next: null })]))).toEqual(run('b', 'it stands at its weekly limit'))
   })
 
-  it('a Codex agent is not switched yet: a new one is started on the account that has room', async () => {
-    const CODY = { limit: "cody stands at its 5-hour limit, and Codex agents can't be switched yet" }
+  it('a Codex agent at a limit is switched as a Claude Code one is (#5900)', async () => {
     const its = () => ({ list: listed([], both), agents: [standing('cody')] }), cody = frame('cody', { engine: 'codex' })
-    expect(await nextOf(new Machine('m', [...TEAM(), cody], its()))).toEqual([{ run: 'harness new codex --account Work', when: CODY.limit }])
+    expect(await nextOf(new Machine('m', [...TEAM(), cody], its()))).toEqual([{ run: 'harness switch cody --account Work', when: WHEN }])
     const mini = () => ({ mini: new Machine('mini', [cody], its()) })
-    expect(await nextOf(new Machine('m', TEAM()), { others: mini() })).toEqual([{ run: 'harness new codex --account Work --machine "Mac mini"', when: CODY.limit }])
     expect(await nextOf(new Machine('m', TEAM()), { env: { [VIA_MCP_ENV]: '1' }, others: mini() }))
-      .toEqual([{ run: 'harness_start (agent: "codex", account: "Work", machine: "Mac mini")', when: CODY.limit }])
+      .toEqual([{ run: 'harness_switch (name: "cody", account: "Work", machine: "Mac mini")', when: WHEN }])
   })
 
   it('one here before one on another machine, which is named with its machine', async () => {

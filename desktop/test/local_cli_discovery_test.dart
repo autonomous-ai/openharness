@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/harness_cli_runner.dart';
 import 'package:harness/core/harness_home.dart';
+import 'package:harness/core/home_dir.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
 
 import 'support/scratch_home_look.dart';
@@ -827,7 +828,11 @@ void main() {
   });
 
   test('runHarnessStart treats a non-zero exit as a failed spawn', () async {
+    // The test's own home and no PATH: on Windows the CLI is looked for in PATH's folders, and a
+    // runner's has some in the real home (#6047).
+    final environment = {'HOME': homeDir(), 'USERPROFILE': homeDir()};
     final failing = HarnessCliRunner(
+      environment: environment,
       runProcess: (exe, args, {environment}) async =>
           ProcessResult(1, 1, '', 'daemon spawn lock is held'),
     );
@@ -836,6 +841,7 @@ void main() {
       throwsA(isA<ProcessException>()),
     );
     final fine = HarnessCliRunner(
+      environment: environment,
       runProcess: (exe, args, {environment}) async =>
           ProcessResult(1, 0, 'already running', ''),
     );

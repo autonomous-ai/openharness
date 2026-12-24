@@ -16,6 +16,7 @@ import type { AgentView } from '../core/api.js'
 import { accountHome } from '../lib/accountHome.js'
 import { errorKind } from '../lib/log.js'
 import { blocked, cooldownOf, counts, fromReading, nextAccount, showsRoom, untilOf, type Candidate } from './rules.js'
+import { switchable } from './codexHistory.js'
 import { byPlace, nameOf } from './shared.js'
 import type { FoundStop } from './stops.js'
 import { defaultFolders, isOne, launchEnv, see, type AccountStore, type DefaultsDeps, type readAccountKeys } from './store.js'
@@ -355,11 +356,12 @@ function createRound({ store, identity: read, reading }: ChoiceDeps): Round {
   return {
     of, identity,
     candidates(engine) {
-      const asked = candidates.get(engine) ?? Promise.all(store.list(engine).map(async (account) => {
+      // One the switch would not take is no next account either (codexHistory.ts `switchable`).
+      const asked = candidates.get(engine) ?? switchable(store.list(engine).map((account) => ({ account }))).then((ready) => Promise.all(ready.map(async ({ account }) => {
         const its = await identity(account)
         const windows = its.state === 'in' ? await of('usage not read', () => reading(engine, its.key)) : null
         return { account, identity: its, windows: windows ?? null }
-      }))
+      })))
       candidates.set(engine, asked)
       return asked
     },

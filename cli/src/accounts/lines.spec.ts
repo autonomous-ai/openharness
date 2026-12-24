@@ -41,6 +41,11 @@ describe("a dial's words for an agent at its account's limit (#5661)", () => {
     expect(words({ show: 'refused', why: 'paused' }).opts).toEqual([{ key: 'wait', label: 'Not now' }])
   })
 
+  it('refused as its login no longer works there: to sign in there, as one signed out, and no press to it (#6030)', () => {
+    expect(words({ show: 'refused', why: 'login_expired' })).toMatchObject({ line: 'Sign in to Work on Mac Studio', opts: [{ key: 'wait', label: 'Not now' }] })
+    expect(words({ show: 'refused', why: 'login_expired', to: undefined, computer: '' }).line).toBe('Sign in')
+  })
+
   it("says each time in the clock it is given, the dial's own computer's", () => {
     const east = { h24: true, offsetMin: () => 420 }
     expect(words({}, east, { resets: CHOICE.resetsAt })).toEqual({

@@ -13,7 +13,8 @@ import { sid } from '../../src/lib/log.js'
 import { startMarkerMs } from '../../src/lib/processProof.js'
 import { LocalClient, type Frame } from './client.js'
 import { fakeEngineShim, IsolatedDaemon, until } from './daemon.js'
-import { defaultHome, enginesOf, timesSaid, transcriptOf, writeStartGate, type Home, type HomeEngine } from './movedHomes.js'
+import type { FakeBackend, FakeMachine } from './fakeBackend.js'
+import { defaultHome, enginesOf, saidIn, timesSaid, transcriptOf, writeStartGate, type Home, type HomeEngine } from './movedHomes.js'
 
 export type Json = Record<string, any>
 /** What an agent that stood at its limit is told on the other account. */
@@ -55,15 +56,25 @@ export class AccountsDaemon {
     return Object.values(this.homes).every((count) => count + more <= MAX_CATALOG_HOMES)
   }
 
-  /** Nobody is signed in to either System default. */
-  static async start(): Promise<AccountsDaemon> {
-    const d = await IsolatedDaemon.create({ submissionGate: true })
+  /** Nobody is signed in to either System default. [signedIn]: the daemon is signed in to Harness, the fake backend, as that
+   *  machine, where its account's experiments are (the automatic switch's `switch_accounts`). */
+  static async start(signedIn?: { backend: FakeBackend; machine: FakeMachine }): Promise<AccountsDaemon> {
+    const env = signedIn ? { BACKEND_WS_URL: signedIn.backend.wsUrl, WEB_URL: signedIn.backend.httpUrl, ADAPTER_COMPUTER_ID: signedIn.machine.computerId } : {}
+    const d = await IsolatedDaemon.create({ submissionGate: true, env })
     // Where System default really keeps Claude Code's conversations: an account's folder has them in it.
     d.engineConfig.claudeProjectsDir = d.env.CLAUDE_PROJECTS_DIR = join(d.env.HOME!, '.claude', 'projects')
     mkdirSync(d.engineConfig.claudeProjectsDir, { recursive: true, mode: 0o700 })
     try {
+      if (signedIn) {
+        const { machine } = signedIn
+        writeFileSync(join(d.root, 'auth', 'session.json'), JSON.stringify({
+          version: 1, accessToken: machine.token, autonomousEnv: 'prod', computerId: machine.computerId,
+          machineId: machine.machineId, expiresAt: Date.now() + 30 * 24 * 3600_000, updatedAt: Date.now(), signInEpoch: 'e2e',
+        }), { mode: 0o600 })
+      }
       await d.start()
-      return await AccountsDaemon.over(d)
+      if (signedIn) await until('signed in to the fake backend', () => signedIn.backend.nodeUp(signedIn.machine.machineId) || null, 60_000, 250)
+      return await AccountsDaemon.over(d, signedIn?.machine.machineId)
     } catch (error) {
       await d.close()
       throw error
@@ -74,6 +85,8 @@ export class AccountsDaemon {
   static async over(d: IsolatedDaemon, machineId?: string): Promise<AccountsDaemon> {
     // Codex runs a conversation's SessionStart inside its first turn.
     d.engineConfig.lazySessionStart = true
+    // And draws `Resuming session…` first, as 0.175 does, while its server opens the conversation (#5900).
+    d.engineConfig.codexResumeDrawMs = 1_500
     for (const engine of ENGINES) writeFileSync(join(d.binDir, engine), shimOf(engine, d), { mode: 0o755 })
     writeStartGate(d)
     const on = new AccountsDaemon(d, await LocalClient.connect(d, { machineId }))
@@ -219,7 +232,7 @@ function startedAt(pid: string): number {
 const raise = (what: string): never => { throw new Error(what) }
 
 /** A lab that takes no conversation there that another account began, in the way [what] names (fakeEngine.mjs). */
-export const refuses = ({ settings }: Home, what: 'organization' | 'owner' | 'history'): void => writeFileSync(join(settings, `refuse-${what}`), '')
+export const refuses = ({ settings }: Home, what: 'organization' | 'owner' | 'history' | 'writer'): void => writeFileSync(join(settings, `refuse-${what}`), '')
 export const losesConversations = ({ settings }: Home): void => writeFileSync(join(settings, LOSES), '')
 
 /** One harness on an account, its first turn done: what a window sees of it, and what is on the disk. */
@@ -332,6 +345,8 @@ export class AccountAgent {
   turn = (text: string): Promise<Frame> => this.on.client.turn(this.id, text)
   send(text: string): void { this.on.client.send('message', { agentId: this.id, content: text }) }
   said = (at: Home, text: string, sessionId = this.sessionId): number => timesSaid(this.engine, at, sessionId, text)
+  /** Each time it was told to go on there, with what the switch adds to it (#5926). */
+  told = (at: Home, sessionId = this.sessionId): string[] => saidIn(this.engine, at, sessionId).filter((text) => text.startsWith(GO_ON))
   transcript = (at: Home, sessionId = this.sessionId): string | undefined => transcriptOf(this.engine, at, sessionId)
   engines = (): number[] => enginesOf(this.on.d, this.sessionId)
   screen = (): Promise<string> => this.on.d.capture(this.pane)

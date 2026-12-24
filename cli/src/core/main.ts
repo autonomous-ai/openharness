@@ -1958,6 +1958,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const runtimeController = new RuntimeProfileController({
     modelControlFor: modelControls.forSession,
     readScreen: screens.read,
+    engineLinks,
     manager: runtimeProfiles,
     getSession: (id) => registry.resolve(id),
     validateRuntime: validateTerminal,

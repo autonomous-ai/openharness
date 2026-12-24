@@ -1948,6 +1948,121 @@ describe('ObservedSource and a turn\'s end by hook', () => {
     expect(src.list()[0].state).toBe('done')
   })
 
+  // #6054, as the core's pane turns (core/turns/turnHooks.spec.ts): which run, by id, and each Stop's list.
+  describe('subagents by id', () => {
+    const lead = (over: Partial<ObservedDeps> = {}) => {
+      const s = setup(over)
+      const T = s.clock.t - 100_000
+      const hook = (event: ObservedHookEvent['event'], at: number, said: Partial<ObservedHookEvent> = {}) =>
+        s.src.ingest(s.ev(event, { transcriptPath: '/p/s1.jsonl', firedAt: T + at, ...said }))
+      hook('turn-start', 0)
+      return { ...s, hook,
+        state: () => s.src.list()[0].state,
+        start: (subagentId: string, at: number) => hook('subagent-start', at, { subagentId }),
+        stopped: (subagentId: string, at: number) => hook('subagent-stop', at, { subagentId }),
+        stop: async (at: number, ids?: string[], unnamed?: true) => {
+          hook('turn-stop', at, ids ? { running: { ids, ...(unnamed ? { unnamed } : {}) } } : {})
+          await graced()
+          return s.src.list()[0].state
+        } }
+    }
+
+    it('a prompt while a subagent runs, then its Stop: working until the Stop that lists none', async () => {
+      const s = lead()
+      s.start('a', 1); expect(await s.stop(2, ['a'])).toBe('working')
+      s.hook('turn-start', 3); expect(await s.stop(4, ['a'])).toBe('working')
+      s.stopped('a', 5); s.hook('turn-start', 6); expect(await s.stop(7, [])).toBe('done')
+    })
+
+    it('two subagents, the first one\'s notice, then the Stop: working while the second works', async () => {
+      const s = lead()
+      s.start('a', 1); s.start('b', 2); expect(await s.stop(3, ['a', 'b'])).toBe('working')
+      s.stopped('a', 4); s.hook('turn-start', 5); expect(await s.stop(6, ['b'])).toBe('working')
+      s.stopped('b', 7); s.hook('turn-start', 8); expect(await s.stop(9, [])).toBe('done')
+    })
+
+    it('one that was killed sends no stop: the Stop with an empty list is done', async () => {
+      const s = lead()
+      s.start('a', 1); expect(await s.stop(2, ['a'])).toBe('working')
+      expect(await s.stop(3, [])).toBe('done')
+    })
+
+    it('a stop taken before its start, and a Stop\'s list taken before a later start', async () => {
+      const s = lead()
+      s.stopped('a', 2); s.start('a', 1); s.start('b', 5)
+      expect(await s.stop(4, [])).toBe('working')
+      s.stopped('b', 6); expect(await s.stop(7, [])).toBe('done')
+    })
+
+    it('a workflow, listed alone: working past a prompt, and between two of its agents', async () => {
+      const s = lead()
+      s.start('of-it', 1); s.hook('turn-start', 2); expect(await s.stop(3, ['flow'], true)).toBe('working')
+      s.stopped('of-it', 4); expect(await s.stop(5, ['flow'], true)).toBe('working')
+      expect(await s.stop(6, [])).toBe('done')
+    })
+
+    it('an entry of a type it does not know, an agent started: working until that agent stops', async () => {
+      const s = lead()
+      s.start('a', 1); await s.stop(2, [], true); s.hook('turn-start', 3); expect(await s.stop(4, [], true)).toBe('working')
+      s.stopped('a', 5); expect(await s.stop(6, [], true)).toBe('done')
+    })
+
+    it('only a monitor or a command runs: done', async () => {
+      expect(await lead().stop(1, [])).toBe('done')
+    })
+
+    it('no list, from an older version: a prompt clears them', async () => {
+      const s = lead()
+      s.start('a', 1); expect(await s.stop(2)).toBe('working')
+      s.hook('turn-start', 3); expect(await s.stop(4)).toBe('done')
+    })
+
+    it('an error while a subagent runs reads as the error, and stays', async () => {
+      const s = lead()
+      s.start('a', 1); await s.stop(2, ['a'])
+      s.hook('turn-error', 3); await graced()
+      expect(s.state()).toBe('error')
+      await s.src.checkWorking()
+      expect(s.state()).toBe('error')
+    })
+
+    it('10 minutes silent, its transcript growing: working, and the limit counts from that write; still, it ends', async () => {
+      const subagentsWroteAt = vi.fn(async (): Promise<number | undefined> => undefined)
+      const s = lead({ subagentsWroteAt })
+      s.start('a', 1); await s.stop(2, ['a'])
+      const reset = () => s.logs.filter((line) => line.includes('subagent'))
+      s.clock.t += 599_999
+      await s.src.checkWorking()
+      expect(subagentsWroteAt).not.toHaveBeenCalled()
+      s.clock.t += 1
+      subagentsWroteAt.mockResolvedValueOnce(s.clock.t - 60_000)
+      await s.src.checkWorking(); await vi.advanceTimersByTimeAsync(0)
+      expect(subagentsWroteAt).toHaveBeenCalledExactlyOnceWith('/p/s1.jsonl', ['a'])
+      s.clock.t += 539_999
+      await s.src.checkWorking()
+      expect(subagentsWroteAt).toHaveBeenCalledOnce()
+      expect(reset()).toEqual([])
+      s.clock.t += 1
+      await s.src.checkWorking(); await vi.advanceTimersByTimeAsync(0)
+      expect(subagentsWroteAt).toHaveBeenCalledTimes(2)
+      expect(reset()).toEqual(['[observed] subagent count reset · no event in 10 min'])
+      expect(await s.stop(3)).toBe('done')
+    })
+
+    it('an event during the read: its answer is dropped', async () => {
+      let answer!: (at?: number) => void
+      const s = lead({ subagentsWroteAt: () => new Promise((resolve) => { answer = resolve }) })
+      s.start('a', 1); await s.stop(2, ['a'])
+      s.clock.t += 600_000
+      await s.src.checkWorking()
+      s.clock.t += 1_000
+      s.start('b', 3); answer()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(s.logs.filter((line) => line.includes('subagent'))).toEqual([])
+      expect(await s.stop(4)).toBe('working')
+    })
+  })
+
   // A SubagentStop that was lost would keep the lead working for good.
   it('10 minutes with no event for the session count none, and the next Stop is done', async () => {
     const { src, clock, ev, logs } = setup()
@@ -5090,6 +5205,22 @@ describe('ObservedSource and codex queue', () => {
     expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, '/home/u/.codex']])
   })
 
+  // An added account's conversations are System default's by a link (#5900): the scan's path, the file's real one, says
+  // System default's folder for every account's session, so it picks none; the first hook's own CODEX_HOME names the account.
+  it('a Codex session the scan found in a folder of several accounts\' waits for its hook to name the home', async () => {
+    const rollout = `/h/own/sessions/2026/11/15/rollout-2026-11-15T16-07-59-${THREAD}.jsonl`
+    const { actions } = fakeActions({ codexHomes: () => trusted('/h/added', '/h/own').map((home) => ({ ...home, shared: true })) })
+    const { src, open, owners, externals, ev } = setup({ actions })
+    open.set(THREAD, 'terminal')
+    owners.set(THREAD, { pid: 100, engine: 'codex' })
+    externals.set(THREAD, { cwd: '/work/proj', transcriptPath: rollout })
+    await src.scanOpen()
+    expect(src.capabilities(src.list()[0])).toMatchObject({ voice: false })
+    src.ingest(ev('session-start', { ...cx, transcriptPath: rollout, codexHome: '/h/added' }))
+    expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true })
+    expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, '/h/added']])
+  })
+
   // `codex queue` loads the home's config.toml: the home is one of Harness's own lists (devices.ts), and a hook's path
   // only picks among them.
   describe('the home the queue runs under', () => {
@@ -5135,6 +5266,32 @@ describe('ObservedSource and codex queue', () => {
         expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true })
         expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, homes[0]]])
       }
+    })
+
+    // An added account's conversations are System default's by a link (#5900): the rollout's path is System default's for
+    // every account's session, and the hook's own CODEX_HOME names the account (hook/notify.mjs).
+    describe('in a conversations folder several accounts share', () => {
+      const hooked = (codexHome?: string | null) => {
+        const { actions } = fakeActions({ codexHomes: () => trusted('/h/added', '/h/own').map((home) => ({ ...home, shared: true })) })
+        const t = setup({ actions })
+        t.src.ingest(t.ev('session-start', { ...cx, transcriptPath: rolloutIn('/h/own'), ...codexHome === undefined ? {} : { codexHome } }))
+        return { ...t, actions }
+      }
+
+      it.each<[string, string | null, string]>([['the home its hook names', '/h/added', '/h/added'], ['its rollout\'s home for a hook that names its default', null, '/h/own']])(
+        'queues under %s', async (_, codexHome, home) => {
+          const { src, actions } = hooked(codexHome)
+          expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true })
+          expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, home]])
+        })
+
+      it.each<[string, string | undefined]>([['no hook names one', undefined], ['its hook names one Harness does not trust', '/h/other']])(
+        'is no queue when %s', async (_, codexHome) => {
+          const { src, actions } = hooked(codexHome)
+          expect(src.capabilities(src.list()[0]).voice).toBe(false)
+          expect(await src.send(src.list()[0], 'next')).toEqual({ ok: false, reason: 'proj did not answer.' })
+          expect(actions.codexQueue.send).not.toHaveBeenCalled()
+        })
     })
 
     // What codexHomes says counts at once, a home added or dropped: its holds are trustedCodexHomes' (lib/codexProfiles.ts).

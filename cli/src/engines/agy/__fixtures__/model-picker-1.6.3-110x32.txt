@@ -1,0 +1,32 @@
+
+[1m[33m?[0m Which colours do you like?           
+[37m(skipped)[39m                       
+[1m[33m?[0m Which size?                         
+[37m(skipped)[39m                                                                 
+
+  Done with the tool.
+
+[90m──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[94m>[39m                                                                                                             
+[90m──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[39mSwitch Model
+
+[0m  Search: [7m [0m    
+          [90m────────────────────
+
+[94m> Gemini 4 Neon    [2m[39m (current · 512K)
+[0m  Gemini 4 Carbon                                                                                             
+  Gemini 4 Hydrogen
+  Gemini 4 Argon                                                                                              
+  Gemini 3.8 Flash                                                                                            
+  Gemini 3.7 Flash                                                                                            
+  Gemini 3.6 Flash                                                                                            
+  Gemini 3.1 Pro
+
+  Effort  [94m◂[39m [31m     ●━━━━━━━━━━●━━━━━━━━━━◉[2m[39m──────────○     [0m [94m▸
+[39m            [2m    low      medium   [0;1m[31m   high    [0;2m   xhigh   
+[0m            [2;3mDeeper reasoning for complex problems — slower but stronger
+
+[0;1mKeyboard: [0m[94m↑/↓[39m [90mNavigate[39m  [94m←/→[39m [90mEffort[39m  [94menter[39m [90mSelect[39m  [94mesc[39m [90mGo Back
+
+[39m                                                                                          [2mGemini 4 Neon · high

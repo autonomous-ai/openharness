@@ -208,6 +208,9 @@ class TerminalViewState extends State<TerminalView> {
   RenderTerminal get renderTerminal =>
       _viewportKey.currentContext!.findRenderObject() as RenderTerminal;
 
+  /// The view's own scrolling, through the scrollback.
+  ScrollableState? get scrollable => _scrollableKey.currentState;
+
   @override
   void initState() {
     _focusNode = widget.focusNode ?? FocusNode();
@@ -421,6 +424,16 @@ class TerminalViewState extends State<TerminalView> {
       renderTerminal.globalToLocal(details.globalPosition),
     );
     widget.onTapUp?.call(details, offset);
+  }
+
+  /// A press that goes to the program in the view (#6037) still brings the
+  /// keyboard here, as a click does.
+  void focusForProgramPress() {
+    if (!widget.hardwareKeyboardOnly) {
+      _customTextEditKey.currentState?.requestKeyboard();
+    } else {
+      _focusNode.requestFocus();
+    }
   }
 
   bool _onTapDown(TapDownDetails details) {

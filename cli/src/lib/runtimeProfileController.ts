@@ -5,8 +5,9 @@ import { screenFor } from '../engines/screens.js'
 import { modelControlFor } from '../engines/modelControls.js'
 import { RuntimeProfileController as Controller, type RuntimeProfileControllerDeps } from './runtimeControl.js'
 export class RuntimeProfileController extends Controller {
-  constructor(deps: Omit<RuntimeProfileControllerDeps, 'readScreen' | 'modelControlFor'> & Partial<Pick<RuntimeProfileControllerDeps, 'readScreen' | 'modelControlFor'>>) {
+  constructor(deps: Omit<RuntimeProfileControllerDeps, 'readScreen' | 'modelControlFor' | 'engineLinks'> & Partial<Pick<RuntimeProfileControllerDeps, 'readScreen' | 'modelControlFor' | 'engineLinks'>>) {
     super({
+      engineLinks: { lost: () => 0, ready: async () => true },
       readScreen: async (session, capture) => capture === null ? null : screenFor(session.engine).inspect(capture),
       modelControlFor: session => {
         const control = modelControlFor(session.engine)

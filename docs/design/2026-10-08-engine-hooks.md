@@ -16,7 +16,7 @@ depends on an engine worker.
 | `engines/claude/hooks.ts` `onStop` | `kit/stopHook.ts` `closeTurnOnStop`, for a contract with `stopClosesTurns`. The `/goal` flag stays `LiveTurn.continued`. |
 
 `engines/hooks.ts` composes what core calls (`EngineHooks`: `install`, `installIn`, `transcriptFor`,
-`admit`, `onStop`) from each contract. Its callers are unchanged. Core keeps authoring the command
+`admit`, `onStop`, and since #6054 `subagentsWroteAt`) from each contract. Its callers are unchanged. Core keeps authoring the command
 (`kit/notifyHooks.ts`).
 
 ## When each part runs

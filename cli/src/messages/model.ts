@@ -42,8 +42,9 @@ export interface Message {
   at: number
   /**
    * News no one has to act on now (`harness send --fyi`): never typed into an idle agent, so it starts no turn; it
-   * arrives at the agent's next tool call, or when it reads its messages. A lead's six quiet-window notices in 45
-   * minutes each woke an idle teammate for a turn that only said "noted" (2026-10-12).
+   * arrives at the agent's next tool call, where its engine has the messages hook, or when it reads its messages. A
+   * lead's six quiet-window notices in 45 minutes each woke an idle teammate for a turn that only said "noted"
+   * (2026-10-12).
    */
   fyi?: true
   /** A key command's entry (`harness keys`), kept in the tab's history beside its messages and counted in its 2,000:
