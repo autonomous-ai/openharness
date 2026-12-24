@@ -422,6 +422,105 @@ void main() {
       expect(alerted, hasLength(3));
     });
 
+    // A dialog's id is its session and kind, a plain question's its words: one
+    // answered while the line was down and asked again days later has the same.
+    for (final (what, id, ask) in <(String, String, Future<void> Function())>[
+      ('a plain question', 'req-a1', () => question('a1')),
+      (
+        'a dialog',
+        'd_trust',
+        () => app.handleEventForTest('m', {
+          'type': 'commander_question',
+          'agentId': 'a1',
+          'payload': <String, dynamic>{
+            'requestId': 'd_trust',
+            'questions': <dynamic>[],
+            'dialog': 'trust',
+            'line': 'Trust this folder?',
+          },
+        }),
+      ),
+    ]) {
+      group('until a list of open questions leaves it out: $what', () {
+        late DateTime now;
+        setUp(() {
+          now = DateTime(2026, 12, 24, 9);
+          app.questionClock = () => now;
+        });
+        void passes(Duration time) => now = now.add(time);
+
+        for (final isRead in [false, true]) {
+          final read = isRead ? ', marked read' : '';
+
+          test('back in seconds, it is the same one$read', () async {
+            await ask();
+            if (isRead) app.readAgentNotification('m', 'a1');
+            // Days apart, each restart is one of its own.
+            for (var i = 0; i < 2; i++) {
+              lineDrops();
+              await openThere([]);
+              passes(const Duration(seconds: 5));
+              await ask();
+              expect(alerted, hasLength(1));
+              expect(app.questionNotificationRead('m', 'a1'), isRead);
+              passes(const Duration(days: 2));
+            }
+          });
+
+          test('back later, it alerts$read', () async {
+            await ask();
+            if (isRead) app.readAgentNotification('m', 'a1');
+            lineDrops();
+            await openThere([]);
+            passes(const Duration(minutes: 2));
+            await ask();
+            expect(alerted, hasLength(2));
+            expect(app.questionNotificationRead('m', 'a1'), isFalse);
+            expect(notificationInbox(app), hasLength(1));
+            // Told anew, it is kept as any other.
+            lineDrops();
+            await ask();
+            expect(alerted, hasLength(2));
+          });
+        }
+
+        test('the first of several such lists counts', () async {
+          await ask();
+          lineDrops();
+          for (var i = 0; i < 3; i++) {
+            await openThere(['another']);
+            passes(const Duration(seconds: 40));
+          }
+          await ask();
+          expect(alerted, hasLength(2));
+        });
+
+        test('a list that names it again keeps it', () async {
+          await ask();
+          lineDrops();
+          await openThere([]);
+          await openThere([id]);
+          passes(const Duration(minutes: 2));
+          await ask();
+          expect(alerted, hasLength(1));
+        });
+
+        test('also where this window\'s own line stayed up', () async {
+          await ask();
+          await openThere([]);
+          passes(const Duration(minutes: 2));
+          await ask();
+          expect(alerted, hasLength(2));
+          // Read once it was missing, it is missing all the same.
+          await openThere([]);
+          app.readAgentNotification('m', 'a1');
+          passes(const Duration(minutes: 2));
+          await ask();
+          expect(alerted, hasLength(3));
+        });
+      });
+    }
+
     test('until its agent is deleted', () async {
       await question('a1');
       lineDrops();

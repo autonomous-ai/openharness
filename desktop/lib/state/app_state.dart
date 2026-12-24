@@ -894,6 +894,10 @@ class AppNotifier extends ChangeNotifier {
   final _toldQuestions =
       <(String, String), ({String requestId, bool isRead})>{};
 
+  /// The clock a question left out of the open list is timed by. Injected so a test can move it.
+  @visibleForTesting
+  DateTime Function() questionClock = DateTime.now;
+
   AppConfig config;
   late ApiClient api;
   late final ProductMeasurement productMeasurement;
