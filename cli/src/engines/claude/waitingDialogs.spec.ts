@@ -74,6 +74,10 @@ describe('Claude Code\'s view scrolled up over its dialog', () => {
     ['true colour', '\u001b[38;2;255;255;255m\u001b[48;2;55;55;55m'],
     ['true colour in one code', '\u001b[38;2;255;255;255;48;2;55;55;55m'],
     ['a background alone', '\u001b[48;2;55;55;55m'],
+    // A black foreground after the background is no reset (Builder07): a light true-colour theme over an own message row.
+    ['a light true colour theme\'s black', '\u001b[48;2;240;240;240m\u001b[38;2;0;0;0m'],
+    ['a light theme\'s 256 black', '\u001b[48;5;255m\u001b[38;5;0m'],
+    ['one code\'s reset, then its', '\u001b[0;48;5;236;38;5;231m'],
   ])('reads the line in %s colours as the scrolled dialog', (_how, colours) => {
     const capture = scrolled('permission-up-2.1.358-80x24').replaceAll('\u001b[38;5;231m\u001b[48;5;236m', colours)
     expect(capture).not.toBe(scrolled('permission-up-2.1.358-80x24'))
@@ -111,6 +115,10 @@ describe('Claude Code\'s view scrolled up over its dialog', () => {
       return [...kept.slice(0, -1), '  [38;5;231m[48;5;236m Waiting for your answer (click) ↓ ']
     }],
     // A background set earlier on the row, then reset: the words draw on none.
+    ['after a reset with more after it', (rows: string[]) => {
+      const kept = rows.filter(Boolean)
+      return [...kept.slice(0, -1), '\u001b[48;5;236m a row \u001b[0;1m Waiting for your answer (click) ↓ ']
+    }],
     ['after a background is reset', (rows: string[]) => {
       const kept = rows.filter(Boolean)
       return [...kept.slice(0, -1), '\u001b[48;5;236m a row \u001b[49m Waiting for your answer (click) ↓ ']

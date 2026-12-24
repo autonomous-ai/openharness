@@ -297,14 +297,32 @@ export const screen: EngineScreen = {
  * mouse, else the key that scrolls (`fn+↓` on a Mac). By a background in effect at the words and the last row only: the
  * agent's words carry no escape and draw on none. Over one of the person's own message rows the notice takes that row's
  * background, set before its words, with no escape of its own (Builder04). Any colour of 256 or of true colour: a light
- * theme and Windows draw others. A reset (`0`, `49` or none) between them is no background there.
+ * theme and Windows draw others. The row's codes are walked as a terminal does, a colour's numbers skipped: a black
+ * foreground (`38;5;0`, `38;2;0;0;0`) is no reset, and a reset with more after it (`0;1`) is one (Builder07).
  */
-const SGR_COLOUR = String.raw`(?:5;\d{1,3}|2;\d{1,3};\d{1,3};\d{1,3})`
-const SGR_RESET = String.raw`\u001b\[(?:[0-9;]*;)?(?:0|49)?m`
-const SCROLLED_AWAY = new RegExp(String.raw`\u001b\[(?:[0-9;]*;)?48;${SGR_COLOUR}(?:;[0-9;]*)?m(?:(?!${SGR_RESET})[^\n])*? Waiting for your answer (?:\(click\) ↓|· \S{1,12} to scroll) `)
+const SCROLLED_AWAY = / Waiting for your answer (?:\(click\) ↓|· \S{1,12} to scroll) /
 function scrolledAway(capture: string): boolean {
-  const rows = capture.replace(/\n+$/, '').split('\n')
-  return SCROLLED_AWAY.test(rows.at(-1) ?? '')
+  const row = capture.replace(/\n+$/, '').split('\n').at(-1) ?? ''
+  const words = SCROLLED_AWAY.exec(row)
+  return words !== null && backgroundAt(row.slice(0, words.index))
+}
+
+/** Whether the SGR codes of [drawn] leave a background set at its end. */
+function backgroundAt(drawn: string): boolean {
+  let set = false
+  for (const [, codes] of drawn.matchAll(/\u001b\[([0-9;]*)m/g)) {
+    const params = codes!.split(';')
+    for (let index = 0; index < params.length; index += 1) {
+      const code = params[index]!
+      if (code === '38' || code === '48' || code === '58') {
+        if (code === '48') set = true
+        const kind = params[index + 1]
+        index += kind === '5' ? 2 : kind === '2' ? 4 : 1
+      } else if (code === '' || code === '0' || code === '49') set = false
+      else if (/^(?:4[0-7]|10[0-7])$/.test(code)) set = true
+    }
+  }
+  return set
 }
 
 function takeover(capture: string): PaneTakeover | null {
