@@ -2339,12 +2339,13 @@ class _TerminalPageState extends State<TerminalPage>
                 widget.notifier.sentMessages,
                 _barMessage,
               ]),
-              builder: (context, _) => switch (_shared
-                  ? _barMessage.value
-                  : _sentLine) {
-                null => const SizedBox.shrink(),
-                (:final text, :final error) => ChatFlash(text, error: error),
-              },
+              builder: (context, _) =>
+                  switch (_shared ? _barMessage.value : _sentLine) {
+                    null => const SizedBox.shrink(),
+                    (:final text, :final error) => AppLook(
+                      child: ChatFlash(text, error: error),
+                    ),
+                  },
             ),
           ),
         ),
@@ -4188,9 +4189,11 @@ class _TerminalPageState extends State<TerminalPage>
                                     )
                                   else if (sharedChatCover != null)
                                     Positioned.fill(
-                                      child: ColoredBox(
-                                        color: AppPalette.windowBg,
-                                        child: sharedChatCover,
+                                      child: AppLook(
+                                        child: ColoredBox(
+                                          color: AppPalette.windowBg,
+                                          child: sharedChatCover,
+                                        ),
                                       ),
                                     ),
                                   // The mic and Search, floating in the
@@ -4233,9 +4236,9 @@ class _TerminalPageState extends State<TerminalPage>
                           // Find in terminal takes the key bar's place: on the keyboard while
                           // its field has one, at the terminal's foot while not.
                           if (_find == null &&
-                              (_ownsInput ||
-                                  chat != null ||
-                                  sharedChatCover != null))
+                              (chat != null || sharedChatCover != null))
+                            AppLook(child: _accountCard())
+                          else if (_find == null && _ownsInput)
                             _accountCard(),
                           if (session != null && _find != null)
                             TerminalFindBar(find: _find!, onClose: _closeFind)
@@ -4350,12 +4353,15 @@ class _TerminalPageState extends State<TerminalPage>
                                     // Chat's mic is the same take as the terminal's: its line stands
                                     // over the composer (#5723).
                                     if (session != null && !blocked)
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 14,
-                                        ),
-                                        child: VoiceStatusText(
-                                          voice: widget.voice,
+                                      AppLook(
+                                        child: Container(
+                                          color: AppPalette.windowBg,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 14,
+                                          ),
+                                          child: VoiceStatusText(
+                                            voice: widget.voice,
+                                          ),
                                         ),
                                       ),
                                     composer,
