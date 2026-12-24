@@ -467,7 +467,6 @@ const TOOL_SUBJECT_RE = /^ (?:\S.* \u2014 .+ \(MCP\)|\u2502 Claude wants to sear
 /** The card of a Claude Code dialog headed `heading` under its frame at `top` that a subject names, or null for any
  *  other heading. */
 function claudeSubject(lines: string[], raw: string[], heading: string, top: number, rules: number[], start: number): ReadCommand | null {
-  const asked = (lines.slice(top + 2, start).findLast((line) => line.trim()) ?? '').trimEnd()
   const twoRules = rules.length === 2 && rules[0] > top + 1
   // Its rows over the box, and the box's, each as drawn and as shown.
   const head = twoRules ? range(top + 2, rules[0]).filter((i) => lines[i].trim()) : []
@@ -479,12 +478,21 @@ function claudeSubject(lines: string[], raw: string[], heading: string, top: num
   const wrap = cells(lines[top].trimEnd()) - 1
   const drawn = (at: number[], indent: RegExp) => at.every((i) => indent.test(raw[i]))
     ? wrappedPath(at.map((i) => ({ line: lines[i], text: raw[i].trimEnd().replace(indent, '') })), wrap) : null
+  // Its question, last under its box, over the rows its pane broke it on (2.1.358 at 43 cells, before an Edit's file): each
+  // short of the wrap, so broken at a space. A row full to it may have broken inside a name too, and isn't joined (#6172).
+  const under = twoRules ? range(rules[1] + 1, start).filter((i) => lines[i].trim()) : []
+  const ask = under.findLastIndex((i) => /^ Do you want to /.test(lines[i]))
+  const asking = under.slice(ask)
+  const joined = asking.length > 1 && asking.every((i, k) => i === asking[0] + k && (k === asking.length - 1 || cells(row(i)) < wrap))
+    ? drawn(asking, /^ (?=\S)/) : null
+  const asked = asking.length === 1 ? row(asking[0]) : ` ${joined ?? ''}`
   // Between its box and its question, no row it doesn't draw (an MCP tool's `About the …` and its description, behind
-  // a gutter, are its own); and none of its warnings anywhere.
+  // a gutter, are its own); and none of its warnings anywhere, over two rows either.
   const name = heading.replace(TEAMMATE_RE, '')
-  const tail = twoRules ? range(rules[1] + 1, start).filter((i) => lines[i].trim()).slice(0, -1) : []
+  const tail = under.slice(0, ask)
   const own = (i: number, k: number) => name === 'Tool use' && (k === 0 ? /^ About the \S/.test(row(i)) : /^ \u2502 /.test(row(i)))
-  const plain = tail.every((i, k) => own(i, k)) && !range(top + 1, start).some((i) => CLAUDE_UNSHOWN_RE.test(lines[i]))
+  const plain = tail.every((i, k) => own(i, k))
+    && !CLAUDE_UNSHOWN_RE.test(range(top + 1, start).map((i) => lines[i].trim().replace(/^\u2502 /, '')).join(' '))
   const card = (command: string | null, layout: boolean, header = heading): ReadCommand => ({ header, command: command ?? '\u2026',
     whole: command !== null && layout && plain && twoRules && !command.includes('\u2026') && !/^\u2502/.test(command) })
   switch (name) {
@@ -512,7 +520,9 @@ function claudeSubject(lines: string[], raw: string[], heading: string, top: num
       const file = at.length === 1 && /^ \S/.test(row(at[0])) && !/^ \u2502/.test(row(at[0])) ? shown(at[0])
         : at.length > 1 ? drawn(at, /^ \u2502 /) : null
       const named = FILE_ASKS_RE.exec(asked)?.[1]
+      // Broken at one place each, the two may have lost the same blanks of a name: the file is then sure on one row alone.
       return card(file, file !== null && named !== undefined && (file === named || file.endsWith(`/${named}`))
+        && (asking.length === 1 || at.length === 1 || !named.includes(' '))
         && (!notebook || (head.length > 1 && /^ (?!\/)\S.*\bcell\b/.test(row(head[head.length - 1])))))
     }
     case 'Read file': {

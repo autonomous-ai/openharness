@@ -34,6 +34,26 @@ function leadAsks(capture: string, start: number): boolean {
   return top >= 0 && LEAD_HEADINGS.has(lines[top + 1].trim()) && !NAMES_AGENT_RE.test(lines[top + 2])
 }
 
+/** The first row of a heading its pane has no room for, in two columns: `Bash        · from the general-purpose` over
+ *  `command     agent` (2.1.358 at 43 cells, __fixtures__/permission-subagent-*). */
+const COLUMNS_RE = /^( \S+ {2,})(· from the(?: \S+)?)$/
+
+/**
+ * [drawn] with the heading over the row at [start] on one row, as a wider pane draws it, and the row under it blank; null
+ * where it isn't in two columns. Only a kind of heading known from the lead and an agent's whole name are joined: one
+ * broken inside a word, or over a third row, stays as drawn, and its yes on the computer (#6172).
+ */
+function oneRowHeading(drawn: string, start: number): string | null {
+  const lines = plainRows(drawn), top = ownTop(lines, start)
+  const columns = top < 0 ? null : COLUMNS_RE.exec(lines[top + 1].trimEnd())
+  if (!columns) return null
+  const at = columns[1].length, next = lines[top + 2].trimEnd()
+  const kind = `${columns[1].trim()} ${next.slice(0, at).trim()}`, whose = `${columns[2]} ${next.slice(at)}`
+  if (!next.slice(0, at).endsWith(' ') || !LEAD_HEADINGS.has(kind) || !/^· from the \S+ agent$/.test(whose)
+    || lines[top + 3].startsWith('  ')) return null
+  return drawn.split('\n').with(top + 1, ` ${kind} ${whose}`).with(top + 2, '').join('\n')
+}
+
 /** A heading with the count of the requests that wait at its end: `Bash command`, blanks, `1 of 2` (2.1.358,
  *  __fixtures__/permission-count-*). */
 const COUNTED_RE = /^( \S.*?) {2,}([1-9]\d?) of ([1-9]\d?)$/
@@ -58,8 +78,8 @@ export function questionPane(drawn: string): PaneView {
   const walked = walkedChoice(drawn)
   const first = walked ?? locateQuestionPane(drawn, 'claude')
   const count = first?.start === undefined ? null : requestCount(drawn, first.start)
-  const capture = count?.capture ?? drawn
-  const found = walked ?? goalProposal(capture, count ? locateQuestionPane(capture, 'claude') : first)
+  const capture = count?.capture ?? (first?.start === undefined ? null : oneRowHeading(drawn, first.start)) ?? drawn
+  const found = walked ?? goalProposal(capture, capture === drawn ? first : locateQuestionPane(capture, 'claude'))
   if (!found) return null
   // Claude Code draws a live dialog in its prompt box's place, nothing ruled under it. A footer over a box is an answered
   // dialog's, left in the scrollback; one inside the box, between its `❯` row and its bottom rule, is a draft quoting a
@@ -74,7 +94,8 @@ export function questionPane(drawn: string): PaneView {
   // whose widest line was a row, its title and rule pushed out by computer use's apps, cut that row as a broken key
   // (`Deny, and tell Claude what to do…`, 2.1.351, #5640).
   if (walked) return view
-  const read = maskPaneView(view, capture, questionTab(capture, found.at), found.spaced)
+  // As drawn: a key is broken at the pane's edge, which a heading put on one row may reach past.
+  const read = maskPaneView(view, drawn, questionTab(capture, found.at), found.spaced)
   if (read?.kind === 'review') return unansweredTab(capture, found.at) ? { ...read, unanswered: true } : read
   if (read?.kind !== 'question') return read
   // Two that read alike, one after the other, differ in the count's first number alone, so from the second on the mark
