@@ -51,7 +51,7 @@ const _longestRefusal =
     'Close it with ctrl+c in its terminal, then send the message again.';
 
 /// The app's own.
-const _waiting = 'Waiting to send';
+const _waiting = 'Waiting';
 const _mayNotBeSent = 'This may not have been sent. Check the agent first.';
 const _pictureLeft =
     "The picture may still be in the agent's prompt. Check before adding it again.";
@@ -351,8 +351,8 @@ class _Phone {
   /// The `error` a turn, or a message from an older app, ends with.
   Future<void> error(String words) => _event('a', 'error', {'message': words});
 
-  Future<void> turnStarts() =>
-      _event('a', 'turn_started', {'userMessage': _text});
+  Future<void> turnStarts([String text = _text]) =>
+      _event('a', 'turn_started', {'userMessage': text});
 
   /// [replay]: read again from the agent's history.
   Future<void> turnEnds({bool replay = false}) =>
@@ -729,22 +729,32 @@ void main() {
       expect(phone.boxText, isEmpty);
       await phone.outcome('waiting', words: _waits);
       expect(phone.said, [_waits]);
+      // The agent has it, and has not read it.
       await phone.outcome('sent');
-      expect(phone.said, isEmpty);
+      expect(phone.said, [_waiting]);
       expect(phone.boxText, isEmpty);
+      await phone.turnStarts();
+      expect(phone.said, isEmpty);
+      await phone.turnEnds();
 
       for (final text in ['one', 'two', 'three']) {
         await phone.send(text);
       }
       await tester.pump(const Duration(milliseconds: 2100));
-      expect(phone.said, ['3 messages waiting']);
+      expect(phone.said, [_waiting, _waiting, _waiting]);
       for (final message in [1, 2, 3]) {
         await phone.outcome('sent', message: message);
       }
+      expect(phone.said, [_waiting, _waiting, _waiting]);
+      for (final text in ['one', 'two', 'three']) {
+        await phone.turnStarts(text);
+      }
       expect(phone.said, isEmpty);
+      await phone.turnEnds();
 
-      // One answered at once never says it.
+      // One read at once never says it.
       await phone.send('four');
+      await phone.turnStarts('four');
       await phone.outcome('sent', message: 4);
       await tester.pump(const Duration(seconds: 3));
       expect(phone.said, isEmpty);
@@ -1131,6 +1141,7 @@ void main() {
         await tester.pump();
         expect(phone.said, [_waiting]);
         await phone.outcome('sent', message: 1);
+        await phone.turnStarts('second');
         expect(phone.said, isEmpty);
         expect(phone.boxText, isEmpty);
         await phone.close();
@@ -1416,6 +1427,8 @@ void main() {
       leaving.complete(true);
       await frames(tester);
       await phone.outcome('sent');
+      await phone.turnStarts('one');
+      await phone.turnEnds();
       await phone.send(_text);
       await phone.outcome('refused', message: 1, words: _refused);
       expect(phone.said.join(' '), left);

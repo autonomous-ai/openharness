@@ -1,0 +1,747 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/chat/chat_composer.dart';
+import 'package:harness_mobile/chat/chat_view.dart';
+import 'package:harness_mobile/chat/chat_view_store.dart';
+import 'package:harness_mobile/core/snapshot_store.dart';
+import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/state/waiting_messages_store.dart';
+import 'package:harness_mobile/terminal/terminal_session.dart';
+import 'package:harness_mobile/ws/ws_conn.dart';
+
+import '../agent_pager_fixture.dart' show goLive;
+import '../phone_edge/edge_fixture.dart';
+import '../viewer_app_fixture.dart'
+    show
+        ScriptedConn,
+        ViewerRig,
+        agentJson,
+        capabilities,
+        remoteMachine,
+        viewerApp;
+import '../voice_fakes.dart';
+import 'chat_fixture.dart' show ChatGlass, chatRows;
+
+const _text = 'also update the changelog';
+
+/// Harness's own reason, as the core says it (cli/src/lib/messageHolds.ts).
+const _reason =
+    'Claude Code asked for permission just as your message was typed. Answer it, and your message is '
+    'sent.';
+const _mayNotBeSent = 'This may not have been sent. Check the agent first.';
+
+const _stopped = <String, dynamic>{
+  'status': 'stopped',
+  'terminal': {'available': false},
+};
+const _starting = <String, dynamic>{
+  'launch': {'state': 'starting'},
+};
+
+final _box = find.descendant(
+  of: find.byType(ChatComposer),
+  matching: find.byType(TextField),
+);
+final _waiting = find.text('Waiting');
+
+/// The words as the chat shows them, not those in the message box.
+Finder _bubble(String text) => find.descendant(
+  of: find.byType(ChatTranscriptView),
+  matching: find.text(text),
+);
+
+/// The computer `m` with its agent `a`, whichever app looks at it.
+class _Computer {
+  _Computer({this.engine = 'claude', this.outcomes = true});
+
+  final String engine;
+
+  /// Whether it says what became of a message.
+  final bool outcomes;
+
+  bool onAccount = true, hasAgent = true;
+
+  /// What it says of its agent beside the usual.
+  Map<String, dynamic> says = const {};
+
+  /// What the agent's screen shows it at.
+  String pane = 'idle';
+  int panesAsked = 0, endsRead = 0;
+
+  List<Map<String, dynamic>> events = [
+    _line('Fix the header'),
+    {
+      'type': 'text_delta',
+      'payload': {'content': 'Fixed.'},
+    },
+  ];
+  final List<({String ask, DateTime at})> _asks = [];
+
+  static Map<String, dynamic> _line(String text) => {
+    'type': 'user_message',
+    'payload': {'content': text},
+  };
+
+  /// [text] is in the agent's conversation, from [at] on.
+  void has(String text, DateTime at) {
+    events.add(_line(text));
+    _asks.add((ask: text, at: at));
+  }
+
+  Map<String, dynamic> get agent => agentJson(
+    'a',
+    engine: engine,
+    sessionId: 'session-a',
+    extra: {
+      'createdAt': '2026-12-24T09:00:00.000Z',
+      'closeSupported': true,
+      ...says,
+    },
+  );
+
+  void answer(ScriptedConn conn, DateTime Function() now) {
+    conn.answers.addAll({
+      'agents_list': (_) => {
+        'agents': [if (hasAgent) agent, agentJson('b')],
+      },
+      'terminal_capabilities': (_) {
+        final said = capabilities();
+        (said['features'] as Map)['messageOutcome'] = outcomes;
+        return said;
+      },
+      'session_get': (_) => {
+        'events': [...events],
+        'hasMore': false,
+      },
+      'session_tail': (_) {
+        endsRead++;
+        return {
+          'rows': [
+            for (final (turn, row) in _asks.indexed)
+              {
+                'turn': turn,
+                'at': row.at.millisecondsSinceEpoch,
+                'ask': row.ask,
+                'answer': '',
+                'tools': '',
+              },
+          ],
+          'hasMore': false,
+          'total': _asks.length,
+          'now': now().millisecondsSinceEpoch,
+        };
+      },
+      'agent_close': (payload) {
+        if (payload['mode'] != 'inspect') return {'closed': true};
+        panesAsked++;
+        return {'activity': pane};
+      },
+      'agent_restart': (_) => {'agent': agent, 'resumed': true},
+    });
+  }
+}
+
+/// The app on the phone, from its launch: the agent `a` of [computer], open as chat.
+class _Phone {
+  _Phone(this.tester, this.computer, [MemorySnapshotStore? file])
+    : file = file ?? MemorySnapshotStore();
+
+  final WidgetTester tester;
+  final _Computer computer;
+
+  /// The file the messages that wait are in, on the phone's disk.
+  final MemorySnapshotStore file;
+
+  late final ViewerRig rig = viewerApp(
+    waitingMessages: WaitingMessagesStore(file),
+  );
+  late final _voice = edgeVoice();
+
+  /// While set, a terminal that closes is still on its way out.
+  Completer<bool>? closing;
+
+  AppNotifier get app => rig.app;
+  ScriptedConn get conn => rig.conn('m');
+  TerminalSession get session => app.paneOfAgent('m', 'a')!.session!;
+  String get boxText => tester.widget<TextField>(_box).controller!.text;
+  DateTime get now => tester.binding.clock.now();
+
+  List<Object?> get kept => [
+    if (file.contents case final contents?)
+      for (final message in (jsonDecode(contents) as Map)['messages'] as List)
+        (message as Map)['text'],
+  ];
+
+  List<Map<String, dynamic>> get messages => [
+    for (final (type, payload) in conn.frames)
+      if (type == 'message') payload,
+  ];
+
+  /// The app opens, signed in, and its computer answers.
+  Future<void> launch() async {
+    app
+      ..syncClock = tester.binding.clock.now
+      ..deafMachineListInterval = const Duration(days: 1)
+      ..asleepMachineListInterval = const Duration(days: 1)
+      ..asleepMachinesListInterval = const Duration(days: 1)
+      ..noMachineListInterval = const Duration(days: 1);
+    computer.answer(conn, () => now);
+    rig.api.onMachines = () async => [
+      if (computer.onAccount) remoteMachine('m'),
+    ];
+    unawaited(app.bootstrap());
+    await tester.pump();
+    await tester.pump();
+    if (computer.onAccount) {
+      app.connectionStatusForTest('m', ConnectionStatus.connected);
+    }
+    await tester.pump();
+    await tester.pump();
+  }
+
+  Future<void> show() async {
+    final session = TerminalSession(
+      machineId: 'm',
+      agentId: 'a',
+      agentName: 'a',
+      engineId: computer.engine,
+      send: (type, payload) async {
+        if (type == 'terminal_close') await closing?.future;
+        return conn.sendTerminalFrame(type, payload);
+      },
+      sendBinary: (_) async => true,
+    );
+    app.adoptSessionForTest(session);
+    await goLive(session);
+    session.status = TerminalSessionStatus.controlling;
+    await tester.pumpWidget(
+      phoneApp(
+        TerminalPage(
+          notifier: app,
+          machineId: 'm',
+          agentId: 'a',
+          voice: _voice.voice,
+        ),
+      ),
+    );
+    await frames(tester);
+  }
+
+  Future<void> hide() => tester.pumpWidget(const SizedBox());
+
+  /// The app closes. What ran in it ends.
+  Future<void> close() async {
+    await hide();
+    app.dispose();
+    await tester.pump(const Duration(seconds: 30));
+  }
+
+  Future<void> send(String text) async {
+    final before = messages.length;
+    await tester.enterText(_box, text);
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    await tester.pump();
+    expect(messages, hasLength(before + 1), reason: 'the message left');
+    expect(messages.last['content'], text);
+  }
+
+  /// [text] goes into the agent's own queue.
+  Future<void> queue(String text) async {
+    await send(text);
+    await outcome('sent');
+  }
+
+  /// What the computer says became of the last message.
+  Future<void> outcome(String state, [String? words]) =>
+      event('message_outcome', {
+        'messageId': messages.last['messageId'],
+        'state': state,
+        'message': ?words,
+      });
+
+  Future<void> event(
+    String type,
+    Map<String, dynamic> payload, {
+    bool replay = false,
+  }) async {
+    await app.handleMachineEventForTest('m', {
+      'type': type,
+      if (replay) 'replay': true,
+      'agentId': 'a',
+      'dbSessionId': 'session-a',
+      'payload': {...payload, if (replay) 'replay': true},
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+
+  /// A turn begins with [text].
+  Future<void> turnStarts(String text) {
+    computer.has(text, now);
+    return event('turn_started', {'userMessage': text});
+  }
+
+  /// The agent reads [text] in the middle of its turn.
+  Future<void> takesIn(String text) {
+    computer.has(text, now);
+    return event('user_message', {'content': text});
+  }
+
+  Future<void> turnEnds({bool stopped = false}) =>
+      event('turn_ended', {if (stopped) 'aborted': true});
+
+  Future<void> isSeen(String state) => event('agent_activity', {
+    'activity': {'state': state},
+  });
+
+  /// The computer says its agent anew, [says] with it.
+  Future<void> isNow(Map<String, dynamic> says) {
+    computer.says = says;
+    return event('agent_synced', {'agent': computer.agent});
+  }
+
+  /// The phone's line to the computer goes, and comes back with its terminal.
+  Future<void> dropAndReconnect() async {
+    app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+    await tester.pump(const Duration(milliseconds: 100));
+    app.connectionStatusForTest('m', ConnectionStatus.connected);
+    await frames(tester);
+    await goLive(session);
+    session.status = TerminalSessionStatus.controlling;
+    await frames(tester);
+  }
+
+  /// [text] is in the chat once and says it waits, and nowhere else.
+  void waits([String text = _text]) {
+    expect(_bubble(text), findsOneWidget);
+    expect(_waiting, findsOneWidget);
+    expect(boxText, isEmpty);
+    expect(find.text(_mayNotBeSent), findsNothing);
+  }
+
+  /// [text] is a line of the conversation as any other.
+  void isRead([String text = _text]) {
+    expect(_bubble(text), findsOneWidget);
+    expect(_waiting, findsNothing);
+    expect(boxText, isEmpty);
+    expect(find.text(_mayNotBeSent), findsNothing);
+  }
+
+  /// [text] is the person's again, with the line that says why.
+  void isBack([String text = _text]) {
+    expect(_bubble(text), findsNothing);
+    expect(_waiting, findsNothing);
+    expect(boxText, text);
+    expect(find.text(_mayNotBeSent), findsOneWidget);
+  }
+}
+
+/// A message the agent has not read yet: what the person sees of it, from Send on (#6149).
+void main() {
+  setUp(() async {
+    chatViewStore.storageForTest = MemoryKeyValueStore();
+    await chatViewStore.setChatByDefault(true);
+  });
+  tearDown(() => chatViewStore.setChatByDefault(false));
+
+  Future<_Phone> open(
+    WidgetTester tester, [
+    _Computer? computer,
+    MemorySnapshotStore? file,
+  ]) async {
+    setPhone(tester, largePhone);
+    final phone = _Phone(tester, computer ?? _Computer(), file);
+    await phone.launch();
+    await phone.show();
+    return phone;
+  }
+
+  /// One more, sent while the agent works, in the agent's own queue.
+  Future<_Phone> openWithOneQueued(
+    WidgetTester tester, [
+    _Computer? computer,
+  ]) async {
+    final phone = await open(tester, computer);
+    await phone.turnStarts('Fix the page');
+    await phone.queue(_text);
+    phone.waits();
+    return phone;
+  }
+
+  group('sent while the agent works, it waits in the chat until it is read', () {
+    testWidgets('as the next turn', (tester) async {
+      final phone = await open(tester);
+      await phone.turnStarts('Fix the page');
+      await phone.send(_text);
+      phone.waits();
+      await phone.outcome('sent');
+      await tester.pump(const Duration(seconds: 3));
+      phone.waits();
+      await phone.turnEnds();
+      phone.waits();
+      await phone.turnStarts(_text);
+      phone.isRead();
+      expect(phone.kept, isEmpty);
+      await phone.close();
+    });
+
+    testWidgets('in the middle of the turn', (tester) async {
+      final phone = await openWithOneQueued(tester);
+      await phone.takesIn(_text);
+      phone.isRead();
+      await phone.close();
+    });
+
+    testWidgets('after Stop, with no "Stopped after" over it', (tester) async {
+      final phone = await openWithOneQueued(tester);
+      await phone.turnEnds(stopped: true);
+      phone.waits();
+      expect(find.textContaining('Stopped after'), findsNothing);
+      await phone.turnStarts(_text);
+      phone.isRead();
+      await phone.close();
+    });
+
+    testWidgets('each by its own line, two the same', (tester) async {
+      final phone = await open(tester);
+      await phone.turnStarts('Fix the page');
+      await phone.queue('go on');
+      await phone.queue('go on');
+      expect(_bubble('go on'), findsNWidgets(2));
+      expect(_waiting, findsNWidgets(2));
+      await phone.takesIn('go on');
+      expect(_bubble('go on'), findsNWidgets(2));
+      expect(_waiting, findsOneWidget);
+      await phone.takesIn('go on');
+      expect(_bubble('go on'), findsNWidgets(2));
+      expect(_waiting, findsNothing);
+      await phone.close();
+    });
+
+    testWidgets('not by a start said again, in the same words', (tester) async {
+      final phone = await open(tester);
+      await phone.turnStarts('go on');
+      await phone.queue('go on');
+      await phone.event('turn_started', {'userMessage': 'go on'}, replay: true);
+      expect(_bubble('go on'), findsNWidgets(2));
+      expect(_waiting, findsOneWidget);
+      await phone.close();
+    });
+
+    testWidgets('its turn long silent', (tester) async {
+      final phone = await open(tester);
+      await phone.turnStarts('Fix the page');
+      // Longer than a turn no heartbeat speaks for is drawn at work elsewhere.
+      await tester.pump(const Duration(seconds: 20));
+      await phone.send(_text);
+      phone.waits();
+      await phone.close();
+    });
+  });
+
+  testWidgets('sent at rest, it never says it waits', (tester) async {
+    final phone = await open(tester);
+    Future<void> goesBy() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(_waiting, findsNothing);
+      }
+    }
+
+    await phone.send(_text);
+    await goesBy();
+    await phone.turnStarts(_text);
+    await goesBy();
+    await phone.outcome('sent');
+    for (var i = 0; i < 6; i++) {
+      await goesBy();
+    }
+    phone.isRead();
+    await phone.close();
+  });
+
+  testWidgets('an older computer: as before', (tester) async {
+    final phone = await open(tester, _Computer(outcomes: false));
+    await phone.turnStarts('Fix the page');
+    await phone.send(_text);
+    await tester.pump(const Duration(seconds: 3));
+    expect(_bubble(_text), findsNothing);
+    expect(_waiting, findsNothing);
+    expect(phone.boxText, isEmpty);
+    expect(phone.kept, isEmpty);
+    await phone.close();
+  });
+
+  testWidgets("Harness's reason is over the box, and the message doesn't say "
+      'Waiting beside it', (tester) async {
+    final phone = await open(tester);
+    await phone.turnStarts('Fix the page');
+    await phone.send(_text);
+    await phone.outcome('waiting', _reason);
+    expect(find.text(_reason), findsOneWidget);
+    expect(_bubble(_text), findsOneWidget);
+    expect(_waiting, findsNothing);
+    await phone.outcome('sent');
+    expect(find.text(_reason), findsNothing);
+    phone.waits();
+    await phone.close();
+  });
+
+  testWidgets('sent from further up, the chat goes to its end', (tester) async {
+    final phone = await open(tester, _Computer()..events = chatRows(60));
+    await phone.turnStarts('Fix the page');
+    final glass = ChatGlass(tester);
+    await glass.up(900);
+    await phone.send(_text);
+    await frames(tester, count: 8);
+    expect(glass.offset, 0);
+    expect(_waiting.hitTestable(), findsOneWidget);
+    await phone.close();
+  });
+
+  group('the engine is gone, or a new one: the words are back at once', () {
+    for (final (what, says) in [
+      ('killed', _stopped),
+      ('started again', _starting),
+    ]) {
+      testWidgets(what, (tester) async {
+        final phone = await openWithOneQueued(tester);
+        await phone.isNow(says);
+        phone.isBack();
+        expect(phone.computer.panesAsked, 0);
+        expect(phone.kept, isEmpty);
+        await phone.close();
+      });
+    }
+
+    testWidgets('killed, and its work kept', (tester) async {
+      final phone = await openWithOneQueued(tester);
+      // The page leaves with its terminal.
+      await phone.hide();
+      phone.computer.says = _stopped;
+      await phone.event('agent_deleted', {'retained': true});
+      expect(phone.app.sentMessages.box('m', 'a'), _text);
+      expect(phone.app.sentMessages.returned('m', 'a'), _text);
+      await phone.close();
+    });
+
+    testWidgets('while the phone was away', (tester) async {
+      final phone = await openWithOneQueued(tester);
+      await phone.hide();
+      phone.computer.says = _stopped;
+      phone.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+      await tester.pump(const Duration(milliseconds: 100));
+      phone.app.connectionStatusForTest('m', ConnectionStatus.connected);
+      // The list waits a moment for a terminal that is on its way.
+      await tester.pump(const Duration(seconds: 10));
+      expect(phone.app.sentMessages.box('m', 'a'), _text);
+      await phone.close();
+    });
+
+    for (final (how, restart) in [
+      ('Restart', (AppNotifier app) => app.restartAgent('m', 'a')),
+      (
+        'its permission mode',
+        (AppNotifier app) => app.restartAgentWithPermission('m', 'a', 'plan'),
+      ),
+    ]) {
+      testWidgets('started again here, by $how', (tester) async {
+        final phone = await openWithOneQueued(tester);
+        unawaited(restart(phone.app));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        phone.isBack();
+        await phone.close();
+      });
+    }
+
+    testWidgets("not a first message to one that still starts", (tester) async {
+      final phone = await open(tester, _Computer()..says = _starting);
+      await phone.send(_text);
+      await tester.pump(const Duration(milliseconds: 2100));
+      phone.waits();
+      await phone.isNow({..._starting, 'title': 'Changelog'});
+      phone.waits();
+      expect(phone.computer.endsRead, 0);
+      await phone.isNow(const {});
+      await phone.turnStarts(_text);
+      phone.isRead();
+      await phone.close();
+    });
+  });
+
+  group('the agent rests and has not read it', () {
+    testWidgets('its turn ended: back once its screen rests too, however long '
+        'it compacts', (tester) async {
+      final phone = await openWithOneQueued(tester);
+      phone.computer.pane = 'working';
+      await phone.turnEnds();
+      await tester.pump(const Duration(minutes: 5));
+      phone.waits();
+      expect(phone.computer.panesAsked, greaterThan(5));
+      expect(phone.computer.endsRead, 0);
+      phone.computer.pane = 'idle';
+      await tester.pump(const Duration(seconds: 30));
+      phone.isBack();
+      await phone.close();
+    });
+
+    testWidgets('a heartbeat is no rest', (tester) async {
+      final phone = await openWithOneQueued(tester);
+      await phone.turnEnds();
+      await tester.pump(const Duration(seconds: 20));
+      await phone.event('turn_heartbeat', const {});
+      await tester.pump(const Duration(minutes: 5));
+      phone.waits();
+      expect(phone.computer.panesAsked, 0);
+      await phone.close();
+    });
+
+    for (final (engine, state) in [
+      ('claude', 'unknown'),
+      ('codex', 'unknown'),
+      ('claude', 'idle'),
+    ]) {
+      testWidgets('no end heard, and $engine seen $state: back after 60 s', (
+        tester,
+      ) async {
+        final phone = await openWithOneQueued(
+          tester,
+          _Computer(engine: engine),
+        );
+        await phone.isSeen(state);
+        await tester.pump(const Duration(seconds: 59));
+        phone.waits();
+        await tester.pump(const Duration(seconds: 2));
+        phone.isBack();
+        expect(phone.computer.panesAsked, 0);
+        await phone.close();
+      });
+    }
+
+    testWidgets("another engine's unknown says nothing", (tester) async {
+      final phone = await openWithOneQueued(
+        tester,
+        _Computer(engine: 'opencode'),
+      );
+      await phone.isSeen('unknown');
+      await tester.pump(const Duration(minutes: 5));
+      phone.waits();
+      expect(phone.computer.endsRead, 0);
+      await phone.close();
+    });
+
+    testWidgets('its turn held open for its commands is no rest', (
+      tester,
+    ) async {
+      final phone = await openWithOneQueued(tester);
+      await phone.isNow({
+        'background': {'count': 1, 'waits': true},
+      });
+      await phone.isSeen('idle');
+      await tester.pump(const Duration(minutes: 5));
+      phone.waits();
+      expect(phone.computer.endsRead, 0);
+      await phone.close();
+    });
+  });
+
+  testWidgets(
+    'read while the line was away: once in the chat, and the next one '
+    'still waits, with no "Stopped after"',
+    (tester) async {
+      final phone = await open(tester);
+      await phone.turnStarts('Fix the page');
+      await phone.queue('one');
+      await phone.queue('two');
+      await phone.turnEnds(stopped: true);
+      phone.computer.has('one', phone.now);
+      await phone.dropAndReconnect();
+      expect(_bubble('one'), findsOneWidget);
+      phone.waits('two');
+      expect(find.textContaining('Stopped after'), findsNothing);
+      await phone.close();
+    },
+  );
+
+  group('the app closed, and opened again', () {
+    testWidgets('it still waits, and is read', (tester) async {
+      final before = await openWithOneQueued(tester);
+      expect(before.kept, [_text]);
+      await before.close();
+      final phone = await open(tester, before.computer, before.file);
+      phone.waits();
+      expect(phone.kept, [_text]);
+      await phone.turnStarts(_text);
+      phone.isRead();
+      expect(phone.kept, isEmpty);
+      await phone.close();
+    });
+
+    testWidgets('the agent at rest: back after 60 s', (tester) async {
+      final before = await openWithOneQueued(tester);
+      await before.close();
+      before.computer.says = {
+        'activity': {'state': 'idle'},
+      };
+      final phone = await open(tester, before.computer, before.file);
+      phone.waits();
+      await tester.pump(const Duration(seconds: 61));
+      phone.isBack();
+      await phone.close();
+    });
+
+    testWidgets('read meanwhile: a line as any other', (tester) async {
+      final before = await openWithOneQueued(tester);
+      before.computer.has(_text, before.now);
+      await before.close();
+      final phone = await open(tester, before.computer, before.file);
+      phone.isRead();
+      expect(phone.kept, isEmpty);
+      await phone.close();
+    });
+
+    for (final (what, goes) in [
+      ('agent', (_Computer computer) => computer.hasAgent = false),
+      ('computer', (_Computer computer) => computer.onAccount = false),
+    ]) {
+      testWidgets('its $what gone meanwhile: nothing of it is kept', (
+        tester,
+      ) async {
+        final before = await openWithOneQueued(tester);
+        await before.close();
+        expect(before.kept, [_text]);
+        goes(before.computer);
+        final phone = _Phone(tester, before.computer, before.file);
+        await phone.launch();
+        expect(phone.file.isEmpty, isTrue);
+        await phone.close();
+      });
+    }
+  });
+
+  testWidgets('signed out: nothing is kept, from the first moment on', (
+    tester,
+  ) async {
+    final phone = await openWithOneQueued(tester);
+    await phone.hide();
+    final closing = phone.closing = Completer();
+    unawaited(phone.app.logout());
+    await tester.pump(const Duration(seconds: 15));
+    // The terminals are still closing: a sign-in begun now would find it.
+    expect(phone.app.status, isNot(AppStatus.unauthenticated));
+    expect(phone.file.isEmpty, isTrue);
+    closing.complete(true);
+    await tester.pump();
+    expect(phone.app.status, AppStatus.unauthenticated);
+    expect(phone.app.sentMessages.rows('m', 'a'), isEmpty);
+    expect(phone.file.isEmpty, isTrue);
+    await phone.close();
+  });
+}
