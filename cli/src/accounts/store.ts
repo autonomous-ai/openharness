@@ -21,7 +21,8 @@ import { ACCOUNT_MACHINES_MAX } from '../lib/accountDial.js'
 import { accountHome } from '../lib/accountHome.js'
 import { ADDING } from '../lib/addingAccount.js'
 import { linkedPathsToChange as linkedClaude, profileId } from '../lib/claudeHomes.js'
-import { linkedPathsToChange as linkedCodex } from '../lib/codexProfiles.js'
+import { MAX_LINKED, wellFormed } from '../lib/codexHomes.js'
+import { isOwnRecord, linkedPathsToChange as linkedCodex } from '../lib/codexProfiles.js'
 import { NETWORK_ERRORS } from '../lib/folderCheck.js'
 import { errorKind } from '../lib/log.js'
 import { warmLoginShellEnvironment } from '../lib/loginShellEnv.js'
@@ -131,8 +132,9 @@ export interface AccountStore {
   /** A folder that is linked already, at no removed one's path: that one never comes back. */
   add(engine: AccountEngine, home: string): Promise<Account>
   /** A mark here: the lists of linked folders are accounts/profileLists.ts's to write. It keeps which folder it is, from the
-   *  first time it is made; [there] is false once that folder has gone, whatever is at its path. */
-  remove(id: string, there?: boolean): Promise<void>
+   *  first time it is made; [there] is false once that folder has gone, whatever is at its path. [byPerson]: it is the
+   *  person's own Remove, which the mark says from then on. */
+  remove(id: string, there?: boolean, byPerson?: boolean): Promise<void>
   /** Somebody is signed in to an account that was being added: it is one now. */
   added(id: string): Promise<void>
   /** Nothing is known any more of the folder [id], whatever its state, once it is gone or off its list. The account
@@ -229,6 +231,8 @@ interface Folder {
   /** Of a removed one: which folder it was ([folderIn]), as its path may be another's later. Null: its disk can't say. Empty:
    *  it was gone. None: an earlier release removed it. */
   removedFolder?: string | null
+  /** Of a removed one: by the person's own Remove. None: by a start, or by an earlier release. */
+  removedByPerson?: true
   /** System default's: whose it was as the person dismissed that it is an added account too. */
   dismissed?: string
 }
@@ -505,13 +509,14 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       })
       return shown(accounts.kept().folders.find((folder) => folder.id === id)!)
     },
-    remove: (id, there = true) => change(accounts, async (draft) => {
+    remove: (id, there = true, byPerson = false) => change(accounts, async (draft) => {
       const folder = draft.folders.find((each) => each.id === id && each.home !== null)
       if (!folder) return
       if (!folder.removed) folder.removedFolder = there ? await folderIn(folder.home!) : ''
       // Nobody looks at who is signed in there any more, so nothing is said of it.
       if (folder.key !== null) becomes(folder, null, deps.now())
       folder.removed = true
+      if (byPerson) folder.removedByPerson = true
       delete folder.inUse
     }),
     added: (id) => change(accounts, async (draft) => {
@@ -634,6 +639,16 @@ function addedFolder(dataDir: string, id: string): Folder & { home: string } | n
   const folder = kept.find((each) => each.id === id)
   if (!folder || folder.home === null || folder.removed || !linkedFolders(folder.engine).has(folder.home)) return null
   return { ...folder, home: folder.home }
+}
+
+/** The Codex folders the person linked by hand that a start took off the list, each by its real path, for another service:
+ *  none whose record says that they removed it. It changes nothing, and looks at no folder. */
+export function readFormerCodexHomes(dataDir: string): string[] {
+  const file = join(dataDir, ACCOUNTS_FILE)
+  const read = isOwnRecord(file) ? probeState(file, jsonObject) : null
+  const kept = read?.state === 'ok' ? items(read.value.folders).flatMap((entry) => folderFrom(entry) ?? []) : []
+  return kept.filter(({ engine, home, real, made, removed, removedByPerson }) => engine === 'codex' && home !== null && !made
+    && removed && !removedByPerson && wellFormed(real)).slice(0, MAX_LINKED).map(({ real }) => real)
 }
 
 /** The added account [id] stands for, for its sign-in and its usage: its folder by the very text it was linked by. The file keeps it, and
@@ -979,7 +994,7 @@ function eventFrom(entry: unknown): KeptEvent | null {
 }
 
 function folderFrom(entry: unknown): Folder | null {
-  const { id, engine, home, real, made, adding, key, keySince, account, own, linked, there, inUse, removed, removedFolder, dismissed } = fields(entry)
+  const { id, engine, home, real, made, adding, key, keySince, account, own, linked, there, inUse, removed, removedFolder, removedByPerson, dismissed } = fields(entry)
   if (!isEngine(engine) || typeof id !== 'string' || typeof real !== 'string') return null
   if (home !== null && typeof home !== 'string') return null
   const [row] = sharedFrom([{ ...fields(own), engine, key: id }], ANY_TIME)
@@ -990,6 +1005,7 @@ function folderFrom(entry: unknown): Folder | null {
     linked: linked === true, there: there === true,
     ...(inUse === true ? { inUse } : {}), ...(removed === true ? { removed } : {}),
     ...(removed === true && removedFolder !== undefined ? { removedFolder: typeof removedFolder === 'string' ? removedFolder : null } : {}),
+    ...(removed === true && removedByPerson === true ? { removedByPerson } : {}),
     ...(isKey(dismissed) ? { dismissed } : {}),
   }
 }
