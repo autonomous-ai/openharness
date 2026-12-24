@@ -424,6 +424,71 @@ void main() {
       app.dispose();
     });
 
+    // #6147: a dropped line, or the daemon's restart, says it again.
+    testWidgets('clicked through: marked read, a request stays read over a '
+        'dropped line and a restart', (tester) async {
+      final app = createApp(connected: true);
+      app.adoptSessionForTest(terminal('a0', []));
+      final alerted = <String?>{};
+      app.agentUnread.addListener(() {
+        if (app.agentUnread.readTokenFor('m', 'a9') case final token?) {
+          alerted.add(token);
+        }
+      });
+      await mount(tester, app);
+
+      /// The line drops; back, the daemon has read [open] of its questions, and
+      /// the request is on the agent's screen as before.
+      Future<void> lineDrops({required List<String> open}) async {
+        app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+        await tester.pumpAndSettle();
+        app.stateOf('m')!
+          ..nodeOnline = true
+          ..connectionStatus = ConnectionStatus.connected;
+        await app.handleMachineEventForTest('m', {
+          'type': 'commander_questions_open',
+          'payload': {'requestIds': open},
+        });
+        await ask(app, 'a9', words: 'Which port should the server use?');
+        await tester.pumpAndSettle();
+      }
+
+      int waiting() => tester.widget<WorkspaceNotificationsButton>(bell).count;
+
+      await ask(app, 'a9', words: 'Which port should the server use?');
+      await tester.pumpAndSettle();
+      expect(waiting(), 1);
+      await lineDrops(open: ['q']);
+      expect(waiting(), 1);
+      expect(alerted, hasLength(1));
+
+      await tester.tap(bell);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Mark read'));
+      await tester.pumpAndSettle();
+      expect(row('a9'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      for (final open in [
+        ['q'],
+        <String>[],
+      ]) {
+        await lineDrops(open: open);
+        expect(waiting(), 0);
+        expect(alerted, hasLength(1));
+      }
+      expect(app.questionFor('m', 'a9'), isNotNull);
+
+      // Answered, and asked again in the same words: that one is news.
+      await close(app, 'a9');
+      await ask(app, 'a9', words: 'Which port should the server use?');
+      await tester.pumpAndSettle();
+      expect(waiting(), 1);
+      expect(alerted, hasLength(2));
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    });
+
     testWidgets('each need, wherever its agent is, and for as long as it is '
         'open', (tester) async {
       final app = createApp(connected: true);

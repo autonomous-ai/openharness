@@ -387,6 +387,22 @@ void main() {
     });
   });
 
+  // #6147: the question alerted before the limit did, and is not told again.
+  test('a limit that came while the link was lost takes the question told '
+      'before it', () async {
+    final w = _Window();
+    await w.question('q');
+    w.app.connectionStatusForTest('m', ConnectionStatus.disconnected);
+    await w.account(_choice);
+    expect(w.alerts, 2);
+    await w.question('q');
+    expect(w.inbox, _entry);
+    expect(w.alerts, 2);
+    await w.account(null);
+    expect(w.app.questionFor('m', 'a1'), isNotNull);
+    expect(w.inbox, isEmpty);
+  });
+
   group('a question of the agent\'s own, at a limit with no answer yet', () {
     for (final (what, goesOn) in [
       for (final why in ['went_back', 'unsure', 'draft'])

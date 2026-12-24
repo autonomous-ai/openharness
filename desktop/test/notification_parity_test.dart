@@ -9,12 +9,17 @@
 // the other one owns (`isSubagentSession`, `alreadyOnScreen`, `deviceIsWatching`
 // in cli/src/cli.ts).
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/core/config.dart';
+import 'package:harness/core/models.dart';
+import 'package:harness/notify/agent_alerts.dart';
 import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/notification_inbox.dart';
+import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 import 'support/cli_dialog_lines.dart';
+import 'support/machine_api.dart';
 import 'swarm_state_test.dart' show createApp;
 
 /// Records the frames this window puts on a machine's socket.
@@ -47,6 +52,42 @@ class _Conn extends WsConn {
     sent.add((type: type, payload: payload));
     return true;
   }
+}
+
+/// A computer that is there, with no agent to list.
+class _Computer extends _Conn {
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) async {}
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async => const {'agents': <dynamic>[]};
+}
+
+/// The account's list of computers as the backend gives it, or as it was kept ([stale]).
+class _Listing extends MachineApi {
+  _Listing(this.listed, {bool stale = false}) {
+    lastMachinesStale = stale;
+  }
+
+  final List<Machine> listed;
+
+  @override
+  Future<List<Machine>> machines() async => listed;
+}
+
+class _NoDiscovery extends LocalCliDiscovery {
+  _NoDiscovery() : super(config: AppConfig.dev);
+
+  @override
+  Future<String?> computerId() async => null;
+
+  @override
+  Future<LocalCliEndpoint?> discover({String? expectedComputerId}) async =>
+      null;
 }
 
 void main() {
@@ -82,20 +123,21 @@ void main() {
         },
       });
 
-  Future<void> question(String agentId) => app.handleEventForTest('m', {
-    'type': 'commander_question',
-    'agentId': agentId,
-    'payload': <String, dynamic>{
-      'requestId': 'req-$agentId',
-      'questions': [
-        {
-          'key': 'k',
-          'q': 'Which one?',
-          'options': ['a', 'b'],
+  Future<void> question(String agentId, {String? id}) =>
+      app.handleEventForTest('m', {
+        'type': 'commander_question',
+        'agentId': agentId,
+        'payload': <String, dynamic>{
+          'requestId': id ?? 'req-$agentId',
+          'questions': [
+            {
+              'key': 'k',
+              'q': 'Which one?',
+              'options': ['a', 'b'],
+            },
+          ],
         },
-      ],
-    },
-  });
+      });
 
   Future<void> answered(String agentId) => app.handleEventForTest('m', {
     'type': 'commander_question_close',
@@ -302,6 +344,139 @@ void main() {
 
       await answered('a1');
       expect(app.agentUnread.count, 0);
+    });
+  });
+
+  // A dropped line, or the daemon's own restart, says every open question again
+  // (#6147). In doubt a request is news: a second alert costs a glance, a missed
+  // one an agent that waits for hours.
+  group('a request alerts once', () {
+    late Set<String> alerted;
+
+    setUp(() {
+      app.dispose();
+      final computer = _Computer();
+      app = createApp(
+        connectionForTest: (_) => computer,
+        localCliDiscovery: _NoDiscovery(),
+      )..watchedAgents = () => const [];
+      alerted = {};
+      app.agentUnread.addListener(() {
+        for (final mark in app.agentUnread.newestFirst) {
+          alerted.add(
+            app.agentUnread.readTokenFor(mark.machineId, mark.agentId)!,
+          );
+        }
+      });
+    });
+
+    void lineDrops() {
+      app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+      expect(app.questionFor('m', 'a1'), isNull);
+    }
+
+    /// What the daemon says last as the app connects: its open questions, none
+    /// of them read yet just after a restart.
+    Future<void> openThere(List<String> ids) => app.handleEventForTest('m', {
+      'type': 'commander_questions_open',
+      'payload': <String, dynamic>{'requestIds': ids},
+    });
+
+    test('over a dropped line and back', () async {
+      await question('a1');
+      for (var i = 0; i < 3; i++) {
+        lineDrops();
+        await question('a1');
+        await openThere(['req-a1']);
+      }
+      expect(alerted, hasLength(1));
+      expect(app.agentUnread.kindFor('m', 'a1'), AlertKind.needsYou);
+      expect(notificationInbox(app), hasLength(1), reason: 'still open');
+    });
+
+    test('over a restart, whose list of open questions is empty', () async {
+      await question('a1');
+      lineDrops();
+      await openThere([]);
+      await question('a1');
+      expect(alerted, hasLength(1));
+    });
+
+    test('and one with another id is another request', () async {
+      await question('a1');
+      lineDrops();
+      await openThere([]);
+      await question('a1', id: 'again');
+      expect(alerted, hasLength(2));
+    });
+
+    test('until it closes: asked again, it alerts under the same id', () async {
+      await question('a1');
+      await answered('a1');
+      await question('a1');
+      expect(alerted, hasLength(2));
+      // Its close heard before the question itself was said again.
+      lineDrops();
+      await answered('a1');
+      await question('a1');
+      expect(alerted, hasLength(3));
+    });
+
+    test('until its agent is deleted', () async {
+      await question('a1');
+      lineDrops();
+      await app.handleEventForTest('m', {
+        'type': 'agent_deleted',
+        'agentId': 'a1',
+        'payload': <String, dynamic>{},
+      });
+      await question('a1');
+      expect(alerted, hasLength(2));
+    });
+
+    test('until its computer leaves the account', () async {
+      final own = app.stateOf('m')!.machine;
+      Future<void> list(List<Machine> machines, {bool stale = false}) async {
+        app.api = _Listing(machines, stale: stale);
+        expect(await app.refreshMachines(), isTrue);
+      }
+
+      await question('a1');
+      // A list kept from before says nothing of the account now.
+      await list([], stale: true);
+      expect(app.stateOf('m'), isNull);
+      await list([own]);
+      await question('a1');
+      expect(alerted, hasLength(1));
+
+      await list([]);
+      await list([own]);
+      await question('a1');
+      expect(alerted, hasLength(2));
+    });
+
+    test('until its computer is deleted', () async {
+      final own = app.stateOf('m')!;
+      app.api = MachineApi();
+      await question('a1');
+      expect(await app.deleteMachine('m'), isNull);
+      app.machines = [own.machine];
+      app.machineStates['m'] = own;
+      await question('a1');
+      expect(alerted, hasLength(2));
+    });
+
+    test('and only so many are kept, the oldest forgotten first', () async {
+      const agents = AgentUnread.capacity + 1;
+      for (var i = 0; i < agents; i++) {
+        await question('a$i');
+      }
+      expect(alerted, hasLength(agents));
+      lineDrops();
+      await question('a${agents - 1}');
+      expect(alerted, hasLength(agents));
+      await question('a0');
+      expect(alerted, hasLength(agents + 1));
     });
   });
 
