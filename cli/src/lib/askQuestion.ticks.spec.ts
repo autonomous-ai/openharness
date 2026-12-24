@@ -1,0 +1,94 @@
+/**
+ * A Claude Code question with boxes to tick, asked alone (2.1.339 on, #6158): no tab bar, and its Submit an unnumbered row
+ * under the choices. The answer's ticks and Tab leave the cursor on that row, `enter to confirm`, and the answer is sent
+ * only by Enter there, once the boxes on the screen are the ones asked for. Real captures, made-up content
+ * (engines/claude/__fixtures__/ticks-*).
+ */
+import { readFileSync } from 'fs'
+import { join } from 'path'
+import { describe, expect, it, vi } from 'vitest'
+import { AskQuestionController, parseEngineQuestionPane, questionRequestId, type QuestionView } from './askQuestion.js'
+import { joinHookQuestion } from './questionController.js'
+import type { RegisteredSession } from './registry.js'
+import { screen as claudeScreen } from '../engines/claude/screen.js'
+import { screenReading } from '../engines/worker/screenProtocol.js'
+
+const screen = (name: string): string =>
+  readFileSync(join(__dirname, '..', 'engines', 'claude', '__fixtures__', `ticks-${name}.txt`), 'utf8')
+const ASKED = screen('asked-2.1.357-80x24')
+const AT_SUBMIT = screen('at-submit-2.1.357-80x24')
+const TWO_AT_SUBMIT = screen('two-at-submit-2.1.357-80x24')
+const CLOSED = '❯ \n  ⏸ plan mode on (shift+tab to cycle)'
+const QUESTION = 'Which fruits go in?'
+
+const view = (capture: string): QuestionView => {
+  const read = parseEngineQuestionPane('claude', capture)
+  expect(read?.kind).toBe('question')
+  return read as QuestionView
+}
+
+// The question as Claude Code's own AskUserQuestion hook gives it, which the daemon joins the screen with.
+const HOOK = [{ question: QUESTION, options: ['Apple', 'Pear', 'Plum'] }]
+
+function rig(captures: string[], hook = false) {
+  const keys: string[] = []
+  let i = 0
+  const controller = new AskQuestionController({
+    getSession: () => ({ sessionId: 's1', tmuxPane: '%1', engine: 'claude' } as unknown as RegisteredSession),
+    capture: async () => captures[Math.min(i++, captures.length - 1)],
+    sendText: async () => true,
+    sendKey: async (_pane, key) => { keys.push(key); return true },
+    wait: async () => {},
+    ...(hook ? { hookQuestions: () => HOOK } : {}),
+  })
+  return { keys, controller }
+}
+// Announced by the id of the question as the watcher holds it: joined with the hook's when it knows that one.
+const answer = (labels: string[], reviewed = false, hook = false) => ({
+  requestId: questionRequestId('s1', hook ? joinHookQuestion(view(ASKED), HOOK)! : view(ASKED)), sessionId: 's1', answers: { [QUESTION]: labels.join(', ') },
+  ...(reviewed ? { expectedQuestions: [{ key: QUESTION, q: QUESTION, options: ['Apple', 'Pear', 'Plum'], multi: true }],
+    selectedLabels: { [QUESTION]: labels } } : {}),
+})
+
+describe('a Claude Code question with boxes to tick, asked alone (#6158)', () => {
+  it.each(['at-submit-2.1.357-80x24', 'at-submit-2.1.358-80x24', 'at-submit-2.1.339-80x24', 'at-submit-2.1.357-60x24', 'at-submit-light-2.1.357-80x24',
+    'two-at-submit-2.1.357-80x24'])('reads %s as that question, its cursor on its Submit row', (name) => {
+    const read = view(screen(name))
+    expect(read).toMatchObject({ question: QUESTION, multi: true, atSubmit: true })
+    expect(read.rows.filter((row) => row.checked).map((row) => row.label)).toEqual(name.startsWith('two') ? ['Apple', 'Plum'] : ['Apple'])
+    // As the engine's worker sends it to the daemon, which takes only a reading its protocol knows.
+    expect(screenReading(claudeScreen.inspect(screen(name)))).toBe(true)
+    // The same question as it was asked: its id doesn't move with the cursor.
+    expect(questionRequestId('s1', read)).toBe(questionRequestId('s1', view(ASKED)))
+  })
+
+  it('reads it as asked, its cursor on a choice, with no Submit to press', () => {
+    expect(view(ASKED)).not.toHaveProperty('atSubmit')
+  })
+
+  it.each([[false, false], [true, false], [false, true], [true, true]])('sends one tick by Enter on its Submit row (reviewed on the device: %s, its hook known: %s)', async (reviewed, hook) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const r = rig([ASKED, AT_SUBMIT, CLOSED], hook)
+    expect(await r.controller.answer(answer(['Apple'], reviewed, hook))).toEqual({ ok: true })
+    expect(r.keys).toEqual(['1', 'Tab', 'Enter'])
+  })
+
+  it('sends two ticks by Enter on its Submit row', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const r = rig([ASKED, TWO_AT_SUBMIT, CLOSED])
+    expect(await r.controller.answer(answer(['Apple', 'Plum'], true))).toEqual({ ok: true })
+    expect(r.keys).toEqual(['1', '3', 'Tab', 'Enter'])
+  })
+
+  it.each([
+    ['a tick that did not take', ['Apple', 'Plum'], AT_SUBMIT],
+    ['a box ticked that was not asked', ['Apple'], TWO_AT_SUBMIT],
+  ] as const)('sends nothing on %s, and says so', async (_what, labels, after) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const r = rig([ASKED, after, CLOSED])
+    expect(await r.controller.answer(answer([...labels], true)))
+      .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'The ticks did not take, so nothing was sent.' })
+    expect(r.keys).not.toContain('Enter')
+  })
+})
