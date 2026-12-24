@@ -2231,9 +2231,17 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const noteCard = (agentId: string): void => { markNewest(cardThisTurn, agentId) }
   /** Its turn's start, or it left (session-end, agent_deleted): its card was an earlier turn's ring. */
   const clearCard = (agentId: string): void => { cardThisTurn.delete(agentId) }
-  /** A card filed under [from], a caller no list held or an outside entry, moved to its agent [to] (cable/notices.ts look):
-   *  that it rang, showed a card and looked at its list in this turn is its agent's, whose turn's end and stop read them. */
-  const carryTurn = (from: string, to: string): void => {
+  /** A card filed under [from], a caller no list held or an outside entry, at [at], moved to its agent [to]
+   *  (cable/notices.ts look): that it rang, showed a card and looked at its list in this turn is its agent's, whose turn's
+   *  end and stop read them. Into a Harness agent only when filed since its turn began: the core marks that turn whatever
+   *  the devices' copy holds, so a card filed before it is another process's, as Claude Code in another app that rang and
+   *  was killed with no session-end, its session resumed in a Harness pane. Carried, that turn's end would be silent and
+   *  its stop neither looked at nor reminded. Neither the caller's kind nor the card's id tells it: a Harness agent's own
+   *  ring may be filed under an outside entry that still lists its session. An outside agent's turn is marked by its own
+   *  prompt hook under the id that holds its session then (callerOf), not by the core: its carry is as it was. */
+  const carryTurn = (from: string, to: string, at: number): void => {
+    const start = began.get(to)
+    if (!outside(to) && (start === undefined || at < start)) return
     for (const marks of [rangThisTurn, cardThisTurn]) if (marks.delete(from)) markNewest(marks, to)
     reminder.moved(from, to)
   }
@@ -3139,8 +3147,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // Filed under another caller before a list held its session: what that caller did in this turn is its agent's.
     moved: (agentId, card, from) => {
       count((usage) => usage.waitMoved(noticeWait(agentId, card), agentId))
-      posts.repost(asPost(notices.card(card.id)!, false))
-      if (from !== undefined && from !== agentId) carryTurn(from, agentId)
+      const movedCard = notices.card(card.id)!
+      posts.repost(asPost(movedCard, false))
+      if (from !== undefined && from !== agentId) carryTurn(from, agentId, movedCard.at)
     },
     // Its agent left: off the dials elsewhere, as off this one (Q8).
     away: (ids) => { for (const id of ids) posts.closed(id) },
