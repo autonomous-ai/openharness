@@ -1,3 +1,4 @@
+import { SgrCarry } from '../../lib/sgrCarry.js'
 import { mutedAt } from '../kit/pane.js'
 
 /** The `Messages to be submitted…` header Codex draws under its working line (#5520). It ends `(press esc to interrupt
@@ -70,13 +71,26 @@ const BACKGROUND = /\b(\d{1,3}) background terminals? running\b/
  *  drawn so: read as no command, their Stop types no /stop. Read on the capture with its styles, as the Stop takes it. */
 const LIVE_COMMAND = /^(?:\x1b\[[0-9;]*m)*\s*[•◦](?:\x1b\[[0-9;]*m)*\s+\x1b\[1mRunning\x1b\[0m\s|^(?:\x1b\[[0-9;]*m)*\x1b\[2m(?:\x1b\[[0-9;]*m)*\s+▸ Running\s/
 
+/** The row Codex leaves the count on once no turn goes on: two columns in, nothing before the count. */
+const LEFT_RUNNING = /^ {2}\d{1,3} background terminals? running\b/
+
+/** Whether row [at] is that row of Codex's own and not an answer's last one saying the same (#6127): Codex draws it dim, in
+ *  a capture with its styles. tmux writes no style again that runs on from the row above, so those above count too. */
+function leftDrawn({ raw, lines, styled }: ReturnType<typeof rows>, at: number): boolean {
+  if (!LEFT_RUNNING.test(lines[at])) return false
+  if (!styled) return true
+  const carry = new SgrCarry()
+  for (const row of raw.slice(0, at)) carry.feed(row)
+  return mutedAt(carry.restore + raw[at], 2)
+}
+
 /** The count on the live working line, or, with no turn going on, on the row Codex leaves it on right above the box and
  *  the rule over it. */
 export function backgroundCommands(screen: string): number {
   const drawn = rows(screen), { lines } = drawn, working = workingRow(drawn), box = lines.findLastIndex((line) => line.startsWith('›'))
-  const status = working >= 0 ? lines[working]
-    : box > 0 ? lines.slice(0, box).findLast((line) => line.trim() !== '' && !line.startsWith('─')) : undefined
-  return Number((status === undefined ? undefined : BACKGROUND.exec(status)?.[1]) ?? 0)
+  const at = working >= 0 ? working : lines.findLastIndex((line, index) => index < box && line.trim() !== '' && !line.startsWith('─'))
+  if (at < 0 || (working < 0 && !leftDrawn(drawn, at))) return 0
+  return Number(BACKGROUND.exec(lines[at])?.[1] ?? 0)
 }
 
 /** Whether the turn waits on a command now, its cell live right above the working line. */

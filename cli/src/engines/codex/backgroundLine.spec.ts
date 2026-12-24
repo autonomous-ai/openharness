@@ -64,6 +64,11 @@ describe('Codex 0.180.0, its turn over', () => {
     expect(read(stripVTControlCharacters(redrawn((rows, at) => { rows[at(LINE)] = '• There is 1 background terminal running.' }))).background).toBeUndefined()
   })
 
+  // tmux writes a style once, and a row it runs on into holds none of its own.
+  it('reads its own line where its dim runs on from the row above', () => {
+    expect(read(redrawn((rows, at) => { const row = at(LINE); rows.splice(row - 1, 2, '\u001b[2m', `  ${LINE}\u001b[0m`) }))).toEqual(over(1))
+  })
+
   it('counts with a draft in the box', () => {
     expect(read(redrawn((rows, at) => { rows[at('Ask Codex to do anything')] = '› half a thought' }))).toEqual(over(1))
   })
