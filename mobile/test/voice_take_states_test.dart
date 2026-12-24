@@ -661,16 +661,5 @@ void main() {
         expectKeptAfterOutsideEnd();
       });
     });
-
-    test('a pretend take is only dropped', () {
-      fakeAsync((async) {
-        unawaited(voice.startListening(pretend: () => 'fix it'));
-        async.elapse(const Duration(seconds: 1));
-        voice.didChangeAppLifecycleState(AppLifecycleState.paused);
-        expect(voice.status, VoiceInputStatus.idle);
-        expect(voice.kept, isNull);
-        expect(delivered, isEmpty);
-      });
-    });
   });
 }

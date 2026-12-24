@@ -799,6 +799,7 @@ void main() {
 
       claude.terminal.textInput(' now');
       drawPrompt('${ideas.first} now');
+      claude.notifyListeners();
       await settleSend(tester);
       expect(find.text('${ideas.first} now'), findsOneWidget);
       await tester.tap(sendButton);

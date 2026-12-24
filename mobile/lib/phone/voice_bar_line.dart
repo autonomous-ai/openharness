@@ -5,25 +5,10 @@ import 'tty_controls.dart' show TtySize;
 import 'voice_mic_face.dart' show VoiceMicCore;
 import 'voice_input_controller.dart';
 
-/// What the mic is doing — shown by the mic itself, not said beside it.
-///
-/// Recording, the mic is green and [VoiceLevelHalo] glows behind it with the voice; opening,
-/// transcribing and sending, its arc spins. Words appear on the line above it only when something
-/// went wrong ([voiceStatus]). The take goes to the harness on screen, which its title names.
-abstract final class VoiceLine {
-  /// Whether the voice has anything to say or show.
-  static bool shows(VoiceInputController voice) =>
-      voice.isSending ||
-      voice.notice != null ||
-      voice.transcript.isNotEmpty ||
-      voice.status == VoiceInputStatus.starting ||
-      voice.status == VoiceInputStatus.listening ||
-      voice.status == VoiceInputStatus.transcribing;
-}
-
 /// The words for the line above the mic — only when something went wrong: the mic could not
 /// start or heard nothing, or a take is kept unsent. Null the rest of the time, the mic's own
-/// face saying the rest.
+/// face saying the rest: green with [VoiceLevelHalo] behind it as it records, its arc spinning as it
+/// opens, transcribes and sends.
 ({String text, Color color})? voiceStatus(VoiceInputController voice, Tty tty) {
   if (voice.notice case final notice?) {
     // A kept take whose words could not be had is the one failure said in red.

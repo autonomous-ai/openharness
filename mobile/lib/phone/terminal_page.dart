@@ -1142,11 +1142,6 @@ class _TerminalPageState extends State<TerminalPage>
       if (_keyboardSettling) setState(() => _keyboardSettling = false);
       // Find belongs to the terminal being read: swiped away, it goes, keyboard and all.
       if (_find != null) _closeFind(giveKeyboardBack: false, rebuild: false);
-      // A pretend take is this session's task: carried across the swipe, the next page's mic would
-      // send it there.
-      if (widget.voice.pretending && _firstSessionLine() != null) {
-        widget.voice.clear();
-      }
     }
     if (!oldWidget.isActive && widget.isActive) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1165,9 +1160,6 @@ class _TerminalPageState extends State<TerminalPage>
         ?.session;
     if (session?.voiceDeliver == _deliverVoice) session?.voiceDeliver = null;
     if (session?.onLineSent == _onLineSent) session?.onLineSent = null;
-    if (session?.voicePretend == _heardInFirstSession) {
-      session?.voicePretend = null;
-    }
     _stopPromptWait();
     _stopSentWait();
     // Said once: leaving the session spends the onboarding's line too. Not the onboarding's first
@@ -1412,7 +1404,8 @@ class _TerminalPageState extends State<TerminalPage>
     // Another account's agent says only what the Desktop's shared pane says: no voice, no answers,
     // no onboarding.
     if (_shared) return _sharedStatusLine(tty);
-    if (voiceStatus(widget.voice, tty) case final said?) {
+    final said = voiceStatus(widget.voice, tty);
+    if (said != null && !_firstTaskStands) {
       return _StatusLine(text: said.text, color: said.color);
     }
     if (_sentLine case final said?) {
@@ -1463,9 +1456,10 @@ class _TerminalPageState extends State<TerminalPage>
       if (session != null && task != null) {
         // A take is on: the mic's own face speaks, and the suggestion waits with its line — a line
         // left over an empty row would point at nothing. Both are back if the take is dropped.
-        if (VoiceLine.shows(widget.voice)) return null;
+        if (!widget.voice.isIdle) return null;
         return _FirstSessionSuggestion(
-          line: line,
+          line: said?.text ?? line,
+          color: said?.color,
           suggestion: task,
           onSend: session.acceptsInput
               ? () {
@@ -1507,10 +1501,10 @@ class _TerminalPageState extends State<TerminalPage>
       _offersFirstTask &&
       const ['claude', 'codex', 'opencode'].contains(session.engineId);
 
-  /// The first session's task as it stands — what its Send sends, and what the terminal's mic is heard as
-  /// ([_heardInFirstSession]): what the prompt holds now — Desktop's starter in OpenCode's box, the
-  /// task [_raiseForFirstSession] typed into Claude Code or Codex, or whatever it was changed to —
-  /// and with an empty prompt the task it opened on. Null outside the first session.
+  /// The first session's task as it stands, which its Send sends: what the prompt holds now — Desktop's
+  /// starter in OpenCode's box, the task [_raiseForFirstSession] typed into Claude Code or Codex, or
+  /// whatever it was changed to — and with an empty prompt the task it opened on. Null outside the
+  /// first session.
   String? _firstTask(TerminalSession session) {
     if (!_firstTaskSession(session)) return null;
     final line = widget.notifier.firstSessionLine;
@@ -1543,19 +1537,6 @@ class _TerminalPageState extends State<TerminalPage>
     return true;
   }
 
-  /// What a take begun in the first session's terminal is heard as, read as it starts and as it ends,
-  /// even in its chat: the task in the prompt ([_firstTask]). Null — an ordinary recording — once the
-  /// first send has gone, or while a question is on screen that a spoken answer is for ([_deliverVoice]
-  /// answers it).
-  String? _heardInFirstSession() {
-    final session = widget.notifier
-        .paneOfAgent(widget.machineId, widget.agentId)
-        ?.session;
-    if (session == null || !_firstTaskSession(session)) return null;
-    if (_questionOnScreen(session)) return null;
-    return _firstTask(session);
-  }
-
   /// Whether [session]'s screen shows a question its engine asks — read off its terminal now, not
   /// through [_questionWatcher], which follows a new terminal only on the next build and settles a
   /// beat after it.
@@ -1569,17 +1550,17 @@ class _TerminalPageState extends State<TerminalPage>
   bool _replacesFirstTask(TerminalSession session) =>
       _firstTaskSession(session) && !_questionOnScreen(session);
 
-  /// The first session's mic pretends in the terminal, its task in sight there (owner, 2026-10-23) —
-  /// see [TerminalSession.voicePretend]. In its chat the task is not in sight, and the mic records. Set
-  /// while this page shows that terminal; [_heardInFirstSession] itself says when a take records after
-  /// all.
-  void _syncPretendVoice(TerminalSession? session) {
-    if (session == null) return;
-    if (_firstTaskSession(session) && !_showsChat) {
-      session.voicePretend = _heardInFirstSession;
-    } else if (session.voicePretend == _heardInFirstSession) {
-      session.voicePretend = null;
-    }
+  /// Whether the first session's task is there to send while the voice has something to say: the microphone
+  /// refused, or a take with no words, leaves it with its Send, and is said in place of its line. Not over
+  /// words still to be sent, a take kept, a question, or the history being read.
+  bool get _firstTaskStands {
+    final session = _facts?.session;
+    return session != null &&
+        _replacesFirstTask(session) &&
+        widget.voice.isIdle &&
+        widget.voice.kept == null &&
+        _questionWatcher?.view == null &&
+        _scrollback.value == null;
   }
 
   /// The pane [_raiseForFirstSession] waits on for its prompt, and the listener it waits with.
@@ -1589,8 +1570,8 @@ class _TerminalPageState extends State<TerminalPage>
   /// The first session opens with the keyboard up over its task (owner, 2026-10-23): Return sends it
   /// as it stands, and the words are there to change. A fresh Claude Code or Codex gets the first
   /// New Harness idea typed into its empty prompt, unsent; nothing is typed into OpenCode's box. Once per
-  /// hand-over ([_firstSessionRaisedFor]): put away, the keyboard stays away, and the terminal's Send
-  /// and mic send the same task.
+  /// hand-over ([_firstSessionRaisedFor]): put away, the keyboard stays away, the terminal's Send
+  /// sends the same task, and what is said to its mic replaces it.
   ///
   /// ⚠️ **Not before the cursor is in the prompt** ([cursorInPrompt]). A pane still starting has no
   /// prompt to type into, and a dialog drawn first — Claude Code's trust prompt, its cursor on an
@@ -1727,12 +1708,6 @@ class _TerminalPageState extends State<TerminalPage>
     _firstSessionRaisedFor = null;
     _starterFor = null;
     _starter = null;
-    // From here a take is a recording again — see [_syncPretendVoice].
-    widget.notifier
-            .paneOfAgent(widget.machineId, widget.agentId)
-            ?.session
-            ?.voicePretend =
-        null;
     return true;
   }
 
@@ -2011,7 +1986,7 @@ class _TerminalPageState extends State<TerminalPage>
         acts,
       );
     }
-    // The first session's task replaces what its prompt holds, as Send does: never joined to it.
+    // In the first session what is said replaces the task in its prompt: never joined to it.
     final sent = _replacesFirstTask(session)
         ? await _sendFirstTask(session, text)
         : await session.sendComposerText(text, engine: engine);
@@ -3164,7 +3139,7 @@ class _TerminalPageState extends State<TerminalPage>
     final heard = await widget.voice.takeTranscript();
     if (!mounted) return;
     if (heard.isNotEmpty && session.acceptsInput) {
-      // Said in the first session's chat ([_syncPretendVoice]), where they replace its task: here too, and the one that
+      // Said in the first session, where they replace its task: here too, and the one that
       // waits for the take to be over ([_tryRaiseForFirstSession]) stays away.
       if (_replacesFirstTask(session)) {
         session.clearPrompt();
@@ -3557,7 +3532,6 @@ class _TerminalPageState extends State<TerminalPage>
     //
     // On the page on screen: with two agents the pager holds a second page of this one, whose chat nobody sees.
     if (widget.isActive) session?.voiceDeliver = _deliverVoice;
-    _syncPretendVoice(session);
     // What this page sends: the first send on the phone asks for notifications, and answers the
     // onboarding's line by the mic. See [_onLineSent].
     session?.onLineSent = _onLineSent;
@@ -6399,9 +6373,11 @@ class _FirstSessionSuggestion extends StatelessWidget {
     required this.line,
     required this.suggestion,
     required this.onSend,
+    this.color,
   });
 
   final String line;
+  final Color? color;
   final String suggestion;
 
   /// Null while the terminal is not taking input: Send shows disabled, and waits.
@@ -6417,7 +6393,11 @@ class _FirstSessionSuggestion extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _StatusLine(key: const ValueKey('first-session-line'), text: line),
+            _StatusLine(
+              key: const ValueKey('first-session-line'),
+              text: line,
+              color: color,
+            ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: Tty.origin),
               child: FirstSessionSuggestion(text: suggestion, onSend: onSend),
