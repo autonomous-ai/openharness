@@ -142,6 +142,10 @@ final Map<String, _Scene> _scenes = {
     taps: [_row, find.text('Run the checks of the list')],
   ),
   'run-failed': _scene([_asked, _begins, ..._eleven(failed: true), _done]),
+  'run-open-failed': _scene(
+    [_asked, _begins, ..._eleven(failed: true), _done],
+    taps: [_row],
+  ),
   'command-alone': _scene([
     _asked,
     _begins,
