@@ -132,8 +132,9 @@ void main() {
         }
       }
     }
-    // The 125 read before it was asked whether they are whole, and #6124's two of Codex's approval under a live line.
-    expect(read, hasLength(127));
+    // The 125 read before it was asked whether they are whole, #6124's two of Codex's approval under a live line, and
+    // #6158's 36 of Claude Code's tab bar, its Submit tab and a question's own Submit row.
+    expect(read, hasLength(163));
     expect(cut, _cut);
     expect(blank, _noQuestion);
     // The row that opens a text field is no answer.
