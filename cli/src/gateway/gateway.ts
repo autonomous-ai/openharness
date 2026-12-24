@@ -38,6 +38,7 @@ import {
   type TerminalP2pSignal,
 } from '../lib/terminalP2p.js'
 import { RemoteShareWindows, SHARED_WINDOW_OPEN } from '../sharing/remoteWindows.js'
+import { pageForPhone } from './phonePage.js'
 import { UpstreamLink } from './upstream.js'
 
 type Frame = Record<string, unknown>
@@ -49,6 +50,9 @@ const isAccountOwner = (role: string | null, peer: { shared?: boolean } | undefi
 
 /** Agent browser opens a client may have waiting on its P2P channel: four viewers a browser, with room. */
 const BROWSER_PENDING_OPENS_MAX = 32
+
+/** The keys paired with no kind that said they are a phone, at most: an account's phones, with room. */
+const SAID_PHONE_MAX = 64
 
 export interface RelayGatewayOptions {
   /** Backend-resolved machine id, persisted by the SSO login preflight; in isolated unit tests, the token. */
@@ -173,6 +177,10 @@ export class RelayGateway implements GatewayPort {
   /** The share windows of the account's own remote apps (#5592); null until the daemon serves them, when an open goes
    *  to the core like any frame, and the core answers it UNSUPPORTED. */
   private remoteWindows: RemoteShareWindows | null = null
+  /** The keys paired with no kind (a phone paired by code, an older `harness link connect` joiner) that said they are
+   *  a phone, in a frame of theirs (`usageSurface`, or a `terminal_open` as one): their pages come as a phone's
+   *  (`readsAsPhone`). By key, not connection: a phone's first frame on a new connection may be the page it asks. */
+  private readonly saidPhone = new Set<string>()
 
   /** Answers the trust group's roster exchange (`group_sync`); null until the daemon wires it. */
   groupSync: { handle: (peerPub: string, payload: Record<string, unknown>) => Record<string, unknown> } | null = null
@@ -432,6 +440,28 @@ export class RelayGateway implements GatewayPort {
       && typeof type === 'string' && UI_GATED_EVENTS.has(type)
   }
 
+  /** Whether a connection's session is a phone of the account: a `web` session, no guest, of a key paired as a viewer
+   *  app (the phone, and the Desktop's viewer builds, which never ask a page), or paired with no kind and said it is a
+   *  phone. Another computer (`machine`) never is: `harness read` and a remote Desktop read the whole page. */
+  private readsAsPhone(connId: string): boolean {
+    if (this.e2ee.sessionRole(connId) !== 'web') return false
+    const identity = this.e2ee.sessionIdentity(connId)
+    const peer = identity ? this.e2ee.pairedPeers().find((p) => p.identityPub === identity) : undefined
+    // `shared`: a guest (`guestOf`).
+    if (!peer || peer.shared) return false
+    return peer.kind === 'viewer' || (peer.kind === undefined && this.saidPhone.has(peer.identityPub))
+  }
+
+  /** A client's opened frame said it is the phone: its key's pages are a phone's from now on (`readsAsPhone`). */
+  private notePhone(connId: string, type: string, payload: Record<string, unknown>): void {
+    const said = payload.usageSurface === 'phone'
+      || (type === 'terminal_open' && (payload.client as { kind?: unknown } | null | undefined)?.kind === 'phone')
+    const identity = said ? this.e2ee.sessionIdentity(connId) : undefined
+    if (!identity || this.saidPhone.has(identity)) return
+    if (this.saidPhone.size >= SAID_PHONE_MAX) this.saidPhone.delete(this.saidPhone.values().next().value!)
+    this.saidPhone.add(identity)
+  }
+
   /** The guest a remote connection's session is (gateway/sharedTrust.ts), '' when its store did not
    *  record the account; undefined for everyone else. */
   private guestOf(connId: string): string | undefined {
@@ -528,6 +558,8 @@ export class RelayGateway implements GatewayPort {
     if (connId && deviceDump.enabled && this.e2ee.sessionRole(connId) === 'device') deviceDump.record('out', 'legacy', connId, { type: resultType, payload: { requestId, ...payload } })
     if (connId && this.e2ee.hasSession(connId) && encryptRpcResult(resultType)) {
       let replyPayload = payload
+      // A phone's page of a chat: only what its chat draws (phonePage.ts). Every other asker gets the whole page.
+      if (resultType === 'session_get_result' && this.readsAsPhone(connId)) replyPayload = pageForPhone(payload)
       // ⚠️ The DIAL's frame budget, so only a dial's reply is fitted to it. The phone app and a remote
       // desktop are `web` sessions and search this reply for the agent's latest answer: fitted, a reply
       // over ~15KB dropped to one event without its `fullText`, so any agent doing real work — long
@@ -750,6 +782,7 @@ export class RelayGateway implements GatewayPort {
       return
     }
     const payload = (opened.payload ?? {}) as Record<string, unknown>
+    this.notePhone(connId, type, payload)
     // A guest manages none of this machine's pairings and is no member of its trust group
     // (docs/plans/2026-10-19-guest-machine-sharing-plan.md): the rest it asks, the core decides.
     if ((type === 'group_sync' || GATEWAY_REQUEST_TYPES.has(type)) && this.guestOf(connId) !== undefined) {
