@@ -4,7 +4,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:xterm/xterm.dart' show TerminalKey, TerminalView;
+import 'package:xterm/xterm.dart'
+    show Buffer, Terminal, TerminalKey, TerminalView;
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/core/models.dart';
@@ -839,6 +840,123 @@ void main() {
       await leave(tester);
     });
 
+    testWidgets('a screen half drawn is not read: the offer stands until its '
+        'frame is whole', (tester) async {
+      drawPrompt('Fix the footer');
+      await open(
+        tester,
+        line: OnboardingCopy.micSayWhat,
+        agent: 'c',
+        page: 'c',
+      );
+      await settleSend(tester);
+      expect(find.text('Fix the footer'), findsOneWidget);
+
+      claude.outputTicks.value++;
+      claude.terminal.write('\x1b[?2026h\x1b[2;1H\x1b[2K❯\u00a0');
+      await settleSend(tester);
+      expect(find.text('Fix the footer'), findsOneWidget);
+
+      claude.outputTicks.value++;
+      claude.terminal.write('Fix the header\x1b[?2026l');
+      await settleSend(tester);
+      expect(find.text('Fix the header'), findsOneWidget);
+      await leave(tester);
+    });
+
+    testWidgets('output that comes many times a frame is read once a frame', (
+      tester,
+    ) async {
+      final terminal = claude.terminal = _ReadCounter();
+      drawPrompt('Fix the footer');
+      await open(
+        tester,
+        line: OnboardingCopy.micSayWhat,
+        agent: 'c',
+        page: 'c',
+      );
+      await settleSend(tester);
+
+      for (var i = 0; i < 20; i++) {
+        drawPrompt('Fix the header $i');
+        terminal.reads = 0;
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        expect(terminal.reads, 0, reason: 'nothing is drawn yet');
+      }
+      await tester.pump();
+      expect(terminal.reads, greaterThan(0));
+      expect(find.text('Fix the header 19'), findsOneWidget);
+      await leave(tester);
+    });
+
+    testWidgets('a paste goes by Return only while the prompt still holds it, '
+        'never into what is drawn over it', (tester) async {
+      const paste = 'read [Pasted text #1 +12 lines]';
+      drawPrompt(paste);
+      await open(
+        tester,
+        line: OnboardingCopy.micSayWhat,
+        agent: 'c',
+        page: 'c',
+      );
+      await settleSend(tester);
+      expect(find.text(paste), findsOneWidget);
+
+      // A menu opened at the computer: Return there would pick what it points at.
+      claude.outputTicks.value++;
+      claude.terminal.write('\x1b[H\x1b[2J Select model\r\n  Opus\r\n  Haiku');
+      await settleSend(tester);
+      await tester.tap(sendButton);
+      await settleSend(tester);
+      expect(keys(), isEmpty);
+      expect(messages(), isEmpty);
+
+      drawPrompt(paste);
+      await settleSend(tester);
+      await tester.tap(sendButton);
+      await settleSend(tester);
+      expect(keys(), '\r');
+      expect(messages(), isEmpty);
+      await tester.pump(const Duration(seconds: 4));
+      await leave(tester);
+    });
+
+    testWidgets("another terminal in the page's place: its own prompt is "
+        "offered, never the last one's", (tester) async {
+      drawPrompt('Fix the footer');
+      await open(
+        tester,
+        line: OnboardingCopy.micSayWhat,
+        agent: 'c',
+        page: 'c',
+      );
+      await settleSend(tester);
+      expect(find.text('Fix the footer'), findsOneWidget);
+
+      app.panes.removeWhere((pane) => pane.agentId == 'c');
+      claude =
+          TerminalSession(
+              machineId: 'm',
+              agentId: 'c',
+              agentName: 'Agent',
+              engineId: 'claude',
+              send: (type, payload) async => true,
+              sendBinary: (frame) async => true,
+            )
+            ..status = TerminalSessionStatus.controlling
+            ..streamId = 'stream';
+      app.adoptSessionForTest(claude);
+      claude.notifyListeners();
+      await settleSend(tester);
+      expect(find.text('Fix the footer'), findsNothing);
+      expect(find.text(ideas.first), findsOneWidget);
+
+      drawPrompt('Fix the header');
+      await settleSend(tester);
+      expect(find.text('Fix the header'), findsOneWidget);
+      await leave(tester);
+    });
+
     testWidgets('what is said replaces the task typed there', (tester) async {
       drawPrompt();
       await open(
@@ -1070,4 +1188,15 @@ void main() {
       });
     }
   });
+}
+
+/// Counts the reads of its screen.
+class _ReadCounter extends Terminal {
+  int reads = 0;
+
+  @override
+  Buffer get buffer {
+    reads++;
+    return super.buffer;
+  }
 }
