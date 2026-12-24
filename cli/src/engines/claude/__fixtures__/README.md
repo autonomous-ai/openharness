@@ -358,6 +358,8 @@ in no string of its own, so its words come from the issue's pane and are pinned 
 | background-none-2.1.357-130x40.txt | 130 × 40 | the same turn once the command was killed in Claude Code's own list |
 | background-subagent-2.1.357-130x40.txt | 130 × 40 | a sub-agent at work with the lead's turn over |
 | background-subagent-waiting-2.1.357-130x40.txt | 130 × 40 | a sub-agent that ended its own turn to wait for its command |
+| background-shell-monitor-2.1.357-{130x40,42x24}.txt | 130 × 40, 42 × 24 | a shell and a monitor left: `· 1 shell, 1 monitor ·` in the footer, cut after it at 42 columns |
+| background-shell-subagent-2.1.357-{130x40,34x24}.txt | 130 × 40, 34 × 24 | a shell left beside a sub-agent at work: `· 2 background tasks ·` in the footer, cut to `2 backgroun` at 34 columns, where the `Waiting for 1 background agent` row wraps |
 
-Real captures (`tmux capture-pane -e`) of Claude Code in a container, in `/tmp/work` on a stand-in model, with no account. Nothing in
-them is written over.
+Real captures (`tmux capture-pane -e`) of Claude Code in a container, in `/tmp/work` on a stand-in model, with no account. Only the
+monitor's task id is written over, with one of the same length.

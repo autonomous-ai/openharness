@@ -30,18 +30,24 @@ describe('the commands Claude Code\'s footer says still run', () => {
     ['shell-2.1.357-130x40', 1], ['shell-2.1.357-42x24', 1],
     // Its sub-agent ended its own turn to wait for a shell; the list under the footer says so too, and is not counted.
     ['subagent-waiting-2.1.357-130x40', 1],
+    ['shell-monitor-2.1.357-130x40', 2], ['shell-monitor-2.1.357-42x24', 2],
   ])('%s: %i', (name, count) => {
     expect(screen.inspect(fixture(name))).toMatchObject({ background: count, busy: false })
   })
 
-  it.each(['none-2.1.357-130x40', 'subagent-2.1.357-130x40'])('%s: says none', (name) => {
+  // A shell beside a sub-agent at work is `2 background tasks`, cut to `2 backgroun` at 34 columns.
+  it.each([
+    'none-2.1.357-130x40', 'subagent-2.1.357-130x40', 'shell-subagent-2.1.357-130x40', 'shell-subagent-2.1.357-34x24',
+  ])('%s: says none', (name) => {
     expect('background' in screen.inspect(fixture(name))).toBe(false)
   })
 
   it.each([
     ['  ⏵⏵ auto mode on · 2 shells · ← for agents · ↓ to manage', 2],
     ['  ⏵⏵ auto mode on · 1 monitor · ↓ to manage', 1],
-    ['  ⏵⏵ auto mode on · 1 shell · 1 monitor · ↓ to manage', 2],
+    ['  ⏵⏵ auto mode on · 2 shells, 3 monitors · ↓ to manage', 5],
+    ['  ⏵⏵ auto mode on · 100 shells · ↓ to manage', 100],
+    ['  ⏵⏵ auto mode on · 100 shells, 1 monitor', 101],
     ['  ⏸ manual mode on · 1 shell', 1],
     ['  ? for shortcuts · 1 shell', 1],
   ])('%s', (row, count) => {
@@ -51,6 +57,9 @@ describe('the commands Claude Code\'s footer says still run', () => {
   it.each([
     ['a word it doesn\'t know', '  ⏵⏵ auto mode on · 1 worker · ← for agents'],
     ['a count cut at the pane\'s edge', '  ⏵⏵ bypass permissions on · 1 sh…'],
+    ['its second count cut there', '  ⏵⏵ bypass permissions on · 1 shell, 1 mon…'],
+    ['a shell beside a word it doesn\'t know', '  ⏵⏵ auto mode on · 1 shell, 1 worker · ↓ to manage'],
+    ['a shell and a sub-agent at work', '  ⏵⏵ auto mode on · 2 background tasks · ↓ to manage'],
     ['words that only hold a count', '  ⏵⏵ auto mode on · 1 shell command · ↓ to manage'],
     ['a row that is not its footer', '  1 shell · 2 monitors'],
   ])('says none from %s', (_what, row) => {
