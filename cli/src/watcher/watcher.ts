@@ -151,6 +151,9 @@ export class Watcher extends EventEmitter {
   private readonly followBySize: boolean
   private readonly statFile: (filePath: string) => Promise<BigIntStats>
   private followTimer: NodeJS.Timeout | null = null
+  /** When the armed tick comes, and when the last one came: two ticks are FOLLOW_TICK_MS apart at the closest. */
+  private followAt = 0
+  private tickedAt = -Infinity
 
   /** `openFile` is how a transcript is opened for reading: swapped in tests for one cut short as it is read. `statFile`
    *  is how one is looked at, swapped in tests as `openFile` is.
@@ -581,10 +584,19 @@ export class Watcher extends EventEmitter {
     })
   }
 
-  /** Arms the follow's next tick: once started, while a transcript is followed. */
+  /** Arms the follow's tick for the earliest look due, FOLLOW_TICK_MS after the last tick at the soonest: while every
+   *  transcript is quiet it wakes once a quiet interval, not at each tick only to find none due (idle daemon work). None
+   *  before the start, with nothing followed, or while every look is out: the first to answer arms it. */
   private follow(): void {
-    if (!this.followBySize || !this.watcher || this.followTimer || !this.files.size) return
-    this.followTimer = setTimeout(() => this.followTick(), FOLLOW_TICK_MS)
+    if (!this.followBySize || !this.watcher) return
+    let next = Infinity
+    for (const state of this.files.values()) if (!state.looking && state.due < next) next = state.due
+    if (next === Infinity) { this.unfollow(); return }
+    const at = Math.max(next, this.tickedAt + FOLLOW_TICK_MS)
+    if (this.followTimer && this.followAt <= at) return
+    this.unfollow()
+    this.followAt = at
+    this.followTimer = setTimeout(() => this.followTick(), at - Date.now())
     this.followTimer.unref()
   }
 
@@ -597,7 +609,7 @@ export class Watcher extends EventEmitter {
    *  a slow disk or a network folder holds up its own transcripts alone, each asked once until it answers. */
   private followTick(): void {
     this.followTimer = null
-    const now = Date.now()
+    const now = this.tickedAt = Date.now()
     let due: FileState[] = []
     for (const state of this.files.values()) if (!state.looking && state.due <= now) due.push(state)
     if (due.length > FOLLOW_BATCH) due = due.sort((a, b) => a.due - b.due).slice(0, FOLLOW_BATCH)
@@ -641,6 +653,8 @@ export class Watcher extends EventEmitter {
       }
     }
     state.due = now + (hot ? FOLLOW_TICK_MS : FOLLOW_QUIET_MS)
+    // The tick armed while it looked may come later than it is due now, or none is armed: every look was out.
+    if (!this.followTimer || state.due < this.followAt) this.follow()
   }
 
   private flushHistory(state: FileState, lines: LineEvent[]): void {
