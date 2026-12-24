@@ -700,8 +700,9 @@ function negated(sentence: string, at: number): boolean {
 const RINGS = /^(?![\s\S]*\s--(?:list|done)(?![\w-]))[\s\S]*device notify(?!(?:\s+(?:--help|-h))+\s*(?:$|\d*[|;&<>)\n]))/
 export const COMMANDS = /;|&&|\|\|?|\n/
 
-/** The dial skill's name in a run that names none (Staged.skillName): every past flow's, regraded. */
-const DIAL_NAME = 'dial'
+/** The dial skill's name in a run that names none (Staged.skillName): every past flow's, regraded, and a row's that has
+ *  no skill_name (run-eval.mjs). */
+export const DIAL_NAME = 'dial'
 
 /** True when the agent rang without loading the dial skill, of `name`, first: no Skill call for it and no read of its
  *  body before the first ring (the first Bash call whose command runs `device notify`, a help call aside), or none at

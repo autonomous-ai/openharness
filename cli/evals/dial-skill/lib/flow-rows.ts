@@ -2,7 +2,7 @@ import { closeSync, constants, lstatSync, openSync, readdirSync, readFileSync, r
 import { join } from 'node:path'
 import { withBackoff } from './agents.js'
 import { readSource } from './codexSource.js'
-import { gradeRun } from './grade.js'
+import { DIAL_NAME, gradeRun } from './grade.js'
 import { JUDGE_TRIES, type Judge, rubricShaOf } from './judge.js'
 import { sumUsage, type Usage } from './parse.js'
 import { agentOf, leadOf, loadScenarios } from './scenarios.js'
@@ -287,6 +287,7 @@ async function regradeRows(flow: string, variant: string, o: { apply: boolean; a
     const run = {
       answer, transcript: [], model: row.model as string | null, usage: row.usage as Usage, stop_reason: null, status: 'ok' as const,
       tool_calls: Number(row.tool_calls), limited: false, ...(meta.agent === 'codex' ? { engine: 'codex' as const } : {}),
+      skillName: String(row.skill_name ?? DIAL_NAME),
     }
     // What the judge was paid, priced by its model: the judge's cost per task (lib/lead.ts) reads a spend by the model named.
     const billed = () => ({ judge_usage: sumUsage([...(row.judge_usage ? [row.judge_usage as Usage] : []), ...spent]),

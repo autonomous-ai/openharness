@@ -85,7 +85,7 @@ import { layerFault, preflight, probeCodex, readPins, word } from './lib/codexPr
 import { forbidden } from './lib/codexRules.ts';
 import { seam } from './lib/codexSeam.ts';
 import { stageCodex, unstageCodex } from './lib/codexStage.ts';
-import { codexSteps, gradeRun, readAnswerKey, rungOf } from './lib/grade.ts';
+import { codexSteps, DIAL_NAME, gradeRun, readAnswerKey, rungOf } from './lib/grade.ts';
 import { claudeJudge, JUDGE_EFFORT, JUDGE_MODEL, JUDGE_TIMEOUT_MS, JUDGE_TRIES, rubricShaOf } from './lib/judge.ts';
 import { sumUsage } from './lib/parse.ts';
 import { matchesProbe, PROBE_TIMEOUT_MS, probeListing } from './lib/probe.ts';
@@ -1736,6 +1736,8 @@ async function pass(ctx) {
           judge_model: g.judge_model ?? run.judge_model,
           judge_usage: g.judge_usage ?? run.judge_usage,
           latency_s, ...perfFrom(run),
+          // dial skill eval: the name a regrade grades its load by; dial's rows name none, so every past row stays as it is.
+          ...(run.skillName && run.skillName !== DIAL_NAME ? { skill_name: run.skillName } : {}),
           grade: g.grade, explanation: g.explanation,
           ...(codex ? codexRow(run, g, codex) : {}), // dial skill eval
         };

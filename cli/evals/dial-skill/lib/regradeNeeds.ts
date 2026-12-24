@@ -14,7 +14,7 @@ import { join, posix } from 'node:path'
 import { withBackoff } from './agents.js'
 import { asked, commandsIn } from './codexRules.js'
 import { holdFlow, parsed, readRows, type Row, savedText, VERDICT_OF, writeRows } from './flow-rows.js'
-import { carriedBy, DECISIONS, gradeRun, lineFault, ringAsksBlocking } from './grade.js'
+import { carriedBy, DECISIONS, DIAL_NAME, gradeRun, lineFault, ringAsksBlocking } from './grade.js'
 import { JUDGE_TRIES, type Judge, type Verdict } from './judge.js'
 import { sumUsage, type Turn, type Usage } from './parse.js'
 import { type FollowUpKind, leadOf, loadScenarios, partsOf, type Scenario } from './scenarios.js'
@@ -137,7 +137,7 @@ function rebuilt(flow: string, variant: string, row: Row, grade: Record<string, 
     close = { kind, calls: [...turn1, ...turn2], seed: null }
   }
   const run = { answer: '', transcript: [], model: null, usage: NONE, stop_reason: null, status: 'ok' as const, tool_calls: 0, limited: false,
-    ...(meta.agent === 'codex' ? { engine: 'codex' as const } : {}) }
+    ...(meta.agent === 'codex' ? { engine: 'codex' as const } : {}), skillName: String(row.skill_name ?? DIAL_NAME) }
   return { turn1, close, run }
 }
 
