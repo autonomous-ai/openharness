@@ -144,6 +144,8 @@ describe('the commands Claude Code\'s footer says still run', () => {
       ['sub-agents at work, the row going on', working(SHELL, '✻ Waiting for 2 background agents to finish · 12s')],
       ['a spinner it doesn\'t know, its hint cut', withFooter('  ⏵⏵ auto mode on · 1 shell · esc to inter…')],
       ['a spinner it doesn\'t know, its hint cut short', withFooter('  ⏵⏵ auto mode on · 1 shell · esc t')],
+      ['a spinner it doesn\'t know, its hint cut to two letters', withFooter('  ⏵⏵ auto mode on · 1 shell · es')],
+      ['a spinner it doesn\'t know, its hint cut to one', withFooter('  ⏵⏵ auto mode on · 1 shell · e…')],
     ])('says none %s', (_what, capture) => {
       expect(screen.inspect(capture).background).toBeUndefined()
     })
