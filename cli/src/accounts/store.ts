@@ -21,7 +21,8 @@ import { ACCOUNT_MACHINES_MAX } from '../lib/accountDial.js'
 import { accountHome } from '../lib/accountHome.js'
 import { ADDING } from '../lib/addingAccount.js'
 import { linkedPathsToChange as linkedClaude, profileId } from '../lib/claudeHomes.js'
-import { linkedPathsToChange as linkedCodex } from '../lib/codexProfiles.js'
+import { MAX_LINKED, wellFormed } from '../lib/codexHomes.js'
+import { isOwnRecord, linkedPathsToChange as linkedCodex } from '../lib/codexProfiles.js'
 import { NETWORK_ERRORS } from '../lib/folderCheck.js'
 import { errorKind } from '../lib/log.js'
 import { warmLoginShellEnvironment } from '../lib/loginShellEnv.js'
@@ -638,6 +639,16 @@ function addedFolder(dataDir: string, id: string): Folder & { home: string } | n
   const folder = kept.find((each) => each.id === id)
   if (!folder || folder.home === null || folder.removed || !linkedFolders(folder.engine).has(folder.home)) return null
   return { ...folder, home: folder.home }
+}
+
+/** The Codex folders the person linked by hand that a start took off the list, each by its real path, for another service:
+ *  none whose record says that they removed it. It changes nothing, and looks at no folder. */
+export function readFormerCodexHomes(dataDir: string): string[] {
+  const file = join(dataDir, ACCOUNTS_FILE)
+  const read = isOwnRecord(file) ? probeState(file, jsonObject) : null
+  const kept = read?.state === 'ok' ? items(read.value.folders).flatMap((entry) => folderFrom(entry) ?? []) : []
+  return kept.filter(({ engine, home, real, made, removed, removedByPerson }) => engine === 'codex' && home !== null && !made
+    && removed && !removedByPerson && wellFormed(real)).slice(0, MAX_LINKED).map(({ real }) => real)
 }
 
 /** The added account [id] stands for, for its sign-in and its usage: its folder by the very text it was linked by. The file keeps it, and
