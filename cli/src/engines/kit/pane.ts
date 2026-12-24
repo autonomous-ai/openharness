@@ -391,6 +391,21 @@ export function claudeBoxBottom(rawLines: string[]): number {
   return top < 0 ? claudeTallDraftBottom(rawLines) : rawLines.findIndex((line, index) => index > top && ruled(line))
 }
 
+/** Claude Code's prompt box: its top rule, and whether it holds words typed there (its placeholder and an IDE's chips are
+ *  none, a draft it caps is); null with no box drawn by its `❯` row or capped. Only the box's own rows are cleaned. */
+export function claudeBox(rawLines: string[]): { top: number; typed: boolean } | null {
+  const prompt = claudePromptRow(rawLines)
+  if (prompt >= 1) {
+    const row = rawLines[prompt]!, tail = row.slice(row.search(/[❯>]/) + 1)
+    const first = hasPlaceholderSgr(tail) ? '' : stripAnsi(tail).replace(/\u00a0/g, ' ').trim()
+    const bottom = rawLines.findIndex((line, index) => index > prompt && ruled(line))
+    const more = bottom > prompt && rawLines.slice(prompt + 1, bottom).some((line) => stripAnsi(line).trim())
+    return { top: prompt - 1, typed: (first.length > 0 && !IDE_CONTEXT_CHIPS.test(first)) || more }
+  }
+  const capped = claudeCappedRule(rawLines)
+  return capped >= 0 ? { top: capped, typed: true } : null
+}
+
 /** The first row of Claude Code's prompt box, its `❯` (`>` on Windows) under the box's top rule, or -1. */
 export function claudePromptRow(rawLines: string[]): number {
   const boxed = rawLines.findLastIndex((line, index) => index > 0 && line.includes('❯')

@@ -1,6 +1,6 @@
 import { activity, backgroundCommands } from './activity.js'
 import type { EngineScreen, FoundDialog, PaneTakeover, PaneView } from '../facets/screen.js'
-import { claudeBoxBottom, claudePromptRow, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
+import { claudeBox, claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
 import { askBar, claudeTop, isApprovalDialog, locateQuestionPane, offersApproval, parseRow, SCROLLED_RE } from '../kit/questionPane.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
@@ -395,21 +395,26 @@ const FOREGROUND: Ground = { own: '38', off: '39', plain: /^(?:3[0-7]|9[0-7])$/ 
 
 /**
  * Claude Code's permission or question over a draft in its box (2.1.358, #6173): no row of the dialog is marked, keys go
- * into the box, and in its footer's place it says so, then a blank row and the box (two rows at 40 columns). By its
- * words alone on those rows, each word in a colour of Claude Code's own: the transcript also keeps a blank row over the
- * box, and the agent's words there draw in none (it drops their escapes); the person's are in the box. The agent's code
- * span is drawn in a colour, and can say it: then the dialog is told to answer on the computer, which no answer from
- * afar goes into, and rings only on a wait its hook said (lib/questionController.ts).
+ * into the box, and in its footer's place it says so, then a blank row and the box (two rows at 40 columns), capped or
+ * not. By its words alone on those rows, each word in a colour of Claude Code's own, over a box with words in it: the
+ * transcript also keeps a blank row over the box, and the agent's words there draw in none (it drops their escapes); the
+ * person's are in the box. A pane drawn with no colours (NO_COLOR) reads as before. The agent's code span is drawn in a
+ * colour, and can say it while words stand in the box: then the dialog is told to answer on the computer, which no answer
+ * from afar goes into, rings only on a wait its hook said (lib/questionController.ts), and holds the next message as that
+ * draft holds it; Harness's own words there take their Enter (core/input.ts).
  */
 const OVER_DRAFT = 'Send or clear your message to answer · ctrl+s to stash'
 function overDraft(capture: string): boolean {
-  const raw = capture.split('\n'), lines = raw.map((line) => stripAnsi(line).replace(/\u00a0/g, ' '))
-  const blank = claudePromptRow(raw) - 2
-  if (blank < 1 || lines[blank]!.trim()) return false
-  for (let rows = 1; rows <= 3 && blank - rows >= 0; rows += 1) {
-    if (!/^ {2}\S/.test(lines[blank - rows]!)) return false
-    const footer = Array.from({ length: rows }, (_, index) => blank - rows + index)
-    if (footer.map((index) => lines[index]!.trim()).join(' ') === OVER_DRAFT) return footer.every((index) => inColour(raw[index]!))
+  const raw = capture.split('\n'), box = claudeBox(raw)
+  if (!box?.typed) return false
+  const line = (index: number) => stripAnsi(raw[index]!).replace(/\u00a0/g, ' ')
+  const blank = box.top - 1
+  if (blank < 1 || line(blank).trim()) return false
+  const footer: number[] = []
+  for (let index = blank - 1; index >= 0 && footer.length < 3; index -= 1) {
+    if (!/^ {2}\S/.test(line(index))) return false
+    footer.unshift(index)
+    if (footer.map((row) => line(row).trim()).join(' ') === OVER_DRAFT) return footer.every((row) => inColour(raw[row]!))
   }
   return false
 }
