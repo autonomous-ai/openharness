@@ -2448,6 +2448,23 @@ void main() {
       expect(app.sent.box('m', 'a'), '');
     });
 
+    _run('one it left begins the next turn, and is found before that is told: '
+        'the one Harness held behind it waits on', (app) {
+      queued(app);
+      app.after(1000);
+      final held = app.send('then the header');
+      app.hear(held, 'waiting');
+      app.after(1000);
+      app.end();
+      app.read([app.asked('fix the footer')]);
+      expect(app.rows, ['then the header']);
+      app.start('fix the footer');
+      app.after(500);
+      app.hear(held, 'sent');
+      waitsOn(app, 'then the header');
+      expect(app.kept, ['then the header']);
+    });
+
     _run('the chat cannot be read: its row stays, for the look after 30 s', (
       app,
     ) {
