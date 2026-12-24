@@ -10771,6 +10771,7 @@ class AppNotifier extends ChangeNotifier {
           prev.title != agent.title ||
           prev.sessionId != agent.sessionId ||
           prev.activity != agent.activity ||
+          prev.background != agent.background ||
           prev.engine != agent.engine ||
           prev.engineDisplayName != agent.engineDisplayName ||
           prev.engineIconHint != agent.engineIconHint ||

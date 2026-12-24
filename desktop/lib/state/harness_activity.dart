@@ -13,6 +13,9 @@ enum HarnessActivity {
   working('⠋', 'Working'),
   starting('◌', 'Starting'),
   unknown('◌', 'Status unavailable'),
+
+  /// The turn is over and only its commands still run. The look of Idle.
+  background('', 'Background'),
   idle('', 'Idle'),
   paused('■', 'Stopped'),
   offline('⊘', 'Offline');
@@ -83,7 +86,10 @@ HarnessActivity? harnessActivity(
   if (machine.blockedAgents.containsKey(agentId)) {
     return HarnessActivity.needsInput;
   }
-  if (machine.processingAgentIds.contains(agentId)) {
+  // `waits`: the engine holds the turn open for its commands alone. A count
+  // without it beside a turn at work is a command that runs along.
+  if (machine.processingAgentIds.contains(agentId) &&
+      agent.background?.waits != true) {
     return HarnessActivity.working;
   }
   if (machine.failedTurnAgents.contains(agentId)) return HarnessActivity.failed;
@@ -93,7 +99,9 @@ HarnessActivity? harnessActivity(
   if (machine.unknownActivityAgentIds.contains(agentId)) {
     return HarnessActivity.unknown;
   }
-  return HarnessActivity.idle;
+  return agent.background == null
+      ? HarnessActivity.idle
+      : HarnessActivity.background;
 }
 
 /// A viewer refers to its owner; showing the same harness twice adds no vote.
