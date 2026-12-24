@@ -38,15 +38,14 @@ class ChatItem {
   bool _heard = false;
 }
 
-/// The marks Claude Code puts around a paste, as `asSaid` takes them (cli/src/agentClient/model.ts): one on a line of its
-/// own goes with its line, one inside a line leaves a space.
-const _pasteTag = r'<\/?pasted_content\b[^>]*>';
+/// The marks Claude Code puts around a paste, each with the paste's id (`PASTE_MARKS`, cli/src/engines/kit/submission.ts):
+/// one on a line of its own goes with its line, one inside a line leaves a space.
+const _pasteTag = r'<\/?pasted_content id="[a-f0-9]+">';
 final _pasteLine = RegExp(
   '^[^\\S\\n]*$_pasteTag[^\\S\\n]*\\n?',
   multiLine: true,
 );
 final _pasteInline = RegExp('[^\\S\\n]*$_pasteTag[^\\S\\n]*');
-final _blankLines = RegExp(r'\n{3,}');
 
 /// What Claude Code writes as the person's line when a turn is stopped (`INTERRUPT_MARKER`,
 /// cli/src/engines/claude/normalize.ts).
@@ -58,7 +57,6 @@ String? _said(Object? content) {
   final text = content
       .replaceAll(_pasteLine, '')
       .replaceAll(_pasteInline, ' ')
-      .replaceAll(_blankLines, '\n\n')
       .trim();
   return text.isEmpty || _interrupted.hasMatch(text) ? null : text;
 }
