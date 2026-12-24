@@ -17778,6 +17778,7 @@ describe('a request kept as told goes back with no ring (#6157)', () => {
   const kept = () => rangFile([[MAC_A, 'req-1']])
   const PRO_TIER = { t: 'hello', product: 'harness', mac: MAC_A, fw: '0.1.16', proto: 3, ...PRO }
   const { questionTier: _tier, ...PRO_NO_TIER } = PRO_TIER
+  const { questionTier: _roundTier, ...OLD_ROUND } = RANG_ROUND
   /** The frames of req-1 once the greeting's walk gave it. */
   const given = async (port: LoopbackPort) => {
     await vi.waitFor(() => expect(questionsOf(port, 'req-1')).not.toEqual([]))
@@ -17836,6 +17837,19 @@ describe('a request kept as told goes back with no ring (#6157)', () => {
     try {
       await session.question('h1', 'req-1', RANG_ASK)
       port.say(PRO_NO_TIER)
+      const frames = await given(port)
+      expect(frames).toHaveLength(1)
+      expect(frames[0]).not.toHaveProperty('tier')
+    } finally { await session.stop() }
+  })
+
+  // An older round dial files no `tier: 'list'` and mutes nothing by id: told, the question would give it no frame, and its
+  // card would be gone after the restart. In doubt it rings, as before.
+  it('an older round dial without questionTier: it rings, as before', async () => {
+    const { session, port } = await connect(makeHost({ rang: kept() }))
+    try {
+      await session.question('h1', 'req-1', RANG_ASK)
+      port.say(OLD_ROUND)
       const frames = await given(port)
       expect(frames).toHaveLength(1)
       expect(frames[0]).not.toHaveProperty('tier')
