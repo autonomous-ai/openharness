@@ -4,8 +4,8 @@
 #
 # GitHub answered 403 to the clone of ESP-IDF's cJSON, git tried again at once and got another, and a CLI shard failed
 # before any test ran (run 51465118718, #6078). So it is tried up to four times with a wait that doubles between them,
-# each cut off after 30 seconds where a healthy one takes about one: 35 seconds of waiting, and 3 minutes 15 at the very
-# most. The CLI shards that need it take 8 of their 10 minutes, so it cannot wait longer.
+# each cut off after 20 seconds where a healthy one takes a few: 35 seconds of waiting, and 2 minutes 35 at the very
+# most. The CLI shards that need it took up to 8 of their 10 minutes in that run, so it cannot wait longer.
 set -uo pipefail
 
 usage() {
@@ -22,7 +22,7 @@ pinned=${BASH_REMATCH[1]}
 git_dir=$(git -C "$folder" rev-parse --absolute-git-dir) || exit 1
 
 ATTEMPTS=4
-ATTEMPT_S=30
+ATTEMPT_S=20
 attempt=1
 wait_s=5
 # A cut-off git that ignores the TERM is killed 10 seconds later.
@@ -38,9 +38,12 @@ until timeout -k 10 "$ATTEMPT_S" git -C "$folder" submodule update --init --dept
     echo "::error title=submodule::$submodule could not be cloned after $ATTEMPTS attempts, the last $why: no test ran"
     exit 1
   fi
-  echo "::warning title=submodule::$submodule: attempt $attempt of $ATTEMPTS $why; trying again in ${wait_s}s"
   # From nothing: one cut off with the commit checked out and files missing would read as done.
-  rm -rf "${folder:?}/$submodule" "$git_dir/modules/$submodule"
+  if ! rm -rf "${folder:?}/$submodule" "$git_dir/modules/$submodule"; then
+    echo "::error title=submodule::$submodule: attempt $attempt of $ATTEMPTS $why and could not be removed"
+    exit 1
+  fi
+  echo "::warning title=submodule::$submodule: attempt $attempt of $ATTEMPTS $why; trying again in ${wait_s}s"
   sleep "$wait_s"
   attempt=$((attempt + 1))
   wait_s=$((wait_s * 2))
@@ -50,5 +53,9 @@ done
 got=$(git -C "$folder/$submodule" rev-parse HEAD)
 if [ "$got" != "$pinned" ]; then
   echo "::error title=submodule::$submodule is at ${got:-no commit}, not at the pinned $pinned"
+  exit 1
+fi
+if ! git -C "$folder/$submodule" diff --quiet HEAD; then
+  echo "::error title=submodule::$submodule does not hold the files of the pinned $pinned"
   exit 1
 fi

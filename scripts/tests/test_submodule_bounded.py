@@ -15,7 +15,8 @@ SUBMODULE = "components/json/cJSON"
 
 # git, which each `submodule update` takes the next of $OUTCOMES for (the last one repeats) and the real git answers
 # otherwise. `refused` is what GitHub's 403 printed; `half` is a clone cut off by the timeout with its commit checked out
-# and a file not yet written; `other` leaves another commit than the pinned one.
+# and a file not yet written, `stuck` one that needed the KILL; `other` leaves another commit than the pinned one, and
+# `partial` says it is done with a file missing.
 FAKE_GIT = """#!/bin/sh
 case " $* " in *" submodule update "*) ;; *) exec "$REAL_GIT" "$@" ;; esac
 echo "$*" >> "$STATE/updates"
@@ -26,18 +27,27 @@ case "$outcome" in
   ok) exec "$REAL_GIT" "$@" ;;
   refused) echo "fatal: unable to access 'https://github.com/x/y.git/': The requested URL returned error: 403" >&2
     exit 1 ;;
-  half) "$REAL_GIT" "$@" && rm "$SDK/$SUBMODULE/cJSON.c"; exit 201 ;;
+  half) "$REAL_GIT" "$@" && /bin/rm "$SDK/$SUBMODULE/cJSON.c"; exit 201 ;;
+  stuck) exit 202 ;;
+  partial) "$REAL_GIT" "$@" && /bin/rm "$SDK/$SUBMODULE/cJSON.c" ;;
   other) "$REAL_GIT" "$@" && "$REAL_GIT" -C "$SDK/$SUBMODULE" -c user.name=t -c user.email=t@t \\
     commit -q --allow-empty -m other ;;
 esac
 """
-# As in test_npm_bounded.py: no clock, and none on macOS. 201 stands for a command the TERM ended.
+# As in test_npm_bounded.py, without a clock: 201 stands for a command the TERM ended, 202 for one the KILL did.
 FAKE_TIMEOUT = """#!/bin/sh
 echo "$*" >> "$STATE/timeouts"
 shift 3
 "$@"; code=$?
-[ $code -eq 201 ] && code=124
+case $code in
+  201) code=124 ;;
+  202) code=137 ;;
+esac
 exit $code
+"""
+FAKE_RM = """#!/bin/sh
+[ -z "$RM_FAILS" ] || exit 1
+exec /bin/rm "$@"
 """
 FAKE_SLEEP = """#!/bin/sh
 echo "$1" >> "$STATE/sleeps"
@@ -51,7 +61,8 @@ class SubmoduleBoundedTests(unittest.TestCase):
         self.sdk = self.state / "sdk"
         bin_dir = self.state / "bin"
         bin_dir.mkdir()
-        for name, text in (("git", FAKE_GIT), ("timeout", FAKE_TIMEOUT), ("sleep", FAKE_SLEEP)):
+        for name, text in (("git", FAKE_GIT), ("timeout", FAKE_TIMEOUT), ("sleep", FAKE_SLEEP),
+                           ("rm", FAKE_RM)):
             (bin_dir / name).write_text(text)
             (bin_dir / name).chmod(0o755)
         # The person's own git settings stay out, and a clone from a folder is allowed.
@@ -85,9 +96,9 @@ class SubmoduleBoundedTests(unittest.TestCase):
         self.git(where, "add", "-A")
         self.git(where, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x")
 
-    def clone(self, *outcomes, args=None):
+    def clone(self, *outcomes, args=None, rm_fails=""):
         done = subprocess.run(["bash", str(SCRIPT), *([str(self.sdk), SUBMODULE] if args is None else args)],
-                              cwd=self.state, env={**self.env, "OUTCOMES": " ".join(outcomes)},
+                              cwd=self.state, env={**self.env, "OUTCOMES": " ".join(outcomes), "RM_FAILS": rm_fails},
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
 
         def lines(name):
@@ -104,7 +115,7 @@ class SubmoduleBoundedTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assert_pinned()
         self.assertEqual((len(self.updates), self.sleeps), (1, []))
-        self.assertTrue(self.timeouts[0].startswith("-k 10 30 git "), self.timeouts)
+        self.assertTrue(self.timeouts[0].startswith("-k 10 20 git "), self.timeouts)
         self.assertNotIn("::", done.stdout)
 
     def test_a_clone_refused_first_and_answered_later_is_the_pinned_commit(self):
@@ -128,7 +139,27 @@ class SubmoduleBoundedTests(unittest.TestCase):
         done = self.clone("half", "ok")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assert_pinned()
-        self.assertIn("attempt 1 of 4 timed out after 30s; trying again in 5s", done.stdout)
+        self.assertIn("attempt 1 of 4 timed out after 20s; trying again in 5s", done.stdout)
+
+    def test_a_clone_that_needs_the_kill_is_named_as_timed_out(self):
+        done = self.clone("stuck", "ok")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assert_pinned()
+        self.assertIn("attempt 1 of 4 timed out after 20s; trying again in 5s", done.stdout)
+
+    def test_a_failed_attempt_that_cannot_be_removed_is_not_built_on(self):
+        done = self.clone("half", "ok", rm_fails="1")
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual((len(self.updates), self.sleeps), (1, []))
+        self.assertIn(f"::error title=submodule::{SUBMODULE}: attempt 1 of 4 timed out after 20s and could not be "
+                      "removed", done.stdout)
+
+    def test_the_pinned_commit_with_a_file_missing_fails_at_once(self):
+        done = self.clone("partial")
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual((len(self.updates), self.sleeps), (1, []))
+        self.assertIn(f"::error title=submodule::{SUBMODULE} does not hold the files of the pinned {self.pinned}",
+                      done.stdout)
 
     def test_another_commit_than_the_pinned_one_fails_at_once(self):
         done = self.clone("other")
