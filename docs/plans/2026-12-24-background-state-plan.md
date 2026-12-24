@@ -498,7 +498,9 @@ testWidgets('the tab people and Tab Activity say background for an agent of your
 - [ ] **Step 2:** `flutter test test/background_activity_test.dart`: FAIL.
 - [ ] **Step 3: Implement.** The label draws `Background · 4m`, right-aligned as the age is, where a `TextPainter` with the
   list's style and text scale measures at most half of `rowWidth`; else the age alone. Its `showMark` leaves Background out, as
-  it does Idle. The preview takes its state from `harnessActivity` instead of deciding by itself. `pane_list.dart` needs no
+  it does Idle. The preview takes its state from `harnessActivity` instead of deciding by itself. `HarnessSession.status`
+  (`desktop/lib/state/harness_sessions.dart`), the word in Cmd-P's and the resource preview, does the same. A task's step
+  (`shared_tab_tasks.dart`) stays: it is about the task. `ActivityMark.showIdle` has no caller, so it learns nothing new. `pane_list.dart` needs no
   change: it reads the label.
 - [ ] **Step 4:** Add a Background row to the gallery's `pane-list` section and record its two images on a Mac.
 - [ ] **Step 5:** `flutter test`, `flutter analyze`, `dart format --set-exit-if-changed` on the changed files: PASS. Commit.
