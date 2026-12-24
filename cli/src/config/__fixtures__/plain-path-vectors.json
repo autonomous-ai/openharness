@@ -1,0 +1,88 @@
+{
+  "about": "A hook's Windows transcript paths, written and plain (cli/src/config/localPath.ts plainPath, cli/hook/notify.mjs). Only \\\\?\\X:\\…, every part a name Windows keeps as written, has a plain form; every value in kept (\\\\?\\UNC\\ too: another computer), and every value off Windows, comes back as written (#6111).",
+  "plain": [
+    [
+      "\\\\?\\C:\\Users\\a\\.codex\\sessions\\2026\\12\\24\\rollout-2026-12-24T01-02-03-0193f6a1-7c2e-7b10-9a4d-3e5f6a7b8c9d.jsonl",
+      "C:\\Users\\a\\.codex\\sessions\\2026\\12\\24\\rollout-2026-12-24T01-02-03-0193f6a1-7c2e-7b10-9a4d-3e5f6a7b8c9d.jsonl"
+    ],
+    [
+      "\\\\?\\c:\\x\\t.jsonl",
+      "c:\\x\\t.jsonl"
+    ],
+    [
+      "\\\\?\\C:\\Users\\Thảo Nguyễn\\.codex\\sessions\\t.jsonl",
+      "C:\\Users\\Thảo Nguyễn\\.codex\\sessions\\t.jsonl"
+    ],
+    [
+      "\\\\?\\C:\\PROGRA~1\\t.jsonl",
+      "C:\\PROGRA~1\\t.jsonl"
+    ],
+    [
+      "\\\\?\\C:\\a\\..t.jsonl",
+      "C:\\a\\..t.jsonl"
+    ],
+    [
+      "\\\\?\\C:\\Users\\a\\.codex\\sessions\\xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\rollout-2026-12-24T01-02-03-0193f6a1-7c2e-7b10-9a4d-3e5f6a7b8c9d.jsonl",
+      "C:\\Users\\a\\.codex\\sessions\\xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\rollout-2026-12-24T01-02-03-0193f6a1-7c2e-7b10-9a4d-3e5f6a7b8c9d.jsonl"
+    ]
+  ],
+  "kept": [
+    "C:\\x\\t.jsonl",
+    "\\\\server\\share\\t.jsonl",
+    "\\\\?\\C:\\a\\.\\t.jsonl",
+    "\\\\?\\C:\\a\\..\\t.jsonl",
+    "\\\\?\\C:\\a\\b\\..",
+    "\\\\?\\C:\\a/t.jsonl",
+    "//?/C:/a/t.jsonl",
+    "\\\\?/C:\\a\\t.jsonl",
+    "/\\?\\C:\\a\\t.jsonl",
+    "\\\\?\\C:\\a.\\t.jsonl",
+    "\\\\?\\C:\\a \\t.jsonl",
+    "\\\\?\\C:\\a\\t.jsonl.",
+    "\\\\?\\C:\\a\\t.jsonl ",
+    "\\\\?\\C:\\a\\t.jsonl:x",
+    "\\\\?\\C:\\a\\t.jsonl::$DATA",
+    "\\\\?\\C:\\a\\\\t.jsonl",
+    "\\\\?\\C:\\a\\",
+    "\\\\?\\C:\\",
+    "\\\\?\\C:",
+    "\\\\?\\C:t.jsonl",
+    "\\\\?\\C:\\a\\NUL",
+    "\\\\?\\C:\\a\\nul.txt",
+    "\\\\?\\C:\\a\\CON\\t.jsonl",
+    "\\\\?\\C:\\a\\COM1.jsonl",
+    "\\\\?\\C:\\a\\LPT¹",
+    "\\\\?\\C:\\a\\CONIN$",
+    "\\\\?\\C:\\a\\AUX .jsonl",
+    "\\\\?\\C:\\a\\t?.jsonl",
+    "\\\\?\\C:\\a\\t*.jsonl",
+    "\\\\?\\C:\\a\\<t>.jsonl",
+    "\\\\?\\C:\\a\\t|.jsonl",
+    "\\\\?\\C:\\a\\\"t\".jsonl",
+    "\\\\?\\C:\\a\\t\u0001.jsonl",
+    "\\\\?\\UNC\\server\\share\\x",
+    "\\\\?\\UNC\\server\\share\\t.jsonl",
+    "\\\\?\\UNC\\127.0.0.1\\c$\\t.jsonl",
+    "\\\\?\\UNC\\server\\share",
+    "\\\\?\\unc\\server\\share\\t.jsonl",
+    "\\\\?\\UNC\\server",
+    "\\\\?\\UNC\\",
+    "\\\\?\\UNC\\server\\\\t.jsonl",
+    "\\\\?\\UNC\\server.\\share\\t.jsonl",
+    "\\\\?\\UNC\\server\\share\\..\\t.jsonl",
+    "\\\\?\\UNC\\server:445\\share\\t.jsonl",
+    "\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1\\t.jsonl",
+    "\\\\?\\Volume{01234567-89ab-cdef-0123-456789abcdef}\\t.jsonl",
+    "\\\\?\\pipe\\x",
+    "\\\\.\\C:\\t.jsonl",
+    "\\\\.\\pipe\\x",
+    "\\\\.\\UNC\\server\\share\\t.jsonl",
+    "\\??\\C:\\t.jsonl",
+    "\\??\\UNC\\server\\share\\t.jsonl",
+    " \\\\?\\C:\\t.jsonl",
+    "\\\\?\\\\C:\\t.jsonl",
+    "C:t.jsonl",
+    "t.jsonl",
+    ""
+  ]
+}
