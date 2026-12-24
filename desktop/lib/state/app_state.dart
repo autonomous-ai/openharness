@@ -23807,10 +23807,12 @@ class AppNotifier extends ChangeNotifier {
                 // That limit has alerted already.
                 stop.questionId = asked.requestId;
                 if (stop.isRead) _readQuestion(machineId, agentId);
-              } else if (!isTold &&
-                  (stop == null ||
-                      stop.isPast ||
-                      stop.questionId != asked.requestId)) {
+              } else if (isTold) {
+                // The dial was told its mark as the line came back, before its words.
+                _announceUnreadToDial();
+              } else if (stop == null ||
+                  stop.isPast ||
+                  stop.questionId != asked.requestId) {
                 // The menu of a limit that refused one more turn is no news: its id
                 // is made of its words, so it is the one before.
                 _raiseAlert(machine, agentId, AlertKind.needsYou);
