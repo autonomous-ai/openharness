@@ -43,13 +43,13 @@ const COUNTED_RE = /^( \S.*?) {2,}([1-9]\d?) of ([1-9]\d?)$/
  * one request waits, and [drawn] without it; null where it draws none. It comes to a dialog already open, so it is no word
  * of what is asked (#6172).
  */
-function requestCount(drawn: string, start: number): { capture: string; nth: number } | null {
+function requestCount(drawn: string, start: number): { capture: string; nth: number; waiting: number } | null {
   const lines = plainRows(drawn), top = ownTop(lines, start)
   const heading = top < 0 ? '' : lines[top + 1].trimEnd()
   const count = COUNTED_RE.exec(heading)
   if (!count || cells(heading) !== cells(lines[top].trimEnd()) - 1) return null
-  const nth = Number(count[2]), total = Number(count[3])
-  return total < 2 || nth > total ? null : { capture: drawn.split('\n').with(top + 1, count[1]).join('\n'), nth }
+  const nth = Number(count[2]), waiting = Number(count[3])
+  return waiting < 2 || nth > waiting ? null : { capture: drawn.split('\n').with(top + 1, count[1]).join('\n'), nth, waiting }
 }
 
 export function questionPane(drawn: string): PaneView {
@@ -79,7 +79,8 @@ export function questionPane(drawn: string): PaneView {
   if (read?.kind !== 'question') return read
   // Two that read alike, one after the other, differ in the count's first number alone, so from the second on the mark
   // holds it; the first is drawn with no count until another waits.
-  const masked = count && count.nth > 1 ? { ...read, mark: requestMark(JSON.stringify([read.mark, count.nth])) } : read
+  const masked = !count ? read
+    : { ...read, waiting: count.waiting, ...(count.nth > 1 && { mark: requestMark(JSON.stringify([read.mark, count.nth])) }) }
   // The model's own question has a place, or null, by now.
   if (masked.place === undefined && (isApprovalDialog(masked) || offersApproval(masked.rows))
     && !(found.start !== undefined && leadAsks(capture, found.start))) return { ...masked, place: null }

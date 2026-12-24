@@ -1149,8 +1149,9 @@ export class QuestionWatcher {
   private last = new Map<string, string>() // sessionId → fingerprint of the question last seen
   private lastId = new Map<string, string>()  // sessionId → requestId of the announced question
   /** sessionId → what its id is held by (heldBy), which asking it was told as, what makes the ids of a dialog in doubt this
-   *  watch's own (own), whether a poll since found it gone (missed), and whether a key from here went into it (keyed). */
-  private lastWords = new Map<string, { by: string; asking: string | null; own?: string; missed?: boolean; keyed?: boolean }>()
+   *  watch's own (own), how many waited with it at the last read (waiting), whether a poll since found it gone (missed), and
+   *  whether a key from here went into it (keyed). */
+  private lastWords = new Map<string, { by: string; asking: string | null; own?: string; waiting: number; missed?: boolean; keyed?: boolean }>()
   /** The dialog of the open card, when its command was known whole. */
   private readonly wholeDialog = new Map<string, string>()
   private misses = new Map<string, number>()  // sessionId → consecutive polls with no dialog
@@ -1871,11 +1872,13 @@ export class QuestionWatcher {
    * named by its words, until a miss is confirmed; one named by its asking, while every poll finds it drawn, and past one
    * that missed it (missed) unless the records say another asking. So another call that settles beside it, its session's
    * bind (#5650) or a device that joins never names it anew, nor a pane resized as a read missed it. Told in doubt it is
-   * still in doubt then, so the same one. Undefined for anything else.
+   * still in doubt then, so the same one, unless fewer wait now: that total may rise with a request that comes; when it
+   * falls, another may be drawn (#6172). Undefined for anything else.
    */
   heldRequestId(sessionId: string, view: QuestionView): string | undefined {
     const held = this.lastWords.get(sessionId)
     if (!held || held.by !== heldBy(view)) return undefined
+    if (held.asking === null && waitingWith(view) < held.waiting) return undefined
     if (held.missed || held.keyed) {
       const asking = this.deps.asking?.(sessionId) ?? null
       const inDoubtNow = asking === null || (held.own !== undefined && held.asking === null)
@@ -2154,6 +2157,7 @@ export class QuestionWatcher {
     // The question announced, its dialog moved but not its words: the same question, under the same id. Pushed
     // again only when nothing was seen since a reset or an unconfirmed miss, as a new dialog would be.
     const held = this.heldRequestId(sessionId, view)
+    if (held) this.lastWords.get(sessionId)!.waiting = waitingWith(view)
     const same = this.last.get(sessionId) === fingerprint
     if (same && (held || namedByWords(view))) {
       if (view.whole && view.dialog) this.wholeDialog.set(sessionId, view.dialog)
@@ -2374,7 +2378,7 @@ export class QuestionWatcher {
     // joined, a question kept past its turn is still the one kept, and still read for the window only.
     this.answered.delete(sessionId)
     if (this.kept.get(sessionId) !== requestId) this.kept.delete(sessionId)
-    this.lastWords.set(sessionId, { by: heldBy(view), asking, own })
+    this.lastWords.set(sessionId, { by: heldBy(view), asking, own, waiting: waitingWith(view) })
     this.toldRows.set(sessionId, { id: requestId, rows: [...view.rows, ...(view.typeRow ? [view.typeRow] : [])], cut: false,
       typeRow: view.typeRow?.number ?? view.rows.find((row) => TYPE_ROW.test(row.label))?.number, asked: { asking, own } })
     const baseline = this.pendingBaselines.get(sessionId)
@@ -2539,6 +2543,9 @@ function heldBy(view: QuestionView): string {
   const held = keepsIdByWords(view) && view.place !== null ? questionWords(view) : fingerprintOf(view)
   return namedByWords(view) ? held : `${ASKING_HELD}${view.place || ''}|${held}`
 }
+
+/** How many requests wait where [view] is drawn, itself among them: a screen that counts none draws one. */
+const waitingWith = (view: QuestionView): number => view.waiting ?? 1
 
 /** Whether a dialog's id is its words' alone: a question no engine's record says the asking of. One that carries a mark
  *  (questionPane.ts ownQuestion, exactRows) is named by its asking, as an approval is. */

@@ -62,6 +62,9 @@ export interface QuestionView {
   /** That question's place among its call's, from 1: 0 for its call's only one, null where the screen doesn't say. On an
    *  approval, null where the screen doesn't say it is the lead's own (Claude Code, #6153), and never a number. */
   place?: number | null
+  /** How many requests wait, where the screen counts them on the dialog's heading (Claude Code 2.1.358's `1 of 2`, #6172). It
+   *  moves while the dialog stays, so it is in none of its words or its mark. */
+  waiting?: number
   /** The footer says a digit only highlights and Enter commits (`enter to submit answer` — Codex's
    *  request_user_input). Absent where one digit selects and submits, which is every other dialog. */
   enterSubmits?: boolean
