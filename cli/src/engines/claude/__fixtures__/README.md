@@ -444,7 +444,7 @@ under them; the call in the box (`Web Search("…")`) holds them all.
 
 ## Claude Code 2.1.358: a read outside the project (#6177)
 
-`DO:Read` of `/tmp/outside/notes.txt`, and of a file 72 letters deep under it, in a Harness pane, a stand-in model and a
+`DO:Read` of `/tmp/outside/notes.txt`, and of a file 62 letters deep under it, in a Harness pane, a stand-in model and a
 throwaway home. Claude Code draws the path in the box as a link to the file (OSC 8, `ESC ]8;id=…;file://<path> ESC \`
 … `ESC ]8;; ESC \`). Where the path wraps, each row's part of it is a link of its own to the whole path. 2.1.326, 2.1.339
 and 2.1.357 drew it the same in such a pane. The 2.1.357 read captures above hold no link.
