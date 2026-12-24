@@ -59,11 +59,15 @@ export function createQuestions({
     const turn = live.snapshot()
     return turn.turnOpen ? turn.asking ?? null : null
   }
-  // The call it asks for, where that is told: open in the turn's own records.
-  const openCallOf = (id: string): string | undefined => {
+  // The turn of the lead's whose asking is told.
+  const askingTurn = (id: string) => {
     const session = resolve(id)
-    return session && askingOf(id) ? liveTurn(session.sessionId)?.snapshot().call : undefined
+    return session && askingOf(id) ? liveTurn(session.sessionId)?.snapshot() : undefined
   }
+  // The call it asks for, where that is told: open in the turn's own records.
+  const openCallOf = (id: string): string | undefined => askingTurn(id)?.call
+  // Whether that call is a question of the model's own: with none open, a question of Claude Code's on the pane is a fork's.
+  const questionOpenOf = (id: string): boolean => askingTurn(id)?.question === true
   // AskUserQuestion bridge: mirrors the question to the device's question screen, and keys the device's
   // answer back into the CLI's own terminal dialog.
   const questions = new AskQuestionController({
@@ -79,6 +83,7 @@ export function createQuestions({
     acquireControl: acquireTerminalControl,
     asking: askingOf,
     openCall: openCallOf,
+    questionOpen: questionOpenOf,
     // The watcher keeps a question's id while its words stay, so an answer is checked against that id too.
     // Read when an answer comes, by when the watcher exists.
     heldRequestId: (sessionId, view): string | undefined => questionWatcher.heldRequestId(sessionId, view),
@@ -147,6 +152,7 @@ export function createQuestions({
     isDriving: (sessionId) => questions.isDriving(sessionId),
     asking: askingOf,
     openCall: openCallOf,
+    questionOpen: questionOpenOf,
     onQuestion: (sessionId, requestId, shaped, detail) => {
       deviceInput.setUserAction(agentIdFor(sessionId), true)
       questions.remember(requestId, sessionId)

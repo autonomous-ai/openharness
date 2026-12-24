@@ -16,6 +16,8 @@ export interface LiveTurn {
   readonly asking?: string
   /** The one call open in that asking, by its id. Absent with none open, or no asking told. */
   readonly call?: string
+  /** That call is a question of the model's own to the person. Only Claude Code's reader says it. */
+  readonly question?: true
 }
 
 export interface LiveRead {

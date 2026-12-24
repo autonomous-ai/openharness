@@ -389,6 +389,8 @@ export interface AskQuestionDeps {
   heldRequestId?: (sessionId: string, view: QuestionView) => string | undefined
   /** The call open in that asking (QuestionWatcherDeps.openCall). */
   openCall?: (sessionId: string) => string | undefined
+  /** Whether it is a question of the model's own (QuestionWatcherDeps.questionOpen). */
+  questionOpen?: (sessionId: string) => boolean
   /** The questions of this session's latest AskUserQuestion hook the watcher keeps (QuestionWatcher.hookQuestions). */
   hookQuestions?: (sessionId: string) => readonly HookQuestion[] | undefined
   /** A key of an answer went into the dialog, whatever came of it, by the same ids as onAnswered (QuestionWatcher.noteKeyed). */
@@ -711,8 +713,8 @@ export class AskQuestionController {
       }
       repeats = 0
       lastQuestion = view.question
-      // The lead's call that settles beside a subagent's permission says nothing of it.
-      lastAsked = notTheLeads(onScreen) ? { ...now, asking: null, call: undefined } : now
+      // The lead's call that settles beside a subagent's dialog says nothing of it.
+      lastAsked = notTheLeads(onScreen, this.deps.questionOpen?.(current.sessionId)) ? { ...now, asking: null, call: undefined } : now
 
       // Is this the question the answer was for? Only the FIRST one needs the id: every later screen is
       // one our own keys advanced to, and must be named by its text (below). A question whose dialog moved
@@ -973,6 +975,8 @@ export interface QuestionWatcherDeps {
   asking?: (sessionId: string) => string | null | undefined
   /** The call open in that asking, by its id, where one is known (facets/live.ts `call`). */
   openCall?: (sessionId: string) => string | undefined
+  /** Whether that call is a question of the model's own (facets/live.ts `question`). */
+  questionOpen?: (sessionId: string) => boolean
   /** A dialog is open on screen. Fires ONCE per distinct question (until it changes or closes). `queued`: one asked while
    *  the turn goes on, which holds no message behind it (#5520). */
   onQuestion: (sessionId: string, requestId: string, questions: ShapedQuestion[], detail?: { permission: boolean; dialog: string; queued?: true; command?: string; whole?: boolean }) => void
@@ -1879,7 +1883,7 @@ export class QuestionWatcher {
    */
   private askingOf(sessionId: string, view: QuestionView): string | null | undefined {
     if (namedByWords(view) || !this.deps.asking) return null
-    const asking = notTheLeads(view) ? null : this.deps.asking(sessionId)
+    const asking = notTheLeads(view, this.deps.questionOpen?.(sessionId)) ? null : this.deps.asking(sessionId)
     if (asking !== undefined || inDoubt(view)) return asking ?? null
     const last = this.last.get(sessionId)
     const waited = last?.startsWith(UNATTACHED) ? Number(last.slice(UNATTACHED.length)) : 0
@@ -2400,9 +2404,12 @@ function inDoubt(view: PaneView | undefined): boolean {
   return view?.kind === 'question' && view.place !== undefined && !view.enterSubmits
 }
 
-/** Such a permission, for which the lead's records are not even asked. */
-function notTheLeads(view: PaneView | undefined): boolean {
-  return view?.kind === 'question' && view.place === null && !view.typeRow && !keepsIdByWords(view)
+/** Whether the lead's records say nothing of a dialog in doubt, and are not asked: of such a permission always, of a
+ *  question while the lead has none of its own open ([questionOpen]), as Claude Code writes its call about as it draws it. */
+function notTheLeads(view: PaneView | undefined, questionOpen = false): boolean {
+  if (view?.kind !== 'question' || !inDoubt(view)) return false
+  const permission = view.place === null && !view.typeRow && !keepsIdByWords(view)
+  return permission || !questionOpen
 }
 
 // A live status group: an elapsed time (`21s`, `30.5s`, `01m30s`, `1h02m`), a token counter (`↓ 82 tok`,
