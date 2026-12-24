@@ -192,8 +192,9 @@ Deepgram gives no answer for, in the same request. Every call sends `zdr: true` 
 OpenRouter uses only a host that keeps no audio and does not train on it.
 
 After one Deepgram timeout, or three other faults in a row within 60 s, a backend process sends the clips the
-second transcriber takes to it first for 60 s, and to Deepgram only when it fails. Then one clip at a time tries Deepgram, until it
-answers. The log has one line when this starts (`voice-stt deepgram skip started`) and one when it ends.
+second transcriber takes to it first for 60 s, and to Deepgram only when it fails. Then one clip at a time tries
+Deepgram, until it answers. The log has one line when this starts (`voice-stt deepgram skip started`) and one when it
+ends.
 
 The backend stores neither the audio nor the transcript. Only two short holds exist: a device recording cut off
 mid-upload is kept in Redis for up to 60 seconds so the device can resume it, and a transcript waiting for the device

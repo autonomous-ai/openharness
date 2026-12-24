@@ -35,10 +35,12 @@ export interface DeepgramSkip {
 export function createDeepgramSkip(now: () => number = () => performance.now()): DeepgramSkip {
   /** When the last counted faults with no answer between them came, FAULTS of them at most. */
   let faults: number[] = []
+  let lastAnswerAt = -Infinity
   let skipping: { since: number; until: number; skipped: number; trialOut: boolean } | undefined
 
   function answered(): void {
     faults = []
+    lastAnswerAt = now()
     if (!skipping) return
     logger.info('voice-stt deepgram skip ended', { ms: Math.round(now() - skipping.since), skipped: skipping.skipped })
     skipping = undefined
@@ -68,12 +70,14 @@ export function createDeepgramSkip(now: () => number = () => performance.now()):
       return 'skip'
     },
     async watch(place, call) {
+      const began = now()
       try {
         const answer = await call()
         answered()
         return answer
       } catch (err) {
-        if (counts(err)) faulted(err.code, place)
+        // Deepgram has answered since an older call began: that call's fault says nothing of it now.
+        if (counts(err) && began >= lastAnswerAt) faulted(err.code, place)
         throw err
       } finally {
         if (place === 'trial' && skipping) skipping.trialOut = false

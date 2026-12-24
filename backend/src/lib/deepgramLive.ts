@@ -4,8 +4,8 @@
  *
  * Deepgram is a peer this backend does not control, so every wait on it is bounded: its open (3 s), the finalize's
  * answer (2 s, shorter than the daemon's 2.5 s so the daemon always hears a `done`), the audio waiting to reach it
- * (256 KB, about 8 s), the audio it has and does not answer (4 s), and each result's text (4 KB). The key rides the upgrade's Authorization header; no URL, log or
- * failure detail carries it.
+ * (256 KB, about 8 s), the audio it has and does not answer (4 s), and each result's text (4 KB). The key rides the
+ * upgrade's Authorization header; no URL, log or failure detail carries it.
  */
 import { WebSocket, type RawData } from 'ws'
 import { deepgramLiveUrl } from './deepgramListen.js'
