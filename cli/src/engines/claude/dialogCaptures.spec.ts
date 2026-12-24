@@ -202,8 +202,11 @@ describe('a teammate\'s permission prompt in its lead\'s pane', () => {
     expect({ messageHold: read.messageHold, teamHold: read.teamHold, permission: view?.permission,
       question: view?.question, numbers: rows.map(row => row.number), labels: rows.map(row => row.label) })
       .toEqual({ messageHold: 'permission_open', teamHold: 'team_waiting_user', permission: true,
-        question: expect.stringMatching(/^Approve Bash command · from the worker agent/), numbers: ['1', '2', '3', '4'],
+        question: expect.stringMatching(/^Not the whole command: Approve Bash command · from the worker agent/), numbers: ['1', '2', '3', '4'],
         labels: ['Yes', expect.stringMatching(/^Yes, and always allow access to/), expect.any(String), 'No'] })
+    // Its scope hangs under row 2, not read as its own (the capture's `<home>` is shorter than the folder drawn): a row
+    // cut short, so its yes is the computer's (#6063).
+    expect(rows.filter((row) => !row.onComputer).map((row) => row.label)).toEqual(['No'])
   })
 })
 

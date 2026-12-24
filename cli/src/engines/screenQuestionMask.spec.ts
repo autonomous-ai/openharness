@@ -52,16 +52,6 @@ const asked: Record<string, { engine: Engine; capture: string; question: string;
     question: 'Which colour goes with [secret]?',
     option: 'Red [secret]',
   },
-  // A command's card with a key in it is not whole, and its yes is the computer's (#6063): an edit's is answered from afar.
-  'a Claude Code permission': {
-    engine: 'claude',
-    capture: edit(readFileSync(new URL('./claude/__fixtures__/permission-edit-2.1.357-100x30.txt', import.meta.url), 'utf8'), [
-      [' \u001b[38;5;248mnotes.txt\n', ` \u001b[38;5;248mnotes-${KEY}.txt\n`],
-      ['1. \u001b[38;5;153mYes', `1. \u001b[38;5;153mYes, with ${KEY}`],
-    ]),
-    question: 'Approve Edit file: notes-[secret].txt',
-    option: 'Yes, with [secret]',
-  },
 }
 const alike: Record<string, { engine: Engine; capture: string; options: string[] }> = {
   'Claude Code': {
@@ -98,6 +88,29 @@ function answering(engine: Engine, panes: string[], held?: (sessionId: string, v
 }
 
 afterEach(() => { vi.useRealTimers() })
+
+// A card with a key in what it approves is not whole: its yes is the computer's, its No answered from afar (#6063).
+describe('a Claude Code permission with a key in it', () => {
+  const capture = edit(readFileSync(new URL('./claude/__fixtures__/permission-edit-2.1.357-100x30.txt', import.meta.url), 'utf8'), [
+    [' \u001b[38;5;248mnotes.txt\n', ` \u001b[38;5;248mnotes-${KEY}.txt\n`],
+  ])
+
+  it('is read masked, not whole, its No alone free', () => {
+    const view = read('claude', capture)
+    expect(view.question).toBe('Not the whole command: Approve Edit file: notes-[secret].txt')
+    // `dialog` stays as painted (maskPaneView), apart from this item.
+    expect(leaks(JSON.stringify({ ...view, dialog: undefined }), KEY)).toBe(false)
+    expect(view.rows.filter((row) => !row.onComputer).map((row) => row.label)).toEqual(['No'])
+  })
+
+  it('takes its No from afar by its row, never typing it', async () => {
+    const view = read('claude', capture)
+    const { controller, apply, sendText } = answering('claude', [capture])
+    expect(await controller.answer({ agentId: 'agent', answers: { [view.question]: 'No' } })).toEqual({ ok: true })
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'select', row: view.rows[2] }))
+    expect(sendText).not.toHaveBeenCalled()
+  })
+})
 
 describe('a pane question with a key in it', () => {
   it.each(Object.entries(asked))('%s: is read masked', (_name, { engine, capture, question, option }) => {

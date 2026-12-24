@@ -50,18 +50,40 @@ A command's permission card offers Yes on the computer's behalf. Today its line 
   the reader knows the dialog. Any other approval of Claude Code or Codex is the computer's to approve, its No free; the
   daemon logs `approval not known · <engine>` once per question, with nothing else, so we see what people lose.
 
-  | Engine | Dialog | Read by | Card |
+  A card that takes a yes from afar shows what the yes is for, whole (Leader01, on Builder09's and Builder12's reviews):
+  each known dialog but a plan is carded by its subject, read from its own rows as a command is (Claude Code: between
+  its heading and its first dashed rule, and the box between the rules; Codex: its `Destination:`). It goes through the
+  same card as a command: masked, cut, letters drawn as nothing, room. One not read whole, wrapped or cut with `…` by
+  the engine itself, is not whole, and only its No is free. A short pane drops Claude Code's blank rows: blank rows
+  don't count. The card holds the whole name, however long; whoever shows less of it shows no yes. Between Claude Code's
+  box and its question no row but its own (an MCP tool's `About the …` and its description); a row it doesn't draw
+  there, or one of its warnings anywhere in the dialog (`… cannot be reviewed, so approval is one-time only (deny unless
+  expected)`, `… cannot be shown in full`, `… too large to preview`, `… not previewed`), is the computer's. `Enter plan
+  mode?` stays left out until it has its capture.
+
+  | Engine | Dialog | Its subject | Card |
   |---|---|---|---|
-  | Claude Code 2.1.357 | Command (`Bash command`, `PowerShell command`, a teammate's) | its command read whole | `Approve Bash command: <command>` |
-  | | Edit file, Create file, Edit notebook | heading, two dashed rules, `Do you want to make this edit to …?` / `Do you want to create …?` | `Approve Edit file: <file>` |
-  | | Read file (outside the folder) | heading, `Do you want to proceed?` | `Approve Read file: Read(<path>)` |
-  | | Fetch | its address on its own `url:` row, read, cut and masked as a command is | `Approve Fetch: <address>` |
-  | | Tool use: an MCP server's tool, a web search | heading and its row naming `<server> — <tool> (MCP)` or the search | `Approve Tool use: <server> — <tool> (MCP)` |
-  | | Plan: `Exit plan mode?`, `Ready to code?` | its frame and title | its question |
-  | Codex 0.178.0 / 0.180.0 | Command | its command read whole | `Approve Shell command: <command>` |
-  | | Edits (`Would you like to make the following edits?`) | the only title in the pane, and its three rows to the letter | the destination |
-  | | Plan (`Implement this plan?`) | its title and its rows | its question |
-  | | An MCP server's tool (`Allow the <server> MCP server to run tool "<tool>"?`) | its title and its four rows | its title |
+  | Claude Code 2.1.357 | Command (`Bash command`, `PowerShell command`, a teammate's) | its command | `Approve Bash command: <command>` |
+  | | Edit file, Create file, Overwrite file | the one row under the heading, the file its question names | `Approve Edit file: <file>` |
+  | | Edit notebook | the same, then its change (`… cell …`) | `Approve Edit notebook: <file>` |
+  | | Read file (outside the folder) | its call alone in the box | `Approve Read file: Read(<path>)` |
+  | | Fetch | its address, on its `url:` row or the one under it, with its query; its host the one the dialog and a "don't ask again" row name | `Approve Fetch: <address>` |
+  | | Tool use | the one row naming one `<server> — <tool> (MCP)` | `Approve Tool use: <server> — <tool> (MCP)` |
+  | | A web search | its words | `Approve web search: <words>` |
+  | | Plan: `Exit plan mode?`, `Ready to code?` | none: its frame and title | its question |
+  | Codex 0.178.0 / 0.180.0 | Command | its command | `Approve Shell command: <command>` |
+  | | Edits | its destination on one row; one over many rows is joined and not whole (a break at a space and one in a word read alike) | `Approve edits: <destination>` |
+  | | Plan (`Implement this plan?`) | none: its title and its rows | its title |
+  | | An MCP server's tool | its title, right under `Field n/m`, naming server and tool | its title |
+
+  Codex: a dialog is read only with one of Codex's approval titles (by their own first words) in the whole pane, and
+  its own rows; a title the conversation or a command draws makes it not whole, and no dialog's end above sets one aside
+  (a footer's words may be a command's). A model's own `Do you want to …?` is no title. Each dialog's rows to the letter; its Cancel is free as a No is.
+  A row with words hanging under it that weren't read as its own (a scope the pane wrapped) is a row cut short. A dialog
+  whose yes is not its first row (Codex's hooks review) is an approval too.
+
+  Real captures at 80×24 and 60×20, with short and long names: short ones keep their yes; long ones are not whole or not
+  known (fixtures `*-60x20`, `*-80x24`, `*-long-*`).
 
   Left out, so approved on the computer: Claude Code's network request outside the sandbox and any other heading or
   older layout (before 2.1.347, no dashed rules); a tool use naming no server and tool; Codex's network access, its
@@ -72,8 +94,9 @@ A command's permission card offers Yes on the computer's behalf. Today its line 
   text (as the dial masks it), is not whole. So is a command with room that pushes the rest out of sight on a small card
   (24 spaces in a row, an indent too, or three empty rows), or a letter drawn as nothing (a filler, a blank braille cell,
   a variation selector).
-- **An answer counts only for its exact command** (Builder08): with no request id, an approval takes an answer only
-  under its own text to the letter; with one, two that read alike once masked carry marks of their exact words.
+- **An answer counts only for its own dialog** (Builder08): with no request id, an approval takes an answer only
+  under its own text to the letter; with one, every approval's id rests on a salted mark of its rows as drawn, from its
+  own top, so two that read alike, masked or not, never share one.
 - **Masking:** the command goes through the same secret masking as a question's text.
   - From the hook, it is masked on the whole string, so a key can't break over rows.
   - From the screen, rows are masked as `maskPaneView` masks a wrapped label: a key broken at the edge shows no part (#6056's tests).

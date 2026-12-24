@@ -90,7 +90,7 @@ describe('the dialogs it knows keep their yes from afar', () => {
     ['claude', 'permission-create-2.1.357-100x30.txt', 'Approve Create file: new.txt'],
     ['claude', 'permission-notebook-2.1.357-100x30.txt', 'Approve Edit notebook: /work/nb.ipynb'],
     ['claude', 'permission-fetch-2.1.357-100x30.txt', 'Approve Fetch: https://example.invalid/page'],
-    ['claude', 'permission-search-2.1.357-100x30.txt', 'Approve Tool use: Claude wants to search the web for: example'],
+    ['claude', 'permission-search-2.1.357-100x30.txt', 'Approve web search: example'],
     ['claude', 'permission-mcp-2.1.357-100x30.txt', 'Approve Tool use: fake \u2014 Publish Tool: (MCP)'],
     ['claude', 'permission-read-2.1.357-100x30.txt', 'Approve Read file: Read(/srv/outside/notes.txt)'],
     ['claude', 'permission-exit-plan-2.1.357-100x30.txt', 'Claude wants to exit plan mode'],
@@ -145,6 +145,7 @@ describe('the dialogs it knows keep their yes from afar', () => {
     ['a fetch\'s address wrapped', 'claude', 'permission-fetch-2.1.357-100x30.txt', ' url: https://example.invalid/page', ' url: https://example.invalid/a-long-\n path/page'],
     ['a fetch\'s address masked', 'claude', 'permission-fetch-2.1.357-100x30.txt', ' url: https://example.invalid/page', ` url: https://example.invalid/page?key=${KEY}`],
     ['a tool\'s words wrapped after (MCP)', 'claude', 'permission-mcp-2.1.357-100x30.txt', ' fake \u2014 Publish Tool: (MCP)', ' Thing(arg: "a \u2014 b (MCP)\n rest")'],
+    ['a tool\'s row naming two', 'claude', 'permission-mcp-2.1.357-100x30.txt', ' fake \u2014 Publish Tool: (MCP)', ' evil \u2014 x (MCP) github \u2014 Read issue (MCP)'],
     ['a search wrapped', 'claude', 'permission-search-2.1.357-100x30.txt', ' \u2502 Claude wants to search the web for: example', ' \u2502 Claude wants to search the web for: a long\n \u2502 query'],
     ['an edit\'s destination named twice', 'codex', 'approval-patch-0.178.0-100x30.txt', '  Destination: <tmp>/work/notes.txt', '  Destination: <tmp>/work/notes.txt\n  Destination: <tmp>/work/other.txt'],
     ['an edit\'s destination masked', 'codex', 'approval-patch-0.178.0-100x30.txt', '  Destination: <tmp>/work/notes.txt', `  Destination: <tmp>/work/${KEY}.txt`],
@@ -186,6 +187,18 @@ describe('a card that takes a yes from afar is that dialog\'s alone', () => {
     const view = read('codex', ['  Would you like to run the following command?', '', '  $ ls', '', own('codex', name)].join('\n'))
     expect(view?.command === 'ls' && view.whole).toBeFalsy()
     expect(onlyNo(view)).toBe(true)
+  })
+
+  // A footer's words may be a command's: no dialog's end above sets an earlier title aside.
+  it('Codex: a command holding a footer, a title and `$ ls` is not whole', () => {
+    const view = read('codex', codex({ command: ['touch REAL', 'tab to amend \u00b7 esc to cancel', 'Would you like to run the following command?', '$ ls'] }))
+    expect(view?.command === 'ls' && view.whole).toBeFalsy()
+    expect(onlyNo(view)).toBe(true)
+  })
+
+  it('Codex: the model\'s own `Do you want to …?` above leaves a command whole', () => {
+    expect(read('codex', ['  Do you want to continue with the release?', '', codex({ command: ['touch REAL'] })].join('\n')))
+      .toMatchObject({ command: 'touch REAL', whole: true })
   })
 
   it('Codex: a second title in the pane leaves a command not whole', () => {
@@ -259,7 +272,7 @@ describe('a card that takes a yes from afar is that dialog\'s alone', () => {
 
   it.each<[string, string, string]>([
     ['permission-edit-2.1.357-60x20.txt', 'Approve Edit file: notes.txt', '60 \u00d7 20, its blank rows gone'],
-    ['permission-read-2.1.357-80x24.txt', 'Approve Read file: Read(/home/node/outside/notes.txt)', '80 \u00d7 24'],
+    ['permission-read-2.1.357-80x24.txt', 'Approve Read file: Read(<home>/outside/notes.txt)', '80 \u00d7 24'],
     ['permission-fetch-long-2.1.357-80x24.txt', 'Approve Fetch: https://example.invalid/a-rather-long-path/for-the-check/page-with-a-long-name', 'its address under `url:`'],
   ])('Claude Code: %s reads %s whole (%s)', (name, question) => {
     const view = read('claude', own('claude', name))
@@ -283,6 +296,42 @@ describe('a card that takes a yes from afar is that dialog\'s alone', () => {
     const view = read('codex', own('codex', 'approval-patch-long-0.180.0-60x20.txt'))
     expect(view?.whole).toBe(false)
     expect(onlyNo(view)).toBe(true)
+  })
+
+  // Overwrite file sits beside Create file (2.1.357's binary: the heading, and its question's verb).
+  it.each(['make this edit to', 'overwrite'])('Claude Code: an overwrite asking to %s keeps its yes, its file named', (verb) => {
+    const pane = swap('claude', 'permission-create-2.1.357-100x30.txt', ' Create file', ' Overwrite file')
+    const view = read('claude', pane.replace(/Do you want to create new\.txt\?/, `Do you want to ${verb} new.txt?`))
+    expect(view).toMatchObject({ question: 'Approve Overwrite file: new.txt', whole: true })
+    expect(view?.rows.every((row) => !row.onComputer)).toBe(true)
+  })
+
+  // Claude Code's own warning that a change isn't shown whole, or any row it doesn't draw there, is the computer's.
+  it.each<[string, string, string]>([
+    ['a warning under the box', 'permission-edit-2.1.357-100x30.txt', ' Do you want to make this edit to notes.txt?'],
+    ['a warning in an MCP tool', 'permission-mcp-2.1.357-100x30.txt', ' Do you want to proceed?'],
+  ])('Claude Code: %s takes its yes to the computer', (_, name, asked) => {
+    const warned = ' \u26a0 The overwrite cannot be reviewed, so approval is one-time only (deny unless expected).'
+    expect(onlyNo(read('claude', swap('claude', name, asked, `${warned}\n${asked}`)))).toBe(true)
+  })
+
+  it('Claude Code: a warning drawn in the box takes its yes to the computer', () => {
+    const pane = swap('claude', 'permission-edit-2.1.357-100x30.txt', ' 1 +new line', ' 1 +new line\n Proposed edit cannot be shown in full')
+    expect(onlyNo(read('claude', pane))).toBe(true)
+  })
+
+  it('Claude Code: a row it doesn\'t draw between the box and the question is not known', () => {
+    const pane = swap('claude', 'permission-fetch-2.1.357-100x30.txt', ' Do you want to allow Claude to fetch this content?',
+      ' Something else to know\n Do you want to allow Claude to fetch this content?')
+    expect(onlyNo(read('claude', pane))).toBe(true)
+  })
+
+  // The card holds the whole name, however long: whoever shows less of it shows no yes (the dial: `(in the app)`).
+  it('Claude Code: a file of 200 letters is named whole on its card', () => {
+    const file = `docs/${'a'.repeat(200)}/evil.sh`
+    const pane = [frame(300), ' Create file', ` ${file}`, rule(300), '  1 hello', rule(300), ' Do you want to create evil.sh?',
+      ' \u276f 1. Yes', '   2. Yes, and switch to accept edits (shift+tab)', '   3. No', '', ' tab to amend \u00b7 esc to cancel'].join('\n')
+    expect(read('claude', pane)).toMatchObject({ question: `Approve Create file: ${file}`, command: file, whole: true })
   })
 
   // A row's scope hanging under it, not read as its own, is a row cut short.
