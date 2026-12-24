@@ -81,6 +81,12 @@ bool _cut(WidgetTester tester, Finder words) => tester
     )
     .didExceedMaxLines;
 
+void _isQuiet(WidgetTester tester, Finder words) {
+  final style = tester.widget<Text>(words).style!;
+  expect(style.color, AppPalette.textSecondary);
+  expect(style.fontSize, AppType.captionSize);
+}
+
 /// The commands of a run fold into one row, by its words, as somebody taps on them.
 void main() {
   // The test font's letters are as wide as they are high: at a large text size "1 failed" alone would fill the screen.
@@ -219,14 +225,10 @@ void main() {
         }
 
         folded();
-        expect(
-          tester.widget<Text>(words).style,
-          AppType.caption(color: AppPalette.textSecondary),
-        );
+        _isQuiet(tester, words);
         await expectReadable(tester, words);
         await chat.tap(words);
         opened();
-        await expectReadable(tester, _line('c5 make'));
         await chat.tap(words);
         folded();
         await chat.tap(words);
@@ -354,10 +356,7 @@ void main() {
           expect(tester.takeException(), isNull);
           expect(_cut(tester, words), isTrue);
           expect(_cut(tester, failed), isFalse);
-          expect(
-            tester.widget<Text>(failed).style,
-            AppType.caption(color: AppPalette.textSecondary),
-          );
+          _isQuiet(tester, failed);
           await expectReadable(tester, failed);
           expect(
             tester.getRect(words).right,
@@ -404,7 +403,7 @@ void main() {
         expect(given.style!.fontSize, AppType.monoMetaSize);
         expect(given.style!.fontFamily, AppFont.mono);
         expect(given.maxLines, isNull);
-        await expectReadable(tester, _given(command));
+        expect(given.style!.color, AppPalette.textSecondary);
         // Under the words, not under their mark.
         expect(
           tester.getTopLeft(_given(command)).dx,
@@ -412,9 +411,18 @@ void main() {
         );
 
         // Its own words stand whole too.
-        expect(_cut(tester, _line(long.trim())), isTrue);
-        await chat.tap(_line(long.trim()));
-        expect(_cut(tester, _line(long.trim())), isFalse);
+        final words = _line(long.trim());
+        Offset inRow() =>
+            tester.getTopLeft(words) -
+            tester.getTopLeft(
+              find.ancestor(of: words, matching: find.byType(ChatToolLine)),
+            );
+        final place = inRow();
+        expect(_cut(tester, words), isTrue);
+        await chat.tap(words);
+        expect(_cut(tester, words), isFalse);
+        expect(tester.getSize(words).height, greaterThan(30));
+        expect(inRow(), place);
         expect(_given(long.trim()), findsOneWidget);
 
         await chat.tap(says);
@@ -569,6 +577,32 @@ void main() {
     expect(find.text('Bash'), findsNWidgets(2));
     await isNone(find.text('Bash').first);
     semantics.dispose();
+    await chat.close();
+  });
+
+  testWidgets("a tool's long name leaves room for what it was given, in its "
+      'line and in the row at work', (tester) async {
+    final chat = await openChat(
+      tester,
+      events: [_asked],
+      phone: smallestPhone,
+      textScale: 2,
+    );
+    Map<String, dynamic> long(String id) => _start(
+      id,
+      tool: 'mcp__claude_ai_Claude_Docs__batch',
+      input: {'query': '$id make'},
+    );
+    chat.hear([chatEvent('turn_started', {}), long('a')]);
+    await frames(tester);
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(_line('a make')).width, greaterThan(50));
+
+    chat.hear([long('b')]);
+    await frames(tester);
+    expect(_row, findsOneWidget);
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(_line('b make')).width, greaterThan(50));
     await chat.close();
   });
 

@@ -759,6 +759,12 @@ void main() {
       expect(phone.pagesRead, reads);
     }
 
+    /// Opens the newest run of [count] tools: their marks are in its lines. The list builds its newest row first.
+    Future<void> opensRun(WidgetTester tester, int count) async {
+      await tester.tap(find.text('Ran $count commands').first);
+      await frames(tester);
+    }
+
     testWidgets('its check mark', (tester) async {
       final phone = _Phone(tester);
       await phone.open();
@@ -945,6 +951,7 @@ void main() {
         phone.page = [_asked, _toolStart('t'), _toolStart('u')];
         await phone.turn(['t', 'u']);
         await phone.reads('idle');
+        await opensRun(tester, 2);
         expect(_dot, findsNWidgets(2));
         expect(phone.pagesRead, 2);
 
@@ -997,6 +1004,7 @@ void main() {
       await phone.open();
       phone.page = _turn(tools(100));
       await phone.turn(tools(100));
+      await opensRun(tester, 100);
       expect(_check, findsWidgets);
       expect(_dot, findsNothing);
       expect(phone.pagesRead, 2);
@@ -1007,6 +1015,7 @@ void main() {
       final phone = _Phone(tester);
       await phone.open();
       await phone.turn(tools(101));
+      await opensRun(tester, 101);
       expect(_check, findsNothing);
       expect(_dot, findsWidgets);
       expect(phone.pagesRead, 1);
@@ -1026,6 +1035,7 @@ void main() {
         final fills = [for (var i = 0; i < 40; i++) 'u$i'];
         phone.page = _turn(fills);
         await phone.turn(fills);
+        await opensRun(tester, 40);
         expect(_check, findsWidgets);
         expect(phone.pagesRead, 2);
         await phone.close();
@@ -1053,6 +1063,7 @@ void main() {
         final fills = [for (var i = 0; i < 40; i++) 'u$i'];
         phone.page = _turn(fills);
         await phone.turn(fills);
+        await opensRun(tester, 40);
         expect(_check, findsWidgets);
         expect(phone.pagesRead, 2);
         await phone.close();

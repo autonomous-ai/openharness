@@ -160,15 +160,24 @@ class _ChatPosition extends ScrollPositionWithSingleContext
 /// up, the rows are laid out from the top edge of the topmost one on the screen instead, in the same frame. As a tap
 /// changes a row, they are laid out from that one.
 class ChatRows extends SliverList {
-  const ChatRows({super.key, required super.delegate, required this.rows});
+  const ChatRows({
+    super.key,
+    required super.delegate,
+    required this.rows,
+    required this.isOpenRun,
+  });
 
   final int rows;
+
+  /// The row at this index is that of an open run of tools, which stand under it as rows of their own.
+  final bool Function(int index) isOpenRun;
 
   @override
   RenderSliverList createRenderObject(BuildContext context) => _RenderChatRows(
     childManager: context as SliverMultiBoxAdaptorElement,
     position: Scrollable.of(context).position as _ChatPosition,
     rows: rows,
+    isOpenRun: isOpenRun,
   );
 
   @override
@@ -177,7 +186,8 @@ class ChatRows extends SliverList {
     covariant RenderSliverList renderObject,
   ) => (renderObject as _RenderChatRows)
     ..position = Scrollable.of(context).position as _ChatPosition
-    ..rows = rows;
+    ..rows = rows
+    ..isOpenRun = isOpenRun;
 }
 
 /// Where a row stands: its top edge, or its bottom one for [foot], and its index then, which goes up as rows come under
@@ -189,10 +199,12 @@ class _RenderChatRows extends RenderSliverList {
     required super.childManager,
     required this.position,
     required this.rows,
+    required this.isOpenRun,
   });
 
   _ChatPosition position;
   int rows;
+  bool Function(int index) isOpenRun;
 
   /// The rows on the screen as they were last laid out, the topmost first. The first still there is held: the oldest
   /// rows are let go of as new ones come.
@@ -246,6 +258,10 @@ class _RenderChatRows extends RenderSliverList {
           if (childScrollOffset(row)! < top && _topOf(row) > bottom)
             (row: row, edge: _topOf(row), foot: false, at: index),
     ];
+    // Older tools that join an open run come between its row and the lines being read: one of those is held.
+    if (_onScreen.length > 1 && isOpenRun(_onScreen.first.at)) {
+      _onScreen.add(_onScreen.removeAt(0));
+    }
   }
 
   double _topOf(RenderBox row) => childScrollOffset(row)! + paintExtentOf(row);

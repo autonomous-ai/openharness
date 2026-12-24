@@ -12,6 +12,15 @@ sealed class ChatRow {
   bool open = false;
 }
 
+/// The tools run between two messages, drawn as one row; one alone is drawn as its own line.
+class ChatRun extends ChatRow {
+  /// Oldest first, one at least.
+  List<ChatItem> tools = const [];
+
+  /// Its tools stand after it, a line each.
+  bool get unfolded => open && tools.length > 1;
+}
+
 class ChatItem extends ChatRow {
   ChatItem.user(this.text) : role = ChatRole.user, toolId = null, tool = null;
 
@@ -57,6 +66,9 @@ class ChatItem extends ChatRow {
   /// The newest page went on past it, though long enough to begin here: no page begins at this message. Claude Code's
   /// doesn't at one given in the middle of a turn (`claudePageLine`, cli/src/engines/claude/normalize.ts).
   bool _passed = false;
+
+  /// The run a tool was last drawn in ([ChatConversation.rows]).
+  ChatRun? _run;
 
   /// This row, kept as [read] is read of it again: what the page says of it. Heard live, a tool's words come cut.
   void _takeOver(ChatItem read) {
@@ -162,6 +174,12 @@ class ChatConversation extends ChangeNotifier {
   final bool Function()? isBackground;
 
   final List<ChatItem> items = [];
+
+  /// [items] as they are drawn, oldest first: the tools between two messages are a run, and those of an open one stand
+  /// after it. Made once a change.
+  List<ChatRow> get rows => _rows ??= _drawn();
+  List<ChatRow>? _rows;
+
   ChatLoad load = ChatLoad.idle;
 
   /// While [load] is [ChatLoad.unavailable]: the person's own computer to update ([ChatUnavailable.computer]), null
@@ -668,7 +686,40 @@ class ChatConversation extends ChangeNotifier {
 
   void _changed() {
     if (inTurn) _asked = false;
+    _rows = null;
     if (!_disposed) notifyListeners();
+  }
+
+  List<ChatRow> _drawn() {
+    final rows = <ChatRow>[], taken = <ChatRun>{};
+    for (var at = 0; at < items.length;) {
+      if (items[at].role != ChatRole.tool) {
+        rows.add(items[at++]);
+        continue;
+      }
+      final from = at;
+      while (at < items.length && items[at].role == ChatRole.tool) {
+        at++;
+      }
+      final tools = items.sublist(from, at);
+      final was = [for (final tool in tools) ?tool._run];
+      // The run its tools were in. Parted by a message, the later part is a new one, open as they were.
+      final run =
+          was.where((run) => !taken.contains(run)).firstOrNull ??
+          (ChatRun()..open = was.firstOrNull?.open ?? false);
+      taken.add(run);
+      // One alone was folded and opened as its line.
+      if (run.tools.length == 1 && tools.length > 1) {
+        run.open = run.tools.single.open;
+      }
+      run.tools = tools;
+      for (final tool in tools) {
+        tool._run = run;
+      }
+      rows.add(run);
+      if (run.unfolded) rows.addAll(tools);
+    }
+    return rows;
   }
 
   @override

@@ -526,6 +526,9 @@ void main() {
       await hear([start('b')]);
       marks(runs: 1, over: 1);
       await hear([start('c')]);
+      // The two are one row, which has their marks once it is open.
+      await tester.tap(find.text('Ran 2 commands'));
+      await frames(tester);
       marks(runs: 1, over: 2);
       await hear([_event('turn_ended', {})]);
       marks(over: 3);
@@ -565,6 +568,8 @@ void main() {
       chat.hear([
         run('b', {'command': 'make'}),
       ]);
+      await frames(tester);
+      await tester.tap(find.text('Ran 2 commands'));
       await frames(tester);
       expect(find.text('Bash'), findsOneWidget);
       expect(find.text('make'), findsOneWidget);

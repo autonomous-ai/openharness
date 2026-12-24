@@ -19,10 +19,11 @@ import 'package:harness_mobile/state/pending_question.dart';
 import 'package:harness_mobile/terminal/question_pane.dart';
 
 import 'chat_place.dart';
+import 'chat_run.dart';
 import 'chat_transcript.dart';
 
 /// An agent's conversation as chat: what was asked on the right, the agent's answers in Markdown,
-/// one line per tool it ran, and the dialog it is waiting on as buttons.
+/// one line for the tools it ran between them, and the dialog it is waiting on as buttons.
 ///
 /// It covers the terminal rather than replacing it (`phone/terminal_page.dart`): the pane stays
 /// attached underneath, because an open question is read off its screen and an answer is keyed
@@ -243,7 +244,12 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
       case ChatLoad.loaded:
         break;
     }
-    final items = conversation.items;
+    final rows = conversation.rows;
+    void fold(ChatRow row) {
+      widget.onTouched?.call();
+      conversation.fold(row);
+    }
+
     // Newest at the bottom, and the list starts there: a reversed list, read from its end.
     // The foot — the typing dots, the turn's status, then the messages that wait — is index 0.
     final foot = Column(
@@ -269,7 +275,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
       ],
     );
     final top = conversation.hasMore || conversation.loadingOlder ? 1 : 0;
-    final count = 1 + items.length + top;
+    final count = 1 + rows.length + top;
     return Stack(
       children: [
         NotificationListener<Notification>(
@@ -289,11 +295,15 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                   AppSpace.l,
                 ),
                 sliver: ChatRows(
-                  rows: items.length,
+                  rows: rows.length,
+                  isOpenRun: (index) => switch (rows[rows.length - index]) {
+                    ChatRun(:final unfolded) => unfolded,
+                    ChatItem() => false,
+                  },
                   delegate: SliverChildBuilderDelegate(
                     (context, index) {
                       if (index == 0) return foot;
-                      if (index > items.length) {
+                      if (index > rows.length) {
                         return const Padding(
                           padding: EdgeInsets.all(AppSpace.l),
                           child: Center(
@@ -301,33 +311,59 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                           ),
                         );
                       }
-                      final item = items[items.length - index];
-                      final key = ObjectKey(item);
-                      return switch (item.role) {
-                        ChatRole.user => _UserBubble(
+                      final row = rows[rows.length - index];
+                      final key = ObjectKey(row);
+                      final under = _roomUnder(
+                        row,
+                        index == 1 ? null : rows[rows.length - index + 1],
+                      );
+                      return switch (row) {
+                        ChatRun(tools: [final tool]) => ChatToolLine(
                           key: key,
-                          text: item.text,
-                          open: item.open,
-                          onFold: () {
-                            widget.onTouched?.call();
-                            conversation.fold(item);
-                          },
+                          item: tool,
+                          alone: true,
+                          onTap: () => fold(tool),
                         ),
-                        ChatRole.assistant => _AssistantText(
+                        ChatRun() => ChatRunRow(
                           key: key,
-                          item: item,
+                          run: row,
+                          atWork:
+                              conversation.working &&
+                              identical(
+                                row.tools.last,
+                                conversation.items.last,
+                              ),
+                          onTap: () => fold(row),
                         ),
-                        ChatRole.tool => _ToolLine(key: key, item: item),
+                        ChatItem(role: ChatRole.user) => _UserBubble(
+                          key: key,
+                          text: row.text,
+                          open: row.open,
+                          under: under,
+                          onFold: () => fold(row),
+                        ),
+                        ChatItem(role: ChatRole.assistant) => _AssistantText(
+                          key: key,
+                          item: row,
+                          under: under,
+                        ),
+                        ChatItem(role: ChatRole.tool) => ChatToolLine(
+                          key: key,
+                          item: row,
+                          alone: false,
+                          under: under,
+                          onTap: () => fold(row),
+                        ),
                       };
                     },
                     childCount: count,
                     // Asked once a change for each row built, and answered from the newest: no walk of all of them for
                     // a reader near the end.
                     findChildIndexCallback: (key) {
-                      final at = items.lastIndexOf(
-                        (key as ObjectKey).value! as ChatItem,
+                      final at = rows.lastIndexOf(
+                        (key as ObjectKey).value! as ChatRow,
                       );
-                      return at < 0 ? null : items.length - at;
+                      return at < 0 ? null : rows.length - at;
                     },
                   ),
                 ),
@@ -359,6 +395,23 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
     );
   }
 }
+
+/// The room from the words of [row] to those of [next], or as much of it as is not in the box of [next]. It lies under
+/// the upper row: a row's top edge holds the reader's place, and may not move for what comes over it. A run has its own.
+double _roomUnder(ChatRow row, ChatRow? next) => switch (row) {
+  ChatRun() => 0,
+  ChatItem(role: ChatRole.tool) => switch (next) {
+    ChatItem(role: ChatRole.tool) => 0,
+    _ => runRowReach,
+  },
+  ChatItem(:final role) =>
+    (role == ChatRole.user ? AppSpace.s : runRowReach) +
+        switch (next) {
+          ChatRun() => -runRowReach,
+          ChatItem(role: ChatRole.assistant) => runRowReach,
+          _ => 0,
+        },
+};
 
 /// ↓, over whatever stands under the conversation, while its end is out of sight.
 class _ToEnd extends StatelessWidget {
@@ -523,20 +576,20 @@ class _UserBubble extends StatelessWidget {
     super.key,
     required this.text,
     required this.open,
+    this.under = AppSpace.s,
     required this.onFold,
   });
 
   final String text;
   final bool open;
+
+  /// The room to what comes next.
+  final double under;
   final VoidCallback onFold;
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(
-      top: AppSpace.l,
-      bottom: AppSpace.s,
-      left: 48,
-    ),
+    padding: EdgeInsets.only(top: AppSpace.l, bottom: under, left: 48),
     child: Align(
       alignment: Alignment.centerRight,
       child: DecoratedBox(
@@ -592,9 +645,12 @@ class _WaitingBubble extends StatelessWidget {
 }
 
 class _AssistantText extends StatelessWidget {
-  const _AssistantText({super.key, required this.item});
+  const _AssistantText({super.key, required this.item, required this.under});
 
   final ChatItem item;
+
+  /// The room to what comes next.
+  final double under;
 
   @override
   Widget build(BuildContext context) {
@@ -605,7 +661,7 @@ class _AssistantText extends StatelessWidget {
       height: 1.45,
     );
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: AppSpace.xs + 2),
+      padding: EdgeInsets.only(bottom: under),
       child: MarkdownBody(
         data: item.text,
         selectable: true,
@@ -656,68 +712,6 @@ MarkdownStyleSheet _markdownStyle(BuildContext context, TextStyle body) {
     tableBody: body,
     tableHead: heading,
   );
-}
-
-/// One tool the agent ran, on one line: what the agent says of it, else its name and what it was given.
-class _ToolLine extends StatelessWidget {
-  const _ToolLine({super.key, required this.item});
-
-  final ChatItem item;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = item.toolError
-        ? AppPalette.dangerFill
-        : AppPalette.textSecondary;
-    final says = item.input?.says;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
-        children: [
-          SizedBox.square(
-            dimension: 14,
-            child: item.toolDone || item.toolOver
-                ? Icon(
-                    // Its end not heard, it is not said to have gone well.
-                    !item.toolDone
-                        ? LucideIcons.dot
-                        : item.toolError
-                        ? LucideIcons.x
-                        : LucideIcons.check,
-                    size: 14,
-                    color: color,
-                  )
-                : CircularProgressIndicator(
-                    strokeWidth: 1.6,
-                    color: AppPalette.textSecondary,
-                  ),
-          ),
-          const SizedBox(width: AppSpace.s),
-          if (says == null)
-            Text(
-              item.tool ?? 'Tool',
-              style: AppType.label(
-                color: AppPalette.textPrimary,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          if (says == null && item.text.isNotEmpty)
-            const SizedBox(width: AppSpace.s),
-          if (says != null || item.text.isNotEmpty)
-            Expanded(
-              child: Text(
-                says ?? item.text,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: says == null
-                    ? AppType.monoMeta(color: color)
-                    : AppType.caption(color: color),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
 }
 
 /// "Working… 12s" while a turn runs; "Worked for 12s" once it ends. One whose beginning was not heard has no time, and

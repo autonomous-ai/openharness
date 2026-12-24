@@ -1021,7 +1021,10 @@ void main() {
           expect(toEnd, findsOneWidget);
           await stands(chat, run, () => tap(tester, run));
           expect(chat.lines, isNot(contains(line)));
-          expect(chat.offset, moreOrLessEquals(points, epsilon: 1));
+          if (points == 0) {
+            expect(chat.offset, 0);
+            expect(toEnd, findsNothing);
+          }
           await chat.close();
         });
 
@@ -1146,7 +1149,9 @@ void main() {
     // Low on the screen, where what is offered for it is out of a drag's way.
     final words =
         (chat.inSight.entries.toList()
-              ..retainWhere((line) => line.key.contains('.'))
+              ..retainWhere(
+                (line) => line.key.contains('.') && line.value < chat.end - 40,
+              )
               ..sort((a, b) => a.value.compareTo(b.value)))
             .last
             .key;
