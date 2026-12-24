@@ -75,55 +75,77 @@ void main() {
     }
   });
 
-  group('a head at the very start, with no hash to confirm it', () {
+  // Builder09 and Leader01: anybody can type a head with a real id, so only the row's own hash proves it Harness's.
+  group('only its own hash makes a row a teammate\'s', () {
     const row =
         '[m0abc124 from Builder03-c484 · Claude Code · MacbookPro · FYI]\nOn it.';
-    test('a teammate, by its form alone', () {
-      for (final answer in [null, const DeliveredAnswer()]) {
-        final teammate = teammateOf(
-          row,
-          sentHere: false,
-          firstWithId: true,
-          answer: answer,
-        )!;
-        expect(teammate.name, 'Builder03');
-        expect(teammate.about, 'Claude Code · MacbookPro');
-        expect(teammate.fyi, isTrue);
-        expect(teammate.words, 'On it.');
-      }
+    DeliveredAnswer answer({String? typed, Set<String> others = const {}}) =>
+        DeliveredAnswer(
+          named: {
+            'm0abc124': Delivered(
+              head: row.split('\n').first,
+              from: 'Builder03-c484',
+              fyi: true,
+              typed: typed,
+            ),
+          },
+          others: others,
+        );
+
+    test('its hash: a teammate\'s', () {
+      final teammate = teammateOf(
+        row,
+        sentHere: false,
+        firstWithId: true,
+        answer: answer(typed: typedHash(row)),
+      )!;
+      expect(teammate.name, 'Builder03');
+      expect(teammate.about, 'Claude Code · MacbookPro');
+      expect(teammate.fyi, isTrue);
+      expect(teammate.words, 'On it.');
     });
-    test('the person\'s when this phone sent it, a later row has its id, it went to another agent, or the computer is older', () {
-      expect(teammateOf(row, sentHere: true, firstWithId: true), isNull);
-      expect(teammateOf(row, sentHere: false, firstWithId: false), isNull);
-      expect(
-        teammateOf(
-          row,
-          sentHere: false,
-          firstWithId: true,
-          answer: const DeliveredAnswer(others: {'m0abc124'}),
-        ),
-        isNull,
-      );
-      expect(
-        teammateOf(row, sentHere: false, firstWithId: true, older: true),
-        isNull,
-      );
-    });
-    test('the person\'s when it is not exactly the form', () {
-      for (final other in [
-        'Look: [m0abc124 from Builder03 · Claude Code · MacbookPro]\nOn it.',
-        '[m0abc124 from Builder03 · Claude Code]\nOn it.',
-        '[m0abc124 from Builder03 · Claude Code · MacbookPro] and more\nOn it.',
-        '[m0abc124 from Builder03 · Claude Code · MacbookPro]',
-        '[m0abc124 from Builder03 · Claude Code · MacbookPro]\n   ',
-      ]) {
+    test('a head alone, the computer saying nothing of it: the person\'s', () {
+      for (final told in [const DeliveredAnswer(), null]) {
         expect(
-          teammateOf(other, sentHere: false, firstWithId: true),
+          teammateOf(row, sentHere: false, firstWithId: true, answer: told),
           isNull,
-          reason: other,
         );
       }
     });
+    test('a message with no hash, the hook having taken it: the person\'s', () {
+      expect(
+        teammateOf(row, sentHere: false, firstWithId: true, answer: answer()),
+        isNull,
+      );
+    });
+    test(
+      'an id the computer knows as another agent\'s says no, whatever else',
+      () {
+        expect(
+          teammateOf(
+            row,
+            sentHere: false,
+            firstWithId: true,
+            answer: answer(typed: typedHash(row), others: {'m0abc124'}),
+          ),
+          isNull,
+        );
+      },
+    );
+    test(
+      'the person\'s when this phone sent it, or a row before has its id',
+      () {
+        final told = answer(typed: typedHash(row));
+        expect(
+          teammateOf(row, sentHere: true, firstWithId: true, answer: told),
+          isNull,
+        );
+        expect(
+          teammateOf(row, sentHere: false, firstWithId: false, answer: told),
+          isNull,
+        );
+      },
+    );
   });
 
   test('reads what the computer answers, and nothing it does not', () {

@@ -9297,10 +9297,9 @@ class AppNotifier extends ChangeNotifier {
   static const _closeChildrenWait = Duration(seconds: 15);
 
   /// Which of [ids], heads in the rows of [agentId]'s chat, name messages Harness typed into it from a teammate, as its
-  /// computer [machineId] knows them (#6168): at most [deliveredIds] distinct ids an ask. Null when the computer can't
-  /// say, being older or not the owner's: every row stays the person's, as before. Any other failure knows nothing, so
-  /// only a head in Harness's own form at a row's start counts.
-  Future<DeliveredAnswer?> deliveredIn(
+  /// computer [machineId] knows them (#6168): at most [deliveredIds] distinct ids an ask. A computer that can't say
+  /// (older, not the owner's, not answering) knows nothing: every row stays the person's, as before.
+  Future<DeliveredAnswer> deliveredIn(
     String machineId,
     String agentId,
     Iterable<String> ids,
@@ -9322,9 +9321,7 @@ class AppNotifier extends ChangeNotifier {
         _ => 'error',
       };
       appLog.warn('messages', 'delivered ask: $kind');
-      return kind == 'old' || kind == 'not owner'
-          ? null
-          : const DeliveredAnswer();
+      return const DeliveredAnswer();
     }
   }
 

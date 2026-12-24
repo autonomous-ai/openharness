@@ -118,64 +118,43 @@ String typedHash(String text) {
 
 /// Whose [row] is, a user row of an agent's chat: a teammate's, or null for the person's own.
 ///
-/// - [sentHere]: this phone sent its words. The person's, first of all.
-/// - [firstWithId]: no row before it in this chat has its head's id. A later one is the person's (a message sent back).
-/// - [answer]: what the computer said of its id; null while it hasn't yet.
-/// - [older]: the computer can't say ([answer] is then null): the person's, as before.
-///
-/// The computer's hash only confirms. Where it matches, what stands above the head is Harness's own note, left out of
-/// the words. Where it doesn't, or the computer doesn't know the id, a head in exactly Harness's form at the very start
-/// decides. An id the computer knows as another agent's is the person's.
+/// Only the row's own hash proves it a teammate's: anybody can type a head with a real id. It has to equal what the
+/// computer says it typed under its head's id into this agent ([answer]); Harness's note above the head is then left out
+/// of the words. A head alone, a message the computer typed no hash for (the hook took it), an id it knows as another
+/// agent's, or no answer: the person's, as before. So is a row this phone sent ([sentHere]), and one whose head's id a row
+/// before it in this chat had (not [firstWithId]: a message sent back).
 Teammate? teammateOf(
   String row, {
   required bool sentHere,
   required bool firstWithId,
   DeliveredAnswer? answer,
-  bool older = false,
 }) {
-  if (sentHere || older || !firstWithId) return null;
-  final prompt = _prompt(row);
+  if (sentHere || !firstWithId) return null;
   final id = headIdOf(row);
-  if (id == null || (answer?.others.contains(id) ?? false)) return null;
-  final named = answer?.named[id];
-  if (named?.typed case final typed? when typed == typedHash(prompt)) {
-    final lines = prompt.split('\n');
-    final at = lines.indexOf(named!.head);
-    if (at >= 0) {
-      return _teammate(
-        named.head,
-        lines.skip(at + 1).join('\n'),
-        name: named.from,
-        fyi: named.fyi,
-      );
-    }
-  }
-  return _byForm(prompt);
+  if (id == null || answer == null || answer.others.contains(id)) return null;
+  final named = answer.named[id];
+  final prompt = _prompt(row);
+  if (named?.typed == null || named!.typed != typedHash(prompt)) return null;
+  final lines = prompt.split('\n');
+  final at = lines.indexOf(named.head);
+  if (at < 0) return null;
+  return _teammate(named, lines.skip(at + 1).join('\n'));
 }
 
-/// A head in exactly Harness's form on the first line, with words under it.
-Teammate? _byForm(String prompt) {
-  final newline = prompt.indexOf('\n');
-  if (newline < 0) return null;
-  final head = prompt.substring(0, newline);
-  final match = _head.matchAsPrefix(head);
-  if (match == null || match.end != head.length) return null;
-  final parts = match.group(2)!.split(' · ');
-  if (parts.length < 3) return null;
-  return _teammate(head, prompt.substring(newline + 1));
-}
-
-Teammate? _teammate(String head, String words, {String? name, bool? fyi}) {
+Teammate? _teammate(Delivered named, String words) {
   final shown = words.trim();
   if (shown.isEmpty) return null;
-  final parts = _head.firstMatch(head)!.group(2)!.split(' · ');
-  final rest = [...parts.skip(1)];
-  final informs = rest.isNotEmpty && rest.last == 'FYI';
-  if (informs) rest.removeLast();
+  final about = _head
+      .firstMatch(named.head)!
+      .group(2)!
+      .split(' · ')
+      .skip(1)
+      .toList();
+  if (about.isNotEmpty && about.last == 'FYI') about.removeLast();
   return Teammate(
-    name: (name ?? parts.first).replaceFirst(RegExp(r'-[0-9a-f]{4}$'), ''),
-    about: rest.join(' · '),
-    fyi: fyi ?? informs,
+    name: named.from.replaceFirst(RegExp(r'-[0-9a-f]{4}$'), ''),
+    about: about.join(' · '),
+    fyi: named.fyi,
     words: shown,
   );
 }

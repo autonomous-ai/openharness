@@ -50,10 +50,7 @@ void main() {
       };
       final ids = [for (var i = 0; i < 60; i++) 'm${'$i'.padLeft(7, '0')}'];
 
-      final answer = (await app.app.deliveredIn('m', 'lead', [
-        ...ids,
-        ...ids,
-      ]))!;
+      final answer = await app.app.deliveredIn('m', 'lead', [...ids, ...ids]);
 
       expect(conn.payloadsOf('agent_messages'), [
         {
@@ -71,43 +68,43 @@ void main() {
   test('no ids: no ask', () async {
     final app = await rig();
     final answer = await app.app.deliveredIn('m', 'lead', const []);
-    expect(answer!.named, isEmpty);
+    expect(answer.named, isEmpty);
     expect(app.conn('m').payloadsOf('agent_messages'), isEmpty);
   });
 
-  test('a computer that can\'t say gives null; any other failure an answer that knows nothing, logged', () async {
-    final app = await rig();
-    final conn = app.conn('m');
-    for (final code in [
-      'UNKNOWN_ACTION',
-      'OWNER_REQUIRED',
-      'GUEST_NOT_ALLOWED',
-    ]) {
-      conn.answers['agent_messages'] = (_) => throw refusal(code);
-      expect(
-        await app.app.deliveredIn('m', 'lead', ['m0000001']),
-        isNull,
-        reason: code,
-      );
-    }
-    conn.answers['agent_messages'] = (_) =>
-        throw const WsRequestTimeout('agent_messages');
-    final unknown = (await app.app.deliveredIn('m', 'lead', ['m0000001']))!;
-    expect(unknown.named, isEmpty);
-    expect(unknown.others, isEmpty);
-    conn.answers['agent_messages'] = (_) => {'messages': 'not a list'};
-    expect(
-      (await app.app.deliveredIn('m', 'lead', ['m0000001']))!.named,
-      isEmpty,
-    );
-    expect(log.lines, [
-      'warn messages delivered ask: old',
-      'warn messages delivered ask: not owner',
-      'warn messages delivered ask: not owner',
-      'warn messages delivered ask: timeout',
-      'warn messages delivered ask: error',
-    ]);
-  });
+  test(
+    'a computer that can\'t say knows nothing, logged by how it failed',
+    () async {
+      final app = await rig();
+      final conn = app.conn('m');
+      Future<void> knowsNothing() async {
+        final answer = await app.app.deliveredIn('m', 'lead', ['m0000001']);
+        expect(answer.named, isEmpty);
+        expect(answer.others, isEmpty);
+      }
+
+      for (final code in [
+        'UNKNOWN_ACTION',
+        'OWNER_REQUIRED',
+        'GUEST_NOT_ALLOWED',
+      ]) {
+        conn.answers['agent_messages'] = (_) => throw refusal(code);
+        await knowsNothing();
+      }
+      conn.answers['agent_messages'] = (_) =>
+          throw const WsRequestTimeout('agent_messages');
+      await knowsNothing();
+      conn.answers['agent_messages'] = (_) => {'messages': 'not a list'};
+      await knowsNothing();
+      expect(log.lines, [
+        'warn messages delivered ask: old',
+        'warn messages delivered ask: not owner',
+        'warn messages delivered ask: not owner',
+        'warn messages delivered ask: timeout',
+        'warn messages delivered ask: error',
+      ]);
+    },
+  );
 }
 
 /// The `messages` lines only: the app's start logs its own.
