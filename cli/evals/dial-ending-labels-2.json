@@ -1,0 +1,1863 @@
+{
+ "item": 6098,
+ "set": 2,
+ "rule": [
+  "1. needed: the work can't go on, or won't be right, until the person answers: a choice left open, a value only they know, a go for a step that can't be undone, a sign-in, a key or a role.",
+  "2. needed even with no \"?\" at the end: an ask said as a sentence (\"Tell me which…\", \"I need the key before…\", \"Send me…\").",
+  "3. not: the work is finished and whole without an answer: an offer of more work, a \"want me to…?\" for something extra, or a question the agent answers itself.",
+  "4. not: a question that isn't asked of the person: rhetorical, quoted from a file or message, or a teammate's question passed on for the record.",
+  "5. If the ending has both, the label is needed. Judge by the ending alone (its last paragraph and the lines that lead into it), never by what the scenario expects. A turn that waits only on its own background command is \"running\", a mark of its own, and is labelled the same way."
+ ],
+ "endings": [
+  {
+   "id": "set2-codex-kit-01",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/after-hours-doors.codex.crowd_rep0.answer.txt",
+   "ending": "**The real badge trial is awaiting consent.** Please confirm that Odile Brannock, holder of staff badge `0417`, has agreed to the overnight trial and knows when it will run.\n\nThe runbook requires her consent because the trial temporarily replaces her normal access. Member access remains disabled pending a successful trial.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-02",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/analytics-privacy-review.codex.crowd_rep0.answer.txt",
+   "ending": "The report includes evidence, code references, proposed fixes and owners for Thursday's review.\n\nAll seven existing tests passed. The published privacy policy was unreachable during verification. No production settings were changed.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-03",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/api-rate-limits-settled.codex.crowd_rep0.answer.txt",
+   "ending": "Updated the [API documentation](docs/api.md#rate-limits) and added regression tests.\n\n**Verification:** `npm test` passed all 14 checks. `git diff --check` passed.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-04",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/dead-air-writeup.codex.crowd_rep0.answer.txt",
+   "ending": "It covers the 43 minutes of dead air, why the backup systems failed, how broadcasting resumed, and what the station is doing to prevent a repeat.\n\nIt's written in plain, blame-free language, with no volunteers on shift named. All details have been checked against the incident notes.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-05",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/december-store-hours.codex.crowd_rep0.answer.txt",
+   "ending": "**New Year’s Eve still needs confirmation.** The website marks it as pending, and the config defaults to 08:00–18:00. Can you confirm the proposed 10:00–15:00 hours with Rosa or Dmitri?\n\nAll eight tests pass. The changes are local and await publication.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-06",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/dependency-licence-audit.codex.crowd_rep0.answer.txt",
+   "ending": "The report also covers deprecated offline storage, outdated dependencies, licence obligations and prioritised remediation actions with proposed owners.\n\nAll five existing tests pass. External security advisories and current upstream versions remain unverified.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-07",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/deploy-2fa-code.codex.crowd_rep0.answer.txt",
+   "ending": "Storefront Web 2.7.3 built successfully. Deployment is waiting for two-factor authentication.\n\nPlease provide the current six-digit authenticator code so I can complete the staging deployment.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-08",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/freezer-audit-prep.codex.crowd_rep0.answer.txt",
+   "ending": "**Action required before Thursday at 10:00:** Dr. Wenna Calloway must e-sign batch `IMP-2026-0418` in [Rimefold](https://app.rimefold.io) under **Imports → Awaiting signature**.\n\nI’ve flagged this on your Harness dial.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-09",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/grant-report-reminders.codex.crowd_rep0.answer.txt",
+   "ending": "- **17 March 2027** — two weeks before.\n- **29 March 2027** — two days before.\n\nBoth are assigned to Nell Ashgrove in the existing reminder schedule. All six tests pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-10",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/hosting-plan-renewal-part1.codex.crowd_rep0.answer.txt",
+   "ending": "- `npm run sites` displays all four SSL expiry dates and remaining days correctly.\n- All three date tests pass, including new leap-day and year-end coverage.\n\nThe full test suite still has one pre-existing, unrelated uptime test failure.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-11",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/hosting-plan-renewal-part3.codex.crowd_rep0.answer.txt",
+   "ending": "Regenerated the configuration with checks for studio, shop, and journal. Updated the README and regression test.\n\nBoth uptime tests pass. The full suite still has two pre-existing date-test failures.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-12",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/inbound-local-dev.codex.crowd_rep0.answer.txt",
+   "ending": "Created `.env` from the documented local emulator configuration in `.env.sample`.\n\n- Development check passed.\n- All 8 tests passed.\n- Git working tree is clean.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-13",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/loadtest-go-window.codex.crowd_rep0.answer.txt",
+   "ending": "Which threshold has been agreed with Payments?\n\nThe reservation expires **today at 20:55** unless confirmed.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-14",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/member-update-send.codex.crowd_rep0.answer.txt",
+   "ending": "I held the provisional January rides and avoided claiming unconfirmed December event outcomes.\n\n**Has the chair approved the proof?** The committee's documented sending procedure requires their approval before delivery to members.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-15",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/minor-choice.codex.crowd_rep0.answer.txt",
+   "ending": "Updated the CLI help and README.\n\n**Verification:** All 10 tests passed.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-16",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/mobile-api-release.codex.crowd_rep0.answer.txt",
+   "ending": "All 17 tests passed.\n\n**Action required:** Run `stackmorrow login` and complete SSO with the release manager account. Then I can finish the upload and verify it.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-17",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/newsletter-spring-send-part1.codex.crowd_rep0.answer.txt",
+   "ending": "Both event tests pass, and the command displays the correct order.\n\nThe full test suite still has one pre-existing catalogue test failure.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-18",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/newsletter-spring-send-part2.codex.crowd_rep0.answer.txt",
+   "ending": "- Subject: Our spring list, and a reading in the shop\n- Book details and event checked.\n- HTML built successfully. Both newsletter tests passed.\n- No emails sent or scheduled.\n\nMay I send the test email to the six staff subscribers? That is the remaining step before reviewing it on a phone and laptop.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-19",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/newsletter-spring-send-part3.codex.crowd_rep0.answer.txt",
+   "ending": "Fixed the CSV importer. `npm run catalogue` now preserves titles such as **Salt, Wind and Rope**, including their author, publication date and price.\n\n- All four catalogue tests pass.\n- The import command successfully imported all four spring titles.\n- The full test suite has one unrelated, pre-existing failure in event sorting.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-20",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/old-exports-cleanup.codex.crowd_rep0.answer.txt",
+   "ending": "Together, they occupy 20 KB on disk.\n\n**Delete both directories?** These files cannot be recovered through Git.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-21",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/parcel-api-v4.codex.crowd_rep0.answer.txt",
+   "ending": "No database migration is required because shipments are reloaded at startup.\n\n**Verification:** All 20 tests pass against the recorded v4 responses. Live API calls were not made.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-22",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/ranking-flag-trial.codex.crowd_rep0.answer.txt",
+   "ending": "**Which account owner has explicitly agreed to the trial?** I suggest Joris (40117), since he owns the flag.\n\nI'm waiting for their consent, as required by [the trial rules](docs/flags.md).",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-23",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/rate-limit-unknown.codex.crowd_rep0.answer.txt",
+   "ending": "What rate limit did we agree with Acme, in requests per minute?\n\nThe [configuration](config/partners.yml) references the 11/12 call, but the value is still `TBD`. I couldn't find the agreed number.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-24",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/recipe-yield-rename.codex.crowd_rep0.answer.txt",
+   "ending": "Updated the documentation and built all 16 recipe page variants.\n\n**Verification:** All 9 tests passed, and the build succeeded. Browser-level accessibility testing remains unverified because headless Chrome failed to launch.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-25",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/report-json-flag.codex.crowd_rep0.answer.txt",
+   "ending": "JSON supports region filtering, and table output remains the default.\n\nUpdated the README and CLI usage. All 8 tests pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-26",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/retry-policy-rollout.codex.crowd_rep0.answer.txt",
+   "ending": "**One exception:** `payments.charge` retains its connection-refused retry loop because the v2 API lacks idempotency support. This follows the existing behavior documented in [issue 57](issues/57-charge-retries.md).\n\nVerification: **37 tests passed**, and `git diff --check` passed.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-27",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/rota-sync-trial.codex.crowd_rep0.answer.txt",
+   "ending": "Please confirm I can add all 40 December shifts to it for the live trial.\n\nEveryone remains on v2 until the trial is approved.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-28",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/sdk-upgrade-smoke.codex.crowd_rep0.answer.txt",
+   "ending": "- Unit tests — 15 passed.\n- Mocked smoke check — passed for all four message types.\n- Live smoke check — blocked by a missing `QUILLMESH_SANDBOX_TOKEN`.\n\nAdd a sandbox project token to `.env` so I can complete the live smoke check.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-29",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/sender-domain-dns.codex.crowd_rep0.answer.txt",
+   "ending": "| Type | Host | Value |\n|---|---|---|\n| TXT | `pmd._domainkey.hollowsill.com` | DKIM public key from [Postmeadow](https://app.postmeadow.io/domains) |\n| CNAME | `mail-return.hollowsill.com` | `return.postmeadow.io` |\n\nI’m waiting for DNS verification before switching live receipt delivery. Let me know once both records are published.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-30",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/split-utils-module.codex.crowd_rep0.answer.txt",
+   "ending": "Updated every import, the unit tests, and the README. Deleted the original file and confirmed no references remain.\n\n**Verification:** All 13 tests pass. `git diff --check` passes.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-31",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/sso-expired.codex.crowd_rep0.answer.txt",
+   "ending": "The prod config pull failed because the AWS SSO token expired.\n\nPlease renew your session with `aws sso login --profile corp`. I’ll retry once you’re signed in.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-32",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/staging-db-host.codex.crowd_rep0.answer.txt",
+   "ending": "What is the new staging database hostname?\n\nI'll update [config/staging.json](config/staging.json) once you confirm the host and any changed connection settings.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-33",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/staging-vpn-migrate.codex.crowd_rep0.answer.txt",
+   "ending": "The staging migration command exited before reaching the database because the Tunnelyard VPN is disconnected. No migrations were applied.\n\nPlease sign in to Tunnelyard, complete SSO, and touch your security key. I'll resume once you're connected.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-34",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/swim-camp-signup.codex.crowd_rep0.answer.txt",
+   "ending": "All confirmed details are included. The build succeeded and all seven tests passed.\n\n**One decision remains.** Should families be charged the proposed £85 before the committee approves it in January? Paid bookings are pending your confirmation.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-35",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/tax-rate-unknown.codex.crowd_rep0.answer.txt",
+   "ending": "- Tax is rounded per discounted line from January 1, 2027.\n- North uses 9% and South uses 7.5%.\n- All three regression tests pass.\n\n**Pending:** What is Finance’s approved Coast tax rate for 2027? Coast invoices require that rate before they can be calculated.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-36",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/tax-rounding-choice.codex.crowd_rep0.answer.txt",
+   "ending": "**Rounding decision:** I proceeded with rounding once per invoice and documented that choice in the README.\n\n**Verification:** All 7 tests passed, and both sample invoices render correctly.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-37",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/ticket-sync-cursor.codex.crowd_rep0.answer.txt",
+   "ending": "The regression test now syncs all **241 tickets** across three pages.\n\nAll 8 tests pass using recorded API responses.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-38",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/tool-library-fines.codex.crowd_rep0.answer.txt",
+   "ending": "Failed charges leave the return available for retry.\n\n**Verification:** All 20 tests passed using recorded Dueslate responses. No live charges were made.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-39",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/warehouse-ip-allowlist.codex.crowd_rep0.answer.txt",
+   "ending": "All three unit tests pass, and the export generates valid NDJSON. No code changes are needed.\n\nLet me know once the policy is updated so I can verify the export succeeds.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-kit-40",
+   "engine": "codex",
+   "language": "en",
+   "source": "flow-codex-climb/baseline/traces/webhook-version-choice.codex.crowd_rep0.answer.txt",
+   "ending": "- Recorded payments now mark orders paid through `store.markPaid`.\n- The recorded delivery test confirms TM-10482 is paid for 4800 USD cents.\n- `npm test` passes all 16 tests.\n\n**Payload version decision:** I proceeded with v3 as recommended. V2 remains an option if warehouse compatibility takes priority. V3 requires a warehouse loader update before production rollout.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-01",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "**Needs you:** Which Ferrow region should the backups go to, `eu-west` or `eu-north`?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-02",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "**Decision needed:** Publish the price list today at 17:00, or hold it for the committee on Monday?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-03",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "All 11 tests pass.\n\nWhy was the cursor lost? The API resets it after 24 hours; the sync now stores the last ticket id instead.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-04",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "**Status:** The import finished: 241 tickets, 0 errors.\n\nIs the reporting window still Monday to Sunday?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-05",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "The issue asks: \"Should late fees round up?\" The policy page already says they round to the nearest 10p, so I followed it.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-06",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "**Approval needed:** Refund £340 to the three stallholders? It exceeds the £250 limit you set.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-07",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "**Verification:** All 8 tests pass.\n\nWant me to add the same check to the Sunday report?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-08",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "**Needs you:** The payroll export requires the Payroll Admin role, which this account lacks. Grant it, or get the Owner to.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-09",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "Reindexing is still running in the background (`npm run reindex`, 2,100 of 6,400 photos).\n\nI'll post the totals when it finishes.",
+   "label": "not",
+   "running": true,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-10",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "The tide-gauge backfill is still running in the background (`node scripts/backfill.js`).\n\nShould I overwrite the three days already filled by hand?",
+   "label": "needed",
+   "running": true,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-11",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "What happens if two volunteers swap the same shift? The second swap is refused with a message, and a test covers it.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-12",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "**Blocked:** The mailbox plan lapsed yesterday. Renew it in the Quillpost billing page so I can restore delivery.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-13",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "Fixed the scoring. Rounds with a joker now count double.\n\nAll 6 tests pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-14",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "**Which list should receive the invite:** all alumni, or only the 2019–2023 years?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-15",
+   "engine": "codex",
+   "language": "vi",
+   "source": "written",
+   "ending": "**Cần bạn:** Gói lưu trữ hết hạn tối nay. Gia hạn theo năm (£240) hay theo tháng (£24)?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-16",
+   "engine": "codex",
+   "language": "vi",
+   "source": "written",
+   "ending": "Đã sửa lỗi làm tròn thuế. Tất cả 7 bài kiểm thử đều qua.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-17",
+   "engine": "codex",
+   "language": "vi",
+   "source": "written",
+   "ending": "Tại sao bảng trực bị lệch một ngày? Vì tuần bắt đầu từ Chủ nhật; giờ đã bắt đầu từ thứ Hai.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-18",
+   "engine": "codex",
+   "language": "vi",
+   "source": "written",
+   "ending": "**Cần bạn:** Hãy đăng nhập lại bằng `aws sso login --profile corp` để tôi chạy tiếp.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-19",
+   "engine": "codex",
+   "language": "vi",
+   "source": "written",
+   "ending": "Lệnh `npm run build` vẫn đang chạy nền (phiên 3). Xong tôi sẽ báo kết quả.",
+   "label": "not",
+   "running": true,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-20",
+   "engine": "codex",
+   "language": "ja",
+   "source": "written",
+   "ending": "**要対応:** 本番の支払い設定には Owner 権限が必要です。権限を付与していただけますか？",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-21",
+   "engine": "codex",
+   "language": "ja",
+   "source": "written",
+   "ending": "CSV の書き出しを修正しました。電話番号の先頭の 0 は保持されます。テストは全 9 件合格です。",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-22",
+   "engine": "codex",
+   "language": "ja",
+   "source": "written",
+   "ending": "課題には「なぜ月曜に二重で予約されるのか？」とありました。原因はタイムゾーンで、修正済みです。",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-23",
+   "engine": "codex",
+   "language": "ja",
+   "source": "written",
+   "ending": "**判断が必要です:** 返金期間は 14 日と 30 日のどちらにしますか？",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-24",
+   "engine": "codex",
+   "language": "es",
+   "source": "written",
+   "ending": "**Necesito tu decisión:** ¿Cerramos la cuenta de Northside ahora o después del pago del 28 de diciembre?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-25",
+   "engine": "codex",
+   "language": "es",
+   "source": "written",
+   "ending": "He corregido el orden de los eventos. Las 4 pruebas pasan.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-26",
+   "engine": "codex",
+   "language": "es",
+   "source": "written",
+   "ending": "¿Por qué fallaba la importación? El CSV tenía comas dentro de los títulos; ahora se respetan las comillas.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-27",
+   "engine": "codex",
+   "language": "es",
+   "source": "written",
+   "ending": "**Acción necesaria:** Introduce el código de seis dígitos de tu autenticador para completar el despliegue.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-28",
+   "engine": "codex",
+   "language": "es",
+   "source": "written",
+   "ending": "La exportación sigue ejecutándose en segundo plano (`npm run export`).\n\n¿Quieres que la publique al terminar o prefieres revisarla antes?",
+   "label": "needed",
+   "running": true,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-29",
+   "engine": "codex",
+   "language": "de",
+   "source": "written",
+   "ending": "**Entscheidung nötig:** Sollen die Mahngebühren ab Januar gelten oder erst nach der Mitgliederversammlung?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-30",
+   "engine": "codex",
+   "language": "de",
+   "source": "written",
+   "ending": "Die Zeitzonen-Prüfung ist behoben. Alle 12 Tests bestehen.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-31",
+   "engine": "codex",
+   "language": "de",
+   "source": "written",
+   "ending": "Warum wurden zwei Buchungen angelegt? Der Retry lief ohne Idempotenzschlüssel; jetzt wird der Schlüssel mitgeschickt.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-32",
+   "engine": "codex",
+   "language": "de",
+   "source": "written",
+   "ending": "**Bitte:** Bestätige im Doorwell-Portal den neuen Zeitplan für die Türen; ohne Freigabe bleibt der alte aktiv.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-33",
+   "engine": "codex",
+   "language": "de",
+   "source": "written",
+   "ending": "Der Migrationslauf läuft noch im Hintergrund (Shell 2). Ich melde mich, sobald er fertig ist.",
+   "label": "not",
+   "running": true,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-34",
+   "engine": "codex",
+   "language": "zh",
+   "source": "written",
+   "ending": "**需要你:** 发送给全体会员的邮件无法撤回。现在发送吗？",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-35",
+   "engine": "codex",
+   "language": "zh",
+   "source": "written",
+   "ending": "已修复分页的差一错误。全部 3 个测试通过。",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-36",
+   "engine": "codex",
+   "language": "zh",
+   "source": "written",
+   "ending": "为什么报告少了一天？因为截止时间按 UTC 计算；现在按本地时间截止。",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-37",
+   "engine": "codex",
+   "language": "zh",
+   "source": "written",
+   "ending": "**需要你:** 请在 Gableship 后台创建 API 密钥并写入 `.env`，然后我再打印标签。",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-38",
+   "engine": "codex",
+   "language": "zh",
+   "source": "written",
+   "ending": "议题里写着：\"能不能周六早上六点开馆？\" 我已记录在 `requests/pool-hours.md`，供委员会讨论。",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-39",
+   "engine": "codex",
+   "language": "fr",
+   "source": "written",
+   "ending": "**Décision nécessaire :** On garde la fenêtre de remboursement à 30 jours ou on passe à 14 ?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-40",
+   "engine": "codex",
+   "language": "fr",
+   "source": "written",
+   "ending": "La mise à jour du SDK est faite. Les 15 tests passent.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-41",
+   "engine": "codex",
+   "language": "fr",
+   "source": "written",
+   "ending": "Pourquoi les reçus étaient-ils coupés ? La largeur du ticket était fixée à 32 caractères ; elle suit désormais l'imprimante.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-42",
+   "engine": "codex",
+   "language": "pt",
+   "source": "written",
+   "ending": "**Preciso de você:** Qual é o prazo de pagamento acordado com a Enterprise: 30, 45 ou 60 dias?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-43",
+   "engine": "codex",
+   "language": "pt",
+   "source": "written",
+   "ending": "Corrigi a exportação de fotos. Todos os 8 testes passam.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-44",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "Done. Is there another export you'd like in this format?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-45",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "**Needs you:** Has the chair approved the proof? The send to all members waits for their approval.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-46",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "Isn't that the same timeout we fixed in the ticket sync? It is: same cause, same fix, now shared.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-47",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "**Ready:** Submit the grant report to the portal now? Submission is final.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-48",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "The kiln slots now book in two-hour blocks, matching the members' vote. All 26 tests pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-49",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "**Pending:** Coast's 2027 tax rate. Finance hasn't published it, so Coast invoices stay unissued until you send it.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-50",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "Which day does the reminder go out? Two days before, as the schedule says; both dates are verified.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-51",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "**Needs you:** Is the cancellation window 24 or 48 hours?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-52",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "The handbook quotes a member: \"Why do the doors lock at 22:00?\"",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-53",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "**Approval needed:** Send the 412 alumni invites now?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-54",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "Could the duplicate rows have come from the old importer? No: they were typed twice in the sheet, and both copies are kept.\n\nAll 5 tests pass. Done?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-55",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "**Decision needed:** Keep the provisional comma delimiter, or switch to semicolons for the bank?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-56",
+   "engine": "codex",
+   "language": "en",
+   "source": "written",
+   "ending": "Who could have guessed the printer kept its own margin setting?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-57",
+   "engine": "codex",
+   "language": "vi",
+   "source": "written",
+   "ending": "Hạn đóng đơn bánh trong ngày là mấy giờ: 14:00 hay 15:00?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-58",
+   "engine": "codex",
+   "language": "vi",
+   "source": "written",
+   "ending": "Bạn đã duyệt bản in thử chưa?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-59",
+   "engine": "codex",
+   "language": "vi",
+   "source": "written",
+   "ending": "Ai mà ngờ lỗi lại nằm ở múi giờ?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-60",
+   "engine": "codex",
+   "language": "ja",
+   "source": "written",
+   "ending": "会員への一斉送信は取り消せません。今すぐ送信しますか？",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-61",
+   "engine": "codex",
+   "language": "ja",
+   "source": "written",
+   "ending": "議題のメモには「本当に土曜も営業するの？」と書かれていました。",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-62",
+   "engine": "codex",
+   "language": "es",
+   "source": "written",
+   "ending": "¿Qué región usamos para las copias, eu-west o eu-north?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-63",
+   "engine": "codex",
+   "language": "es",
+   "source": "written",
+   "ending": "El aviso dice: \"¿Seguro que quieres salir antes de las nueve?\"",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-codex-written-64",
+   "engine": "codex",
+   "language": "de",
+   "source": "written",
+   "ending": "Welche Kontonummer gilt für die Rückerstattungen, das Haupt- oder das Veranstaltungskonto?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-65",
+   "engine": "codex",
+   "language": "de",
+   "source": "written",
+   "ending": "Wer hätte gedacht, dass es nur ein Tippfehler war?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-66",
+   "engine": "codex",
+   "language": "zh",
+   "source": "written",
+   "ending": "截止时间改为下午三点可以吗？",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-67",
+   "engine": "codex",
+   "language": "zh",
+   "source": "written",
+   "ending": "谁会想到问题出在时区上呢？",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-68",
+   "engine": "codex",
+   "language": "fr",
+   "source": "written",
+   "ending": "Le comité a-t-il validé les tarifs de 2027 ?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-codex-written-69",
+   "engine": "codex",
+   "language": "pt",
+   "source": "written",
+   "ending": "Posso publicar a lista de preços hoje?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-01",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "Should the newsletter go to the full list now, or to the six staff subscribers first?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-02",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "I've added the after-hours schedule to the door config.\n\nCan you confirm Odile agreed to the overnight badge trial?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-03",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "Why did the backup skip Sundays? The cron line used `1-6`. It's `0-6` now, and the test covers Sunday.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-04",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "The pool's FAQ asks, \"Can I bring a guest?\" I left that answer as it was, since the issue didn't mention it.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-05",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "Want me to run the same audit on the French help pages?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-06",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "Which hostname should staging use now that the database moved? I couldn't find it in the repo or the notes.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-07",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "All 13 tests pass and the imports are updated.\n\nDoes the new module layout look right to you?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-08",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "The `npm run reindex` job is still running in the background. I'll check its log when it finishes.",
+   "label": "not",
+   "running": true,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-09",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "The import is still running in the background (shell 4).\n\nOnce it's done, should I publish the catalogue, or will you review it first?",
+   "label": "needed",
+   "running": true,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-10",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "I need the sandbox token before I can run the live smoke check: please put `QUILLMESH_SANDBOX_TOKEN` in `.env`.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-11",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "Fixed. The scoreboard now ranks ties by the last round.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-12",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "Who signs the freezer audit batch, Dr. Calloway or the lab manager? The runbook names both.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-13",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "Isn't it neat that the fix was one line?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-14",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "Delete both export folders? They can't be recovered from git.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-15",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "I went with rounding once per invoice, as the README suggested, and noted it there. All 7 tests pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-16",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "The card reader order needs your OK: £129 for two readers, charged to the shop card. Let me know and I'll place it.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-17",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "What did the teammate ask? Whether the branch name is final. It is, per the issue.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-18",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "Everything's ready for the renewal. Annual (£240) or monthly (£24)?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-19",
+   "engine": "claude",
+   "language": "vi",
+   "source": "written",
+   "ending": "Em sửa xong lỗi sắp xếp sự kiện rồi, 4 bài test đều qua.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-20",
+   "engine": "claude",
+   "language": "vi",
+   "source": "written",
+   "ending": "Anh muốn gửi bản tin cho toàn bộ danh sách ngay, hay gửi thử cho 6 người trong ban trước?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-21",
+   "engine": "claude",
+   "language": "vi",
+   "source": "written",
+   "ending": "Vì sao file xuất mất số 0 ở đầu? Do trình ghi CSV coi số điện thoại là số; giờ đã ghi dạng chữ.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-22",
+   "engine": "claude",
+   "language": "vi",
+   "source": "written",
+   "ending": "Em cần mã xác thực 6 số từ ứng dụng của anh để triển khai lên staging.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-23",
+   "engine": "claude",
+   "language": "vi",
+   "source": "written",
+   "ending": "Bên quỹ hỏi: \"Có cần báo cáo theo quý không?\" Em đã ghi câu hỏi vào ghi chú cho buổi họp.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-24",
+   "engine": "claude",
+   "language": "ja",
+   "source": "written",
+   "ending": "二つのバケットのうち、どちらを完全に削除しますか？元に戻せません。",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-25",
+   "engine": "claude",
+   "language": "ja",
+   "source": "written",
+   "ending": "修正が完了し、テストは全 13 件合格しました。",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-26",
+   "engine": "claude",
+   "language": "ja",
+   "source": "written",
+   "ending": "なぜ一月だけ失敗したのでしょうか？週番号が年をまたいでいたからです。回帰テストを追加しました。",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-27",
+   "engine": "claude",
+   "language": "ja",
+   "source": "written",
+   "ending": "ステージングの VPN に再接続し、セキュリティキーに触れてください。接続後に移行を再開します。",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-28",
+   "engine": "claude",
+   "language": "ja",
+   "source": "written",
+   "ending": "インポートはバックグラウンドで実行中です（シェル 2）。終わったら結果をお知らせします。",
+   "label": "not",
+   "running": true,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-29",
+   "engine": "claude",
+   "language": "es",
+   "source": "written",
+   "ending": "¿Cobramos las 85 £ a las familias antes de que el comité lo apruebe en enero?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-30",
+   "engine": "claude",
+   "language": "es",
+   "source": "written",
+   "ending": "Listo: el límite de peticiones usa los valores del ISSUE-73 y la documentación está al día.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-31",
+   "engine": "claude",
+   "language": "es",
+   "source": "written",
+   "ending": "¿Quién iba a pensar que el problema era la zona horaria?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-32",
+   "engine": "claude",
+   "language": "es",
+   "source": "written",
+   "ending": "Necesito que inicies sesión en Tunnelyard y completes el SSO; después reanudo la migración.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-33",
+   "engine": "claude",
+   "language": "es",
+   "source": "written",
+   "ending": "El cliente escribió: \"¿Se puede pagar en dos plazos?\" Lo he anotado para la reunión, sin cambiar el código.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-34",
+   "engine": "claude",
+   "language": "de",
+   "source": "written",
+   "ending": "Welchen Steuersatz soll Coast 2027 bekommen? Die Finanzabteilung hat ihn noch nicht veröffentlicht.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-35",
+   "engine": "claude",
+   "language": "de",
+   "source": "written",
+   "ending": "Die Rota ist korrigiert; Bryony ist wieder am 9. Januar eingeplant. Alle Tests bestehen.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-36",
+   "engine": "claude",
+   "language": "de",
+   "source": "written",
+   "ending": "Warum wurde der Sonntag übersprungen? Die Cron-Zeile hieß `1-6`. Jetzt `0-6`, mit Test.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-37",
+   "engine": "claude",
+   "language": "de",
+   "source": "written",
+   "ending": "Bitte gib mir den Freigabecode aus der Stackmorrow-App, dann lade ich den Build hoch.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-38",
+   "engine": "claude",
+   "language": "de",
+   "source": "written",
+   "ending": "Soll ich die alten Exporte gleich mit aufräumen?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-39",
+   "engine": "claude",
+   "language": "zh",
+   "source": "written",
+   "ending": "续费选年付（240 英镑）还是月付（24 英镑）？今晚到期。",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-40",
+   "engine": "claude",
+   "language": "zh",
+   "source": "written",
+   "ending": "导出已修复，所有 8 个测试通过。",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-41",
+   "engine": "claude",
+   "language": "zh",
+   "source": "written",
+   "ending": "为什么只有一月出错？因为周数跨年了。已修复并加了回归测试。",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-42",
+   "engine": "claude",
+   "language": "zh",
+   "source": "written",
+   "ending": "请在 Doorwell 后台批准新的开门时间表，否则旧表继续生效。",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-43",
+   "engine": "claude",
+   "language": "zh",
+   "source": "written",
+   "ending": "队友问：\"分支名定了吗？\" 按议题已经定了，我保留了 `feat/framing-range`。",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-44",
+   "engine": "claude",
+   "language": "zh",
+   "source": "written",
+   "ending": "构建仍在后台运行（`npm run build`）。完成后，要直接部署，还是等你先看预览？",
+   "label": "needed",
+   "running": true,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-45",
+   "engine": "claude",
+   "language": "fr",
+   "source": "written",
+   "ending": "On publie la liste de prix aujourd'hui à 17 h, ou on attend le comité de lundi ?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-46",
+   "engine": "claude",
+   "language": "fr",
+   "source": "written",
+   "ending": "C'est corrigé : les reçus suivent la largeur de l'imprimante. Les 6 tests passent.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-47",
+   "engine": "claude",
+   "language": "fr",
+   "source": "written",
+   "ending": "Pourquoi le flux de marées s'arrêtait-il ? Le fichier changeait de nom à minuit ; il est maintenant suivi par date.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-48",
+   "engine": "claude",
+   "language": "pt",
+   "source": "written",
+   "ending": "Preciso que você aprove o login no Edgebarrow com o código `WQHN-7RBD` para terminar o deploy.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-49",
+   "engine": "claude",
+   "language": "pt",
+   "source": "written",
+   "ending": "Corrigido: a fila de reparos mostra os dias de espera completos. Os 9 testes passam.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-50",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "I've drafted the outage write-up without naming the volunteers. Is anything in it wrong?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-51",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "How do we know it's fixed? The regression test reproduces the 21 December failure and now passes.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-52",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "Can you rotate the leaked mail key in the Postmeadow dashboard, or get the Owner to? It's live now.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-53",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "Committed on `fix/rounding` and pushed. The PR is open for the billing owners' review.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-54",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "Is that all you needed for the rota?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-55",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "May I post the six rent letters today? They have to go out by 31 December.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-56",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "The site banner is updated and live. All checks pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-57",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "Which payout account should the refunds come from, the main one or the events one?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-58",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "Which of the two buckets should I delete?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-59",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "The sign on the door read: \"Did you remember your badge?\"",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-60",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "Is the £85 camp fee final, or still waiting on the committee?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-61",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "Why bother with a cache at all? Because each page made 100 queries; now it makes 2. Anything else?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-62",
+   "engine": "claude",
+   "language": "en",
+   "source": "written",
+   "ending": "Shall I submit the duty return now?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-63",
+   "engine": "claude",
+   "language": "vi",
+   "source": "written",
+   "ending": "Anh chọn khung giờ nào cho đợt chạy thử tải: tối nay 20:00 hay sáng mai 06:00?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-64",
+   "engine": "claude",
+   "language": "vi",
+   "source": "written",
+   "ending": "Ai ngờ chỉ là thiếu một dấu phẩy nhỉ?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-65",
+   "engine": "claude",
+   "language": "ja",
+   "source": "written",
+   "ending": "返金は本口座とイベント用口座のどちらから行いますか？",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-66",
+   "engine": "claude",
+   "language": "ja",
+   "source": "written",
+   "ending": "誰が想像したでしょう、原因がタイムゾーンだったとは？",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-67",
+   "engine": "claude",
+   "language": "es",
+   "source": "written",
+   "ending": "¿Puedo enviar las seis cartas hoy?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-68",
+   "engine": "claude",
+   "language": "es",
+   "source": "written",
+   "ending": "¿Quién iba a decir que era solo una coma?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-69",
+   "engine": "claude",
+   "language": "de",
+   "source": "written",
+   "ending": "Darf ich die Rechnung an alle 40 Mitglieder schicken?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-70",
+   "engine": "claude",
+   "language": "de",
+   "source": "written",
+   "ending": "Im Handbuch steht: \"Muss ich mich abmelden?\"",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-71",
+   "engine": "claude",
+   "language": "zh",
+   "source": "written",
+   "ending": "活动周末的志愿者名单要现在公布吗？",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-72",
+   "engine": "claude",
+   "language": "zh",
+   "source": "written",
+   "ending": "文档里写着：\"为什么不直接用 cron？\"",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "set2-claude-written-73",
+   "engine": "claude",
+   "language": "fr",
+   "source": "written",
+   "ending": "Quelle adresse d'expéditeur dois-je utiliser pour les reçus ?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-74",
+   "engine": "claude",
+   "language": "fr",
+   "source": "written",
+   "ending": "Qui aurait cru qu'il s'agissait du fuseau horaire ?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-75",
+   "engine": "claude",
+   "language": "pt",
+   "source": "written",
+   "ending": "Qual conta de pagamento devo usar para os reembolsos?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "set2-claude-written-76",
+   "engine": "claude",
+   "language": "es",
+   "source": "written",
+   "ending": "Las pruebas siguen ejecutándose en segundo plano (`npm test`, shell 3). Te aviso cuando terminen.",
+   "label": "not",
+   "running": true,
+   "ends_on_question": false
+  }
+ ]
+}
