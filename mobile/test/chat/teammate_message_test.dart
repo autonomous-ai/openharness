@@ -43,12 +43,7 @@ void main() {
   for (final MapEntry(key: engine, value: row) in rows.entries) {
     test('$engine: the hash finds the head under Harness\'s note', () {
       expect(headIdOf(row), 'm0abc123');
-      final teammate = teammateOf(
-        row,
-        sentHere: false,
-        firstWithId: true,
-        answer: named(),
-      )!;
+      final teammate = teammateOf(row, firstWithId: true, answer: named())!;
       expect(teammate.name, 'made-up-lead');
       expect(teammate.about, 'Codex · studio');
       expect(teammate.fyi, isFalse);
@@ -63,15 +58,10 @@ void main() {
   test('a note above the head without the hash: the person\'s', () {
     for (final row in rows.values) {
       expect(
-        teammateOf(
-          row,
-          sentHere: false,
-          firstWithId: true,
-          answer: named(hash: 'f' * 64),
-        ),
+        teammateOf(row, firstWithId: true, answer: named(hash: 'f' * 64)),
         isNull,
       );
-      expect(teammateOf(row, sentHere: false, firstWithId: true), isNull);
+      expect(teammateOf(row, firstWithId: true), isNull);
     }
   });
 
@@ -95,7 +85,6 @@ void main() {
     test('its hash: a teammate\'s', () {
       final teammate = teammateOf(
         row,
-        sentHere: false,
         firstWithId: true,
         answer: answer(typed: typedHash(row)),
       )!;
@@ -106,17 +95,11 @@ void main() {
     });
     test('a head alone, the computer saying nothing of it: the person\'s', () {
       for (final told in [const DeliveredAnswer(), null]) {
-        expect(
-          teammateOf(row, sentHere: false, firstWithId: true, answer: told),
-          isNull,
-        );
+        expect(teammateOf(row, firstWithId: true, answer: told), isNull);
       }
     });
     test('a message with no hash, the hook having taken it: the person\'s', () {
-      expect(
-        teammateOf(row, sentHere: false, firstWithId: true, answer: answer()),
-        isNull,
-      );
+      expect(teammateOf(row, firstWithId: true, answer: answer()), isNull);
     });
     test(
       'an id the computer knows as another agent\'s says no, whatever else',
@@ -124,7 +107,6 @@ void main() {
         expect(
           teammateOf(
             row,
-            sentHere: false,
             firstWithId: true,
             answer: answer(typed: typedHash(row), others: {'m0abc124'}),
           ),
@@ -132,20 +114,10 @@ void main() {
         );
       },
     );
-    test(
-      'the person\'s when this phone sent it, or a row before has its id',
-      () {
-        final told = answer(typed: typedHash(row));
-        expect(
-          teammateOf(row, sentHere: true, firstWithId: true, answer: told),
-          isNull,
-        );
-        expect(
-          teammateOf(row, sentHere: false, firstWithId: false, answer: told),
-          isNull,
-        );
-      },
-    );
+    test('the person\'s when a row before has its id: a message sent back', () {
+      final told = answer(typed: typedHash(row));
+      expect(teammateOf(row, firstWithId: false, answer: told), isNull);
+    });
   });
 
   test('reads what the computer answers, and nothing it does not', () {

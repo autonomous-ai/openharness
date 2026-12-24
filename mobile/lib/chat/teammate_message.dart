@@ -81,6 +81,9 @@ class DeliveredAnswer {
   );
 }
 
+/// The most ids the computer reads in one ask (cli messages/service.ts `DELIVERED_IDS`).
+const deliveredIds = 50;
+
 /// A line that has a head's form: `[<id> from <sender> · …]` (cli messages/model.ts `header`).
 final _head = RegExp(r'^\[(m[0-9a-z]{7}) from ([^\n]+?)\]$', multiLine: true);
 
@@ -121,15 +124,14 @@ String typedHash(String text) {
 /// Only the row's own hash proves it a teammate's: anybody can type a head with a real id. It has to equal what the
 /// computer says it typed under its head's id into this agent ([answer]); Harness's note above the head is then left out
 /// of the words. A head alone, a message the computer typed no hash for (the hook took it), an id it knows as another
-/// agent's, or no answer: the person's, as before. So is a row this phone sent ([sentHere]), and one whose head's id a row
-/// before it in this chat had (not [firstWithId]: a message sent back).
+/// agent's, or no answer: the person's, as before. So is one whose head's id a row
+/// before it in this chat had (not [firstWithId]: a message sent back, the person's own words hashing to no message).
 Teammate? teammateOf(
   String row, {
-  required bool sentHere,
   required bool firstWithId,
   DeliveredAnswer? answer,
 }) {
-  if (sentHere || !firstWithId) return null;
+  if (!firstWithId) return null;
   final id = headIdOf(row);
   if (id == null || answer == null || answer.others.contains(id)) return null;
   final named = answer.named[id];

@@ -9325,9 +9325,6 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// The computer reads at most this many ids an ask (cli messages/service.ts `DELIVERED_IDS`).
-  static const deliveredIds = 50;
-
   /// Logs why a close's ask about its children failed, by kind only (no names, no ids), and gives
   /// the kind. [error] null is an answer that could not be read.
   String _closeChildrenAskFailed(Object? error) {
