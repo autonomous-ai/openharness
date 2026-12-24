@@ -188,6 +188,23 @@ describe('every upgrade socket keeps an error listener', () => {
     expect(uncaught).toEqual([])
     await completesAnUpgrade()
   }, 30_000)
+
+  it('and gives its pending slot back when it is connected', async () => {
+    m.auth.mockReset().mockResolvedValue({ sub: 'ken', email: 'ken@example.com', role: 'user', autonomousEnv: 'prod' })
+    const clients: net.Socket[] = []
+    let connected = 0
+    while (clients.length < MAX_PENDING) {
+      for (let i = 0; i < 50; i++) {
+        const client = upgrade('/api/web-ws')
+        client.once('data', (chunk) => { if (String(chunk).startsWith('HTTP/1.1 101 ')) connected++ })
+        clients.push(client)
+      }
+      await vi.waitFor(() => expect(connected).toBe(clients.length), { timeout: 10_000, interval: 5 })
+    }
+    await completesAnUpgrade()
+    await reset(clients)
+    expect(uncaught).toEqual([])
+  }, 30_000)
 })
 
 describe('every accepted WebSocket keeps an error listener', () => {
