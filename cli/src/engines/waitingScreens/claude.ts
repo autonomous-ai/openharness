@@ -243,6 +243,16 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
       'question-up-2.1.358-80x24', 'question-up-2.1.358-100x30', 'question-pageup-2.1.358-80x24']
       .map((name) => capture(`${ENG}/scrolled-${name}.txt`, '2.1.358')) },
   },
+  // Its permission or question over a draft in its box, which keys go into (#6173): its footer's words are in each binary
+  // from 2.1.339 on, by #6173's look through the versions; captured on 2.1.358.
+  {
+    id: 'over-draft',
+    since: '2.1.339',
+    sources: [],
+    outcome: { read: 'draft', captures: ['permission-2.1.358-160x50', 'permission-2.1.358-100x30', 'permission-2.1.358-80x24',
+      'permission-2.1.358-40x24', 'question-2.1.358-160x50', 'question-2.1.358-80x24', 'question-2.1.358-40x24']
+      .map((name) => capture(`${ENG}/draft-${name}.txt`, '2.1.358')) },
+  },
   // The iTerm2-or-tmux choice (`needs_it2_setup`), first a warning on the `it2` CLI.
   {
     id: 'teammate-setup',

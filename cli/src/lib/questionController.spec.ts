@@ -1319,6 +1319,89 @@ describe('a dialog that waits on the person (#5479)', () => {
     expect(sendKey).not.toHaveBeenCalled()
     expect(sendText).not.toHaveBeenCalled()
   })
+
+  // Claude Code's permission or question over a draft in its box (2.1.358, #6173): its own screens, read by its own reader.
+  // Its hook said it waits; the dialog stands, so the wait does too, told once as a dialog to answer on the computer under
+  // an id of its own. The box cleared, its words come on that id: one alert in all. Nothing of the box leaves.
+  const ownScreen = (name: string) => readFileSync(new URL(`../engines/claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
+  const overDraft = (screens: string[], { asking = () => 'toolu_1' as string | null } = {}) => {
+    vi.useFakeTimers()
+    const said = vi.spyOn(console, 'log').mockImplementation(() => {}), warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const current = { ...row(), sessionId: 's1' } as RegisteredSession
+    const calls: Array<[string, string, string?]> = [], frames: unknown[] = []
+    const now = { screen: screens[0]! }
+    const readPane = vi.fn(async (): Promise<PaneAsk> => {
+      const { question, dialog } = screenFor('claude').inspect(now.screen)
+      return { question, dialog }
+    })
+    const onQuestion = vi.fn((_s: string, requestId: string, ...rest: unknown[]) => { calls.push(['question', requestId]); frames.push(rest) })
+    const onDialog = vi.fn((_s: string, requestId: string, dialog: string) => { calls.push(['dialog', requestId, dialog]) })
+    const onQuestionGone = vi.fn((_s: string, requestId: string) => { calls.push(['gone', requestId]) })
+    const onClear = vi.fn((_s: string) => { calls.push(['clear', 's1']) })
+    const watcher = new QuestionWatcher({ getSession: () => current, capture: async () => 'pane', hasDevice: () => true, asking,
+      readPane, onQuestion, onDialog, onQuestionGone, onClear })
+    watcher.start('s1')
+    const words = () => JSON.stringify([calls, frames, said.mock.calls, warned.mock.calls])
+    return { watcher, now, calls, words, ticks: (n: number) => vi.advanceTimersByTimeAsync(POLL_MS * n) }
+  }
+  it.each([['permission'], ['question']])('a %s over a draft keeps its hook\'s wait, told once; the box cleared, its words come on that id', async (kind) => {
+    const t = overDraft([ownScreen('multiline-draft-2.1.358-40x24')])
+    await t.ticks(1)
+    t.now.screen = ownScreen(`draft-${kind}-2.1.358-80x24`)
+    t.watcher.awaitDialog('s1')
+    await t.ticks(8)
+    const id = t.calls[0]?.[1]
+    expect(t.calls).toEqual([['dialog', expect.stringMatching(/^q_[0-9a-f]{8}$/), 'draft']])
+    t.now.screen = ownScreen(`draft-${kind}-cleared-2.1.358-80x24`)
+    await t.ticks(4)
+    expect(t.calls).toEqual([['dialog', id, 'draft'], ['question', id]])
+    expect(t.words()).not.toContain('made-up sentence')
+    t.watcher.stopAll()
+  })
+  it('a permission over a draft whose call moved before the box was cleared: the first closes, the next is its own', async () => {
+    const asked = { now: 'toolu_1' }
+    const t = overDraft([ownScreen('multiline-draft-2.1.358-40x24')], { asking: () => asked.now })
+    await t.ticks(1)
+    t.now.screen = ownScreen('draft-permission-2.1.358-80x24')
+    t.watcher.awaitDialog('s1')
+    await t.ticks(3)
+    const id = t.calls[0]?.[1]
+    asked.now = 'toolu_2'
+    t.now.screen = ownScreen('draft-permission-cleared-2.1.358-80x24')
+    await t.ticks(3)
+    expect(t.calls).toEqual([['dialog', id, 'draft'], ['gone', id], ['question', expect.not.stringMatching(id!)]])
+    t.watcher.stopAll()
+  })
+  it('a draft typed over a question told rings nothing, and the box cleared it is the same question', async () => {
+    const t = overDraft([ownScreen('draft-question-cleared-2.1.358-80x24')])
+    await t.ticks(2)
+    const id = t.calls[0]?.[1]
+    t.now.screen = ownScreen('draft-question-2.1.358-80x24')
+    await t.ticks(6)
+    t.now.screen = ownScreen('draft-question-cleared-2.1.358-80x24')
+    await t.ticks(3)
+    expect(t.calls).toEqual([['question', id]])
+    t.watcher.stopAll()
+  })
+  it('a dialog over a draft no hook said waits rings nobody past a watch\'s first read', async () => {
+    const t = overDraft([ownScreen('multiline-draft-2.1.358-40x24')])
+    await t.ticks(1)
+    t.now.screen = ownScreen('draft-permission-2.1.358-80x24')
+    await t.ticks(6)
+    expect(t.calls).toEqual([])
+    t.watcher.stopAll()
+  })
+  it('an answer to a question over a draft types nothing, and says to clear the message', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const sendKey = vi.fn(async () => true), sendText = vi.fn(async () => true)
+    const controller = new AskQuestionController({ getSession: () => ({ ...row(), sessionId: 's1' }) as RegisteredSession,
+      capture: async () => 'pane', readQuestion: async () => 'draft' as const, sendKey, sendText, wait: async () => {},
+      questionControlFor: () => undefined })
+    expect(await controller.answer({ requestId: Q, sessionId: 's1', answers: { 'Which drink?': 'Tea' } }))
+      .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'Clear your message to answer' })
+    expect(sendKey).not.toHaveBeenCalled()
+    expect(sendText).not.toHaveBeenCalled()
+  })
   it('an answer to a dialog\'s id types nothing', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const sendKey = vi.fn(async () => true), sendText = vi.fn(async () => true)

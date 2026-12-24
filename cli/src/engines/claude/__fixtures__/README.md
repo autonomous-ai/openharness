@@ -32,6 +32,7 @@ answered in the terminal; it is never offered as a question. A **question** or *
 | Auto mode can't check | `auto_mode` | `Stay in auto mode?` | `auto-mode-cant-check-2.1.351-100x30.txt` |
 | Fullscreen renderer offer | `renderer` | `Try fullscreen?` | `fullscreen-offer-2.1.351-*` |
 | Its view scrolled up over its permission or question, the dialog below the edge (`Waiting for your answer` over the last row) | `scrolled` | `Scroll down to answer` | `scrolled-{permission,question}-{up,pageup,pageup-first}-2.1.358-*` |
+| Its permission or question over a draft in its box (`Send or clear your message to answer` over the box) | `draft` | `Clear your message to answer` | `draft-{permission,question}-2.1.358-*` |
 | Dangerous `rm` prompt, blocked by itself after 2:00 (#5599) | permission | — | `autoblock-2.1.347-*`, `autoblock-2.1.351-*`, `autoblock-ticked-*` |
 | Teammate prompt in the lead's pane | permission | — | `teammate-permission-2.1.351-*` |
 | MCP sign-in mid-call | question | — | `mcp-signin-midcall-2.1.351-*`; at 60 × 20 the question reads only its last line, and still rings (Found, not done) |
@@ -513,6 +514,21 @@ on `48;2;50;50;50` dark and `38;2;0;0;0` on `48;2;240;240;240` light.
 | scrolled-permission-up-{light,truecolor,light-truecolor}-2.1.358-80x24.txt | a permission below the edge in a light theme, in true colour, and both |
 | scrolled-permission-up-own-message-2.1.358-80x24.txt | the notice over one of the person's own message rows: on that row's background, with no escape of its own |
 | permission-first-drawn-2.1.358-80x24.txt, permission-redrawn-2.1.358-80x24.txt | one permission as first drawn, and redrawn after a scroll with its rows padded to the pane's width: one mark |
+
+## Claude Code 2.1.358 permission or question over a draft (#6173)
+
+Real captures with a stand-in model and no account, `tmux capture-pane -p -e -J -S -100`, made-up content: a message typed
+in the box while the call was held, then the permission or the AskUserQuestion it asked. With a draft in its box, Claude
+Code draws the dialog above the box, no row marked `❯`, and in place of its own footer `Send or clear your message to answer
+· ctrl+s to stash` on the row right over the box's top rule (two rows at 40 columns). Keys go into the box, not the dialog.
+The transcript keeps a blank row over the box, so none of its words sit on that rule. Ctrl+U cleared the box: the dialog
+is drawn again as with no draft, `❯` on its first row and its own footer.
+
+| File | Shows |
+|---|---|
+| `draft-permission-2.1.358-{160x50,100x30,80x24,40x24}.txt` | a Bash permission over the draft `half a made-up sentence` |
+| `draft-question-2.1.358-{160x50,80x24,40x24}.txt` | an AskUserQuestion over the same draft |
+| `draft-{permission,question}-cleared-2.1.358-80x24.txt` | the same two, the box cleared with Ctrl+U |
 
 ## Claude Code 2.1.357, its turn over (#6127)
 
