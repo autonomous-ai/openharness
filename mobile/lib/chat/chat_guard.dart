@@ -40,10 +40,10 @@ class _ChatGuardState extends State<ChatGuard> {
   /// Found as the answer is laid out, when nothing can be asked to build: the next frame shows the plain words.
   void _failed() {
     final item = widget.item;
-    if (item.plain) return;
     // Flutter has told the error itself, and does not hand it on.
-    if (item.unread == null) _tell('a part of it was not drawn');
+    if (!item.plain && item.unread == null) _tell('a part of it was not drawn');
     item.plain = true;
+    // Another page with this chat may have found it first, and asks only for itself.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) setState(() {});
     });
