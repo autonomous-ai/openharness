@@ -1176,9 +1176,9 @@ function findDialog(lines: string[], raw: string[], engine: PlacedEngine | undef
   // are the TOP of this frame. Stop there, never skip past: mid-repaint the question line can be blank
   // for one capture, and walking on would pick up the PREVIOUS question still sitting in scrollback and
   // pair a stale title with the live options. An empty result just means "look again next tick". The
-  // end of an earlier dialog is a top too: its footer is not this dialog's question.
+  // end of an earlier dialog is a top too: its footer is not this dialog's question. So is Claude Code's `Ask` line.
   let question = ''
-  const top = earlierDialogEnd(lines, start, 12)
+  const top = Math.max(earlierDialogEnd(lines, start, 12), engine === 'claude' ? askBarEnd(lines, start) : -1)
   for (let i = start - 1; i > top && start - i <= 12; i--) {
     const line = lines[i].trim()
     if (!line) continue
@@ -1195,11 +1195,19 @@ function findDialog(lines: string[], raw: string[], engine: PlacedEngine | undef
       ...commandCard(engine === 'claude' ? claudeCommand(lines, start, raw, engine) : codexCommand(lines, start, raw), answerable, question),
       multi: checkbox,
       typeRow,
-      dialog: dialogAbove(lines, start, footer),
+      dialog: dialogAbove(lines, start, footer, top),
     },
     at: footer,
     start,
   }
+}
+
+/** The blank row under the `Ask` line (`askBar`) of the dialog whose first row is at [start], or -1. What stands over it is
+ *  none of the question: its tabs change as its call's others are answered, and wrap with the pane (#6153). */
+function askBarEnd(lines: string[], start: number): number {
+  const rule = lines.slice(0, start).findLastIndex((line) => CLAUDE_FRAME_RE.test(line))
+  if (rule < 0 || !/^ {2}Ask /.test(lines[rule + 1])) return -1
+  return lines.slice(0, start).findIndex((line, i) => i > rule && !line.trim())
 }
 
 /** The mark Claude Code puts over its footer when a short pane hides part of a dialog: `↑ 26 more lines` (2.1.337, 2.1.339). */
@@ -1219,14 +1227,13 @@ function footerAtBottom(lines: string[], footer: number): boolean {
 
 /**
  * A footer-anchored dialog, whole: up to 12 lines above its rows — stopping at a rule, a tab bar, the
- * agent's own output (a `•`/`⏺` bullet) or the end of an earlier dialog — down to its last row. Codex puts
+ * agent's own output (a `•`/`⏺` bullet) or [floor], the end of an earlier dialog — down to its last row. Codex puts
  * the command it asks about here (`$ …`, wrapped over as many lines as it takes), with its reason and
  * environment. Its live line above is drawn with `•` or `◦`, whichever it is at a redraw: with `◦` read as the
  * dialog's, the same approval had a second id (#6124).
  */
-function dialogAbove(lines: string[], start: number, footer: number): string {
+function dialogAbove(lines: string[], start: number, footer: number, floor: number): string {
   let top = start
-  const floor = earlierDialogEnd(lines, start, 12)
   for (let i = start - 1; i > floor && start - i <= 12; i--) {
     const line = lines[i].trim()
     if (/^[•◦⏺●]/.test(line) || /[←→]/.test(line) || /^[─━═-]{6,}$/.test(line)) break
