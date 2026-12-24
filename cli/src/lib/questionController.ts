@@ -164,6 +164,8 @@ function joinOne(view: QuestionView, options: QuestionRow[], typeRow: QuestionRo
     rows: hook.options.map((label, i) => ({ number: String(i + 1), label, checked: options.find((row) => row.number === String(i + 1))?.checked ?? false })),
     multi: view.multi,
     typeRow,
+    // Where the cursor stands is the screen's, not the hook's: the question's own Submit row is pressed by it (#6158).
+    ...(view.atSubmit ? { atSubmit: true as const } : {}),
   }
 }
 
@@ -320,6 +322,7 @@ const STALE_GONE: QuestionAnswerResult = { ok: false, error: 'STALE_QUESTION', d
 const failed = (detail: string): QuestionAnswerResult => ({ ok: false, error: 'ANSWER_FAILED', detail })
 const KEYS_FAILED = failed('The answer could not be typed into the agent\'s terminal.')
 const STUCK = failed('The question did not take the answer.')
+const TICKS_NOT_TAKEN = failed('The ticks did not take, so nothing was sent.')
 // Nothing was typed: the engine's worker had no room for the step, or was not there to take it.
 const BUSY: QuestionAnswerResult = { ok: false, error: 'ANSWER_BUSY', detail: 'The agent could not take the answer just now. Nothing was typed. Try again.' }
 // An answer to a queued question the drive would not type, or stopped typing (#5520), or to a row answered on the computer
@@ -521,6 +524,8 @@ export class AskQuestionController {
       return ON_COMPUTER
     }
     let submitUncertain = false
+    // The boxes an answer's ticks leave ticked, for the question's own Submit row to be checked against (#6158).
+    let ticks: { question: string; labels: Set<string>; typed: boolean } | undefined
     const used = new Set<string>()
     const reviewedComplete = () => !reviewed || used.size === reviewed.expectedQuestions!.length
     let lastQuestion = ''
@@ -580,6 +585,19 @@ export class AskQuestionController {
         continue
       }
       blanks = 0
+      // Our ticks keyed, the cursor on the question's own Submit row: Enter sends the boxes as they stand, so they are read
+      // first and must be the answer's, each of them and no other (#6158).
+      if (view.atSubmit && ticks && ticks.question === view.question && view.question === lastQuestion) {
+        const wanted = ticks, shown = view.rows.filter((row) => row.checked).map(offeredLabel)
+        ticks = undefined
+        if ((view.typeRow?.checked === true) !== wanted.typed || shown.length !== wanted.labels.size || shown.some((label) => !wanted.labels.has(label))) {
+          console.warn(`[question] ${terminalTarget.slice(0, 8)} the boxes on screen are not the answer's — nothing sent`)
+          return TICKS_NOT_TAKEN
+        }
+        const sent = notEntered(await apply({ kind: 'review', key: 'Enter' }))
+        if (sent) return sent
+        continue
+      }
       // The same question still showing after we acted on it: give the TUI one more beat to repaint,
       // then treat it as stuck rather than hammering the pane with more keystrokes. Never consume a
       // second answer for it.
@@ -646,6 +664,8 @@ export class AskQuestionController {
           : (partitionLabels(view.rows, picked.value) ?? picked.value.split(',').map(label => matchRow(view.rows, label.trim())))
             .filter((row): row is QuestionRow => !!row && !row.checked)
         const freeText = !reviewed && !rows.length && view.typeRow ? { row: view.typeRow, text: picked.value } : undefined
+        ticks = { question: view.question, typed: !!freeText,
+          labels: new Set(reviewed ? labels : [...view.rows.filter((row) => row.checked), ...rows].map(offeredLabel)) }
         const toggled = await enter({ kind: 'multiple', rows, ...(freeText ? { freeText } : {}) })
         if (toggled) return toggled
         continue
