@@ -128,6 +128,8 @@ interface FileState extends WatchedSession {
   seen: BigIntStats | undefined
   due: number
   changedAt: number
+  /** Its look is out: it is not asked again until that one answers. */
+  looking: boolean
   /** A change the follow saw, or a read that failed, is not read yet: the next look while hot reads it, changed or not. */
   unread: boolean
   /** The follow's own read delivered bytes, which is said once. */
@@ -149,7 +151,6 @@ export class Watcher extends EventEmitter {
   private readonly followBySize: boolean
   private readonly statFile: (filePath: string) => Promise<BigIntStats>
   private followTimer: NodeJS.Timeout | null = null
-  private looking = false
 
   /** `openFile` is how a transcript is opened for reading: swapped in tests for one cut short as it is read. `statFile`
    *  is how one is looked at, swapped in tests as `openFile` is.
@@ -253,6 +254,7 @@ export class Watcher extends EventEmitter {
       seen,
       due: Date.now() + FOLLOW_QUIET_MS,
       changedAt: -Infinity,
+      looking: false,
       unread: false,
       toldBySize: false,
     }
@@ -579,10 +581,10 @@ export class Watcher extends EventEmitter {
     })
   }
 
-  /** Arms the follow's next tick: once started, while a transcript is followed, and no tick is looking already. */
+  /** Arms the follow's next tick: once started, while a transcript is followed. */
   private follow(): void {
-    if (!this.followBySize || !this.watcher || this.followTimer || this.looking || !this.files.size) return
-    this.followTimer = setTimeout(() => void this.followTick(), FOLLOW_TICK_MS)
+    if (!this.followBySize || !this.watcher || this.followTimer || !this.files.size) return
+    this.followTimer = setTimeout(() => this.followTick(), FOLLOW_TICK_MS)
     this.followTimer.unref()
   }
 
@@ -591,21 +593,16 @@ export class Watcher extends EventEmitter {
     this.followTimer = null
   }
 
-  /** Looks at the transcripts due, those due longest first, at most FOLLOW_BATCH; the next tick is armed once all have
-   *  answered, so a slow disk stretches the ticks rather than stacking them. */
-  private async followTick(): Promise<void> {
+  /** Looks at the transcripts due, those due longest first, at most FOLLOW_BATCH, and none whose last look is still out:
+   *  a slow disk or a network folder holds up its own transcripts alone, each asked once until it answers. */
+  private followTick(): void {
     this.followTimer = null
-    this.looking = true
-    try {
-      const now = Date.now()
-      let due: FileState[] = []
-      for (const state of this.files.values()) if (state.due <= now) due.push(state)
-      if (due.length > FOLLOW_BATCH) due = due.sort((a, b) => a.due - b.due).slice(0, FOLLOW_BATCH)
-      await Promise.all(due.map((state) => this.lookAt(state)))
-    } finally {
-      this.looking = false
-      this.follow()
-    }
+    const now = Date.now()
+    let due: FileState[] = []
+    for (const state of this.files.values()) if (!state.looking && state.due <= now) due.push(state)
+    if (due.length > FOLLOW_BATCH) due = due.sort((a, b) => a.due - b.due).slice(0, FOLLOW_BATCH)
+    for (const state of due) void this.lookAt(state)
+    this.follow()
   }
 
   /** One look: a size, time or file id other than the last look's is a change, read by the same `readNew` chokidar's
@@ -616,7 +613,9 @@ export class Watcher extends EventEmitter {
   private async lookAt(state: FileState): Promise<void> {
     const filePath = state.transcriptPath
     let look: BigIntStats | undefined
+    state.looking = true
     try { look = await this.statFile(filePath) } catch { /* looked at again when due */ }
+    state.looking = false
     // Gone while it looked: removed, moved, or the watcher stopped.
     if (this.files.get(filePath) !== state) return
     const now = Date.now()
