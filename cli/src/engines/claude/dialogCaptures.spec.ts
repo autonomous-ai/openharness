@@ -305,7 +305,8 @@ describe('whose permission it is', () => {
       .flatMap(name => ['100x30', '60x20', '80x24'].map(size => `${name}-2.1.357-win-${size}`)),
     'Edit file': ['permission-edit-2.1.357-100x30', 'permission-edit-2.1.357-60x20', 'permission-edit-long-2.1.357-80x24', 'permission-edit-path-cut-2.1.357-80x24',
       'permission-edit-path100-2.1.357-80x24', 'permission-edit-path160-2.1.357-100x30', 'permission-edit-path160-2.1.357-80x24',
-      'permission-width-edit-2.1.358-100x40', 'permission-width-edit-2.1.358-60x40'],
+      'permission-width-edit-2.1.358-100x40', 'permission-width-edit-2.1.358-60x40',
+      'permission-edit-2.1.358-43x40'],
     'Create file': ['permission-create-2.1.357-100x30', 'permission-create-space-2.1.357-80x24', 'permission-create-space-edge-2.1.357-80x24'],
     'Overwrite file': ['permission-overwrite-2.1.358-100x40'],
     // 2.1.209 draws it over a box.

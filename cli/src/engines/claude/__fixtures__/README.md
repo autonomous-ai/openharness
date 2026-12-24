@@ -589,6 +589,14 @@ again at each width, back at 100 columns as at first.
 | permission-width-edit-2.1.358-{100x40,60x40}.txt | the lead's own Edit: its second row wraps at both |
 | permission-subagent-width-2.1.358-{100x40,60x40}.txt | a background subagent's command |
 
+## An Edit at a phone's width (#6172)
+
+A real capture, recorded as those above, with its colours. Nothing was edited.
+
+| File | Shows |
+|---|---|
+| permission-edit-2.1.358-43x40.txt | an edit to `notes.txt` at 43 columns: `Do you want to make this edit to` and `notes.txt?` on two rows |
+
 ## Claude Code 2.1.358 MCP elicitation (form, choice, URL)
 
 Real captures of Claude Code 2.1.358 (linux-arm64, from its npm package) in a container with no network: a throwaway
