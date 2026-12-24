@@ -971,9 +971,14 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       cancelAll(asked.slice(i))
       return stays([held(row, was?.why ?? (was?.show === 'waiting' ? await waitsOn(row) : 'unsure'), { ...was })])
     }
-    for (const row of waiting) {
-      const closed = await door.close(row).catch((error: unknown) => { log(`agent not closed · ${errorKind(error)}`); return false })
-      if (!closed) return stays([held(row, 'unsure')])
+    for (const { agentId } of waiting) {
+      // Read again: its engine may have come up during those switches, and be at work, or the person closed it.
+      const row = eachOnce(await rows()).find((each) => each.agentId === agentId)
+      if (!row) continue
+      if (row.awaitsEngine) {
+        const closed = await door.close(row).catch((error: unknown) => { log(`agent not closed · ${errorKind(error)}`); return false })
+        if (!closed) return stays([held(row, 'unsure')])
+      } else if (row.active) return stays([held(row, 'busy')])
       stopped.push({ ...row, active: false })
     }
     // Stopped ones never hold it: one that can't go stays where it is, its conversation with it.
