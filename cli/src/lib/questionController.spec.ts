@@ -1144,14 +1144,37 @@ describe('a dialog that waits on the person (#5479)', () => {
     expect(t.calls).toEqual([['question', Q], ['question', questionRequestId('s1', snack)]])
     t.watcher.stopAll()
   })
-  // Asked while scrolled, the wait rings as the scrolled view, then once more as the question, answerable from anywhere.
+  // Asked while scrolled, the wait rings as the scrolled view once the hook said it waits, then once more as the question,
+  // answerable from anywhere. The line alone, with no hook's wait, rings nobody.
   it('a question first seen under a scrolled view rings as it, then as the question back at the bottom', async () => {
     const asked: PaneAsk = { question: drink, dialog: null }
     const t = watching({ question: null, dialog: 'scrolled' }, { question: null, dialog: 'scrolled' }, asked, asked)
+    t.watcher.awaitDialog('s1')
     await t.ticks(5)
     const scrolled = dialogRequestId('s1', 'scrolled')
     expect(t.calls).toEqual([['dialog', scrolled, 'scrolled'], ['gone', scrolled], ['question', Q]])
     t.watcher.stopAll()
+  })
+  // Two notices at most for one wait (the PM): scrolled up and down again before the answer rings nothing a third time.
+  it('a question first seen under a scrolled view, then scrolled up and down again, rings twice in all', async () => {
+    const asked: PaneAsk = { question: drink, dialog: null }, away: PaneAsk = { question: null, dialog: 'scrolled' }
+    const t = watching(away, asked, away, away, asked, asked)
+    t.watcher.awaitDialog('s1')
+    await t.ticks(7)
+    const scrolled = dialogRequestId('s1', 'scrolled')
+    expect(t.calls).toEqual([['dialog', scrolled, 'scrolled'], ['gone', scrolled], ['question', Q]])
+    t.watcher.stopAll()
+  })
+  it('a scrolled view no hook said waits rings nobody, and a wait said with no ask read is counted, without words', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const t = watching({ question: null, dialog: 'scrolled' })
+    await t.ticks(4)
+    expect(t.calls).toEqual([])
+    const u = watching({ question: null, dialog: null })
+    u.watcher.awaitDialog('s1')
+    await u.ticks(4)
+    expect(log.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('no ask read'))).toEqual(['[question] wait said, no ask read · claude · 1'])
+    t.watcher.stopAll(); u.watcher.stopAll()
   })
   it('a question told, answered at the computer after its view was scrolled up over it, is closed', async () => {
     const asked: PaneAsk = { question: drink, dialog: null }

@@ -77,6 +77,11 @@ describe('Claude Code\'s view scrolled up over its dialog', () => {
   it.each([
     ['without its colours', (rows: string[]) => rows.map(plain)],
     ['above the last row', (rows: string[]) => [...rows.filter(Boolean), '  and a row of the conversation under them']],
+    // The model's words with the colour codes in them: Claude Code drops the escape and draws the rest as letters (Builder09).
+    ['with its colour codes drawn as letters', (rows: string[]) => {
+      const kept = rows.filter(Boolean)
+      return [...kept.slice(0, -1), '  [38;5;231m[48;5;236m Waiting for your answer (click) ↓ ']
+    }],
   ])('reads the words %s as no dialog', (_how, change) => {
     const rows = change(scrolled('permission-up-2.1.358-80x24').split('\n'))
     expect(screen.inspect(rows.join('\n'))).toMatchObject({ dialog: null, messageHold: 'prompt_hidden' })

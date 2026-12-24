@@ -970,6 +970,8 @@ export function pollsQuestions(engine: AgentEngine): boolean {
  * of which a one-shot event could do.
  */
 export class QuestionWatcher {
+  /** The waits a hook said whose screen showed no ask, since the daemon started (noteGone). */
+  private unreadWaits = 0
   private readonly watching = new Set<string>()
   /** sessionId → the reads left in its window (linger). A watched session not here has a turn open, read until it ends. */
   private readonly readsLeft = new Map<string, number>()
@@ -1757,6 +1759,9 @@ export class QuestionWatcher {
       return
     }
     this.told.delete(sessionId)
+    // A wait the engine's hook said, with no ask read on its screen: a wording no reader knows, a view scrolled over its
+    // ask in a version that draws another line (#6144). Counted by engine alone, never a word of the screen.
+    console.log(`[question] wait said, no ask read · ${this.deps.getSession(sessionId)?.engine ?? 'unknown'} · ${++this.unreadWaits}`)
     this.deps.onClear?.(sessionId)
   }
 
@@ -1954,12 +1959,17 @@ export class QuestionWatcher {
    * replaces, a question or a dialog of another kind, is closed first, or a client would go on showing it.
    */
   private dialogShown(sessionId: string, dialog: PersonDialog): void {
+    // Claude Code's view scrolled up over its ask (#6144). Over the question told, it still waits below the edge: told
+    // once, and back at the bottom the same question, in silence. Over one not told, the line alone is no proof: it rings
+    // only once the engine's hook said it waits (awaitDialog), and is read again until then.
+    if (dialog === 'scrolled') {
+      const held = this.lastId.get(sessionId)
+      if (scrolledOver(held)) { this.breakMisses(sessionId); return }
+      if (held === undefined && !this.told.has(sessionId)) return
+    }
     this.breakMisses(sessionId)
     // The wait a hook said is this dialog's: its close is told as a question's, not as clear.
     this.told.delete(sessionId)
-    // Claude Code's view scrolled up over the question told (#6144): it still waits below the edge, told once, and back at
-    // the bottom it is the same question, in silence. Only a wait not told yet is rung as the scrolled view.
-    if (dialog === 'scrolled' && scrolledOver(this.lastId.get(sessionId))) return
     const fingerprint = `${DIALOG_SHOWN}${dialog}`
     if (this.last.get(sessionId) === fingerprint) return
     this.last.set(sessionId, fingerprint)
