@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LEFT_IN_BOX, LEFT_UNREADABLE, LEFT_UNSURE, PANE_WAIT_MAX_MS, SessionInputController, STOPPED_FIRST, type LeftEnd, type MessageOutcome, type MessageReceipt, type SessionInputDeps } from './sessionInput.js'
 import { readOpenclawScreen } from '../engines/openclaw/contract.js'
 import { MoveGate } from './hostMove/gate.js'
-import { messageStillWaitsText } from './messageHolds.js'
+import { messageHoldText, messageStillWaitsText, type MessageHold } from './messageHolds.js'
 import type { RegisteredSession } from './registry.js'
 import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, terminalActionPossiblyExecuted, terminalActionRejected, terminalEnterWithheld, type ProcessIdentity, type TerminalActionResult } from './terminalTypes.js'
 import { createScreens } from '../core/engines/screens.js'
@@ -5824,8 +5824,6 @@ describe('a message the app gave an id', () => {
     ['its process ended while its reader started', 'runtime_gone', NOT_RUNNING, async t => { t.send(); await pass(10) }, 'claude', {
       validateRuntime: vi.fn<SessionInputDeps['validateRuntime']>().mockResolvedValueOnce(true).mockResolvedValue(false),
       engineStarting: () => new Promise(resolve => setTimeout(() => resolve(true), 10)) }],
-    ['a dialog is open', 'held', 'Claude Code is asking for permission. Answer it first, in the app or in its terminal, then send the message again.',
-      async t => { t.send(); await pass(0) }, 'claude', { inject: async () => terminalActionNotStarted('permission_open') }],
     ['its box went unread too long', 'held', 'Not sent: Claude Code\'s prompt can\'t be read and may hold an earlier message. Restart Claude Code, then send again.',
       async t => { t.send(); await pass(0) }, 'claude', { inject: async () => terminalActionNotStarted(LEFT_UNREADABLE) }],
     ['a move that ends uncertain', 'held', 'This harness is held until the daemon restarts.', async t => { t.gate.hold('h1'); t.send(); await t.gate.refuse('h1') }],
@@ -5852,6 +5850,18 @@ describe('a message the app gave an id', () => {
     await pass(1_000)
     expect(t.said).toHaveLength(1)
   })
+
+  // The app lets the refusal's line go once that question closes, so it hears that one is why (#6124).
+  it.each<[MessageHold, boolean]>([['permission_open', true], ['question_open', true], ['menu_open', false], ['trust_open', false], ['screen_unreadable', false]])(
+    'refused at %s, once, it says whether an open question is why: %s', async (hold, asked) => {
+      const t = setup('claude', { inject: async () => terminalActionNotStarted(hold) })
+      t.send()
+      await pass(PANE_WAIT_MAX_MS)
+      expect(t.said).toEqual([['held', messageHoldText('claude', hold), ...(asked ? [true] : [])]])
+      expect(t.controller.take('s1', message().receipt)).not.toBeNull()
+      t.controller.forget('s1')
+      expect(t.said).toHaveLength(1)
+    })
 
   // As the daemon wires it (core/main.ts): a move that ends uncertain refuses its agent's input, and so what waits behind
   // its turn, which no later turn's end types.

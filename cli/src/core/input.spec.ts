@@ -1112,8 +1112,8 @@ describe('what became of a message, told to the app that sent it', () => {
   const messageId = 'b7e23ec2-9af1-4c3e-8d0a-0d8f1c2b3a45'
   const NOT_DELIVERED = 'The message could not be delivered to the agent.'
   const NOT_CONFIRMED = 'The message delivery could not be confirmed. Check the agent before trying again.'
-  const frame = (state: string, message?: string, agentId = 'a1') =>
-    ({ type: 'message_outcome', agentId, dbSessionId: agentId, payload: { messageId, state, ...(message ? { message } : {}) } })
+  const frame = (state: string, message?: string, agentId = 'a1', question?: { id?: string }) =>
+    ({ type: 'message_outcome', agentId, dbSessionId: agentId, payload: { messageId, state, ...(message ? { message } : {}), ...(question ? { question } : {}) } })
 
   /** A message sent with an id, and the receipt its way into the pane was given. */
   const sent = (payload: Record<string, unknown> = { agentId: 's1', content: 'hello', messageId }) => {
@@ -1195,7 +1195,7 @@ describe('what became of a message, told to the app that sent it', () => {
     inputs.messageRequest({ agentId: 'a1', content: 'the private words', messageId }, () => {})
     await vi.waitFor(() => expect(refused.deps.clients.send).toHaveBeenCalledTimes(2))
     expect(vi.mocked(refused.deps.clients.send).mock.calls.map(([told]) => told)).toEqual([
-      frame('refused', words), { type: 'error', agentId: 'a1', dbSessionId: 'a1', payload: { message: words } }])
+      frame('refused', words, 'a1', {}), { type: 'error', agentId: 'a1', dbSessionId: 'a1', payload: { message: words } }])
     const taken = deps(), into = createInput(taken.deps)
     into.messageRequest({ agentId: 'a1', content: 'the private words', messageId }, () => {})
     await vi.waitFor(() => expect(into.input.awaitingConfirmation('a1')).toBe(true))
@@ -1205,6 +1205,35 @@ describe('what became of a message, told to the app that sent it', () => {
     expect(lines.join('\n')).not.toMatch(new RegExp(`private words|asking for permission|${messageId.slice(0, 8)}`))
     inputs.input.forget('a1')
     into.input.forget('a1')
+  })
+
+  // So the app lets the refusal's line go with the question it names, and not with another (#6124).
+  it.each<[string, string, string, string | null | undefined, { id?: string } | undefined]>([
+    ['a permission, its question known', 'a1', CLAUDE_PERMISSION, 'r1', { id: 'r1' }],
+    ['Codex\'s question, known', 'cx', fixture('question-codex.txt'), 'r1', { id: 'r1' }],
+    ['a permission not told to the apps yet', 'a1', CLAUDE_PERMISSION, null, {}],
+    ['a permission, with nothing to ask of it', 'a1', CLAUDE_PERMISSION, undefined, {}],
+    ['another screen, a question open or not', 'cx', CODEX_BROWSING_SCROLLBACK, 'r1', undefined],
+  ])('refused, it names the open question: %s', async (_what, agentId, pane, open, question) => {
+    for (const level of ['log', 'warn'] as const) vi.spyOn(console, level).mockImplementation(() => {})
+    const openRequestId = vi.fn((_agentId: string) => open ?? null)
+    const run = deps(open === undefined ? {} : { openRequestId }), inputs = createInput(run.deps)
+    run.setPane(pane)
+    inputs.messageRequest({ agentId, content: 'hello', messageId }, () => {})
+    await vi.waitFor(() => expect(run.deps.clients.send).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(run.deps.clients.send).mock.calls[0]).toEqual([frame('refused', expect.any(String), agentId, question)])
+    if (question?.id) expect(openRequestId.mock.calls).toEqual([[agentId]])
+    inputs.input.forget(agentId)
+  })
+
+  it('refused by a full queue, it names no question, though one is open', () => {
+    for (const level of ['log', 'warn'] as const) vi.spyOn(console, level).mockImplementation(() => {})
+    const run = deps({ openRequestId: () => 'r1' }), inputs = createInput(run.deps)
+    inputs.input.setTurnOpen('cc', true)
+    for (let i = 0; i < 8; i++) inputs.messageRequest({ agentId: 'cc', content: `before it ${i}` })
+    inputs.messageRequest({ agentId: 'cc', content: 'hello', messageId })
+    expect(vi.mocked(run.deps.clients.send).mock.calls[0]).toEqual([frame('refused', expect.any(String), 'cc')])
+    inputs.input.forget('cc')
   })
 
   // The box as each engine's own screen draws it, read right before the paste (#6124).
