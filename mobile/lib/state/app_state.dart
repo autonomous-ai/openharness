@@ -3449,7 +3449,8 @@ class AppNotifier extends ChangeNotifier {
     final before = _sharedMachines;
     _sharedMachines = List.unmodifiable(shared);
     _syncSharedPanes();
-    // What was typed to an agent no longer shared goes, with a pane on it or none.
+    // What was typed to an agent no longer shared goes, with a pane on it or none. Not as its window ends: that of an
+    // agent its owner stopped does too, and Retry opens it again.
     for (final Machine(:machineId, :shares) in before) {
       for (final SharedHarness(:agentId) in shares) {
         if (_sharedGrant(machineId, agentId) == null) {
@@ -11381,9 +11382,6 @@ class AppNotifier extends ChangeNotifier {
       case SharedWindowStatus.ended:
         terminal?.transportLost(window.endedText!);
         _dropSharedChat(pane);
-        if (pane.agentId case final agentId?) {
-          sentMessages.agentGone(pane.machineId, agentId);
-        }
       case SharedWindowStatus.connecting ||
           SharedWindowStatus.ownerAway ||
           SharedWindowStatus.noComputer:
