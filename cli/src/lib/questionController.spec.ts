@@ -2705,6 +2705,20 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
     t.watcher.stopAll()
   })
 
+  it.each([...AGENTS, ['the lead\'s own, taller than its pane', TALL]])('drawn as the lead\'s next turn starts, no call of it open, it is told at the next read: %s', async (_what, pane) => {
+    const state: State = { pane: '', asking: FIRST }
+    const t = daemon(state)
+    await t.polls()
+    Object.assign(state, { pane, asking: NEXT })
+    t.nextTurn()
+    await t.polls()
+    expect(t.ids()).toHaveLength(1)
+    state.call = 'toolu_3'
+    await t.polls(3)
+    expect(t.ids()).toHaveLength(1)
+    t.watcher.stopAll()
+  })
+
   it.each(AGENTS)('answered as a turn ends and still drawn as the lead\'s next opens a call, it rings once more, then closes: %s', async (_what, pane) => {
     const state: State = { pane, asking: FIRST, call: 'toolu_2', keyed: () => { state.pane = '' } }
     const t = daemon(state)
