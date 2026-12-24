@@ -9,7 +9,7 @@
  * runs, both gone after it. A marker a live download holds is never written over.
  */
 import { execFile, spawn } from 'node:child_process'
-import { access, constants, mkdir, rename, rm, unlink, writeFile, readFile } from 'node:fs/promises'
+import { access, constants, mkdir, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { harnessPath } from '../config/harnessHome.js'
 import { accountHome } from '../lib/accountHome.js'
@@ -21,6 +21,7 @@ import { lstartMs } from '../lib/lstart.js'
 import { startEngine } from '../lib/engineProcess.js'
 import { atomicWriteFileAsync, readState } from '../lib/secureState.js'
 import { ASIDE, STAGING, type UpdateDeps, type UpdateEntry } from './codexUpdate.js'
+import { linesFrom } from './files.js'
 
 export const UPDATES_FILE = 'codex-updates.json'
 /** How long `--version` and `ps` may take. */
@@ -35,6 +36,13 @@ const HOLD_READY_MS = 2_000
 const answerOf = (file: string, args: readonly string[], env: NodeJS.ProcessEnv): Promise<string | null> => new Promise((resolve) => {
   execFile(file, args, { env, timeout: ASK_MS, maxBuffer: 64 * 1024 }, (error, stdout) => { resolve(error ? null : stdout.trim() || null) })
 })
+
+/** The first line of [file], read in pieces (files.ts); null where there is none. A marker that can't be read is never
+ *  taken for ours. */
+async function firstLine(file: string): Promise<string | null> {
+  try { for await (const line of linesFrom(file, 0)) return line } catch { /* none */ }
+  return null
+}
 
 /** A process's start as `ps` prints it, in the C form and UTC: the same text whatever language or time zone this Harness
  *  was started under, so that a restart knows its installer again. Null: no process has [pid] (ps answers 1, with
@@ -132,7 +140,7 @@ export function codexUpdateHost({ dataDir, env, log = (line) => { console.log(li
       holder.on('error', () => {})
       const pid = holder.pid
       const release = async (): Promise<void> => {
-        if (pid !== undefined && (await readFile(marker, 'utf8').catch(() => '')).trim() === String(pid)) await unlink(marker).catch(() => {})
+        if (pid !== undefined && (await firstLine(marker))?.trim() === String(pid)) await unlink(marker).catch(() => {})
         holder.kill('SIGKILL')
       }
       if (pid === undefined) return null
