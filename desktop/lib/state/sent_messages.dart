@@ -350,6 +350,13 @@ class SentMessages extends ChangeNotifier {
     _changed(agent);
   }
 
+  /// The agent asks question [id], or it is said again. One in another's place comes with no close of that one.
+  void questionAsked(String machineId, String agentId, String id) {
+    final agent = _agents[(machineId: machineId, agentId: agentId)];
+    if (agent == null) return;
+    _answered(agent, (question) => question.id != null && question.id != id);
+  }
+
   /// The agent's question [id] is no longer asked, wherever it was answered. A refusal for it is always heard before.
   void questionClosed(String machineId, String agentId, Object? id) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];

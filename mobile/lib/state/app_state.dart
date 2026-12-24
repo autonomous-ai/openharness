@@ -12524,6 +12524,7 @@ class AppNotifier extends ChangeNotifier {
             now: DateTime.now(),
           );
           if (asked != null) {
+            sentMessages.questionAsked(machineId, agentId, asked.requestId);
             // The daemon re-announces an open question after a reconnect, and
             // on attaching to a turn that was already mid-dialog. Keep the
             // original clock in that case: this is the same wait continuing,
