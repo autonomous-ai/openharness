@@ -798,16 +798,41 @@ void main() {
     await chat.close();
   });
 
-  testWidgets('a long press on the row or on a line opens nothing', (
-    tester,
-  ) async {
+  testWidgets('a slow press on the row or on a line opens it', (tester) async {
     final chat = await openChat(tester, events: [_asked, ..._commands(2)]);
     await tester.longPress(_row);
     await frames(tester);
-    expect(chat.commands, isEmpty);
-    await chat.tap(_row);
+    expect(chat.commands, hasLength(2));
     await tester.longPress(_line('c0 make'));
     await frames(tester);
+    expect(_given('c0 make'), findsOneWidget);
+    await chat.close();
+  });
+
+  testWidgets('a finger that rests on the row or on a line, then moves, moves '
+      'the chat and opens nothing', (tester) async {
+    final chat = await openChat(
+      tester,
+      events: [_asked, answer(paragraphs('r', 30)), ..._commands(2)],
+    );
+    Future<void> restsThenMoves(Finder on) async {
+      final before = chat.offset;
+      final finger = await tester.startGesture(tester.getCenter(on));
+      await tester.pump(const Duration(milliseconds: 700));
+      for (var i = 0; i < 5; i++) {
+        await finger.moveBy(const Offset(0, 20));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(chat.offset, greaterThan(before + 50));
+      await finger.up();
+      await frames(tester);
+    }
+
+    await restsThenMoves(_row);
+    expect(chat.commands, isEmpty);
+    await chat.down();
+    await chat.tap(_row);
+    await restsThenMoves(_line('c0 make'));
     expect(_given('c0 make'), findsNothing);
     await chat.close();
   });
@@ -833,7 +858,7 @@ void main() {
       ),
     );
 
-    const run = '$_everyWord\n· 1 failed', line = 'Bash\nrun make';
+    const run = '$_everyWord\n· 1 failed', line = 'Failed\nBash\nrun make';
     says(_row, run, open: false);
     tester.semantics.tap(find.semantics.byLabel(run));
     await frames(tester);
@@ -844,6 +869,65 @@ void main() {
     await frames(tester);
     says(command, line, open: true);
     expect(_given('run make'), findsOneWidget);
+    semantics.dispose();
+    await chat.close();
+  });
+
+  testWidgets('a screen reader hears which tool failed and which runs, once, '
+      'and nothing of the other marks', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final chat = await openChat(tester, events: [_asked]);
+    Future<void> hear(List<Map<String, dynamic>> events) async {
+      chat.hear(events);
+      await frames(tester);
+    }
+
+    void says(Finder what, String label, {bool open = false}) => expect(
+      tester.getSemantics(what),
+      isSemantics(
+        label: label,
+        isButton: true,
+        hasTapAction: true,
+        hasExpandedState: true,
+        isExpanded: open,
+      ),
+    );
+
+    // Alone.
+    await hear([chatEvent('turn_started', {}), _start('a')]);
+    says(_line('a make'), 'Running\nBash\na make');
+    // A button, and not a spinner to the phone's reader.
+    expect(
+      tester.getSemantics(_line('a make')).getSemanticsData().role,
+      SemanticsRole.none,
+    );
+    await hear([_end('a', failed: true)]);
+    says(_line('a make'), 'Failed\nBash\na make');
+
+    // The row at work says its step.
+    await hear([
+      _start('b', input: {'command': 'b make', 'description': 'Make the b'}),
+    ]);
+    says(_row, 'Running\nMake the b');
+    await hear([_end('b')]);
+    says(_row, 'Make the b');
+
+    // In an open run.
+    await hear([
+      _start('c', input: {}),
+      _end('c', failed: true),
+      _start('d'),
+      answer('Built.'),
+      chatEvent('turn_ended', {}),
+    ]);
+    says(_row, 'Ran 4 commands\n· 2 failed');
+    await chat.tap(_row);
+    says(_line('a make'), 'Failed\nBash\na make');
+    says(_line('Make the b'), 'Make the b');
+    // How it went is not known.
+    says(_line('d make'), 'Bash\nd make');
+    // Given nothing, it is no button.
+    expect(find.semantics.byLabel('Failed\nBash'), findsOne);
     semantics.dispose();
     await chat.close();
   });
