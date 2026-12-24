@@ -24,6 +24,12 @@ class ChatItem {
   /// What the agent says on the way rather than as its answer (Codex's commentary): drawn quieter.
   bool commentary = false;
 
+  /// The words of an answer that Markdown could not read last: shown plain until others come (`chat/chat_guard.dart`).
+  String? unread;
+
+  /// Drawing the answer in Markdown failed: shown plain from then on, as trying again at each word would blink.
+  bool plain = false;
+
   final String? toolId;
   final String? tool;
 
