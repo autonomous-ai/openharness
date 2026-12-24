@@ -10,6 +10,7 @@ import 'package:harness_mobile/measurement/onboarding_measurement.dart';
 import 'package:harness_mobile/measurement/product_measurement.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/core/permission_modes.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/desk_sync.dart' show DeskPaneRef;
 import 'package:harness_mobile/widgets/engine_identity.dart';
@@ -1356,17 +1357,23 @@ class _AgentHomeState extends State<AgentHome>
   /// Whether [agent] has the name of a session Harness started with its engine and nobody named:
   /// `Claude harness 12-24 9:29`, or for Codex, which titles its terminal with its folder and cuts a
   /// long one short, that title (`make-a-small-web-page...`). A Codex found running in a terminal is
-  /// called the same, but only one Harness launched says its permission mode.
+  /// called the same, and may be a resumed one, so that name counts only as Desktop's setup starts
+  /// one: in the default permission mode, in a project folder Harness made. The mode alone does not
+  /// say it: the computer reads it off the flags of one it finds.
   static bool _namedAsStarted(Agent agent) {
     final name = agent.name;
     if (isAutomaticHarnessName(name)) {
       return name.startsWith('${engineIdentity(agent.engine).label} harness ');
     }
     return agent.engine == 'codex' &&
-        agent.permissionMode != null &&
+        agent.permissionMode == kDefaultPermissionMode &&
+        _harnessFolder.hasMatch(agent.project!.cwd) &&
         name.endsWith('...') &&
         agent.project!.name.startsWith(name.substring(0, name.length - 3));
   }
+
+  /// A project folder Harness made, where Desktop and the daemon make them: `~/harnesses/<name>`.
+  static final _harnessFolder = RegExp(r'[/\\]harnesses[/\\][^/\\]+$');
 
   /// Bumped whenever the pager is thrown away and rebuilt, and part of its key.
   int _pagerGeneration = 0;

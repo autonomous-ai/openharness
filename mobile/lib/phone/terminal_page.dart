@@ -1053,9 +1053,7 @@ class _TerminalPageState extends State<TerminalPage>
     }
     if (facts == _facts) return;
     // A conversation begun meanwhile, on the computer say, is no new session: no task is offered in it.
-    if (facts.agentConversation != null &&
-        facts.agentConversation != _facts?.agentConversation &&
-        _offersFirstTask) {
+    if (facts.agentConversation != null && _offersFirstTask) {
       _spendFirstSessionLine();
     }
     if (kTypingTrace) typingCount('page.rebuild(facts)');
