@@ -769,10 +769,10 @@ describe('POST /api/voice/stt', () => {
     // A real server and client: an injected request has no connection to lose.
     describe('the client\'s connection', () => {
       /** Posts a clip on `agent`. */
-      const post = (agent: http.Agent) => {
+      const post = (agent: http.Agent, query = 'lang=vi') => {
         const { payload, headers } = multipart(wav(3))
         const req = http.request({ agent, host: '127.0.0.1', port: (app.server.address() as AddressInfo).port, method: 'POST',
-          path: `${VOICE_STT_PATH}?lang=vi`,
+          path: `${VOICE_STT_PATH}?${query}`,
           headers: { ...headers, 'content-length': payload.length, authorization: 'Bearer token-of-user-1' } })
         req.end(payload)
         return req
@@ -875,6 +875,48 @@ describe('POST /api/voice/stt', () => {
         const body = Buffer.concat(await res.toArray()).toString()
         expect(res.statusCode).toBe(200)
         expect(JSON.parse(body).data).toEqual({ transcript: 'hello there', lang: 'vi', fallback: false })
+        expect(fetch).toHaveBeenCalledOnce()
+      })
+
+      /** Posts a `fallback=1` clip; `failFallback` fails the fallback's pending call. */
+      const startFallback = async (agent: http.Agent) => {
+        answer = async () => new Response(JSON.stringify({ results: { channels: [{ alternatives: [{ transcript: 'hello there' }] }] } }), { status: 200 })
+        let failFallback!: () => void
+        transcribeFallback.mockImplementationOnce(() => new Promise((resolve) => {
+          failFallback = () => resolve({ transcript: '', outcome: 'failed', ms: 120, status: '503' })
+        }))
+        const req = post(agent, 'lang=vi&fallback=1')
+        await vi.waitFor(() => expect(transcribeFallback).toHaveBeenCalledOnce())
+        return { req, failFallback }
+      }
+
+      it('gone before a fallback=1 upload\'s fallback fails: Deepgram is not asked, and the seconds go back', async () => {
+        const { seen, agent } = await listen()
+        const { req, failFallback } = await startFallback(agent)
+        req.on('error', () => { /* its own hang-up */ })
+        req.destroy()
+        await seen.closed
+        failFallback()
+        await vi.waitFor(() => {
+          expect(statuses()).not.toEqual(['pending'])
+          expect(voiceInflightBytes()).toBe(0)
+        })
+        expect(fetch).not.toHaveBeenCalled()
+        expect(statuses()).toEqual(['released'])
+        expect(usedSeconds('user-1')).toBe(0)
+        expect(recordVoiceUsage).not.toHaveBeenCalled()
+        expect(lines('voice-stt deepgram skipped: client gone')).toEqual([{ user: 'user-1', cause: 'fallback' }])
+        expect(lines('voice-stt failed')).toEqual([{ user: 'user-1', error: 'client gone', sttMs: expect.any(Number) }])
+      })
+
+      it('still open when a fallback=1 upload\'s fallback fails: Deepgram\'s words arrive', async () => {
+        const { agent } = await listen()
+        const { req, failFallback } = await startFallback(agent)
+        failFallback()
+        const [res] = await once(req, 'response') as [http.IncomingMessage]
+        const body = Buffer.concat(await res.toArray()).toString()
+        expect(res.statusCode).toBe(200)
+        expect(JSON.parse(body).data).toEqual({ transcript: 'hello there', lang: 'vi', fallback: true })
         expect(fetch).toHaveBeenCalledOnce()
       })
     })
