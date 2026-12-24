@@ -52,6 +52,8 @@ async function setup(content = '', prepareFrames?: LiveSessionDeps['prepareFrame
   return { file, session, frames, live, prepare, attach, reattach, watch, unwatch, log,
     events: () => frames.flatMap(frame => frame.events),
     unbind: () => { bound = undefined },
+    /** The registry takes [path] for the session, as a hook's or a restart's binding does: the row it is bound by now. */
+    bind: (path: string): RegisteredSession => (bound = { ...session, transcriptPath: path }),
     intercept: (fn: typeof intercept) => { intercept = fn },
     restart: () => { transport.disconnected('engine-claude'); worker = engineLiveRequests('claude', { fields: () => [] }); connected = false },
   }
@@ -369,7 +371,7 @@ describe('a transcript named another way (#6088)', () => {
     expect(turnsStarted(t)).toEqual(['two'])
     // Proved once: a hold and a follow by that spelling look no more.
     ;(await t.live.hold(t.session.sessionId, named))!.release()
-    await t.live.follow({ ...t.session, transcriptPath: named })
+    await t.live.follow(t.bind(named))
     // One look: each spelling's real path, once.
     expect(looks).toHaveBeenCalledTimes(2)
     expect(t.log.mock.calls.filter(([line]) => String(line).includes('named another way'))).toEqual([['[engine] session named another way · took over its tail']])
@@ -381,7 +383,10 @@ describe('a transcript named another way (#6088)', () => {
     const named = await linked(t.file)
     const hold = await t.live.hold(t.session.sessionId, t.file)
     await appendFile(t.file, prompt('two'))
-    await t.live.follow({ ...t.session, transcriptPath: named })
+    // The row took the other spelling, and its attach read up to the hold.
+    const row = t.bind(named)
+    expect(t.live.install(await t.live.prepare(row, { live: false, end: hold!.offset }, () => {}))).toBe(true)
+    await t.live.follow(row)
     let drained = false
     const drain = t.live.pollSession(t.session.sessionId).then(() => { drained = true })
     await new Promise(resolve => setTimeout(resolve, 50))
@@ -404,7 +409,7 @@ describe('a transcript named another way (#6088)', () => {
       expect(await t.live.hold(t.session.sessionId, path)).toBeNull()
       expect(t.live.tails(t.session.sessionId, path)).toBe(false)
     }
-    await t.live.follow({ ...t.session, transcriptPath: copy })
+    await t.live.follow(t.bind(copy))
     expect([t.live.tails(t.session.sessionId, copy), t.live.tails(t.session.sessionId, t.file)]).toEqual([true, false])
     expect(t.unwatch).toHaveBeenCalledWith(t.file)
     expect(t.watch).toHaveBeenCalledWith(copy)
@@ -419,7 +424,7 @@ describe('a transcript named another way (#6088)', () => {
     if (end === 'removed') await t.live.removeSession(t.session.sessionId)
     else {
       await writeFile(join(dirname(t.file), 'next.jsonl'), '')
-      await t.live.follow({ ...t.session, transcriptPath: join(dirname(t.file), 'next.jsonl') })
+      await t.live.follow(t.bind(join(dirname(t.file), 'next.jsonl')))
     }
     look.resolve()
     expect(await held).toBeNull()
@@ -431,12 +436,27 @@ describe('a transcript named another way (#6088)', () => {
     await t.attach()
     const named = await linked(t.file), look = deferred<void>()
     heldBack(named, look)
-    const followed = t.live.follow({ ...t.session, transcriptPath: named })
+    const followed = t.live.follow(t.bind(named))
     await t.live.removeSession(t.session.sessionId)
     look.resolve()
     await followed
     expect(t.live.tails(t.session.sessionId, named)).toBe(false)
     expect(t.watch).not.toHaveBeenCalledWith(named)
+  })
+
+  // Two attaches follow the session in turn, and the first one's look answers last: the tail is the newest follow's.
+  it('leaves the tail on the newest of two follows that overlap while they look', async () => {
+    const t = await setup(prompt('one'))
+    await t.attach()
+    const [first, second] = [join(dirname(t.file), 'first.jsonl'), join(dirname(t.file), 'second.jsonl')]
+    await writeFile(first, ''); await writeFile(second, '')
+    const answers = new Map([[first, deferred<void>()], [second, deferred<void>()]])
+    looks.mockImplementation(async (at) => { await answers.get(at)?.promise; return realpath(at) })
+    const followed = [t.live.follow(t.bind(first)), t.live.follow(t.bind(second))]
+    answers.get(first)!.resolve(); await followed[0]
+    answers.get(second)!.resolve(); await followed[1]
+    expect([t.live.tails(t.session.sessionId, second), t.live.tails(t.session.sessionId, first)]).toEqual([true, false])
+    expect(t.watch).not.toHaveBeenCalledWith(first)
   })
 
   // The attach that read to here found no tail to hold: what it read is folded, and only what its hold proved keeps a tail,
@@ -448,7 +468,7 @@ describe('a transcript named another way (#6088)', () => {
     looks.mockClear()
     looks.mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'EBUSY' }))
     expect(await t.live.hold(t.session.sessionId, named, HOLD_TIMEOUT_MS, { looked: false })).toBeNull()
-    await t.live.follow({ ...t.session, transcriptPath: named }, { fromOffset: Buffer.byteLength(prompt('one')) })
+    await t.live.follow(t.bind(named), { fromOffset: Buffer.byteLength(prompt('one')) })
     expect(looks).toHaveBeenCalledTimes(2)
     expect([t.live.tails(t.session.sessionId, named), t.live.tails(t.session.sessionId, t.file)]).toEqual([true, false])
     expect(t.unwatch).toHaveBeenCalledWith(t.file)
