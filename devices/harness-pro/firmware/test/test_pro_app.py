@@ -3950,8 +3950,8 @@ static void card_drag_never_fires_a_button(void) {
     memset(&CL, 0, sizeof CL);
     IG.n = 0;
     // From the buttons' upper part (above the bottom zone's y 620) and from ✕: nothing fires, nothing scrolls.
-    drag(205, 612, 205, 412, 8);   // up from Reply
-    drag(515, 612, 515, 412, 8);   // up from Clarify
+    drag(515, 612, 515, 412, 8);   // up from Reply
+    drag(205, 612, 205, 412, 8);   // up from Clarify
     drag(654, 52, 654, 252, 8);    // down from ✕
     CHECK(pod_ui_card_up(&U) && ht_needs_page(&U.model.needs)->scroll == 0);
     CHECK(R.begins == 0 && CL.n == 0 && IG.n == 0 && R.opens == 0 && LOCK_DEPTH == 0);
@@ -3968,7 +3968,7 @@ static void card_drag_never_fires_a_button(void) {
     render();
     memset(&R, 0, sizeof R);
     CL.n = 0;
-    drag(205, 660, 205, 460, 8);
+    drag(515, 660, 515, 460, 8);
     CHECK(R.begins == 0 && CL.n == 0 && LOCK_DEPTH == 0);
 }
 

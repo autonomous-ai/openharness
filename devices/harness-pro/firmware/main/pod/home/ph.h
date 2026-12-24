@@ -168,7 +168,7 @@ int ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht
 // needs.line_id is the row's (the letter then from 146, window 326), the letter (the slot's whole text once held, laid out
 // once: its lines 0 -> laid out; else the row's line; eight lines, seven under the line, to y 528), and in the line under
 // it how long ago its agent asked (#5735: pod_fmt_age in ph_sb_26, muted, its right edge 8 px in from the letter's),
-// then by `act`: Reply (x 60) and Clarify (x 370), Reply alone (x 215), none: `Answer in <where>`, a pane row
+// then by `act`: Clarify (x 60) and Reply (x 370, #6092), Reply alone (x 215), none: `Answer in <where>`, a pane row
 // `Tap to open` (ph_sb_32, muted, y 604..688), a proceeding card nothing (A2). Reply reads `Again` while needs.again is the
 // row's, Clarify `Sending` while its Clarify is on its way; while any send is out or the link is down both are mixed 40 %
 // over the ground and add no hit. A menu row (PICK, #5326): the letter two lines whole from y 100 (to 248), the age

@@ -345,6 +345,20 @@ describe('the relay', () => {
     expect(rows()).toEqual({ 0: 'released 10000', r: 'committed 1000' })
   })
 
+  it('ends a stream Deepgram stops answering as UPSTREAM_SLOW, charging only the confirmed audio (#6077)', async () => {
+    const daemon = await ready()
+    await speakMs(daemon, 1_000)
+    fake.results({ text: 'open a', isFinal: true, start: 0, duration: 1 })
+    await daemon.frame('partial')
+    await speakMs(daemon, 4_000)
+    vi.advanceTimersByTime(4_000)
+    expect(m.warn).toHaveBeenCalledWith('voice-stream: deepgram failed', { user: 'ken', code: 'UPSTREAM_SLOW', detail: 'silent' })
+    expect(await daemon.frame('error')).toEqual({ type: 'error', code: 'UPSTREAM_SLOW' })
+    expect(await daemon.ended()).toBe(1000)
+    await vi.waitFor(() => expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'error', code: 'UPSTREAM_SLOW', audioMs: 5_000 })]))
+    expect(rows()).toEqual({ 0: 'released 10000', r: 'committed 1000' })
+  })
+
   it('a finalize Deepgram does not answer in 2 s ends in a partial done, charging only the confirmed audio', async () => {
     const daemon = await ready()
     await speakMs(daemon, 1_500)

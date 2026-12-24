@@ -110,7 +110,7 @@ describe('engine model-control workers', () => {
         await d.tmux.run('send-keys', '-t', agent.tmuxPane, 'Escape')
         await until('the picker closed', async () => !await picker(), 15_000, 100)
       } else {
-        await until('the CLI\'s own late answer', async () => (await d.capture(agent.tmuxPane)).includes('Set model to sonnet'), 15_000, 100)
+        await until('the CLI\'s own late answer', async () => (await d.capture(agent.tmuxPane)).includes('Set model to `Sonnet 5.5`'), 15_000, 100)
       }
       retry = c.request('agent_update', { agentId: agent.id, selectedModel: selected }, 45_000)
       await c.allRead() // the core has the retry, and no worker to make it with
@@ -124,7 +124,7 @@ describe('engine model-control workers', () => {
     // The retry made its change once. Claude Code's model took from the interrupted one, so the retry types it again only
     // when the new worker has not read that yet.
     if (engine === 'codex') expect(commands()).toEqual([first, first])
-    else expect(commands().slice(1).filter(command => command !== first)).toEqual(['claude /effort high'])
+    else expect(commands().slice(1).filter(command => command !== first)).toEqual(['claude /effort medium'])
     expect(commands().length).toBeLessThanOrEqual(3)
     expect((await d.tmux.run('display-message', '-p', '-t', agent.tmuxPane, '#{pane_pid}')).trim()).toBe(panePid)
     expect(d.corePid()).toBe(core)
