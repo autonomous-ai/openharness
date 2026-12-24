@@ -58,6 +58,7 @@ import '../core/models.dart';
 import '../core/project_folder.dart';
 import '../core/project_history.dart';
 import '../core/retry.dart';
+import '../core/snapshot_store.dart';
 import '../logging/app_log.dart';
 import '../logging/startup_trace.dart';
 import '../logging/typing_trace.dart';
@@ -93,6 +94,7 @@ import 'pending_question.dart';
 import 'search_when.dart';
 import 'sent_messages.dart';
 import 'session_content_search.dart';
+import 'waiting_messages_store.dart';
 import '../usage/remote_usage.dart';
 import '../usage/usage_accounts.dart';
 import '../usage/usage_summary.dart';
@@ -640,6 +642,7 @@ class AppNotifier extends ChangeNotifier {
     readEnd: _readConversationEnd,
     lineRead: (_, _) async {},
     paneRests: (_, _) async => null,
+    store: _waitingMessages,
     now: () => syncClock(),
   );
 
@@ -1595,6 +1598,7 @@ class AppNotifier extends ChangeNotifier {
     SystemNotices? systemNotices,
     MachineCache? machineCache,
     KeptScreenStore? keptScreenStore,
+    WaitingMessagesStore? waitingMessages,
     GroupSync? groupSync,
     this.turnActivityTimeout = const Duration(seconds: 12),
     this._sharedWindowDialForTest,
@@ -1628,6 +1632,11 @@ class AppNotifier extends ChangeNotifier {
        // cache of its own, kept in memory.
        _machineCache =
            machineCache ?? (paneLayoutStore == null ? null : MachineCache()),
+       _waitingMessages =
+           waitingMessages ??
+           (paneLayoutStore == null
+               ? null
+               : WaitingMessagesStore(FileSnapshotStore('sent-waiting'))),
        session = authSession,
        _store = configStore,
        config = configStore?.config ?? config,
@@ -1930,6 +1939,9 @@ class AppNotifier extends ChangeNotifier {
   /// `/api/machines` answers — see [MachineCache] and [_warmStartMachines].
   /// Null in tests, which have no Harness home to cache into.
   final MachineCache? _machineCache;
+
+  /// The messages the agents have not read yet, for the next launch ([sentMessages]). Null as [_machineCache] is.
+  final WaitingMessagesStore? _waitingMessages;
 
   TerminalPane? get focusedPane {
     final id = focusedPaneId;
