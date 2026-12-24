@@ -1383,6 +1383,16 @@ describe('a dialog that waits on the person (#5479)', () => {
     expect(t.calls).toEqual([['question', id]])
     t.watcher.stopAll()
   })
+  it('a permission told whole, then a draft over it, its call the same: the same one, nothing rings', async () => {
+    const t = overDraft([ownScreen('draft-permission-cleared-2.1.358-80x24')])
+    await t.ticks(2)
+    t.now.screen = ownScreen('draft-permission-2.1.358-80x24')
+    await t.ticks(3)
+    t.now.screen = ownScreen('draft-permission-cleared-2.1.358-80x24')
+    await t.ticks(3)
+    expect(t.calls).toEqual([['question', t.calls[0]![1]]])
+    t.watcher.stopAll()
+  })
   it('a dialog over a draft no hook said waits rings nobody past a watch\'s first read', async () => {
     const t = overDraft([ownScreen('multiline-draft-2.1.358-40x24')])
     await t.ticks(1)

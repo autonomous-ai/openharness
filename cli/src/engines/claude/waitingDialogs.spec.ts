@@ -111,6 +111,24 @@ describe('Claude Code\'s permission or question over a draft', () => {
     expect(changed.join('\n')).not.toBe(rows.join('\n'))
     expect(screen.inspect(changed.join('\n')).dialog).not.toBe('draft')
   })
+
+  // The footer stands over a box with text in it: the agent's words in a colour of their own, a code span, over an empty
+  // box are no dialog, and hold no message.
+  it('reads the footer\'s words in a code span over an empty box as no dialog, holding nothing', () => {
+    const empty = [...rows.slice(0, footer), '● It says:', `  \u001b[38;5;153m${WORDS.trim()}\u001b[39m`, '', rows[rule]!,
+      '\u001b[38;5;248m❯\u00a0\u001b[39m\u001b[7m \u001b[0m', ...rows.slice(rule + 2)]
+    const read = screen.inspect(empty.join('\n'))
+    expect(read.dialog).not.toBe('draft')
+    expect(read.messageHold).not.toBe('draft_open')
+  })
+
+  // A draft taller than the box, capped (`─── ↑ N more ───`, no `❯` row): a real capped box under the real footer.
+  it('reads a dialog over a capped draft as over a draft', () => {
+    const capped = own('capped-draft-2.1.339-100x27.txt').split('\n')
+    const top = capped.findIndex((row) => /^─{3,} ↑ \d+ more ─{3,}/.test(plain(row).trimEnd()))
+    expect(top).toBeGreaterThan(0)
+    expectWaiting([...rows.slice(0, rule), ...capped.slice(top)].join('\n'), 'draft', 'draft_open')
+  })
 })
 
 // Claude Code's own view scrolled up over its permission or question (2.1.358, #6144): the dialog is below the edge, and its

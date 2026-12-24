@@ -377,6 +377,38 @@ describe('the session input controller\'s dependencies', () => {
     expect(answers).toEqual(['permission_open', null, null])
   })
 
+  // Claude Code's permission opened over the message being typed (2.1.358, #6173): it draws the dialog over the box, says that
+  // keys go into the box, and the box holds the message. Its Enter goes in as before; over anything else in the box, a
+  // person's draft, none does; and over a draft, nothing is typed.
+  it('presses the Enter of its own message under a dialog over it, never of a box holding anything else, and types nothing over a draft', async () => {
+    const overDraft = readFileSync(new URL('../engines/claude/__fixtures__/draft-permission-2.1.358-80x24.txt', import.meta.url), 'utf8')
+    const answers: Array<string | null> = []
+    const writing = (screens: string[]) => messageWriter({ submission: inlineSubmission, readScreen: deps().deps.readScreen,
+      resolve: (id) => agents.get(id),
+      terminal: {
+        validateTerminal: vi.fn(async () => true),
+        captureTerminal: vi.fn(async () => screens.length > 1 ? screens.shift()! : screens[0]!),
+        submitTerminalAction: vi.fn(async (_id: string, _text: string, options?: { beforeEnter?: () => Promise<string | null> }) => {
+          answers.push(await options!.beforeEnter!())
+          return ok
+        }),
+      } as unknown as InputDeps['terminal'],
+    })
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.useFakeTimers()
+    try {
+      for (const text of ['half a made-up sentence', 'another message']) {
+        const written = writing([READY_PANE, overDraft])('a1', text)
+        await vi.advanceTimersByTimeAsync(5_000)
+        await written
+      }
+      const held = writing([overDraft])('a1', 'half a made-up sentence')
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(await held).toMatchObject({ dispatch: 'not_started', reason: 'draft_open' })
+    } finally { vi.useRealTimers() }
+    expect(answers).toEqual([null, 'draft_open'])
+  })
+
   it('hands the pane as it read it to the question watcher right before typing a prompt, and not when it holds the prompt', async () => {
     const order: string[] = []
     const promptTyped = vi.fn((session: { agentId: string }, capture: string | null) => { order.push(`prompt ${session.agentId} ${capture === READY_PANE}`) })
