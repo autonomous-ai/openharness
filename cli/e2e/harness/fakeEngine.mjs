@@ -3011,6 +3011,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
       // over after that turn's Stop, once the test writes `<name>.notice`. `asks <command>` has it ask to run that command
       // each time the test writes `<name>.ask`: the dialog stands in the lead's pane, while the call and its result are in
       // the subagent's own transcript alone, so the lead's reads the same however often it asked (#6153).
+      // That one works until its release, or the engine's end, however long.
       const { name: names, extra, command, model: askedModel, effort: askedEffort } = spawnOf(directive[2])
       const agentOf = () => randomUUID().replaceAll('-', '').slice(0, 17)
       const lead = turn
@@ -3083,10 +3084,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
             keepSubagent(transcript, agentId, records, { agentType: type, description })
           }
           record({ role: 'user', content: `Count the files for ${name}.` })
-          const ask = join(config.root, `${name}.ask`)
-          for (;;) {
-            await released(ask, join(config.root, `${name}.release`))
-            if (!existsSync(ask)) break
+          const ask = join(config.root, `${name}.ask`), release = join(config.root, `${name}.release`)
+          while (!existsSync(release)) {
+            await released(ask, release)
+            if (!existsSync(ask)) continue
             rmSync(ask)
             const id = `toolu_${key}_${records.length}`
             record({ role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }], stop_reason: 'tool_use' })

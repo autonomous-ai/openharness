@@ -1245,8 +1245,9 @@ function askBarEnd(lines: string[], start: number): number {
   return lines.slice(0, start).findIndex((line, i) => i > rule && !line.trim())
 }
 
-/** The mark Claude Code puts over its footer when a short pane hides part of a dialog: `↑ 26 more lines` (2.1.337, 2.1.339). */
-const SCROLLED_RE = /^\s*[↑↓] \d+ more lines?\s*$/
+/** The mark Claude Code puts over its footer when a short pane hides part of a dialog: `↑ 26 more lines` (2.1.337 on), a
+ *  row of its own. */
+export const SCROLLED_RE = /^\s*[↑↓] (?:\d+|\d{1,3}(?:,\d{3})+) more lines?\s*$/
 
 /** Whether the nearest text over the footer at `footer` is the dialog's scroll mark. */
 function scrolledAbove(lines: string[], footer: number): boolean {
