@@ -6,8 +6,11 @@ import 'package:harness_mobile/terminal/question_pane.dart';
 import 'package:harness_mobile/terminal/question_pane_watcher.dart';
 import 'package:xterm/xterm.dart';
 
-/// Real captures of Claude Code and Codex, shared with the computer's reader.
-const _fixtures = '../cli/src';
+/// Real captures of Claude Code and Codex, shared with the computer's reader. Each folder is named whole, so the CI
+/// plan sees which ones the phone reads (scripts/ci-plan.py PR_READS).
+const _claudeCaptures = '../cli/src/engines/claude/__fixtures__';
+const _codexCaptures = '../cli/src/engines/codex/__fixtures__';
+const _libCaptures = '../cli/src/lib/__fixtures__';
 
 /// Colour, cursor and link escapes: the phone reads the text.
 final _escapes = RegExp(
@@ -16,7 +19,7 @@ final _escapes = RegExp(
 
 List<String> _capture(String path) => [
   for (final line in File(
-    '$_fixtures/$path',
+    path,
   ).readAsStringSync().replaceAll(_escapes, '').split('\n'))
     line.trimRight(),
 ];
@@ -103,16 +106,16 @@ void main() {
     final read = <String>[], cut = <String>{}, blank = <String>{};
     final typed = <String>[];
     for (final (engine, folder, name) in [
-      (QuestionEngine.claude, 'engines/claude/__fixtures__', ''),
-      (QuestionEngine.codex, 'engines/codex/__fixtures__', ''),
+      (QuestionEngine.claude, _claudeCaptures, ''),
+      (QuestionEngine.codex, _codexCaptures, ''),
       (
         QuestionEngine.claude,
-        'lib/__fixtures__',
+        _libCaptures,
         'question-(single|multi|tabs|review)',
       ),
-      (QuestionEngine.codex, 'lib/__fixtures__', '(permission|question)-codex'),
+      (QuestionEngine.codex, _libCaptures, '(permission|question)-codex'),
     ]) {
-      for (final file in Directory('$_fixtures/$folder').listSync()) {
+      for (final file in Directory(folder).listSync()) {
         final capture = file.uri.pathSegments.last;
         if (!RegExp('^$name.*\\.txt\$').hasMatch(capture)) continue;
         final view = parseQuestionLines(_capture('$folder/$capture'), engine);
@@ -139,7 +142,7 @@ void main() {
 
   test('Claude Code\'s "Type something else" is not offered as an answer', () {
     final view = _claude(
-      _capture('engines/claude/__fixtures__/question-4opt-2.1.339-60x24.txt'),
+      _capture('$_claudeCaptures/question-4opt-2.1.339-60x24.txt'),
     );
     expect(view.rows.map((row) => '${row.number}. ${row.label}'), [
       '1. Redis',
@@ -601,9 +604,7 @@ void main() {
     test('of Claude Code is read without the line beside it', () {
       expect(
         _claude(
-          _capture(
-            'engines/claude/__fixtures__/mcp-signin-midcall-2.1.351-60x20.txt',
-          ),
+          _capture('$_claudeCaptures/mcp-signin-midcall-2.1.351-60x20.txt'),
         ).question,
         'Ask · MCP\nMCP server "tickets" needs you to sign in to use this tool. Sign in now?',
       );
@@ -731,8 +732,7 @@ void main() {
   });
 
   group('an answer of an approval that wraps is read to its end', () {
-    const capture =
-        'engines/codex/__fixtures__/codex-0.178.0-approval-100x30.txt';
+    const capture = '$_codexCaptures/codex-0.178.0-approval-100x30.txt';
     const whole =
         "Yes, and don't ask again for commands that start with `python3 -c 'import time; time.sleep(40)'` (p)";
 
