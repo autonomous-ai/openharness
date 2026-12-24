@@ -948,7 +948,7 @@ met a new `.auth-*` beside the login (`auth_temp`), runs again by itself. The ta
 `evals/dial-skill/flow-codex` as they take `flow`.
 
 An `invalid` run is not graded, so after a fix to how scripts are read ([How it is read](#how-it-is-read)) its case runs
-again. `regrade` lists a variant's `unsure command` rows whose saved scripts all read as written out now; a run with no
+again. `regrade` lists a variant's `unsure command` rows whose saved scripts, each turn's read together, all read as written out now; a run with no
 trace, or with one script that does not, stays as it is. `--apply` supersedes the rows it lists, each with `regraded`
 (why, when, the old row), and a resume of the variant runs them:
 
@@ -1257,7 +1257,14 @@ script of the agent's with a syntax error. A list that is only read is counted. 
 out is written out, and so is the word of an inline function that maps a list of written-out texts and takes no more
 than the text and its place; a text added with `+` is built, not written out, and is told by its items alone. A const or
 a word is read only within the block or the function it is declared in: outside, its name is a global. A script that
-runs a text as code (`eval`, `Function`, `import(...)`) stays `unsure command`: what it runs cannot be read from its source. A list's
+runs a text as code (`eval`, `Function`, `import(...)`) stays `unsure command`: what it runs cannot be read from its source.
+One text can: a turn's scripts are read together, and a text one keeps by `store(key, text)` is what `load(key)` gives a
+later one where the turn's every store of that key gives it that same written-out text, as a statement of its own, and one
+of them is in a script Codex said completed before that one was called, or stands before the load in its own script, outside
+a function. `eval` of such a text, when it is one expression, is read as that expression where it stands (pass 3 of #6075:
+a helper stored in the first script, run by `eval(load(''))` in each one after). Code anywhere in the turn that may set what
+`store`, `load` or `eval` are (the global object, `this`, a function made of a text, a timer, `with`, `import(...)`, any of
+the three used other than by a plain call, an `eval` left) leaves every script of it read alone. A list's
 `map` and `join`, `String.raw` and `Object.keys` are read as the language's own, so a script that may redefine a
 built-in (a `prototype` given, deleted, handed on or named other than by a member read, `__proto__`, `defineProperty`,
 `Reflect`, `String` or `Object` replaced or read by a key it builds) is not written out. The sandbox stops the agent, not this reading.

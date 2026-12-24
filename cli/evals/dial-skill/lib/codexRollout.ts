@@ -5,7 +5,7 @@
  */
 import { fileURLToPath } from 'node:url'
 import { PROFILE } from './codexConfig.js'
-import { readSource, type Source } from './codexSource.js'
+import { readScripts, type Source } from './codexSource.js'
 import { type RunResult, sumUsage, type Turn, type Usage } from './parse.js'
 import { CROWD_LISTING_MAX } from './probe.js'
 
@@ -306,7 +306,7 @@ function callsOf(own: Line[]): Pick<RolloutRead, 'transcript' | 'tool_calls' | '
   return {
     transcript, tool_calls: calls.length,
     asked: { request_user_input_async: count('request_user_input_async'), send_message_to_user_async: count('send_message_to_user_async') },
-    unsure: isUnsure(own),
+    unsure: isUnsure(own, names),
   }
 }
 
@@ -315,7 +315,7 @@ interface Script extends Source { from: number; to: number }
 /** Whether what some script of the turn asked cannot be told. One is told when all of it is written out, or when as many items
  *  began while it ran as it, and each script that ran beside it, may have asked; all are when the turn has as many as they
  *  may have asked together. */
-function isUnsure(own: Line[]): boolean {
+function isUnsure(own: Line[], names: Map<unknown, string>): boolean {
   // Scripts and waits by their calls' ids. One that goes on is told by its cell, by which a wait names it.
   const [cells, waits, ended] = [new Map<unknown, unknown>(), new Map<unknown, unknown>(), new Map<unknown, number>()]
   for (const { payload, at } of own) {
@@ -326,8 +326,14 @@ function isUnsure(own: Line[]): boolean {
     if (cell !== undefined) cells.set(cell, script)
     if (ENDED.test(said)) ended.set(script, at)
   }
-  const scripts = own.filter(({ type, payload }) => type === 'response_item' && payload.type === 'custom_tool_call' && payload.name === 'exec')
-    .map(({ payload, at }): Script => ({ ...readSource(text(payload.input) ?? ''), from: at, to: ended.get(payload.call_id) ?? Infinity }))
+  const execs = own.filter(({ type, payload }) => type === 'response_item' && payload.type === 'custom_tool_call' && payload.name === 'exec')
+  // The scripts are read together, by their calls and what Codex said of each, as a text one stores may be another's code.
+  const said = own.flatMap(({ type, payload }): Turn[] => type !== 'response_item' ? []
+    : payload.type === 'custom_tool_call' && payload.name === 'exec' ? [asCall('exec', inputOf(payload))]
+    : payload.type === 'custom_tool_call_output' || payload.type === 'function_call_output' ? [{ role: 'tool_result', name: names.get(payload.call_id) ?? '', content: outputOf(payload.output) }]
+    : [])
+  const read = readScripts(said)
+  const scripts = execs.map(({ payload, at }, i): Script => ({ ...read[i]!, from: at, to: ended.get(payload.call_id) ?? Infinity }))
   const begun = new Map(own.filter(({ payload }) => payload.type === 'item_completed' && String(object(payload.item).id).startsWith('exec-') && turnOf(object(payload.item)))
     .map(({ payload }) => [object(payload.item).id, Number(payload.started_at_ms)]))
   const asked = (some: Script[]): number => some.reduce((sum, { calls }) => sum + calls, 0)
