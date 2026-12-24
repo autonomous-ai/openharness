@@ -592,10 +592,24 @@ class SentMessages extends ChangeNotifier {
     _changed(agent);
   }
 
-  /// [text], a line of the person's, came into the conversation, live.
-  void lineHeard(String machineId, String agentId, String text) {
+  /// [text], a line of the person's, came into the conversation, live. Said again ([replay]) it may be an older one in the
+  /// same words, so the message it may be is looked for.
+  void lineHeard(
+    String machineId,
+    String agentId,
+    String text, {
+    bool replay = false,
+  }) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
     if (agent == null) return;
+    if (replay) {
+      final queued = agent.messages.where((message) => message.queued);
+      for (final message in agent.linesOf(text, queued)) {
+        message.look = _Look.next;
+      }
+      unawaited(_look(agent));
+      return;
+    }
     final start = agent.start;
     agent.start = null;
     if (start != null &&

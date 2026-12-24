@@ -12526,11 +12526,16 @@ class AppNotifier extends ChangeNotifier {
     }
     if (SessionPreviewStore.eventTypes.contains(type)) {
       _ingestPreview(machine, event, type, payload);
-      if (type == 'user_message' && event['replay'] != true) {
+      if (type == 'user_message') {
         final agentId = _eventAgentId(machine, event, payload);
         final said = payload['content'];
         if (agentId != null && said is String) {
-          sentMessages.lineHeard(machineId, agentId, said);
+          sentMessages.lineHeard(
+            machineId,
+            agentId,
+            said,
+            replay: event['replay'] == true,
+          );
         }
       }
       // Content belongs to the preview's notifier. It must not invalidate the
@@ -12822,14 +12827,15 @@ class AppNotifier extends ChangeNotifier {
             stats.onTurnStarted(
               _turnActivityKey(machine.machine.machineId, agentId),
             );
+            final asked = switch (payload['userMessage']) {
+              final String asked => asked,
+              _ => '',
+            };
             // Live work, not a reconnect's replay: a harness resumed from here is back.
-            if (event['replay'] != true) {
-              final asked = payload['userMessage'];
-              sentMessages.turnStarted(
-                machineId,
-                agentId,
-                asked is String ? asked : '',
-              );
+            if (event['replay'] == true) {
+              sentMessages.lineHeard(machineId, agentId, asked, replay: true);
+            } else {
+              sentMessages.turnStarted(machineId, agentId, asked);
               agentNotices.turnStarted((
                 machineId: machine.machine.machineId,
                 agentId: agentId,
