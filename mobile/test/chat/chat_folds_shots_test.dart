@@ -11,6 +11,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_transcript.dart';
+import 'package:harness_mobile/chat/teammate_message.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../phone_edge/edge_fixture.dart';
@@ -35,13 +36,44 @@ typedef _Events = List<Map<String, dynamic>>;
 
 /// A chat of [read], then [heard] live. [taps] come one after the other, each on the first it finds, if any: the same
 /// scenes can then be drawn on a commit from before the folds.
-typedef _Scene = ({_Events read, _Events heard, List<Finder> taps});
+/// [typed]: the messages the computer says it typed into the agent from a teammate (#6168), by id.
+typedef _Scene = ({
+  _Events read,
+  _Events heard,
+  List<Finder> taps,
+  Map<String, String> typed,
+});
 
 _Scene _scene(
   _Events read, {
   _Events heard = const [],
   List<Finder> taps = const [],
-}) => (read: read, heard: heard, taps: taps);
+  Map<String, String> typed = const {},
+}) => (read: read, heard: heard, taps: taps, typed: typed);
+
+/// The computer's answer for [typed].
+DeliveredAnswer _knows(Map<String, String> typed) => DeliveredAnswer(
+  named: {
+    for (final MapEntry(key: id, value: text) in typed.entries)
+      id: Delivered(
+        head: text.split('\n').first,
+        from: RegExp(r' from (\S+)').firstMatch(text)!.group(1)!,
+        fyi: text.split('\n').first.endsWith('· FYI]'),
+        typed: typedHash(text),
+      ),
+  },
+);
+
+const _review =
+    '[m4fbfmpz from Builder03-c484 · Claude Code · MacbookPro.local]\n'
+    'Please check the list again after the merge: two notes from today '
+    'still stand under yesterday\'s.';
+const _fyi =
+    '[m7qk2x9d from Builder07-7870 · Claude Code · MacStudio.local · FYI]\n'
+    'The order tests pass on my side.';
+final _longReview =
+    '[m2bb7c1x from Builder09-f9d6 · Claude Code · MacStudio.local]\n'
+    '${List.generate(14, (i) => 'Point ${i + 1}: the note list keeps its order.').join('\n')}';
 
 final _asked = chatEvent('user_message', {
   'content': 'Sort the notes by date, newest first.',
@@ -156,6 +188,25 @@ final Map<String, _Scene> _scenes = {
   'message-open': _scene([_long, _begins], taps: [find.text('Show more')]),
   'code': _scene(_code),
   'code-wrapped': _scene(_code, taps: [find.byIcon(LucideIcons.textWrap)]),
+  'teammates': _scene(
+    [
+      _asked,
+      _done,
+      chatEvent('user_message', {'content': _review}),
+      chatEvent('user_message', {'content': _fyi}),
+      answer('I moved the two notes of today to the top.'),
+      chatEvent('user_message', {'content': 'Thanks. Show me the list.'}),
+    ],
+    typed: {'m4fbfmpz': _review, 'm7qk2x9d': _fyi},
+  ),
+  'teammate-long': _scene(
+    [
+      _asked,
+      _done,
+      chatEvent('user_message', {'content': _longReview}),
+    ],
+    typed: {'m2bb7c1x': _longReview},
+  ),
 };
 
 final _boundary = GlobalKey();
@@ -199,6 +250,9 @@ void main() {
             final conversation = ChatConversation(
               read: (_) async =>
                   (events: scene.read, hasMore: false, oldestCursor: null),
+              delivered: scene.typed.isEmpty
+                  ? null
+                  : (_) async => _knows(scene.typed),
             );
             await conversation.open();
             await tester.pumpWidget(

@@ -717,6 +717,20 @@ button under its words in the bubble; open, `Show less`. One that waits does
 too. A finger on it moves the chat, never the words in it. Select all, then
 Copy, gives the whole message, folded or not. An agent's answer never folds.
 
+**Phone chat's teammate message** (`mobile/lib/chat/chat_view.dart`, #6168): a
+message Harness typed into the agent from a teammate stands on the left, in the
+person's bubble's ground and corners, with 48 points free on its right; the
+right side is the person's alone. Over it, aligned with its words, the sender's
+name as its tab names it (`Builder03`), in the meta size and the secondary
+color, one line. Its head line is gone: no id, engine or computer. One that only
+informs looks the same; two in one turn are two, each with its name. It folds as
+a long message of the person's does, and Select all, then Copy, gives its words
+without the head. A screen reader hears the name, then the words, as one item.
+Only the computer's word makes a row one: the row's text must be what it typed
+under that id into this agent. The same head typed by anybody, a computer that
+can't say (an older one) and a guest's view leave the row the person's, head and
+all.
+
 **Phone chat's code** (`mobile/lib/chat/chat_code.dart`, #6163): a code block in
 an answer has one ground, `AppSurface.wellFill`, at radius 8. Its head says the
 language the agent named, else `Code`, in the meta size and the secondary color,

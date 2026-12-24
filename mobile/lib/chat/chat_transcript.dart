@@ -58,6 +58,12 @@ class ChatItem extends ChatRow {
   /// the person's own, and until the computer has said.
   Teammate? teammate;
 
+  /// The id of a head in a person's row, to ask the computer of.
+  late final String? headId = role == ChatRole.user ? headIdOf(text) : null;
+
+  /// Whether it was the first row with its head's id when [teammate] was settled; null until then.
+  bool? _settledFirst;
+
   /// A tool's end has arrived.
   bool toolDone = false;
   bool toolError = false;
@@ -158,6 +164,58 @@ class ChatConversation extends ChangeNotifier {
   /// Asks the agent's computer which of the heads in its rows name messages Harness typed into it (#6168); none for a
   /// chat nobody can ask that of, a guest's.
   final Future<DeliveredAnswer> Function(List<String> ids)? delivered;
+
+  /// The heads' ids asked of [delivered], and what it said of them.
+  final Set<String> _whoseAsked = {};
+  final Map<String, Delivered> _named = {};
+  final Set<String> _others = {};
+  bool _whoseAsking = false;
+
+  /// Asks [delivered] of the heads' ids not asked yet, [deliveredIds] at most an ask and one ask at a time; its answer
+  /// settles whose those rows are, and asks for the rest.
+  void _askWhose() {
+    final ask = delivered;
+    if (ask == null || _whoseAsking) return;
+    final ids = <String>{};
+    for (final item in items) {
+      final id = item.headId;
+      if (id != null && !_whoseAsked.contains(id)) ids.add(id);
+      if (ids.length == deliveredIds) break;
+    }
+    if (ids.isEmpty) return;
+    _whoseAsked.addAll(ids);
+    _whoseAsking = true;
+    unawaited(
+      ask(ids.toList())
+          .then((answer) {
+            _named.addAll(answer.named);
+            _others.addAll(answer.others);
+          })
+          // It says why itself (AppNotifier.deliveredIn): the rows stay the person's.
+          .catchError((Object _) {})
+          .whenComplete(() {
+            _whoseAsking = false;
+            _changed();
+          }),
+    );
+  }
+
+  /// Whose each row with a head the computer answered for is: settled again only where being the first with its id
+  /// changed, as a page read before it can bring one.
+  void _settleWhose() {
+    if (_named.isEmpty && _others.isEmpty) return;
+    final answer = DeliveredAnswer(named: _named, others: _others);
+    final seen = <String>{};
+    for (final item in items) {
+      final id = item.headId;
+      if (id == null) continue;
+      final first = seen.add(id);
+      if (!_named.containsKey(id) && !_others.contains(id)) continue;
+      if (item._settledFirst == first) continue;
+      item._settledFirst = first;
+      item.teammate = teammateOf(item.text, firstWithId: first, answer: answer);
+    }
+  }
 
   /// Tells how many history events a page asks for — transcript records, not chat rows.
   static const pageSize = 80;
@@ -700,7 +758,10 @@ class ChatConversation extends ChangeNotifier {
   void _changed() {
     if (inTurn) _asked = false;
     _rows = null;
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    _settleWhose();
+    _askWhose();
+    notifyListeners();
   }
 
   static final _word = RegExp(r'\S');
@@ -825,6 +886,10 @@ class ChatConversations {
           saysStartTwice: saysStartTwice,
           isWorking: (heard) => isWorking(machineId, agentId, heard),
           isBackground: () => isBackground?.call(machineId, agentId) ?? false,
+          delivered: switch (delivered) {
+            final delivered? => (ids) => delivered(machineId, agentId, ids),
+            null => null,
+          },
         );
     _open[key] = conversation;
     if (held != null) return conversation;

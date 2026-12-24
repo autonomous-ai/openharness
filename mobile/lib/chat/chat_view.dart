@@ -22,6 +22,7 @@ import 'chat_code.dart';
 import 'chat_place.dart';
 import 'chat_run.dart';
 import 'chat_transcript.dart';
+import 'teammate_message.dart';
 
 /// An agent's conversation as chat: what was asked on the right, the agent's answers in Markdown,
 /// one line for the tools it ran between them, and the dialog it is waiting on as buttons.
@@ -336,6 +337,17 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                               ),
                           onTap: () => fold(row),
                         ),
+                        ChatItem(
+                          role: ChatRole.user,
+                          teammate: final teammate?,
+                        ) =>
+                          _TeammateBubble(
+                            key: key,
+                            teammate: teammate,
+                            open: row.open,
+                            under: under,
+                            onFold: () => fold(row),
+                          ),
                         ChatItem(role: ChatRole.user) => _UserBubble(
                           key: key,
                           text: row.text,
@@ -627,6 +639,60 @@ class _UserBubble extends StatelessWidget {
           borderRadius: _bubbleCorner,
         ),
         child: _FoldingText(text: text.trim(), open: open, onFold: onFold),
+      ),
+    ),
+  );
+}
+
+/// A teammate's message (#6168): on the left, in the bubble's own ground, under its sender's name; its words without
+/// its head. The right side is the person's alone.
+class _TeammateBubble extends StatelessWidget {
+  const _TeammateBubble({
+    super.key,
+    required this.teammate,
+    required this.open,
+    required this.under,
+    required this.onFold,
+  });
+
+  final Teammate teammate;
+  final bool open;
+
+  /// The room to what comes next.
+  final double under;
+  final VoidCallback onFold;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.only(top: AppSpace.l, bottom: under, right: 48),
+    child: MergeSemantics(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: EdgeInsets.only(
+              left: _bubblePadding.left,
+              bottom: AppSpace.xs,
+            ),
+            child: Text(
+              teammate.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppType.caption(color: AppPalette.textSecondary),
+            ),
+          ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: AppSurface.recess,
+              borderRadius: _bubbleCorner,
+            ),
+            child: _FoldingText(
+              text: teammate.words,
+              open: open,
+              onFold: onFold,
+            ),
+          ),
+        ],
       ),
     ),
   );

@@ -609,6 +609,7 @@ class AppNotifier extends ChangeNotifier {
     isWorking: (machineId, agentId, heard) =>
         heard || agentIsProcessing(machineId, agentId),
     isBackground: _turnWaitsForCommands,
+    delivered: deliveredIn,
     reader: (machineId, sessionId) => (before) async {
       final reply = await _conn(machineId).request(
         'session_get',
