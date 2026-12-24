@@ -919,21 +919,21 @@ void main() {
         await phone.close();
       });
 
-      testWidgets('its answer heard first; asked again, the line stands', (
+      testWidgets('asked again and still open past the turn: its line stands', (
         tester,
       ) async {
         final phone = await open(tester);
         await phone.asks();
         await phone.send(_text);
-        await phone.answered();
         await phone.refusedFor({'id': 'q1'});
+        await phone.answered();
         expect(phone.said, isEmpty);
-        expect(phone.boxText, _text);
 
-        // A question with the same words has the same id.
+        // The same words have the same id, as the menu at a usage limit does each time.
+        await phone.asks();
+        await phone.turnEnds();
         await tester.pump(const Duration(milliseconds: 600));
         await phone.tapSend();
-        await phone.asks();
         await phone.refusedFor({'id': 'q1'});
         expect(phone.said, [_refused]);
         expect(phone.boxText, _text);

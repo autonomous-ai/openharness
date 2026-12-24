@@ -1057,22 +1057,21 @@ void main() {
       await desk.close();
     });
 
-    testWidgets('its answer heard first; asked again, the line stands', (
+    testWidgets('asked again and still open past the turn: its line stands', (
       tester,
     ) async {
       final desk = _Desk(tester);
       await desk.open();
       await desk.asks();
-      final message = await desk.send(_text);
+      await desk.refusedFor(await desk.send(_text), {'id': 'q1'});
       await desk.answered();
-      await desk.refusedFor(message, {'id': 'q1'});
       desk.expectNoLine();
-      expect(desk.box, _text);
 
-      // A question with the same words has the same id.
+      // The same words have the same id, as the menu at a usage limit does each time.
+      await desk.asks();
+      await desk.event('turn_ended', 'a1', const {});
       await desk.wait(600);
       await desk.enter();
-      await desk.asks();
       await desk.refusedFor(desk.sent.last, {'id': 'q1'});
       desk.expectLine(_refusal);
       expect(desk.box, _text);
