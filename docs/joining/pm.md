@@ -54,12 +54,13 @@ bell. A leader reads them at once through its GitHub watch, on a ring, or at its
   `hold`, every team's in one queue, and take them oldest first. A batch pull request (Batch pull requests in phases.md)
   is one of them: its body lists its items, and each is read against its own approved issue. From a leader's
   `Batch <name> closed at <SHA>` until that batch merges or its leader calls it off, merge no other pull request that
-  changes a component it changes. Just before each merge, check phase 6 with its commands: the label still on and no
-  `hold`, `ci/required` green on the head, mergeable with no conflict and no unresolved review conversation (a PR still
-  `UNKNOWN` goes last; still so, to the next batch), the evidence and local-check receipts in the body, and the change
-  (`gh pr diff <PR>`) what its approved issue asks; one that changes a file `make merge-pr` runs (the
-  [validation doc](../validation-and-release.md#reuse-after-update-branch) lists them) also has the two security reviews
-  it asks, since once merged it becomes the code `make merge-pr` runs. A PR that changes anything under
+  changes a file it changes (`git diff --name-only $(git merge-base origin/main <SHA>) <SHA>` against
+  `gh pr diff <PR> --name-only`); the rest merge as usual. Just before each merge, check phase 6 with its commands: the
+  label still on and no `hold`, `ci/required` green on the head, mergeable with no conflict and no unresolved review
+  conversation (a PR still `UNKNOWN` goes last; still so, to the next batch), the evidence and local-check receipts in
+  the body, and the change (`gh pr diff <PR>`) what its approved issue asks; one that changes a file `make merge-pr`
+  runs (the [validation doc](../validation-and-release.md#reuse-after-update-branch) lists them) also has the two
+  security reviews it asks, since once merged it becomes the code `make merge-pr` runs. A PR that changes anything under
   `.github/workflows/` or `.github/actions/`, in any letter case, `make merge-pr` refuses before any CI read: its run
   defines its own jobs, so no check of the run holds. On that refusal, merge it by hand with
   `gh pr merge <PR> --repo <owner/repo> --squash --match-head-commit <head SHA>`, after the two independent
