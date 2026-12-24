@@ -15,6 +15,7 @@ import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/phone/voice_mic_button.dart';
 import 'package:harness_mobile/phone/voice_mic_face.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
+import 'package:harness_mobile/shared/theme/app_type.dart';
 import 'package:harness_mobile/shared/theme/color_palette.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/terminal/question_pane.dart';
@@ -535,6 +536,39 @@ void main() {
       await chat.close();
     },
   );
+
+  for (final brightness in Brightness.values) {
+    testWidgets('a tool says what the agent says of it, on '
+        '${brightness.name}', (tester) async {
+      setLook(brightness);
+      Map<String, dynamic> run(String id, Map<String, dynamic> input) =>
+          _event('tool_start', {'id': id, 'tool': 'Bash', 'input': input});
+      final chat = await openChat(
+        tester,
+        events: [
+          run('a', {'command': 'ls -la', 'description': 'List it'}),
+        ],
+        brightness: brightness,
+      );
+      final says = find.text('List it');
+      expect(says, findsOneWidget);
+      expect(find.text('Bash'), findsNothing);
+      expect(find.text('ls -la'), findsNothing);
+      expect(
+        tester.widget<Text>(says).style,
+        AppType.caption(color: AppPalette.textSecondary),
+      );
+      await expectReadable(tester, says);
+
+      chat.hear([
+        run('b', {'command': 'make'}),
+      ]);
+      await frames(tester);
+      expect(find.text('Bash'), findsOneWidget);
+      expect(find.text('make'), findsOneWidget);
+      await chat.close();
+    });
+  }
 
   testWidgets('+ offers the ways in on one card, and a pick closes it first', (
     tester,

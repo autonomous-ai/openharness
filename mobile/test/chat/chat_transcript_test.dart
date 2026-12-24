@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_transcript.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
+import 'package:harness_mobile/chat/tool_input.dart';
 
 import '../voice_fakes.dart';
 
@@ -660,14 +661,265 @@ void main() {
     });
   });
 
-  test('a tool is summed up by what it was given', () {
-    expect(
-      toolInputSummary({'file_path': '/a/b.dart', 'old': 'x'}),
-      '/a/b.dart',
-    );
-    expect(toolInputSummary({'command': 'ls\nrm -rf x'}), 'ls');
-    expect(toolInputSummary('git status'), 'git status');
-    expect(toolInputSummary(null), '');
+  group('a tool is read by what it was given:', () {
+    const patch =
+        '*** Begin Patch\n*** Update File: a\n@@\n-x\n+y\n'
+        '*** Add File: b\n+z\n*** End Patch';
+    String script(String patch) =>
+        'text(await tools.apply_patch("${patch.replaceAll('\n', r'\n')}"))';
+    // Live, a text comes as its first 200 characters, a path as its last (cli/src/lib/slimForRelay.ts).
+    final command200 = 'make ${'x' * 195}';
+    final path200 = '${'deep/' * 38}/view.dart';
+    final long = 'y' * 3000;
+    // A page's texts come as 2,000 characters, the last of them '…' (#6167).
+    final bounded = '${'y' * 1999}…';
+    String line(String text) => '${text.substring(0, 159)}…';
+
+    for (final (what, tool, input, live, says, shown, given, files)
+        in <
+          (
+            String,
+            String,
+            Object?,
+            bool,
+            String?,
+            String,
+            String,
+            List<String>?,
+          )
+        >[
+          (
+            'a command and what the agent says of it',
+            'Bash',
+            {'command': 'ls\nrm x', 'description': 'List it'},
+            false,
+            'List it',
+            'ls',
+            'ls\nrm x',
+            [],
+          ),
+          (
+            'a command of which the agent says nothing',
+            'Bash',
+            {'command': 'ls', 'description': ' '},
+            false,
+            null,
+            'ls',
+            'ls',
+            [],
+          ),
+          (
+            "a sub-agent's prompt",
+            'Agent',
+            {'description': 'Read the code', 'prompt': 'Go…'},
+            false,
+            'Read the code',
+            'Go…',
+            'Go…',
+            [],
+          ),
+          (
+            "an issue's text is no word on the tool",
+            'mcp__x__create_issue',
+            {'title': 'T', 'description': 'Long text'},
+            false,
+            null,
+            'Long text',
+            'Long text',
+            [],
+          ),
+          (
+            'an edit',
+            'Edit',
+            {'file_path': '/a/b.dart', 'old_string': 'x'},
+            false,
+            null,
+            '/a/b.dart',
+            '/a/b.dart',
+            ['/a/b.dart'],
+          ),
+          (
+            'a notebook',
+            'NotebookEdit',
+            {'notebook_path': '/n.ipynb'},
+            false,
+            null,
+            '/n.ipynb',
+            '/n.ipynb',
+            ['/n.ipynb'],
+          ),
+          (
+            // `filePath`: OpenCode's.
+            'a file under a key of its own',
+            'Read',
+            {'filePath': '/a/b.dart', 'limit': 5},
+            false,
+            null,
+            '/a/b.dart',
+            '/a/b.dart',
+            ['/a/b.dart'],
+          ),
+          (
+            'a file written, that holds a patch',
+            'Write',
+            {'file_path': 'a.patch', 'content': patch},
+            false,
+            null,
+            'a.patch',
+            'a.patch',
+            ['a.patch'],
+          ),
+          (
+            'a patch',
+            'ApplyPatch',
+            {'patch': patch},
+            false,
+            null,
+            'a, b',
+            'a\nb',
+            ['a', 'b'],
+          ),
+          (
+            "a patch in Codex's code mode",
+            'ApplyPatch',
+            {'patch': script(patch)},
+            false,
+            null,
+            'a, b',
+            'a\nb',
+            ['a', 'b'],
+          ),
+          (
+            'a patch by its frame and file lines alone (#6167)',
+            'ApplyPatch',
+            {
+              'raw':
+                  '*** Begin Patch\n*** Update File: a\n*** Add File: b\n'
+                  '*** End Patch',
+            },
+            false,
+            null,
+            'a, b',
+            'a\nb',
+            ['a', 'b'],
+          ),
+          (
+            // Its `\n` is no line break.
+            "a patch of a file on Windows, that writes another patch's text",
+            'ApplyPatch',
+            {
+              'raw':
+                  '*** Begin Patch\n*** Update File: C:\\repo\\new.ts\n'
+                  '+${script(patch)}\n*** End Patch',
+            },
+            false,
+            null,
+            r'C:\repo\new.ts',
+            r'C:\repo\new.ts',
+            [r'C:\repo\new.ts'],
+          ),
+          (
+            'a patch that came cut',
+            'ApplyPatch',
+            {'input': '*** Begin Patch\n*** Update File: a\n@@\n-x'},
+            false,
+            null,
+            'a',
+            'a',
+            null,
+          ),
+          (
+            'a patch that came cut before its first file',
+            'ApplyPatch',
+            {'patch': 'const later = 1;'},
+            false,
+            null,
+            'const later = 1;',
+            'const later = 1;',
+            null,
+          ),
+          (
+            'a command that came cut',
+            'Bash',
+            {'command': command200},
+            true,
+            null,
+            line(command200),
+            '$command200…',
+            [],
+          ),
+          (
+            'a path that came cut',
+            'Read',
+            {'file_path': path200},
+            true,
+            null,
+            line('…$path200'),
+            '…$path200',
+            ['…$path200'],
+          ),
+          (
+            '200 characters in a page are all of them',
+            'Bash',
+            {'command': command200},
+            false,
+            null,
+            line(command200),
+            command200,
+            [],
+          ),
+          (
+            'a page with a long command',
+            'Bash',
+            {'command': long},
+            false,
+            null,
+            line(long),
+            '${long.substring(0, 2000)}…',
+            [],
+          ),
+          (
+            'a page whose command came cut (#6167)',
+            'Bash',
+            {'command': bounded},
+            false,
+            null,
+            line(bounded),
+            bounded,
+            [],
+          ),
+          (
+            // Half a character can't be drawn.
+            'a character of two halves is left out whole where it is cut',
+            'Bash',
+            {'command': '${'y' * 158}😀${'y' * 1839}😀y'},
+            false,
+            null,
+            '${'y' * 158}…',
+            '${'y' * 158}😀${'y' * 1839}…',
+            [],
+          ),
+          (
+            "a guest's line",
+            'Bash',
+            'git status',
+            false,
+            null,
+            'git status',
+            'git status',
+            [],
+          ),
+          ('nothing', 'Bash', null, false, null, '', '', []),
+        ]) {
+      test(what, () {
+        expect(path200, hasLength(200));
+        final read = readToolInput(tool, input, live: live);
+        expect(read.says, says);
+        expect(read.line, shown);
+        expect(read.given, given);
+        expect(read.files, files);
+      });
+    }
   });
 
   group('the conversations held', () {
@@ -938,6 +1190,24 @@ void main() {
           (null, 'build'),
           ('Bash', 'make'),
         ]);
+      });
+
+      test('a command that came cut is whole', () async {
+        final command = 'make ${'x' * 295}';
+        Map<String, dynamic> make(String command) => {
+          'id': 't',
+          'tool': 'Bash',
+          'input': {'command': command},
+        };
+        final chat = conversations.open('m1', 'a1', 's1');
+        await Future<void>.delayed(Duration.zero);
+        chat.ingest('tool_start', make(command.substring(0, 200)));
+        final row = chat.items.single;
+        expect(row.input!.given, '${command.substring(0, 200)}…');
+        page = () async => _page([_event('tool_start', make(command))]);
+        await conversations.readAgain('m1', 'a1', 's1');
+        expect(chat.items.single, same(row));
+        expect(row.input!.given, command);
       });
 
       test('asked while an older page is read, both are there', () async {
