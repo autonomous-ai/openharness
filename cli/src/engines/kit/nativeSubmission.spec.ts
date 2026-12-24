@@ -147,8 +147,8 @@ describe('a draft in the box is still one', () => {
     expect(holding(engines[engine].read(boxes[engine]('my draft fix the login bug'), 'fix the login bug'))).toEqual({ draft: true, nativeDraft: 'pending', box: 'other' })
   })
 
-  // A box read to show a part of the message (`maybe`) may hold the rest under where the reader ended it: Codex's unruled box
-  // ends at its first blank row when a numbered list follows it, and a box whose rule is off screen at its first blank row too.
+  // A box read to show the message's start may hold the rest under where the reader ended it: Codex's unruled box ends at its
+  // first blank row when a numbered list follows it, and a box whose rule is off screen at its first blank row too.
   const paragraphs = 'From lead: the cleanup leaves workers running.\n\nSee 3f2a9c1, cli/src/workers.ts.\n\nAnswer with harness send lead.'
   const listed = 'Please do these:\n\n1. fix the login bug\n2. run the tests'
   it.each([
@@ -157,6 +157,13 @@ describe('a draft in the box is still one', () => {
     ['codex-0.172.0-draft with a numbered list', fixture('codex', 'codex-0.172.0-draft-100x30.txt').replace('fix the login bug', listed.replaceAll('\n', '\n  ')), listed],
   ])('%s: read in part, it is read as before', (_how, capture, prompt) => {
     expect(holding(codex.read(capture, prompt))).toEqual({ draft: true, nativeDraft: 'pending', box: 'maybe' })
+  })
+
+  it('codex: the person\'s words in its box, a part of the message only as the thread title shows it, are not the message', () => {
+    const prompt = 'please run the tests', idle = fixture('codex', 'codex-0.178.0-idle-harness-flags-100x30.txt')
+    const typing = titled(idle.replace('\u001b[2mAsk Codex to do anything', 'run'), prompt)
+    expect(typing).not.toBe(idle)
+    expect(holding(codex.read(typing, prompt))).toEqual({ draft: false, nativeDraft: 'clear', box: 'maybe' })
   })
 })
 
