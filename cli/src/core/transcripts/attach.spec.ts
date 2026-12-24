@@ -1375,6 +1375,7 @@ describe('attaching a session', () => {
     })
 
     it('drops it for a conversation whose transcript is another file now', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const p = remoteSetup(), s = session('claude', '/private/transcript')
       vi.mocked(p.remote.install).mockReturnValueOnce(false)
       await p.attach.attachSession(s)
@@ -1383,6 +1384,9 @@ describe('attaching a session', () => {
       await p.attach.attachSession(session('claude', '/private/another'), true)
       await p.attach.attachSession(session('claude', '/private/transcript'), true)
       expect(vi.mocked(p.remote.prepare).mock.calls.map(call => call[1].end)).toEqual([undefined, undefined, undefined])
+      // Neither is there: its look could not answer, and says so once, by its kind (#6088).
+      expect(warn.mock.calls.map(([line]) => String(line)).filter(line => line.includes('named another way')))
+        .toEqual(['[agent] claude-a named another way · could not look it up: ENOENT'])
     })
 
     // The restart's attach read it through an account's linked `sessions` folder; the hook's names its real path (#6088).

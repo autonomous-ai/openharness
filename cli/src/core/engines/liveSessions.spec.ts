@@ -470,6 +470,7 @@ describe('a transcript named another way (#6088)', () => {
     expect(await t.live.hold(t.session.sessionId, named, HOLD_TIMEOUT_MS, { looked: false })).toBeNull()
     await t.live.follow(t.bind(named), { fromOffset: Buffer.byteLength(prompt('one')) })
     expect(looks).toHaveBeenCalledTimes(2)
+    expect(t.log.mock.calls.filter(([line]) => String(line).includes('named another way'))).toEqual([['[engine] session named another way · could not look it up: EBUSY']])
     expect([t.live.tails(t.session.sessionId, named), t.live.tails(t.session.sessionId, t.file)]).toEqual([true, false])
     expect(t.unwatch).toHaveBeenCalledWith(t.file)
   })

@@ -595,13 +595,16 @@ describe('Watcher, a file named another way (#6088)', () => {
   const quiet = () => vi.spyOn(console, 'log').mockImplementation(() => {})
   const said = (log: ReturnType<typeof quiet>, start: string) => log.mock.calls.filter(([line]) => String(line).startsWith(start))
 
-  it('takes the same text for one file with no look, even one not there, and two that cannot be resolved for none', async () => {
+  it('takes the same text for one file with no look, even one not there, and two that cannot be resolved for none, said once', async () => {
     looks.mockClear()
     const [here, there] = [join(tmpdir(), 'nowhere', 'session.jsonl'), join(tmpdir(), 'nowhere', 'other.jsonl')]
-    expect(await sameTranscript(here, here)).toBe(true)
+    const say = vi.fn()
+    expect(await sameTranscript(here, here, say)).toBe(true)
     expect(looks).not.toHaveBeenCalled()
-    expect(await sameTranscript(here, there)).toBe(false)
+    expect(await sameTranscript(here, there, say)).toBe(false)
     expect(looks.mock.calls.map(([path]) => path)).toEqual([here, there])
+    // Its kind, never its path.
+    expect(say.mock.calls).toEqual([['named another way · could not look it up: ENOENT']])
   })
 
   it.for(ways)('holds the tail of a file named %s where delivery stopped, and tails it so', async ([, way], ctx) => {
@@ -642,7 +645,7 @@ describe('Watcher, a file named another way (#6088)', () => {
   // The attach read to the end after its hold found no tail, and folded what it read: a tail kept at its own position
   // would deliver that again. Only what its hold proved keeps it, with no second look that could answer otherwise.
   it("keeps no tail for an attach's read that its hold did not prove: a look that failed, then one that would not, delivers nothing twice", async (ctx) => {
-    const log = quiet()
+    const log = quiet(), warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
       const { tailedAs, named, watcher, lines, history } = await spelled(linked, ctx)
       try {
@@ -656,11 +659,12 @@ describe('Watcher, a file named another way (#6088)', () => {
         await appendFile(tailedAs, 'three\n')
         await watcher.pollSession('s1')
         expect({ lines, history }).toEqual({ lines: ['one', 'three'], history: [] })
-        // One look for the attach: each spelling's real path, once.
+        // One look for the attach: each spelling's real path, once, and its failure said once.
         expect(looks).toHaveBeenCalledTimes(2)
+        expect(warn.mock.calls).toEqual([['[watcher] codex s1 named another way · could not look it up: EBUSY']])
         expect([watcher.tails('s1', named), watcher.tails('s1', tailedAs)]).toEqual([true, false])
       } finally { await watcher.stop() }
-    } finally { log.mockRestore() }
+    } finally { log.mockRestore(); warn.mockRestore() }
   })
 
   it('makes no look of its own for an attach that already looked, and tells one that had not that it did', async (ctx) => {
@@ -779,9 +783,10 @@ describe('Watcher, a file named another way (#6088)', () => {
     } finally { await watcher.stop() }
   })
 
-  it('a look that does not answer within its bound is no match', async (ctx) => {
+  it('a look that does not answer within its bound is no match, and says so', async (ctx) => {
     const { named, watcher } = await spelled(linked, ctx)
     looks.mockImplementation(async (path) => path === named ? new Promise<string>(() => {}) : realpathSync.native(path))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       let settled: TailHold | null | undefined
@@ -791,7 +796,8 @@ describe('Watcher, a file named another way (#6088)', () => {
       await vi.advanceTimersByTimeAsync(1)
       expect(settled).toBeNull()
       expect(watcher.tails('s1', named)).toBe(false)
-    } finally { vi.useRealTimers(); await watcher.stop() }
+      expect(warn.mock.calls).toEqual([['[watcher] codex s1 named another way · could not look it up: timeout']])
+    } finally { vi.useRealTimers(); warn.mockRestore(); await watcher.stop() }
   })
 
   it.for(['removed', 'replaced'] as const)('a tail %s while it looked holds nothing and learns nothing', async (end, ctx) => {
