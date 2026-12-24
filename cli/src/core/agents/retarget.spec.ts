@@ -73,6 +73,8 @@ function setup(row: RegisteredSession | null = agent(), over: Partial<RetargetDe
           gridLaunchRecord === undefined ? {} : { gridLaunch: gridLaunchRecord?.override ?? null, gridWebSearch: gridLaunchRecord?.webSearch ?? null })
         return { state: 'confirmed', entry: structuredClone(row) }
       }),
+      clearProcessIdentity: vi.fn(() => { if (row) row.processIdentity = null; return !!row }),
+      updateProcessIdentity: vi.fn((_id: string, processIdentity: RegisteredSession['processIdentity']) => { if (row) row.processIdentity = processIdentity; return !!row }),
     } as unknown as RetargetDeps['registry'],
     runtimeProfiles: { selectedModel: vi.fn(() => 'runtime-v1:claude:opus') } as never,
     launchOverridesDeps: {} as never,
@@ -628,7 +630,7 @@ describe('retargeting an agent', () => {
       const run = setup()
       expect(await run.retarget({ agentId: 'a1', grid })).toEqual({ ok: true })
       expect(run.deps.agentReconciler.holdRoute).toHaveBeenCalled()
-      expect(restartAgent).toHaveBeenCalledWith({ engine: 'claude', sessionId: 's1' }, true, { isCurrent: expect.any(Function) })
+      expect(restartAgent).toHaveBeenCalledWith({ engine: 'claude', sessionId: 's1' }, true, { isCurrent: expect.any(Function), isOwned: expect.any(Function), respawn: expect.any(Function) })
       // No gateway: the row keeps the one it had, and the relaunched engine says it again (a hook, or Codex's argv).
       expect(run.deps.registry.confirmLaunch).toHaveBeenCalledWith('a1', expect.objectContaining({ processIdentity: expect.objectContaining({ pid: 2 }), grid: { baseUrl: grid.baseUrl, model: grid.model } }), expect.anything())
       expect(run.deps.registry.confirmLaunch).toHaveBeenCalledWith('a1', expect.objectContaining({ gridLaunchRecord: { override: grid, webSearch: 'off' } }), expect.anything())

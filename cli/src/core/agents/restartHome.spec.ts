@@ -1431,6 +1431,13 @@ describe('the hold', () => {
     })
   })
 
+  it.each(['claude', 'codex'] as const)('goes on when a new %s writes to its settings as it starts (#6146)', async (engine) => {
+    const agent = await running(engine)
+    agent.during.publish = () => appendFileSync(join(agent.b, HOOKS[engine]), ' ')
+    expect(await agent.run()).toMatchObject({ ok: true })
+    expect(agent.row()).toMatchObject({ agentId: agent.agentId, sessionId: ID, processIdentity: computer.engine, ...agent.inHome(agent.b) })
+  })
+
   it('refuses with one more background command than may end, and ends none', async () => {
     const agent = await running('claude')
     agent.idle.backgroundCommands.mockResolvedValue(3)

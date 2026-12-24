@@ -403,6 +403,12 @@ export function createDiscoveryHandlers({
     const backend = terminals.backendFor(runtime)
     const current = () => operationCurrent?.(selected.agentId) !== false
       && terminals.backendFor(runtime) === backend && matchesLaunchReceipt(registry.byAgent(selected.agentId), selected)
+    // No process: a restart or a retarget started its engine again and did not see it come up (restart.ts). Until the pane
+    // says it exited, it may still be starting, and it is this agent's (#6146).
+    if (!agent.processIdentity && agent.launch?.state !== 'failed') {
+      const pane = await backend?.paneState(runtime)
+      if (pane === 'unknown' || (pane && pane !== 'gone' && !pane.dead && pane.engineExit == null)) return
+    }
     invalidateTerminalControl(agent.agentId)
     input.forget(agent.agentId)
     deviceInput.forget(agent.agentId)

@@ -96,9 +96,9 @@ export interface RelaunchArgvOptions { bypassPermission: boolean; resumeSessionI
 export interface RestartAgentDeps {
   /** False after Stop, replacement, or removal. Checked across every await. */
   isCurrent?: () => boolean
-  /** [isCurrent] without the launch's own evidence (`NativeLaunch.current`, its executable and hooks). Evidence that
-   *  goes stale after the respawn is what the guard holds the launch on, so its held shell ([heldShell]) is still this
-   *  swap's while this holds. Left out: [isCurrent]. */
+  /** [isCurrent] without the launch's own evidence (`NativeLaunch.current`, its executable and hooks): all that is asked
+   *  from the respawn on. The guard in the new shell judges that evidence last, right before the engine, so an engine that
+   *  runs is this swap's, and so is the held shell ([heldShell]) of one it held. Left out: [isCurrent]. */
   isOwned?: () => boolean
   /** Re-arm `remain-on-exit` before anything is killed — see `tmuxBackend.ts`'s `holdOpen` (the pty host's
    *  `holdOpen` is the same keep). Without this, tmux tears the pane (and, being its only pane, the whole
@@ -230,8 +230,11 @@ export async function restartAgent(
   // when LAUNCH_RESUME_FLAG has no entry for the engine), so `resumed` still degrades correctly.
   let resumed = !!resumeSessionId
   let identity = await spawnAndWait(resumed)
-  if (identity !== 'held' && !current()) return changed
-  if (!identity && resumed && !session.resumeOnly) {
+  // The new engine writes to its own settings as it starts: asked for the evidence here, a restart that had worked
+  // answered "changed", and discovery opened the engine as another agent (#6146).
+  if (!owned()) return changed
+  // A second launch, so its evidence is asked again. Stale, nothing more is started: the conversation stays the agent's.
+  if (!identity && resumed && !session.resumeOnly && current()) {
     // Safe degradation: a working agent with a FRESH session under the same agentId/pane beats a dead
     // pane. Retry once with no resume attempt before giving up entirely.
     deps.log(`[restart] ${session.engine} did not come back up resuming its session — retrying fresh`)
@@ -239,11 +242,8 @@ export async function restartAgent(
     identity = await spawnAndWait(false)
   }
   const failed = `${session.engine} did not come back up after restart`
-  // Only the owner is asked of a held launch: the guard holds one whose evidence went stale after its respawn (the
-  // executable replaced as the shell started), and asked `isCurrent`, the restart answered "changed" and never marked
-  // the hold (e2e/heldLaunchRecovery.e2e.ts, 2026-11-25).
-  if (identity === 'held') return owned() ? { ok: false, held: true, detail: failed } : changed
-  if (!current()) return changed
+  if (!owned()) return changed
+  if (identity === 'held') return { ok: false, held: true, detail: failed }
   if (!identity) return { ok: false, detail: failed }
   // The agent works on in a new conversation; the one it was in, which the engine could not reopen, is
   // kept as a stopped harness to read and to resume once it can (round 24). A /clear keeps nothing.

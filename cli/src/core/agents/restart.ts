@@ -226,7 +226,7 @@ export function createAgentRestarter({
     const place = restartTargetOf(session, (candidate) => terminals.backendFor(candidate))
     if (!place) return { ok: false, error: 'RESTART_UNSUPPORTED_BACKEND' }
     const { backend, runtime } = place
-    const target = structuredClone(session)
+    const target = structuredClone(session), stopped = target.processIdentity
     const operation = () => operationCurrent() && terminals.backendFor(runtime) === backend
     // Its pane ending with its server meanwhile changes no receipt of an agent already inactive: only the mark says so.
     const current = () => operation() && sameRestartTarget(target) && matchesLaunchReceipt(registry.byAgent(target.agentId), target)
@@ -310,10 +310,14 @@ export function createAgentRestarter({
         await bypassPermissionFor(row, () => liveBypassPermission(session)), 'restart', built.overrides.native)
       if (restartPermission.nativeHold || built.overrides.native?.current() === false) return { ok: false, error: 'NATIVE_LAUNCH_HELD', detail: restartPermission.nativeHold ?? 'Waiting for fresh executable and hook evidence.' }
       const dispatchCurrent = () => current() && built.overrides.native?.current() !== false
+      const swap = paneSwapDeps(session, place, built.overrides, restartPermission.permissionMode ?? null, dispatchCurrent)
       const outcome = await restartAgent(
         { engine, sessionId: session.sessionId, ...(session.resumeOnly ? { resumeOnly: true as const } : {}) },
         restartPermission.bypassPermission === true,
-        { ...paneSwapDeps(session, place, built.overrides, restartPermission.permissionMode ?? null, dispatchCurrent), isCurrent: dispatchCurrent, isOwned: current },
+        { ...swap, isCurrent: dispatchCurrent, isOwned: current,
+          // The engine the row names is confirmed stopped. Naming none from here on, the row has the next one in its pane
+          // for its own, however this restart ends: on the dead one's name, that engine took the pane as a new agent (#6146).
+          respawn: (argv) => { registry.clearProcessIdentity(target.agentId); target.processIdentity = null; return swap.respawn(argv) } },
       )
 
       if (!current()) return changed
@@ -330,6 +334,8 @@ export function createAgentRestarter({
         console.log(`[restart] ${sid(session.agentId)} ${engine} · held by the native guard · starting again`)
         return { ok: true, session: row, resumed: true }
       }
+      // Held and not started again above, no engine is on its way: discovery retires the row by the one that ended.
+      if (!outcome.ok && outcome.held) registry.updateProcessIdentity(session.agentId, stopped!)
       // A refused relaunch (Windows: a batch-file engine cmd.exe would misread) stopped nothing: its own code.
       if (!outcome.ok) return { ok: false, error: outcome.error ?? 'RESTART_FAILED', detail: outcome.detail }
 
@@ -337,7 +343,7 @@ export function createAgentRestarter({
       // accepts either an agentId or a bare sessionId, but `setActive`/`byAgent` only ever key on the
       // real agentId.
       const refreshed = await commitRelaunchedEngine({ registry, announceSession, refreshGridAssignment }, session.agentId, outcome.processIdentity,
-        launchedGrid(built.overrides.gridLaunchRecord?.override), place, dispatchCurrent,
+        launchedGrid(built.overrides.gridLaunchRecord?.override), place, current,
         { launchArgs, ...(built.overrides.gridLaunchRecord ? { gridLaunchRecord: built.overrides.gridLaunchRecord } : {}),
           // And the row learns the home it came back in.
           ...(source !== session ? { home: { home: source.claudeHome!, transcriptPath: source.transcriptPath!, resumeOnly: session.resumeOnly === true } } : {}) }, operation)

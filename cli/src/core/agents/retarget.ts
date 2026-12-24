@@ -306,12 +306,15 @@ export function createAgentRetargeter({
       // own login it goes on in a fork, its whole history with it; grid to grid is one provider and resumes.
       const movesProvider = !!launchContract(session.engine)?.providerBoundConversations
         && !!session.sessionId && onGrid !== !!grid
+      const swap = paneSwapDeps(session, place, !grid && !backend.clearEnv ? { ...built.overrides, clearPaneEnv: gridEnvVarNames(session.engine) } : built.overrides,
+        retargetPermission.permissionMode ?? null, dispatchCurrent)
       const outcome = await restartAgent(
         { engine: session.engine, sessionId: session.sessionId, ...(session.resumeOnly ? { resumeOnly: true as const } : {}),
           ...(movesProvider ? { continueInFork: true as const } : {}) },
         retargetPermission.bypassPermission === true,
-        { ...paneSwapDeps(session, place, !grid && !backend.clearEnv ? { ...built.overrides, clearPaneEnv: gridEnvVarNames(session.engine) } : built.overrides,
-          retargetPermission.permissionMode ?? null, dispatchCurrent), isCurrent: dispatchCurrent,
+        { ...swap, isCurrent: dispatchCurrent, isOwned: () => current(),
+          // As a restart's (restart.ts): from here on the engine in the pane is this agent's, however the move ends.
+          respawn: (argv) => { registry.clearProcessIdentity(session.agentId); current = captureAuthority(); return swap.respawn(argv) },
           ...(movesProvider && moveConversation ? { prepareFork: () => {
             const env: NodeJS.ProcessEnv = { ...process.env, CODEX_HOME: sessionCodexHome(session), ...built.overrides.env, ...built.overrides.native?.environment }
             if (!grid) for (const name of gridEnvVarNames(session.engine)) delete env[name]
@@ -325,6 +328,7 @@ export function createAgentRetargeter({
       replacementStarted = outcome.ok
       if (!current()) return changed()
       if (!outcome.ok) {
+        if (outcome.held) registry.updateProcessIdentity(session.agentId, session.processIdentity)
         console.warn(`[grid] retarget ${sid(session.agentId)} failed · ${codeOrLength(outcome.error ?? outcome.detail)}`)
         return failed('RESPAWN_FAILED', outcome.detail)
       }
@@ -335,14 +339,13 @@ export function createAgentRetargeter({
           return registry.confirmLaunch(session.agentId, { processIdentity: identity,
             grid: grid ? { baseUrl: grid.baseUrl, model: grid.model ?? null } : null,
             gridLaunchRecord: built.overrides.gridLaunchRecord ?? null, ...(grid && remembered ? { subscriptionModel: remembered } : {}),
-          }, { current: dispatchCurrent, refresh, expires })
+          }, { current, refresh, expires })
         })
       const refreshed = publication.state === 'confirmed' ? publication.entry : null
       if (!refreshed) return changed()
       const committed = () => restartJobs.revision(session.agentId) === revision
         && terminals.backendFor(pane) === backend
         && matchesLaunchReceipt(registry.byAgent(session.agentId), refreshed)
-        && native?.current() !== false && built.overrides.native?.current() !== false
       if (!committed()) return changed()
       await backend.releaseHold(pane, committed)
       if (!committed()) return changed()

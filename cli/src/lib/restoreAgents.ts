@@ -606,6 +606,9 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
             launchedGrid(entry.gridLaunch))
         }
       } else if (!isTerminalEngine(entry.engine)) {
+        // A restart the last core did not finish names no process: until its pane says it exited, its engine may still be
+        // starting, and discovery finds it there.
+        if (!entry.processIdentity && entry.launch?.state !== 'starting' && !engineGone(await deps.paneState(runtime))) continue
         if (deps.retainStopped) {
           const retained = await deps.retainStopped(entry, true, { current, refresh: async () => {
             if (await deps.liveProcess(entry, runtime)) throw new IdentityReadUnavailable('the previous engine is not confirmed stopped')

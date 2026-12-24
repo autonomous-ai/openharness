@@ -1,0 +1,232 @@
+/**
+ * An agent whose restart or retarget goes wrong keeps its id, its name and its pane. In the order it happens: the old
+ * engine ends, the pane is respawned, the new engine runs, the operation answers a failure, and discovery's next passes
+ * see an engine the row does not name. The registry, discovery and its reconciler are the real ones; the pane, the
+ * process table and the engines are stand-ins.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { env } from '../../config/env.js'
+import type { NativeLaunch } from '../../engines/nativeLaunch.js'
+import { AgentRestartCoordinator, type RestartAgentDeps } from '../../lib/restartAgent.js'
+import { resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
+import { registry, type ProcessIdentity, type RegisteredSession } from '../../lib/registry.js'
+import { restoreAgents, type RestoreAgentsDeps } from '../../lib/restoreAgents.js'
+import { createRetainExitedSession } from '../../lib/retainExitedSession.js'
+import { StoppedAgentStore } from '../../lib/stoppedAgents.js'
+import type { TerminalBackend } from '../../lib/terminalBackend.js'
+import { TerminalAgentReconciler } from '../../lib/terminalAgentReconciler.js'
+import { terminalRouteKey } from '../../lib/terminalRuntime.js'
+import { removeRegistryAgent } from '../../testing/registryFixtures.js'
+import { createDiscoveryHandlers } from './discovery.js'
+import { createAgentRestarter, type RestartDeps } from './restart.js'
+import { createAgentRetargeter, type RetargetDeps } from './retarget.js'
+
+vi.mock('../../lib/paneEngineProcess.js', async original => ({ ...await original<object>(), resolvePaneEngineProcess: vi.fn() }))
+vi.mock('../../lib/deleteAgentFallback.js', async original => ({ ...await original<object>(), checkPidRuntime: async () => ({ state: 'gone', reason: 'fixture' }) }))
+vi.mock('../../lib/launchOverrides.js', async original => ({ ...await original<object>(), validateLaunchOverrides: async () => ({ ok: true }) }))
+
+const pane = { backend: 'tmux' as const, paneId: '%35' }
+const process = (engine: string, pid: number): ProcessIdentity => ({ pid, startMarker: `start-${pid}`, executable: engine })
+
+/** What tmux and the process table show of the pane. */
+let running: ProcessIdentity | null
+let engineExit: number | null
+let directory: string
+let store: StoppedAgentStore
+let row: RegisteredSession
+let reconcilers: TerminalAgentReconciler[]
+const forgotten = vi.fn(async () => {})
+const send = vi.fn()
+
+const backend = {
+  name: 'tmux', instanceId: 'tmux:default',
+  holdOpen: async () => ({ state: 'succeeded' }), respawn: async () => ({ state: 'succeeded' }), releaseHold: async () => {},
+  paneState: async () => ({ dead: false, exitStatus: null, command: 'zsh', engineExit }),
+  validate: async () => ({ state: 'alive' }),
+} as unknown as TerminalBackend
+
+/** A core's own discovery: a hold another core placed is not known to it. */
+function discovery(engine: 'codex' | 'claude'): TerminalAgentReconciler {
+  const retain = createRetainExitedSession({ registry, stoppedAgents: store, send, publishStoppedAgent: async () => {}, turnOpen: () => false,
+    turnHeld: () => false, endTurn: () => {}, announceSession: vi.fn(), invalidateTerminalControl: vi.fn(), forgetInput: vi.fn(), ended: vi.fn(),
+    syncRecapPool: vi.fn(), warn: vi.fn() })
+  const reconciler = new TerminalAgentReconciler({
+    current: () => registry.list(), backends: [backend], backendOrder: ['tmux'], transaction: apply => registry.transaction(apply),
+    probe: async () => ({ processTableAvailable: true, ambiguousPlacements: new Set<string>(),
+      targets: [{ instanceId: 'tmux:default', result: { state: 'available' as const, roots: [{ runtime: pane, rootPid: 1, cwd: directory }] } }],
+      agents: running ? [{ engine, cwd: directory, processIdentity: running, args: engine, resumeSessionId: null, runtimes: [pane], primaryRuntimeKey: terminalRouteKey(pane) }] : [] }),
+    ...createDiscoveryHandlers({ registry, attach: vi.fn(), taken: vi.fn(), forgetSession: forgotten, announceSession: vi.fn(),
+      bindObservedAgent: async () => {}, bindDue: async () => false, syncRecapPool: vi.fn(), attachSession: async () => true,
+      invalidateTerminalControl: vi.fn(), input: { forget: vi.fn() }, deviceInput: { forget: vi.fn() }, questionWatcher: { stop: vi.fn() },
+      stopHeartbeat: vi.fn(), retainExitedSession: retain, stoppedAgents: store, send, sendCommander: vi.fn(), publishStoppedAgent: async () => {},
+      restoreDegraded: () => false, terminals: { backendFor: () => backend } }),
+  })
+  reconcilers.push(reconciler)
+  return reconciler
+}
+
+/** Passes enough for discovery to count an engine as gone, and once more. */
+const passes = async (reconciler: TerminalAgentReconciler) => { for (let n = 0; n < 3; n++) await reconciler.trigger() }
+const onlyAgent = () => {
+  expect(registry.list().map(({ agentId, sessionId, processIdentity }) => ({ agentId, sessionId, processIdentity })))
+    .toEqual([{ agentId: row.agentId, sessionId: 's1', processIdentity: running }])
+  expect(registry.displayName(registry.byAgent(row.agentId)!)).toBe(registry.displayName(row))
+  expect(forgotten).not.toHaveBeenCalled()
+  expect(send).not.toHaveBeenCalled()
+}
+
+beforeEach(() => {
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  directory = realpathSync(mkdtempSync(join(tmpdir(), 'restart-keeps-')))
+  store = new StoppedAgentStore(join(directory, 'stopped'))
+  reconcilers = []
+  engineExit = null
+  vi.mocked(resolvePaneEngineProcess).mockImplementation(async () => running)
+})
+afterEach(async () => {
+  for (const reconciler of reconcilers) reconciler.stop()
+  for (const entry of registry.list()) await removeRegistryAgent(registry, entry.agentId)
+  await registry.flush()
+  vi.restoreAllMocks(); vi.clearAllMocks()
+  rmSync(directory, { recursive: true, force: true })
+})
+
+describe.each(['codex', 'claude'] as const)('%s', engine => {
+  const old = process(engine, 8001), next = process(engine, 8002)
+  beforeEach(async () => {
+    running = old
+    const { agentId } = (await registry.openPendingAgent({ engine, runtimes: [pane], cwd: directory }))!
+    await registry.confirmLaunch(agentId, { processIdentity: old })
+    registry.byAgent(agentId)!.sessionId = 's1'
+    await registry.flush()
+    row = structuredClone(registry.byAgent(agentId)!)
+  })
+
+  /** [respawned]: told of each respawn, by its number. [look]: what the operation's own look for the engine answers. */
+  const swap = (respawned: (count: number) => void, look: () => Promise<ProcessIdentity | null>): (() => RestartAgentDeps) => () => {
+    let count = 0
+    return { holdOpen: async () => ({ ok: true }), terminate: async () => { running = null; return 'gone' },
+      respawn: async () => { respawned(++count); return { ok: true } }, waitForProcess: look, buildArgv: () => [engine], keepAbandoned: () => {}, log: () => {} }
+  }
+  const operation = (kind: 'restart' | 'retarget', reconciler: TerminalAgentReconciler, paneSwapDeps: () => RestartAgentDeps, current: () => boolean, launchArgs?: string[]) => {
+    const native = { token: '11111111-1111-1111-1111-111111111111', current } as NativeLaunch
+    const shared = { registry, purgeBusy: () => false, restartJobs: new AgentRestartCoordinator(), agentReconciler: reconciler, paneSwapDeps,
+      relaunchOverrides: async () => ({ ok: true, overrides: { native, env: {}, extraArgs: [], clearEnv: [] } }),
+      downgradedPermission: async () => ({ bypassPermission: false, permissionMode: null }), liveBypassPermission: async () => false,
+      announceSession: vi.fn(), refreshGridAssignment: vi.fn() }
+    return kind === 'restart'
+      ? createAgentRestarter({ ...shared, native: async () => ({ ok: true, launch: native }), stopJobs: new Map(), pinnedControls: new Set(),
+        terminals: { backendFor: () => backend }, terminalHintMachineName: () => 'studio', restartHeld: () => null,
+        sameRestartTarget: session => registry.byAgent(session.agentId)?.registeredAt === session.registeredAt,
+        homeRestart: { run: async () => { throw new Error('no home was asked for') } } } as unknown as RestartDeps)(row.agentId, launchArgs)
+      : createAgentRetargeter({ ...shared, terminals: { backendFor: () => backend, instances: () => [backend] },
+        sessionTurnOpen: () => false, runtimeProfiles: { selectedModel: () => null }, acquireTerminalControl: () => () => {},
+        launchOverridesDeps: { native: async () => ({ ok: true, launch: native }) }, opencodeDb: '/fixture/unused' } as unknown as RetargetDeps)({ agentId: row.agentId, grid: null })
+  }
+
+  describe.each(['restart', 'retarget'] as const)('%s', kind => {
+    it('runs on as the same agent when a settings file changes as the new engine starts', async () => {
+      const reconciler = discovery(engine)
+      let fresh = true
+      const reply = await operation(kind, reconciler, swap(() => { running = next; fresh = false }, async () => running), () => fresh)
+      expect(reply).toMatchObject({ ok: true })
+      await passes(reconciler)
+      onlyAgent()
+    })
+
+    it.each(['running, its process unreadable', 'still starting'] as const)('keeps the agent when its look for the engine runs out: %s', async found => {
+      const reconciler = discovery(engine)
+      const reply = await operation(kind, reconciler, swap(() => { if (found !== 'still starting') running = next }, async () => null), () => true)
+      expect(reply).toMatchObject({ ok: false, detail: `${engine} did not come back up after restart` })
+      await passes(reconciler)
+      running = next
+      await passes(reconciler)
+      onlyAgent()
+    })
+
+    it('keeps the agent when its engine cannot be published', async () => {
+      const reconciler = discovery(engine)
+      vi.mocked(resolvePaneEngineProcess).mockResolvedValue(null)
+      const reply = await operation(kind, reconciler, swap(() => { running = next }, async () => running), () => true).catch(() => null)
+      expect(reply?.ok).not.toBe(true)
+      vi.mocked(resolvePaneEngineProcess).mockImplementation(async () => running)
+      await passes(reconciler)
+      onlyAgent()
+    })
+
+    it.each(['up', 'still starting'] as const)('is the same agent to the next core when this one ends before the engine is recorded: %s', async found => {
+      let respawned!: () => void
+      const dispatched = new Promise<void>(resolve => { respawned = resolve })
+      void operation(kind, discovery(engine), swap(() => { if (found === 'up') running = next; respawned() }, () => new Promise(() => {})), () => true)
+      await dispatched
+      await registry.flush()
+      const saved: RegisteredSession[] = JSON.parse(readFileSync(join(env.ADAPTER_DATA_DIR, 'registry.json'), 'utf8'))
+      expect(saved).toEqual([expect.objectContaining({ agentId: row.agentId, sessionId: 's1', processIdentity: null })])
+      const retainStopped = vi.fn(async () => ({ state: 'not-published' as const }))
+      await restoreAgents({ registry, livePane: async () => true, liveProcess: async () => running, retainStopped,
+        paneState: () => backend.paneState(pane), log: () => {} } as unknown as RestoreAgentsDeps)
+      expect(retainStopped).not.toHaveBeenCalled()
+      const reconciler = discovery(engine)
+      await passes(reconciler)
+      running = next
+      await passes(reconciler)
+      onlyAgent()
+    })
+
+    it('ends as a stopped harness, its conversation kept, when its engine starts and exits', async () => {
+      const reconciler = discovery(engine)
+      const reply = await operation(kind, reconciler, swap(() => { engineExit = 1 }, async () => null), () => true)
+      expect(reply).toMatchObject({ ok: false })
+      await passes(reconciler)
+      expect(store.get(row.agentId)).toMatchObject({ agentId: row.agentId, sessionId: 's1' })
+      // A person's own engine in the shell that is left is that shell's, a new agent.
+      running = process(engine, 8003); engineExit = null
+      await passes(reconciler)
+      expect(registry.list()).toEqual([expect.objectContaining({ engine, processIdentity: running })])
+      expect(registry.list()[0]!.agentId).not.toBe(row.agentId)
+    })
+  })
+
+  it.each(['restart', 'retarget'] as const)('ends as a stopped harness when the guard holds a %s that is not started again', async kind => {
+    const reconciler = discovery(engine)
+    // New launch words are on the row only once the engine is back, so a held restart with them is not started again.
+    const reply = await operation(kind, reconciler, () => ({ ...swap(() => {}, async () => null)(), heldShell: async () => true }), () => true, ['--fixture'])
+    expect(reply).toMatchObject({ ok: false })
+    await passes(reconciler)
+    expect(store.get(row.agentId)).toMatchObject({ agentId: row.agentId, sessionId: 's1' })
+    expect(registry.byAgent(row.agentId)).toBeUndefined()
+  })
+
+  // These name no process from the start: their engine is found by the pane, whoever sees it first.
+  it.each(['a resume', 'a fork or a create', 'an account move'] as const)('keeps the agent of %s that ended before it saw its engine', async kind => {
+    const token = '22222222-2222-2222-2222-222222222222'
+    if (kind === 'an account move') await registry.beginHomeRestart(row.agentId, token, { home: null, transcriptPath: '/fixture/s1.jsonl' })
+    else {
+      await removeRegistryAgent(registry, row.agentId)
+      const opened = kind === 'a resume' ? await registry.resumePendingAgent(row, [pane], token)
+        : await registry.openPendingAgent({ engine, runtimes: [pane], cwd: directory, nativeToken: token })
+      row = structuredClone(opened!)
+    }
+    running = null
+    const reconciler = discovery(engine)
+    await passes(reconciler)
+    running = next
+    await passes(reconciler)
+    expect(registry.list()).toEqual([expect.objectContaining({ agentId: row.agentId, sessionId: row.sessionId, processIdentity: next, launch: expect.objectContaining({ state: 'ready' }) })])
+    expect(forgotten).not.toHaveBeenCalled()
+  })
+
+  it.each(['at once', 'later'] as const)('an engine a person starts in a pane whose engine ended is a new agent: %s', async when => {
+    const reconciler = discovery(engine)
+    running = null; engineExit = 0
+    if (when === 'later') await passes(reconciler)
+    running = process(engine, 8003); engineExit = null
+    await passes(reconciler)
+    expect(registry.list()).toEqual([expect.objectContaining({ engine, processIdentity: running })])
+    expect(registry.list()[0]!.agentId).not.toBe(row.agentId)
+  })
+})

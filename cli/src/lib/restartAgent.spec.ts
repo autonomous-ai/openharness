@@ -349,6 +349,34 @@ describe('restartAgent', () => {
     expect(d.calls.filter((call) => call === 'respawn')).toHaveLength(1)
   })
 
+  // Codex 0.180.0 writes its own notes into config.toml as it starts: the restart had worked and answered "changed" (#6146).
+  it('an engine that came up is this swap\'s, though its evidence went stale once it was dispatched', async () => {
+    let evidence = true
+    const d = deps({ respawn: async () => { evidence = false; return { ok: true } } })
+    expect(await restartAgent({ engine: 'codex', sessionId: 's1' }, false, { ...d, isCurrent: () => evidence, isOwned: () => true }))
+      .toEqual({ ok: true, processIdentity: IDENTITY, resumed: true })
+    expect(d.calls.filter((call) => call === 'respawn')).toHaveLength(1)
+  })
+
+  it.each(['respawn', 'wait'] as const)('an engine that came up is not this swap\'s once it changed owner at %s', async (phase) => {
+    let owned = true
+    const lose = (at: string) => { if (at === phase) owned = false }
+    const d = deps({ respawn: async () => { lose('respawn'); return { ok: true } }, waitForProcess: async () => { lose('wait'); return IDENTITY } })
+    expect(await restartAgent({ engine: 'codex', sessionId: 's1' }, false, { ...d, isCurrent: () => owned, isOwned: () => owned }))
+      .toEqual({ ok: false, detail: 'the harness changed or stopped during restart' })
+  })
+
+  it('starts nothing fresh on stale evidence: the conversation stays the agent\'s', async () => {
+    const logs: string[] = []
+    let evidence = true
+    const d = deps({ waitForProcess: async () => { evidence = false; return null } })
+    expect(await restartAgent({ engine: 'codex', sessionId: 's1' }, false, { ...d, isCurrent: () => evidence, isOwned: () => true, log: (line) => logs.push(line) }))
+      .toEqual({ ok: false, detail: 'codex did not come back up after restart' })
+    expect(d.calls.filter((call) => call === 'respawn')).toHaveLength(1)
+    expect(d.calls).not.toContain('keepAbandoned')
+    expect(logs).toEqual([])
+  })
+
   it('a held shell is not its own once the swap changed owner: it answers changed', async () => {
     let evidence = true, owned = true
     const d = deps({ respawn: async () => { evidence = false; return { ok: true } }, waitForProcess: async () => { owned = false; return null } })
