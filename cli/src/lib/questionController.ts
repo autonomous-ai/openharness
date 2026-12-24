@@ -2003,6 +2003,8 @@ export class QuestionWatcher {
     if (asking === undefined) {
       // Not announced yet, it has no close to tell: the wait a hook said still ends as clear.
       if (waits) this.told.add(sessionId)
+      // Nor was it a watch's first read of it: scrolled up over meanwhile, the line there is told by itself (dialogShown).
+      if (first) watch!.read = false
       return
     }
     this.last.set(sessionId, fingerprint)
