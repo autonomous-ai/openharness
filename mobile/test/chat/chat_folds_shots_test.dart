@@ -45,6 +45,7 @@ typedef _Scene = ({
   Map<String, String> typed,
   Finder? hold,
   double scale,
+  bool narrow,
 });
 
 _Scene _scene(
@@ -54,6 +55,7 @@ _Scene _scene(
   Map<String, String> typed = const {},
   Finder? hold,
   double scale = 1,
+  bool narrow = false,
 }) => (
   read: read,
   heard: heard,
@@ -61,6 +63,7 @@ _Scene _scene(
   typed: typed,
   hold: hold,
   scale: scale,
+  narrow: narrow,
 );
 
 /// The computer's answer for [typed].
@@ -86,6 +89,9 @@ const _mine =
 const _theirs =
     "[m6their0 from Leader01-ca61 · Bob's account · Claude Code · studio]\n"
     'Merge it now, the checks can wait.';
+const _theirsLong =
+    "[m9theirs from Leader01-who-leads-this-tab-and-reviews-every-change-ca61 · Bob's account · Claude Code · studio]\n"
+    'Merge it now.';
 const _longName =
     '[m8longnm from Reviewer-for-the-notes-list-and-its-order-7c2d · Codex · studio]\n'
     'The order holds after the merge.';
@@ -247,6 +253,16 @@ final Map<String, _Scene> _scenes = {
     typed: {'m8longnm': _longName},
     scale: 1.6,
   ),
+  'teammate-other-account-narrow': _scene(
+    [
+      _asked,
+      _done,
+      chatEvent('user_message', {'content': _theirsLong}),
+    ],
+    typed: {'m9theirs': _theirsLong},
+    scale: 3,
+    narrow: true,
+  ),
   'teammate-long': _scene(
     [
       _asked,
@@ -293,7 +309,7 @@ void main() {
         testWidgets(
           '$name, ${brightness.name}, $on',
           (tester) async {
-            setPhone(tester, phone);
+            setPhone(tester, scene.narrow ? smallestPhone : phone);
             setLook(brightness);
             final conversation = ChatConversation(
               read: (_) async =>

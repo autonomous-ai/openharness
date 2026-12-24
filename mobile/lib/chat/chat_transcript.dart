@@ -58,9 +58,8 @@ class ChatItem extends ChatRow {
   /// the person's own, and until the computer has said.
   Teammate? teammate;
 
-  /// What stands over [teammate]'s bubble: its name, whole where another sender in the chat is named so too, and its
-  /// account where it is another's.
-  String teammateLine = '';
+  /// How [teammate] is named over its bubble: whole where another sender in the chat is named so too.
+  String teammateName = '';
 
   /// The id of a head in a person's row, to ask the computer of.
   late final String? headId = role == ChatRole.user ? headIdOf(text) : null;
@@ -223,6 +222,7 @@ class ChatConversation extends ChangeNotifier {
     if (_named.isEmpty && _others.isEmpty) return;
     final answer = DeliveredAnswer(named: _named, others: _others);
     final seen = <String>{};
+    var settled = false;
     for (final item in items) {
       final id = item.headId;
       if (id == null) continue;
@@ -231,7 +231,10 @@ class ChatConversation extends ChangeNotifier {
       if (item._settledFirst == first) continue;
       item._settledFirst = first;
       item.teammate = teammateOf(item.text, firstWithId: first, answer: answer);
+      settled = true;
     }
+    // The lines change only with a row settled now: not at each word of an answer.
+    if (!settled) return;
     // Two senders named alike but for their id's end are named whole (Builder03-c484, Builder03-1a2b).
     final senders = <String, Set<String>>{};
     for (final teammate in items.map((item) => item.teammate).nonNulls) {
@@ -243,7 +246,7 @@ class ChatConversation extends ChangeNotifier {
       final name = senders[teammate.name]!.length > 1
           ? teammate.sender
           : teammate.name;
-      item.teammateLine = [name, ?teammate.account].join(' · ');
+      item.teammateName = name;
     }
   }
 
@@ -966,7 +969,6 @@ class ChatConversations {
     }
   }
 
-  /// [machineId] was out of hearing.
   /// [machineId]'s line is up again: what its chats asked of it and got no answer for is asked again (#6168).
   void inHearing(String machineId) {
     for (final MapEntry(:key, value: conversation) in _open.entries) {
@@ -974,6 +976,7 @@ class ChatConversations {
     }
   }
 
+  /// [machineId] was out of hearing.
   void outOfHearing(String machineId) {
     for (final MapEntry(:key, value: conversation) in _open.entries) {
       if (key.startsWith('$machineId\u0000')) conversation.outOfHearing();

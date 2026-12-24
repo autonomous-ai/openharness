@@ -724,7 +724,9 @@ right side is the person's alone. Over it, aligned with its words, the sender's
 name as its tab names it (`Builder03`), in the meta size and the secondary
 color, one line, cut at its end. Two senders named alike but for their id's end
 are named whole (`Builder03-c484`). A sender of another account says so after
-its name, as its head does: `Leader01 · Bob's account`. Its head line is gone:
+its name, as its head does: `Leader01 · Bob's account`. The name gives way, the
+account never: where both don't fit, the account stands on a line of its own,
+and only one too long for two lines is cut, at its end. Its head line is gone:
 no id, engine or computer. One that only informs looks the same; two in one turn
 are two, each with its name. It folds as a long message of the person's does,
 and a long press gives Copy and Select all of its words without the head. A

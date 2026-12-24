@@ -119,9 +119,9 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
   }
 
   @override
-  void didUpdateWidget(ChatTranscriptView old) {
-    super.didUpdateWidget(old);
-    if (!identical(old.conversation, widget.conversation)) {
+  void didUpdateWidget(ChatTranscriptView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.conversation, widget.conversation)) {
       widget.conversation.askWhoseAgain();
     }
   }
@@ -357,7 +357,8 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                         ) =>
                           _TeammateBubble(
                             key: key,
-                            line: row.teammateLine,
+                            name: row.teammateName,
+                            account: teammate.account,
                             words: teammate.words,
                             open: row.open,
                             under: under,
@@ -677,7 +678,8 @@ class _UserBubble extends StatelessWidget {
 class _TeammateBubble extends StatelessWidget {
   const _TeammateBubble({
     super.key,
-    required this.line,
+    required this.name,
+    this.account,
     required this.words,
     required this.open,
     required this.under,
@@ -685,8 +687,10 @@ class _TeammateBubble extends StatelessWidget {
   });
 
   /// Whose it is: the sender's name, and its account where it is another's.
-  final String line;
+  final String name;
+  final String? account;
   final String words;
+
   final bool open;
 
   /// The room to what comes next.
@@ -705,14 +709,7 @@ class _TeammateBubble extends StatelessWidget {
             bottom: AppSpace.xs,
           ),
           // Heard with the words, as one item ([_FoldingText.whose]).
-          child: ExcludeSemantics(
-            child: Text(
-              line,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppType.caption(color: AppPalette.textSecondary),
-            ),
-          ),
+          child: ExcludeSemantics(child: _line()),
         ),
         DecoratedBox(
           decoration: BoxDecoration(
@@ -721,7 +718,7 @@ class _TeammateBubble extends StatelessWidget {
           ),
           child: _FoldingText(
             text: words,
-            whose: line,
+            whose: [name, ?account].join(' · '),
             open: open,
             onFold: onFold,
           ),
@@ -729,6 +726,36 @@ class _TeammateBubble extends StatelessWidget {
       ],
     ),
   );
+}
+
+extension on _TeammateBubble {
+  /// The name gives way, the account never (Builder09): a long name is cut at its end, and the account follows it on
+  /// the same line where it fits, else on a line of its own. Only an account too long for two lines is cut, at its own
+  /// end, its start in sight.
+  Widget _line() {
+    final style = AppType.caption(color: AppPalette.textSecondary);
+    final name = Text(
+      this.name,
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+    final account = this.account;
+    if (account == null) return name;
+    return Wrap(
+      spacing: AppSpace.xs,
+      children: [
+        name,
+        Text(
+          '· $account',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: style,
+        ),
+      ],
+    );
+  }
 }
 
 /// A message the agent has not read yet: the person's own bubble, and that it waits.
