@@ -40,7 +40,7 @@ class _Unread implements Exception {
 }
 
 class _Words extends md.InlineSyntax {
-  _Words() : super('unreadable|unbuildable|undrawable|unframed');
+  _Words() : super('unreadable|unbuildable|undrawable|unframed|pressable');
 
   @override
   bool onMatch(md.InlineParser parser, Match match) {
@@ -75,6 +75,7 @@ class _Part extends MarkdownElementBuilder {
   ) => switch (element.textContent) {
     'unbuildable' => const _Unbuildable(),
     'undrawable' => const _Undrawable(),
+    'pressable' => const _Pressable(),
     _ => const SizedBox(width: 200, height: 40, child: _Unbuildable()),
   };
 }
@@ -96,6 +97,34 @@ class _Undrawable extends LeafRenderObjectWidget {
 class _RenderUndrawable extends RenderBox {
   @override
   void performLayout() => throw _Unread('undrawable');
+}
+
+/// A button of a set size that has another icon once pressed. Only what is in it is laid out again.
+class _Pressable extends StatefulWidget {
+  const _Pressable();
+
+  @override
+  State<_Pressable> createState() => _PressableState();
+}
+
+class _PressableState extends State<_Pressable> {
+  var _pressed = false;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    onTap: () => setState(() => _pressed = true),
+    child: SizedBox.square(
+      dimension: 40,
+      child: Center(
+        child: _pressed
+            ? const Icon(Icons.check)
+            : const ColoredBox(
+                color: Colors.red,
+                child: SizedBox.square(dimension: 20),
+              ),
+      ),
+    ),
+  );
 }
 
 class _Log implements AppLog {
@@ -422,6 +451,31 @@ void main() {
       }
     });
   }
+
+  testWidgets('a button pressed in a live answer as its next words come leaves '
+      'it in Markdown', (tester) async {
+    final chat = await openChat(
+      tester,
+      streamsText: true,
+      events: [_asked('before it'), answer('A **fine** one\n\npressable')],
+    );
+    final row = find.byType(ChatGuard).first, was = tester.getSize(row);
+
+    await tester.tap(find.byType(_Pressable));
+    chat.hear([answer('\n\nAnd on')]);
+    await tester.pump();
+    // Drawn in that frame too.
+    expect(row, isNot(paintsNothing));
+    expect(find.byIcon(Icons.check).hitTestable(), findsOneWidget);
+
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(chat.inSight, contains('A fine one'));
+    expect(chat.inSight, contains('And on'));
+    expect(tester.getSize(row).height, greaterThan(was.height));
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    expect(log.lines, isEmpty);
+  });
 
   group('a live answer cut anywhere in a table', () {
     const whole = 'Some **words**\n\n$_table\n| c cell | d cell |\n\nThe end.';
