@@ -763,21 +763,25 @@ void main() {
       Map<String, dynamic> said(String text) =>
           _event('user_message', {'content': text});
 
-      test("has the agent's newest page, and no other agent's", () async {
-        final chat = conversations.open('m1', 'a1', 's1');
-        conversations
-          ..open('m1', 'a2', 's2')
-          ..open('m2', 'a1', 's3');
-        await Future<void>.delayed(Duration.zero);
-        reads.clear();
-        page = () async => _page([said('go on')]);
+      test(
+        "has the newest page of the agent's conversation, and no other's",
+        () async {
+          final chat = conversations.open('m1', 'a1', 's1');
+          conversations
+            ..open('m1', 'a1', 's0')
+            ..open('m1', 'a2', 's2')
+            ..open('m2', 'a1', 's3');
+          await Future<void>.delayed(Duration.zero);
+          reads.clear();
+          page = () async => _page([said('go on')]);
 
-        expect(await conversations.readAgain('m1', 'a1'), isTrue);
-        expect(reads, ['m1 s1']);
-        expect(chat.items.single.text, 'go on');
-        expect(await conversations.readAgain('m1', 'none'), isTrue);
-        expect(reads, ['m1 s1']);
-      });
+          expect(await conversations.readAgain('m1', 'a1', 's1'), isTrue);
+          expect(reads, ['m1 s1']);
+          expect(chat.items.single.text, 'go on');
+          expect(await conversations.readAgain('m1', 'none', 's1'), isTrue);
+          expect(reads, ['m1 s1']);
+        },
+      );
 
       test(
         'asked while its first page is read, reads once more after it',
@@ -785,7 +789,7 @@ void main() {
           final first = Completer<ChatHistoryPage>();
           page = () => first.future;
           final chat = conversations.open('m1', 'a1', 's1');
-          final again = conversations.readAgain('m1', 'a1');
+          final again = conversations.readAgain('m1', 'a1', 's1');
           page = () async => _page([said('go on')]);
           first.complete(_page([]));
           await again;
@@ -804,7 +808,7 @@ void main() {
           final failing = Completer<ChatHistoryPage>();
           page = () => failing.future;
 
-          final again = conversations.readAgain('m1', 'a1');
+          final again = conversations.readAgain('m1', 'a1', 's1');
           await Future<void>.delayed(Duration.zero);
           expect(reads, ['m1 s1', 'm1 s1']);
           conversations.ingest('m1', 'a1', 's1', 'text_delta', {
@@ -840,7 +844,7 @@ void main() {
           await Future<void>.delayed(Duration.zero);
           final reading = Completer<ChatHistoryPage>();
           page = () => reading.future;
-          final again = conversations.readAgain('m1', 'a$had');
+          final again = conversations.readAgain('m1', 'a$had', 's1');
           await Future<void>.delayed(Duration.zero);
           for (final event in [
             ...all.skip(1),
@@ -876,7 +880,7 @@ void main() {
           turn('build');
           final reading = Completer<ChatHistoryPage>();
           page = () => reading.future;
-          final again = conversations.readAgain('m1', 'a1');
+          final again = conversations.readAgain('m1', 'a1', 's1');
           await Future<void>.delayed(Duration.zero);
           turn('and push');
           reading.complete(
@@ -901,11 +905,11 @@ void main() {
         reads.clear();
         final reading = Completer<ChatHistoryPage>();
         page = () => reading.future;
-        final all = [conversations.readAgain('m1', 'a1')];
+        final all = [conversations.readAgain('m1', 'a1', 's1')];
         await Future<void>.delayed(Duration.zero);
         page = () async => _page([said('go on')]);
         for (var turn = 0; turn < 5; turn++) {
-          all.add(conversations.readAgain('m1', 'a1'));
+          all.add(conversations.readAgain('m1', 'a1', 's1'));
         }
         reading.complete(_page([]));
         await Future.wait(all);
@@ -1010,7 +1014,7 @@ void main() {
         page = () async => throw StateError('TIMEOUT');
         final chat = conversations.open('m1', 'a1', 's1');
         await Future<void>.delayed(Duration.zero);
-        await conversations.readAgain('m1', 'a1');
+        await conversations.readAgain('m1', 'a1', 's1');
         expect(reads, ['m1 s1']);
         expect(chat.load, ChatLoad.failed);
       });
@@ -1021,7 +1025,8 @@ void main() {
         conversations.ingest('m1', 'a1', 's1', 'turn_started', {
           'userMessage': 'hi',
         });
-        await conversations.readAgain('m1', 'a1');
+        await conversations.readAgain('m1', 'a1', null);
+        await conversations.readAgain('m1', 'a1', 's1');
         expect(reads, isEmpty);
         expect(chat.items.single.text, 'hi');
 
@@ -1030,7 +1035,7 @@ void main() {
           _event('text_delta', {'content': 'Hello!'}),
         ]);
         conversations.open('m1', 'a1', 's1');
-        await conversations.readAgain('m1', 'a1');
+        await conversations.readAgain('m1', 'a1', 's1');
         expect(reads, ['m1 s1']);
         expect(chat.items.map((row) => row.text), ['hi', 'Hello!']);
       });

@@ -639,12 +639,13 @@ class AppNotifier extends ChangeNotifier {
         stateOf(machineId)?.messageOutcomeAvailable ?? false,
     asking: (machineId, agentId) => questionFor(machineId, agentId) != null,
     atWork: chatConversations.showsWork,
-    session: (machineId, agentId) => switch (stateOf(machineId)) {
-      final machine? => _knownAgent(machine, agentId)?.sessionId,
-      null => null,
-    },
+    session: _sessionOf,
     readEnd: _readConversationEnd,
-    lineRead: chatConversations.readAgain,
+    lineRead: (machineId, agentId) => chatConversations.readAgain(
+      machineId,
+      agentId,
+      _sessionOf(machineId, agentId),
+    ),
     paneRests: _paneRests,
     store: _waitingMessages,
     now: () => syncClock(),
@@ -13027,6 +13028,13 @@ class AppNotifier extends ChangeNotifier {
   /// about it could not open anything.
   Agent? _knownAgent(MachineState machine, String agentId) =>
       machine.agents.where((a) => a.id == agentId).firstOrNull;
+
+  /// The conversation [agentId] is in now, as far as this phone was told.
+  String? _sessionOf(String machineId, String agentId) =>
+      switch (stateOf(machineId)) {
+        final machine? => _knownAgent(machine, agentId)?.sessionId,
+        null => null,
+      };
 
   /// One agent's turn ended: tell the person as the dial would — see
   /// `notify/done_notice.dart` for when that is a tap, a mark or a notice —

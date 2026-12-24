@@ -684,15 +684,17 @@ class ChatConversations {
     return conversation;
   }
 
-  /// Reads the newest page of [agentId]'s loaded chats once more. Gives false when one can't be read.
-  Future<bool> readAgain(String machineId, String agentId) async {
-    final agent = _key(machineId, agentId, '');
-    final read = await Future.wait([
-      for (final MapEntry(:key, value: conversation) in _open.entries)
-        // An agent with no session yet has nothing to read.
-        if (key.startsWith(agent) && key != agent) conversation.readAgain(),
-    ]);
-    return !read.contains(false);
+  /// Reads the newest page of [agentId]'s chat once more, if it is open: that of [sessionId], its conversation now, as
+  /// its computer may not have one from before a `/clear` any more. Gives false when it can't be read.
+  Future<bool> readAgain(
+    String machineId,
+    String agentId,
+    String? sessionId,
+  ) async {
+    // An agent with no session yet has nothing to read.
+    if (sessionId == null) return true;
+    final chat = _open[_key(machineId, agentId, sessionId)];
+    return chat == null || await chat.readAgain();
   }
 
   /// Whether [agentId]'s chat shows it at work ([ChatConversation.working]), or would once it is opened.
