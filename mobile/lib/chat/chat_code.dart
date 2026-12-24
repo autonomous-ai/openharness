@@ -33,6 +33,12 @@ class ChatCode extends MarkdownElementBuilder {
   /// The blocks built of this reading. Its number is what tells a block from another in the same words.
   int _blocks = 0;
 
+  /// A footnote's way back stands in its last block, after the code when that is code: it is not the code's, and
+  /// Markdown can't build it in a block that is built here.
+  @override
+  void visitElementBefore(md.Element element) =>
+      element.children!.removeRange(1, element.children!.length);
+
   @override
   Widget visitElementAfterWithContext(
     BuildContext context,
