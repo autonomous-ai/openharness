@@ -22,9 +22,15 @@ import { createBinding, type BindDeps } from '../agents/bind.js'
 import { createDiscoveryHandlers, type DiscoveryDeps } from '../agents/discovery.js'
 import type { DiscoveredTerminalAgent } from '../../lib/terminalAgentDiscovery.js'
 import { findLiveSession } from '../../lib/sessionRepair.js'
+import { transcriptRealpath } from '../../engines/kit/transcriptOpen.js'
 
 vi.mock('../../lib/deletedSessions.js', () => ({ isRecentlyDeleted: () => false }))
 // The repair's look for a process's conversation, which binding asks (agents/bind.ts).
+/** Each real-path look of a transcript: one a case of a file named another way (#6088) makes fail. */
+vi.mock('../../engines/kit/transcriptOpen.js', async (real) => {
+  const actual = await real<typeof import('../../engines/kit/transcriptOpen.js')>()
+  return { ...actual, transcriptRealpath: vi.fn(actual.transcriptRealpath) }
+})
 vi.mock('../../lib/sessionRepair.js', async (real) => ({ ...await real<object>(), findLiveSession: vi.fn(async () => null) }))
 
 /**
@@ -1831,6 +1837,37 @@ describe('attaching a session', () => {
       expect(run.attached).not.toContainEqual(asked('and now?'))
       expect(run.tails).toBe(1)
       expect(run.tailed).toEqual([true, true])
+    })
+
+    // A third spelling's attach came between: its hold could not look, its profile could not be read, and its read was
+    // remembered while the tail delivered on. The look at that remembered read is not the hold's: the hook's hold still
+    // looks, takes the tail over, and nothing the tail delivered is delivered again.
+    it("a remembered read's look leaves the hold its own: the tail is held and no line is told twice", async () => {
+      const { dir, byLink, byRealPath } = folders('codex')
+      symlinkSync(join(dir, 'default', 'sessions'), join(dir, 'other'), process.platform === 'win32' ? 'junction' : 'dir')
+      const byOther = join(dir, 'other', 'rollout.jsonl')
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const watcher = new Watcher(), run = setup({ watcher }), emit = vi.fn(), hold = vi.spyOn(watcher, 'hold')
+      const row = session('codex', byLink)
+      createIngest({ liveFor, has: () => true, bySession: () => bindings.get(row.agentId), device: () => undefined,
+        runtimeProfiles: { ingest: vi.fn(), evidence: vi.fn() }, tokenUsage: { changed: vi.fn() }, normalizers: run.normalizers,
+        announceTurnAborted: vi.fn(), setIdentityHold: vi.fn(), announceSession: vi.fn(), emit, attachSession: run.attach.attachSession }).wireWatcher(watcher)
+      const told = () => emit.mock.calls.flatMap(([, events]) => events as Array<{ type: string }>).filter((event) => event.type === 'turn_started')
+      try {
+        expect(await run.attach.attachSession(row)).toBe(true)
+        vi.mocked(transcriptRealpath).mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'EACCES' }))
+        vi.mocked(run.deps.runtimeProfiles.beginHydrate).mockReturnValueOnce({ ...run.profile, config: async () => { throw new Error('unreadable') } } as never)
+        expect(await run.attach.attachSession(session('codex', byOther), true)).toBe(true)
+        write(byRealPath, turn('codex', 'and now?', 2))
+        await watcher.pollSession(row.sessionId)
+        expect(told()).toEqual([asked('and now?')])
+        const bound = session('codex', byRealPath)
+        expect(await run.attach.attachSession(bound, true)).toBe(true)
+        await watcher.pollSession(bound.sessionId)
+        expect(await hold.mock.results.at(-1)!.value).not.toBeNull()
+        expect(told()).toEqual([asked('and now?')])
+      } finally { await watcher.stop() }
     })
 
     it('a hook naming another file is another conversation, as today', async () => {
