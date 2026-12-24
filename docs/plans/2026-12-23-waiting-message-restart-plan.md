@@ -334,7 +334,7 @@ it('logs how many of each, and never a word or an id', async () => {
   would keep "typed" and the task be lost. Test: a save slower than the rest of the stop.
 
 - [ ] **Step 4: Run Step 1's command again.** Expected: PASS but for the dial's two tests, which may fail until Task 6.
-  Those two need a Mac whose screen belongs to the account that runs them.
+  On a Mac those two need the screen to belong to the account that runs them; on Linux they run.
 
 - [ ] **Step 5: Commit:** `fix: a stop and an update answer the messages that wait (#6058)`
 
@@ -470,7 +470,7 @@ it('a stop with messages waiting logs no word and no id')
   `updateTeardown` (the phone), Task 6's `settle` in `devices.ts` (the dial), Task 1's name in `load` (the committed
   "never joined" tests). Put each back, and record the results in the pull request.
 
-- [ ] **Step 3: Run the file** on a Mac whose screen belongs to the account:
+- [ ] **Step 3: Run the file** on Linux, or on a Mac whose screen belongs to the account:
   `npm run test:e2e -- e2e/messageOverRestart.e2e.ts`. Expected: PASS, the dial's two included.
 
 - [ ] **Step 4: Commit:** `test: the relay hears an update's answers, and nothing of the words is kept (#6058)`
@@ -493,7 +493,7 @@ All against isolated daemons with stand-in engines and the fake backend. Never p
 | Where | What runs | What is seen |
 |---|---|---|
 | macOS, screen owned by the account | `npm run test:e2e -- e2e/messageOverRestart.e2e.ts` | All green, the dial's two included |
-| Linux container | The same file | Green; the dial's two can't run there. PR CI's `linux-e2e` runs it too, as the pull request changes it |
+| Linux container | The same file | All green, the dial's two included. PR CI's `linux-e2e` runs it too, as the pull request changes it |
 | Windows, the test computer or the VM | The specs of Tasks 1 to 6, then by hand: a stand-in Codex with its Enter held back and an Antigravity stand-in with a turn open; `harness stop`, start, send | The app hears `in_prompt` and `refused`, and the next message isn't joined. The stop there is a message, not a signal, and takes the same path. The file above uses tmux and Unix signals, so it doesn't run there |
 
 - **The full CLI suite on the branch, once:** Actions → **CLI end to end** → Run workflow. It covers the stops, updates,

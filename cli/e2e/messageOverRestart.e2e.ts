@@ -4,8 +4,8 @@
  *
  * Isolated daemons, each stopped as `harness stop` does, replaced by an update, or killed. Command Code, which takes
  * no typing mid-turn, is a stand-in that notes each line sent, its turns written and ended by the test; Claude Code and
- * Codex are the fake engines. The dial is a fake one, spoken to: its tests need a Mac whose screen belongs to the account
- * that runs them, as Harness gives a dial to no other.
+ * Codex are the fake engines. The dial is a fake one, spoken to: its tests run on Linux, and on a Mac whose screen belongs
+ * to the account that runs them, as Harness gives a dial to no other there.
  *
  * Nothing is proved absent by a wait: the app's connection has closed, or a later message has been typed.
  */

@@ -152,7 +152,7 @@ Over a real stop and start with stand-in engines:
 3. Claude Code and Codex, a turn open: still typed once (green today).
 4. Claude Code and Codex, Enter held back (#5716's case): `in_prompt`, and the next message is never joined.
 5. The dial's waiting message, for Command Code (a turn open) and Claude Code (a draft in the box): refused, not silent. Red
-   today, 4 of 4. It runs only on a Mac whose screen belongs to the account that runs the test.
+   today, 4 of 4. It runs on Linux, and on a Mac whose screen belongs to the account that runs the test.
 6. A teammate's message waiting over the restart: delivered once (green today, by its code).
 7. The update's teardown as well as the stop.
 8. A kill after an Enter was held back: the next message isn't joined.
