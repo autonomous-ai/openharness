@@ -26,7 +26,7 @@
  *      known from the bytes (wavDurationMs).
  *
  * THE FALLBACK (#5574). Every answer's `fallback` says whether this clip, empty, can be tried again by
- * gpt-4o-transcribe through OpenRouter (lib/fallbackStt.ts), in any language: JEV_OPENROUTER_API_KEY is set and the
+ * ElevenLabs' scribe-v3 through OpenRouter (lib/fallbackStt.ts), in any language: JEV_OPENROUTER_API_KEY is set and the
  * clip is within FALLBACK_MAX_MS and FALLBACK_MAX_BYTES. The daemon's one retry of a heard clip then sends
  * `fallback=1`, and that upload goes to the fallback as it came instead of Deepgram, paid on OpenRouter's key and
  * bounded by the same three checks. Its seconds are kept when the fallback answered, words or none; an answer in a
@@ -85,7 +85,7 @@ const STT_BUDGET_MS = 110_000
  *  300 s clips on 12-24, and the slowest of the 15 calls 12.6 s. */
 const DEEPGRAM_FIRST_MS = 20_000
 /** Deepgram and then the fallback, from the start of the STT step (#6077): the phone waits 120 s, and this leaves it 20 s
- *  to upload. A 5-minute take then has 80 s at the fallback, where real ones mostly took 18-21 s. */
+ *  to upload. A 5-minute take then has 80 s at the fallback, where real ones took 6.1 and 7.6 s on 12-24. */
 const DEEPGRAM_FIRST_BUDGET_MS = 100_000
 
 /** Whether the fallback would take this clip: both the answer's `fallback` and a `fallback=1` upload ask this, so the

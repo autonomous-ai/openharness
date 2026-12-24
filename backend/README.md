@@ -186,9 +186,10 @@ Deepgram transcribes voice: every WAV upload, and the device's Wi-Fi voice unles
 `gemini` (Deepgram is the default). Every Deepgram request sends `mip_opt_out=true`, so Deepgram keeps the audio only
 as long as it needs to process the request and does not use it to improve its models.
 
-With `JEV_OPENROUTER_API_KEY` set, `/api/voice/stt` has a second transcriber, gpt-4o-transcribe through OpenRouter, for
-clips up to 305 s. It gets a clip in which Deepgram heard no words, when the app or daemon asks again, and a clip
-Deepgram gives no answer for, in the same request.
+With `JEV_OPENROUTER_API_KEY` set, `/api/voice/stt` has a second transcriber, scribe-v3 by ElevenLabs through OpenRouter,
+for clips up to 305 s. It gets a clip in which Deepgram heard no words, when the app or daemon asks again, and a clip
+Deepgram gives no answer for, in the same request. Every call sends `zdr: true` and `data_collection: "deny"`, so
+OpenRouter uses only a host that keeps no audio and does not train on it.
 
 The backend stores neither the audio nor the transcript. Only two short holds exist: a device recording cut off
 mid-upload is kept in Redis for up to 60 seconds so the device can resume it, and a transcript waiting for the device
