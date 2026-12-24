@@ -388,3 +388,13 @@ in no string of its own, so its words come from the issue's pane and are pinned 
 
 Real captures of Claude Code 2.1.357 in a throwaway home, in a container with no network, against a stand-in model
 that asks for the command; each dialog closed with Esc, never answered. With SGR, as tmux's `capture-pane -e` gives.
+
+## Claude Code 2.1.358 Stop on a permission (#6141)
+
+Captured with `tmux capture-pane -e -p`, a plain Bash permission in an 80 × 24 pane. Ctrl-C leaves the dialog as it was,
+right after and 2 s later; Esc closes it and ends the turn, the same 2 s later.
+
+| File | Shows |
+|---|---|
+| stop-permission-2.1.358-80x24.txt | the permission as the Stop comes: `node scripts/check-links.mjs --write report.txt` |
+| stop-permission-esc-2.1.358-80x24.txt | right after Esc: `Did not run 1 call`, `Interrupted · What should Claude do instead?`, an idle box |

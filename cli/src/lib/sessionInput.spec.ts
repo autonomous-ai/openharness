@@ -3707,7 +3707,8 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     }
 
     it.each([
-      ['a permission', 'permission-described-2.1.357-80x24.txt'],
+      ['a permission', 'stop-permission-2.1.358-80x24.txt'],
+      ['a described permission', 'permission-described-2.1.357-80x24.txt'],
       ['a question', 'question-2opt-2.1.339-60x13.txt'],
     ])('presses Esc, once, on Claude Code asking %s', async (_what, name) => {
       const t = stopping('claude', async () => claude(name))
@@ -3718,6 +3719,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
 
     it.each([
       ['at work', async () => claudeBox('', '✻ Working (esc to interrupt)\n\n')],
+      ['whose turn its Esc ended', async () => claude('stop-permission-esc-2.1.358-80x24.txt')],
       ['whose screen can\'t be read', async () => null],
       ['whose capture fails', async () => { throw new Error('no pane') }],
     ])('presses Ctrl-C, as before, on Claude Code %s', async (_what, capture) => {
