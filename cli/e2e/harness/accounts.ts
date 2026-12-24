@@ -197,11 +197,12 @@ export class AccountsDaemon {
 
   /** Every agent deleted and every account gone again, so that none of them is the next account of another test. */
   async clear(): Promise<void> {
-    const done = async (type: string, payload: Json): Promise<Json> => {
-      const answer = await this.client.request(type, payload, 90_000)
+    const judged = (type: string, answer: Json): Json => {
       if (answer.error && !answer.retryable) throw new Error(`${type}: ${JSON.stringify(answer)}`)
       return answer
     }
+    const done = async (type: string, payload: Json): Promise<Json> => judged(type, await this.client.request(type, payload, 90_000))
+    const deleted = new Set<string>()
     for (const { id, sessionId, createdAt } of await this.agents()) {
       const agent = { agentId: id, sessionId, createdAt: Date.parse(createdAt) }
       // One whose conversation was another a moment ago is not deleted before the core is sure of it.
@@ -209,10 +210,17 @@ export class AccountsDaemon {
         const { reviewId } = await done('agent_purge', { ...agent, mode: 'inspect' })
         return reviewId && !(await done('agent_purge', { ...agent, mode: 'delete', reviewId })).retryable
       }, 60_000, 250)
+      deleted.add(id)
     }
     for (const account of this.accounts.splice(0)) {
       if (account.home !== null) {
-        await done('accounts_remove', { id: account.id })
+        // An agent's switch ends a moment after the agent is deleted, and holds the account it goes to until then (#6122). Any
+        // other refusal is judged outside the wait, which would ask again after a throw.
+        judged('accounts_remove', await until(`no switch of a deleted agent to go to ${account.id}`, async () => {
+          const answer = await this.client.request('accounts_remove', { id: account.id }, 90_000)
+          if (answer.error === 'IN_USE' && answer.agents?.length && answer.agents.every((id: string) => deleted.has(id))) throw new Error(JSON.stringify(answer))
+          return answer
+        }, 60_000))
         continue
       }
       rmSync(join(account.settings, 'fake-account.json'))
