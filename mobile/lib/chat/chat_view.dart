@@ -133,7 +133,9 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
         _noTap();
       },
       onPointerCancel: (_) => _noTap(),
-      child: _view(context),
+      // Selected words hold the focus. Were it the message box's scope, a row leaving with them would hand it back there,
+      // and the keyboard would open by itself.
+      child: FocusScope(child: _view(context)),
     ),
   );
 
