@@ -2689,7 +2689,7 @@ void main() {
         final again = app.reopened();
         again.sent.reconnected('m', app.now, resting: {'a'});
         again.read([]);
-        waitsOn(again);
+        expect(again.rows, ['fix the footer']);
         again.after(60000);
         again.read([]);
         isBack(again, 'fix the footer');

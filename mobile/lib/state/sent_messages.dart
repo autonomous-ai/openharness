@@ -507,10 +507,16 @@ class SentMessages extends ChangeNotifier {
             _now().difference(message.at) >= waitShownAfter) {
           _late(agent, message);
         }
+        if (message.at.isAfter(backAt)) continue;
+        if (message.held) {
+          // Harness may have let go of it since, and said so to nobody. Taken once, it was not refused for a question.
+          message
+            ..held = false
+            ..row = !message.command;
+        }
         if (message.open &&
             !message.gone &&
-            (message.row || !message.heard && !message.sent) &&
-            !message.at.isAfter(backAt)) {
+            (message.row || !message.heard && !message.sent)) {
           message.look = _Look.next;
         }
       }
@@ -680,7 +686,6 @@ class SentMessages extends ChangeNotifier {
             question: null,
             heard: false,
           )
-          ..held = one.held
           ..sent = one.sent
           ..late = true
           ..row = true
@@ -914,7 +919,6 @@ class SentMessages extends ChangeNotifier {
               text: message.text,
               at: message.since,
               attached: message.attached,
-              held: message.held,
               sent: message.sent,
             ),
     ];

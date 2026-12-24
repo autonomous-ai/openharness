@@ -7,21 +7,16 @@ import 'package:harness_mobile/logging/app_log.dart';
 import 'package:harness_mobile/state/sent_message_words.dart';
 import 'package:harness_mobile/state/waiting_messages_store.dart';
 
-WaitingMessage _message(
-  String text, {
-  Attached? attached,
-  bool held = false,
-  bool sent = false,
-}) => (
-  id: 'id of ${text.length > 20 ? text.length : text}',
-  machineId: 'm',
-  agentId: 'a',
-  text: text,
-  at: DateTime(2026, 12, 24, 9, 30, 0, 250),
-  attached: attached,
-  held: held,
-  sent: sent,
-);
+WaitingMessage _message(String text, {Attached? attached, bool sent = false}) =>
+    (
+      id: 'id of ${text.length > 20 ? text.length : text}',
+      machineId: 'm',
+      agentId: 'a',
+      text: text,
+      at: DateTime(2026, 12, 24, 9, 30, 0, 250),
+      attached: attached,
+      sent: sent,
+    );
 
 /// A disk that takes nothing.
 class _Full extends MemorySnapshotStore {
@@ -48,7 +43,7 @@ void main() {
     final file = MemorySnapshotStore();
     final messages = [
       _message('fix the footer\n\nthen "this"', sent: true),
-      _message('one', held: true),
+      _message('one'),
       _message('this row', attached: Attached.picture),
     ];
     await WaitingMessagesStore(file).write(messages);

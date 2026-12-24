@@ -13,8 +13,7 @@ typedef WaitingMessage = ({
   DateTime at,
   Attached? attached,
 
-  /// The computer's last word on it: Harness has it still, or the agent's own queue does.
-  bool held,
+  /// It is in the agent's own queue, by the computer's last word on it.
   bool sent,
 });
 
@@ -61,7 +60,6 @@ class WaitingMessagesStore {
                 text: text,
                 at: DateTime.fromMillisecondsSinceEpoch(at),
                 attached: Attached.values.asNameMap()[message['attached']],
-                held: message['held'] == true,
                 sent: message['sent'] == true,
               ),
         ];
@@ -101,7 +99,6 @@ class WaitingMessagesStore {
                 'text': message.text,
                 'at': message.at.millisecondsSinceEpoch,
                 'attached': ?message.attached?.name,
-                'held': message.held,
                 'sent': message.sent,
               },
           ],
