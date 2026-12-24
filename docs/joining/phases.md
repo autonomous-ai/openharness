@@ -224,9 +224,9 @@ The leader decides which items go in a batch and which alone (Batch pull request
   item was, and that branch comes in instead.
   **After a batch that `main` took as one squashed commit**, items made on that batch's own commits conflict with
   `main` though nothing differs. The keeper records the old batch first: on the new branch, before any item,
-  `git merge -s ours <the old batch's last SHA>`, only after `git diff <that SHA> main` shows nothing in a folder the
-  old batch changed (what `main` took beside it may differ), and the merge message says so. The items then come in
-  clean.
+  `git merge -s ours <the old batch's last SHA>`, only after `git diff <that SHA> <its squashed commit on main>` shows
+  nothing in a folder the old batch changed (what `main` took beside it may differ), and the merge message says so.
+  `ours` keeps `main`'s tree, so what `main` took since is safe. The items then come in clean.
 - **Closing time.** The leader sets it once most items are ready, usually 1 to 2 hours ahead, and tells every builder.
   An item not ready by then goes to the next batch, however little it lacks. The leader may extend it once, by 30
   minutes at most, and closes earlier once it is clear that the last item will not make it. One exception: when the
