@@ -532,6 +532,12 @@ commands, on macOS and Linux. Every other engine, a cloud harness and Claude Cod
 shown as nothing). Never counted: MCP servers, language servers and an engine's other helpers, and a command that left
 its engine (`nohup … &` whose shell exits, `setsid`, a double fork).
 
+**Background.** `ps` and `show` say `background` for a Claude Code, Codex or Antigravity agent whose turn is over while
+commands it started still run, and `show` says how many. In `--json` the `state` stays `idle` (Antigravity's: `working`)
+with `background` beside it: `{"count": 2}`, and `"waits": true` beside `working`. The field is there only then, so
+`working` with a count means that the turn is over and only commands run. Antigravity's Background can come and go up to
+a minute late. `wait`, `watch` and `close` don't read it: `wait` still returns for an idle Codex with commands running.
+
 `harness whoami` says, for an agent, where it is and what it may do before it acts (`--json` gives the same as
 `context`); the top of an agent's `harness ps` begins with it, and `harness mcp` puts it in its instructions:
 

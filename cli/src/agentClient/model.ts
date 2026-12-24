@@ -21,6 +21,9 @@ export interface Frame {
   engine?: string
   status?: string
   activity?: { state?: string } | null
+  /** The commands it still runs with its turn over, from the background service. Another computer may have sent it, so
+   *  `backgroundOf` reads it. */
+  background?: unknown
   /** The daemon's sentence for a state it names (lib/agentFrame.ts): a hold, or a reader rebuilding. */
   namedState?: string
   /** Its launch; `failed`, live or stopped, is one that started nothing, with its code and words. */
@@ -67,6 +70,9 @@ export interface Caller extends LedgerMember {
  *  `held`: one Harness cannot follow until the person acts (`namedStateOf`). */
 export type State = 'working' | 'idle' | 'needs-input' | 'held' | 'stopped' | 'offline' | 'unknown' | 'installing' | 'starting' | 'failed'
 
+/** The commands an agent still runs with its turn over: how many, and `waits` when its turn is held open for them alone. */
+export interface Background { count: number; waits?: true }
+
 /** With the account it runs on, its limit and its switch, as far as its machine says (agentAccounts.ts). */
 export interface Row extends AgentAccount {
   name: string
@@ -74,6 +80,8 @@ export interface Row extends AgentAccount {
   agent: string
   machine: string
   state: State
+  /** The commands it still runs, only with its turn over (`backgroundIn`): beside `working` too, that is what it means. */
+  background?: Background
   folder: string | null
   branch: string | null
   /** 'person', 'you' (the caller), or the name of the harness that started it. */
@@ -139,6 +147,22 @@ export function stateOf(frame: Frame): State {
   const state = frame.activity?.state
   return state === 'working' ? 'working' : state === 'idle' ? 'idle' : 'unknown'
 }
+
+/** The frame's count, or null when it has none or it is no whole number from 1 up. */
+export function backgroundOf(frame: Pick<Frame, 'background'>): Background | null {
+  const { count, waits } = (frame.background ?? {}) as { count?: unknown; waits?: unknown }
+  return Number.isInteger(count) && (count as number) > 0 ? { count: count as number, ...(waits === true ? { waits } : {}) } : null
+}
+
+/** The one place that says the word: idle with a count, or working with one that `waits`. A turn's start and the count's
+ *  end cross on their way here, so `working` with a bare count is an agent at work. */
+export function stateShown(state: State, background: Background | null | undefined): State | 'background' {
+  return background && (state === 'idle' || (state === 'working' && background.waits)) ? 'background' : state
+}
+
+/** What a JSON answer says beside [state]: the count, only where the state shown is background. */
+export const backgroundIn = (state: State, background: Background | null): { background?: Background } =>
+  background && stateShown(state, background) === 'background' ? { background } : {}
 
 /** The sentences only the person can clear. Any other is a state Harness recovers from by itself: a sentence from a
  *  newer daemon is one too, so a client never tells the person to fix what it does not know. */
@@ -245,6 +269,7 @@ export function rowsOf(frames: Frame[], ctx: RowContext): Row[] {
       agent: engineName(frame.engine ?? ''),
       machine: ctx.machine,
       state,
+      ...backgroundIn(state, backgroundOf(frame)),
       folder: frame.project?.worktree && frame.project.root ? frame.project.root : frame.project?.cwd ?? null,
       branch: frame.project?.branch ?? null,
       startedBy: yours ? 'you' : parent ? parent.by.name || parent.by.agentId.slice(0, 8) : 'person',
