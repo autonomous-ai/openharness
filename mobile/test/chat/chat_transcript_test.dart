@@ -492,6 +492,64 @@ void main() {
     });
   });
 
+  group("one's own agent's work", () {
+    test('is drawn gone when it ends, in a chat opened during it', () async {
+      var working = true;
+      final conversations = ChatConversations(
+        isWorking: (_, _) => working,
+        reader: (machineId, sessionId) =>
+            (_) async => _page([]),
+      );
+      final chat = conversations.open('m1', 'a1', 's1');
+      await Future<void>.delayed(Duration.zero);
+      expect(chat.working, isTrue);
+      var redraws = 0;
+      chat.addListener(() => redraws++);
+
+      working = false;
+      conversations.workingChanged();
+      expect(redraws, 1);
+    });
+
+    test('a turn whose end came while the chat had not loaded gives its time, and none to the next', () async {
+      var fails = true;
+      final conversations = ChatConversations(
+        isWorking: (_, _) => false,
+        reader: (machineId, sessionId) =>
+            (_) async => fails ? throw StateError('away') : _page([]),
+      );
+      final chat = conversations.open('m1', 'a1', 's1');
+      await Future<void>.delayed(Duration.zero);
+      expect(chat.load, ChatLoad.failed);
+
+      conversations
+        ..ingest('m1', 'a1', 's1', 'turn_started', {'userMessage': 'hi'})
+        ..ingest('m1', 'a1', 's1', 'turn_ended', {});
+      fails = false;
+      await chat.open();
+      expect(chat.lastTurn, isNotNull);
+      expect(chat.workingSince, isNull);
+    });
+
+    test('a turn heard begin during the read, on a line lost since, has no time once the read lands', () async {
+      final page = Completer<ChatHistoryPage>();
+      final conversations = ChatConversations(
+        isWorking: (_, _) => true,
+        reader: (machineId, sessionId) =>
+            (_) => page.future,
+      );
+      final chat = conversations.open('m1', 'a1', 's1');
+      conversations
+        ..ingest('m1', 'a1', 's1', 'turn_started', {'userMessage': 'hi'})
+        ..lineLost('m1');
+      page.complete(_page([]));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(chat.items.single.text, 'hi');
+      expect(chat.workingSince, isNull);
+    });
+  });
+
   group("a shared agent's conversation", () {
     test('is read once, and asked again is the same one', () async {
       var reads = 0;

@@ -297,6 +297,46 @@ void main() {
     },
   );
 
+  for (final (name, away) in <(String, Future<void> Function(_Phone))>[
+    (
+      // Back from the background the app dials again and says only that it connects (`WsConn.forceReconnect`).
+      'the app dialled again',
+      (phone) async {
+        phone.app.connectionStatusForTest('m', ConnectionStatus.connecting);
+        await phone.returns();
+      },
+    ),
+    (
+      'the computer went off and came back, on a line that stayed',
+      (phone) async {
+        for (final online in [false, true]) {
+          await phone.app.handleMachineEventForTest('m', {
+            'type': 'node_status',
+            'payload': {'online': online},
+          });
+        }
+        await frames(phone.tester);
+      },
+    ),
+  ]) {
+    testWidgets('$name in the middle of a turn: what works then has no time', (
+      tester,
+    ) async {
+      final phone = _Phone(tester);
+      await phone.open();
+      await phone.starts();
+      phone.works(timed: true);
+
+      await away(phone);
+      await phone.beats();
+      phone.works(timed: false);
+      await phone.ends();
+      phone.rests();
+      expect(_worked, findsNothing);
+      await phone.close();
+    });
+  }
+
   testWidgets(
     "a heartbeat after the turn's end is gone with the app's own watchdog",
     (tester) async {
