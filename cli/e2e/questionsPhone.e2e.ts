@@ -158,5 +158,5 @@ describe('an agent asks a question, and the phone away from the desk hears it', 
 
   it('asked with nobody here, a phone that connects for the first time after hears it once, answers it, and hears it close', () => connectsAfterItAsked(false))
 
-  it('the same with the gateway in the core\'s process, asked with a window here', () => connectsAfterItAsked(true, true))
+  it('with the gateway in the core\'s process, asked with a window here, a phone that connects for the first time after hears it once, answers it, and hears it close', () => connectsAfterItAsked(true, true))
 })

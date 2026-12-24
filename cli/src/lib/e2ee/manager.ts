@@ -133,7 +133,8 @@ export interface E2eeManagerDeps {
   /** Release connection-scoped resources on revoke, eviction, replacement and disconnect. */
   onSessionDropped?: (connId: string) => void
   /** A connection proved a paired identity with its hello: its session is open, under that identity's
-   *  role. The gateway registers it with the core from this (gateway/gateway.ts). */
+   *  role, and its welcome has gone, so the client can open what is sent on it from here. The gateway
+   *  registers it with the core from this (gateway/gateway.ts). */
   onSessionOpened?: (connId: string, role: C.PairRole, identityPub: string) => void
   /** A peer just proved this machine's remote password (it is already trusted here as a client). A
    *  machine joiner carries its machineId so the caller can pin it back and sync the trust group. */
@@ -915,8 +916,8 @@ export class E2eeManager {
     this.answerHello(connId, identityPub, ephPubB64, webEphPub, this.store.pairedRole(identityPub))
   }
 
-  /** A verified hello, answered under the role its key is paired with: a session and its welcome, or
-   *  `unpaired` with none. */
+  /** A verified hello, answered under the role its key is paired with: a session, its welcome and then
+   *  whatever its opening has to say (`onSessionOpened`), or `unpaired` with none. */
   private answerHello(connId: string, identityPub: string, ephPubB64: string, webEphPub: Uint8Array, role: C.PairRole | null): void {
     if (!role) {
       this.deps.sendTo(connId, { type: 'e2e_denied', payload: { webEphPub: ephPubB64, reason: 'unpaired' } })
@@ -946,7 +947,6 @@ export class E2eeManager {
       terminalS2cCounter: 0,
       terminalC2sRecv: new ReplayWindow(),
     })
-    this.deps.onSessionOpened?.(connId, role, identityPub)
     const id = this.store.getIdentity()
     const enc = C.aeadSeal(keys.s2c, 0, C.utf8('e2e-welcome'), C.utf8(JSON.stringify({
       groupKey: C.b64e(this.groupKeyFor(identityPub)),
@@ -964,6 +964,18 @@ export class E2eeManager {
         enc: C.b64e(enc),
       },
     })
+    // After the welcome: a client opens nothing before it. With the gateway in the core's process the questions still
+    // open are sent inside this call (core/questions.ts `reannounceRemote`), and sent first they were lost (#6126).
+    try {
+      this.deps.onSessionOpened?.(connId, role, identityPub)
+    } catch (error) {
+      // The core answers a client by what it was told of it, so a session it may not know is not kept. The client,
+      // welcomed already, is told as one whose session is gone, and says hello again.
+      console.warn(`[e2ee] a session could not be opened: ${errorKind(error)}`)
+      this.dropSession(connId)
+      const gone = this.sessionGone(connId, { type: 'e2e_hello' })
+      if (gone) this.deps.sendTo(connId, gone)
+    }
   }
 
   /** Drop a session when its web connection closes (called from backendSocket on down close is n/a —

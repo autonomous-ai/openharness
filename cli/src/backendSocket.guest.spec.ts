@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BackendSocket } from './backendSocket.js'
 import type { RemoteClient } from './core/api.js'
-import { dispatchDown, gatewayOf, relaySocket, upstreamOf } from './testing/relaySocket.js'
+import { createQuestions } from './core/questions.js'
+import type { RegisteredSession } from './lib/registry.js'
+import { dispatchDown, gatewayOf, pairedClient, relaySocket, upstreamOf } from './testing/relaySocket.js'
 
 // A guest: a session trusted only because this machine is shared with its account. Its own space, nothing
 // of the owner's (docs/plans/2026-10-19-guest-machine-sharing-plan.md, core/guestPolicy.ts).
@@ -148,5 +150,46 @@ describe('a guest session', () => {
     socket.sendRemote({ type: 'commander_question', agentId: 'owners', payload: { requestId: 'q2' } })
     expect(broadcast.mock.calls.map(([frame, guest]) => [(frame.payload as { requestId?: unknown }).requestId, guest]))
       .toEqual([['q1', 'kim@acme.io'], ['q2', undefined]])
+  })
+
+  // Each connects as its app does: a hello, and whatever the gateway and the core then send it (core/main.ts binds the
+  // core's questions to a join as here).
+  it('connects while questions stand open and hears of its own harness\'s alone, after its welcome; an app here before hears nothing twice', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const socket = relaySocket('fixture')
+    sockets.push(socket)
+    socket.agentGuest = (agentId) => (agentId === 'kims' ? 'kim@acme.io' : null)
+    const asking = createQuestions({
+      questionControlFor: () => undefined, readQuestion: async () => ({ question: null, dialog: null }),
+      resolve: (id) => ({ agentId: id, sessionId: id, engine: 'claude' }) as RegisteredSession,
+      terminal: { captureTerminal: async () => null, submitTerminal: async () => true, keyTerminal: async () => true },
+      acquireTerminalControl: () => null, clients: socket, agentIdFor: (sessionId) => sessionId, sessionTurnOpen: () => true,
+      someoneCanAnswer: () => socket.hasRemoteApp(), followedByTool: () => false, deviceInput: { setUserAction: () => {} }, waitOver: () => {},
+    })
+    socket.onRemoteAppJoined = asking.reannounceRemote
+    const { onQuestion } = (asking.questionWatcher as unknown as { deps: { onQuestion(sessionId: string, requestId: string, shaped: unknown[]): void } }).deps
+    onQuestion('owners', 'q-owner', [{ q: 'Which branch?', options: [] }])
+    onQuestion('kims', 'q-kim', [{ q: 'Ship it?', options: [] }])
+    const { queue } = upstreamOf(socket)
+    const asked = queue.length
+    const sent = () => queue.slice(asked).map(({ msg }) => msg as { targetConnId?: string; frame: { type: string; payload: Record<string, unknown> } })
+    /** What `connId` was sent, in order: each frame's type, and the questions it names. */
+    const heard = (connId: string, app: Awaited<ReturnType<typeof pairedClient>>) => sent().filter((msg) => msg.targetConnId === connId).map(({ frame }) => {
+      const payload = (frame.payload.__e2e ? app.open(frame) : frame.payload) as { requestId?: string; requestIds?: string[] }
+      return [frame.type, payload.requestId ?? payload.requestIds]
+    })
+    const all = [['e2e_welcome', undefined], ['commander_question', 'q-owner'], ['commander_question', 'q-kim'], ['commander_questions_open', ['q-owner', 'q-kim']]]
+
+    const before = await pairedClient(socket, 'before')
+    expect(heard('before', before)).toEqual(all)
+    const kim = await pairedClient(socket, 'kim', { shared: true, sharedWith: 'kim@acme.io' })
+    expect(heard('kim', kim)).toEqual([['e2e_welcome', undefined], ['commander_question', 'q-kim']])
+    expect(JSON.stringify(sent().filter((msg) => msg.targetConnId === 'kim'))).not.toContain('q-owner')
+    const after = await pairedClient(socket, 'after')
+    expect(heard('after', after)).toEqual(all)
+    expect(heard('before', before)).toEqual(all)
+    // Nor anything to the apps as a group, which every one of them is sent.
+    expect(sent().filter((msg) => msg.targetConnId === undefined)).toEqual([])
+    asking.questionWatcher.stopAll()
   })
 })
