@@ -52,11 +52,18 @@ function composerBox(lines: string[], raw: string[]): { composer: number; end: n
   return { composer, end, ruled, shaded: !!shade }
 }
 
+/** Codex's status row, the footer's first: what it shows (the model, the folder and, from 0.175, the thread's title) joined
+ *  by ` · `, its last one cut at the row's end when it wraps. */
+const STATUS_ROW = /^ {2}\S.*\s·(?:\s|$)/
+
 /**
  * The rows of the composer, its `›` off the first, as many as it shows, and the screen's rows under them where nothing drawn
- * ends it: no rule under it, no shade, no footer alone under its paragraphs. Ended at its first blank row over a numbered
- * list, or its rule off screen, it may go on there; Codex's footer, which shows the thread's title from 0.175, is never among
- * them, as those draw a rule or a shade (#6110). Null with none on screen.
+ * ends it, the box's own as its reader may end it above the rest of the message (at its first blank row over a numbered list,
+ * or with its end off the capture). A shaded box ends with its shade, and a ruled one at its rule, under which the footer
+ * is: none under them, or all to the capture's end with that rule off it. An unruled, unshaded one (0.172, and 0.174 and
+ * 0.175 on Windows) has only the footer under it, which shows the thread's title, a new thread's first message (#6110): its
+ * rows go on to the blank row over a status row, or with none to the capture's end, its paragraphs not taken for the footer.
+ * Null with none on screen.
  */
 export function composerRows(capture: string): { rows: string[]; under: string[] } | null {
   const { lines, raw } = screenLines(capture)
@@ -66,7 +73,9 @@ export function composerRows(capture: string): { rows: string[]; under: string[]
   // A draft in paragraphs goes on past its first blank row: to the rule under it, or with none to the footer.
   const drawn = ruled ? lines.findIndex((line, index) => index > composer && RULE.test(line)) : paragraphsEnd(lines, composer) ?? -1
   const end = Math.max(box.end, drawn)
-  return { rows: [lines[composer].replace(/^[›»]\s?/, ''), ...lines.slice(composer + 1, end)], under: drawn < 0 && !shaded ? lines.slice(end) : [] }
+  const footer = lines.findLastIndex((line, index) => index >= end && !line.trim() && STATUS_ROW.test(lines[index + 1] ?? ''))
+  const under = shaded || (ruled && drawn >= 0) ? [] : lines.slice(end, ruled || footer < 0 ? lines.length : footer)
+  return { rows: [lines[composer].replace(/^[›»]\s?/, ''), ...lines.slice(composer + 1, end)], under }
 }
 
 export function composerState(capture: string): ComposerState {
