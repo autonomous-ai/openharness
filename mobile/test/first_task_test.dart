@@ -104,7 +104,12 @@ void main() {
       expect(theirs, isNotNull, reason: '${rule.pattern} moved');
       expect(rule.firstMatch(phone)?.group(0), theirs);
     }
-    // A taken name is numbered from 2, and the folder is made under `harnesses`.
+    // The folder has that name before any other, a taken one is numbered from 2, and it is made
+    // under `harnesses`.
+    expect(
+      desktop,
+      matches(RegExp(r"name \?\?\s+taskProjectSlug\(task \?\? ''\) \?\?")),
+    );
     expect(desktop, contains(r"'$base-${suffix + 1}'"));
     expect(desktop, contains(r"'$base-2'"));
     expect(desktop, contains("p.join(home!, 'harnesses')"));

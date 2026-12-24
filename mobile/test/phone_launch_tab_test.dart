@@ -380,6 +380,26 @@ void main() {
         await leave(tester);
       });
 
+      testWidgets('words typed before the answer are left alone, and are what '
+          'is offered', (tester) async {
+        final answer = Completer<Map<String, dynamic>>();
+        final app = await tour(
+          tester,
+          freshIn(setupFolder),
+          conn: _FolderConn(() => answer.future),
+        );
+        await drawPrompt(tester, app, 'Fix the footer');
+        expect(send, findsNothing);
+        answer.complete({'files': <String>[]});
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text('Fix the footer'), findsOneWidget);
+        expect(find.text(starterTask), findsNothing);
+        expect(send, findsOneWidget);
+        expect(typed.toString(), isEmpty);
+        await leave(tester);
+      });
+
       testWidgets("a starter Desktop typed into OpenCode's box waits for no "
           'answer, and stands after it', (tester) async {
         final answer = Completer<Map<String, dynamic>>();
