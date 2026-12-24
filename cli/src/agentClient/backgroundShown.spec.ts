@@ -60,6 +60,12 @@ async function printed(command: typeof psCommand, argv: string[], daemon: FakeDa
   return out.join('\n')
 }
 
+/** [kids] are the harnesses that `lead` started. */
+const startedByLead = (...kids: string[]): void => {
+  const ledger = new Ledger(ledgerPath(dir))
+  for (const kid of kids) ledger.append({ at: NOW, depth: 1, by: { machineId: 'm', agentId: 'lead', name: 'lead', engine: 'claude' }, child: { machineId: 'm', agentId: kid, name: kid } })
+}
+
 const rowsIn = (json: string): Array<Record<string, unknown>> => JSON.parse(json).harnesses
 
 describe('the word', () => {
@@ -141,6 +147,17 @@ describe('harness ps', () => {
     expect(rowsIn(await printed(psCommand, ['--json'], d))[0]).not.toHaveProperty('background')
   })
 
+  it("ends an agent's with an idle one that runs nothing first, and says nothing of closing one that still runs commands", async () => {
+    const runs = (...ids: string[]) => (id: string): Reply => ({ activity: 'idle', background: { count: ids.includes(id) ? 1 : 0 } })
+    const frames = [frame('lead', { engine: 'claude' }), frame('a'), frame('b')]
+    startedByLead('a', 'b')
+    const last = async (d: FakeDaemon) => (await printed(psCommand, [], d, { pane: '%lead' })).split('\n').at(-1)
+    expect(await last(new FakeDaemon(frames, runs('a')))).toBe('Next: harness show b  (read its answer, then close it: harness close b)')
+    expect(await last(new FakeDaemon(frames, runs('a', 'b')))).toBe('Next: harness show a  (read its answer)')
+    const json = JSON.parse(await printed(psCommand, ['--json'], new FakeDaemon(frames, runs('a', 'b')), { pane: '%lead' }))
+    expect(json.next).toEqual([{ run: 'harness show a', when: 'read its answer' }])
+  })
+
   it('says it for a harness of another machine', async () => {
     const here = new FakeDaemon([]), office = new FakeDaemon([frame('kid', { background: { count: 1 } })], () => ({ activity: 'idle', background: { count: 1 } }))
     expect(await printed(psCommand, ['--machine', 'office'], here, { office })).toMatch(/^kid +Codex +background /m)
@@ -154,13 +171,24 @@ describe('harness ps', () => {
 })
 
 describe('harness show', () => {
-  it('says background and how many run; its next step is as today', async () => {
+  it('says background and how many run, and offers no close while any does', async () => {
     const d = new FakeDaemon([frame('lead', { engine: 'claude' }), frame('kid')], () => ({ activity: 'idle', backgroundCommands: null, background: { count: 1 } }))
-    new Ledger(ledgerPath(dir)).append({ at: NOW, depth: 1, by: { machineId: 'm', agentId: 'lead', name: 'lead', engine: 'claude' }, child: { machineId: 'm', agentId: 'kid', name: 'kid' } })
+    startedByLead('kid')
     const lines = (await printed(showCommand, ['kid'], d, { pane: '%lead' })).split('\n')
     expect(lines[0]).toBe('kid on studio: background · Codex · started by you')
-    // A Codex's commands hold no `wait`, so it is offered `close`, as before.
-    expect(lines.slice(-2)).toEqual(['1 background command running', 'Next: harness close kid  (once you have what you need)'])
+    // Nor `wait`, which a Codex's commands don't hold.
+    expect(lines.at(-1)).toBe('1 background command running')
+    expect(JSON.parse(await printed(showCommand, ['kid', '--json'], d, { pane: '%lead' })).next).toEqual([])
+    // None runs: as before.
+    const none = new FakeDaemon([frame('lead', { engine: 'claude' }), frame('kid')], () => ({ activity: 'idle', backgroundCommands: null, background: { count: 0 } }))
+    expect((await printed(showCommand, ['kid'], none, { pane: '%lead' })).split('\n').at(-1)).toBe('Next: harness close kid  (once you have what you need)')
+  })
+
+  it('still offers more work for it, where the person lets agents tell agents', async () => {
+    setAgentSettingsForTest(dir, { agentsStartAgents: true, agentsTellAgents: true })
+    startedByLead('kid')
+    const d = new FakeDaemon([frame('lead', { engine: 'claude' }), frame('kid')], () => ({ activity: 'idle', backgroundCommands: null, background: { count: 1 } }))
+    expect((await printed(showCommand, ['kid'], d, { pane: '%lead' })).split('\n').at(-1)).toBe('Next: harness tell kid -- <work>  (to give it more work in the same conversation)')
   })
 
   it('says it for a waiting agy, whose JSON is working with the count', async () => {
