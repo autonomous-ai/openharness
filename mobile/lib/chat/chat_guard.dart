@@ -137,23 +137,19 @@ class _RenderDrawn extends RenderProxyBox {
 
   VoidCallback onFailed;
 
-  /// The height of an error's box that nothing bounds ([RenderErrorBox]).
-  static const _errorHeight = 100000.0;
-
   bool _failed = false;
 
   /// In the frame it fails in, the answer keeps the room it had.
   @override
   void performLayout() {
-    final child = this.child!, had = hasSize ? size : null;
+    final child = this.child!;
     child.layout(constraints, parentUsesSize: true);
-    // An answer is looked through only when its size says that something may be wrong. One with a part that could not
-    // be laid out keeps the size it had.
-    _failed =
-        !child.hasSize ||
-        (child.size == had || child.size.height >= _errorHeight) &&
-            _holdsError(child);
-    size = _failed ? constraints.constrain(had ?? Size.zero) : child.size;
+    // Looked through each time: an answer's size says nothing of a part that failed in a frame of its own, or while
+    // another part grew.
+    _failed = _holdsError(child);
+    size = _failed
+        ? constraints.constrain(hasSize ? size : Size.zero)
+        : child.size;
     if (_failed) onFailed();
   }
 
