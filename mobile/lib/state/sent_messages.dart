@@ -96,7 +96,7 @@ class _Message {
   /// Its line in the conversation can't be taken for another's.
   bool settled;
 
-  /// Harness's words: why it waits, why it didn't go, or why that isn't known.
+  /// Harness's words: why it waits, why it didn't go, or why that isn't known. Empty: only what was [attached] is said.
   String? words;
 
   bool get waiting => place == _Place.waiting && !heard;
@@ -422,7 +422,7 @@ class SentMessages extends ChangeNotifier {
       final said = failed.words ?? kMayNotHaveBeenSent;
       final left = failed.given ? failed.attached : null;
       return (
-        text: left == null ? said : '$said ${attachedLeft(left)}',
+        text: left == null ? said : '$said ${attachedLeft(left)}'.trimLeft(),
         error: true,
       );
     }
@@ -630,8 +630,15 @@ class SentMessages extends ChangeNotifier {
       message
         ..failed = null
         ..question = null;
+      // What was attached didn't come back with the text: that is still said, alone.
+      if (message.attached == null) {
+        agent.errors.remove(message);
+      } else if (agent.errors.contains(message)) {
+        message.words = '';
+      } else {
+        message.failed = '';
+      }
     }
-    agent.errors.removeWhere(answered.contains);
     _changed(agent);
   }
 
