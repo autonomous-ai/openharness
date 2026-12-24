@@ -18,6 +18,8 @@ const TEXT_MS = 250
  *  gives up on its request after 15 s, and the answer's own keys take some of them. */
 const ANSWER_WAIT_MS = 5_000
 const ANSWER_RETRY_MS = 100
+// A dialog still there this many looks after the key that submits it was not submitted: a slow repaint gets two (#6158).
+const SUBMIT_LOOKS = 3
 const MAX_STEPS = 14         // hard bound on the drive loop (questions × keys), never spin on a stuck pane
 // The longest answer value a dialog asks for: its longest options joined, with headroom (a reviewed text answer is
 // capped at 1200 bytes). Every sender's answer reaches the core's own loop through answer(), so it is bounded there.
@@ -548,6 +550,7 @@ export class AskQuestionController {
       return ON_COMPUTER
     }
     let submitUncertain = false
+    let looks = 0
     // The boxes an answer's ticks leave ticked, for the question's own Submit row to be checked against (#6158).
     let ticks: { question: string; labels: Set<string>; typed: boolean } | undefined
     const used = new Set<string>()
@@ -585,6 +588,9 @@ export class AskQuestionController {
         await wait(STEP_MS)
         continue
       }
+      // Gone for a read, then a dialog that isn't ours, every answer used: the agent asked its next at once, ours taken.
+      if (gone > 0 && answered > 0 && reviewedComplete() && Object.keys(answers).every((key) => used.has(key))
+        && view.kind === 'question' && view.question && view.question !== lastQuestion) return { ok: true }
       gone = 0
       if (!allowPermissions && view.kind === 'question' && view.permission) return failed('Permission prompts cannot be answered from here.')
       if (view.kind === 'question' && view.partial) {
@@ -600,7 +606,15 @@ export class AskQuestionController {
         // answered somewhere else — submitting would send answers this person never gave.
         if (answered === 0) return STALE_GONE
         if (!reviewedComplete()) return STALE_CHANGED
-        if (submitUncertain) return failed('The answers could not be submitted.')
+        if (view.unanswered) {
+          console.warn(`[question] ${terminalTarget.slice(0, 8)} a question of the form is not answered — nothing sent`)
+          return failed('A question is not answered, so nothing was sent.')
+        }
+        if (submitUncertain) {
+          if (++looks >= SUBMIT_LOOKS) return failed('The answers could not be submitted.')
+          await wait(STEP_MS)
+          continue
+        }
         const outcome = await apply({ kind: 'review', key: view.submitRow })
         if (outcome === 'refused') return BUSY
         if (outcome === 'failed') return failed('The answers could not be submitted.')
@@ -628,6 +642,14 @@ export class AskQuestionController {
         }
         const sent = notEntered(await apply({ kind: 'review', key: 'Enter' }))
         if (sent) return sent
+        submitUncertain = true
+        await wait(STEP_MS)
+        continue
+      }
+      // Our question still there after the Enter that sends it: a slow repaint, until it has had its looks.
+      if (submitUncertain && view.question === lastQuestion) {
+        if (++looks >= SUBMIT_LOOKS) return failed('The answers could not be submitted.')
+        await wait(STEP_MS)
         continue
       }
       // The same question still showing after we acted on it: give the TUI one more beat to repaint,

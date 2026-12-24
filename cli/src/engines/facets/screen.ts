@@ -81,6 +81,8 @@ export interface QuestionView {
 export interface ReviewView {
   kind: 'review'
   submitRow: string
+  /** Its tab bar draws a question not answered: pressed, the form would go in with a gap (#6158). */
+  unanswered?: true
 }
 
 export type PaneView = QuestionView | ReviewView | null
