@@ -3490,6 +3490,20 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       t.watcher.stopAll()
     })
 
+    it('a subagent\'s total rises at the read of its turn\'s end, then falls: told anew', async () => {
+      const state: State = { pane: counted(FIRST_OF_TWO, 'none'), asking: FIRST, call: 'toolu_2' }
+      const t = daemon(state)
+      await t.polls(2)
+      state.pane = FIRST_OF_TWO
+      t.watcher.linger('session', 'turn')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(t.onQuestionGone).not.toHaveBeenCalled()
+      state.pane = counted(FIRST_OF_TWO, 'none')
+      await t.polls(2)
+      expect(new Set(t.ids()).size).toBe(2)
+      t.watcher.stopAll()
+    })
+
     it('its total falls under the lead\'s own, its asking the same: one alert, and the first card\'s Yes goes in', async () => {
       const state: State = { pane: LEADS, asking: FIRST, call: 'toolu_2' }
       const t = daemon(state)
@@ -3680,6 +3694,8 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
     const SECOND_OF_TWO = NARROW.replace('\n Bash command\n', `\n Bash command${' '.repeat(40)}2 of 2\n`)
     /** The lead's Edit at [width] with [row] as the line it adds. */
     const adding = (width: number, row: string) => stripAnsi(EDIT[width]).replace(' 1 +two', () => ` 1 +${row}`)
+    /** The lead's command at [width] with [rows] as the description over its box. */
+    const described = (width: number, ...rows: string[]) => stripAnsi(MAIN[width]).replace('\n Make a file\n', () => `\n${rows.map((line) => ` ${line}`).join('\n')}\n`)
     /** The plan recorded at 100 columns with [step] in it, its rules as a pane of [width] draws them. */
     const plan = (width: number, step = 'Make a file') => stripAnsi(screen('permission-ready-plan-2.1.358-100x40'))
       .replace('1. Make a file', () => `1. ${step}`).replace(/([\u2594\u254c\u2500])\1{90,}/g, (rule, one: string) => one.repeat(rule.length - 100 + width))
@@ -3695,6 +3711,7 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       ['words a blank apart at one width, after another width', NARROW, boxed(60, 'touch made.txt &&', 'echo do ne'), {}],
       ['a row that breaks elsewhere at one width', boxed(100, 'touch made.txt', 'echo done'), boxed(100, 'touch made.txt echo done'), {}],
       ['a row that breaks elsewhere at one width, after another width', NARROW, boxed(60, 'touch made.txt', '&& echo done'), {}],
+      ['a row that breaks elsewhere back at the width it was told at', NARROW, boxed(100, 'touch made.txt &&', 'echo done'), {}],
       ['another call at a new width', WIDE, NARROW, { asking: SECOND, call: 'toolu_3' }],
       ['a new width with its top cut off by the pane', WIDE, NARROW.slice(NARROW.indexOf('\n Bash command\n') + 1), {}],
       ['no call named at a new width', WIDE, NARROW, { call: undefined }],
@@ -3707,6 +3724,8 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       ['a row that reads as a status line at a new width', adding(100, 'wait (5s)'), adding(60, 'wait (9s)'), {}],
       ['an Edit\'s row a blank apart at a new width', adding(100, 'a b'), adding(60, 'ab'), {}],
       ['a row of dashes at a new width', stripAnsi(MAIN[100]).replace('Make a file\n', '--------\n'), stripAnsi(MAIN[60]).replace('Make a file\n', '---------\n'), {}],
+      ['a row of a rule\'s marks at a new width', described(100, '\u2500'.repeat(6)), described(60, '\u2500'.repeat(8)), {}],
+      ['a bar before its description at a new width', described(100, '\u2502 Make a file'), described(60, 'Make a file'), {}],
       ['another plan at a new width', plan(100), plan(60, 'Remove a file'), {}],
       ['the second of two at a new width', WIDE, SECOND_OF_TWO, {}],
       ['a choice a blank apart at a new width', MAIN[60], stripAnsi(MAIN[100]).replace('/project from', '/pro ject from'), {}],
@@ -3731,6 +3750,7 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
     // What a pane draws of its own accord moves as it is drawn anew: its rules, its cursor, its clock.
     it.each([
       ['a plan', plan(100), plan(60)],
+      ['its description starts with a bar', described(100, '\u2502 Make a file'), described(60, '\u2502 \u2502 Make a', '\u2502 file')],
       ['its cursor on another row', stripAnsi(MAIN[100]).replace(' \u276f 1. Yes', '   1. Yes').replace('   2. Yes', ' \u276f 2. Yes'), MAIN[60]],
       ['its clock ran on', ...[['autoblock-2.1.347-100x30', '\n rm -rf "$X"/* && echo done'], ['autoblock-2.1.347-60x30', '\n \u2502 rm -rf "$X"/* &&\n \u2502 echo done']]
         .map(([name, command]) => stripAnsi(screen(name)).replace('\n rm -rf "$X"/*', () => command)) as [string, string]],
