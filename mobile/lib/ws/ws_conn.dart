@@ -100,6 +100,18 @@ class WsRequestFailure implements Exception {
       : '$responseType: $code — $detail';
 }
 
+/// The longest [reconnectDelay] waits.
+const maxReconnectDelay = Duration(seconds: 30);
+
+/// How long the [attempt]th try in a row waits: 1 s, doubling, up to [maxReconnectDelay]. A dropped connection's
+/// redial, and a watched terminal's reopen after another app took it (`TerminalSession`).
+Duration reconnectDelay(int attempt) {
+  final exponent = min(max(attempt - 1, 0), 5);
+  return Duration(
+    milliseconds: min(maxReconnectDelay.inMilliseconds, 1000 * (1 << exponent)),
+  );
+}
+
 /// One SSO-authenticated, machine-scoped connection to `/api/web-ws`.
 class WsConn {
   final WsChannelFactory? connectChannel;
@@ -1551,9 +1563,7 @@ class WsConn {
     _attempt++;
     onStatus(ConnectionStatus.reconnecting);
     _reconnectTimer?.cancel();
-    final exponent = min(max(_attempt - 1, 0), 5);
-    final delay = Duration(milliseconds: min(30000, 1000 * (1 << exponent)));
-    _reconnectTimer = Timer(delay, connect);
+    _reconnectTimer = Timer(reconnectDelay(_attempt), connect);
   }
 
   /// Stops waiting out the backoff and dials now — the app has just come back to the foreground,

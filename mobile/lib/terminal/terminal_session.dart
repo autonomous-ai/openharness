@@ -8,8 +8,10 @@ import 'package:xterm/utils.dart' show traceText;
 import 'package:xterm/xterm.dart';
 
 import '../core/crash_log.dart';
+import '../logging/app_log.dart';
 import '../logging/typing_trace.dart';
 import '../state/sent_messages.dart';
+import '../ws/ws_conn.dart' show maxReconnectDelay, reconnectDelay;
 import 'control_chord.dart';
 import 'keyframe_write.dart';
 import 'screen_snapshot.dart';
@@ -323,6 +325,16 @@ class TerminalSession extends ChangeNotifier {
   }
 
   bool _watchOnly = false;
+
+  /// The reopen of a watched stream another app took ([watchOnly], [_watchAgainLater]); null when none waits.
+  Timer? _watchAgain;
+
+  /// The watcher's reopens in a row, each after another app took the stream. Any other open starts the count over
+  /// ([reopen]), and so does a reopened watch that stands for [maxReconnectDelay] ([_watchStood]).
+  int _watchAttempt = 0;
+
+  /// Runs from a reopened watch's `terminal_ready`, and starts [_watchAttempt] over unless a takeover comes first.
+  Timer? _watchStood;
 
   /// What the open now in flight asked for — [takeover] as it was when that `terminal_open` was
   /// built. The two differ when a person lands on the page while its polite open is still out.
@@ -710,6 +722,9 @@ class TerminalSession extends ChangeNotifier {
             status == TerminalSessionStatus.resyncing)) {
       return;
     }
+    // Any open but the watcher's own after a takeover ([_watchAgainLater]) ends the reopens in a row: a person's above
+    // all.
+    _watchAttempt = 0;
     await _open(
       initialCols: _measuredViewport?.cols ?? cols,
       initialRows: _measuredViewport?.rows ?? rows,
@@ -1037,6 +1052,13 @@ class TerminalSession extends ChangeNotifier {
         _lastHeardOnStream = DateTime.now();
         _armHeartbeat();
         _armInitialKeyframeWatchdog();
+        if (watching && _watchAttempt > 0) {
+          _watchStood?.cancel();
+          _watchStood = Timer(maxReconnectDelay, () {
+            _watchStood = null;
+            _watchAttempt = 0;
+          });
+        }
         if (arrival) {
           // A guest's arrival watches whoever holds the owner's terminal: only a person's take takes
           // it ([guest]).
@@ -1147,7 +1169,11 @@ class TerminalSession extends ChangeNotifier {
         _endStream();
         _abortActiveUpload();
         notifyListeners();
-        if (takenOver &&
+        if (takenOver && watchOnly) {
+          // A chat that watches, closed by another app's open as every stream is: it watches again by itself, and
+          // its open closes nobody. Whoever took it, a guest or this phone itself.
+          _watchAgainLater();
+        } else if (takenOver &&
             (takenOverBy?.kind == 'guest' || (guest && !readOnly))) {
           // A guest of a write-shared harness took it: the owner keeps watching what the guest
           // does rather than a blank pane (#5035). And a guest keeps watching whoever took it
@@ -2673,6 +2699,31 @@ class TerminalSession extends ChangeNotifier {
     return mine == null || theirs == null || mine == theirs;
   }
 
+  /// A chat's stream another app took ([watchOnly]): opened again as a watcher, so the chat never sits on a dead stream.
+  /// One reopen at a time, after [reconnectDelay] of the reopens in a row ([_watchAttempt]). A pending one goes with
+  /// any other open, a person's take included, and with [dispose] ([_cancelTimers]).
+  void _watchAgainLater() {
+    // One at a time without a guard: a close is taken only for the stream open now ([_matchesStream]), and none is
+    // open while a reopen waits or is still unanswered.
+    //
+    // ⚠️ **Never at once, the first one included.** Two apps that keep opening the terminal would otherwise have
+    // this phone asking for it again as fast as the line goes; it waits as a dropped connection does.
+    final delay = reconnectDelay(++_watchAttempt);
+    appLog.info('chat', 'terminal taken, watched again in ${delay.inSeconds}s');
+    _watchAgain = Timer(delay, () {
+      _watchAgain = null;
+      unawaited(
+        _open(
+          initialCols: _measuredViewport?.cols ?? cols,
+          initialRows: _measuredViewport?.rows ?? rows,
+          waitForViewportSize: false,
+          resetRecovery: true,
+          preserveTerminal: true,
+        ),
+      );
+    });
+  }
+
   /// Taken over by an open of this same device: open again, politely, once.
   ///
   /// ⚠️ **A takeover is a person's to answer — except one this phone did to itself (owner,
@@ -2777,6 +2828,10 @@ class TerminalSession extends ChangeNotifier {
     _resyncTimer = null;
     _scrollTimer?.cancel();
     _scrollTimer = null;
+    _watchAgain?.cancel();
+    _watchAgain = null;
+    _watchStood?.cancel();
+    _watchStood = null;
   }
 
   @override
