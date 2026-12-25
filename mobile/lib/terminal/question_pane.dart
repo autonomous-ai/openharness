@@ -738,9 +738,9 @@ _Asked _codexAsked(
   return (
     text: [
       for (final paragraph in _paragraphs(head))
-        if (_codexTitle.hasMatch(paragraph.join(' ')) ||
+        if (_codexTitle.hasMatch(_unwrapped(paragraph)) ||
             _codexReason.hasMatch(paragraph.first))
-          paragraph.join(' ')
+          _unwrapped(paragraph)
         else
           paragraph.join('\n'),
       if (dollar >= 0) command,
@@ -900,18 +900,33 @@ List<List<String>> _paragraphs(List<String> lines) {
 }
 
 /// The text that starts on line [at], over the few rows a title may wrap onto.
-String _paragraphAt(List<String> lines, int at) => [
+String _paragraphAt(List<String> lines, int at) => _unwrapped([
   for (final line
       in lines
           .skip(at)
           .take(_maxTitleLines)
           .takeWhile((line) => line.isNotEmpty))
     line.trim(),
-].join(' ');
+]);
+
+/// Rows a pane wrapped, one text again. A word broken after its hyphen goes on with no space: Codex and Claude Code
+/// break `a-made-up-file` there (Codex 0.180.0 at 28 columns).
+String _unwrapped(Iterable<String> rows) {
+  final text = StringBuffer();
+  for (final row in rows) {
+    if (text.isNotEmpty && !_brokenAtHyphen.hasMatch(text.toString())) {
+      text.write(' ');
+    }
+    text.write(row);
+  }
+  return text.toString();
+}
+
+final RegExp _brokenAtHyphen = RegExp(r'\w-$');
 
 /// A question's words: the rows it was wrapped onto made one again, a line for each paragraph.
 String _joined(List<String> lines) =>
-    [for (final paragraph in _paragraphs(lines)) paragraph.join(' ')]
+    [for (final paragraph in _paragraphs(lines)) _unwrapped(paragraph)]
         .join('\n');
 
 /// Rows as the engine draws them, but for the indent they all have and the blank ones around them.
@@ -939,7 +954,7 @@ QuestionPaneRow _wholeAnswer(List<String> lines, int at) {
   final indent = lines[at].trimRight().length - words.length;
   return QuestionPaneRow(
     number: match.group(1)!,
-    label: [
+    label: _unwrapped([
       words,
       for (final line
           in lines
@@ -951,7 +966,7 @@ QuestionPaneRow _wholeAnswer(List<String> lines, int at) {
                     line.length - line.trimLeft().length >= indent,
               ))
         line.trim(),
-    ].join(' '),
+    ]),
     checked: false,
   );
 }
@@ -1119,7 +1134,7 @@ QuestionPaneView? _parseElicitation(
       if (_elicitationTitle.hasMatch(title)) break;
       final next = lines[end].trim();
       if (next.isEmpty) break;
-      title = '$title $next';
+      title = _unwrapped([title, next]);
     }
     final match = _elicitationTitle.firstMatch(title);
     return match == null ? null : (text: match.group(0)!, at: i, end: end);
@@ -1318,7 +1333,7 @@ QuestionPaneRow _codexWholeLabel(
   }
   return QuestionPaneRow(
     number: row.number,
-    label: words.join(' '),
+    label: _unwrapped(words),
     checked: row.checked,
   );
 }
