@@ -102,14 +102,16 @@ function readProcess(pid: number): { parent: number; command: string } | null {
   }
 }
 
-/** A command line's program: a name or a path, in quotes or not. `\\?\` and a drive may start it, and a title may end in a
- *  `:` (`tmux: server`). Any other `:` or `?`, or a `=`, can be a value or a link. No control character, no line break. */
-const PROGRAM = /^\s*("(?:\\\\\?\\)?(?:[A-Za-z]:)?[^":=?\p{Cc}\p{Zl}\p{Zp}]+"|(?:\\\\\?\\)?(?:[A-Za-z]:)?[^\s":=?\p{Cc}]+:?)(?=\s|$)/u
+/** A command line's program: a name or a path, in quotes or not. `\\?\` and a drive with its slash may start it, and a
+ *  title may end in a `:` (`tmux: server`). Any other `:` or `?`, or a `=`, can be a value or a link. No control character,
+ *  no line break. */
+const PROGRAM = /^\s*("(?:\\\\\?\\)?(?:[A-Za-z]:(?=[\\/]))?[^":=?\p{Cc}\p{Zl}\p{Zp}]+"|(?:\\\\\?\\)?(?:[A-Za-z]:(?=[\\/]))?[^\s":=?\p{Cc}]+:?)(?=\s|$)/u
 /** A first word that is a name: a subcommand, a file, a short path. */
 const NAME = /^[\p{L}_.][\p{L}\p{M}\p{N}_.\\/-]{0,30}$/u
 /** A first word that is a path from the root, a drive, home or here. */
 const PATH = /^(?:[A-Za-z]:|~|\.{1,2})?[\\/][\p{L}\p{M}\p{N}_.@+~\\/-]*$/u
-/** Part of a path that is a key or an id: 32 such characters in a row. [NAME] is shorter. */
+/** A key or an id, in a path that is a first word or in a program that is no path: 32 such characters in a row. [NAME] is
+ *  shorter. */
 const KEY = /[\w+-]{32}/
 
 /**
@@ -122,6 +124,7 @@ function programAndWord(command: string): string {
   const found = PROGRAM.exec(command)
   if (!found) return 'unknown'
   const [start, program] = found
+  if (KEY.test(program) && !/[\\/]/.test(program)) return 'unknown'
   const word = /^\s+("[^"]*"(?=\s|$)|\S+)/.exec(command.slice(start.length))?.[1] ?? ''
   const bare = word.replace(/^"([^"]*)"$/, '$1')
   // On Windows a word that starts with a slash is an option. One that starts with a dash is neither a name nor a path.
