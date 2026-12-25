@@ -1707,6 +1707,64 @@ void main() {
       expect(talk.held, ['build', 'Done.', 'Pushed.', 'Done.', 'make']);
     });
 
+    test('they are drawn then with nothing told after them, the '
+        "person's message too", () {
+      for (final event in [_says('Done.'), _starts('go on')]) {
+        fakeAsync((async) {
+          final page = [_asks('go on'), _says('Done.'), _asks('push')];
+          final talk = _Talk([...page, _runs('make')]);
+          unawaited(talk.chat.open());
+          async.flushMicrotasks();
+          talk.told([event]);
+          final shown = ['go on', 'Done.', 'push', 'make'];
+          var drawn = <String>[];
+          void draw() => drawn = [
+            for (final row in talk.drawn)
+              row is List ? row.single as String : row as String,
+          ];
+          draw();
+          talk.chat.addListener(draw);
+          async.elapse(
+            ChatConversation.lateFor - const Duration(milliseconds: 1),
+          );
+          expect(drawn, shown);
+          async.elapse(const Duration(milliseconds: 1));
+          final _Event said = event['payload'];
+          expect(drawn, [...shown, said['content'] ?? said['userMessage']]);
+        });
+      }
+    });
+
+    test('but not in a chat that is behind, as the line may be gone with the '
+        'rows after them: its read brings what is new', () {
+      fakeAsync((async) {
+        final talk = _Talk([_asks('build'), _says('Built.')]);
+        unawaited(talk.chat.open());
+        async.flushMicrotasks();
+        talk
+          ..told([_starts('build')])
+          ..chat.fallBehind();
+        async.elapse(ChatConversation.lateFor * 2);
+        expect(talk.drawn, ['build', 'Built.']);
+        talk.chat.outOfHearing();
+        talk.misses([_asks('push')]);
+        unawaited(talk.readsOwed());
+        async.flushMicrotasks();
+        expect(talk.drawn, ['build', 'Built.', 'push']);
+      });
+    });
+
+    test('they are drawn as soon as the agent rests', () async {
+      final page = [_says('Done.'), _asks('push'), _says('Pushed.')];
+      final talk = await back(page);
+      talk.told([_says('Done.'), ..._turnEnded]);
+      var drawn = talk.drawn;
+      expect(drawn, ['build', 'Done.', 'push', 'Pushed.']);
+      talk.chat.addListener(() => drawn = talk.drawn);
+      talk.told(_idle);
+      expect(drawn, ['build', 'Done.', 'push', 'Pushed.', 'Done.']);
+    });
+
     test('so are they on another line', () async {
       final talk = await back([_says('Done.')]);
       talk.chat.outOfHearing();
