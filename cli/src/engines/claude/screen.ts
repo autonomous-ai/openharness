@@ -1,7 +1,7 @@
 import { activity, backgroundCommands } from './activity.js'
 import type { EngineScreen, FoundDialog, PaneTakeover, PaneView, QuestionView } from '../facets/screen.js'
 import { claudeBox, claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
-import { askBar, cells, claudeTop, fileLinks, isApprovalDialog, locateQuestionPane, offersApproval, parseRow, SCROLLED_RE } from '../kit/questionPane.js'
+import { askBar, cells, claudeTop, fileLinks, isApprovalDialog, leastCells, locateQuestionPane, offersApproval, parseRow, SCROLLED_RE } from '../kit/questionPane.js'
 import { requestMark } from '../kit/requestMark.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
@@ -43,7 +43,7 @@ function drawnFor(capture: string, start: number): Pick<QuestionView, 'frame' | 
   const lines = plainRows(capture), top = claudeTop(lines, start)
   if (top < 0) return {}
   const frame = cells(lines[top].trimEnd())
-  const full = lines.slice(top + 1).some((line) => line.startsWith(' ') && cells(fileLinks(line).row.trimEnd()) >= frame)
+  const full = lines.slice(top + 1).some((line) => line.startsWith(' ') && leastCells(fileLinks(line).row.trimEnd()) >= frame)
   return { frame, ...(full && { undrawn: true }) }
 }
 

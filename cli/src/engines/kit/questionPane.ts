@@ -50,6 +50,10 @@ export function cells(text: string): number {
   return width
 }
 
+/** The columns `text` takes at least: a letter's marks, a joined emoji's parts and a skin's tone take none (tmux 3.8). */
+export const leastCells = (text: string): number =>
+  cells(text.replace(/\u200d.|(?!\ufe0f)[\p{M}\p{Cf}\p{Emoji_Modifier}\u1160-\u11ff]/gu, ''))
+
 /** How wide the pane is, as far as its capture shows: its widest line, with no trailing spaces. An engine that keeps a
  *  margin on its right on every line (Claude Code 2.1.339's fullscreen dialog stops 2 short of a 60-column pane) has its
  *  edge there. */
@@ -452,10 +456,8 @@ const trimmedRows = (rows: string[]): string[] => {
   return rows.slice(a, b)
 }
 
-/** Whether [row] alone in its box stands behind a gutter for its length: over 80 cells, the gutter's three aside. Not known
- *  where a letter's cells aren't (accents of their own, joined and toned emoji): the row stays as drawn. */
-const longRow = (row: string): boolean =>
-  GUTTER_RE.test(row) && cells(row.trimEnd()) > 83 && !/[\p{M}\p{Cf}\p{Emoji_Modifier}\p{Regional_Indicator}]/u.test(row)
+/** Whether [row] alone in its box stands behind a gutter for its length: over 80 cells, the gutter's three aside. */
+const longRow = (row: string): boolean => GUTTER_RE.test(row) && leastCells(row.trimEnd()) > 83
 
 /** The command in a box's rows as Claude Code draws them, or null where a row isn't. */
 function claudeBox(rows: string[]): string | null {
