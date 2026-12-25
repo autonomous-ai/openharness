@@ -43,6 +43,11 @@ function stopListed(stop: StopPolicy, screen: ScreenReading): boolean {
   return screen.turn?.list === true || (!!screen.messageHold && stop.closes.includes(screen.messageHold))
 }
 
+/** Whether a declared Stop's key would lose the words in the box, or lose itself on them, with a message waiting. */
+function stopLosesWords(stop: StopPolicy, screen: ScreenReading): boolean {
+  return !!stop.unsentText && screen.waiting === true && screen.pane.draft
+}
+
 /** What a Stop came to, for the one who asked it to close the turn by (core/turns/cancel.ts). [read]: it read the screen, so
  *  what was asked closed with the turn. [next]: the engine is at its next turn already, a message it had queued: that one is no
  *  Stop's to end. */
@@ -2002,8 +2007,8 @@ export class SessionInputController {
       if (state.turnOpen && !shownOver) throw new StopUnsure()
       return { key: null, before: screen, keys }
     }
+    if (stopLosesWords(stop, screen)) throw new StopUnsure(stop.unsentText)
     if (!screen.waiting || !stop.waitingKey) return { key: stop.key, before: screen, keys }
-    if (screen.pane.draft) throw new StopUnsure(stop.unsentText)
     return { key: stop.waitingKey, before: screen, keys: STOP_KEYS }
   }
 
@@ -2070,7 +2075,7 @@ export class SessionInputController {
       const again = await this.stopRead(session, this.now() + STOP_REDRAW_MS)
       if (again && shownOver(again)) return { after: again }
       // A message that waits for the turn's next step would be sent by it, where another key puts it back.
-      if (!again || (again.waiting && stop.waitingKey)) return fail()
+      if (!again || (again.waiting && stop.waitingKey) || stopLosesWords(stop, again)) return fail()
       // Refused as the turn ended meanwhile, or by the pane.
       if (!await pressed()) return told() ?? fail()
     }

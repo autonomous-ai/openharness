@@ -44,10 +44,12 @@ export const AGY_SUBMISSION: SubmissionPolicy = {
 
 /**
  * Measured on 1.6.3. Two Ctrl-C quit it, and two quick Esc at an idle empty box open its rewind list. Esc ends the turn, keeps
- * the box's words and puts the queue back into it. A list open under the box takes the first (__fixtures__/working-list-*).
+ * the box's words and puts the queue back into it, over any words there, which are lost. A list open under the box takes the
+ * first (__fixtures__/working-list-*).
  */
 export const AGY_STOP: StopPolicy = {
   key: 'Escape', over: ['permission_open', 'question_open'], closes: ['popup_open'],
+  unsentText: "Antigravity didn't stop: its prompt has unsent text. Clear it in its terminal, then press Stop again.",
   notStoppedText: "Antigravity didn't stop. Stop it in its terminal.",
   // Neither key ends one, and each leaves agy one key away from its rewind list or its end.
   agents: { text: "Antigravity's sub-agents can't be stopped from here. Stop them in its terminal." },

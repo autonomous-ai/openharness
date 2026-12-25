@@ -46,9 +46,10 @@ export interface StopPolicy {
   readonly closes: readonly MessageHold[]
   /** What the person reads when the screen still shows the turn going on after the key. */
   readonly notStoppedText: string
-  /** While messages wait for the turn's next step (`waiting`), this key in [key]'s place, which gives them back to the box;
-   *  with words in the box as well, where it would only clear them, none, and the person reads [unsentText]. */
+  /** While messages wait for the turn's next step (`waiting`), this key in [key]'s place, which gives them back to the box. */
   readonly waitingKey?: 'C-c'
+  /** What the person reads with messages waiting and words in the box as well, where no key is pressed: it would only clear
+   *  the words, or put the messages over them. */
   readonly unsentText?: string
   /** Its turn over and sub-agents of it at work (ScreenReading.turn): [key] ends them all, pressed once a Stop and only into
    *  a box that is surely empty. Where it is not, or no key ends them, none is pressed and the person reads [text]. */

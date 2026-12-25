@@ -3807,6 +3807,24 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       t.controller.forget('s1')
     })
 
+    // Its Esc would put the waiting message over them, and they are lost.
+    it('presses nothing on Antigravity with a message waiting and words in the box, and says where to go on', async () => {
+      const t = stopping('agy', agy('working-sending-draft-80x24'))
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(false)
+      expect(t.keys).toEqual([])
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', "Antigravity didn't stop: its prompt has unsent text. Clear it in its terminal, then press Stop again.")
+      expect(t.ended).not.toHaveBeenCalled()
+    })
+
+    // Typed since the first Esc, which only closed a list or went to a mode of the box's.
+    it('presses no second key on Antigravity once words stand in the box beside a waiting message', async () => {
+      const t = stopping('agy', agy('working-sending-80x24'), (pane) => { pane.screen = agy('working-sending-draft-80x24') })
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(false)
+      expect(t.keys).toEqual(['Escape'])
+    })
+
     // A command left running keeps agy's pane busy after its turn.
     it('says the message waits in Antigravity\'s box with a command left running too', async () => {
       const plain = (row: string) => row.replace(/\u001b\[[0-9;:]*m/g, '').trimEnd()

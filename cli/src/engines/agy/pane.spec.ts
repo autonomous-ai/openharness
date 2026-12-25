@@ -35,7 +35,7 @@ const WORKING = [
   'working-sending-80x24',
 ]
 /** The same with words in the box, or a list open over it. */
-const WORKING_UNDER = ['working-draft-60x24', 'working-draft-80x24', 'working-draft-long-110x40', 'working-list-80x24', 'working-list-closed-80x24']
+const WORKING_UNDER = ['working-draft-60x24', 'working-draft-80x24', 'working-draft-long-110x40', 'working-sending-draft-80x24', 'working-list-80x24', 'working-list-closed-80x24']
 const plain = (line: string) => line.replace(/\u001b\[[0-9;:]*m/g, '').trimEnd()
 /** [capture] with [change] made to its rows. */
 const redrawn = (capture: string, change: (rows: string[], at: (row: RegExp) => number) => void): string => {
