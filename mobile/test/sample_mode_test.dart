@@ -499,6 +499,31 @@ void main() {
     await closeDown(tester);
   });
 
+  // The card's page can be under another one as its time comes: the keyboard of a form opened
+  // over it is that form's, and stays up.
+  testWidgets('the closing card leaves the keyboard of a page over it', (
+    tester,
+  ) async {
+    await openSample(tester);
+    await startOwn(tester);
+    // New again, over one's own harness, before its card comes.
+    await tester.dragFrom(
+      tester.getCenter(find.byType(TerminalPage).first) - const Offset(120, 0),
+      const Offset(300, 0),
+    );
+    await settle(tester, const Duration(milliseconds: 600));
+    await tester.tap(find.byKey(const ValueKey('find-new-harness')));
+    await settle(tester, const Duration(seconds: 1));
+    await tester.enterText(find.byType(TextField), 'add a test');
+    expect(tester.testTextInput.isVisible, isTrue);
+
+    await settle(tester, const Duration(seconds: 10));
+
+    expect(find.text('Start'), findsOneWidget, reason: 'New is still open');
+    expect(tester.testTextInput.isVisible, isTrue);
+    await closeDown(tester);
+  });
+
   // The card is the way from the sample to one's own computer, so it comes over a chat too: the
   // same one rule as in the terminal, a message half typed in the box not holding it back.
   testWidgets(
