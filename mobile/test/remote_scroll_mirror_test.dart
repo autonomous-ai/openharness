@@ -1250,4 +1250,47 @@ void main() {
       expect(sent, ['\x1b[6~']);
     });
   });
+
+  testWidgets(
+    'a scroll that loses its place midway is not paid past where the person reads',
+    (tester) async {
+      // Placed nowhere mid-scroll, the mirror numbers its rows again: the newest row it saw before is in the old
+      // numbers, and a way back counted from it went 48 rows past the row being read (#6203).
+      final claude = _FakeClaudeCode()..marksScrolledUp = true;
+      final link = _Link(claude, latency: _cellular);
+      final mirror = _mirrorOf(tester, link, memory: RemoteScrollMemory());
+      link.redraw();
+      await tester.pump(const Duration(seconds: 1));
+      final lines = claude.terminal.buffer.lines;
+      var px = 0.0;
+      mirror.begin(px, lines, 40, 10);
+      Future<void> move(int frames, int rows) async {
+        for (var f = 0; f < frames; f++) {
+          await tester.pump(_frame);
+          px -= rows * 10;
+          mirror.scrollTo(px, lines, 40, 10);
+        }
+      }
+
+      await move(20, 5);
+      for (var f = 0; f < 60; f++) {
+        await tester.pump(_frame);
+      }
+      // Frames the mirror can't place: it starts again from them.
+      for (var k = 0; k < 4; k++) {
+        link.redraw(-150);
+        await tester.pump(_frame);
+      }
+      final reading = claude.top;
+      expect(claude.transcript.length - 33 - reading, greaterThan(100));
+      await move(20, 6);
+      await move(3, -60);
+      mirror.end();
+      mirror.reset();
+      link.redraw();
+      await _rest(tester);
+      expect(claude.top, lessThanOrEqualTo(reading));
+      await _close(tester, mirror, link);
+    },
+  );
 }
