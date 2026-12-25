@@ -670,6 +670,37 @@ void main() {
       await close(tester, rig);
     });
 
+    // #6170: another agent's turn while the list is asked says nothing of this one's.
+    testWidgets('says failed from the list over another agent\'s turn while '
+        'it was asked (#6170)', (tester) async {
+      setPhone(tester, largePhone);
+      final rig = await signIn(tester);
+      await row(tester, rig);
+      final at = DateTime.now()
+          .subtract(const Duration(minutes: 4, seconds: 10))
+          .toUtc()
+          .toIso8601String();
+      rig.conn('m').answers['agents_list'] = (_) async {
+        await push(rig, 'm', 'turn_started', {'agentId': 'b'});
+        await push(rig, 'm', 'turn_ended', {'agentId': 'b'});
+        return {
+          'agents': [
+            agentJson(
+              'a',
+              name: 'work-m',
+              updatedAt: at,
+              extra: {'lastTurn': 'failed'},
+            ),
+            agentJson('b', name: 'other-m', updatedAt: at),
+          ],
+        };
+      };
+      await tester.runAsync(() => rig.app.syncAgentsForTest('m'));
+      await openFind(tester, rig);
+      expect(ends('work-m', 'failed · 4m'), findsOneWidget);
+      await close(tester, rig);
+    });
+
     testWidgets('says working beside a command that runs along, and background '
         'for a turn that only waits', (tester) async {
       setPhone(tester, largePhone);
