@@ -26,7 +26,7 @@ once its newest page was read on a proved line.
   (`inactive`) reads nothing.
 - One read for one return. A return while a read is under way asks for one more after it, never for more than one.
 - A read that fails is tried again, `maxTries` 3 times a line, 2 seconds apart. Then it rests until the next return or
-  line.
+  line, or the end of a turn heard meanwhile, which allows one more try.
 - A chat's first read whose line goes under it is no failure: it goes on loading, and is asked again on the new line.
 
 **No hole.** On a line that was kept nothing is missing: its events come in order. On a new line there may be a hole after
@@ -35,8 +35,10 @@ the newest row the chat had.
   Most often the first page does: it runs back to the message that began the turn.
 - Not met by then: the chat is what was read, and scrolling up reads the rest, as anywhere. Somebody who read further up
   loses their row in this one case, and lands on the newest.
-- Until the read lands, what comes live on the new line stands under a line that says so, never right under the old rows.
-- The person's own message whose turn began on the new line stays, once, though the page doesn't have it yet.
+- Until the read lands the chat ends at the hole: what comes live on the new line is kept and not shown, so nothing new
+  ever stands right under an old row. Most often that is for less than a second. Considered: showing it under a mark in
+  the chat. It would say a second time what the line at the end says, and rows would come in over it a moment later.
+- The person's own messages are shown all along: one sent on return stays, once, though the page doesn't have it yet.
 
 **Working and Stop.** A new line ends the turn as the phone knew it. The computer's list of agents, asked on every new
 line already, says each agent's `activity`; the phone reads it, where today it waits for the next beat (5 s) or for its
@@ -48,16 +50,21 @@ stands still, as the beats may.
 
 ## What the person sees
 
+The PO's look, for Ken: one quiet line at the end of the chat, over the message box, nothing to press or pull.
+
 ```
 … the rows from before
-Connecting…                     in place of Working… or Worked for 12s, in the same look
+Reconnecting…                   meta size, secondary color; over the message box, wherever the reader is
 ```
 
-- `Connecting…` until the chat is up to date and the computer said who works. A computer that isn't in reach has its own
-  word there, `Offline` as everywhere (`phoneMachineSummary`).
-- Tried 3 times: `Couldn't load the chat.`, until the next return or line. No control: the app has a `Retry` only where
-  there is no conversation to show.
-- Live rows meanwhile stand under that line, and `Working…` at the foot, once it is known.
+- It shows once the chat isn't up to date for more than a second with the app in front, and stays until the missed
+  messages are in and the computer said who works, tries that failed included. A screen reader hears it once.
+- It moves nothing: it lies over the chat's lower edge, in the room under the last row. Somebody further up keeps their row
+  and sees it too.
+- `Working…`, the dots and `Worked for 12s`, which may be old, aren't drawn while it stands, and keep their room.
+- The rows stay readable: the terminal's blur and spinner (`_Reconnecting`) never lie over the chat.
+- A computer that is off keeps the words it has today, and this line isn't drawn.
+- A chat that never had a page keeps its spinner, then `Couldn't load the chat.` with `Retry`, as today.
 - What is typed stays in the message box; a message sent meanwhile waits or goes as any does.
 
 A shared agent's chat keeps what it has today: it reads anew on each open of its window.
@@ -92,9 +99,9 @@ Red first: rows said while out of hearing are there after the read `owesRead` as
 - `fallBehind()`: rows may be missing from now on. `outOfHearing()`: that, and a hole after the newest row, unless an
   older hole is still open; and the turn heard is over, as today. The chat of a conversation the agent left keeps today's
   half alone: its events still come.
-- `behind`, `gaveUp`, `owesRead` for both reasons, `catchUp()` (`readAgain`, or `open` where the first read's line went).
-- `ChatGap`, a row where the hole is, only while rows stand after it. A run of tools ends there, and streamed words begin
-  a row of their own.
+- `behind`, `upToDate`, `owesRead` for both reasons, `catchUp()` (`readAgain`, or `open` where the first read's line went).
+- `rows` ends at an open hole, with the person's own messages heard since under it. A run of tools ends there, and
+  streamed words begin a row of their own.
 - `readNewest(again: true)` reads back until the page meets the rows before the hole, at most `maxFilled` pages. It joins
   only there: two rows that follow each other at or before the hole.
 - `startsAnew`: counts the times a page took the place of all rows.
@@ -109,7 +116,8 @@ as a person goes through it, and the pictures test.
 - `handleAppPaused` lets every own chat fall behind. `_redialStaleTransport` says the chats are out of hearing before the
   dial.
 - `_readOwed` waits for a proved line; the page's facts have `lineProved` and `workKnown`.
-- The line in the foot and in `ChatGap`, one widget. `startsAnew` moves the list to its end.
+- `Reconnecting…` over the chat's lower edge. `startsAnew` moves the list to its end.
+- Pictures for the PO, light and dark: the line at the end of the chat, and with a reader further up.
 
 **The issue's proofs, all through the page:** the line lost with messages written meanwhile; a frame in the first second
 away, then silence; a reader further up; a turn that ended meanwhile, and one that began; a failed first try. Then: more
