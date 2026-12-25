@@ -70,6 +70,7 @@ function wiring(overrides: Partial<HostMoveWiring> = {}) {
       byAgent: vi.fn(() => row),
       clearProcessIdentity: vi.fn((_id: string, awaited?: string | true) => { row.processIdentity = null; if (awaited) row.awaitsEngine = awaited; else delete row.awaitsEngine; return true }),
       updateProcessIdentity: vi.fn((_id: string, identity: RegisteredSession['processIdentity']) => { row.processIdentity = identity; delete row.awaitsEngine; return true }),
+      putBackPaneLaunch: vi.fn(() => true),
       confirmLaunch: vi.fn<HostMoveWiring['registry']['confirmLaunch']>(async (_id, input, authority) => {
         if (authority?.current?.() === false) return { state: 'not-published' }
         Object.assign(row, input, { active: true, launch: { state: 'ready' } })

@@ -9,6 +9,7 @@
  * (2026-10-05).
  */
 import { env } from './config/env.js'
+import { keepBackendAddress } from './lib/backendLookup.js'
 import { ensureUtf8Locale } from './lib/childLocale.js'
 import { harnessdEnv, holdHarnessdEnv } from './lib/harnessdEnv.js'
 import { readOrMintComputerId } from './lib/computerIdentity.js'
@@ -122,6 +123,8 @@ export async function startServiceProcess(named: string | undefined, deps: Servi
   // a service's said nothing of when.
   installTimestampedConsole()
   if (skipped.length) console.error(`[service] skipped, not in this build: ${skipped.join(',')}`)
+  // Before any service connects: the sign-in's renewal, the link, the relays and the dial's requests alike.
+  const forgetBackendAddress = keepBackendAddress(env.BACKEND_WS_URL)
   const loaded = await Promise.all(names.map(async (name) => [name, await runners.get(name)!()] as const))
   const options: ServiceProcessOptions = {
     dataDir: env.ADAPTER_DATA_DIR,
@@ -144,6 +147,6 @@ export async function startServiceProcess(named: string | undefined, deps: Servi
   const host = (deps.host ?? hostServices)({ name: processName, services: names })
   for (const service of running) host.add(service)
   return {
-    stop: () => Promise.allSettled(running.map((service) => Promise.resolve().then(() => service.stop()))).then(() => {}),
+    stop: () => Promise.allSettled(running.map((service) => Promise.resolve().then(() => service.stop()))).then(forgetBackendAddress),
   }
 }

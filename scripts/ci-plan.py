@@ -452,12 +452,12 @@ DIAL_HOST_PATHS = (
 # The names linux-e2e passes on: they reach the jobs' shells through env, and Vitest as file filters, so plain names only.
 E2E_FILE = re.compile(r"cli/e2e/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.e2e\.ts")
 # Answer 6: one runner per 10 hinted minutes (cli/ci-e2e-durations.json), at most 4. Above 40 files the full suite runs
-# instead, as the nightly runs it: cli-e2e.yml's `shard: [1..10]`, `vitest.e2e.ci.config.ts --shard=N/10`, which its
+# instead, as the nightly runs it: cli-e2e.yml's `shard: [1..16]`, `vitest.e2e.ci.config.ts --shard=N/16`, which its
 # duration sequencer splits.
 LINUX_E2E_RUNNERS = 4
 LINUX_E2E_FILES_MAX = 40
 LINUX_E2E_RUNNER_MS = 600_000
-LINUX_E2E_FULL_SHARDS = 10
+LINUX_E2E_FULL_SHARDS = 16
 
 # website/scripts/listings.spec.ts checks the files directories list Harness from: the root's server.json (the Official
 # MCP Registry; agents-site.spec.ts reads its npm name too), glama.json and the two marketplaces, and from the plugin

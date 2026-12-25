@@ -486,7 +486,7 @@ void main() {
       expect(f.sent('accounts_switch'), isEmpty);
       expect(
         (f.choice()!.busy, f.choice()!.error),
-        (false, "studio isn't reachable."),
+        (false, "studio is offline."),
       );
     });
 

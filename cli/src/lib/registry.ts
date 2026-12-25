@@ -1276,6 +1276,47 @@ const homeField = (engine: AgentEngine) => engine === 'codex' ? 'codexHome' as c
 /** Whether [row] is in [home], with no other home pending. */
 const isIn = (row: RegisteredSession, home: string | null): boolean => !pendingHome(row) && (row[homeField(row.engine)] ?? null) === home
 
+/** What a launch put in a pane stands for on its row: its launch words, its grid and the grid's record, its model, the
+ *  home it is in. A relaunch's row takes them as it is respawned (`clearProcessIdentity`), as what runs there from then
+ *  on, and takes them back from its row before ([putBackPaneLaunch]) where that launch never ran (#6186). */
+export type PaneLaunch = Pick<LaunchPublicationInput, 'grid' | 'launchArgs' | 'gridLaunchRecord' | 'subscriptionModel' | 'home'>
+const PANE_LAUNCH_FIELDS = ['grid', 'launchArgs', 'gridLaunch', 'gridWebSearch', 'subscriptionModel', 'claudeHome', 'codexHome',
+  'transcriptPath', 'resumeOnly'] as const satisfies readonly (keyof RegisteredSession)[]
+
+/** [receipt], a caller's copy of a row, takes from [row] its process and what its pane's launch stands for: a relaunch's
+ *  receipt after its respawn's write ([PaneLaunch]), so the receipt still matches the row it wrote. */
+export function takePaneLaunch(receipt: RegisteredSession, row: RegisteredSession | undefined): void {
+  receipt.processIdentity = row?.processIdentity ?? null
+  if (!row) return
+  const into = receipt as unknown as Record<string, unknown>
+  for (const field of PANE_LAUNCH_FIELDS) {
+    if (row[field] === undefined) delete into[field]
+    else into[field] = structuredClone(row[field])
+  }
+}
+
+/** [launch] written on [candidate], a copy of [row]. */
+function withPaneLaunch(candidate: RegisteredSession, row: RegisteredSession, launch: PaneLaunch): void {
+  if (launch.home) {
+    const { home, transcriptPath, resumeOnly } = launch.home
+    // Settled there already: its conversation and path are the ones its engine announced.
+    if (!isIn(row, home)) candidate.transcriptPath = transcriptPath
+    candidate[homeField(candidate.engine)] = home
+    if (resumeOnly) candidate.resumeOnly = true
+    else delete candidate.resumeOnly
+  }
+  if (launch.grid !== undefined) candidate.grid = launch.grid
+  if (launch.launchArgs !== undefined) {
+    if (launch.launchArgs.length) candidate.launchArgs = launch.launchArgs
+    else delete candidate.launchArgs
+  }
+  if (launch.gridLaunchRecord !== undefined) {
+    candidate.gridLaunch = launch.gridLaunchRecord?.override ?? null
+    candidate.gridWebSearch = launch.gridLaunchRecord?.webSearch ?? null
+  }
+  if (launch.subscriptionModel !== undefined) candidate.subscriptionModel = launch.subscriptionModel
+}
+
 /** [before], whose home was pending, as a hook of its engine leaves it in [row] once it is settled in [home], the pending
  *  one unless named: there, with the transcript the hook announced. [before] itself when no such hook has. */
 export function settledAs(before: RegisteredSession, row: RegisteredSession | undefined, home = pendingHome(before)?.home): RegisteredSession {
@@ -2199,25 +2240,8 @@ class Registry {
             candidate = structuredClone({ ...row, processIdentity: requested.processIdentity,
               active: true, launch: { state: 'ready' as const, ...(home ? { home } : {}) }, touchedAt: Date.now() })
             delete candidate.creationId
-            if (requested.home) {
-              const { home, transcriptPath, resumeOnly } = requested.home
-              // Settled there already: its conversation and path are the ones its engine announced.
-              if (!isIn(row, home)) candidate.transcriptPath = transcriptPath
-              candidate[homeField(candidate.engine)] = home
-              if (resumeOnly) candidate.resumeOnly = true
-              else delete candidate.resumeOnly
-            }
-            if (requested.grid !== undefined) candidate.grid = requested.grid
+            withPaneLaunch(candidate, row, requested)
             if (requested.gateway !== undefined) candidate.gateway = requested.gateway
-            if (requested.launchArgs !== undefined) {
-              if (requested.launchArgs.length) candidate.launchArgs = requested.launchArgs
-              else delete candidate.launchArgs
-            }
-            if (requested.gridLaunchRecord !== undefined) {
-              candidate.gridLaunch = requested.gridLaunchRecord?.override ?? null
-              candidate.gridWebSearch = requested.gridLaunchRecord?.webSearch ?? null
-            }
-            if (requested.subscriptionModel !== undefined) candidate.subscriptionModel = requested.subscriptionModel
             if (requested.runtimes !== undefined) {
               const routes = normalizedRuntimes(requested.runtimes)
               if (!routes.length) return { state: 'not-published' as const }
@@ -3195,18 +3219,39 @@ class Registry {
   }
 
   /** Forget the process an agent was last seen as — its pane is gone, so the pid is gone with it. [awaited]: another is
-   *  about to start in that pane, on that server, and is this agent's (`awaitsEngine`). */
-  clearProcessIdentity(agentId: string, awaited?: string | true): boolean {
+   *  about to start in that pane, on that server, and is this agent's (`awaitsEngine`), launched as [launch] says: the row
+   *  takes that in the same write, as what stands in its pane (#6186). */
+  clearProcessIdentity(agentId: string, awaited?: string | true, launch?: PaneLaunch): boolean {
     this.writer.assertOpen()
     const session = this.agents.get(agentId)
     if (!session) return false
-    if (!session.processIdentity && session.awaitsEngine === awaited) return true
+    if (!session.processIdentity && session.awaitsEngine === awaited && !launch) return true
     this.drop(session)
     session.processIdentity = null
     if (awaited) session.awaitsEngine = awaited
     else delete session.awaitsEngine
+    if (awaited && launch) withPaneLaunch(session, structuredClone(session), launch)
     delete session.wordsInBox
     session.touchedAt = Date.now()
+    this.index(session)
+    this.save()
+    return true
+  }
+
+  /** [agentId]'s row as [before], one of it from before a relaunch, in what that launch would stand for ([PaneLaunch]): the
+   *  launch never ran in its pane, so the row keeps what last did (#6186). Its process is the caller's. */
+  putBackPaneLaunch(agentId: string, before: RegisteredSession): boolean {
+    this.writer.assertOpen()
+    const session = this.agents.get(agentId)
+    if (!session) return false
+    const was = rowFingerprint(persistedRow(session))
+    this.drop(session)
+    const row = session as unknown as Record<string, unknown>
+    for (const field of PANE_LAUNCH_FIELDS) {
+      if (before[field] === undefined) delete row[field]
+      else row[field] = structuredClone(before[field])
+    }
+    if (rowFingerprint(persistedRow(session)) !== was) session.touchedAt = Date.now()
     this.index(session)
     this.save()
     return true
