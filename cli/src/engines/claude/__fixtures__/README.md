@@ -774,3 +774,24 @@ The hooks, in order: `PreToolUse` for the tool; `Elicitation` with `mcp_server_n
 `notification_type` `elicitation_dialog` or `elicitation_url_dialog`; at the answer `ElicitationResult` with `mode`,
 `action` and `content`; `Notification` `elicitation_response`; then `PostToolUse` and `Stop`. `ElicitationResult`'s
 `content` holds what the person typed, so Harness must never log it.
+
+## Claude Code 2.1.358 with an IDE connected (#6246)
+
+Real captures in a container with no network and no account, against a stand-in model: `tmux capture-pane -p -e -J -S -100`
+(tmux 3.3a), each from a fresh `claude --ide`, made-up content, typed as keys. The IDE is a stand-in for its extension: a WebSocket
+server with a lock file, which tells what is open or selected. Claude Code draws that at the start of its box as a label in a colour
+of its own, `38;5;74`, on every row it takes and up to its `]`; what is typed behind it has the pane's own colour. A name of 60
+letters is cut in its middle to 27 with `…`, the same at all three widths, a `]` in a name is drawn `)`, and a label wider than
+the row is broken inside a word. A message sent takes the label away, and the next thing the IDE tells, a cursor moved, brings it back.
+
+| File | Shows |
+|---|---|
+| `ide-long-{box-empty,words,two-lines}-2.1.358-{80x24,40x24,28x24}.txt` | `made-up-quarterly-report-with-a-very-long-hyphenated-name.md` open: nothing typed, `fix the login bug`, and that with a second line `and the sign-up one`; at 40 columns the words start on the row under the label, at 28 the label itself is over two rows |
+| `ide-brackets-{box-empty,words}-2.1.358-{80x24,28x24}.txt` | `[id].tsx` open, drawn `[⧉ In [id).tsx]` |
+| `ide-space-{box-empty,words}-2.1.358-{80x24,28x24}.txt` | `made up notes.md` open |
+| `ide-words-wrap-2.1.358-28x24.txt` | words behind a short label that go on over the next row |
+| `ide-word-below-2.1.358-28x24.txt` | a first word too long for the rest of the label's row: the label stands there alone |
+| `ide-slash-2.1.358-80x24.txt` | `/mod` typed behind the label, its menu over the box |
+| `ide-selected-box-empty-2.1.358-{80x24,28x24}.txt` | three lines selected: `[⧉ 3 lines selected]` |
+| `ide-{plan,permission}-box-empty-2.1.358-{80x24,40x24}.txt` | a plan and a Bash permission asked while the label alone stood in the box: drawn in the box's place, as over an empty one |
+| `ide-{plan,permission}-draft-2.1.358-{80x24,40x24}.txt` | the same with `half a made-up sentence` typed behind the label: the box and the label stay, the plan waits undrawn, the permission is drawn over the box |
