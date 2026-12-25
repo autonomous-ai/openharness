@@ -115,8 +115,10 @@ const envSchema = z.object({
   // at the consumer (lib/turnCredentials.ts), not here — same as GEMINI_API_KEY/DEEPGRAM_API_KEY.
   TERMINAL_P2P_TURN_KEY_ID: z.string().optional(),
   TERMINAL_P2P_TURN_API_TOKEN: z.string().optional(),
-  // Cloudflare caps credential ttl at 172800 (48h); we refresh well before expiry anyway.
-  TERMINAL_P2P_TURN_TTL_SECONDS: z.coerce.number().int().min(600).max(172800).default(7200),
+  // Cloudflare caps credential ttl at 172800 (48h), and that is the default: a computer keeps the credential of its connect
+  // and its terminals through TURN drop at its end (#6191). At 48h the least life handed out is about 12h; at 2h it was 30
+  // minutes. To be shorter again once the clients renew theirs.
+  TERMINAL_P2P_TURN_TTL_SECONDS: z.coerce.number().int().min(600).max(172800).default(172800),
   TERMINAL_P2P_TURN_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(5000),
 
   // No manager env: each manager publishes its apiKey + capacity into the `managers` collection;
