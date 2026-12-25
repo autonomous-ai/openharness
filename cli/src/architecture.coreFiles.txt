@@ -103,6 +103,7 @@ core/handoffPublication.ts
 core/input.ts
 core/leftInBox.ts
 core/main.ts
+core/messagePictures.ts
 core/messagesLink.ts
 core/modelsLink.ts
 core/modelsWake.ts

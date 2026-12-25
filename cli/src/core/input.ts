@@ -22,23 +22,25 @@ import { ENGINES, isTerminalEngine, type AgentEngine } from '../engines/types.js
 import { engineName } from '../lib/agentNames.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { HOLD_REFUSAL_TEXT, type MoveGate } from '../lib/hostMove/gate.js'
-import { ANSWER_WITHIN_MS, behindLeft, BOX_NOT_EMPTY, entersOf, GONE, LEFT_IN_BOX, LEFT_UNREADABLE, NOT_CONFIRMED, OPENCLAW_NOT_READY, QUEUE_FULL, SessionInputController, STOPPED_FIRST, type MessageOutcome, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps, type Typing } from '../lib/sessionInput.js'
+import { ANSWER_WITHIN_MS, behindLeft, BOX_NOT_EMPTY, entersOf, GONE, LEFT_IN_BOX, LEFT_UNREADABLE, NOT_CONFIRMED, OPENCLAW_NOT_READY, QUEUE_FULL, SessionInputController, STOPPED_FIRST, type MessageOutcome, type MessagePictures, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps, type Typing } from '../lib/sessionInput.js'
 import { isMessageHold, messageHoldText, messageStillWaitsText, messageWithheldText, NOT_DELIVERED, passingHold, type PictureWord } from '../lib/messageHolds.js'
-import { picturesProved } from '../lib/osClipboard.js'
+import { picturesProved, writeImageToOsClipboard } from '../lib/osClipboard.js'
 import { takeKept } from '../lib/pasteDropFiles.js'
-import { withPictures } from '../engines/kit/submission.js'
+import type { ProductUsageMetric } from '../lib/productUsageContract.js'
+import { mayBecomePictures, withPictures } from '../engines/kit/submission.js'
 import { pasteComesAsKeys, pasteOnScreen } from '../lib/pasteOnScreen.js'
 import type { ScreenReader } from '../lib/screenReader.js'
 import type { SubmissionReader } from '../lib/submissionReader.js'
 import type { ScreenReading } from '../engines/facets/screen.js'
-import type { NextKey } from '../engines/facets/submission.js'
+import type { NextKey, SubmissionReading } from '../engines/facets/submission.js'
 import { submitContent } from '../lib/submitTiming.js'
-import { enterWithheldReason, TERMINAL_LEASE_REFUSED, terminalActionNotStarted, type SubmitStep, type TerminalActionResult } from '../lib/terminalTypes.js'
+import { enterWithheldReason, picturesFailed, TERMINAL_LEASE_REFUSED, terminalActionNotStarted, terminalEnterWithheld, type PictureFailure, type SubmitStep, type TerminalActionResult } from '../lib/terminalTypes.js'
 import { terminalLogicalKey } from '../lib/terminalBackendCoordinator.js'
 import { TMUX_KEYS } from '../lib/terminalKeys.js'
 import type { TerminalControl } from './terminals/control.js'
 import { launchBound } from './engines/sessionBinding.js'
 import { LeftInBox, type LeftInBoxDeps } from './leftInBox.js'
+import { putPictures, takeOut, type PictureHands, type PictureLook } from './messagePictures.js'
 import type { ShortTurnGuard } from './turns/shortTurnGuard.js'
 
 type Frame = { type: string; agentId?: string; dbSessionId?: string; payload: Record<string, unknown> }
@@ -101,6 +103,8 @@ export interface InputDeps {
   }
   /** An agent's row says that words of Harness's may be in its box, or no longer (lib/registry.ts `setWordsInBox`). */
   markWordsInBox: LeftInBoxDeps['mark']
+  /** One of the usage report's counts: how a message's pictures ended ([picturesFirst]). */
+  count?: (metric: ProductUsageMetric) => void
 }
 
 /** The words left in the agents' boxes, whose marks fail nothing: the registry throws once it closes, as input still goes on. */
@@ -126,17 +130,19 @@ function leftInBox(deps: InputDeps): LeftInBox {
  * nowhere else in this file, and input.spec.ts keeps it so. An engine whose policy says so names the key after that Enter
  * (`keyAfterEnter`), asked here alone too, in the message's own write (#6050). `going`, taken as the message was sent, says
  * whether no Stop came since: past one nothing is pasted, and no Enter goes in. `typing`: whoever asked for the
- * message may end it at any step, and is told each.
+ * message may end it at any step, and is told each. Its pictures go in before its words ([picturesFirst]).
  */
-export function messageWriter({ readScreen, submission, resolve, terminal: { captureTerminal, validateTerminal, submitTerminalAction, keyTerminalAction }, promptTyped }: Pick<InputDeps, 'resolve' | 'terminal' | 'promptTyped' | 'readScreen' | 'submission'>, left?: LeftInBox) {
+export function messageWriter(deps: PictureDeps & Pick<InputDeps, 'promptTyped'>, left?: LeftInBox) {
+  const { readScreen, submission, resolve, terminal: { captureTerminal, validateTerminal, submitTerminalAction, keyTerminalAction }, promptTyped } = deps
   return async (id: string, text: string, hold?: (session: RegisteredSession, screen: ScreenReading | null, capture: string | null) => string | null, going = left?.going(id), typing?: Typing): Promise<TerminalActionResult> => {
     const session = resolve(id)
     if (!session) return terminalActionNotStarted('terminal agent is unavailable')
     const stopped = (): boolean => going?.() === false
+    const allowed = (): boolean => !stopped() && typing?.goes() !== false
     // The record the text went in under, or its Enter where it was there already: a row changes in place, another process included.
     let into: RegisteredSession | undefined
     const at: Typing['at'] = (step) => {
-      if (step === 'pasting' || (step === 'entering' && !into)) into = structuredClone(resolve(id))
+      if (step === 'pictures' || step === 'pasting' || (step === 'entering' && !into)) into = structuredClone(resolve(id))
       typing?.at(step, into?.processIdentity)
     }
     // The engine first, then its screen. A check of the engine can wait, seconds, for an answer: a probe
@@ -166,6 +172,10 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
     const policy = submission.policy(session.engine)
     // The record as it is typed under, for the looks after the Enter: a row changes in place, another process in the pane included.
     const asked = policy?.keyAfterEnter ? structuredClone(session) : null
+    const pictures = typing?.pictures ? await picturesFirst(deps, session, typing.pictures, { ...typing, goes: allowed, at }) : null
+    if (pictures && 'state' in pictures) return pictures
+    // What the box is to hold: its pictures with the numbers they got there, then the words.
+    const content = pictures ? pictures.content : text
     // The pane as it was before the paste: its box, read against this message, says whether it was empty (#6173).
     const typedOver = capture
     const settled = async (): Promise<string | null> => {
@@ -186,15 +196,19 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
         const capture = await captureTerminal(id)
         const now = resolve(id), read = launchBound(session, now)
         const next = await readScreen(read, capture)
-        const before = next ? next.messageHold : 'screen_unreadable'
-        if (before === 'popup_open') return null
-        if (!before) return null
+        let before = next ? next.messageHold : 'screen_unreadable'
+        if (!before || before === 'popup_open') {
+          // Its marks gone or changed, the person was there, or the screen was caught between two frames: looked at again as
+          // one not read is, and then held.
+          if (!pictures || pictures.stand(await submission.read(read, capture!, content))) return null
+          before = 'screen_unreadable'
+        }
         // A dialog opened over the box as it was typed, which says keys go into the box (#6173): the box holding this message
         // alone, its Enter goes in as before, as with it drawn as its label or capped over a box its engine's code read empty
         // before the paste (a draft it caps reads as none on the screen); with anything else there it is a person's draft.
         if (before === 'draft_open' && capture !== null) {
-          const box = (await submission.read(read, capture, text))?.box
-          if (box === 'own' || (box === 'maybe' && typedOver !== null && (await submission.read(session, typedOver, text))?.box === 'empty')) return null
+          const box = (await submission.read(read, capture, content))?.box
+          if (box === 'own' || (box === 'maybe' && (pictures ? pictures.clean : typedOver !== null && (await submission.read(session, typedOver, text))?.box === 'empty'))) return null
         }
         // In another conversation since, the agent's screen is never read as typed again: [left] looks at it next (#5757).
         const over = now?.agentId === read.agentId && now.sessionId !== read.sessionId
@@ -245,14 +259,119 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
       }
     }
     // A Stop is asked about last before the paste, and before the Enter: either would begin a turn behind it.
-    const result = await submitTerminalAction(id, listShut(text, policy?.opensList), { beforeEnter: async () => await settled() ?? (stopped() ? 'stopped' : null), allowed: () => !stopped() && typing?.goes() !== false, at })
+    const beforeEnter = async (): Promise<string | null> => await settled() ?? (stopped() ? 'stopped' : null)
+    /** Pictures with no words have nothing to paste: their Enter, held back as after a paste. */
+    const enterAlone = async (): Promise<TerminalActionResult> => {
+      at('pasted')
+      const why = await beforeEnter()
+      if (why) return terminalEnterWithheld(why)
+      const entered = await keyTerminalAction(id, 'Enter', entersOf({ goes: allowed, at }))
+      return entered.state === 'failed' ? terminalEnterWithheld(entered.reason) : entered
+    }
+    const words = pictures ? pictures.words : text
+    const result = pictures && !words ? await enterAlone() : await submitTerminalAction(id, listShut(words, policy?.opensList), { beforeEnter, allowed, at })
+    if (pictures) {
+      const failure = await pictures.ended(result)
+      if (failure) return failure
+    }
     if (stopped() && result.dispatch === 'not_started') return terminalActionNotStarted(STOPPED_FIRST)
-    if (enterWithheldReason(result)) left?.typed(launchBound(into ?? session, resolve(id)), text, { stopped: stopped() })
+    if (enterWithheldReason(result)) left?.typed(launchBound(into ?? session, resolve(id)), content, { stopped: stopped() })
     if (asked && result.dispatch === 'executed') await pressNext(asked)
     // What the box held goes with the message: its turn begins with those words (lib/sessionInput.ts `sentOver`).
     return result.state === 'succeeded' && policy && screen.pane.draft && capture !== null ? { ...result, over: capture } : result
   }
 }
+
+type PictureDeps = Pick<InputDeps, 'resolve' | 'terminal' | 'readScreen' | 'submission' | 'count'>
+/** A message's pictures, all in the box, for its words and its Enter to go by. */
+interface PicturesIn {
+  /** What the box is to hold: their marks with the numbers they got, then the words. */
+  content: string
+  /** What of that is still to be typed. */
+  words: string
+  /** The box held nothing before the first. */
+  clean: boolean
+  /** Whether the very marks seen stand in a box read against [content]. */
+  stand(reading: SubmissionReading | null): boolean
+  /** How the message [went]: null once it is typed, else its failure, the pictures out again where nothing else is touched. */
+  ended(went: TerminalActionResult): Promise<TerminalActionResult | null>
+}
+
+/**
+ * Puts a message's pictures into the box (core/messagePictures.ts), and looks at it once more before its words: a question, a
+ * Stop or the person's own hand may have come since the last mark was seen. A failure is told and counted here, once a message,
+ * and never tried again, as its pictures would go in twice; but one that comes before the first key is as any message's.
+ */
+async function picturesFirst({ resolve, readScreen, submission, terminal: { captureTerminal, keyTerminalAction }, count }: PictureDeps, session: RegisteredSession,
+  { files, words }: MessagePictures, { goes, at, shows }: Typing): Promise<PicturesIn | TerminalActionResult> {
+  at('waiting')
+  const { agentId, engine } = session
+  const policy = submission.policy(engine)?.pictures
+  // Another engine's agent since the message was sent, which would be typed its marks as text.
+  if (!policy) return picturesFailed({ end: 'not_taken', left: false })
+  const began = performance.now()
+  const inTime = (): boolean => goes() && performance.now() - began < PICTURES_MS
+  const over = (end: PictureFailure['end'] | 'taken', left = false): void => {
+    console.log(`[inject] ${sid(agentId)} pictures · ${end} · ${files.length} · ${Math.round(performance.now() - began)} ms`)
+    for (const what of left ? [end, 'left_in_box'] as const : [end]) count?.(`message_pictures_${engine as 'claude' | 'codex'}_${what}`)
+  }
+  const failed = (failure: PictureFailure): TerminalActionResult => {
+    over(failure.end, failure.left)
+    return picturesFailed(failure)
+  }
+  let seen: PictureLook = NOT_READ
+  const look = async (): Promise<PictureLook> => {
+    const capture = await captureTerminal(agentId), read = launchBound(session, resolve(agentId))
+    const screen = await readScreen(read, capture)
+    if (!screen || capture === null) return NOT_READ
+    return { hold: screen.messageHold, box: (await submission.read(read, capture, ''))?.pictures ?? null }
+  }
+  // `goes` is the message's alone here: the 60 seconds are told apart from a Stop (core/messagePictures.ts), and kept there too.
+  const hands: PictureHands = { goes, pressing: () => at('pictures'), copy: writeImageToOsClipboard,
+    look: async () => (seen = await look().catch(() => NOT_READ)), press: (key, allowed) => keyTerminalAction(agentId, key, allowed) }
+  const put = await putPictures(files, policy, hands)
+  if (put.end === 'untouched') return terminalActionNotStarted(put.reason)
+  if (put.end !== 'taken') return failed(put)
+  const { marks, clean } = put, theirs = marks.join()
+  const content = marks.slice(-files.length).map((mark) => `[Image #${mark}]`).join('') + words
+  shows?.(content)
+  /** Ends it with what was last [seen]: only a box with the marks that were there, and no other, has them taken out. */
+  const takenOut = async (end: 'question_open' | 'words_failed'): Promise<TerminalActionResult> => {
+    const left = seen.box?.marks.join() !== theirs || !await takeOut(clean, { ...hands, goes: inTime })
+    return failed({ end, left, ...(seen.hold ? { hold: seen.hold } : {}) })
+  }
+  for (;;) {
+    const { hold, box } = await hands.look()
+    if (!inTime()) return failed({ end: goes() ? 'too_long' : 'stopped', left: true })
+    if (hold && !passingHold(hold)) return takenOut('question_open')
+    if (!hold && box) {
+      if (box.marks.join() !== theirs) return failed({ end: 'unknown_mark', left: true })
+      break
+    }
+    await new Promise((settle) => setTimeout(settle, ENTER_CHECK_RETRY_MS))
+  }
+  return {
+    content, words, clean,
+    stand: (reading) => {
+      if (!reading || reading.box === 'empty' || reading.box === 'unreadable') return false
+      // Cut short by long words, the box can't show its marks: they were all seen right before the words.
+      if (!reading.pictures) return true
+      const first = reading.pictures.marks.slice(0, marks.length), behind = reading.pictures.marks.slice(marks.length)
+      // The words' own: marks the person wrote in them, or files the agent makes a picture of by itself.
+      const written = Array.from(words.replace(/\s+/g, '').matchAll(/\[Image#(\d{1,15})\]/g), ([, mark]) => Number(mark))
+      return first.join() === theirs && (behind.length <= mayBecomePictures(words) || behind.join() === written.join())
+    },
+    ended: async (went) => {
+      if (went.state !== 'failed') { over('taken'); return null }
+      if (!goes()) return failed({ end: 'stopped', left: true })
+      await hands.look()
+      return takenOut('words_failed')
+    },
+  }
+}
+const NOT_READ: PictureLook = { hold: 'screen_unreadable', box: null }
+/** For a message's pictures, as core/messagePictures.ts has it, the look before its words included. */
+const PICTURES_MS = 60_000
 
 /**
  * [text] as it is typed: with one space after it when its end [opens] the engine's list of suggestions. The space is the pane's

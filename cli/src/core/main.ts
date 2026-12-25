@@ -1549,6 +1549,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     },
     // The person sent a harness text from a window or the phone (services/agentCleanup.ts).
     typed: (id) => ports.agentCleanup?.typed(id),
+    count: (metric) => backend.countUsage(metric),
     moveGate,
     // Its waitingFor changed: every window gets the agent's frame again.
     sync: (id) => { const session = registry.resolve(id); if (session) syncSession(session) },
