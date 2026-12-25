@@ -189,8 +189,8 @@ void main() {
   const options = ['Tea', 'Coffee'];
 
   // Claude Code 2.1.357's question as it drew it at 80 and at 43 columns, which the computer asks with [options].
-  // At 28 columns its 80-column footer runs over two rows, and the phone reads no dialog: it says the agent waits, and
-  // offers no answer. The footer it draws at 43 columns still says `enter to select` on its first row.
+  // At 28 columns its 80-column footer runs over two rows, and the phone reads no dialog: it says what the computer asks
+  // (#6254), and offers no answer. The footer it draws at 43 columns still says `enter to select` on its first row.
   for (final (capture, at, read) in [
     ('ask-one-2.1.357-80x24.txt', _wide, true),
     ('ask-one-2.1.357-43x24.txt', _wide, true),
@@ -216,7 +216,7 @@ void main() {
         expect(find.text('Not the whole question'), findsNothing);
       } else {
         expect(_offered(), isEmpty, reason: 'no row cut short is an answer');
-        expect(find.text('Needs you'), findsOneWidget);
+        expect(find.text('Tea or coffee?'), findsOneWidget);
         expect(find.text('Answer in terminal'), findsOneWidget);
       }
       await phone.close();
