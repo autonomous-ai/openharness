@@ -369,6 +369,32 @@ void main() {
     await closeDown(tester);
   });
 
+  testWidgets("the closing card names one's own harness", (tester) async {
+    await openSample(tester);
+    // New the way startOwn walks it, with no first task typed.
+    await tester.dragFrom(
+      tester.getCenter(find.byType(TerminalPage).first) - const Offset(120, 0),
+      const Offset(300, 0),
+    );
+    await settle(tester, const Duration(milliseconds: 600));
+    await tester.tap(find.byKey(const ValueKey('find-new-harness')));
+    await settle(tester, const Duration(seconds: 1));
+    await tester.tap(find.text('project'));
+    await settle(tester, const Duration(milliseconds: 500));
+    await tester.tap(
+      find.textContaining('studio:~/code/web', findRichText: true),
+    );
+    await settle(tester, const Duration(milliseconds: 500));
+    await tester.tap(find.text('Start'));
+    await settle(tester, const Duration(seconds: 3));
+    // The card comes a while after one's own harness is running.
+    await settle(tester, const Duration(seconds: 10));
+
+    expect(find.text('✓ started your own'), findsOneWidget);
+    expect(find.textContaining('Untitled Pane'), findsNothing);
+    await closeDown(tester);
+  });
+
   // The sample has no chat yet (#6230): choosing it showed "Couldn't load the chat.". Until it has
   // one, its harnesses offer only their terminal, whatever Settings ▸ Chat UI says.
   testWidgets(
