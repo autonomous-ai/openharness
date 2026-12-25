@@ -716,6 +716,49 @@ void main() {
       expect(talk.drawn, ['go on', 'Done.', 'Tested.', 'go on', 'Done.']);
     });
 
+    for (final (what, had, missed, next)
+        in <(String, List<_Event>, List<_Event>, String)>[
+          (
+            'said once more, is there twice',
+            [_asks('build'), _says('Built.')],
+            [],
+            'go on',
+          ),
+          (
+            'said once more on the next line, is there twice',
+            [_asks('build'), _says('Built.')],
+            [_says('Tested.')],
+            'go on',
+          ),
+          (
+            'is there once, with one after it in the words of an older one',
+            [_asks('push'), _says('Done.'), _asks('go on'), _says('Done.')],
+            [],
+            'push',
+          ),
+        ]) {
+      test('$what, told while the page is read', () async {
+        final talk = _Talk([...had], size: 4);
+        await talk.chat.open();
+        talk
+          ..chat.fallBehind()
+          ..hears([_asks('go on')]);
+        if (missed.isNotEmpty) talk.chat.outOfHearing();
+        talk.misses([...missed, _asks(next)]);
+        final all = [
+          for (final {'payload': _Event said} in talk.kept) said['content'],
+        ];
+        final page = Completer<void>();
+        talk.comes = page.future;
+        final read = talk.chat.catchUp();
+        await _settle();
+        talk.told([_asks(next)]);
+        page.complete();
+        await read;
+        expect(talk.held, all);
+      });
+    }
+
     test('stands before what is told while the page is read', () async {
       final talk = await back([_asks('build')], missed: [_says('Built.')]);
       talk.told([_starts('push')]);
