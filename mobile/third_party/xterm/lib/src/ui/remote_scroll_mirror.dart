@@ -212,6 +212,14 @@ class RemoteScrollMirror {
   /// moving — see [_armSettleTimer].
   static const _settleLimit = Duration(milliseconds: 1500);
 
+  /// The longest a way back stays owed ([_owe]): the frame it goes with is the
+  /// keyframe that cut the scroll short, or the program's next one — a round
+  /// trip and the daemon's wait for a resize's redraw (400 ms at most) — and
+  /// after a settle that gave up ([_settleLimit]), the next the program draws.
+  /// Twice a slow link's second covers them; a frame later than that is the
+  /// agent's own, long after anyone scrolled.
+  static const _owedFor = Duration(seconds: 3);
+
   /// Ask again when the program has not moved for this long and nothing is out.
   static const _resyncAfter = Duration(milliseconds: 120);
 
@@ -454,7 +462,7 @@ class RemoteScrollMirror {
       _seedScrollingRows(screen, rowCount);
     }
     // This scroll brings the program to where its own screen rests.
-    _memory?._owedPages = 0;
+    _memory?._owedRows = 0;
     _handoversAtBegin = _memory?._handovers ?? 0;
     _scrolling = true;
     _settling = false;
@@ -2113,7 +2121,9 @@ class RemoteScrollMirror {
   /// Resting anywhere else, the person left it scrolled up, and the live
   /// screen shows where it is. Kept in [_memory], the agent's; with none,
   /// nothing is owed. Not once the program has been in another's hands since
-  /// the scroll began ([RemoteScrollMemory.handedOver]).
+  /// the scroll began ([RemoteScrollMemory.handedOver]). Kept as rows, with
+  /// the grid they were counted in: the keyboard's keyframe is of a shorter
+  /// one, where a page is shorter ([_payOwed]).
   void _owe() {
     final memory = _memory;
     final page = _pageRowsNow;
@@ -2123,31 +2133,47 @@ class RemoteScrollMirror {
     if (!(pageKeysEnabled?.call() ?? false) || !_pageKeysSafe) return;
     final rest = _clamp(_target).round();
     if (rest < _clamp(double.maxFinite).round()) return;
-    final owed = rest - math.min(_remote, _requested);
+    final owed = rest - math.min<int>(_remote, _requested);
     if (owed <= 0) return;
-    memory._owedPages = (owed + page - 1) ~/ page + 1;
-    inputTrace(
-      () => 'mirror: cut short $owed rows up — ${memory._owedPages} Page Downs'
-          ' owed',
-    );
+    memory
+      .._owedRows = owed
+      .._owedGridRows = _rowCount
+      .._owedClock = _clock
+      .._owedAtMs = _nowMs;
+    inputTrace(() => 'mirror: cut short $owed rows up — owed');
   }
 
-  /// The Page Downs [_owe] counted, sent with a frame of the program's at rest
-  /// in front. A question in place of the prompt drops them: there they would
-  /// move its choice, and once it is answered the program may be anywhere.
-  /// Refused (the link busy, or taking no input), they wait for the next frame.
+  /// The rows [_owe] counted, sent as Page Downs with a frame of the
+  /// program's at rest in front, by the page of the grid it draws now: half
+  /// the rows above its prompt box. A grid that lost rows may have lost them
+  /// off the bottom — Claude Code keeps its top row — so those are owed too,
+  /// and a page over: at the newest row a Page Down does nothing. A question
+  /// in place of the prompt drops them: there they would move its choice, and
+  /// once it is answered the program may be anywhere. So does [_owedFor]
+  /// passing. Refused (the link busy, or taking no input), they wait for the
+  /// next frame.
   void _payOwed(IndexAwareCircularBuffer<BufferLine> screen, int rowCount) {
     final memory = _memory;
-    final owed = memory?._owedPages ?? 0;
-    if (owed == 0 || !_inFront) return;
-    if (_promptRow(screen, rowCount) < 0) {
-      memory!._owedPages = 0;
-      inputTrace(() => 'mirror: a question — $owed Page Downs owed dropped');
+    final owed = memory?._owedRows ?? 0;
+    if (memory == null || owed == 0 || !_inFront) return;
+    final age = memory._owedClock!.elapsedMilliseconds - memory._owedAtMs;
+    if (age > _owedFor.inMilliseconds) {
+      memory._owedRows = 0;
+      inputTrace(() => 'mirror: $owed rows owed for ${age}ms — dropped');
       return;
     }
-    if (requestPage?.call(1, owed) != true) return;
-    memory!._owedPages = 0;
-    inputTrace(() => 'mirror: $owed Page Downs owed sent');
+    final prompt = _promptRow(screen, rowCount);
+    if (prompt < 0) {
+      memory._owedRows = 0;
+      inputTrace(() => 'mirror: a question — $owed rows owed dropped');
+      return;
+    }
+    final page = math.max(1, (prompt - 2) ~/ 2);
+    final rows = owed + math.max(0, memory._owedGridRows - rowCount);
+    final pages = (rows + page - 1) ~/ page + 1;
+    if (requestPage?.call(1, pages) != true) return;
+    memory._owedRows = 0;
+    inputTrace(() => 'mirror: $owed rows owed — $pages Page Downs sent');
   }
 
   bool get _inFront {
@@ -2405,9 +2431,13 @@ class RemoteScrollMemory {
   /// By grid ([RemoteScrollMirror._gridKey]), least recently kept first.
   final _grids = <String, _Known>{};
 
-  /// Page Downs a scroll cut short still owes the program — see
-  /// `RemoteScrollMirror._owe` — for whichever view of it draws next.
-  int _owedPages = 0;
+  /// Rows a scroll cut short still owes the program, the grid's rows they
+  /// were counted in, and when, on the clock of the mirror that counted them —
+  /// see `RemoteScrollMirror._owe` — for whichever view of it draws next.
+  int _owedRows = 0;
+  int _owedGridRows = 0;
+  Stopwatch? _owedClock;
+  int _owedAtMs = 0;
 
   /// How many times the program has been, or may have been, in another's
   /// hands — see [handedOver].
@@ -2418,7 +2448,7 @@ class RemoteScrollMemory {
   /// owed it is sent, nor anything a scroll begun before now comes to owe:
   /// it would undo what was done there meanwhile.
   void handedOver() {
-    _owedPages = 0;
+    _owedRows = 0;
     _handovers++;
   }
 
@@ -2433,7 +2463,7 @@ class RemoteScrollMemory {
   /// Everything known forgotten, and anything owed.
   void clear() {
     _grids.clear();
-    _owedPages = 0;
+    _owedRows = 0;
   }
 }
 
