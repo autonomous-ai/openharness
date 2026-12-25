@@ -939,10 +939,12 @@ class ViewerDeviceLog {
     selfRemoved: e.signer == gone.pub,
   );
 
-  /// [prev] plus [more] (a key once, at its newest), the oldest dropped past [_departedKept].
+  /// [prev] plus [more] (a key once, at its newest), the oldest dropped past [_departedKept]. A key that
+  /// signed one of [removals] goes last: its mark is what keeps that removal red.
   List<DeviceLogDeparted> _withDeparted(
     List<DeviceLogDeparted> prev,
     List<DeviceLogDeparted> more,
+    Iterable<DeviceRemovalNotice> removals,
   ) {
     if (more.isEmpty) return prev;
     final pubs = {for (final d in more) d.pub};
@@ -951,7 +953,20 @@ class ViewerDeviceLog {
         if (!pubs.contains(d.pub)) d,
       ...more,
     ];
-    return all.skip(max(0, all.length - _departedKept)).toList();
+    final over = all.length - _departedKept;
+    if (over <= 0) return all;
+    final signers = {
+      for (final r in removals)
+        if (!r.selfRemoved) r.signer,
+    };
+    final out = [
+      ...all.where((d) => !signers.contains(d.pub)),
+      ...all.where((d) => signers.contains(d.pub)),
+    ].take(over).toSet();
+    return [
+      for (final d in all)
+        if (!out.contains(d)) d,
+    ];
   }
 
   /// [file]'s unseen removals plus [more] (a key once, at its newest). Past [_departedKept] the first
@@ -1458,7 +1473,10 @@ class ViewerDeviceLog {
         for (final m in toAnnounce) m.pub,
       ], applied.state)
       ..suspended = _prune(file.suspended, applied.state)
-      ..departed = _withDeparted(file.departed, departed);
+      ..departed = _withDeparted(file.departed, departed, [
+        ...file.removed,
+        ...notices,
+      ]);
     _keepRemoved(file, notices);
     file.confirmed = _keptConfirmed(file.confirmed, applied.state);
     await _carrySuspensionsIn(file);
@@ -1603,7 +1621,10 @@ class ViewerDeviceLog {
       ..pending = _prune(file.pending, state)
       ..announced = _prune(file.announced, state)
       ..suspended = _prune(file.suspended, state)
-      ..departed = _withDeparted(file.departed, departed);
+      ..departed = _withDeparted(file.departed, departed, [
+        ...file.removed,
+        ...notices,
+      ]);
     _keepRemoved(file, notices);
     await _write(file);
     effects.removed.addAll(notices);
@@ -1813,7 +1834,7 @@ class ViewerDeviceLog {
           ..looseRemoved = []
           ..joining = false
           ..reviewedSeq = next.head.seq
-          ..departed = _withDeparted(base.departed, departed)
+          ..departed = _withDeparted(base.departed, departed, base.removed)
           ..owner = await _localOwner() ?? base.owner;
         await _carrySuspensionsIn(base);
         // Live first, then out of the archive: a crash in between leaves it in both, never in neither.
