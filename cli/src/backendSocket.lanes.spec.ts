@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BackendSocket } from './backendSocket.js'
-import type { Asker, RemoteRole } from './core/api.js'
+import type { Asker, RemoteClient, RemoteRole } from './core/api.js'
 import * as C from './lib/e2ee/core.js'
 import type { TerminalStreamManager } from './lib/terminalStreamManager.js'
 import { TerminalBinaryKind, type TerminalBinaryClear } from './lib/terminalBinary.js'
@@ -346,5 +346,66 @@ describe('a request keeps who sent it', () => {
     await on.socket.fromGateway.frame('nobody', { type: 'message', payload: { agentId: OWNERS, content: 'x' } }, 'relay', role)
     expect(on.ran).toEqual([])
     expect(on.browser.open).not.toHaveBeenCalled()
+  })
+})
+
+describe('the client that asked', () => {
+  const ASKER: RemoteClient = { role: 'web', label: null, identity: 'asker-key', direct: false, accountOwner: true }
+  const OTHER: RemoteClient = { role: 'web', label: null, identity: 'other-key', direct: false, guest: GUEST.sharedWith }
+  const others: Array<[string, RemoteClient]> = [
+    ['client A', OTHER], ['client B', { ...ASKER, role: 'device' }], ['client C', { ...ASKER, accountOwner: false, guest: GUEST.sharedWith }],
+  ]
+  /** An app on `c1`, its answers and what became of its terminals. */
+  function asker() {
+    const on = line()
+    const answers: string[] = []
+    vi.spyOn(on.socket.gateway!, 'reply').mockImplementation((_connId, type) => { answers.push(type) })
+    const closed = vi.fn(async () => {})
+    const opened = vi.fn(async () => true)
+    on.socket.setTerminalStreamManager({ handleFrame: opened, handleBinary: vi.fn(async () => {}), closeConnection: closed,
+      closeConnectionsWhere: vi.fn(async () => {}), stop: vi.fn(async () => {}) } as unknown as TerminalStreamManager)
+    const { fromGateway } = on.socket
+    fromGateway.client('c1', ASKER)
+    const asked = (type: string) => fromGateway.frame('c1', { type, payload: { requestId: type, agentId: OWNERS } }, 'relay', 'web')
+    /** As the gateway tells of a new hello: the last session has gone, then the next is there. */
+    const becomes = (client: RemoteClient) => { fromGateway.client('c1', null); fromGateway.client('c1', client) }
+    return { ...on, answers, closed, opened, asked, becomes }
+  }
+
+  it.each(others)('a late answer is dropped: %s', async (_whose, client) => {
+    const on = asker()
+    const asked = on.asked('agents_list')
+    on.becomes(client)
+    on.release()
+    await asked
+    expect(on.ran).toEqual(['agents_list:owner'])
+    expect(on.answers).toEqual([])
+  })
+
+  it('the same app\'s new session gets it', async () => {
+    const on = asker()
+    const asked = on.asked('agents_list')
+    on.becomes({ ...ASKER, label: 'Phone' })
+    on.release()
+    await asked
+    expect(on.answers).toEqual(['agents_list'])
+    expect(on.closed).not.toHaveBeenCalled()
+  })
+
+  it.each(others)('its terminals close: %s', async (_whose, client) => {
+    const on = asker()
+    on.socket.fromGateway.client('c1', null)
+    expect(on.closed).not.toHaveBeenCalled()
+    on.socket.fromGateway.client('c1', client)
+    expect(on.closed).toHaveBeenCalledExactlyOnceWith('c1', expect.any(String), false)
+  })
+
+  it('a terminal it asked for in line is not opened for the next', async () => {
+    const on = asker()
+    const asked = [on.asked('agents_list'), on.asked('terminal_open')]
+    on.becomes(OTHER)
+    on.release()
+    await Promise.all(asked)
+    expect(on.opened).not.toHaveBeenCalled()
   })
 })
