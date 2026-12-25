@@ -895,6 +895,20 @@ void main() {
       },
     );
 
+    test('goes with what is not read back to: it stays last only where it was '
+        'heard since the chat fell behind', () async {
+      for (final (lost, last) in [(true, 'b39'), (false, 'push')]) {
+        final talk = await back([_asks('build')], missed: [], size: 5);
+        if (lost) talk.hears([_asks('push')]);
+        talk.chat.outOfHearing();
+        talk.misses(_many(40, 'b'));
+        if (!lost) talk.told([_starts('push')]);
+        await talk.readsOwed();
+        expect(talk.reads.length, 1 + ChatConversation.maxFilled);
+        expect(talk.held.last, last);
+      }
+    });
+
     test('begins the turn that the computer picked back up: once, with what it '
         'did since', () async {
       final talk = await back(
