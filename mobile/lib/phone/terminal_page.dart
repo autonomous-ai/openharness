@@ -2235,14 +2235,9 @@ class _TerminalPageState extends State<TerminalPage>
     // ⚠️ **A take's words go to this page's agent, or nowhere** (#5734): a Retry tapped here and
     // answered after the page went is not taken over by whatever is on screen by then.
     if (!mounted) return _deliverWithoutPage(text, engine);
-    // A spoken answer to a question is pressed, as keys; in a chat that only watches its terminal it goes to the
-    // computer, or takes the terminal for its press alone ([_answerByComputer]).
-    final session = await _sessionForInput(
-      keys:
-          (_questionWatcher?.view != null &&
-              !widget.notifier.chatWatches(widget.machineId, widget.agentId)) ||
-          _clearsFirstTaskNow,
-    );
+    // In a chat that only watches its terminal, what needs keys takes the terminal for itself alone and lets go: a
+    // spoken answer ([_answerByComputer]) and the first session's task ([_sendSaid]). Elsewhere this is the take.
+    final session = await _sessionForInput(keys: false);
     if (session == null) return false;
     if (_questionWatcher?.view != null) {
       return _followSent(
