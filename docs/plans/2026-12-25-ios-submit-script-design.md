@@ -29,12 +29,14 @@ Inputs:
 
 1. **Countries**: the app's `appAvailabilityV2`, then its `territoryAvailabilities` (50 a page): territory and
    `available` equal the file's rows, else stop.
+   No availability on the store (data null or 404): stop at this step, with that reason.
 2. **Build**: exactly the build asked for (`version` = number, `preReleaseVersion.version` = version) and `VALID`.
    Never "the newest".
 3. **Nothing in flight**: a version waiting for review, in review or waiting for its release, or an open review
    submission the script did not make (one holding a different version), stops the run. Nothing is cancelled or
    released. The record in a draft that holds only it reads `READY_FOR_REVIEW` and goes on, so a submission Apple
    refused can be run again.
+   Then, dry or not, one line says whether the live version's demo name and password are set (never them); no stop.
 4. **Save the store's state**: the current version's texts, release choice, pictures' order and files, into
    `~/.appstoreconnect/saved/<version>-<UTC time>/`, before any write. The reviewer's notes are left out, and the
    saved file says so.
