@@ -262,22 +262,26 @@ void main() {
     );
   }
 
-  // Not at 28 columns: there the footer is cut at the computer's edge, which the phone can't tell from a name's end.
+  // At 28 columns each footer runs past the computer's edge, which cuts the model's name there (tmux cuts an
+  // alternate screen's rows at the edge until the engine draws again; wrapped or cut, the row ends the same). The chip
+  // names no model cut short: none, as the machine names none before OpenCode's first session.
   for (final MapEntry(key: footer, value: chip) in _footers.entries) {
-    testWidgets(
-      "the chip names OpenCode's model at ${_wide.cols} columns ($chip)",
-      (tester) async {
-        final phone = _Phone(
-          tester,
-          engine: 'opencode',
-          at: _wide,
-          screen: _keyframe(footer.split('\n'), _wide),
-        );
-        await phone.open();
+    for (final (at, shown) in [(_wide, chip), (_narrow, 'OpenCode')]) {
+      testWidgets(
+        "the chip names OpenCode's model at ${at.cols} columns ($chip)",
+        (tester) async {
+          final phone = _Phone(
+            tester,
+            engine: 'opencode',
+            at: at,
+            screen: _keyframe(footer.split('\n'), at),
+          );
+          await phone.open();
 
-        expect(find.text(chip), findsOneWidget);
-        await phone.close();
-      },
-    );
+          expect(find.text(shown), findsOneWidget);
+          await phone.close();
+        },
+      );
+    }
   }
 }
