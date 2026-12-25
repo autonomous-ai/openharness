@@ -19,15 +19,15 @@ import 'scan_to_connect.dart';
 ///
 /// ```
 /// Unlock M2
-/// In Harness on M2, open Add Phone…, then scan the QR code.
+/// In Tim on M2, open Add Phone…, then scan the QR code.
 /// [          Scan its code           ]
 ///
-/// or enter its Harness phone password
+/// or enter its phone password
 /// For a server, or a computer without the Tim app open.
 /// [ ••••••••                          Show ]
 ///                                   Unlock
 ///
-/// Forgot it, or never set one? In Harness on M2, open Machines (⌘M on a Mac), choose M2, then Password.
+/// Forgot it, or never set one? In Tim on M2, open Machines (⌘M on a Mac), choose M2, then Password.
 /// On a server, run this on M2:
 /// $ harness remote-password set          Copy
 /// ```
@@ -244,7 +244,7 @@ class _UnlockComputerState extends State<UnlockComputer> {
         ),
         const SizedBox(height: 28),
         Text(
-          'or enter its Harness phone password',
+          'or enter its phone password',
           style: tty.style(size: TtySize.meta, color: tty.faint),
         ),
         const SizedBox(height: 2),

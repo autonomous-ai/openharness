@@ -969,7 +969,7 @@ the page` with `Open page`, and `Copy link` beside it when there is a link;
 `Open page`; `Finishing…`, whose `Close` leaves it to the
 computer; a failure's line with `Try again` and `Close`, or `Close` alone
 where a second try from the phone ends the same (a removed account, `This
-account is already added.`, `Update Harness on this phone.`, and Codex's System default whose redirect the phone
+account is already added.`, `Update Tim on this phone.`, and Codex's System default whose redirect the phone
 can't catch: `Couldn't sign in to Codex from this phone. Sign in on
 <computer>.`). The page opens in the
 in-app browser, and its redirect is caught on the phone, only with the page's
