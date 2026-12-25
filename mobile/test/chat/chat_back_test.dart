@@ -9,6 +9,8 @@ import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/chat/teammate_message.dart';
 import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/phone/terminal_search.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/app_type.dart';
 import 'package:harness_mobile/state/app_state.dart';
@@ -904,6 +906,81 @@ void main() {
         phone.readable = true;
         await opened(phone);
         await phone.show();
+        phone.shows([...hadWords, ...missedWords]);
+        expect(_reconnecting, findsNothing);
+        expect(phone.newestRead, read + 7);
+        await phone.close();
+      });
+    }
+
+    final list = find.byType(TerminalSearchOverlay);
+
+    /// The list of agents swiped in over the chat.
+    Future<void> opensList(WidgetTester tester) async {
+      await tester.dragFrom(
+        tester.getCenter(find.byType(TerminalPage)) - const Offset(120, 0),
+        const Offset(300, 0),
+      );
+      await frames(tester);
+      expect(list, findsOneWidget);
+    }
+
+    for (final (how, closes) in <(String, Future<void> Function(_Phone))>[
+      (
+        "its own row's tap",
+        (phone) => phone.tester.tap(
+          find.descendant(
+            of: list,
+            matching: find.text('a', findRichText: true),
+          ),
+        ),
+      ),
+      ('back', (phone) => phone.tester.binding.handlePopRoute()),
+      (
+        'a swipe',
+        (phone) => phone.tester.fling(list, const Offset(-300, 0), 1500),
+      ),
+    ]) {
+      testWidgets('three times is tried as often again once the list of agents '
+          'over the chat is closed by $how, and not as it opens', (
+        tester,
+      ) async {
+        final phone = await both(tester);
+        final read = phone.newestRead;
+        Future<void> goes() async {
+          await closes(phone);
+          await frames(tester);
+          expect(list, findsNothing);
+        }
+
+        await opensList(tester);
+        await goes();
+        expect(phone.newestRead, read, reason: 'nothing is owed');
+
+        phone
+          ..leaves()
+          ..readable = false
+          ..page = [...had, ...missed];
+        await phone.comesBack();
+        Future<void> rests(int reads) async {
+          for (var i = 0; i < 8; i++) {
+            await tester.pump(_second);
+          }
+          await tester.pump(const Duration(minutes: 10));
+          expect(phone.newestRead, read + reads);
+          expect(_reconnecting, findsOneWidget);
+        }
+
+        await rests(3);
+        await opensList(tester);
+        await rests(3);
+        await goes();
+        await rests(6);
+
+        phone.readable = true;
+        await opensList(tester);
+        await rests(6);
+        await goes();
         phone.shows([...hadWords, ...missedWords]);
         expect(_reconnecting, findsNothing);
         expect(phone.newestRead, read + 7);
