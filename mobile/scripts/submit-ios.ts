@@ -779,7 +779,10 @@ async function textsStep(ctx: Ctx, versionId: string | undefined, fromLive: bool
   ctx.log(`8 texts: ${differ.join(', ')} written, read back`);
 }
 
-type SetPlan = { type: string; files: Picture[]; setId?: string; ids: (string | undefined)[]; old: Resource[] };
+// unfinished: pictures a stopped run reserved and never finished, removed before any upload.
+type SetPlan = { type: string; files: Picture[]; setId?: string; ids: (string | undefined)[]; unfinished: Resource[]; old: Resource[] };
+
+const finished = (shot: Resource): boolean => shot.attributes.assetDeliveryState?.state === 'COMPLETE';
 
 // The folder takes the place of every set on the version. In a set that stays, the new pictures go
 // in and read COMPLETE before the old ones go, and the sets the folder doesn't hold go only after
@@ -800,25 +803,29 @@ async function picturesStep(ctx: Ctx, versionId: string | undefined, wanted: Map
   }
   // A picture already there (the same file, finished) stays where it is wanted; any other goes.
   const plans: SetPlan[] = [...wanted].map(([type, files]) => {
-    const here = standing.find((s) => s.type === type);
-    const free = (here?.shots ?? []).filter((s) => s.attributes.assetDeliveryState?.state === 'COMPLETE');
+    const here = standing.find((s) => s.type === type)?.shots ?? [];
+    const free = here.filter(finished);
     const ids = files.map((f) => {
       const i = free.findIndex((s) => s.attributes.sourceFileChecksum === f.md5);
       return i < 0 ? undefined : free.splice(i, 1)[0].id;
     });
-    return { type, files, setId: here?.id, ids, old: (here?.shots ?? []).filter((s) => !ids.includes(s.id)) };
+    // Unfinished ones go first only beside a finished one: the set is never empty.
+    const unfinished = here.some(finished) ? here.filter((s) => !finished(s)) : [];
+    const old = here.filter((s) => !ids.includes(s.id) && !unfinished.includes(s));
+    return { type, files, setId: standing.find((s) => s.type === type)?.id, ids, unfinished, old };
   });
   // The old pictures go only once the new are in, so a set holds both for a while: more than Apple
   // takes is refused here, before any upload, not halfway through.
   for (const p of plans) {
-    const stand = standing.find((s) => s.type === p.type)?.shots.length ?? 0;
+    const stand = (standing.find((s) => s.type === p.type)?.shots.length ?? 0) - p.unfinished.length;
     const peak = stand + p.ids.filter((id) => !id).length;
     if (peak > MAX_PICTURES) stop(`${p.type} would hold ${peak} pictures at once (${stand} stand, ${peak - stand} new); it takes at most ${MAX_PICTURES}: remove old ones on the website, then run again`);
   }
   const dropped = standing.filter((s) => !wanted.has(s.type));
   const would = ctx.dry ? 'would ' : '';
   for (const p of plans) {
-    ctx.log(`9 pictures: ${p.type}: ${p.files.length} in the folder; ${would}upload ${p.ids.filter((id) => !id).length}, ${would}remove ${p.old.length}`);
+    const first = p.unfinished.length ? `, ${would}remove ${p.unfinished.length} unfinished first` : '';
+    ctx.log(`9 pictures: ${p.type}: ${p.files.length} in the folder; ${would}upload ${p.ids.filter((id) => !id).length}${first}, ${would}remove ${p.old.length}`);
     ctx.log(`9 pictures: ${p.type} in this order: ${p.files.map((f) => f.name).join(', ')}`);
   }
   for (const d of dropped) ctx.log(`9 pictures: ${d.type}: not in the folder; the set ${would}goes with its ${d.shots.length}`);
@@ -828,6 +835,7 @@ async function picturesStep(ctx: Ctx, versionId: string | undefined, wanted: Map
   const locId = (loc as Resource).id;
 
   for (const p of plans) {
+    for (const shot of p.unfinished) await removePicture(ctx, p.type, p.setId as string, shot);
     if (p.ids.every(Boolean)) continue;
     p.setId ??= await change(ctx, `the ${p.type} set`, () => ctx.api.write('POST', '/v1/appScreenshotSets', {
       data: {
@@ -841,10 +849,7 @@ async function picturesStep(ctx: Ctx, versionId: string | undefined, wanted: Map
   }
   for (const p of plans) {
     const setId = p.setId as string;
-    for (const shot of p.old) {
-      await change(ctx, `${p.type}/${shot.attributes.fileName} removed`, () => ctx.api.write('DELETE', `/v1/appScreenshots/${shot.id}`),
-        async () => yes(!(await picturesIn(ctx, setId)).some((s) => s.id === shot.id)));
-    }
+    for (const shot of p.old) await removePicture(ctx, p.type, setId, shot);
     const order = p.ids.join();
     if ((await picturesIn(ctx, setId)).map((s) => s.id).join() !== order) {
       await change(ctx, `${p.type} in the folder's order`, () => ctx.api.write('PATCH', `/v1/appScreenshotSets/${setId}/relationships/appScreenshots`, {
@@ -859,6 +864,11 @@ async function picturesStep(ctx: Ctx, versionId: string | undefined, wanted: Map
     ctx.log(`9 pictures: ${d.type}: removed`);
   }
   return summary;
+}
+
+async function removePicture(ctx: Ctx, type: string, setId: string, shot: Resource): Promise<void> {
+  await change(ctx, `${type}/${shot.attributes.fileName} removed`, () => ctx.api.write('DELETE', `/v1/appScreenshots/${shot.id}`),
+    async () => yes(!(await picturesIn(ctx, setId)).some((s) => s.id === shot.id)));
 }
 
 // The store's file server gives and takes the pictures' bytes: it gets the headers it asked for, never
