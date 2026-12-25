@@ -320,7 +320,7 @@ jobs:
       - name: Check the Dart symbols are the built app's
         run: |
           release=build/macos/Build/Products/Release
-          # Run as bash -eo pipefail: a missing file is a warning below, never the step's failure.
+          # Run as bash -e: a missing file is a warning below, never the step's failure.
           uuids() { { dwarfdump --uuid "$1" 2>/dev/null || true; } | awk '{print $2, $3}' | sort | tr '\n' ' '; }
           symbols=$(uuids "$release/App.framework.dSYM")
           app=$(uuids "$release/Harness.app/Contents/Frameworks/App.framework/App")
@@ -330,7 +330,10 @@ jobs:
             echo "Dart symbols match the built App: $symbols"
           fi
 
+      # The versioned files are uploaded by now: a failed upload here must not fail the job, whose rerun's new
+      # bytes the same paths refuse (gcs_put_once.py).
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: macos-dart-symbols-${{ needs.version.outputs.version }}
           path: desktop/build/macos/Build/Products/Release/App.framework.dSYM
