@@ -42,14 +42,20 @@ vi.mock('../codexProfiles.js', async original => {
 
 // Pass-through, each read held while [hold] is set: a stalled disk, without one in the test. The reads held are kept, so
 // that a case's end lets them go and waits for them: one still held would leave `answered` (accounts/answered.ts) holding
-// its question, and a later case's look refused.
-const fsGate = vi.hoisted(() => ({ hold: null as Promise<void> | null, release: () => {}, held: [] as Promise<unknown>[] }))
+// its question, and a later case's look refused. [lag]: every read answers that many turns of the loop late, as when the
+// process's file threads are all taken (a test run's other files on a loaded machine).
+const fsGate = vi.hoisted(() => ({ hold: null as Promise<void> | null, release: () => {}, held: [] as Promise<unknown>[],
+  lag: 0, turn: setImmediate }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   const gated = <A extends unknown[], R>(call: (...args: A) => Promise<R>) => (...args: A): Promise<R> => {
+    const late = async (): Promise<R> => {
+      for (let turns = 0; turns < fsGate.lag; turns++) await new Promise((go) => fsGate.turn(go))
+      return call(...args)
+    }
     const hold = fsGate.hold
-    if (!hold) return call(...args)
-    const answer = hold.then(() => call(...args))
+    if (!hold) return late()
+    const answer = hold.then(late)
     fsGate.held.push(answer)
     return answer
   }
@@ -123,6 +129,7 @@ afterEach(async () => {
   vi.useRealTimers()
   vi.restoreAllMocks()
   fsGate.hold = null
+  fsGate.lag = 0
   fsGate.release()
   await Promise.allSettled(fsGate.held.splice(0))
   // A held read leaves its scan stuck: the next case must start its own.
@@ -275,13 +282,18 @@ describe('connections on a cut-off Codex listing', () => {
 
   it('keeps only a complete listing for 30 s', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
+    // Each read some hundreds of turns of the loop: the file threads are busy, and the disk is not slow for it.
+    fsGate.lag = 200
     stall()
     expect(await settled(syncProfileHome(vault, 'codex', profile, env))).toEqual([])
     // The stuck reads return, the folder's look the cut-off listing left behind among them: the next launch may list afresh.
     resetDiscoveryForTests()
     fsGate.hold = null
     fsGate.release()
-    expect(await settled(syncProfileHome(vault, 'codex', profile, env))).toEqual(['linear'])
+    // The disk answers again, so the next launch runs on the clock: fake time run on at each turn would take reads the file
+    // threads are slow to give back for seconds of a dead disk.
+    vi.useRealTimers()
+    expect(await syncProfileHome(vault, 'codex', profile, env)).toEqual(['linear'])
   })
 })
 
