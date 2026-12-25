@@ -1307,6 +1307,11 @@ class AppNotifier extends ChangeNotifier {
   /// for a drop here.
   final Map<String, String> _awayAwaitingLink = {};
 
+  /// Other computers left unreached by this computer's link outage, after the link is back: they
+  /// read this computer offline until their socket connects or [reachHold] ends, so its return
+  /// never reads as their being away ([reconnectsWithLink]).
+  final Map<String, Timer> _linkReturnHolds = {};
+
   /// Machines whose last agent list timed out: the next timeout in a row calls them offline.
   final Set<String> _agentsListTimedOut = {};
   final Map<TerminalPane, Timer> _paneRetryTimers = {};
@@ -7492,6 +7497,7 @@ class AppNotifier extends ChangeNotifier {
     if (online) {
       _ownLinkHold?.cancel();
       _ownLinkHold = null;
+      if (_ownLinkDown) _holdLinkReturn();
       _ownLinkDown = false;
       // Drops that waited on this link get a hold of their own: back with it, they change nothing.
       final waiting = Map.of(_awayAwaitingLink);
@@ -7531,6 +7537,27 @@ class AppNotifier extends ChangeNotifier {
     }
     notifyListeners();
   }
+
+  /// This computer's link is back after its tiles said it was down: the other computers it left
+  /// unreached go on saying so for [reachHold] while their sockets come back.
+  void _holdLinkReturn() {
+    for (final machine in machineStates.values) {
+      final machineId = machine.machine.machineId;
+      if (machine.isLocalMachine ||
+          machine.nodeOnline != false ||
+          !_stillAway(machine)) {
+        continue;
+      }
+      _linkReturnHolds[machineId] ??= SleepAwareTimer(reachHold, () {
+        _linkReturnHolds.remove(machineId);
+        if (!_disposed) notifyListeners();
+      });
+    }
+  }
+
+  /// Whether [machineId] is still coming back with this computer's link ([_holdLinkReturn]).
+  bool reconnectsWithLink(String machineId) =>
+      _linkReturnHolds.containsKey(machineId);
 
   /// Whether [machineId]'s socket dropped and the drop is not named yet ([_holdReach]): its tiles
   /// still show what they did.
@@ -9651,6 +9678,7 @@ class AppNotifier extends ChangeNotifier {
         : nextStatus;
     if (nextStatus == ConnectionStatus.connected) {
       _reachHolds.remove(machineId)?.cancel();
+      _linkReturnHolds.remove(machineId)?.cancel();
       _awayAwaitingLink.remove(machineId);
       _onMachineConnected(machineId, machine);
       _refreshDeviceLogAfterReconnect();
@@ -10750,12 +10778,14 @@ class AppNotifier extends ChangeNotifier {
     for (final timer in [
       ..._offlineRetryTimers.values,
       ..._reachHolds.values,
+      ..._linkReturnHolds.values,
     ]) {
       timer.cancel();
     }
     _offlineRetryTimers.clear();
     _offlinePollAttempts.clear();
     _reachHolds.clear();
+    _linkReturnHolds.clear();
     _awayAwaitingLink.clear();
     _agentsListTimedOut.clear();
     _offlinePollsParked.clear();

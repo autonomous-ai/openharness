@@ -1,9 +1,9 @@
 import 'app_state.dart';
 
 // Why a machine's tiles can't reach it, and every word said about it (#6188).
-// The tile, its large card, the retained screen's notice, the band over the
-// workspace, New Harness and the accounts lines all read their words here, so
-// no screen names a cause another one does not.
+// The tile, its large card, the retained screen's notice, New Harness, the
+// viewer page and the accounts lines all read their words here, so no screen
+// names a cause another one does not.
 
 /// Why the tiles of a machine can't reach it. Each from its own fact, and the
 /// first that holds wins: while this computer is the cause, nothing is said
@@ -33,7 +33,10 @@ MachineReach? machineReach(AppNotifier app, MachineState machine) {
   if (here != null && _harnessDown(here)) {
     return MachineReach.harnessNotRunningHere;
   }
-  if (app.ownLinkDown) return MachineReach.thisComputerOffline;
+  // Back, its link still brings this one back for a moment: not away yet.
+  if (app.ownLinkDown || app.reconnectsWithLink(machine.machine.machineId)) {
+    return MachineReach.thisComputerOffline;
+  }
   return MachineReach.computerOffline;
 }
 
@@ -92,28 +95,3 @@ ReachCard reachCard(MachineReach reach, String computer) => switch (reach) {
     status: 'Checking…',
   ),
 };
-
-/// The band over the workspace while its panes wait: [names] are the
-/// account's computers that are all offline. While this computer's own link
-/// is down it is the one band, and names none of them.
-({String heading, String detail}) offlineBand(
-  AppNotifier app,
-  List<String> names,
-) {
-  if (app.ownLinkDown) {
-    return (
-      heading: 'This computer is offline',
-      detail: "Other computers' panes reconnect when it is back.",
-    );
-  }
-  final one = names.length == 1;
-  final who = one
-      ? names.single
-      : '${names.sublist(0, names.length - 1).join(', ')} and ${names.last}';
-  return (
-    heading: one ? '$who is offline' : '$who are offline',
-    detail: one
-        ? 'Its panes reconnect when it is back.'
-        : 'Their panes reconnect when they are back.',
-  );
-}

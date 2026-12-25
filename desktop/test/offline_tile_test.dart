@@ -87,17 +87,36 @@ const _remote = Machine(
   name: 'build-box',
 );
 
+/// This computer's daemon: `/api/status` says whether its own link is up ([linkUp]).
+class _Discovery extends LocalCliDiscovery {
+  _Discovery() : super(config: AppConfig.dev);
+  bool linkUp = true;
+  @override
+  Future<String?> computerId() async => 'aabbccddeeff0011';
+  @override
+  Future<LocalCliEndpoint?> discover({String? expectedComputerId}) async =>
+      LocalCliEndpoint(
+        computerId: 'aabbccddeeff0011',
+        wsUri: Uri.parse('ws://127.0.0.1/api/local-ws'),
+        protocolVersion: localWsProtocolVersion,
+        terminalProtocolVersion: localTerminalProtocolVersion,
+        backendOnline: linkUp,
+      );
+}
+
 /// This computer (`Studio`, its daemon answering) and another (`build-box`, [remoteOnline]), each
 /// with one agent; tiles for [tiles] of them.
 AppNotifier _app({
   required bool remoteOnline,
   List<String> tiles = const ['remote-1'],
+  _Discovery? discovery,
 }) {
   final links = <String, _Link>{};
   final app = AppNotifier(
     config: AppConfig.dev,
     authSession: AuthSession(),
     configStore: null,
+    localCliDiscovery: discovery ?? _Discovery(),
     connectionForTest: (id) => links.putIfAbsent(id, () => _Link(id)),
   )..hasNavigationRail = false;
   app.machines = [_here, _remote];
@@ -272,6 +291,67 @@ void main() {
     }
     await _finish(tester, app);
   });
+
+  /// This computer's link down past the hold, with build-box's socket dropped
+  /// with it: build-box's tile reads this computer offline. Then the link is back.
+  Future<AppNotifier> linkBackAfterOutage(WidgetTester tester) async {
+    final discovery = _Discovery()..linkUp = false;
+    final app = _app(
+      remoteOnline: true,
+      tiles: const ['here', 'remote-1'],
+      discovery: discovery,
+    );
+    await _pump(tester, app, size: const Size(1100, 420));
+    app.noteBackendOnlineForTest(false);
+    app.connectionStatusForTest('remote-1', ConnectionStatus.reconnecting);
+    await tester.pump(const Duration(seconds: 6));
+    expect(
+      find.text('This computer is offline. Reconnecting…'),
+      findsOneWidget,
+    );
+    discovery.linkUp = true;
+    app.noteBackendOnlineForTest(true);
+    await tester.pump();
+    return app;
+  }
+
+  testWidgets(
+    'this computer back: its socket connects at 2 s, and build-box never reads offline',
+    (tester) async {
+      final app = await linkBackAfterOutage(tester);
+      for (var i = 0; i < 2; i++) {
+        expect(find.text('build-box is offline.'), findsNothing);
+        expect(
+          find.text('This computer is offline. Reconnecting…'),
+          findsOneWidget,
+        );
+        await tester.pump(const Duration(seconds: 1));
+      }
+      app.connectionStatusForTest('remote-1', ConnectionStatus.connected);
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.textContaining('offline'), findsNothing);
+      }
+      await _finish(tester, app);
+    },
+  );
+
+  testWidgets(
+    'this computer back, build-box never connects: it reads offline once the hold ends',
+    (tester) async {
+      final app = await linkBackAfterOutage(tester);
+      await tester.pump(const Duration(milliseconds: 4900));
+      expect(find.text('build-box is offline.'), findsNothing);
+      expect(
+        find.text('This computer is offline. Reconnecting…'),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('build-box is offline.'), findsOneWidget);
+      expect(find.textContaining('This computer is offline'), findsNothing);
+      await _finish(tester, app);
+    },
+  );
 
   testWidgets('back by itself: no click, and the keyboard stays where it was', (
     tester,

@@ -578,8 +578,8 @@ this computer included. The rest of the app is used while it clones.
 A tile whose computer can't be reached says why, from the one fact the app
 has for it (`machineReach`, `lib/state/machine_reach.dart`, #6188). Every
 sentence about it lives in that file: the tile, its large card, the retained
-screen's notice, the band over the workspace, New Harness and the accounts
-lines read it there. The first cause that holds wins, and while this computer
+screen's notice, New Harness, the viewer page and the accounts lines read it
+there. The first cause that holds wins, and while this computer
 is the cause nothing is said about the others.
 
 - **This computer's own Harness isn't running** (its daemon is down): `Harness
@@ -604,17 +604,15 @@ is the cause nothing is said about the others.
   (`AppNotifier.reachHold`, the first retry) before any tile changes: a drop
   back by then changes nothing, not even the activity mark. When a socket's
   hold ends this computer's own link is read once from its daemon first, so a
-  drop here never reads as another computer being off.
+  drop here never reads as another computer being off. When this computer's
+  link is back, the tiles it left unreached go on reading `This computer is
+  offline. Reconnecting…` until their socket connects, and say `<computer> is
+  offline.` only if it has not 5 s later.
 - **Its name.** An empty tile is titled with its agent's name as this computer
   last knew it, kept in this computer's layout file only (never in the desk),
   and the computer's name only without one. Another account's harness shows
   no more than it did. A tile with its last screen keeps it, under `Offline`
   and the same sentence with `Retained output is read only.`
-- **The band** over the workspace (a host with a connect page) names the
-  account's computers that are all offline (`Mac is offline`, `Its panes
-  reconnect when it is back.`); with this computer's own link down it is one
-  band, `This computer is offline` and `Other computers' panes reconnect when
-  it is back.`
 - The tile comes back by itself, with no click, and the keyboard stays where
   it was.
 
