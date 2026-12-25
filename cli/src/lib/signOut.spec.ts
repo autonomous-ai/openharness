@@ -260,7 +260,7 @@ describe('the removals kept apart from harness.log', () => {
     'tool --token "plum pear" now', "tool --token='plum pear' now", 'tool "--token" "plum -pear"', 'tool "--token=plum pear" now', 'tool -tokenplum',
     'tool -pplum pear', 'tool --token -plum', 'tool --token plum --token pear', 'tool --token', 'tool --TOKEN plum', 'tool --unheard-of plum',
     'tool TOKEN=plum pear', 'tool https://h.invalid/?token=plum', 'tool {"token":"plum pear"}', 'tool -H Authorization: Basic plum', 'tool plum:pear',
-    'tool sub-is-not-a-command-but-a-long-plum pear',
+    'tool sub-is-not-a-command-but-a-long-plum pear', 'tool --fig · parent=plum',
   ]
 
   it('says the same in harness.log, the kept file and Export logs, with no private value however it is written', async () => {
