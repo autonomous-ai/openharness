@@ -50,6 +50,7 @@ import 'core/startup.dart';
 import 'core/swarm_leftovers.dart';
 import 'logging/app_log.dart';
 import 'logging/install.dart';
+import 'logging/stall_log.dart';
 import 'shortcuts/app_keymap.dart';
 import 'shortcuts/keymap_native.dart';
 import 'shortcuts/keyboard_practice.dart';
@@ -107,6 +108,7 @@ Future<void> startHarness({
   // Before anything else can fail. The file sinks come first so CrashLog's own
   // install has somewhere to mirror to — see CrashLog.record.
   installFileLogs();
+  startStallLog();
   CrashLog.install();
   appLog.info('app', 'launched');
   // A Harness-named install becomes Tim's before anything is drawn, and this

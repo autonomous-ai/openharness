@@ -20,6 +20,9 @@ private let kClipboardImageChannel = "harness/clipboard_image"
 /// `system_profiler SPFontsDataType` takes ~10s, and it can say which families are monospaced.
 private let kFontsChannel = "harness/fonts"
 
+/// Channel Dart starts the main thread's stall line on (`MainThreadStallLog.swift`), with the app log's folder.
+private let kStallLogChannel = "harness/stall_log"
+
 class MainFlutterWindow: NSWindow, InstantResizing {
   /// True only while the opening maximise runs (task #3559). AppKit's zoom
   /// animates the resize on the main thread, ~400-500 ms before the first
@@ -35,6 +38,7 @@ class MainFlutterWindow: NSWindow, InstantResizing {
   private var menuChannel: FlutterMethodChannel?
   private var clipboardImageChannel: FlutterMethodChannel?
   private var fontsChannel: FlutterMethodChannel?
+  private var stallLogChannel: FlutterMethodChannel?
   private var notifications: HarnessNotifications?
 
   override func awakeFromNib() {
@@ -61,6 +65,7 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     swarmTitlebar = SwarmTitlebar(window: self, messenger: flutterViewController.engine.binaryMessenger)
     installClipboardImageChannel(messenger: flutterViewController.engine.binaryMessenger)
     installFontsChannel(messenger: flutterViewController.engine.binaryMessenger)
+    installStallLogChannel(messenger: flutterViewController.engine.binaryMessenger)
     notifications = HarnessNotifications(messenger: flutterViewController.engine.binaryMessenger)
 
     // Flutter's own theme does not reach AppKit — every native surface (the
@@ -387,6 +392,23 @@ class MainFlutterWindow: NSWindow, InstantResizing {
       }
     }
     fontsChannel = channel
+  }
+
+  private func installStallLogChannel(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: kStallLogChannel, binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "start" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      guard let directory = call.arguments as? String, directory.hasPrefix("/") else {
+        result(FlutterError(code: "INVALID_ARGUMENT", message: "expected the log folder's path", details: nil))
+        return
+      }
+      MainThreadStallLog.start(directory: directory)
+      result(nil)
+    }
+    stallLogChannel = channel
   }
 
   /// Every installed family as `{family, mono}`, hidden system families (a leading `.`) left out.

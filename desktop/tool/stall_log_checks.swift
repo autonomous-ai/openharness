@@ -35,10 +35,10 @@ private func stallLines(_ directory: URL) -> [String] {
 }
 
 /// Polls [condition] every 10 ms until it holds, or fails after [seconds].
-private func waitForStall(_ what: String, seconds: Double, _ condition: () -> Bool) {
+private func waitForStall(_ what: @autoclosure () -> String, seconds: Double, _ condition: () -> Bool) {
   let deadline = Date().addingTimeInterval(seconds)
   while !condition() {
-    if Date() > deadline { failStall("timed out waiting for \(what)") }
+    if Date() > deadline { failStall("timed out waiting for \(what())") }
     usleep(10_000)
   }
 }
@@ -135,7 +135,7 @@ private func runStallChecks() {
   for count in 1...5 {
     DispatchQueue.main.sync { stallCheckHoldMain(180) }
     if count <= 3 {
-      waitForStall("capped line \(count)", seconds: 2) { stallLines(cappedDirectory).count == count }
+      waitForStall("capped line \(count): \(stallLines(cappedDirectory))", seconds: 2) { stallLines(cappedDirectory).count == count }
     }
   }
   usleep(300_000)  // Past the threshold and a poll: a fourth or fifth line would be in by now.
