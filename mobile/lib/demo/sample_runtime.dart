@@ -136,7 +136,8 @@ class SampleRuntime implements SampleHarnessHost {
         ..terminalCapabilityLoaded = true
         ..terminalCapabilityAvailable = true
         ..terminalNoTakeoverAvailable = true
-        ..projectFolderAvailable = true;
+        ..projectFolderAvailable = true
+        ..messageOutcomeAvailable = true;
     }
     final seeds = sampleSeeds(now);
     for (final seed in seeds) {
@@ -232,7 +233,15 @@ class SampleRuntime implements SampleHarnessHost {
     if (machine == null) return;
     final ref = (machineId: harness.machineId, agentId: harness.agentId);
     if (ask == null) {
-      machine.blockedAgents.remove(harness.agentId);
+      final closed = machine.blockedAgents.remove(harness.agentId);
+      // As the daemon says it, for the line of a message refused under it to go.
+      if (closed != null) {
+        _connectionFor(harness.machineId).tell({
+          'type': 'commander_question_close',
+          'agentId': harness.agentId,
+          'payload': {'requestId': closed.requestId},
+        });
+      }
       notifier.agentNotices.unread.clear(ref, kind: NoticeKind.question);
     } else {
       machine.blockedAgents[harness.agentId] = PendingQuestion(
@@ -272,6 +281,14 @@ class SampleRuntime implements SampleHarnessHost {
   @override
   List<SampleStep> replyTo(SampleHarness harness, String text) =>
       sampleReply(harness, text);
+
+  /// The daemon's words for a message sent while its permission question is up
+  /// (cli/src/lib/messageHolds.ts `messageHoldText`, `permission_open`): every sample question
+  /// is one, as `SampleAsk.announced` says.
+  static String _permissionOpenText(SampleHarness harness) =>
+      '${harness.engine == 'codex' ? 'Codex' : 'Claude Code'} is asking for '
+      'permission. Answer it first, in the app or in its terminal, then send '
+      'the message again.';
 
   bool _watching(({String machineId, String agentId}) ref) {
     final pane = notifier.focusedPane;
@@ -332,7 +349,11 @@ class SampleRuntime implements SampleHarnessHost {
           'protocolVersion': TerminalSession.protocolVersion,
           'backend': 'tmux',
           'available': true,
-          'features': {'noTakeover': true, 'projectFolder': true},
+          'features': {
+            'noTakeover': true,
+            'projectFolder': true,
+            'messageOutcome': true,
+          },
         };
       case 'engines_probe':
         final asked = payload['engines'];
@@ -620,9 +641,35 @@ class SampleRuntime implements SampleHarnessHost {
       case 'message':
         final agentId = payload['agentId'];
         final content = payload['content'];
-        if (agentId is String && content is String) {
-          harnessOf(machineId, agentId)?.submit(content);
-        }
+        final harness = agentId is String
+            ? harnessOf(machineId, agentId)
+            : null;
+        if (harness == null || content is! String) break;
+        final asking = harness.asking;
+        if (!asking) harness.submit(content);
+        // What became of it, as the daemon tells it (cli/src/core/input.ts `told`): `sent`, or
+        // `refused` under its permission question, which is not typed into, and is named so that
+        // the line goes once it is answered (cli/src/lib/sessionInput.ts, `held`).
+        _connectionFor(machineId).tell({
+          'type': 'message_outcome',
+          'agentId': agentId,
+          'dbSessionId': harness.agent['sessionId'],
+          'payload': {
+            'messageId': payload['messageId'],
+            if (!asking)
+              'state': 'sent'
+            else ...{
+              'state': 'refused',
+              'message': _permissionOpenText(harness),
+              'question': {
+                'id': ?notifier
+                    .stateOf(machineId)
+                    ?.blockedAgents[agentId]
+                    ?.requestId,
+              },
+            },
+          },
+        });
     }
     return true;
   }
