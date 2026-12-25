@@ -2046,6 +2046,50 @@ describe('a message with pictures going into its agent (#6162)', () => {
     expect(await write([first], 'Compare them')).toMatchObject({ state: 'failed', pictures: { end: 'stopped', left: true } })
   })
 
+  describe('its engine\'s readers take nearly a second each once the words are in', () => {
+    /** [looks]: how many looks before Enter they are slow for. [enterAge]: how old the last look was as Enter went in. */
+    const slowReaders = (engine: PictureEngine, looks: number) => {
+      const slow = async <T,>(read: Promise<T>): Promise<T> => { if (pasted && seen <= looks) await new Promise((settle) => { setTimeout(settle, 950) }); return read }
+      const it = writer(engine, { readScreen: (session, capture) => slow(readInlineScreen(session, capture)),
+        submission: { ...inlineSubmission, read: (session, capture, prompt) => slow(inlineSubmission.read(session, capture, prompt)) } })
+      const { agent } = it, look = agent.look.bind(agent), key = agent.key.bind(agent), onLook = { at: 0, does: (): void => {} }
+      let pasted = false, seen = 0, enterAge = -1
+      agent.whilePasting = () => { pasted = true }
+      agent.look = () => { if (pasted) { seen++; onLook.at = performance.now(); onLook.does() } return look() }
+      agent.key = (name) => { if (name === 'Enter') enterAge = performance.now() - onLook.at; return key(name) }
+      return { ...it, onLook, seen: () => seen, enterAge: () => enterAge }
+    }
+
+    it('a permission opens behind the look: it never gets the Enter', async () => {
+      const { agent, write, onLook } = slowReaders('codex', Infinity)
+      onLook.does = () => { setTimeout(() => { agent.asks = true }, 200) }
+      expect(await write([first], 'Compare them')).toEqual(terminalEnterWithheld('permission_open'))
+      expect(agent.did.at(-1)).toBe('paste Compare them')
+    })
+
+    it('for one look: looked at again, and Enter goes in on a fresh one', async () => {
+      const { write, seen, enterAge } = slowReaders('claude', 1)
+      expect(await write([first], 'Compare them')).toBe(ok)
+      expect(seen()).toBe(2)
+      expect(enterAge()).toBeLessThan(1_000)
+    })
+
+    it('for good: held after 3 seconds, as with a screen that can\'t be read', async () => {
+      const { agent, write } = slowReaders('claude', Infinity), began = performance.now()
+      expect(await write([first], 'Compare them')).toEqual(terminalEnterWithheld('screen_unreadable'))
+      expect(performance.now() - began).toBeLessThan(6_000)
+      expect(agent.did.at(-1)).toBe('paste Compare them')
+    })
+
+    it('a message without pictures is looked at and entered as ever', async () => {
+      const { agent, run } = stand('claude', { readScreen: async (session, capture) => { await new Promise((settle) => { setTimeout(settle, 1_900) }); return readInlineScreen(session, capture) } })
+      const written = messageWriter(run.deps)('a1', 'Compare them')
+      await pass(5_000)
+      expect(await written).toBe(ok)
+      expect(agent.log).toEqual(['look', 'paste Compare them', 'look', 'Enter'])
+    })
+  })
+
   /** The pane's lease holds each of the first [times] Enters up for 2 s, and [meanwhile] happens in the first second. */
   const heldUp = (agent: PictureAgent, times: number, meanwhile = (): void => {}) => {
     const { keyTerminalAction } = agent.terminal
