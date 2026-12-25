@@ -50,6 +50,9 @@ const PICKED = /^ +❯ \S/
 /** Drawn over the last row above the box, in its middle, while its view is scrolled up (`Jump to bottom (ctrl+end) ↓`). */
 const SCROLLED = / (?:Jump to bottom|\d+ new messages?) \([^)]+\) ↓(?: |$)/
 
+/** What it says once a Stop, or its key, ended a turn or its sub-agents: at the edge, or under the last row there. */
+const STOPPED = /^(?:(?: {2}⎿ {2}|∷ )Interrupted\b|∷ Background agents stopped|● Declined to answer Claude's questions)/u
+
 /** Under a dialog drawn over words in the box, which keeps them. */
 const OVER_WORDS = /\bctrl\+s to stash\b/
 /** The columns ` · es` takes, the least of the hint that shows: with that much room left after it, a footer is whole. */
@@ -57,11 +60,11 @@ const HINT_ROOM = 5
 
 /**
  * Claude Code's own turn as a Stop reads it (ScreenReading.turn, #6216): its spinner is the last row at the edge over its box,
- * or its footer has the hint, which words in the box, vim's insert mode or sub-agents may take from it. Its view scrolled up
- * shows the hint alone, and a list may cover the spinner: null then, without it. Over is said only where the last row at the
- * edge is known for something else and the footer is whole; `gone` where a sign of it seen before would show still, but for a
- * footer with no room or that view. Not by [activity], which misses a name with a path in it and a row that wraps. None where
- * neither is so, or its box isn't found, a dialog in its place.
+ * or its footer has the hint, which words in the box, vim's insert mode or sub-agents may take from it. An answer has no
+ * spinner once its first paragraph is out, its view scrolled up shows the hint alone, and a list may cover the spinner: null
+ * then, without the hint. Over is said only where the hint would show, or by the row that ends a turn; `gone` where a sign of
+ * it seen before would show still, but for a footer with no room or that view. Not by [activity], which misses a name with a
+ * path in it and a row that wraps. None at a wait it doesn't know, or where its box isn't found, a dialog in its place.
  */
 export function ownTurn(capture: string): ScreenReading['turn'] {
   const { lines, raw } = screenLines(capture)
@@ -82,15 +85,19 @@ export function ownTurn(capture: string): ScreenReading['turn'] {
   const spins = SPINNER.test(said) || STILL_SPINNER.test(raw[last] ?? ''), agents = spins && AGENTS.test(said)
   if (footer?.trim().split(' · ').some((part) => INTERRUPT.test(part))
     || (spins && !agents && (whole.join('').includes('…') || (!DONE.test(said) && WORKING.test(said))))) return { drawn: true, ...(list && { list }) }
-  const unknown = last < 0 || (spins && !DONE.test(said)) || OVER_WORDS.test(near) || !footer
+  const waits = spins && !DONE.test(said)
   const room = !!footer && !footer.endsWith('…') && footer.length + HINT_ROOM <= lines[bottom]!.length - 2
+  // Where a turn at work would have the hint.
+  const hinted = room && !box.typed && !footer.includes('↓ to manage')
   if (list || SCROLLED.test(near)) {
-    const gone = !list && !unknown && room && !box.typed && !footer!.includes('↓ to manage')
+    const gone = !list && last >= 0 && !waits && hinted
     return { drawn: null, ...(list && { list }), ...(gone && { gone }) }
   }
   const empty = !box.typed && { empty: true as const }
   if (agents) return { drawn: false, agents, ...empty }
-  if (unknown) return undefined
+  if (waits || OVER_WORDS.test(near)) return undefined
+  const ended = DONE.test(said) || over.slice(last).some((line) => STOPPED.test(line))
+  if (last < 0 || !footer || !(hinted || ended)) return { drawn: null }
   return room ? { drawn: false, ...empty } : { gone: true }
 }
 

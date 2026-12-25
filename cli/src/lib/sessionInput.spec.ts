@@ -4001,6 +4001,31 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(t.onError).not.toHaveBeenCalled()
     })
 
+    // An answer streaming: no spinner, and no hint in the footer. The record alone says that a turn runs.
+    it.each([
+      ['words in the box', ['stop-stream-draft', 'stop-stream-draft-ended']],
+      ['Vim\'s insert mode', ['stop-stream-vim-insert', 'stop-stream-vim-normal', 'stop-stream-vim-ended']],
+    ])('ends an answer of Claude Code that streams with %s', async (_what, screens) => {
+      const t = stopping('claude', claude(screens[0]!), (pane) => { pane.screen = claude(screens[t.keys.length]!) })
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual(screens.slice(1).map(() => 'Escape'))
+      expect(t.ended).toHaveBeenCalledExactlyOnceWith({ read: true })
+      expect(t.onError).not.toHaveBeenCalled()
+      const idle = stopping('claude', claude(screens[0]!))
+      expect(await idle.stop()).toBe(true)
+      expect(idle.keys).toEqual([])
+    })
+
+    it('never tells an answer of Claude Code that still streams as ended', async () => {
+      const t = stopping('claude', claude('stop-draft'), (pane) => { pane.screen = claude('stop-stream-draft') })
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(false)
+      expect(t.keys).toEqual(['Escape'])
+      expect(t.ended).not.toHaveBeenCalled()
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', "Claude Code didn't stop. Stop it in its terminal.")
+    })
+
     // Its first Esc answers the server, and the turn goes on.
     it('presses Esc again on Claude Code whose first one closed an MCP server\'s form', async () => {
       const t = stopping('claude', claude('stop-form'), (pane) => { pane.screen = claude(pane.screen === claude('stop-form') ? 'stop-draft' : 'stop-draft-ended') })
@@ -5518,7 +5543,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       getSession: () => session('claude'), validateRuntime: async () => { await checks.shift(); return true },
       beforeTeamWrite: async () => null, injectTeam: write, inject: write,
       sendKey: async (_id, pressed) => { keys.push(pressed); if (pressed === 'Escape') await key.done; return true },
-      capture: async () => claudeBox('a delivery'), onError, onDelivery }))
+      capture: async () => claudeBox('a delivery', '✻ Brewed for 3s · done 8:41 AM\n\n'), onError, onDelivery }))
     controller.submit('s1', 'a delivery', id)
     if (when === 'as') checked.go()
     await vi.advanceTimersByTimeAsync(1)

@@ -171,7 +171,7 @@ describe('the commands Claude Code\'s footer says still run', () => {
  * the box holds a word.
  */
 describe('Claude Code\'s own turn, as a Stop reads it', () => {
-  const stop = (name: string) => readFileSync(new URL(`./__fixtures__/stop-${name}-2.1.358-80x24.txt`, import.meta.url), 'utf8')
+  const stop = (name: string, size = '80x24') => readFileSync(new URL(`./__fixtures__/stop-${name}-2.1.358-${size}.txt`, import.meta.url), 'utf8')
   const DRAFTED = stop('draft'), spinner = /^[✢✳✶✻✽·] /
   /** [DRAFTED] with its spinner's row drawn as [rows]. */
   const spun = (...rows: string[]) => redrawn(DRAFTED, (lines, at) => { lines.splice(at(spinner), 1, ...rows) })
@@ -191,15 +191,34 @@ describe('Claude Code\'s own turn, as a Stop reads it', () => {
   // Made from the captures. Over is said only on a screen that shows it: no row of its own over the box, a footer whose end is
   // cut, or a wait it doesn't know may each hide a turn at work.
   it.each([
-    ['its steps fill a pane that cuts its footer', redrawn(stop('vim-ended'), (rows, at) => {
+    ['its steps fill a pane that cuts its footer', { drawn: null }, redrawn(stop('vim-ended'), (rows, at) => {
       const box = at(BOX) - 1; rows.splice(0, box, ...Array.from({ length: box }, (_, n) => `  ◻ step ${n}`)); rows[at(FOOTER)] = '  ⏸ manual mode on · 1 shell · ← for ag…' })],
-    ['its steps fill the pane', redrawn(stop('vim-ended'), (rows, at) => { const box = at(BOX) - 1; rows.splice(0, box, ...Array.from({ length: box }, (_, n) => `  ◻ step ${n}`)) })],
-    ['no footer of its own', redrawn(stop('vim-ended'), (rows, at) => { rows[at(FOOTER)] = '  -- INSERT -- ⏸ manual mode on' })],
-    ['a workflow is waited for', redrawn(stop('subagents'), (rows, at) => { rows[at(/^✻ Waiting/)] = '✻ Waiting for 1 dynamic workflow to finish' })],
-    ['its background tasks are', redrawn(stop('subagents'), (rows, at) => { rows[at(/^✻ Waiting/)] = '✻ Waiting for 2 background tasks to finish' })],
-    ['a dialog is open over words in the box', readFileSync(new URL('./__fixtures__/draft-permission-2.1.358-80x24.txt', import.meta.url), 'utf8')],
-  ])('is not told where %s', (_what, capture) => {
-    expect(screen.inspect(capture).turn).toBeUndefined()
+    ['its steps fill the pane', { drawn: null }, redrawn(stop('vim-ended'), (rows, at) => { const box = at(BOX) - 1; rows.splice(0, box, ...Array.from({ length: box }, (_, n) => `  ◻ step ${n}`)) })],
+    ['no footer of its own', { drawn: null }, redrawn(stop('vim-ended'), (rows, at) => { rows[at(FOOTER)] = '  -- INSERT -- ⏸ manual mode on' })],
+    ['a workflow is waited for', undefined, redrawn(stop('subagents'), (rows, at) => { rows[at(/^✻ Waiting/)] = '✻ Waiting for 1 dynamic workflow to finish' })],
+    ['its background tasks are', undefined, redrawn(stop('subagents'), (rows, at) => { rows[at(/^✻ Waiting/)] = '✻ Waiting for 2 background tasks to finish' })],
+    ['a dialog is open over words in the box', undefined, readFileSync(new URL('./__fixtures__/draft-permission-2.1.358-80x24.txt', import.meta.url), 'utf8')],
+  ])('is not told where %s', (_what, turn, capture) => {
+    expect(screen.inspect(capture).turn).toEqual(turn)
+  })
+
+  // An answer with its first paragraph out has no spinner, and words in the box or insert mode take the hint from the footer.
+  it.each([
+    ['words in the box', stop('stream-draft')],
+    ['words in the box of a narrow pane', stop('stream-draft', '42x24')],
+    ['Vim\'s insert mode', stop('stream-vim-insert')],
+    // Made from the captures.
+    ['words in the box, its first row out of the pane', redrawn(stop('stream-draft'), (rows, at) => { rows.splice(0, at(/^● word1/) + 1) })],
+    ['a footer that is cut', redrawn(stop('stream-vim-insert'), (rows, at) => { rows[at(/INSERT/)] = '  ⏸ manual mode on · 1 shell · ← for ag…' })],
+    ['sub-agents to manage', redrawn(stop('stream-vim-normal'), (rows, at) => { rows[at(FOOTER)] = '  ⏸ manual mode on · ↓ to manage' })],
+  ])('can\'t be told while an answer streams, with %s', (_what, capture) => {
+    expect(screen.inspect(capture).turn).toEqual({ drawn: null })
+  })
+
+  it('is told of the same answer by the hint, and over by the row a Stop leaves', () => {
+    expect(screen.inspect(stop('stream-vim-normal')).turn).toEqual({ drawn: true })
+    expect(screen.inspect(stop('stream-draft-ended')).turn).toEqual({ drawn: false })
+    expect(screen.inspect(stop('stream-vim-ended')).turn).toEqual({ drawn: false, empty: true })
   })
 
   // The rest of the reading, which holds the next message, is as before.
@@ -275,10 +294,10 @@ describe('Claude Code\'s own turn, as a Stop reads it', () => {
   })
 
   it.each([
-    ['an answer after an earlier row that reads as a spinner', spun('✻ Thinking…', '', '● Done.')],
-    ['a finished turn', spun('✻ Brewed for 1m 9s · done 8:41 AM · 1 shell', '  still running')],
-  ])('not drawn with a draft in the box: %s', (_what, capture) => {
-    expect(screen.inspect(capture).turn).toEqual({ drawn: false })
+    ['an answer after an earlier row that reads as a spinner', null, spun('✻ Thinking…', '', '● Done.')],
+    ['a finished turn', false, spun('✻ Brewed for 1m 9s · done 8:41 AM · 1 shell', '  still running')],
+  ])('not drawn with a draft in the box: %s', (_what, drawn, capture) => {
+    expect(screen.inspect(capture).turn).toEqual({ drawn })
   })
 
   // The view scrolled up shows no spinner, and words, vim's insert mode or sub-agents may take the hint from the footer.
@@ -290,9 +309,9 @@ describe('Claude Code\'s own turn, as a Stop reads it', () => {
   it('is told by its spinner in reduced motion, and by no answer that reads the same', () => {
     expect(screen.inspect(stop('reduced-motion')).turn).toEqual({ drawn: true })
     const as = (row: string) => screen.inspect(redrawn(stop('reduced-motion'), (rows, at) => { rows[at(/^● Working…/)] = row })).turn
-    expect(as('\u001b[38;5;231m\u001b[49m●\u001b[39m Working… (3s · ↓ 5 tokens)')).toEqual({ drawn: false })
-    expect(as('\u001b[38;5;231m\u001b[49m●\u001b[39m \u001b[38;5;153mWorking… (3s)\u001b[39m')).toEqual({ drawn: false })
-    expect(as('\u001b[38;5;231m\u001b[49m●\u001b[39m Waiting for 1 background agent to finish')).toEqual({ drawn: false })
+    expect(as('\u001b[38;5;231m\u001b[49m●\u001b[39m Working… (3s · ↓ 5 tokens)')).toEqual({ drawn: null })
+    expect(as('\u001b[38;5;231m\u001b[49m●\u001b[39m \u001b[38;5;153mWorking… (3s)\u001b[39m')).toEqual({ drawn: null })
+    expect(as('\u001b[38;5;231m\u001b[49m●\u001b[39m Waiting for 1 background agent to finish')).toEqual({ drawn: null })
   })
 
   it('says nothing where its box is not on the screen, under a permission say', () => {

@@ -551,6 +551,8 @@ folder's name is written over, with one of the same length. Each turn waits on a
 | stop-form | an MCP server's form open in a turn. Esc closes it and the turn goes on; the next Esc ends the turn |
 | stop-subagents-command | a sub-agent at work and a command in the box, the words it can take offered after the cursor in a grey of their own |
 | stop-subagents-draft | the same with words in the box, which Ctrl-C only empties: the sub-agent runs on |
+| stop-stream-draft (42 × 24 too), stop-stream-draft-ended | an answer streaming, its first paragraph out, with words in the box: no spinner and no hint. After one Esc the turn is over, the words whole |
+| stop-stream-vim-insert, stop-stream-vim-normal, stop-stream-vim-ended | the same in Vim's insert mode with an empty box, after one Esc (the hint shows then) and after a second |
 
 ## Claude Code 2.1.358 with a long folder in a choice (#6172)
 

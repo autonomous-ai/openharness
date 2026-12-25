@@ -2011,7 +2011,7 @@ export class SessionInputController {
     // One that only its sub-agents hold open is over, and waited for no more.
     const until = this.now() + STOP_START_MS
     // Where the screen can't tell the turn, the record alone does: open there, one key goes in, which does nothing at idle.
-    const untold = () => state.turnOpen && screen.turn?.drawn === null
+    const untold = () => state.turnOpen && screen.turn?.drawn === null && !screen.messageHold && !screen.question && !screen.dialog
     while (!goesOn(screen) && !untold() && (sending || state.awaitingFingerprint !== null || (state.turnOpen && !screen.turn?.agents)) && this.now() < until) {
       // Answered while the screen was read, it is read once more.
       sending = state.pasting

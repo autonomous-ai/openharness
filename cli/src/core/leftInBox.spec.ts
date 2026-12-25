@@ -15,7 +15,7 @@ import { LeftInBox, MARK_MAX_MS, MAX_STOPS } from './leftInBox.js'
 const ok: TerminalActionResult = { state: 'succeeded', dispatch: 'executed', value: undefined } as never
 const rule = '─'.repeat(60)
 const screens = {
-  claude: (...rows: string[]) => ['● Done.', '', rule, `❯ ${rows[0] ?? ''}`, ...rows.slice(1).map((row) => `  ${row}`), rule, '  ? for shortcuts'].join('\n'),
+  claude: (...rows: string[]) => ['● Done.', '', '✻ Brewed for 3s · done 8:41 AM', '', rule, `❯ ${rows[0] ?? ''}`, ...rows.slice(1).map((row) => `  ${row}`), rule, '  ? for shortcuts'].join('\n'),
   codex: (...rows: string[]) => ['• Done.', '', rule, `\u001b[1m›\u001b[22m ${rows[0] ?? ''}`, ...rows.slice(1).map((row) => `  ${row}`), rule, '  gpt-5.2 default · ~/work'].join('\n'),
   agy: (...rows: string[]) => ['  Done.', '', rule, `> ${rows[0] ?? ''}`, ...rows.slice(1).map((row) => `  ${row}`), rule, ...rows[0] ? [] : ['? for shortcuts      Gemini 4 Neon · high']].join('\n'),
 }
@@ -48,7 +48,7 @@ function agent(engine: 'claude' | 'codex' | 'agy') {
   const drawn = (): string => {
     const screen = screens[engine](...t.box.split('\n'))
     // Between what it said and its box: its Stop reads up from the box, and a row of the conversation ends that read.
-    return t.working ? screen.replace(/^.*Done\.\n\n/, (said) => said + atWorkOf[engine](t.queue)) : screen
+    return t.working ? screen.replace(/^(.*Done\.\n\n)(?:✻ Brewed.*\n\n)?/, (_all, said: string) => said + atWorkOf[engine](t.queue)) : screen
   }
   const deps = {
     readScreen: readInlineScreen, submission: inlineSubmission, resolve: () => t.session,
