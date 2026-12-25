@@ -2834,22 +2834,24 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       message = { ...message, tabId: desk }
     }
     if (directory.on() && !await directory.refresh()) throw new MessageError('directory_unavailable_later')
-    const failed = await failedHere(message)
+    // One over the limits is not looked up: a flood costs this computer its refusals alone.
+    const failed = store.entry(message.id) || overTabLimit(ctx, message) ? [] : await failedHere(message)
     // Before the limits: a hand-over refused until its file is here is tried again, and is not another message.
     fileHere(message)
     // Counted once per message, after the last wait: a hand-over repeated after a lost reply is not another message.
     if (!store.entry(message.id)) {
-      const limited = overTabLimit(ctx, message)
+      const limited = overTabLimit(ctx, message, true)
       if (limited) return failAll(message, 'RATE_LIMITED', limited)
     }
     return acceptHandedOver(message, failed, ctx.from.userId)
   }
 
-  /** Why a message through a shared tab is over the tab's limits on this side, or null, counting it when it is not. */
-  function overTabLimit(ctx: TabContext, message: Message): string | null {
+  /** Why a message through a shared tab is over the tab's limits on this side, or null, then counting it with [count]. */
+  function overTabLimit(ctx: TabContext, message: Message, count = false): string | null {
     const sender = `${ctx.sharedTabId} ${message.from.machineId}/${message.from.agentId}`
     if (!senderTaken.room(sender, LIMITS.perSender, LIMITS.window, now())) return `its sender sent ${LIMITS.perSender} messages in 10 minutes`
     if (!tabTaken.room(ctx.sharedTabId, LIMITS.perTab, LIMITS.window, now())) return `its shared tab carried ${LIMITS.perTab} messages in 10 minutes`
+    if (!count) return null
     senderTaken.take(sender, LIMITS.perSender, LIMITS.window, now())
     tabTaken.take(ctx.sharedTabId, LIMITS.perTab, LIMITS.window, now())
     return null
