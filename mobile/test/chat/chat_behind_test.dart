@@ -1892,6 +1892,25 @@ void main() {
         streamsText: true,
       );
     });
+
+    test('rows whose last is in the words of an older one, in a page that '
+        'begins at the last row told', () async {
+      final talk = _Talk([_asks('go on'), _says('Done.')], size: 3);
+      await talk.chat.open();
+      talk
+        ..hears([_asks('push'), _says('Pushed.'), _asks('go on')])
+        ..chat.fallBehind();
+      final more = [_says('Tested.'), _says('Done.')];
+      talk.misses(more);
+      final comes = Completer<void>();
+      talk.comes = comes.future;
+      final read = talk.readsOwed();
+      await _settle();
+      talk.told(more);
+      comes.complete();
+      await read;
+      expect(talk.held, ['go on', 'Tested.', 'Done.']);
+    });
   });
 
   test(
