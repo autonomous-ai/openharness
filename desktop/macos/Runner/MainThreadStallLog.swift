@@ -296,71 +296,57 @@ final class MainThreadStallLog {
     return String(name)
   }
 
-  /// How a stall's place is told from its frames.
-  private enum Rule {
-    /// Any frame's image or symbol contains one of these.
-    case anyFrame([String])
-    /// The leaf frame is one of these calls; a trailing `*` takes any call it begins.
-    case leafCall([String])
-    /// A frame waits in one of these calls under a FlutterMacOS frame.
-    case waitUnderFlutter([String])
-    /// A frame is in the app's own executable.
-    case ownImage
-    /// A frame is in App.framework: the app's Dart.
-    case dart
-  }
+  // The places are shared with the count (#6256): change their names only together with it.
 
-  /// The first rule that holds names the place; none, `other`. The names are shared with the count (#6256,
-  /// Builder09's design): change them only together with it.
-  private static let placeRules: [(place: String, rule: Rule)] = [
-    ("clipboard", .anyFrame(["NSPasteboard", "Pasteboard", "PBOX"])),
-    ("webview", .anyFrame(["WebKit", "WKWebView"])),
-    (
-      "text_layout",
-      .anyFrame([
-        "CoreText", "CTLine", "CTFont", "CTFramesetter", "TextKit", "NSLayoutManager", "TextLayout", "ParagraphLayout",
-      ])
-    ),
-    ("process_start", .leafCall(["posix_spawn", "fork", "execve", "vfork"])),
-    ("file_sync", .leafCall(["fsync", "fcntl"])),
+  /// A place told by any system frame's image or symbol, wherever in the stack.
+  private static let placesByMark = [
+    ("clipboard", ["Pasteboard", "PBOX"]),
+    ("webview", ["WebKit", "WKWebView"]),
+    ("text_layout", ["CoreText", "NSLayoutManager", "TextLayout", "ParagraphLayout"]),
+  ]
+  /// A place told by the innermost call. A trailing `*` here and below takes any call it begins.
+  private static let placesByCall = [
+    ("process_start", ["posix_spawn", "fork", "execve", "vfork"]),
+    ("file_sync", ["fsync", "fcntl"]),
     (
       "file_io",
-      .leafCall([
+      [
         "open", "openat", "read", "pread", "write", "pwrite", "stat", "lstat", "fstat", "getattrlist",
         "getdirentries", "close", "unlink", "rename", "mkdir",
-      ])
+      ]
     ),
-    ("socket_wait", .leafCall(["recv*", "send*", "connect", "accept", "select", "poll"])),
-    (
-      "raster_wait",
-      .waitUnderFlutter([
-        "semaphore_wait", "dispatch_semaphore_wait", "pthread_cond_wait", "dispatch_sync_f", "dispatch_sync_wait",
-      ])
-    ),
-    ("swift_handler", .ownImage),
-    ("dart", .dart),
+    ("socket_wait", ["recv*", "send*", "connect", "accept", "select", "poll"]),
+  ]
+  /// The calls Flutter waits for its raster thread in: locks, and its own run loop while a window resizes.
+  private static let rasterWaits = [
+    "semaphore_wait", "semaphore_timedwait", "psynch_cvwait", "dispatch_sync_f", "dispatch_sync_wait", "CFRunLoopRun*",
   ]
 
+  /// The place [frames], innermost first, were held in.
   static func place(of frames: [Frame]) -> String {
-    for (place, rule) in placeRules where holds(rule, frames) { return place }
-    return "other"
+    // Outward of the app's entry is only how the process started, the app's own `main` included.
+    let frames = frames.prefix { $0.call != "NSApplicationMain" && $0.call != "main" }
+    for (place, marks) in placesByMark
+    where frames.contains(where: { frame in frame.owner == .system && marks.contains { frame.text.contains($0) } }) {
+      return place
+    }
+    for (place, calls) in placesByCall where frames.first.map({ isOne($0, of: calls) }) == true { return place }
+    // Our own code nearest to where main was held names the rest.
+    guard let nearest = frames.firstIndex(where: { $0.owner != .system }) else { return "other" }
+    if frames[nearest].owner == .flutter && frames[..<nearest].contains(where: { isOne($0, of: rasterWaits) }) {
+      // Called straight from Dart, a wait in Flutter's image is the Dart runtime's: a garbage collection's helpers.
+      let caller = frames[nearest...].first { $0.owner != .flutter }
+      return caller?.owner == .dart ? "dart" : "raster_wait"
+    }
+    switch frames.first(where: { $0.owner == .app || $0.owner == .dart })?.owner {
+    case .app: return "swift_handler"
+    case .dart: return "dart"
+    default: return "other"
+    }
   }
 
-  private static func holds(_ rule: Rule, _ frames: [Frame]) -> Bool {
-    switch rule {
-    case .anyFrame(let marks):
-      return frames.contains { frame in marks.contains { frame.text.contains($0) } }
-    case .leafCall(let calls):
-      guard let leaf = frames.first?.call, !leaf.isEmpty else { return false }
-      return calls.contains { $0.hasSuffix("*") ? leaf.hasPrefix($0.dropLast()) : leaf == $0 }
-    case .waitUnderFlutter(let waits):
-      guard let wait = frames.firstIndex(where: { waits.contains($0.call) }) else { return false }
-      return frames[(wait + 1)...].contains { $0.owner == .flutter }
-    case .ownImage:
-      return frames.contains { $0.owner == .app }
-    case .dart:
-      return frames.contains { $0.owner == .dart }
-    }
+  private static func isOne(_ frame: Frame, of calls: [String]) -> Bool {
+    calls.contains { $0.hasSuffix("*") ? frame.call.hasPrefix($0.dropLast()) : frame.call == $0 }
   }
 
   /// Writes [message] as an app log line if the window has room, after the count of the stalls it had no room for.
