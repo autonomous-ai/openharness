@@ -174,7 +174,8 @@ describe("harness.log's line for a removal", () => {
   })
 
   it.each([
-    'FIG=plum', 'FIG=plum tool', '/srv/fig=plum/tool pear', 'https://h.invalid/plum pear', 'h.invalid?plum pear', '"plum pear', '"C:\\pear\nplum.exe" pear', '"C:\\pear\u2028plum.exe" pear', 'pear\u001bplum pear',
+    'FIG=plum', 'FIG=plum tool', '/srv/fig=plum/tool pear', 'https://h.invalid/plum pear', 'h.invalid?plum pear', '"FIG=plum pear" tool', '"fig:plum pear" tool', '"h.invalid?plum pear" tool',
+    '"plum pear', '"C:\\pear\nplum.exe" pear', '"C:\\pear\u2028plum.exe" pear', 'pear\u001bplum pear',
   ])('leaves out a program that is no plain name (%#)', (command) => {
     for (const platform of ['darwin', 'linux', 'win32'] as const) expect(said(platform, command)).toBe('unknown')
   })
@@ -308,10 +309,12 @@ describe('the removals kept apart from harness.log', () => {
 
   it('says no more of one from before whose command line had several lines', () => {
     const kept = join(env.ADAPTER_DATA_DIR, REMOVALS_FILE)
-    writeFileSync(kept, `pear) · above=2 (-zsh)\n${EARLIER} · pid=4 (node cli.js logout) · parent=3 (tool --fig\nplum\n\npear) · above=2 (-zsh)\n${EARLIER}\n`)
+    writeFileSync(kept, `pear) · above=2 (-zsh)\n${EARLIER} · pid=4 (node cli.js logout) · parent=3 (tool --fig\nplum\n\npear) · above=2 (-zsh)\n${EARLIER} · pid=4 (node cli.js logout) · parent=unknown\n`)
     removeSignIn('logout', 'terminal', () => [])
     const lines = readFileSync(kept, 'utf8').trimEnd().split('\n')
-    expect(lines).toEqual([`${EARLIER} · pid=4 (node cli.js) · parent=3 (tool`, EARLIER, expect.stringMatching(/ · parent=unknown$/)])
+    expect(lines).toEqual([
+      `${EARLIER} · pid=4 (node cli.js) · parent=3 (tool`, `${EARLIER} · pid=4 (node cli.js) · parent=unknown`, expect.stringMatching(/ · parent=unknown$/),
+    ])
   })
 
   it('the save goes through a temporary file renamed onto the target', () => {
