@@ -2800,6 +2800,7 @@ class TerminalSession extends ChangeNotifier {
     _disposed = true;
     _generation++;
     _cancelTimers();
+    _abortActiveUpload();
     outputTicks.dispose();
     super.dispose();
   }
