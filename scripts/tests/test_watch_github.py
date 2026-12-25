@@ -48,6 +48,14 @@ def ok(items, etag='"e1"', date="Thu, 10 Dec 2026 10:00:00 GMT"):
     return {"status": 200, "etag": etag, "date": date, "body": json.dumps(items)}
 
 
+TAB = "8d84c1ae4efd6836b37710a2"
+
+
+def comment(updated, who="Builder03", role="builder", tab=TAB, association="MEMBER"):
+    marker = f"<!-- harness-agent:{who} role:{role}" + (f" tab:{tab}" if tab else "") + " -->"
+    return {"updated_at": updated, "author_association": association, "body": f"**{who}** ({role})\n{marker}\nP3 3/5"}
+
+
 class WatchGithubTests(unittest.TestCase):
     def watch(self, answers, *args):
         """Runs the watcher with [args] against a fake gh giving [answers]; returns its run and gh's calls."""
@@ -149,6 +157,57 @@ class WatchGithubTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertTrue(done.stdout.startswith("#2\tissue\t"), done.stdout)
         self.assertNotIn("#1\t", done.stdout)
+
+    def quiet_watch(self, first_item, first_comments, *rest):
+        """--quiet-tab with [first_item] changed and its comments [first_comments], then item #99 changed by the PM,
+        which always wakes; [rest] are answers between them."""
+        pm_item = item(99, "2026-12-10T10:09:00Z", ["tab:x"])
+        return self.watch(
+            [ok([first_item]), ok(first_comments), *rest, ok([pm_item]), ok([comment("2026-12-10T10:09:00Z", "PM",
+                                                                                    "pm", None, "COLLABORATOR")])],
+            "--since", "2026-12-10T10:00:00Z", "--quiet-tab", TAB[:6], "tab:x")
+
+    def test_quiet_tab_a_change_that_is_only_its_own_signed_comments_wakes_no_one(self):
+        done, calls = self.quiet_watch(item(1, "2026-12-10T10:01:00Z", ["tab:x"]),
+                                       [comment("2026-12-10T10:00:30Z", "Builder03"),
+                                        comment("2026-12-10T10:01:00Z", "ken-leader01", "leader")])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(done.stdout.startswith("#99\t"), done.stdout)
+        self.assertNotIn("#1\t", done.stdout)
+        self.assertIn("repos/{owner}/{repo}/issues/1/comments", calls[1])
+        self.assertIn("since=2026-12-10T10:00:00Z", calls[1])
+
+    def test_quiet_tab_another_signers_comment_wakes(self):
+        for other in (comment("2026-12-10T10:01:00Z", "PM", "pm", None, "COLLABORATOR"),
+                      comment("2026-12-10T10:01:00Z", "Leader02", "leader", "4b1b00aa"),
+                      comment("2026-12-10T10:01:00Z", association="NONE"),
+                      {"updated_at": "2026-12-10T10:01:00Z", "author_association": "MEMBER", "body": "no marker"}):
+            done, _ = self.quiet_watch(item(1, "2026-12-10T10:01:00Z", ["tab:x"]),
+                                       [comment("2026-12-10T10:00:30Z"), other])
+            self.assertTrue(done.stdout.startswith("#1\t"), (other, done.stdout))
+
+    def test_quiet_tab_a_change_after_its_last_own_comment_wakes(self):
+        done, _ = self.quiet_watch(item(1, "2026-12-10T10:03:00Z", ["tab:x"]), [comment("2026-12-10T10:01:00Z")])
+        self.assertTrue(done.stdout.startswith("#1\t"), done.stdout)
+
+    def test_quiet_tab_an_item_closed_or_merged_since_wakes(self):
+        closed = item(1, "2026-12-10T10:01:00Z", ["tab:x"], pr=True)
+        closed["closed_at"] = "2026-12-10T10:00:50Z"
+        done, calls = self.quiet_watch(closed, [comment("2026-12-10T10:01:00Z")])
+        self.assertTrue(done.stdout.startswith("#1\tpr\t"), done.stdout)
+        self.assertEqual(len(calls), 1)  # a close needs no look at its comments
+
+    def test_quiet_tab_a_change_with_no_comment_wakes(self):
+        done, _ = self.quiet_watch(item(1, "2026-12-10T10:01:00Z", ["tab:x"]), [])
+        self.assertTrue(done.stdout.startswith("#1\t"), done.stdout)
+
+    def test_quiet_tab_a_failed_ask_for_comments_wakes(self):
+        done, calls = self.watch(
+            [ok([item(1, "2026-12-10T10:01:00Z", ["tab:x"])]), {"fail": "timeout"}],
+            "--quiet-tab", TAB, "tab:x")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(done.stdout.startswith("#1\t"), done.stdout)
+        self.assertEqual(len(calls), 2)
 
     def test_an_answer_that_is_not_json_counts_as_a_failure(self):
         done, calls = self.watch([{"status": 200, "body": "<html>unicorn</html>"}], "a")

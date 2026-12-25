@@ -12,14 +12,20 @@ Prints, on a change, then exits 0:
   since\t<UTC time>                                              where to start again from with --since: each label's
                                                                  last answer by GitHub's clock, less 5 seconds, the
                                                                  earliest of them, so nothing is missed
-An item with a --skip label wakes no one. Three failed asks in a row (network, sign-in, rate limit, an answer that is
-not JSON) or no gh: names it on stderr and exits 1. Usage errors: 2.
-Usage: python3 scripts/watch-github.py [--since <UTC, ISO 8601>] [--every <seconds>] [--skip <label>]... <label>...
+An item with a --skip label wakes no one. With --quiet-tab <tab id> (a leader's own tab), neither does an item whose
+change since --since is only comments signed with that tab's hidden marker by a member of the repository: the leader's
+own and its builders' and testers', whose pings already carry what needs it. Anything else on it wakes as before:
+another signer's comment, a change after its last such comment, a close or merge, a failed ask.
+Three failed asks in a row (network, sign-in, rate limit, an answer that is not JSON) or no gh: names it on stderr and
+exits 1. Usage errors: 2.
+Usage: python3 scripts/watch-github.py [--since <UTC, ISO 8601>] [--every <seconds>] [--skip <label>]...
+                                       [--quiet-tab <tab id>] <label>...
 """
 import argparse
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import json
+import re
 import subprocess
 import sys
 import time
@@ -29,6 +35,9 @@ PER_PAGE = 100
 # GitHub's lists can lag a few seconds behind a write: the next since starts this much before an answer's time, so an
 # item written just before it comes back once more rather than never.
 OVERLAP = timedelta(seconds=5)
+# A comment write and the item's updated_at can differ by a moment.
+SAME_WRITE = timedelta(seconds=2)
+MEMBERS = {"OWNER", "MEMBER", "COLLABORATOR"}
 
 
 def utc(moment):
@@ -43,8 +52,16 @@ def moment(text):
 
 def ask(label, since, etag):
     """GitHub's answer for [label]: (status or None, headers with lower-case names, body, gh's last stderr line)."""
-    args = ["gh", "api", "-i", "-X", "GET", "repos/{owner}/{repo}/issues", "-f", f"labels={label}", "-f", "state=all",
-            "-f", f"since={utc(since)}", "-f", "sort=updated", "-f", "direction=asc", "-f", f"per_page={PER_PAGE}"]
+    return get("repos/{owner}/{repo}/issues", [f"labels={label}", "state=all", f"since={utc(since)}", "sort=updated",
+                                               "direction=asc", f"per_page={PER_PAGE}"], etag)
+
+
+def get(path, fields, etag=None):
+    """GitHub's answer for GET [path] with [fields]: (status or None, headers with lower-case names, body, gh's last
+    stderr line)."""
+    args = ["gh", "api", "-i", "-X", "GET", path]
+    for field in fields:
+        args += ["-f", field]
     if etag:
         args += ["-H", f"If-None-Match: {etag}"]
     # UTF-8 whatever the system's code page: issue text carries any language (Windows reads cp1252 by default).
@@ -62,7 +79,28 @@ def ask(label, since, etag):
     return status, headers, body, said[-1] if said else "no answer"
 
 
-def watch(labels, start, every, skip):
+def own_comments_only(found, since, marker):
+    """Whether all that changed [found] since [since] is comments by members carrying [marker]; any doubt is a no."""
+    if found.get("closed_at") and moment(found["closed_at"]) >= since:
+        return False
+    status, _, body, _ = get(f"repos/{{owner}}/{{repo}}/issues/{found['number']}/comments",
+                             [f"since={utc(since)}", f"per_page={PER_PAGE}"])
+    try:
+        comments = json.loads(body) if status == 200 else None
+    except ValueError:
+        return False
+    if not isinstance(comments, list) or not comments or len(comments) >= PER_PAGE:
+        return False
+    if not all(isinstance(said, dict) and said.get("author_association") in MEMBERS
+               and marker.search(said.get("body") or "") for said in comments):
+        return False
+    return moment(found["updated_at"]) <= max(moment(said["updated_at"]) for said in comments) + SAME_WRITE
+
+
+def watch(labels, start, every, skip, quiet_tab=None):
+    # A tab's hidden marker carries its whole id; --quiet-tab may give its first characters, as the tab's label does.
+    marker = quiet_tab and re.compile(
+        r"<!--\s*harness-agent:\S+\s+role:\S+\s+tab:" + re.escape(quiet_tab) + r"\w*\s*-->")
     since = {label: start for label in labels}  # each label's own since: a full page moves it on
     answered = {}  # each label's last answer, by GitHub's clock, less the overlap
     etags = {}
@@ -98,7 +136,7 @@ def watch(labels, start, every, skip):
                 cut.append(since[label])
             for found in items:
                 names = [name["name"] for name in found.get("labels", [])]
-                if skip.intersection(names):
+                if skip.intersection(names) or (marker and own_comments_only(found, since[label], marker)):
                     continue
                 kind = "pr" if found.get("pull_request") else "issue"
                 changed[found["number"]] = f"#{found['number']}\t{kind}\t{found['updated_at']}\t{','.join(names)}"
@@ -115,6 +153,7 @@ def main():
     parser.add_argument("--since", default=utc(datetime.now(timezone.utc)))
     parser.add_argument("--every", type=float, default=300)
     parser.add_argument("--skip", action="append", default=[], help="an item with this label wakes no one")
+    parser.add_argument("--quiet-tab", help="an item changed only by comments signed with this tab wakes no one")
     parser.add_argument("labels", nargs="+")
     options = parser.parse_args()
     try:
@@ -122,7 +161,7 @@ def main():
     except ValueError:
         parser.error(f"--since {options.since}: not an ISO 8601 time, such as 2026-12-10T09:00:00Z")
     try:
-        return watch(options.labels, start, options.every, set(options.skip))
+        return watch(options.labels, start, options.every, set(options.skip), options.quiet_tab)
     except FileNotFoundError:
         print("watch-github: gh is not installed", file=sys.stderr)
         return 1
