@@ -179,12 +179,15 @@ class BoxAttachments {
     press?.there.complete(there);
   }
 
-  /// [gone] are no longer to be shown, nor in the agent's prompt.
+  /// [gone] are no longer to be shown, nor in the agent's prompt. A press on Send that waits is taken back, as its words
+  /// were to go with them: what goes with its own message leaves only after that press is over.
   void leave(Iterable<BoxAttachment> gone) {
     if (gone.contains(_takenOff)) _takenOff = null;
     final before = _items.length;
     gone.toList().forEach(_items.remove);
-    if (_items.length != before) _changed();
+    if (_items.length == before) return;
+    _endPress(false);
+    _changed();
   }
 
   /// [line] is somebody else's message to the agent. With a picture's mark in it, or the name of a file from here, it took
