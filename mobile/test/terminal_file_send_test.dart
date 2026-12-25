@@ -177,16 +177,22 @@ void main() {
       showing = false;
       return _File('notes.md', content: Uint8List.fromList([1]));
     };
+    var takes = 0;
 
     await sendFileToTerminal(
       session: session,
       stillShowing: () => showing,
       report: reports.add,
-      onTerminal: (paste) => paste(session),
+      onTerminal: (paste) {
+        takes++;
+        return paste(session);
+      },
     );
 
     expect(reports, [fileSendChangedMessage]);
     expect(sent, isEmpty);
+    // A watching chat's take of its terminal, for nothing.
+    expect(takes, 0, reason: 'the terminal was asked for');
   });
 
   test('a stream taken over while the picker was open gets nothing', () async {
