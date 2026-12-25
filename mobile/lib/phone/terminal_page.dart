@@ -5510,25 +5510,18 @@ class _TerminalPageState extends State<TerminalPage>
     try {
       // A chat that only watches its terminal has its computer end the turn, and takes nothing from whoever works there
       // (#6210).
-      if (widget.notifier.chatWatches(widget.machineId, widget.agentId)) {
-        final session = widget.notifier
-            .paneOfAgent(widget.machineId, widget.agentId)
-            ?.session;
-        if (session == null || !await session.cancelTurn()) {
-          if (mounted) _flash('✗ not sent', error: true);
-          return;
-        }
-        _interruptedAt = widget.notifier.syncClock();
-        return;
-      }
-      final session = await _sessionForInput(why: 'interrupt');
+      final watches = widget.notifier.chatWatches(
+        widget.machineId,
+        widget.agentId,
+      );
+      final session = await _sessionForInput(why: 'interrupt', keys: !watches);
       if (!mounted) return;
-      if (session == null) {
-        _flash('✗ not sent', error: true);
+      if (session == null || watches && !await session.cancelTurn()) {
+        if (mounted) _flash('✗ not sent', error: true);
         return;
       }
       _interruptedAt = widget.notifier.syncClock();
-      session.terminal.keyInput(TerminalKey.escape);
+      if (!watches) session.terminal.keyInput(TerminalKey.escape);
     } finally {
       _interruptWaiting = false;
     }
