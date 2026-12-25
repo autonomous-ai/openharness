@@ -11,6 +11,7 @@ import 'package:harness_mobile/shared/theme/app_space.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/app_type.dart';
 import 'package:harness_mobile/state/box_attachments.dart';
+import 'package:harness_mobile/state/sent_message_words.dart';
 import 'package:harness_mobile/state/sent_messages.dart';
 
 /// Whose message box a composer is, among the [sent] messages.
@@ -138,6 +139,9 @@ class _ChatComposerState extends State<ChatComposer> {
     widget.agent.machineId,
     widget.agent.agentId,
   );
+
+  /// Send was pressed, and waits for a picture or a file on its way.
+  bool get _waits => _sending && _attached.busy;
 
   void _askCommands() {
     final ask = widget.commands;
@@ -425,12 +429,11 @@ class _ChatComposerState extends State<ChatComposer> {
         )
       else
         _RoundButton(
-          tooltip: 'Send',
+          tooltip: _waits ? kWaitingToSend : 'Send',
           icon: LucideIcons.arrowUp,
           filled: canSend ? AppPalette.accent : null,
           foreground: canSend ? Colors.white : AppPalette.textFaint,
-          // Pressed, and waiting for a picture or a file on its way.
-          turns: _sending && _attached.busy,
+          turns: _waits,
           onPressed: canSend ? () => unawaited(_send()) : null,
         ),
     ],

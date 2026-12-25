@@ -238,9 +238,12 @@ class _ChatAttachedState extends State<ChatAttached> {
               ))
                 Padding(
                   padding: const EdgeInsets.only(top: AppSpace.xs),
-                  child: Text(
-                    attachedLeft(what),
-                    style: AppType.caption(color: AppPalette.textSecondary),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      attachedLeft(what),
+                      style: AppType.caption(color: AppPalette.textSecondary),
+                    ),
                   ),
                 ),
           ],
@@ -407,6 +410,8 @@ class _ChatAttachedState extends State<ChatAttached> {
     final onTap = taps ? _tapOn(item) : null;
     return Semantics(
       container: true,
+      // Told as it comes. Of one nobody can say of, the line under the row is.
+      liveRegion: state == AttachedState.notSent,
       // Its arrow is the button of one that was not sent.
       button: onTap != null && state != AttachedState.notSent,
       label: switch (state) {
