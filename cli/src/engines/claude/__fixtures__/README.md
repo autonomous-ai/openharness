@@ -599,6 +599,21 @@ between a mark and what is put in behind it, and none between a draft and the ma
 | `pictures-two-paste-2.1.358-{80x24,40x24}.txt` | two marks, then a paste of 1,247 letters in one line: `[Pasted text #3]`, numbered on from the marks; at 40 columns wrapped inside |
 | `pictures-two-paste-lines-2.1.358-80x24.txt` | two marks, then a paste of 24 lines: `[Pasted text #3 +23 lines]` |
 
+A Bash permission asked while marks stood in the box, then Backspace, press by press. Over #6173's screens these have the row
+`◐ medium · /effort` between `Send or clear your message to answer` and the box, where a blank one stood there, and at 40 columns
+that sentence is cut, `answer …`, not wrapped. Every press that had something to take showed it, a space by the cursor's cell
+alone: the first took the last mark, the next the space before it, and so on, 1 press for one mark, 3 for two, 19 for ten. With
+the last mark gone the dialog stands in the box's place, `❯` on its first row; one Backspace more changed nothing there.
+
+| File | Shows |
+|---|---|
+| `pictures-permission-over-one-2.1.358-{80x24,40x24}.txt` | the permission over one mark |
+| `pictures-permission-over-one-backspace-1-2.1.358-{80x24,40x24}.txt` | after its one press: the dialog |
+| `pictures-permission-over-two-2.1.358-80x24.txt`, `pictures-permission-over-two-backspace-{1,2,3}-2.1.358-80x24.txt` | over two marks, and after each press: one mark and a space, one mark, the dialog |
+| `pictures-permission-over-ten-2.1.358-{80x24,40x24}.txt` | over ten marks |
+| `pictures-permission-over-ten-backspace-{1,2,19}-2.1.358-{80x24,40x24}.txt` | after the first press, the second and the last |
+| `pictures-permission-over-ten-backspace-{5,6}-2.1.358-80x24.txt` | seven marks, the cursor on a row of its own behind the space it wrapped at, then on the first row's end |
+
 The transcript's lines of one message each, as they stood on disk; only the pictures' bytes are cut out, `"data":"<cut>"`. A
 picture's own line, `isMeta`, names the file it was kept in.
 

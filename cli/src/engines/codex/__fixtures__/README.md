@@ -350,6 +350,11 @@ label in cyan, sets no space around them, and draws no cursor of its own.
 | `pictures-draft-one-0.180.0-{80x24,40x24}.txt` | the same draft, then one mark |
 | `pictures-two-paste-0.180.0-{80x24,40x24}.txt` | two marks, then a paste of 1,247 letters: `[Pasted Content 1247 chars]`, at 40 columns wrapped inside |
 | `pictures-clipboard-words-0.180.0-{80x24,40x24}.txt` | Ctrl+V with words and no picture on the clipboard: Codex puts them in as if typed |
+| `pictures-path-0.180.0-80x24.txt` | the path of a kept picture pasted alone: a mark and a space behind it, which only tmux's own cursor tells (column 13) |
+| `pictures-path-backspace-1-0.180.0-80x24.txt` | after one Backspace, which took that space: the same screen, the cursor at column 12; the next took the mark |
+| `pictures-approval-over-one-0.180.0-{80x24,40x24}.txt` | an approval asked while one mark stood in the box: drawn in the box's place |
+| `pictures-approval-over-one-esc-0.180.0-{80x24,40x24}.txt` | after its Esc: the mark stands in the box as before |
+| `pictures-back-after-{esc,no}-0.180.0-{80x24,40x24}.txt` | two marks and words sent into a turn as its command came to ask, then an Esc, or its No: both marks back in the box, still 1 and 2, before the words; Enter then sent both pictures |
 
 The rollout's lines of one message each, as they stood on disk; only the pictures' bytes are cut out, `;base64,<cut>`. In the
 `response_item` the pictures stand before the words, each between two texts of Codex's own; the `item_completed` names them as files.
