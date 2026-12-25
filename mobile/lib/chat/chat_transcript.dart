@@ -139,6 +139,13 @@ typedef ChatHistoryPage = ({
 /// Throws when the machine could not answer.
 typedef ChatHistoryReader = Future<ChatHistoryPage> Function(String? before);
 
+/// The reader of an agent with no session yet.
+Future<ChatHistoryPage> _nowhere(String? before) async => (
+  events: const <Map<String, dynamic>>[],
+  hasMore: false,
+  oldestCursor: null,
+);
+
 /// One agent's conversation, as chat: its history read a page at a time, and its live events on top.
 ///
 /// ⚠️ **Live events that land while a page is being read are said again once it has landed, and are dropped when
@@ -152,9 +159,10 @@ class ChatConversation extends ChangeNotifier {
     this.saysStartTwice = false,
     this.isWorking,
     this.isBackground,
+    this.isKnown,
     this.lookFirst,
   }) {
-    _told = (inTurn, working);
+    _told = _work;
   }
 
   /// Tells how many history events a page asks for — transcript records, not chat rows.
@@ -184,6 +192,9 @@ class ChatConversation extends ChangeNotifier {
   /// Whether the turn is held open for its commands alone ([ChatConversations.isBackground]).
   final bool Function()? isBackground;
 
+  /// Whether what [isWorking] goes by is known now ([ChatConversations.isKnown]). Null: it always is.
+  final bool Function()? isKnown;
+
   /// Looks for the messages that wait, before the newest page is read ([ChatConversations.lookFirst]).
   final Future<void>? Function({required bool anew})? lookFirst;
 
@@ -210,11 +221,16 @@ class ChatConversation extends ChangeNotifier {
   /// The agent is at work in its turn: "Working…", the typing dots and the composer's spinner go by it.
   bool get working => inTurn && !(isBackground?.call() ?? false);
 
+  /// [inTurn] is what the agent's computer says now.
+  bool get workKnown => isKnown?.call() ?? true;
+
   /// A turn heard begin has not been heard to end, with the conversation in hearing since.
   bool _heardWorking = false;
 
-  /// [inTurn] and [working] as they were last told, or as the chat opened.
-  late (bool, bool) _told;
+  (bool, bool, bool) get _work => (inTurn, working, workKnown);
+
+  /// [_work] as it was last told, or as the chat opened.
+  late (bool, bool, bool) _told;
 
   /// When the turn under way began; null when its beginning was not heard.
   DateTime? workingSince;
@@ -262,8 +278,15 @@ class ChatConversation extends ChangeNotifier {
   /// The end of a turn was heard, and none has begun since: it is told more than once.
   bool _ended = false;
 
-  /// Rows may be missing: no newest page that went out since the chat last fell behind has landed.
-  bool get behind => _caught != _fell;
+  /// Rows may be missing: no newest page that went out since the chat last fell behind has landed. An agent with no
+  /// session has none to miss: its chat is behind once it has its session's reader.
+  bool get behind => _caught != _fell && !identical(read, _nowhere);
+
+  /// All that was said is here, and whether the agent is at work is known.
+  bool get upToDate => !behind && workKnown;
+
+  /// How often a page took the place of all the chat had: whoever was reading there is nowhere now.
+  int startsAnew = 0;
 
   /// The newest row as the line was lost, null where there was none: rows may be missing after it, until a page is read
   /// that went out since. Null while there is no such hole.
@@ -439,8 +462,15 @@ class ChatConversation extends ChangeNotifier {
       for (final row in before) {
         row._heard = told.contains(row);
       }
+      if (again &&
+          joins == null &&
+          since > 0 &&
+          !places.any((at) => at != null && at < since)) {
+        startsAnew++;
+      }
       _started = started;
       _whole = whole;
+      final was = behind;
       _caught = fell;
       _hole = null;
       if (!behind) _own = null;
@@ -464,6 +494,14 @@ class ChatConversation extends ChangeNotifier {
       load = ChatLoad.loaded;
       final held = _held ?? const [];
       _held = null;
+      // The chat went on unheard: its last turn is another, and how long that took was not told.
+      if (was &&
+          !behind &&
+          !identical(items.lastOrNull, newest) &&
+          !held.any((event) => event.$1 == 'turn_ended')) {
+        lastTurn = null;
+        lastTurnStopped = false;
+      }
       final count = items.length, running = _running.toList();
       for (final (type, payload) in held) {
         if (type == _lineLost) {
@@ -762,9 +800,9 @@ class ChatConversation extends ChangeNotifier {
     return more;
   }
 
-  /// [isWorking] or [isBackground] may answer otherwise now.
+  /// [isWorking], [isBackground] or [isKnown] may answer otherwise now.
   void workingChanged() {
-    final now = (inTurn, working);
+    final now = _work;
     if (now == _told) return;
     _told = now;
     // At work on what this chat did not hear begin: how long the turn before took is not said of it.
@@ -772,11 +810,16 @@ class ChatConversation extends ChangeNotifier {
     _changed();
   }
 
-  /// The conversation was out of hearing, its line lost or a new one there: the turn under way may have ended, and another
-  /// begun, unheard, and what was said meanwhile is never sent. Told more than once of one line, it is one hole.
-  void outOfHearing() {
+  /// The turn under way may have ended, and another begun, unheard.
+  void _turnUnheard() {
     _heardWorking = false;
     workingSince = null;
+  }
+
+  /// The conversation was out of hearing, its line lost or a new one there: what was said meanwhile is never sent. Told
+  /// more than once of one line, it is one hole.
+  void outOfHearing() {
+    _turnUnheard();
     _hole ??= (after: items.lastOrNull);
     // The page being read may still land, from before this.
     _held?.add((_lineLost, const {}));
@@ -900,7 +943,9 @@ class ChatConversation extends ChangeNotifier {
     if (row == null) {
       items.add(row = ChatItem.user(text));
       // The page has the line of a turn that began before (`replay`).
-      if (behind && payload['replay'] != true) _own = (row: row, fell: _fell);
+      if (_caught != _fell && payload['replay'] != true) {
+        _own = (row: row, fell: _fell);
+      }
     }
     row._heard = true;
     _started = starts && saysStartTwice ? row : null;
@@ -956,7 +1001,7 @@ class ChatConversation extends ChangeNotifier {
 
   List<ChatRow> _drawn() {
     // An answer may begin with line breaks alone: until it has a word there is nothing to see, and it ends no run.
-    final end = _beforeHole;
+    final end = behind ? _beforeHole : this.items.length;
     final items = [
       for (final (i, item) in this.items.indexed)
         if ((i < end || item.role == ChatRole.user) &&
@@ -1011,6 +1056,7 @@ class ChatConversations {
     required this.reader,
     required this.isWorking,
     this.isBackground,
+    this.isKnown,
     this.lookFirst,
   });
 
@@ -1025,6 +1071,10 @@ class ChatConversations {
 
   /// Whether one's own agent holds its turn open for its commands alone: its chat then has the look of idle, and Stop.
   final bool Function(String machineId, String agentId)? isBackground;
+
+  /// Whether what [isWorking] says of the agents of [machineId] is known now: not from its line's loss until it has said
+  /// anew. Null: it always is.
+  final bool Function(String machineId)? isKnown;
 
   /// Looks for the messages one's own agent has not read, as far as is known: the newest page of its chat may have their
   /// lines. Done once that page may be read; null when none waits. `anew`: a look that is done by now is too old.
@@ -1063,22 +1113,20 @@ class ChatConversations {
     var held = _open.remove(key);
     if (held == null && sessionId != null) {
       held = _open.remove(_key(machineId, agentId, ''));
-      held?.read = reader(machineId, sessionId);
+      held
+        ?..read = reader(machineId, sessionId)
+        // It may be behind now.
+        .._rows = null;
     }
     final conversation =
         held ??
         ChatConversation(
-          read: sessionId == null
-              ? (_) async => (
-                  events: const <Map<String, dynamic>>[],
-                  hasMore: false,
-                  oldestCursor: null,
-                )
-              : reader(machineId, sessionId),
+          read: sessionId == null ? _nowhere : reader(machineId, sessionId),
           streamsText: streamsText,
           saysStartTwice: saysStartTwice,
           isWorking: (heard) => isWorking(machineId, agentId, heard),
           isBackground: () => isBackground?.call(machineId, agentId) ?? false,
+          isKnown: () => isKnown?.call(machineId) ?? true,
           lookFirst: ({required anew}) =>
               lookFirst?.call(machineId, agentId, anew: anew),
         );
@@ -1102,7 +1150,7 @@ class ChatConversations {
     // An agent with no session yet has nothing to read.
     if (sessionId == null) return true;
     final chat = _open[_key(machineId, agentId, sessionId)];
-    return chat == null || await chat.readAgain();
+    return chat == null || await chat.catchUp();
   }
 
   /// Whether [agentId]'s chat shows it at work ([ChatConversation.working]), or would once it is opened.
@@ -1115,10 +1163,17 @@ class ChatConversations {
         );
   }
 
-  /// [isWorking] or [isBackground] may answer otherwise now: only a chat one does for is drawn again.
+  /// [isWorking], [isBackground] or [isKnown] may answer otherwise now: only a chat one does for is drawn again.
   void workingChanged() {
     for (final conversation in _open.values) {
       conversation.workingChanged();
+    }
+  }
+
+  /// Rows may be missing from now on in every one of one's own chats ([ChatConversation.fallBehind]).
+  void fallBehind() {
+    for (final conversation in _open.values) {
+      conversation.fallBehind();
     }
   }
 
@@ -1143,7 +1198,7 @@ class ChatConversations {
       if (parts[0] != machineId || parts[1] != agentId) continue;
       if (sessionId != null && parts[2] != sessionId && parts[2] != '') {
         // The agent is in another conversation now: how a turn ends in this one is not told.
-        entry.value.outOfHearing();
+        entry.value._turnUnheard();
         continue;
       }
       entry.value.ingest(type, payload);
