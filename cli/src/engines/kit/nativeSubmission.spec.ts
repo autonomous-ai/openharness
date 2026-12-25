@@ -353,6 +353,11 @@ describe.each(['claude', 'codex'] as const)('%s: pictures against the box', (eng
   it.each(['[Image #] is how it looks', '[Image #1][Image #1234567890123456] is how it looks'])('reads a text that is in the box as typed as its own: %s', (text) => {
     expect(holding(read(box(text), text))).toEqual({ draft: true, nativeDraft: 'pending', box: 'own' })
   })
+
+  // The box shows all it holds, so its mark alone is not the end of a longer text.
+  it('tells the mark a text begins with from its end', () => {
+    expect(holding(read(box('[Image #1]'), '[Image #1] is what'))).toEqual({ draft: false, nativeDraft: 'clear', box: 'maybe' })
+  })
 })
 
 // The words may speak of the pictures by their marks, and begin with one: Codex counts that one in its label.
