@@ -246,6 +246,8 @@ type StandIn = {
   nextBase: string | null;
   failFiles: Set<string>;
   misreportSize: boolean;
+  // How the store keeps a text it is sent, when a case says it changes it.
+  alterText: ((text: string) => string) | null;
   beforeWrite: ((e: Entry) => void) | null;
   afterRequest: ((e: Entry) => void) | null;
   hadFinished: Set<string>;
@@ -254,7 +256,7 @@ type StandIn = {
 async function standIn(t: TestContext, store: Store, publicKey: KeyObject, clock: { t: number }): Promise<StandIn> {
   const srv: StandIn = {
     url: '', store, requests: [], violations: [], unknown: [], tokens: new Set(), lagLooks: 0, lagLeft: 0, before: store,
-    dropAnswer: null, keepDropping: false, failOn: null, nextBase: null, failFiles: new Set(), misreportSize: false, beforeWrite: null, afterRequest: null,
+    dropAnswer: null, keepDropping: false, failOn: null, nextBase: null, failFiles: new Set(), misreportSize: false, alterText: null, beforeWrite: null, afterRequest: null,
     hadFinished: new Set(),
   };
   const server = http.createServer((req, res) => {
@@ -627,7 +629,7 @@ function route(srv: StandIn, s: Store, method: string, url: URL, body: any): Rep
     const l = s.localizations.find((x) => x.id === id);
     if (!l) return missing;
     if (!shaped('appStoreVersionLocalizations', id)) return conflict('The request names another resource.');
-    for (const k of TEXT_KEYS) if (k in attrs) l[k] = attrs[k];
+    for (const k of TEXT_KEYS) if (k in attrs) l[k] = srv.alterText ? srv.alterText(attrs[k]) : attrs[k];
     return one(loc(l));
   }
   if (method === 'PATCH' && (id = match(/^\/v1\/appStoreReviewDetails\/([^/]+)$/))) {
@@ -1328,6 +1330,14 @@ test('the version reading READY_FOR_REVIEW beside an empty draft submission stop
   assert.equal(res.code, 1, res.out);
   assert.match(res.out, /stopped at 3 in flight: 1\.0\.16 is READY_FOR_REVIEW/);
   assert.equal(res.writes.length, 0);
+});
+
+test('a text the store keeps otherwise than sent stops the run, showing what it holds beside what was sent', async (t) => {
+  const r = await rig(t, prepared);
+  r.srv.alterText = (text) => text.replace(/\.$/, '');
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 8 texts: waited .* for the texts description, [^\n]*\n {2}description\n {4}holds: "Check on your agents from anywhere"\n {4}sent: {2}"Check on your agents from anywhere\."/);
 });
 
 test("Apple's errors are printed as status, code and title only", async (t) => {
