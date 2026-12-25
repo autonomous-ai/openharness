@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { isMessageHold, messageHold, messageHoldText, messageBehindText, messageChangedText, messageStillWaitsText, messageWaitsText, messageWithheldText, passingHold, type MessageHold } from './messageHold.js'
+import { isMessageHold, messageHold, messageHoldText, messageBehindText, messageChangedText, messageStillWaitsText, messageWaitsText, messageWithheldText, passingHold, pictureFailedText, type MessageHold } from './messageHold.js'
 import {
   CLAUDE_PROMPT, CLAUDE_REWIND_CONFIRM, CLAUDE_REWIND_LIST, CODEX_BROWSING_FULLSCREEN, CODEX_BROWSING_SCROLLBACK, CODEX_PROMPT,
 } from './__fixtures__/rewindPickers.js'
@@ -413,6 +413,32 @@ describe('what the person is told', () => {
     for (const hold of holds) expect(isMessageHold(hold)).toBe(true)
     expect(isMessageHold('team_waiting_user')).toBe(false)
     expect(isMessageHold('terminal agent is unavailable')).toBe(false)
+  })
+})
+
+describe('what the person is told when a picture of their message did not go in (#6162)', () => {
+  it('says what may still stand in the prompt before anything else, whatever ended it', () => {
+    for (const end of ['question_open', 'not_ours', 'stopped', 'words_failed', 'not_taken'] as const) {
+      expect(pictureFailedText('codex', { end, left: true, hold: 'question_open' }), end)
+        .toEqual({ words: 'The picture may still be in the agent\'s prompt. Check before adding it again.', picture: 'left' })
+    }
+  })
+
+  it('with nothing left, says who copied, what is open, or that it was not taken', () => {
+    expect(pictureFailedText('claude', { end: 'not_ours', left: false })).toEqual({ words: 'Something else was copied on the computer just then. Send it again.', picture: 'copied' })
+    expect(pictureFailedText('claude', { end: 'not_taken', left: false })).toEqual({ words: 'Not sent: Claude Code didn\'t take the picture.' })
+    expect(pictureFailedText('codex', { end: 'too_long', left: false })).toEqual({ words: 'Not sent: Codex didn\'t take the picture.' })
+    // Gone by the last look: nothing there to answer first.
+    expect(pictureFailedText('codex', { end: 'question_open', left: false })).toEqual({ words: 'Not sent: Codex didn\'t take the picture.' })
+    // They were taken: it is the words that did not go in.
+    expect(pictureFailedText('codex', { end: 'words_failed', left: false })).toEqual({ words: 'The message could not be delivered to the agent.' })
+  })
+
+  it('says what is open in the words of a message that meets it, never that the message is in the box, which it no longer is', () => {
+    const told = (hold: MessageHold) => pictureFailedText('claude', { end: 'question_open', left: false, hold })
+    for (const hold of ['permission_open', 'question_open'] as const) expect(told(hold)).toEqual({ words: messageHoldText('claude', hold), asked: true })
+    expect(told('menu_open')).toEqual({ words: messageHoldText('claude', 'menu_open') })
+    expect(told('draft_open')).toEqual(told('question_open'))
   })
 })
 

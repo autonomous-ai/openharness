@@ -7,12 +7,12 @@ import { AsyncResource, createHook, executionAsyncId } from 'node:async_hooks'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fingerprint, LEFT_IN_BOX, LEFT_UNREADABLE, LEFT_UNSURE, PANE_WAIT_MAX_MS, SessionInputController, STOPPED_FIRST, typedPrint, type LeftEnd, type MessageOutcome, type MessageReceipt, type SessionInputDeps } from './sessionInput.js'
+import { fingerprint, LEFT_IN_BOX, LEFT_UNREADABLE, LEFT_UNSURE, PANE_WAIT_MAX_MS, sameMessage, SessionInputController, STOPPED_FIRST, typedPrint, type LeftEnd, type MessageOutcome, type MessagePictures, type MessageReceipt, type SessionInputDeps, type Typing } from './sessionInput.js'
 import { readOpenclawScreen } from '../engines/openclaw/contract.js'
 import { MoveGate } from './hostMove/gate.js'
 import { messageHoldText, messageStillWaitsText, type MessageHold } from './messageHolds.js'
 import type { RegisteredSession } from './registry.js'
-import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, terminalActionPossiblyExecuted, terminalActionRejected, terminalEnterWithheld, type ProcessIdentity, type TerminalActionResult } from './terminalTypes.js'
+import { picturesFailed, TERMINAL_LEASE_REFUSED, terminalActionNotStarted, terminalActionPossiblyExecuted, terminalActionRejected, terminalEnterWithheld, type PictureFailure, type ProcessIdentity, type TerminalActionResult } from './terminalTypes.js'
 import { createScreens } from '../core/engines/screens.js'
 import { createSubmissions } from '../core/engines/submissions.js'
 import { screenFor } from '../engines/screens.js'
@@ -4431,6 +4431,21 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         t.controller.forget('s1'); u.controller.forget('s1')
       })
 
+      it('is let run when it is the turn of another picture alone: only its own number is that very message\'s', async () => {
+        for (const [prompt, stopped] of [['[Image #1]', 0], ['[Image #2]', 1]] as const) {
+          turn = 'none'
+          const t = late(codex, { inject: async (_id, _text, _delivery, typing) => { typing!.shows!('[Image #2]'); return true } })
+          t.controller.submit('s1', withPictures(1, ''), undefined, undefined, { files: ['/kept/picture-b.png'], words: '' })
+          await vi.advanceTimersByTimeAsync(1)
+          expect(await settle(t.controller.cancelConfirmed('s1'))).toBe(false)
+          turn = 'shown'
+          t.controller.onTurnStarted('s1', prompt)
+          await vi.advanceTimersByTimeAsync(4_000)
+          expect(t.restop).toHaveBeenCalledTimes(stopped)
+          t.controller.forget('s1')
+        }
+      })
+
       it('says nothing when the turn is over by the time it reads', async () => {
         const t = late(codex)
         await stoppedEarly(t)
@@ -6689,9 +6704,9 @@ describe('a message the app gave an id', () => {
       expect(await began(engine, content, prompts[0]!)).toEqual([['started']])
     })
 
-    it.each(['claude', 'codex'] as const)('%s\'s turn of a picture\'s path alone, made a mark by the agent, is sent', async (engine) => {
+    it.each(['claude', 'codex'] as const)('%s\'s turn of a picture\'s path alone, made a mark by the agent, is known as its own', async (engine) => {
       const [prompt] = promptsOf(engine, 'kept-alone')
-      expect(await began(engine, '/tmp/h/paste-drops/file-3f9a1c07-logo.png', prompt!)).toEqual([['sent'], ['prompt_mismatch']])
+      expect(await began(engine, '/tmp/h/paste-drops/file-3f9a1c07-logo.png', prompt!)).toEqual([['started']])
     })
 
     it.each(['claude', 'codex'] as const)('%s\'s turn of another count of pictures, or other words, is not', async (engine) => {
@@ -6721,6 +6736,392 @@ describe('a message the app gave an id', () => {
       expect(said).toEqual([['sent'], ['taken']])
       t.controller.forget('s1')
     })
+  })
+
+  // Its writer puts them into the box, then types its words (core/input.ts, core/messagePictures.ts); here it is the test's (#6162).
+  describe('whose pictures go in one by one', () => {
+    const WORDS = 'compare these made-up pictures', TWO: MessagePictures = { files: ['/kept/picture-a.png', '/kept/picture-b.png'], words: WORDS }
+    const ONE: MessagePictures = { files: ['/kept/picture-a.png'], words: '' }
+    const STOPPED = 'Not sent: you pressed Stop while it waited.', RESTARTED = 'Harness restarted before this message was sent. Send it again.'
+    const FAILED = 'The message could not be delivered to the agent.', NOT_TAKEN = 'Not sent: Claude Code didn\'t take the picture.'
+    const COPIED = 'Something else was copied on the computer just then. Send it again.'
+    const LEFT = 'The picture may still be in the agent\'s prompt. Check before adding it again.'
+    const going = ['waits', undefined], INTO: ProcessIdentity = { pid: 1, executable: 'engine', startMarker: 'one' }
+    type Result = boolean | TerminalActionResult
+
+    const send = (t: Run, pictures: MessagePictures | 'gone' = TWO, id = 'm1') => {
+      const { said, receipt } = message(id), shown = pictures === 'gone' ? TWO : pictures
+      t.controller.submit('s1', withPictures(shown.files.length, shown.words), undefined, receipt, pictures)
+      return said
+    }
+    /** What the next tries at the pane do: [write], after saying that the pictures begin to go in. */
+    const writes = (t: Run, write: (typing: Typing) => Result | Promise<Result>) => {
+      t.inject.mockImplementation(async (_id, _content, _delivery, typing) => { typing!.at('waiting'); return write(typing!) })
+    }
+    /** All of it goes in, the box showing [content], and its Enter. */
+    const goesIn = (t: Run, content: string) => writes(t, (typing) => {
+      typing.at('pictures')
+      typing.shows!(content)
+      for (const step of ['pasting', 'pasted', 'entering'] as const) typing.at(step)
+      return true
+    })
+    /** A try that the test ends. */
+    const goingIn = (t: Run) => {
+      let typing!: Typing, end!: (result: Result) => void, fail!: (error: Error) => void
+      writes(t, (now) => { typing = now; return new Promise((resolve, reject) => { end = resolve; fail = reject }) })
+      return { typing: () => typing, end: (result: Result) => end(result), fail: () => fail(new Error('PRIVATE')) }
+    }
+    const typed = (t: Run) => t.inject.mock.calls.map(([, content, , typing]) => [content, typing!.pictures])
+
+    it.each<[string, (t: Run) => unknown, (t: Run) => unknown, Partial<SessionInputDeps>?]>([
+      ['the queue', t => { t.leave = t.controller.acquireControl('s1')! }, t => t.leave()],
+      ['a move\'s gate', t => t.gate.hold('h1'), t => t.gate.release('h1')],
+      ['a cancel\'s hold', t => t.controller.cancelConfirmed('s1'), () => pass(1_000)],
+      ['the write behind another', t => { t.hang(); t.controller.submit('s1', 'before it') }, t => t.land()],
+      ['the write behind another, held by a cancel', t => { t.hang(); t.controller.submit('s1', 'before it') }, async t => { t.controller.cancel('s1'); t.land(); await pass(1_000) },
+        { sendKey: () => new Promise(resolve => setTimeout(resolve, 100, true)) }],
+      ['a first task it gives way to', t => { t.inject.mockResolvedValueOnce(terminalActionNotStarted(LEFT_UNSURE)) },
+        async t => { t.controller.expectFirstTask('s1'); await pass(2_000); t.controller.firstTaskConfirmed('s1') }],
+    ])('go with it through %s', async (_where, before, after, over) => {
+      const t = setup('claude', over)
+      void before(t)
+      send(t)
+      await pass(0)
+      expect(typed(t)).not.toContainEqual(['before it', TWO])
+      t.inject.mockClear()
+      await after(t)
+      await pass(0)
+      expect(typed(t)).toEqual([[withPictures(2, WORDS), TWO]])
+      t.controller.forget('s1')
+    })
+
+    it('a message without any is typed as ever: its writer gets none, and nothing is told as it goes in', async () => {
+      const t = setup()
+      let had: Typing | undefined
+      writes(t, (typing) => { had = typing; return true })
+      t.send()
+      await pass(0)
+      expect(had).toEqual({ goes: expect.any(Function), at: expect.any(Function) })
+      expect(t.said).toEqual([])
+      t.controller.forget('s1')
+    })
+
+    // Its app lost the answer to it: its files went with the first, or were put down again.
+    it.each([['are gone', 'gone'], ['are there again', TWO]] as const)('a copy of one already sent hears so, and none is put in: its files %s', async (_how, files) => {
+      const t = setup()
+      goesIn(t, `[Image #1] [Image #2] ${WORDS}`)
+      const said = send(t)
+      await pass(0)
+      t.controller.onTurnStarted('s1', `[Image #1] [Image #2] ${WORDS}`)
+      expect(said).toEqual([going, ['started']])
+      expect(send(t, files)).toEqual([['sent']])
+      await pass(60_000)
+      expect(t.inject).toHaveBeenCalledTimes(1)
+      expect(t.onError).not.toHaveBeenCalled()
+      t.controller.forget('s1')
+    })
+
+    it('whose files are gone is refused, once, and nothing of it is typed; sent again with them, it goes', async () => {
+      const t = setup()
+      t.controller.setTurnOpen('s1', true)
+      const said = send(t, 'gone')
+      await pass(60_000)
+      expect(said).toEqual([['invalid', FAILED]])
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', FAILED)
+      expect(t.inject).not.toHaveBeenCalled()
+      goesIn(t, `[Image #1] [Image #2] ${WORDS}`)
+      expect(send(t)).toEqual([])
+      await pass(0)
+      expect(t.inject).toHaveBeenCalledTimes(1)
+      t.controller.forget('s1')
+    })
+
+    it('its app hears that it goes in, without words, once over all its tries, and a copy hears it too', async () => {
+      const t = setup()
+      writes(t, () => terminalActionNotStarted(TERMINAL_LEASE_REFUSED))
+      const said = send(t)
+      await pass(5_000)
+      expect(t.inject.mock.calls.length).toBeGreaterThan(3)
+      expect(said).toEqual([going])
+      expect(send(t)).toEqual([going])
+      goesIn(t, `[Image #1] [Image #2] ${WORDS}`)
+      await pass(1_000)
+      t.controller.onTurnStarted('s1', `[Image #1] [Image #2] ${WORDS}`)
+      expect(said).toEqual([going, ['started']])
+      t.controller.forget('s1')
+    })
+
+    it('one that waited behind words in the box hears it goes in once they are gone, and no more why it waited', async () => {
+      const t = setup()
+      t.inject.mockResolvedValueOnce(terminalActionNotStarted(LEFT_UNSURE)).mockResolvedValueOnce(terminalActionNotStarted(LEFT_UNSURE))
+      goesIn(t, `[Image #1] [Image #2] ${WORDS}`)
+      const said = send(t)
+      await pass(5_000)
+      expect(said).toEqual([['waits', 'Your message waits: Claude Code\'s prompt still holds an earlier one. Press Enter in its terminal to send that one, or clear it there.'], going])
+      t.controller.forget('s1')
+    })
+
+    const permission = messageHoldText('claude', 'permission_open'), question = messageHoldText('claude', 'question_open')
+    /** Each way it ends with nothing left in the box: what its app hears, its count, and the line every window gets. */
+    const failures: Array<[string, PictureFailure, unknown[][], string[]]> = [
+      ...(['not_taken', 'shown_twice', 'unknown_mark', 'too_long', 'clipboard_failed', 'question_open'] as const)
+        .map((end): [string, PictureFailure, unknown[][], string[]] => [end, { end, left: false }, [['paste_failed', NOT_TAKEN]], [NOT_TAKEN]]),
+      ['not_ours', { end: 'not_ours', left: false }, [['refused', COPIED, 'copied'], ['paste_failed', COPIED]], []],
+      ['question_open, a permission', { end: 'question_open', left: false, hold: 'permission_open' }, [['paste_failed', permission, true]], [permission]],
+      ['question_open, a question', { end: 'question_open', left: false, hold: 'question_open' }, [['paste_failed', question, true]], [question]],
+      ['words_failed', { end: 'words_failed', left: false }, [['paste_failed', FAILED]], [FAILED]],
+      ['stopped', { end: 'stopped', left: false }, [['refused', STOPPED], ['cancelled']], [STOPPED]],
+    ]
+    const ends = failures.map(([, { end }]) => end).filter((end, at, all) => all.indexOf(end) === at)
+
+    it.each(failures)('%s: refused with its words, never typed again', async (_how, failure, told, errors) => {
+      const t = setup()
+      writes(t, (typing) => { typing.at('pictures'); return picturesFailed(failure) })
+      const said = send(t)
+      await pass(PANE_WAIT_MAX_MS)
+      expect(said).toEqual([going, ...told])
+      expect(t.onError.mock.calls).toEqual(errors.map((words) => ['s1', words]))
+      expect(t.inject).toHaveBeenCalledTimes(1)
+      expect(t.controller.awaitingConfirmation('s1')).toBe(false)
+      t.controller.forget('s1')
+    })
+
+    it.each(ends)('something may still stand in the prompt, and that is what is told: %s', async (end) => {
+      const t = setup()
+      writes(t, (typing) => { typing.at('pictures'); return picturesFailed({ end, left: true, ...(end === 'question_open' ? { hold: 'permission_open' as const } : {}) }) })
+      const said = send(t)
+      await pass(PANE_WAIT_MAX_MS)
+      expect(said).toEqual([going, ['refused', LEFT, 'left'], [end === 'stopped' ? 'cancelled' : 'paste_failed', LEFT]])
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', LEFT)
+      expect(t.inject).toHaveBeenCalledTimes(1)
+      t.controller.forget('s1')
+    })
+
+    // Its app lost the answer and sends it again under its id: told less, it would have the pictures put in twice.
+    it.each([['are gone', 'gone'], ['are there again', TWO]] as const)('a copy of one that ended as its pictures went in hears what the first one got: its files %s', async (_how, files) => {
+      for (const [write, told] of [
+        [() => picturesFailed({ end: 'not_taken', left: true }), ['refused', LEFT, 'left']],
+        [() => picturesFailed({ end: 'not_ours', left: false }), ['refused', COPIED, 'copied']],
+        [() => picturesFailed({ end: 'question_open', left: false, hold: 'question_open' }), ['paste_failed', question, true]],
+        [() => { throw new Error('PRIVATE') }, ['ambiguous']],
+      ] as Array<[() => Result, unknown[]]>) {
+        const t = setup()
+        writes(t, (typing) => { typing.at('pictures'); return write() })
+        send(t)
+        await pass(0)
+        for (let copies = 0; copies < 2; copies++) expect(send(t, files)).toEqual([told])
+        await pass(60_000)
+        expect(t.inject).toHaveBeenCalledTimes(1)
+        t.controller.forget('s1')
+      }
+    })
+
+    it('one refused before any of them went in is typed when it is sent again', async () => {
+      const t = setup()
+      t.inject.mockResolvedValueOnce(terminalActionNotStarted('permission_open'))
+      expect(send(t)).toEqual([])
+      await pass(0)
+      goesIn(t, `[Image #1] [Image #2] ${WORDS}`)
+      expect(send(t)).toEqual([])
+      await pass(0)
+      expect(t.inject).toHaveBeenCalledTimes(2)
+      t.controller.forget('s1')
+    })
+
+    it('a stop of the daemon while they go in: not known what became of it, kept as left in the box, and it goes no further', async () => {
+      const keep = vi.fn(), t = setup('claude', { left: { ...nothingLeft(), keep } }), writer = goingIn(t), said = send(t)
+      await pass(0)
+      writer.typing().at('pictures', INTO)
+      expect(writer.typing().goes()).toBe(true)
+      const answered = t.controller.answerWaiting()
+      await pass(1_000)
+      await answered
+      expect(said).toEqual([going, ['ambiguous', NOT_CONFIRMED]])
+      expect(writer.typing().goes()).toBe(false)
+      expect(keep.mock.calls).toEqual([['h1', withPictures(2, WORDS), INTO]])
+      writer.end(picturesFailed({ end: 'stopped', left: true }))
+      await pass(60_000)
+      expect(said).toHaveLength(2)
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', NOT_CONFIRMED)
+    })
+
+    it('a stop of the daemon once they are in and its words are typed: kept with the numbers they got, those told meanwhile too', async () => {
+      const keep = vi.fn(), t = setup('claude', { left: { ...nothingLeft(), keep } }), writer = goingIn(t), said = send(t)
+      await pass(0)
+      const answered = t.controller.answerWaiting()
+      writer.typing().at('pictures', INTO)
+      writer.typing().shows!(`[Image #3][Image #4]${WORDS}`)
+      writer.typing().at('pasted')
+      await pass(1_000)
+      await answered
+      expect(said).toEqual([going, ['withheld', messageStillWaitsText('claude')]])
+      expect(keep.mock.calls).toEqual([['h1', `[Image #3][Image #4]${WORDS}`, INTO]])
+    })
+
+    it('a stop of the daemon while it waits for its first turn at the clipboard: not sent, and nothing is pressed after', async () => {
+      const t = setup(), writer = goingIn(t), said = send(t)
+      await pass(0)
+      const answered = t.controller.answerWaiting()
+      await pass(1_000)
+      await answered
+      expect(said).toEqual([going, ['held', RESTARTED]])
+      expect(writer.typing().goes()).toBe(false)
+    })
+
+    it.each<[string, PictureFailure, unknown[][]]>([
+      ['with something left', { end: 'not_ours', left: true }, [['refused', LEFT, 'left'], ['paste_failed', LEFT]]],
+      ['with nothing left', { end: 'not_ours', left: false }, [['held', RESTARTED]]],
+      ['by the person\'s Stop, with something left', { end: 'stopped', left: true }, [['refused', LEFT, 'left'], ['cancelled', LEFT]]],
+    ])('a stop of the daemon as they fail %s: told as it is, once', async (_how, failure, told) => {
+      const t = setup(), writer = goingIn(t), said = send(t)
+      await pass(0)
+      writer.typing().at('pictures')
+      const answered = t.controller.answerWaiting()
+      writer.end(picturesFailed(failure))
+      await pass(0)
+      await answered
+      await pass(60_000)
+      expect(said).toEqual([going, ...told])
+      expect(t.onError).toHaveBeenCalledTimes(1)
+    })
+
+    it('while an answer holds the pane nothing of it begins, and its app hears nothing', async () => {
+      const t = setup('claude', { validateRuntime: () => new Promise(resolve => setTimeout(resolve, 100, true)) })
+      goesIn(t, `[Image #1] [Image #2] ${WORDS}`)
+      const said = send(t), release = t.controller.acquireControl('s1', { forAnswer: true })!
+      await pass(90_000)
+      expect(t.inject).not.toHaveBeenCalled()
+      expect(said).toEqual([])
+      release()
+      await pass(0)
+      expect(t.inject).toHaveBeenCalledTimes(1)
+      expect(said).toEqual([going])
+      t.controller.forget('s1')
+    })
+
+    // Its marks and words as Codex 0.180.0 gave them back (engines/codex/__fixtures__/pictures-back-after-*).
+    it.each([['no', '80x24'], ['esc', '40x24']])('the answer %s ends the Codex turn it went into, at %s: told that it waits in the box, never that it was taken', async (answer, size) => {
+      const back = readFileSync(new URL(`../engines/codex/__fixtures__/pictures-back-after-${answer}-0.180.0-${size}.txt`, import.meta.url), 'utf8')
+      for (const [content, told] of [
+        [`[Image #1][Image #2]${WORDS}`, ['withheld', messageStillWaitsText('codex')]],
+        [`[Image #1][Image #3]${WORDS}`, ['taken']],
+      ] as const) {
+        const keep = vi.fn(), t = setup('codex', { left: { ...nothingLeft(), keep }, capture: async () => back })
+        goesIn(t, content)
+        t.controller.setTurnOpen('s1', true)
+        const said = send(t)
+        await pass(0)
+        t.controller.onTurnEnded('s1', false, true)
+        await pass(3_000)
+        expect(said).toEqual([going, ['sent'], told])
+        expect(keep.mock.calls).toEqual(told[0] === 'withheld' ? [['h1', content, undefined]] : [])
+        t.controller.forget('s1')
+      }
+    })
+
+    // What is over with it hangs on its outcome: its files go then (core/input.ts).
+    it.each<[string, (t: Run) => unknown]>([
+      ['its files are gone', t => { send(t, 'gone', 'counted') }],
+      ['its turn begins', t => { goesIn(t, `[Image #1] ${WORDS}`); send(t, TWO, 'counted'); return pass(0).then(() => t.controller.onTurnStarted('s1', `[Image #1] [Image #2] ${WORDS}`)) }],
+      ['the running turn takes it', t => { goesIn(t, `[Image #1] [Image #2] ${WORDS}`); t.controller.setTurnOpen('s1', true); send(t, TWO, 'counted'); return pass(0).then(() => t.controller.onTurnEnded('s1')) }],
+      ['a picture is not taken', t => { writes(t, () => picturesFailed({ end: 'not_taken', left: true })); send(t, TWO, 'counted') }],
+      ['a stranger copied', t => { writes(t, () => picturesFailed({ end: 'not_ours', left: false })); send(t, TWO, 'counted') }],
+      ['the person stopped it', t => { writes(t, () => picturesFailed({ end: 'stopped', left: false })); send(t, TWO, 'counted') }],
+      ['a question holds its Enter', t => { writes(t, () => terminalEnterWithheld('question_open')); send(t, TWO, 'counted') }],
+      ['its write throws', t => { writes(t, () => { throw new Error('PRIVATE') }); send(t, TWO, 'counted') }],
+      ['its agent is closed meanwhile', t => { const writer = goingIn(t); send(t, TWO, 'counted'); return pass(0).then(() => { t.controller.forget('s1'); writer.end(picturesFailed({ end: 'stopped', left: true })) }) }],
+      ['the daemon stops meanwhile', t => { goingIn(t); send(t, TWO, 'counted'); return pass(0).then(() => { void t.controller.answerWaiting() }) }],
+    ])('its outcome comes once: %s', async (_how, drive) => {
+      const t = setup(), take = vi.spyOn(t.controller, 'take')
+      const counted: string[] = []
+      take.mockImplementationOnce((agentId, receipt) => {
+        take.mockRestore()
+        return t.controller.take(agentId, Object.assign((...ending: Parameters<MessageReceipt>) => { counted.push(ending[0]) }, { ...receipt }))
+      })
+      await drive(t)
+      await pass(5_000)
+      t.controller.forget('s1')
+      void t.controller.answerWaiting()
+      await pass(60_000)
+      expect(counted).toHaveLength(1)
+    })
+
+    // Each is one picture and no words, so their numbers alone tell them apart.
+    describe('beside another of one picture alone', () => {
+      const first = '[Image #1]', second = '[Image #2]'
+      const typeBoth = async (t: Run, between: () => unknown = () => {}) => {
+        goesIn(t, first)
+        const one = send(t, ONE, 'one')
+        await pass(0)
+        await between()
+        goesIn(t, second)
+        const two = send(t, ONE, 'two')
+        await pass(0)
+        return { one, two }
+      }
+
+      it('the turn of the first is not the second\'s: that one was typed into it', async () => {
+        const t = setup(), { one, two } = await typeBoth(t)
+        t.controller.onTurnStarted('s1', first)
+        await pass(0)
+        expect(one).toEqual([going, ['taken']])
+        expect(two).toEqual([going, ['sent'], ['prompt_mismatch']])
+        t.controller.forget('s1')
+      })
+
+      it('the second\'s own turn is its own', async () => {
+        const t = setup(), { two } = await typeBoth(t)
+        t.controller.onTurnStarted('s1', second)
+        expect(two).toEqual([going, ['started']])
+        t.controller.forget('s1')
+      })
+
+      it('the turn of the first, begun as the second goes in, is not the second\'s', async () => {
+        const t = setup(), said = send(t, ONE)
+        await pass(0)
+        t.controller.onTurnStarted('s1', first)
+        t.controller.onTurnEnded('s1')
+        for (const [prompt, told] of [[first, [going, ['sent']]], [second, [going, ['started']]]] as const) {
+          writes(t, (typing) => {
+            typing.at('pictures')
+            t.controller.onTurnStarted('s1', prompt)
+            typing.shows!(second)
+            return true
+          })
+          const later = send(t, ONE, prompt)
+          await pass(0)
+          expect(later).toEqual(told)
+          t.controller.onTurnEnded('s1')
+        }
+        expect(said).toHaveLength(1)
+        t.controller.forget('s1')
+      })
+
+      it('the late Enter of the first is not pressed once the second is the one awaited', async () => {
+        const allowed: Array<() => boolean> = []
+        const t = setup('claude', { capture: async () => claudeBox(first), sendKey: async (_id, _key, may) => { allowed.push(may!); return new Promise(() => {}) } })
+        const { two } = await typeBoth(t, async () => {
+          await pass(20_000)
+          expect(allowed.map((may) => may())).toEqual([true])
+        })
+        expect(allowed.map((may) => may())).toEqual([false])
+        expect(two).toEqual([going])
+        t.controller.forget('s1')
+      })
+    })
+  })
+
+  it('is the same message in its own words and pictures alone: any number where none is known, else that very picture', () => {
+    const kept = '/h/paste-drops/file-3f9a1c07-logo.png'
+    for (const [prompt, content] of [
+      ['run it', ' run it\r\n'], ['[Image #3] [Image #4] run', withPictures(2, 'run')], ['[Image #3] [Image #4] run', '[Image #3][Image #4]run'],
+      // An agent may have made a mark of a kept picture's path, alone or behind the pictures.
+      ['[Image #1]', kept], ['[Image #1] [Image #2]', `${kept}\n${kept}`], ['[Image #3] [Image #4]', `[Image #3]${kept}`], [`[Image #3] ${kept}`, `[Image #3]${kept}`],
+    ]) expect(sameMessage(prompt!, content!), `${prompt} · ${content}`).toBe(true)
+    for (const [prompt, content] of [
+      ['run it', 'run'], ['[Image #3] [Image #4] run', '[Image #3][Image #5]run'], ['[Image #3] run', withPictures(2, 'run')], ['[Image #3]', '[Image #4]'],
+      ['[Image #1] [Image #2]', kept], ['[Image #3] [Image #4]', `[Image #4]${kept}`], ['[Image #1] look', `look\n${kept}`], ['[Image #1]', kept.replace('png', 'txt')],
+    ]) expect(sameMessage(prompt!, content!), `${prompt} · ${content}`).toBe(false)
   })
 
   it('is told apart by its pictures\' count and its words, never by the numbers they got or the blanks between them', () => {

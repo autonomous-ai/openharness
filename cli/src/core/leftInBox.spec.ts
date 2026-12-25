@@ -341,6 +341,22 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
     expect(await a.left.look('a1')).toEqual({ end: 'gone' })
   })
 
+  it('one picture alone, in a box that cannot be read, is let go by its own turn, and not by the turn of another', async () => {
+    const a = unread('[Image #3]')
+    await a.left.turnStarted('a1', '[Image #4]')
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNREAD })
+    await a.left.turnStarted('a1', '[Image #3]')
+    expect(await a.left.look('a1')).toEqual({ end: 'gone' })
+  })
+
+  it('a kept picture\'s path alone, in a box that cannot be read, is let go by the turn of the mark the agent made of it', async () => {
+    const a = unread('/h/paste-drops/file-3f9a1c07-logo.png')
+    await a.left.turnStarted('a1', '[Image #1] and more')
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNREAD })
+    await a.left.turnStarted('a1', '[Image #1]')
+    expect(await a.left.look('a1')).toEqual({ end: 'gone' })
+  })
+
   it('in a box that cannot be read, is let go by another conversation in the same process (/clear), never by its first', async () => {
     const a = unread()
     a.t.session = { ...a.t.session, sessionId: null, wordsInBox: undefined } as never
