@@ -150,7 +150,7 @@ export async function run(argv: string[], opts: Options): Promise<number> {
     }
     at.step = 'key';
     const creds = credentials(args.key, opts.home, opts.env ?? {});
-    const ctx: Ctx = { api: client(opts.baseUrl, creds, opts.now ?? Date.now), log, at, dry: args.dryRun, wait: opts.wait ?? WAIT, problems: [] };
+    const ctx: Ctx = { api: client(opts.baseUrl, creds, opts.now ?? Date.now, args.dryRun), log, at, dry: args.dryRun, wait: opts.wait ?? WAIT, problems: [] };
     await submitVersion(ctx, args, opts.home, opts.now ?? Date.now);
     return 0;
   } catch (e) {
@@ -249,7 +249,7 @@ function appleError(status: number, text: string): string {
   return [`status ${status}`, ...errors.slice(0, 3).map((e) => `code ${String(e.code)}, title ${String(e.title)}`)].join('; ');
 }
 
-function client(baseUrl: string, creds: Creds, now: () => number): Api {
+function client(baseUrl: string, creds: Creds, now: () => number, dry: boolean): Api {
   let token = '';
   let exp = 0;
   const bearer = () => {
@@ -265,6 +265,8 @@ function client(baseUrl: string, creds: Creds, now: () => number): Api {
     // The token goes to the store's own address only, whatever a next link names.
     if (!url.startsWith(`${baseUrl}/`)) stop('the store pointed at another address; not followed');
     const name = `${method} ${new URL(url).pathname}`;
+    // Each step keeps a dry run from writing; this holds it should one step not.
+    if (dry && method !== 'GET') stop(`a dry run went to send ${name}; nothing was sent`);
     let res: Response;
     let text: string;
     try {
