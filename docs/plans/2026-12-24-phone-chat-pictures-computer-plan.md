@@ -404,6 +404,10 @@ The names are forms of their own, which no upload of today makes: an older phone
 the phone's files are known after a restart too. `takeKept` looks at a text's last line before anything else, so a message without files
 costs one comparison; with files it asks `lstat` once each, at once, so two messages keep their order.
 
+Two things Task 2 leaves to this one. Its sweep takes only names it knows (`OURS`, `<8 hex>-…`), so the two new forms are added there, or
+those files stay for good. And a name is cut at 120 characters, which in Chinese, Japanese or Thai are up to 360 bytes: Linux takes 255 in a
+name, so such a file isn't put down at all, today too. Every name is cut at 200 bytes instead, from its front, never within a character.
+
 - [ ] **Step 1: Write the failing tests**
 
 ```ts
@@ -421,6 +425,8 @@ expect(takeKept(`x\n${linkNamedLikeAPicture}`)).toBe('gone')
 expect(takeKept(`x\n${pic1Deleted}`)).toBe('gone')
 expect(takeKept(elevenPictures)).toBe('gone')
 it('held until it ended: a sweep past 24 hours takes neither; then the picture goes at once, the file by its day', …)
+it('the sweep takes a kept picture and a kept file by their day', …)
+it('a long name in Chinese: 200 bytes at most, whole characters, its ending kept', …)   // today's paste too
 ```
 
 - [ ] **Step 2: Run,** FAIL. **Step 3: Implement.** **Step 4: Run** both files and `src/sharing/`, PASS. **Step 5: Commit.**
