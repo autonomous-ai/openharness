@@ -145,6 +145,8 @@ export const QUESTION_ROW_ID = /^q[0-9a-f]{8}$/
 const requestHex = (requestId: string): string => createHash('sha256').update(requestId).digest('hex').slice(0, 8)
 /** That id, by the question's request alone: the account's other computers, told both, know its row by it (#5683). */
 export const questionRowId = (requestId: string): string => `q${requestHex(requestId)}`
+/** A dialog's, by its request alone too: its words, read later, keep that row (Needs.pane). */
+export const dialogRowId = (requestId: string): string => `d${requestHex(requestId)}`
 /** A stopped turn's row id (#5545): `s` and 8 hex, apart from the other rows' ids. */
 export const STOPPED_ROW_ID = /^s[0-9a-f]{8}$/
 /** An outside agent's wait's row (Needs.waits). */
@@ -284,7 +286,7 @@ export class Needs {
       this.deps.times.moved(`q:${agentId}`, requestId)
       return 'kept'
     }
-    const id = kind === 'dialog' ? `d${requestHex(requestId)}` : questionRowId(requestId)
+    const id = kind === 'dialog' ? dialogRowId(requestId) : questionRowId(requestId)
     const now = this.deps.now()
     const quota = menu && this.quotas.get(agentId)
     if (quota) quota.menu = true

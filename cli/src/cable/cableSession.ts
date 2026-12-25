@@ -5099,10 +5099,13 @@ export class CableSession {
    * forward, so by the time anyone could answer "is it on screen" the answer was yes — every question
    * came through quiet, no row was ever recorded, and looking away later left nothing behind.
    */
-  async question(agentId: string, id: string, questions: unknown): Promise<void> {
+  async question(agentId: string, id: string, questions: unknown, worded = false): Promise<void> {
     // Nobody could close it: it would stay on the dial for good.
     if (!agentId || !id) return
     this.questionInbox.set(agentId, id, dialForm(agentId, id, questions, this.questionLong))
+    // [worded]: the words of a wait told as a dialog before, whose Needs you row rang here: told, so the round dial files
+    // them with no second beep (#6222). One with no such row was told nothing yet.
+    if (worded && this.needs && this.questionTier) this.questionInbox.rang(agentId, id)
     // During a greeting too: the core asks its open questions again while the dial greets, after its marking ran. Not one
     // this dial was told since it greeted: telling its row as rung again would drop what NeedsDial keeps of it, and a row
     // the person set aside would come back opening by itself.

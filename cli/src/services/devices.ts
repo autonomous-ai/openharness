@@ -104,7 +104,7 @@ import { createZellijAdapter, createZellijOuter, zellijFinder } from '../cable/h
 import { createEngineTally } from '../cable/engineTally.js'
 import { createVscodeExtensionSetup } from '../cable/vscodeExtensionSetup.js'
 import { noticeSummary } from '../cable/dialText.js'
-import { Needs, questionRowId, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_LINE, STOPPED_ROW_ID, type ChoicePick, type MenuPick, type NeedRow } from '../cable/needs.js'
+import { dialogRowId, Needs, questionRowId, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_LINE, STOPPED_ROW_ID, type ChoicePick, type MenuPick, type NeedRow } from '../cable/needs.js'
 import { NEEDS_FILE, NeedsFile } from '../cable/needsFile.js'
 import { DIAL_RANG_FILE, DialRangFile } from '../cable/dialRangFile.js'
 import { paneAgent, PaneDelivery } from '../cable/paneDelivery.js'
@@ -2649,7 +2649,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (follows) questionCloseRung(agentId, was.row, row)
       if (follows) { inOrder(agentId, () => { void cable.hold(agentId, requestId, questions, true) }); return }
       tally('alert', 'rule:question', 'question', 0)
-      inOrder(agentId, () => { void cable.question(agentId, requestId, questions) })
+      // A dialog's words, as this computer's (toCable).
+      const worded = was?.row !== row && remote.remoteRows().some(({ machineId, id }) => machineId === event.machineId && id === dialogRowId(requestId))
+      inOrder(agentId, () => { void cable.question(agentId, requestId, questions, ...(worded ? [true] : [])) })
       return
     }
     const starts = event.kind === 'processing' && !remoteTurns.has(event.agentId)
@@ -2701,8 +2703,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** Each Harness agent's question open on the dials: its notice waits behind it (cable/notices.ts). A new object at
    *  each announcement, the same question's too: the core's answer at a start ends the very one asked about (toCable).
    *  [queued]: the agent queued it while it works (#5520), so its next queued one takes the row in place, until another
-   *  question, its close, the agent's going or a start at which the core no longer has it open. */
-  const questionsOpen = new Map<string, { requestId: string; queued: boolean }>()
+   *  question, its close, the agent's going or a start at which the core no longer has it open. [dialog]: told as a dialog,
+   *  its words not read yet. */
+  const questionsOpen = new Map<string, { requestId: string; queued: boolean; dialog?: true }>()
   const ask = (agentId: string, question: ShownWait): void => {
     shown.set(agentId, question)
     inOrder(agentId, () => { void cable[question.quiet ? 'hold' : 'question'](agentId, question.id, question.questions) })
@@ -5374,7 +5377,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // row already held ('same').
     if (question?.dialog) {
       const { agentId, requestId, dialog } = question
-      questionsOpen.set(agentId, { requestId, queued: false })
+      questionsOpen.set(agentId, { requestId, queued: false, dialog: true })
       const { said, rang } = dialogRang(agentId, requestId, dialogLine(dialog), dialog)
       // A wait on the person in a Harness pane, rung as its question is.
       if (rang) questionRang(agentId, questionRowId(requestId), 'harness', true)
@@ -5414,7 +5417,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         return
       }
       tally('alert', 'rule:question', 'question', 0)
-      inOrder(agentId, () => { void cable.question(agentId, requestId, questions) })
+      // A dialog's words, read now: its row rang (#6222).
+      const worded = open?.dialog === true && open.requestId === requestId
+      inOrder(agentId, () => { void cable.question(agentId, requestId, questions, ...(worded ? [true] : [])) })
       return
     }
     // A shell result is only the stats' input: the dial is told the sums when the turn ends.
