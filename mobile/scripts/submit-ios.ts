@@ -24,6 +24,9 @@ const REQUEST_TIMEOUT_MS = 120_000;
 // 2,000 rows at 50 a page: far above any list this app has, and still a bound.
 const MAX_PAGES = 40;
 const WAIT = { intervalMs: 2_000, limitMs: 300_000 };
+// A read that gets no answer, 429 or a server error is tried again, at most this many times in all,
+// the pause growing by WAIT.intervalMs each time. A write never is: the look after it decides.
+const READ_TRIES = 3;
 
 const SIZES: Record<string, [number, number]> = { APP_IPHONE_67: [1290, 2796], APP_IPHONE_61: [1179, 2556] };
 const MAX_PICTURES = 10; // Apple's limit for one display type
@@ -150,7 +153,8 @@ export async function run(argv: string[], opts: Options): Promise<number> {
     }
     at.step = 'key';
     const creds = credentials(args.key, opts.home, opts.env ?? {});
-    const ctx: Ctx = { api: client(opts.baseUrl, creds, opts.now ?? Date.now, args.dryRun), log, at, dry: args.dryRun, wait: opts.wait ?? WAIT, problems: [] };
+    const wait = opts.wait ?? WAIT;
+    const ctx: Ctx = { api: client(opts.baseUrl, creds, opts.now ?? Date.now, args.dryRun, wait.intervalMs), log, at, dry: args.dryRun, wait, problems: [] };
     await submitVersion(ctx, args, opts.home, opts.now ?? Date.now);
     return 0;
   } catch (e) {
@@ -249,7 +253,7 @@ function appleError(status: number, text: string): string {
   return [`status ${status}`, ...errors.slice(0, 3).map((e) => `code ${String(e.code)}, title ${String(e.title)}`)].join('; ');
 }
 
-function client(baseUrl: string, creds: Creds, now: () => number, dry: boolean): Api {
+function client(baseUrl: string, creds: Creds, now: () => number, dry: boolean, pauseMs: number): Api {
   let token = '';
   let exp = 0;
   const bearer = () => {
@@ -267,22 +271,29 @@ function client(baseUrl: string, creds: Creds, now: () => number, dry: boolean):
     const name = `${method} ${new URL(url).pathname}`;
     // Each step keeps a dry run from writing; this holds it should one step not.
     if (dry && method !== 'GET') stop(`a dry run went to send ${name}; nothing was sent`);
-    let res: Response;
-    let text: string;
-    try {
-      res = await fetch(url, {
-        method,
-        headers: { authorization: `Bearer ${bearer()}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        // A redirect would carry a write's body (the notes) elsewhere: it is a refusal, not followed.
-        redirect: 'manual',
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-      text = await res.text();
-    } catch {
-      if (method === 'GET') stop(`no answer to ${name}`);
-      throw new Lost(name);
+    let res: Response | undefined;
+    let text = '';
+    const tries = method === 'GET' ? READ_TRIES : 1;
+    for (let i = 1; i <= tries; i++) {
+      if (i > 1) await sleep(pauseMs * (i - 1));
+      try {
+        res = await fetch(url, {
+          method,
+          headers: { authorization: `Bearer ${bearer()}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+          body: body === undefined ? undefined : JSON.stringify(body),
+          // A redirect would carry a write's body (the notes) elsewhere: it is a refusal, not followed.
+          redirect: 'manual',
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+        text = await res.text();
+      } catch {
+        if (method !== 'GET') throw new Lost(name);
+        res = undefined;
+        continue;
+      }
+      if (res.status !== 429 && res.status < 500) break;
     }
+    if (!res) return stop(`no answer to ${name} in ${tries} tries`);
     // A server error may come after the write was applied: like no answer, the look decides.
     if (res.status >= 500 && method !== 'GET') throw new Lost(name);
     if (emptyIf404 && res.status === 404) return { data: null };
