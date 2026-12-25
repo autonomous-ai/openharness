@@ -206,7 +206,7 @@ final class MainThreadStallLog {
           if !sampled.interimWritten { locate(&sampled) }
           let ms = Int(ns / 1_000_000)
           // From the sample on: what the first 250 ms took is not in them. Below 0 when main ended in the middle of
-          // the interim line's lookup.
+          // the interim line.
           let used = sampled.usage.map {
             " · cpu=\(usage.cpuMs - $0.cpuMs) ms · pages=\(max(0, usage.pages - $0.pages))"
           }
@@ -226,8 +226,9 @@ final class MainThreadStallLog {
           stall!.interimWritten = true
           let before = self.usage().pages
           locate(&stall!)
-          stall!.usage?.pages += self.usage().pages - before
           write("over \(interimNs / 1_000_000) ms so far", stall!, final: false)
+          // What this line brought back is not the hold's.
+          stall!.usage?.pages += self.usage().pages - before
         }
         sleep(lookNs)
       }
