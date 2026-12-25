@@ -18,8 +18,9 @@ In the app, as before:
   turn until the person goes to the agent (`lib/notify/agent_announcer.dart`, `agent_unread.dart`). A finished turn
   is a mark only (#3607); a `silent` turn, one that said nothing and one of the agent on screen are none. A usage
   limit waits as a question (#5661). A Team account's agents are not marked.
-- **The bands.** A device that joins, leaves or is removed: a band at the top (`lib/phone/new_device_banner.dart`),
-  also at the next opening when it joined while the app was closed, until the person has seen it.
+- **The bands.** A device that joins, leaves or is removed: a band at the top (`lib/phone/new_device_banner.dart`).
+  A device that joined stays on it until the person has seen it, also over a restart and when it joined while the app
+  was closed. A removal's band lasts while the app runs; every removal stands in Your devices' history.
 
 Test evidence: `mobile/test/notify/` (the marks), `mobile/test/phone_edge/focus_behavior_test.dart` "agents asking: no
 tap and no notice…", `mobile/test/state/device_pending_sync_test.dart` "a device that joined while the app was closed…".
