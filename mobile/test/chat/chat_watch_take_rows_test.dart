@@ -53,11 +53,11 @@ class _Computer extends WatchComputer {
   bool holdsPaste = false;
   (String, TerminalBinaryKind)? _heldPaste;
 
-  /// Says the upload it held is pasted.
-  Future<void> answersPaste() async {
+  /// Says the upload it held is pasted, as an answer over the line comes: after this returns.
+  void answersPaste() {
     final (stream, kind) = _heldPaste!;
     _heldPaste = null;
-    await _pasted(stream, kind);
+    unawaited(_pasted(stream, kind));
   }
 
   /// Set, an open that takes the terminal is held unanswered, as one still on its way over the line, until
@@ -510,7 +510,7 @@ void main() {
         'paste',
       ], reason: 'no watcher opened during the paste');
 
-      await phone.computer.answersPaste();
+      phone.computer.answersPaste();
       await phone.until(
         () => phone.attached.single.state != AttachedState.onItsWay,
       );

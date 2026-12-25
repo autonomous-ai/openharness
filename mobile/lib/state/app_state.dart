@@ -11339,6 +11339,32 @@ class AppNotifier extends ChangeNotifier {
     await _openPaneFor(pane, AttachIntent.person);
   }
 
+  /// The rows on each agent's terminal (`TerminalPage._withTerminal`), kept here and not by the page: a page built again
+  /// mid-row would lose its count, and a row that ended let go while another still pressed keys (#6210).
+  final Map<(String, String), int> _rowsOnTerminal = {};
+
+  /// A row that needs [agentId]'s terminal for its keys starts; [rowEnded] once it ends, however it ends.
+  void rowStarted(String machineId, String agentId) => _rowsOnTerminal.update(
+    (machineId, agentId),
+    (rows) => rows + 1,
+    ifAbsent: () => 1,
+  );
+
+  /// A row [rowStarted] ends. Whether it was the last on the terminal, which then may be let go.
+  bool rowEnded(String machineId, String agentId) {
+    final rows = (_rowsOnTerminal[(machineId, agentId)] ?? 1) - 1;
+    if (rows > 0) {
+      _rowsOnTerminal[(machineId, agentId)] = rows;
+      return false;
+    }
+    _rowsOnTerminal.remove((machineId, agentId));
+    return true;
+  }
+
+  /// Whether a row holds [agentId]'s terminal, or is taking it ([rowStarted]).
+  bool rowsOnTerminal(String machineId, String agentId) =>
+      _rowsOnTerminal.containsKey((machineId, agentId));
+
   /// Take [agentId]'s terminal for this phone as a person arriving on its page does, and move
   /// nothing else: the take [selectAgent] makes for [AttachIntent.person], without its focus.
   /// A holder it can name who is not a guest is taken at once, one nobody named is asked first,
@@ -11376,16 +11402,14 @@ class AppNotifier extends ChangeNotifier {
       return;
     }
     // A chat that only watches: anything but a stream that watches, or one on its way, is opened again as a watcher.
-    // That lets go of one this phone holds, and opens one taken or dead. Only a person's take takes.
+    // That lets go of one this phone holds, and opens one taken or dead. Only a person's take takes. A row's take is
+    // left to the row, which lets go as it ends ([rowStarted]): opened again meanwhile, its paste or its keys would drop.
     final agentId = pane.agentId;
     if (intent != AttachIntent.takeControl &&
         agentId != null &&
         chatWatches(pane.machineId, agentId)) {
-      if (terminal.watchOnly && terminal.holdsTerminal) return;
-      if (!_canAttachPane(pane)) return;
-      appLog.info('chat', 'terminal watched, not held');
-      _armOpen(terminal, pane.machineId, intent);
-      await terminal.reopen(force: true);
+      if (rowsOnTerminal(pane.machineId, agentId)) return;
+      await _watchPane(pane, terminal, intent);
       return;
     }
     // The guest keeps the terminal; the page watches what they do.
@@ -11460,6 +11484,20 @@ class AppNotifier extends ChangeNotifier {
       // available until the next keyframe. Healthy panes stay focus-only.
       await terminal.reopen();
     }
+  }
+
+  /// [pane]'s [terminal] opened again as a watcher, for a chat that only watches ([chatWatches]); nothing where it
+  /// watches already, or its stream is on its way to.
+  Future<void> _watchPane(
+    TerminalPane pane,
+    TerminalSession terminal,
+    AttachIntent intent,
+  ) async {
+    if (terminal.watchOnly && terminal.holdsTerminal) return;
+    if (!_canAttachPane(pane)) return;
+    appLog.info('chat', 'terminal watched, not held');
+    _armOpen(terminal, pane.machineId, intent);
+    await terminal.reopen(force: true);
   }
 
   /// What the next open of [terminal] claims, for [intent]: [AttachIntent.automatic] nothing,
@@ -13748,7 +13786,8 @@ class AppNotifier extends ChangeNotifier {
 
   /// A chat that only watches its terminal ([chatWatches]) and holds it for a row's keys, or is taking it for one
   /// (`TerminalPage._withTerminal`), lets go as the app goes into a pocket (#6210): a phone frozen in a pocket would
-  /// keep it from whoever works at the computer until the row's end, which only the way back runs.
+  /// keep it from whoever works at the computer until the row's end, which only the way back runs. So it lets go with
+  /// the row still on it ([rowsOnTerminal]), as no other open does.
   void _letGoForPocket(TerminalPane pane) {
     final agentId = pane.agentId, session = pane.session;
     if (agentId == null ||
@@ -13760,7 +13799,7 @@ class AppNotifier extends ChangeNotifier {
       return;
     }
     appLog.info('chat', 'app paused — terminal let go');
-    unawaited(watchChat(pane.machineId, agentId));
+    unawaited(_watchPane(pane, session, AttachIntent.person));
   }
 
   /// Stops this pane's terminal beat for the pocket ([TerminalSession.pocket]) — unless its

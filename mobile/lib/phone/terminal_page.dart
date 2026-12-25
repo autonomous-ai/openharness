@@ -2812,14 +2812,11 @@ class _TerminalPageState extends State<TerminalPage>
     session.outputTicks.removeListener(heard);
   }
 
-  /// The rows running in [_withTerminal]: a row that ends while another still presses keys leaves the take to it.
-  int _rowsOnTerminal = 0;
-
   /// [action] on the terminal's keys, for a row that needs them ([_sessionForInput]). In a chat that only watches its
   /// terminal ([AppNotifier.chatWatches]) that is a take for [action] alone: it lets go after, however [action] ends,
   /// done, failed, thrown or with the page gone meanwhile, so whoever works at the computer gets its keys and its size
-  /// back (#6210). Rows that overlap share the take, let go once the last of them ends ([_rowsOnTerminal]). Null where
-  /// the terminal can't be had.
+  /// back (#6210). Rows that overlap share the take, let go once the last of them ends ([AppNotifier.rowStarted]),
+  /// whichever page started them. Null where the terminal can't be had.
   Future<T?> _withTerminal<T>(
     String why,
     Future<T> Function(TerminalSession session) action,
@@ -2828,13 +2825,14 @@ class _TerminalPageState extends State<TerminalPage>
     final notifier = widget.notifier,
         machineId = widget.machineId,
         agentId = widget.agentId;
-    _rowsOnTerminal++;
+    notifier.rowStarted(machineId, agentId);
     try {
       final session = await _sessionForInput(why: why);
       if (session == null) return null;
       return await action(session);
     } finally {
-      if (--_rowsOnTerminal == 0 && notifier.chatWatches(machineId, agentId)) {
+      if (notifier.rowEnded(machineId, agentId) &&
+          notifier.chatWatches(machineId, agentId)) {
         appLog.info(why, 'row done — terminal let go');
         await notifier.watchChat(machineId, agentId);
       }
@@ -2861,7 +2859,7 @@ class _TerminalPageState extends State<TerminalPage>
     if (watches) {
       // A stream the computer closed is opened again as a watcher, as an arrival opens it; one on its way is left. So
       // is a row's take on its way ([_withTerminal]): watching again would drop it, and once up it takes this too.
-      if (_rowsOnTerminal == 0) {
+      if (!widget.notifier.rowsOnTerminal(widget.machineId, widget.agentId)) {
         appLog.info(why, 'terminal not watched at send — watching it again');
         await widget.notifier.watchChat(widget.machineId, widget.agentId);
       }
