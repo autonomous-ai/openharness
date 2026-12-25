@@ -14,6 +14,7 @@ import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
 import '../phone_edge/edge_fixture.dart';
+import '../viewer_app_fixture.dart' show agentJson;
 import '../voice_fakes.dart';
 import 'chat_phone.dart';
 import 'watch_computer.dart';
@@ -85,6 +86,43 @@ final _permission = {
   },
 };
 
+/// The computer's card of a command it waits on, whose answers read as [_cache]'s do.
+final _yesOrNoRun = {
+  'requestId': 'q_run',
+  'questions': [
+    {
+      'key': 'Approve Bash',
+      'q': 'Approve Bash: rm -rf build',
+      'options': ['Yes', 'No'],
+      'multi': false,
+    },
+  ],
+  'notification': 'Approve Bash',
+  'permission': {
+    'dialog': 'permission',
+    'resolution': 'desktop',
+    'command': 'rm -rf build',
+    'whole': true,
+  },
+};
+
+/// A question of the model's drawn at 28 columns, its words wrapped.
+final _keep =
+    '\x1b[H\x1b[2J${'─' * 28}\r\n ☐ Cache\r\n\r\n'
+    ' Should the session store\r\n keep its cache between\r\n runs?\r\n\r\n'
+    ' ❯ 1. Yes, keep it\r\n   2. No\r\n\r\n'
+    ' Enter to select · Esc to\r\n cancel';
+final _keepAsked = _asks('q_keep', [
+  (
+    'Should the session store keep its cache between runs?',
+    ['Yes, keep it', 'No'],
+  ),
+]);
+
+/// [name] of Codex's real captures (`test/fixtures/engine-widths`), drawn as a keyframe draws a screen.
+String _codexCapture(String name) =>
+    '\x1b[H\x1b[2J${File('test/fixtures/engine-widths/$name').readAsStringSync().trimRight().replaceAll('\n', '\r\n')}';
+
 /// A [WatchComputer] whose terminal shows [shows] at each open, that records the keys it is sent among its opens, in
 /// order, and answers `question_response` as `cli/src/core/questions.ts` does: `{ok: true}`, the refusal it [refuses]
 /// with, or nothing at all while its reply is [lost].
@@ -107,6 +145,21 @@ class _Computer extends WatchComputer {
 
   String? refuses;
   bool lost = false;
+
+  /// Set, an open goes unanswered: the stream is on its way, and nothing comes.
+  bool holdsOpens = false;
+
+  @override
+  Future<bool> sendTerminalFrame(
+    String type,
+    Map<String, dynamic> payload,
+  ) async {
+    if (holdsOpens && type == 'terminal_open') {
+      this.frames.add((type, payload));
+      return true;
+    }
+    return super.sendTerminalFrame(type, payload);
+  }
 
   final Map<String, int> _seq = {};
 
@@ -192,12 +245,29 @@ class _Computer extends WatchComputer {
 /// Agent `a`'s chat, opened by the app itself on a computer that lets a chat only watch, its terminal showing [screen],
 /// with a microphone the test talks into.
 class _Phone {
-  _Phone(this.tester, String screen, {int cols = 80, int rows = 24})
-    : chat = ChatPhone(
-        tester,
-        line: (answers, respond) =>
-            _Computer(answers, respond, shows: screen, cols: cols, rows: rows),
-      );
+  _Phone(
+    this.tester,
+    String screen, {
+    int cols = 80,
+    int rows = 24,
+    String engine = 'claude',
+  }) : chat = ChatPhone(
+         tester,
+         line: (answers, respond) => _Computer(
+           {
+             ...answers,
+             'agents_list': {
+               'agents': [
+                 agentJson('a', engine: engine, sessionId: 'session-a'),
+               ],
+             },
+           },
+           respond,
+           shows: screen,
+           cols: cols,
+           rows: rows,
+         ),
+       );
 
   final WidgetTester tester;
   final ChatPhone chat;
@@ -464,6 +534,207 @@ void main() {
     phone.tookForThePress('2');
     expect(phone.computer.messages.single['content'], 'use dist instead');
     await phone.close();
+  });
+
+  // An answer goes by the computer when its question is the one on the screen.
+  group('the question announced and the one on the screen', () {
+    testWidgets('another question with the same answers gets no tap', (
+      tester,
+    ) async {
+      final phone = _Phone(tester, _drink);
+      await phone.open();
+      await phone.asks(
+        _asks('q_later', [
+          ('Tea or coffee later?', ['Tea', 'Coffee']),
+        ]),
+      );
+
+      await phone.tap('2. Coffee');
+      await phone.until(() => phone.computer.steps.length >= 4);
+      await frames(tester);
+
+      expect(
+        phone.computer.answered,
+        isEmpty,
+        reason: 'the question announced',
+      );
+      phone.tookForThePress('2');
+      await phone.close();
+    });
+
+    testWidgets("a command's card with the same answers gets no tap", (
+      tester,
+    ) async {
+      final phone = _Phone(tester, _cache);
+      await phone.open();
+      // Announced while the chat still draws the screen's question.
+      await phone.chat.told('commander_question', _yesOrNoRun);
+
+      await phone.tap('1. Yes');
+      await phone.until(() => phone.computer.steps.length >= 4);
+      await frames(tester);
+
+      expect(
+        phone.computer.answered,
+        isEmpty,
+        reason: 'the question announced',
+      );
+      phone.tookForThePress('1');
+      await phone.close();
+    });
+
+    testWidgets(
+      'the same question wrapped at 28 columns goes by the computer',
+      (tester) async {
+        final phone = _Phone(tester, _keep, cols: 28, rows: 24);
+        await phone.open();
+        await phone.asks(_keepAsked);
+
+        await phone.tap('1. Yes, keep it');
+        await frames(tester);
+
+        phone.answeredOnce('q_keep', {
+          'Should the session store keep its cache between runs?':
+              'Yes, keep it',
+        });
+        await phone.close();
+      },
+    );
+
+    testWidgets("Codex's question with its answers wrapped at 28 columns goes "
+        'by the computer', (tester) async {
+      final phone = _Phone(
+        tester,
+        _codexCapture('codex-G28-question.txt'),
+        cols: 28,
+        rows: 57,
+        engine: 'codex',
+      );
+      await phone.open();
+      await phone.asks(
+        _asks('q_colour', [
+          (
+            'Which colour should the page header have from now on?',
+            [
+              'Keep the one we have now',
+              'A dark blue, as in the logo of the page',
+              'No colour at all',
+              'None of the above',
+            ],
+          ),
+        ]),
+      );
+
+      await phone.tap('2. A dark blue, as in the logo of the page');
+      await frames(tester);
+
+      phone.answeredOnce('q_colour', {
+        'Which colour should the page header have from now on?':
+            'A dark blue, as in the logo of the page',
+      });
+      await phone.close();
+    });
+
+    testWidgets('another question with the same answers gets no spoken one', (
+      tester,
+    ) async {
+      final phone = _Phone(tester, _cache);
+      await phone.open();
+      await phone.asks(
+        _asks('q_clear', [
+          ('Clear the cache?', ['Yes', 'No']),
+        ]),
+      );
+
+      await phone.speak('yes');
+      await phone.until(() => phone.computer.steps.length >= 4);
+      await frames(tester);
+
+      expect(
+        phone.computer.answered,
+        isEmpty,
+        reason: 'the question announced',
+      );
+      phone.tookForThePress('1');
+      await phone.close();
+    });
+
+    testWidgets("a command's card with the same answers gets no spoken one", (
+      tester,
+    ) async {
+      final phone = _Phone(tester, _cache);
+      await phone.open();
+      await phone.asks(_yesOrNoRun);
+
+      await phone.speak('yes');
+      await phone.until(() => phone.computer.steps.length >= 4);
+      await frames(tester);
+
+      expect(
+        phone.computer.answered,
+        isEmpty,
+        reason: 'the question announced',
+      );
+      phone.tookForThePress('1');
+      await phone.close();
+    });
+
+    testWidgets('the same question wrapped at 28 columns goes by the computer '
+        'when spoken', (tester) async {
+      final phone = _Phone(tester, _keep, cols: 28, rows: 24);
+      await phone.open();
+      await phone.asks(_keepAsked);
+
+      await phone.speak('yes');
+
+      phone.answeredOnce('q_keep', {
+        'Should the session store keep its cache between runs?': 'Yes, keep it',
+      });
+      await phone.close();
+    });
+
+    testWidgets('a watch on its way again sends no answer by the computer', (
+      tester,
+    ) async {
+      final phone = _Phone(tester, _drink);
+      await phone.open();
+      await phone.asks(_drinkAsked);
+      phone.computer.holdsOpens = true;
+      await phone.computer.lapses();
+      await frames(tester);
+      expect(phone.computer.opened.last['watch'], isTrue);
+
+      await phone.tap('2. Coffee');
+      await phone.until(
+        () =>
+            phone.computer.answered.isNotEmpty ||
+            phone.computer.takeovers.isNotEmpty,
+      );
+
+      expect(phone.computer.answered, isEmpty);
+      expect(phone.computer.keys, isEmpty);
+      await phone.close();
+    });
+
+    testWidgets('a dead watch sends no answer by the computer', (tester) async {
+      final phone = _Phone(tester, _drink);
+      await phone.open();
+      await phone.asks(_drinkAsked);
+      phone.computer.holdsOpens = true;
+      phone.session.transportLost('gone');
+      await frames(tester);
+
+      await phone.tap('2. Coffee');
+      await phone.until(
+        () =>
+            phone.computer.answered.isNotEmpty ||
+            phone.computer.takeovers.isNotEmpty,
+      );
+
+      expect(phone.computer.answered, isEmpty);
+      expect(phone.computer.keys, isEmpty);
+      await phone.close();
+    });
   });
 
   testWidgets('a command card still answers as before', (tester) async {
