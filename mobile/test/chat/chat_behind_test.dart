@@ -274,6 +274,78 @@ void main() {
       ]);
     });
 
+    test(
+      'a page that begins in the words of two rows from before the hole, said '
+      'again after it, does not join there',
+      () async {
+        final had = [
+          _asks('build'),
+          _says('Built.'),
+          _asks('go on'),
+          _says('Done.'),
+          _asks('push'),
+          _says('Pushed.'),
+        ];
+        final talk = _Talk(had, size: 6);
+        await talk.chat.open();
+        talk.chat.outOfHearing();
+        talk.misses([
+          _asks('test'),
+          _says('Tested.'),
+          _asks('go on'),
+          _says('Done.'),
+          ..._many(4, 'a'),
+        ]);
+        await talk.readsOwed();
+        expect(talk.reads, [null, null, '8']);
+        expect(talk.held, [
+          for (final event in talk.kept)
+            (event['payload'] as _Event)['content'],
+        ]);
+      },
+    );
+
+    test(
+      'an answer in pieces that grew meanwhile is met as it is, and the pages '
+      'further up stay',
+      () async {
+        final talk = _Talk(
+          [
+            ..._many(4, 'a').expand((a) => [_asks('go'), a]),
+            _asks('build'),
+          ],
+          size: 5,
+          streamsText: true,
+        );
+        await talk.chat.open();
+        await talk.chat.loadOlder();
+        talk.hears([_says('It bui')]);
+        final was = [...talk.chat.items];
+        talk.chat.outOfHearing();
+        talk.kept.last = _says('It built.');
+        talk.misses([_asks('push')]);
+        await talk.readsOwed();
+        expect(talk.reads, [null, '4', null]);
+        expect(talk.chat.items.take(was.length), was);
+        expect(talk.held.skip(was.length - 1), ['It built.', 'push']);
+      },
+    );
+
+    // A command that ended in the background begins a turn, told with a line of its own.
+    test('lost right after one, which no page has: whether rows are missing is '
+        'not known, so five pages are read, and the chat is those', () async {
+      final talk = _Talk(_many(40, 'a'), size: 5);
+      await talk.chat.open();
+      talk
+        ..told([_starts('The build finished.')])
+        ..chat.outOfHearing()
+        ..misses(_many(2, 'b'));
+      await talk.readsOwed();
+      expect(talk.reads, [null, null, '37', '32', '27', '22']);
+      expect(talk.held, [for (var i = 17; i < 40; i++) 'a$i', 'b0', 'b1']);
+      expect(talk.chat.startsAnew, 1);
+    });
+
     test('lost again before that read: the older hole is the one read back '
         'to', () async {
       final talk = _Talk(_many(5, 'a'), size: 5);
