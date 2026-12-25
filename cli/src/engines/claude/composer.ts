@@ -11,9 +11,12 @@ import { claudeCappedRule, claudePopupOpen, claudeTallDraftBottom, claudeWindows
  * still worked (task #2428, 2026-11-03). So three at the start, and one at the end.
  */
 export const CLAUDE_RULE = /^─{3,}(?:.*─)?$/
+/** The bottom rule of a box that goes on below, as its top one says it of the rows above (`─── ↑ 12 more ───`, 2.1.339): by
+ *  analogy, never recorded, and taken only to tell less of the box. */
+const MORE_BELOW = / ↓ \d+ more /
 
-/** The prompt box as drawn: its rows, its `❯` off the first, the index of its bottom rule, and whether its first rows are out of
- *  sight; null with no box on screen. */
+/** The prompt box as drawn: its rows, its `❯` off the first, the index of its bottom rule, and whether some of its rows are out
+ *  of sight; null with no box on screen. */
 function composerBox(lines: string[]): { draft: string[]; bottom: number; cut: boolean } | null {
   // On Windows its marker can be `>` (kit/pane.ts `claudeWindowsComposer`): a resent message was refused as
   // `prompt_hidden` there (DESKTOP-0TFH0OJ, 2026-10-23).
@@ -46,7 +49,8 @@ function composerBox(lines: string[]): { draft: string[]; bottom: number; cut: b
     }
   }
   // Nothing ruled under the box: a dialog of Claude Code's own is drawn ruled, in its place.
-  return lines.slice(bottom + 1).some((line) => CLAUDE_RULE.test(line.trim())) ? null : { draft, bottom, cut }
+  if (lines.slice(bottom + 1).some((line) => CLAUDE_RULE.test(line.trim()))) return null
+  return { draft, bottom, cut: cut || MORE_BELOW.test(lines[bottom]!) }
 }
 
 export function composerState(capture: string): ComposerState {

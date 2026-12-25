@@ -25,8 +25,8 @@ function nativeDraft(capture: string, content: string): SubmissionReading['nativ
 const CLAUDE_LABEL = /^\[Pastedtext#\d+(?:\+(\d+)lines?)?\]$/
 const CLAUDE_CUT = /^(.*)\[\.\.\.Truncatedtext#\d+\+\d+lines\.\.\.\](.*)$/
 const CODEX_LABEL = /^\[PastedContent\d+chars\]$/
-/** Codex's label for [prompt], every space out. */
-const codexLabel = (prompt: string): string => `[PastedContent${[...prompt].length}chars]`
+/** Codex's label for [prompt], or for as many letters, every space out. */
+const codexLabel = (prompt: string | number): string => `[PastedContent${typeof prompt === 'number' ? prompt : [...prompt].length}chars]`
 
 /** Text compared without spaces: a row wraps inside a word too. */
 const bare = (text: string): string => visibleTerminal(text).replace(/\s+/g, '')
@@ -45,21 +45,37 @@ function marksFirst(shown: string, cut?: boolean): { drawn: string[]; behind: st
   return { drawn: first.match(MARK) ?? [], behind: inSight.slice(first.length) }
 }
 
-/** The marks a prompt begins with, and its words; one with more than any message of ours is words alone. */
-function ofPictures(prompt: string): { marks: string[]; words: string } {
-  const split = splitPictures(prompt)
-  return split.marks.length > MOST_MARKS ? { marks: [], words: prompt } : split
+/**
+ * The marks a prompt begins with, and its words; one with more than any message of ours is words alone. Words that begin with
+ * numbered marks of their own have them in Codex's label, which counts their letters: where [held], every space out, has that
+ * label, they are the words'.
+ */
+function ofPictures(engine: AgentEngine, held: string, prompt: string): { marks: string[]; words: string } {
+  const split = splitPictures(prompt), { marks } = split
+  if (marks.length > MOST_MARKS) return { marks: [], words: prompt }
+  if (engine !== 'codex' || !marks.length || !held.includes('[PastedContent')) return split
+  const starts = Array.from(prompt.slice(0, -split.words.length || undefined).matchAll(/\[Image/g), ({ index }) => index), letters = [...prompt].length
+  for (let ours = marks.length - 1; ours >= 0 && marks[ours] !== ANY_PICTURE; ours--) {
+    // Only marks and blanks stand before it, a letter each.
+    if (held.includes(codexLabel(letters - starts[ours]!))) return { marks: marks.slice(0, ours), words: prompt.slice(starts[ours]) }
+  }
+  return split
 }
 
 /** Whether a prompt's [mark] is the box's: one with no number is any, one with a number itself alone. */
 const fits = (mark: string, drawn: string): boolean => mark === ANY_PICTURE || bare(mark) === drawn
 
+/** What a connected IDE has open or selected, which Claude Code draws at the start of its box (kit/pane.ts `IDE_CONTEXT_CHIPS`):
+ *  nothing the box holds, and another as the person selects something else. */
+const IDE_CHIPS = /^(?:\[⧉[^\]]+\])+/
+
 /** A box's pictures, counted only where it shows all it holds. */
-function boxPictures(box: SubmissionReading['box'], found: Box): BoxPictures | null {
+function boxPictures(engine: AgentEngine, box: SubmissionReading['box'], found: Box): BoxPictures | null {
   if (found.cut || found.under.some((row) => row.trim())) return null
   const cursor = found.cursor ?? null
   if (box === 'empty') return { marks: [], rest: '', cursor }
-  const held = bare(found.rows.join('')), marks = Array.from(held.matchAll(MARK), ([, number]) => Number(number)), rest = held.replace(MARK, '')
+  const drawn = bare(found.rows.join('')), held = engine === 'claude' ? drawn.replace(IDE_CHIPS, '') : drawn
+  const marks = Array.from(held.matchAll(MARK), ([, number]) => Number(number)), rest = held.replace(MARK, '')
   if (marks.length > MOST_MARKS) return null
   return { marks, rest: rest && createHash('sha256').update(rest).digest('hex').slice(0, 16), cursor }
 }
@@ -69,9 +85,10 @@ function readBox(engine: AgentEngine, capture: string, found: Box | null, prompt
   if (!found) return 'unreadable'
   const { rows, cut } = found, shown = bare(rows.join(''))
   if (!shown || (rows.slice(1).every((row) => !row.trim()) && !inspectPane(engine, capture).draft)) return 'empty'
-  const { marks, words } = ofPictures(prompt), { drawn, behind } = marksFirst(shown, cut)
-  // A text of the person's own that begins with a numbered mark is folded into one label with it.
-  if (!marks.length || (!cut && !drawn.length && !marks.includes(ANY_PICTURE))) return readWords(engine, shown, prompt)
+  const { marks, words } = ofPictures(engine, shown, prompt), { drawn, behind } = marksFirst(shown, cut)
+  // A text of the person's own may begin with a mark they wrote: it stands there as typed, or a numbered one is folded into one
+  // label with it.
+  if (!marks.length || (!cut && (shown === bare(prompt) || (!drawn.length && !marks.includes(ANY_PICTURE))))) return readWords(engine, shown, prompt)
   // The first ones may be out of sight, over the top of a box too short for them.
   const hidden = marks.length - drawn.length
   if (hidden < 0 || (hidden > 0 && !cut) || !drawn.every((mark, index) => fits(marks[hidden + index]!, mark))) return 'other'
@@ -97,7 +114,7 @@ function readWords(engine: AgentEngine, shown: string, prompt: string): Submissi
 
 /** Whether [held], every space out, has the marks of [prompt] somewhere and its words, or Codex's label for them, right behind. */
 function holdsPictures(engine: AgentEngine, held: string, prompt: string): boolean {
-  const { marks, words } = ofPictures(prompt)
+  const { marks, words } = ofPictures(engine, held, prompt)
   if (!marks.length) return false
   const run = marks.map((mark) => mark === ANY_PICTURE ? '\\[Image#\\d+\\]' : `\\[Image#${/\d+/.exec(mark)![0]}\\]`).join('')
   const behind = [bare(words), ...(engine === 'codex' ? [codexLabel(words)] : [])]
@@ -128,9 +145,9 @@ export function nativeSubmission(engine: AgentEngine, composerRows: (capture: st
     const shown = bare(found.rows.join('')), typed = bare(prompt), held = bare([...found.rows, ...found.under].join(''))
     const holds = !!typed && box !== 'empty'
       && (held.includes(typed) || (engine === 'codex' && held.includes(codexLabel(prompt))) || holdsPictures(engine, held, prompt))
-    // Of a message with pictures, the end of its words behind the marks in sight.
-    const last = ofPictures(prompt).marks.length ? marksFirst(shown, found.cut).behind : shown
-    const end = !holds && box === 'maybe' && typed.endsWith(last)
-    return { draft: holds, composer, nativeDraft: holds ? 'pending' : end ? 'unreadable' : 'clear', box, pictures: boxPictures(box, found) }
+    // Of a message with pictures, the end of its words behind the marks in sight; marks alone are its end only where the box is cut.
+    const last = ofPictures(engine, shown, prompt).marks.length ? marksFirst(shown, found.cut).behind : shown
+    const end = !holds && box === 'maybe' && (last ? typed.endsWith(last) : !!found.cut)
+    return { draft: holds, composer, nativeDraft: holds ? 'pending' : end ? 'unreadable' : 'clear', box, pictures: boxPictures(engine, box, found) }
   }
 }
