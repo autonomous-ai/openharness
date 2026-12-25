@@ -42,6 +42,24 @@ class _FakeClaudeCode {
   /// The transcript row shown at screen row 0.
   late int top;
 
+  /// Its grid's rows now: [rowCount] until the keyboard changes it ([resize]).
+  /// Its prompt box and footer keep their height; the transcript's changes.
+  var rows = rowCount;
+  int get transcriptRows => rows - (rowCount - scrollingRows);
+  int get pageNow => transcriptRows ~/ 2;
+
+  /// The first row of its newest screen: where it rests at the bottom.
+  int get newest => transcript.length - transcriptRows;
+
+  /// The terminal resized to [to] rows, as the keyboard does, keeping its top
+  /// transcript row in place — or its bottom one, [keepBottom].
+  void resize(int to, {required bool keepBottom}) {
+    if (keepBottom) top += transcriptRows - (to - (rowCount - scrollingRows));
+    rows = to;
+    top = top.clamp(0, newest);
+    terminal.resize(columns, to);
+  }
+
   /// Whether it asks a question — "Do you want to proceed?" over a list to
   /// choose from — in place of its prompt box, and the page keys it was sent
   /// meanwhile: there they move the choice, and nothing scrolls.
@@ -50,21 +68,21 @@ class _FakeClaudeCode {
 
   void scroll(int rows) {
     if (question) return;
-    top = (top + rows).clamp(0, transcript.length - scrollingRows);
+    top = (top + rows).clamp(0, newest);
   }
 
   void draw() {
     final out = StringBuffer();
-    for (var i = 0; i < rowCount; i++) {
+    for (var i = 0; i < rows; i++) {
       out.write('\x1b[${i + 1};1H\x1b[2K${_row(i)}');
     }
     terminal.write(out.toString());
   }
 
   String _row(int i) {
-    if (i < scrollingRows) return transcript[top + i];
+    if (i < transcriptRows) return transcript[top + i];
     if (question) {
-      return switch (i - scrollingRows) {
+      return switch (i - transcriptRows) {
         1 => '─' * columns,
         2 => ' Do you want to proceed?',
         3 => ' ❯ 1. Yes',
@@ -72,7 +90,7 @@ class _FakeClaudeCode {
         _ => '',
       };
     }
-    return switch (i - scrollingRows) {
+    return switch (i - transcriptRows) {
       1 || 3 => '─' * columns,
       2 => '❯ ',
       5 => '  ? for shortcuts',
@@ -152,7 +170,7 @@ class _Link {
     pages += count;
     pageBatches.add(count);
     if (claude.question) claude.keysInQuestion += count;
-    Timer(latency, () => _land(direction * count * _FakeClaudeCode.page));
+    Timer(latency, () => _land(direction * count * claude.pageNow));
     return true;
   }
 
@@ -173,7 +191,7 @@ class _Link {
     claude.draw();
     mirror.frame(
       claude.terminal.buffer.lines,
-      _FakeClaudeCode.rowCount,
+      claude.rows,
       _FakeClaudeCode.lineHeight,
     );
   }
@@ -749,6 +767,67 @@ void main() {
 
         expect(claude.top, newest);
         expect(mirror.isActive, isFalse);
+        await _close(tester, mirror, link);
+      },
+    );
+
+    // The keyboard raised: the keyframe is of a shorter grid, where a page is
+    // shorter — and the program keeps its top transcript row or its bottom one.
+    for (final (rows, keepBottom) in [
+      (28, false),
+      (28, true),
+      (22, false),
+      (22, true),
+    ]) {
+      testWidgets(
+        'the keyboard raised before a scroll is back on the newest row: the '
+        'program is on it in $rows rows, its ${keepBottom ? 'bottom' : 'top'} '
+        'row kept',
+        (tester) async {
+          final claude = _FakeClaudeCode();
+          final link = _Link(claude, latency: _cellular);
+          final mirror = _mirrorOf(tester, link, memory: RemoteScrollMemory());
+          link.redraw();
+          await tester.pump(const Duration(seconds: 1));
+          await _upAndBack(tester, mirror, claude);
+          expect(claude.top, lessThan(claude.newest - _FakeClaudeCode.page));
+
+          mirror.reset();
+          claude.resize(rows, keepBottom: keepBottom);
+          link.redraw();
+          await _rest(tester);
+
+          expect(claude.top, claude.newest);
+          expect(mirror.isActive, isFalse);
+          await _close(tester, mirror, link);
+        },
+      );
+    }
+
+    testWidgets(
+      'a way back still owed 3 s after the scroll is dropped: a quiet agent '
+      'that draws a minute later is sent no key',
+      (tester) async {
+        final claude = _FakeClaudeCode();
+        final link = _Link(claude, latency: _cellular);
+        final mirror = _mirrorOf(tester, link, memory: RemoteScrollMemory());
+        link.redraw();
+        await tester.pump(const Duration(seconds: 1));
+        await _upAndBack(tester, mirror, claude);
+        // From here the program moves and draws nothing more: the settle
+        // gives up, the way back owed to its next frame.
+        link.hidden = true;
+        await _rest(tester);
+        expect(mirror.isActive, isFalse);
+        final left = claude.top;
+        final pages = link.pages;
+
+        await tester.pump(const Duration(seconds: 60));
+        link.show();
+        await _rest(tester);
+
+        expect(link.pages, pages);
+        expect(claude.top, left);
         await _close(tester, mirror, link);
       },
     );
