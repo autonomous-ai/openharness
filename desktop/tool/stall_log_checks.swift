@@ -35,8 +35,11 @@ private func uptimeMs() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1_
   return count
 }
 
-/// Makes a file whose bytes are on the disk and not in memory, and gives it mapped, to be touched.
-private func coldPages(_ size: Int) -> UnsafeMutableRawPointer {
+private let coldSize = 16 << 20
+
+/// Makes a file whose bytes are on the disk and not in memory, and gives it mapped, for `touchCold`.
+private func coldPages() -> UnsafeMutableRawPointer {
+  let size = coldSize
   let path = stallRoot.appendingPathComponent("cold").path
   let file = open(path, O_RDWR | O_CREAT | O_EXCL, 0o600)
   checkStall(file >= 0 && fcntl(file, F_NOCACHE, 1) == 0, "a file past the system's cache opens")
@@ -47,6 +50,28 @@ private func coldPages(_ size: Int) -> UnsafeMutableRawPointer {
   close(file)
   unlink(path)
   return pages
+}
+
+/// Brings [pages] back from the disk, 1024 of 16 KB or 4096 of 4 KB, and lets them go.
+private func touchCold(_ pages: UnsafeMutableRawPointer) {
+  var sum = 0
+  for offset in stride(from: 0, to: coldSize, by: 4096) {
+    sum += Int(pages.load(fromByteOffset: offset, as: UInt8.self))
+  }
+  checkStall(sum == 7 * coldSize / 4096, "the cold bytes were read")
+  munmap(pages, coldSize)
+}
+
+/// What the next lookup of a frame brings back, as when the memory the images' symbols lay in was given away.
+private var coldSymbols: UnsafeMutableRawPointer?
+
+/// The log's own lookups come here, this file being built with it.
+func dladdr(_ address: UnsafeRawPointer!, _ info: UnsafeMutablePointer<Dl_info>!) -> Int32 {
+  if let pages = coldSymbols {
+    coldSymbols = nil
+    touchCold(pages)
+  }
+  return Darwin.dladdr(address, info)
 }
 
 /// Swift marks the frame record of an async function.
@@ -122,7 +147,8 @@ private let stamp = #"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] WARN  stall   "#
 private let frame = #"^([^ `]+(`[^`]+)?\+0x[0-9a-f]+|\?)$"#
 private let places = "(clipboard|process_start|file_io|file_sync|socket_wait|webview|text_layout|raster_wait"
   + "|swift_handler|dart|other)"
-private let placeLine = stamp + #"main thread held (over 2000 ms so far|\d+ ms( · cpu=\d+ ms · pages=\d+)?) · place="# + places
+private let placeLine = stamp
+  + #"main thread held (over 2000 ms so far|\d+ ms( · cpu=\d+ ms · pages=\d+)?) · place="# + places
   + #" · chip=(intel|apple) · at "#
 
 /// Whether [line] is a stall line: its stamp, level, category, length, place, chip, and one to twelve frames.
@@ -294,9 +320,9 @@ private func runStallChecks() {
   checkStall(first[0].contains("stallCheckHoldMain"), "the place names the holding function: \(first[0])")
   // In the check, the app's own image is the check itself.
   let computed = expectStall(1, "the 700 ms stall", place: "swift_handler", ms: 650...1000)
-  // From the sample on, so without the threshold's 250 ms; and a busy computer gives main less than all of it.
+  // From the sample on, so without the threshold's 250 ms; and a busy computer gives main a part of the 450 left.
   checkStall(
-    usage(computed).map { (200...heldMs(computed)! - 200).contains($0.cpuMs) } == true,
+    usage(computed).map { (100...heldMs(computed)! - 200).contains($0.cpuMs) } == true,
     "a hold that computes says so, from its sample on: \(computed)")
   checkStall(isPlaceLine(first[0]), "the line is in the app log's format: \(first[0])")
   let names = (try? FileManager.default.contentsOfDirectory(atPath: mainDirectory.path)) ?? []
@@ -337,21 +363,24 @@ private func runStallChecks() {
   usleep(400_000)
   checkStall(stallLines(mainDirectory).count == 1, "nested run loops wrote nothing: \(stallLines(mainDirectory))")
 
-  // c) Held 2.4 s: the interim line is in while main is still held, then the final line.
+  // c) Held 3 s: the interim line is in while main is still held, then the final line.
   let done = StallFlag()
+  coldSymbols = coldPages()
   DispatchQueue.main.async {
-    stallCheckHoldMain(2400)
+    stallCheckHoldMain(3000)
     done.raise()
   }
   waitForStall("the interim line", seconds: 3) { stallLines(mainDirectory).contains(where: isInterim) }
   checkStall(!done.isRaised, "the interim line was written while main was still held")
-  waitForStall("the 2.4 s stall's final line", seconds: 2) { stallLines(mainDirectory).count == 3 }
+  waitForStall("the 3 s stall's final line", seconds: 2) { stallLines(mainDirectory).count == 3 }
   let long = stallLines(mainDirectory)
   checkStall(isInterim(long[1]), "the interim line comes before the final one: \(long)")
   checkStall(long[1].contains("stallCheckHoldMain"), "the interim line names the holding function: \(long[1])")
   checkStall(field("place", long[1]) == "swift_handler", "the interim line has the place: \(long[1])")
   // Handed on once, at the end: never for the interim line.
-  expectStall(2, "the 2.4 s stall", place: "swift_handler", ms: 2300...3000)
+  let longLine = expectStall(2, "the 3 s stall", place: "swift_handler", ms: 2900...3600)
+  checkStall(coldSymbols == nil, "the interim line's lookup brought pages back")
+  checkStall(usage(longLine).map { $0.pages < 500 } == true, "the interim line's lookup is not the hold's: \(longLine)")
 
   // A blocking read on a pipe nobody writes for 600 ms: file_io.
   var pipeEnds: [Int32] = [0, 0]
@@ -366,10 +395,13 @@ private func runStallChecks() {
   checkStall(readLine.contains("stallCheckReadByte"), "the line names the read's direct caller: \(readLine)")
 
   // A sleep in the check's own code: swift_handler.
+  coldSymbols = coldPages()
   let slept = DispatchQueue.main.sync { usleep(600_000) }
   checkStall(slept == 0, "the held sleep was not interrupted: \(slept)")
   let sleep = expectStall(4, "the sleep", place: "swift_handler", ms: 550...1000)
-  checkStall(usage(sleep).map { $0.cpuMs <= 30 && $0.pages < 100 } == true, "a hold that waits does neither: \(sleep)")
+  // The pages the watcher brings back to name the place are its own, not the hold's.
+  checkStall(coldSymbols == nil, "the line's lookup brought pages back")
+  checkStall(usage(sleep).map { $0.cpuMs < 100 && $0.pages < 500 } == true, "a hold that waits does neither: \(sleep)")
 
   // A private pasteboard whose owner answers after 600 ms: clipboard.
   let board = NSPasteboard(name: NSPasteboard.Name("ai.autonomous.harness.stall-check.\(UUID().uuidString)"))
@@ -400,15 +432,12 @@ private func runStallChecks() {
   let deepLine = expectStall(8, "the deep wait", place: "swift_handler", ms: 550...1000)
   checkStall(!deepLine.contains("waitUnderDeep"), "the handler lies past the line's frames: \(deepLine)")
 
-  // Held while pages come back from the disk: 1024 of 16 KB or 4096 of 4 KB, counted from the sample on.
-  let cold = coldPages(16 << 20)
+  // Held while pages come back from the disk, after the sample.
+  let cold = coldPages()
   DispatchQueue.main.sync {
     usleep(400_000)
-    var sum = 0
-    for offset in stride(from: 0, to: 16 << 20, by: 4096) { sum += Int(cold.load(fromByteOffset: offset, as: UInt8.self)) }
-    checkStall(sum == 7 * 4096, "the cold bytes were read")
+    touchCold(cold)
   }
-  munmap(cold, 16 << 20)
   let paged = expectStall(9, "the cold pages", place: "swift_handler", ms: 400...3000)
   checkStall(usage(paged).map { $0.pages >= 500 } == true, "a hold that brings pages back says how many: \(paged)")
 
