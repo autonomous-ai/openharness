@@ -173,10 +173,35 @@ class SampleRuntime implements SampleHarnessHost {
 
   // ── what the harnesses report ─────────────────────────────────────────────────────────────
 
+  /// [entries] drawn on [harness]'s terminals, and told to its chat as the session events
+  /// `session_get` reads them as.
+  ///
+  /// Only what was said and done is told, never a turn's start or end: the sample says it works
+  /// and that a turn ended directly ([workingChanged], [turnEnded]). Told as turns too, every end
+  /// would be announced twice, and the app's turn watchdog would wait for heartbeats.
   @override
   void appended(SampleHarness harness, List<SampleEntry> entries) {
     for (final stream in _streamsOf(harness)) {
       _write(stream, entries);
+    }
+    final agentId = harness.agentId;
+    final sessionId = harness.agent['sessionId'];
+    final connection = _connectionFor(harness.machineId);
+    final first =
+        harness.firstNumber + harness.transcript.length - entries.length;
+    for (final (i, entry) in entries.indexed) {
+      for (final event in sampleEventsOf(entry, first + i)) {
+        connection.tell({
+          'type': event['type'],
+          'agentId': agentId,
+          'dbSessionId': sessionId,
+          'payload': {
+            ...event['payload'] as Map<String, dynamic>,
+            'agentId': agentId,
+            'sessionId': sessionId,
+          },
+        });
+      }
     }
   }
 
@@ -802,7 +827,7 @@ class SampleConnection extends WsConn {
         machineId: machineId,
         accessTokenProvider: (_, _) async => '',
         onAuthFailure: (_) {},
-        onEvent: (_) {},
+        onEvent: (event) => _runtime.notifier.told(machineId, event),
         onStatus: (_) {},
       );
 
@@ -827,6 +852,12 @@ class SampleConnection extends WsConn {
   // always arrives after the send returns, and the app is written for that: an answer given
   // synchronously lands in the middle of whatever asked — a widget's `initState`, a build — and
   // its notification rebuilds a tree that is still being built.
+
+  /// [event] to the app, as a machine's frame arrives: on a later microtask, and not once the
+  /// sample is left.
+  void tell(Map<String, dynamic> event) => scheduleMicrotask(() {
+    if (!_runtime._disposed) unawaited(Future.value(onEvent(event)));
+  });
 
   @override
   Future<Map<String, dynamic>> request(
