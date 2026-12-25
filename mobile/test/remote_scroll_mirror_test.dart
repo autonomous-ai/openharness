@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xterm/xterm.dart';
 // The mirror is not exported: the phone reaches it through TerminalView, and
 // what is tested here lives in it.
 // ignore: implementation_imports
 import 'package:xterm/src/ui/remote_scroll_mirror.dart';
+// ignore: implementation_imports
+import 'package:xterm/src/ui/render.dart';
 
 /// Claude Code's fullscreen renderer as far as [RemoteScrollMirror] sees it: a
 /// transcript in the top rows, moved by wheel rows and Page Up/Down (half the
@@ -84,6 +87,22 @@ class _Link {
   /// Set once the test is done: what is still on its way lands nowhere.
   var closed = false;
 
+  /// The line is down: nothing sent gets there, and a page key is refused, as
+  /// a terminal that takes no input refuses it.
+  var down = false;
+
+  /// The app is in the background: the program still moves, but no frame is
+  /// laid out to show it until [show].
+  var hidden = false;
+  var _unshown = false;
+
+  /// The app back in front: what the program drew meanwhile is laid out.
+  void show() {
+    hidden = false;
+    if (_unshown) redraw();
+    _unshown = false;
+  }
+
   /// How many page keys went in each batch, in order.
   final pageBatches = <int>[];
 
@@ -105,11 +124,12 @@ class _Link {
     inFlight++;
     wheelRows += rows.abs();
     _sent();
-    Timer(latency, () => _land(rows));
+    final lost = down;
+    Timer(latency, () => _land(lost ? 0 : rows));
   }
 
   bool page(int direction, int count) {
-    if (_unanswered > 0) return false;
+    if (_unanswered > 0 || down) return false;
     inFlight++;
     _sent();
     pages += count;
@@ -121,7 +141,12 @@ class _Link {
   void _land(int rows) {
     inFlight--;
     if (_unanswered > 0) _unanswered--;
-    if (!closed) redraw(rows);
+    if (closed || down) return;
+    if (hidden) {
+      _unshown = true;
+      return claude.scroll(rows);
+    }
+    redraw(rows);
   }
 
   /// The program scrolled [rows] — or not at all — and drew its screen.
@@ -166,6 +191,11 @@ RemoteScrollMirror _mirrorOf(
 
 const _frame = Duration(milliseconds: 16);
 
+/// A redraw 150 ms after its request: a phone on a cellular link, where the
+/// program is still well short of the row a quick scroll back left the screen
+/// on as the finger lets go.
+const _cellular = Duration(milliseconds: 150);
+
 /// A finger on the glass at [pixels], moving [rowsPerFrame] rows up every
 /// frame for [frames] frames — then left there.
 Future<void> _drag(
@@ -205,6 +235,52 @@ Future<void> _close(
   link.closed = true;
   mirror.dispose();
   await tester.pump(link.latency + const Duration(milliseconds: 150));
+}
+
+/// A person's flick up into rows not yet seen — Page Up keys — and straight back
+/// down to the newest row, let go there: the screen rests on the newest row,
+/// the program still on its way back down to it.
+Future<void> _upAndBack(
+  WidgetTester tester,
+  RemoteScrollMirror mirror,
+  _FakeClaudeCode claude,
+) async {
+  final lines = claude.terminal.buffer.lines;
+  const rowCount = _FakeClaudeCode.rowCount;
+  const lineHeight = _FakeClaudeCode.lineHeight;
+  var pixels = 0.0;
+  mirror.begin(pixels, lines, rowCount, lineHeight);
+  for (final rows in [
+    for (var f = 0; f < 20; f++) 6,
+    for (var f = 0; f < 3; f++) -12,
+  ]) {
+    await tester.pump(_frame);
+    pixels = math.min(0, pixels - rows * lineHeight);
+    mirror.scrollTo(pixels, lines, rowCount, lineHeight);
+  }
+  mirror.end();
+}
+
+/// Long enough for anything still to come to have come: frame by frame.
+Future<void> _rest(WidgetTester tester) async {
+  for (var f = 0; f < 200; f++) {
+    await tester.pump(_frame);
+  }
+}
+
+/// The app sent to the background, or brought back to the front.
+void _lifecycle(WidgetTester tester, {required bool front}) {
+  final states = [
+    AppLifecycleState.inactive,
+    AppLifecycleState.hidden,
+    AppLifecycleState.paused,
+  ];
+  for (final state in front ? states.reversed.skip(1) : states) {
+    tester.binding.handleAppLifecycleStateChanged(state);
+  }
+  if (front) {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  }
 }
 
 /// A slow scroll a few rows up, come to rest: where the mirror learns which
@@ -647,6 +723,153 @@ void main() {
     );
 
     testWidgets(
+      'a keyframe before a scroll is back on the newest row still leaves the '
+      'program on it',
+      (tester) async {
+        final claude = _FakeClaudeCode();
+        final link = _Link(claude, latency: _cellular);
+        final mirror = _mirrorOf(tester, link, memory: RemoteScrollMemory());
+        final newest = claude.top;
+        link.redraw();
+        await tester.pump(const Duration(seconds: 1));
+        await _upAndBack(tester, mirror, claude);
+        expect(link.pages, greaterThan(0));
+        expect(mirror.display, 0);
+        // More than a page still to come back.
+        expect(claude.top, lessThan(newest - _FakeClaudeCode.page));
+
+        // The keyboard raised: a new emulator, and its first frame.
+        mirror.reset();
+        link.redraw();
+        await _rest(tester);
+
+        expect(claude.top, newest);
+        expect(mirror.isActive, isFalse);
+        await _close(tester, mirror, link);
+      },
+    );
+
+    testWidgets('a keyframe after a scroll left up sends nothing more', (
+      tester,
+    ) async {
+      final claude = _FakeClaudeCode();
+      final link = _Link(claude);
+      final mirror = _mirrorOf(tester, link, memory: RemoteScrollMemory());
+      link.redraw();
+      await tester.pump(const Duration(seconds: 1));
+      await _drag(
+        tester,
+        mirror,
+        claude,
+        pixels: 0,
+        frames: 20,
+        rowsPerFrame: 6,
+      );
+      mirror.end();
+      await tester.pump(_frame);
+      mirror.reset();
+      link.redraw();
+      await tester.pump(link.latency * 2);
+      final pages = link.pages;
+      final wheelRows = link.wheelRows;
+
+      await _rest(tester);
+
+      expect(link.pages, pages);
+      expect(link.wheelRows, wheelRows);
+      await _close(tester, mirror, link);
+    });
+
+    testWidgets(
+      'sent to the background before a scroll is back on the newest row, the '
+      'program is on it once the app is back',
+      (tester) async {
+        final claude = _FakeClaudeCode();
+        final link = _Link(claude, latency: _cellular);
+        final mirror = _mirrorOf(tester, link, memory: RemoteScrollMemory());
+        addTearDown(() => _lifecycle(tester, front: true));
+        final newest = claude.top;
+        link.redraw();
+        await tester.pump(const Duration(seconds: 1));
+        await _upAndBack(tester, mirror, claude);
+        expect(claude.top, lessThan(newest - _FakeClaudeCode.page));
+
+        // No frame is laid out in the background; timers still run.
+        _lifecycle(tester, front: false);
+        link.hidden = true;
+        await tester.pump(const Duration(seconds: 5));
+        _lifecycle(tester, front: true);
+        link.show();
+        await _rest(tester);
+
+        expect(claude.top, newest);
+        expect(mirror.isActive, isFalse);
+        await _close(tester, mirror, link);
+      },
+    );
+
+    testWidgets(
+      'sent to the background once a scroll\'s Page Up has landed and before '
+      'its Page Down goes, the program is on the newest row once the app is '
+      'back',
+      (tester) async {
+        final claude = _FakeClaudeCode();
+        final link = _Link(claude, latency: _cellular);
+        final mirror = _mirrorOf(tester, link, memory: RemoteScrollMemory());
+        addTearDown(() => _lifecycle(tester, front: true));
+        final newest = claude.top;
+        link.redraw();
+        await tester.pump(const Duration(seconds: 1));
+        await _upAndBack(tester, mirror, claude);
+        final pages = link.pages;
+        while (link.inFlight > 0) {
+          await tester.pump(_frame);
+        }
+        expect(link.pages, pages);
+        expect(claude.top, lessThan(newest - _FakeClaudeCode.page));
+
+        // Nothing is drawn in the background, nor sent: no frame comes.
+        _lifecycle(tester, front: false);
+        link.hidden = true;
+        await tester.pump(const Duration(seconds: 5));
+        _lifecycle(tester, front: true);
+        link.show();
+        await _rest(tester);
+
+        expect(claude.top, newest);
+        expect(mirror.isActive, isFalse);
+        await _close(tester, mirror, link);
+      },
+    );
+
+    testWidgets(
+      'the line lost before a scroll is back on the newest row, the program is '
+      'on it once the line is back',
+      (tester) async {
+        final claude = _FakeClaudeCode();
+        final link = _Link(claude, latency: _cellular);
+        final mirror = _mirrorOf(tester, link, memory: RemoteScrollMemory());
+        final newest = claude.top;
+        link.redraw();
+        await tester.pump(const Duration(seconds: 1));
+        await _upAndBack(tester, mirror, claude);
+        expect(claude.top, lessThan(newest - _FakeClaudeCode.page));
+
+        link.down = true;
+        await _rest(tester);
+        // Back: the stream's keyframe, a new emulator.
+        link.down = false;
+        mirror.reset();
+        link.redraw();
+        await _rest(tester);
+
+        expect(claude.top, newest);
+        expect(mirror.isActive, isFalse);
+        await _close(tester, mirror, link);
+      },
+    );
+
+    testWidgets(
       'over a slow link the program is left on the row the screen rests on',
       (tester) async {
         final claude = _FakeClaudeCode();
@@ -797,5 +1020,39 @@ void main() {
         await _close(tester, mirror, link);
       },
     );
+  });
+
+  group('TerminalView', () {
+    testWidgets('a terminal that takes no input is sent no page key', (
+      tester,
+    ) async {
+      final terminal = Terminal();
+      final sent = <String>[];
+      terminal.onOutput = sent.add;
+      terminal.write('\x1b[?1049h');
+      Future<RemoteScrollMirror> mirrorOf({required bool readOnly}) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: TerminalView(
+              terminal,
+              readOnly: readOnly,
+              altBufferScrollPaced: true,
+              altBufferScrollMirror: true,
+              altBufferScrollPageKeys: true,
+            ),
+          ),
+        );
+        final render = tester.allRenderObjects
+            .whereType<RenderTerminal>()
+            .single;
+        return render.debugRemoteScrollMirror!;
+      }
+
+      // The line down: the session takes no input, and a key sent is lost.
+      expect((await mirrorOf(readOnly: true)).requestPage!(1, 1), isFalse);
+      expect(sent, isEmpty);
+      expect((await mirrorOf(readOnly: false)).requestPage!(1, 1), isTrue);
+      expect(sent, ['\x1b[6~']);
+    });
   });
 }
