@@ -45,6 +45,8 @@ interface Input {
   typedInto?: ProcessIdentity | null
   /** Whether no Stop came since it was sent: asked before it is typed, and before its Enter is pressed again. */
   going?: () => boolean
+  /** Said taken already, as a question opened over it ([verify]): its turn, should one follow, says so no more. */
+  accepted?: boolean
 }
 interface State {
   busy: boolean
@@ -77,6 +79,8 @@ export interface DeviceInputDeps {
   /** The engine's reading of its composer after a paste, from its own code; core decides on it. */
   submission: Pick<SubmissionReader, 'read' | 'policy'>
   isAwaitingUser?: (session: RegisteredSession) => Promise<boolean>
+  /** Whether a permission or a question the agent asks is open on its screen, read now: not when it cannot be read. */
+  asking?: (session: RegisteredSession) => Promise<boolean>
   acquireControl: (id: string) => (() => void) | null
   legacySubmit: (id: string, text: string, deliveryId: string) => void
   legacyCancel: (deliveryId: string) => boolean
@@ -359,6 +363,19 @@ export class AutonomousDeviceInput {
       }
       // Stopped with its words still in the box: no Enter sends them now, and the Stop's own key waits for this write to end.
       if (stopped()) { cancelled(); return }
+      // Its Enter in, and a question the agent asks over its box: taken, as one typed while the agent works is, into that turn
+      // or the next. The pane goes to the answer now, not after its looks; no Enter of it is pressed after. Its words are kept
+      // as a message given up is, should they be in the box once the question closes (#6176).
+      const asking = item.retry && evidence === 'unreadable' ? this.deps.getSession(id) : undefined
+      if (asking && await this.deps.asking?.(asking)) {
+        if (this.states.get(id) !== state || state.active !== item || item.started) return
+        if (stopped()) { cancelled(); return }
+        item.accepted = true
+        this.status(id, item, 'accepted')
+        this.deps.left?.keep(id, item.content, item.typedInto)
+        this.finishWrite(id, state, item)
+        return
+      }
       if (allowRetry && evidence === 'pending' && item.retry && item.retries < 2 && !state.userAction) {
         state.writing = true
         const session = this.deps.getSession(id)
@@ -415,7 +432,7 @@ export class AutonomousDeviceInput {
     if (!item) return
     item.started = true
     state.pending = state.pending.filter(next => next !== item)
-    this.status(id, item, 'accepted')
+    if (!item.accepted) this.status(id, item, 'accepted')
     this.delivery(id, item, 'started')
     if (state.active === item && !state.writing) this.finishWrite(id, state, item)
     else this.pump(id, state)

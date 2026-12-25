@@ -17,7 +17,7 @@ import {
 } from './askQuestion.js'
 import type { RegisteredSession } from './registry.js'
 
-/** The asking every approval here is (#6147): with none known its id is another each time. */
+/** The asking every dialog here is (#6147): with none known its id is another each time. */
 const ASKING = '1766538000000|toolu_1'
 
 // An approval's id is keyed. For the pins below alone it is told as it was before, by a plain hash of its session and
@@ -36,7 +36,9 @@ vi.mock('../engines/kit/requestMark.js', async (original) => {
 // Real `tmux capture-pane` output from Claude Code 2.1.220 dialogs (the single-select one still carries
 // its SGR codes, exactly as captureTmuxPane returns it).
 const fixture = (name: string): string =>
-  readFileSync(join(__dirname, '__fixtures__', `question-${name}.txt`), 'utf8')
+  tabPainted(readFileSync(join(__dirname, '__fixtures__', `question-${name}.txt`), 'utf8'))
+/** Claude Code paints the tab on screen on a background. The capture of two questions kept no colours, so it is painted here. */
+const tabPainted = (pane: string): string => pane.replace('←  ☐ Colors  ☐ Size', '← \u001b[48;5;153m ☐ Colors \u001b[49m ☐ Size')
 
 const asQuestion = (view: ReturnType<typeof parseQuestionPane>): QuestionView => {
   expect(view?.kind).toBe('question')
@@ -244,7 +246,7 @@ function machine(captures: string[], engine?: string): Machine {
 
 const CLOSED = '❯ \n  ⏸ plan mode on (shift+tab to cycle)'
 
-/** The requestId the watcher announces this capture under — what a client echoes back with its answer. */
+/** The requestId this capture's dialog has by its asking alone. The watcher's own of a Claude Code question is another (#6153). */
 const idOf = (capture: string, engine: Parameters<typeof parseEngineQuestionPane>[0] = 'claude'): string =>
   questionRequestId('s1', asQuestion(parseEngineQuestionPane(engine, capture)), ASKING)
 
@@ -273,14 +275,14 @@ describe('AskQuestionController.answer', () => {
   })
 
   it('fills a multi-question form in order when the answers name each question', async () => {
-    const h = machine([fixture('tabs'), fixture('single'), CLOSED])
+    const h = machine([fixture('tabs'), fixture('single'), fixture('review'), CLOSED])
     const r = await h.controller.answer({
       requestId: idOf(fixture('tabs')),
       sessionId: 's1',
       answers: { 'Which colors do you like?': 'Blue', 'Which drink would you like?': 'Tea' },
     })
     expect(r.ok).toBe(true)
-    expect(h.keys).toEqual(['2', 'Tab', '1'])
+    expect(h.keys).toEqual(['2', 'Tab', '1', '1'])
   })
 
   it('never types into a later question of the form that the answers do not name', async () => {
@@ -431,16 +433,17 @@ describe('positional answers', () => {
   })
 
   it('match the id the watcher announced the dialog under', async () => {
-    // The two sides must compute the SAME id, or every answer would be refused as stale.
+    // The two sides must know the SAME id, or every answer would be refused as stale: the watcher's own, which it holds (#6153).
     const announced: string[] = []
     const w = new QuestionWatcher({
       getSession: () => ({ sessionId: 's1', tmuxPane: '%1', engine: 'claude' } as RegisteredSession),
       capture: async () => fixture('single'),
-      hasDevice: () => true,
+      hasDevice: () => true, asking: () => ASKING,
       onQuestion: (_s, requestId) => { announced.push(requestId) },
     })
     await (w as unknown as { tick(id: string): Promise<void> }).tick('s1')
-    expect(announced).toEqual([idOf(fixture('single'))])
+    expect(announced).toEqual([w.heldRequestId('s1', asQuestion(parseEngineQuestionPane('claude', fixture('single'))))])
+    expect(announced[0]).toMatch(/^q_/)
   })
 })
 
@@ -546,6 +549,17 @@ describe('QuestionWatcher', () => {
     await w.tick();   // the NEW dialog — nothing like the one that predated the turn
     expect(w.seen).toHaveLength(1);
   });
+
+  it('...and the same one asked again once two reads in a row found it gone (#6172)', async () => {
+    const w = watcher([fixture('single'), fixture('single'), '', fixture('single'), '', '', fixture('single')])
+    w.instance.noteTurnStart('s1')
+    await Promise.resolve()
+    await Promise.resolve()
+    for (let read = 0; read < 5; read++) await w.tick()
+    expect(w.seen).toHaveLength(0)
+    await w.tick()
+    expect(w.seen).toHaveLength(1)
+  })
 
   it('announces a question ONCE while it stays on screen', async () => {
     const w = watcher([fixture('single')])
@@ -944,7 +958,7 @@ describe('QuestionWatcher on a permission prompt', () => {
 const FIXTURES = join(__dirname, '__fixtures__')
 // SGR and cursor codes, and OSC 8 hyperlinks (grok) — what a person sees is what is left.
 const ANSI_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g
-const paneOf = (file: string): string => readFileSync(join(FIXTURES, file), 'utf8').replace(ANSI_RE, '')
+const paneOf = (file: string): string => tabPainted(readFileSync(join(FIXTURES, file), 'utf8').replace(ANSI_RE, ''))
 const engineOf = (file: string): Parameters<typeof parseEngineQuestionPane>[0] => {
   const name = /^(?:permission|question)-([a-z]+)/.exec(file)![1]
   return (['single', 'multi', 'tabs', 'review'].includes(name) ? 'claude' : name) as Parameters<typeof parseEngineQuestionPane>[0]
@@ -1590,12 +1604,12 @@ describe('reviewed device answers', () => {
   })
   it('clears unreviewed checks and keeps comma-containing options intact', async () => {
     const capture = 'Pick formats\n  1. [ ] CSV, UTF-8\n  2. [✔] JSON\n  3. [ ] XML\nEnter to select · ↑/↓ to navigate · Esc to cancel'
-    const h = machine([capture, CLOSED])
+    const h = machine([capture, fixture('review'), CLOSED])
     expect(await h.controller.answer({ agentId: 's1', answers: { formats: 'CSV, UTF-8' },
       selectedLabels: { formats: ['CSV, UTF-8'] }, expectedQuestions: [
         { key: 'formats', q: 'Pick formats', options: ['CSV, UTF-8', 'JSON', 'XML'], multi: true }],
     })).toEqual({ ok: true })
-    expect(h.keys).toEqual(['1', '2', 'Tab'])
+    expect(h.keys).toEqual(['1', '2', 'Tab', '1'])
     expect(h.texts).toEqual([])
   })
 })

@@ -830,8 +830,6 @@ export interface TurnState {
   stopped?: number
   /** The last record read is not whole: what it said is not known. */
   cut?: boolean
-  /** The calls whose subagents are not known to have ended: one can work on past its call, and its turn (kit/turnAsking.ts). */
-  subagents?: Set<string>
 }
 
 /**
@@ -880,9 +878,7 @@ export function newTurnState(): TurnState {
 const TERMINAL_STOP_REASONS = new Set(['end_turn', 'stop_sequence', 'max_tokens', 'refusal'])
 
 /** Claude Code's sub-agent tool: `Agent`, `Task` in older Claude Code (lib/commander.ts reads both). */
-const SUBAGENT_TOOLS = new Set(['Agent', 'Task'])
-/** What a call's result says of an agent that works on past it, whatever tool launched it. */
-const WORKS_ON_RE = /_(?:launched|spawned)$/
+export const SUBAGENT_TOOLS: ReadonlySet<string> = new Set(['Agent', 'Task'])
 
 /**
  * Convert ONE appended JSONL line into live events. Derives turn_started/turn_ended from content:
@@ -917,7 +913,6 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
   // turn: the answer to one that ran on past it is a turn (#6121).
   const finished = taskNotificationEvent(raw)
   if (finished) {
-    state.subagents?.delete(finished.payload.id)
     const subagent = state.stopped !== (state.opened ?? 0) && SUBAGENT_TOOLS.has(state.toolIdToName.get(finished.payload.id) ?? '')
     if (!state.turnOpen && raw.type === 'user' && !subagent) state.notice = finished.payload.summary ?? ''
     return [finished]
@@ -977,8 +972,6 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
     for (const e of ends) {
       if (e.type !== 'tool_end') continue
       state.pendingTools.delete(e.payload.id)
-      if (WORKS_ON_RE.test(msg.toolUseResult?.status ?? '')) (state.subagents ??= new Set()).add(e.payload.id)
-      else state.subagents?.delete(e.payload.id)
     }
     events.push(...ends)
     return events
@@ -1001,7 +994,6 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
   for (const e of events) {
     if (e.type !== 'tool_start') continue
     state.pendingTools.add(e.payload.id)
-    if (SUBAGENT_TOOLS.has(e.payload.tool)) (state.subagents ??= new Set()).add(e.payload.id)
   }
 
   const stop = msg.stopReason

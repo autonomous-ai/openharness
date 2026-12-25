@@ -1,7 +1,8 @@
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -162,6 +163,8 @@ describe("the person's words outside Claude's prompt records", () => {
     type: 'attachment', uuid: `q${minute}`, timestamp: at(minute),
     attachment: { type: 'queued_command', prompt, commandMode, origin: { kind: origin }, humanTurn: true },
   })
+  /** Lines Claude Code 2.1.358 wrote itself, whole but for the masked working folder. */
+  const recorded = (name: string) => fileURLToPath(new URL(`./__fixtures__/claude-2.1.358-${name}.jsonl`, import.meta.url))
   const meta = (text: string, minute: number) => JSON.stringify({ type: 'user', isMeta: true, uuid: `m${minute}`, timestamp: at(minute), message: { role: 'user', content: text } })
 
   it('indexes a message typed while the agent worked, and a /goal, as asks', async () => {
@@ -180,6 +183,23 @@ describe("the person's words outside Claude's prompt records", () => {
       ['are we doing keyword search, vector search or embeddings?', 'Keyword search over names only, today.'],
       ['[Image #1] this row', ''],
       ['build the best search engine across all "the" machines', 'On it.'],
+    ])
+  })
+
+  it('indexes the same words sent twice while the agent worked as two asks', async () => {
+    const turns = await turnsOf('claude', recorded('two-alike'), true)
+    expect(turns.map((turn) => [turn.ask, turn.at])).toEqual([
+      ['go on', Date.parse('2026-12-24T22:03:28.333Z')],
+      ['go on', Date.parse('2026-12-24T22:03:28.963Z')],
+    ])
+  })
+
+  it("indexes a message in the words of the turn's own prompt, sent before any answer, as an ask of its own", async () => {
+    // A command and its result stood between the two lines, and no answer's text.
+    const turns = await turnsOf('claude', recorded('prompt-again'), true)
+    expect(turns.map((turn) => [turn.ask, turn.at])).toEqual([
+      ['T21: go on with it', Date.parse('2026-12-24T22:03:44.321Z')],
+      ['T21: go on with it', Date.parse('2026-12-24T22:03:46.517Z')],
     ])
   })
 
@@ -206,6 +226,18 @@ describe("the person's words outside Claude's prompt records", () => {
 })
 
 describe("engines' own lines", () => {
+  it('indexes the same words sent twice into an Antigravity turn that waits as two asks', async () => {
+    // Recorded up to the message typed while it waits; the second is that recorded line again, two seconds later.
+    const recorded = readFileSync(new URL('./__fixtures__/agy-1.6.3-message-while-waiting.jsonl', import.meta.url), 'utf8')
+      .split('\n').slice(0, 5)
+    const again = recorded[4].replace('"step_index": 4', '"step_index": 5').replaceAll('14:30:01Z', '14:30:03Z')
+    const turns = await turnsOf('agy', file([...recorded, again].join('\n') + '\n'), true)
+    expect(turns.slice(1).map((turn) => [turn.ask, turn.at])).toEqual([
+      ['hello there', Date.parse('2026-12-23T14:30:01Z')],
+      ['hello there', Date.parse('2026-12-23T14:30:03Z')],
+    ])
+  })
+
   it("keeps a Muse session's own stream, and records that name none", () => {
     expect(museOwnStream('{"stream":{"kind":"session","id":"s1"},"payload":{}}', 's1')).toBe(true)
     expect(museOwnStream('{"stream":{"kind":"session","id":"child"},"payload":{}}', 's1')).toBe(false)

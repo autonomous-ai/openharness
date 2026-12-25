@@ -181,7 +181,12 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     sources: [],
     outcome: {
       read: 'mcp_input',
-      captures: [...sizes('mcp-elicitation-form', '2.1.351', SHAPES), ...sizes('mcp-elicitation-url', '2.1.351', SHAPES)],
+      captures: [...sizes('mcp-elicitation-form', '2.1.351', SHAPES), ...sizes('mcp-elicitation-url', '2.1.351', SHAPES),
+        // Each step of a form, and the URL's wait for the server after its Accept (#6154).
+        ...['form-text', 'form-choice', 'form-choice-expanded', 'url', 'url-waiting'].flatMap((name) =>
+          sizes(`mcp-elicitation-${name}`, '2.1.358', ['80x24', '40x24'])),
+        ...['form-text-typed', 'form-text-required', 'form-text-on-accept', 'form-text-on-decline', 'form-choice-picked']
+          .flatMap((name) => sizes(`mcp-elicitation-${name}`, '2.1.358', ['80x24']))],
     },
   },
   // Asked as an AskUserQuestion.
@@ -237,6 +242,16 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
       'permission-pageup-2.1.358-100x30', 'permission-pageup-2.1.358-43x40', 'permission-pageup-first-2.1.358-80x24',
       'question-up-2.1.358-80x24', 'question-up-2.1.358-100x30', 'question-pageup-2.1.358-80x24']
       .map((name) => capture(`${ENG}/scrolled-${name}.txt`, '2.1.358')) },
+  },
+  // Its permission or question over a draft in its box, which keys go into (#6173): its footer's words are in each binary
+  // from 2.1.339 on, by #6173's look through the versions; captured on 2.1.358.
+  {
+    id: 'over-draft',
+    since: '2.1.339',
+    sources: [],
+    outcome: { read: 'draft', captures: ['permission-2.1.358-160x50', 'permission-2.1.358-100x30', 'permission-2.1.358-80x24',
+      'permission-2.1.358-40x24', 'question-2.1.358-160x50', 'question-2.1.358-80x24', 'question-2.1.358-40x24']
+      .map((name) => capture(`${ENG}/draft-${name}.txt`, '2.1.358')) },
   },
   // The iTerm2-or-tmux choice (`needs_it2_setup`), first a warning on the `it2` CLI.
   {

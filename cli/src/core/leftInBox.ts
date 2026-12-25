@@ -243,7 +243,9 @@ export class LeftInBox {
     const undrawn = !entry.entered && !entry.drawn && (entry.text === null || entry.session.sessionId !== now.sessionId)
       && Date.now() - entry.typedAt < DRAWN_WITHIN_MS
     const { hold, read } = await this.box(now)
-    if (hold) {
+    // A dialog opened over the box, which says keys go into the box (#6173), holds back no Enter of exactly these words.
+    const over = hold === 'draft_open' && entry.text !== null && (await read(entry.text))?.box === 'own'
+    if (hold && !over) {
       // Nobody waits for a teammate's: the message that would follow them is told what holds it, as with nothing left there.
       if (entry.back) return this.waits(agentId, entry, hold, hold)
       return passingHold(hold) ? this.unread(agentId, entry, now) : this.waits(agentId, entry, LEFT_IN_BOX, hold)
