@@ -270,7 +270,7 @@ the words after the marks. A prompt without marks is read as today.
 ```ts
 expect(read(oneMark, '').pictures).toMatchObject({ marks: [1], rest: '' })
 expect(read(emptyBox, '').pictures).toMatchObject({ marks: [], rest: '' })                          // the placeholder is nothing
-expect(read(tenMarks40, '').pictures?.marks).toHaveLength(10)                                 // wrapped inside a mark
+expect(read(tenMarks44, '').pictures?.marks).toHaveLength(10)                                 // wrapped inside a mark: Claude Code at 44 columns, Codex at 40 and 80
 expect(read(draftThenMark, '').pictures?.rest).toBe(read(draftAlone, '').pictures?.rest)     // the draft as it was
 expect(read(strangersWords, '').pictures).toMatchObject({ marks: [], rest: expect.stringMatching(/^[0-9a-f]{16}$/) })
 expect(read(cappedDraft, '').pictures).toBeNull()                                              // claude capped-draft-2.1.339-*
@@ -457,11 +457,11 @@ expect(fingerprint('see [Image #3]')).not.toBe(fingerprint('see [Image #4]'))   
 expect(sentBehind('a draft [Image #1] [Image #2] run', withPictures(2, 'run'))).toBe(true)
 expect(sentBehind('[Image #1] run', withPictures(2, 'run'))).toBe(false)
 expect(sentBehind('[Image #1]', `${dropFolder}/file-1b4e28ba-logo.png`)).toBe(true)            // Review Focus 5
-expect(sentBehind('[Image #1] Use this logo', `Use this logo\n${dropFolder}/file-1b4e28ba-logo.png`)).toBe(true)
 expect(sentBehind('Use this logo', `Use this logo\n${dropFolder}/file-1b4e28ba-logo.png`)).toBe(false)   // no mark for it
 expect(sentBehind('[Image #1]', `${dropFolder}/file-1b4e28ba-notes.txt`)).toBe(false)
 it('a turn of two pictures and words, as Claude Code and as Codex record it: `started`, not `prompt_mismatch`', …)
 it('one picture alone: `started`', …)
+it('two pictures and words taken into a running turn by Claude Code: a `queued_command` attachment, no `user` line: read, as words are today', …)
 it('words left in the box with pictures are taken when their turn begins', …)
 ```
 
@@ -515,7 +515,9 @@ A failure takes out what is there (`takeOut`), but after `unknown_mark`, `questi
 `question_open` under the hold `draft_open` (#6173): Claude Code's own row, `Send or clear your message to answer`, stands over this box, so the keys are the box's and
 nobody can answer until it is empty. There `takeOut` runs while the box holds our marks and nothing else, a look before each Backspace, never
 another key, and it stops the moment that row is gone. The review reads this part by name.
-**After each Backspace** the next one waits until the box has changed: a mark fewer, or the cursor further back (a space went). On a slow computer a look 120 ms later still
+**After each Backspace** the next one waits until the box has changed: a mark fewer, or the cursor further back (a space went). **Recorded** (Claude Code 2.1.358, 80x24 and
+40x24): each press shows; n marks take 2n-1, the odd ones a mark, the even ones the space between two; one too many changes nothing and runs nothing. Codex 0.180.0 sets no
+space, so a mark is one press, and its `cursor` is null: only a mark made from a path pasted alone has a space nobody sees, and none of ours is made so. On a slow computer a look 120 ms later still
 shows the mark that is gone, and one key more would go to the dialog. **Not changed within 1 s: no other Backspace, `left`,** and the phone says that the picture may still stand
 there. Never one more on a guess. **It is out** as the box reads empty, or, begun under `draft_open`, as the hold is `permission_open` or
 `question_open`: Claude Code draws a dialog in the box's place only over an empty one. An agent that merely *says* that row, in a colour, over the box, gets the same keys: no
