@@ -1933,6 +1933,24 @@ describe('a message with pictures going into its agent (#6162)', () => {
       expect(agent.sent).toHaveLength(enters - 1)
     })
 
+  it.each<[string, PictureEngine, string, (string | number)[], (string | number)[], boolean]>([
+    ['another picture behind it', 'claude', '', [], [1, 2], false], ['another picture behind it', 'codex', '', [], [1, 2], false],
+    ['another picture behind its words', 'codex', 'Compare them', [], [1, 'Compare them', 2], false],
+    ['the picture of the draft before it', 'claude', '', ['see ', 7], ['see ', 7, 1], true],
+    ['a mark the person wrote in its words', 'codex', 'as in [Image #9]', [], [1, 'as in [Image #9]'], true],
+  ])('an Enter the agent did not hear, and by then its box shows %s (%s, "%s")', async (_what, engine, words, before, cells, again) => {
+    const { agent, send, last } = phone(engine)
+    agent.holds(...before)
+    agent.deaf = 1
+    send(words ? `${words}\n${first}` : first)
+    await pass(600)
+    expect(agent.did.at(-1)).toBe('Enter')
+    agent.holds(...cells)
+    await pass(20_000)
+    expect(agent.did.filter((step) => step === 'Enter')).toHaveLength(again ? 2 : 1)
+    expect(last()).toEqual(again ? { state: 'sent' } : { state: 'in_prompt', message: messageStillWaitsText(engine) })
+  })
+
   it.each<[string, PictureEngine, (string | number)[] | null, boolean]>([
     ['the same marks', 'codex', null, true], ['another picture alone', 'codex', [9], false],
     ['the same marks, under a permission by then', 'claude', null, true], ['another mark, under a permission by then', 'claude', [9, 'Compare them'], false],

@@ -358,6 +358,53 @@ describe.each(['claude', 'codex'] as const)('%s: pictures against the box', (eng
   it('tells the mark a text begins with from its end', () => {
     expect(holding(read(box('[Image #1]'), '[Image #1] is what'))).toEqual({ draft: false, nativeDraft: 'clear', box: 'maybe' })
   })
+
+  // Its Enter would send that picture too. Nor is it gone: it stands there, and is told neither sent nor out of the box.
+  it.each<[string, string, string[]]>([
+    ['alone', '[Image #1]', ['[Image #1][Image #2]']],
+    ['two of ours', '[Image #1][Image #2]', ['[Image #1][Image #2][Image #3]']],
+    ['not numbered yet', withPictures(1, 'run it'), ['[Image #1]run it[Image #2]']],
+    ['behind its words', '[Image #1]run it', ['[Image #1]run it [Image #2]']],
+    ['behind words added to its own', '[Image #1]run it', ['[Image #1]run it, and this: [Image #2] too']],
+    ['on the next row, broken inside', '[Image #1]run it', ['[Image #1]run it [Ima', 'ge #2]']],
+    ['with a draft before it', '[Image #2]run it', ['see [Image #1] and [Image #2]run it[Image #3]']],
+    ['behind a mark written in its words', '[Image #1]as in [Image #9]', ['[Image #1]as in [Image #9][Image #2]']],
+    ['behind a text that begins with a mark, as typed', '[Image #] is how it looks', ['[Image #] is how it looks[Image #2]']],
+  ])('is no draft to send with another picture behind it, nor gone: %s', (_what, prompt, rows) => {
+    expect(holding(read(box(...rows), prompt))).toEqual({ draft: false, nativeDraft: 'unreadable', box: 'other' })
+  })
+
+  it.each<[string, string, string]>([
+    ['another picture before it', '[Image #1]run it', 'see [Image #7][Image #1]run it'],
+    ['a mark written in its words', '[Image #1]as in [Image #9]', 'see [Image #1]as in [Image #9]'],
+    ['words added behind it', '[Image #1]run it', '[Image #1]run it, please'],
+    ['a folded paste behind it', '[Image #1]run it', '[Image #1]run it[Pasted text #2 +5 lines]'],
+    ['no pictures of its own, one behind it', 'run it', 'run it[Image #1]'],
+    ['no pictures of its own but a mark in its words, one behind it', 'as in [Image #9]', 'as in [Image #9][Image #1]'],
+  ])('is still a draft: %s', (_what, prompt, row) => {
+    expect(holding(read(box(row), prompt))).toEqual({ draft: true, nativeDraft: 'pending', box: 'other' })
+  })
+})
+
+describe('Codex: another picture behind a message with pictures', () => {
+  const long = 'a made-up line of fifty letters, one after another. '.repeat(24).trim()
+  const label = (text: string) => `[Pasted Content ${text.length} chars]`
+  const waits = { draft: false, nativeDraft: 'unreadable', box: 'other' }
+
+  it('stands behind the label of its words, or of a text that begins with a mark', () => {
+    expect(holding(codex.read(codexBox(`[Image #1]${label(long)}`), `[Image #1]${long}`))).toEqual({ draft: true, nativeDraft: 'pending', box: 'own' })
+    expect(holding(codex.read(codexBox(`[Image #1]${label(long)}[Image #2]`), `[Image #1]${long}`))).toEqual(waits)
+    const text = `[Image #1] ${long}`
+    expect(holding(codex.read(codexBox(`${label(text)}[Image #2]`), text))).toEqual(waits)
+    expect(holding(codex.read(codexBox(`${label(long)}[Image #2]`), long))).toEqual({ draft: true, nativeDraft: 'pending', box: 'other' })
+  })
+
+  it('stands in the rows under a box read in part', () => {
+    const words = 'Please do these:\n\n1. fix the login bug\n2. run the tests', drawn = fixture('codex', 'codex-0.172.0-draft-100x30.txt')
+    const shows = (text: string) => drawn.replace('fix the login bug', text.replaceAll('\n', '\n  '))
+    expect(codex.read(shows(`[Image #1]${words}`), `[Image #1]${words}`)).toMatchObject({ draft: true, nativeDraft: 'pending' })
+    expect(codex.read(shows(`[Image #1]${words}[Image #2]`), `[Image #1]${words}`)).toMatchObject({ draft: false, nativeDraft: 'unreadable' })
+  })
 })
 
 // The words may speak of the pictures by their marks, and begin with one: Codex counts that one in its label.

@@ -857,6 +857,12 @@ it.each(['claude', 'codex'] as const)('%s: the person wrote on behind words not 
   expect(await a.left.holds('a1', ['see the log'])).toBeNull()
 })
 
+it.each(['claude', 'codex'] as const)('%s: another picture behind a message with pictures not entered: nor is it said then', async (engine) => {
+  const a = agent(engine)
+  a.t.box = '[Image #1]see the log[Image #2]'
+  expect(await a.left.holds('a1', ['[Image #1]see the log'])).toBeNull()
+})
+
 it('what the box no longer holds gives way to the others, or to nothing; words the dial typed there since stay the ones kept', () => {
   const { t, left } = agent('claude')
   const kept = () => [left.has('a1'), left.hasBack('a1')]
