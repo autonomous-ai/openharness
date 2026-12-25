@@ -83,8 +83,9 @@ void main() {
           },
         },
       ];
+      var snapshot = _snapshot;
       for (final change in changes) {
-        final snapshot = {..._snapshot, ...change};
+        snapshot = {...snapshot, ...change};
         notifications = 0;
         await created(snapshot);
         expect(notifications, 1, reason: change.keys.join(', '));
