@@ -88,6 +88,7 @@ type Creds = { keyId: string; issuerId: string; key: KeyObject };
 type Api = {
   get(where: string): Promise<{ data: any; included?: Resource[] }>;
   all(where: string): Promise<{ data: Resource[]; included: Resource[] }>;
+  one(where: string): Promise<Resource | null>;
   write(method: string, where: string, body?: unknown): Promise<{ data: any } | null>;
 };
 
@@ -237,7 +238,7 @@ function client(baseUrl: string, creds: Creds, now: () => number): Api {
     }
     return token;
   };
-  async function call(method: string, where: string, body?: unknown): Promise<any> {
+  async function call(method: string, where: string, body?: unknown, emptyIf404 = false): Promise<any> {
     const url = where.startsWith('/') ? `${baseUrl}${where}` : where;
     // The token goes to the store's own address only, whatever a next link names.
     if (!url.startsWith(`${baseUrl}/`)) stop('the store pointed at another address; not followed');
@@ -258,6 +259,7 @@ function client(baseUrl: string, creds: Creds, now: () => number): Api {
     }
     // A server error may come after the write was applied: like no answer, the look decides.
     if (res.status >= 500 && method !== 'GET') throw new Lost(name);
+    if (emptyIf404 && res.status === 404) return { data: null };
     if (!res.ok) stop(`${name}: ${appleError(res.status, text)}`);
     if (!text) return null;
     try {
@@ -282,6 +284,9 @@ function client(baseUrl: string, creds: Creds, now: () => number): Api {
       }
       return { data, included };
     },
+    // A to-one with nothing in it: the docs don't say whether the store answers data null or 404,
+    // so both read as none.
+    one: async (where) => (await call('GET', where, undefined, true))?.data ?? null,
     write: (method, where, body) => call(method, where, body),
   };
 }
@@ -408,7 +413,7 @@ async function picturesIn(ctx: Ctx, setId: string): Promise<Resource[]> {
 }
 
 async function reviewDetail(ctx: Ctx, versionId: string | undefined): Promise<Resource | null> {
-  return versionId ? (await ctx.api.get(`/v1/appStoreVersions/${versionId}/appStoreReviewDetail`)).data : null;
+  return versionId ? ctx.api.one(`/v1/appStoreVersions/${versionId}/appStoreReviewDetail`) : null;
 }
 
 async function openSubmissions(ctx: Ctx, appId: string): Promise<Resource[]> {
@@ -628,7 +633,7 @@ async function releaseStep(ctx: Ctx, versionId: string | undefined, wanted: stri
 
 async function buildOnRecordStep(ctx: Ctx, versionId: string | undefined, buildId: string, number: string): Promise<void> {
   ctx.at.step = '7 build on the record';
-  const read = async () => (versionId ? (await ctx.api.get(`/v1/appStoreVersions/${versionId}/build`)).data?.id : undefined);
+  const read = async () => (versionId ? (await ctx.api.one(`/v1/appStoreVersions/${versionId}/build`))?.id : undefined);
   if ((await read()) === buildId) return ctx.log(`7 build on the record: ${number}`);
   if (ctx.dry) return ctx.log(`7 build on the record: would be ${number}`);
   await change(ctx, `build ${number} on the record`, () => ctx.api.write('PATCH', `/v1/appStoreVersions/${versionId}/relationships/build`, {
