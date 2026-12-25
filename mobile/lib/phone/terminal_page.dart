@@ -1242,6 +1242,8 @@ class _TerminalPageState extends State<TerminalPage>
     if (identical(_ready, _chosenHere)) _ready = null;
     _barMessageTimer?.cancel();
     _barMessage.dispose();
+    _answerSaidTimer?.cancel();
+    _answerSaid.dispose();
     _offered.dispose();
     HardwareKeyboard.instance.removeHandler(_onSharedKey);
     _keysIgnored.dispose();
@@ -2046,7 +2048,8 @@ class _TerminalPageState extends State<TerminalPage>
 
   /// A tapped answer: pressed at once on a terminal this phone holds, else once it is taken back.
   ///
-  /// In the chat only while the screen under it still asks what the card says; over the terminal the person sees that.
+  /// In the chat only while the screen under it still asks what the card says; over the terminal the person sees that. In
+  /// a chat that only watches its terminal, through the computer where it can: [_answerByComputer].
   ///
   /// ⚠️ **A tap on an answer is a claim on the terminal, as speaking one is ([_sessionForInput]).**
   /// The bands are drawn on a terminal only being watched too — after the computer took it, or
@@ -2054,6 +2057,10 @@ class _TerminalPageState extends State<TerminalPage>
   /// band answers before the panel's own tap could take control, and a session that is not
   /// [TerminalSession.acceptsInput] drops the keys.
   void _tapAnswer(QuestionPaneView view, QuestionKey key) {
+    if (widget.notifier.chatWatches(widget.machineId, widget.agentId)) {
+      unawaited(_answerByComputer(view, key));
+      return;
+    }
     final session = widget.notifier
         .paneOfAgent(widget.machineId, widget.agentId)
         ?.session;
@@ -2069,34 +2076,87 @@ class _TerminalPageState extends State<TerminalPage>
   QuestionPaneView? _answered;
   Timer? _answerLands;
 
-  /// Set while a tapped answer waits for the terminal to come back, so a second tap in that wait
-  /// does not press a second answer once it has.
+  /// Whether the card in the chat had an answer a moment ago ([_answered]); if not, it has one now.
+  bool _answeredJustNow() {
+    final card = _questionWatcher?.view;
+    if (card != null && identical(card, _answered)) return true;
+    _answered = card;
+    _answerLands?.cancel();
+    _answerLands = Timer(const Duration(seconds: 2), () => _answered = null);
+    return false;
+  }
+
+  /// Set while a tapped answer waits for the terminal to come back, or for the computer to say what became of it, so a
+  /// second tap in that wait does not send a second answer once it has.
   bool _answerWaiting = false;
 
+  /// An answer in a chat that only watches its terminal ([AppNotifier.chatWatches], #6210). Where one tap is the whole
+  /// answer to the question the computer announced, it goes to the computer under that question's id
+  /// ([AppNotifier.answerQuestion]), which types it only into that question, still open, and says why not otherwise.
+  /// Every other answer is a press of the terminal's own, in a take for it alone ([_answerOnceTaken]): an MCP server's
+  /// Accept or Decline, a row or a question the computer did not announce, one of several tabs, a question that takes
+  /// several answers, and one with words of the person's own ([ownWords]). Whether it went.
+  Future<bool> _answerByComputer(
+    QuestionPaneView view,
+    QuestionKey key, {
+    bool ownWords = false,
+  }) async {
+    final asked = widget.notifier.questionFor(widget.machineId, widget.agentId);
+    final label = view.rows
+        .where((row) => row.number == key.number)
+        .firstOrNull
+        ?.label;
+    if (ownWords ||
+        asked == null ||
+        asked.dialog != null ||
+        !asked.single ||
+        view.multi ||
+        view.tabbed ||
+        view.kind != QuestionPaneKind.choice ||
+        label == null ||
+        !asked.options.contains(label)) {
+      return _answerOnceTaken(view, key);
+    }
+    if (_answerWaiting || _answeredJustNow()) return false;
+    _answerWaiting = true;
+    try {
+      final said = await widget.notifier.answerQuestion(asked, label);
+      if (said == null) return true;
+      if (mounted) _sayOfAnswer(said);
+      return false;
+    } finally {
+      _answerWaiting = false;
+    }
+  }
+
   /// Takes the terminal back, then presses [key] — only on the same question still open: one
-  /// answered on the computer meanwhile has closed, and a digit then would land in the prompt.
+  /// answered on the computer meanwhile has closed, and a digit then would land in the prompt. In a chat that only
+  /// watches its terminal the take is for this press alone, let go once it is in ([_withTerminal]). Whether it went.
   ///
   /// Taking the terminal back answers with a keyframe of the screen as it is now, and the watcher keeps a
   /// dialog it no longer finds for one more read (its close debounce) — so a question the computer
   /// answered in the meantime would still be the watcher's at the moment the press goes out: [_askedOnceDrawn].
-  Future<void> _answerOnceTaken(QuestionPaneView view, QuestionKey key) async {
-    if (_answerWaiting) return;
+  Future<bool> _answerOnceTaken(QuestionPaneView view, QuestionKey key) async {
+    if (_answerWaiting) return false;
     _answerWaiting = true;
     try {
-      final session = await _sessionForInput(why: 'answer');
-      if (!mounted) return;
-      if (session == null) {
-        _flash('✗ not sent', error: true);
-        return;
-      }
-      final now = await _askedOnceDrawn(session, view);
-      if (now == null || !mounted) return;
-      for (final pressed in questionKeys(now)) {
-        if (pressed.number == key.number) {
-          _answer(now, pressed);
-          return;
+      final pressed = await _withTerminal('answer', (session) async {
+        final now = await _askedOnceDrawn(session, view);
+        if (now == null || !mounted) return false;
+        final pressed = questionKeys(now)
+            .where((pressed) => pressed.number == key.number)
+            .firstOrNull;
+        if (pressed == null) return false;
+        await _pressedAndDrawn(session, () => _answer(now, pressed));
+        // An MCP server's Decline moves the caret first, and presses Enter once it is drawn there: the take lasts until
+        // it has.
+        while (_elicitationPress.busy && mounted) {
+          await _pressedAndDrawn(session, () {});
         }
-      }
+        return true;
+      });
+      if (pressed == null && mounted) _flash('✗ not sent', error: true);
+      return pressed ?? false;
     } finally {
       _answerWaiting = false;
     }
@@ -2113,13 +2173,7 @@ class _TerminalPageState extends State<TerminalPage>
         .paneOfAgent(widget.machineId, widget.agentId)
         ?.session;
     if (session == null) return;
-    if (_showsChat) {
-      final card = _questionWatcher?.view;
-      if (card != null && identical(card, _answered)) return;
-      _answered = card;
-      _answerLands?.cancel();
-      _answerLands = Timer(const Duration(seconds: 2), () => _answered = null);
-    }
+    if (_showsChat && _answeredJustNow()) return;
     if (view.kind == QuestionPaneKind.elicitation) {
       _elicitationPress.press(key.number);
       return;
@@ -2168,9 +2222,13 @@ class _TerminalPageState extends State<TerminalPage>
     // ⚠️ **A take's words go to this page's agent, or nowhere** (#5734): a Retry tapped here and
     // answered after the page went is not taken over by whatever is on screen by then.
     if (!mounted) return _deliverWithoutPage(text, engine);
-    // A spoken answer to a question is pressed, as keys.
+    // A spoken answer to a question is pressed, as keys; in a chat that only watches its terminal it goes to the
+    // computer, or takes the terminal for its press alone ([_answerByComputer]).
     final session = await _sessionForInput(
-      keys: _questionWatcher?.view != null || _replacesFirstTaskNow,
+      keys:
+          (_questionWatcher?.view != null &&
+              !widget.notifier.chatWatches(widget.machineId, widget.agentId)) ||
+          _replacesFirstTaskNow,
     );
     if (session == null) return false;
     if (_questionWatcher?.view != null) {
@@ -2410,6 +2468,25 @@ class _TerminalPageState extends State<TerminalPage>
         inChat: chat?.load == ChatLoad.loaded,
       );
 
+  /// What the computer said of an answer it typed none of, or that nothing is known of it (#6210): over a chat's
+  /// composer, where what became of a message is said, for as long as [_flash]'s words stand.
+  final _answerSaid = ValueNotifier<String?>(null);
+  Timer? _answerSaidTimer;
+
+  void _sayOfAnswer(String said) {
+    _answerSaidTimer?.cancel();
+    _answerSaid.value = said;
+    _answerSaidTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) _answerSaid.value = null;
+    });
+  }
+
+  /// [_answerSaid] as the line over the composer says it.
+  SentLine? get _answerLine => switch (_answerSaid.value) {
+    final said? => (text: said, error: true),
+    null => null,
+  };
+
   /// [view] with [_sentLine] at its foot, over the composer: the words take the lines they need up to the title, and past
   /// that they scroll from their end, which says what to do. So Send stays over the keyboard on a small phone. [view] is
   /// [chat], or stands in its place.
@@ -2434,11 +2511,12 @@ class _TerminalPageState extends State<TerminalPage>
               listenable: Listenable.merge([
                 widget.notifier.sentMessages,
                 _barMessage,
+                _answerSaid,
                 chat,
               ]),
               builder: (context, _) => switch (_shared
                   ? _barMessage.value
-                  : _sentLine(chat)) {
+                  : _answerLine ?? _sentLine(chat)) {
                 null => const SizedBox.shrink(),
                 (:final text, :final error) => ChatFlash(text, error: error),
               },
@@ -2586,21 +2664,30 @@ class _TerminalPageState extends State<TerminalPage>
   /// the machine reads the prompt off the pane, and a pick sent before the redraw would find the words still there.
   Future<bool> _clearPromptForModel() async =>
       await _withTerminal('clear', (session) async {
-        final redrawn = Completer<void>();
-        void heard() {
-          if (!redrawn.isCompleted) redrawn.complete();
-        }
-
-        session.outputTicks.addListener(heard);
-        session.clearPrompt();
-        await redrawn.future.timeout(
-          const Duration(milliseconds: 1500),
-          onTimeout: () {},
-        );
-        session.outputTicks.removeListener(heard);
+        await _pressedAndDrawn(session, session.clearPrompt);
         return true;
       }) ??
       false;
+
+  /// [press] on [session]'s keys, then a wait for the agent to draw again, at most 1.5 s. Until then what was pressed may
+  /// still be on its way out, and a let-go of the terminal ([_withTerminal]) would drop it.
+  Future<void> _pressedAndDrawn(
+    TerminalSession session,
+    void Function() press,
+  ) async {
+    final redrawn = Completer<void>();
+    void heard() {
+      if (!redrawn.isCompleted) redrawn.complete();
+    }
+
+    session.outputTicks.addListener(heard);
+    press();
+    await redrawn.future.timeout(
+      const Duration(milliseconds: 1500),
+      onTimeout: () {},
+    );
+    session.outputTicks.removeListener(heard);
+  }
 
   /// The rows running in [_withTerminal]: a row that ends while another still presses keys leaves the take to it.
   int _rowsOnTerminal = 0;
@@ -2696,7 +2783,16 @@ class _TerminalPageState extends State<TerminalPage>
       return false;
     }
     final key = questionKeys(view).firstWhere((k) => k.number == match.number);
-    _answer(view, key);
+    if (!widget.notifier.chatWatches(widget.machineId, widget.agentId)) {
+      _answer(view, key);
+    } else if (!await _answerByComputer(
+      view,
+      key,
+      ownWords: match.rest != null,
+    )) {
+      return false;
+    }
+    if (!mounted) return true;
     // The mic was sending again what came back: it has gone, as the answer.
     if (returnedTo(session) == text) {
       widget.notifier.sentMessages.dropReturned(
@@ -3957,7 +4053,7 @@ class _TerminalPageState extends State<TerminalPage>
             phoneMachineStatusOf(machine) != PhoneMachineStatus.needsPassword,
         onAnswer: (view, number) =>
             _tapAnswer(view, (label: '', number: number)),
-        onCardAnswer: widget.notifier.answerCard,
+        onCardAnswer: widget.notifier.answerQuestion,
         onAnswerInTerminal: () => _setShowsChat(false),
       ),
     );

@@ -7210,17 +7210,17 @@ class AppNotifier extends ChangeNotifier {
   PendingQuestion? questionFor(String machineId, String agentId) =>
       machineStates[machineId]?.blockedAgents[agentId];
 
-  /// Answers [asked]'s command card with [option] as the round dial does (#6150): through the computer, which types it
-  /// only into the dialog the card was drawn for, as the card showed it, and only a row its card leaves to the phone.
-  /// Null once it went in; else what the computer said, or that nothing is known of it.
-  Future<String?> answerCard(PendingQuestion asked, String option) async {
+  /// Answers [asked] with [option] as the round dial does (#6150, #6210): through the computer, under the question's own
+  /// id, which it types only into the question it announced under that id, still open on its screen. A command's card
+  /// names the card as it was drawn too, and only a row that card leaves to the phone. Null once it went in; else what
+  /// the computer said, or that nothing is known of it.
+  Future<String?> answerQuestion(PendingQuestion asked, String option) async {
     final card = asked.card;
-    if (card == null ||
-        !asked.options.contains(option) ||
-        !CommandCard.answersHere(option)) {
+    if (!asked.options.contains(option) ||
+        (card != null && !CommandCard.answersHere(option))) {
       return CommandCard.onComputer;
     }
-    // Its card stands over a lost line, where an answer would wait for the next one and look as if it went in.
+    // Its question stands over a lost line, where an answer would wait for the next one and look as if it went in.
     if (stateOf(asked.machineId)?.connectionStatus !=
         ConnectionStatus.connected) {
       return 'Not sent. Try again.';
@@ -7232,9 +7232,11 @@ class AppNotifier extends ChangeNotifier {
         payload: {
           'agentId': asked.agentId,
           'answers': {asked.answerKey: option},
-          'expectedQuestions': [card.asked],
-          'selectedLabels': {
-            asked.answerKey: [option],
+          if (card != null) ...{
+            'expectedQuestions': [card.asked],
+            'selectedLabels': {
+              asked.answerKey: [option],
+            },
           },
         },
       );

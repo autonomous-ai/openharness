@@ -85,6 +85,7 @@ class QuestionPaneView {
     this.message = '',
     this.whole = true,
     this.command = false,
+    this.tabbed = false,
   });
 
   final QuestionPaneKind kind;
@@ -151,6 +152,10 @@ class QuestionPaneView {
 
   /// It asks to run a command, whose rows [question] keeps as the engine draws them.
   final bool command;
+
+  /// Claude Code's `Ask` line over it names tabs (#6161): it is one of several questions, answered one by one and sent
+  /// from its Submit tab, so a tap on one of its rows is not the whole answer.
+  final bool tabbed;
 
   /// A question worth putting a pad over: open, and with its text in hand.
   bool get answerable => !partial && question.isNotEmpty && rows.isNotEmpty;
@@ -598,6 +603,7 @@ QuestionPaneView? parseQuestionLines(
               engine,
             ).any(_unseen.hasMatch)),
     command: asked.command,
+    tabbed: asked.tabbed,
   );
 }
 
@@ -624,7 +630,13 @@ List<String> _letsDo(List<String> over, QuestionEngine engine) {
 
 /// What a dialog says over its answers, which starts on line [from]: see [QuestionPaneView.whole] and
 /// [QuestionPaneView.command].
-typedef _Asked = ({String text, int from, bool whole, bool command});
+typedef _Asked = ({
+  String text,
+  int from,
+  bool whole,
+  bool command,
+  bool tabbed,
+});
 
 /// Whether the rows on lines [at] are the dialog's answers, every one.
 ///
@@ -687,6 +699,7 @@ _Asked _codexAsked(
           !_row.hasMatch(lines[said]) &&
           (!async || _codexQueue.hasMatch(lines[said])),
       command: approval,
+      tabbed: false,
     );
   }
 
@@ -713,6 +726,7 @@ _Asked _codexAsked(
       from: titles.first,
       whole: whole,
       command: false,
+      tabbed: false,
     );
   }
 
@@ -737,6 +751,7 @@ _Asked _codexAsked(
         (!run || _codexOverCommand(head)) &&
         rows.every((row) => _allowsOnly(row.label, command)),
     command: run,
+    tabbed: false,
   );
 }
 
@@ -829,6 +844,7 @@ _Asked _claudeAsked(
         approval &&
         (rules.isEmpty ||
             _claudeCommand.hasMatch(asked.firstOrNull?.trim() ?? '')),
+    tabbed: bar > 0 && _claudeAskTabs.hasMatch(over[frame + 1]),
   );
 }
 
