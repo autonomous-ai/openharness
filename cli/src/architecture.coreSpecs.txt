@@ -831,6 +831,7 @@ lib/remoteRelay.spec.ts
 lib/remoteRelayLateFrames.spec.ts
 lib/remoteRelayRefusal.spec.ts
 lib/remoteRelayRestart.spec.ts
+lib/remoteRelayTurnRenew.spec.ts
 lib/remoteViewerRelay.spec.ts
 lib/removePath.spec.ts
 lib/restartAgent.spec.ts
