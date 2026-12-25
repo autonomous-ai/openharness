@@ -1143,7 +1143,7 @@ class _TerminalPageState extends State<TerminalPage>
   /// One's own agent's chat, while this page shows it. A guest's copy owes nothing: no tool's end is kept from it.
   ChatConversation? _ownChat;
 
-  /// On while no other page is in front of this one.
+  /// On while this page is the one in front: off beside that one (`AgentSwipeHost`), and under another page.
   ValueListenable<TickerModeData>? _tickerMode;
 
   void _watchOwed(ChatConversation? chat) {
@@ -1159,7 +1159,6 @@ class _TerminalPageState extends State<TerminalPage>
   /// [PhoneMachineStatus.ready]: that waits for the list of agents too, and this page has its agent.
   void _readOwed() {
     if (!(_ownChat?.owesRead ?? false) ||
-        !widget.isActive ||
         _lifecycle != AppLifecycleState.resumed ||
         !(_tickerMode?.value.enabled ?? true)) {
       return;
