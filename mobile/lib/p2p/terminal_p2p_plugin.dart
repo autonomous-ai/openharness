@@ -168,8 +168,13 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
   /// the channel — see [_lateOnRelay].
   final _p2pFloor = <String, int>{};
 
-  /// streamId → when its migration was confirmed by a frame that carries no sequence number, until
-  /// a numbered one pins [_p2pFloor] — see [_lateOnRelay].
+  /// streamId → the seal number of the first JSON frame the channel brought for it: the same line
+  /// for the machine's JSON answers, which are sealed in a sequence of their own — see
+  /// [_lateAnswerOnRelay].
+  final _p2pJsonFloor = <String, int>{};
+
+  /// streamId → when the channel's first frame confirmed its migration: the grace a frame with no
+  /// line to go by yet is judged by — see [_lateOnRelay].
   final _confirmedAt = <String, DateTime>{};
 
   /// Streams whose late relay frames have been logged once already.
@@ -532,8 +537,8 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
   }
 
   @override
-  Future<void> observeWsFrame(Map<String, dynamic> plain) =>
-      _noteTerminalResponse(plain, _Wire.relay);
+  Future<void> observeWsFrame(Map<String, dynamic> plain, {int? sealed}) =>
+      _noteTerminalResponse(plain, _Wire.relay, sealed: sealed);
 
   @override
   Future<void> observeWsBinary(Uint8List localFrame) async {
@@ -585,7 +590,11 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
         // The real frame first — `terminal_ready` is where the session learns its
         // streamId, and the derived link-mode frame must land after it.
         await host.dispatch(plain);
-        await _noteTerminalResponse(plain, _Wire.p2p);
+        await _noteTerminalResponse(
+          plain,
+          _Wire.p2p,
+          sealed: sealNumber(wrapped),
+        );
         return;
       }
       final bytes = asBytes(data);
@@ -616,7 +625,6 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
       if (!_p2pFloor.containsKey(streamId)) {
         if (peekTerminalLocalSeq(local) case final seq?) {
           _p2pFloor[streamId] = seq;
-          _confirmedAt.remove(streamId);
         }
       }
       // Phase 2 of a live migration confirmed: this stream's bytes are genuinely
@@ -651,8 +659,9 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
 
   Future<void> _noteTerminalResponse(
     Map<String, dynamic> plain,
-    _Wire wire,
-  ) async {
+    _Wire wire, {
+    int? sealed,
+  }) async {
     if (_disposed) return;
     final type = plain['type'];
     final payload = (plain['payload'] as Map<String, dynamic>?) ?? const {};
@@ -665,6 +674,7 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
     // Any p2p-delivered frame for a stream still migrating is itself proof the
     // responder committed its flip.
     if (wire == _Wire.p2p && streamId.isNotEmpty) {
+      if (sealed != null) _p2pJsonFloor.putIfAbsent(streamId, () => sealed);
       await _confirmMigration(streamId);
     }
     if (type == 'terminal_ready' &&
@@ -704,6 +714,14 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
     }
     // A frame for a stream still marked p2p but physically delivered over the relay:
     // a quieter, single-stream demotion than [_demote] — still worth telling the app.
+    // Not one that was already on the relay when the stream moved: handed on, it changes no route.
+    if (wire == _Wire.relay &&
+        streamId.isNotEmpty &&
+        _p2pStreams.contains(streamId) &&
+        !_migrating.containsKey(streamId) &&
+        _lateAnswerOnRelay(streamId, type is String ? type : '', sealed)) {
+      return;
+    }
     if (wire == _Wire.relay &&
         streamId.isNotEmpty &&
         !_migrating.containsKey(streamId) &&
@@ -945,7 +963,7 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
   Future<void> _confirmMigration(String streamId) async {
     final startedAt = _migrating.remove(streamId);
     if (startedAt == null) return;
-    if (!_p2pFloor.containsKey(streamId)) _confirmedAt[streamId] = _now();
+    _confirmedAt[streamId] = _now();
     _log(
       'migrate · done stream=${_short(streamId)} via=${linkModeFor(streamId)}'
       ' took=${_now().difference(startedAt).inMilliseconds}ms',
@@ -987,14 +1005,40 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
     return late;
   }
 
+  /// Whether a JSON answer for [streamId], a stream on the channel, delivered over the relay with
+  /// the seal number [sealed], is a late one. The machine seals its JSON frames to this session in
+  /// one sequence, both wires alike, so the line is the seal number of the first JSON frame the
+  /// channel brought for the stream ([_p2pJsonFloor]), else the same grace as [_lateOnRelay]. A late
+  /// answer is handed on as any is: it only does not take the stream off the channel, as one from a
+  /// machine really back on the relay does (#6187).
+  bool _lateAnswerOnRelay(String streamId, String type, int? sealed) {
+    final floor = _p2pJsonFloor[streamId];
+    final late = floor != null
+        ? sealed != null && sealed < floor
+        : switch (_confirmedAt[streamId]) {
+            final confirmedAt? =>
+              _now().difference(confirmedAt) < _lateRelayGrace,
+            null => false,
+          };
+    if (late && _lateNoted.add(streamId)) {
+      _log(
+        'late relay frame · stream=${_short(streamId)} ${jsonEncode(type.length > 64 ? type.substring(0, 64) : type)} n=$sealed'
+        '${floor == null ? '' : ' < $floor'} · kept on p2p',
+      );
+    }
+    return late;
+  }
+
   void _forgetFloor(String streamId) {
     _p2pFloor.remove(streamId);
+    _p2pJsonFloor.remove(streamId);
     _confirmedAt.remove(streamId);
     _lateNoted.remove(streamId);
   }
 
   void _forgetFloors() {
     _p2pFloor.clear();
+    _p2pJsonFloor.clear();
     _confirmedAt.clear();
     _lateNoted.clear();
   }

@@ -24,6 +24,46 @@ Map<String, dynamic> dialogFrame(String kind, [Object? line = _noLine]) => {
 const _noLine = Object();
 
 void main() {
+  group('a command\'s card (#6150)', () {
+    test(
+      'keeps whether the computer holds it whole, and the question as sent',
+      () {
+        final asked = shape(permissionFrame(_approve))!;
+        expect(asked.card!.whole, isTrue);
+        expect(asked.card!.asked, _approve);
+        expect(
+          shape(permissionFrame(_approve, whole: false))!.card!.whole,
+          isFalse,
+        );
+      },
+    );
+
+    test('a computer before 0.7.91, a permission with no command and a question have none', () {
+      expect(
+        shape(permissionFrame(_approve, command: null, whole: null))!.card,
+        isNull,
+      );
+      expect(shape(permissionFrame(_approve, whole: null))!.card, isNull);
+      expect(
+        shape({
+          'requestId': 'q_2',
+          'questions': [_approve],
+        })!.card,
+        isNull,
+      );
+    });
+
+    test('a row the computer keeps for itself is not answered here', () {
+      expect(CommandCard.answersHere('No'), isTrue);
+      expect(CommandCard.answersHere('Yes (answer on the computer)'), isFalse);
+    });
+
+    test('a reconnect\'s re-announce keeps it', () {
+      final asked = shape(permissionFrame(_approve, whole: false))!;
+      expect(asked.withSince(DateTime(2027)).card, same(asked.card));
+    });
+  });
+
   test('each kind shows the line its daemon sent (#5694)', () {
     final lines = cliDialogLines();
     expect(lines, hasLength(23));
@@ -108,3 +148,25 @@ void main() {
     expect(question.options, ['Blue', 'Red']);
   });
 }
+
+final _approve = <String, dynamic>{
+  'key': 'Approve Bash: rm -rf build',
+  'q': 'Approve Bash: rm -rf build',
+  'options': ['Yes', "Yes, and don't ask again for rm commands", 'No'],
+  'multi': false,
+};
+
+Map<String, dynamic> permissionFrame(
+  Map<String, dynamic> asked, {
+  Object? command = 'rm -rf build',
+  Object? whole = true,
+}) => {
+  'requestId': 'q_1',
+  'questions': [asked],
+  'permission': {
+    'dialog': 'Bash command',
+    'resolution': 'desktop',
+    'command': ?command,
+    'whole': ?whole,
+  },
+};

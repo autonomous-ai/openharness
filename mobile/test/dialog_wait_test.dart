@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/notify/agent_notice.dart';
 import 'package:harness_mobile/notify/system_notices.dart';
 import 'package:harness_mobile/phone/agent_index.dart';
@@ -165,8 +166,7 @@ void main() {
       final line = cliDialogLines()['trust']!;
 
       await app.handleEventForTest('m', dialogFrame('trust', line));
-      // The disconnect sweep empties the machine's waits.
-      app.stateOf('m')!.blockedAgents.clear();
+      app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
       await app.handleEventForTest('m', dialogFrame('trust', line));
 
       expect(

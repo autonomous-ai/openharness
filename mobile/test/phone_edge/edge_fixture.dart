@@ -183,6 +183,15 @@ class EdgeConn extends WsConn {
         };
   }
 
+  /// A request under its own id is one more request, its id in its payload as the machine reads it.
+  @override
+  Future<Map<String, dynamic>> requestAs(
+    String id,
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) => request(type, payload: {...payload, 'requestId': id});
+
   /// What the machine's terminal can do, as `terminal_capabilities` reports it — a current CLI on
   /// tmux, making projects. Answered with nothing, a machine reads as having no terminal at all.
   Map<String, dynamic> capabilities = {

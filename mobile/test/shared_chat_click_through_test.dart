@@ -114,6 +114,7 @@ void main() {
       }),
     );
     await tester.pump();
+    expect(find.text('Bash'), findsOneWidget);
     expect(find.text('npm test'), findsOneWidget);
     expect(find.text('All green.'), findsOneWidget);
 

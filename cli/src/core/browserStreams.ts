@@ -44,8 +44,8 @@ export const BROWSER_UNACKED_MAX = 1024 * 1024
 const STREAM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 export interface BrowserStreams {
-  /** A client's `agent_browser_open`. */
-  open(connId: string, payload: Payload): void
+  /** A client's `agent_browser_open`, and who sent it. */
+  open(connId: string, payload: Payload, asker: Asker): void
   /** A client's `agent_browser_ack`. */
   ack(connId: string, payload: Payload): void
   /** A client's `agent_browser_close`. */
@@ -73,7 +73,6 @@ export function createBrowserStreams(deps: {
   /** The agent browser's port as it is now: null while it is off. */
   port: () => Pick<AgentBrowserPort, 'stream' | 'streamInput' | 'streamClosed' | 'streamRoute' | 'streamTransportError' | 'streamRefused'> | null
   frame: (agentId: string) => Readonly<Record<string, unknown>>
-  asker: (connId: string) => Asker
   /** A frame to one connection, on the terminals' transport. */
   send: (connId: string, type: string, payload: Payload) => boolean
   /** A screen frame as the agent browser framed it, to one connection: as it is to a window here. */
@@ -116,12 +115,11 @@ export function createBrowserStreams(deps: {
   }
 
   return {
-    open: (connId, payload) => {
+    open: (connId, payload, asker) => {
       const requestId = payload.requestId
       if (typeof requestId !== 'string') return
       // Asked again while the first is unanswered: that one's answer is the answer, and the service starts one exec.
       if (pending.get(connId)?.has(requestId)) return
-      const asker = deps.asker(connId)
       if (!mayOpenBrowser(asker)) return refuse(connId, requestId, 'NOT_OWNER')
       const port = deps.port()
       // What the agent's frame shows of its browser, read in line: an agent with none never costs its service a look.

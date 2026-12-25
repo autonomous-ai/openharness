@@ -368,10 +368,7 @@ void main() {
       addError('TOO_MANY', AccountEngine.codex, computer),
       'Codex has 32 accounts already.',
     );
-    expect(
-      addError('UNREACHABLE', claude, computer),
-      "Mac Studio isn't reachable.",
-    );
+    expect(addError('UNREACHABLE', claude, computer), 'Mac Studio is offline.');
     expect(
       addError('UNSUPPORTED', claude, computer),
       'Update Harness on Mac Studio.',
@@ -433,7 +430,7 @@ void main() {
       "Couldn't delete Work's folder. Close any program using it, then try again.",
     );
     expect(remove({'error': 'INTERNAL'}), "Couldn't remove Work. Try again.");
-    expect(remove({'error': 'UNREACHABLE'}), "Mac Studio isn't reachable.");
+    expect(remove({'error': 'UNREACHABLE'}), 'Mac Studio is offline.');
     expect(remove({'error': 'UNSUPPORTED'}), 'Update Harness on Mac Studio.');
 
     expect(updateError('NOT_FOUND', computer), kAccountRemoved);

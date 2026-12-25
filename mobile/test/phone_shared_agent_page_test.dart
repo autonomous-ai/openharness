@@ -1045,6 +1045,26 @@ void main() {
     await leave(tester);
   });
 
+  testWidgets("away and back, the chat open: its rows, and no Reconnecting… of "
+      "one's own chats, though no line is proved", (tester) async {
+    await openShared(tester);
+    await showChat(tester);
+    final asked = Completer<Map<String, dynamic>>();
+    rig.conn('m').answers['terminal_capabilities'] = (_) => asked.future;
+    rig.app
+      ..handleAppPaused()
+      ..handleAppResumed();
+
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(seconds: 1));
+      expect(rig.app.lineProved('m'), isFalse);
+      expect(find.text('fix the build'), findsOneWidget);
+      expect(find.text('Reconnecting…'), findsNothing);
+    }
+    asked.complete(capabilities());
+    await leave(tester);
+  });
+
   testWidgets('owner away: Reconnecting, and the Desktop\'s line', (
     tester,
   ) async {

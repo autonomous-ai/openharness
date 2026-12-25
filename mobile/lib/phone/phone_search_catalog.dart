@@ -204,7 +204,6 @@ PhoneDestination _agent(AppNotifier notifier, AgentEntry entry, String label) {
     detail: detail.text,
     detailBranchOffset: detail.branchOffset,
     promptContext: PhonePromptContext(
-      harness: label,
       machine: entry.machineName,
       // The desktop's label — the repository, or the subfolder chosen inside
       // it — never a worktree's made-up folder. See [AgentProject.label].
