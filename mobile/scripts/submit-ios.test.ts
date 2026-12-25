@@ -96,6 +96,8 @@ type Store = {
   // real store, so the cases try both.
   carriesReviewDetails: boolean;
   app: { id: string; bundleId: string };
+  // Apps of the same account, listed before the app.
+  otherApps: { id: string; bundleId: string }[];
   availability: { id: string; availableInNewTerritories: boolean };
   territories: { id: string; territory: string; available: boolean }[];
   preReleaseVersions: { id: string; version: string }[];
@@ -142,6 +144,7 @@ function world(): Store {
     seq: 0,
     carriesReviewDetails: true,
     app: { id: 'app-1', bundleId: 'ai.autonomous.harness.ios' },
+    otherApps: [],
     availability: { id: 'availability-1', availableInNewTerritories: true },
     territories: TERRITORIES.map((t, i) => ({ id: `ta-${t}`, territory: t, available: i % 7 !== 0 })),
     preReleaseVersions: [{ id: 'prv-1015', version: '1.0.15' }, { id: 'prv-1016', version: '1.0.16' }],
@@ -482,10 +485,13 @@ function route(srv: StandIn, s: Store, method: string, url: URL, body: any): Rep
     links: links('reviewSubmissionItems', x.id),
   });
   let id: string | null;
+  // Apple's docs don't say whether filter[bundleId] or a build's filter[version] match exactly, so
+  // the stand-in takes the looser reading: by prefix.
+  const starts = (value: string, name: string) => value.startsWith(q.get(name) ?? '');
 
   if (method === 'GET') {
     if (p === '/v1/apps') {
-      const apps = [s.app].filter((a) => a.bundleId === q.get('filter[bundleId]'));
+      const apps = [...s.otherApps, s.app].filter((a) => starts(a.bundleId, 'filter[bundleId]'));
       return ok(page(url, apps.map((a) => ({ type: 'apps', id: a.id, attributes: { bundleId: a.bundleId, name: 'Tim', primaryLocale: 'en-US', sku: 'fake-sku' }, links: links('apps', a.id) })), 200));
     }
     if (match(/^\/v1\/apps\/([^/]+)\/appAvailabilityV2$/) === s.app.id) {
@@ -507,7 +513,7 @@ function route(srv: StandIn, s: Store, method: string, url: URL, body: any): Rep
       return ok(out);
     }
     if (p === '/v1/builds') {
-      const list = s.builds.filter((x) => q.get('filter[app]') === s.app.id && (!q.has('filter[version]') || x.version === q.get('filter[version]')));
+      const list = s.builds.filter((x) => q.get('filter[app]') === s.app.id && starts(x.version, 'filter[version]'));
       const withVersion = includes('preReleaseVersion');
       const out = page(url, list.map((x) => build(x, withVersion)), 200);
       if (withVersion) {
@@ -1220,6 +1226,18 @@ test('two builds of the same number and version are refused, not one of them pic
   assert.equal(res.code, 1, res.out);
   assert.match(res.out, /stopped at 2 build: 2 builds 106 of 1\.0\.16/);
   assert.equal(res.writes.length, 0);
+});
+
+test('a filter is not taken to match exactly: an app whose bundle id only starts the same, or build 1060 for 106, is never the one used', async (t) => {
+  const r = await rig(t, (s) => { s.otherApps.push({ id: 'app-beta', bundleId: 'ai.autonomous.harness.ios.beta' }); });
+  const res = await go(r, args(r));
+  assert.equal(res.code, 0, res.out);
+  assertFilled(r.store, 'PREPARE_FOR_SUBMISSION');
+  const longer = await rig(t, (s) => { s.builds[1].version = '1060'; });
+  const build = await go(longer, args(longer));
+  assert.equal(build.code, 1, build.out);
+  assert.match(build.out, /stopped at 2 build: no build 106 of 1\.0\.16/);
+  assert.equal(build.writes.length, 0);
 });
 
 test('a record with no en-US texts stops the run at its texts, or at its pictures when no texts are given', async (t) => {
