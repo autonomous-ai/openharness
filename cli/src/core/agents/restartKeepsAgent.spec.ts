@@ -62,6 +62,8 @@ const projects = env.CLAUDE_PROJECTS_DIR
 const forgotten = vi.fn(async (_id: string, _options?: ForgetOptions) => {})
 /** What discovery tells the apps of an agent. */
 const announced = vi.fn((_session: RegisteredSession) => {})
+/** What the core's binding does with an engine discovery found in a row's pane, here nothing. */
+const binding = vi.fn(async (_observed: unknown) => {})
 const send = vi.fn()
 
 const readPane = async () => unreadable ? 'unknown' as const : paneGone ? 'gone' as const : { dead: false, exitStatus: null, command: 'zsh', engineExit }
@@ -94,7 +96,7 @@ async function discovery(engine: 'codex' | 'claude', opened = true): Promise<Ter
         roots: paneGone || server === null ? [] : [{ runtime: pane, rootPid: 1, cwd: directory }] } }],
       agents: running ? [{ engine, cwd: directory, processIdentity: running, args: engine, resumeSessionId: null, runtimes: [pane], primaryRuntimeKey: terminalRouteKey(pane) }] : [] }),
     ...createDiscoveryHandlers({ registry, attach: vi.fn(), taken: vi.fn(), forgetSession: forgotten, announceSession: announced,
-      bindObservedAgent: async () => {}, bindDue: async () => false, syncRecapPool: vi.fn(), attachSession: async () => true,
+      bindObservedAgent: async observed => { await binding(observed) }, bindDue: async () => false, syncRecapPool: vi.fn(), attachSession: async () => true,
       invalidateTerminalControl: vi.fn(), input: { forget: vi.fn() }, deviceInput: { forget: vi.fn() }, questionWatcher: { stop: vi.fn() },
       stopHeartbeat: vi.fn(), retainExitedSession: retain, stoppedAgents: store, send, sendCommander: vi.fn(), publishStoppedAgent: async () => {},
       restoreDegraded: () => false, terminals: { backendFor: () => backend } }),
@@ -120,6 +122,7 @@ const onlyAgent = () => {
 beforeEach(() => {
   forgotten.mockReset().mockResolvedValue(undefined)
   announced.mockReset()
+  binding.mockReset().mockResolvedValue(undefined)
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   directory = realpathSync(mkdtempSync(join(tmpdir(), 'restart-keeps-')))
@@ -796,6 +799,95 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
       vi.advanceTimersByTime(60_001)
       expect(told.mock.calls.map(([session]) => shownLaunch(session).launch?.state)).toEqual(['ready'])
     } finally { vi.useRealTimers() }
+  })
+
+  // #6186: the while holds only for an engine nobody has named yet. Named meanwhile (its own hook, say), a press restarts it.
+  it('restarts at a second press once its engine is named, the while not over', async () => {
+    const reconciler = await discovery(engine), done: string[] = [], third = process(engine, 8003)
+    await operation('restart', reconciler, swap(() => {}, async () => null), () => true)
+    running = next
+    registry.updateProcessIdentity(row.agentId, next)
+    setAgentSignaller((pid, signal) => { done.push(`${signal} ${pid}`); if (running?.pid === pid) running = null })
+    const reply = await operation('restart', reconciler, () => ({ ...swap(() => { done.push('respawn'); running = third }, async () => running)(), terminate: stopping() }), () => true)
+    expect(reply).toMatchObject({ ok: true })
+    expect(done).toEqual(['SIGTERM 8002', 'respawn'])
+    await passes(reconciler)
+    onlyAgent()
+  })
+
+  // #6186: an engine that ended is no longer coming: a press inside the while is answered as one past it.
+  it('takes no second press over an engine that ended inside the while', async () => {
+    const reconciler = await discovery(engine), done: string[] = []
+    await operation('restart', reconciler, swap(() => {}, async () => null), () => true)
+    engineExit = 0
+    setAgentSignaller((pid, signal) => { done.push(`${signal} ${pid}`); if (running?.pid === pid) running = null })
+    const reply = await operation('restart', reconciler, () => ({ ...swap(() => { done.push('respawn') }, async () => null)(), terminate: stopping() }), () => true)
+    expect(reply).toMatchObject({ ok: false, error: 'AGENT_CHANGED' })
+    expect(done).toEqual([])
+    await passes(reconciler)
+    stoppedAsItWas()
+  })
+
+  // #6186: removed while a second press reads its pane, there is no row to answer with.
+  it('answers a second press that the agent changed when it is removed as its pane is read', async () => {
+    const reconciler = await discovery(engine)
+    await operation('restart', reconciler, swap(() => {}, async () => null), () => true)
+    vi.mocked(backend.paneState).mockImplementationOnce(async () => { await registry.confirmEngineExit(row.agentId, 'remove'); return readPane() })
+    const reply = await operation('restart', reconciler, () => ({ ...swap(() => { throw new Error('nothing may be started') }, async () => null)() }), () => true)
+    expect(reply).toEqual({ ok: false, error: 'AGENT_CHANGED', detail: 'The harness changed or stopped during restart.' })
+    expect(registry.byAgent(row.agentId)).toBeUndefined()
+  })
+
+  // #6186: removed while the restart reads whether its engine is still coming, it is not told as coming.
+  it('answers that the agent changed when it is removed as the restart reads its pane after the look', async () => {
+    const reconciler = await discovery(engine)
+    let looked = false
+    vi.mocked(backend.paneState).mockImplementation(async () => {
+      if (looked) { looked = false; await registry.confirmEngineExit(row.agentId, 'remove') }
+      return readPane()
+    })
+    // Its own end is read by the swap alone here, so the restart's read is the first after the look.
+    const reply = await operation('restart', reconciler, () => ({ ...swap(() => {}, async () => { looked = true; return null })(), engineEnded: async () => false }), () => true)
+    expect(reply).toEqual({ ok: false, error: 'AGENT_CHANGED', detail: 'The harness changed or stopped during restart.' })
+    expect(announced).not.toHaveBeenCalled()
+    expect(restarterAnnounce(reconciler)).not.toHaveBeenCalled()
+  })
+
+  // #6186: the while's end tells only of an engine that still has not come.
+  it('tells nothing at the while\'s end once its engine is named', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const reconciler = await discovery(engine), told = vi.fn()
+      expect(await operation('restart', reconciler, swap(() => {}, async () => null), () => true)).toMatchObject({ ok: true })
+      restarterAnnounce(reconciler).mockImplementation(told)
+      running = next
+      registry.updateProcessIdentity(row.agentId, next)
+      pastStillComing()
+      vi.advanceTimersByTime(60_001)
+      expect(told).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers() }
+  })
+
+  // #6186: discovery tells the apps of the awaited engine only of a row that still names it once it is bound.
+  it('tells nothing of an awaited engine whose agent is removed as it is bound', async () => {
+    const reconciler = await discovery(engine)
+    await operation('restart', reconciler, swap(() => {}, async () => null), () => true)
+    running = next
+    binding.mockImplementationOnce(async () => { await registry.confirmEngineExit(row.agentId, 'remove') })
+    await reconciler.trigger()
+    expect(binding).toHaveBeenCalled()
+    expect(registry.byAgent(row.agentId)).toBeUndefined()
+    expect(announced).not.toHaveBeenCalled()
+  })
+
+  // #6186: a respawn that never reached the pane puts back what the row stood for, naming no engine if it named none.
+  it('keeps its words and names no engine when a press past the while never reaches the pane', async () => {
+    const reconciler = await discovery(engine)
+    await operation('restart', reconciler, swap(() => {}, async () => null), () => true, ['--fixture'])
+    pastStillComing()
+    const reply = await operation('restart', reconciler, () => ({ ...swap(() => {}, async () => null)(), respawn: async () => ({ ok: false, untouched: true }) }), () => true, ['--other'])
+    expect(reply).toMatchObject({ ok: false })
+    expect(registry.byAgent(row.agentId)).toMatchObject({ processIdentity: null, launchArgs: ['--fixture'] })
   })
 
   // A retarget answers and writes as before #6186: only the grid models use it, and they are no longer maintained.
