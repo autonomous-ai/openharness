@@ -57,7 +57,7 @@ function questionView(value: unknown): value is PaneView {
     && typeof value.submitRow === 'string' && /^(?:[1-9]\d?|Enter)$/.test(value.submitRow)
     && (value.unanswered === undefined || value.unanswered === true)
   // A command card carries its command and whether it is whole together, or neither (#6063).
-  return value.kind === 'question' && fields(value, ['kind', 'permission', 'partial', 'enterSubmits', 'question', 'rows', 'multi', 'typeRow', 'dialog', 'command', 'whole', 'mark', 'place', 'waiting', 'drawn', 'unplaced', 'atSubmit'])
+  return value.kind === 'question' && fields(value, ['kind', 'permission', 'partial', 'enterSubmits', 'question', 'rows', 'multi', 'typeRow', 'dialog', 'command', 'whole', 'mark', 'place', 'waiting', 'drawn', 'frame', 'undrawn', 'unplaced', 'atSubmit'])
     && flag(value.permission) && flag(value.partial) && flag(value.enterSubmits) && text(value.question)
     && (value.unplaced === undefined || value.unplaced === true) && (value.atSubmit === undefined || value.atSubmit === true)
     && (value.mark === undefined || (typeof value.mark === 'string' && /^[0-9a-f]{8}$/.test(value.mark)))
@@ -65,6 +65,8 @@ function questionView(value: unknown): value is PaneView {
     && (value.waiting === undefined || (Number.isInteger(value.waiting) && Number(value.waiting) >= 2 && Number(value.waiting) <= 99))
     && (value.drawn === undefined || (record(value.drawn) && fields(value.drawn, ['width', 'rows']) && text(value.drawn.rows)
       && Number.isInteger(value.drawn.width) && Number(value.drawn.width) >= 1 && Number(value.drawn.width) <= SCREEN_CAPTURE_BYTES))
+    && (value.frame === undefined || (Number.isInteger(value.frame) && Number(value.frame) >= 1 && Number(value.frame) <= SCREEN_CAPTURE_BYTES))
+    && (value.undrawn === undefined || value.undrawn === true)
     && (value.command === undefined ? value.whole === undefined : text(value.command) && typeof value.whole === 'boolean')
     && Array.isArray(value.rows) && value.rows.length <= 99 && value.rows.every(questionRow)
     && typeof value.multi === 'boolean' && (value.typeRow === null || questionRow(value.typeRow))

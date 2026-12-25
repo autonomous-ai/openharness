@@ -1,7 +1,7 @@
 import { activity, backgroundCommands, ownTurn } from './activity.js'
 import type { EngineScreen, FoundDialog, PaneTakeover, PaneView, QuestionView } from '../facets/screen.js'
 import { claudeBox, claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
-import { askBar, cells, claudeTop, isApprovalDialog, locateQuestionPane, offersApproval, parseRow, SCROLLED_RE } from '../kit/questionPane.js'
+import { askBar, cells, claudeTop, fileLinks, isApprovalDialog, leastCells, locateQuestionPane, offersApproval, parseRow, SCROLLED_RE } from '../kit/questionPane.js'
 import { requestMark } from '../kit/requestMark.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
@@ -34,6 +34,17 @@ function leadsWidth(capture: string, start: number): number {
   const lines = plainRows(capture), top = ownTop(lines, start)
   return top >= 0 && LEAD_HEADINGS.has(lines[top + 1].trim()) && !NAMES_AGENT_RE.test(lines[top + 2])
     ? cells(lines[top].trimEnd()) : 0
+}
+
+/** How wide a pane the permission whose first row is at [start] is drawn for, its frame's width, and whether it is still to be
+ *  drawn anew: a letter stands in the last column, which Claude Code leaves free (#6247). Only its frame, its rules and its
+ *  boxes start in the first. Neither where its frame is off the pane. */
+function drawnFor(capture: string, start: number): Pick<QuestionView, 'frame' | 'undrawn'> {
+  const lines = plainRows(capture), top = claudeTop(lines, start)
+  if (top < 0) return {}
+  const frame = cells(lines[top].trimEnd())
+  const full = lines.slice(top + 1).some((line) => line.startsWith(' ') && leastCells(fileLinks(line).row.trimEnd()) >= frame)
+  return { frame, ...(full && { undrawn: true }) }
 }
 
 /** The first row of a heading its pane has no room for (2.1.358 at 43 cells, __fixtures__/permission-subagent-*): in two
@@ -113,10 +124,12 @@ export function questionPane(drawn: string): PaneView {
   // The model's own question has a place, or null, by now.
   if (masked.place === undefined && (isApprovalDialog(masked) || offersApproval(masked.rows))) {
     const width = found.start === undefined ? 0 : leadsWidth(capture, found.start)
-    if (!width) return { ...masked, place: null }
+    // As drawn, too: a heading put on one row may reach the last column.
+    const card = { ...masked, ...(first?.start !== undefined && drawnFor(drawn, first.start)) }
+    if (!width) return { ...card, place: null }
     // Nor one the mask changed: its card doesn't show all of it, so at another width it is told anew.
     const hidden = view?.kind !== 'question' || shownWords(view) !== shownWords(read)
-    return hidden || found.drawn === undefined || (count && count.nth > 1) ? masked : { ...masked, drawn: { width, rows: found.drawn } }
+    return hidden || found.drawn === undefined || (count && count.nth > 1) ? card : { ...card, drawn: { width, rows: found.drawn } }
   }
   return masked.multi && onSubmitRow(capture, found.at) ? { ...masked, atSubmit: true } : masked
 }

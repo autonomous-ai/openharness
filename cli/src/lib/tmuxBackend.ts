@@ -679,10 +679,11 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
     const captured = await captureTmuxPane(runtime.paneId, options.historyLines, {
       visible: options.mode === 'visible',
       ansi: options.ansi,
+      sized: options.sized,
     })
     return captured === null
       ? { state: 'failed', reason: 'tmux capture failed' }
-      : { state: 'succeeded', value: captured }
+      : { state: 'succeeded', value: captured.text, pane: captured.pane }
   }
 
   async typeLiteral(runtime: TmuxRuntimeRef, text: string, allowed?: () => boolean): Promise<TerminalActionResult> {

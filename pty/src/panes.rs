@@ -864,8 +864,13 @@ impl Panes {
                 } else {
                     Some(history_lines.unwrap_or(100))
                 };
-                let (text, _) = self.pane(&pane)?.capture(history, ansi);
-                reply(json!({ "text": text }))
+                let (text, _, drawn) = self.pane(&pane)?.capture(history, ansi);
+                reply(json!({
+                    "text": text,
+                    "cols": drawn.cols,
+                    "rows": drawn.rows,
+                    "alternate": drawn.alternate,
+                }))
             }
             Op::Write { pane, data } => {
                 let bytes = base64::engine::general_purpose::STANDARD
@@ -1588,6 +1593,29 @@ mod tests {
                 .code,
             "bad_request"
         );
+    }
+
+    #[test]
+    fn a_capture_says_how_its_pane_is_drawn() {
+        let (panes, _n) = table();
+        let script = |prints: &str| format!("printf '{prints}'; exec sleep 30");
+        let drawn = |pane: &str| {
+            let r = panes
+                .handle(op(
+                    json!({"op": "capture", "pane": pane, "ansi": false, "visible": true}),
+                ))
+                .unwrap();
+            json!([r["cols"], r["rows"], r["alternate"]])
+        };
+        for (prints, alternate) in [("ready", false), (r"\033[?1049hready", true)] {
+            let pane = create(&panes, &script(prints), false);
+            until("ready", || {
+                capture(&panes, &pane).unwrap().contains("ready")
+            });
+            assert_eq!(drawn(&pane), json!([40, 10, alternate]));
+            panes.pane(&pane).unwrap().resize(23, 7);
+            assert_eq!(drawn(&pane), json!([23, 7, alternate]));
+        }
     }
 
     #[test]
