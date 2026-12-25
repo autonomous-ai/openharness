@@ -927,6 +927,15 @@ void main() {
 
     for (final (what, act) in <(String, _Step)>[
       ('typed on', (phone) => phone.type('$_words, please')),
+      (
+        '`+` pressed',
+        (phone) async {
+          await phone.tester.tap(find.byTooltip('Attach'));
+          await frames(phone.tester);
+          expect(find.text('Photos'), findsOneWidget);
+          expect(phone.sendTurns, findsNothing);
+        },
+      ),
       ('the terminal shown', (phone) => phone.inMenu('Show terminal')),
       ('another agent opened', (phone) => phone.show('b')),
       (
