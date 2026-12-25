@@ -643,9 +643,9 @@ function utcStamp(ms: number): string {
   return new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
 }
 
-// What this run may overwrite is saved first, to put back by hand: the texts, the release choice and
-// the pictures with their order. The notes are not: they can hold sign-in details. Unfinished
-// pictures were never shown, and have no file to save.
+// What this run may overwrite is saved first, to put back by hand: which record and build, the texts,
+// the release choice and the pictures with their order (as the store renders them). The notes are
+// not: they can hold sign-in details. Unfinished pictures were never shown, and have no file to save.
 async function saveStep(ctx: Ctx, from: Resource | undefined, home: string, version: string, now: () => number): Promise<void> {
   ctx.at.step = '4 save';
   // Only its owner reads what is saved: the texts may not be public yet.
@@ -669,8 +669,12 @@ async function saveStep(ctx: Ctx, from: Resource | undefined, home: string, vers
     pictures[type] = saved;
   }
   const texts = loc ? Object.fromEntries(Object.keys(TEXT_FILES).map((k) => [k, loc.attributes[k] ?? null])) : null;
+  const build = from ? await ctx.api.one(`/v1/appStoreVersions/${from.id}/build`) : null;
   const state = {
+    id: from?.id ?? null,
     version: from?.attributes.versionString ?? null,
+    locale: loc ? LOCALE : null,
+    build: build?.attributes?.version ?? null,
     appVersionState: from ? stateOf(from) : null,
     releaseType: from?.attributes.releaseType ?? null,
     texts,
@@ -679,6 +683,7 @@ async function saveStep(ctx: Ctx, from: Resource | undefined, home: string, vers
   };
   writeFileSync(path.join(dir, 'state.json'), `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
   ctx.log(`4 saved${ctx.dry ? ', a copy on this computer only; the store is unchanged' : ''}: ${dir}`);
+  ctx.log('4 saved: not the notes: copy them on the website first to keep them');
 }
 
 // The record named --version if it is being prepared, else the one being prepared renamed to it,
