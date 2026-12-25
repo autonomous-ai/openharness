@@ -1311,6 +1311,36 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.done()
     })
 
+    // #6217: what a Stop put back of the app's own lets the app's next message in with it, known exactly; anything else
+    // in the box since is a draft, which the next message waits for.
+    it('the app\'s own put back alone: the next goes in with it, as before', async () => {
+      const r = atWork(engine)
+      await r.send('from the app', 'app')
+      await r.stop()
+      expect(r.t.box).toBe('from the app')
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ sent: ['from the appgo on'], keys: ['C-c'] })
+      r.done()
+    })
+
+    it.each<[string, (r: ReturnType<typeof atWork>) => void]>([
+      ['a letter more', (r) => { r.t.box = 'from the app!' }],
+      ['a letter less', (r) => { r.t.box = 'from the ap' }],
+      ['a key on the computer, the words as they were', (r) => { r.input.personTyped('a1') }],
+      ['a turn begun and ended', (r) => { r.input.onTurnStarted('a1', 'something else'); r.input.onTurnEnded('a1') }],
+    ])('the app\'s own put back, then %s: the next waits for the box', async (_what, since) => {
+      const r = atWork(engine)
+      await r.send('from the app', 'app')
+      await r.stop()
+      since(r)
+      const box = r.t.box
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box, sent: [], keys: ['C-c'] })
+      r.done()
+    })
+
     it.each(['app', 'dial', 'reply'] as const)('the person\'s own from the %s is never sent for them', async (from) => {
       const r = atWork(engine)
       await r.send('from the person', from)
@@ -1321,14 +1351,15 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.done()
     })
 
-    it('the person changed them: they are the person\'s', async () => {
+    // A draft of the person's now: the app's message waits for it to be sent or cleared, where it was joined to it (#6217).
+    it('the person changed them: they are the person\'s, which the app\'s next message waits for', async () => {
       const r = atWork(engine)
       await r.send('review 3f2a9c1')
       await r.stop()
       r.t.box = 'review 3f2a9c1 later. '
       await r.send('go on', 'app')
       await pass(5_000)
-      expect(r.t).toMatchObject({ sent: ['review 3f2a9c1 later. go on'], keys: ['C-c'] })
+      expect(r.t).toMatchObject({ box: 'review 3f2a9c1 later. ', sent: [], keys: ['C-c'] })
       r.done()
     })
 
@@ -1517,25 +1548,38 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
         Object.assign(r.t.session, now)
         if (now === cleared) { r.input.rebound('a1'); r.deviceInput.rebound('a1') }
       }
-      it.each([['process', other], ['conversation', cleared]])('another %s since the Stop: the same words there are the person\'s', async (_what, now) => {
+      // A draft of the person's then, as no teammate's words are known there: the app's message waits for it (#6217).
+      it.each([['process', other], ['conversation', cleared]])('another %s since the Stop: the same words there are the person\'s, which the next waits for', async (_what, now) => {
         const r = atWork(engine)
         await r.send('review 3f2a9c1')
         await r.stop()
         become(r, now)
         await r.send('. go on', 'app')
         await pass(5_000)
-        expect(r.t).toMatchObject({ sent: ['review 3f2a9c1. go on'], keys: ['C-c'] })
+        expect(r.t).toMatchObject({ box: 'review 3f2a9c1', sent: [], keys: ['C-c'] })
         r.done()
       })
 
-      it.each([['process', other], ['conversation', cleared]])('another %s before the Stop: so are they', async (_what, now) => {
+      it.each([['process', other], ['conversation', cleared]])('another %s before the Stop: so are they, waited for', async (_what, now) => {
         const r = atWork(engine)
         await r.send('review 3f2a9c1')
         become(r, now)
         await r.stop()
         await r.send('. go on', 'app')
         await pass(5_000)
-        expect(r.t).toMatchObject({ sent: ['review 3f2a9c1. go on'], keys: ['C-c'] })
+        expect(r.t).toMatchObject({ box: 'review 3f2a9c1', sent: [], keys: ['C-c'] })
+        r.done()
+      })
+
+      // The app's own put back are this process's and conversation's: in another, the same words are a draft (#6217).
+      it.each([['process', other], ['conversation', cleared]])('the app\'s own put back, then another %s: the next waits for the box', async (_what, now) => {
+        const r = atWork(engine)
+        await r.send('from the app', 'app')
+        await r.stop()
+        become(r, now)
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: 'from the app', sent: [], keys: ['C-c'] })
         r.done()
       })
 
@@ -2405,14 +2449,18 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.done()
     })
 
-    it('a second Stop, of the turn they began: the next message waits for nobody\'s hand', async () => {
+    // A teammate's words, which Claude Code ran as a turn of their own at the first Stop: the second puts that turn's prompt
+    // back in the box. No Stop put them back from the queue, so nothing says they are Harness's as they stand: the app's
+    // next message waits for the box, as for a draft (#6217), and nothing is typed onto them.
+    it('a second Stop, of the turn they began: the app\'s next message waits for the box', async () => {
       const r = atWork('claude')
       await r.send('review 3f2a9c1')
       await r.stop()
       await r.stop()
       await r.send('. go on', 'app')
       await pass(5_000)
-      expect(r.t.sent).toEqual(['review 3f2a9c1', 'review 3f2a9c1. go on'])
+      expect(r.t.sent).toEqual(['review 3f2a9c1'])
+      expect(r.t.box).toBe('review 3f2a9c1')
       expect(r.said).toEqual([])
       r.done()
     })
