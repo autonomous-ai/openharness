@@ -151,6 +151,7 @@ final class MainThreadStallLog {
   }
 
   private func watch() {
+    bindSuspendedCalls()
     var stall: Stall?
     while true {
       os_unfair_lock_lock(lock)
@@ -245,6 +246,16 @@ final class MainThreadStallLog {
     }
     thread_resume(mainThread)
     return count
+  }
+
+  /// Makes each call `sampleMain` makes while main is suspended once before, on nothing: each answers with an error.
+  /// The Intel app is linked to look a system call up at its first use, which may take the loader's lock, and main
+  /// may be suspended holding it.
+  private func bindSuspendedCalls() {
+    var stateSize = stateCount
+    _ = thread_get_state(thread_act_t(MACH_PORT_NULL), thread_state_flavor_t(stateFlavor), stateWords, &stateSize)
+    _ = readRecord(at: 0)
+    _ = thread_resume(thread_act_t(MACH_PORT_NULL))
   }
 
   /// Reads two words of main's stack into `record`, through the kernel, so a bad address is refused, never a fault.
