@@ -890,7 +890,7 @@ async function picturesStep(ctx: Ctx, versionId: string | undefined, wanted: Map
     ctx.log(`9 pictures: ${p.type}: ${p.files.length} in the folder; ${would}upload ${p.ids.filter((id) => !id).length}${first}, ${would}remove ${p.old.length}`);
     ctx.log(`9 pictures: ${p.type} in this order: ${p.files.map((f) => f.name).join(', ')}`);
   }
-  for (const d of dropped) ctx.log(`9 pictures: ${d.type}: not in the folder; the set ${would}goes with its ${d.shots.length}`);
+  for (const d of dropped) ctx.log(`9 pictures: ${d.type}: not in the folder; the set ${ctx.dry ? 'would go' : 'goes'} with its ${d.shots.length}`);
   const total = plans.reduce((sum, p) => sum + p.files.length, 0);
   const summary = `pictures ${total} (${plans.map((p) => `${p.type} ${p.files.length}`).join(', ')})`;
   if (ctx.dry) return { summary };
