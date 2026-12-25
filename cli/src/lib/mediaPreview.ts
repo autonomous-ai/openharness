@@ -56,7 +56,7 @@ function resolveTarget(root: string, target: string): { path: string; workspaceO
 /** Check content as well as the suffix, so a renamed text/credential file does
  * not become a media download. Container checks are deliberately lightweight;
  * decoding/playback remains the OS viewer's job. */
-function hasMediaHeader(bytes: Buffer, extension: string): boolean {
+export function hasMediaHeader(bytes: Buffer, extension: string): boolean {
   const starts = (...signature: number[]) => bytes.subarray(0, signature.length).equals(Buffer.from(signature))
   const text = (start: number, end: number) => bytes.toString('ascii', start, end)
   switch (extension) {
