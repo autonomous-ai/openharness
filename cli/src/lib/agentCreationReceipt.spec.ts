@@ -665,22 +665,33 @@ describe('the first task of the receipt that made a launch', () => {
     if (cause === 'oversized receipt' && fs.existsSync(directory)) expect(fs.readdirSync(directory)).toEqual([])
   })
 
-  it('keeps a private task when the outcome write fails after dispatch', async () => {
+  it.each(['write failure', 'oversized outcome'])('keeps a private task after dispatch despite %s', async cause => {
     const { directory, receipts } = fixture()
+    // The reservation fits, but replacing pending with the agent ID takes the saved outcome over the limit.
+    const prompt = cause === 'oversized outcome' ? '界'.repeat(87_325) : 'fix it'
     const answer = { ok: true as const, session: { agentId: 'agent-a' } }
     const launch = vi.fn(async (_creationId?: string) => {
-      vi.mocked(fs.renameSync).mockImplementationOnce(() => { throw new Error('disk disconnected') })
+      if (cause === 'write failure') vi.mocked(fs.renameSync).mockImplementationOnce(() => { throw new Error('disk disconnected') })
       return answer
     })
-    expect(await receipts.runFirst('create', 'fix it', launch)).toBe(answer)
+    expect(await receipts.runFirst('create', prompt, launch)).toBe(answer)
     expect(launch).toHaveBeenCalledOnce()
     const creationId = launch.mock.calls[0][0]!
     expect(receipts.status(creationId)).toEqual(createdFor('agent-a'))
-    expect(receipts.firstLaunchTask(creationId, 'agent-a', 'create')).toEqual({ task: 'fix it' })
+    expect(receipts.firstLaunchTask(creationId, 'agent-a', 'create')).toEqual({ task: prompt })
     expect(receipts.firstLaunchTask(creationId, 'agent-a', 'fork')).toBeNull()
     const reopened = new AgentCreationReceipts(directory)
     expect(reopened.status(creationId)).toEqual({ state: 'unconfirmed' })
-    expect(reopened.firstLaunchTask(creationId, 'agent-a', 'create')).toEqual({ task: 'fix it' })
+    expect(reopened.firstLaunchTask(creationId, 'agent-a', 'create')).toEqual({ task: prompt })
+  })
+
+  it.each([{ computer: 'resume' }, { computer: 'fork', guest: 'guest-a' }])('rejects conflicting private launch evidence %j', fields => {
+    const { directory, receipts } = fixture()
+    mkdirSync(directory, { mode: 0o700 })
+    writeFileSync(join(directory, `${id}.json`), JSON.stringify({
+      version: 1, fingerprint, ...fields, firstTask: 'fix it', outcome: createdFor('agent-a'),
+    }), { mode: 0o600 })
+    expect(receipts.firstLaunchTask(id, 'agent-a', 'fork')).toBeNull()
   })
 
   it('returns the exact private launch refusal and records the failure', async () => {
