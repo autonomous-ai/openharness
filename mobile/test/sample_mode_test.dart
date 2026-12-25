@@ -668,12 +668,6 @@ void main() {
     );
     expect(yes, findsOneWidget, reason: 'the card offers its answers');
 
-    // Said while the question is up: the harness keeps it until the dialog goes, and answers it
-    // only then.
-    await sendInChat(tester, 'show the diff');
-    await settle(tester, const Duration(seconds: 3));
-    expect(inChat('Here is what changed.'), findsNothing);
-
     // The card's answers stand under its words: scrolled to, as a person scrolls the card.
     await tester.ensureVisible(yes);
     await tester.pump();
@@ -682,10 +676,60 @@ void main() {
     expect(notifier.questionFor(_studio, 'sample-refactor-db'), isNull);
     expect(inChat('Migration applied'), findsWidgets);
     expect(inChat('Split done'), findsWidgets, reason: 'that turn ended');
-    expect(inChat('show the diff'), findsWidgets);
-    expect(inChat('That is the whole diff'), findsWidgets);
     await closeDown(tester);
   });
+
+  // As the daemon does (cli/src/lib/sessionInput.ts, `held`): a message is not typed under a
+  // question, and comes back to the box with why, to be sent again once it is answered.
+  testWidgets(
+    'in chat, a message sent while refactor-db asks comes back to the box, '
+    'and goes after the answer',
+    (tester) async {
+      chatViewStore.storageForTest = MemoryKeyValueStore();
+      await chatViewStore.setChatByDefault(true);
+      addTearDown(() => chatViewStore.setChatByDefault(false));
+      final notifier = await openSample(tester);
+      // What came back is not sent again by the same press (`SentMessages.justBack`): timed on
+      // the test's clock, which the settles move.
+      notifier.syncClock = tester.binding.clock.now;
+      await open(tester, 'sample-refactor-db');
+      const line =
+          'Claude Code is asking for permission. Answer it first, in the app '
+          'or in its terminal, then send the message again.';
+      final box = find.descendant(
+        of: find.byType(ChatComposer),
+        matching: find.byType(TextField),
+      );
+
+      await sendInChat(tester, 'show the diff');
+      await settle(tester, const Duration(seconds: 3));
+      expect(tester.widget<TextField>(box).controller!.text, 'show the diff');
+      expect(find.text(line), findsOneWidget);
+      expect(inChat('Here is what changed.'), findsNothing);
+
+      final yes = find.descendant(
+        of: find.byType(ChatTranscriptView),
+        matching: find.text('1. Yes'),
+      );
+      await tester.ensureVisible(yes);
+      await tester.pump();
+      await tester.tap(yes);
+      await settle(tester, const Duration(seconds: 2));
+      expect(find.text(line), findsNothing, reason: 'its question is answered');
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ChatComposer),
+          matching: find.byTooltip('Send'),
+        ),
+      );
+      await settle(tester, const Duration(seconds: 20));
+      expect(tester.widget<TextField>(box).controller!.text, isEmpty);
+      expect(inChat('show the diff'), findsWidgets);
+      expect(inChat('That is the whole diff'), findsWidgets);
+      await closeDown(tester);
+    },
+  );
 
   testWidgets('chat and terminal tell the same turn', (tester) async {
     chatViewStore.storageForTest = MemoryKeyValueStore();
