@@ -48,6 +48,20 @@ private func waitUnderDeepSystemFrames(_ lock: NSLock) {
   lock.unlock()
 }
 
+/// The log's own watcher thread, found by its name.
+private func watcherThread() -> thread_act_t {
+  var threads: thread_act_array_t?
+  var count: mach_msg_type_number_t = 0
+  task_threads(mach_task_self_, &threads, &count)
+  for index in 0..<Int(count) {
+    var name = [CChar](repeating: 0, count: 64)
+    guard let thread = pthread_from_mach_thread_np(threads![index]) else { continue }
+    pthread_getname_np(thread, &name, name.count)
+    if String(cString: name) == "harness.stall-log" { return threads![index] }
+  }
+  failStall("no watcher thread")
+}
+
 /// Every line of every file in [directory], in file-name order.
 private func stallLines(_ directory: URL) -> [String] {
   let names = ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []).sorted()
@@ -94,7 +108,7 @@ private func isPlaceLine(_ line: String) -> Bool {
   let frames = line[head.upperBound...].components(separatedBy: " < ")
   return frames.count <= 12 && frames.allSatisfy { matches($0, frame) }
 }
-private let summaryLine = stamp + #"\d+ stalls? over \d+ ms not written in the last hour$"#
+private let summaryLine = stamp + #"\d+ stalls? over \d+ ms not written · \d+ lines an hour at most$"#
 
 /// The `place=` and `chip=` a line names.
 private func field(_ name: String, _ line: String) -> String? {
@@ -262,7 +276,7 @@ private func runStallChecks() {
 
   // b) Idle, then busy in short tasks: no line, and no watcher wake while idle.
   DispatchQueue.main.sync {}
-  usleep(300_000)  // The watcher parks once main has waited a whole poll.
+  usleep(600_000)  // The watcher parks at its next look at a waiting main.
   let wakesBefore = MainThreadStallLog.shared!.watcherWakes
   usleep(1_000_000)
   let idleWakes = MainThreadStallLog.shared!.watcherWakes - wakesBefore
@@ -270,6 +284,29 @@ private func runStallChecks() {
   for _ in 0..<50 { DispatchQueue.main.sync { stallCheckHoldMain(20) } }
   usleep(400_000)  // Past the threshold and a poll: a line from the short tasks would be in by now.
   checkStall(stallLines(mainDirectory).count == 1, "short tasks wrote nothing: \(stallLines(mainDirectory))")
+
+  // A frame's work every 16 ms, as while the app animates: a few wakes a second, not one a frame.
+  let framesFrom = MainThreadStallLog.shared!.watcherWakes
+  for _ in 0..<60 {
+    DispatchQueue.main.sync { stallCheckHoldMain(2) }
+    usleep(14_000)
+  }
+  let frameWakes = MainThreadStallLog.shared!.watcherWakes - framesFrom
+  checkStall(frameWakes <= 6, "the watcher woke \(frameWakes) times in a second of frames")
+
+  // Main in AppKit's loop for a menu or a window's resize, and in a modal panel's: waiting there is not held.
+  // NSApplication makes both modes common ones in the app; there is none here.
+  for mode in ["NSEventTrackingRunLoopMode", "NSModalPanelRunLoopMode"] {
+    DispatchQueue.main.sync {
+      CFRunLoopAddCommonMode(CFRunLoopGetMain(), CFRunLoopMode(mode as CFString))
+      let timer = Timer(timeInterval: 0.05, repeats: true) { _ in }
+      RunLoop.current.add(timer, forMode: RunLoop.Mode(mode))
+      CFRunLoopRunInMode(CFRunLoopMode(mode as CFString), 0.6, false)
+      timer.invalidate()
+    }
+  }
+  usleep(400_000)
+  checkStall(stallLines(mainDirectory).count == 1, "nested run loops wrote nothing: \(stallLines(mainDirectory))")
 
   // c) Held 2.4 s: the interim line is in while main is still held, then the final line.
   let done = StallFlag()
@@ -333,11 +370,21 @@ private func runStallChecks() {
   let deepLine = expectStall(8, "the deep wait", place: "swift_handler", ms: 550...1000)
   checkStall(!deepLine.contains("waitUnderDeep"), "the handler lies past the line's frames: \(deepLine)")
 
+  // The watcher held too, as when the computer pages: the stall is still told, by main's own measure of it.
+  let watcher = watcherThread()
+  DispatchQueue.main.sync {
+    thread_suspend(watcher)
+    stallCheckHoldMain(600)
+  }
+  DispatchQueue.main.sync {}
+  thread_resume(watcher)
+  expectStall(9, "the stall the watcher slept through", place: "other", ms: 550...1000)
+
   // d) A cap of 3 lines a window: five stalls write three; after the window, the next line says two were not written.
   var capped: MainThreadStallLog!
   DispatchQueue.main.sync {
     capped = MainThreadStallLog(
-      directory: cappedDirectory.path, thresholdMs: 100, pollMs: 50, cap: 3, windowMs: 1500,
+      directory: cappedDirectory.path, thresholdMs: 100, cap: 3, windowMs: 1500,
       onStall: cappedCalls.record)
     capped.start()
   }
@@ -358,7 +405,7 @@ private func runStallChecks() {
   let afterWindow = stallLines(cappedDirectory)
   let summaries = afterWindow.filter { $0.contains("not written") }
   checkStall(
-    summaries.count == 1 && summaries[0].hasSuffix("] WARN  stall   2 stalls over 100 ms not written in the last hour"),
+    summaries.count == 1 && summaries[0].hasSuffix("] WARN  stall   2 stalls over 100 ms not written · 3 lines an hour at most"),
     "one line says 2 stalls were not written: \(afterWindow)")
   checkStall(heldMs(afterWindow[4]) != nil, "the stall after the window has its own line: \(afterWindow)")
   // Every stall is handed on, those past the cap too.
