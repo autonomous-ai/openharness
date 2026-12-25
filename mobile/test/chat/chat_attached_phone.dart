@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart' show XFile;
+import 'package:flutter/gestures.dart' show HitTestResult;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -262,6 +263,32 @@ class AttachPhone {
     expect(shown, contains(there));
   }
 
+  /// A picture picked, or the file [file], which its computer refuses.
+  Future<void> putNotSent({String? file}) async {
+    final before = uploads.length;
+    await (file == null ? pickPicture('not-sent.png') : pickFile(file));
+    await tester.pump(const Duration(seconds: 1));
+    await begins(before + 1);
+    await refuses();
+  }
+
+  /// A picture picked, of which nobody can say whether it was pasted.
+  Future<void> putUnknown() async {
+    final before = uploads.length;
+    await pickPicture('unknown.png');
+    await tester.pump(const Duration(seconds: 1));
+    await begins(before + 1);
+    await accepts();
+    await fails();
+  }
+
+  /// The computer refuses the last message sent, for [why].
+  Future<void> refusesMessage(String why) => hears('message_outcome', {
+    'messageId': messages.last['messageId'],
+    'state': 'refused',
+    'message': why,
+  });
+
   static final _what = RegExp(r'^(Picture|\S+\.(md|txt))(\. .+)?$');
 
   Finder _items(bool Function(String label) wanted) => find.descendant(
@@ -280,6 +307,27 @@ class AttachPhone {
   Finder item(String label) => _items((said) => said == label);
 
   Finder get remove => item('Remove');
+  Finder get tryAgain => item('Try again');
+
+  /// What a finger at [point] presses: the item, or the cross, by its place in [presses]; null for neither.
+  int? pressedAt(Offset point) {
+    final result = HitTestResult();
+    tester.binding.hitTestInView(result, point, tester.view.viewId);
+    final areas = [
+      for (final element in presses.evaluate()) element.renderObject,
+    ];
+    for (final entry in result.path) {
+      final i = areas.indexOf(
+        entry.target is RenderObject ? entry.target as RenderObject : null,
+      );
+      if (i >= 0) return i;
+    }
+    return null;
+  }
+
+  /// The pictures, the files and their crosses: all in the row that can be pressed.
+  Finder get presses =>
+      _items((said) => _what.hasMatch(said) || said == 'Remove');
 
   Finder get spinners => find.descendant(
     of: find.byType(ChatComposer),

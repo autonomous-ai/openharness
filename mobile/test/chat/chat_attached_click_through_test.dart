@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' show max, min;
 
 import 'package:file_selector/file_selector.dart' show XFile;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
@@ -15,6 +17,7 @@ import 'package:harness_mobile/shared/theme/app_space.dart';
 import 'package:harness_mobile/shared/theme/app_type.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:xterm/xterm.dart' show TerminalKey;
 
 import '../agent_pager_fixture.dart' show goLive;
@@ -27,8 +30,30 @@ import 'chat_fixture.dart' show answer, chatEvent, smallestPhone;
 
 const _words = 'Fix the button';
 const _refused = 'Claude Code is asking for permission. Answer it first.';
+const _fileNotSent = 'a.md. Not sent, try again';
 
 typedef _Step = Future<void> Function(AttachPhone phone);
+
+final _arrow = find.byIcon(LucideIcons.rotateCcw);
+
+/// The cross as it is drawn has the top right corner of [item] in it, and is no larger than it has to be.
+void _expectOnCorner(WidgetTester tester, Finder item) {
+  final cross = tester.getRect(
+    find
+        .ancestor(
+          of: find.byIcon(LucideIcons.x),
+          matching: find.byType(Material),
+        )
+        .first,
+  );
+  expect(cross.contains(tester.getRect(item).topRight), isTrue);
+  expect(cross.shortestSide, lessThanOrEqualTo(24));
+}
+
+/// The row of pictures and files, as far as it is in sight.
+Finder _row(AttachPhone phone) => find
+    .ancestor(of: phone.presses.first, matching: find.byType(Scrollable))
+    .first;
 
 /// A picture or a file picked in the chat, seen in the message box until it has gone (#6162).
 void main() {
@@ -148,21 +173,20 @@ void main() {
       await phone.close();
     });
 
-    testWidgets('its cross takes it off, a finger wide and beside it', (
-      tester,
-    ) async {
+    testWidgets('one that was not sent has the arrow where the spinner stood, '
+        'and a cross on its corner that takes it off', (tester) async {
       final phone = await open(tester);
       await phone.pickPicture();
       await phone.begins(1);
-      await phone.refuses();
-      final cross = tester.getRect(phone.remove);
-      expect(cross.width, greaterThanOrEqualTo(44));
-      expect(cross.height, greaterThanOrEqualTo(44));
       expect(
-        cross.overlaps(tester.getRect(phone.item(notSent))),
-        isFalse,
-        reason: 'a near miss opens nothing',
+        tester.getCenter(phone.spinners),
+        tester.getCenter(phone.item(onItsWay)),
       );
+      expect(_arrow, findsNothing);
+      expect(phone.remove, findsNothing);
+      await phone.refuses();
+      expect(tester.getCenter(_arrow), tester.getCenter(phone.item(notSent)));
+      _expectOnCorner(tester, phone.item(notSent));
 
       await tester.tap(phone.remove);
       await tester.pump();
@@ -172,19 +196,51 @@ void main() {
     });
 
     testWidgets('one that nobody can say of has the line of today under it, '
-        'and no cross', (tester) async {
+        'the same cross, and no arrow', (tester) async {
       final phone = await open(tester);
-      await phone.pickPicture();
-      await phone.begins(1);
-      await phone.accepts();
-      await phone.fails();
+      await phone.putUnknown();
       expect(phone.shown, [unknown]);
       expect(phone.spinners, findsNothing);
-      expect(phone.remove, findsNothing);
+      expect(_arrow, findsNothing);
+      expect(phone.tryAgain, findsNothing);
       expect(
         tester.getRect(find.text(pictureLeft)).top,
         greaterThanOrEqualTo(tester.getRect(phone.item(unknown)).bottom),
       );
+      _expectOnCorner(tester, phone.item(unknown));
+
+      final sent = phone.conn.frames.length;
+      await tester.tap(phone.remove);
+      await tester.pump(const Duration(seconds: 2));
+      expect(phone.shown, isEmpty);
+      expect(find.text(pictureLeft), findsNothing);
+      expect(phone.conn.frames, hasLength(sent), reason: 'nobody is told');
+      await phone.close();
+    });
+
+    testWidgets('its buttons are read aloud as what they do', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final phone = await open(tester);
+      await phone.putNotSent();
+      await phone.putUnknown();
+      final read = [
+        for (final node in tester.semantics.simulatedAccessibilityTraversal())
+          if (node.label.startsWith('Picture') ||
+              const ['Try again', 'Remove'].contains(node.label))
+            node.label,
+      ];
+      expect(read, [notSent, 'Try again', 'Remove', unknown, 'Remove']);
+      for (final button in [phone.tryAgain, phone.remove.first]) {
+        expect(
+          tester.getSemantics(button),
+          isSemantics(isButton: true, hasTapAction: true),
+        );
+      }
+      tester.semantics.tap(find.semantics.byLabel('Try again'));
+      await tester.pump(const Duration(seconds: 1));
+      await phone.begins(3);
+      expect(phone.shown, [onItsWay, unknown]);
+      semantics.dispose();
       await phone.close();
     });
 
@@ -299,6 +355,316 @@ void main() {
       expect(find.text('Up to 10 at a time.'), findsOneWidget);
       expect(find.text('Photos'), findsNothing);
       expect(phone.shown, hasLength(10));
+      await phone.close();
+    });
+
+    testWidgets('pictures and files stand in one row, in the order they were '
+        'picked, and the box is no higher for more of them', (tester) async {
+      final phone = await open(tester);
+      final empty = tester.getSize(find.byType(ChatComposer)).height;
+      await phone.pickPicture('one.png');
+      final one = tester.getSize(find.byType(ChatComposer)).height;
+      await phone.pickFile('two.md');
+      await phone.pickPicture('three.png');
+      await phone.pickFile('four.md');
+      expect(phone.shown, [
+        onItsWay,
+        'two.md. On its way',
+        onItsWay,
+        'four.md. On its way',
+      ]);
+      final row = [
+        for (var i = 0; i < 4; i++) tester.getRect(phone.presses.at(i)),
+      ];
+      for (final (i, item) in row.indexed) {
+        expect(item.top, row.first.top);
+        expect(item.height, row.first.height, reason: 'a card is as high');
+        if (i > 0) expect(item.left, greaterThan(row[i - 1].right));
+      }
+      expect(tester.getSize(find.byType(ChatComposer)).height, one);
+      expect(one - empty, inInclusiveRange(row.first.height, 80));
+      await phone.close();
+    });
+
+    /// Six, of which the first is being uploaded and out of sight, and the last in sight.
+    Future<AttachPhone> six(WidgetTester tester) async {
+      final phone = await open(tester, size: smallestPhone);
+      await phone.pickPicture('0.png');
+      await phone.begins(1);
+      for (var i = 1; i < 6; i++) {
+        await phone.pickPicture('$i.png');
+      }
+      final row = tester.getRect(_row(phone));
+      expect(
+        tester.getRect(phone.item(onItsWay).first).right,
+        lessThan(row.left),
+      );
+      return phone;
+    }
+
+    testWidgets('one that fails out of sight is brought into view, cross and '
+        'all, and one picked then too', (tester) async {
+      final phone = await six(tester);
+      await phone.refuses();
+      await frames(tester);
+      final row = tester.getRect(_row(phone));
+      final cross = tester.getRect(phone.remove);
+      expect(tester.getRect(phone.item(notSent)).left, row.left);
+      expect(cross.right, lessThanOrEqualTo(row.right));
+
+      await phone.pickPicture('6.png');
+      final last = tester.getRect(phone.item(onItsWay).last);
+      expect(last.left, greaterThan(row.left));
+      expect(last.right, lessThanOrEqualTo(row.right));
+      await phone.close();
+    });
+
+    testWidgets('one that nobody can say of is brought into view as well', (
+      tester,
+    ) async {
+      final phone = await six(tester);
+      await phone.accepts();
+      await phone.fails();
+      await frames(tester);
+      expect(
+        tester.getRect(phone.item(unknown)).left,
+        tester.getRect(_row(phone)).left,
+      );
+      await phone.close();
+    });
+
+    testWidgets('nothing moves under a finger that scrolls: what failed '
+        'meanwhile comes into view once it has let go', (tester) async {
+      final phone = await six(tester);
+      final finger = await tester.startGesture(tester.getCenter(_row(phone)));
+      await finger.moveBy(const Offset(30, 0));
+      await finger.moveBy(const Offset(30, 0));
+      await tester.pump();
+      List<Rect> places() => [
+        tester.getRect(find.byType(ChatComposer)),
+        for (var i = 0; i < 6; i++) tester.getRect(phone.presses.at(i)),
+      ];
+      final were = places();
+      await phone.refuses();
+      await frames(tester);
+      expect(places(), were);
+      expect(phone.remove, findsNothing);
+
+      await finger.moveBy(const Offset(-20, 0));
+      await tester.pump();
+      expect(
+        tester.getRect(phone.presses.last).left,
+        were.last.left - 20,
+        reason: 'the finger still has it',
+      );
+
+      await finger.up();
+      await frames(tester, count: 8);
+      expect(phone.shown.first, notSent);
+      expect(
+        tester.getRect(phone.item(notSent)).left,
+        tester.getRect(_row(phone)).left,
+      );
+      await phone.close();
+    });
+  });
+
+  group('a finger', () {
+    testWidgets('has 44 points each way for each picture, file and cross, and '
+        'none is over another', (tester) async {
+      final phone = await open(tester, size: smallestPhone);
+      await phone.putNotSent();
+      await phone.putNotSent();
+      await phone.putNotSent(file: 'a.md');
+      await phone.putUnknown();
+      await phone.putNotSent();
+      await tester.pump(const Duration(seconds: 1));
+      await phone.pickPicture('on-its-way.png');
+      final row = tester.getRect(_row(phone));
+      final position = tester.state<ScrollableState>(_row(phone)).position;
+      final count = phone.presses.evaluate().length;
+      expect(count, 11, reason: 'six, and the crosses of five');
+
+      // The largest square of its own each has, wherever the row is scrolled to: a point has one that it presses.
+      final squares = List.filled(count, 0);
+      final (from, to) = (position.minScrollExtent, position.maxScrollExtent);
+      expect(to - from, greaterThan(row.width));
+      for (var at = from; ; at += 100) {
+        position.jumpTo(at < to ? at : to);
+        await tester.pump();
+        var above = <(int?, int)>[];
+        for (var y = row.top - 8; y < row.bottom + 8; y++) {
+          final line = <(int?, int)>[];
+          for (var x = row.left - 8; x < row.right + 8; x++) {
+            final i = line.length;
+            final pressed = phone.pressedAt(Offset(x + .5, y + .5));
+            var side = 1;
+            if (i > 0 && above.isNotEmpty) {
+              final around = [above[i - 1], above[i], line[i - 1]];
+              if (around.every((other) => other.$1 == pressed)) {
+                side += around.map((other) => other.$2).reduce(min);
+              }
+            }
+            line.add((pressed, side));
+            if (pressed != null) squares[pressed] = max(squares[pressed], side);
+          }
+          above = line;
+        }
+        if (at >= to) break;
+      }
+      expect(squares, everyElement(greaterThanOrEqualTo(44)));
+      await phone.close();
+    });
+
+    /// A picture and a file beside it, both not sent, on the narrowest phone.
+    Future<AttachPhone> two(WidgetTester tester) async {
+      final phone = await open(tester, size: smallestPhone);
+      await phone.putNotSent();
+      await phone.putNotSent(file: 'a.md');
+      await tester.pump(const Duration(seconds: 1));
+      expect(phone.shown, [notSent, _fileNotSent]);
+      return phone;
+    }
+
+    for (final (whose, i, left) in [
+      ('the picture\'s cross', 0, [_fileNotSent]),
+      ('the cross at the row\'s end', 1, [notSent]),
+    ]) {
+      for (final (where, at) in [
+        ('left', const Alignment(-.95, 0)),
+        ('top left', const Alignment(-.95, -.95)),
+        ('top', const Alignment(0, -.95)),
+        ('top right', const Alignment(.95, -.95)),
+        ('right', const Alignment(.95, 0)),
+        ('bottom right', const Alignment(.95, .95)),
+        ('bottom', const Alignment(0, .95)),
+        ('bottom left', const Alignment(-.95, .95)),
+      ]) {
+        testWidgets('on $whose, near its $where edge, takes that one off', (
+          tester,
+        ) async {
+          final phone = await two(tester);
+          final cross = tester.getRect(phone.remove.at(i));
+          expect(cross.size, const Size.square(44));
+          await tester.tapAt(at.withinRect(cross));
+          await tester.pump();
+          expect(phone.shown, left);
+          await phone.beginsNoMoreThan(2);
+          await phone.close();
+        });
+      }
+    }
+
+    for (final (where, point, after)
+        in <(String, Offset Function(Rect), List<String>)>[
+          (
+            'left of the cross',
+            (cross) => cross.centerLeft - const Offset(1, 0),
+            [onItsWay, _fileNotSent],
+          ),
+          (
+            'under the cross, on the picture',
+            (cross) => cross.bottomLeft + const Offset(4, 2),
+            [onItsWay, _fileNotSent],
+          ),
+          (
+            'under the cross, between the two',
+            (cross) => cross.bottomRight + const Offset(-4, 2),
+            [notSent, _fileNotSent],
+          ),
+        ]) {
+      testWidgets('just $where, takes nothing off', (tester) async {
+        final phone = await two(tester);
+        await tester.tapAt(point(tester.getRect(phone.remove.first)));
+        await tester.pump();
+        expect(phone.shown, after);
+        await phone.close();
+      });
+    }
+
+    testWidgets('on the near edge of the file beside a cross tries the file '
+        'again', (tester) async {
+      final phone = await two(tester);
+      final file = tester.getRect(phone.item(_fileNotSent));
+      expect(
+        file.left,
+        greaterThanOrEqualTo(tester.getRect(phone.remove.first).right),
+      );
+      await tester.tapAt(file.centerLeft + const Offset(1, 0));
+      await tester.pump();
+      expect(phone.shown, [notSent, 'a.md. On its way']);
+      await phone.close();
+    });
+  });
+
+  group('one nobody can say of, taken out of the box, may be in the prompt '
+      'still:', () {
+    Future<AttachPhone> takenOut(WidgetTester tester) async {
+      final phone = await open(tester);
+      await phone.putUnknown();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(phone.remove);
+      await tester.pump();
+      expect(phone.shown, isEmpty);
+      return phone;
+    }
+
+    /// [_words] go, and the computer refuses them: what is said over the box.
+    Future<void> expectComesBack(AttachPhone phone, String said) async {
+      await phone.type(_words);
+      await phone.tapSend();
+      expect(phone.sentTexts.last, _words);
+      await phone.refusesMessage(_refused);
+      expect(phone.boxText, _words);
+      expect(find.text(said), findsOneWidget);
+    }
+
+    testWidgets('the next message that comes back says so', (tester) async {
+      final phone = await takenOut(tester);
+      await expectComesBack(phone, '$_refused $pictureLeft');
+      expect(phone.shown, isEmpty);
+      await phone.close();
+    });
+
+    testWidgets('and by a terminal opened anew', (tester) async {
+      final phone = await takenOut(tester);
+      await phone.app.closePane(phone.app.paneOfAgent('m', 'a')!.id);
+      await phone.openTerminal('a');
+      await phone.show('b');
+      await phone.show('a');
+      await expectComesBack(phone, '$_refused $pictureLeft');
+      await phone.close();
+    });
+
+    testWidgets('and after somebody else\'s, which may have left it', (
+      tester,
+    ) async {
+      final phone = await takenOut(tester);
+      await phone.hears('turn_started', {'userMessage': '[Image #1] look'});
+      await expectComesBack(phone, '$_refused $pictureLeft');
+      await phone.close();
+    });
+
+    testWidgets('the message after the next says nothing of it', (
+      tester,
+    ) async {
+      final phone = await takenOut(tester);
+      await phone.type('First this');
+      await phone.tapSend();
+      await phone.hears('turn_started', {
+        'userMessage': '[Image #1] First this',
+      });
+      await expectComesBack(phone, _refused);
+      await phone.close();
+    });
+
+    testWidgets('nor one after Enter in this phone\'s terminal', (
+      tester,
+    ) async {
+      final phone = await takenOut(tester);
+      phone.session().terminal.keyInput(TerminalKey.enter);
+      await tester.pump(const Duration(milliseconds: 50));
+      await expectComesBack(phone, _refused);
       await phone.close();
     });
   });
@@ -870,6 +1236,57 @@ void main() {
       await phone.close();
     });
 
+    testWidgets('has the paper clip, and in its place the spinner, then the '
+        'arrow, with the cross on the card\'s corner', (tester) async {
+      final phone = await open(tester);
+      await phone.pickFile('a.md');
+      await phone.begins(1);
+      final clip = find.byIcon(LucideIcons.paperclip300);
+      Offset before(Finder sign) =>
+          tester.getCenter(sign) - tester.getRect(find.text('a.md')).centerLeft;
+      expect(clip, findsNothing);
+      final spinner = before(phone.spinners);
+      expect(spinner.dx, lessThan(0));
+      await phone.refuses();
+      expect(before(_arrow), spinner);
+      expect(clip, findsNothing);
+      _expectOnCorner(tester, phone.item(_fileNotSent));
+      await tester.tap(_arrow);
+      await phone.begins(2);
+      await phone.accepts();
+      await phone.pastes();
+      expect(before(clip), spinner);
+      await phone.close();
+    });
+
+    testWidgets('with a name too long for two lines is cut in its middle, at '
+        'any text size', (tester) async {
+      final phone = await open(tester, size: smallestPhone);
+      const long = 'server-log-of-last-night-with-a-long-name-🚀-2.txt';
+      await phone.pickFile(long);
+      for (final scale in textScales) {
+        phone.textScale = scale;
+        await phone.show('a');
+        expect(phone.shown, ['$long. On its way']);
+        final card = phone.item('$long. On its way');
+        final name = find.descendant(of: card, matching: find.byType(RichText));
+        final words = tester.renderObject<RenderParagraph>(name);
+        final cut = words.text.toPlainText();
+        final [start, end] = cut.split('…');
+        expect(long, startsWith(start));
+        expect(long, endsWith(end));
+        expect(start, isNotEmpty);
+        // At text larger than the app has, there is a line of few letters.
+        expect(end, endsWith(scale <= 19 / 14 ? '2.txt' : 't'));
+        expect(words.didExceedMaxLines, isFalse, reason: '×$scale');
+        expect(
+          tester.getRect(name).height,
+          lessThanOrEqualTo(tester.getRect(card).height),
+        );
+      }
+      await phone.close();
+    });
+
     testWidgets('that nobody can say of has its own line', (tester) async {
       final phone = await open(tester);
       await phone.pickFile('notes.md');
@@ -918,21 +1335,12 @@ void main() {
     });
   });
 
-  testWidgets('no more than a row of pictures and three lines of files, and '
-      'nothing overflows: the smallest phone, any text size, the keyboard up '
-      'and down', (tester) async {
+  testWidgets('the whole row and what is said under it stand between the title '
+      'and the words, and nothing overflows: the smallest phone, any text size, '
+      'the keyboard up and down', (tester) async {
     final phone = await open(tester, size: smallestPhone);
-    for (final (i, name) in ['one.png', 'two.png'].indexed) {
-      await phone.pickPicture(name);
-      await phone.begins(i + 1);
-      i == 0 ? await phone.refuses() : await phone.accepts();
-    }
-    await phone.fails();
-    const long = 'a-long-name-of-a-file-number';
-    for (var i = 0; i < 5; i++) {
-      await phone.pickFile('$long-$i.md');
-    }
-    expect(phone.shown, hasLength(7));
+    await phone.putUnknown();
+    await phone.putNotSent();
     await phone.type('one\ntwo\nthree\nfour\nfive\nsix\nseven');
 
     final failures = <String>[];
@@ -940,46 +1348,47 @@ void main() {
       final errors = await collectErrors(() async {
         phone.textScale = scale;
         await tester.pumpWidget(const SizedBox());
-        await phone.show('a');
-        double top(int file) => tester.getRect(find.text('$long-$file.md')).top;
-        final files = find.ancestor(
-          of: find.text('$long-4.md'),
-          matching: find.byType(SingleChildScrollView),
-        );
-        expect(
-          tester.getRect(files.first).height,
-          moreOrLessEquals(3 * (top(1) - top(0)), epsilon: 1),
-        );
-
-        raiseKeyboard(tester);
-        await frames(tester);
-        final glass = smallestPhone.size.height - smallestPhone.keyboard;
-        expect(
-          tester.getRect(find.byTooltip('Send')).bottom,
-          lessThanOrEqualTo(glass),
-        );
-        // Nor does it go under the title, which floats over the top of the page.
-        expect(
-          tester.getRect(find.byType(ChatComposer)).top,
-          greaterThanOrEqualTo(smallestPhone.top + 72),
-        );
-        // With less room its end is in sight, and the rest is scrolled to.
-        final words = tester.getRect(find.byType(TextField)).top;
-        expect(
-          tester.getRect(find.text(pictureLeft)).bottom,
-          lessThanOrEqualTo(words),
-        );
-        await Scrollable.ensureVisible(
-          tester.element(phone.item(notSent)),
-          // From the end up: its top at the top.
-          alignment: 1,
-        );
-        await tester.pump();
-        final picture = tester.getRect(phone.item(notSent));
-        expect(picture.top, greaterThanOrEqualTo(smallestPhone.top + 72));
-        expect(picture.top, lessThan(words));
         lowerKeyboard(tester);
-        await frames(tester);
+        await phone.show('a');
+        for (final up in [false, true]) {
+          if (up) raiseKeyboard(tester);
+          await frames(tester);
+          Rect at(Finder finder) => tester.getRect(finder);
+          expect(
+            at(find.byTooltip('Send')).bottom,
+            lessThanOrEqualTo(
+              smallestPhone.size.height - (up ? smallestPhone.keyboard : 0),
+            ),
+          );
+          // The title floats over the top of the page. At text larger than the app has the row may be under its end.
+          if (scale <= 19 / 14) {
+            expect(
+              at(phone.item(notSent)).top,
+              greaterThanOrEqualTo(at(find.text('main')).bottom),
+              reason: '×$scale, the keyboard up: $up',
+            );
+          }
+          final said = find.text(pictureLeft);
+          final line = at(
+            find
+                .ancestor(
+                  of: said,
+                  matching: find.byType(SingleChildScrollView),
+                )
+                .first,
+          );
+          expect(
+            line.top,
+            greaterThanOrEqualTo(at(find.text('Not sent')).bottom),
+          );
+          expect(at(said).top, inInclusiveRange(line.top, line.top + 4));
+          // A line of it at the least, and the rest is scrolled to.
+          expect(line.height, greaterThan(AppType.captionSize * scale));
+          expect(
+            line.bottom,
+            lessThanOrEqualTo(at(find.byType(TextField)).top),
+          );
+        }
       });
       failures.addAll([for (final error in errors) '×$scale: $error']);
     }
@@ -987,35 +1396,64 @@ void main() {
     await phone.close();
   });
 
-  testWidgets('why a message came back is still read over the box, however '
-      'much is in it', (tester) async {
-    final phone = await open(tester, size: smallestPhone);
-    await phone.pickPicture();
-    await phone.begins(1);
-    await phone.refuses();
-    for (var i = 0; i < 3; i++) {
-      await phone.pickFile('notes-$i.md');
-      await phone.begins(i + 2);
-      await phone.refuses();
-    }
-    await phone.type(_words);
-    await phone.tapSend();
-    await phone.hears('message_outcome', {
-      'messageId': phone.messages.single['messageId'],
-      'state': 'refused',
-      'message': _refused,
+  for (final (what, size, lines) in [
+    ('two of them on a large phone', largePhone, 2),
+    ('one of them on the smallest phone', smallestPhone, 1),
+  ]) {
+    testWidgets('words of several lines keep them beside one not sent, with '
+        '$what in sight', (tester) async {
+      final phone = await open(tester, size: size);
+      await phone.putNotSent();
+      raiseKeyboard(tester);
+      await frames(tester);
+      final box = find.byType(TextField);
+      await phone.type('one\ntwo\nthree');
+      expect(phone.boxText, 'one\ntwo\nthree');
+      final words = tester
+          .state<EditableTextState>(
+            find.descendant(of: box, matching: find.byType(EditableText)),
+          )
+          .renderEditable;
+      expect(words.size.height, lines * words.preferredLineHeight);
+      expect(
+        tester
+            .state<ScrollableState>(
+              find.descendant(of: box, matching: find.byType(Scrollable)),
+            )
+            .axisDirection,
+        AxisDirection.down,
+      );
+      await phone.close();
     });
-    raiseKeyboard(tester);
-    await frames(tester);
-    final line = find.ancestor(
-      of: find.text(_refused),
-      matching: find.byType(SingleChildScrollView),
-    );
-    // Two lines of it, and the rest scrolls.
-    expect(
-      tester.getSize(line.first).height,
-      greaterThanOrEqualTo(2 * AppSpace.s + 2.5 * AppType.captionSize),
-    );
-    await phone.close();
-  });
+  }
+
+  for (final (what, size, lines) in [
+    ('all of it', smallPhone, 2),
+    // The rest scrolls.
+    ('its end, on the smallest phone', smallestPhone, 1),
+  ]) {
+    testWidgets('why a message came back is still read over the box, with one '
+        'not sent in it: $what', (tester) async {
+      final phone = await open(tester, size: size);
+      await phone.putNotSent();
+      await phone.type(_words);
+      await phone.tapSend();
+      await phone.refusesMessage(_refused);
+      raiseKeyboard(tester);
+      await frames(tester);
+      final said = find.text(_refused);
+      final line = tester.getRect(
+        find
+            .ancestor(of: said, matching: find.byType(SingleChildScrollView))
+            .first,
+      );
+      expect(tester.getRect(said).bottom, lessThanOrEqualTo(line.bottom));
+      expect(
+        line.height,
+        greaterThanOrEqualTo(AppSpace.s + lines * AppType.captionSize),
+      );
+      expect(line.bottom, tester.getRect(find.byType(ChatComposer)).top);
+      await phone.close();
+    });
+  }
 }

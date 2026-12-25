@@ -102,7 +102,8 @@ void main() {
     });
   });
 
-  test('only what was not sent goes again, or comes off', () {
+  test('what is on its way or there neither goes again nor comes off; what was '
+      'not sent does both', () {
     inTime((async, box) {
       box.add('a');
       async.flushMicrotasks();
@@ -129,6 +130,78 @@ void main() {
       async.flushMicrotasks();
       expect(box.begun, ['a', 'b']);
       expect(box.states, {'a': AttachedState.there});
+    });
+  });
+
+  group('one nobody can say of, taken off,', () {
+    /// `a` was shown, and is not any more.
+    void takenOff(void Function(FakeAsync async, _Box box) body) =>
+        inTime((async, box) {
+          box.add('a');
+          box.box.follow('one');
+          async.flushMicrotasks();
+          box.end(async, 'a', UploadEnd.unknown);
+          final a = box.item('a');
+          box.box
+            ..again(a, box.paste('a'))
+            ..remove(a)
+            ..remove(a)
+            ..again(a, box.paste('a'));
+          async.elapse(const Duration(seconds: 1));
+          expect(box.states, isEmpty);
+          expect(box.begun, ['a'], reason: 'it could be there twice');
+          body(async, box);
+        });
+
+    List<String> inPrompt(_Box box) => [
+      for (final item in box.box.inPrompt) item.name,
+    ];
+
+    test('may be in the prompt still, whatever somebody else sends', () {
+      takenOff((async, box) {
+        expect(inPrompt(box), ['a']);
+        box.box.takenBy('[Image #1] look');
+        expect(inPrompt(box), ['a']);
+        expect(box.box.pasted, isEmpty);
+      });
+    });
+
+    test('is not there once the prompt has gone, and nobody sees it go', () {
+      takenOff((async, box) {
+        final before = box.changes;
+        box.box.leave(box.box.inPrompt);
+        expect(inPrompt(box), isEmpty);
+        expect(box.changes, before);
+      });
+    });
+
+    test('while a message is on its way out goes with it', () {
+      inTime((async, box) {
+        box.add('a');
+        async.flushMicrotasks();
+        box.end(async, 'a', UploadEnd.unknown);
+        final sent = box.box.inPrompt;
+        box.box
+          ..remove(box.item('a'))
+          ..leave(sent);
+        expect(inPrompt(box), isEmpty);
+      });
+    });
+
+    test('is not in a new conversation', () {
+      takenOff((async, box) {
+        box.box.follow('two');
+        expect(inPrompt(box), isEmpty);
+      });
+    });
+
+    test('leaves its place to another', () {
+      takenOff((async, box) {
+        for (var i = 0; i < 10; i++) {
+          box.add('$i');
+        }
+        expect(box.box.items, hasLength(10));
+      });
     });
   });
 

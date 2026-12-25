@@ -38,14 +38,8 @@ final Map<String, _Scene> _scenes = {
     await _there(phone, 0);
     await phone.type('Make the header like this one');
   }),
-  'two-one-not-sent': _scene((phone) async {
-    await _there(phone, 0);
-    await phone.tester.pump(const Duration(seconds: 1));
-    await _pick(phone, 1);
-    await phone.begins(2);
-    await phone.refuses();
-    await phone.type('Make the header like these');
-  }),
+  'two-one-not-sent': _scene(_two),
+  'two-one-not-sent-largest-text': _scene(_two, scale: 19 / 14),
   'nobody-can-say': _scene((phone) async {
     await _pick(phone, 0);
     await phone.begins(1);
@@ -61,7 +55,22 @@ final Map<String, _Scene> _scenes = {
   }),
   'files': _scene(_files),
   'files-largest-text': _scene(_files, scale: 19 / 14),
+  'files-from-the-first': _scene((phone) async {
+    await _files(phone);
+    await phone.tester.drag(phone.presses.last, const Offset(400, 0));
+  }),
+  'words': _scene((phone) => phone.type('Make the header like this one')),
+  'empty': _scene((phone) => phone.type('')),
 };
+
+Future<void> _two(AttachPhone phone) async {
+  await _there(phone, 0);
+  await phone.tester.pump(const Duration(seconds: 1));
+  await _pick(phone, 1);
+  await phone.begins(2);
+  await phone.refuses();
+  await phone.type('Make the header like these');
+}
 
 Future<void> _files(AttachPhone phone) async {
   await _there(phone, 0);
