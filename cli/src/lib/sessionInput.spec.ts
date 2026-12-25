@@ -3772,6 +3772,16 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(t.onError).not.toHaveBeenCalled()
     })
 
+    // Esc closes the form alone and keeps the words: the turn goes on, and the next ends it.
+    it('closes an MCP server\'s form over words in the box, then ends the turn', async () => {
+      const t = stopping('claude', shot('claude', 'draft-mcp-form-2.1.358-80x24.txt'), (pane) => { pane.screen = claude(t.keys.length === 1 ? 'stop-draft' : 'stop-draft-ended') })
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual(['Escape', 'Escape'])
+      expect(t.ended).toHaveBeenCalledExactlyOnceWith({ read: true })
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
     // Made from the captures. The engine wrote no line of the end: the sign of the turn is gone from where its screen drew it.
     describe('where the screen after the key can\'t say more than that the sign of its turn is gone', () => {
       const narrow = (row: string) => shot('claude', 'background-shell-2.1.357-42x24.txt').replace(/^.*Baked for .*$/m, row)
@@ -4256,8 +4266,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
 
   // Ctrl-C ends no turn of theirs, and quits an OpenCode whose box is empty. Their footer asks for a second Esc (#6216).
   describe.each([['opencode', 'OpenCode', '1.19.6'], ['kilo', 'Kilo', '7.11.3']] as const)('a Stop on %s', (engine, called, version) => {
-    const shot = (name: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'engines', engine, '__fixtures__', `${name}-${version}-80x24.txt`), 'utf8')
-    const dialog = (name: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '__fixtures__', `${name}-${engine}.txt`), 'utf8')
+    const shot = (name: string, size = '80x24') => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'engines', engine, '__fixtures__', `${name}-${version}-${size}.txt`), 'utf8')
     afterEach(() => vi.useRealTimers())
     /** An engine whose screen goes on to the next of [after] at each key, 60 ms on, as it draws. */
     const stopping = (screen: string, after: Array<string | [string, string]> = [], row: Partial<RegisteredSession> = {}) => {
@@ -4287,6 +4296,14 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(t.onError).not.toHaveBeenCalled()
     })
 
+    it('sees the turn end in a wide pane, its side column beside the box', async () => {
+      const t = stopping(shot('working', '160x40'), [shot('again-draft'), shot('stopped', '160x40')])
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual(['Escape', 'Escape'])
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
     it('waits out a frame with nothing drawn, and presses the second its footer asks for then', async () => {
       const t = stopping(shot('working'), [['', shot('again-draft')], shot('stopped-draft')])
       t.controller.setTurnOpen('s1', true)
@@ -4295,8 +4312,35 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(t.onError).not.toHaveBeenCalled()
     })
 
-    it.each(engine === 'opencode' ? ['permission', 'question'] : ['question'])('presses no second at a %s that came after the first, and says it didn\'t stop', async (name) => {
-      const t = stopping(shot('working'), [dialog(name)])
+    // As measured: that one Esc closes it and ends the turn, which the engine's record never says.
+    it.each(engine === 'opencode' ? ['permission', 'question'] : ['question'])('presses one Esc at its %s, and none at the box after it', async (name) => {
+      const t = stopping(shot(name), [shot('stopped-draft')])
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+      expect(t.ended).toHaveBeenCalledExactlyOnceWith({ read: true })
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
+    it.each(engine === 'opencode' ? ['permission', 'question'] : ['question'])('presses the second at a %s that came after the first', async (name) => {
+      const t = stopping(shot('working'), [shot(name), shot('stopped-draft')])
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual(['Escape', 'Escape'])
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
+    // Esc there only opens another, and a second one goes back.
+    it.runIf(engine === 'kilo').each(['permission', 'permission-esc'])('presses none at its %s, and says it did not reach', async (name) => {
+      const t = stopping(shot(name))
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(false)
+      expect(t.keys).toEqual([])
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', 'Stop did not reach this agent.')
+    })
+
+    it.runIf(engine === 'kilo')('presses no second at a permission that came after the first, and says it didn\'t stop', async () => {
+      const t = stopping(shot('working'), [shot('permission')])
       t.controller.setTurnOpen('s1', true)
       expect(await t.stop()).toBe(false)
       expect(t.keys).toEqual(['Escape'])
@@ -4332,15 +4376,6 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(await t.stop()).toBe(true)
       expect(t.keys).toEqual([])
       expect(t.onError).not.toHaveBeenCalled()
-    })
-
-    // What Esc does to it there is not known.
-    it('presses nothing at a question it asks, and says it did not reach', async () => {
-      const t = stopping(dialog('question'))
-      t.controller.setTurnOpen('s1', true)
-      expect(await t.stop()).toBe(false)
-      expect(t.keys).toEqual([])
-      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', 'Stop did not reach this agent.')
     })
   })
 

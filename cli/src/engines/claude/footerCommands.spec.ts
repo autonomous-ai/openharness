@@ -202,6 +202,15 @@ describe('Claude Code\'s own turn, as a Stop reads it', () => {
     expect(screen.inspect(capture).turn).toBeUndefined()
   })
 
+  // The rest of the reading, which holds the next message, is as before.
+  it('goes on under an MCP server\'s form drawn over words in the box, by its own words there alone', () => {
+    const form = readFileSync(new URL('./__fixtures__/draft-mcp-form-2.1.358-80x24.txt', import.meta.url), 'utf8')
+    expect(screen.inspect(form)).toMatchObject({ turn: { drawn: true }, messageHold: null, teamHold: 'team_waiting_draft', question: null, dialog: null, busy: false })
+    // Made from the capture: the same words in no colour, as an agent's are, and with the box empty.
+    expect(screen.inspect(form.replace(/\u001b\[38;5;248m(Send or clear)/, '$1')).turn).toBeUndefined()
+    expect(screen.inspect(form.replace('half a made-up sentence', '')).turn).toBeUndefined()
+  })
+
   // Made from the captures. Not told, but no sign of it where one would be: what a Stop goes by after its key.
   it.each([
     ['its footer is cut', redrawn(stop('vim-ended'), (rows, at) => { rows[at(FOOTER)] = '  ⏸ manual mode on · 1 shell · ← for ag…' }), { gone: true }],

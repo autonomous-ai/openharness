@@ -598,6 +598,7 @@ is drawn again as with no draft, `❯` on its first row and its own footer.
 | File | Shows |
 |---|---|
 | `draft-permission-2.1.358-{160x50,100x30,80x24,40x24}.txt` | a Bash permission over the draft `half a made-up sentence` |
+| `draft-mcp-form-2.1.358-80x24.txt` | an MCP server's form over the same draft, `esc to decline` in its last row (#6216) |
 | `draft-question-2.1.358-{160x50,80x24,40x24}.txt` | an AskUserQuestion over the same draft |
 | `draft-{permission,question}-cleared-2.1.358-80x24.txt` | the same two, the box cleared with Ctrl+U |
 

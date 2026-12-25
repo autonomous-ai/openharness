@@ -414,7 +414,8 @@ export const screen: EngineScreen = {
       modal, composerState(capture), activity(capture), false, policy.typesWhileBusy)
     // Busy, a turn or a sub-agent is at work, and what runs beside it is not all that goes on (#6127).
     const background = reading.busy ? 0 : backgroundCommands(capture)
-    const turn = ownTurn(capture)
+    // An MCP server's form over words in the box is the turn's, and Esc closes it: the Stop alone goes by that (#6216).
+    const turn = overDraft(capture, `${OVER_DRAFT} · esc to decline`) ? { drawn: true } : ownTurn(capture)
     return { ...reading, ...(background > 0 && { background }), ...(turn && { turn }) }
   },
 }
@@ -470,7 +471,7 @@ const FOREGROUND: Ground = { own: '38', off: '39', plain: /^(?:3[0-7]|9[0-7])$/ 
  * draft holds it; Harness's own words there take their Enter (core/input.ts).
  */
 const OVER_DRAFT = 'Send or clear your message to answer · ctrl+s to stash'
-function overDraft(capture: string): boolean {
+function overDraft(capture: string, says = OVER_DRAFT): boolean {
   const raw = capture.split('\n'), box = claudeBox(raw)
   if (!box?.typed) return false
   const line = (index: number) => stripAnsi(raw[index]!).replace(/\u00a0/g, ' ')
@@ -480,7 +481,7 @@ function overDraft(capture: string): boolean {
   for (let index = blank - 1; index >= 0 && footer.length < 3; index -= 1) {
     if (!/^ {2}\S/.test(line(index))) return false
     footer.unshift(index)
-    if (footer.map((row) => line(row).trim()).join(' ') === OVER_DRAFT) return footer.every((row) => inColour(raw[row]!))
+    if (footer.map((row) => line(row).trim()).join(' ') === says) return footer.every((row) => inColour(raw[row]!))
   }
   return false
 }
