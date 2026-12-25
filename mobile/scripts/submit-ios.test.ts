@@ -1115,6 +1115,22 @@ test('a record whose demo password is empty stops the run before any write; noth
   assert.equal(res.writes.length, 0);
 });
 
+test('a dry run reads on past a record without its demo sign-in, shows every later step, and ends saying the run would stop', async (t) => {
+  const r = await rig(t, (s) => {
+    prepared(s);
+    const d = s.reviewDetails.find((x) => x.id === 'rd-1016');
+    assert.ok(d);
+    d.demoAccountPassword = null;
+  });
+  const res = await go(r, args(r, '--dry-run', '--submit'));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /5 record: would stop: the demo sign-in on 1\.0\.16 is not complete \(name: set, password: not set\)/);
+  for (const step of ['6 release', '8 texts', '9 pictures', '10 review details']) assert.ok(res.out.includes(`\n${step}: `), `${step}:\n${res.out}`);
+  assert.match(res.out, /stopped at last line: the run would stop at 5 record/);
+  assert.doesNotMatch(res.out, /would be ready|would submit/);
+  assert.deepEqual(writesOf(res), []);
+});
+
 test('a build or review details not there yet read as none when the store answers them with 404', async (t) => {
   const r = await rig(t, (s) => { s.emptyAs = '404'; });
   const res = await go(r, args(r));
