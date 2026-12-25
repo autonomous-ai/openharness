@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  blocking, commandPids, isBrief, ofHarness, ofOrca, OTHERS_WAIT_MS, pinIgnored, readTable, startedAt, waitForOthers, type Ignored, type Login, type Proc,
+  atWork, blocking, commandPids, IDLE_CPU_MS, isBrief, Looks, ofHarness, ofOrca, OTHERS_WAIT_MS, pinIgnored, readTable, startedAt, waitForOthers, WORK_LOOK_MS,
+  type Ignored, type Login, type Proc,
 } from './lib/codexOthers.js'
 import { seam } from './lib/codexSeam.js'
 
@@ -29,7 +30,7 @@ vi.mock('node:child_process', async (original) => {
     const real = (): Said => {
       const pid = `${process.pid}`
       const own = args.flatMap((arg) => arg === '-A' ? ['-p', pid] : [arg])
-      if (!own.includes('-p') || !own.every((arg) => ['-ww', '-E', '-p', pid, `${pid},${pid}`, '-o', 'pid=', 'ppid=', 'lstart=', 'stat=', 'comm=', 'ucomm=', 'args='].includes(arg))) none()
+      if (!own.includes('-p') || !own.every((arg) => ['-ww', '-E', '-p', pid, `${pid},${pid}`, '-o', 'pid=', 'ppid=', 'cputime=', 'lstart=', 'stat=', 'comm=', 'ucomm=', 'args='].includes(arg))) none()
       return actual.spawnSync(file, own, { ...options, encoding: 'utf8' })
     }
     return ps.says ? ps.says(args, real) : real()
@@ -54,6 +55,8 @@ afterEach(() => {
 
 const START = 'Mon Nov 30 04:46:23 2026'
 const LATER = 'Mon Nov 30 04:46:24 2026'
+/** A start as the first ps gives it, after the CPU time so far: none here. */
+const AT = `  0:00.00 ${START}`
 
 /** One process, launchd's child unless it is told otherwise. */
 const proc = (pid: number, name: string, o: Partial<Proc> = {}): Proc => ({ pid, ppid: 1, start: START, name, command: name, ...o })
@@ -329,7 +332,7 @@ describe('blocking: a Codex of another login', () => {
   it('reads its home from ps, and passes it by', () => {
     const path = at('engine-process-Q1', 'codex')
     answering({
-      all: said(`46310     1 ${START}     ${path}\n${OWN}`),
+      all: said(`46310     1 ${AT}     ${path}\n${OWN}`),
       args: said(`46310 ${path} wait\n${OWN_ARGS}`),
       env: said(`46310 ${path} wait HOME=${at('adapter-test-home-x')} TMPDIR=${root}\n${OWN_ARGS}`),
     })
@@ -341,7 +344,7 @@ describe('blocking: a Codex of another login', () => {
   it('a wait goes on at once beside one, and says so once', async () => {
     const stub = codex(46310, at('engine-process-Q1', 'codex'), at('other-home'))
     const clock = { now: () => 0, sleep: () => Promise.reject(new Error('it waited')) }
-    await waitForOthers([], (line) => lines.push(line), login(), clock, { stub: null, table: () => [stub], waitMs: null })
+    await waitForOthers([], (line) => lines.push(line), login(), new Looks(clock), { stub: null, table: () => [stub], waitMs: null })
     expect(lines).toEqual([passed(stub)])
   })
 })
@@ -509,12 +512,12 @@ describe('pinIgnored', () => {
 })
 
 /** What ps prints, column by column, with this process among them, as it always is. */
-const OWN = `${String(process.pid).padStart(5)} ${String(process.ppid).padStart(5)} ${START}     node\n`
+const OWN = `${String(process.pid).padStart(5)} ${String(process.ppid).padStart(5)} ${AT}     node\n`
 /** The command line of this process, which any whole answer of the second ps has too. */
 const OWN_ARGS = `${String(process.pid).padStart(5)} node vitest\n`
-const OTHERS = `  501     1 ${START}     /Applications/VMware Fusion.app/Contents/Library/vmware-vmx
-  640   612 Sat Dec  5 09:01:02 2026     /Applications/ChatGPT.app/Contents/Resources/codex
-12345   640 ${START}     /Volumes/My Tools/bin/codex-exec-server
+const OTHERS = `  501     1   0:01.25 ${START}     /Applications/VMware Fusion.app/Contents/Library/vmware-vmx
+  640   612 1355:27.18 Sat Dec  5 09:01:02 2026     /Applications/ChatGPT.app/Contents/Resources/codex
+12345   640   0:00.00 ${START}     /Volumes/My Tools/bin/codex-exec-server
 `
 const COMMANDS = `  640 /Applications/ChatGPT.app/Contents/Resources/codex app-server --a "b  c"
 12345 /Volumes/My Tools/bin/codex-exec-server --listen x\n${OWN_ARGS}`
@@ -532,21 +535,29 @@ describe('readTable', () => {
   it('reads a path with spaces and a whole command line', () => {
     listing(said(OTHERS + OWN), said(COMMANDS))
     expect(readTable()).toEqual([
-      { pid: 501, ppid: 1, start: START, name: 'vmware-vmx', command: '' },
+      { pid: 501, ppid: 1, start: START, name: 'vmware-vmx', command: '', cpu: 1_250 },
       {
         pid: 640, ppid: 612, start: 'Sat Dec  5 09:01:02 2026', name: 'codex', path: '/Applications/ChatGPT.app/Contents/Resources/codex',
-        command: '/Applications/ChatGPT.app/Contents/Resources/codex app-server --a "b  c"',
+        command: '/Applications/ChatGPT.app/Contents/Resources/codex app-server --a "b  c"', cpu: 81_327_180,
       },
-      { pid: 12345, ppid: 640, start: START, name: 'codex-exec-server', path: '/Volumes/My Tools/bin/codex-exec-server', command: '/Volumes/My Tools/bin/codex-exec-server --listen x' },
-      { pid: process.pid, ppid: process.ppid, start: START, name: 'node', command: '' },
+      {
+        pid: 12345, ppid: 640, start: START, name: 'codex-exec-server', path: '/Volumes/My Tools/bin/codex-exec-server', command: '/Volumes/My Tools/bin/codex-exec-server --listen x',
+        cpu: 0,
+      },
+      { pid: process.pid, ppid: process.ppid, start: START, name: 'node', command: '', cpu: 0 },
     ])
   })
 
-  it('reads what the real ps says of this process: its path with spaces, its parent, its start in UTC', () => {
+  it('reads what the real ps says of this process: its path with spaces, its parent, its start in UTC, its CPU time', () => {
     process.title = '/Applications/A B.app/Contents/MacOS/c d'
     const table = readTable()
-    expect(table).toEqual([{ pid: process.pid, ppid: process.ppid, start: expect.any(String), name: 'c d', command: '' }])
+    expect(table).toEqual([{ pid: process.pid, ppid: process.ppid, start: expect.any(String), name: 'c d', command: '', cpu: expect.any(Number) }])
     expect(Math.abs(Date.parse(`${table[0]!.start} UTC`) - performance.timeOrigin)).toBeLessThan(10_000)
+    // ps gives it to the hundredth of a second, and this process has run for more than one by now.
+    const { user, system } = process.cpuUsage()
+    expect(table[0]!.cpu! % 10).toBe(0)
+    expect(table[0]!.cpu).toBeGreaterThan(0)
+    expect(table[0]!.cpu).toBeLessThanOrEqual((user + system) / 1000 + 10)
   })
 
   it('reads the whole command line the real ps prints for a Codex', () => {
@@ -566,7 +577,7 @@ describe('readTable', () => {
     listing(said(OTHERS + OWN), said(COMMANDS))
     readTable()
     expect(ps.asked.map(({ args }) => args)).toEqual([
-      ['-ww', '-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'lstart=', '-o', 'comm='],
+      ['-ww', '-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'cputime=', '-o', 'lstart=', '-o', 'comm='],
       // Its path holds a space, as a title does.
       ['-ww', '-p', `12345,${process.pid}`, '-o', 'pid=', '-o', 'ucomm='],
       // A command line, or an environment, may hold another program's secrets: only a Codex is asked for its own.
@@ -610,7 +621,7 @@ describe('readTable', () => {
   })
 
   it('leaves out a Codex that ended between the two reads, and blocks on one the second gives no whole answer for', () => {
-    const first = said(`   60     1 ${START}     /opt/homebrew/bin/multica\n   77    60 ${START}     /opt/homebrew/bin/codex\n${OWN}`)
+    const first = said(`   60     1 ${AT}     /opt/homebrew/bin/multica\n   77    60 ${AT}     /opt/homebrew/bin/codex\n${OWN}`)
     // A whole answer has this process: one without pid 77, or with it ended, says it is gone.
     for (const second of [said(OWN_ARGS), said(`   77 <defunct>\n${OWN_ARGS}`)]) {
       listing(first, second)
@@ -623,7 +634,7 @@ describe('readTable', () => {
   })
 
   it('a Codex whose arguments ps cannot read is named in brackets, and is still one', () => {
-    listing(said(`  640     1 ${START}     (codex)\n  641     1 ${START}     (codex-code-mode-)\n  642     1 ${START}     (zsh)\n${OWN}`))
+    listing(said(`  640     1 ${AT}     (codex)\n  641     1 ${AT}     (codex-code-mode-)\n  642     1 ${AT}     (zsh)\n${OWN}`))
     expect(readTable().map((p) => p.name)).toEqual(['codex', 'codex-code-mode-', 'zsh', 'node'])
     expect(blocking(readTable(), []).map((p) => p.pid)).toEqual([640, 641])
   })
@@ -648,7 +659,7 @@ describe('readTable', () => {
     ['', undefined],
     ['<defunct>', undefined],
   ])("takes the app at its one whole path for Orca's, and no other: %s", (comm, is) => {
-    listing(said(`  700     1 ${START}     ${comm}\n  701   700 ${START}     /opt/x/codex\n${OWN}`), said(`  701 /opt/x/codex login\n${OWN_ARGS}`))
+    listing(said(`  700     1 ${AT}     ${comm}\n  701   700 ${AT}     /opt/x/codex\n${OWN}`), said(`  701 /opt/x/codex login\n${OWN_ARGS}`))
     const table = readTable()
     const codex = table.find(({ pid }) => pid === 701)!
     expect([table.find(({ pid }) => pid === 700)?.orca, codex.orca, ofOrca(table, codex, [])]).toEqual([is, undefined, is === true])
@@ -660,18 +671,18 @@ describe('readTable', () => {
   })
 
   it("keeps Orca's name as any other's, and nothing of its path", () => {
-    listing(said(`  700     1 ${START}     /Applications/Orca.app/Contents/MacOS/Orca\n${OWN}`))
-    expect(readTable()[0]).toEqual({ pid: 700, ppid: 1, start: START, name: 'Orca', command: '', orca: true })
+    listing(said(`  700     1 ${AT}     /Applications/Orca.app/Contents/MacOS/Orca\n${OWN}`))
+    expect(readTable()[0]).toEqual({ pid: 700, ppid: 1, start: START, name: 'Orca', command: '', orca: true, cpu: 0 })
   })
 
   it('leaves out a process that has ended and waits for its parent: it runs nothing and no signal reaches it', () => {
-    listing(said(`  640   500 ${START}     <defunct>\n${OWN}`))
+    listing(said(`  640   500 ${AT}     <defunct>\n${OWN}`))
     expect(readTable().map((p) => p.pid)).toEqual([process.pid])
   })
 
   it('keeps a process with no name: it may be a child of an ignored one', () => {
-    listing(said(`  640   500 ${START}     \n${OWN}`))
-    expect(readTable()[0]).toEqual({ pid: 640, ppid: 500, start: START, name: '', command: '' })
+    listing(said(`  640   500 ${AT}     \n${OWN}`))
+    expect(readTable()[0]).toEqual({ pid: 640, ppid: 500, start: START, name: '', command: '', cpu: 0 })
   })
 
   it.each<[string, Said]>([
@@ -682,6 +693,8 @@ describe('readTable', () => {
     ['without this process', said(OTHERS)],
     ['with a line that cannot be read', said(`${OTHERS}  640 codex\n${OWN}`)],
     ['in another form', said(OWN.replace(START, '30/11/2026 04:46:23'))],
+    ['with a CPU time in another form', said(OWN.replace(AT, `1-02:03:04 ${START}`))],
+    ['with no CPU time', said(OWN.replace(AT, START))],
   ])('takes no list %s', (_, first) => {
     listing(first)
     expect(() => readTable()).toThrow(refused(6, 'the process list cannot be read'))
@@ -689,7 +702,7 @@ describe('readTable', () => {
 
   it("reads Multica's codex --version from ps as brief", () => {
     const row = (path: string, args: string): Proc => {
-      listing(said(`   60     1 ${START}     /opt/homebrew/bin/multica\n   77    60 ${START}     ${path}\n${OWN}`), said(`   77 ${path} ${args}\n${OWN_ARGS}`))
+      listing(said(`   60     1 ${AT}     /opt/homebrew/bin/multica\n   77    60 ${AT}     ${path}\n${OWN}`), said(`   77 ${path} ${args}\n${OWN_ARGS}`))
       return readTable().find(({ pid }) => pid === 77)!
     }
     const multica = row('/opt/homebrew/bin/codex', '--version')
@@ -713,9 +726,9 @@ describe('readTable: what is a Codex, and its home', () => {
     + 'evals/dial-skill/auditRun.spec.ts evals/dial-skill/climbRings.spec.ts evals/dial-skill/codex-scan.spec.ts'
 
   it('takes no process for a Codex by a title that ends in a codex* name: the kernel names it', () => {
-    answering({ all: said(`71336 71300 ${START}     ${TITLE}\n${OWN}`), kernel: said(`71336 node            \n${process.pid} node\n`) })
+    answering({ all: said(`71336 71300 ${AT}     ${TITLE}\n${OWN}`), kernel: said(`71336 node            \n${process.pid} node\n`) })
     const table = readTable()
-    expect(table[0]).toEqual({ pid: 71336, ppid: 71300, start: START, name: 'node', command: '' })
+    expect(table[0]).toEqual({ pid: 71336, ppid: 71300, start: START, name: 'node', command: '', cpu: 0 })
     expect(blocking(table, [])).toEqual([])
     // That is asked of it alone, and no command line or environment is.
     expect(ps.asked.map(({ args }) => args)).toEqual([expect.arrayContaining(['-A']), ['-ww', '-p', `71336,${process.pid}`, '-o', 'pid=', '-o', 'ucomm=']])
@@ -734,13 +747,13 @@ describe('readTable: what is a Codex, and its home', () => {
     ['the kernel name has no whole answer', said('  640 node\n')],
   ])('takes a Codex at a path with spaces where %s', (_, kernel) => {
     const path = '/Applications/Some App.app/Contents/Resources/codex'
-    answering({ all: said(`  640     1 ${START}     ${path}\n${OWN}`), kernel, args: said(`  640 ${path} app-server\n${OWN_ARGS}`) })
+    answering({ all: said(`  640     1 ${AT}     ${path}\n${OWN}`), kernel, args: said(`  640 ${path} app-server\n${OWN_ARGS}`) })
     const table = readTable()
     expect(table[0]).toMatchObject({ name: 'codex', path, command: `${path} app-server` })
     expect(blocking(table, [])).toEqual([table[0]])
   })
 
-  const CODEX = `  640     1 ${START}     /opt/x/codex\n  641     1 ${START}     /bin/zsh\n${OWN}`
+  const CODEX = `  640     1 ${AT}     /opt/x/codex\n  641     1 ${AT}     /bin/zsh\n${OWN}`
   const COMMAND = '/opt/x/codex app-server'
   /** The home readTable gives the Codex at 640, with this environment, as ps -E prints it after its command line. */
   const homeOf = (env: Said): string | undefined => {
@@ -833,25 +846,227 @@ describe('seam', () => {
   })
 })
 
-/** A wait on a clock of the test's, which only a sleep moves, and what is listed so many ms after its start. */
-function wait(listed: (ms: number) => Proc[], ignored: Ignored[] = [], waitMs: number | null = null) {
-  const lines: string[] = []
-  const looks: number[] = []
-  let ms = 0
+/** A clock of the test's, which only a sleep moves: `ms` is how far it has gone. */
+function testClock() {
   const clock = {
-    now: () => 5_000 + ms,
+    ms: 0,
+    now: () => 5_000 + clock.ms,
     sleep: async (more: number) => {
       // A wait that is wrong must fail here, as no timeout reaches a loop on this clock.
-      if (!(more > 0) || ms > OTHERS_WAIT_MS) throw new Error(`a sleep of ${more} ms after ${ms} ms`)
-      ms += more
+      if (!(more > 0) || clock.ms > OTHERS_WAIT_MS) throw new Error(`a sleep of ${more} ms after ${clock.ms} ms`)
+      clock.ms += more
     },
   }
-  const table = () => {
-    looks.push(ms)
-    return listed(ms)
-  }
-  return { done: waitForOthers(ignored, (line) => lines.push(line), null, clock, { stub: null, table, waitMs }), lines, looks }
+  return clock
 }
+
+/** A wait on a clock of the test's, and what is listed so many ms after its start. `o.looks` are the looks it goes on from. */
+function wait(listed: (ms: number) => Proc[], ignored: Ignored[] = [], waitMs: number | null = null, o: { looks?: Looks; login?: Login } = {}) {
+  const lines: string[] = []
+  const looks: number[] = []
+  const seen = o.looks ?? new Looks(testClock())
+  const clock = seen.clock as ReturnType<typeof testClock>
+  const begun = clock.ms
+  const table = () => {
+    looks.push(clock.ms - begun)
+    return listed(clock.ms - begun)
+  }
+  const done = waitForOthers(ignored, (line) => lines.push(line), o.login ?? null, seen, { stub: null, table, waitMs })
+  return { done, lines, looks, seen, clock }
+}
+
+/** A Codex as ps has it, with the CPU time it has taken by then. */
+const open = (pid: number, cpu: number, o: Partial<Proc> = {}): Proc =>
+  proc(pid, 'codex', { path: '/opt/homebrew/bin/codex', command: '/opt/homebrew/bin/codex --no-daemon', cpu, ...o })
+const IDLE = (pid: number): string => `Codex passed by · pid ${pid} · /opt/homebrew/bin/codex · open and idle`
+
+// A person's Codex builder stays open on the eval's Mac beside the passes (#6075). The reason for the wait is one login's
+// limits, and its refresh, and an idle Codex uses neither: one is told by the CPU its processes take across WORK_LOOK_MS.
+describe('atWork', () => {
+  const before = [open(7, 5_000), proc(8, 'npm', { ppid: 7, cpu: 4_000 }), proc(9, 'zsh', { cpu: 1_000 })]
+  /** Whether the Codex at pid 7 is at work on `now`, by `before`. */
+  const works = (now: Proc[], was: Proc[] | null = before, ignored: Ignored[] = []): boolean | null => atWork(now.find(({ pid }) => pid === 7)!, was, now, ignored)
+
+  it('is not where its processes took no more than an idle one does since the earlier list', () => {
+    expect(works(before)).toBe(false)
+    expect(works([open(7, 5_000 + IDLE_CPU_MS), before[1]!, before[2]!])).toBe(false)
+    expect(works([open(7, 5_000 + IDLE_CPU_MS / 2), { ...before[1]!, cpu: 4_000 + IDLE_CPU_MS / 2 }, before[2]!])).toBe(false)
+  })
+
+  it('is where it took more', () => {
+    expect(works([open(7, 5_000 + IDLE_CPU_MS + 10), before[1]!, before[2]!])).toBe(true)
+  })
+
+  it('counts each process under it, at any depth, and none beside it', () => {
+    const deep = [...before, proc(10, 'sh', { ppid: 8, cpu: 0 }), proc(11, 'node', { ppid: 10, cpu: 0 })]
+    expect(works(deep.map((p) => p.pid === 11 ? { ...p, cpu: IDLE_CPU_MS + 10 } : p), deep)).toBe(true)
+    expect(works(before.map((p) => p.pid === 9 ? { ...p, cpu: 99_000 } : p))).toBe(false)
+    expect(works([...before, proc(12, 'node', { ppid: 9, cpu: 99_000 })])).toBe(false)
+  })
+
+  it('counts all the CPU of one that came under it since, and none of one that has ended', () => {
+    expect(works([...before, proc(10, 'zsh', { ppid: 7, cpu: IDLE_CPU_MS + 10 })])).toBe(true)
+    expect(works([...before, proc(10, 'sleep', { ppid: 7, cpu: 0 })])).toBe(false)
+    expect(works([before[0]!, before[2]!])).toBe(false)
+    // A pid that is now another process's came since too.
+    expect(works([before[0]!, { ...before[1]!, start: LATER, cpu: IDLE_CPU_MS + 10 }, before[2]!])).toBe(true)
+  })
+
+  it('ends on a loop of parents under it', () => {
+    const loop = [open(7, 5_000), proc(8, 'sh', { ppid: 9, cpu: 0 }), proc(9, 'sh', { ppid: 8, cpu: 0 }), proc(8, 'sh', { ppid: 7, cpu: 0, start: LATER })]
+    expect(works(loop, loop)).toBe(false)
+    expect(works([{ ...loop[0]!, ppid: 7 }], [{ ...loop[0]!, ppid: 7 }])).toBe(false)
+  })
+
+  it('is one the earlier list does not have: it came since, and a Codex reads its login as it starts', () => {
+    expect(works(before, before.slice(1))).toBe(true)
+    expect(works([{ ...before[0]!, start: LATER }, before[1]!], before)).toBe(true)
+  })
+
+  it('cannot be told with no earlier list', () => {
+    expect(works(before, null)).toBeNull()
+  })
+
+  it.each<[string, Proc[], Ignored[]]>([
+    ['one whose CPU time was not read', [{ ...before[0]!, cpu: undefined }, before[1]!], []],
+    ['one with a process under it whose CPU time was not read', [before[0]!, { ...before[1]!, cpu: undefined }], []],
+    ['one whose command line was not read', [{ ...before[0]!, command: '' }, before[1]!], []],
+    ['an ignored pid that blocks: it is in use, or another process by now', before, [{ pid: 7, start: LATER, command: 'codex app-server' }]],
+    ...['exec --json', 'e x', 'review', 'exec'].map((args): [string, Proc[], Ignored[]] =>
+      [`a codex ${args}, which runs one task and ends`, [{ ...before[0]!, command: `/opt/homebrew/bin/codex ${args}` }], []]),
+  ])('is, with an earlier list or none: %s', (_, now, ignored) => {
+    expect([works(now, before, ignored), works(now, null, ignored)]).toEqual([true, true])
+  })
+
+  it.each([
+    '/opt/homebrew/bin/codex', '/opt/homebrew/bin/codex resume 01a2', '/opt/homebrew/bin/codex app-server --listen unix://',
+    '/opt/homebrew/bin/codex --no-daemon exec', '/opt/homebrew/bin/codex execs', '/opt/homebrew/bin/codex "exec it"',
+  ])('is not by its command line alone, which runs no one task by the word after its path: %s', (command) => {
+    expect(works([{ ...before[0]!, command }, before[1]!, before[2]!], [{ ...before[0]!, command }, before[1]!, before[2]!])).toBe(false)
+  })
+
+  // Seen on this Mac at 04:20 UTC on 2026-12-24: the supervisor of Codex 0.180.0's managed daemon took 390 ms in 2 s, with a
+  // shell of its own, as it checked for an update of Codex, which it does every hour (app-server-daemon/src/update_loop.rs).
+  it("is never the supervisor of Codex's managed daemon by its CPU: it reads no login", () => {
+    const supervisor = { ...before[0]!, command: '/opt/homebrew/bin/codex app-server daemon pid-update-loop' }
+    const server = open(8, 1_000, { ppid: 7, command: '/opt/homebrew/bin/codex app-server --listen unix:// --managed-daemon' })
+    const was = [supervisor, server]
+    const now = [{ ...supervisor, cpu: 5_390 }, proc(10, 'sh', { ppid: 7, cpu: 300 }), server]
+    expect([works(now, was), works(now, null)]).toEqual([false, false])
+    // Its app-server runs the sessions of the TUIs: it is told by its own processes.
+    const busy = [...now.filter(({ pid }) => pid !== 8), { ...server, cpu: 1_000 + IDLE_CPU_MS + 10 }]
+    expect([works(busy, was), atWork(busy.at(-1)!, was, busy, []), atWork(server, was, now, [])]).toEqual([false, true, false])
+  })
+
+  it('is a one-task Codex by the whole path ps has for it, which may hold spaces', () => {
+    const path = '/Applications/Some App.app/Contents/Resources/codex'
+    expect(works([{ ...before[0]!, path, command: `${path} exec x` }])).toBe(true)
+    expect(works([{ ...before[0]!, path, command: `${path} app-server exec` }], [{ ...before[0]!, path, command: `${path} app-server exec` }])).toBe(false)
+  })
+})
+
+describe('Looks', () => {
+  const at = (clock: ReturnType<typeof testClock>, ms: number): void => { clock.ms = ms }
+
+  it('gives no earlier list before one is WORK_LOOK_MS old, then the newest that is', () => {
+    const clock = testClock()
+    const looks = new Looks(clock)
+    const lists = [0, 2_000, 4_000, 6_000, 8_000, 10_000, 12_000].map((ms) => [proc(ms, 'zsh')])
+    const given = lists.map((list, i) => {
+      at(clock, i * 2_000)
+      return looks.since(list)
+    })
+    expect(given).toEqual([null, null, null, null, null, lists[0], lists[1]])
+  })
+
+  it('gives none older than twice WORK_LOOK_MS: what one did before that says nothing of now', () => {
+    const clock = testClock()
+    const looks = new Looks(clock)
+    looks.since([proc(1, 'zsh')])
+    at(clock, 2 * WORK_LOOK_MS)
+    expect(looks.since([proc(2, 'zsh')])).toBeNull()
+    at(clock, 3 * WORK_LOOK_MS)
+    expect(looks.since([proc(3, 'zsh')])).toEqual([proc(2, 'zsh')])
+  })
+
+  it('reads the time of the clock it is given, and keeps it for a wait', () => {
+    const clock = testClock()
+    expect(new Looks(clock).clock).toBe(clock)
+    expect(WORK_LOOK_MS).toBe(10_000)
+  })
+})
+
+describe('waitForOthers: one open and idle, or at work', () => {
+  it('goes on beside one that is idle once it has been looked at for WORK_LOOK_MS, and says so once', async () => {
+    const { done, lines, looks } = wait(() => [proc(6, 'zsh'), open(7, 5_000)])
+    await done
+    expect(lines).toEqual([IDLE(7)])
+    expect(looks.at(-1)).toBeGreaterThanOrEqual(WORK_LOOK_MS)
+    expect(looks.at(-1)).toBeLessThanOrEqual(WORK_LOOK_MS + 2_000)
+  })
+
+  it('goes on at once where it was looked at enough by the looks before: those of the run before, and says it no more', async () => {
+    const login: Login = { homes: [], auth: null, out: () => {}, told: new Set() }
+    const first = wait(() => [open(7, 5_000)], [], null, { login })
+    await first.done
+    const lines: string[] = []
+    login.out = (line) => lines.push(line)
+    first.clock.ms += 2_000
+    const second = wait(() => [open(7, 5_010)], [], null, { looks: first.seen, login })
+    await second.done
+    expect([second.looks, lines]).toEqual([[0], []])
+  })
+
+  it('looks for WORK_LOOK_MS again where the looks before are more than twice that old', async () => {
+    const first = wait(() => [open(7, 5_000)])
+    await first.done
+    first.clock.ms += 3 * WORK_LOOK_MS
+    const second = wait(() => [open(7, 5_000)], [], null, { looks: first.seen })
+    await second.done
+    expect(second.looks.at(-1)).toBeGreaterThanOrEqual(WORK_LOOK_MS)
+  })
+
+  it('waits for one at work, says so once, and stops after 10 minutes, naming it', async () => {
+    const { done, lines, looks } = wait((ms) => [open(7, 5_000 + ms)])
+    await expect(done).rejects.toThrow(refused(6, 'Codex still runs · pid 7: pass stopped'))
+    expect(lines).toEqual(['waiting for Codex · pid 7 · up to 10 min'])
+    expect(looks.at(-1)).toBe(600_000)
+  })
+
+  it('goes on once one at work is idle for WORK_LOOK_MS, and says so', async () => {
+    const { done, lines, looks } = wait((ms) => [open(7, 5_000 + Math.min(ms, 60_000))])
+    await done
+    expect(lines).toEqual(['waiting for Codex · pid 7 · up to 10 min', IDLE(7)])
+    expect(looks.at(-1)).toBeGreaterThanOrEqual(60_000 + WORK_LOOK_MS)
+    expect(looks.at(-1)).toBeLessThanOrEqual(60_000 + WORK_LOOK_MS + 2_000)
+  })
+
+  it('waits for one at work beside one that is idle, and names it', async () => {
+    const { done, lines } = wait((ms) => [open(7, 5_000), open(8, 5_000 + ms)], [], 30_000)
+    await expect(done).rejects.toThrow(refused(6, 'Codex still runs · pid 8: pass stopped'))
+    expect(lines).toEqual(['waiting for Codex · pid 8 · up to 10 min'])
+  })
+
+  it('names one whose work cannot be told yet where the wait is over first, and says no wait of it', async () => {
+    const { done, lines, looks } = wait(() => [open(7, 5_000)], [], 0)
+    await expect(done).rejects.toThrow(refused(6, 'Codex still runs · pid 7: pass stopped'))
+    expect([lines, looks]).toEqual([[], [0]])
+  })
+
+  it('takes a codex exec for one at work at once, whatever its CPU', async () => {
+    const { done, lines } = wait(() => [open(7, 5_000, { command: '/opt/homebrew/bin/codex exec --json' })], [], 0)
+    await expect(done).rejects.toThrow(refused(6, 'Codex still runs · pid 7: pass stopped'))
+    expect(lines).toEqual(['waiting for Codex · pid 7 · up to 10 min'])
+  })
+
+  it('takes one the earlier list does not have for one at work, and goes on once it has been looked at for WORK_LOOK_MS', async () => {
+    const { done, lines, looks } = wait((ms) => [open(7, 5_000), ...ms >= 4_000 ? [open(9, 300)] : []])
+    await done
+    expect(lines).toEqual(['waiting for Codex · pid 9 · up to 10 min', IDLE(7), IDLE(9)])
+    expect(looks.at(-1)).toBeGreaterThanOrEqual(4_000 + WORK_LOOK_MS)
+    expect(looks.at(-1)).toBeLessThanOrEqual(4_000 + WORK_LOOK_MS + 2_000)
+  })
+})
 
 describe('waitForOthers', () => {
   const CODEX = proc(7, 'codex')
@@ -954,7 +1169,9 @@ describe('waitForOthers', () => {
 
   it("by itself reads the Mac's list, on the real clock", async () => {
     vi.useFakeTimers()
-    listing(said(OTHERS + OWN), said(COMMANDS))
+    // The app-server is at work: a minute more of CPU at each look.
+    let minutes = 1355
+    ps.says = (args) => args.includes('-A') ? said(OTHERS.replace('1355:', `${minutes++}:`) + OWN) : args.includes('ucomm=') ? said('', 1) : said(COMMANDS)
     const lines: string[] = []
     const stopped = expect(waitForOthers([], (line) => lines.push(line))).rejects.toThrow(refused(6, 'Codex still runs · pid 640: pass stopped'))
     // A Mac's clock set forward ends no wait.
@@ -965,7 +1182,24 @@ describe('waitForOthers', () => {
     await vi.advanceTimersByTimeAsync(1_000)
     await stopped
     expect(ps.asked.length).toBeGreaterThan(looked)
-    expect(lines).toHaveLength(2)
+    // Its exec-server takes none, and is waited for with it.
+    expect(lines).toEqual(['waiting for Codex · pid 640 · up to 10 min'])
+  })
+
+  it("goes on beside an idle one of the Mac's list once it was looked at for 10 s of the real clock", async () => {
+    vi.useFakeTimers()
+    listing(said(OTHERS + OWN), said(COMMANDS))
+    const lines: string[] = []
+    let done = false
+    const waited = waitForOthers([], (line) => lines.push(line)).then(() => { done = true })
+    await vi.advanceTimersByTimeAsync(WORK_LOOK_MS - 1)
+    expect(done).toBe(false)
+    await vi.advanceTimersByTimeAsync(2_000)
+    await waited
+    expect(lines).toEqual([
+      'Codex passed by · pid 640 · /Applications/ChatGPT.app/Contents/Resources/codex · open and idle',
+      'Codex passed by · pid 12345 · /Volumes/My Tools/bin/codex-exec-server · open and idle',
+    ])
   })
 })
 

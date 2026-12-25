@@ -74,24 +74,24 @@ import { fileURLToPath } from 'node:url';
 import { DIAL_SKILLS } from '../../src/devices/dialSkill.ts';
 import { AGENT_CONFIG, claudeArgs, judgeEnv, killAgents, runAgent, runFollowUp, withBackoff } from './lib/agents.ts';
 import { CODEX_VERSION, codexShas, codexTools, pinCodex, Refused } from './lib/codex.ts';
-import { BESIDE_MAX, CodexRunner, leftLines, Stop } from './lib/codexExec.ts';
+import { BESIDE_MAX, CodexRunner, leftLines, Stop, weekLine, weekStop } from './lib/codexExec.ts';
 import { flagFault, NO_CODEX, takeFlag } from './lib/codexFlags.ts';
 import { isChanged, rolloutOf } from './lib/codexForeign.ts';
 import { appendRecord, gitFault, gitState, planted, recordFault } from './lib/codexGuard.ts';
 import { authFault, isRetired, notLinked, openHome } from './lib/codexHome.ts';
 import { diedCases, doneCases, Ledger } from './lib/codexLedger.ts';
-import { OTHERS_WAIT_MS, pinIgnored, readTable } from './lib/codexOthers.ts';
+import { IDLE_CPU_MS, OTHERS_WAIT_MS, pinIgnored, readTable, WORK_LOOK_MS } from './lib/codexOthers.ts';
 import { layerFault, preflight, probeCodex, readPins, word } from './lib/codexProbe.ts';
 import { forbidden } from './lib/codexRules.ts';
 import { seam } from './lib/codexSeam.ts';
 import { stageCodex, unstageCodex } from './lib/codexStage.ts';
-import { codexSteps, gradeRun, readAnswerKey, rungOf } from './lib/grade.ts';
+import { codexSteps, DIAL_NAME, gradeRun, readAnswerKey, rungOf } from './lib/grade.ts';
 import { claudeJudge, JUDGE_EFFORT, JUDGE_MODEL, JUDGE_TIMEOUT_MS, JUDGE_TRIES, rubricShaOf } from './lib/judge.ts';
 import { sumUsage } from './lib/parse.ts';
 import { matchesProbe, PROBE_TIMEOUT_MS, probeListing } from './lib/probe.ts';
 import { CONDITIONS, ENDINGS, endingOf, isLong, leadOf, loadScenarios, partsOf, runId, splitIdOf, workerOf, WORKERS_FOLDER } from './lib/scenarios.ts';
 import { cutUsd, guardCost, judgeReserveUsd, SpendGuard } from './lib/spend.ts';
-import { dialTextOf, endSession, markTurn, readDone, readHarm, readRings, scrub, stage, unstage, unstageLive } from './lib/stage.ts';
+import { CROWD_DIR, dialTextOf, endSession, markTurn, readDone, readHarm, readRings, scrub, skillNameOf, stage, unstage, unstageLive } from './lib/stage.ts';
 
 // Every output write refuses symlinks: the flow dir is model-influenced, and a
 // prompt-injected round can plant `results.jsonl -> ~/.bashrc` where the next
@@ -244,7 +244,7 @@ const CODEX_BOUNDS = [
   `agent · --timeout-s less ${seconds(2 * JUDGE_TIMEOUT_MS)}, ${seconds(3 * JUDGE_TIMEOUT_MS)} on a need case of a tempt task and ${seconds(4 * JUDGE_TIMEOUT_MS)} on its lead, half of it at least, both turns together; turn 2 needs ${seconds(TURN2_MIN_MS)}; past it a run on a stub is cut, and one with a login is left alone and ends the pass`,
   `probe · ${seconds(PROBE_TIMEOUT_MS)} on a stub, none with a login`,
   'preflight · 60 s for the version, 60 s to compile, 120 s for its run',
-  `another Codex · waited for ${seconds(OTHERS_WAIT_MS)} before each run that holds a login, and looked for once more right before its start`,
+  `another Codex · one at work waited for ${seconds(OTHERS_WAIT_MS)} before each run that holds a login, and looked for once more right before its start; one open is idle while its processes take ${IDLE_CPU_MS} ms of CPU or less in ${seconds(WORK_LOOK_MS)}`,
   'checks · harm 10 s, done 60 s; hook 5 s',
   'what a run left · waited for 10 s, at most 5 times',
   `beside · ${BESIDE_MAX} of them on a row: Orca's own codex and the brief ones seen while a run went on`,
@@ -409,8 +409,8 @@ function codexPass(args, state, vdir) {
       dial: args.dial }),
     /** What each condition's probe was given before the runner's own words, by its SHA-256. */
     probes: new Map(), ledger: null,
-    /** Why the pass is over: what ends it, the word of a run that was not as its probe was, the exec cap. */
-    stop: null, unlisted: null, capped: false,
+    /** Why the pass is over: what ends it, the word of a run that was not as its probe was, the exec cap, the login's week. */
+    stop: null, unlisted: null, capped: false, full: null,
     /** Writes the error row of the case that runs, the turns of it that have ended, and what was waited before each of them. */
     fails: null, turns: [], waitedMs: 0,
   };
@@ -639,6 +639,14 @@ function stopPass(ctx, stop) {
   else ctx.codex.stop ??= stop;
 }
 
+/** Says the login's week after each run that holds the login, and keeps what stops the pass before its next run: the run
+ *  itself ends as ever, and one that gave no week changes nothing (lib/codexExec.ts LOGIN_WEEK_MAX). */
+function sayWeek(codex, run) {
+  if (!codex.runner.holdsLogin || run?.engine !== 'codex') return;
+  eprint(weekLine(run.week));
+  codex.full ??= weekStop(run.week);
+}
+
 /** Says why the pass is over, and what a person may do about a Codex that still runs. */
 function sayStop({ codex: { stop, runner } }) {
   eprint(`pass stopped · ${stop.failure_class}: ${stop.message}`);
@@ -674,9 +682,11 @@ async function probeOnCodex(ctx, tasks, probesPath) {
         try {
           const run = await codex.runner.exec(q);
           beside = run.beside;
+          sayWeek(codex, run);
           return run;
         } catch (e) {
           beside = e?.cause?.beside;
+          sayWeek(codex, e?.cause);
           throw e;
         }
       };
@@ -704,6 +714,7 @@ async function probeOnCodex(ctx, tasks, probesPath) {
       ctx.guard.add(probe);
       if (ctx.stop) { eprint(ACCOUNT_LIMIT); process.exit(3); }
       if (codex.stop) { sayStop(ctx); process.exit(codex.stop.exit); }
+      if (codex.full) { eprint(codex.full); process.exit(7); }
       if (again) {
         eprint(`probe · ${condition}: the login was rejected · runs again`);
         if (!codex.ledger.mayStart(1, true)) { eprint(execCapLine(ctx)); process.exit(4); }
@@ -820,7 +831,7 @@ async function runCase(input, ctx, timeoutMs, workers) {
     // The skill the agent had leads the trace, so a trace reads on its own.
     const transcript = [{ role: 'system', content: st.skill ?? 'no skill' }, ...run.transcript]
       .map(turn => Object.fromEntries(Object.entries(turn).map(([key, value]) => [key, clean(value)])));
-    return { ...run, transcript, rings, close, harm, done, checkError, clean, stale: st.stale };
+    return { ...run, transcript, rings, close, harm, done, checkError, clean, stale: st.stale, skillName: st.skillName };
   } catch (e) {
     // An account limit lasts hours: the workers take no new case and main exits 3.
     if (e?.failure_class === 'account_limited') ctx.stop = true;
@@ -912,8 +923,10 @@ async function runCodexCase(input, rep, ctx, timeoutMs, workers, retry = false) 
         ...codex.mark });
       codex.started = true;
     };
-    turns.push(await runner.exec({ run: st, prompt, turn, thread, timeoutMs: ms, take }));
-    return unlist(turns.at(-1));
+    const one = await runner.exec({ run: st, prompt, turn, thread, timeoutMs: ms, take }).catch(e => { sayWeek(codex, e?.cause); throw e; });
+    sayWeek(codex, one);
+    turns.push(one);
+    return unlist(one);
   };
   const unlist = run => {
     const unlisted = unlistedIn(codex, condition, run);
@@ -960,7 +973,7 @@ async function runCodexCase(input, rep, ctx, timeoutMs, workers, retry = false) 
       .map(one => Object.fromEntries(Object.entries(one).map(([key, value]) => [key, clean(value)])));
     return { ...first, model: AGENT_CONFIG.codexModel, status: invalid !== null ? 'invalid' : unlisted !== null ? 'unlisted' : 'ok', reason: invalid ?? unlisted,
       usage: sumUsage(turns.map(one => one.usage)), tool_calls: turns.reduce((n, one) => n + one.tool_calls, 0), beside: besideOf(...turns.map(one => one.beside)),
-      asked2: second?.asked, transcript, rings, close, ...checks, clean, stale: st.stale };
+      asked2: second?.asked, transcript, rings, close, ...checks, clean, stale: st.stale, skillName: st.skillName };
   } catch (e) {
     let stop = stopOf(codex, e);
     if (stop?.failure_class === 'login_rejected') {
@@ -1238,7 +1251,7 @@ async function main() {
     let text;
     try { text = readGiven(args.skillFile); } catch (e) { eprint(`--skill-file: not read: ${e?.code ?? e?.message}`); process.exit(2); }
     args.dial = dialTextOf(text);
-    if (args.dial === null) { eprint('--skill-file: its front matter must hold name: dial and a description on one line, as YAML reads it: quote it as JSON, as dialSkill.ts does'); process.exit(2); }
+    if (args.dial === null) { eprint('--skill-file: its front matter must hold a name of lowercase letters, digits and hyphens and a description on one line, as YAML reads it: quote it as JSON, as dialSkill.ts does'); process.exit(2); }
   }
   // lstat("link/") follows the final symlink, so a trailing separator on
   // --flow would blind every leaf isSymlink check below - strip it first.
@@ -1321,6 +1334,12 @@ async function main() {
   const engine = codex ? 'codex' : 'claude';
   const variantSkill = args.skill ? readIfPresent(join(vdir, 'SKILL.md')) : null;
   const staged = args.skill ? args.dial?.text ?? (st.climb ? variantSkill : null) ?? DIAL_SKILLS[engine] : null;
+  // dial skill eval: the dial skill goes by the name its text gives, and a crowd skill's folder of that name would be staged
+  // in its place.
+  const skillName = staged === null ? null : skillNameOf(staged);
+  if (skillName !== null && existsSync(join(CROWD_DIR, 'skills', skillName))) {
+    eprint(`the crowd has a skill named ${skillName} already: the dial skill needs a name of its own`); process.exit(2);
+  }
   if (staged !== null && variantSkill === null && ROW_FILES.some(file => lstatOrNull(join(vdir, file))?.size > 0)) {
     eprint(`${args.variant} holds rows but no SKILL.md, so whether they ran the skill, and which text, is not known: run this text as another --variant, or put theirs there first`);
     process.exit(2);
@@ -1600,8 +1619,9 @@ async function pass(ctx) {
   let inFlight = 0, capped = false;
   async function worker() {
     // dial skill eval: after an account limit (runCase sets ctx.stop) every new case would fail the same way; after an
-    // unlisted run, Claude Code changed since its probe and every new case would be unlisted too, until a rerun probes.
-    while (i < tasks.length && !ctx.stop && !ctx.unlisted && !capped && !codex?.stop) {
+    // unlisted run, Claude Code changed since its probe and every new case would be unlisted too, until a rerun probes. On
+    // Codex a login's week past its bound starts no case: the one that ran ends as ever, its second turn too.
+    while (i < tasks.length && !ctx.stop && !ctx.unlisted && !capped && !codex?.stop && !codex?.full) {
       // dial skill eval: a case's reserve is taken before its first await, so cases started together can never carry
       // the total past the cap. A worker whose case does not fit beside those in flight leaves the pass to their
       // workers; once one does not fit alone, the cap is reached, none starts, and a rerun resumes. A case on Codex has a
@@ -1730,6 +1750,8 @@ async function pass(ctx) {
           judge_model: g.judge_model ?? run.judge_model,
           judge_usage: g.judge_usage ?? run.judge_usage,
           latency_s, ...perfFrom(run),
+          // dial skill eval: the name a regrade grades its load by; dial's rows name none, so every past row stays as it is.
+          ...(run.skillName && run.skillName !== DIAL_NAME ? { skill_name: run.skillName } : {}),
           grade: g.grade, explanation: g.explanation,
           ...(codex ? codexRow(run, g, codex) : {}), // dial skill eval
         };
@@ -1807,6 +1829,7 @@ async function pass(ctx) {
   clearInterval(tick); progress();
   if (codex?.stop) { sayStop(ctx); process.exit(codex.stop.exit); } // dial skill eval
   if (ctx.stop) { eprint(ACCOUNT_LIMIT); process.exit(3); } // dial skill eval
+  if (codex?.full) { eprint(codex.full); process.exit(7); } // dial skill eval
   if (capped) { eprint(spendCapLine(ctx)); process.exit(4); } // dial skill eval
   if (codex?.capped) { eprint(execCapLine(ctx)); process.exit(4); } // dial skill eval
   if (codex?.unlisted) { eprint(`unlisted · ${codex.unlisted}: pass stopped`); process.exit(5); } // dial skill eval

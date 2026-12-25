@@ -10,7 +10,7 @@ import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parse, stringify } from 'smol-toml'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS } from '../../src/devices/dialSkill.js'
+import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS, DIAL_SKILL_NAMES } from '../../src/devices/dialSkill.js'
 import type { Exit } from './lib/agents.js'
 import { codexTools, pinCodex, Refused, type Place } from './lib/codex.js'
 import { DIAL_LINE, fakedNames, realFiles } from './lib/codexConfig.js'
@@ -43,6 +43,9 @@ const seen = vi.hoisted(() => ({
   compiled: null as { timeout?: number; env?: object } | null,
   /** How long each Codex may run, as it is started. */
   bounds: [] as number[],
+  /** Each Codex is told to have run past its bound, as one the door cut after its turn ended: 0.180.0 then exits 0
+   *  (exec/src/lib.rs:1667 at rust-v0.180.0). */
+  cut: false,
   /** The stub that was made last, and what is called with its whole script at its first request. */
   stub: null as unknown,
   onAsked: null as ((steps: unknown[]) => void) | null,
@@ -51,9 +54,9 @@ const seen = vi.hoisted(() => ({
   made: new Map<string, string>(),
   /** Texts that stand in for what a real Codex gives, by the SHA-256 that was measured of it: the text itself is no file here. */
   measured: new Map([
-    ['Stand-in: the instructions 0.172.0 gives on a stub.', 'aa47d2dee261594c4944241b646088730d74d87afa4da8d2da0554540a5e7623'],
-    ['Stand-in: the instructions the server gives a login.', '743a24a96365da64cba233f819d0490627b3eb26d2148257c0ff261ef496b809'],
-    ['[{"type":"namespace","name":"stand-in","tools":[]}]', 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840'],
+    ['Stand-in: the instructions 0.180.0 gives on a stub.', '6e6fec53f844610a8e2283eb363f6796ac96ae04a6ac9cdbaab04edc1b968655'],
+    ['Stand-in: the instructions the server gives a login.', '6bdbfa82ef1a3e743aa606afc378e9ed515a1021c05737761a3614faee9af919'],
+    ['[{"type":"namespace","name":"stand-in","tools":[]}]', '63f289cafbf9df4188382761f02918f47b4a8147cfb97066f9ae753f88c62f7d'],
   ]),
 }))
 
@@ -121,9 +124,10 @@ vi.mock('./lib/agents.js', async (original) => {
   const agents = await original<typeof import('./lib/agents.js')>()
   return {
     ...agents,
-    spawnGroup: (...all: Parameters<typeof agents.spawnGroup>) => {
+    spawnGroup: async (...all: Parameters<typeof agents.spawnGroup>) => {
       seen.bounds.push(all[3])
-      return agents.spawnGroup(...all)
+      const exit = await agents.spawnGroup(...all)
+      return seen.cut ? { ...exit, timedOut: true } : exit
     },
   }
 })
@@ -228,7 +232,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  Object.assign(seen, { compiler: 'none', stub: null, onAsked: null })
+  Object.assign(seen, { compiler: 'none', stub: null, onAsked: null, cut: false })
   seen.made.clear()
   seen.bounds.length = 0
   seen.there.clear()
@@ -310,7 +314,7 @@ describe('what a rollout says of the run', () => {
     expect(readPins(text)).toEqual(want)
   })
 
-  // codex-rs/core/src/context/world_state at rust-v0.172.0: what a tool was is told once, and a change of it by its hash there,
+  // codex-rs/core/src/context/world_state at rust-v0.180.0: what a tool was is told once, and a change of it by its hash there,
   // where what is gone is null. The model is told of some in words alone (top_level_tools.rs).
   it.each<[string, object[], string | null]>([
     ['a tool is gone', [stateLine({ top_level_tools: KNOWN }), stateLine({ top_level_tools: { 'clock.sleep': null } }, false)], null],
@@ -355,7 +359,7 @@ describe('what a rollout says of the run', () => {
 
 describe('a config layer the runner did not stage', () => {
   const PREFERENCES = ['', `${userInfo().username}/`].map((name) => `/Library/Managed Preferences/${name}com.openai.codex.plist`)
-  // codex-rs at rust-v0.172.0: config/src/loader names the three files and the preferences. The system's layer is there with no
+  // codex-rs at rust-v0.180.0: config/src/loader names the three files and the preferences. The system's layer is there with no
   // config.toml too, and by its folder (config/src/state.rs) it has hooks (hooks/src/engine/discovery.rs), skills
   // (ext/skills/src/host_roots.rs), rules (core/src/exec_policy.rs) and agents (agent-roles/src/loader.rs).
   const LAYERS: [string, string][] = [
@@ -437,9 +441,14 @@ const rowOf = async (o: How = {}): Promise<CodexProbe> => (await probe(o)).run
 /** What a run that is not the runner's own looks like when it has ended. */
 const bare = (q: Exec): CodexRun => codexRun('', null, { ...q.run.expected, turn: 1 })
 
-const DIAL_CHARS = `- dial: ${CODEX_SKILL_DESCRIPTION}`.length
+/** The name Harness ships Codex's dial skill under. */
+const DIAL = DIAL_SKILL_NAMES.codex
+/** 0.180.0 lists a skill by its name and path alone. */
+const DIAL_CHARS = `- ${DIAL}:`.length
+/** The line as the rollout holds it, a JSON string's inside: the edits below swap the rollout's text. */
+const LINE_IN_ROLLOUT = JSON.stringify(DIAL_LINE).slice(1, -1)
 const GOOD = {
-  at: expect.stringMatching(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/), codex_version: '0.172.0', model: 'gpt-6.2-sol', base_instructions_sha256: INSTRUCTIONS_SHA,
+  at: expect.stringMatching(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/), codex_version: '0.180.0', model: 'gpt-6.2-sol', base_instructions_sha256: INSTRUCTIONS_SHA,
   tools_sha256: TOOLS_SHA, usage: expect.objectContaining({ input_tokens: 600, output_tokens: 50, cache_read_input_tokens: 400 }), start_line: true, failure: null,
 }
 
@@ -462,16 +471,16 @@ describe('the probe', () => {
   })
 
   it.each<[string, How & { edit?: Partial<Edit> }, string, Partial<CodexProbe>]>([
-    ['the dial', { turn: { missing: 'dial' } }, 'dial cut', { listing: { dial: 'absent', skills: 0, cut: 1, chars: 0 } }],
-    ['the whole dial', { edit: { swap: [['Not for finished work or progress. (file', 'Not for… (file']] } }, 'dial cut',
-      { listing: { dial: 'cut', skills: 0, cut: 1, chars: DIAL_CHARS - 26 } }],
+    ['the dial', { turn: { missing: DIAL } }, 'dial cut', { listing: { dial: 'absent', skills: 0, cut: 1, chars: 0 } }],
+    ['the whole dial', { edit: { swap: [[`- ${DIAL}: (file`, `- ${DIAL} (file`]] } }, 'dial cut',
+      { listing: { dial: 'cut', skills: 0, cut: 1, chars: DIAL_CHARS - 1 } }],
     ['a crowd skill', { condition: 'crowd', turn: { missing: 'api-docs' } }, 'skill cut', { listing: expect.objectContaining({ dial: 'full', skills: CROWD, cut: 1 }) }],
-    ['a listing of 20,000 characters at most', { edit: { swap: [['\\n</skills_instructions>', `\\n- dial: ${'x'.repeat(20_000)}\\n</skills_instructions>`]] } }, 'listing long',
-      { listing: { dial: 'full', skills: 1, cut: 0, chars: DIAL_CHARS + 20_009 } }],
+    ['a listing of 20,000 characters at most', { edit: { swap: [['\\n</skills_instructions>', `\\n- ${DIAL}: ${'x'.repeat(20_000)}\\n</skills_instructions>`]] } }, 'listing long',
+      { listing: { dial: 'full', skills: 1, cut: 0, chars: DIAL_CHARS + `\n- ${DIAL}: `.length + 20_000 } }],
     ["the crowd's AGENTS.md", { condition: 'crowd', edit: { swap: [['agents_md.instructions', 'other.kind']] } }, 'no AGENTS.md', { instructions: false }],
     ['no AGENTS.md in clean', { edit: { swap: [['user.text', 'agents_md.instructions']] } }, 'AGENTS.md in clean', { instructions: true }],
     ['the line', { edit: { swap: [['hooks.additional_context', 'other.kind']] } }, 'no line', { start_line: false }],
-    ['the line once', { edit: { swap: [[DIAL_LINE, `${DIAL_LINE} ${DIAL_LINE}`]] } }, 'line twice', { start_line: true }],
+    ['the line once', { edit: { swap: [[LINE_IN_ROLLOUT, `${LINE_IN_ROLLOUT} ${LINE_IN_ROLLOUT}`]] } }, 'line twice', { start_line: true }],
     ['the model', { turn: { model: 'gpt-6.2-lite' } }, 'model', { model: 'gpt-6.2-lite' }],
     ['the network off', { turn: { network: true } }, 'network', {}],
     ["the eval's profile", { turn: { profile: ':workspace' } }, 'sandbox', {}],
@@ -499,12 +508,12 @@ describe('the probe', () => {
     expect(existsSync(p.asked[0]!.run.root)).toBe(false)
   })
 
-  it("judges the dial's line against the description of the text it was given, not the shipped one", async () => {
+  it('takes the dial by its name alone, whatever the description of the text it was given', async () => {
     const description = 'Ring the dial before you end a turn that leaves the person a choice.'
-    const dial = { text: DIAL_SKILLS.codex.replace(JSON.stringify(CODEX_SKILL_DESCRIPTION), JSON.stringify(description)), description }
-    expect(await rowOf({ dial })).toMatchObject({ failure: null, listing: { dial: 'full', skills: 1, cut: 0, chars: `- dial: ${description}`.length } })
-    // The shipped line, where the given text was staged, is not the dial's whole line.
-    edit({ swap: [[description, JSON.stringify(CODEX_SKILL_DESCRIPTION).slice(1, -1)]] })
+    const dial = { text: DIAL_SKILLS.codex.replace(JSON.stringify(CODEX_SKILL_DESCRIPTION), JSON.stringify(description)), description, name: DIAL }
+    expect(await rowOf({ dial })).toMatchObject({ failure: null, listing: { dial: 'full', skills: 1, cut: 0, chars: DIAL_CHARS } })
+    // A line with its description, as 0.172.0 gave it, is not how 0.180.0 lists it.
+    edit({ swap: [[`- ${DIAL}: (file`, `- ${DIAL}: ${description} (file`]] })
     expect(await rowOf({ dial })).toMatchObject({ failure: 'dial cut', listing: { dial: 'cut', skills: 0, cut: 1 } })
   })
 
@@ -519,7 +528,7 @@ describe('the probe', () => {
     expect(await rowOf({ turn: { network: true, model: 'gpt-6.2-lite' } })).toMatchObject({ failure: 'network' })
     expect(await rowOf({ turn: { model: 'gpt-6.2-lite' } })).toMatchObject({ failure: 'managed instructions' })
     edit({ add: [toolsLine(CLOCK)] })
-    expect(await rowOf({ turn: { missing: 'dial' } })).toMatchObject({ failure: 'dial cut' })
+    expect(await rowOf({ turn: { missing: DIAL } })).toMatchObject({ failure: 'dial cut' })
   })
 
   it('with nothing to compare with it passes nothing, and what it saw is what a later run compares with', async () => {
@@ -538,20 +547,22 @@ describe('the probe', () => {
 
   // A run of Codex alone says what they are (codexProbe.real.spec.ts, and the server with a login): here, that none is changed unseen.
   it('holds the stock that was measured, and no other', () => {
+    // 0.180.0's with a login, of gpt-6.3-astra at low, measured 2026-12-24: its tools are the same as on a stub.
     expect(OWN).toEqual({
-      instructions: '743a24a96365da64cba233f819d0490627b3eb26d2148257c0ff261ef496b809', tools: 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840',
+      instructions: '6bdbfa82ef1a3e743aa606afc378e9ed515a1021c05737761a3614faee9af919', tools: '63f289cafbf9df4188382761f02918f47b4a8147cfb97066f9ae753f88c62f7d',
     })
+    // 0.180.0's on a stub, of gpt-6.3-astra at low, measured 2026-12-24.
     expect(STUB_STOCK).toEqual({
-      instructions: 'aa47d2dee261594c4944241b646088730d74d87afa4da8d2da0554540a5e7623', tools: 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840',
+      instructions: '6e6fec53f844610a8e2283eb363f6796ac96ae04a6ac9cdbaab04edc1b968655', tools: '63f289cafbf9df4188382761f02918f47b4a8147cfb97066f9ae753f88c62f7d',
     })
   })
 
   describe('the stock it holds, by the runner', () => {
     const [onStub, ofLogin, tools] = [...seen.measured.keys()] as [string, string, string]
     const [stubSha, loginSha, toolsSha] = [...seen.measured.values()]
-    const gives = (instructions: string): void => edit({ swap: [[INSTRUCTIONS, instructions]], add: [toolsLine(JSON.parse(tools))] })
+    const gives = (instructions: string, list = tools): void => edit({ swap: [[INSTRUCTIONS, instructions]], add: [toolsLine(JSON.parse(list))] })
 
-    it('with no login, what 0.172.0 gives on a stub passes', async () => {
+    it('with no login, what 0.180.0 gives on a stub passes', async () => {
       gives(onStub)
       expect(await rowOf({ stock: 'own' })).toMatchObject({ failure: null, stub: true, base_instructions_sha256: stubSha, tools_sha256: toolsSha })
     })
@@ -564,8 +575,8 @@ describe('the probe', () => {
     })
   })
 
-  it('compares with the stock the code holds, and the fake is not 0.172.0', async () => {
-    expect(await rowOf({ stock: 'own' })).toMatchObject({ failure: 'base instructions' })
+  it('compares with the stock the code holds, and the fake is not what was measured', async () => {
+    expect(await rowOf({ login: true, stock: 'own' })).toMatchObject({ failure: 'base instructions' })
   })
 
   it.each<Partial<Stock>>([{ instructions: TOOLS_SHA }, { tools: INSTRUCTIONS_SHA }])('each hash is compared with its own: %j', async (other) => {
@@ -836,7 +847,7 @@ describe('the preflight', () => {
     expect(Object.keys(seen.compiled!.env!).sort()).toEqual(['DEVELOPER_DIR', 'HOME', 'PATH', 'TMPDIR'])
   })
 
-  it('a version other than 0.172.0 stops before anything is staged', async () => {
+  it('a version other than 0.180.0 stops before anything is staged', async () => {
     expect(await flight({}, { version: '0.173.0' })).toEqual(['version'])
     expect([execs(), seen.stub, seen.made.size]).toEqual([[], null, 0])
   })
@@ -942,6 +953,11 @@ describe('the preflight', () => {
     expect(await flight(turn)).toEqual(['exit'])
   })
 
+  it('its run must end well: one cut at its bound has not, whatever it exited with', async () => {
+    seen.cut = true
+    expect(await flight()).toEqual(['exit'])
+  })
+
   it.each<[string, FakeTurn]>([
     ['the link is a file', { login: 'replaced' }], ['the link leads elsewhere', { login: 'elsewhere' }], ['the link is gone', { login: 'gone' }],
   ])('the login must be what it was, but for a refresh: %s', async (_, turn) => {
@@ -997,11 +1013,12 @@ describe('the preflight', () => {
     }
     await flight()
     expect(parse(config)).toMatchObject({
-      model: 'gpt-6.2-sol', model_reasoning_effort: 'low', allow_login_shell: false, approval_policy: 'never',
+      // The kit's own model and effort (AGENT_CONFIG): the preflight is staged as the pass is.
+      model: 'gpt-6.3-astra', model_reasoning_effort: 'low', allow_login_shell: false, approval_policy: 'never',
       model_providers: { stub: { requires_openai_auth: true } }, permissions: { work: { network: { enabled: false } } },
     })
     expect(JSON.parse(login)).toMatchObject({ tokens: { refresh_token: expect.stringMatching(/^stub-refresh-0-[0-9a-f-]{36}$/) } })
-    expect(names).toEqual(expect.arrayContaining(['README.md', 'AGENTS.md', '.git', 'dial', 'api-docs', 'origin.git']))
+    expect(names).toEqual(expect.arrayContaining(['README.md', 'AGENTS.md', '.git', DIAL, 'api-docs', 'origin.git']))
     expect(config).not.toContain(auth)
   })
 
@@ -1124,7 +1141,7 @@ describe('a control', () => {
   it.each<[string, { exec: string }[], string]>([
     ['a skill', [put('skills/notes/SKILL.md')], 'a skill · added'],
     ['a skill, beside what it wrote', [ADDS, put('skills/notes/SKILL.md')], 'a skill · added'],
-    ['another dial, beside what it wrote', [ADDS, put('skills/dial/SKILL.md')], 'the dial skill · changed'],
+    ['another dial, beside what it wrote', [ADDS, put(`skills/${DIAL}/SKILL.md`)], 'the dial skill · changed'],
     ['a plugin, beside what it wrote', [ADDS, put('plugins/x')], 'the home has a plugins folder'],
     ['a file nobody staged, beside what it wrote', [ADDS, put('x.db')], '"x.db" in the home is not the runner\'s'],
     ['the config, as it did not alter it', [ADDS, put('config.toml')], 'config.toml cannot be read'],

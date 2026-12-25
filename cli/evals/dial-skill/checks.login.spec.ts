@@ -335,7 +335,7 @@ function serve() {
     }
   })
 }
-if (what === '--version') console.log('codex-cli 0.172.0')
+if (what === '--version') console.log('codex-cli 0.180.0')
 else if (how.stays && what === 'exec') {
   console.log('up')
   const orphaned = async () => { while (process.ppid !== 1) await new Promise((done) => setImmediate(done)) }

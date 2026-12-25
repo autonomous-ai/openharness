@@ -41,7 +41,7 @@ import { harnessPath } from '../config/harnessHome.js'
 import { helpAsked } from '../lib/helpAsked.js'
 import { claudeDisable, claudeEnable, claudeHomeDisable, claudeHomeEnable, claudeStatus, type ClaudeFailure, type ClaudePluginFiles, type ClaudeRun } from '../devices/claudePlugin.js'
 import { codexMarketplace, codexPluginState, codexRemove, codexSetUp, type CodexFailure } from '../devices/codexPlugin.js'
-import { claudePluginState, claudePluginTurnedOff, ownDirectory, removeSkill, skillsFolderOf, writeSkill } from '../devices/dialSkill.js'
+import { DIAL_SKILL_NAMES, claudePluginState, claudePluginTurnedOff, ownDirectory, removeSkill, skillsFolderOf, writeSkill } from '../devices/dialSkill.js'
 import { listable, MAX_HOMES, readPluginHomes, readRemoved, readSetup, readWritten, writeOrcaConnected, writePluginHomes, writeRemoved, type DialEngine } from '../devices/dialSkillFiles.js'
 import { askDevices, tellDevices } from '../devices/listenerClient.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
@@ -200,7 +200,7 @@ export async function runDeviceCommand(argv: string[], deps: DeviceDeps): Promis
       return runAsked({ stdin: deps.stdin, post })
     }
     case 'start':
-      return runStart({ stdin: deps.stdin, engine: 'claude', dataDir: deps.dataDir, acts: () => claudeSkillOn(deps.dataDir), out: deps.out })
+      return runStart({ stdin: deps.stdin, engine: 'claude', dataDir: deps.dataDir, home: claudeHome(), acts: () => claudeSkillOn(deps.dataDir), out: deps.out })
     case 'stop':
       return runStop({
         stdin: deps.stdin, dataDir: deps.dataDir, engine: 'claude', out: deps.out, ask: nudge(deps), now: Date.now,
@@ -266,7 +266,7 @@ async function codexCommand(verb: string, json: boolean, deps: DeviceDeps): Prom
       return runCodexAsked({ stdin: deps.stdin, post, codexHome: deps.codexHome })
     }
     case 'start':
-      return runStart({ stdin: deps.stdin, engine: 'codex', dataDir: deps.dataDir, out: deps.out, acts: () => codexSkillOn(deps) })
+      return runStart({ stdin: deps.stdin, engine: 'codex', dataDir: deps.dataDir, home: deps.codexHome, out: deps.out, acts: () => codexSkillOn(deps) })
     case 'stop':
       return runStop({
         stdin: deps.stdin, dataDir: deps.dataDir, engine: 'codex', out: deps.out, ask: nudge(deps),
@@ -629,8 +629,9 @@ function turnOn(engine: DialEngine, home: string, deps: DeviceDeps): number {
     ? new Set([skillsFolderOf(claudeHome(), false), ...readWritten(deps.dataDir).claude, ...setup.homes.claude])
     : new Set()
   const textOf = (folder: string): DialEngine => claude.has(folder) ? 'claude' : engine
-  const result = recorded ? writeSkill(skills, textOf(skills)) : 'failed'
-  if (result === 'theirs') deps.err(`${ENGINE_NAMES[engine]} already has a skill named dial that Harness did not write; it stays.`)
+  const text = recorded ? textOf(skills) : engine
+  const result = recorded ? writeSkill(skills, text) : 'failed'
+  if (result === 'theirs') deps.err(`${ENGINE_NAMES[engine]} already has a skill named ${DIAL_SKILL_NAMES[text]} that Harness did not write; it stays.`)
   let failed = result === 'failed'
   for (const folder of setup.homes[engine]) {
     const there = ownDirectory(folder)

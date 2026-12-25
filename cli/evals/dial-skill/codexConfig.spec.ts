@@ -10,6 +10,7 @@ import {
   configText, deniedPaths, DIAL_LINE, fakedNames, FEATURES_OFF, hooksText, PROFILE, realFiles, sealedText,
   serverSeatbelt, START_ANSWER, systemFolders, timezone, words, type RunShape,
 } from './lib/codexConfig.js'
+import { DIAL_SKILL_NAMES } from '../../src/devices/dialSkill.js'
 import { foreignFault, homeFiles } from './lib/codexForeign.js'
 import { link, linkSessions, makeHome, openHome } from './lib/codexHome.js'
 import { GIT_CONFIG, RECORD_FOLDER, RUN_FOLDER } from './lib/stage.js'
@@ -91,6 +92,7 @@ const CONFIG = {
   features: {
     apps: false, plugins: false, remote_plugin: false, daemon_auto_start: false, browser_use: false, browser_use_external: false, computer_use: false,
     image_generation: false, in_app_browser: false, shell_snapshot: false, skill_mcp_dependency_install: false, tool_suggest: false, secret_auth_storage: false,
+    statsig_gates: false,
   },
   shell_environment_policy: { inherit: 'all', exclude: ['*PROXY*', '*proxy*', 'CODEX_REFRESH_TOKEN_URL_OVERRIDE', 'GIT_DIR', 'GIT_WORK_TREE'] },
   permissions: {
@@ -194,14 +196,14 @@ describe('the config', () => {
   })
 })
 
-// Codex 0.172.0's source at rust-v0.172.0, its folder codex-rs.
+// Codex 0.180.0's source at rust-v0.180.0, its folder codex-rs.
 /** Every key of its config that chooses where a credential is kept, the line that has it, and what it is pinned to: undefined
  *  for the one that lies in the settings of what is off, and would put it on. */
 const STORES: [key: string, source: string, pin: unknown][] = [
   ['cli_auth_credentials_store', 'config/src/config_toml.rs:304', 'file'],
-  ['mcp_oauth_credentials_store', 'config/src/config_toml.rs:322', 'file'],
-  ['features.secret_auth_storage', 'features/src/lib.rs:1245', false],
-  ['model_providers.*.gateway_oauth.credentials_store', 'model-provider-info/src/gateway_oauth.rs:62', undefined],
+  ['mcp_oauth_credentials_store', 'config/src/config_toml.rs:323', 'file'],
+  ['features.secret_auth_storage', 'features/src/lib.rs:1384', false],
+  ['model_providers.*.gateway_oauth.credentials_store', 'model-provider-info/src/gateway_oauth.rs:66', undefined],
 ]
 
 describe('the stores of credentials', () => {
@@ -384,7 +386,8 @@ describe('what is denied', () => {
 const sealed = (seatbelt: string, ...args: string[]) => spawnSync('/usr/bin/sandbox-exec', ['-p', seatbelt, ...args], { encoding: 'utf8' })
 const OPEN = '(version 1)(allow default)'
 
-/** What a profile lets be read, as 0.172 writes it for macOS: every folder it opens, less what it denies in that one. */
+/** What a profile lets be read, as 0.180 writes it for macOS where no path is a link: every folder it opens, less what it denies in
+ *  that one. */
 function readsOf(filesystem: Filesystem): string {
   const paths = (...access: string[]): string[] => Object.keys(filesystem).filter((path) => isAbsolute(path) && access.includes(filesystem[path]!))
   const opened = ['/', ...paths('read', 'write')].map((root) => {
@@ -593,7 +596,7 @@ describe('the session-start line', () => {
   it("holds Codex's line of deviceClaude/start.ts", () => {
     const start = readFileSync(join(import.meta.dirname, '..', '..', 'src', 'deviceClaude', 'start.ts'), 'utf8')
     const shipped = /export const CODEX_START_LINE = '([^'\\]+)'/.exec(start)?.[1]
-    expect(shipped).toMatch(/dial skill/)
+    expect(shipped).toContain(DIAL_SKILL_NAMES.codex)
     expect(DIAL_LINE).toBe(shipped)
   })
 

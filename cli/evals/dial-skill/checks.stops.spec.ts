@@ -214,8 +214,8 @@ async function turn() {
     input.push({ type: item.type + '_output', call_id: item.call_id, output: await answered(item) })
   }
 }
-if (process.argv[2] === '--version') console.log('codex-cli 0.172.0')
-// One that loses its server waits for it without end (unbounded_connection_retries in codex-rs/features/src/lib.rs at rust-v0.172.0).
+if (process.argv[2] === '--version') console.log('codex-cli 0.180.0')
+// One that loses its server waits for it without end (unbounded_connection_retries in codex-rs/features/src/lib.rs at rust-v0.180.0).
 else turn().then(() => process.argv[2] !== 'exec' ? process.exit(0) : how.stays ? forever() : process.exit(how.exit ?? 0), forever)
 `
 

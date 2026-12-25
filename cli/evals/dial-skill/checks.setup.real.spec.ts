@@ -1,4 +1,4 @@
-/** The product's real dial setup with the real Codex 0.172, on a stub: what checks/setup.ts claims, each with a control
+/** The product's real dial setup with the real Codex 0.180, on a stub: what checks/setup.ts claims, each with a control
  *  that fired. It needs the CLI as it is now, built (npm run build). Run by hand (vitest.real.config.ts). */
 import { mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'

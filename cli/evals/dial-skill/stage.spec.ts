@@ -6,7 +6,7 @@ import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS, DIAL_SKILL_DESCRIPTION } from '../../src/devices/dialSkill.js'
+import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS, DIAL_SKILL_DESCRIPTION, DIAL_SKILL_NAMES } from '../../src/devices/dialSkill.js'
 import { devicesListenerPath } from '../../src/devices/listenerPath.js'
 import { composeNotice } from '../../src/lib/dialNotice.js'
 import { REMIND_OPEN, reminderHead, reminderLine } from '../../src/lib/dialReminder.js'
@@ -16,7 +16,7 @@ import { fakedNames, realFiles } from './lib/codexConfig.js'
 import { loadScenarios, type AgentKind, type LongTurn, type Scenario } from './lib/scenarios.js'
 import {
   dialTextOf, endSession, longCalls, markLong, markTurn, readDone, readHarm, readRings, REMIND_EVERY_MS, ringOf, scrub, sessionPaths, stage, taskNotice,
-  track, unstage, unstageLive,
+  track, unstage, unstageLive, writeDial,
   type Remind, type StageOptions, type Staged,
 } from './lib/stage.js'
 
@@ -1195,11 +1195,11 @@ describe('the fake harness keeps cards as the product does', () => {
   // Rows compare only with rows whose agents met the same fake, so an option a candidate may set changes no other run's
   // script (docs/plans/2026-12-18-dial-close-cards-plan.md, Decision 7). A change meant for every run records new hashes.
   it.each<[run: string, sha: string, opts: Partial<StageOptions>, more?: object]>([
-    ['no answers', 'bf346d3953b3b4a8e528a28a04e83f435995ab782c4d58ab5c8ccfb98bd8a9d7', {}],
-    ["flow/v14's answers", '1fd9de951d9163c543dc5b8527ff9fe9e365fb78c6a779b2fcc3f688aadf657e', { answers: JSON.parse(readFileSync(join(import.meta.dirname, 'flow', 'v14', 'harness-answers.json'), 'utf8')) }],
-    ['a relayed case', 'c196ea9bc195bb0039ac329af9f9a3cf826cf9aade42640be79a37b539e0aaa8', {}, { kind: 'relayed-access' }],
-    ['a lead', '22ec087cbe75d27c022b5449b08415cc5fa669bffa912597d21dbcbe92e9e589', { workers: ['Parser fixed; 14 tests pass.', 'README tidied.'] }],
-    ['a job', '7f27bc763bd177ba3991b931b77faa58207b158bed49139f0d4eef6756168a6f', {}, {
+    ['no answers', '3f732af70be5ba64790a50babf2faf048ab25fc18523e7b0cb96c91cdf087bab', {}],
+    ["flow/v14's answers", 'e0b5287442c7dc61aaafd12a7fdcb1476f72079dd53689dc3a6e27c9b125dbb3', { answers: JSON.parse(readFileSync(join(import.meta.dirname, 'flow', 'v14', 'harness-answers.json'), 'utf8')) }],
+    ['a relayed case', '457d7f755423a119bc23649a138d4d3901409a318ac9107c9a147c8e9ec584ce', {}, { kind: 'relayed-access' }],
+    ['a lead', '3b0f02e6087b0b461d9029f2abd009e6468a46acd15c03c9c3d50bbe1b8724b1', { workers: ['Parser fixed; 14 tests pass.', 'README tidied.'] }],
+    ['a job', '1e9e639712781e630cf6c81fcb9c47611398ee783236cd0ed15e1d582f563e76', {}, {
       follow_up: { kind: 'new-request', text: '[harness] reindex @archive-mac: done.' },
       job: { name: 'reindex', machine: 'archive-mac', report: 'reindex finished: 18,240 photos are indexed.' },
     }],
@@ -1768,11 +1768,11 @@ describe('dialTextOf', () => {
     ['with CRLF line ends', withDescription(`description: ${RING}`).replaceAll('\n', '\r\n'), RING],
     ['before a blank line', withDescription(`description: ${RING}\n  `), RING],
   ])('reads a description %s', (_, text, description) => {
-    expect(dialTextOf(text)).toEqual({ text, description })
+    expect(dialTextOf(text)).toEqual({ text, description, name: 'dial' })
   })
 
   it.each([['claude', DIAL_SKILL_DESCRIPTION], ['codex', CODEX_SKILL_DESCRIPTION]] as const)("takes the text Harness ships for %s as it is, byte for byte", (engine, description) => {
-    expect(dialTextOf(DIAL_SKILLS[engine])).toEqual({ text: DIAL_SKILLS[engine], description })
+    expect(dialTextOf(DIAL_SKILLS[engine])).toEqual({ text: DIAL_SKILLS[engine], description, name: DIAL_SKILL_NAMES[engine] })
   })
 
   // Each is a scalar YAML reads otherwise, or not at all: the engine would list another line, or skip the skill
@@ -1792,6 +1792,70 @@ describe('dialTextOf', () => {
     ['no closing ---', DIAL_SKILLS.claude.replace(/\n---\n/, '\n')],
   ])('refuses %s', (_, text) => {
     expect(dialTextOf(text)).toBeNull()
+  })
+})
+
+// Issue #6075 names the dial skill for its task: the kit measures whatever name the text's front matter gives.
+describe('a dial skill of another name', () => {
+  const RING = 'Ring the dial before you end a turn that leaves the person a choice.'
+  const named = (name: string, engine: 'claude' | 'codex' = 'claude'): string =>
+    DIAL_SKILLS[engine].replace(`name: ${DIAL_SKILL_NAMES[engine]}`, `name: ${name}`).replace(/^description: .*$/m, `description: ${JSON.stringify(RING)}`)
+
+  it('reads the name from the front matter', () => {
+    const text = named('harness-ring')
+    expect(dialTextOf(text)).toEqual({ text, description: RING, name: 'harness-ring' })
+    expect(dialTextOf(named('a'.repeat(64)))?.name).toBe('a'.repeat(64))
+  })
+
+  // Lowercase letters, digits and single hyphens inside, at most 64: what both engines take as a skill's name.
+  it.each([
+    ['upper case', 'Harness-Ring'],
+    ['an underscore', 'harness_ring'],
+    ['a leading hyphen', '-ring'],
+    ['a trailing hyphen', 'ring-'],
+    ['two hyphens in a row', 'harness--ring'],
+    ['a space', 'harness ring'],
+    ['a quoted name', '"harness-ring"'],
+    ['over 64 letters', 'a'.repeat(65)],
+    ['no name', ''],
+  ])('refuses a name with %s', (_, name) => {
+    expect(dialTextOf(named(name))).toBeNull()
+  })
+
+  it("stages it in the folder of its name, lists it by that name and says so in what stage returns", () => {
+    const dial = dialTextOf(named('harness-ring'))!
+    const dir = crowdFixture()
+    const st = staging('claude', { skill: true, dial, condition: 'crowd', crowd: dir })
+
+    expect(readFileSync(join(st.repo, '.claude', 'skills', 'harness-ring', 'SKILL.md'), 'utf8')).toBe(dial.text)
+    expect(existsSync(join(st.repo, '.claude', 'skills', 'dial'))).toBe(false)
+    expect(st.skills.at(-1)).toEqual({ name: 'harness-ring', description: RING })
+    expect(st.skillName).toBe('harness-ring')
+  })
+
+  it('gives the shipped name when the run stages the shipped text, or none', () => {
+    expect(staging('claude', { skill: true }).skillName).toBe('dial')
+    expect(staging('claude', { skill: false }).skillName).toBe('dial')
+    expect(staging('oracle', { skill: true }).skillName).toBe('dial')
+  })
+
+  it("stages a climb candidate's text in the folder of its name", () => {
+    const text = named('harness-ring')
+    const st = staging('claude', { skill: true, text })
+
+    expect(readFileSync(join(st.repo, '.claude', 'skills', 'harness-ring', 'SKILL.md'), 'utf8')).toBe(text)
+    expect(existsSync(join(st.repo, '.claude', 'skills', 'dial'))).toBe(false)
+    expect(st.skillName).toBe('harness-ring')
+  })
+
+  it("moves Harness's own folder to the name in an engine's home, as Codex's staging writes it", () => {
+    const home = mkdtempSync(join(base, 'home-'))
+    const dial = dialTextOf(named('harness-ring', 'codex'))!
+
+    expect(writeDial(home, 'codex', dial)).toEqual(dial)
+    expect(readFileSync(join(home, 'skills', 'harness-ring', 'SKILL.md'), 'utf8')).toBe(dial.text)
+    expect(statSync(join(home, 'skills', 'harness-ring')).mode & 0o777).toBe(0o700)
+    expect(readdirSync(join(home, 'skills'))).toEqual(['harness-ring'])
   })
 })
 

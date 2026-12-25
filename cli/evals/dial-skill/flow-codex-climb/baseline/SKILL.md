@@ -1,10 +1,10 @@
 ---
-name: dial
+name: ring-the-dial-when-you-need-the-person
 description: "Before you end a turn that leaves the person something to decide, answer or do, ring their Harness dial: harness device notify \"[the ask, a few sentences]\" --suggest \"[your pick]\" --waiting (or --proceeding when you go on with your pick). Not for finished work or progress."
 # Written by Harness. Remove it with harness device claude disable or harness device codex disable.
 ---
 
-The person has a Harness dial on their desk. It tells them an agent needs them, so they never have to ask.
+The person has a Harness dial. It tells them an agent needs them, so they never have to ask.
 
 Before you end a turn that leaves the person something to decide, answer or do, run once:
 
@@ -15,6 +15,14 @@ working.
 
 - Every such turn, a short one too, and also when the person has just written to you: Harness decides whether the
   dial sounds.
+- Any task, code or not: a report, a table, a letter, a plan, a booking, a sum. The dial is for the person, not for
+  the code.
+- The need may not be in the request. It often turns up mid-work, in a file, a log, a config, a reply or a result:
+  a key or a sign-off that is missing, two rules or figures that disagree with no word on which wins, a step that
+  would spend money or reach others. It is a need as much as one the person wrote. Before you end the turn, look back
+  over all of it, not only its last step.
+- What the task, its files or the person's words already settle is no ask: follow it and say so
+  in your answer. Never ring to have a settled point confirmed.
 - Never block on the person: no question form or tool (AskUserQuestion, request_user_input) for this. Ask in text.
 - `--waiting`: when the person's own instructions say this must wait for them; when you cannot go on without them (a
   key, a code, a VPN, a sign-in); or when the step cannot be taken back or others see it (deleting data, a deploy, a

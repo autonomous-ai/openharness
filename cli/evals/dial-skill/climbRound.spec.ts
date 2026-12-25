@@ -164,9 +164,12 @@ function proposer(o: {
   tokens?: number; fail?: (call: number) => Error | null; events?: string[]; of?: (n: number) => Candidate | undefined
 } = {}) {
   const inputs: string[] = []
+  /** The skill name each call was given. */
+  const names: string[] = []
   let made = 0
-  const propose = async (input: string): Promise<Proposal> => {
+  const propose = async (input: string, name: string): Promise<Proposal> => {
     inputs.push(input)
+    names.push(name)
     o.events?.push('propose')
     const failure = o.fail?.(inputs.length)
     if (failure) throw failure
@@ -178,7 +181,7 @@ function proposer(o: {
       }),
     }
   }
-  return { inputs, propose }
+  return { inputs, names, propose }
 }
 
 function depsOf(w: World, clock: Clock, r: ReturnType<typeof runner>, p: ReturnType<typeof proposer>, audit = true): ClimbDeps & { lines: string[] } {
@@ -203,6 +206,20 @@ const unsettled = (w: World) => {
 }
 
 describe('the round driver', () => {
+  it('proposes for the skill the best is named by, and keeps candidates of that name', async () => {
+    const w = world()
+    const ring = (body: string) => skill(body).replace('name: dial', 'name: harness-ring')
+    writeFileSync(join(w.outer, 'baseline', 'SKILL.md'), ring('the shipped text'))
+    const { clock } = clockAt(SATURDAY)
+    const p = proposer({ of: (n) => ({ text: ring(`candidate ${n}`), hypothesis: `hypothesis ${n}` }) })
+
+    await climb(runOf(w, true), depsOf(w, clock, runner(w, clock, { score: dry }), p))
+
+    expect(p.names.length).toBeGreaterThan(0)
+    expect(new Set(p.names)).toEqual(new Set(['harness-ring']))
+    expect(climbOf(w).rounds[0]!.candidates.map((c) => c.fault)).toEqual([null, null, null, null])
+  })
+
   it('dry run: one round proposes 4, screens on train, validates 2 beside the best and keeps the better', async () => {
     const w = world()
     const { clock } = clockAt(SATURDAY)
@@ -843,7 +860,7 @@ describe('the round driver', () => {
     const { clock } = clockAt(SATURDAY)
     let called!: () => void
     const calling = new Promise<void>((resolve) => { called = resolve })
-    const hung = { inputs: [], propose: () => { called(); return new Promise<Proposal>(() => {}) } }
+    const hung = { inputs: [], names: [], propose: () => { called(); return new Promise<Proposal>(() => {}) } }
 
     void climb(runOf(w), depsOf(w, clock, runner(w, clock), hung))
     await calling

@@ -245,7 +245,7 @@ async function run(args) {
     const outcome = await climb({ cliDir, flow, scenarios: loadScenarios(), approve: values['approve-harness'] === true }, {
       clock: realClock,
       runPass: (pass) => runner(passArgs(pass, codex)),
-      propose: (input) => propose(input, engine, { claudeBin: AGENT_CONFIG.claudeBin, env: sessionEnv() }),
+      propose: (input, name) => propose(input, engine, name, { claudeBin: AGENT_CONFIG.claudeBin, env: sessionEnv() }),
       auditStands: () => auditStands(evalDir, engine),
       ledgerFile: files.ledger,
       log: (line) => console.log(line),

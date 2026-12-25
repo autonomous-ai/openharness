@@ -1,4 +1,4 @@
-/** The `login` check with the real Codex 0.172, on a stub and logins of nobody's: whole, and once more with the control of (e)
+/** The `login` check with the real Codex 0.180, on a stub and logins of nobody's: whole, and once more with the control of (e)
  *  taken away. Run by hand (vitest.real.config.ts). */
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'

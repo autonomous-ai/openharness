@@ -19,6 +19,7 @@ import { rowFault, scrubFlow, supersedeFlow, type Who } from './flow-rows.js'
 import type { Usage } from './parse.js'
 import { caseId, type Scenario, splitIdOf } from './scenarios.js'
 import { guardCost, JUDGE_RESERVE_USD, RUN_RESERVE_USD } from './spend.js'
+import { skillNameOf } from './stage.js'
 import { writeSummaries } from './summarize.js'
 
 export const ROUND_CAP_USD = { claude: 600, codex: 100 } as const
@@ -59,7 +60,8 @@ export interface ClimbDeps {
   clock: Clock
   /** The runner's exit code, or the signal that ended it. */
   runPass(p: Pass): Promise<number | string>
-  propose(input: string): Promise<Proposal>
+  /** `name` is the skill's, of the best's text. */
+  propose(input: string, name: string): Promise<Proposal>
   auditStands(): boolean
   ledgerFile: string
   log(line: string): void
@@ -234,6 +236,9 @@ async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outco
   const hooks = hooksPath ? join(ctx.run.cliDir, hooksPath) : null
   const staged = (dir: string): Staged => ({ text: readFileSync(join(dir, 'SKILL.md'), 'utf8'), ...(hooks && { stop: stopTextOf(dir, hooks) }) })
   const bestStaged = staged(join(ctx.outer, best))
+  // The name its candidates must keep (candidateFault): a best of no name would have every candidate dropped.
+  const name = skillNameOf(bestStaged.text)
+  if (name === null) throw new Error(`${best}: its SKILL.md gives no skill name`)
   const trainIds = [...ctx.trainIds, ...temptIds(ctx)]
   // Every earlier candidate's fault, so the proposer stops repeating one; this round has none yet.
   const faults = climbOf(ctx).rounds!.flatMap((r) => r.candidates.flatMap(({ fault }) => (fault === null ? [] : [{ round: r.round, fault }])))
@@ -244,7 +249,7 @@ async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outco
   reserve(deps.ledgerFile, { id, who: `climb ${ctx.run.flow}`, claude: 1, codex: 0 })
   let proposal: Proposal
   try {
-    proposal = await deps.propose(input)
+    proposal = await deps.propose(input, name)
   } catch (error) {
     const { failure_class, model, usage } = error as { failure_class?: string; model?: string; usage?: Usage }
     // A call that failed was billed all the same, so the round's cap and the ledger count it. One that says no usage was

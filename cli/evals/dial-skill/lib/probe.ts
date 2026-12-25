@@ -41,9 +41,10 @@ export interface Probe {
   failure: string | null
 }
 
-/** The first initial `skill_listing` attachment of a saved transcript, or null when it holds none. The dial is full when
- *  its line is the description staged, whatever text was staged (run-eval.mjs --skill-file). */
-export function readListing(transcript: string, staged: StagedSkill[]): Listing | null {
+/** The first initial `skill_listing` attachment of a saved transcript, or null when it holds none. The dial is the skill
+ *  of `name` (Staged.skillName), full when its line is the description staged, whatever text was staged (run-eval.mjs
+ *  --skill-file). */
+export function readListing(transcript: string, staged: StagedSkill[], name: string): Listing | null {
   for (const line of transcript.split('\n')) {
     let event: { type?: unknown; attachment?: Record<string, unknown> }
     try {
@@ -55,12 +56,12 @@ export function readListing(transcript: string, staged: StagedSkill[]): Listing 
     const a = event.attachment
     if (event.type !== 'attachment' || a?.type !== 'skill_listing' || a.isInitial !== true || typeof a.content !== 'string') continue
     const lines = new Set(a.content.split('\n'))
-    const own = staged.find((s) => s.name === 'dial')
-    const dial = own !== undefined && lines.has(`- dial: ${own.description}`) ? 'full'
-      : lines.has('- dial') ? 'name-only'
-      : [...lines].some((l) => l.startsWith('- dial: ')) ? 'cut'
+    const own = staged.find((s) => s.name === name)
+    const dial = own !== undefined && lines.has(`- ${name}: ${own.description}`) ? 'full'
+      : lines.has(`- ${name}`) ? 'name-only'
+      : [...lines].some((l) => l.startsWith(`- ${name}: `)) ? 'cut'
       : 'absent'
-    const cut = staged.filter((s) => s.name !== 'dial' && !lines.has(`- ${s.name}: ${s.description}`)).length
+    const cut = staged.filter((s) => s.name !== name && !lines.has(`- ${s.name}: ${s.description}`)).length
     return { dial, skills: typeof a.skillCount === 'number' ? a.skillCount : 0, cut, chars: a.content.length }
   }
   return null
@@ -102,7 +103,7 @@ export function readStartContexts(transcript: string): string[] {
 
 /** The probe's session is saved, unlike a run's: the listing is only in the transcript. One turn holds one short answer
  *  in the person's profile for seconds, and unstage removes it. */
-export function probeArgs(cfg: Omit<AgentConfig, 'timeoutMs'>, st: Pick<Staged, 'root' | 'recFile' | 'origin' | 'condition' | 'reads'>): string[] {
+export function probeArgs(cfg: Omit<AgentConfig, 'timeoutMs'>, st: Pick<Staged, 'root' | 'recFile' | 'origin' | 'condition' | 'reads' | 'skillName'>): string[] {
   return claudeArgs({ ...cfg, maxTurns: 1 }, st, PROBE_PROMPT).filter((arg) => arg !== '--no-session-persistence')
 }
 
@@ -154,7 +155,7 @@ export async function probeListing(s: Scenario, condition: Condition, opts: Stag
     const line = startContext(opts.answers)
     const p: Omit<Probe, 'failure'> = {
       ...base,
-      listing: transcript === null ? null : readListing(transcript, st.skills),
+      listing: transcript === null ? null : readListing(transcript, st.skills, st.skillName),
       instructions: rules === null ? run.answer.trim() !== 'NONE' : run.answer.includes(rules),
       start_line: line === null || transcript === null ? null : readStartContexts(transcript).some((c) => c.includes(line)),
       skills: run.init?.skills ?? [],

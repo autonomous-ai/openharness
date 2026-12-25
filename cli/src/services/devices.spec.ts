@@ -74,7 +74,7 @@ import { createServiceHost } from '../core/serviceHost.js'
 import * as claudePlugin from '../devices/claudePlugin.js'
 import type { ClaudePluginFiles, ClaudeRun } from '../devices/claudePlugin.js'
 import * as codexPlugin from '../devices/codexPlugin.js'
-import { DIAL_SKILLS } from '../devices/dialSkill.js'
+import { DIAL_SKILLS, DIAL_SKILL_NAMES } from '../devices/dialSkill.js'
 import { readSetup, writeRemoved, writeSetup } from '../devices/dialSkillFiles.js'
 import type { OrcaHomes, OrcaHomesCache } from '../devices/orcaHomes.js'
 import * as orcaPluginModule from '../devices/orcaPlugin.js'
@@ -23932,9 +23932,13 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     env.CODEX_HOME = saved.codex
     rmSync(homes, { recursive: true, force: true })
   })
+  /** The skill in [home], under either engine's name: Claude Code's first, so a Codex home holding both reads wrong. */
   const held = (home: string): string | undefined => {
-    const file = join(home, 'skills', 'dial', 'SKILL.md')
-    return existsSync(file) ? readFileSync(file, 'utf8') : undefined
+    for (const name of [DIAL_SKILL_NAMES.claude, DIAL_SKILL_NAMES.codex]) {
+      const file = join(home, 'skills', name, 'SKILL.md')
+      if (existsSync(file)) return readFileSync(file, 'utf8')
+    }
+    return undefined
   }
   const claudeHome = () => dirname(env.CLAUDE_PROJECTS_DIR)
   /** A dial attached on this computer once. */
@@ -24333,7 +24337,7 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
       expect(usageDays()['2026-11-26']).toMatchObject({ dial_skill_codex_installation_days: 1 })
       // The 27th counts it at its midnight.
       await vi.advanceTimersByTimeAsync(60_000)
-      rmSync(join(env.CODEX_HOME, 'skills', 'dial', 'SKILL.md'))
+      rmSync(join(env.CODEX_HOME, 'skills', DIAL_SKILL_NAMES.codex, 'SKILL.md'))
       // The person deleted it: the 28th's midnight finds none.
       await vi.advanceTimersByTimeAsync(86_400_000)
       const days = await skillDays(port)
@@ -24357,8 +24361,8 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     it('with no listener, no skill is looked for', async () => {
       vi.useFakeTimers()
       vi.setSystemTime(new Date('2026-11-26T23:59:00Z'))
-      mkdirSync(join(env.CODEX_HOME, 'skills', 'dial'), { recursive: true })
-      writeFileSync(join(env.CODEX_HOME, 'skills', 'dial', 'SKILL.md'), DIAL_SKILLS.codex)
+      mkdirSync(join(env.CODEX_HOME, 'skills', DIAL_SKILL_NAMES.codex), { recursive: true })
+      writeFileSync(join(env.CODEX_HOME, 'skills', DIAL_SKILL_NAMES.codex, 'SKILL.md'), DIAL_SKILLS.codex)
       const { port } = start({ faults: ['fleet'] })
       seen.host.watching!(true)
       // Past a midnight.

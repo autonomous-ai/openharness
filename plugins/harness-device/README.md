@@ -87,10 +87,16 @@ When a session starts, resumes, is cleared or compacts, the plugin adds one line
 > The person has a Harness dial. Before you end a turn that leaves them something to decide, answer, do or give, load
 > the dial skill and follow it. Not for finished work or progress.
 
-Codex's, until its dial text changes:
+Codex's, as its eval measured it with its skill, `ring-the-dial-when-you-need-the-person`:
 
-> The person has a Harness dial. Before you end a turn that leaves them something to decide, answer or do, load the
-> dial skill and follow it. Not for finished work or progress.
+> The person has a Harness dial; the skill ring-the-dial-when-you-need-the-person says how to use it. A turn that ends
+> leaving them something to decide, answer or do, in any task, code or not, and also when the need turned up mid-work,
+> runs once: harness device notify "<the ask first, then why>" --suggest "<your pick>" --waiting (or --proceeding when
+> you go on with your pick). Finished work, progress and what the task already settles ring nothing. Anyone near the
+> dial can read the line, so it never holds a secret, a token or file content.
+
+Each line names its skill: a Codex home that holds Harness's skill as `dial` alone, such as one whose skills folder is
+Claude Code's too, gets Claude Code's line, which names that skill.
 
 In Claude Code it comes from the `SessionStart` hook in `hooks/hooks.json` (`hooks/start`), in Codex from the one in
 `hooks/codex.json` (`hooks/codex-start`), which Harness trusts as the plugin's other hooks. Each runs

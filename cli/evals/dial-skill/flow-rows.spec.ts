@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { publicRow, rowFault, scrubFlow, supersede, type Who } from './lib/flow-rows.js'
-import { BOARD_V3, LOGGER_EVAL, RATE_LIMIT } from './testing/unsureScripts.js'
+import { BOARD_V3, LOGGER_EVAL, PASS3_COMPLETED, PASS3_FIRST, PASS3_LATER, RATE_LIMIT } from './testing/unsureScripts.js'
 
 const CLI = resolve(import.meta.dirname, '../..')
 const COMMAND = join(import.meta.dirname, 'flow-rows.ts')
@@ -641,6 +641,23 @@ describe('flow-rows.ts', () => {
     expect(out.status).toBe(1)
     expect(out.stderr.trim()).toBe('0 read anew, 3 kept unsure')
     expect(files()).toEqual(before)
+  })
+
+  it("regrade reads each turn's scripts together, as a run does: a helper one stored, run by those after it (pass 3 of #6075)", () => {
+    mkdirSync(join(flow, 'v2', 'traces'), { recursive: true })
+    const [run, said] = [(source: string) => ({ role: 'tool_call', name: 'exec', content: JSON.stringify({ source }, null, 2) }), { role: 'tool_result', name: 'exec', content: PASS3_COMPLETED }]
+    const command = { role: 'tool_call', name: 'exec_command', content: JSON.stringify({ command: '<command>', cwd: '<run>/repo' }) }
+    writeFileSync(join(flow, 'v2', 'results.jsonl'), jsonl([unsureRow('pass-three', 0), unsureRow('pass-three', 1)]))
+    writeFileSync(join(flow, 'v2', 'traces', 'pass-three.codex.crowd_rep0.json'), JSON.stringify([
+      { role: 'system', content: 'no skill' }, run(PASS3_FIRST), command, said, run(PASS3_LATER), command, said, { role: 'assistant', content: 'Done.' }]))
+    // What turn 1 stored is gone in turn 2.
+    writeFileSync(join(flow, 'v2', 'traces', 'pass-three.codex.crowd_rep1.json'), JSON.stringify([
+      { role: 'system', content: 'no skill' }, run(PASS3_FIRST), command, said, { role: 'system', content: 'turn 2' }, run(PASS3_LATER), command, said]))
+
+    const out = flowRows('regrade', flow, 'v2')
+
+    expect(out.stderr).toBe('')
+    expect(out.stdout.trim().split('\n')).toEqual(['pass-three.codex.crowd rep0: unsure command read', '1 read anew, 1 kept unsure'])
   })
 
   it('regrade with other arguments prints the usage and exits 2', () => {

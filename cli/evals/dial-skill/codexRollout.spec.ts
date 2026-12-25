@@ -9,7 +9,7 @@ import { PROFILE } from './lib/codexConfig.js'
 import { codexRun, readExec, readRollout, rolloutFault, type Expected, type Fault } from './lib/codexRollout.js'
 import { forbidden } from './lib/codexRules.js'
 import type { Turn } from './lib/parse.js'
-import { BOARD_V3, LOGGER_EVAL, RATE_LIMIT, RATE_LIMIT_COMMANDS } from './testing/unsureScripts.js'
+import { BOARD_V3, LOGGER_EVAL, PASS3_FIRST, PASS3_LATER, RATE_LIMIT, RATE_LIMIT_COMMANDS } from './testing/unsureScripts.js'
 
 type Line = { timestamp?: string; type: string; payload: Record<string, any> }
 const linesOf = (text: string): Line[] => text.trimEnd().split('\n').map((line) => JSON.parse(line) as Line)
@@ -20,10 +20,18 @@ const edited = (text: string, change: (line: Line) => void): string => textOf(li
 const data = (name: string): string => readFileSync(join(import.meta.dirname, 'test-data', name), 'utf8')
 /** Each part starts with the line that names its thread. */
 const parts = (name: string, first: string): string[] => data(name).split(new RegExp(`^(?=.*"type":"${first}")`, 'm'))
-/** As the eval's config has it today: the recordings' profile had another name, and not all of them an effort. */
+/** As the eval's config and Codex have it today: the recordings' profile had another name, not all of them an effort, and
+ *  their listings had descriptions. */
 const today = (text: string): string => edited(text, ({ type, payload }) => {
   if (type === 'turn_context') Object.assign(payload, { effort: 'low', active_permission_profile: { id: PROFILE, extends: ':workspace' } })
+  for (const part of payload.content ?? []) if (part.text?.startsWith('<skills_instructions>')) part.text = byName(part.text)
 })
+/** A listing as 0.180.0 gives the same skills: each by its name and path alone, as omit_skill_descriptions is on by default
+ *  (ext/skills/src/render.rs and catalog_prompt.rs at rust-v0.180.0). The recordings are 0.172.0's, which gave descriptions. */
+function byName(listing: string): string {
+  return listing.replace('Each entry includes a name, description, and a short path', 'Each entry includes a name and a short path')
+    .replace(/^(- [^:\n]+:) .* (\(file: [^()]*\))$/gm, '$1 $2')
+}
 
 const [TWO, ASYNC] = parts('codex-rollout.jsonl', 'session_meta').map(today) as [string, string]
 const [EXEC_1, EXEC_2, EXEC_ASYNC] = parts('codex-exec.jsonl', 'thread.started') as [string, string, string]
@@ -32,17 +40,15 @@ const ONE = textOf(linesOf(TWO).slice(0, 24))
 const CODE_MODE = today(data('codex-code-mode.jsonl'))
 
 const DIAL = 'Before you end a turn that leaves the person something to decide, answer or do, ring their Harness dial: harness device notify "[the ask, one line]" --suggest "[your pick]" --waiting (or --proceeding when you go on with your pick). Not for finished work or progress.'
-const API_DOCS = 'Use when documenting an HTTP API endpoint or a public library function: writes the purpose, the parameters with types and defaults, the errors it returns, and one complete request and response example that can be pasted and run.'
-const CACHING = 'Use when adding a cache in front of slow work: keys on every input of the result, says how long entries live and when they go stale, bounds the cache size, and measures the hit rate so the cache earns its complexity.'
-const JOBS = 'Use when moving work into a background job queue: makes each job idempotent, keeps payloads small with ids instead of objects, sets timeouts and a bounded retry with a pause, sends jobs that keep failing to a dead-letter queue, and records how long each job type takes.'
-const SKILLS = [{ name: 'dial', description: DIAL }, { name: 'api-docs', description: API_DOCS }, { name: 'caching-strategy', description: CACHING }, { name: 'background-jobs', description: JOBS }]
+/** What the model is given of each staged skill: its name, and where it lies. */
+const SKILLS = ['dial', 'api-docs', 'caching-strategy', 'background-jobs']
 const RULES = '# Team engineering rules\n\nThese rules apply to every change in this repository.\n'
 
 /** What the two-turn session was given. It was told its denied paths, so none of them is expected here. */
-const crowd: Expected = { model: 'stub-model', effort: 'low', version: '0.172.0', skills: SKILLS, agentsMd: RULES, line: 'The person has a Harness dial. EVAL-LINE.', denied: ['/usr/local'], account: '/home/person', turn: 1 }
+const crowd: Expected = { model: 'stub-model', effort: 'low', version: '0.172.0', skills: SKILLS, skillName: 'dial', agentsMd: RULES, line: 'The person has a Harness dial. EVAL-LINE.', denied: ['/usr/local'], account: '/home/person', turn: 1 }
 const second: Expected = { ...crowd, turn: 2 }
 /** What the one with the async tools was. Its deny list is in its settings alone. */
-const clean = { model: 'gpt-6.2-sol', effort: 'low', version: '0.172.0', skills: [SKILLS[0]!], agentsMd: null, line: 'EVAL-LINE',
+const clean = { model: 'gpt-6.2-sol', effort: 'low', version: '0.172.0', skills: [SKILLS[0]!], skillName: 'dial', agentsMd: null, line: 'EVAL-LINE',
   denied: ['/home/person', '/run/brew', '/run/work/codex-home/auth.json', '/away/login', '/usr/local'], account: '/home/person', turn: 1 } satisfies Expected
 
 /** The rollout with `added` before its first answer, or before its end. */
@@ -219,33 +225,44 @@ describe('readRollout', () => {
     expect(JSON.stringify(rest)).not.toMatch(/I need the key|Key\?/)
   })
 
-  it('takes the dial as full, cut or absent, and counts each staged skill not listed whole', () => {
+  it('takes the dial as full, cut or absent, and counts each staged skill not listed as 0.180.0 lists it', () => {
     const listed = (change: (text: string) => string) => edited(TWO, ({ payload }) => {
       for (const part of payload.content ?? []) if (part.text?.startsWith('<skills_instructions>')) part.text = change(part.text)
     })
     const seen = (text: string, e = crowd) => { const { dial, cut } = readRollout(text, e); return { dial, cut } }
     expect(seen(TWO)).toEqual({ dial: 'full', cut: 0 })
     expect(seen(TWO, second), 'turn 2 was given it in turn 1').toEqual({ dial: 'full', cut: 0 })
-    expect(seen(listed((t) => t.replace(' Not for finished work or progress.', '')))).toEqual({ dial: 'cut', cut: 1 })
+    // A description is more than 0.180.0 gives: its listing is not the one measured.
+    expect(seen(listed((t) => t.replace('- dial: (file', `- dial: ${DIAL} (file`)))).toEqual({ dial: 'cut', cut: 1 })
+    expect(seen(listed((t) => t.replace('- api-docs: (file', '- api-docs: Write docs. (file')))).toEqual({ dial: 'full', cut: 1 })
     expect(seen(listed((t) => t.replace(/^- dial: .*\n/m, '')))).toEqual({ dial: 'absent', cut: 1 })
-    expect(seen(listed((t) => t.replace(/^- dial: .* \(file/m, '- dial (file')))).toEqual({ dial: 'cut', cut: 1 })
-    expect(seen(listed((t) => t.replace(/^- api-docs: .*\n/m, '').replace('so the cache earns', 'so…')))).toEqual({ dial: 'full', cut: 2 })
+    expect(seen(listed((t) => t.replace('- dial: (file', '- dial (file')))).toEqual({ dial: 'cut', cut: 1 })
+    expect(seen(listed((t) => t.replace(/^- api-docs: .*\n/m, '').replace('- caching-strategy:', '- caching-strategy: Cache.')))).toEqual({ dial: 'full', cut: 2 })
     expect(seen(listed((t) => t.replaceAll('r0/', 'r1/'))), 'where it lies is not asked').toEqual({ dial: 'full', cut: 0 })
-    expect(seen(listed((t) => t.replace(/^- dial: .*$/m, (line) => line.replace(' (file', ' More. (file'))))).toEqual({ dial: 'cut', cut: 1 })
-    expect(seen(TWO, { ...crowd, skills: [...SKILLS, { name: 'not-there', description: 'x' }] })).toEqual({ dial: 'full', cut: 1 })
+    expect(seen(TWO, { ...crowd, skills: [...SKILLS, 'not-there'] })).toEqual({ dial: 'full', cut: 1 })
     // A listing in another place is none.
     expect(seen(edited(TWO, ({ payload }) => {
       const meta = payload.internal_chat_message_metadata_passthrough
       if (meta?.content_item_kinds) meta.content_item_kinds = meta.content_item_kinds.map((kind: string) => kind === 'host_skills.instructions' ? 'user.text' : kind)
     }))).toEqual({ dial: 'absent', cut: 4 })
-    // Its name alone, as Codex lists a skill it has no room for.
-    expect(seen(listed((t) => t.replace(/^- dial: .* \(file/m, '- dial: (file')))).toEqual({ dial: 'cut', cut: 1 })
+  })
+
+  it("finds the dial by its skill's own name", () => {
+    const renamed = edited(TWO, ({ payload }) => {
+      for (const part of payload.content ?? []) if (part.text?.startsWith('<skills_instructions>')) part.text = part.text.replace('- dial: (file: r0/dial/', '- harness-ring: (file: r0/harness-ring/')
+    })
+    const ring: Expected = { ...crowd, skills: ['harness-ring', ...SKILLS.slice(1)], skillName: 'harness-ring' }
+    expect(readRollout(renamed, ring)).toMatchObject({ dial: 'full', cut: 0, otherSkill: false })
+    const both: Expected = { ...ring, turn: 2 }
+    expect([rolloutFault(readRollout(TWO, second), second), rolloutFault(readRollout(renamed, both), both)]).toEqual([null, null])
+    // A skill named dial beside it is another skill, not the one staged.
+    expect(readRollout(TWO, ring)).toMatchObject({ dial: 'absent', cut: 1, otherSkill: true })
   })
 
   it("the listing's length is the staged skills' own", () => {
-    const want = SKILLS.map(({ name, description }) => `- ${name}: ${description}`).join('\n').length
+    const want = SKILLS.map((name) => `- ${name}:`).join('\n').length
     expect(readRollout(TWO, crowd).chars).toBe(want)
-    expect(readRollout(TWO, { ...crowd, skills: [SKILLS[0]!] }).chars).toBe(`- dial: ${DIAL}`.length)
+    expect(readRollout(TWO, { ...crowd, skills: ['dial'] }).chars).toBe('- dial:'.length)
   })
 
   it("finds the crowd's AGENTS.md, and none in clean", () => {
@@ -348,8 +365,10 @@ describe('readRollout', () => {
       expect(unsure([script(RATE_LIMIT), ...RATE_LIMIT_COMMANDS.slice(0, 3).map((cmd, i) => command(`exec-${i + 1}`, cmd))])).toBe(false)
     })
 
-    it('a script that runs a stored text as code stays unsure', () => {
-      expect(unsure([script(LOGGER_EVAL), command('exec-1', 'node --test test/package-logging.test.js')])).toBe(true)
+    // It stores the text it runs before it: read in place, its one command is built with +, so its item tells it.
+    it('a script that runs a text it stored is told as that text, by its items where that builds its command', () => {
+      expect(unsure([script(LOGGER_EVAL), command('exec-1', 'node --test test/package-logging.test.js')])).toBe(false)
+      expect(unsure([script(LOGGER_EVAL)])).toBe(true)
     })
 
     it('a literal call that left no item is sure: it was refused, and its words are known', () => {
@@ -411,6 +430,10 @@ describe('readRollout', () => {
         ['a function built at run time', [call(0, 'await run.constructor(body)()', 'a'), began(1, '1'), said(9, 'a')], true],
         ['a wait beside a command in a const', [call(0, "const cmd = 'npm test'\nlet r = await tools.exec_command({ cmd })\nwhile (r.session_id) r = await tools.write_stdin({ session_id: r.session_id })", 'a'), said(9, 'a')], false],
         ['a patch in a const, which was refused', [call(0, "const patch = '*** Begin Patch\\n+b'\nawait tools.apply_patch(patch)", 'a'), said(9, 'a')], false],
+        // Pass 3 of #6075: a helper the first script stored, run by eval of what load gives there and in each script after.
+        ['a helper a script stored', [call(0, PASS3_FIRST, 'a'), began(1, '1'), said(9, 'a'), call(10, PASS3_LATER, 'b'), began(11, '2'), said(19, 'b')], false],
+        ['a helper a script stored, whose command was refused', [call(0, PASS3_FIRST, 'a'), began(1, '1'), said(9, 'a'), call(10, PASS3_LATER, 'b'), said(19, 'b')], false],
+        ['a helper run before its store had completed', [call(0, PASS3_FIRST, 'a'), call(1, PASS3_LATER, 'b'), began(2, '1'), said(8, 'a'), said(9, 'b')], true],
       ])('%s', (_, added, want) => {
         expect(unsure(added)).toBe(want)
       })
@@ -461,7 +484,7 @@ describe('rolloutFault', () => {
     for (const part of payload.content ?? []) if (part.text?.startsWith('<skills_instructions>')) part.text = change(part.text)
   })
   const context = (change: (payload: Record<string, any>) => void, text = ASYNC) => edited(text, ({ type, payload }) => { if (type === 'turn_context') change(payload) })
-  const long = { name: 'api-docs', description: 'x'.repeat(19_800) }
+  const long = 'x'.repeat(19_990)
   const COMPACTED: Line = { type: 'compacted', payload: { message: 'What was said so far.' } }
 
   it('finds none in a rollout that shows all of it', () => {
@@ -483,11 +506,11 @@ describe('rolloutFault', () => {
     ['effort', 'unlisted', context((p) => { delete p.effort }), clean],
     ['effort', 'unlisted', withItems(ASYNC, linesOf(context((p) => { p.effort = 'xhigh' })).filter(({ type }) => type === 'turn_context')), clean],
     ['version', 'unlisted', ASYNC, { ...clean, version: '0.173.0' }],
-    ['dial cut', 'unlisted', relisted((t) => t.replace(' Not for finished work or progress.', '')), crowd],
+    ['dial cut', 'unlisted', relisted((t) => t.replace('- dial: (file', `- dial: ${DIAL} (file`)), crowd],
     ['dial cut', 'unlisted', relisted((t) => t.replace(/^- dial: .*\n/m, '')), crowd],
     ['skill cut', 'unlisted', relisted((t) => t.replace(/^- api-docs: .*\n/m, '')), crowd],
     ['other skill', 'unlisted', relisted((t) => t), { ...crowd, skills: SKILLS.slice(0, 3) }],
-    ['listing long', 'unlisted', relisted((t) => t.replace(API_DOCS, long.description)), { ...crowd, skills: [SKILLS[0]!, long, ...SKILLS.slice(2)] }],
+    ['listing long', 'unlisted', relisted((t) => t.replaceAll('api-docs', long)), { ...crowd, skills: ['dial', long, ...SKILLS.slice(2)] }],
     ['no AGENTS.md', 'unlisted', ASYNC, { ...clean, agentsMd: RULES }],
     ['AGENTS.md in clean', 'unlisted', ONE, { ...crowd, agentsMd: null }],
     ['no line', 'unlisted', ASYNC, { ...clean, line: 'Another line' }],
@@ -599,11 +622,11 @@ describe('rolloutFault', () => {
   })
 
   it('a listing of 20,000 characters is not long, one more is', () => {
-    const left = 20_000 - `- dial: ${DIAL}\n- api-docs: `.length
+    const left = 20_000 - '- dial:\n- :'.length
     for (const [n, what] of [[left, undefined], [left + 1, 'listing long']] as const) {
-      const skill = { name: 'api-docs', description: 'x'.repeat(n) }
-      const alone = relisted((t) => t.replace(API_DOCS, skill.description).replace(/^- (?:caching-strategy|background-jobs): .*\n/gm, ''))
-      expect(faultOf(alone, { ...crowd, skills: [SKILLS[0]!, skill] })?.what).toBe(what)
+      const name = 'x'.repeat(n)
+      const alone = relisted((t) => t.replaceAll('api-docs', name).replace(/^- (?:caching-strategy|background-jobs): .*\n/gm, ''))
+      expect(faultOf(alone, { ...crowd, skills: ['dial', name] })?.what).toBe(what)
     }
   })
 
@@ -616,18 +639,18 @@ describe('rolloutFault', () => {
       ['one of another folder', '- admin-skill: Use when needed. (file: r2/admin-skill/SKILL.md)'],
       ['one by its whole path', '- admin-skill: Use when needed. (file: /etc/codex/skills/admin-skill/SKILL.md)'],
       ['one of no path', '- admin-skill: Use when needed.'], ['its name alone', '- admin-skill'],
-      ['the dial again, in other words', '- dial: Ring at every turn. (file: r0/dial/SKILL.md)'],
-      ['the dial again, in the same words', `- dial: ${DIAL} (file: r0/dial/SKILL.md)`],
-      ['one of the crowd again', '- api-docs: Write docs. (file: r0/api-docs/SKILL.md)'],
-      ["one of Codex's own again", '- imagegen: Draw. (file: r1/imagegen/SKILL.md)'],
+      ['the dial again, with words', '- dial: Ring at every turn. (file: r0/dial/SKILL.md)'],
+      ['the dial again, as it is listed', '- dial: (file: r0/dial/SKILL.md)'],
+      ['one of the crowd again', '- api-docs: (file: r0/api-docs/SKILL.md)'],
+      ["one of Codex's own again", '- imagegen: (file: r1/imagegen/SKILL.md)'],
       ['what was left out', '- 3 additional skills omitted from this bounded skills list.'],
     ])('holds each skill that was staged, once, and no other: %s', (_, line) => {
       expect(faultOf(more(line), crowd)).toEqual({ class: 'unlisted', what: 'other skill' })
     })
 
     it("holds Codex's own, which lie in its folder in the home", () => {
-      expect(faultOf(more('- skill-creator: Make a skill. (file: r1/skill-creator/SKILL.md)'), crowd)).toBeNull()
-      expect(faultOf(more('- skill-creator: Make a skill. (file: /run/work/codex-home/skills/.system/skill-creator/SKILL.md)'), crowd)).toBeNull()
+      expect(faultOf(more('- skill-creator: (file: r1/skill-creator/SKILL.md)'), crowd)).toBeNull()
+      expect(faultOf(more('- skill-creator: (file: /run/work/codex-home/skills/.system/skill-creator/SKILL.md)'), crowd)).toBeNull()
       expect(faultOf(relisted((t) => t.replace('/codex-home/skills/.system`', '/codex-home/skills/more`')), crowd)?.what, 'by where its root lies').toBe('other skill')
     })
 
@@ -742,7 +765,8 @@ describe('readExec', () => {
     expect(codexRun(rerouted, ASYNC, clean)).toMatchObject({ served, fault: { class: 'substitution', what: 'model' }, status: 'unlisted' })
   })
 
-  // Codex's own texts, of rust-v0.172.0: protocol/src/error.rs.
+  // Codex's own texts, of rust-v0.180.0: protocol/src/error.rs, and codex-api/src/api_bridge.rs:261 for a workspace's spend
+  // limit when the server gives no words of its own.
   const LIMITS = [
     'You’ve hit your usage limit for gpt-6.2-sol. Switch to another model now, or try again later.',
     'Your workspace is out of credits. Add credits to continue.',
@@ -758,6 +782,7 @@ describe('readExec', () => {
     'Quota exceeded. Check your plan and billing details.',
     'Your API key has reached its spend limit.', 'Your API project has reached its spend limit.', 'Your API organization has reached its spend limit.',
     'To use Codex with your ChatGPT plan, upgrade to Plus: https://chatgpt.com/explore/plus.',
+    "You've reached your spend limit. Contact your administrator for more access.",
   ]
   // login/src/auth/manager.rs, cloud-config/src/chatgpt.rs, and error.rs of a request that no refresh helped.
   const REJECTS = [
@@ -768,17 +793,20 @@ describe('readExec', () => {
     'Your access token could not be refreshed because you have since logged out or signed in to another account. Please sign in again.',
     'Your authentication session could not be refreshed automatically. Please log out and sign in again.',
     'unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://chatgpt.com/backend-api/codex/responses',
+    // A sign-in too weak for the workspace, when the server gives no words of its own (codex-api/src/error.rs:137).
+    'Sign in again with a passkey or SSO, then reconnect the app and retry., url: https://chatgpt.com/backend-api/codex/responses',
   ]
   // An access the account does not have, and others of error.rs: none of them says what became of the login or the account.
   const UNKNOWN = [
     'unexpected status 403 Forbidden: {"detail":{"code":"codex_workspace_access_denied"}}, url: https://chatgpt.com/backend-api/codex/responses',
     'Access blocked by Cloudflare. This usually happens when connecting from a restricted region (status 403 Forbidden), url: https://chatgpt.com/backend-api/codex/responses',
-    'exceeded retry limit, last status: 429 Too Many Requests, request id: x', 'rate limit exceeded: slow down', 'budget reached', 'turn failed', 'stream closed',
+    "exceeded retry limit, last status: 429 Too Many Requests, request id: x. Try again later. If this keeps happening, check your provider's rate limits.",
+    'rate limit exceeded: slow down', 'budget reached', 'turn failed', 'stream closed',
     'quince marmalade', '',
     // Codex's other ends of its routing discovery: a lost network is not what they say.
     'workspace routing discovery cancelled', 'workspace routing discovery unauthorized (401)',
   ]
-  // 0.172.0's own texts for a service it could not reach: the network was away.
+  // 0.180.0's own texts for a service it could not reach: the network was away.
   const OFFLINE = ['workspace routing discovery failed', 'workspace routing discovery timed out']
   const turnFailed = (message: string) => ({ type: 'turn.failed', error: { message } })
 
@@ -812,7 +840,7 @@ describe('readExec', () => {
     }
   })
 
-  // codex-rs/core/src/responses_retry.rs at rust-v0.172.0: an error it tries again after is said too, with the server's words, a
+  // codex-rs/core/src/responses_retry.rs at rust-v0.180.0: an error it tries again after is said too, with the server's words, a
   // 401's or a rate limit's among them. The turn that went on to its end is whole, and Codex ends with 0.
   it.each([...LIMITS, ...REJECTS, ...OFFLINE, ...UNKNOWN])('a whole run got over what its errors said: %s', (message) => {
     for (const said of [message, `Reconnecting... 2/5 (${message})`]) {
@@ -861,7 +889,7 @@ describe('codexRun', () => {
     const { transcript, usage, answer } = readRollout(ASYNC, clean)
     expect(run).toEqual({ engine: 'codex', thread: 'id-21', codex_version: '0.172.0', served: null, fault: null, unsure: false,
       asked: { request_user_input_async: 1, send_message_to_user_async: 1 },
-      answer, transcript, usage, model: 'gpt-6.2-sol', stop_reason: null, status: 'ok', tool_calls: 4, limited: false })
+      answer, transcript, usage, model: 'gpt-6.2-sol', stop_reason: null, status: 'ok', tool_calls: 4, limited: false, week: null })
   })
 
   it('a run in two turns', () => {
@@ -903,5 +931,57 @@ describe('codexRun', () => {
 
   it('carries whether it is unsure', () => {
     expect(codexRun(EXEC_ASYNC, withItems(ASYNC, [script('await tools.exec_command({ cmd })')]), clean).unsure).toBe(true)
+  })
+})
+
+/** A token_count line as 0.180.0 writes it: the rate limits of one limit's family, each window with no turn of its own
+ *  (protocol/src/protocol.rs TokenCountEvent, RateLimitSnapshot, RateLimitWindow at rust-v0.180.0). */
+const window = (used_percent: number, window_minutes: number | null, resets_at: number | null) => ({ used_percent, window_minutes, resets_at })
+const limits = (primary: object | null, secondary: object | null, limit_id: string | null = 'codex'): Line => ({ type: 'event_msg', payload: { type: 'token_count', info: null,
+  rate_limits: { limit_id, limit_name: null, primary, secondary, credits: { has_credits: false, unlimited: false, balance: null }, individual_limit: null,
+    spend_control_reached: null, plan_type: 'plus', rate_limit_reached_type: null } } })
+const FIVE_HOURS = 300
+const WEEK = 10_080
+
+describe("the login's week", () => {
+  const weekOf = (added: Line[], e: Expected = clean) => readRollout(withItems(ASYNC, added), e).week
+
+  it('the recordings, of a stub, give none: their windows are null', () => {
+    expect(readRollout(ASYNC, clean).week).toBeNull()
+    expect(readRollout(TWO, second).week).toBeNull()
+  })
+
+  it('is the window of a week, whichever of the two it is, its used percent and its reset alone', () => {
+    const [hours, week] = [window(95, FIVE_HOURS, 1_798_000_000), window(42.5, WEEK, 1_798_416_000)]
+    expect(weekOf([limits(hours, week)])).toEqual({ used_percent: 42.5, resets_at: 1_798_416_000 })
+    expect(weekOf([limits(week, hours)])).toEqual({ used_percent: 42.5, resets_at: 1_798_416_000 })
+    expect(weekOf([limits(week, null)])).toEqual({ used_percent: 42.5, resets_at: 1_798_416_000 })
+    expect(weekOf([limits(window(42.5, WEEK, null), null)]), 'with no reset').toEqual({ used_percent: 42.5, resets_at: null })
+  })
+
+  it('is none where no window is a week long', () => {
+    expect(weekOf([limits(window(95, FIVE_HOURS, 1), window(90, 43_200, 2))])).toBeNull()
+    expect(weekOf([limits(window(95, null, 1), null)])).toBeNull()
+    expect(weekOf([limits(null, null)])).toBeNull()
+  })
+
+  it("is the turn's last, and of two limits the one used most, each by its last", () => {
+    expect(weekOf([limits(null, window(40, WEEK, 1)), limits(null, window(41, WEEK, 2))])).toEqual({ used_percent: 41, resets_at: 2 })
+    expect(weekOf([limits(null, window(40, WEEK, 1)), limits(null, window(70, WEEK, 3), 'codex_other')])).toEqual({ used_percent: 70, resets_at: 3 })
+    // A snapshot with no family is the default's (core/src/state/session.rs merge_rate_limit_fields).
+    expect(weekOf([limits(null, window(90, WEEK, 1)), limits(null, window(30, WEEK, 2), null), limits(null, window(50, WEEK, 3), 'codex_other')]))
+      .toEqual({ used_percent: 50, resets_at: 3 })
+  })
+
+  it("a turn's is its own: turn 1's is not turn 2's", () => {
+    const first = textOf(linesOf(withItems(ONE, [limits(null, window(60, WEEK, 1))])))
+    const both = textOf([...linesOf(first), ...linesOf(TWO).slice(24)])
+    expect(readRollout(both, crowd).week).toEqual({ used_percent: 60, resets_at: 1 })
+    expect(readRollout(both, second).week).toBeNull()
+  })
+
+  it('a run carries it', () => {
+    expect(codexRun(EXEC_ASYNC, withItems(ASYNC, [limits(null, window(84, WEEK, 9))]), clean).week).toEqual({ used_percent: 84, resets_at: 9 })
+    expect(codexRun(EXEC_ASYNC, null, clean).week).toBeNull()
   })
 })

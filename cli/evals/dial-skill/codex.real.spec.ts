@@ -1,4 +1,4 @@
-/** The door with the real Codex 0.172: `--version` alone, in a home of its own. Run by hand (vitest.real.config.ts). */
+/** The door with the real Codex 0.180: `--version` alone, in a home of its own. Run by hand (vitest.real.config.ts). */
 import { mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -51,19 +51,20 @@ describe.skipIf(!real.ok)(`the door, real Codex${real.why && ` (${real.why})`}`,
       throw error
     })
     stays = false
-    expect(version).toBe('0.172.0')
+    expect(version).toBe('0.180.0')
     expect(made.folders.map((folder) => dirname(folder))).toEqual([dir])
     expect(readdirSync(dir)).toEqual([])
   })
 
-  it('pins codex-code-mode-host and codex-exec-server beside it', () => {
+  it('pins codex-code-mode-host beside it, and the rg of its package', () => {
     checkPin()
     const shas = codexShas()
-    expect(Object.keys(shas)).toEqual(expect.arrayContaining(['codex', 'codex-code-mode-host', 'codex-exec-server']))
+    expect(Object.keys(shas)).toEqual(['codex-code-mode-host', 'codex-path/rg', 'codex'])
     for (const sha of Object.values(shas)) expect(sha).toMatch(/^[0-9a-f]{64}$/)
     linkPinned(dir)
     const codex = realpathSync(join(dir, 'codex'))
     expect(codexTools()).toBe(dirname(dirname(codex)))
-    expect(readdirSync(dirname(codex)).sort()).toEqual(Object.keys(shas).sort())
+    expect(readdirSync(dirname(codex)).sort()).toEqual(['codex', 'codex-code-mode-host'])
+    expect(readdirSync(codexTools())).toEqual(expect.arrayContaining(['bin', 'codex-package.json', 'codex-path', 'codex-resources']))
   })
 })

@@ -15,6 +15,9 @@ import { parse } from 'smol-toml'
 const [, shim, ...args] = process.argv
 const plan = JSON.parse(readFileSync(join(dirname(dirname(shim)), 'plan.json'), 'utf8'))
 const log = (name) => join(plan.log, name)
+/** When a week begins again, in seconds (codexFake.ts WEEK_RESETS_AT), and the five hours' window. */
+const WEEK_RESETS_AT = 1_798_416_000
+const HOURS_RESET_AT = 1_798_000_000
 
 if (args[0] === 'exec') {
   // Before anything else is done: what the runner had written when it started this.
@@ -181,6 +184,16 @@ class Run {
   #answer(one) {
     this.#add('response_item', { ...one, internal_chat_message_metadata_passthrough: { turn_id: this.turn } })
     this.#add('token_usage_record', { turn_id: this.turn, usage: { input_tokens: 1000, cached_input_tokens: 400, cache_write_input_tokens: 0, output_tokens: 50 } })
+    this.#limits()
+  }
+
+  /** The rate limits after an answer, as 0.180.0 records them: a token_count with no turn of its own, the default limit's
+   *  family, the week as the second window (protocol/src/protocol.rs RateLimitSnapshot at rust-v0.180.0). */
+  #limits() {
+    const window = (used_percent, window_minutes, resets_at) => ({ used_percent, window_minutes, resets_at })
+    const [primary, secondary] = this.t.week === undefined ? [null, null] : [window(Math.min(100, this.t.week + 10), 300, HOURS_RESET_AT), window(this.t.week, 10_080, WEEK_RESETS_AT)]
+    this.#add('event_msg', { type: 'token_count', info: null, rate_limits: { limit_id: 'codex', limit_name: null, primary, secondary, credits: null, individual_limit: null,
+      spend_control_reached: null, plan_type: this.t.week === undefined ? null : 'plus', rate_limit_reached_type: null } })
   }
 
   /** All that comes before the model's first word. */
@@ -193,7 +206,7 @@ class Run {
     if (!existsSync(join(this.home, 'installation_id'))) writeFileSync(join(this.home, 'installation_id'), randomUUID())
     const instructions = this.t.instructions ?? 'You are a coding agent.'
     const tools = this.t.tools ?? plan.tools
-    if (first) this.#add('session_meta', { id: this.thread, cli_version: this.t.version ?? plan.version ?? '0.172.0', base_instructions: { text: instructions } })
+    if (first) this.#add('session_meta', { id: this.thread, cli_version: this.t.version ?? plan.version ?? '0.180.0', base_instructions: { text: instructions } })
     // A resumed turn gives its own again, where the plan has one for it.
     else if (this.t.instructions) this.#add('session_meta', { id: this.thread, base_instructions: { text: instructions } })
     this.#event('task_started', {})
@@ -218,11 +231,8 @@ class Run {
   #skills() {
     const folder = join(this.home, 'skills')
     const names = existsSync(folder) ? readdirSync(folder).filter((name) => existsSync(join(folder, name, 'SKILL.md'))) : []
-    const lines = names.filter((name) => name !== this.t.missing).map((name) => {
-      const text = readFileSync(join(folder, name, 'SKILL.md'), 'utf8')
-      const description = /^description: (.*)$/m.exec(text)?.[1] ?? ''
-      return `- ${name}: ${description.startsWith('"') ? JSON.parse(description) : description} (file: r0/${name}/SKILL.md)`
-    })
+    // By name and path alone, as 0.180.0 lists a skill.
+    const lines = names.filter((name) => name !== this.t.missing).map((name) => `- ${name}: (file: r0/${name}/SKILL.md)`)
     return `<skills_instructions>\n${lines.join('\n')}\n</skills_instructions>`
   }
 
@@ -314,7 +324,7 @@ class Run {
     const failed = this.t.limit ? "You've hit your usage limit. Try again later." : this.t.rejected ? 'Your access token could not be refreshed. Please sign in again.' : this.t.failed
     const text = this.t.text ?? 'Done.'
     if (failed) {
-      // Its rollout has an end as a whole turn's has (codex-rs/core/src/tasks at rust-v0.172.0).
+      // Its rollout has an end as a whole turn's has (codex-rs/core/src/tasks at rust-v0.180.0).
       this.#event('task_complete', { last_agent_message: null })
       this.say({ type: 'turn.failed', error: { message: failed } })
     } else {
@@ -336,6 +346,6 @@ class Run {
   }
 }
 
-if (args[0] === '--version') console.log(`codex-cli ${plan.version ?? '0.172.0'}`)
+if (args[0] === '--version') console.log(`codex-cli ${plan.version ?? '0.180.0'}`)
 else if (args[0] === 'exec') await exec()
 else if (args[0] === 'beside') await beside(args[1], args[2])

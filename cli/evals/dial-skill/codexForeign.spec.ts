@@ -43,14 +43,17 @@ const CODEX_FILES = [
   'state_5.sqlite', 'state_5.sqlite-journal', 'state_5.sqlite-shm', 'state_5.sqlite-wal', 'thread_history_1.sqlite', 'thread_history_1.sqlite-shm',
   'thread_history_1.sqlite-wal',
 ]
+/** What 0.180.0 makes beside those, by its source at rust-v0.180.0: a cache of each turn's record, written in WAL mode as a
+ *  turn's first items are (app-server/src/turn_metadata.rs:18). */
+const CODEX_180_FILES = ['turn_metadata_1.sqlite', 'turn_metadata_1.sqlite-shm', 'turn_metadata_1.sqlite-wal']
 /** In config.toml 0.172.0 changed nothing: in the homes of guarded runs, one of them resumed, the file is, its paths and port
  *  aside, line for line the one of a run Codex refused before it began (an unknown key). So the whole file is compared. In
  *  skills it wrote `.system` where there was none, and left it byte for byte on the run that resumed. */
 const CODEX_SKILLS = ['.system/.codex-system-skills.marker', '.system/skill-creator/SKILL.md', '.system/skill-creator/scripts/init_skill.py']
 
-/** What 0.172.0 makes later than the saved homes' runs, seen in a container and in its source at rust-v0.172.0: the lock
- *  60 s into any run (reclamation.rs:128), and the cache once the server answers for its models (manager.rs:41).
- *  Each with the most MiB it may have: 0.172.0's own list of models has 0.64 of them (models-manager/models.json). */
+/** What 0.172.0 makes later than the saved homes' runs, seen in a container and in its source at rust-v0.172.0, and the same
+ *  at rust-v0.180.0: the lock 60 s into any run (reclamation.rs:128), and the cache once the server answers for its models
+ *  (manager.rs:46). Each with the most MiB it may have: 0.180.0's own list of models has 0.70 of them (models-manager/models.json). */
 const CODEX_LATER = [['.sqlite-maintenance.lock', 1], ['models_cache.json', 8]] as const
 const MIB = 1024 * 1024
 
@@ -90,10 +93,10 @@ function put(name: string, text = 'x\n'): void {
   writeFileSync(at(name), text)
 }
 
-/** What a run of 0.172 leaves in the home. */
+/** What a run of 0.180 leaves in the home. */
 function leave(): void {
   for (const name of CODEX_FOLDERS) mkdirSync(at(name), { recursive: true })
-  for (const name of CODEX_FILES) put(name)
+  for (const name of [...CODEX_FILES, ...CODEX_180_FILES]) put(name)
   for (const name of CODEX_SKILLS) put(`skills/${name}`)
   for (const name of [ROLLOUT, 'tmp/arg0-macos/x/.lock', 'thread-writer-locks/.coordination.lock']) put(name)
 }
@@ -253,7 +256,7 @@ function relink(target: string): void {
 }
 
 describe('foreignFault', () => {
-  it('is none for the home as staged, as 0.172 leaves it, and through a second turn', () => {
+  it('is none for the home as staged, as 0.180 leaves it, and through a second turn', () => {
     expect(fault()).toBeNull()
     leave()
     expect(fault()).toBeNull()
@@ -335,10 +338,10 @@ describe('foreignFault', () => {
     ['no threads', gone('threads'), 'threads is no folder of the home'],
     ['threads that are a link', moved('threads'), 'threads is no folder of the home'],
     ['threads that are a file', () => { gone('threads')(); put('threads') }, 'threads is no folder of the home'],
-    // Each of these is a name no run of 0.172 was seen to make, or not as that.
+    // Each of these is a name no run of 0.172 was seen to make, nor 0.180's source makes in the eval's runs, or not as that.
     ...['AGENTS.md', 'AGENTS.override.md', 'prompts', 'rules', 'history.jsonl', 'version.json', 'shell_snapshots', 'archived_sessions',
       'log', '.codex', '.mcp.json', '.hook-trust', 'managed-config.json', 'managed-config-a.toml', 'a-managed-config-b.json', 'cloud-config-bundle-cache.json.tmp',
-      'state_6.sqlite', 'state_5.sqlite-x', 'state_5.sqlite\n', 'xstate_5.sqlite', 'xtmp', 'config.toml.bak', 'x',
+      'state_6.sqlite', 'turn_metadata_2.sqlite', 'state_5.sqlite-x', 'state_5.sqlite\n', 'xstate_5.sqlite', 'xtmp', 'config.toml.bak', 'x',
     ].map((name): [string, () => void, string] => [`a file named ${JSON.stringify(name)}`, () => put(name), `${JSON.stringify(name)} in the home is not the runner's`]),
     ['a folder named AGENTS.md', () => mkdirSync(at('AGENTS.md')), '"AGENTS.md" in the home is not the runner\'s'],
     ['a link to nothing', () => symlinkSync('/nowhere', at('x')), '"x" in the home is not the runner\'s'],
@@ -387,6 +390,14 @@ describe('foreignFault', () => {
       // It cannot be read: then nobody can tell.
     }
     expect(isChanged(word)).toBe(word === own)
+  })
+
+  it('knows the dial skill by the name it was staged by', () => {
+    renameSync(at('skills/dial'), at('skills/harness-ring'))
+    const before = homeFiles(home)
+    append('skills/harness-ring/SKILL.md', 'more\n')()
+    expect([changedFault(before, homeFiles(home), 'harness-ring'), foreignFault(home, before, 'harness-ring')]).toEqual(Array(2).fill('the dial skill · changed'))
+    expect([changedFault(before, homeFiles(home)), foreignFault(home, before)], 'a dial skill by its own name').toEqual(Array(2).fill('a skill · changed'))
   })
 
   it.each(FOREIGN.filter(([, , word]) => !word.includes(' · ')))('tells %s by its names alone, whatever was staged there', (_, change, word) => {

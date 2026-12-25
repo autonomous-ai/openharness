@@ -18,9 +18,10 @@ import {
   takeHome, unlinkAuth, type EvalHome, type Owner, type Running,
 } from './codexHome.js'
 import {
-  blocking, commandPids, HARNESS, isBrief, ofHarness, ofOrca, readTable, startedAt, startOf, tell, waitForOthers, type Ignored, type Login, type Proc,
+  atWork, blocking, commandPids, HARNESS, isBrief, Looks, ofHarness, ofOrca, readTable, startedAt, startOf, tell, waitForOthers, type Ignored, type Login,
+  type Proc,
 } from './codexOthers.js'
-import { codexRun, readExec, type CodexRun, type ExecRead, type Expected } from './codexRollout.js'
+import { codexRun, readExec, type CodexRun, type ExecRead, type Expected, type LoginWeek } from './codexRollout.js'
 import { seam } from './codexSeam.js'
 import { accessSha, carried, LOGIN_SOURCE, sinceNow, tokensOf, type Since } from './codexStub.js'
 import { rowFault } from './flow-rows.js'
@@ -51,7 +52,9 @@ export interface Exec { run: Run; prompt: string; turn: 1 | 2; thread: string | 
 
 /** A run with a login that goes on. `own` is it on the process list; `other`: another Codex was seen beside it. `orcas` are
  *  Orca's and the brief ones, each by its pid and start, and `past` those of the last look that are only counted, in `more`.
- *  `brief`: when a look first saw each brief one of the last look, and each of Harness's daemon's, and how long it may live. */
+ *  `brief`: when a look first saw each brief one of the last look, and each of Harness's daemon's, and how long it may live.
+ *  `listed`: the Codex open and idle right before its start, by pid and start, and `idle` those of them still idle at the last
+ *  look. */
 interface Live {
   pid: number
   startedAt: number
@@ -62,6 +65,8 @@ interface Live {
   past: Set<string>
   more: number
   brief: Map<string, { first: number; ms: number }>
+  listed: Set<string>
+  idle: Set<string>
 }
 
 /** How a run ended. `home`: the door found the home not as it was. `faults`: what else the pass stops for. `brought`: whether its
@@ -117,6 +122,10 @@ export class CodexRunner {
   #before: string[] = []
   #live: Live | null = null
   #left: Left | null = null
+  /** What the looks read lately, across runs: an open Codex is told idle or at work by them. */
+  readonly #seen = new Looks()
+  /** The Codex open and idle at the look right before the last start, by pid and start. */
+  #idle = new Set<string>()
 
   constructor(o: { home: EvalHome; stub: Stub | null; ignored: Ignored[]; out(line: string): void }) {
     this.holdsLogin = o.home.auth !== null
@@ -244,13 +253,24 @@ export class CodexRunner {
    *  too, and all is asked again. */
   async #ready(run: Run, asked: string | null): Promise<Since | null> {
     for (let looks = LOOKS_MAX; ; looks--) {
-      await this.#alone(() => waitForOthers(this.#ignored, this.#out, this.#login))
+      await this.#alone(() => waitForOthers(this.#ignored, this.#out, this.#login, this.#seen))
       const since = asked === null ? null : await this.#since(asked)
       this.#check(run)
-      const other = await this.#alone(() => blocking(readTable(), this.#ignored, null, this.#login)[0])
+      const other = await this.#alone(() => this.#working())
       if (!other) return since
       if (looks === 1) throw new Stop(6, `Codex still runs · pid ${other.pid}: pass stopped`, 'other_codex')
     }
+  }
+
+  /** Another Codex at work, or one whose work cannot be told yet, right before a start. Those idle are kept: the run goes on
+   *  beside them while they stay so. */
+  #working(): Proc | undefined {
+    const table = readTable()
+    const before = this.#seen.since(table)
+    const others = blocking(table, this.#ignored, null, this.#login)
+    const idle = others.filter((p) => atWork(p, before, table, this.#ignored) === false)
+    this.#idle = new Set(idle.map(keyOf))
+    return others.find((p) => !idle.includes(p))
   }
 
   /** What a look for another Codex gives. A run that holds no login needs none. */
@@ -281,7 +301,7 @@ export class CodexRunner {
     if (this.#isRetired()) throw new Stop(6, 'the home is retired', 'foreign_home')
     const others = passFault(this.#home)
     if (others !== null) throw new Stop(6, others, 'home_changed')
-    const foreign = place.staged ? foreignFault(place.codexHome, place.staged) : null
+    const foreign = place.staged ? foreignFault(place.codexHome, place.staged, place.skillName) : null
     if (foreign !== null) throw this.#foreign(foreign)
     if (!linked(this.#home)) throw new Stop(6, notLinked(this.#home), 'link_replaced')
     const not = startFault(this.#home)
@@ -314,7 +334,10 @@ export class CodexRunner {
       if (!this.#retired) this.#mark(null)
       throw stop
     }
-    const live: Live = { pid: held.pid, startedAt: held.startedAt, root: run.root, own: null, other: false, orcas: new Map(), past: new Set(), more: 0, brief: new Map() }
+    const live: Live = {
+      pid: held.pid, startedAt: held.startedAt, root: run.root, own: null, other: false, orcas: new Map(), past: new Set(), more: 0, brief: new Map(),
+      listed: this.#idle, idle: this.#idle,
+    }
     this.#live = live
     this.#look(live)
     // Where it cannot be written the one from before the start is still there, and the end tells of it.
@@ -346,11 +369,11 @@ export class CodexRunner {
     return { ...end, home: told.home, out: textOf(files.out), err: textOf(files.err), faults, timedOut: false, unswept, ...besideOf(live) }
   }
 
-  /** The pid of a Codex that may be the run's, or null: none is on the list. With no list to look at, the runner's own, as its
-   *  mark has it. */
+  /** The pid of a Codex that may be the run's, or null: none is on the list but those open and idle before the start. With no
+   *  list to look at, the runner's own, as its mark has it. */
   #mayRun(): number | null {
     try {
-      return blocking(readTable(), this.#ignored, null, this.#login)[0]?.pid ?? null
+      return blocking(readTable(), this.#ignored, null, this.#login).find((p) => !this.#idle.has(keyOf(p)))?.pid ?? null
     } catch {
       return process.pid
     }
@@ -364,12 +387,15 @@ export class CodexRunner {
     const orcas = (p: Proc): boolean => ofOrca(table!, p, this.#ignored) || young(live, p, Date.now())
     const stayed = new Set<string>()
     for (let look = 0; look < LOOKS_MAX; look++) {
-      const waited = blocking(table ?? [], this.#ignored, null, this.#login).filter((p) => orcas(p) ? !stayed.has(keyOf(p)) : look === 0 && p.name === HOST)
+      // An idle one's own host is the person's, which stays.
+      const host = (p: Proc): boolean => look === 0 && p.name === HOST && !live.idle.has(keyOf(p))
+      const waited = blocking(table ?? [], this.#ignored, null, this.#login).filter((p) => orcas(p) ? !stayed.has(keyOf(p)) : host(p))
       if (waited.length === 0) break
       await Promise.all(waited.map(async (p) => { if (!await gone(p.pid)) stayed.add(keyOf(p)) }))
       table = this.#look(live)
     }
-    if (table === null || blocking(table, this.#ignored, null, this.#login).length > 0) return true
+    // One open and idle since before the run is the person's, which works in no root of a run.
+    if (table === null || blocking(table, this.#ignored, null, this.#login).some((p) => !live.idle.has(keyOf(p)))) return true
     try {
       killWorkingIn(live.root)
       return false
@@ -481,8 +507,9 @@ export class CodexRunner {
 
   /** The process list, or null when it cannot be read. Another Codex that is on it may refresh the login as the run does:
    *  the terminal app's own codex, a brief one while it is younger than BRIEF_MS, and one of Harness's daemon while it is
-   *  younger than HARNESS_MS, are written down, and any other that `blocking` counts stops the pass. Those it passes by, as
-   *  one in the login's own folder or of Harness's daemon, are told once and go on beside the run. */
+   *  younger than HARNESS_MS, are written down, and any other that `blocking` counts stops the pass, but one open and idle
+   *  before the start while it stays idle: it uses none of the login's limits (#6075). Those it passes by, as one in the
+   *  login's own folder or of Harness's daemon, are told once and go on beside the run. */
   #look(live: Live): Proc[] | null {
     let table: Proc[]
     try {
@@ -495,6 +522,9 @@ export class CodexRunner {
     live.own ??= table.find(({ pid }) => pid === live.pid) ?? null
     const runs = table.some(({ pid, start }) => pid === live.own?.pid && start === live.own.start)
     const others = blocking(table, this.#ignored, live.own, this.#login)
+    const before = this.#seen.since(table)
+    const idle = others.filter((p) => live.listed.has(keyOf(p)) && atWork(p, before, table, this.#ignored) !== true)
+    live.idle = new Set(idle.map(keyOf))
     const now = Date.now()
     const harness = (p: Proc): boolean => ofHarness(table, p, this.#ignored)
     // Harness's daemon reads the account's usage through a codex* of its own, in the login it shares by the person's choice
@@ -507,11 +537,12 @@ export class CodexRunner {
       tell(this.#login, p, `Codex passed by · ${new Date(now).toISOString()} · pid ${p.pid} · parent ${p.ppid} ${HARNESS} · Harness's own, short`)
     }
     // Its own host has another parent once it has ended.
-    const other = others.find((p) => !orcas.includes(p) && (runs || p.name !== HOST))
+    const other = others.find((p) => !orcas.includes(p) && (runs || p.name !== HOST) && !idle.includes(p))
     if (other && !live.other) {
       // Where it came from, while the list still has it: by a person's look it may be gone. Names alone, no command line.
       const parent = table.find(({ pid }) => pid === other.ppid)
-      this.#out(`Codex started beside the run · pid ${other.pid} · ${other.path ?? other.name} · parent ${other.ppid}${parent ? ` ${parent.name}` : ''}`)
+      const how = live.listed.has(keyOf(other)) ? 'at work' : 'started'
+      this.#out(`Codex ${how} beside the run · pid ${other.pid} · ${other.path ?? other.name} · parent ${other.ppid}${parent ? ` ${parent.name}` : ''}`)
     }
     live.other ||= other !== undefined
     return table
@@ -564,6 +595,22 @@ function changed(no: CodexChanged): Ended['faults'][number] {
 /** What the door's no after a run is of: the home, or the pin alone, which is nobody's home. */
 function toldOf(no: Refused | null): Pick<Ended, 'home' | 'faults'> {
   return no instanceof CodexChanged ? { home: null, faults: [changed(no)] } : { home: no, faults: [] }
+}
+
+/** The login's week, used in percent, from which a pass with a login starts no run: the login is a person's own, shared with
+ *  their own Codex, and the eval leaves them the rest of their week (the team leader's rule, #6075). */
+export const LOGIN_WEEK_MAX = 85
+
+/** What a run with a login says of the login's week: no account, a percent and a time alone. */
+export function weekLine(week: LoginWeek | null): string {
+  if (week === null) return 'login week unknown'
+  const resets = week.resets_at === null ? 'unknown' : `${new Date(week.resets_at * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC`
+  return `login week ${Math.floor(week.used_percent)}% used · resets ${resets}`
+}
+
+/** What the pass is stopped by, from LOGIN_WEEK_MAX on, or null: a run that gave no week stops nothing. */
+export function weekStop(week: LoginWeek | null): string | null {
+  return week !== null && week.used_percent >= LOGIN_WEEK_MAX ? `login week at ${Math.floor(week.used_percent)}%: pass stopped before its next run` : null
 }
 
 /** What a person is told of a Codex that still runs. */

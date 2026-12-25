@@ -1,5 +1,5 @@
 /**
- * The two ways a command is run in Codex 0.172. The pinned model writes JavaScript for one tool, `exec`, whose nested
+ * The two ways a command is run in Codex 0.180. The pinned model writes JavaScript for one tool, `exec`, whose nested
  * calls come back to Codex (code mode); a direct call is a tool call of its own. Every sandbox claim is made both ways,
  * and the JavaScript has checks of its own: what it may reach without any tool, and what its tools refuse.
  */
