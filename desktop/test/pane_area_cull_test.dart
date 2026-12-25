@@ -162,7 +162,54 @@ List<TerminalPane> _inView(WidgetTester tester, _Tab tab) => [
     if (_rect(tester, pane).overlaps(_area(tester))) pane,
 ];
 
+// The pane cell's LayoutBuilder records its constraints once per layout.
+class _MeasuredPane extends TerminalPane {
+  _MeasuredPane(TerminalPane pane)
+    : super(id: pane.id, machineId: pane.machineId, agentId: pane.agentId) {
+    session = pane.session;
+  }
+
+  int layouts = 0;
+
+  @override
+  set lastViewSize(Size? size) {
+    layouts++;
+    super.lastViewSize = size;
+  }
+}
+
 void main() {
+  testWidgets('only onstage tiles lay out on each resize step', (tester) async {
+    final tab = _Tab(48);
+    final panes = <_MeasuredPane>[
+      for (final pane in tab.panes) _MeasuredPane(pane),
+    ];
+    tab.app.panes.setAll(0, panes);
+    tab.panes.setAll(0, panes);
+    try {
+      await _mount(tester, tab.app);
+      for (final width in [1460.0, 1480.0, 1500.0]) {
+        for (final pane in panes) {
+          pane.layouts = 0;
+        }
+        tester.view.physicalSize = Size(width, 900);
+        await tester.pump(const Duration(milliseconds: 16));
+        final painted = panes.where(_painted).length;
+        expect(painted, lessThan(panes.length));
+        expect(panes.fold(0, (sum, p) => sum + p.layouts), painted);
+        for (final pane in panes) {
+          expect(
+            pane.layouts,
+            _painted(pane) ? 1 : 0,
+            reason: 'pane ${pane.id}',
+          );
+        }
+      }
+    } finally {
+      await _close(tester, tab.app);
+    }
+  });
+
   testWidgets('Main left past 20 draws no dividers', (tester) async {
     final tab = _Tab(25);
     tab.app.setPreset(20, PanePreset.mainAndGrid);
