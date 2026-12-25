@@ -641,6 +641,18 @@ describe('discovery', () => {
       expect(run.deps.attachSession).toHaveBeenCalledTimes(4)
     })
 
+    // Nothing says whose the engine in that pane is, so the row waits on, and the pass asks again (#6146).
+    it('takes no engine for a waiting row while no backend answers for its pane', async () => {
+      const run = setup({ terminals: { backendFor: vi.fn(() => undefined) } })
+      const waits = row({ processIdentity: null, awaitsEngine: true })
+      run.rows.set('a1', waits)
+      await expect(run.handlers.onObserved(seen(), waits)).resolves.toBe('soon')
+      expect(run.deps.registry.confirmLaunch).not.toHaveBeenCalled()
+      expect(run.deps.registry.updateProcessIdentity).not.toHaveBeenCalled()
+      expect(run.deps.retainExitedSession).not.toHaveBeenCalled()
+      expect(run.deps.registry.setActive).not.toHaveBeenCalled()
+    })
+
     it('marks a launch ready once its process runs, and wakes it', async () => {
       const run = setup()
       run.rows.set('a1', row())
@@ -862,6 +874,25 @@ describe('discovery', () => {
   })
 
   describe('a row whose engine exited', () => {
+    it('says once that an agent waits for its engine, and keeps nothing of one that is gone (#6146)', async () => {
+      const run = setup(), absent = 'engine process absent after 2 confirmed scans'
+      paneState.mockResolvedValue({ dead: false, exitStatus: null, command: 'zsh', engineExit: null })
+      const waits = (agentId: string) => row({ agentId, processIdentity: null, awaitsEngine: true })
+      const said = () => vi.mocked(console.log).mock.calls.map(([line]) => String(line)).filter(line => line.includes('waits for its engine'))
+      const one = waits('a1'), two = waits('a2')
+      run.rows.set('a1', one); run.rows.set('a2', two)
+      await run.handlers.onDormant(one, absent)
+      await run.handlers.onDormant(one, absent)
+      expect(said()).toEqual(['[discovery] a1 waits for its engine · claude'])
+      run.rows.delete('a1')
+      await run.handlers.onDormant(two, absent)
+      // Said again: the first wait went with its agent.
+      run.rows.set('a1', one)
+      await run.handlers.onDormant(one, absent)
+      expect(said()).toEqual(['a1', 'a2', 'a1'].map(id => `[discovery] ${id} waits for its engine · claude`))
+      expect(run.deps.retainExitedSession).not.toHaveBeenCalled()
+    })
+
     it('keeps its conversation, letting go of input, questions and the heartbeat', async () => {
       const run = setup()
       const exited = row({ resumeOnly: true } as Partial<RegisteredSession>)
