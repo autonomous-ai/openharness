@@ -1303,12 +1303,37 @@ void main() {
       await tester.tapAt(cross);
       await tester.pump();
       expect(phone.shown, [notSent]);
-      await tester.pump(const Duration(milliseconds: 600));
+      // Half a second after the first, which the second put off by nothing.
+      await tester.pump(const Duration(milliseconds: 450));
       await tester.tapAt(cross);
       await tester.pump();
       expect(phone.shown, isEmpty);
       await phone.close();
     });
+
+    for (final (what, area, after)
+        in <(String, Finder Function(AttachPhone), List<String>)>[
+          ('arrows', (phone) => _arrow, [onItsWay, onItsWay, onItsWay]),
+          ('crosses', (phone) => phone.remove, []),
+        ]) {
+      testWidgets('is not three quick taps on the $what of three', (
+        tester,
+      ) async {
+        final phone = await open(tester);
+        for (var i = 0; i < 3; i++) {
+          await phone.putNotSent();
+        }
+        await tester.pump(const Duration(seconds: 1));
+        expect(phone.shown, [notSent, notSent, notSent]);
+        for (var i = 0; i < 3; i++) {
+          await tester.tap(area(phone).last);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+        expect(phone.shown, after);
+        await phone.close();
+      });
+    }
   });
 
   group('a file', () {
