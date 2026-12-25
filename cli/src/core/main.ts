@@ -2715,7 +2715,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   })
   // Receipts of caller and computer launches: the launches write them, a restore reads a held first launch's
   // task from them, a purge scrubs a deleted harness's request.
-  const receipts = new AgentCreationReceipts(join(env.ADAPTER_DATA_DIR, 'agent-creations'))
+  const receipts = new AgentCreationReceipts(join(env.ADAPTER_DATA_DIR, 'agent-creations'), () => registry.list())
   const restoreLaunch = createRestoreLaunch({
     checkFolder, relaunchOverrides, prepareSessionResume, refreshGridWebSearch, receipts, askRunning: launchHelpers.askRunning,
     downgradedPermission: (entry, native) => downgradedPermission(entry, entry.bypassPermission === true, 'restore', native),

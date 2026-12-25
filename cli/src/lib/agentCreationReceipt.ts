@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { opendir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { readPrivateStateFile, secureStateDirectory, syncStateDirectory } from './secureState.js'
@@ -105,8 +105,8 @@ export function creationFingerprint(value: unknown): string {
  *
  * Pending receipts survive crashes. If the daemon stopped between starting a
  * process and saving its result, its outcome is unconfirmed; we never guess
- * that nothing started and run the operation again. Receipts are not evicted by
- * age: even an old retry must not silently become a fresh launch.
+ * that nothing started and run the operation again. Caller receipts survive
+ * retries of any age. Only the computer's own first launches can expire.
  */
 export class AgentCreationReceipts {
   private readonly inFlight = new Map<string, { fingerprint: string; result: Promise<AgentCreationStatus> }>()
@@ -115,7 +115,7 @@ export class AgentCreationReceipts {
   private readonly unsaved = new Map<string, Receipt>()
   private readonly intentResults = new Map<string, IntentResult>()
 
-  constructor(private readonly directory: string) {}
+  constructor(private readonly directory: string, private readonly rows?: () => readonly { creationId?: string }[]) {}
 
   /** An existing ID is consulted before mutable installation checks. A fresh
    * legacy request still gets its original, correctable validation refusal. */
@@ -372,16 +372,29 @@ export class AgentCreationReceipts {
     return status
   }
 
-  /** Streaming recovery never loads an unbounded directory into the core. Old
-   * receipts and terminal tombstones stay authoritative, but are not scheduled. */
   pendingIntent(id: string): PendingCreationIntent | null {
-    const receipt = this.read(id)
+    return this.pendingIntentFor(id, this.read(id))
+  }
+
+  private pendingIntentFor(id: string, receipt: Receipt | IntentReceipt | null): PendingCreationIntent | null {
     if (receipt?.version !== 2 || 'cancelled' in receipt || this.intentStatus(id, receipt, false).state !== 'pending') return null
     return { id, fingerprint: receipt.fingerprint, request: receipt.request, held: receipt.held }
   }
 
+  private sweep(id: string): void {
+    if (!this.rows) return
+    const file = this.file(id)
+    if (Date.now() - lstatSync(file).mtimeMs <= 24 * 60 * 60_000) return
+    // An empty registry can mean recovery failed. Check the current rows at removal
+    // so even a long-held launch keeps its first task throughout a scan.
+    const rows = this.rows()
+    if (!rows.length || rows.some(row => row.creationId === id)) return
+    unlinkSync(file)
+    this.unsaved.delete(id)
+  }
+
   async *pendingIntents(): AsyncGenerator<PendingCreationIntent | null> {
-    // A scan only reads: the core runs one every minute, and making the folder here fsynced its parent every time
+    // The core scans every minute, and making the folder here fsynced its parent every time
     // (#3880). No folder is no intent; a folder that is not safe to read still fails, as a read does.
     try { secureStateDirectory(this.directory, false) }
     catch (error) {
@@ -394,7 +407,9 @@ export class AgentCreationReceipts {
       const id = entry.name.slice(0, -5)
       if (!validCreationId(id)) { yield null; continue }
       try {
-        yield this.pendingIntent(id)
+        const receipt = this.read(id)
+        if (receipt?.version === 1 && receipt.computer) this.sweep(id)
+        yield this.pendingIntentFor(id, receipt)
       } catch { yield null /* Corrupt evidence remains held; one bad ID cannot block its siblings. */ }
     }
   }
