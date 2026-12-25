@@ -13502,7 +13502,8 @@ class AppNotifier extends ChangeNotifier {
   /// terminal attached: that terminal has to be opened again whatever the answer.
   void _proveLines(DateTime pausedAt) {
     if (status != AppStatus.authenticated) return;
-    final away = DateTime.now().difference(pausedAt);
+    final back = DateTime.now();
+    final away = back.difference(pausedAt);
     for (final machine in machineStates.values.toList()) {
       final machineId = machine.machine.machineId;
       final connection = _heldConnection(machineId);
@@ -13519,7 +13520,7 @@ class AppNotifier extends ChangeNotifier {
           )) {
         continue;
       }
-      unawaited(_proveLine(machine, connection));
+      unawaited(_proveLine(machine, connection, back: back, away: away));
     }
   }
 
@@ -13531,16 +13532,34 @@ class AppNotifier extends ChangeNotifier {
   /// requests in order, so a restart or a long list holds the answer up, and a new dial would throw
   /// those requests away. What it said is no answer either: the system may have kept a frame from
   /// before the line died, which costs one question more.
-  Future<void> _proveLine(MachineState machine, WsConn connection) async {
+  ///
+  /// ⚠️ **While a request from before a short look away still waits, it has [staleProbeTimeout] to
+  /// answer.** At work on that request it may say nothing at all. [away] for longer, the line is
+  /// more likely gone, and what is asked from [back] on waits behind the question.
+  Future<void> _proveLine(
+    MachineState machine,
+    WsConn connection, {
+    required DateTime back,
+    required Duration away,
+  }) async {
     final question = machine._unproved;
     final revision = _authRevision;
+    // Not this same question, which the return before may have left: it is answered at once.
+    final heldUp = connection.waiting.any(
+      (request) =>
+          request.type != 'terminal_capabilities' &&
+          request.asked.isBefore(back),
+    );
+    final within = heldUp && away < resumeRedialAfter
+        ? staleProbeTimeout
+        : lineAnswersWithin;
     final asked = syncClock();
     var answered = true;
     try {
       await connection.request(
         'terminal_capabilities',
         payload: {'protocolVersion': TerminalSession.protocolVersion},
-        timeout: lineAnswersWithin,
+        timeout: within,
       );
     } on WsRequestFailure {
       // An older computer that does not know the question is there all the same.
@@ -13558,12 +13577,12 @@ class AppNotifier extends ChangeNotifier {
     }
     if (!answered) {
       if (_heardOverRelaySince(connection, asked)) {
-        unawaited(_proveLine(machine, connection));
+        unawaited(_proveLine(machine, connection, back: back, away: away));
       } else {
         _redialStaleTransport(
           machine,
           connection,
-          why: 'back, and no answer from it in ${lineAnswersWithin.inSeconds}s',
+          why: 'back, and no answer from it in ${within.inSeconds}s',
         );
       }
       return;

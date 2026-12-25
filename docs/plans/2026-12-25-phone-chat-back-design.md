@@ -17,6 +17,7 @@ each connected computer is asked `terminal_capabilities`, which it answers from 
 - Any answer proves the line, an error too: an older computer that doesn't know the question has answered.
 - No answer within `lineAnswersWithin`, 3 seconds: the line is dialled anew. A new line is proved as it comes up.
 - Heard over the relay since it was asked, a computer is only slow: it is asked again, and not dialled.
+- Away for less than 30 seconds, with requests from before still waiting: it has 10 seconds, as it answers in order.
 - What was heard after the app left counts for nothing, and neither does an answer to an earlier return's question.
 - As today, a line with a terminal on it that heard nothing at all for 30 seconds or more away is dialled at once: asking
   it first would cost a dead line 3 seconds more.
