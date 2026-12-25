@@ -199,12 +199,15 @@ class PendingQuestion {
       return false;
     }
 
-    String bare(String words) => words.replaceAll(RegExp(r'\s+'), '');
-    final said = bare(prompt), read = bare(card.question);
     return options.every(offered) &&
-        (read.contains(said) ||
-            said.contains(read) ||
-            card.rows.last.label.startsWith('No, '));
+        (asks(card.question) || card.rows.last.label.startsWith('No, '));
+  }
+
+  /// Whether [question], read off the screen, is in this one's words: either may hold more of them.
+  bool asks(String question) {
+    String bare(String words) => words.replaceAll(RegExp(r'\s+'), '');
+    final said = bare(prompt), read = bare(question);
+    return read.contains(said) || said.contains(read);
   }
 }
 

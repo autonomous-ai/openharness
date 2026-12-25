@@ -1757,6 +1757,8 @@ List<String>? _shownAnswers(QuestionPaneView view, PendingQuestion? asked) {
   final theirs =
       asked != null &&
       asked.isOn(view) &&
+      // In its words too: an approval's answers, which [PendingQuestion.isOn] takes without, are never cut.
+      asked.asks(view.question) &&
       said.length == rows.length &&
       rows.indexed.every(
         (row) => row.$2.cut
