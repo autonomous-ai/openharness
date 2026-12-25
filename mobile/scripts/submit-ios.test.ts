@@ -1226,6 +1226,32 @@ test('--submit makes a submission, puts the version in it and submits it; the ve
   assert.match(res.out, /WAITING_FOR_REVIEW/);
 });
 
+test('a submission the store has already moved on, in review or waiting for the export answer, counts as submitted, naming the state', async (t) => {
+  for (const state of ['IN_REVIEW', 'WAITING_FOR_EXPORT_COMPLIANCE']) {
+    const r = await rig(t);
+    r.srv.afterRequest = (e) => {
+      const v = record(r.store);
+      if (e.method === 'PATCH' && e.path.startsWith('/v1/reviewSubmissions/') && v) v.state = state;
+    };
+    const res = await go(r, args(r, '--submit'));
+    assert.equal(res.code, 0, `${state}:\n${res.out}`);
+    assert.match(res.out, new RegExp(`11 submission: 1\\.0\\.16 is ${state}`));
+  }
+});
+
+test('a run that stops after the submission was sent says it may have been submitted', async (t) => {
+  const r = await rig(t);
+  let sent = false;
+  r.srv.failOn = (e) => {
+    if (e.method === 'PATCH' && e.path.startsWith('/v1/reviewSubmissions/')) sent = true;
+    return sent && e.method === 'GET' && /^\/v1\/appStoreVersions\/[^/]+$/.test(e.path) ? { status: 503, body: apiError('503', 'BUSY', 'Try again later.') } : null;
+  };
+  const res = await go(r, args(r, '--submit'));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 11 submission: .*status 503.*; it may have been submitted: look at the version on the website before running again/);
+  assert.equal(record(r.store)?.state, 'WAITING_FOR_REVIEW');
+});
+
 test('a submission Apple refuses leaves the record in its draft; the next run submits that draft and makes nothing again', async (t) => {
   const r = await rig(t);
   r.srv.failOn = (e) => (e.method === 'PATCH' && e.path.startsWith('/v1/reviewSubmissions/')
