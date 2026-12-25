@@ -141,7 +141,11 @@ export function messageWriter(deps: PictureDeps & Pick<InputDeps, 'promptTyped'>
     const allowed = (): boolean => !stopped() && typing?.goes() !== false
     // The record the text went in under, or its Enter where it was there already: a row changes in place, another process included.
     let into: RegisteredSession | undefined
+    let picturesIn = false
     const at: Typing['at'] = (step) => {
+      picturesIn ||= step === 'pictures'
+      // Its words turned away by the pane, its pictures are still in the box: a daemon that stops now can't say that nothing is.
+      if (step === 'waiting' && picturesIn) return
       if (step === 'pictures' || step === 'pasting' || (step === 'entering' && !into)) into = structuredClone(resolve(id))
       typing?.at(step, into?.processIdentity)
     }
