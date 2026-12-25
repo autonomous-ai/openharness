@@ -389,11 +389,11 @@ void main() {
         await tester.pump(const Duration(seconds: 20));
         await frames(tester);
         expect(felt, isEmpty);
-        expect(find.text('2 asking'), findsOneWidget);
+        expect(find.text('2 need you'), findsOneWidget);
         expect([marked('a'), marked('b'), marked('c')], [false, true, true]);
 
         // The words open the list; an answer takes its mark off.
-        await tester.tap(find.text('2 asking'));
+        await tester.tap(find.text('2 need you'));
         await frames(tester);
         expect(find.byType(TerminalSearchOverlay), findsOneWidget);
         await focus.answered('b');

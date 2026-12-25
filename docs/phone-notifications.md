@@ -12,7 +12,7 @@ push through the server, for a phone in a pocket, is a design of its own.
 
 In the app, as before:
 
-- **The title.** Another agent asking: its name and "asking" at the title's right end, or "2 asking" for several
+- **The title.** Another agent asking: "api-fix needs you" at the title's right end, or "2 need you" for several
   (`_askingElsewhere` in `lib/phone/terminal_page.dart`). A tap opens the list.
 - **The marks.** An agent with news carries a mark in the list: a question until it is answered anywhere, a finished
   turn until the person goes to the agent (`lib/notify/agent_announcer.dart`, `agent_unread.dart`). A finished turn
