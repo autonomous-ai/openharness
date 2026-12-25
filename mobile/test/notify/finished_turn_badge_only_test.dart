@@ -8,7 +8,7 @@ import 'package:harness_mobile/notify/done_notice.dart';
 /// notification centre. A question, or an approval, still rings.
 void main() {
   const ref = (machineId: 'm', agentId: 'a');
-  const agent = (ref: ref, name: 'Fix login', machine: 'MacBook');
+  const agent = ref;
 
   TurnEnd end({NoticeTier? tier, String? reply = 'Fixed the login screen.'}) =>
       (

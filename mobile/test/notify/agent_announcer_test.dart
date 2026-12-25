@@ -1,13 +1,14 @@
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:harness_mobile/core/last_opened_agent.dart';
 import 'package:harness_mobile/notify/agent_announcer.dart';
 import 'package:harness_mobile/notify/agent_notice.dart';
 import 'package:harness_mobile/notify/done_notice.dart';
 
 void main() {
   const ref = (machineId: 'm', agentId: 'a');
-  const agent = (ref: ref, name: 'Fix login', machine: 'MacBook');
+  const agent = ref;
   const news = (
     aborted: false,
     replay: false,
@@ -122,12 +123,7 @@ void main() {
     });
 
     test('a list turn still takes down the question its turn asked', () {
-      announcer.questionAsked(
-        agent,
-        requestId: 'q1',
-        prompt: 'Which branch?',
-        watching: () => false,
-      );
+      announcer.questionAsked(agent, requestId: 'q1', watching: () => false);
       announcer.turnEnded(
         agent,
         tiered(NoticeTier.list),
@@ -204,12 +200,7 @@ void main() {
         inFakeTime((time, a) {
           front = false;
           a.turnEndedAwaitingTier(agent, news, watching: () => false);
-          a.questionAsked(
-            agent,
-            requestId: 'q1',
-            prompt: 'Which branch?',
-            watching: () => false,
-          );
+          a.questionAsked(agent, requestId: 'q1', watching: () => false);
           a.tierDecided(ref, NoticeTier.alert);
           expect(a.unread.kindFor(ref), NoticeKind.question);
         });
@@ -218,12 +209,7 @@ void main() {
 
     test('the turn\'s end takes down the question it asked in, at once', () {
       inFakeTime((time, a) {
-        a.questionAsked(
-          agent,
-          requestId: 'q1',
-          prompt: 'Which branch?',
-          watching: () => false,
-        );
+        a.questionAsked(agent, requestId: 'q1', watching: () => false);
         a.turnEndedAwaitingTier(agent, news, watching: () => false);
         expect(a.unread.contains(ref), isFalse);
       });
@@ -251,11 +237,7 @@ void main() {
 
   test('a finished turn marks each agent once, however many agents finish', () {
     front = false;
-    const other = (
-      ref: (machineId: 'm', agentId: 'b'),
-      name: 'Docs',
-      machine: 'MacBook',
-    );
+    const other = (machineId: 'm', agentId: 'b');
     announcer.turnEnded(agent, news, watching: () => false);
     announcer.turnEnded(agent, news, watching: () => false);
     announcer.turnEnded(other, news, watching: () => false);
@@ -274,12 +256,7 @@ void main() {
   group('going to the agent', () {
     test('takes down its mark', () {
       front = false;
-      announcer.questionAsked(
-        agent,
-        requestId: 'q1',
-        prompt: 'Which branch?',
-        watching: () => false,
-      );
+      announcer.questionAsked(agent, requestId: 'q1', watching: () => false);
       front = true;
       announcer.seen(ref);
       expect(announcer.unread.contains(ref), isFalse);
@@ -294,12 +271,7 @@ void main() {
 
     test('signing out takes every mark down', () {
       front = false;
-      announcer.questionAsked(
-        agent,
-        requestId: 'q1',
-        prompt: 'Which branch?',
-        watching: () => false,
-      );
+      announcer.questionAsked(agent, requestId: 'q1', watching: () => false);
       announcer.reset();
       expect(announcer.unread.count, 0);
     });
@@ -307,12 +279,7 @@ void main() {
 
   group('questions', () {
     void ask({String id = 'q1', bool watching = false}) =>
-        announcer.questionAsked(
-          agent,
-          requestId: id,
-          prompt: 'Which database?',
-          watching: () => watching,
-        );
+        announcer.questionAsked(agent, requestId: id, watching: () => watching);
 
     test(
       'one answered while the phone was away goes; one still open stays',
@@ -321,16 +288,10 @@ void main() {
         const elsewhere = (machineId: 'm2', agentId: 'a');
         front = false;
         ask();
+        announcer.questionAsked(other, requestId: 'q2', watching: () => false);
         announcer.questionAsked(
-          (ref: other, name: 'Other', machine: 'MacBook'),
-          requestId: 'q2',
-          prompt: 'Which branch?',
-          watching: () => false,
-        );
-        announcer.questionAsked(
-          (ref: elsewhere, name: 'Far', machine: 'Mini'),
+          elsewhere,
           requestId: 'q3',
-          prompt: 'Merge?',
           watching: () => false,
         );
         announcer.questionsOpen('m', {'q2'});
@@ -418,7 +379,7 @@ void main() {
   // answered at its desk in seconds, and dialogs flickering off the pane and
   // on, buzzed a phone over and over.
   group('a question in front', () {
-    const grace = Duration(seconds: 15);
+    const soon = Duration(seconds: 15);
 
     /// The announcer under fake time and a clock that follows it, built
     /// inside [body]'s zone as its timers must be.
@@ -433,14 +394,9 @@ void main() {
     void ask(
       AgentAnnouncer a, {
       String id = 'q1',
-      NoticeAgent who = agent,
+      AgentRef who = agent,
       bool watching = false,
-    }) => a.questionAsked(
-      who,
-      requestId: id,
-      prompt: 'Approve Bash command: npm test',
-      watching: () => watching,
-    );
+    }) => a.questionAsked(who, requestId: id, watching: () => watching);
 
     test('marked at once', () {
       inFakeTime((time, a) {
@@ -449,20 +405,23 @@ void main() {
       });
     });
 
-    test('answered within its grace — at the desk, by an auto mode — its mark goes', () {
-      inFakeTime((time, a) {
-        ask(a);
-        time.elapse(const Duration(seconds: 3));
-        a.questionClosed(ref, requestId: 'q1');
-        time.elapse(grace * 2);
-        expect(a.unread.contains(ref), isFalse);
-      });
-    });
+    test(
+      'answered soon after — at the desk, by an auto mode — its mark goes',
+      () {
+        inFakeTime((time, a) {
+          ask(a);
+          time.elapse(const Duration(seconds: 3));
+          a.questionClosed(ref, requestId: 'q1');
+          time.elapse(soon * 2);
+          expect(a.unread.contains(ref), isFalse);
+        });
+      },
+    );
 
     test('a dialog flickering off the pane: its mark goes and comes back', () {
       inFakeTime((time, a) {
         ask(a);
-        time.elapse(grace);
+        time.elapse(soon);
         for (var i = 0; i < 5; i++) {
           a.questionClosed(ref, requestId: 'q1');
           expect(a.unread.contains(ref), isFalse);
@@ -478,23 +437,23 @@ void main() {
       });
     });
 
-    test('another question of the agent within the cooldown is marked', () {
+    test('another question of the agent soon after is marked', () {
       inFakeTime((time, a) {
         ask(a);
-        time.elapse(grace);
+        time.elapse(soon);
         a.questionClosed(ref, requestId: 'q1');
         ask(a, id: 'q2');
-        time.elapse(grace);
+        time.elapse(soon);
         expect(a.unread.kindFor(ref), NoticeKind.question);
       });
     });
 
-    test('going to the agent within its grace takes its mark down', () {
+    test('going to the agent soon after takes its mark down', () {
       inFakeTime((time, a) {
         ask(a);
         time.elapse(const Duration(seconds: 5));
         a.seen(ref);
-        time.elapse(grace * 2);
+        time.elapse(soon * 2);
         expect(a.unread.contains(ref), isFalse);
       });
     });
@@ -502,7 +461,7 @@ void main() {
     test('on the agent: no mark', () {
       inFakeTime((time, a) {
         ask(a, watching: true);
-        time.elapse(grace * 2);
+        time.elapse(soon * 2);
         expect(a.unread.count, 0);
       });
     });
@@ -511,19 +470,15 @@ void main() {
       inFakeTime((time, a) {
         ask(a);
         a.reset();
-        time.elapse(grace * 2);
+        time.elapse(soon * 2);
         expect(a.unread.count, 0);
       });
     });
   });
 
-  group('a Harness Team account\'s agents (2026-11-05: Dee\'s phone buzzed for a teammate\'s tester)', () {
+  group('a Harness Team account\'s agents (2026-11-05: a phone buzzed for a teammate\'s tester)', () {
     const teamRef = (machineId: 'team-mac', agentId: 't');
-    const teamAgent = (
-      ref: teamRef,
-      name: 'Tester 3256',
-      machine: 'Macs-Mac-Studio-2.local · Team',
-    );
+    const teamAgent = teamRef;
 
     late AgentAnnouncer withTeam;
 
@@ -556,7 +511,6 @@ void main() {
         withTeam.questionAsked(
           teamAgent,
           requestId: 'q${away ? 1 : 2}',
-          prompt: 'Approve Bash command: git push',
           watching: () => false,
         );
       }

@@ -44,6 +44,7 @@ void main() {
   test('dismissing a removal clears it', () {
     app.announceDeviceRemoval(_notice());
     app.announceDeviceRemoval(_notice());
+    expect(app.deviceRemovals, hasLength(1), reason: 'told once');
     var notified = 0;
     app.addListener(() => notified++);
     app.dismissDeviceRemoval('gone-pub');

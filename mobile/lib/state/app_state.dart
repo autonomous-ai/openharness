@@ -758,8 +758,7 @@ class AppNotifier extends ChangeNotifier {
     return asked;
   }
 
-  /// What a finished turn or a question is worth — a tap, an unread mark, a
-  /// system notice — decided by the dial's rules (`notify/`).
+  /// Which finished turns and questions mark their agent (`notify/`).
   final AgentAnnouncer agentNotices;
 
   SessionPreviewKey previewKey(String machineId, Agent agent) =>
@@ -4169,7 +4168,7 @@ class AppNotifier extends ChangeNotifier {
   int? _deviceLogBegun;
 
   /// What the device log announced (a new device, a removal) while the app was still starting up:
-  /// the OS notice and the banner wait for [_flushDeviceNotices], so a read that lands before the
+  /// the band waits for [_flushDeviceNotices], so a read that lands before the
   /// app is `authenticated` is not lost. Each carries the sign-in it belongs to; only a signed-out
   /// app drops them.
   final List<({int revision, void Function() run})> _startupDeviceNotices = [];
@@ -4477,7 +4476,7 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// A device was taken out of the account (not by this phone): say so, once. A removal by a new
-  /// device nobody looked at is the alarming one; its notice opens that signer, the rest open the list.
+  /// device nobody looked at is the alarming one; its band opens that signer, the rest open the list.
   void announceDeviceRemoval(DeviceRemovalNotice n) {
     if (deviceRemovals.any((r) => r.pub == n.pub)) return;
     deviceRemovals.add(n);
@@ -6742,17 +6741,11 @@ class AppNotifier extends ChangeNotifier {
     }
     final over = machine.limitsOver[agent.id];
     if (over != null && over != state) machine.limitsOver.remove(agent.id);
-    final who = _noticeAgent(machine, agent);
+    final ref = _refOf(machine, agent);
     agentNotices.limitRead(
-      who,
+      ref,
       over != null && over == state ? null : state,
-      line: () => limitNoticeLine(
-        engine!,
-        state!.resetsAt,
-        DateTime.now(),
-        h24: PlatformDispatcher.instance.alwaysUse24HourFormat,
-      ),
-      watching: () => _watchedAgent == who.ref,
+      watching: () => _watchedAgent == ref,
     );
   }
 
@@ -13308,15 +13301,12 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// [agent] on [machine], as a notice names it.
-  NoticeAgent _noticeAgent(MachineState machine, Agent agent) => (
-    ref: (machineId: machine.machine.machineId, agentId: agent.id),
-    name: agent.displayName,
-    machine: machine.machine.displayName,
-  );
+  /// [agent] on [machine], as its marks know it.
+  AgentRef _refOf(MachineState machine, Agent agent) =>
+      (machineId: machine.machine.machineId, agentId: agent.id);
 
-  /// An agent this phone has not been told about is never announced: a notice
-  /// about it could not open anything.
+  /// An agent this phone has not been told about is never marked: a mark on it
+  /// could not open anything.
   Agent? _knownAgent(MachineState machine, String agentId) =>
       machine.agents.where((a) => a.id == agentId).firstOrNull;
 
@@ -13327,9 +13317,8 @@ class AppNotifier extends ChangeNotifier {
         null => null,
       };
 
-  /// One agent's turn ended: tell the person as the dial would — see
-  /// `notify/done_notice.dart` for when that is a tap, a mark or a notice —
-  /// once the daemon's `turn_summary` says how loudly ([_announceTurnTier]).
+  /// One agent's turn ended: marked by `notify/done_notice.dart`'s rule, once
+  /// the daemon's `turn_summary` says whether it is news ([_announceTurnTier]).
   void _announceTurnEnd(
     MachineState machine,
     String agentId,
@@ -13338,17 +13327,17 @@ class AppNotifier extends ChangeNotifier {
   ) {
     final agent = _knownAgent(machine, agentId);
     if (agent == null) return;
-    final who = _noticeAgent(machine, agent);
+    final ref = _refOf(machine, agent);
     agentNotices.turnEndedAwaitingTier(
-      who,
+      ref,
       turnEndFrom(
         event,
         payload,
         reply: sessionPreviews
-            .read(previewKey(who.ref.machineId, agent))
+            .read(previewKey(ref.machineId, agent))
             ?.turnReply,
       ),
-      watching: () => _watchedAgent == who.ref,
+      watching: () => _watchedAgent == ref,
       dialogOpen: machine.blockedAgents[agentId]?.dialog != null,
       failed: event['error'] != null || payload['error'] != null,
     );
@@ -13376,13 +13365,12 @@ class AppNotifier extends ChangeNotifier {
   void _announceQuestion(MachineState machine, PendingQuestion asked) {
     final agent = _knownAgent(machine, asked.agentId);
     if (agent == null) return;
-    final who = _noticeAgent(machine, agent);
+    final ref = _refOf(machine, agent);
     agentNotices.questionAsked(
-      who,
+      ref,
       requestId: asked.requestId,
-      prompt: asked.line,
       atLimit: asked.limitMenu != null,
-      watching: () => _watchedAgent == who.ref,
+      watching: () => _watchedAgent == ref,
     );
   }
 

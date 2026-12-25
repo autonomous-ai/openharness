@@ -9,7 +9,7 @@ import 'package:harness_mobile/notify/agent_announcer.dart';
 /// pinned against the real lifecycle states a phone passes through.
 void main() {
   const ref = (machineId: 'm', agentId: 'a');
-  const agent = (ref: ref, name: 'Fix login', machine: 'MacBook');
+  const agent = ref;
   const news = (
     aborted: false,
     replay: false,
@@ -48,7 +48,7 @@ void main() {
       expect(announcer.inFront, isFalse);
       // Pocketed, even on the agent last on screen: still a mark.
       announcer.turnEnded(agent, news, watching: () => true);
-      expect(announcer.unread.contains(agent.ref), isTrue);
+      expect(announcer.unread.contains(agent), isTrue);
 
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);

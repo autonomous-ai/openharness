@@ -83,11 +83,7 @@ class FocusHintsSeen {
 ///                    ( mic )
 /// ```
 class FocusHints extends StatefulWidget {
-  const FocusHints({
-    super.key,
-    required this.micBottom,
-    this.store,
-  });
+  const FocusHints({super.key, required this.micBottom, this.store});
 
   /// Where the mic's centre sits, measured up from the bottom of this box.
   final double micBottom;

@@ -4670,9 +4670,7 @@ class _TerminalPageState extends State<TerminalPage>
                         !_keyBarUp &&
                         !shared &&
                         SampleMode.maybeOf(context) == null)
-                      Positioned.fill(
-                        child: FocusHints(micBottom: _micCenter),
-                      ),
+                      Positioned.fill(child: FocusHints(micBottom: _micCenter)),
                   ],
                 ),
               ),

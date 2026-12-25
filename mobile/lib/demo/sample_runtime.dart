@@ -231,21 +231,13 @@ class SampleRuntime implements SampleHarnessHost {
     final machine = notifier.stateOf(harness.machineId);
     if (reply != null && machine != null) {
       final ref = (machineId: harness.machineId, agentId: harness.agentId);
-      notifier.agentNotices.turnEnded(
-        (
-          ref: ref,
-          name: harness.agent['name'] as String? ?? 'harness',
-          machine: machine.machine.displayName,
-        ),
-        (
-          aborted: false,
-          replay: false,
-          subagent: false,
-          reply: reply,
-          tier: null,
-        ),
-        watching: () => _watching(ref),
-      );
+      notifier.agentNotices.turnEnded(ref, (
+        aborted: false,
+        replay: false,
+        subagent: false,
+        reply: reply,
+        tier: null,
+      ), watching: () => _watching(ref));
     }
     notifier.changed();
   }

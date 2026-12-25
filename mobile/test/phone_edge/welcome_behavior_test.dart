@@ -404,10 +404,7 @@ void main() {
         setPhone(tester, largePhone);
         final storage = MemoryKeyValueStore();
         Widget hints() => phoneApp(
-          FocusHints(
-            micBottom: 60,
-            store: FocusHintsSeen(storage: storage),
-          ),
+          FocusHints(micBottom: 60, store: FocusHintsSeen(storage: storage)),
         );
         // A first terminal: nothing over it (owner, 2026-10-12).
         await tester.pumpWidget(hints());

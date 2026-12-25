@@ -12,16 +12,8 @@ import 'done_notice.dart';
 import 'limit_notice.dart';
 import 'question_notice.dart';
 
-/// Who the news is about.
-typedef NoticeAgent = ({AgentRef ref, String name, String machine});
-
 /// A turn that ended as news, waiting for the daemon to say whether it is.
-typedef _AwaitingTier = ({
-  NoticeAgent agent,
-  TurnEnd end,
-  bool Function() watching,
-  Timer timer,
-});
+typedef _AwaitingTier = ({TurnEnd end, bool Function() watching, Timer timer});
 
 /// Marks the agents with news the person has not gone to: a finished turn by [turnEndMarks], a question
 /// unless its agent is on screen. The phone tells nothing louder (#6195): what needs the person is in
@@ -35,8 +27,8 @@ class AgentAnnouncer {
 
   /// Whether an agent runs in a Harness Team account: a teammate's work on
   /// this person's Mac. Its turns and questions are not this person's news, so
-  /// none is marked (2026-11-05: Dee's phone told of a teammate's tester in a
-  /// task she was not part of). Null counts every agent as the person's own.
+  /// none is marked (2026-11-05: a phone told of a teammate's tester in a task
+  /// its person was not part of). Null counts every agent as the person's own.
   /// Set after construction by the app, which knows the machines; read at each
   /// turn and question, never remembered.
   bool Function(AgentRef agent)? inTeamAccount;
@@ -82,18 +74,18 @@ class AgentAnnouncer {
 
   bool get inFront => _inFront();
 
-  /// One turn ended. [watching] is whether [agent] is the one on screen —
+  /// One turn ended. [watching] is whether [ref] is the one on screen —
   /// only asked when the app is in front.
   void turnEnded(
-    NoticeAgent agent,
+    AgentRef ref,
     TurnEnd end, {
     required bool Function() watching,
   }) {
     // Whatever it was asking, the turn it asked in is over — and a turn that
     // ends with nothing to say must not leave the question's mark standing.
-    questionClosed(agent.ref);
-    if (_teams(agent.ref)) return;
-    _markEnd(agent, end, watching: watching);
+    questionClosed(ref);
+    if (_teams(ref)) return;
+    _markEnd(ref, end, watching: watching);
   }
 
   /// One turn ended, and the daemon says whether it is news on the
@@ -104,27 +96,26 @@ class AgentAnnouncer {
   /// its mark stays and no "done" is marked over it. [failed]: it ended in an
   /// error.
   void turnEndedAwaitingTier(
-    NoticeAgent agent,
+    AgentRef ref,
     TurnEnd end, {
     required bool Function() watching,
     bool dialogOpen = false,
     bool failed = false,
   }) {
-    if (!dialogOpen) questionClosed(agent.ref);
+    if (!dialogOpen) questionClosed(ref);
     if (!end.replay && !end.subagent) {
-      _limits[agent.ref]?.turnEnded(well: !failed && !end.aborted);
+      _limits[ref]?.turnEnded(well: !failed && !end.aborted);
     }
-    _awaitingTier.remove(agent.ref)?.timer.cancel();
-    if (_teams(agent.ref)) return;
+    _awaitingTier.remove(ref)?.timer.cancel();
+    if (_teams(ref)) return;
     if (!isNewsEnd(end)) {
-      appLog.debug('notify', 'turn end · ${_short(agent.ref)} · not news');
+      appLog.debug('notify', 'turn end · ${_short(ref)} · not news');
       return;
     }
-    _awaitingTier[agent.ref] = (
-      agent: agent,
+    _awaitingTier[ref] = (
       end: end,
       watching: watching,
-      timer: Timer(tierWait, () => tierDecided(agent.ref, null)),
+      timer: Timer(tierWait, () => tierDecided(ref, null)),
     );
   }
 
@@ -140,7 +131,7 @@ class AgentAnnouncer {
     // (cli `lib/agentNotifications.ts`).
     if (_asked.asking(ref)) return;
     final end = waiting.end;
-    _markEnd(waiting.agent, (
+    _markEnd(ref, (
       aborted: end.aborted,
       replay: end.replay,
       subagent: end.subagent,
@@ -150,22 +141,22 @@ class AgentAnnouncer {
   }
 
   void _markEnd(
-    NoticeAgent agent,
+    AgentRef ref,
     TurnEnd end, {
     required bool Function() watching,
   }) {
     // The turn that the limit refused ends as a finished one does, and what
     // the person has to act on stands over a "done" in any case.
-    if (_atLimit(agent.ref)) return;
+    if (_atLimit(ref)) return;
     final front = inFront;
     final seen = front && watching();
     final marks = turnEndMarks(end, inFront: front, watching: seen);
     // Ids and decisions only: what the turn said stays out of the log.
     appLog.debug(
       'notify',
-      'done · ${_short(agent.ref)} · ${front ? 'front' : 'away'}${seen ? ' · watching' : ''} · ${marks ? 'marked' : 'none'}',
+      'done · ${_short(ref)} · ${front ? 'front' : 'away'}${seen ? ' · watching' : ''} · ${marks ? 'marked' : 'none'}',
     );
-    if (marks) unread.mark(agent.ref, NoticeKind.done);
+    if (marks) unread.mark(ref, NoticeKind.done);
   }
 
   static String _short(AgentRef ref) =>
@@ -176,13 +167,11 @@ class AgentAnnouncer {
   /// [atLimit]: it is Claude Code's own menu at its usage limit, which is one
   /// piece of news with that limit ([limitRead]).
   void questionAsked(
-    NoticeAgent agent, {
+    AgentRef ref, {
     required String requestId,
-    required String prompt,
     required bool Function() watching,
     bool atLimit = false,
   }) {
-    final ref = agent.ref;
     if (_teams(ref)) return;
     if (!_asked.hear(ref, requestId)) {
       appLog.debug('notify', 'question · ${_short(ref)} · open already · none');
@@ -194,7 +183,10 @@ class AgentAnnouncer {
       if (limit != null && limit.takesMenu(requestId)) {
         limit.menuId = requestId;
         unread.mark(ref, NoticeKind.question);
-        appLog.debug('notify', 'question · ${_short(ref)} · the limit · marked');
+        appLog.debug(
+          'notify',
+          'question · ${_short(ref)} · the limit · marked',
+        );
         return;
       }
     }
@@ -212,16 +204,15 @@ class AgentAnnouncer {
     if (!seen) unread.mark(ref, NoticeKind.question);
   }
 
-  /// [agent]'s frame came, with [state] of its account: a limit the person is
+  /// [ref]'s frame came, with [state] of its account: a limit the person is
   /// asked about ([AgentAccountState.asks]) is marked once, by the rules of a
   /// question. Null, or any other state: it has its answer, or is over.
   void limitRead(
-    NoticeAgent agent,
+    AgentRef ref,
     AgentAccountState? state, {
-    required String Function() line,
     required bool Function() watching,
   }) {
-    final ref = agent.ref, known = _limits[ref];
+    final known = _limits[ref];
     if (_teams(ref)) return;
     if (state == null || !state.asks) {
       return _limitClosed(ref);
