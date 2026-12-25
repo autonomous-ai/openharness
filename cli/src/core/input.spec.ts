@@ -3,13 +3,13 @@ import { readInlineScreen } from '../testing/inlineScreen.js'
 import { shortPane } from '../testing/shortPane.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { sourceFiles } from '../testing/sourceFiles.js'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, unlinkSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AutonomousDeviceInput, type DeviceInputDeps } from './deviceInput.js'
 import { MoveGate } from '../lib/hostMove/gate.js'
 import type { RegisteredSession } from '../lib/registry.js'
-import { ANSWER_WITHIN_MS, STOPPED_FIRST, type MessageOutcome, type SessionInputDelivery } from '../lib/sessionInput.js'
+import { ANSWER_WITHIN_MS, STOPPED_FIRST, type MessageOutcome, type MessageReceipt, type SessionInputDelivery } from '../lib/sessionInput.js'
 import type { CloudResult } from './api.js'
 import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, terminalActionPossiblyExecuted, terminalActionRejected, terminalEnterWithheld,
   type ProcessIdentity, type SubmitOptions, type TerminalActionResult, type TerminalPaneRead, type TerminalRuntimeRef } from '../lib/terminalTypes.js'
@@ -27,8 +27,14 @@ import { LeftInBox } from './leftInBox.js'
 import { screenFor } from '../engines/screens.js'
 import { readerEngine } from '../engines/worker/protocol.js'
 import { agentStarting } from '../lib/agentFrame.js'
-import { messageBehindText, messageStillWaitsText } from '../lib/messageHolds.js'
+import { messageBehindText, messageStillWaitsText, NOT_DELIVERED, pictureFailedText } from '../lib/messageHolds.js'
+import { picturesProved } from '../lib/osClipboard.js'
+import { keepFile, keepPicture, sweepPasteDrops } from '../lib/pasteDropFiles.js'
+import { withPictures } from '../engines/kit/submission.js'
 import { RegistryPersistenceUnavailable } from '../lib/registryPersistence.js'
+
+// No test here writes to the computer's own clipboard. A system proved for pictures is one a test says is.
+vi.mock('../lib/osClipboard.js', () => ({ writeImageToOsClipboard: vi.fn(), picturesProved: vi.fn(() => false) }))
 
 const ok: TerminalActionResult = { state: 'succeeded', dispatch: 'executed' }
 const fixture = (name: string) => readFileSync(new URL(`../lib/__fixtures__/${name}`, import.meta.url), 'utf8')
@@ -1307,7 +1313,7 @@ describe('message', () => {
     inputs.input.forget('a1')
     const plain = vi.fn(), request = createMessageRequest(plain)
     request({ agentId: 'a1', content: 'Unscoped', inputContext: { user: 'untrusted' } })
-    expect(plain.mock.calls).toEqual([['a1', 'Unscoped', undefined, undefined]])
+    expect(plain.mock.calls).toEqual([['a1', 'Unscoped', undefined, undefined, false]])
     // An observer is optional.
     expect(await messageWriter(deps().deps)('a1', 'Without observer')).toEqual(ok)
   })
@@ -1339,7 +1345,7 @@ describe('message', () => {
     message({ content: 'in a tab', agentId: 'a1', tabId: 'swarm-a' })
     message({ content: '', agentId: 'a1' })
     message({ content: 'nobody to type into' })
-    expect(submit.mock.calls).toEqual([['a1', 'hi', undefined, undefined], ['s1', 'hi', undefined, undefined], ['a1', 'in a tab', undefined, undefined]])
+    expect(submit.mock.calls).toEqual([['a1', 'hi', undefined, undefined, false], ['s1', 'hi', undefined, undefined, false], ['a1', 'in a tab', undefined, undefined, false]])
   })
 
   it('hands what became of it to its measurement: a dropped frame is invalid, a kept one carries the receipt down', () => {
@@ -1350,7 +1356,7 @@ describe('message', () => {
     expect(receipt.mock.calls).toEqual([['invalid'], ['invalid']])
     message({ content: 'hi', agentId: 'a1' }, receipt)
     message({ content: 'scoped', agentId: 'a1', inputContext: 'conversation-input-context' }, receipt)
-    expect(submit.mock.calls).toEqual([['a1', 'hi', receipt, undefined], ['a1', 'scoped', receipt, undefined]])
+    expect(submit.mock.calls).toEqual([['a1', 'hi', receipt, undefined, false], ['a1', 'scoped', receipt, undefined, false]])
     expect(receipt).toHaveBeenCalledTimes(2)
 
     const inputs = createInput(deps().deps)
@@ -1359,6 +1365,155 @@ describe('message', () => {
     inputs.messageRequest({ content: 'hello', agentId: 's1' }, receipt)
     inputs.messageRequest({ content: 'hello', agentId: 's1', inputContext: 'conversation-input-context' }, receipt)
     expect(into.mock.calls).toEqual([['a1', 'hello', undefined, receipt], ['a1', 'hello', undefined, receipt]])
+  })
+})
+
+/** The files the phone put down for a message, named in its last lines (lib/pasteDropFiles.ts), and what is done with them. */
+describe('a message that names files put down here (#6162)', () => {
+  const messageId = 'c1a7e23e-9af1-4c3e-8d0a-0d8f1c2b3a45'
+  let first: string, second: string, file: string
+  beforeEach(async () => {
+    for (const level of ['log', 'warn'] as const) vi.spyOn(console, level).mockImplementation(() => {})
+    vi.mocked(picturesProved).mockReturnValue(true)
+    first = await keepPicture(new Uint8Array([1]))
+    file = await keepFile('report.pdf', new Uint8Array([2]))
+    second = await keepPicture(new Uint8Array([3]))
+  })
+  afterEach(() => { vi.mocked(picturesProved).mockReturnValue(false); vi.restoreAllMocks() })
+  const there = () => [first, second, file].map(existsSync)
+
+  /** An agent and what its app hears; [send] is one `message` of the owner's phone, unless said otherwise. */
+  const phone = (over: Partial<InputDeps> = {}) => {
+    const run = deps(over), inputs = createInput(run.deps), usage = vi.fn()
+    const send = (content: string, { agentId = 'a1', id = messageId as string | null, count = usage as MessageReceipt | null, ownersPhone = true } = {}) =>
+      inputs.messageRequest({ agentId, content, ...(id ? { messageId: id } : {}) }, count ?? undefined, ownersPhone)
+    const heard = () => vi.mocked(run.deps.clients.send).mock.calls.map(([frame]) => frame).filter(({ type }) => type === 'message_outcome' || type === 'error')
+      .map(({ type, payload: { messageId: _id, ...said } }) => ({ type, ...said }))
+    return { run, inputs, usage, send, heard, into: () => vi.spyOn(inputs.input, 'submit').mockImplementation(() => {}) }
+  }
+  const outcome = (state: string, more: Record<string, unknown> = {}) => ({ type: 'message_outcome', state, ...more })
+
+  it('its pictures go in as pictures, its other files under its words, each in the order picked', () => {
+    const { send, into } = phone(), submit = into()
+    send(`Fix it\n${first}\n${file}\n${second}`)
+    send(second, { id: null })
+    const words =`Fix it\n${file}`
+    expect(submit.mock.calls).toEqual([
+      ['a1', withPictures(2, words), undefined, expect.any(Function), { files: [first, second], words }],
+      ['a1', withPictures(1, ''), undefined, expect.any(Function), { files: [second], words: '' }],
+    ])
+  })
+
+  it('behind a picture a slash command is none, so its words are not adapted to the engine', () => {
+    const { send, into } = phone(), submit = into()
+    send(`/loop fix it\n${first}`, { agentId: 'cx' })
+    expect(submit.mock.calls[0]!.slice(0, 2)).toEqual(['cx', withPictures(1, '/loop fix it')])
+  })
+
+  it('files that are no pictures stay in its text, typed as today', () => {
+    const { send, into } = phone(), submit = into()
+    send(`/loop read it\n${file}`, { agentId: 'cx' })
+    expect(submit.mock.calls).toEqual([['cx', `read it\n${file}`, undefined, expect.any(Function)]])
+  })
+
+  it.each<[string, { agentId?: string; ownersPhone?: boolean; proved?: boolean; over?: Partial<InputDeps> }]>([
+    ['anyone but the owner\'s phone: a guest\'s, a window here, another agent (backendSocket.spec.ts)', { ownersPhone: false }],
+    ['a guest\'s agent', { over: { resolve: () => ({ ...agents.get('a1')!, guest: 'dana@example.com' }) } }],
+    ['an agent of another kind', { agentId: 'cc' }],
+    ['an agent that is not there', { agentId: 'nobody' }],
+    ['a system not proved', { proved: false }],
+  ])('%s: its lines are typed as text, and no file is touched', (_who, { agentId = 'a1', ownersPhone, proved = true, over }) => {
+    vi.mocked(picturesProved).mockReturnValue(proved)
+    const { send, into, usage } = phone(over), submit = into()
+    const content = `Fix it\n${first}\n${file}`
+    send(content, { agentId, ownersPhone, id: null })
+    // With no more than a message had before, the very receipt it came with.
+    expect(submit.mock.calls).toEqual([[agentId, content, undefined, usage]])
+    submit.mock.calls[0]![3]!('started')
+    expect(there()).toEqual([true, true, true])
+  })
+
+  it.each<[MessageOutcome, string]>([
+    ['started', 'sent'], ['taken', 'sent'], ['held', 'refused'], ['paste_failed', 'refused'], ['agent_gone', 'refused'],
+    ['withheld', 'in_prompt'], ['ambiguous', 'unknown'], ['cancelled', 'cancelled'],
+  ])('its pictures are deleted at its ending and not before, its other files not: %s', (ending, state) => {
+    const { send, into, heard, usage } = phone(), submit = into()
+    send(`Fix it\n${first}\n${file}\n${second}`)
+    const receipt = submit.mock.calls[0]![3]!
+    receipt.waits!()
+    expect(there()).toEqual([true, true, true])
+    receipt(ending, 'why')
+    expect(there()).toEqual([false, false, true])
+    expect(heard()).toEqual([outcome('waiting'), outcome(state, { message: 'why' })])
+    expect(usage.mock.calls).toEqual([[ending]])
+  })
+
+  it('a file is held until then, whatever its age, and goes by its day after', async () => {
+    const { send, into } = phone(), submit = into()
+    send(`Read it\n${file}`)
+    const old = new Date(Date.now() - 25 * 60 * 60 * 1000)
+    utimesSync(file, old, old)
+    await sweepPasteDrops()
+    expect(existsSync(file)).toBe(true)
+    submit.mock.calls[0]![3]!('started')
+    await vi.waitFor(() => expect(existsSync(file)).toBe(false))
+  })
+
+  it('a copy sent while the first still waits deletes nothing, holds nothing and is counted as nothing', () => {
+    const { send, into, heard, usage } = phone(), submit = into(), content = `Fix it\n${first}\n${second}`, copied = vi.fn()
+    send(content)
+    submit.mock.calls[0]![3]!.waits!()
+    send(content, { count: copied })
+    expect(submit).toHaveBeenCalledOnce()
+    expect(there()).toEqual([true, true, true])
+    submit.mock.calls[0]![3]!('started')
+    expect(there()).toEqual([false, false, true])
+    // Its files are gone with the first one's ending: it hears that one's, never that they are not there.
+    send(content, { count: copied })
+    expect(submit).toHaveBeenCalledOnce()
+    expect(heard()).toEqual([outcome('waiting'), outcome('waiting'), outcome('sent'), outcome('sent')])
+    expect(usage.mock.calls).toEqual([['started']])
+    expect(copied).not.toHaveBeenCalled()
+  })
+
+  it('one whose files are gone is refused once, and nothing of it is typed', async () => {
+    const { run, send, heard, usage } = phone()
+    unlinkSync(first)
+    send(`Fix it\n${first}\n${second}`)
+    await vi.waitFor(() => expect(heard()).toHaveLength(2))
+    expect(heard()).toEqual([outcome('refused', { message: NOT_DELIVERED }), { type: 'error', message: NOT_DELIVERED }])
+    expect(usage.mock.calls).toEqual([['invalid']])
+    expect(run.calls).toEqual([])
+    expect(there()).toEqual([false, true, true])
+  })
+
+  it('its app is told what more there is to say of a picture, and once', () => {
+    for (const failure of [{ end: 'not_ours', left: false }, { end: 'not_taken', left: true }] as const) {
+      const { send, into, heard } = phone(), submit = into(), { words, picture } = pictureFailedText('claude', failure)
+      send(`Fix it\n${second}`)
+      const receipt = submit.mock.calls[0]![3]!
+      receipt.became!('refused', words, picture)
+      receipt('paste_failed', words)
+      expect(heard()).toEqual([outcome('refused', { message: words, picture })])
+      second = first
+    }
+  })
+
+  // The controller says no error for this one, as its app is told in its own way. An app that sent no id is told nothing else.
+  it('without an id, that something else was copied is heard as any error', () => {
+    const copied = pictureFailedText('claude', { end: 'not_ours', left: false }), kept = pictureFailedText('claude', { end: 'not_taken', left: true })
+    for (const count of [vi.fn(), null]) {
+      const { send, into, heard } = phone(), submit = into()
+      send(`Fix it\n${file}`, { id: null, count })
+      const receipt = submit.mock.calls[0]![3]!
+      receipt.waits!()
+      receipt.became!('refused', kept.words, kept.picture)
+      expect(heard()).toEqual([])
+      receipt.became!('refused', copied.words, copied.picture)
+      receipt('paste_failed', copied.words)
+      expect(heard()).toEqual([{ type: 'error', message: copied.words }])
+      if (count) expect(count.mock.calls).toEqual([['paste_failed', copied.words]])
+    }
   })
 })
 

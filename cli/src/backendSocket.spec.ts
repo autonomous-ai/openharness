@@ -14,7 +14,7 @@ import { deviceAgentListItem, deviceAgentRow } from './core/agents/list.js'
 import { wholeHistoryPage } from './engines/others/transcripts.js'
 import { grokMessagesToEvents } from './engines/grok/normalizer.js'
 import { bindAgentList, bindAgentUpdate, bindCancelRequest, bindLaunchRequests, bindCloseRequests, bindMessageRequest, bindPurgeRequest, bindQuestionResponse, bindStopRequest, bindTerminalRequests, prepared, preparingWorkspaces } from './testing/socketCore.js'
-import { emptyPorts, MODELS_FALLBACKS, MODELS_OFF, MONITOR_FALLBACKS, type ModelsPort, type UsageEvent } from './core/api.js'
+import { emptyPorts, MODELS_FALLBACKS, MODELS_OFF, MONITOR_FALLBACKS, type ModelsPort, type RemoteClient, type UsageEvent } from './core/api.js'
 import { countUsage } from './gateway/usageEvents.js'
 import { createServiceHost, ServiceUnavailableError } from './core/serviceHost.js'
 import { MODELS_REQUESTS, startModels } from './services/models.js'
@@ -4173,6 +4173,45 @@ describe('request sources', () => {
     await socket.stop()
     vi.restoreAllMocks()
   })
+
+  // Only a message of the owner's own phone may have this computer read the files it names (#6162). Who sent it is its
+  // connection's word: whatever a frame says of itself, anyone could write there.
+  describe('says of a message whether it is the owner\'s own phone\'s', () => {
+    const PHONE: RemoteClient = { role: 'web', label: 'Phone', identity: 'PUB', direct: false, accountOwner: true, viewer: true }
+    const says = { ownersPhone: true, viewer: true, accountOwner: true, usageSurface: 'phone', client: PHONE }
+    const message = { type: 'message', payload: { agentId: 'a1', content: 'Look', ...says } }
+    type Sends = (socket: BackendSocket) => void
+    const remote = (client: Partial<RemoteClient>): Sends => (socket) => {
+      const from = { ...PHONE, ...client }
+      socket.fromGateway.client('r1', from)
+      void socket.fromGateway.frame('r1', message, 'relay', from.role)
+    }
+    const here = (tool: boolean): Sends => (socket) => {
+      socket.registerLocalClient('local:one', { sendFrame: () => true, sendBinary: () => true }, { tool })
+      socket.handleLocalFrame('local:one', message)
+    }
+
+    it.each<[string, boolean, Sends]>([
+      ['the owner\'s phone', true, remote({})],
+      ['a guest\'s phone', false, remote({ accountOwner: undefined, guest: 'dana@example.com' })],
+      ['a device', false, remote({ role: 'device', accountOwner: undefined })],
+      // Its windows and its agents all come over that computer's one key.
+      ['another computer of the owner\'s', false, remote({ machineId: 'b'.repeat(32), viewer: undefined })],
+      ['a client whose kind its gateway does not say', false, remote({ viewer: undefined })],
+      ['a window here', false, here(false)],
+      ['a tool here, as an agent\'s own command is', false, here(true)],
+    ])('%s: %s, whatever its frame says', async (_who, theirs, sends) => {
+      const socket = new BackendSocket('fixture')
+      socket.agentGuest = () => 'dana@example.com'
+      const handed: unknown[][] = []
+      socket.messageProvider = (...given) => { handed.push(given) }
+      sends(socket)
+      await vi.waitFor(() => expect(handed).toHaveLength(1))
+      expect(handed[0]![0]).toEqual(message.payload)
+      expect(handed[0]![2]).toBe(theirs)
+      await socket.stop()
+    })
+  })
 })
 
 describe('machines_changed relay', () => {
@@ -4581,10 +4620,10 @@ describe('relay down-frames are default-deny: sealed, or the backend\'s own', ()
     bindMessageRequest(socket, onMessage)
     socket.registerLocalClient('local:app', { sendFrame: () => true, sendBinary: () => true })
     await dispatch({ type: 'message', payload: { content: 'hi', agentId: 'a1' } }, 'local:app', 'local')
-    // With what became of it, for its measurement.
-    expect(onMessage).toHaveBeenCalledWith('a1', 'hi', expect.any(Function), undefined)
+    // With what became of it, for its measurement; and not the owner's phone's.
+    expect(onMessage).toHaveBeenCalledWith('a1', 'hi', expect.any(Function), undefined, false)
     await dispatch({ type: 'message', payload: { content: 'task in A', agentId: 'a1', tabId: 'swarm-a' } }, 'local:app', 'local')
-    expect(onMessage).toHaveBeenLastCalledWith('a1', 'task in A', expect.any(Function), undefined)
+    expect(onMessage).toHaveBeenLastCalledWith('a1', 'task in A', expect.any(Function), undefined, false)
   })
 })
 
