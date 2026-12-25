@@ -24,8 +24,11 @@ each connected computer is asked `terminal_capabilities`, which it answers from 
 - As today, a line with a terminal on it that heard nothing at all for 30 seconds or more away is dialled at once: asking
   it first would cost a dead line 3 seconds more.
 
-**A chat falls behind** as the app goes into a pocket, and as its line is lost or a new one comes. It is up to date again
-once its newest page was read on a proved line.
+**A chat falls behind** as the app goes into a pocket, and as its line is lost. It is up to date again once its newest page
+was read on a proved line.
+- It hears of the loss at once, whichever way the line ends: its socket closes, the app dials it anew, the computer goes
+  off or leaves the account, or its connection is given back and another taken. A new line tells it nothing: a chat opened
+  before that is up, as at the app's start, asks for its page on it, and is read once.
 - Only the chat on the screen reads, with the app in front. The others read as they are shown. The app switcher alone
   (`inactive`) reads nothing.
 - One read for one return. A return while a read is under way asks for one more after it, never for more than one.
@@ -61,13 +64,17 @@ The PO's look, for Ken: one quiet line at the end of the chat, over the message 
 Reconnecting…                   meta size, secondary color; over the message box, wherever the reader is
 ```
 
-- It shows once the chat isn't up to date for more than a second with the app in front, and stays until the missed
-  messages are in and the computer said who works, tries that failed included. A screen reader hears it once.
+- It shows once a chat that fell behind isn't up to date for more than a second with the app in sight, under a system
+  sheet too, and stays until the missed messages are in and the computer said who works, tries that failed included. A
+  screen reader hears it once.
 - It moves nothing: it lies over the chat's lower edge, in the room under the last row. Somebody further up keeps their row
   and sees it too.
-- `Working…`, the dots and `Worked for 12s`, which may be old, aren't drawn while it stands, and keep their room.
+- `Working…`, the dots and `Worked for 12s`, which may be old, aren't drawn while it stands, and keep their room. A tool
+  that ran has the dot of one that wasn't told how it went, and isn't heard as `Running`. The spinner in the message box
+  stands with Stop, which doesn't wait.
 - The rows stay readable: the terminal's blur and spinner (`_Reconnecting`) never lie over the chat.
-- A computer that is off keeps the words it has today, and this line isn't drawn.
+- A computer that is off keeps the words it has today, and this line isn't drawn. As today they come once the account says
+  so too, and until then the line stands.
 - A chat that never had a page keeps its spinner, then `Couldn't load the chat.` with `Retry`, as today.
 - What is typed stays in the message box; a message sent meanwhile waits or goes as any does.
 
@@ -117,9 +124,9 @@ Red first: rows said while out of hearing are there after the read `owesRead` as
 **T3. The page** (after T1 and T2; effort `high`): `mobile/lib/phone/terminal_page.dart`, `mobile/lib/chat/chat_view.dart`,
 the wiring in `app_state.dart`, `desktop/design/desktop-design-system.md`. Tests: `mobile/test/chat/chat_back_test.dart`,
 as a person goes through it, and the pictures test.
-- `handleAppPaused` lets every own chat fall behind. `_redialStaleTransport` says the chats are out of hearing before the
-  dial.
-- `_readOwed` waits for a proved line; the page's facts have `lineProved` and `workKnown`.
+- `handleAppPaused` lets every own chat fall behind, and tells the pages. `_dialAnew` says the chats are out of hearing
+  before the dial, and `_onConnectionStatus` at whatever is said after a line was up.
+- `_readOwed` waits for a proved line; the page's facts have `lineProved`.
 - `Reconnecting…` over the chat's lower edge. `startsAnew` moves the list to its end.
 - Pictures for the PO, light and dark: the line at the end of the chat, and with a reader further up.
 
