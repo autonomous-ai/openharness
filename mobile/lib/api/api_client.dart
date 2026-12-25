@@ -372,7 +372,7 @@ class ApiClient {
   /// `GET /api/device-keys/acks?since=` — the acknowledgements ("It's mine" said on another device,
   /// `viewer/device_ack.dart`) of keys added after entry [since], unchecked: the device log judges each.
   /// Null when there are none to read (a backend from before them, signed out, or unreachable). A short
-  /// deadline: while it runs, the read of the log that asked holds back its "New device" notices.
+  /// deadline: while it runs, the read of the log that asked holds back its "New device" bands.
   Future<List<Object?>?> deviceAcks(int since) async {
     try {
       final res = await _dio.get(

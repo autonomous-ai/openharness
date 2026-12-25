@@ -6,7 +6,6 @@ import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/e2ee/bytes.dart';
 import 'package:harness_mobile/e2ee/keys.dart';
-import 'package:harness_mobile/notify/system_notices.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/viewer/device_log.dart';
 import 'package:harness_mobile/viewer/device_log_sync.dart';
@@ -161,7 +160,6 @@ void main() {
       cliLogin: FakeSignIn(),
       peerLinks: FakeLinks(),
       viewer: FakeViewer(session),
-      systemNotices: SilentSystemNotices(),
       connectionForTest: (_) => ScriptedConn(),
     );
     addTearDown(app.dispose);

@@ -103,18 +103,6 @@ void main() {
     });
   });
 
-  test('the notification answer is an outcome, never more', () async {
-    await signIn();
-    await onboarding.askNotifications(() async => false);
-    await onboarding.askNotifications(() async => true);
-    await usage.flush();
-    expect(counters(), {
-      'ui_phone_notify_permission_started': 1,
-      'ui_phone_notify_permission_cancelled': 1,
-      'ui_phone_notify_permission_under_1s': 1,
-    });
-  });
-
   test('time spent waiting for sharing lands in the duration', () async {
     await signIn();
     usage.begin(ProductFlow.firstMessage, elapsed: const Duration(seconds: 12))(
@@ -497,7 +485,6 @@ void main() {
       onboarding.end(ProductFlow.sessionOpen, ProductOutcome.ok);
       onboarding.start(ProductFlow.firstMessage);
       onboarding.end(ProductFlow.firstMessage, ProductOutcome.cancelled);
-      await onboarding.askNotifications(() async => true);
       // A step asked for again in the same sign-in is the same step.
       onboarding.start(ProductFlow.computerWait);
       await usage.flush();

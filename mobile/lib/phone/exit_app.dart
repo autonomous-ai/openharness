@@ -28,9 +28,9 @@ final bool confirmsExitOnBack = Platform.isAndroid;
 ///
 /// ⚠️ **"Exit" backgrounds the app rather than finishing it**, which is also what Android's own
 /// back does at a launcher activity since Android 12. The engine stays up, so the machines'
-/// sockets and the "agent finished" notices that ride them (`notify/system_notices.dart`) go on
-/// working until the OS reclaims the process, and opening the app again lands where it was instead
-/// of on a cold start that reconnects every machine. The agents themselves run on the computers
+/// sockets and the marks that ride them go on working until the OS reclaims the process, and
+/// opening the app again lands where it was instead of on a cold start that reconnects every
+/// machine. The agents themselves run on the computers
 /// either way.
 Future<void> confirmExitApp(BuildContext context) async {
   // One question at a time. The dialog is pushed synchronously, so a second press lands on it
