@@ -84,6 +84,15 @@ const RECENT_SESSION_MS = 60_000
 const BLINK_STEPS_MS: readonly number[] = [1_000, 2_000, 2_000, 2_000, 2_000, 2_000]
 const BLINK_SPREAD = 0.2
 export const BLINK_HOLD_MAX_MS = 13_000
+
+/** The backend itself going or not up yet, as in a deploy, rather than its word on the machine: its socket refused or
+ *  reset, closed before the session with a transport code (a 4xxx is the backend's own refusal), a 5xx before the
+ *  upgrade, or no answer in time. A held select asks again after it, as after MACHINE_OFFLINE. */
+function serverGoing(error: unknown): boolean {
+  if (!(error instanceof RelayConnectError)) return error instanceof Error
+  if (error.message === 'relay closed before session ready') return error.closeCode === undefined || error.closeCode < 4000
+  return error.message === 'relay connect timed out' || /^relay refused: HTTP 5\d\d$/.test(error.message)
+}
 // A retry-after longer than this is read as this: a wrong answer must not shut a machine out for long.
 const RETRY_AFTER_MAX_MS = 5 * 60_000
 // A machine the account's machine list shows offline is not dialled at all: its selects are answered MACHINE_OFFLINE
@@ -744,6 +753,8 @@ export class RemoteRelayPool {
    *  waits; refused for any other reason, or still offline past the last step, it is answered as `connect` answers. */
   private hold(machineId: string, autonomousEnv: string, selectFrame: Frame): Promise<Entry> {
     const startedAt = Date.now()
+    // Whether every ask so far was answered offline by the backend: only then is the machine taken for really off.
+    let everyOffline = true
     const promise = (async (): Promise<Entry> => {
       for (let step = 0; ; step++) {
         try {
@@ -753,11 +764,14 @@ export class RemoteRelayPool {
           return entry
         } catch (error) {
           const offline = error instanceof RelayConnectError && error.message === 'MACHINE_OFFLINE'
+          if (!offline) everyOffline = false
           const base = this.blinkStepsMs[step]
           const wait = base === undefined ? null : Math.round(base * (1 + BLINK_SPREAD * (2 * this.random() - 1)))
-          if (!offline || wait === null || this.closed || Date.now() - startedAt + wait > BLINK_HOLD_MAX_MS) {
-            // The next hold needs a session first: a machine really off is asked these few times once.
-            this.blinks.seenAt.delete(machineId)
+          if ((!offline && !serverGoing(error)) || wait === null || this.closed || Date.now() - startedAt + wait > BLINK_HOLD_MAX_MS) {
+            // The next hold needs a session first: a machine the backend called offline at every ask is asked these few
+            // times once. The server itself going (a deploy) or any other answer says nothing of the machine: it stays
+            // seen, and that runs out by itself (RECENT_SESSION_MS).
+            if (everyOffline) this.blinks.seenAt.delete(machineId)
             if (offline && step > 0) console.log(`[relay] machine=${sid(machineId)} still offline after ${step + 1} asks`)
             this.backOff(machineId, error)
             throw error
