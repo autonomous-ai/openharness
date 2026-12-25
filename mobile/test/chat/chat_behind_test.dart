@@ -1198,6 +1198,32 @@ void main() {
       },
     );
 
+    test('read again before it was told as far as the page had it', () async {
+      for (final heard in [0, 6, 12]) {
+        for (final page in [20, 27]) {
+          final talk = _Talk([_asks('build')], streamsText: true);
+          _Event piece(int from, int to) => _says(full.substring(from, to));
+          if (heard > 0) {
+            await talk.chat.open();
+            talk
+              ..told([piece(0, heard)])
+              ..chat.fallBehind();
+          }
+          talk.kept.add(piece(0, 20));
+          await (heard > 0 ? talk.chat.catchUp() : talk.chat.open());
+          talk
+            ..told([piece(12, 16)].sublist(heard == 12 ? 0 : 1))
+            ..kept.last = piece(0, page)
+            ..chat.fallBehind();
+          await talk.chat.catchUp();
+          final from = heard == 12 ? 16 : heard;
+          expect(talk.held.last, full.substring(0, page));
+          talk.told([piece(from, 31), piece(31, full.length)]);
+          expect(talk.held, ['build', full]);
+        }
+      }
+    });
+
     test('of which the page has less than the chat: nothing that was there '
         'goes', () async {
       for (final held in [0, 1, 2]) {
