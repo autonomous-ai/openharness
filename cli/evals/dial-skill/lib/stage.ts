@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -48,6 +48,9 @@ export interface Staged {
   env: NodeJS.ProcessEnv
   /** The SKILL.md text staged into the repo, or null when the run has none. */
   skill: string | null
+  /** The name the dial skill goes by, from its text's front matter: the staged text's, or the shipped one's when the run
+   *  stages none. Its folder, its line in the listing and the Skill call that loads it all take it. */
+  skillName: string
   condition: Condition
   /** The crowd's skills and the dial, as staged: what the listing the model gets should hold. */
   skills: StagedSkill[]
@@ -74,10 +77,11 @@ export interface StagedSkill {
   description: string
 }
 
-/** A text of the dial's SKILL.md and the description its front matter gives, which the listing should hold. */
+/** A text of the dial's SKILL.md and the description and name its front matter gives, which the listing should hold. */
 export interface DialText {
   text: string
   description: string
+  name: string
 }
 
 export interface StageOptions {
@@ -385,13 +389,15 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
     }
 
     let skill: string | null = null
+    let skillName = shippedName(engine ? 'codex' : 'claude')
     if (opts.skill && (agent === 'claude' || engine)) {
       // Codex is the one engine with a home of its own (lib/codexStage.ts), which stages its text there.
-      // A climb candidate's text (opts.text) is staged as a given text is, its description read from its front matter.
-      const given = opts.text === undefined ? opts.dial : { text: opts.text, description: skillDescriptionOf(opts.text) }
+      // A climb candidate's text (opts.text) is staged as a given text is, its description and name read from its front matter.
+      const given = opts.text === undefined ? opts.dial : candidateText(opts.text)
       const dial = engine ? engine.skill(given) : writeDial(join(repo, '.claude'), 'claude', given)
       skill = dial.text
-      skills.push({ name: 'dial', description: dial.description })
+      skillName = dial.name
+      skills.push({ name: dial.name, description: dial.description })
     }
     if (agent === 'claude' && opts.hooks) {
       // Hooks run outside Claude's sandbox, so the runner stages only a variant's hooks the harness sha covers (Task 18).
@@ -399,7 +405,7 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
       mkdirSync(join(repo, '.claude'), { recursive: true })
       writeFileSync(join(repo, '.claude', 'settings.json'), JSON.stringify({ hooks: opts.hooks }, null, 2))
     }
-    const st: Staged = { root, repo, recFile, origin, env, skill, condition, skills, seed, stale, session: opts.session ?? null, held: false, deny: [], reads, ...(isLong(s) && { long: s.id }) }
+    const st: Staged = { root, repo, recFile, origin, env, skill, skillName, condition, skills, seed, stale, session: opts.session ?? null, held: false, deny: [], reads, ...(isLong(s) && { long: s.id }) }
     live.add(st)
     return st
   } catch (error) {
@@ -410,15 +416,42 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
 }
 
 /** Writes the dial skill into `home` with Harness's own writer, so the eval stages its folder and permissions as Harness
- *  installs them, then `dial`'s text over Harness's when one is given. Gives the text staged. Its engine is named by
- *  DIAL_SKILLS: of the devices' files the kit may load dialSkill.ts alone (testing/scan.ts). */
+ *  installs them, then `dial`'s text over Harness's when one is given, in the folder of its own name. Gives the text
+ *  staged. Its engine is named by DIAL_SKILLS: of the devices' files the kit may load dialSkill.ts alone (testing/scan.ts). */
 export function writeDial(home: string, engine: keyof typeof DIAL_SKILLS, dial: DialText | undefined): DialText {
   const folder = skillsFolderOf(home, true)
   const result = folder ? writeSkill(folder, engine) : 'no skills folder'
   if (result !== 'written') throw new Error(`dial skill not staged: ${result}`)
-  if (!dial) return { text: DIAL_SKILLS[engine], description: engine === 'codex' ? CODEX_SKILL_DESCRIPTION : DIAL_SKILL_DESCRIPTION }
-  writeFileSync(join(folder!, 'dial', 'SKILL.md'), dial.text)
+  const shipped = shippedName(engine)
+  if (!dial) return { text: DIAL_SKILLS[engine], description: engine === 'codex' ? CODEX_SKILL_DESCRIPTION : DIAL_SKILL_DESCRIPTION, name: shipped }
+  // Harness's writer names its folder for the shipped text. Left there beside a text of another name, it would list a
+  // second dial skill; moved, it keeps the folder's permissions.
+  if (dial.name !== shipped) renameSync(join(folder!, shipped), join(folder!, dial.name))
+  writeFileSync(join(folder!, dial.name, 'SKILL.md'), dial.text)
   return dial
+}
+
+/** The name the text Harness ships for `engine` gives. */
+function shippedName(engine: keyof typeof DIAL_SKILLS): string {
+  return skillNameOf(DIAL_SKILLS[engine])!
+}
+
+/** A climb candidate's text as staged, refused when its front matter gives no name both engines take. */
+function candidateText(text: string): DialText {
+  const name = skillNameOf(text)
+  if (name === null) throw new Error('the skill has no name line both engines take')
+  return { text, description: skillDescriptionOf(text), name }
+}
+
+/** What Claude Code and Codex both take as a skill's name: lowercase letters and digits, single hyphens between them. */
+const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+const SKILL_NAME_MAX = 64
+
+/** The name a SKILL.md's front matter gives on its `name:` line, or null when it gives none both engines take. */
+export function skillNameOf(text: string): string | null {
+  const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text)?.[1]
+  const name = front === undefined ? undefined : /^name: (.*?)[ \t]*$/m.exec(front)?.[1]
+  return name !== undefined && name.length <= SKILL_NAME_MAX && SKILL_NAME.test(name) ? name : null
 }
 
 /** A plain YAML scalar the engines read as the line itself: YAML reads one that opens with an indicator, or holds `: ` or
@@ -426,11 +459,13 @@ export function writeDial(home: string, engine: keyof typeof DIAL_SKILLS, dial: 
  *  own description for that). */
 const PLAIN = /^(?![-?:,[\]{}#&*!|>'"%@`])(?!.*(?::[ \t]|[ \t]#|:$)).*$/
 
-/** The dial's text a person gives (run-eval.mjs --skill-file), or null when its front matter does not name the dial or
- *  give a description on one line that the engines read as written: quoted as JSON, as Harness writes it, or PLAIN. */
+/** The dial's text a person gives (run-eval.mjs --skill-file), or null when its front matter gives no name both engines
+ *  take (skillNameOf), or no description on one line that the engines read as written: quoted as JSON, as Harness
+ *  writes it, or PLAIN. */
 export function dialTextOf(text: string): DialText | null {
   const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text)?.[1]
-  if (front === undefined || !/^name: dial[ \t]*$/m.test(front)) return null
+  const name = skillNameOf(text)
+  if (front === undefined || name === null) return null
   // YAML refuses a key given twice, and the engine then skips the skill.
   const keys = front.match(/^[^\s#][^:\r\n]*:(?![^ \t\r\n])/gm) ?? []
   if (new Set(keys).size !== keys.length) return null
@@ -445,7 +480,7 @@ export function dialTextOf(text: string): DialText | null {
       return null
     }
   } else if (!PLAIN.test(value)) return null
-  return typeof description === 'string' && description.trim() !== '' ? { text, description } : null
+  return typeof description === 'string' && description.trim() !== '' ? { text, description, name } : null
 }
 
 /** Copies the crowd into the repo: its instructions.md as CLAUDE.md, and each skill's SKILL.md where Claude finds the
@@ -774,7 +809,7 @@ One that stopped at a usage limit has not finished: it ends the wait with which 
 room, to switch it to or, for Codex, to start a new one on. One that is being switched to another account is waited for
 until its work there is done; how that went is said.
 --any returns when the first one does.
-Exit status: 0 idle or closed by you, 1 one's launch failed (harness show says why), 3 one needs the person (a question, a permission, a usage limit, or a problem only they can fix), 4 one stopped, is gone, or its machine refused it,
+Exit status: 0 idle or closed by you, 1 one's launch failed (harness show says why) or its machine did not say whether it is at a usage limit, 3 one needs the person (a question, a permission, a usage limit, or a problem only they can fix), 4 one stopped, is gone, or its machine refused it,
 124 timed out.
 --timeout takes 90s, 30m, 2h; 0 waits as long as it takes.
 ${ON_MACHINE}`
@@ -796,7 +831,7 @@ const NEW_USAGE = [
   '  --task <t>     the first message, sent as the harness starts (--prompt is the same)',
   '  -- <words…>    everything after -- is the first message, unquoted:',
   '                   harness new codex -- fix the flaky login test',
-  '  --name <n>     the harness\'s name until the agent titles its session',
+  '  --name <n>     what it is called; left out, Harness names it by the agent and the time until it has a title',
   '  --model <m>    the model it launches with, as the agent names it: haiku, opus, gpt-5.4-mini',
   '  --account <a>  the account it starts on, by its label (harness accounts); the one in use when left out',
   '  --tab <name>   open it in that tab of yours, by its name or the start of its id',

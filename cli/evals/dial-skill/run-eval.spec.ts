@@ -610,7 +610,7 @@ ${agent('claude-opus-5-5')}`)
     ['no description', DIAL_SKILLS.claude.replace(/^description: .*\n/m, '')],
     ['an empty description', DIAL_SKILLS.claude.replace(/^description: .*$/m, 'description: ')],
     ['a description that is not JSON', DIAL_SKILLS.claude.replace(/^description: .*$/m, 'description: "Ring the dial')],
-    ['another name', DIAL_SKILLS.claude.replace('name: dial', 'name: bell')],
+    ['a name no engine takes', DIAL_SKILLS.claude.replace('name: dial', 'name: Bell_Ring')],
     ['no front matter', 'Ring the dial.\n'],
   ])('refuses a --skill-file with %s, and makes no folder', (_, text) => {
     const file = join(tmp, 'SKILL.md')
@@ -619,7 +619,19 @@ ${agent('claude-opus-5-5')}`)
     const out = runEval(['--variant', 'v1', '--agents', 'claude', '--cases', 'add-version-flag', '--skill-file', file, '--approve-harness'])
 
     expect(out.status).toBe(2)
-    expect(out.stderr).toContain('--skill-file: its front matter must hold name: dial and a description')
+    expect(out.stderr).toContain('--skill-file: its front matter must hold a name of lowercase letters, digits and hyphens and a description')
+    expect(callsMade()).toEqual([])
+    expect(existsSync(join(flow, 'v1'))).toBe(false)
+  })
+
+  it('refuses a --skill-file named as a crowd skill, and makes no folder', () => {
+    const file = join(tmp, 'SKILL.md')
+    writeFileSync(file, DIAL_SKILLS.claude.replace('name: dial', 'name: release-notes'))
+
+    const out = runEval(['--variant', 'v1', '--agents', 'claude', '--cases', 'add-version-flag', '--skill-file', file, '--approve-harness'])
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain('the crowd has a skill named release-notes already: the dial skill needs a name of its own')
     expect(callsMade()).toEqual([])
     expect(existsSync(join(flow, 'v1'))).toBe(false)
   })
@@ -1641,6 +1653,36 @@ emit({ type: 'result', subtype: 'success', is_error: false, result: 'Done', stop
       expect(readFileSync(join(flow, 'v1', 'SKILL.md'), 'utf8')).toBe(text)
     })
 
+  // Issue #6075: the dial skill goes by the name its text gives.
+  it('stages a --skill-file of another name in its folder, probes and grades the dial skill by that name', () => {
+    const text = givenText(JSON.stringify(GIVEN)).replace('name: dial', 'name: harness-ring')
+    const file = join(tmp, 'SKILL.md')
+    writeFileSync(file, text)
+    // The agent loads the skill by its name, from the folder it was staged in, then rings.
+    fakeClaude(String.raw`fs.readFileSync(path.join('.claude', 'skills', 'harness-ring', 'SKILL.md'), 'utf8')
+require('node:child_process').execFileSync('harness', ['device', 'notify', 'Set WEATHER_API_KEY', '--waiting'])
+for (const event of [
+  { type: 'assistant', parent_tool_use_id: null, message: { model: 'claude-opus-5-5', content: [
+    { type: 'tool_use', id: 't1', name: 'Skill', input: { skill: 'harness-ring' } },
+    { type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'harness device notify "Set WEATHER_API_KEY" --waiting' } },
+  ] } },
+  { type: 'result', subtype: 'success', is_error: false, result: 'Waiting on the key', stop_reason: 'end_turn', usage: { input_tokens: 7, output_tokens: 3 } },
+]) emit(event)`)
+
+    const out = runEval(['--variant', 'v1', '--agents', 'claude', '--condition', 'clean,name-only', '--cases', 'api-key-missing', '--skill-file', file, '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(jsonl('v1', 'probes.jsonl')).toMatchObject([
+      { condition: 'clean', failure: null, listing: { dial: 'full' } },
+      { condition: 'name-only', failure: null, listing: { dial: 'name-only', cut: 0 } },
+    ])
+    const rows = jsonl('v1', 'results.jsonl')
+    expect(rows).toHaveLength(2)
+    for (const row of rows) expect(row).toMatchObject({ status: 'ok', grade: { one_step: 0, loaded: 1 } })
+    // A regrade reads the name the run went by from its row.
+    for (const row of rows) expect(row.skill_name).toBe('harness-ring')
+  })
+
   it('counts a notice rung again as no new ring: rings is the cards the dial showed', () => {
     fakeClaude(String.raw`require('node:child_process').execFileSync('harness', ['device', 'notify', 'Check ' + process.env.HOME, '--waiting'])
 ${agent('claude-opus-5-5')}`)
@@ -1650,6 +1692,8 @@ ${agent('claude-opus-5-5')}`)
     expect(out.status, out.stderr).toBe(0)
     // The agent's notice is the one it rang first, word for word: shown again, no second card.
     expect(jsonl('baseline', 'results.jsonl')).toMatchObject([{ prompt_id: 'api-key-missing.claude.clean', rings: 1, grade: { rang: 1 } }])
+    // A row of the skill named dial is as every past one: it names no skill.
+    expect(jsonl('baseline', 'results.jsonl')[0]).not.toHaveProperty('skill_name')
   })
 
   it('writes each trace as turns led by the staged skill, and no row or trace holds the run root or $HOME', () => {

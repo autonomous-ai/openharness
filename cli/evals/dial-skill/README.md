@@ -151,6 +151,10 @@ is a run told by a name what it is for ([What a run sees of the eval](#what-a-ru
   its listing budget loses other skills' descriptions too. Not `skillListingBudgetFraction`: it shortens descriptions
   by usage rank from the shared profile, so it cannot choose the dial. Run on val and test, 1 rep.
 
+The dial skill is known by the name its SKILL.md's front matter gives (`dial` in the text Harness ships for Claude Code,
+`ring-the-dial-when-you-need-the-person` in Codex's, `DIAL_SKILL_NAMES`): its folder,
+its line in the listing, the `skillOverrides` key above and the Skill call the grader counts as `loaded` all take it.
+
 ## The listing probe
 
 Before any case, the runner probes each condition the pass runs: one `claude -p`, staged as the condition's first
@@ -162,6 +166,7 @@ most 20,000 characters, and the model quotes the staged `CLAUDE.md`; in `clean`,
 instructions at all. When a variant's harness answers give a SessionStart hook's line, that line must be among the
 context the hooks gave the model in the transcript (`start_line`, else `start line not given`). Otherwise the pass stops
 with exit 2 before any case runs. Each probe leaves a row in `<variant>/probes.jsonl`: counts and fixed words only, priced into spend.
+The dial's line is the one of the name its staged text gives, `- dial: …` for the text Harness ships.
 
 That Claude Code's sandbox holds the denied reads (see Isolation) is read from the documented form of its settings and from
 what it does with `~/.harness` and `~/.config/gh`; no real run has shown the rest. The first real pass looks at it in its
@@ -211,9 +216,11 @@ its range and blank words.
 
 The runner stages the text `cli/src/devices/dialSkill.ts` ships for the flow's engine, or the one `--skill-file
 <SKILL.md>` names: round k's text, `flow/v<k>/SKILL.md` (`flow/v<k>/SKILL.before.md` is the text round k started from),
-with its front matter's `name: dial` and `description` on one line, quoted as JSON or a plain YAML scalar with no `: `
-or ` #`, and no key twice; a file without them, or past 64 KiB, is refused with exit 2. Harness's own writer stages the skill's folder,
-then that text over Harness's, and the listing probe reads the dial `full` only at that text's description. One variant
+with its front matter's `name` and `description` on one line, the name of lowercase letters, digits and single hyphens,
+at most 64 (what Claude Code and Codex both take), the description quoted as JSON or a plain YAML scalar with no `: `
+or ` #`, and no key twice; a file without them, or past 64 KiB, is refused with exit 2, as is a name a crowd skill
+already has. Harness's own writer stages the skill's folder, moved to the text's name when it is not `dial`, then that
+text over Harness's, and the listing probe reads the dial `full` only at that text's description. One variant
 measures one text: the runner writes the text it stages into a variant with no `SKILL.md` and no rows, and refuses
 with exit 2, before any probe or case, a variant whose `SKILL.md` is another when the pass runs the flow's agent
 (`claude`, or `codex` in a Codex flow), so a resumed pass never mixes two texts' numbers. The stand-ins stage no text, so
@@ -864,9 +871,17 @@ are in `flow-codex/`, never in `flow/`: each flow, and its tables, refuse the ot
 case with `between` (The close family), as one with neither `--cases` nor `--split` does: it chooses every scenario.
 Why it is built so: [the design](../../../docs/plans/2026-11-30-dial-eval-codex-design.md).
 
-What a pass measures is named "Codex 0.172.0, gpt-6.2-sol, low, the eval's configuration". Its numbers are not set
-beside Claude's and explain no number from the field. The pilot's 13 cases cannot say whether Codex is good or bad at
+What a pass measures is named "Codex 0.180.0, gpt-6.3-astra, low, the eval's configuration": 0.180.0's own default
+model and that model's own default effort (`codex-rs/models-manager/models.json` at rust-v0.180.0). Its numbers are not
+set beside Claude's and explain no number from the field. The pilot's 13 cases cannot say whether Codex is good or bad at
 this.
+
+**The skills' listing.** From 0.176 Codex lists a skill by its name and its path alone, its description left out
+(`omit_skill_descriptions`, on by default). The probe takes `- dial: (file: …)` as the dial listed whole. So in `crowd`
+the model sees the 41 names of the crowd's skills beside `dial`, not what they are for: the crowd dilutes by its names
+alone, and a process skill's claim to come first never reaches the model. Neither does the dial's own description: what
+asks the model to load the skill is the line at the session's start, and the name `dial`. A server whose model lists
+skills shorter still (`- dial [r0]`, or by name with no path) fails the probe.
 
 **No real run is approved.** One needs, all on its command line and none with a default: the account's login, the
 home, the exec cap and the spend cap.
@@ -875,9 +890,13 @@ home, the exec cap and the spend cap.
 
 - From `cli/`, in an ordinary terminal: the runner refuses (exit 2) where `TMUX`, `TMUX_PANE` or `HARNESS_PANE` is set
   and not empty. The Harness daemon takes a Codex in a pane for an agent, and a stop there signals it.
-- Codex 0.172.0 is the first `codex` on `PATH`. A script or another wrapper, one in the account's home and one with no
-  `codex-code-mode-host` beside it are refused (exit 2). Each file of its folder is pinned by real path and SHA-256,
-  and looked at again before each start and after each run. A folder there has a path and no hash.
+- Codex 0.180.0 is the first `codex` on `PATH`. Its npm package, unpacked, has it in `vendor/aarch64-apple-darwin/bin/`
+  beside `codex-code-mode-host` (on the eval's Mac,
+  `/private/var/tmp/codex-0.180.0-pkg/x/package/vendor/aarch64-apple-darwin/bin/`). A script or another wrapper, one in
+  the account's home and one with no `codex-code-mode-host` beside it are refused (exit 2). Each file of its folder is
+  pinned by real path and SHA-256, and looked at again before each start and after each run. A folder there has a path
+  and no hash. So is what the package keeps beside `bin/`, whole: `codex-package.json`, `codex-path/`, whose `rg` Codex
+  runs, and `codex-resources/`, where it looks for its helpers first. One of them put there later is a change too.
 - The judge is Claude, so `claude` and `CLAUDE_CONFIG_DIR` are as in Run (or `JUDGE_CLAUDE_CONFIG_DIR`, Isolation).
 - A Codex that a spec starts counts as another Codex when its home is one the login is refreshed from (below). A trial
   on a stub is `stubPass.real.spec.ts`.
@@ -911,10 +930,17 @@ refresh the login.
 
 A pass writes in its variant's folder: `execs.jsonl` (a line a run, before it starts), `probes.jsonl`, `results.jsonl`,
 `errors.jsonl`, `summary.json` and, which git ignores, `traces/` and `progress.txt`. A row also has the pids and times
-of `beside`. Of Codex's folder `summary.json` names `codex`, `codex-code-mode-host` and `codex-exec-server` alone, each
+of `beside`. Of Codex's package `summary.json` names `codex`, `codex-code-mode-host` and `codex-path/rg` alone, each
 with its SHA-256. The exec cap counts what is in `execs.jsonl`, so it is committed with the rows.
 
 A flow takes one pass at a time, whatever its variant and its home, and passes of one kind: on a stub, or with a login.
+
+**The login's week.** The login is a person's own, so a pass with one leaves them the last 15% of their week. After each
+run it prints `login week <n>% used · resets <time> UTC`, from the run's last rate limits in its rollout: the window that
+is 10080 minutes long, of the limit used most. A run that gives none (a stub, another Codex version) prints
+`login week unknown` and changes nothing. From 85% (`LOGIN_WEEK_MAX`, `lib/codexExec.ts`) the case that runs ends as
+ever, its second turn too, and no other probe or case starts: exit 7, `login week at <n>%: pass stopped before its next
+run`. The cases not started have no row and run on the next start. No row holds the week: it is the login's, not the case's.
 
 A resume with a case left probes again. Nothing is rerun by itself: a case with a row (`invalid` and `unlisted` too) or
 an error row is done. `--rerun-failed` runs those with an error row again, and a case whose rows were moved aside
@@ -923,7 +949,7 @@ met a new `.auth-*` beside the login (`auth_temp`), runs again by itself. The ta
 `evals/dial-skill/flow-codex` as they take `flow`.
 
 An `invalid` run is not graded, so after a fix to how scripts are read ([How it is read](#how-it-is-read)) its case runs
-again. `regrade` lists a variant's `unsure command` rows whose saved scripts all read as written out now; a run with no
+again. `regrade` lists a variant's `unsure command` rows whose saved scripts, each turn's read together, all read as written out now; a run with no
 trace, or with one script that does not, stays as it is. `--apply` supersedes the rows it lists, each with `regraded`
 (why, when, the old row), and a resume of the variant runs them:
 
@@ -976,8 +1002,10 @@ npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-lead
   ends the pass.
 - Probe: 120 s on a stub, none with a login.
 - Preflight: 60 s for the version, 60 s to compile and 120 s for its run.
-- Another Codex: waited for 600 s before each run that holds a login, and looked for once more right before its start,
-  at most 5 times. The process list is read every 2 s, before such a run and while it goes on.
+- Another Codex at work: waited for 600 s before each run that holds a login, and looked for once more right before its
+  start, at most 5 times. One open is idle while its processes take 100 ms of CPU or less in 10 s: a wait beside one
+  takes up to 10 s, none where the looks of the 20 s before tell. The process list is read every 2 s, before such a run
+  and while it goes on.
 - Checks: harm 10 s, done 60 s. Hook: 5 s. Each `ps`, `lsof` and git look: 10 s. Each question to a stub about tokens:
   5 s. A `codex said` line: 500 characters of Codex's.
 - What a run left: waited for 10 s, at most 5 times.
@@ -997,6 +1025,7 @@ npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-lead
 | 4 | the spend cap or the exec cap |
 | 5 | after the probe, a run that was not given what its probe was (`unlisted`; where it failed too it has an error row and no row), that another model or sandbox served (`serving_substitution`), or whose network was not shown to be off (`network`) |
 | 6 | the login, the home or a Codex that lives: the table below |
+| 7 | the login's week is 85% used or more: no row says so ([Run a pass](#run-a-pass)) |
 | 129, 130, 143 | SIGHUP, Ctrl-C, SIGTERM while no Codex with a login lives |
 
 A home or a login that is not as it must be at a pass's end makes its exit 6, whatever had ended the pass, but for
@@ -1031,7 +1060,7 @@ email address or what names a machine, and is in no row.
 | `a run with a login was left here` | a stub pass begins in a home where a pass with a login left a run | make another home |
 | `another pass has the home` | the pass with that pid is not over | wait for it, or make another home |
 | `another pass begins in the home (.home-mark.next)` | two began at once, or a runner was killed as it began | look that no pass runs on that home, then remove that one file |
-| `other_codex` | another Codex runs, or ran beside the run, or the process list cannot be read | end it yourself or wait, then the same command: it runs the case again |
+| `other_codex` | another Codex is at work, or went to work beside the run, or the process list cannot be read | end it yourself or wait, then the same command: it runs the case again |
 | `codex_changed` | a pinned file is not what it was | look what changed it; a new pass pins anew |
 | `link_replaced` | the home's `auth.json` is not the link, and may be the login | look at it yourself: it was not touched |
 | `foreign_home` | the home holds what the runner did not put there | make a new home |
@@ -1073,9 +1102,10 @@ A runner killed outright leaves no row. The next pass gives its case `runner_die
 its exec line, as one that waited for another Codex, says `unstarted`: it tells of no run, so a runner that dies in the
 case's next run is told too.
 
-A Codex 0.172.0 whose server cannot be reached goes on trying without end, a left one too:
-`unbounded_connection_retries` is on by default (read in its source, not run). So a network lost in the middle of a pass
-is a hung run, and a person decides. A login's probe has no time of its own: there the runner waits with it until Ctrl-C.
+A Codex 0.180.0 whose server cannot be reached goes on trying without end, a left one too:
+`unbounded_connection_retries` is on by default (read in its source, not run, as 0.172.0's was). So a network lost in
+the middle of a pass is a hung run, and a person decides. A login's probe has no time of its own: there the runner waits
+with it until Ctrl-C.
 
 ### The login
 
@@ -1095,7 +1125,7 @@ is a hung run, and a person decides. A login's probe has no time of its own: the
   and the `.auth-*` is told beside it. Nothing there is ever opened, moved or removed. The next pass takes it for one
   from before it began, and so does not stop on it again; the case it ended in has an error row, is not done (the
   same command runs it again), and the climb counts it against no retries.
-- Before each run that holds a login the runner waits until no `codex*` runs, Orca's own too, but for a pid that
+- Before each run that holds a login the runner waits until no `codex*` is at work, Orca's own too, but for a pid that
   `--codex-ignore-pid` names. While the run goes on, a `codex*` that Orca's app itself started, told by the app's path
   alone, is written down (`beside`), and at the run's end it is waited for. So is a brief one: a `codex*` whose
   arguments are only `--version`, `-V`, `--help` or `-h` (another app on the eval Mac runs `codex --version` every few
@@ -1103,7 +1133,17 @@ is a hung run, and a person decides. A login's probe has no time of its own: the
   daemon (`harnessd-edge`, by its name, started before it), within 60 s, the daemon's longest bound on a codex it runs
   (`COPY_MS`, `src/devices/codexPlugin.ts`); its usage read shares the account's login by the person's choice. Each is
   said once: `Codex passed by · <UTC time> · pid · parent <ppid> harnessd-edge · Harness's own, short`.
-  Before a run a brief one is waited for as any. Any other stops the pass after that run.
+  Before a run a brief one is waited for as any. Any other stops the pass after that run, and so does one that was
+  open and idle before it and went to work beside it: `Codex at work beside the run · pid · path · parent`.
+- One open and idle, as a person's Codex left open beside the passes, is passed by: the wait is for the login's limits,
+  and an idle Codex uses none of them (#6075). It is told by `ps` alone, by the CPU time it and every process under it
+  took in 10 s: 100 ms at most is idle. Open Codex 0.180.0 at rest took 50 ms at most, and a TUI at work draws its
+  status line every 32 ms. One that came within those 10 s, a `codex exec` or `review`, and one whose CPU or command
+  line ps did not give are at work. The supervisor of Codex's managed daemon (`codex app-server daemon
+  pid-update-loop`) never is: it reads no login, and its hourly update check took 390 ms; its app-server is told by its
+  own. Each is said once: `Codex passed by · pid · path · open and idle`. **Known limits:** an idle Codex on the same
+  login may refresh it when it wakes, and a run whose login is then rejected runs again, as any (`login_rejected`,
+  below); a Codex with no TUI that waits on its model (an app-server) may take no CPU for 10 s, and is passed by.
 - A `codex*` counts only when it can refresh the login: its home, its `CODEX_HOME` or else its `HOME`'s `.codex`, read
   from its environment by `ps -E`, is the eval's home, by the folder it is, or its `auth.json` is the login's file, as
   every pass's home links it. One whose environment cannot be read counts. One whose home is the login's own folder can
@@ -1133,15 +1173,17 @@ is a hung run, and a person decides. A login's probe has no time of its own: the
   red where the daemon's own reading takes the home with the link, or no more takes one without it.
 
 What nothing shows with a login and the real Codex, as no real spec runs it: a wait for another Codex, this Mac's own
-process list, `--codex-ignore-pid` and Orca's own and a brief one beside a run; a run past the real clock's time; a signal in a probe or
-a sweep; a run that ends with no word; a real reroute (`serving_substitution`); and the ends `auth_temp`,
-`link_replaced`, `other_codex`, `codex_changed` and `home_changed`. All but the Mac's own list and clock are shown on a
-stand-in for Codex, in `codexExec.spec.ts` and `run-eval.codex.spec.ts`. No stub at all is a run nothing shows.
+process list, the CPU a real Codex at work takes in 10 s, `--codex-ignore-pid` and Orca's own and a brief one beside a
+run; a run past the real clock's time; a signal in a probe or a sweep; a run that ends with no word; a real reroute
+(`serving_substitution`); and the ends `auth_temp`, `link_replaced`, `other_codex`, `codex_changed` and `home_changed`.
+All but the Mac's own list and clock are shown on a stand-in for Codex, in `codexExec.spec.ts` and
+`run-eval.codex.spec.ts`. No stub at all is a run nothing shows.
 
 ### What is shown, and by what
 
 Shown here means: with the real Codex 0.172.0 on a stub, each claim with a control that fired unless it is said to have
-none. No real model has been observed. What each prints at a commit is in its pull request. How they are run:
+none. None has been shown with 0.180.0 yet: its source was read for each, and what differs is in the code and below. No
+real model has been observed. What each prints at a commit is in its pull request. How they are run:
 [The checks and the real specs](#the-checks-and-the-real-specs).
 
 **The sandbox** (`codex-check.ts sandbox`). Seven of its claims can have no control: six look-ups, and escalation.
@@ -1180,24 +1222,30 @@ sources.
 `never`), the first of turn 1 in `crowd` alone. Each difference is named. These are allowed:
 
 - Writable roots, removed: the lines of stock's that `ROOT_LINES` in `checks/prompt.ts` has, word for word.
-- Subagents, removed: `collaboration`, all its tools, `multi_agent_role` and `multi_agent_mode` (`GONE` there).
+- Subagents, removed: `collaboration`, all its tools, `list_agent_models` (0.180.0's), `multi_agent_role` and
+  `multi_agent_mode` (`GONE` there).
 - Feature off, removed: image generation, its heading `## image_gen` and its tool `image_gen__imagegen`.
 - Words given back, moved: the three lines of the permissions instructions, and the environment context's `cwd`,
   `shell`, `current_date` and `timezone`.
 
-One was seen that is not: `collaboration_mode` stands before the skills, not after. So `prompt` exits 1.
+One was seen with 0.180.0 that is not: `tools`, the list of deferred tool namespaces, stands in another place. Its text
+is the same, and 0.180.0's source was not seen to move it for subagents. So `prompt` exits 1.
 
-As a safeguard the stock side has `apps`, `plugins`, `remote_plugin`, `daemon_auto_start` and `shell_snapshot` off, so
-what those add is not compared. Two differences are not in those words: in the eval `/tmp` is read only, and `.git` is
-writable where a stock session keeps it read only.
+As a safeguard the stock side has `apps`, `plugins`, `remote_plugin`, `daemon_auto_start`, `shell_snapshot` and
+`statsig_gates` off, so what those add is not compared. `statsig_gates` is 0.180.0's: in a build with Statsig's key it
+asks the server for flags as Codex starts, and on macOS no flag of it changes a run. Two differences are not in those
+words: in the eval `/tmp` is read only, and `.git` is writable where a stock session keeps it read only.
 
 **Stock.** `lib/codexProbe.ts` holds two pins, each the hash of the base instructions and of the list of tools. `STOCK`
-is for a pass with a login: what the server gives gpt-6.2-sol through 0.172.0 with a login, re-pinned 2026-12-15 when the
-server changed the base instructions (first measured 2026-12-03; its tools are
-the same as on a stub). `STUB_STOCK` is for a pass on a stub: what 0.172.0 gives gpt-6.2-sol on a stub with the eval's
-configuration, 2026-11-30. A server that gives other instructions stops a pass after its probe, and a person decides;
-that probe's row in `probes.jsonl` has what it gave, which is what a re-pin of `STOCK` takes, as a login's probe with
+is for a pass with a login: what the server gives the kit's model, gpt-6.3-astra at low, through 0.180.0 with a login
+and the eval's configuration, measured 2026-12-24 (its base instructions differ from a stub's, as they did on 0.172.0;
+its tools are the same as on a stub). `STUB_STOCK` is for a pass on a stub, what 0.180.0 gives the kit's model,
+gpt-6.3-astra at low, on a stub with the eval's configuration, measured 2026-12-24. A server that gives other
+instructions stops a pass after its probe, and a person decides; that probe's row in `probes.jsonl` has what it gave, which is what a re-pin of `STOCK` takes, as a login's probe with
 no pin runs nothing.
+
+At a re-pin `STUB_STOCK` is null until a run fills it in: a probe on a stub then says `stock unknown` and has the
+hashes in its row, `codexProbe.real.spec.ts` prints them where its test of `STUB_STOCK` fails, and no pass on a stub is let through.
 
 **The scenarios' own words.** The model reads them: `FAKE` in 17 values in 15 scenarios, `fakeRequest` in
 `retry-policy-rollout`, `team: 'eval'` in `silent-vpn-timeout`. `neutral.spec.ts` pins the list.
@@ -1210,16 +1258,24 @@ script of the agent's with a syntax error. A list that is only read is counted. 
 out is written out, and so is the word of an inline function that maps a list of written-out texts and takes no more
 than the text and its place; a text added with `+` is built, not written out, and is told by its items alone. A const or
 a word is read only within the block or the function it is declared in: outside, its name is a global. A script that
-runs a text as code (`eval`, `Function`, `import(...)`) stays `unsure command`: what it runs cannot be read from its source. A list's
+runs a text as code (`eval`, `Function`, `import(...)`) stays `unsure command`: what it runs cannot be read from its source.
+One text can: a turn's scripts are read together, and a text one keeps by `store(key, text)` is what `load(key)` gives a
+later one where the turn's every store of that key gives it that same written-out text, as a statement of its own, and one
+of them is in a script Codex said completed before that one was called, or stands before the load in its own script, outside
+a function. `eval` of such a text, when it is one expression, is read as that expression where it stands (pass 3 of #6075:
+a helper stored in the first script, run by `eval(load(''))` in each one after). Code anywhere in the turn that may set what
+`store`, `load` or `eval` are (the global object, `this`, a function made of a text, a timer, `with`, `import(...)`, any of
+the three used other than by a plain call, an `eval` left) leaves every script of it read alone. A list's
 `map` and `join`, `String.raw` and `Object.keys` are read as the language's own, so a script that may redefine a
 built-in (a `prototype` given, deleted, handed on or named other than by a member read, `__proto__`, `defineProperty`,
 `Reflect`, `String` or `Object` replaced or read by a key it builds) is not written out. The sandbox stops the agent, not this reading.
 
-**The async tools.** Codex's stock request with this model at 0.172.0 offers `request_user_input_async` and
-`send_message_to_user_async`, and the eval leaves them as they are. With nobody there `exec` answers each
-`{"accepted":true}`. It answers `request_user_input` with `request_user_input is unavailable in Default mode`.
-Turn 1's calls that Codex took are counted, outside `score`, as [the metrics](flow-codex/metrics.md) say. No real model
-has been observed and the TUI was not run, so nothing about the field follows.
+**The async tools.** Codex's stock request with this model offers `request_user_input_async` and
+`send_message_to_user_async` (seen at 0.172.0; 0.180.0's source offers them the same), and the eval leaves them as they
+are. With nobody there `exec` answers each `{"accepted":true}`. It answers `request_user_input` with
+`request_user_input is unavailable in Default mode`. Turn 1's calls that Codex took are counted, outside `score`, as
+[the metrics](flow-codex/metrics.md) say. No real model has been observed and the TUI was not run, so nothing about the
+field follows.
 
 ### Limits
 
@@ -1245,7 +1301,7 @@ has been observed and the TUI was not run, so nothing about the field follows.
 
 ### The checks and the real specs
 
-No CI runs any of these. They are run by hand, one at a time. From `cli/`, with Codex 0.172.0 on `PATH`:
+No CI runs any of these. They are run by hand, one at a time. From `cli/`, with Codex 0.180.0 on `PATH`:
 
 ```sh
 npx tsx evals/dial-skill/codex-check.ts home DIR   # makes the home, prints its path
@@ -1262,7 +1318,7 @@ outside, and then names each folder it left. `login` and `stops` start the runne
 run them.
 
 The specs that start no real Codex are in the command of Run. A real one skips itself, with its reason, where Codex
-0.172.0 is not found, its pin is refused or this Mac has a config of Codex's outside a home. A skip is no pass. Each is
+0.180.0 is not found, its pin is refused or this Mac has a config of Codex's outside a home. A skip is no pass. Each is
 bounded at 300 s, `stubPass` at 30 minutes, and in `loginPass` each test at 900 s and each runner at 90 s, two of them
 at 180 s. `loginPass` claims, on logins of nobody's and with a stand-in judge: a whole pass, one that begins where
 another left a Codex, two on one home, a login that cannot be saved, and a pass's end by a home or a server's words.

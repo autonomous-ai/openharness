@@ -23,6 +23,7 @@ import * as opencodeLaunch from '../../engines/launchControl.js'
 import { isTerminalEngine, type AgentEngine } from '../../engines/types.js'
 import { OPENCLAW_LOCAL } from '../../engines/openclaw/contract.js'
 import { engineLabel } from '../../lib/agentNames.js'
+import type { AgentCreationReceipts } from '../../lib/agentCreationReceipt.js'
 import { createAndRegisterPane } from '../../lib/createAgentPane.js'
 import { enginePathOverride } from '../../lib/engineBin.js'
 import { engineInstallRecipe } from '../../lib/engineInstall.js'
@@ -68,6 +69,7 @@ const MODEL_MANAGER_GRID_WAIT_MS = 8_000
 type CreateAgent = NonNullable<BackendSocket['onCreateAgent']>
 
 export interface CreateAgentDeps {
+  receipts: Pick<AgentCreationReceipts, 'runFirst'>
   publishConfig?: typeof publishGridConfigDir
   native?: (engine: AgentEngine, source: NativeLaunchSource, authority: LaunchAuthority) => Promise<NativeLaunchResult>
   /** The backend new panes are made on; null where none is configured or could be readied. */
@@ -119,6 +121,7 @@ function hooksHeld(engine: string, waiting: string) {
 }
 
 export function createAgentCreator({
+  receipts,
   native: inspectNative, publishConfig, createBackend: initialBackend, recoverBackend, noBackendCode = 'TMUX_UNAVAILABLE', registry, externalResume, watchNewPane, announceSession, attach,
   prepareApiTools, hookPort, hooksDisabled, installOpencodePlugin, gridLaunchMachine, buildGridLaunch, terminalHintMachineName, blocksFolder,
   gridSetup, privateGridName, dshLaunch, syncProfileHome,
@@ -412,7 +415,7 @@ export function createAgentCreator({
     if (!dispatchCurrent()) return stale()
     const result = await createAndRegisterPane({
       current: dispatchCurrent, agentId, ...(native ? { nativeToken: native.token } : {}),
-      // Named by the caller's intent, never taken from the authority: a create without one has its session label there.
+      // The caller's intent or the computer's receipt names the launch, independently of the session label.
       // A terminal is ready at once, with no first launch to rebuild: it names none.
       ...(context?.creationId && !isTerminalEngine(engine) ? { creationId: context.creationId } : {}),
       tmuxBackend: createBackend,
@@ -468,8 +471,13 @@ export function createAgentCreator({
   }
   const createAgent: CreateAgent = async input => {
     const label = buildHarnessSessionLabel(input.engine)
-    const prepared = await prepare(input, { id: label, label, current: () => true, hold: () => {} })
-    return prepared.ok ? prepared.dispatch() : prepared
+    const launch = async (creationId?: string) => {
+      const prepared = await prepare(input, { id: label, label, current: () => true, hold: () => {} },
+        creationId ? { local: false, creationId } : undefined)
+      return prepared.ok ? prepared.dispatch() : prepared
+    }
+    if (input.resumeSessionId || isTerminalEngine(input.engine)) return launch()
+    return receipts.runFirst('create', input.prompt, launch)
   }
   return Object.assign(createAgent, { prepare })
 }

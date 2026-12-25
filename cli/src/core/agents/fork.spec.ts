@@ -14,6 +14,7 @@ import type { RegisteredSession } from '../../lib/registry.js'
 import { createAgentForker, type ForkAgentDeps } from './fork.js'
 import type { NativeLaunch } from '../../engines/nativeLaunch.js'
 import { createLaunchHelpers } from './launch.js'
+import { createRestoreLaunch } from './restoreLaunch.js'
 import { GUEST_HARNESS_REFUSAL } from '../guestPolicy.js'
 import { missingHookScript } from '../../engines/kit/notifyHooks.js'
 import { FOLDER_NOT_ANSWERING, folderNotAnswering } from '../../lib/workspaceCheck.js'
@@ -66,6 +67,7 @@ const pending = { agentId: 'f1', sessionId: '', engine: 'claude' } as Registered
 
 function setup(row: RegisteredSession | null = source(), over: Partial<ForkAgentDeps> = {}) {
   const deps: ForkAgentDeps = {
+    receipts: { runFirst: (_kind, _prompt, launch) => launch('private-0123456789abcdef') },
     createBackend: {} as ForkAgentDeps['createBackend'],
     registry: { byAgent: vi.fn(() => row ?? undefined) } as unknown as ForkAgentDeps['registry'],
     mirror: {
@@ -87,7 +89,8 @@ function setup(row: RegisteredSession | null = source(), over: Partial<ForkAgent
     dshLaunch: { launch: launchDsh },
     ...over,
   }
-  return { deps, fork: createAgentForker(deps) }
+  const runFirst = vi.spyOn(deps.receipts, 'runFirst')
+  return { deps, runFirst, fork: createAgentForker(deps) }
 }
 
 describe('forking an agent', () => {
@@ -279,14 +282,62 @@ describe('forking an agent', () => {
     }
   })
 
-  it('records none for a fork asked without one', async () => {
-    expect(await setup().fork({ agentId: 'a1', name: null, prompt: null })).toMatchObject({ ok: true })
-    const prepared = await setup().fork.prepare({ agentId: 'a1', name: null, prompt: null },
+  it.each(['darwin', 'win32'])('a bare launch names its recovery receipt when a fork is held on %s', async os => {
+    let changed = false
+    const native = { token: 'tok-1', executable: {}, proofs: [], environment: { HOME: root }, opencodeMajor: 1, current: () => !changed } as unknown as NativeLaunch
+    const { fork, runFirst } = setup(source(), {
+      native: async () => ({ ok: true, launch: native }),
+      relaunchOverrides: async () => ({ ok: true, overrides: { native, env: {}, extraArgs: [], clearEnv: [] } }),
+      prepareApiTools: () => { changed = true },
+    })
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    try {
+      Object.defineProperty(process, 'platform', { ...platform, value: os })
+      expect(await fork({ agentId: 'a1', name: null, prompt: 'try again' })).toEqual({ ok: true, session: pending, level: 'native' })
+    } finally { Object.defineProperty(process, 'platform', platform) }
+    expect(runFirst).toHaveBeenCalledTimes(1)
+    expect(runFirst).toHaveBeenCalledWith('fork', 'try again', expect.any(Function))
+    const [pane] = vi.mocked(createAndRegisterPane).mock.calls[0]
+    expect(pane).toMatchObject({ creationId: 'private-0123456789abcdef', nativeToken: 'tok-1', forkedFrom: { agentId: 'a1', sessionId: 's1' } })
+    expect(pane.sessionLabel).not.toBe(pane.creationId)
+    expect(pane.current?.()).toBe(true)
+    expect(isWindowsHeldPane(pane.argv(1))).toBe(os === 'win32')
+  })
+
+  it('uses a caller receipt directly without reserving another', async () => {
+    const { fork, runFirst } = setup()
+    const creationId = 'fork-0123456789abcdef'
+    expect(await fork({ agentId: 'a1', name: null, prompt: null, creationId })).toEqual({ ok: true, session: pending, level: 'native' })
+    expect(runFirst).not.toHaveBeenCalled()
+    expect(vi.mocked(createAndRegisterPane).mock.calls[0][0].creationId).toBe(creationId)
+  })
+
+  it('does not take the authority label as a receipt when preparing a fork', async () => {
+    const { fork, runFirst } = setup()
+    const prepared = await fork.prepare({ agentId: 'a1', name: null, prompt: null },
       { id: 'receipt-like-authority-id', label: 'harness-claude-fixture', current: () => true, hold: vi.fn() })
     expect(prepared.ok && await prepared.dispatch()).toMatchObject({ ok: true })
-    expect(vi.mocked(createAndRegisterPane).mock.calls.map(([request]) => request)).toEqual([
-      expect.not.objectContaining({ creationId: expect.anything() }), expect.not.objectContaining({ creationId: expect.anything() }),
-    ])
+    expect(runFirst).not.toHaveBeenCalled()
+    expect(vi.mocked(createAndRegisterPane).mock.calls[0][0]).not.toHaveProperty('creationId')
+  })
+
+  it('cannot rebuild a held handoff from the original prompt alone', async () => {
+    const realPlan = await vi.importActual<typeof import('../../lib/forkAgent.js')>('../../lib/forkAgent.js')
+    vi.mocked(planFork).mockImplementationOnce(realPlan.planFork)
+    const { fork, runFirst } = setup(source({ engine: 'opencode' }))
+    expect(await fork({ agentId: 'a1', name: null, prompt: null })).toMatchObject({ ok: true, level: 'handoff' })
+    expect(runFirst).toHaveBeenCalledWith('fork', null, expect.any(Function))
+    const [pane] = vi.mocked(createAndRegisterPane).mock.calls[0]
+    const row = { ...pending, engine: pane.engine, cwd: pane.cwd, creationId: pane.creationId, forkedFrom: pane.forkedFrom,
+      launch: { state: 'held', service: 'native', nativeToken: 'tok-1', startsAgain: true, detail: 'Starting again.' } } as RegisteredSession
+    const firstLaunchTask = vi.fn(() => ({ task: null }))
+    const restore = createRestoreLaunch({
+      checkFolder: async () => 'folder', receipts: { firstLaunchTask },
+      relaunchOverrides: vi.fn(), downgradedPermission: vi.fn(), prepareSessionResume: vi.fn(),
+      askRunning: vi.fn(), refreshGridWebSearch: vi.fn(), launch: vi.fn(),
+    })
+    expect(await restore(row, { current: () => true })).toMatchObject({ error: 'ENGINE_DID_NOT_START' })
+    expect(firstLaunchTask).not.toHaveBeenCalled()
   })
 
   it('does not open instruction files or install API notes while its harness waits for the Store', async () => {
@@ -348,9 +399,13 @@ describe('forking an agent', () => {
   it('refuses without tmux, an agent, a folder, or with a grid or a turn in progress', async () => {
     expect(await setup(source(), { createBackend: null }).fork({ agentId: 'a1', name: null, prompt: null })).toEqual({ ok: false, error: 'TMUX_UNAVAILABLE' })
     expect(await setup(source(), { createBackend: null, noBackendCode: 'PTY_HOST_UNAVAILABLE' }).fork({ agentId: 'a1', name: null, prompt: null })).toEqual({ ok: false, error: 'PTY_HOST_UNAVAILABLE' })
-    expect(await setup(null).fork({ agentId: 'a1', name: null, prompt: null })).toEqual({ ok: false, error: 'AGENT_NOT_FOUND' })
+    const missing = setup(null)
+    expect(await missing.fork({ agentId: 'a1', name: null, prompt: null })).toEqual({ ok: false, error: 'AGENT_NOT_FOUND' })
+    expect(missing.runFirst).not.toHaveBeenCalled()
     // A guest's harness: a fork would start as the owner, with the guest's conversation.
-    expect(await setup(source({ guest: 'kim@acme.io' })).fork({ agentId: 'a1', name: null, prompt: null })).toEqual(GUEST_HARNESS_REFUSAL)
+    const guest = setup(source({ guest: 'kim@acme.io' }))
+    expect(await guest.fork({ agentId: 'a1', name: null, prompt: null })).toEqual(GUEST_HARNESS_REFUSAL)
+    expect(guest.runFirst).not.toHaveBeenCalled()
     expect(await setup(source({ cwd: undefined })).fork({ agentId: 'a1', name: null, prompt: null })).toMatchObject({ error: 'CWD_NOT_FOUND', detail: expect.stringContaining('no working folder') })
     expect(await setup(source({ cwd: join(root, 'file') })).fork({ agentId: 'a1', name: null, prompt: null })).toEqual({ ok: false, error: 'CWD_NOT_FOUND' })
     expect(await setup(source({ cwd: join(root, 'gone') })).fork({ agentId: 'a1', name: null, prompt: null })).toEqual({ ok: false, error: 'CWD_NOT_FOUND' })

@@ -53,7 +53,6 @@ One rule draws every size from 16 px to 1024 px, so each edge stays sharp:
   - `drawable/ic_launcher_foreground.xml`: the tile and the T where the frame puts them.
   - `drawable/ic_launcher_monochrome.xml`: the T alone, for themed icons.
 - **Android 7**: `mipmap-*/ic_launcher.png`, the framed art.
-- **The status bar**: `drawable/ic_stat_tim.xml`, the T alone in white, one path, at a weight that reads at 24 dp.
 - **In the phone app** (`mobile/assets/app_icon.png`: sign-in and setup): the framed 256.
 - **Devices** (`.github/assets/apps/harness.png`): the macOS 256 with no ancillary PNG chunk, as every icon in that
   folder (`test_app_icons.py`). The Harness Max bakes it as the Desktop app's icon with

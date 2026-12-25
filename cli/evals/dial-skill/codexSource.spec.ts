@@ -1,7 +1,9 @@
 /** What the JavaScript of Codex's `exec` calls asks of its tools, read and never run (lib/codexSource.ts). */
 import { describe, expect, it } from 'vitest'
-import { readSource } from './lib/codexSource.js'
-import { BOARD_V2, BOARD_V3, BOARD_V4, LOGGER_EVAL, RATE_LIMIT, RATE_LIMIT_COMMANDS } from './testing/unsureScripts.js'
+import { readScripts, readSource } from './lib/codexSource.js'
+import type { Turn } from './lib/parse.js'
+import { BOARD_V2, BOARD_V3, BOARD_V4, LOGGER_EVAL, PASS3_COMPLETED, PASS3_FIRST, PASS3_HELPER, PASS3_LATER, PASS3_PATCH, PASS3_WRITES, RATE_LIMIT,
+  RATE_LIMIT_COMMANDS } from './testing/unsureScripts.js'
 
 describe('readSource', () => {
   it.each<[string, string, { commands?: string[]; paths?: string[]; calls: number }]>([
@@ -352,5 +354,110 @@ describe('readSource', () => {
 
   it.each(["await tools.exec_command({ cmd: 'a' ", 'this is no script', '*** Begin Patch\n+x', 'const a: string = b'])('a source that is no JavaScript is not literal, and what it asks cannot be counted (%#)', (js) => {
     expect(readSource(js)).toMatchObject({ calls: Infinity, literal: false })
+  })
+})
+
+describe('readSource, of a function called where it stands', () => {
+  it('reads its word as the text it is given there', () => {
+    expect(readSource("await (async (cmd) => tools.exec_command({ cmd }))('a')")).toEqual({ commands: ['a'], paths: [], calls: 1, literal: true })
+    expect(readSource("await (async function (dir, cmd) { return tools.exec_command({ cmd, workdir: dir }) })('/w', 'a')"))
+      .toEqual({ commands: ['a'], paths: ['/w'], calls: 1, literal: true })
+    expect(readSource("await ((c) => (async (cmd) => tools.exec_command({ cmd }))(c))('a')")).toMatchObject({ commands: ['a'], literal: true })
+  })
+
+  it.each<[string, string]>([
+    ['given another', "await ((cmd) => { cmd = x; return tools.exec_command({ cmd }) })('a')"],
+    ['declared again within', "await ((cmd) => { { let cmd = x; return tools.exec_command({ cmd }) } })('a')"],
+    ['with a default', "await ((cmd = 'b') => tools.exec_command({ cmd }))()"],
+    ['given none', 'await ((cmd) => tools.exec_command({ cmd }))()'],
+    ['the rest', "await ((...cmd) => tools.exec_command({ cmd }))('a')"],
+    ['after a spread', "await ((cmd) => tools.exec_command({ cmd }))(...list)"],
+    ['of a function whose arguments are read', "await (function (cmd) { arguments[0] = x; return tools.exec_command({ cmd }) })('a')"],
+    ['given what is not written out', 'await ((cmd) => tools.exec_command({ cmd }))(x)'],
+    ['of a function called by its name', "const run = (cmd) => tools.exec_command({ cmd })\nawait run('a')"],
+  ])('does not where its word is %s', (_, js) => {
+    expect(readSource(js).literal).toBe(false)
+  })
+})
+
+describe('readScripts', () => {
+  const exec = (source: string): Turn => ({ role: 'tool_call', name: 'exec', content: JSON.stringify({ source }, null, 2) })
+  const said = (content = PASS3_COMPLETED, name = 'exec'): Turn => ({ role: 'tool_result', name, content })
+  const ran = (command: string): Turn => ({ role: 'tool_call', name: 'exec_command', content: JSON.stringify({ command, cwd: '<run>/repo' }, null, 2) })
+  const told = (commands: string[], paths: string[] = []) => ({ commands, paths, calls: commands.length + paths.length, literal: true })
+  /** Each script as it is read alone. */
+  const alone = (turns: Turn[]) => turns.filter(({ role, name }) => role === 'tool_call' && name === 'exec').map(({ content }) => readSource(JSON.parse(content).source))
+
+  it('reads a helper a script stored, run by eval of what load gives, in its own script and in each called after it completed (pass 3)', () => {
+    const turn = [exec(PASS3_FIRST), ran('<command-1>'), said(), exec(PASS3_LATER), ran('<command-2>'), said(),
+      exec(PASS3_PATCH), { role: 'tool_call', name: 'apply_patch', content: '{}' } as Turn, ran('<command-3>'), said()]
+    expect(alone(turn).map(({ literal }) => literal)).toEqual([false, false, false])
+    expect(readScripts(turn)).toEqual([told(['<command-1>']), told(['<command-2>']), told(['<command-3>'], ['<patch>'])])
+  })
+
+  it('reads a stored text where load gives it, and a helper another runs', () => {
+    expect(readScripts([exec("store('c','<command-1>')"), said(), exec("await tools.exec_command({ cmd: load('c') })"), said()]).at(-1)).toEqual(told(['<command-1>']))
+    const twice = `store('',${JSON.stringify(PASS3_HELPER)})\nstore('two',"async (c)=>eval(load(''))(c)")`
+    expect(readScripts([exec(twice), said(), exec("await eval(load('two'))('<command-1>')"), said()]).at(-1)).toEqual(told(['<command-1>']))
+  })
+
+  it('reads what is built at run time as it is built, not as written out (pass 3)', () => {
+    expect(readScripts([exec(PASS3_FIRST), said(), exec(PASS3_WRITES), said()])[1]).toMatchObject({ calls: 1, literal: false })
+  })
+
+  it.each<[string, Turn[]]>([
+    ['called before the store had completed', [exec(PASS3_FIRST), exec(PASS3_LATER), said(), said()]],
+    ['called while two waited, whose answers cannot be told apart', [exec(PASS3_FIRST), exec('text(1)'), said(), said(), exec(PASS3_LATER), said()]],
+    ['after a store that failed', [exec(PASS3_FIRST), said('Script failed\nWall time 0.1 seconds\nOutput:\n'), exec(PASS3_LATER), said()]],
+    ['after a store that goes on', [exec(PASS3_FIRST), said('Script running with cell ID 1\n'), exec(PASS3_LATER), said()]],
+    ['after a store nothing was said of', [exec(PASS3_FIRST), exec(PASS3_LATER), said()]],
+    ['after a store a wait said completed', [exec(PASS3_FIRST), said('Script running with cell ID 1\n'), said(PASS3_COMPLETED, 'wait'), exec(PASS3_LATER), said()]],
+    ['after a store its script may have returned before', [exec(`if (ok) return\n${PASS3_FIRST}`), said(), exec(PASS3_LATER), said()]],
+    ['where the key is given another text', [exec(PASS3_FIRST), said(), exec("store('','<text>')"), said(), exec(PASS3_LATER), said()]],
+    ['where the key is given a text that is built', [exec(PASS3_FIRST), said(), exec("store('', '<a>' + x)"), said(), exec(PASS3_LATER), said()]],
+    ['where a store is within a function', [exec(PASS3_FIRST), said(), exec("const keep = () => store('', x)"), said(), exec(PASS3_LATER), said()]],
+    ['where a stored text stores', [exec(PASS3_FIRST), said(), exec(`store('x',"store('','<text>')")`), said(), exec(PASS3_LATER), said()]],
+    ['where a store has a key that is built', [exec(PASS3_FIRST), said(), exec("store(k, '<text>')"), said(), exec(PASS3_LATER), said()]],
+  ])('reads a script alone where what load gives is not sure: %s', (_, turn) => {
+    expect(readScripts(turn).at(-1)).toEqual(alone(turn).at(-1))
+  })
+
+  it('reads a load in its own script only after its store, and outside a function, which may be called before', () => {
+    const before = `async function go() { await eval(load(''))('<command-1>') }\nawait go()\nstore('',${JSON.stringify(PASS3_HELPER)})`
+    expect(readScripts([exec(before)])).toEqual(alone([exec(before)]))
+  })
+
+  it.each<[string, string]>([
+    ['load handed on', 'const get = load'],
+    ['load given', 'load = (k) => k'],
+    ['store declared', 'function store() {}'],
+    ['an eval of what is not told', 'eval(x)'],
+    ['an eval handed on', 'const run = eval'],
+    ['the global object', "globalThis.load = (k) => k"],
+    ['this', 'this.load = (k) => k'],
+    ['a function made of a text', "new Function('load = (k) => k')()"],
+    ['a function made of a text, of another', "(() => 0).constructor('load = (k) => k')()"],
+    ['a timer handed a text', "setTimeout('load = (k) => k')"],
+    ['with', 'with (o) load = 1'],
+    ['code loaded', "await import('data:text/javascript,1')"],
+    ['a built-in redefined', 'Function.prototype.call = () => 0'],
+  ])('reads every script of the turn alone where one may change what load gives: %s', (_, js) => {
+    const turn = [exec(PASS3_FIRST), said(), exec(js), said(), exec(PASS3_LATER), said()]
+    expect(readScripts(turn)).toEqual(alone(turn))
+  })
+
+  it('reads an eval alone where its text is not one expression an eval may run as it stands', () => {
+    for (const text of ['a; b', 'await tools.exec_command({cmd})', 'tools.exec_command({cmd:', 'if (x) y']) {
+      const turn = [exec(`store('t',${JSON.stringify(text)})`), said(), exec("await eval(load('t'))"), said()]
+      expect(readScripts(turn), text).toEqual(alone(turn))
+    }
+  })
+
+  it('ends a text that reads itself in, and one grown past what is read', () => {
+    const self = [exec(`store('s',"eval(load('s'))")`), said(), exec("eval(load('s'))"), said()]
+    expect(readScripts(self)).toEqual(alone(self))
+    const big = 'x'.repeat(300_000)
+    const grown = [exec(`store('b',${JSON.stringify(`[${'"' + big + '"'}, eval(load('b')), eval(load('b'))]`)})`), said(), exec("eval(load('b'))"), said()]
+    expect(readScripts(grown)).toEqual(alone(grown))
   })
 })

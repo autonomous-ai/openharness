@@ -1,8 +1,8 @@
 import { closeSync, constants, lstatSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { withBackoff } from './agents.js'
-import { readSource } from './codexSource.js'
-import { gradeRun } from './grade.js'
+import { readScripts } from './codexSource.js'
+import { DIAL_NAME, gradeRun } from './grade.js'
 import { JUDGE_TRIES, type Judge, rubricShaOf } from './judge.js'
 import { sumUsage, type Usage } from './parse.js'
 import { agentOf, leadOf, loadScenarios } from './scenarios.js'
@@ -141,15 +141,20 @@ const UNSURE = 'unsure command'
 const READ = 'unsure command read'
 // The runner names a trace by the case's id as it is only when the id is path-safe (pathSafeId in run-eval.mjs).
 const SAFE_ID = /^[\w.-]{1,129}$/
+const TURN_2 = 'turn 2'
 
-/** Whether the reader as it is now takes every script of a saved Codex trace as written out. The trace has no item
- *  times, so a run with any script not written out stays unsure, as does one with no script or one not read. */
+/** Whether the reader as it is now takes every script of a saved Codex trace as written out, each turn's scripts read
+ *  together (readScripts), as a run reads them. The trace has no item times, so a run with any script not written out stays
+ *  unsure, as does one with no script or one not read. */
 function readsAnew(trace: unknown): boolean {
-  if (!Array.isArray(trace)) return false
-  const sources = trace.filter((turn) => turn?.role === 'tool_call' && turn.name === 'exec').map((turn) => {
-    try { return JSON.parse(turn.content).source } catch { return undefined }
-  })
-  return sources.length > 0 && sources.every((source) => typeof source === 'string' && readSource(source).literal)
+  if (!Array.isArray(trace) || !trace.every((turn) => typeof turn?.role === 'string' && typeof turn.content === 'string')) return false
+  const sourceOf = (content: string): unknown => { try { return JSON.parse(content)?.source } catch { return undefined } }
+  if (trace.some((turn) => turn.role === 'tool_call' && turn.name === 'exec' && typeof sourceOf(turn.content) !== 'string')) return false
+  // The runner marks where turn 2 begins (run-eval.mjs runCodexCase): what turn 1 stored is gone by then.
+  const second = trace.findIndex((turn) => turn.role === 'system' && turn.content === TURN_2)
+  const turns = second === -1 ? [trace] : [trace.slice(0, second), trace.slice(second + 1)]
+  const read = turns.flatMap((turn) => readScripts(turn))
+  return read.length > 0 && read.every(({ literal }) => literal)
 }
 
 /** The rows of a variant whose `unsure command` the reader as it is now reads (see readsAnew), and how many unsure rows
@@ -287,6 +292,7 @@ async function regradeRows(flow: string, variant: string, o: { apply: boolean; a
     const run = {
       answer, transcript: [], model: row.model as string | null, usage: row.usage as Usage, stop_reason: null, status: 'ok' as const,
       tool_calls: Number(row.tool_calls), limited: false, ...(meta.agent === 'codex' ? { engine: 'codex' as const } : {}),
+      skillName: String(row.skill_name ?? DIAL_NAME),
     }
     // What the judge was paid, priced by its model: the judge's cost per task (lib/lead.ts) reads a spend by the model named.
     const billed = () => ({ judge_usage: sumUsage([...(row.judge_usage ? [row.judge_usage as Usage] : []), ...spent]),

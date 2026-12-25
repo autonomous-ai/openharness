@@ -78,7 +78,9 @@ void main() {
       app.dismissError();
       await tester.pump();
       expect(terminalView(tester, session), same(view));
-      expect(find.text('Reconnect'), findsOneWidget);
+      // The arrow typed while it was offline was not sent, and the header says so beside its state; pressed, it
+      // still reconnects (#6196).
+      expect(find.text('Not sent · reconnect'), findsOneWidget);
       expect(session.status, TerminalSessionStatus.error);
       await tester.pumpWidget(const SizedBox());
       selection.dispose();

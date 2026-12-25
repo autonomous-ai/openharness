@@ -5,34 +5,35 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { createServer, get, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
-// What Codex 0.172.0 asks by itself: `exec`, its `resume` and an app-server's start, with a ChatGPT login and the eval's
-// config, by the source at rust-v0.172.0 (its folder codex-rs): endpoint · line · effect of an answer. A path that begins
+// What Codex 0.180.0 asks by itself: `exec`, its `resume` and an app-server's start, with a ChatGPT login and the eval's
+// config, by the source at rust-v0.180.0 (its folder codex-rs): endpoint · line · effect of an answer. A path that begins
 // with /v1/ is under the provider's base_url, the others are under chatgpt_base_url.
 //
-//   POST /v1/responses · codex-api/src/endpoint/responses.rs:181 · the turn; an x-models-etag in it asks for the models again (core/src/session/turn.rs:3660)
-//   POST /oauth/token · login/src/auth/manager.rs:1808 · auth.json is written again (:1760)
-//   GET /v1/models · codex-api/src/endpoint/models.rs:34 · models_cache.json is written (models-manager/src/cache.rs:262); a listed model puts the built-in list out (models-manager/src/manager.rs:979)
-//   GET /api/codex/accounts/check · backend-client/src/client.rs:565 · the workspace's origin is kept in memory (app-server/src/request_processors/account_processor/workspace_routing.rs:597) and account/updated is sent (:234), nothing is written; a 401 refreshes the login (:448)
-//   GET /api/codex/settings/user · backend-client/src/client.rs:910 · kept in memory for the thread (ext/git-attribution/src/lib.rs:70), nothing is written; true puts words on commits into the prompt (ext/git-attribution/src/world_state.rs:31); a 401 refreshes the login (ext/git-attribution/src/policy.rs:96)
-//   GET /api/codex/config/bundle · backend-client/src/client.rs:714 · asked on a business, education or enterprise plan alone (cloud-config/src/chatgpt.rs:21); cloud-config-bundle-cache.json is written (cloud-config/src/cache.rs:28) and its layers are config; with no answer the config is not loaded (config/src/loader/mod.rs:219)
+//   POST /v1/responses · codex-api/src/endpoint/responses.rs:181 · the turn; an x-models-etag in it asks for the models again (core/src/session/turn.rs:3883)
+//   POST /oauth/token · login/src/auth/manager.rs:1933 · auth.json is written again (:1839)
+//   GET /v1/models · codex-api/src/endpoint/models.rs:34 · models_cache.json is written (models-manager/src/cache.rs:286); a listed model puts the built-in list out (models-manager/src/manager.rs:1142)
+//   GET /api/codex/accounts/check · backend-client/src/client.rs:659 · the workspace's origin is kept in memory (app-server/src/request_processors/account_processor/workspace_routing.rs:639) and account/updated is sent (:238), nothing is written; a 401 refreshes the login (:497)
+//   GET /api/codex/settings/user · backend-client/src/client.rs:725 · asked as the thread starts (ext/git-attribution/src/lib.rs:126) and kept in memory for it (:108), nothing is written; true puts words on commits into the prompt (ext/git-attribution/src/world_state.rs:31); a 401 refreshes the login (ext/git-attribution/src/policy.rs:90)
+//   GET /api/codex/config/bundle · backend-client/src/client.rs:716 · asked on a business, education or enterprise plan alone (cloud-config/src/chatgpt.rs:28); cloud-config-bundle-cache.json is written (cloud-config/src/cache.rs:28) and its layers are config; with no answer the config is not loaded (config/src/loader/mod.rs:292)
 //
 // What it asks in another config, or when its client says so: endpoint · the line that decides · what it needs.
 //
-//   POST /codex/analytics-events/events · analytics/src/client.rs:403 · analytics
-//   POST /api/codex/ps/mcp · codex-mcp/src/mcp/mod.rs:405 · apps
-//   GET /ps/plugins/installed · core-plugins/src/manager.rs:3146 · plugins, as every other path of theirs
+//   POST /codex/analytics-events/events · analytics/src/client.rs:448 · analytics
+//   POST /api/codex/ps/mcp · codex-mcp/src/mcp/mod.rs:411 · apps
+//   GET /ps/plugins/installed · core-plugins/src/manager.rs:3315 · plugins, as every other path of theirs
 //   GET /api/codex/usage · memories/write/src/start.rs:33 · memories
-//   POST /v1/agent/register · core/src/session/session.rs:1871 · use_agent_identity
-//   GET /v1/responses · core/src/client.rs:1428 · a provider with WebSockets
+//   POST /v1/agent/register · core/src/session/session.rs:2052 · use_agent_identity
+//   GET /v1/responses · core/src/client.rs:1575 · a provider with WebSockets
 //   POST /api/codex/usage/thread-estimates/query · app-server/src/turn_cost_worker.rs:116 · an OTLP exporter
-//   POST /v1/alpha/notes/v2/thread_hint · ext/history-notes/src/extension.rs:50 · a token budget with notes, and the built-in provider
+//   POST /v1/alpha/notes/v2/thread_hint · ext/history-notes/src/extension.rs:49 · a token budget with notes, and the built-in provider
 //   GET /accounts/verified_access · codex-mcp/src/trusted_access.rs:50 · a plugin's MCP tool
-//   GET /wham/security-setup · app-server/src/message_processor.rs:2045 · its client
-//   POST /accounts/switch-workspace-token · login/src/auth/manager/workspace_switching.rs:154 · its client
-//   POST /wham/remote/control/server/enroll · app-server/src/lib.rs:887 · remote control
+//   GET /wham/security-setup · app-server/src/message_processor.rs:2094 · its client
+//   POST /accounts/switch-workspace-token · login/src/auth/manager/workspace_switching.rs:156 · its client
+//   POST /wham/remote/control/server/enroll · app-server/src/lib.rs:909 · remote control
+//   POST /api/codex/statsig/bootstrap · core/src/statsig.rs:48 · statsig_gates, in a build with Statsig's key
 //
 // Not found: what the server's own answers hold, and so what its listed models or its layers of config change in a run.
-// Only the built-in provider is sent to the workspace's origin (model-provider-info/src/lib.rs:715).
+// Only the built-in provider is sent to the workspace's origin (model-provider-info/src/lib.rs:731).
 
 /** One event of a streamed answer, as the Responses API names it. */
 export type StreamEvent = { type: string; [k: string]: unknown }
