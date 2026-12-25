@@ -4,7 +4,7 @@
  * faked; `utimes` makes a file old.
  */
 import {
-  chmodSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync,
+  chmodSync, existsSync, linkSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync,
   rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -487,6 +487,18 @@ describe.runIf(process.platform !== 'win32')('who may read them', () => {
     meanwhile.looked = (path) => { if (path === swapped) { rmSync(swapped); symlinkSync(mine, swapped) } }
     await drops.sweepPasteDrops()
     expect(mode(mine)).toBe(0o644)
+  })
+
+  it('a file that has another name elsewhere keeps its mode, and its name there goes by its day', async () => {
+    const mine = put('../mine.pdf', 23), name = join(folder, '11111111-mine.pdf')
+    mkdirSync(folder)
+    linkSync(mine, name)
+    chmodSync(mine, 0o644)
+    await drops.sweepPasteDrops()
+    expect([mode(mine), existsSync(name)]).toEqual([0o644, true])
+    await vi.advanceTimersByTimeAsync(HOUR)
+    await gone(name)
+    expect([mode(mine), existsSync(mine)]).toEqual([0o644, true])
   })
 
   it('a file whose mode cannot be changed goes by its day all the same', async () => {
