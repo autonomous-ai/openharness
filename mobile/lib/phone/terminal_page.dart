@@ -1137,6 +1137,7 @@ class _TerminalPageState extends State<TerminalPage>
     // Which of the page's rebuilds an inherited widget asked for — against
     // `page.update` (its parent) and `page.build` (all of them).
     if (kTypingTrace) typingCount('page.deps');
+    _scheduleEndCard();
     // Heard, not depended on: a page that opens over this one, or closes, builds nothing here.
     final mode = TickerMode.getValuesNotifier(context);
     if (!identical(mode, _tickerMode)) {
@@ -1317,7 +1318,6 @@ class _TerminalPageState extends State<TerminalPage>
       _ when _askingElsewhere() != null => (1, '${_askingElsewhere()} →'),
       _ => (3, '← start one of your own'),
     };
-    if (step == 4) _scheduleEndCard(sample);
     // A step done: a tick you can feel, once.
     if (_guideStep != null && step > _guideStep!) {
       HapticFeedback.mediumImpact();
@@ -1331,7 +1331,11 @@ class _TerminalPageState extends State<TerminalPage>
   bool _showEndCard = false;
   Timer? _endCardTimer;
 
-  void _scheduleEndCard(SampleSession sample) {
+  /// From the page itself, not from the line above the mic: that line is not drawn over a chat,
+  /// nor while the keyboard is up, and the card is the way from the sample to one's own computer.
+  void _scheduleEndCard() {
+    final sample = SampleMode.maybeOf(context);
+    if (sample == null || !widget.agentId.startsWith('sample-new-')) return;
     if (_endCardTimer != null || sample.endCardSeen) return;
     _endCardTimer = Timer(const Duration(seconds: 8), () {
       if (!mounted || sample.endCardSeen) return;
