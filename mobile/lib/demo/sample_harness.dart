@@ -96,11 +96,16 @@ class SampleHarness {
   /// keyframe does not need a day of history to look like a session.
   static const maxEntries = 120;
 
+  /// The number of [transcript]'s first entry: how many have dropped off its front. Entry `i` is
+  /// number `firstNumber + i` for as long as the harness lives, so what the chat holds by number
+  /// (a tool's id, a page's cursor) stays put as the front drops off.
+  int get firstNumber => _dropped;
+  int _dropped = 0;
+
   final Queue<SampleStep> _queue = Queue();
   Timer? _next;
   Timer? _spin;
   List<SampleStep> Function(int answer)? _onAnswer;
-  final List<String> _waiting = [];
   bool _disposed = false;
 
   bool get working => live.mode == LiveMode.working;
@@ -131,15 +136,11 @@ class SampleHarness {
   }
 
   /// Something to do: typed and returned, voiced, or sent as a message. It is echoed into the
-  /// transcript and answered — straight away, or after the step already under way.
+  /// transcript and answered — straight away, or after the step already under way. Never while
+  /// it asks: a message is refused then (`SampleRuntime`'s `message`), and Return answers.
   void submit(String text) {
     final said = text.trim();
     if (said.isEmpty || _disposed) return;
-    if (asking) {
-      // A dialog is on screen, and a message is not an answer to it: it waits for the dialog.
-      _waiting.add(said);
-      return;
-    }
     live.input = '';
     asks.insert(0, said);
     if (asks.length > 3) asks.removeLast();
@@ -339,7 +340,9 @@ class SampleHarness {
   void _append(SampleEntry entry) {
     transcript.add(entry);
     if (transcript.length > maxEntries) {
-      transcript.removeRange(0, transcript.length - maxEntries);
+      final drop = transcript.length - maxEntries;
+      transcript.removeRange(0, drop);
+      _dropped += drop;
     }
     host.appended(this, [entry]);
   }
@@ -372,8 +375,6 @@ class SampleHarness {
     host.workingChanged(this, false);
     host.turnEnded(this, reply);
     host.liveChanged(this);
-    // What was said while a dialog was up, now that it is gone.
-    if (_waiting.isNotEmpty) submit(_waiting.removeAt(0));
   }
 
   void _stopSpin() {

@@ -9,6 +9,7 @@ import 'package:harness_mobile/api/api_client.dart';
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/auth/cli_link.dart';
 import 'package:harness_mobile/auth/peer_link_client.dart';
+import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/core/local_key_value_store.dart';
 import 'package:harness_mobile/core/models.dart';
@@ -101,6 +102,9 @@ class FakeSample implements SampleSession {
 
   @override
   bool endCardSeen = false;
+
+  @override
+  final ChatViewStore chatView = ChatViewStore(storage: MemoryKeyValueStore());
 
   final List<String?> left = [];
 

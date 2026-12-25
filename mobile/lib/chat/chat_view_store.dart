@@ -19,7 +19,8 @@ bool showsAsChat(Agent? agent) =>
 /// ⚠️ **Terminal is the default.** Chat is read from the agent's transcript, which says less than its
 /// screen (no tool output, no thinking, no images over the relay), so it is opt-in.
 class ChatViewStore extends ChangeNotifier {
-  ChatViewStore({LocalKeyValueStore? storage})
+  /// [chatByDefault] is the default before [load], for a store that is never loaded.
+  ChatViewStore({LocalKeyValueStore? storage, this._chatByDefault = false})
     : _storage = storage ?? HarnessFileStore.shared;
 
   static const _defaultKey = 'chat_ui_default';
@@ -36,7 +37,7 @@ class ChatViewStore extends ChangeNotifier {
   @visibleForTesting
   set storageForTest(LocalKeyValueStore storage) => _storage = storage;
 
-  bool _chatByDefault = false;
+  bool _chatByDefault;
 
   /// `machineId\u0000agentId` → true for chat, false for the terminal; insertion order is age.
   final Map<String, bool> _overrides = {};

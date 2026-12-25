@@ -13006,6 +13006,13 @@ class AppNotifier extends ChangeNotifier {
     return match;
   }
 
+  /// One event from [machineId], as its socket's frames reach [_handleEvent]. A connection the app did not dial
+  /// ([connectionForTest]) is never wired to [_handleEvent]: one that tells its own events, as the sample's computers do,
+  /// tells them here.
+  @protected
+  Future<void> machineEvent(String machineId, Map<String, dynamic> event) =>
+      _handleEvent(machineId, event);
+
   Future<void> _handleEvent(
     String machineId,
     Map<String, dynamic> event,

@@ -1090,8 +1090,8 @@ class _TerminalPageState extends State<TerminalPage>
     WidgetsBinding.instance.addObserver(this);
     widget.notifier.addListener(_onNotifier);
     widget.notifier.sentMessages.addListener(_onSentMessages);
-    chatViewStore.addListener(_onChatView);
-    _chatChosen = chatViewStore.showsChat(widget.machineId, widget.agentId);
+    _chatViewStore.addListener(_onChatView);
+    _chatChosen = _chatViewStore.showsChat(widget.machineId, widget.agentId);
     HardwareKeyboard.instance.addHandler(_onSharedKey);
     // So the first menu already knows whether Change agent can be offered (see [_showActions]).
     final listed = widget.notifier
@@ -1132,6 +1132,7 @@ class _TerminalPageState extends State<TerminalPage>
     // Which of the page's rebuilds an inherited widget asked for — against
     // `page.update` (its parent) and `page.build` (all of them).
     if (kTypingTrace) typingCount('page.deps');
+    _scheduleEndCard();
     // Heard, not depended on: a page that opens over this one, or closes, builds nothing here.
     final mode = TickerMode.getValuesNotifier(context);
     if (!identical(mode, _tickerMode)) {
@@ -1230,7 +1231,7 @@ class _TerminalPageState extends State<TerminalPage>
   void dispose() {
     _ownChat?.removeListener(_readOwed);
     _tickerMode?.removeListener(_readOwed);
-    chatViewStore.removeListener(_onChatView);
+    _chatViewStore.removeListener(_onChatView);
     _takeSendBack();
     _endCardTimer?.cancel();
     // A take started here must not come back to a page that is gone.
@@ -1314,7 +1315,6 @@ class _TerminalPageState extends State<TerminalPage>
       _ when _askingElsewhere() != null => (1, '${_askingElsewhere()} →'),
       _ => (3, '← start one of your own'),
     };
-    if (step == 4) _scheduleEndCard(sample);
     // A step done: a tick you can feel, once.
     if (_guideStep != null && step > _guideStep!) {
       HapticFeedback.mediumImpact();
@@ -1328,11 +1328,25 @@ class _TerminalPageState extends State<TerminalPage>
   bool _showEndCard = false;
   Timer? _endCardTimer;
 
-  void _scheduleEndCard(SampleSession sample) {
+  /// From the page itself, not from the line above the mic: that line is not drawn over a chat,
+  /// nor while the keyboard is up, and the card is the way from the sample to one's own computer.
+  void _scheduleEndCard() {
+    final sample = SampleMode.maybeOf(context);
+    if (sample == null || !widget.agentId.startsWith('sample-new-')) return;
     if (_endCardTimer != null || sample.endCardSeen) return;
     _endCardTimer = Timer(const Duration(seconds: 8), () {
       if (!mounted || sample.endCardSeen) return;
       sample.endCardSeen = true;
+      // Only this page's keyboard: the one beside it in the swipe, a form opened over it (New) or a
+      // dialog (Rename, on the root navigator, under which this page is still current) has its
+      // own, which the person is typing into. Decided by where the focus is, as [_heldForCover].
+      final focus = FocusManager.instance.primaryFocus;
+      final scope = FocusScope.of(context);
+      final ours =
+          focus == null ||
+          focus is FocusScopeNode ||
+          focus.ancestors.contains(scope);
+      if (widget.isActive && ours) _dismissInput();
       setState(() => _showEndCard = true);
     });
   }
@@ -2290,14 +2304,17 @@ class _TerminalPageState extends State<TerminalPage>
     if (returnedTo(session) case final text?) unawaited(_deliverVoice(text));
   }
 
+  /// Settings ▸ Chat UI and this agent's own switch: the sample's own in the sample, so a choice
+  /// there never turns the real app's pages under it to chat.
+  late final ChatViewStore _chatViewStore = SampleMode.chatViewOf(
+    context,
+    widget.notifier,
+  );
+
   /// Whether the store said chat for this agent when it last moved: another agent's switch moves it too, and must
   /// neither take this terminal nor hurry a watch that waits its turn (#6210).
   late bool _chatChosen;
 
-  /// The pane's session, able to take input — taken back first when another client took the
-  /// terminal (the desktop, on a click there) while the take was being spoken. Speaking to a
-  /// harness is as plain a claim on it as a tap or a scroll, and so are a tapped answer and
-  /// Interrupt; [why] names which in the log. Null when it cannot be had in 6s.
   /// Settings ▸ Chat UI or this agent's own switch moved. On the page in front, a chat that watches lets go of the
   /// terminal ([AppNotifier.watchChat]), and its terminal shown is taken as an arrival takes it (#6210). A stream that
   /// never watched for the chat (a computer without `chatWatches`, another account's agent) is left as it was.
@@ -2305,7 +2322,7 @@ class _TerminalPageState extends State<TerminalPage>
     if (!mounted) return;
     if (!_showsChat) _takeSendBack();
     setState(() {});
-    final chat = chatViewStore.showsChat(widget.machineId, widget.agentId);
+    final chat = _chatViewStore.showsChat(widget.machineId, widget.agentId);
     if (chat != _chatChosen) {
       _chatChosen = chat;
       // A page beside the one in front: the arrival on it opens its terminal as it shows.
@@ -2331,7 +2348,7 @@ class _TerminalPageState extends State<TerminalPage>
   /// has nothing to read.
   bool get _showsChat {
     // Another account's agent too (#5676): its chat is read through its window ([AppNotifier.sharedChat]).
-    if (!chatViewStore.showsChat(widget.machineId, widget.agentId)) {
+    if (!_chatViewStore.showsChat(widget.machineId, widget.agentId)) {
       return false;
     }
     final agent = widget.notifier
@@ -2349,7 +2366,7 @@ class _TerminalPageState extends State<TerminalPage>
       (!_shared || _sharedChatEngines.contains(agent!.engine));
 
   void _setShowsChat(bool chat) => unawaited(
-    chatViewStore.setShowsChat(widget.machineId, widget.agentId, chat),
+    _chatViewStore.setShowsChat(widget.machineId, widget.agentId, chat),
   );
 
   /// Chat's message box: only a tap on it opens the keyboard in a chat. One on its way down is then wanted again.
@@ -2839,6 +2856,10 @@ class _TerminalPageState extends State<TerminalPage>
     }
   }
 
+  /// The pane's session, able to take input — taken back first when another client took the
+  /// terminal (the desktop, on a click there) while the take was being spoken. Speaking to a
+  /// harness is as plain a claim on it as a tap or a scroll, and so are a tapped answer and
+  /// Interrupt; [why] names which in the log. Null when it cannot be had in 6s.
   /// [keys] false: what goes is a `message`, which the computer types itself. A chat that only watches
   /// ([AppNotifier.chatWatches]) then watches its terminal again where its stream is gone, waits up to the same 6s for it
   /// ([TerminalSession.acceptsMessages]) and takes nothing, so whoever works at the computer keeps its keys and its size
