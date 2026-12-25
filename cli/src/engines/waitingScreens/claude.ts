@@ -1,6 +1,6 @@
 // Claude Code's waiting screens (#5625): each screen Harness names, the CHANGELOG and binary sources it maps (#5640),
 // and its outcome.
-// Only the check's spec (claude.spec.ts) imports it. A new screen's entry comes with its capture and reader, or its
+// Only the check's spec (claude.spec.ts) and the lister import it. A new screen's entry comes with its capture and reader, or its
 // reason, as docs/engines.md says ("Verifying a new Claude Code or Codex version"). Capture paths are under cli/src;
 // each capture's version is stated from its file name, its README or the banner it shows.
 import type { Capture, Screen } from './ledger.js'
@@ -54,6 +54,7 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     id: 'trust',
     since: '2.1.347',
     sources: [],
+    words: ['Trust this folder?', 'Quick safety check: Is this a project'],
     outcome: { read: 'trust', captures: [...sizes('trust', '2.1.347', ['100x30', '80x24', '60x20']),
       ...['trust', 'trust-repository', 'trust-worktree', 'trust-home-repository'].flatMap((name) => sizes(name, '2.1.358', ['220x50', '80x24', '28x60'])),
       ...['trust-home', 'trust-permissions', 'trust-worktree-permissions'].flatMap((name) => sizes(name, '2.1.358', ['80x24']))] },
@@ -62,12 +63,14 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     id: 'added-folder-trust',
     since: '2.1.358',
     sources: [],
+    words: ['Adding a new directory:'],
     outcome: { read: 'trust', captures: [...sizes('add-dir', '2.1.358', ['220x50', '80x24', '28x60']), ...sizes('add-dir-typed', '2.1.358', ['80x24'])] },
   },
   {
     id: 'sign-in',
     since: '2.1.347',
     sources: [],
+    words: ['Select login method:'],
     outcome: { read: 'sign_in', captures: sizes('sign-in', '2.1.347', ['100x30', '80x24', '60x20']) },
   },
   {
@@ -110,6 +113,7 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     id: 'managed-settings-approval',
     since: '2.1.232',
     sources: [],
+    words: ['Managed settings require approval'],
     outcome: { read: 'org_settings', fromSource: FROM_SOURCE, captures: [fromSource('org-settings')] },
   },
   // One server and the pick of several.
@@ -117,6 +121,7 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     id: 'mcp-json-approval',
     since: '2.1.246',
     sources: [],
+    words: ['Continue without using this MCP server'],
     outcome: {
       read: 'trust',
       captures: [...sizes('mcp-approve-one', '2.1.351', SHAPES), ...sizes('mcp-approve-several', '2.1.351', SHAPES)],
@@ -126,24 +131,28 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     id: 'external-imports-approval',
     since: '2.1.284',
     sources: [],
+    words: ['Allow external CLAUDE.md file imports?'],
     outcome: { read: 'trust', captures: sizes('claudemd-external-imports', '2.1.351', SHAPES) },
   },
   {
     id: 'api-key-approval',
     since: '2.1.304',
     sources: [],
+    words: ['Detected a custom API key in your environment'],
     outcome: { read: 'api_key', captures: sizes('apikey-approve', '2.1.351', SHAPES) },
   },
   {
     id: 'bypass-permissions-warning',
     since: '2.1.351',
     sources: [],
+    words: ['WARNING: Claude Code running in Bypass Permissions mode'],
     outcome: { read: 'bypass', captures: sizes('bypass-warning', '2.1.351', SHAPES) },
   },
   {
     id: 'costly-resume-warning',
     since: '2.1.304',
     sources: [],
+    words: ['Continue this conversation?'],
     outcome: { read: 'resume', fromSource: FROM_SOURCE, captures: [fromSource('resume')] },
   },
   // The model-consent dialog. The trial-ended menu, its sibling in the same strings, reads as a question: trial-ended.
@@ -151,6 +160,7 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     id: 'usage-credits-and-model-consent',
     since: '2.1.208',
     sources: [],
+    words: ['now runs on usage credits. Switch models?'],
     outcome: { read: 'credits', fromSource: FROM_SOURCE, captures: [fromSource('credits')] },
   },
   {
@@ -220,6 +230,7 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     // The binary's wait line for this screen (#5648), read as `held_message`: it rings with its kind's fixed line and
     // carries no sender name or text.
     sources: ['need:dbcbac90'],
+    words: ['Held message from another session'],
     outcome: { read: 'held_message', captures: sizes('cross-session-held', '2.1.351', SHAPES) },
   },
   // A teammate's prompt in its lead's pane.
@@ -239,6 +250,7 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     id: 'fullscreen-offer',
     since: '2.1.351',
     sources: [],
+    words: ['Try the new fullscreen renderer?'],
     outcome: { read: 'renderer', captures: sizes('fullscreen-offer', '2.1.351', SHAPES) },
   },
   // Its view scrolled up over its permission or question, which waits below the edge (#6144).
@@ -257,6 +269,7 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     id: 'over-draft',
     since: '2.1.339',
     sources: [],
+    words: ['Send or clear your message to answer'],
     outcome: { read: 'draft', captures: ['permission-2.1.358-160x50', 'permission-2.1.358-100x30', 'permission-2.1.358-80x24',
       'permission-2.1.358-40x24', 'question-2.1.358-160x50', 'question-2.1.358-80x24', 'question-2.1.358-40x24']
       .map((name) => capture(`${ENG}/draft-${name}.txt`, '2.1.358')) },
@@ -330,6 +343,7 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     id: 'auto-mode-billing-notice',
     since: '2.1.341',
     sources: ['need:5be4ad3a'],
+    words: ['Auto mode switched to its built-in safety check'],
     outcome: { read: 'credits', fromSource: FROM_SOURCE_5640, captures: [fromSource('auto-mode-billing-notice')] },
   },
   // Turning computer use on or off, drawn in this session's pane when it is enabled from `/mcp` or a mod asks for it. At

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fetchClaudeBinary, main, type Run } from '../../../scripts/list-waiting-screens.js'
+import { CLAUDE_SCREENS } from './claude.js'
 import { claudeBinarySources } from './claudeWaitLines.js'
 import { snapshotFile } from './snapshot.js'
 
@@ -90,6 +91,26 @@ describe('fetchClaudeBinary', () => {
 })
 
 describe('main', () => {
+  it('writes no snapshot of a version that draws a read screen in other words, and names it (#6250)', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const words = CLAUDE_SCREENS.flatMap((screen) => screen.words?.at(-1) ?? [])
+    const old = 'Quick safety check: Is this a project'
+    expect(words).toContain(old)
+    const runIn = (dir: string): Run => (command, args) => {
+      if (command === 'npm') return PACKED
+      if (command === 'tar') writeBinary(words.filter((line) => line !== old).join('\0'))(join(dir, 'package', 'claude'))
+      if (command === 'git' && args.includes('clone')) {
+        const repo = args[args.length - 1]
+        mkdirSync(repo, { recursive: true })
+        writeFileSync(join(repo, 'CHANGELOG.md'), '## 9.9.9\n\n- Added a test dialog\n')
+      }
+      return ''
+    }
+    expect(main(['claude', '9.9.9'], runIn)).toBe(1)
+    expect(existsSync(snapshotFile('claude', '9.9.9'))).toBe(false)
+    expect(errors).toHaveBeenCalledWith('list-waiting-screens: claude 9.9.9: drawn in other words now, to capture and read again: trust')
+  })
+
   it('writes no snapshot and removes its folder by its exact path when the binary fails part way (#5640)', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     let made = ''

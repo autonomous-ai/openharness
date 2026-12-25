@@ -44,7 +44,9 @@ else.
    and the network, on macOS or Linux. For Claude Code it also downloads the binary of one fixed package,
    `@anthropic-ai/claude-code-linux-x64@<version>`, about 317 MB unpacked, into the same temporary folder, and lists
    its wait lines (`need:` sources) beside the CHANGELOG's. Commit
-   `cli/src/engines/<engine>/__fixtures__/screen-sources-<version>.json` as written.
+   `cli/src/engines/<engine>/__fixtures__/screen-sources-<version>.json` as written. It stops, and names the screen, when
+   the binary holds none of the `words` a Claude Code screen is read by: capture that screen again, read it, and add its
+   new words.
 2. Raise `NEWEST_VERIFIED_CLAUDE` or `NEWEST_VERIFIED_CODEX` in the working tree and run
    `npx vitest run src/engines/waitingScreens`. Its problems are the new sources.
 3. Give each new source a screen in `cli/src/engines/waitingScreens/<engine>.ts`:
