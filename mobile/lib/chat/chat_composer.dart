@@ -63,7 +63,8 @@ class ChatComposer extends StatefulWidget {
   /// A tap on one of the pictures and files in [agent]'s box, and on its cross.
   final ValueChanged<BoxAttachment>? onAttached, onRemoveAttached;
 
-  /// The height they leave free over the box, of the height it is given ([ChatAttached.clearAbove]).
+  /// The height that they and the list of [commands] leave free over the box, of the height it is given
+  /// ([ChatAttached.clearAbove]).
   final double clearAbove;
 
   /// The agent and the model it is running, as the chip says it (`Claude Opus 5.5 · Medium`);
@@ -235,23 +236,39 @@ class _ChatComposerState extends State<ChatComposer> {
             AppSpace.m,
             AppSpace.m,
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (shown.isNotEmpty) ...[
-                CommandList(commands: shown, onPick: _pick),
-                const SizedBox(height: AppSpace.s),
+          child: LayoutBuilder(
+            builder: (context, room) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // The box is laid out first, with all the room there is: the list has what it leaves.
+                if (shown.isNotEmpty) Flexible(child: _list(shown)),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: room.maxHeight),
+                  child: _card(canSend: canSend, stops: stops),
+                ),
               ],
-              Flexible(
-                child: _card(canSend: canSend, stops: stops),
-              ),
-            ],
+            ),
           ),
         ),
       ),
     );
   }
+
+  /// The commands over the box, up to [ChatComposer.clearAbove]; none where that is no room for one.
+  Widget _list(List<AgentCommand> shown) => LayoutBuilder(
+    builder: (context, left) {
+      final height = left.maxHeight - widget.clearAbove - AppSpace.s;
+      if (height < CommandList.minHeight) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.only(bottom: AppSpace.s),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: height),
+          child: CommandList(commands: shown, onPick: _pick),
+        ),
+      );
+    },
+  );
 
   Widget _card({required bool canSend, required bool stops}) => DecoratedBox(
     decoration: BoxDecoration(
@@ -310,6 +327,8 @@ class _ChatComposerState extends State<ChatComposer> {
                       : 'Ask anything, / for commands',
                   hintStyle: AppType.body(color: AppPalette.textFaint),
                   hintMaxLines: widget.maxLines,
+                  // Of two lines at the largest text: once something is typed the list has that room.
+                  maintainHintSize: false,
                   // The card is the box. Every state's border and the fill are named, or the app's theme draws its own
                   // inside the card, and sets the words in from where the pictures begin.
                   border: InputBorder.none,
