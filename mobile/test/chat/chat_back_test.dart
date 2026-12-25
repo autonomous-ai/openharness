@@ -513,6 +513,45 @@ void main() {
     await phone.close();
   });
 
+  testWidgets('in sight and not in front, under a system sheet or beside '
+      'another app, it is read as its line is back, and not again in '
+      'front', (tester) async {
+    final phone = await open(tester);
+    lifecycleTo(AppLifecycleState.inactive);
+    await phone.drops();
+    phone.page = [...had, ...missed];
+    await tester.pump(_second);
+    await tester.pump(_second);
+    expect(_reconnecting, findsOneWidget);
+
+    await phone.returns();
+    phone.shows([...hadWords, ...missedWords]);
+    expect(_reconnecting, findsNothing);
+    expect(phone.newestRead, 2);
+
+    await phone.comesBack();
+    await frames(tester);
+    expect(phone.newestRead, 2);
+    await phone.close();
+  });
+
+  testWidgets('hidden, it is not read, and it is once in sight', (
+    tester,
+  ) async {
+    final phone = await open(tester);
+    lifecycleTo(AppLifecycleState.hidden);
+    await phone.drops();
+    phone.page = [...had, ...missed];
+    await phone.returns();
+    expect(phone.newestRead, 1);
+
+    lifecycleTo(AppLifecycleState.inactive);
+    await frames(tester);
+    phone.shows([...hadWords, ...missedWords]);
+    expect(phone.newestRead, 2);
+    await phone.close();
+  });
+
   group('somebody reads', () {
     testWidgets('further up: their row stays on the glass, before the line, '
         'under it and after it', (tester) async {
