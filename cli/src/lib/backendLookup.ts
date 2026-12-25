@@ -132,7 +132,11 @@ export function keepBackendAddress(backendUrl: string): () => void {
       if (found.length > 1) return
       if (handedOver) follow(socket as TLSSocket, handedOver)
       // Its certificate has proved the name by now. A socket without TLS never says so, and teaches nothing.
-      else socket.once('secureConnect', () => { known = found })
+      // The one that worked first: a dead one before it would take 2 of the 3 seconds each time (WORKS_WITHIN_MS).
+      else socket.once('secureConnect', () => {
+        const worked = found.filter((one) => one.address === socket.remoteAddress)
+        known = [...worked, ...found.filter((one) => !worked.includes(one))]
+      })
     })
   }
   subscribe('net.client.socket', watch)
