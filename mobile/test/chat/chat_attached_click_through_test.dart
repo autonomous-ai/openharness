@@ -261,12 +261,18 @@ void main() {
       );
       _expectOnCorner(tester, phone.item(unknown));
 
-      final sent = phone.conn.frames.length;
+      // A message or the picture's own frames; a resize is the keyboard's.
+      List<String> told() => [
+        for (final (type, _) in phone.conn.frames)
+          if (type == 'message' || type.startsWith('terminal_chunked_upload'))
+            type,
+      ];
+      final sent = told();
       await tester.tap(phone.remove);
       await tester.pump(const Duration(seconds: 2));
       expect(phone.shown, isEmpty);
       expect(find.text(pictureLeft), findsNothing);
-      expect(phone.conn.frames, hasLength(sent), reason: 'nobody is told');
+      expect(told(), sent, reason: 'nobody is told');
       await phone.close();
     });
 
