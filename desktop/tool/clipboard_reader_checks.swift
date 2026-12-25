@@ -318,6 +318,36 @@ private func text(_ answer: ClipboardReader.Answer<String?>) -> String? {
   pasteboard.releaseGlobally()
 }
 
+/// Something else is copied during every read: it starts again only until the time is up, and is answered once.
+@MainActor private func checkCopiedWithoutEnd() async {
+  let answers = ClipboardAnswers()
+  let runs = ClipboardAnswers()
+  let pasteboard = privatePasteboard()
+  let answer = await withCheckedContinuation { given in
+    ClipboardReader.read(
+      pasteboard, limit: 0.3,
+      body: { _ in
+        Thread.sleep(forTimeInterval: 0.02)
+        DispatchQueue.main.sync {
+          runs.add()
+          pasteboard.clearContents()
+        }
+      },
+      done: {
+        answers.add()
+        if answers.count == 1 { given.resume(returning: $0) }
+      })
+  }
+  guard case .timedOut = answer else { failClipboard("a read of a clipboard that never rests was answered") }
+  checkClipboard(runs.count > 1, "it started again: \(runs.count) runs")
+  try? await Task.sleep(nanoseconds: 100_000_000)  // The run that was under way ends.
+  let ended = runs.count
+  try? await Task.sleep(nanoseconds: 200_000_000)
+  checkClipboard(runs.count == ended, "it does not start again once given up on: \(runs.count - ended) runs more")
+  checkClipboard(answers.count == 1, "one read, one answer: \(answers.count)")
+  pasteboard.releaseGlobally()
+}
+
 /// The longest time main went without running a 5 ms timer.
 @MainActor private final class MainGap {
   private(set) var longestMs = 0.0
@@ -350,6 +380,7 @@ Task { @MainActor in
   _ = await (slow, quick, limit, same)
   await checkMainInUse()
   await checkCopiedMeanwhile()
+  await checkCopiedWithoutEnd()
   // Last: it takes every place there is.
   await checkStuckOwners(secondSlowOwner)
   checkClipboard(gap.longestMs < 100, "main was never held over 100 ms: \(gap.longestMs) ms")

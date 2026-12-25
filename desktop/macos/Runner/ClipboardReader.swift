@@ -39,6 +39,7 @@ enum ClipboardReader {
 
   private static var copies: [Copy] = []
   /// No more than this many reads wait for one copy, and no more than this many copies are waited for.
+  /// A place always comes free: macOS itself gives up on an owner 60 s after it was asked for a type.
   private static let most = 4
 
   /// Whether [pasteboard] says it holds text. It asks for the type and never for the text, which could wait.
