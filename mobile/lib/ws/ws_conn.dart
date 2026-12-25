@@ -225,10 +225,9 @@ class WsConn {
   DateTime? get lastHeardOverRelayAt => _lastHeardOverRelayAt;
   DateTime? _lastHeardOverRelayAt;
 
-  /// The requests still waiting for their answers. The machine answers one connection's requests in
-  /// order, so what is asked now waits behind them.
-  Iterable<({String type, DateTime asked})> get waiting =>
-      _pending.values.map((rpc) => (type: rpc.type, asked: rpc.asked));
+  /// When the oldest request still waiting for its answer was asked; null while none waits. The
+  /// machine answers one connection's requests in order, so what is asked now waits behind it.
+  DateTime? get waitingSince => _pending.values.firstOrNull?.asked;
 
   void _heardFromMachine() => _lastHeardFromMachineAt = DateTime.now();
 
@@ -1278,7 +1277,7 @@ class WsConn {
         completer.completeError(WsRequestTimeout(type));
       }
     });
-    _pending[requestId] = _PendingRpc(type, completer, timer, answeredBy);
+    _pending[requestId] = _PendingRpc(completer, timer, answeredBy);
     if (worthLogging(type)) {
       appLog.debug('ws', '→ $type ${summaryOf(type, payload)}');
       // A second listener on the same future purely to record how it ended. It
@@ -1731,12 +1730,11 @@ class _PluginHost implements TerminalTransportHost {
 }
 
 class _PendingRpc {
-  final String type;
   final DateTime asked = DateTime.now();
   final Completer<Map<String, dynamic>> completer;
   final Timer timer;
 
   /// The one type that answers it, sealed but for an error ([WsConn.requestAs]); null: any frame under its id.
   final String? answeredBy;
-  _PendingRpc(this.type, this.completer, this.timer, [this.answeredBy]);
+  _PendingRpc(this.completer, this.timer, [this.answeredBy]);
 }

@@ -390,10 +390,10 @@ void main() {
       },
     );
 
-    test('a request waits, since it was asked, until it has its '
+    test('the oldest request still waiting says since when, until each has its '
         'answer', () async {
       final (conn, link) = await connected();
-      expect(conn.waiting, isEmpty);
+      expect(conn.waitingSince, isNull);
       final arrived = {
         'agent_restart': Completer<void>(),
         'agents_list': Completer<void>(),
@@ -403,11 +403,8 @@ void main() {
       final restarted = conn.request('agent_restart');
       final between = DateTime.now();
       final listed = conn.request('agents_list');
-      final [restart, list] = conn.waiting.toList();
-      expect((restart.type, list.type), ('agent_restart', 'agents_list'));
-      expect(restart.asked.isBefore(start), isFalse);
-      expect(restart.asked.isAfter(between), isFalse);
-      expect(list.asked.isBefore(between), isFalse);
+      expect(conn.waitingSince!.isBefore(start), isFalse);
+      expect(conn.waitingSince!.isAfter(between), isFalse);
 
       Future<void> answer(String type, Future<Object?> reply) async {
         await arrived[type]!.future;
@@ -421,9 +418,9 @@ void main() {
       }
 
       await answer('agent_restart', restarted);
-      expect(conn.waiting, [list]);
+      expect(conn.waitingSince!.isBefore(between), isFalse);
       await answer('agents_list', listed);
-      expect(conn.waiting, isEmpty);
+      expect(conn.waitingSince, isNull);
     });
 
     test('a request nobody answers times out', () async {

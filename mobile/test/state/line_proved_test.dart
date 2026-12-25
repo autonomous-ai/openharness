@@ -942,8 +942,8 @@ class _Line extends ScriptedConn {
   /// When it last heard its machine ([WsConn.lastHeardFromMachineAt]).
   DateTime? heard;
 
-  @override
-  final List<({String type, DateTime asked})> waiting = [];
+  /// When each request still waiting for its answer was asked, the oldest first.
+  final List<DateTime> _waiting = [];
 
   /// What a dial does to the requests still waiting.
   void Function()? onRedial;
@@ -953,6 +953,9 @@ class _Line extends ScriptedConn {
 
   @override
   DateTime? get lastHeardFromMachineAt => heard;
+
+  @override
+  DateTime? get waitingSince => _waiting.firstOrNull;
 
   @override
   Future<void> waitUntilReady({required Duration timeout}) =>
@@ -967,12 +970,12 @@ class _Line extends ScriptedConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
-    final waits = (type: type, asked: clock());
-    waiting.add(waits);
+    final asked = clock();
+    _waiting.add(asked);
     try {
       return await super.request(type, payload: payload, timeout: timeout);
     } finally {
-      waiting.remove(waits);
+      _waiting.remove(asked);
     }
   }
 

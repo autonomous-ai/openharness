@@ -19,6 +19,7 @@ each connected computer is asked `terminal_capabilities`, which it answers from 
 - Heard over the relay since it was asked, a computer is only slow: it is asked again, and not dialled. Only until
   `lineProvedWithin`, 20 seconds after the return: the question that runs out after that dials, talk or not.
 - Away for less than 30 seconds, with requests from before still waiting: it has 10 seconds, as it answers in order.
+  Left again before the line is proved, both count from the first time.
 - What was heard after the app left counts for nothing, and neither does an answer to an earlier return's question.
 - As today, a line with a terminal on it that heard nothing at all for 30 seconds or more away is dialled at once: asking
   it first would cost a dead line 3 seconds more.

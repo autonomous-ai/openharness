@@ -353,13 +353,21 @@ class _LineWork {
   Set<String>? turnsHeard = {};
 }
 
+/// A line that is not proved ([AppNotifier.lineProved]). A new one each time the app leaves: an
+/// answer proves the line only while the one its question was asked under stands.
+class _Unproved {
+  _Unproved(this.since);
+
+  /// When the line lost its proof, kept as the app leaves again before it is proved.
+  final DateTime since;
+}
+
 class MachineState {
   Machine machine;
   ConnectionStatus connectionStatus = ConnectionStatus.disconnected;
 
-  /// Null while the line is proved ([AppNotifier.lineProved]). Else a token, a new one each time the
-  /// app leaves: an answer proves the line only while the token its question was asked with stands.
-  Object? _unproved;
+  /// Null while the line is proved.
+  _Unproved? _unproved;
 
   /// Known from the start where no line ever comes up: the sample's computers.
   _LineWork _work = _LineWork()..known = true;
@@ -3216,7 +3224,7 @@ class AppNotifier extends ChangeNotifier {
     if (nextStatus == ConnectionStatus.connected) {
       // Just up is proof enough, but not in a pocket, where it can die again unseen: the return
       // asks it ([_proveLines]).
-      machine._unproved = _pausedAt == null ? null : Object();
+      machine._unproved = _pausedAt == null ? null : _Unproved(syncClock());
       // The first computer to answer ends the launch.
       launchMeasurement?.ready();
       _refreshDeviceLogAfterReconnect();
@@ -6244,7 +6252,7 @@ class AppNotifier extends ChangeNotifier {
   /// the new one is up is in no chat.
   Future<void> _dialAnew(MachineState machine, WsConn connection) {
     if (connection.canForceReconnect) {
-      machine._unproved = Object();
+      machine._unproved = _Unproved(syncClock());
       chatConversations.outOfHearing(machine.machine.machineId);
     }
     return connection.forceReconnect();
@@ -13384,8 +13392,9 @@ class AppNotifier extends ChangeNotifier {
     _pausedAt ??= DateTime.now();
     // Signed in only: the sample's computers have no line to ask on the way back.
     if (status == AppStatus.authenticated) {
+      final now = syncClock();
       for (final machine in machineStates.values) {
-        machine._unproved = Object();
+        machine._unproved = _Unproved(machine._unproved?.since ?? now);
       }
       // The chats hear at once that nothing is known any more: told only on the way back that it is
       // again, they would take it for no change.
@@ -13521,7 +13530,7 @@ class AppNotifier extends ChangeNotifier {
           )) {
         continue;
       }
-      unawaited(_proveLine(machine, connection, back: back, away: away));
+      unawaited(_proveLine(machine, connection, back: back));
     }
   }
 
@@ -13535,24 +13544,22 @@ class AppNotifier extends ChangeNotifier {
   /// before the line died, which costs one question more. Only until [lineProvedWithin] after
   /// [back], or one that never answers would be asked for ever.
   ///
-  /// ⚠️ **While a request from before a short look away still waits, it has [staleProbeTimeout] to
-  /// answer.** At work on that request it may say nothing at all. [away] for longer, the line is
-  /// more likely gone, and what is asked from [back] on waits behind the question.
+  /// ⚠️ **While a request from before the line lost its proof still waits, it has
+  /// [staleProbeTimeout] to answer.** At work on that request it may say nothing at all. Not for
+  /// what was asked since, as on a return before this one: nothing says that got through. Nor once
+  /// the proof is [resumeRedialAfter] old: the line is more likely gone.
   Future<void> _proveLine(
     MachineState machine,
     WsConn connection, {
     required DateTime back,
-    required Duration away,
   }) async {
     final question = machine._unproved;
+    // Proved as it is: nothing to ask.
+    if (question == null) return;
     final revision = _authRevision;
-    // Not this same question, which the return before may have left: it is answered at once.
-    final heldUp = connection.waiting.any(
-      (request) =>
-          request.type != 'terminal_capabilities' &&
-          request.asked.isBefore(back),
-    );
-    final within = heldUp && away < resumeRedialAfter
+    final waiting = connection.waitingSince;
+    final heldUp = waiting != null && waiting.isBefore(question.since);
+    final within = heldUp && back.difference(question.since) < resumeRedialAfter
         ? staleProbeTimeout
         : lineAnswersWithin;
     final asked = syncClock();
@@ -13573,14 +13580,13 @@ class AppNotifier extends ChangeNotifier {
     }
     // Not the question that counts any more: the app left again, or the line is another by now.
     if (!_machineWorkCurrent(machine, revision) ||
-        question == null ||
         !identical(machine._unproved, question)) {
       return;
     }
     if (!answered) {
       if (_heardOverRelaySince(connection, asked) &&
           syncClock().difference(back) < lineProvedWithin) {
-        unawaited(_proveLine(machine, connection, back: back, away: away));
+        unawaited(_proveLine(machine, connection, back: back));
       } else {
         _redialStaleTransport(
           machine,
