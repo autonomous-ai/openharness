@@ -60,6 +60,8 @@ import { createHash } from 'node:crypto'
 import { hostname } from 'node:os'
 import { basename, join } from 'node:path'
 import { type Asker, SHARED_ACTIVITY_WINDOW_FRAME, SHARED_TABS_WINDOW_FRAME, type CoreApi, type ServiceRequests, type TabFrame, type TurnDelivery } from '../core/api.js'
+import { failedAs } from '../accounts/stops.js'
+import { tailOf } from '../accounts/switcher.js'
 import { env } from '../config/env.js'
 import { HourlyCounts } from '../lib/hourlyCounts.js'
 import { lineOf, shownPart } from '../lib/knownLine.js'
@@ -72,6 +74,7 @@ import { accountTabsOf, type Directory, type DirectoryTab, inAccount, keysTab, M
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
 import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, deliveryLine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, header, isMessageId, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, ownReason, parseFileHeader, parseMessage, type Recipient, rendered, SEND_TIMEOUT_MS, sentStatus, shown, shownReason, shownStatus, tabLabel, type TabNote, type Teammate, why, type Why } from './model.js'
+import { type FailedTurn, failedReason } from './lastTurn.js'
 import { type LogTab, logTabsFor } from './logTabs.js'
 import { kindOfCode, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { FileSpool } from './fileSpool.js'
@@ -111,6 +114,9 @@ import { REMOTE_STATUS_MS, StatusAsks } from './statusAsks.js'
 import { type FileOutgoing, MessageStore, type Entry, type LocalDelivery, type Outgoing } from './store.js'
 import { PTY_HOST_INSTANCE_SOURCE } from '../lib/ptyHost/instance.js'
 
+/** What is read of an agent's row in the agents' list (lib/agentFrame.ts `AgentFrame`). */
+interface OwnAgent { id: string; status: string; sessionId?: string; lastTurn?: 'failed' }
+
 export interface MessagesOptions {
   /** Where its history and waiting deliveries are kept; an isolated fixture's own. */
   stateDir?: string
@@ -144,8 +150,9 @@ export interface MessagesOptions {
    *  door every client presses keys by; a test's own. */
   pressKeys?: KeyDoor
   /** This computer's agents as its own local API lists them, stopped included: `agents_list { includeStopped: true }`
-   *  through `openDaemon(at(self()))`, within 5 s; null when it cannot. A test's own. */
-  ownAgents?: () => Promise<Array<{ id: string; status: string }> | null>
+   *  through `openDaemon(at(self()))`, within 5 s; null when it cannot. For the last turns that failed, without the
+   *  stopped. A test's own. */
+  ownAgents?: (includeStopped: boolean) => Promise<OwnAgent[] | null>
   /** The account's machines, each by its name, else its host's name: `GET /api/machines` from this computer's own local
    *  API, within MACHINES_WAIT_MS; null when it cannot. For the names a close's warning gives (closeChildren.ts). A
    *  test's own. */
@@ -200,6 +207,8 @@ const STARTERS_LIVE_IDS = 64
 /** How long `starters_live` waits for this computer's list of its agents: within the asking computer's 10 s, so a core
  *  still restoring its agents, or slow with hundreds, is answered with none rather than not at all (#5693). */
 const OWN_AGENTS_MS = 5_000
+/** The most a message waits, in all, while its receivers' last turns are looked up (`failedHere`). */
+const LAST_TURNS_MS = 1_000
 /** The most statuses of one `deliver` or `status` answer read (`applyRemote`): a status ask names at most 200 ids, each
  *  with at most LIMITS.recipients recipients. A push is cut sooner, at PUSH_MAX. */
 const ANSWER_MAX = 200 * LIMITS.recipients
@@ -329,11 +338,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   const at = (machineId: string) => ({ port: core.daemon.port, machineId, dataDir: options.dataDir ?? core.dataDir })
   // This process sees only the live agents (services/processCoreApi.ts), and a stopped starter is one the core keeps
   // the row of and does not run: its own local API lists both, to its owner's tool, as keyPress.ts `localDoor` asks it.
-  const ownAgents = options.ownAgents ?? (async () => {
+  const ownAgents = options.ownAgents ?? (async (includeStopped: boolean) => {
     const daemon = await openDaemon(at(self()))
     try {
-      const answer = await daemon.request('agents_list', { includeStopped: true }, OWN_AGENTS_MS)
-      return Array.isArray(answer.agents) ? answer.agents as Array<{ id: string; status: string }> : null
+      const answer = await daemon.request('agents_list', { includeStopped }, OWN_AGENTS_MS)
+      return Array.isArray(answer.agents) ? answer.agents as OwnAgent[] : null
     } finally {
       daemon.close()
     }
@@ -1232,7 +1241,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       .filter((line) => line.by.machineId === self() && line.child.machineId === machineId && ids.has(line.by.agentId))
       .map((line) => line.by.agentId))
     if (starters.size === 0) return { stopped: [] }
-    const rows = await within(ownAgents(), OWN_AGENTS_MS) ?? []
+    const rows = await within(ownAgents(true), OWN_AGENTS_MS) ?? []
     // A row in any other state runs, or is being restored: only an agent whose every row is stopped has stopped. Every
     // agent also keeps the record it resumes from among the stopped ones, and the list shows only that one until its
     // terminal is back: as the core starts, an agent it is restoring. The core's own rows (`live`) hold it from the start.
@@ -1572,6 +1581,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const file = payload.transfer === undefined ? undefined
       : spool.seal(typeof payload.transfer === 'string' ? payload.transfer : '', paneHarness(payload).agentId, id)
     if (file) sealing.add(id)
+    failedTurns.set(id, new Map())
     try {
       return await sendMessage(id, payload, text, started, file)
     } catch (error) {
@@ -1579,6 +1589,48 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       throw error
     } finally {
       sealing.delete(id)
+      failedTurns.delete(id)
+    }
+  }
+
+  /** The ask of the agents' list under way, which all that look meanwhile share: one at a time, however many messages come. */
+  let listing: Promise<OwnAgent[] | null> | null = null
+
+  /**
+   * The harnesses here among a message's receivers whose last turn failed, and why where their engine wrote it (#6228).
+   * Looked up before the message is taken, as its text starts their next turn. Whether is the agents' list's word, asked
+   * now: the agents this process holds don't carry it. Why is their conversation's. A list that can't be read names none.
+   */
+  async function failedHere(to: readonly Member[]): Promise<FailedTurn[]> {
+    const here = new Set(to.filter((r) => r.machineId === self()).map((r) => r.agentId))
+    if (!here.size) return []
+    const failed = new Map<string, FailedTurn>()
+    const look = async (): Promise<void> => {
+      const rows = await (listing ??= within(ownAgents(false), LAST_TURNS_MS).finally(() => { listing = null }))
+      await Promise.all((rows ?? []).filter((row) => row.lastTurn === 'failed' && here.has(row.id)).map(async ({ id, sessionId }) => {
+        const session = localAgent(id)
+        if (!session) return
+        const { engine, transcriptPath } = session
+        failed.set(id, { agentId: id, engine })
+        // The list may name a later conversation than the one held here, whose lines say nothing of that turn.
+        if ((engine !== 'claude' && engine !== 'codex') || session.sessionId !== sessionId || !transcriptPath) return
+        const reason = failedAs(engine, await tailOf(transcriptPath).catch(() => []))?.reason
+        if (reason) failed.set(id, { agentId: id, engine, reason })
+      }))
+    }
+    await within(look(), LAST_TURNS_MS)
+    return [...failed.values()]
+  }
+
+  /** The receivers whose last turn failed, each with why in this computer's words, by message id while its `send` runs: said in
+   *  its answer and kept nowhere else. */
+  const failedTurns = new Map<string, Map<string, string | undefined>>()
+
+  /** Takes what [machineId] said of the last turns of its harnesses among a message's receivers: codes, never words. */
+  function heardFailed(message: Message, machineId: string, said: unknown): void {
+    for (const each of Array.isArray(said) ? (said as (Partial<FailedTurn> | null)[]).slice(0, LIMITS.recipients) : []) {
+      const receiver = message.to.find((r) => r.machineId === machineId && r.agentId === each?.agentId)
+      if (receiver) failedTurns.get(message.id)?.set(key(receiver), failedReason(each?.engine, each?.reason))
     }
   }
 
@@ -1586,6 +1638,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    *  this machine's recipients and handed to the others' machines. */
   async function sendMessage(id: string, payload: Record<string, unknown>, text: string, started: number, file?: FileHeader): Promise<Record<string, unknown>> {
     const { session, me, myName, recipients, tab } = await address(payload, text)
+    // Before the limits: they are checked and counted with no wait between.
+    const failed = await failedHere(recipients)
     const times = (sent.get(session.agentId) ?? []).filter((t) => now() - t < LIMITS.window)
     if (times.length >= LIMITS.perSender) {
       core.clients.windows({ type: 'messages_changed', payload: { limited: { machineId: self(), agentId: session.agentId } } })
@@ -1598,6 +1652,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       id, tabId: tab.id, to: recipients, text, at: now(), ...(payload.fyi === true ? { fyi: true as const } : {}),
       from: { ...me, name: myName, engine: session.engine, machine: machineName(self()) }, ...(file ? { file } : {}),
     }
+    heardFailed(message, self(), failed)
     // How each other machine is reached, decided now and kept with its hand-over: another account's machine only
     // through a shared tab whose roster carries the message, in one frame, within the tab's limit.
     const ways = new Map<string, string | undefined>()
@@ -1660,13 +1715,15 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // Each recipient's state and why, once each has said its first word (`firstWords`); news at once, as it has its reason.
     if (!message.fyi) await firstWords(id, started + SEND_BUDGET_MS)
     const statuses = store.entry(id)?.statuses ?? []
+    const lastTurns = failedTurns.get(id)
     return {
       id, tab: tab.name,
       recipients: recipients.map((r) => {
         const status = statuses.find((s) => s.machineId === r.machineId && s.agentId === r.agentId)
-        const reason = shownReason(status)
+        const reason = shownReason(status), lastTurnReason = lastTurns?.get(key(r))
         return { name: r.name, state: status?.state ?? 'queued', ...(status?.via ? { via: status.via } : {}), ...(reason ? { reason } : {}),
-          ...(status?.code ? { code: status.code } : {}) }
+          ...(status?.code ? { code: status.code } : {}),
+          ...(lastTurns?.has(key(r)) ? { lastTurn: 'failed', ...(lastTurnReason ? { lastTurnReason } : {}) } : {}) }
       }),
       ...(text.length > LONG_TEXT ? { advice: longAdvice(text.length) } : {}),
     }
@@ -1976,6 +2033,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           : await rpc(at(outgoing.machineId), { action: 'deliver', message: entry.message }, 10_000)
         endHandOver(outgoing)
         asks.answered(outgoing.machineId, answer.pushes === true)
+        heardFailed(entry.message, outgoing.machineId, answer.lastTurns)
         applyRemote(outgoing.machineId, answer.statuses, heard)
       } catch (error) {
         // No try changes these, so they fail at once in this computer's words: a frame no relay carries, as `harness
@@ -2126,6 +2184,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         })
         if (!answer) continue
         asks.answered(machineId, answer.pushes === true)
+        // Said only where its `send` still waits for its receivers' first words.
+        heardFailed(entry.message, machineId, answer.lastTurns)
         applyRemote(machineId, answer.statuses, heard)
         endHandOver(outgoing)
         console.log(fileLog({ kind: 'handed over', bytes: file.size, way: by, ...measure, ms: now() - started, code: null }))
@@ -2469,8 +2529,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // Its engine is the sending computer's word: an engine's id alone (`cleanEngine`).
     const message = { ...handed, tabId: tabId ?? handed.tabId,
       from: { ...handed.from, name: namesOf([sender]).get(key(sender))!, engine: cleanEngine(handed.from.engine), machine: machineName(sender.machineId) } }
+    const failed = await failedBefore(message)
     fileHere(message)
-    return acceptHandedOver(message)
+    return withFailed(acceptHandedOver(message), failed)
   }
 
   /**
@@ -2652,7 +2713,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * Taken again after a lost reply, it is the same delivery, never a second. Its file (`fileHere`) stays for its agents,
    * and nothing more of it is awaited.
    */
-  function acceptHandedOver(handed: Message, account?: string): Record<string, unknown> {
+  function acceptHandedOver(handed: Message, account?: string): { statuses: Array<Omit<DeliveryStatus, 'ours'>> } {
     // An id kept here for another sender's message, or a key command's, is not this one's: answering would tell what
     // became of that one. Asked after the last wait, so that no entry kept meanwhile is answered either.
     if (keptForAnother(handed.id, handed.from)) throw new MessageError('id_taken')
@@ -2687,6 +2748,16 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     saveQuietly()
     tellWindows(message.id)
     return { statuses }
+  }
+
+  /** The last turns that failed before a hand-over (`failedHere`). One handed over again is not looked at: what failed by
+   *  now may be the turn it began itself. */
+  const failedBefore = async (message: Message): Promise<FailedTurn[]> => store.entry(message.id) ? [] : failedHere(message.to)
+
+  /** A hand-over's answer with those last turns, of the harnesses it reached alone: its sender learns nothing of another. */
+  function withFailed({ statuses }: { statuses: Array<Omit<DeliveryStatus, 'ours'>> }, failed: readonly FailedTurn[]): Record<string, unknown> {
+    const lastTurns = failed.filter(({ agentId }) => statuses.some((s) => s.agentId === agentId && s.state !== 'failed'))
+    return { statuses, ...(lastTurns.length ? { lastTurns } : {}) }
   }
 
   /**
@@ -2770,6 +2841,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       message = { ...message, tabId: desk }
     }
     if (directory.on() && !await directory.refresh()) throw new MessageError('directory_unavailable_later')
+    const failed = await failedBefore(message)
     // Before the limits: a hand-over refused until its file is here is tried again, and is not another message.
     fileHere(message)
     // Counted once per message, after the last wait: a hand-over repeated after a lost reply is not another message.
@@ -2777,7 +2849,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       const limited = overTabLimit(ctx, message)
       if (limited) return failAll(message, 'RATE_LIMITED', limited)
     }
-    return acceptHandedOver(message, ctx.from.userId)
+    return withFailed(acceptHandedOver(message, ctx.from.userId), failed)
   }
 
   /** Why a message through a shared tab is over the tab's limits on this side, or null, counting it when it is not. */

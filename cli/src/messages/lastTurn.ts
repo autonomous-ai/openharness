@@ -11,6 +11,9 @@ const REASONS = new Map<unknown, string>([
 /** How a person signs in again, by engine. */
 const WAYS_OUT = new Map<unknown, string>([['claude', 'run /login'], ['codex', 'run codex login']])
 
+/** A harness whose last turn failed, as its computer tells the one a message to it came from. */
+export interface FailedTurn { agentId: string; engine: string; reason?: FailReason }
+
 /** Why a turn of [engine] failed, in words. Undefined: no reason known here. */
 export function failedReason(engine: unknown, reason: unknown): string | undefined {
   const wayOut = WAYS_OUT.get(engine), words = REASONS.get(reason)

@@ -1002,6 +1002,10 @@ describe('a receiver whose last turn failed (#6228)', () => {
       [null, 'claude'], [recorded('claude-five-hour'), 'claude'], [good, 'codex']] as const) {
       expect(await told(path, engine), `${engine} ${path}`).toEqual({ name: 'api-api', state: 'queued', lastTurn: 'failed' })
     }
+    // One whose file is gone doesn't take the other's reason away.
+    const both = setup({ agents: teammates({ api: join(root, 'gone.jsonl'), web: codex }, { web: 'codex' }).agents, tabs, ownAgents: async () => [failedRow('api'), failedRow('web')] })
+    expect((await both.ask({ ...say, to: ['api', 'web'] })).recipients).toEqual([{ name: 'api-api', state: 'queued', lastTurn: 'failed' },
+      { name: 'web-web', state: 'queued', lastTurn: 'failed', lastTurnReason: 'signed out, run codex login' }])
     // The list names another conversation than this process last read: its file is not that turn's.
     expect(await told(codex, 'codex', failedRow('api', 's-next'))).toEqual({ name: 'api-api', state: 'queued', lastTurn: 'failed' })
   })
