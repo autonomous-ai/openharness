@@ -411,7 +411,7 @@ export const ENCRYPTED_DOWN_TYPES = new Set<string>([
   'terminal_chunked_upload_begin', 'terminal_chunked_upload_cancel',
   // WebRTC signaling reveals both peers' network candidates. Keep it inside the already-authenticated
   // pairwise session; the backend needs only the outer type + connId to route it. p2p_promote is the
-  // cutover to a shadow link (remoteRelay.ts promoteShadow()) — missing here it went out in the clear
+  // TURN-to-direct cutover (remoteRelay.ts promoteToDirect()) — missing here it went out in the clear
   // and the backend's isEncryptedP2pFrame() rejected it, so no upgrade ever got its ack.
   'p2p_offer', 'p2p_answer', 'p2p_ice_candidate', 'p2p_abort', 'p2p_promote',
 ])
