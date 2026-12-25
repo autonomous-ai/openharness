@@ -25,7 +25,7 @@ export function deviceErrorText(message: string, engine?: string | null): string
   // Nothing engine-specific matched: still drop what the device can never act on.
   const stripped = message
     .replace(URL_CLAUSE, '')
-    .replace(/\s*\(trace ID:\s*[0-9a-f]+\)/i, '')
+    .replace(/(?<!\s)\s*\(trace ID:\s*[0-9a-f]+\)/i, '')
     .replace(/\s{2,}/g, ' ')
     .replace(/\s+([.,])/g, '$1')
     .trim()
