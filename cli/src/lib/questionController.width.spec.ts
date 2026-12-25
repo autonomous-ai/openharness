@@ -217,6 +217,7 @@ describe('a card waits until the pane is drawn anew', () => {
     ['fewer columns', 'codex', narrowed(CODEX.wide, 50), 50, (pane: string) => narrowed(pane, 48)],
     ['fewer rows, its colours otherwise', 'claude', LONG_OLD, 35, (pane: string) => pane.split('\n').map((row, i) => i < 6 ? '' : row && `\u001b[39m${row}\u001b[0m`).join('\n')],
     ['fewer columns, a link among them', 'claude', `see \u001b]8;;https://example.com/a+b\u001b\\the release notes\u001b]8;;\u001b\\\n${LONG_OLD}`, 35, (pane: string) => pane.replace('release notes', 'rel')],
+    ['fewer rows, the first half of a wrapped one', 'claude', `● a row its terminal wrapped, over two rows of this pane\n${LONG_OLD}`, 35, (pane: string) => pane.slice(pane.indexOf('● a row') + 35)],
   ] as const)('two changes between two reads, %s and back: what the pane lost is no drawing', async (_what, engine, old, cols, back) => {
     const state: State = { pane: EMPTY, cols: 100, engine }, t = daemon(state)
     await t.after(POLL_MS)
@@ -245,6 +246,22 @@ describe('a card waits until the pane is drawn anew', () => {
       await t.after(60_000)
       expect(t.reads).toHaveBeenCalledTimes(reads)
     }
+
+    it('another permission at the size its card was told at: one card more, whole, at its look', async () => {
+      const state: State = { pane: LONG.narrow.replace('and now some more of it', 'and no more'), cols: 35 }, t = daemon(state)
+      await t.after(POLL_MS + LOOK_MS)
+      whole(t)
+      await left(t)
+      Object.assign(state, { pane: LONG_OLD, asking: '1766538000000|toolu_2', call: 'toolu_3' })
+      t.watcher.reset()
+      await t.after(POLL_MS + 18)
+      state.pane = LONG.narrow
+      await t.after(LOOK_MS)
+      expect(t.cards()).toHaveLength(2)
+      whole(t)
+      expect(t.cards()[1].question).toMatch(/and now some more of it$/)
+      t.watcher.stopAll()
+    })
 
     it('its size changed since its card was told: not whole until it is drawn', async () => {
       const state: State = { pane: LONG.wide, cols: 100 }, t = daemon(state)
@@ -293,13 +310,15 @@ describe('a card waits until the pane is drawn anew', () => {
       t.watcher.stopAll()
     })
 
-    it.each([3, 277])('another size at the look: one more look, and one card, whole; drawn anew %i ms after the change', async (late) => {
+    it.each([
+      [3, 'at that look', LOOK_MS], [277, 'at one more', LOOK_MS * 2],
+    ])('another size at the look: one card, whole; drawn anew %i ms after the change, %s', async (late, _what, told) => {
       const state: State = { pane: LONG.wide, cols: 100, unread: true }, t = daemon(state)
       await t.after(POLL_MS + 100)
       Object.assign(state, { pane: LONG_OLD, cols: 35 })
       await t.after(late)
       state.pane = LONG.narrow
-      await t.after(LOOK_MS * 2 - 100 - late - 1)
+      await t.after(told - 100 - late - 1)
       expect(t.onQuestion).not.toHaveBeenCalled()
       await t.after(1)
       expect(t.cards()).toHaveLength(1)
@@ -311,6 +330,160 @@ describe('a card waits until the pane is drawn anew', () => {
       Object.assign(state, { pane: narrowed(boxed(43, 'git push'), 34), cols: 34, asking: '1766538000000|toolu_2', call: 'toolu_3' })
       await t.after(POLL_MS + LOOK_MS)
       notWhole(t)
+      t.watcher.stopAll()
+    })
+
+    it('another size at the look: an Edit\'s, drawn anew by then, has its card at that look', async () => {
+      const state: State = { pane: EDIT.wide, cols: 100, unread: true }, t = daemon(state)
+      await t.after(POLL_MS + 100)
+      Object.assign(state, { pane: EDIT.narrow, cols: 43 })
+      await t.after(LOOK_MS + POLL_MS * 4)
+      expect(t.cards()).toHaveLength(1)
+      expect(free(t)).toContain('Yes')
+      t.watcher.stopAll()
+    })
+
+    it.each([
+      ['claude', LONG.wide, LONG_OLD, 35], ['codex', narrowed(CODEX.wide, 100), narrowed(CODEX.wide, 50), 50],
+    ] as const)('another size at the look, drawn no more: never whole until it is drawn; %s', async (engine, pane, old, cols) => {
+      expect(read(old, engine)).toMatchObject({ whole: true })
+      const state: State = { pane, cols: 100, unread: true, engine }, t = daemon(state)
+      await t.after(POLL_MS + 100)
+      Object.assign(state, { pane: old, cols })
+      await t.after(LOOK_MS * 2 + POLL_MS * 10)
+      expect(t.cards()).toHaveLength(1)
+      notWhole(t)
+      state.dot = true
+      await t.after(POLL_MS)
+      whole(t)
+      t.watcher.stopAll()
+    })
+
+    it('another size at the look, the next asking on it with the same words: told as any there', async () => {
+      const state: State = { pane: LONG.wide, cols: 100, unread: true }, t = daemon(state)
+      await t.after(POLL_MS + 100)
+      Object.assign(state, { pane: LONG.narrow, cols: 35, asking: '1766538000000|toolu_2', call: 'toolu_3' })
+      await t.after(LOOK_MS * 2)
+      expect(t.cards()).toHaveLength(1)
+      notWhole(t)
+      t.watcher.stopAll()
+    })
+
+    it('after a while with no client: one card, whole, at its look', async () => {
+      const state: State = { pane: EMPTY, cols: 35 }, t = daemon(state)
+      await t.after(POLL_MS)
+      state.device = false
+      await t.after(POLL_MS * 2)
+      Object.assign(state, { pane: LONG_OLD, device: true })
+      await t.after(POLL_MS + 18)
+      expect(t.reads).toHaveBeenCalledTimes(2)
+      state.pane = LONG.narrow
+      await t.after(LOOK_MS - 19)
+      expect(t.onQuestion).not.toHaveBeenCalled()
+      await t.after(1 + POLL_MS * 3)
+      expect(t.cards()).toHaveLength(1)
+      whole(t)
+      expect(t.cards()[0].question).toMatch(/and now some more of it$/)
+      t.watcher.stopAll()
+    })
+
+    it('after a while with no client, the card told not whole before: still so until it is drawn', async () => {
+      const state: State = { pane: EMPTY, cols: 100 }, t = daemon(state)
+      await t.after(POLL_MS)
+      Object.assign(state, { pane: LONG_OLD, cols: 35 })
+      await t.after(POLL_MS + LOOK_MS)
+      notWhole(t)
+      state.device = false
+      await t.after(POLL_MS * 2)
+      state.device = true
+      await t.after(POLL_MS * 4)
+      expect(t.cards()).toHaveLength(1)
+      notWhole(t)
+      t.watcher.stopAll()
+    })
+
+    it('after a while with no client, the open card on it as it was: it goes on at once, and nothing rings', async () => {
+      const state: State = { pane: NARROW, cols: 43 }, t = daemon(state)
+      await t.after(POLL_MS)
+      expect(t.cards()).toHaveLength(1)
+      const [[, id]] = t.onQuestion.mock.calls
+      state.device = false
+      await t.after(POLL_MS * 2)
+      state.device = true
+      const reads = t.reads.mock.calls.length
+      await t.after(POLL_MS + LOOK_MS)
+      expect(t.reads).toHaveBeenCalledTimes(reads + 1)
+      t.watcher.reset()
+      await t.after(POLL_MS)
+      expect(t.onQuestion.mock.calls.map(([, told]) => told)).toEqual([id, id])
+      whole(t)
+      expect(t.onQuestionGone).not.toHaveBeenCalled()
+      t.watcher.stopAll()
+    })
+
+    it('not drawn anew, as it says itself: its look vouches for nothing', async () => {
+      const state: State = { pane: EDIT.old, cols: 43, unread: true }, t = daemon(state)
+      await t.after(POLL_MS * 4)
+      expect(t.cards()).toHaveLength(1)
+      expect(free(t)).toEqual(['No'])
+      t.watcher.stopAll()
+    })
+
+    it('what it found stands for nothing once its card is gone', async () => {
+      const state: State = { pane: LONG.wide, cols: 100, unread: true, asking: null, call: null }, t = daemon(state)
+      await t.after(POLL_MS + LOOK_MS)
+      whole(t)
+      state.pane = EMPTY
+      await t.after(POLL_MS * 4)
+      expect(t.onQuestionGone).toHaveBeenCalledOnce()
+      Object.assign(state, { pane: LONG.narrow, cols: 35 })
+      await t.after(POLL_MS + LOOK_MS)
+      expect(t.cards()).toHaveLength(2)
+      notWhole(t)
+      t.watcher.stopAll()
+    })
+
+    it('no client at its look: the next read is a first one again', async () => {
+      const state: State = { pane: NARROW, cols: 43, unread: true }, t = daemon(state)
+      await t.after(POLL_MS + 100)
+      state.device = false
+      await t.after(POLL_MS)
+      expect(t.reads).toHaveBeenCalledOnce()
+      state.device = true
+      await t.after(POLL_MS)
+      expect(t.reads).toHaveBeenCalledTimes(2)
+      expect(t.onQuestion).not.toHaveBeenCalled()
+      await t.after(LOOK_MS)
+      whole(t)
+      t.watcher.stopAll()
+    })
+
+    it('after a while with no client, drawn anew since a card told not whole: whole at its look, no other card before', async () => {
+      const state: State = { pane: EMPTY, cols: 100 }, t = daemon(state)
+      await t.after(POLL_MS)
+      Object.assign(state, { pane: LONG_OLD, cols: 35 })
+      await t.after(POLL_MS + LOOK_MS)
+      notWhole(t)
+      state.device = false
+      await t.after(POLL_MS * 2)
+      Object.assign(state, { pane: LONG.narrow, device: true })
+      await t.after(POLL_MS + LOOK_MS)
+      expect(t.cards()).toHaveLength(2)
+      whole(t)
+      t.watcher.stopAll()
+    })
+
+    it('after a while with no client, another card open before: its look goes by what this read found', async () => {
+      const state: State = { pane: WIDE, cols: 100 }, t = daemon(state)
+      await t.after(POLL_MS)
+      state.device = false
+      await t.after(POLL_MS * 2)
+      Object.assign(state, { pane: LONG.wide, device: true, asking: '1766538000000|toolu_2', call: 'toolu_3' })
+      await t.after(POLL_MS + 100)
+      Object.assign(state, { pane: LONG.narrow, cols: 35 })
+      await t.after(LOOK_MS)
+      expect(t.cards()).toHaveLength(2)
+      whole(t)
       t.watcher.stopAll()
     })
 
@@ -883,8 +1056,8 @@ describe('an answer waits until the pane is drawn anew', () => {
   })
 
   it('a card told not whole: its Yes is answered on the computer, its No goes in', async () => {
-    const { t, state } = await told(WIDE)
-    Object.assign(state, { pane: OLD, cols: 43 })
+    const { t, state } = await told(LONG.wide)
+    Object.assign(state, { pane: LONG_OLD, cols: 35 })
     await t.after(POLL_MS + LOOK_MS)
     notWhole(t)
     expect(await t.answer(t.cards()[1].options[0])).toEqual(ON_COMPUTER)
