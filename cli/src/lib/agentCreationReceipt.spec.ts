@@ -928,3 +928,111 @@ describe('a receipt whose temporary Windows still holds', () => {
     expect(temporaries(directory)).toHaveLength(1)
   })
 })
+
+describe('sweep of private first launches', () => {
+  const now = 1_800_000_000
+  const day = 86_400
+  const task = 'keep "$HOME" literal'
+
+  function store() {
+    const { directory, receipts } = fixture()
+    mkdirSync(directory, { mode: 0o700 })
+    vi.spyOn(Date, 'now').mockReturnValue(now * 1000)
+    const file = (name: string) => join(directory, `${name}.json`)
+    const age = (name: string, seconds: number) => fs.utimesSync(file(name), now - seconds, now - seconds)
+    const save = (name: string, computer: 'create' | 'fork', outcome: AgentCreationOutcome | { state: 'pending' }, seconds = day + 1) => {
+      writeFileSync(file(name), JSON.stringify({ version: 1, fingerprint, computer, firstTask: task, outcome }), { mode: 0o600 })
+      age(name, seconds)
+    }
+    const snapshot = () => fs.readdirSync(directory).sort().map(name => [name, readFileSync(join(directory, name))] as const)
+    return { directory, receipts, age, save, snapshot }
+  }
+
+  async function scan(receipts: AgentCreationReceipts) {
+    // A private reservation must never give startup an intent to dispatch.
+    for await (const entry of receipts.pendingIntents()) expect(entry).toBeNull()
+  }
+
+  it('keeps the last day of launches, including the exact boundary', async () => {
+    const { directory, save, snapshot } = store()
+    const outcome = { state: 'created' as const, agentId: 'agent-a' }
+    save(`${id}-fresh`, 'create', outcome, 0)
+    save(`${id}-boundary`, 'fork', outcome, day)
+    const before = snapshot()
+    save(`${id}-expired`, 'create', outcome, day + 1)
+    const restarted = new AgentCreationReceipts(directory, () => [{}])
+    await scan(restarted)
+    expect(restarted.status(`${id}-expired`)).toEqual({ state: 'missing' })
+    expect(snapshot()).toEqual(before)
+  })
+
+  it('keeps old private receipts when the registry is empty', async () => {
+    const { directory, save, snapshot } = store()
+    save(id, 'create', { state: 'pending' }, 7 * day)
+    const before = snapshot()
+    await scan(new AgentCreationReceipts(directory, () => []))
+    expect(snapshot()).toEqual(before)
+  })
+
+  it('recovers the held task a week later and keeps the failed row until it closes', async () => {
+    const { directory, save, snapshot } = store()
+    const failed = `${id}-failed`
+    save(id, 'fork', { state: 'created', agentId: 'held' }, 7 * day)
+    save(failed, 'create', { state: 'created', agentId: 'failed' }, 7 * day)
+    const rows = [{ creationId: id }, { creationId: failed }]
+    const restarted = new AgentCreationReceipts(directory, () => rows)
+    const before = snapshot()
+    await scan(restarted)
+    expect(snapshot()).toEqual(before)
+    expect(restarted.firstLaunchTask(id, 'held', 'fork')).toEqual({ task })
+    expect(restarted.status(failed)).toEqual({ state: 'created', agentId: 'failed' })
+    rows.pop()
+    await scan(restarted)
+    expect(restarted.status(failed)).toEqual({ state: 'missing' })
+    expect(restarted.firstLaunchTask(id, 'held', 'fork')).toEqual({ task })
+  })
+
+  it('continues to the next expired receipt when a file disappears during the scan', async () => {
+    const { directory, save } = store()
+    for (const suffix of ['a', 'b', 'c']) save(`${id}-${suffix}`, 'fork', { state: 'pending' })
+    const cursor = new AgentCreationReceipts(directory, () => [{}]).pendingIntents()
+    expect(await cursor.next()).toEqual({ done: false, value: null })
+    // The directory batch already includes both remaining entries, in either order.
+    fs.unlinkSync(join(directory, fs.readdirSync(directory)[0]))
+    for await (const entry of cursor) expect(entry).toBeNull()
+    expect(fs.readdirSync(directory)).toEqual([])
+  })
+
+  it.each([1, 1000])('restores the original files after %i confirmed launches, a closed failure, a deletion and an orphan', async count => {
+    const { directory, receipts, save, age, snapshot } = store()
+    const caller = { state: 'created' as const, agentId: 'caller' }
+    await receipts.run(id, fingerprint, async () => caller, undefined, task)
+    age(id, 30 * day)
+    const original = snapshot()
+    const began = performance.now()
+    for (let n = 0; n < count; n++) {
+      save(`${id}-${n}`, n % 2 ? 'fork' : 'create', { state: 'created', agentId: `agent-${n}` })
+    }
+    save(`${id}-closed`, 'create', { state: 'failed', error: 'ENGINE_DID_NOT_START' })
+    save(`${id}-deleted`, 'fork', { state: 'created', agentId: 'deleted' })
+    expect(await receipts.scrubCreated('deleted')).toBe(1)
+    age(`${id}-deleted`, day + 1)
+    save(`${id}-orphan`, 'create', { state: 'pending' })
+    const setupMs = performance.now() - began
+    const before = snapshot()
+    expect(before).toHaveLength(count + 4)
+    const restarted = new AgentCreationReceipts(directory, () => [{}])
+    const startScan = performance.now()
+    await scan(restarted)
+    const scanMs = performance.now() - startScan
+    const after = snapshot()
+    const bytes = (files: typeof before) => files.reduce((sum, [, data]) => sum + data.length, 0)
+    const retry = vi.fn()
+    expect(await restarted.run(id, fingerprint, retry)).toEqual(caller)
+    expect(retry).not.toHaveBeenCalled()
+    const measurement = `setup ${setupMs.toFixed(2)} ms, scan ${scanMs.toFixed(2)} ms, ` +
+      `${before.length} files (${bytes(before)} bytes) to ${after.length} files (${bytes(after)} bytes)`
+    expect(after.length, measurement).toBe(original.length)
+    expect(after).toEqual(original)
+  })
+})
