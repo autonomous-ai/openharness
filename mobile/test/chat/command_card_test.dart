@@ -543,7 +543,16 @@ void main() {
   for (final (raise, name) in [(true, 'rises'), (false, 'goes')]) {
     testWidgets('as the keyboard $name under a finger already down, the tap '
         'answers what was there, or nothing', (tester) async {
-      final phone = await open(tester, phone: _phone69);
+      // A keyboard without its suggestion strip, under which an answer stands clear of the fade.
+      final phone = await open(
+        tester,
+        phone: (
+          size: _phone69.size,
+          top: _phone69.top,
+          bottom: _phone69.bottom,
+          keyboard: 260,
+        ),
+      );
       if (!raise) {
         raiseKeyboard(tester);
         await frames(tester);
@@ -564,6 +573,7 @@ void main() {
           .getRect(find.widgetWithText(OutlinedButton, answer))
           .intersect(within);
       final whole = labels.where((answer) => seen(answer, clear).height >= 12);
+      expect(whole, isNotEmpty, reason: 'an answer clear of the fade');
       final target = whole.isNotEmpty
           ? whole.last
           : labels.lastWhere((answer) => seen(answer, view).height >= 12);

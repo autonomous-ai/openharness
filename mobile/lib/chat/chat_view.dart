@@ -1597,6 +1597,7 @@ class _QuestionCardState extends State<_QuestionCard> {
   Widget build(BuildContext context) {
     final view = widget.view, card = widget.card;
     _lineRoom = _measureLineRoom(context);
+    final line = MediaQuery.textScalerOf(context).scale(AppSpace.xl);
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: widget.room),
       child: Padding(
@@ -1624,10 +1625,7 @@ class _QuestionCardState extends State<_QuestionCard> {
                     free,
                     math.max(
                       widget.limit - (widget.room - free),
-                      math.min(
-                        MediaQuery.textScalerOf(context).scale(AppSpace.xl),
-                        free,
-                      ),
+                      math.min(line, free),
                     ),
                   ),
                   foldAt: _foldAt,
@@ -1757,6 +1755,15 @@ class _RenderFold extends RenderProxyBox {
   /// The room and the fold of the last layout. In the same room the scroll is laid out at that fold first, so that it
   /// is laid out once, at the height it keeps: a second height in between would move where it is scrolled to.
   double? _most, _fold;
+
+  /// Its height is known only once its answers are laid out.
+  @override
+  Size computeDryLayout(BoxConstraints constraints) {
+    assert(
+      debugCannotComputeDryLayout(reason: 'the fold is placed by its answers'),
+    );
+    return Size.zero;
+  }
 
   @override
   void performLayout() {
