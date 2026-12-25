@@ -241,11 +241,25 @@ class ChatConversation extends ChangeNotifier {
   /// The newest page was asked for since the agent was last in its turn, whatever came of it.
   bool _asked = false;
 
-  /// How often the chat fell behind ([outOfHearing]): by now, as the last read of the newest page went out, and as the
-  /// last one that landed did.
+  /// How often the chat fell behind ([fallBehind]): by now, as the last read of the newest page went out, and as the last
+  /// one that landed did.
   int _fell = 0;
   int _out = 0;
   int _caught = 0;
+
+  /// The most reads that fail for each time the chat fell behind, and the time from one to the next.
+  static const maxTries = 3;
+  static const tryAgainAfter = Duration(seconds: 2);
+  int _tries = 0;
+  Timer? _nextTry;
+
+  void _endWait() {
+    _nextTry?.cancel();
+    _nextTry = null;
+  }
+
+  /// The end of a turn was heard, and none has begun since: it is told more than once.
+  bool _ended = false;
 
   /// Rows may be missing: no newest page that went out since the chat last fell behind has landed.
   bool get behind => _caught != _fell;
@@ -260,9 +274,20 @@ class ChatConversation extends ChangeNotifier {
     (:final after) => after == null ? 0 : items.indexOf(after) + 1,
   };
 
-  /// The chat has to read its newest page again ([readAgain]): what was said may be missing ([behind]), or how a tool
-  /// ended is ([_owesTools]).
-  bool get owesRead => _owesTools || behind && _again == null && _out != _fell;
+  /// The chat has to be read now ([catchUp]): how a tool ended is missing ([_owesTools]), or rows may be ([behind]). Not
+  /// while a read that brings them is asked for or under way, while one that failed waits for its next try, and once
+  /// [maxTries] have: then the end of each turn allows one more.
+  bool get owesRead =>
+      _owesTools ||
+      behind &&
+          _tries < maxTries &&
+          _nextTry == null &&
+          _again == null &&
+          (_held == null || _out != _fell);
+
+  /// The line went under the first read, or a new one is there since it failed: nothing was read, and nothing is being.
+  bool get _firstLost =>
+      behind && load != ChatLoad.loaded && _again == null && _held == null;
 
   /// The turn is over, and tools ran in it whose end was not told: the machine keeps each to itself while no terminal
   /// app is open (`TUI_ONLY_EVENTS`, cli/src/gateway/gateway.ts). The newest page has them ([readAgain]). Once a turn,
@@ -296,12 +321,24 @@ class ChatConversation extends ChangeNotifier {
     return 0;
   }
 
-  /// Reads the newest page, once; a failed read can be asked again.
-  Future<void> open() async {
-    if (load == ChatLoad.loading || load == ChatLoad.loaded) return;
+  /// Reads the newest page, once; a failed read can be asked again. Gives false when it can't be read.
+  Future<bool> open() async {
+    if (load == ChatLoad.loaded || load == ChatLoad.loading && !_firstLost) {
+      return true;
+    }
     load = ChatLoad.loading;
+    final read = _readLooked(again: false, anew: true);
+    _reads = read;
+    // Not before it is asked for: whoever hears this would ask for it too ([owesRead]).
     _changed();
-    await (_reads = _readLooked(again: false, anew: true));
+    return read;
+  }
+
+  /// Reads what the chat owes ([owesRead]), after any read under way: [readAgain], or [open] where the line went under its
+  /// first read. Gives false when it can't be read.
+  Future<bool> catchUp() async {
+    final read = await readAgain();
+    return _firstLost ? open() : read;
   }
 
   /// Reads the newest page of a loaded chat once more, after any read under way. It runs by itself, so somebody may be
@@ -338,6 +375,7 @@ class ChatConversation extends ChangeNotifier {
   /// all at most, and all of them land at once. Gives false when one can't be read.
   Future<bool> readNewest({bool again = false}) async {
     final generation = ++_generation, fell = _out = _fell;
+    _endWait();
     // A page before an older cursor lands nowhere: this one brings its own.
     loadingOlder = false;
     if (load != ChatLoad.loaded) load = ChatLoad.loading;
@@ -426,9 +464,18 @@ class ChatConversation extends ChangeNotifier {
       if (_disposed || generation != _generation) return true;
       failed = true;
       _held = null;
+      if (behind && fell == _fell && ++_tries < maxTries) {
+        _nextTry = Timer(tryAgainAfter, () {
+          _nextTry = null;
+          _changed();
+        });
+      }
       if (!again) {
         load = error is ChatUnavailable
             ? ChatLoad.unavailable
+            // Its line went, or the new one has tries left: it goes on.
+            : behind && _tries < maxTries
+            ? ChatLoad.loading
             : ChatLoad.failed;
         updateOn = error is ChatUnavailable ? error.computer : null;
       }
@@ -611,6 +658,9 @@ class ChatConversation extends ChangeNotifier {
     updateOn = null;
     _asked = false;
     _whole = false;
+    _caught = _fell;
+    _hole = null;
+    _endWait();
     _changed();
   }
 
@@ -622,9 +672,9 @@ class ChatConversation extends ChangeNotifier {
       // Cancelled through Harness, a turn ends with this word alone (cli/src/core/turns/cancel.ts). Its time is kept for
       // a `turn_ended` that comes right after it.
       _heardWorking = false;
-      final runs = _running.isNotEmpty;
+      final runs = _running.isNotEmpty, tries = _endTried();
       _hear(type, payload);
-      if (runs) _changed();
+      if (runs || tries) _changed();
       workingChanged();
       return;
     }
@@ -643,6 +693,7 @@ class ChatConversation extends ChangeNotifier {
 
   void _turnState(String type, Map<String, dynamic> payload) {
     if (type == 'turn_started') {
+      _ended = false;
       _heardWorking = true;
       // One the computer picked back up began before, and it does not say when.
       workingSince = payload['replay'] == true ? null : DateTime.now();
@@ -653,7 +704,16 @@ class ChatConversation extends ChangeNotifier {
       lastTurn = since == null ? null : DateTime.now().difference(since);
       lastTurnStopped = payload['aborted'] == true;
       workingSince = null;
+      _endTried();
     }
+  }
+
+  /// A turn's end is heard: with the tries used up it allows one more, however often it is told. Gives whether it does.
+  bool _endTried() {
+    final more = !_ended && _tries >= maxTries;
+    if (more) _tries = maxTries - 1;
+    _ended = true;
+    return more;
   }
 
   /// [isWorking] or [isBackground] may answer otherwise now.
@@ -674,7 +734,16 @@ class ChatConversation extends ChangeNotifier {
     _hole ??= (after: items.lastOrNull);
     // The page being read may still land, from before this.
     _held?.add((_lineLost, const {}));
+    _ended = false;
+    fallBehind();
+  }
+
+  /// Rows may be missing from now on, whatever is being read: a page has to go out after this ([owesRead]), and its tries
+  /// begin anew.
+  void fallBehind() {
     _fell++;
+    _tries = 0;
+    _endWait();
     _changed();
   }
 
@@ -878,6 +947,7 @@ class ChatConversation extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _endWait();
     super.dispose();
   }
 }
