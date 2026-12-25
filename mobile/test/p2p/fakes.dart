@@ -49,6 +49,7 @@ class FakeTerminalP2pLink implements TerminalP2pLink {
   bool acceptSends = true;
 
   /// Whether the machine's answer said it sends probes back.
+  @override
   bool answersProbe = false;
   bool stopped = false;
   String? stopReason;
@@ -400,6 +401,7 @@ Map<String, dynamic> linkMode(String streamId, String mode) => {
     machineId: 'machine-1234567890',
     links: links,
     now: async == null ? null : () => async.getClock(epoch).now(),
+    random: random,
   );
   host.plugin = plugin;
   plugin.onConnectedAck({'machineId': 'machine-1234567890', 'p2p': policy});
