@@ -967,8 +967,8 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
                                       ),
                                       id: pane.id,
                                       inView: _inView,
-                                      hold: _resizeSettle != null
-                                          ? pane.lastViewSize
+                                      holdSizeOf: _resizeSettle != null
+                                          ? pane
                                           : null,
                                       session: pane.session,
                                       visible: rectangles.containsKey(pane.id),
@@ -1553,7 +1553,7 @@ class _PaneLayer extends StatefulWidget {
     super.key,
     required this.id,
     required this.inView,
-    required this.hold,
+    required this.holdSizeOf,
     required this.session,
     required this.visible,
     required this.presentation,
@@ -1563,7 +1563,7 @@ class _PaneLayer extends StatefulWidget {
   /// The pane's id, and the shown panes painted now.
   final int id;
   final ValueListenable<Set<int>> inView;
-  final Size? hold;
+  final TerminalPane? holdSizeOf;
   final TerminalSession? session;
   final bool visible;
   final Object? presentation;
@@ -1627,7 +1627,8 @@ class _PaneLayerState extends State<_PaneLayer> {
         !identical(widget.session, _session) ||
         (!culled && widget.presentation != _presented);
     if (taken) _take();
-    final held = culled ? widget.hold : null;
+    // Scrolling can cull a tile that took a new size since the canvas built.
+    final held = culled ? widget.holdSizeOf?.lastViewSize : null;
     if (taken || painted != _painted || held != _held) {
       _held = held;
       _painted = painted;
