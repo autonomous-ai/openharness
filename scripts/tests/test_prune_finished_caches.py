@@ -98,13 +98,14 @@ class SweepRemovesFinishedWork(unittest.TestCase):
         self.assertEqual(result['removed']['closed_pr']['refs'], ['refs/pull/17/merge', 'refs/pull/18/merge'])
 
     def test_deleted_branch_is_removed(self):
-        client = FakeClient([cache(101, 'refs/heads/feature/cache&probe')],
-                            branches={'feature/cache&probe': [False]})
+        # A name git accepts can hold what a URL or gh's {owner} placeholder reads: each is quoted in the read's path.
+        name = 'feature/{owner}&probe#1%+@x'
+        client = FakeClient([cache(101, f'refs/heads/{name}')], branches={name: [False]})
         result = pruner.sweep(client, apply=True)
         self.assertEqual(result['status'], 'passed')
-        self.assertIn('git/ref/heads/feature/cache%26probe', client.reads('git/ref/'))
+        self.assertEqual(client.reads('git/ref/'), ['git/ref/heads/feature/%7Bowner%7D%26probe%231%25%2B%40x'] * 2)
         self.assertEqual(client.deleted, [101])
-        self.assertEqual(result['removed']['gone_branch']['refs'], ['refs/heads/feature/cache&probe'])
+        self.assertEqual(result['removed']['gone_branch']['refs'], [f'refs/heads/{name}'])
 
 
 class SweepKeepsReachableWork(unittest.TestCase):
@@ -163,6 +164,17 @@ class SweepKeepsReachableWork(unittest.TestCase):
                 self.assertEqual(client.deleted, [])
                 self.assertEqual(result['removed']['closed_pr']['caches'] + result['removed']['gone_branch']['caches'], 0)
                 self.assertEqual(result['summary'], 'nothing to remove')
+
+    def test_unreadable_state_at_the_read_before_delete_keeps_that_ref(self):
+        for ref, prs, branches in [('refs/pull/17/merge', {17: ['closed', RuntimeError('GET pulls/17 failed')]}, {}),
+                                   ('refs/heads/work', {}, {'work': [False, dict(ref='refs/heads/other')]})]:
+            with self.subTest(ref=ref):
+                client = FakeClient([cache(101, ref), cache(102, 'refs/pull/18/merge')],
+                                    prs={**prs, 18: ['closed']}, branches=branches)
+                result = pruner.sweep(client, apply=True)
+                self.assertEqual(client.deleted, [102])
+                self.assertEqual([entry['ref'] for entry in result['kept_on_error']], [ref])
+                self.assertEqual(result['status'], 'failed')
 
     def test_cache_gone_before_its_delete_is_skipped(self):
         client = FakeClient([cache(101, 'refs/pull/17/merge'), cache(102, 'refs/pull/17/merge', size=2 * MB)],
