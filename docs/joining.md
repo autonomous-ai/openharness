@@ -106,17 +106,18 @@ the signed comment of the same step.
   leader.md).
 
 **The GitHub watch.** The PM and each leader wait on GitHub without spending a turn:
-`python3 scripts/watch-github.py [--since <t>] [--skip <label>]... <label>...`, a background command from its clone,
-asks GitHub every 5 minutes for the issues and PRs of each label changed since `<t>` (UTC; an unchanged answer costs
-nothing) and ends at the first change, printing one line per item (`#<n>`, `issue` or `pr`, its update time, its labels)
-and `since <t>`; an item with a `--skip` label wakes no one. The role wakes on its end, reads what changed (the labels,
-the comments others signed), acts, and starts it again with that `since`; its own changes come back once and need
-nothing. The PM runs two: `--skip approved --skip rejected proposal`, and `waiting:pm ready-to-merge`. A leader: its
-tab's label and `'help wanted'` (one label, quoted). A builder or tester runs none: its leader's ping wakes
-it. Three failed asks
-in a row end it with exit 1 and the reason on stderr: start it again once; failing again, tell the user once, and the
-2-hour scheduled runs still cover the role. At start it needs no `--since`; at Restarted and Back in a new process,
-when none runs, start it with `--since` two hours back.
+`python3 scripts/watch-github.py [--since <t>] [--skip <label>]... [--quiet-tab <tab id>] <label>...`, a background
+command from its clone, asks GitHub every 5 minutes for the issues and PRs of each label changed since `<t>` (UTC; an
+unchanged answer costs nothing) and ends at the first change, printing one line per item (`#<n>`, `issue` or `pr`, its
+update time, its labels) and `since <t>`; an item with a `--skip` label wakes no one. The role wakes on its end, reads
+what changed (the labels, the comments others signed), acts, and starts it again with that `since`; its own changes come
+back once and need nothing. The PM runs two: `--skip approved --skip rejected proposal`, and
+`waiting:pm ready-to-merge`. A leader: its tab's label and `'help wanted'` (one label, quoted), with
+`--quiet-tab <tab id>`: an item changed only by comments its own tab signed (its own, its builders' and testers') wakes
+no one, as their pings carry what needs it and the board run reads the rest. A builder or tester runs none: its leader's
+ping wakes it. Three failed asks in a row end it with exit 1 and the reason on stderr: start it again once; failing
+again, tell the user once, and the 2-hour scheduled runs still cover the role. At start it needs no `--since`; at
+Restarted and Back in a new process, when none runs, start it with `--since` two hours back.
 
 **The bell between tabs.** One encrypted `pmchat` channel for the PM and every leader, the main channel beside
 GitHub: GitHub holds every decision, `pmchat` tells the other side at once. Builders never use it. The user makes one
