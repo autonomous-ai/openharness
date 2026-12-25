@@ -1364,11 +1364,7 @@ class _QuestionCardState extends State<_QuestionCard> {
   /// What the computer said of the last answer it did not type.
   String? _said;
 
-  /// Its border and the room under it, round what it holds.
-  static const _chrome = AppSpace.s + 2;
-
-  /// The computer's card's way to the terminal, under its scroll, and each answer's words, in their order.
-  final _footer = GlobalKey();
+  /// Each answer's words, in their order.
   final _answers = <GlobalKey>[];
   GlobalKey _answerKey(int i) {
     while (_answers.length <= i) {
@@ -1377,59 +1373,41 @@ class _QuestionCardState extends State<_QuestionCard> {
     return _answers[i];
   }
 
-  /// The scroll's height, as [_place] last set it. Null until it has measured.
-  double? _scrollMost;
-  bool _placing = false;
-
-  /// After the frame: the scroll takes what [_QuestionCard.limit] leaves it beside the way to the terminal, and where
-  /// it is cut, the fold goes through the middle of an answer, never between two, so that it shows there is more.
-  void _place() {
-    _placing = false;
-    if (!mounted || !_scroll.hasClients) return;
-    final footer =
-        (_footer.currentContext?.findRenderObject() as RenderBox?)
-            ?.size
-            .height ??
-        0;
-    final line = MediaQuery.textScalerOf(context).scale(AppSpace.xl);
-    final free = math.max(0.0, widget.room - _chrome - footer);
-    var fold = math.min(
-      free,
-      math.max(widget.limit - _chrome - footer, math.min(line, free)),
-    );
+  /// Where the scroll, laid out at [most] in a room of [free], is cut: at [most], unless that is between two answers
+  /// or puts the fade over the whole of the answer above it. Then it goes through the lowest answer it may, with the one
+  /// before it clear of the fade and so pressed at the first tap. Where its words alone go past it, it stays.
+  double _foldAt(double most, double free) {
+    if (!_scroll.hasClients) return most;
     final position = _scroll.position;
-    final whole = position.maxScrollExtent + position.viewportDimension;
-    if (whole > fold + precisionErrorTolerance) {
-      final rows = [
-        for (final key in _answers)
-          if (key.currentContext?.findRenderObject() case final RenderBox box
-              when box.attached)
-            (
-              top: RenderAbstractViewport.of(box)
-                  .getOffsetToReveal(box, 0)
-                  .offset,
-              height: box.size.height,
-            ),
-      ];
-      bool through(({double top, double height}) row) {
-        final edge = math.min(AppSpace.s, row.height / 4);
-        return row.top + edge <= fold && fold <= row.top + row.height - edge;
-      }
-
-      if (rows.any((row) => row.top + row.height > fold) &&
-          !rows.any(through)) {
-        final middles = [for (final row in rows) row.top + row.height / 2];
-        final above = middles.where((middle) => middle <= fold);
-        // None above, and the fold at the first one's edge: it comes half in sight, so that the answers are seen to
-        // begin. A card whose words alone go past its fold stays as it is.
-        if (above.isNotEmpty) {
-          fold = above.last;
-        } else if (rows.first.top < fold && middles.first <= free) {
-          fold = middles.first;
-        }
+    if (position.maxScrollExtent + position.viewportDimension <=
+        most + precisionErrorTolerance) {
+      return most;
+    }
+    final rows = <({double top, double bottom})>[];
+    for (final key in _answers) {
+      if (key.currentContext?.findRenderObject() case final RenderBox box
+          when box.attached && box.hasSize) {
+        final top = RenderAbstractViewport.of(box)
+            .getOffsetToReveal(box, 0)
+            .offset;
+        rows.add((top: top, bottom: top + box.size.height));
       }
     }
-    if (fold != _scrollMost) setState(() => _scrollMost = fold);
+    if (rows.isEmpty || rows.last.bottom <= most) return most;
+    double? best;
+    for (final (i, row) in rows.indexed) {
+      final edge = math.min(AppSpace.s, (row.bottom - row.top) / 4);
+      final low = math.max(
+        row.top + edge,
+        i == 0 ? 0.0 : rows[i - 1].bottom + _More.height,
+      );
+      final high = math.min(row.bottom - edge, most);
+      if (low <= high) best = high;
+    }
+    if (best != null) return best;
+    // At the first answer's edge: it comes half in sight, so that the answers are seen to begin.
+    final first = rows.first, middle = (first.top + first.bottom) / 2;
+    return first.top < most && middle <= free ? middle : most;
   }
 
   Future<void> _answerCard(PendingQuestion card, String option) async {
@@ -1619,10 +1597,6 @@ class _QuestionCardState extends State<_QuestionCard> {
   Widget build(BuildContext context) {
     final view = widget.view, card = widget.card;
     _lineRoom = _measureLineRoom(context);
-    if (!_placing) {
-      _placing = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _place());
-    }
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: widget.room),
       child: Padding(
@@ -1644,13 +1618,19 @@ class _QuestionCardState extends State<_QuestionCard> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Flexible(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: math.max(
-                      0,
-                      _scrollMost ?? widget.limit - _chrome,
+                child: _Fold(
+                  // What the limit leaves beside the way to the terminal, and a line of its words where there is room.
+                  most: (free) => math.min(
+                    free,
+                    math.max(
+                      widget.limit - (widget.room - free),
+                      math.min(
+                        MediaQuery.textScalerOf(context).scale(AppSpace.xl),
+                        free,
+                      ),
                     ),
                   ),
+                  foldAt: _foldAt,
                   child: Scrollbar(
                     controller: _scroll,
                     thumbVisibility: true,
@@ -1729,7 +1709,6 @@ class _QuestionCardState extends State<_QuestionCard> {
               // The computer's card: the way to the terminal stays in sight under a long command.
               if (card != null)
                 Padding(
-                  key: _footer,
                   padding: const EdgeInsets.fromLTRB(
                     AppSpace.xs,
                     0,
@@ -1746,6 +1725,54 @@ class _QuestionCardState extends State<_QuestionCard> {
         ),
       ),
     );
+  }
+}
+
+/// Lays its scroll out at [most] of the room it is given, then again where [foldAt] puts the fold, in the same layout:
+/// a card never shows a frame at a height it doesn't keep.
+class _Fold extends SingleChildRenderObjectWidget {
+  const _Fold({required this.most, required this.foldAt, super.child});
+
+  final double Function(double free) most;
+  final double Function(double most, double free) foldAt;
+
+  @override
+  _RenderFold createRenderObject(BuildContext context) =>
+      _RenderFold(most, foldAt);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderFold renderObject) =>
+      renderObject
+        ..most = most
+        ..foldAt = foldAt
+        ..markNeedsLayout();
+}
+
+class _RenderFold extends RenderProxyBox {
+  _RenderFold(this.most, this.foldAt);
+
+  double Function(double free) most;
+  double Function(double most, double free) foldAt;
+
+  /// The room and the fold of the last layout. In the same room the scroll is laid out at that fold first, so that it
+  /// is laid out once, at the height it keeps: a second height in between would move where it is scrolled to.
+  double? _most, _fold;
+
+  @override
+  void performLayout() {
+    final child = this.child!;
+    final free = constraints.maxHeight, most = this.most(free);
+    final first = most == _most ? _fold! : most;
+    child.layout(constraints.copyWith(maxHeight: first), parentUsesSize: true);
+    // Its answers are where they are only now: read inside a layout callback, as a LayoutBuilder reads its room.
+    var fold = first;
+    invokeLayoutCallback<BoxConstraints>((_) => fold = foldAt(most, free));
+    if (fold != first) {
+      child.layout(constraints.copyWith(maxHeight: fold), parentUsesSize: true);
+    }
+    _most = most;
+    _fold = fold;
+    size = constraints.constrain(child.size);
   }
 }
 

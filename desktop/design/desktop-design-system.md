@@ -862,8 +862,9 @@ conversation's last lines stay above it. Its way to the terminal and a line of
 its words keep their room on the smallest phone too. An answer of two lines
 grows its button and keeps the room over and under its words that a one-line
 answer has, and the space between every two answers is the same; each is
-pressed across 44 points. Where they don't all fit, the fold goes through the
-middle of an answer, never between two. Its answers come after its
+pressed across 44 points. Where they don't all fit, the fold goes through an
+answer, never between two, and the answer above it stands clear of the fade,
+so its first tap answers. The card shows at its height from its first frame. Its answers come after its
 text in the same scroll, so a command is passed whole before its Yes, its rows
 one under the other as the agent draws them. Text and answers that fit show
 whole. While something is below, the edge the card is cut at fades out under a
