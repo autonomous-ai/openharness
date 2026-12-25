@@ -103,6 +103,10 @@ final _typingCommand = RegExp(r'^/(\S*)$');
 const _lineHeight = 1.34;
 const _wordsPadding = EdgeInsets.symmetric(vertical: AppSpace.s + 2);
 
+/// Where one line of them shows, it has 3 points of the room under it: in a view no higher than the cursor, which is 2
+/// points over a line on iOS, [EditableText] scrolls to the first line whatever line is typed on.
+final _oneLinePadding = _wordsPadding - const EdgeInsets.only(bottom: 3);
+
 class _ChatComposerState extends State<ChatComposer> {
   final _text = TextEditingController();
   late final _box = SentBox(widget.agent.sent, _text);
@@ -153,6 +157,31 @@ class _ChatComposerState extends State<ChatComposer> {
     return typing == null
         ? const []
         : AgentCommand.matching(_commands, typing.group(1)!);
+  }
+
+  /// The height of [ChatComposer.maxLines] lines of the words, with the room over and under them.
+  double get _wordsHeight =>
+      widget.maxLines *
+          MediaQuery.textScalerOf(context)
+              .scale(AppType.bodySize * _lineHeight)
+              .ceilToDouble() +
+      _wordsPadding.vertical;
+
+  /// How high what shows of the words was last.
+  double? _inSight;
+
+  /// Keeps the cursor's line in sight as the box gets lower or higher, as when a picture fails: the field itself scrolls
+  /// to it only at a key and as the keyboard comes. Only while it has the keyboard, for a scroll to a cursor on a page
+  /// beside this one would turn to that page.
+  bool _onWordsMeasured(ScrollMetricsNotification words) {
+    final height = words.metrics.viewportDimension;
+    final field = words.context.findAncestorStateOfType<EditableTextState>();
+    if (height != _inSight && (field?.widget.focusNode.hasFocus ?? false)) {
+      final cursor = field!.textEditingValue.selection;
+      if (cursor.isValid) field.bringIntoView(cursor.extent);
+    }
+    _inSight = height;
+    return false;
   }
 
   void _pick(AgentCommand command) {
@@ -257,43 +286,44 @@ class _ChatComposerState extends State<ChatComposer> {
           // Not by the field's own limit: one of one line takes no line break, and runs on sideways.
           ConstrainedBox(
             constraints: BoxConstraints(
-              maxHeight:
-                  widget.maxLines *
-                      MediaQuery.textScalerOf(context)
-                          .scale(AppType.bodySize * _lineHeight)
-                          .ceilToDouble() +
-                  _wordsPadding.vertical,
+              minHeight: widget.maxLines == 1 ? _wordsHeight : 0,
+              maxHeight: _wordsHeight,
             ),
-            child: TextField(
-              controller: _text,
-              focusNode: widget.focusNode,
-              enabled: widget.enabled,
-              minLines: 1,
-              maxLines: null,
-              onChanged: (_) => widget.onTyped?.call(),
-              textCapitalization: TextCapitalization.sentences,
-              style: AppType.body(
-                color: AppPalette.textPrimary,
-                height: _lineHeight,
-              ),
-              decoration: InputDecoration(
-                // `/` lists commands only where there are any to list.
-                hintText: widget.commands == null
-                    ? 'Ask anything'
-                    : 'Ask anything, / for commands',
-                hintStyle: AppType.body(color: AppPalette.textFaint),
-                hintMaxLines: widget.maxLines,
-                // The card is the box. Every state's border and the fill are named, or the app's theme draws its own
-                // inside the card, and sets the words in from where the pictures begin.
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                errorBorder: InputBorder.none,
-                focusedErrorBorder: InputBorder.none,
-                disabledBorder: InputBorder.none,
-                filled: false,
-                isDense: true,
-                contentPadding: _wordsPadding,
+            child: NotificationListener<ScrollMetricsNotification>(
+              onNotification: _onWordsMeasured,
+              child: TextField(
+                controller: _text,
+                focusNode: widget.focusNode,
+                enabled: widget.enabled,
+                minLines: 1,
+                maxLines: null,
+                onChanged: (_) => widget.onTyped?.call(),
+                textCapitalization: TextCapitalization.sentences,
+                style: AppType.body(
+                  color: AppPalette.textPrimary,
+                  height: _lineHeight,
+                ),
+                decoration: InputDecoration(
+                  // `/` lists commands only where there are any to list.
+                  hintText: widget.commands == null
+                      ? 'Ask anything'
+                      : 'Ask anything, / for commands',
+                  hintStyle: AppType.body(color: AppPalette.textFaint),
+                  hintMaxLines: widget.maxLines,
+                  // The card is the box. Every state's border and the fill are named, or the app's theme draws its own
+                  // inside the card, and sets the words in from where the pictures begin.
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  errorBorder: InputBorder.none,
+                  focusedErrorBorder: InputBorder.none,
+                  disabledBorder: InputBorder.none,
+                  filled: false,
+                  isDense: true,
+                  contentPadding: widget.maxLines == 1
+                      ? _oneLinePadding
+                      : _wordsPadding,
+                ),
               ),
             ),
           ),
