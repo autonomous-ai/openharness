@@ -580,6 +580,80 @@ is drawn again as with no draft, `❯` on its first row and its own footer.
 | `draft-question-2.1.358-{160x50,80x24,40x24}.txt` | an AskUserQuestion over the same draft |
 | `draft-{permission,question}-cleared-2.1.358-80x24.txt` | the same two, the box cleared with Ctrl+U |
 
+The row between that sentence and the box is Claude Code's for its notices (#6218; a container, no network, no account, a
+stand-in model, tmux 3.3a). In a fresh 2.1.358 the effort level stood there for the first 8 s, a tmux hint for the next 8 s, then
+nothing; sending a message brought none back, `/effort <level>` its own for 10 s. All in one grey, `38;5;248`: `○ low`,
+`◐ medium`, `● high`, `◉ xhigh`, `◈ max`, each with ` · /effort` behind it, at the right; `◈ max · ultracode · /effort` with ultracode
+on, and after `/effort auto` `◐ medium` again. While a notice stands there the sentence is one row, cut with `…` where the pane
+is narrow. Every rule of the dialog begins at the pane's first column. A reply's rows are set in by two, whatever it writes,
+its `●` alone at the edge, and Claude Code draws `✻ Baked for 1s` between a finished reply and that row.
+
+| File | Shows |
+|---|---|
+| `draft-permission-effort-2.1.358-{80x24,50x24,40x24,30x24}.txt` | a Bash permission over a draft, `◐ medium · /effort` on that row |
+| `draft-question-effort-2.1.358-{80x24,40x24}.txt` | an AskUserQuestion, the same |
+| `draft-permission-ultracode-2.1.358-{80x24,40x24}.txt` | `◐ medium · ultracode · /effort` there, and `ultracode` in the box's own rule |
+| `draft-permission-notice-2.1.358-{80x24,40x24}.txt` | the tmux hint there |
+| `draft-permission-tall-2.1.358-80x24.txt` | a command of 40 lines: the dialog's top is out of sight, ` ↑ 35 more lines` over the sentence |
+| `draft-permission-notebook-2.1.358-80x24.txt` | a notebook's cell to change, between two `╌` rules (2.1.209 framed it) |
+| `draft-permission-edit-2.1.358-80x13.txt` | an Edit whose foot is out of sight, ` ↓ 7 more lines` over the sentence |
+| `draft-permission-mcp-2.1.358-80x24.txt` | a tool of an MCP server, what it says of itself after ` │ ` |
+| `draft-question-tabs-2.1.358-80x24.txt` | an AskUserQuestion of two questions, on its first tab |
+| `pictures-permission-over-{one,two}-2.1.358-{80x24,40x24}.txt` | the draft one picture's mark, or two |
+| `draft-typed-{both,rows}-2.1.358-80x24.txt` | the sentence and the effort line pasted into an idle box, on one row or two |
+| `draft-typed-{both,rows}-asked-2.1.358-80x24.txt` | the same under a real permission |
+| `draft-reply-{plain,spans,fence}-2.1.358-80x24.txt` | no permission: a reply that writes the whole dialog as text, each row a code span, or a code block |
+| `draft-reply-end-2.1.358-{80x24,40x24}.txt` | a reply that ends in the sentence and the effort line, each a code span |
+
+## Claude Code 2.1.358 with pictures in its box (#6162)
+
+Real captures in a container with no network and no account, against a stand-in model: `tmux capture-pane -p -e -J -S -100`
+(tmux 3.3a), each from a fresh Claude Code, made-up content. A picture is put on the container's own clipboard, then Ctrl+V.
+Its mark is drawn in no style of its own, and the cursor as a reversed cell right behind it. Claude Code sets a space
+between a mark and what is put in behind it, and none between a draft and the mark behind that.
+
+| File | Shows |
+|---|---|
+| `pictures-box-empty-2.1.358-{80x24,40x24}.txt` | the box before anything is put in |
+| `pictures-one-2.1.358-{80x24,40x24}.txt` | one mark |
+| `pictures-two-2.1.358-80x24.txt` | two marks |
+| `pictures-two-words-2.1.358-{80x24,40x24}.txt` | two marks, then `compare these made-up pictures` pasted; at 40 columns the words wrap |
+| `pictures-ten-2.1.358-{80x24,44x24,40x24}.txt` | ten marks, over two rows, three and four; at 44 columns the fourth is wrapped inside, at 80 and 40 none is |
+| `pictures-draft-alone-2.1.358-{80x24,40x24}.txt` | the draft `half a made-up sentence`, typed |
+| `pictures-draft-one-2.1.358-{80x24,40x24}.txt` | the same draft, then one mark |
+| `pictures-two-paste-2.1.358-{80x24,40x24}.txt` | two marks, then a paste of 1,247 letters in one line: `[Pasted text #3]`, numbered on from the marks; at 40 columns wrapped inside |
+| `pictures-two-paste-lines-2.1.358-80x24.txt` | two marks, then a paste of 24 lines: `[Pasted text #3 +23 lines]` |
+| `pictures-two-tall-2.1.358-40x24.txt` | two marks, then 788 letters: the box is capped, `─── ↑ 17 more ───`, its marks out of sight |
+| `pictures-waiting-2.1.358-80x24.txt` | two marks and words sent while a turn runs: the empty box says `Press up to edit queued messages`, its first letter under the cursor, the rest dim |
+
+A Bash permission asked while marks stood in the box, then Backspace, press by press. Over #6173's screens these have the row
+`◐ medium · /effort` between `Send or clear your message to answer` and the box, where a blank one stood there, and at 40 columns
+that sentence is cut, `answer …`, not wrapped. Every press that had something to take showed it, a space by the cursor's cell
+alone: the first took the last mark, the next the space before it, and so on, 1 press for one mark, 3 for two, 19 for ten. With
+the last mark gone the dialog stands in the box's place, `❯` on its first row; one Backspace more changed nothing there.
+
+| File | Shows |
+|---|---|
+| `pictures-permission-over-one-2.1.358-{80x24,40x24}.txt` | the permission over one mark |
+| `pictures-permission-over-one-backspace-1-2.1.358-{80x24,40x24}.txt` | after its one press: the dialog |
+| `pictures-permission-over-two-2.1.358-80x24.txt`, `pictures-permission-over-two-backspace-{1,2,3}-2.1.358-80x24.txt` | over two marks, and after each press: one mark and a space, one mark, the dialog |
+| `pictures-permission-over-ten-2.1.358-{80x24,40x24}.txt` | over ten marks |
+| `pictures-permission-over-ten-backspace-{1,2,19}-2.1.358-{80x24,40x24}.txt` | after the first press, the second and the last |
+| `pictures-permission-over-ten-backspace-{5,6}-2.1.358-80x24.txt` | seven marks, the cursor on a row of its own behind the space it wrapped at, then on the first row's end |
+
+The transcript's lines of one message each, as they stood on disk; only the pictures' bytes are cut out, `"data":"<cut>"`. A
+picture's own line, `isMeta`, names the file it was kept in.
+
+| File | The message |
+|---|---|
+| `pictures-row-two-words-2.1.358.jsonl` | two marks and words |
+| `pictures-row-one-2.1.358.jsonl` | one mark alone |
+| `pictures-row-busy-next-2.1.358.jsonl` | two marks and words sent while a turn ran, which ended: queued, then a turn of its own |
+| `pictures-row-busy-tool-2.1.358.jsonl` | the same, the turn going on with a tool: taken into it as a `queued_command` attachment, no `user` line |
+| `pictures-row-kept-alone-2.1.358.jsonl` | the path of a kept `file-<8 hex>-logo.png`, pasted alone: it became a mark |
+| `pictures-row-kept-words-2.1.358.jsonl` | the same path on a line under words, in one paste: text, no picture |
+| `pictures-row-kept-mark-2.1.358.jsonl` | the same under words behind a mark: the mark's picture alone, the path text |
+
 ## Claude Code 2.1.357, its turn over (#6127)
 
 | File | Columns × rows | Shows |

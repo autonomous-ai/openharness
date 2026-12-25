@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../usage/models_menu_controller.dart' show ModelsMenuController;
 import '../usage/usage_window.dart' show kUsageMaxAge;
+import '../state/machine_reach.dart' show computerOfflineLine;
 import 'account_lines.dart';
 import 'account_sign_in.dart';
 import 'accounts_models.dart';
@@ -801,7 +802,10 @@ class AccountsController extends ChangeNotifier {
     }
     final computer = _nameOf(id.machine);
     if (!_canAsk(id.machine)) {
-      return Future.value((refused: null, error: unreachableLine(computer)));
+      return Future.value((
+        refused: null,
+        error: computerOfflineLine(computer),
+      ));
     }
     final agent = _agents[id]?..error = null;
     final switching = _switching[id] = _Switch(payload);

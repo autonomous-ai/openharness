@@ -114,7 +114,7 @@ export function agySubmission({ platform = process.platform }: { platform?: Node
     read(capture, prompt) {
       const shown = agyBox(capture)
       const box = shown ? boxHolds(shown, submitContent(prompt)) : 'unreadable'
-      return { draft: box === 'own', composer: shown !== null, nativeDraft: NATIVE_DRAFT[box], box }
+      return { draft: box === 'own', composer: shown !== null, nativeDraft: NATIVE_DRAFT[box], box, pictures: null }
     },
     /** agy records the message as it was typed. */
     echo: (recorded) => ({ start: 0, end: recorded.length }),

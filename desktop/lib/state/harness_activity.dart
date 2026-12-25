@@ -66,10 +66,13 @@ HarnessActivity? harnessActivity(
   if (machine == null || agent == null || isTerminalEngine(agent.engine)) {
     return null;
   }
+  // A drop still held ([AppNotifier.holdsReach]) keeps its mark: one back
+  // within the first retry changes no tile.
   if (machine.isOffline ||
       machine.needsLink ||
       (!machine.machine.isShared &&
-          machine.connectionStatus != ConnectionStatus.connected)) {
+          machine.connectionStatus != ConnectionStatus.connected &&
+          !app.holdsReach(machineId))) {
     return HarnessActivity.offline;
   }
   if (agent.isStopped) return HarnessActivity.paused;

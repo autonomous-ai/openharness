@@ -334,7 +334,7 @@ describe('an answer goes in whatever message was typed before it', () => {
         let checks = 0, open = false, onIt = 0
         const r = rig(engine, {
           capture: async () => claudeBox('look at the logs'),
-          submission: { ...inlineSubmission, read: async () => ({ draft: true, composer: true, box: 'own' as const, nativeDraft: 'pending' as const }) },
+          submission: { ...inlineSubmission, read: async () => ({ draft: true, composer: true, box: 'own' as const, nativeDraft: 'pending' as const, pictures: null }) },
           validateRuntime: async () => { if (++checks >= 2) open = true; return true },
           readScreen: async () => open ? { ...uncapturedScreen(), messageHold: hold } as ScreenReading : uncapturedScreen(),
           sendKey: vi.fn(async (_target: string, key: string) => { if (key === 'Enter' && open) onIt++; return true }),

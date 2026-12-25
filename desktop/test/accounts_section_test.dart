@@ -731,7 +731,7 @@ void main() {
         f.within('work-b', find.byTooltip('menu work-b on MacBook Pro')),
         findsOneWidget,
       );
-      expect(find.text("Dell isn't reachable."), findsOneWidget);
+      expect(find.text("Dell is offline."), findsOneWidget);
       expect(find.textContaining('Old box'), findsNothing);
       expect(find.textContaining('Theirs'), findsNothing);
       expect(f.services['Theirs']!.asked, isEmpty);
@@ -932,7 +932,7 @@ void main() {
     f.app.notifyListeners();
     await tester.pumpAndSettle();
     expect(f.row('work'), findsNothing);
-    expect(find.text("Mac Studio isn't reachable."), findsOneWidget);
+    expect(find.text("Mac Studio is offline."), findsOneWidget);
   });
 
   testWidgets('back in front, it reads every computer again', (tester) async {

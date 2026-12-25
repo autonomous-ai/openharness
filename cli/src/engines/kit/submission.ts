@@ -34,6 +34,30 @@ export function composerShown(capture: string): boolean {
   return /^\s*[›❯→]/mu.test(visibleTerminal(capture))
 }
 
+/** A picture's mark in a message, its number not known yet: the engine gives it. */
+export const ANY_PICTURE = '[Image #]'
+
+/** A message of [count] pictures and [words], as the box is to hold it. */
+export function withPictures(count: number, words: string): string {
+  return ANY_PICTURE.repeat(count) + words
+}
+
+/** The marks [text] begins with, numbered or not, and the words after them. */
+export function splitPictures(text: string): { marks: string[]; words: string } {
+  const begins = /^(?:\s*\[Image #\d*\])+\s*/.exec(text)?.[0] ?? ''
+  return { marks: begins.match(/\[Image #\d*\]/g) ?? [], words: text.slice(begins.length) }
+}
+
+/** A file Harness kept for an agent, by its whole path: `…/file-<8 hex>-<name>`. */
+const KEPT_FILE = /^(?:\/|[A-Za-z]:[\\/]).*[\\/]file-[0-9a-f]{8}-[^\\/]+$/
+
+/** How many of the kept files that [words] end with, one a line, are named as a picture: an agent may make a mark of each. */
+export function mayBecomePictures(words: string): number {
+  const lines = words.trimEnd().split('\n').map((line) => line.trim())
+  const kept = lines.slice(lines.findLastIndex((line) => !KEPT_FILE.test(line)) + 1)
+  return kept.filter((line) => /\.(?:png|jpe?g|gif|webp)$/i.test(line)).length
+}
+
 /** Pictures in the box, as Claude Code and Codex record them. */
 const PICTURES = /^(?:\[Image #\d+\]\s*)+$/
 /** Claude Code's marks around a paste, which a message typed by Harness is (engines/claude/submission.ts). */

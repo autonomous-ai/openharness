@@ -4,10 +4,11 @@
  * `❯` or Codex's `›` alone; both readings moved here (sessionInput.ts, deviceInput.ts), and where the engine's own
  * reader finds its box both read the box's rows instead (#6110, [nativeSubmission]).
  */
-import type { SubmissionReading } from '../facets/submission.js'
+import { createHash } from 'node:crypto'
+import type { BoxPictures, SubmissionReading } from '../facets/submission.js'
 import type { AgentEngine } from '../types.js'
 import { inspectPane } from './pane.js'
-import { composerHolds, composerShown, visibleTerminal } from './submission.js'
+import { ANY_PICTURE, composerHolds, composerShown, splitPictures, visibleTerminal } from './submission.js'
 
 /** The Device's reading: only `❯` and `›` start a composer, a pane with neither is unreadable rather than read
  *  whole, and the prompt is compared as typed. */
@@ -30,14 +31,60 @@ const codexLabel = (prompt: string): string => `[PastedContent${[...prompt].leng
 /** Text compared without spaces: a row wraps inside a word too. */
 const bare = (text: string): string => visibleTerminal(text).replace(/\s+/g, '')
 
+/** A picture's mark in a box, every space out: a row wraps inside one too. */
+const MARK = /\[Image#(\d{1,15})\]/g
+/** The end of a mark whose start is out of sight, over a box's first row. */
+const MARK_CUT = /^(?:Image|mage|age|ge|e)?#?\d*\]/
+/** More than this is no message of ours, and its marks are not told. */
+const MOST_MARKS = 64
+
+/** The marks a box shows first, [shown] with every space out, and what stands behind them. */
+function marksFirst(shown: string, cut?: boolean): { drawn: string[]; behind: string } {
+  const inSight = cut ? shown.replace(MARK_CUT, '') : shown
+  const first = /^(?:\[Image#\d{1,15}\])*/.exec(inSight)![0]
+  return { drawn: first.match(MARK) ?? [], behind: inSight.slice(first.length) }
+}
+
+/** The marks a prompt begins with, and its words; one with more than any message of ours is words alone. */
+function ofPictures(prompt: string): { marks: string[]; words: string } {
+  const split = splitPictures(prompt)
+  return split.marks.length > MOST_MARKS ? { marks: [], words: prompt } : split
+}
+
+/** Whether a prompt's [mark] is the box's: one with no number is any, one with a number itself alone. */
+const fits = (mark: string, drawn: string): boolean => mark === ANY_PICTURE || bare(mark) === drawn
+
+/** A box's pictures, counted only where it shows all it holds. */
+function boxPictures(box: SubmissionReading['box'], found: Box): BoxPictures | null {
+  if (found.cut || found.under.some((row) => row.trim())) return null
+  const cursor = found.cursor ?? null
+  if (box === 'empty') return { marks: [], rest: '', cursor }
+  const held = bare(found.rows.join('')), marks = Array.from(held.matchAll(MARK), ([, number]) => Number(number)), rest = held.replace(MARK, '')
+  if (marks.length > MOST_MARKS) return null
+  return { marks, rest: rest && createHash('sha256').update(rest).digest('hex').slice(0, 16), cursor }
+}
+
+/** What the box holds, against the prompt: its marks one by one, then its words as any message's. */
+function readBox(engine: AgentEngine, capture: string, found: Box | null, prompt: string): SubmissionReading['box'] {
+  if (!found) return 'unreadable'
+  const { rows, cut } = found, shown = bare(rows.join(''))
+  if (!shown || (rows.slice(1).every((row) => !row.trim()) && !inspectPane(engine, capture).draft)) return 'empty'
+  const { marks, words } = ofPictures(prompt), { drawn, behind } = marksFirst(shown, cut)
+  // A text of the person's own that begins with a numbered mark is folded into one label with it.
+  if (!marks.length || (!cut && !drawn.length && !marks.includes(ANY_PICTURE))) return readWords(engine, shown, prompt)
+  // The first ones may be out of sight, over the top of a box too short for them.
+  const hidden = marks.length - drawn.length
+  if (hidden < 0 || (hidden > 0 && !cut) || !drawn.every((mark, index) => fits(marks[hidden + index]!, mark))) return 'other'
+  const read = behind || bare(words) ? readWords(engine, behind, words) : 'own'
+  return cut && read === 'own' ? 'maybe' : read
+}
+
 /**
- * The box's rows against the prompt, compared without spaces. Codex's label counts the characters, which is its own;
+ * A box's words, every space out, against the prompt's. Codex's label counts the characters, which is its own;
  * Claude Code's counts lines only, and a person's paste of as many draws the same one.
  */
-function readBox(engine: AgentEngine, capture: string, rows: string[] | null, prompt: string): SubmissionReading['box'] {
-  if (!rows) return 'unreadable'
-  const shown = bare(rows.join('')), typed = bare(prompt)
-  if (!shown || (rows.slice(1).every((row) => !row.trim()) && !inspectPane(engine, capture).draft)) return 'empty'
+function readWords(engine: AgentEngine, shown: string, prompt: string): SubmissionReading['box'] {
+  const typed = bare(prompt)
   if (!typed) return 'other'
   if (shown === typed) return 'own'
   if (engine === 'codex' && CODEX_LABEL.test(shown)) return shown === codexLabel(prompt) ? 'own' : 'other'
@@ -48,8 +95,21 @@ function readBox(engine: AgentEngine, capture: string, rows: string[] | null, pr
   return typed.includes(shown) ? 'maybe' : 'other'
 }
 
-/** A box as its engine's reader finds it: its rows, and the screen's rows under them where nothing drawn ends it. */
-interface Box { rows: string[]; under: string[] }
+/** Whether [held], every space out, has the marks of [prompt] somewhere and its words, or Codex's label for them, right behind. */
+function holdsPictures(engine: AgentEngine, held: string, prompt: string): boolean {
+  const { marks, words } = ofPictures(prompt)
+  if (!marks.length) return false
+  const run = marks.map((mark) => mark === ANY_PICTURE ? '\\[Image#\\d+\\]' : `\\[Image#${/\d+/.exec(mark)![0]}\\]`).join('')
+  const behind = [bare(words), ...(engine === 'codex' ? [codexLabel(words)] : [])]
+  return Array.from(held.matchAll(new RegExp(`(?=(${run}))`, 'g')))
+    .some((match) => behind.some((text) => held.startsWith(text, match.index + match[1]!.length)))
+}
+
+/**
+ * A box as its engine's reader finds it: its rows, and the screen's rows under them where nothing drawn ends it. [cut], where
+ * it shows only the end of what it holds; [cursor], the cell its cursor is drawn at, where its app draws one.
+ */
+interface Box { rows: string[]; under: string[]; cut?: boolean; cursor?: number | null }
 
 /**
  * [engine]'s reading, the rows of its box found by its own composer reader. Where it finds them, the prompt is still a draft
@@ -63,11 +123,14 @@ interface Box { rows: string[]; under: string[] }
  */
 export function nativeSubmission(engine: AgentEngine, composerRows: (capture: string) => Box | null) {
   return (capture: string, prompt: string): SubmissionReading => {
-    const found = composerRows(capture), box = readBox(engine, capture, found?.rows ?? null, prompt), composer = composerShown(capture)
-    if (!found) return { draft: composerHolds(capture, prompt), composer, nativeDraft: nativeDraft(capture, prompt), box }
+    const found = composerRows(capture), box = readBox(engine, capture, found, prompt), composer = composerShown(capture)
+    if (!found) return { draft: composerHolds(capture, prompt), composer, nativeDraft: nativeDraft(capture, prompt), box, pictures: null }
     const shown = bare(found.rows.join('')), typed = bare(prompt), held = bare([...found.rows, ...found.under].join(''))
-    const holds = !!typed && box !== 'empty' && (held.includes(typed) || (engine === 'codex' && held.includes(codexLabel(prompt))))
-    const end = !holds && box === 'maybe' && typed.endsWith(shown)
-    return { draft: holds, composer, nativeDraft: holds ? 'pending' : end ? 'unreadable' : 'clear', box }
+    const holds = !!typed && box !== 'empty'
+      && (held.includes(typed) || (engine === 'codex' && held.includes(codexLabel(prompt))) || holdsPictures(engine, held, prompt))
+    // Of a message with pictures, the end of its words behind the marks in sight.
+    const last = ofPictures(prompt).marks.length ? marksFirst(shown, found.cut).behind : shown
+    const end = !holds && box === 'maybe' && typed.endsWith(last)
+    return { draft: holds, composer, nativeDraft: holds ? 'pending' : end ? 'unreadable' : 'clear', box, pictures: boxPictures(box, found) }
   }
 }

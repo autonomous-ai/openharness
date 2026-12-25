@@ -25,14 +25,19 @@
 import { env } from '../config/env.js'
 import { logger } from '../utils/logger.js'
 
-export interface TurnCredentials {
+interface TurnServer {
   urls: string[]
   username: string
   credential: string
 }
 
+export interface TurnCredentials extends TurnServer {
+  /** How long from now the credential is good for. A length, not a clock time: the reader's clock is not ours. */
+  expiresInMs: number
+}
+
 interface Snapshot {
-  credentials: TurnCredentials
+  credentials: TurnServer
   /** Epoch ms after which the credential must not be handed out any more. */
   expiresAt: number
 }
@@ -57,7 +62,7 @@ function configured(): boolean {
   return !!env.TERMINAL_P2P_TURN_KEY_ID && !!env.TERMINAL_P2P_TURN_API_TOKEN
 }
 
-function parseIceServers(body: unknown): TurnCredentials | null {
+function parseIceServers(body: unknown): TurnServer | null {
   if (!body || typeof body !== 'object') return null
   const servers = (body as { iceServers?: unknown }).iceServers
   if (!Array.isArray(servers)) return null
@@ -159,7 +164,7 @@ export function turnCredentials(deps: TurnCredentialDeps = {}): TurnCredentials 
   if (remaining < ttlMs * REFRESH_AT_REMAINING && now() >= nextAttemptAt) {
     void refresh(resolveDeps(deps)) // still serving the current one below; this is a background top-up
   }
-  return current.credentials
+  return { ...current.credentials, expiresInMs: remaining }
 }
 
 /** Boot hook: mint immediately so the first machine_select already has TURN, then top up on a timer. */
@@ -171,8 +176,10 @@ export function startTurnCredentialRefresh(deps: TurnCredentialDeps = {}): void 
   const resolved = resolveDeps(deps)
   void refresh(resolved)
   if (timer) clearInterval(timer)
-  // A quarter of the ttl: guarantees at least one attempt inside the refresh window even if one fails.
-  const period = Math.max(60_000, (env.TERMINAL_P2P_TURN_TTL_SECONDS * 1000) / 4)
+  // A sixteenth of the ttl: three ticks land inside the refresh window (the last quarter), so a failed try has two more
+  // before the credential ends. At a quarter, the tick at three quarters found exactly a quarter left, which is not yet
+  // the window, so a server nobody read from renewed only once its credential had ended.
+  const period = Math.max(60_000, (env.TERMINAL_P2P_TURN_TTL_SECONDS * 1000) / 16)
   timer = setInterval(() => { void turnCredentials(deps) }, period)
   timer.unref?.()
 }

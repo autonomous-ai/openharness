@@ -331,3 +331,40 @@ Codex draws that bullet as `•` or `◦`, whichever it is at a redraw; it stays
 
 Real captures (`tmux capture-pane -e`) of Codex in a container, in `/tmp/work` on a stand-in model, with no account. Nothing in them is
 written over.
+
+## Codex 0.180.0 with pictures in its box (#6162)
+
+Real captures in a container with no network and no account, against a stand-in model: `tmux capture-pane -p -e -J -S -100`
+(tmux 3.3a), each from a fresh `codex --no-daemon -c tui.fullscreen_transcript=false`, the pane styled as a Harness pane,
+made-up content. A picture is put on the container's own clipboard, then Ctrl+V. Codex draws a mark and a long paste's
+label in cyan, sets no space around them, and draws no cursor of its own.
+
+| File | Shows |
+|---|---|
+| `pictures-box-empty-0.180.0-{80x24,40x24}.txt` | the box before anything is put in, its placeholder dim |
+| `pictures-one-0.180.0-{80x24,40x24}.txt` | one mark |
+| `pictures-two-0.180.0-80x24.txt` | two marks |
+| `pictures-two-words-0.180.0-{80x24,40x24}.txt` | two marks, then `compare these made-up pictures` pasted; at 40 columns the words wrap |
+| `pictures-ten-0.180.0-{80x24,40x24}.txt` | ten marks, over two rows and three: the eighth wrapped inside at 80 columns, the fourth at 40 |
+| `pictures-draft-alone-0.180.0-{80x24,40x24}.txt` | the draft `half a made-up sentence`, typed |
+| `pictures-draft-one-0.180.0-{80x24,40x24}.txt` | the same draft, then one mark |
+| `pictures-two-paste-0.180.0-{80x24,40x24}.txt` | two marks, then a paste of 1,247 letters: `[Pasted Content 1247 chars]`, at 40 columns wrapped inside |
+| `pictures-two-tall-0.180.0-40x24.txt` | two marks, then 788 letters: the box is taller than the pane, its `›` stands on the first row still in sight, the marks are out of sight, and no footer is drawn under it |
+| `pictures-clipboard-words-0.180.0-{80x24,40x24}.txt` | Ctrl+V with words and no picture on the clipboard: Codex puts them in as if typed |
+| `pictures-path-0.180.0-80x24.txt` | the path of a kept picture pasted alone: a mark and a space behind it, which only tmux's own cursor tells (column 13) |
+| `pictures-path-backspace-1-0.180.0-80x24.txt` | after one Backspace, which took that space: the same screen, the cursor at column 12; the next took the mark |
+| `pictures-approval-over-one-0.180.0-{80x24,40x24}.txt` | an approval asked while one mark stood in the box: drawn in the box's place |
+| `pictures-approval-over-one-esc-0.180.0-{80x24,40x24}.txt` | after its Esc: the mark stands in the box as before |
+| `pictures-back-after-{esc,no}-0.180.0-{80x24,40x24}.txt` | two marks and words sent into a turn as its command came to ask, then an Esc, or its No: both marks back in the box, still 1 and 2, before the words; Enter then sent both pictures |
+
+The rollout's lines of one message each, as they stood on disk; only the pictures' bytes are cut out, `;base64,<cut>`. In the
+`response_item` the pictures stand before the words, each between two texts of Codex's own; the `item_completed` names them as files.
+
+| File | The message |
+|---|---|
+| `pictures-row-two-words-0.180.0.jsonl` | two marks and words |
+| `pictures-row-one-0.180.0.jsonl` | one mark alone |
+| `pictures-row-busy-next-0.180.0.jsonl` | two marks and words sent while a turn ran |
+| `pictures-row-kept-alone-0.180.0.jsonl` | the path of a kept `file-<8 hex>-logo.png`, pasted alone: it became a mark |
+| `pictures-row-kept-words-0.180.0.jsonl` | the same path on a line under words, in one paste: text, no picture |
+| `pictures-row-kept-mark-0.180.0.jsonl` | the same under words behind a mark: the mark's picture alone, the path text |

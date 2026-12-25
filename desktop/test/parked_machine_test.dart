@@ -227,13 +227,17 @@ class _Rig {
   late final MachineState machine;
   late final TerminalSession session;
 
-  /// The relay refuses the socket: the tile goes offline (one WARN) and the offline poll starts.
+  /// The relay refuses the socket: once the drop has outlasted the hold, the tile goes offline
+  /// (one WARN) and the offline poll starts. Times below count from here ([elapseTo]).
   void park() {
     link.parked = true;
     app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
-    async.flushMicrotasks();
+    async.elapse(AppNotifier.reachHold);
+    parkedAt = async.elapsed;
     link.requests.clear();
   }
+
+  Duration parkedAt = Duration.zero;
 
   void listOnline(bool online) => api.listed = [_machine(online: online)];
 
@@ -242,7 +246,7 @@ class _Rig {
     async.flushMicrotasks();
   }
 
-  void elapseTo(Duration at) => async.elapse(at - async.elapsed);
+  void elapseTo(Duration at) => async.elapse(at + parkedAt - async.elapsed);
 
   int get warns => log.entries
       .where(
@@ -287,14 +291,16 @@ void main() {
   test('the offline poll keeps its backoff while the list says online for a parked machine', () {
     fakeAsync((async) {
       final rig = _Rig(async)..park();
+      // The hold's end read the list, the poll's first ask: from the drop, 5, 15, 35, 65, 95, 125.
+      expect(rig.api.reads, 1);
       rig.listOnline(true);
       final seen = <int>[];
-      for (var second = 1; second <= 125; second++) {
+      for (var second = 1; second <= 120; second++) {
         final before = rig.api.reads;
         async.elapse(const Duration(seconds: 1));
         if (rig.api.reads > before) seen.add(second);
       }
-      expect(seen, [5, 15, 35, 65, 95, 125]);
+      expect(seen, [10, 30, 60, 90, 120]);
       expect(rig.warns, 1);
       expect(rig.machine.nodeOnline, isFalse);
       rig.dispose();
@@ -375,8 +381,8 @@ void main() {
           '/api/machines reads=$reads, dials=${rig.link.dials}',
         );
         expect(warns, 2);
-        // The push, then the offline poll at 5 and 15 s.
-        expect(reads, 3);
+        // The hold's end, the push, then the offline poll at 10 and 30 s.
+        expect(reads, 4);
         rig.dispose();
       });
     },

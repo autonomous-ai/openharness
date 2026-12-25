@@ -1,9 +1,9 @@
 /** Private, stateless submission readings. A worker receives text, never a terminal handle or a lease. */
-import type { PromptSpan, SubmissionReading } from '../facets/submission.js'
+import type { BoxPictures, PromptSpan, SubmissionReading } from '../facets/submission.js'
 import { record } from './protocol.js'
 import { screenCapture } from './screenProtocol.js'
 
-export const SUBMISSION_VERSION = 2
+export const SUBMISSION_VERSION = 3
 export const SUBMISSION_CAPABILITIES = 'engine_submission_capabilities'
 /** The pane after a paste, against the prompt typed into it. */
 export const SUBMISSION_READ = 'engine_submission_read'
@@ -16,7 +16,7 @@ export const SUBMISSION_QUEUED = 64
 /** A prompt as typed or recorded. Larger than any message the apps send; beyond it nothing is read, and
  *  core decides as it does for any reading it could not get. The capture keeps the screen's bound. */
 export const SUBMISSION_TEXT_BYTES = 1024 * 1024
-/** An answer is four facts or two offsets. */
+/** An answer is five facts or two offsets. */
 export const SUBMISSION_REPLY_BYTES = 4 * 1024
 
 export const submissionCapture = screenCapture
@@ -27,10 +27,16 @@ export function submissionText(value: unknown): value is string {
 
 const DRAFTS = ['pending', 'clear', 'unreadable']
 const BOXES = ['empty', 'own', 'maybe', 'other', 'unreadable']
+const whole = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) >= 0
+/** Numbers and a hash alone: no word of a box in their place. */
+function boxPictures(value: unknown): value is BoxPictures {
+  return record(value) && Object.keys(value).length === 3 && Array.isArray(value.marks) && value.marks.length <= 64 && value.marks.every(whole)
+    && typeof value.rest === 'string' && /^(?:|[0-9a-f]{16})$/.test(value.rest) && (value.cursor === null || whole(value.cursor))
+}
 export function submissionReading(value: unknown): value is SubmissionReading {
-  return record(value) && Object.keys(value).length === 4 && typeof value.draft === 'boolean'
+  return record(value) && Object.keys(value).length === 5 && typeof value.draft === 'boolean'
     && typeof value.composer === 'boolean' && DRAFTS.includes(value.nativeDraft as string)
-    && BOXES.includes(value.box as string)
+    && BOXES.includes(value.box as string) && (value.pictures === null || boxPictures(value.pictures))
 }
 
 /** A span of the very text core sent: offsets inside it, in order, and nothing else. */

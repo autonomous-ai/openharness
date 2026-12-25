@@ -13,4 +13,6 @@ export const policy: SubmissionPolicy = {
   busyInput: { mode: 'native_queue' },
   // Its permission and its question stay open at Ctrl-C, and close at Esc, which ends the turn (2.1.358, #6141).
   askedKey: 'Escape',
+  // The next one as soon as the last one's mark shows: ten so came as ten marks (2.1.358, #6162).
+  pictures: { apartMs: 0, dropsKeys: false },
 }

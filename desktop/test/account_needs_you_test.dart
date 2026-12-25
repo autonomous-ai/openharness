@@ -677,7 +677,8 @@ void main() {
       await w.open(tester);
       expect(await w.said(tester), question);
       w.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
-      // It can't be opened now, and says what it needs all the same.
+      // Once the drop has outlasted the hold, it can't be opened, and says what it needs all the same.
+      await tester.pump(AppNotifier.reachHold);
       expect(await w.said(tester, state: 'Needs you · Offline'), limit);
       expect(tester.widget<InkWell>(_Window._row).onTap, isNull);
       w.app.machineStates['m']!

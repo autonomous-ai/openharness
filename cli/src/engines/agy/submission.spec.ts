@@ -138,11 +138,12 @@ describe('the key after a message\'s Enter', () => {
 })
 
 describe('what agy\'s box holds of a message', () => {
-  const OWN = { box: 'own', draft: true, nativeDraft: 'pending', composer: true }
-  const MAYBE = { box: 'maybe', draft: false, nativeDraft: 'unreadable', composer: true }
-  const EMPTY = { box: 'empty', draft: false, nativeDraft: 'clear', composer: true }
-  const OTHER = { box: 'other', draft: false, nativeDraft: 'clear', composer: true }
-  const UNREADABLE = { box: 'unreadable', draft: false, nativeDraft: 'unreadable', composer: false }
+  // It takes no pictures from us, and tells none.
+  const OWN = { box: 'own', draft: true, nativeDraft: 'pending', composer: true, pictures: null }
+  const MAYBE = { box: 'maybe', draft: false, nativeDraft: 'unreadable', composer: true, pictures: null }
+  const EMPTY = { box: 'empty', draft: false, nativeDraft: 'clear', composer: true, pictures: null }
+  const OTHER = { box: 'other', draft: false, nativeDraft: 'clear', composer: true, pictures: null }
+  const UNREADABLE = { box: 'unreadable', draft: false, nativeDraft: 'unreadable', composer: false, pictures: null }
   const label = (text: string) => screen('draft-long-110x40', { box: [`> [Pasted text #2 ${text}]`] })
 
   it.each<[string, string, string, object]>([
@@ -207,7 +208,7 @@ describe('what a box shorter than its text holds of a message', () => {
     ['stopped-many-lines-110x40', MANY], ['stopped-many-lines-80x24', MANY], ['stopped-wide-80x24', WORDS], ['stopped-wide-42x24', WORDS],
   ]
   it.each(TALL)('%s: its last rows and the count of those over them are its own', (name, message) => {
-    expect(submission.read(fixture(name), message)).toEqual({ box: 'own', draft: true, nativeDraft: 'pending', composer: true })
+    expect(submission.read(fixture(name), message)).toEqual({ box: 'own', draft: true, nativeDraft: 'pending', composer: true, pictures: null })
     expect(holds(fixture(name), `${message}\n`)).toBe('own')
   })
 
@@ -240,7 +241,7 @@ describe('what a box shorter than its text holds of a message', () => {
   // Each proves a clause of agy's wrapping that no other does. What was typed for each is beside them.
   const TYPED = Object.entries(JSON.parse(readFileSync(new URL('./__fixtures__/stopped-typed.json', import.meta.url), 'utf8')) as Record<string, string>)
   it.each(TYPED)('%s: its rows are where agy breaks them', (name, message) => {
-    expect(submission.read(fixture(name), message)).toEqual({ box: 'own', draft: true, nativeDraft: 'pending', composer: true })
+    expect(submission.read(fixture(name), message)).toEqual({ box: 'own', draft: true, nativeDraft: 'pending', composer: true, pictures: null })
     const fewer = message.split(/(?<=[ ，。])/).slice(12).join('')
     for (const other of [`one row more\n${message}`, fewer, message.replace(/\S+$/, 'another')]) expect(holds(fixture(name), other)).toBe('other')
   })
@@ -297,7 +298,7 @@ describe('what a box shorter than its text holds of a message', () => {
   })
 
   it('a tab is four spaces, in a box that holds the whole text too', () => {
-    const own = { box: 'own', draft: true, nativeDraft: 'pending', composer: true }
+    const own = { box: 'own', draft: true, nativeDraft: 'pending', composer: true, pictures: null }
     expect(submission.read(screen('draft-42x18', { box: ['> if ready:', '      go    on'] }), 'if ready:\n\tgo\ton')).toEqual(own)
     expect(submission.read(tall(1, ['if ready:', '    go    on']), 'line 1\nif ready:\n\tgo\ton')).toEqual(own)
   })

@@ -2165,7 +2165,7 @@ function afterEnter(shown: Array<string | null>, { idle = false, policy = ASKS, 
   const resolve = () => t.session
   const submission = createSubmissions({ policy: () => policy, handles: () => false, transport: { read: vi.fn(), echo: vi.fn() }, resolve,
     inline: () => ({ policy, echo: vi.fn(),
-      read: () => ({ draft: false, composer: true, nativeDraft: 'clear', box: 'empty' }),
+      read: () => ({ draft: false, composer: true, nativeDraft: 'clear', box: 'empty', pictures: null }),
       nextKey: (capture, text) => {
         t.asked.push(capture); t.askedOf.push(text); t.onAsk?.()
         return capture.includes('row') ? 'alt-m' : null
@@ -2451,7 +2451,7 @@ describe('a message whose end opens the engine\'s list of suggestions', () => {
   })
 
   it('is looked for on the screen, and known in the engine\'s record, without its space', async () => {
-    const read = vi.fn<InputDeps['submission']['read']>(async () => ({ draft: false, composer: true, nativeDraft: 'clear', box: 'empty' }))
+    const read = vi.fn<InputDeps['submission']['read']>(async () => ({ draft: false, composer: true, nativeDraft: 'clear', box: 'empty', pictures: null }))
     const echo = vi.fn<InputDeps['submission']['echo']>(async () => null)
     const run = deps({ submission: { ...inlineSubmission, policy: () => ({ ...OPENS, keyAfterEnter: undefined }), read, echo } })
     const { input, submitAgent } = createInput(run.deps)

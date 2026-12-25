@@ -308,6 +308,7 @@ engines/claude/cappedDraft.spec.ts
 engines/claude/dialogCaptures.spec.ts
 engines/claude/lists.spec.ts
 engines/claude/live.spec.ts
+engines/claude/pictures.spec.ts
 engines/claude/restartProfile.spec.ts
 engines/claude/runtimeProfile.spec.ts
 engines/claude/shortPane.spec.ts
@@ -317,6 +318,7 @@ engines/claude/wrappedQuestion.spec.ts
 engines/codex/asyncQuestions.spec.ts
 engines/codex/lastTurn.spec.ts
 engines/codex/live.spec.ts
+engines/codex/pictures.spec.ts
 engines/codex/providerMove.spec.ts
 engines/codex/restartProfile.spec.ts
 engines/codex/screenHolds.spec.ts
@@ -381,6 +383,7 @@ engines/kit/nativeInstallProcess.spec.ts
 engines/kit/nativeLaunchGuard.spec.ts
 engines/kit/nativeMutationDispatch.spec.ts
 engines/kit/nativePaths.windows.spec.ts
+engines/kit/nativeSubmission.spec.ts
 engines/kit/nativeVersion.spec.ts
 engines/kit/notifyHooks.spec.ts
 engines/kit/pane.spec.ts
@@ -481,9 +484,11 @@ eye/command.windows.real.spec.ts
 gateway/accountHttp.spec.ts
 gateway/gateway.spec.ts
 gateway/gatewayProcess.spec.ts
+gateway/hoursAway.spec.ts
 gateway/keyRoutes.spec.ts
 gateway/productUsage.spec.ts
 gateway/remoteShare.spec.ts
+gateway/renewalLines.spec.ts
 gateway/reportFailure.spec.ts
 gateway/share.spec.ts
 gateway/tabRelay.spec.ts
@@ -544,12 +549,14 @@ lib/askShell.spec.ts
 lib/attachTracker.spec.ts
 lib/attachTranscript.real.spec.ts
 lib/attachTranscript.spec.ts
+lib/authRefresh.spec.ts
 lib/authSession.spec.ts
 lib/autonomous-device/addonCommand.spec.ts
 lib/autonomous-device/command.spec.ts
 lib/autonomous-device/results.spec.ts
 lib/autonomous-device/store.spec.ts
 lib/autonomous-device/storeRuntime.spec.ts
+lib/backendLookup.spec.ts
 lib/backgroundCommands.spec.ts
 lib/binaryOnPath.spec.ts
 lib/bindingEvidence.golden.spec.ts
@@ -827,6 +834,7 @@ lib/registryPersistence.heldLoop.spec.ts
 lib/registryPersistence.read.spec.ts
 lib/registryPersistence.spec.ts
 lib/remoteRelay.spec.ts
+lib/remoteRelayLateFrames.spec.ts
 lib/remoteRelayRefusal.spec.ts
 lib/remoteRelayRestart.spec.ts
 lib/remoteViewerRelay.spec.ts
