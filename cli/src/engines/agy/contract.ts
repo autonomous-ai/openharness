@@ -5,7 +5,7 @@ import { env as hookEnvironment } from '../../config/env.js'
  * (docs/design/2026-10-08-other-engines-out-of-core.md). It imports nothing of agy's code.
  */
 import { join } from 'node:path'
-import type { SubmissionPolicy } from '../facets/submission.js'
+import type { StopPolicy, SubmissionPolicy } from '../facets/submission.js'
 import type { ProcessSessionLocation, TranscriptLocation } from '../kit/sessionLocation.js'
 import type { WaitWatch } from '../otherEngines.js'
 
@@ -40,14 +40,17 @@ export const AGY_SUBMISSION: SubmissionPolicy = {
   // instead of sending: `thanks @sam` became `thanks @docs/plan.md` (1.6.3). Not a space after every message: `/model ` takes
   // the current model instead of opening its list.
   opensList: /(?:^|[^\p{L}\p{N}])@[^@\s]*$/u,
-  // Measured on 1.6.3. Two Ctrl-C quit it, and two quick Esc at an idle empty box open its rewind list. Esc ends the turn, keeps
-  // the box's words and puts the queue back into it. A list open under the box takes the first (__fixtures__/working-list-*).
-  stop: {
-    key: 'Escape', over: ['permission_open', 'question_open'], closes: ['popup_open'],
-    notStoppedText: "Antigravity didn't stop. Stop it in its terminal.",
-    // Neither key ends one, and each leaves agy one key away from its rewind list or its end.
-    agents: { text: "Antigravity's sub-agents can't be stopped from here. Stop them in its terminal." },
-  },
+}
+
+/**
+ * Measured on 1.6.3. Two Ctrl-C quit it, and two quick Esc at an idle empty box open its rewind list. Esc ends the turn, keeps
+ * the box's words and puts the queue back into it. A list open under the box takes the first (__fixtures__/working-list-*).
+ */
+export const AGY_STOP: StopPolicy = {
+  key: 'Escape', over: ['permission_open', 'question_open'], closes: ['popup_open'],
+  notStoppedText: "Antigravity didn't stop. Stop it in its terminal.",
+  // Neither key ends one, and each leaves agy one key away from its rewind list or its end.
+  agents: { text: "Antigravity's sub-agents can't be stopped from here. Stop them in its terminal." },
 }
 
 /** Hooks live in the shared customization root. Pre/PostToolUse can deny tools, so omit them; PostInvocation is a model round, not a turn. Only our named block is replaced. */

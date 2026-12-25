@@ -128,8 +128,9 @@ export function screenReading(value: unknown): value is ScreenReading {
     && (value.background === undefined || (Number.isInteger(value.background) && (value.background as number) > 0 && (value.background as number) < 1000))
     && (value.commandRunning === undefined || value.commandRunning === true)
     // A Stop presses a key on this alone: sub-agents only beside a turn that is over.
-    && (value.turn === undefined || (record(value.turn) && fields(value.turn, ['drawn', 'list', 'agents', 'empty'])
-      && typeof value.turn.drawn === 'boolean' && (value.turn.list === undefined || value.turn.list === true)
+    && (value.turn === undefined || (record(value.turn) && fields(value.turn, ['drawn', 'again', 'list', 'agents', 'empty'])
+      && typeof value.turn.drawn === 'boolean' && (value.turn.again === undefined || (value.turn.again === true && value.turn.drawn))
+      && (value.turn.list === undefined || value.turn.list === true)
       && (value.turn.agents === undefined || (value.turn.agents === true && !value.turn.drawn))
       && (value.turn.empty === undefined || (value.turn.empty === true && value.turn.agents === true))))
     // The queued question's opened view waits on no one: never a stopping question beside it (#5520).

@@ -6,3 +6,5 @@ Kilo ran in a throwaway home and folder, with no account; `working` and `after-t
 
 Paths and the conversation's words were written over with neutral ones of the same length. Every escape sequence, blank row and
 Kilo's own words are as captured.
+
+Those of 7.11.3 at 80 columns are the same turn as OpenCode's of the same names (`../../opencode/__fixtures__/README.md`, #6216).

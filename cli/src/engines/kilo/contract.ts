@@ -1,5 +1,6 @@
 import { join as hookPath } from 'node:path'
 import { env as hookEnvironment } from '../../config/env.js'
+import type { StopPolicy } from '../facets/submission.js'
 import { PLUGIN_FETCH } from '../kit/pluginFetch.js'
 /**
  * What the core knows of Kilo without loading its code: declared data, read by the kit
@@ -85,7 +86,7 @@ const hookToken = () => { try { return readFileSync(`,
 },
 } as const satisfies import('../kit/nativePlugin.js').NativePlugin
 
-/** The person's prompt is a row of the store before any answer, and the store is read each second (reader.ts). So the
- *  core surely sees its turns, and a Stop presses its key once a turn, never with none open (submissionPolicies.ts,
- *  #6216). */
-export const TURNS_SEEN = true
+/** As OpenCode's (opencode/contract.ts), measured on 7.11.3, but that Ctrl-C at an empty box does nothing. */
+export const KILO_STOP: StopPolicy = {
+  key: 'Escape', over: [], closes: [], notStoppedText: "Kilo didn't stop. Stop it in its terminal.",
+}

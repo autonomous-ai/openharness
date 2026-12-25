@@ -204,8 +204,9 @@ export interface ScreenReading {
    *  turn runs, and the Stop goes by [busy]. `drawn`: its own turn is drawn at work, with words in the box too: not its
    *  sub-agents nor commands left running, which are [busy] as well. `list`: a list over the box that [messageHold] does not
    *  name takes the next key, and may hide the turn. `agents`: its turn is over, and sub-agents of it are drawn at work;
-   *  `empty`, beside it, that the box surely holds no words. */
-  turn?: { drawn: boolean; list?: true; agents?: true; empty?: true }
+   *  `empty`, beside it, that the box surely holds no words. `again`: drawn, and it says the key just pressed ends it only
+   *  once pressed again at once (OpenCode, Kilo). */
+  turn?: { drawn: boolean; again?: true; list?: true; agents?: true; empty?: true }
 }
 /** What the question watcher reads of a pane: a question to answer, a dialog the person answers in the terminal, or
  *  a question queued while the turn goes on (#5520). */

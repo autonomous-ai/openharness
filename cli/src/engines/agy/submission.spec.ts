@@ -312,8 +312,7 @@ describe('what a box shorter than its text holds of a message', () => {
 })
 
 it('agy takes typing in a turn, and names the key after an Enter', () => {
-  expect(AGY_SUBMISSION).toEqual({ typesWhileBusy: true, verifyMs: 8_000, busyInput: { mode: 'native_input' }, keyAfterEnter: true, opensList: expect.any(RegExp),
-    stop: expect.objectContaining({ key: 'Escape', over: ['permission_open', 'question_open'], closes: ['popup_open'] }) })
+  expect(AGY_SUBMISSION).toEqual({ typesWhileBusy: true, verifyMs: 8_000, busyInput: { mode: 'native_input' }, keyAfterEnter: true, opensList: expect.any(RegExp) })
   expect(submission.policy).toBe(AGY_SUBMISSION)
 })
 

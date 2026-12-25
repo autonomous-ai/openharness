@@ -29,8 +29,6 @@ export interface SubmissionPolicy {
    * would take instead of sending. Such a message is typed with one space after it, which keeps the list shut.
    */
   readonly opensList?: RegExp
-  /** How the app's Stop ends a turn; absent, Ctrl-C, whatever the screen shows. */
-  readonly stop?: StopPolicy
   /** A turn that a No or an Esc to what it asked ends puts a message typed into it, and not yet read, back in its box, unsent. */
   readonly abortGivesBack?: true
 }

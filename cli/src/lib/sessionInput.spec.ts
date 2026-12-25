@@ -17,7 +17,7 @@ import { createScreens } from '../core/engines/screens.js'
 import { createSubmissions } from '../core/engines/submissions.js'
 import { screenFor } from '../engines/screens.js'
 import { submissionFor } from '../engines/submissions.js'
-import { submissionPolicy } from '../engines/submissionPolicies.js'
+import { stopPolicy, submissionPolicy } from '../engines/submissionPolicies.js'
 import { visibleTerminal } from '../engines/kit/submission.js'
 
 function session(engine: RegisteredSession['engine'] = 'codex'): RegisteredSession {
@@ -2494,7 +2494,7 @@ describe('SessionInputController', () => {
         const resolve = () => current
         const screens = createScreens({ handles: () => false, transport: { read: vi.fn() }, resolve,
           inline: (name, capture) => capture === null ? undefined : screenFor(name).inspect(capture) })
-        const submission = createSubmissions({ policy: submissionPolicy, seesTurns: () => false, handles: () => false, transport: { read: vi.fn(), echo: vi.fn() },
+        const submission = createSubmissions({ policy: submissionPolicy, stop: stopPolicy, seesTurns: () => false, handles: () => false, transport: { read: vi.fn(), echo: vi.fn() },
           resolve, inline: name => submissionFor(name) })
         const controller = new SessionInputController({ readScreen: screens.read, submission, getSession: () => current,
           validateRuntime: async () => true, inject: async () => { current = after; return true }, sendKey,
@@ -4088,6 +4088,78 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     })
   })
 
+  // Ctrl-C ends no turn of theirs, and quits an OpenCode whose box is empty. Their footer asks for a second Esc (#6216).
+  describe.each([['opencode', 'OpenCode', '1.19.6'], ['kilo', 'Kilo', '7.11.3']] as const)('a Stop on %s', (engine, called, version) => {
+    const shot = (name: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'engines', engine, '__fixtures__', `${name}-${version}-80x24.txt`), 'utf8')
+    const dialog = (name: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '__fixtures__', `${name}-${engine}.txt`), 'utf8')
+    afterEach(() => vi.useRealTimers())
+    /** An engine whose screen goes on to the next of [after] at each key, 60 ms on, as it draws. */
+    const stopping = (screen: string, after: string[] = [], row: Partial<RegisteredSession> = {}) => {
+      vi.useFakeTimers()
+      const keys: string[] = [], at: number[] = [], onError = vi.fn(), ended = vi.fn(async () => {}), begun = Date.now()
+      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+        getSession: () => ({ ...session(engine), ...row }), validateRuntime: async () => true, inject: async () => true,
+        sendKey: async (_id, key, allowed) => {
+          if (allowed && !allowed()) return false
+          keys.push(key); at.push(Date.now() - begun)
+          const next = after[keys.length - 1]
+          if (next) setTimeout(() => { screen = next }, 60)
+          return true
+        }, capture: async () => screen, onError })
+      const stop = async (ms = 6_000) => { const stopped = controller.cancel('s1', ended); await vi.advanceTimersByTimeAsync(ms); return stopped }
+      return { controller, keys, at, onError, ended, stop }
+    }
+
+    it.each([['words in the box', 'working-draft'], ['an empty box', 'working']])('presses Esc, and Esc again at once as its footer asks, with %s', async (_what, name) => {
+      const t = stopping(shot(name), [shot('again-draft'), shot('stopped-draft')])
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual(['Escape', 'Escape'])
+      expect(t.at[1]).toBeLessThan(400)
+      expect(t.ended).toHaveBeenCalledExactlyOnceWith({ read: true })
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
+    // The person pressed the first.
+    it('presses one where its footer asks for the second already', async () => {
+      const t = stopping(shot('again-draft'), [shot('stopped-draft')])
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+    })
+
+    it('presses three at most, then says it didn\'t stop', async () => {
+      const t = stopping(shot('working'), [shot('again-draft'), shot('working'), shot('again-draft')])
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop(10_000)).toBe(false)
+      expect(t.keys).toEqual(['Escape', 'Escape', 'Escape'])
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', `${called} didn't stop. Stop it in its terminal.`)
+      expect(t.ended).not.toHaveBeenCalled()
+    })
+
+    it('presses no second where the turn ended meanwhile', async () => {
+      const t = stopping(shot('working'), [shot('stopped-draft')])
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+    })
+
+    it.each([['idle', 'stopped-draft', {}], ['new, with no conversation yet', 'first', { sessionId: '' }]] as const)('presses nothing on one %s', async (_what, name, row) => {
+      const t = stopping(shot(name), [], row)
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual([])
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
+    // What Esc does to it there is not known.
+    it('presses nothing at a question it asks, and says it did not reach', async () => {
+      const t = stopping(dialog('question'))
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(false)
+      expect(t.keys).toEqual([])
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', 'Stop did not reach this agent.')
+    })
+  })
+
   // No key but Ctrl-C is known for these, and a second at an idle one can quit it (#6216).
   describe('a Stop on an engine with no policy', () => {
     const stopping = (engine: string, over: Partial<SessionInputDeps> = {}, row: Partial<RegisteredSession> = {}) => {
@@ -4098,7 +4170,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       return { controller, keys, onError }
     }
 
-    it.each(['opencode', 'kilo', 'cursor', 'copilot', 'devin', 'hermes', 'muse'])('%s: one Ctrl-C a turn, and none with no turn open, which is no failure', async (engine) => {
+    it.each(['cursor', 'copilot', 'devin', 'hermes', 'muse'])('%s: one Ctrl-C a turn, and none with no turn open, which is no failure', async (engine) => {
       const t = stopping(engine)
       expect(await t.controller.cancelConfirmed('s1')).toBe(true)
       expect(t.keys).toEqual([])
@@ -4109,14 +4181,14 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     })
 
     it('presses for a turn its record told only once it was read again', async () => {
-      const t = stopping('opencode', { drain: async () => { t.controller.onTurnStarted('s1', 'typed by hand') } })
+      const t = stopping('hermes', { drain: async () => { t.controller.onTurnStarted('s1', 'typed by hand') } })
       expect(await t.controller.cancelConfirmed('s1')).toBe(true)
       expect(t.keys).toEqual(['C-c'])
       t.controller.forget('s1')
     })
 
     it('says it did not reach, and ends nothing, when its key was refused', async () => {
-      const t = stopping('opencode', { sendKey: async () => terminalActionNotStarted(TERMINAL_LEASE_REFUSED) }), over = vi.fn(async () => {})
+      const t = stopping('hermes', { sendKey: async () => terminalActionNotStarted(TERMINAL_LEASE_REFUSED) }), over = vi.fn(async () => {})
       t.controller.setTurnOpen('s1', true)
       expect(await t.controller.cancel('s1', over)).toBe(false)
       expect(over).not.toHaveBeenCalled()
@@ -4132,7 +4204,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     })
 
     it('presses for an agent whose conversation is not known yet: no turn of it can be', async () => {
-      const t = stopping('opencode', {}, { sessionId: '' })
+      const t = stopping('hermes', {}, { sessionId: '' })
       expect(await t.controller.cancelConfirmed('s1')).toBe(true)
       expect(t.keys).toEqual(['C-c'])
     })
@@ -4192,7 +4264,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         await vi.advanceTimersByTimeAsync(10_000)
         expect(await stopped).toBe(false)
         expect(keys).toEqual(['Escape'])
-        expect(onError).toHaveBeenCalledWith('s1', inlineSubmission.policy('codex')!.stop!.notStoppedText)
+        expect(onError).toHaveBeenCalledWith('s1', inlineSubmission.stop('codex')!.notStoppedText)
       } finally { vi.useRealTimers() }
     })
 
@@ -4204,7 +4276,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         capture: async () => keys.length === 0 ? screen('working-command') : null, onError })
       expect(await controller.cancel('s1')).toBe(false)
       expect(keys).toEqual(['Escape'])
-      expect(onError).toHaveBeenCalledWith('s1', inlineSubmission.policy('codex')!.stop!.notStoppedText)
+      expect(onError).toHaveBeenCalledWith('s1', inlineSubmission.stop('codex')!.notStoppedText)
     })
 
     it('takes a Codex whose turn goes on after its key as not stopped, though it ends later', async () => {
@@ -4220,7 +4292,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         expect(await stopped).toBe(false)
         alive = false
         expect(keys).toEqual(['Escape', 'Escape'])
-        expect(onError).toHaveBeenCalledWith('s1', inlineSubmission.policy('codex')!.stop!.notStoppedText)
+        expect(onError).toHaveBeenCalledWith('s1', inlineSubmission.stop('codex')!.notStoppedText)
       } finally { vi.useRealTimers() }
     })
 

@@ -1849,7 +1849,7 @@ export class SessionInputController {
       // Refused, it moved nothing: what waits in the box stays kept as it was.
       this.keyPressed(sessionId, state, attempt, key !== 'not_started' && key !== 'rejected')
       if (!next) this.interrupted(sessionId, state)
-      await over?.({ read: !!this.deps.submission.policy(session.engine)?.stop, ...(next && { next }) })
+      await over?.({ read: !!this.deps.submission.stop(session.engine), ...(next && { next }) })
     } finally { release() }
   }
 
@@ -1887,7 +1887,7 @@ export class SessionInputController {
       await state.stopping.catch((error: unknown) => { throw new StopUnsure(error instanceof StopUnsure ? error.told : undefined, firstTells) })
       return null
     }
-    const stop = this.deps.submission.policy(session.engine)?.stop
+    const stop = this.deps.submission.stop(session.engine)
     state.stoppingTells = tells
     const pressing = (async (): Promise<Pressed | null> => {
       if (!stop) return { result: await this.mayRun(session, state, holdEnd) ? await this.stopPress(session, 'C-c') : terminalActionNotStarted('nothing goes on') }
@@ -1907,7 +1907,7 @@ export class SessionInputController {
       const personsAhead = tells && this.personsAhead(state), ends = state.ends
       // Nothing waits between the last read and the key: what it read is what the key meets.
       const result = await this.stopPress(session, key)
-      const { after, next } = await this.stopShown(session, stop, state, { key, keys, ends, released: holdEnd + STOP_HOLD_SPARE_MS })
+      const { after, next } = await this.stopShown(session, stop, state, { key, keys, asked: before.turn?.again === true, ends, released: holdEnd + STOP_HOLD_SPARE_MS })
       if (next) return { result, next }
       // Gone with it, it left nothing running and no words in a box.
       if (after === null) return { result }
@@ -2026,30 +2026,44 @@ export class SessionInputController {
   /**
    * The screen once it shows the turn ended, read for [STOP_SHOWN_MS] after the key. Still going on then, the key may have gone
    * to a mode of the box's: it is pressed again, [STOP_KEYS] in all, where [key] is the Stop's own, on a screen read right
-   * before it that still shows the turn the Stop met. One whose end the record told since ([ends]) is over, and what the screen
-   * shows is the engine's next, a message it had queued, which no key of this Stop ends: [next]. With no key left the person is
-   * told the engine didn't stop, and nothing is settled. Read past [released], when the held messages go on, a turn going on
+   * before it that still shows the turn the Stop met; at once where the screen asks for it, [asked] when it did so before the
+   * first (OpenCode, Kilo). One whose end the record told since ([ends]) is over, and what the screen shows is the engine's
+   * next, a message it had queued, which no key of this Stop ends: [next]. With no key left the person is told the engine
+   * didn't stop, and nothing is settled. Read past [released], when the held messages go on, a turn going on
    * may be theirs: nothing is known then, and nothing said or settled. Null when the engine ended after the key, before
    * its screen could say so: the Stop ended it, as its end after the person's Stop is no stop of its own (#6135). Only a
    * terminal known gone, and known so a read's spare before [released], says that: a probe that times out on a busy
    * computer is no end, and its wait leaves the person told the engine didn't stop.
    */
   private async stopShown(session: RegisteredSession, stop: StopPolicy, state: InputState,
-    { key, keys, ends, released }: { key: string, keys: number, ends: number | undefined, released: number }): Promise<{ after: ScreenReading | null, next?: true }> {
+    { key, keys, asked, ends, released }: { key: string, keys: number, asked: boolean, ends: number | undefined, released: number }): Promise<{ after: ScreenReading | null, next?: true }> {
     // The sub-agents' key ends them, not a turn, which their end can begin.
     const agents = key !== stop.key && key === stop.agents?.key
     const shownOver = (screen: ScreenReading) => agents ? !!screen.turn && !screen.turn.agents && !screen.turn.drawn : !stopGoesOn(stop, screen)
     const nextRuns = () => state.ends !== ends && state.turnOpen
+    const fail = (): never => { throw new StopUnsure(this.now() < released ? stop.notStoppedText : undefined, this.now() >= released, true) }
+    const told = () => state.ends === ends ? null : { after: null, ...(nextRuns() && { next: true as const }) }
     let deadline = this.now() + STOP_SHOWN_MS
+    const pressed = async (): Promise<boolean> => {
+      if (keyRefused(await this.key(session.agentId, key, () => state.ends === ends, true))) return false
+      keys++
+      deadline = this.now() + STOP_SHOWN_MS
+      return true
+    }
     for (;;) {
       const screen = await this.stopRead(session, deadline)
       if (nextRuns()) return { after: screen, next: true }
       if (screen && shownOver(screen)) return { after: screen }
       if (!screen && await this.by(released - STOP_HOLD_SPARE_MS, this.deps.terminalGone?.(session) ?? Promise.resolve(null))) return { after: null }
+      // It asks for the key again for a moment only, so that goes in at once. Asking still, a frame late, it has had its answer.
+      const asks = screen?.turn?.again === true && !asked && keys < STOP_KEYS
+      if (screen) asked = screen.turn?.again === true
+      if (asks) {
+        if (!await pressed()) return told() ?? fail()
+        continue
+      }
       if (this.now() < deadline) { await this.pause(STOP_REDRAW_MS); continue }
-      const fail = (): never => { throw new StopUnsure(this.now() < released ? stop.notStoppedText : undefined, this.now() >= released, true) }
       await this.by(this.now() + STOP_REDRAW_MS, this.deps.drain?.(session.sessionId) ?? Promise.resolve())
-      const told = () => state.ends === ends ? null : { after: null, ...(nextRuns() && { next: true as const }) }
       const over = told()
       if (over) return over
       if (keys >= STOP_KEYS || this.now() + STOP_SHOWN_MS > released - STOP_HOLD_SPARE_MS) return fail()
@@ -2058,9 +2072,7 @@ export class SessionInputController {
       // A message that waits for the turn's next step would be sent by it, where another key puts it back.
       if (!again || (again.waiting && stop.waitingKey)) return fail()
       // Refused as the turn ended meanwhile, or by the pane.
-      if (keyRefused(await this.key(session.agentId, key, () => state.ends === ends, true))) return told() ?? fail()
-      keys++
-      deadline = this.now() + STOP_SHOWN_MS
+      if (!await pressed()) return told() ?? fail()
     }
   }
 
@@ -2119,7 +2131,7 @@ export class SessionInputController {
    */
   private async lateStop(sessionId: string, state: InputState): Promise<void> {
     const session = this.controlSession(sessionId)
-    const stop = session && this.deps.submission.policy(session.engine)?.stop
+    const stop = session && this.deps.submission.stop(session.engine)
     if (!session || !stop || !this.deps.restop) return
     const sends = state.sends
     const screen = await this.stopRead(session, this.now() + STOP_READ_MS)

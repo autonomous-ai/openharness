@@ -11,7 +11,7 @@ import { messageBehindText, messageHoldText, messageWaitsText, type MessageHold 
 import type { RegisteredSession } from '../../lib/registry.js'
 import { terminalActionNotStarted, terminalEnterWithheld, type SubmitOptions, type TerminalActionResult } from '../../lib/terminalTypes.js'
 import { readInlineScreen } from '../../testing/inlineScreen.js'
-import { submissionPolicy } from '../submissionPolicies.js'
+import { stopPolicy, submissionPolicy } from '../submissionPolicies.js'
 import { agySubmission } from './submission.js'
 
 const fixture = (name: string): string => {
@@ -48,7 +48,7 @@ function agy(screen: string, ...next: string[]) {
   const { input } = createInput({
     readScreen: readInlineScreen,
     // As on macOS and Linux: on Windows agy's own code names no key (submission.spec.ts).
-    submission: createSubmissions({ policy: submissionPolicy, seesTurns: () => false, handles: () => false, transport: { read: vi.fn(), echo: vi.fn() }, resolve,
+    submission: createSubmissions({ policy: submissionPolicy, stop: stopPolicy, seesTurns: () => false, handles: () => false, transport: { read: vi.fn(), echo: vi.fn() }, resolve,
       inline: () => agySubmission({ platform: 'darwin' }) }),
     resolve, byAgent: resolve, markWordsInBox: () => {},
     terminal: {

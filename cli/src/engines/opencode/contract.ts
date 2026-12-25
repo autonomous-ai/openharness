@@ -1,5 +1,6 @@
 import { join as hookPath, dirname as hookParent } from 'node:path'
 import { env as hookEnvironment } from '../../config/env.js'
+import type { StopPolicy } from '../facets/submission.js'
 import { PLUGIN_FETCH } from '../kit/pluginFetch.js'
 /**
  * What the core knows of OpenCode without loading its code: declared data, read in line where a launch is built
@@ -220,7 +221,11 @@ export const OPENCODE_LEGACY_REMOVAL = {
   failed: '[hooks] failed to remove OpenCode 1 plugin:',
 } as const
 
-/** The person's prompt is a row of the store before any answer, and the store is read each second (reader.ts). So the
- *  core surely sees its turns, and a Stop presses its key once a turn, never with none open (submissionPolicies.ts,
- *  #6216). */
-export const TURNS_SEEN = true
+/**
+ * Measured on 1.19.6. Ctrl-C ends no turn: it empties the box, and an empty box's quits OpenCode. Esc asks for a second one
+ * within a few seconds (`esc again to interrupt`), and that ends the turn and keeps the box's words. What Esc does to a
+ * permission or a question is not measured: none is pressed there.
+ */
+export const OPENCODE_STOP: StopPolicy = {
+  key: 'Escape', over: [], closes: [], notStoppedText: "OpenCode didn't stop. Stop it in its terminal.",
+}

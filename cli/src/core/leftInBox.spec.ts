@@ -1156,7 +1156,7 @@ describe('the two routes into one box', () => {
     r.input.submit('a1', 'by delivery', 'd1')
     await pass(PANE_WAIT_MAX_MS + 5_000)
     // The dialog stays open here, so the Stop says the turn goes on under it (#6069).
-    expect(r.said.slice(2)).toEqual([inlineSubmission.policy('claude')!.stop!.notStoppedText, messageBehindText('claude', true)])
+    expect(r.said.slice(2)).toEqual([inlineSubmission.stop('claude')!.notStoppedText, messageBehindText('claude', true)])
     r.t.dialog = null
     r.input.onTurnEnded('a1')
     await pass(1_000)
@@ -1490,7 +1490,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       await pass(5_000)
       // The turn went on under the dialog: the Stop says so first (#6069). Codex's queue would be sent by a second key; agy
       // gets one, as its turn still shows (#6216).
-      expect(r.said).toEqual([inlineSubmission.policy(engine)!.stop!.notStoppedText, messageHoldText(engine, 'permission_open')])
+      expect(r.said).toEqual([inlineSubmission.stop(engine)!.notStoppedText, messageHoldText(engine, 'permission_open')])
       await pass(60_000)
       expect(r.t).toMatchObject({ box: '', sent: [], queue: ['review 3f2a9c1'], keys: engine === 'codex' ? ['C-c'] : ['Escape', 'Escape'] })
       Object.assign(r.t, { dialog: null, working: false, queue: [], box: 'review 3f2a9c1' })

@@ -1,4 +1,4 @@
-import type { SubmissionPolicy } from '../facets/submission.js'
+import type { StopPolicy, SubmissionPolicy } from '../facets/submission.js'
 
 /**
  * Codex's submission timing, declared as data so the core times its decisions without loading the reader.
@@ -15,25 +15,28 @@ export const policy: SubmissionPolicy = {
   // A No or an Esc to its approval ends the turn and puts a message typed into it back in the box, unsent: measured with
   // 0.180.0 through Harness (__fixtures__/aborted-message-back-*). Claude Code 2.1.358 sends such a message as its next turn.
   abortGivesBack: true,
-  // The app's Stop (#6069). Ctrl-C quits a Codex that is idle, as one is when a Stop lands just as its turn ends, so Esc, the
-  // key its working line names, and only while its turn goes on or it asks: on an approval Esc is "No, and tell Codex what
-  // to do differently", which ends the turn and runs nothing, and on a question it ends the turn, as its footer says. A
-  // slash list open in the box takes the first Esc and keeps the box's words; the next ends the turn. A message waiting
-  // under the working line is sent at once by Esc, as a new turn, so Ctrl-C then, which ends the turn and puts the message
-  // back in the box, as long as the box holds nothing of the person's: Ctrl-C there only clears it, and the turn goes on.
-  // Measured through Harness with Codex 0.175.0 and 0.180.0, which Harness starts with --no-daemon: the same on both
-  // (__fixtures__/stop-*).
-  stop: {
-    key: 'Escape', waitingKey: 'C-c', over: ['permission_open', 'question_open'], closes: ['popup_open'],
-    unsentText: "Codex didn't stop: its prompt has unsent text. Clear it in Codex's terminal, then press Stop again.",
-    notStoppedText: "Codex didn't stop. Press Esc in its terminal.",
-    // Esc ends the turn and leaves its commands running, as `background terminal running · /stop to close` says; /stop,
-    // typed into the empty box, ends every one of them, an earlier turn's as well.
-    endsBackground: '/stop',
-    leftRunning: {
-      others: 'Codex stopped, but its command still runs. Send /stop to end it and everything else it runs in the background.',
-      unsent: 'Codex stopped, but its command still runs and its prompt has unsent text. Clear that in its terminal, then send /stop.',
-      both: 'Codex stopped, but its command still runs and its prompt has unsent text. Clear that in its terminal, then send /stop. It ends everything Codex runs in the background.',
-    },
+}
+
+/**
+ * The app's Stop (#6069). Ctrl-C quits a Codex that is idle, as one is when a Stop lands just as its turn ends, so Esc, the
+ * key its working line names, and only while its turn goes on or it asks: on an approval Esc is "No, and tell Codex what
+ * to do differently", which ends the turn and runs nothing, and on a question it ends the turn, as its footer says. A
+ * slash list open in the box takes the first Esc and keeps the box's words; the next ends the turn. A message waiting
+ * under the working line is sent at once by Esc, as a new turn, so Ctrl-C then, which ends the turn and puts the message
+ * back in the box, as long as the box holds nothing of the person's: Ctrl-C there only clears it, and the turn goes on.
+ * Measured through Harness with Codex 0.175.0 and 0.180.0, which Harness starts with --no-daemon: the same on both
+ * (__fixtures__/stop-*).
+ */
+export const stop: StopPolicy = {
+  key: 'Escape', waitingKey: 'C-c', over: ['permission_open', 'question_open'], closes: ['popup_open'],
+  unsentText: "Codex didn't stop: its prompt has unsent text. Clear it in Codex's terminal, then press Stop again.",
+  notStoppedText: "Codex didn't stop. Press Esc in its terminal.",
+  // Esc ends the turn and leaves its commands running, as `background terminal running · /stop to close` says; /stop,
+  // typed into the empty box, ends every one of them, an earlier turn's as well.
+  endsBackground: '/stop',
+  leftRunning: {
+    others: 'Codex stopped, but its command still runs. Send /stop to end it and everything else it runs in the background.',
+    unsent: 'Codex stopped, but its command still runs and its prompt has unsent text. Clear that in its terminal, then send /stop.',
+    both: 'Codex stopped, but its command still runs and its prompt has unsent text. Clear that in its terminal, then send /stop. It ends everything Codex runs in the background.',
   },
 }

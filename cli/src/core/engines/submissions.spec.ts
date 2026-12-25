@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { submissionFor } from '../../engines/submissions.js'
-import { seesTurns, submissionPolicy } from '../../engines/submissionPolicies.js'
+import { seesTurns, stopPolicy, submissionPolicy } from '../../engines/submissionPolicies.js'
 import type { NextKey, PromptSpan, SubmissionReading } from '../../engines/facets/submission.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { createSubmissions } from './submissions.js'
@@ -14,17 +14,25 @@ function setup() {
   const reading = claude.read(capture, 'hello'), span = { start: 0, end: 5 }
   const transport = { read: vi.fn(async (): Promise<SubmissionReading> => reading), echo: vi.fn(async (): Promise<PromptSpan> => span) }
   const inline = vi.fn(() => claude), handles = vi.fn(() => true)
-  return { submissions: createSubmissions({ policy: submissionPolicy, seesTurns, resolve: () => current, transport, inline, handles }),
+  return { submissions: createSubmissions({ policy: submissionPolicy, stop: stopPolicy, seesTurns, resolve: () => current, transport, inline, handles }),
     transport, inline, handles, reading, span, row: current, replace: (next?: RegisteredSession) => { current = next } }
 }
 
 describe('core submission evidence', () => {
   // Each contract says it for its own engine; one with a Stop policy goes by its screen.
   it.each([
-    ...(['opencode', 'kilo', 'hermes', 'devin', 'cursor', 'copilot', 'muse'] as const).map((engine) => [engine, true] as const),
-    ...(['pi', 'omp', 'grok', 'commandcode', 'openclaw', 'amp', 'claude', 'codex', 'agy', 'toString'] as const).map((engine) => [engine, false] as const),
+    ...(['hermes', 'devin', 'cursor', 'copilot', 'muse'] as const).map((engine) => [engine, true] as const),
+    ...(['pi', 'omp', 'grok', 'commandcode', 'openclaw', 'amp', 'claude', 'codex', 'agy', 'opencode', 'kilo', 'toString'] as const).map((engine) => [engine, false] as const),
   ])('%s: its turns are surely seen: %s', (engine, seen) => {
     expect(setup().submissions.seesTurns(engine as never)).toBe(seen)
+  })
+
+  // OpenCode's and Kilo's messages are checked as before: a Stop of their own gives them no timing of messages.
+  it('says each engine\'s Stop, one with no message timing too', () => {
+    const { submissions } = setup()
+    for (const engine of ['claude', 'codex', 'agy', 'opencode', 'kilo']) expect(submissions.stop(engine)).toMatchObject({ key: 'Escape' })
+    for (const engine of ['hermes', 'devin', 'pi', 'toString']) expect(submissions.stop(engine)).toBeUndefined()
+    expect([submissions.policy('opencode'), submissions.policy('kilo')]).toEqual([undefined, undefined])
   })
 
   it('asks the bound worker, or the inline reader only in explicit inline mode, and keeps nothing', async () => {
