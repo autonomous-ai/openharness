@@ -18,6 +18,7 @@ describe('the secrets in a link', () => {
     ['a name after two signs', '?&key=abc&&sig=d', '?&key=<redacted>&&sig=<redacted>'],
     ['a link inside another\'s value', '?u=http://x.test/?key=abc', '?u=http://x.test/?key=<redacted>'],
     ['names on two lines', '?key=abc\n?a=1&sig=def', '?key=<redacted>\n?a=1&sig=<redacted>'],
+    ['a link after a question', 'why? see /a?key=abc', 'why? see /a?key=<redacted>'],
   ])('hides %s', (_name, text, hidden) => { expect(redactSecretsInText(text)).toBe(hidden) })
 
   it.each([

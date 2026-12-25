@@ -102,7 +102,7 @@ describe('opencode normalizer — replay', () => {
   ])('extractTaskResult: %s', (_name, output, result) => { expect(extractTaskResult(output)).toBe(result) })
 
   it('extractTaskResult answers for a long text', () => {
-    // On the test's own thread only vm can stop it. The limit is generous: the case asks for an answer, not a speed.
+    // Only vm can hold the test's own thread to a limit, a generous one: the case asks for an answer, not a speed.
     const output = `<task_result>${' '.repeat(64_000)}x`
     expect(runInNewContext('read()', { read: () => extractTaskResult(output) }, { timeout: 5_000 }) === output).toBe(true)
   }, 30_000)

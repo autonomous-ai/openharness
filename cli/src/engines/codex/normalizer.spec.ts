@@ -528,7 +528,7 @@ describe('the tags in a message Codex writes itself', () => {
     ['closes nothing without its closing tag', `<subagent_notification>${done}`, []],
   ])('the notice of a subagent %s', (_name, text, events) => { expect(closes(text)).toEqual(events) })
 
-  // On the test's own thread only vm can stop these two. The limit is generous: they ask for an answer, not a speed.
+  // Only vm can hold the test's own thread to a limit, a generous one: they ask for an answer, not a speed.
   it('the objective of a goal answers for a long text', () => {
     const raw = goal(`<objective>${' '.repeat(64_000)}x`)
     expect(runInNewContext('read()', { read: () => codexGoalOf(raw) }, { timeout: 5_000 })).toBeNull()

@@ -44,7 +44,7 @@ describe('CursorNormalizer', () => {
   it('has no text for a prompt of space alone', () => { expect(cursorUserText(' \n ')).toBeNull() })
 
   it('answers for a long text', () => {
-    // On the test's own thread only vm can stop it. The limit is generous: the case asks for an answer, not a speed.
+    // Only vm can hold the test's own thread to a limit, a generous one: the case asks for an answer, not a speed.
     const raw = `<timestamp>x</timestamp><user_query>${' '.repeat(64_000)}x`
     expect(runInNewContext('read()', { read: () => cursorUserText(raw) }, { timeout: 5_000 }) === raw).toBe(true)
   }, 30_000)
