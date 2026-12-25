@@ -102,7 +102,8 @@ type Store = {
   app: { id: string; bundleId: string };
   // Apps of the same account, listed before the app.
   otherApps: { id: string; bundleId: string }[];
-  availability: { id: string; availableInNewTerritories: boolean };
+  // null: the app has no availability yet, answered as `emptyAs` says.
+  availability: { id: string; availableInNewTerritories: boolean } | null;
   territories: { id: string; territory: string; available: boolean }[];
   preReleaseVersions: { id: string; version: string }[];
   builds: Build[];
@@ -507,6 +508,7 @@ function route(srv: StandIn, s: Store, method: string, url: URL, body: any): Rep
       return ok(page(url, apps.map((a) => ({ type: 'apps', id: a.id, attributes: { bundleId: a.bundleId, name: 'Tim', primaryLocale: 'en-US', sku: 'fake-sku' }, links: links('apps', a.id) })), 200));
     }
     if (match(/^\/v1\/apps\/([^/]+)\/appAvailabilityV2$/) === s.app.id) {
+      if (!s.availability) return empty();
       return one({
         type: 'appAvailabilities', id: s.availability.id,
         attributes: { availableInNewTerritories: s.availability.availableInNewTerritories },
@@ -514,7 +516,7 @@ function route(srv: StandIn, s: Store, method: string, url: URL, body: any): Rep
         links: { self: `${b}/v2/appAvailabilities/${s.availability.id}` },
       });
     }
-    if (match(/^\/v2\/appAvailabilities\/([^/]+)\/territoryAvailabilities$/) === s.availability.id) {
+    if (match(/^\/v2\/appAvailabilities\/([^/]+)\/territoryAvailabilities$/) === s.availability?.id) {
       const withTerritory = includes('territory');
       const out = page(url, s.territories.map((x) => ({
         type: 'territoryAvailabilities', id: x.id,
@@ -1356,7 +1358,7 @@ test('an answer that is not JSON, or of a shape the script does not know, stops 
   const page = await go(r, args(r));
   assert.equal(page.code, 1, page.out);
   assert.match(page.out, /stopped at 1 countries: GET \/v1\/apps\/app-1\/appAvailabilityV2: the answer is not JSON/);
-  r.srv.failOn = (e) => (e.path.endsWith('/appAvailabilityV2') ? { status: 200, body: { data: null, meta: { note: secret } } } : null);
+  r.srv.failOn = (e) => (e.path.endsWith('/territoryAvailabilities') ? { status: 200, body: { data: [{ id: secret }] } } : null);
   const shape = await go(r, args(r));
   assert.equal(shape.code, 1, shape.out);
   assert.match(shape.out, /stopped at 1 countries: unexpected TypeError/);
@@ -1565,4 +1567,14 @@ test("every run says whether the live version's demo sign-in is set, never what 
   const quiet = await go(none, ['--version', '1.0.16', '--build', '106', '--countries', none.countries, '--key', none.keyPath, '--dry-run']);
   assert.equal(quiet.code, 0, quiet.out);
   assert.deepEqual(liveSignIn(quiet), { lines: ["live version's demo sign-in: no version on sale"], placed: true }, quiet.out);
+});
+
+test('an app with no availability on the store stops at the countries step, named, before any write', async (t) => {
+  for (const emptyAs of ['null', '404'] as const) {
+    const r = await rig(t, (s) => { s.availability = null; s.emptyAs = emptyAs; });
+    const res = await go(r, args(r));
+    assert.equal(res.code, 1, `${emptyAs}:\n${res.out}`);
+    assert.match(res.out, /stopped at 1 countries: the app has no availability on the store/, emptyAs);
+    assert.equal(res.writes.length, 0);
+  }
 });
