@@ -203,37 +203,41 @@ void main() {
     });
 
     // The computer answers one line's requests in order, so the question waits behind them.
-    test('that was asked for a restart before the look away is given the time '
-        'for it, and the restart is not lost', () {
-      onPhone((phone) {
-        final line = phone.line();
-        final restarted = phone.holds('agent_restart');
-        line.answers['terminal_capabilities'] = (_) async {
-          await restarted.single.future.timeout(
-            line.timeouts['terminal_capabilities']!,
-            onTimeout: () =>
-                throw const WsRequestTimeout('terminal_capabilities'),
+    for (final looks in [1, 2]) {
+      test('that was asked for a restart before $looks short look(s) away is '
+          'given the time for it, and the restart is not lost', () {
+        onPhone((phone) {
+          final line = phone.line();
+          final restarted = phone.holds('agent_restart');
+          line.answers['terminal_capabilities'] = (_) async {
+            await restarted.single.future.timeout(
+              line.timeouts['terminal_capabilities']!,
+              onTimeout: () =>
+                  throw const WsRequestTimeout('terminal_capabilities'),
+            );
+            return capabilities();
+          };
+          line.onRedial = () => restarted.single.completeError(
+            Exception('forcing relay reconnect'),
           );
-          return capabilities();
-        };
-        line.onRedial = () => restarted.single.completeError(
-          Exception('forcing relay reconnect'),
-        );
-        RestartAgentResult? said;
-        unawaited(phone.app.restartAgent('m', 'a').then((r) => said = r));
-        phone.async.elapse(const Duration(seconds: 1));
-        phone.awayAndBack();
-        phone.async.elapse(const Duration(milliseconds: 9999));
-        expect(said, isNull);
-        expect(line.redials, 0);
+          RestartAgentResult? said;
+          unawaited(phone.app.restartAgent('m', 'a').then((r) => said = r));
+          for (var look = 0; look < looks; look++) {
+            phone.async.elapse(const Duration(seconds: 1));
+            phone.awayAndBack();
+          }
+          phone.async.elapse(const Duration(milliseconds: 9999));
+          expect(said, isNull);
+          expect(line.redials, 0);
 
-        restarted.single.complete({});
-        phone.async.flushMicrotasks();
-        expect(said!.error, isNull);
-        expect(phone.app.lineProved('m'), isTrue);
-        expect(line.redials, 0);
+          restarted.single.complete({});
+          phone.async.flushMicrotasks();
+          expect(said!.error, isNull);
+          expect(phone.app.lineProved('m'), isTrue);
+          expect(line.redials, 0);
+        });
       });
-    });
+    }
 
     test('silent for 10 s with a request from before the look away still '
         'waiting is dialled anew', () {
@@ -289,13 +293,33 @@ void main() {
       });
     });
 
-    test('has 3 s though the question of the return before still '
-        'waits', () {
+    test('has 3 s after minutes away, though a short look away came after '
+        'them', () {
       onPhone((phone) {
         phone
+          ..holds('agent_restart')
+          ..unanswered('terminal_capabilities');
+        unawaited(phone.app.restartAgent('m', 'a'));
+        phone.async.elapse(const Duration(seconds: 1));
+        phone.app.handleAppPaused();
+        phone.async.elapse(const Duration(minutes: 5));
+        phone.app.handleAppResumed();
+        phone.async.elapse(const Duration(seconds: 2));
+        phone.awayAndBack();
+        phone.async.elapse(const Duration(seconds: 3));
+        expect(phone.line().redials, 1);
+      });
+    });
+
+    test('has 3 s after a second return too, though what was asked on the '
+        'first still waits', () {
+      onPhone((phone) {
+        phone
+          ..holds('agent_restart')
           ..unanswered('terminal_capabilities')
           ..awayAndBack();
-        phone.async.elapse(const Duration(seconds: 1));
+        unawaited(phone.app.restartAgent('m', 'a'));
+        phone.async.elapse(const Duration(seconds: 2));
         phone.awayAndBack();
         phone.async.elapse(const Duration(milliseconds: 2999));
         expect(phone.line().redials, 0);
