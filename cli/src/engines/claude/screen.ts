@@ -468,6 +468,8 @@ const FOREGROUND: Ground = { own: '38', off: '39', plain: /^(?:3[0-7]|9[0-7])$/ 
  * (NO_COLOR) reads as no dialog.
  */
 const OVER_DRAFT = 'Send or clear your message to answer · ctrl+s to stash'
+/** An MCP server's form or URL to open ends it on one key more (#6222). */
+const OVER_DRAFT_FORM = `${OVER_DRAFT} · esc to decline`
 /** As a narrow pane cuts it, never shorter than this says it. */
 const OVER_DRAFT_CUT = /^(Send or clear.*)…$/
 function overDraft(raw: string[], top: number): boolean {
@@ -477,7 +479,9 @@ function overDraft(raw: string[], top: number): boolean {
     if (!/^ {2}\S/.test(line(index))) return false
     footer.unshift(index)
     const words = footer.map((row) => line(row).trim()).join(' '), cut = OVER_DRAFT_CUT.exec(words)
-    if (words === OVER_DRAFT || (cut && OVER_DRAFT.startsWith(cut[1]!))) return footer.every((row) => inColour(raw[row]!)) && underDialog(index, line)
+    if (words === OVER_DRAFT || words === OVER_DRAFT_FORM || (cut && OVER_DRAFT_FORM.startsWith(cut[1]!))) {
+      return footer.every((row) => inColour(raw[row]!)) && underDialog(index, line)
+    }
   }
   return false
 }
