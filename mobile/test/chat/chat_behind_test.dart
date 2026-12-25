@@ -582,6 +582,18 @@ void main() {
       }
     });
 
+    test('is there once, and before a newer one that the page has, told later '
+        'or never', () async {
+      final talk = await back([_asks('build')], missed: [_says('Built.')]);
+      talk
+        ..hears([_asks('push')])
+        ..misses([_asks('and tag it')]);
+      await talk.readsOwed();
+      expect(talk.held, ['build', 'Built.', 'push', 'and tag it']);
+      talk.told([_starts('and tag it')]);
+      expect(talk.held, ['build', 'Built.', 'push', 'and tag it']);
+    });
+
     for (final (what, had, missed, live, page, shown)
         in <
           (
@@ -640,15 +652,6 @@ void main() {
             ['go on', 'Done.'],
             ['go on'],
             ['build', 'Built.', 'go on', 'Done.', 'go on'],
-          ),
-          (
-            'asked meanwhile on the computer, with more after it, and not in the '
-                'page now',
-            ['build'],
-            ['go on', 'Done.', 'push', 'Pushed.'],
-            [],
-            [],
-            ['build', 'go on', 'Done.', 'push', 'Pushed.', 'go on'],
           ),
           (
             'asked meanwhile on the computer, and in the page now',
