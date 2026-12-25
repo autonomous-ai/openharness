@@ -5187,6 +5187,34 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         t.controller.forget('s1'); u.controller.forget('s1')
       })
 
+      // A new conversation of Claude Code's tells its first turn's start a second late, and no end of one stopped by then (#6216).
+      it('is told ended, with no key, when its Stop ended it before its start was recorded', async () => {
+        const t = late((_ms, keys) => keys.length ? screen('interrupted-command-left') : screen('working-command'))
+        await t.sent('hello')
+        expect(await settle(t.controller.cancelConfirmed('s1'))).toBe(true)
+        expect(t.keys).toEqual(['Escape'])
+        t.controller.onTurnStarted('s1', 'hello')
+        t.controller.onTurnStarted('s1', 'hello')
+        await vi.advanceTimersByTimeAsync(4_000)
+        expect(t.restop).toHaveBeenCalledExactlyOnceWith('s1', true)
+        t.controller.forget('s1')
+      })
+
+      it('is left as it is after a Stop that ended it, when it runs, is of other words, or was open as the Stop came', async () => {
+        for (const [open, words, runs] of [[false, 'hello', true], [false, 'something else', false], [true, 'hello', false]] as const) {
+          let again = false
+          const t = late((_ms, keys) => keys.length && !again ? screen('interrupted-command-left') : screen('working-command'))
+          if (open) t.controller.onTurnStarted('s1', 'before it')
+          await t.sent('hello')
+          expect(await settle(t.controller.cancelConfirmed('s1'))).toBe(true)
+          again = runs
+          t.controller.onTurnStarted('s1', words)
+          await vi.advanceTimersByTimeAsync(4_000)
+          expect(t.restop).not.toHaveBeenCalled()
+          t.controller.forget('s1')
+        }
+      })
+
       it('is let run once the person sends anything after the Stop, even while it reads', async () => {
         const t = late(codex)
         await stoppedEarly(t)

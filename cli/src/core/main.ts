@@ -1512,9 +1512,9 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   })
   // Everything the core writes into a pane, and the device's pane lock (core/input.ts). Its late Stop goes as the person's
   // (core/turns/cancel.ts), made further down.
-  let cancelLate: ((id: string) => Promise<boolean>) | undefined
+  let cancelLate: ((id: string, confirmed?: boolean, ended?: boolean) => Promise<boolean>) | undefined
   const inputs = createInput({
-    restop: (sessionId) => { void cancelLate?.(sessionId) },
+    restop: (sessionId, ended) => { void cancelLate?.(sessionId, false, ended) },
     drain: (sessionId) => watcher.pollSession(sessionId),
     sessionTurnOpen,
     shortTurns,

@@ -174,6 +174,16 @@ describe('cancelling a turn', () => {
     expect(t.deps.normalizers.closeTurns).toHaveBeenCalledOnce()
   })
 
+  it('tells the end alone of a turn its Stop ended before its start was recorded', async () => {
+    const { deps, cancelAgent } = setup()
+    const done = cancelAgent('a1', false, true)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(await done).toBe(true)
+    expect(deps.input.cancel).not.toHaveBeenCalled()
+    expect(deps.emit.mock.calls).toEqual([aborted])
+    expect(deps.turnStartedAt.has('s1')).toBe(false)
+  })
+
   it('cancels by the id it was given when no agent has it, with or without a device', async () => {
     const { deps, service, run } = setup()
     await run('s9')

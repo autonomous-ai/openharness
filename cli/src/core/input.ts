@@ -43,8 +43,8 @@ type Frame = { type: string; agentId?: string; dbSessionId?: string; payload: Re
 export interface InputDeps {
   readScreen: ScreenReader
   /** The app's own Stop of an agent, as the person's goes (core/turns/cancel.ts): for a turn that showed after a Stop
-   *  pressed nothing (#6069). */
-  restop?: (sessionId: string) => void
+   *  pressed nothing (#6069), or, [ended], the end alone of one a Stop ended before its start was recorded (#6216). */
+  restop?: (sessionId: string, ended?: true) => void
   /** Read what an engine's record has that is not delivered yet (Watcher.pollSession). */
   drain?: (sessionId: string) => Promise<void>
   /** Whether an engine's record holds a turn of the session open (core/transcripts/normalizers.ts). */

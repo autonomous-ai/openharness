@@ -230,6 +230,16 @@ describe('Claude Code\'s own turn, as a Stop reads it', () => {
     expect(screen.inspect(fresh).turn).toEqual({ drawn: false })
   })
 
+  // The same with a command of its own typed before it, whose row and answer are the last there.
+  it.each([
+    ['is over with words in the box under its own command and what that said', (rows: string[]) => rows, { drawn: false }],
+    ['is not told over where that command has said nothing yet', (rows: string[]) => rows.filter((row) => !row.includes('Session renamed to')), { drawn: null }],
+    ['is not told over under a message with such a row in its words', (rows: string[]) => rows.map((row) => row.replace('/rename', 'rename')), { drawn: null }],
+  ])('%s', (_what, made, turn) => {
+    const renamed = readFileSync(new URL('./__fixtures__/capped-draft-renamed-2.1.339-100x27.txt', import.meta.url), 'utf8')
+    expect(screen.inspect(made(renamed.split('\n')).join('\n')).turn).toEqual(turn)
+  })
+
   // Made from the capture: a banner's row, say, has that glyph and says nothing of a turn.
   it('is over under a row with its spinner\'s glyph that is no wait', () => {
     expect(screen.inspect(redrawn(stop('stream-vim-ended'), (rows, at) => { rows[at(/^∷ Interrupted/)] = '✻ Welcome to Claude Code' })).turn).toEqual({ drawn: false, empty: true })

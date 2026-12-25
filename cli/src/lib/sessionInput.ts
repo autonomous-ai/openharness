@@ -378,8 +378,9 @@ interface InputState {
   /** How many turns were told ended: a Stop tells the turn it met from the engine's next one by it ([stopShown]). */
   ends?: number
   /** A Stop that pressed nothing while a message's Enter had gone in: that message's turn, should it show by [until], is
-   *  stopped then ([onTurnStarted]). Anything the person sends ends it. */
-  lateStop?: { fingerprint: string, until: number }
+   *  stopped then ([onTurnStarted]). Or, `ended`, one that ended that turn before its start was recorded, whose end is told
+   *  then, as the engine may tell none. Anything the person sends ends it. */
+  lateStop?: { fingerprint: string, until: number, ended?: true }
   /** How many messages the person sent: one sent after a Stop began is their later work. */
   sends?: number
   /** How often the person typed into the terminal: the box is theirs from then ([lookBack]). */
@@ -465,8 +466,8 @@ export interface SessionInputDeps {
    *  pane is this write's and right before the paste. */
   injectCommand?: (terminalTarget: string, line: string, allowed?: () => boolean) => Promise<boolean | TerminalActionResult>
   /** The app's own Stop of [sessionId], as the person's goes (core/turns/cancel.ts): for a turn that showed after a Stop
-   *  pressed nothing ([InputState.lateStop]). Absent: none is pressed. */
-  restop?: (sessionId: string) => void
+   *  pressed nothing ([InputState.lateStop]). [ended]: a Stop ended it already, and only its end is told. Absent: neither. */
+  restop?: (sessionId: string, ended?: true) => void
   /** [allowed]: asked last, once the pane is this write's and right before the key. */
   /** [leaveScroll]: the terminal's own scroll mode, which would take the key for itself, is left first (tmux's; the pty host
    *  has none). */
@@ -1524,7 +1525,7 @@ export class SessionInputController {
     const late = state.lateStop
     state.lateStop = undefined
     state.ctrlC = undefined
-    if (late && this.now() <= late.until && fingerprint(userMessage) === late.fingerprint) void this.lateStop(sessionId, state)
+    if (late && this.now() <= late.until && fingerprint(userMessage) === late.fingerprint) void this.lateStop(sessionId, state, late.ended)
     const session = this.controlSession(sessionId)
     // An exact echo of the typed prompt needs no reading. Anything else is, for an engine whose own code
     // reads its submissions, that engine's to unwrap (Claude Code 2.1.283 records a bracketed paste inside
@@ -1855,6 +1856,8 @@ export class SessionInputController {
         await over?.({ read: false })
         return
       }
+      // Its message's turn, where none was open: its start may be recorded only once the Stop is over.
+      const unrecorded = state.turnOpen ? null : state.awaitingFingerprint
       let pressed: Pressed | null
       try { pressed = await this.pressStop(sessionId, session, state, begun) } catch (error) {
         // Its key went in and the turn went on: the box holds what the key left there, though nothing was stopped.
@@ -1868,8 +1871,11 @@ export class SessionInputController {
       const key = typeof result !== 'boolean' ? result.dispatch : result ? 'executed' : 'possibly_executed'
       // Refused, it moved nothing: what waits in the box stays kept as it was.
       this.keyPressed(sessionId, state, attempt, key !== 'not_started' && key !== 'rejected')
-      if (!next) this.interrupted(sessionId, state)
       const read = !!this.deps.submission.stop(session.engine)
+      if (read && !next && key !== 'not_started' && unrecorded !== null && state.awaitingFingerprint === unrecorded && state.sends === begun.sends) {
+        state.lateStop = { fingerprint: unrecorded, until: this.now() + LATE_STOP_MS, ended: true }
+      }
+      if (!next) this.interrupted(sessionId, state)
       if (!read && key !== 'not_started') state.ctrlC = 'telling'
       const ended = await over?.({ read, ...(next && { next }) })
       if (state.ctrlC === 'telling') state.ctrlC = ended ? undefined : 'unproved'
@@ -2183,14 +2189,19 @@ export class SessionInputController {
    * The app's own Stop for the turn of a message a Stop found sent and not started ([InputState.lateStop]), once it shows:
    * only while it shows going on, with nothing of the person's in the box and nothing sent since. Their work goes on.
    */
-  private async lateStop(sessionId: string, state: InputState): Promise<void> {
+  private async lateStop(sessionId: string, state: InputState, ended?: true): Promise<void> {
     const session = this.controlSession(sessionId)
     const stop = session && this.deps.submission.stop(session.engine)
     if (!session || !stop || !this.deps.restop) return
     const sends = state.sends
     const screen = await this.stopRead(session, this.now() + STOP_READ_MS)
-    if (!screen || !stopGoesOn(stop, screen) || screen.pane.draft || this.deps.left?.has(session.agentId)) return
     if (state.sends !== sends || this.states.get(sessionId) !== state) return
+    // Ended by the Stop, it is told so, unless one of the same words runs: that is a later one.
+    if (ended) {
+      if (!screen || !stopGoesOn(stop, screen)) this.deps.restop(sessionId, true)
+      return
+    }
+    if (!screen || !stopGoesOn(stop, screen) || screen.pane.draft || this.deps.left?.has(session.agentId)) return
     this.deps.restop(sessionId)
   }
 

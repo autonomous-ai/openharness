@@ -58,6 +58,8 @@ const STOPPED = /^∷ (?:Interrupted\b|Background agents stopped)/u
 const STOPPED_UNDER = /^ {2}⎿ {2}Interrupted · /, DECLINED = /^● Declined to answer Claude's questions/u
 /** A row of its own under one at the edge, in its colour from the first column on: an answer's are two plain columns in. */
 const OWN_UNDER = /^(?:\u001b\[[\d;]*m)*?\u001b\[(?:38;[\d;]+|3[0-7]|9[0-7])m(?:\u001b\[[\d;]*m)* {2}⎿ /
+/** A command of its own as it was typed: it begins no turn once it has said something under it. */
+const COMMAND = /^❯ \//u
 /** Its banner's picture, which a new conversation has over its first prompt. */
 const BANNER = /^ ?[▐▝][▛▜▝]/u
 
@@ -106,7 +108,7 @@ export function ownTurn(capture: string): ScreenReading['turn'] {
   if (waits || OVER_WORDS.test(near)) return undefined
   const own = (index: number) => OWN_UNDER.test(raw[index] ?? '')
   const ended = last < 0 ? over.some((line) => BANNER.test(line)) : (spins && DONE.test(said)) || STOPPED.test(over[last]!)
-    || (DECLINED.test(said) && own(last + 1)) || over.some((line, index) => index > last && STOPPED_UNDER.test(line) && own(index))
+    || (DECLINED.test(said) && own(last + 1)) || (COMMAND.test(said) && under > 0 && own(last + under)) || over.some((line, index) => index > last && STOPPED_UNDER.test(line) && own(index))
   if (!footer || !(hinted || ended)) return { drawn: null }
   return room ? { drawn: false, ...empty } : { gone: true }
 }
