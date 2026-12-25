@@ -41,9 +41,11 @@ class _Talk {
       read: _read,
       streamsText: streamsText,
       saysStartTwice: saysStartTwice,
+      now: () => now,
     );
   }
 
+  DateTime now = DateTime(2026);
   final List<_Event> kept;
   final int size;
   late final ChatConversation chat;
@@ -1424,6 +1426,19 @@ void main() {
       expect(talk.held, ['build', 'Done.']);
       talk.told([_says('Done.')]);
       expect(talk.held, ['build', 'Done.', 'Done.']);
+    });
+
+    test('so are they once the time for it is over, and a tool is there once '
+        'whenever it is told', () async {
+      for (final (after, rows) in [
+        (const Duration(milliseconds: 1999), <String>[]),
+        (const Duration(seconds: 2), ['Done.']),
+      ]) {
+        final talk = await back([_runs('make'), _says('Done.')]);
+        talk.now = talk.now.add(after);
+        talk.told([_runs('make'), _says('Done.')]);
+        expect(talk.held, ['build', 'make', 'Done.', ...rows]);
+      }
     });
 
     test('so are they on another line', () async {

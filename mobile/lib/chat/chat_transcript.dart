@@ -161,6 +161,7 @@ class ChatConversation extends ChangeNotifier {
     this.isBackground,
     this.isKnown,
     this.lookFirst,
+    this.now = DateTime.now,
   }) {
     _told = _work;
   }
@@ -197,6 +198,9 @@ class ChatConversation extends ChangeNotifier {
 
   /// Looks for the messages that wait, before the newest page is read ([ChatConversations.lookFirst]).
   final Future<void>? Function({required bool anew})? lookFirst;
+
+  /// The time it is; a test tells its own.
+  final DateTime Function() now;
 
   final List<ChatItem> items = [];
 
@@ -250,6 +254,14 @@ class ChatConversation extends ChangeNotifier {
   /// With [streamsText], the answer that the page read last ended on, its words there, and what was told of it, until
   /// that goes past the page: the computer looks for new words once a second, so a page can have more than was told.
   ({ChatItem row, String page, String told})? _streamed;
+
+  /// When the newest page last landed, until the line is lost: on another, only what is said from then on is told.
+  DateTime? _landed;
+
+  /// How long after a page landed the words that it has may still be told. The computer gives a page as it is asked, and
+  /// tells what is written a moment later: `DEBOUNCE_MS` (cli/src/watcher/watcher.ts), and up to a second where it looks
+  /// for it that often (Windows, an engine that keeps a store). After this time the same words are another answer.
+  static const lateFor = Duration(seconds: 2);
 
   /// The reads of [open], [loadOlder] and [readAgain], one after another, and the one of the newest page asked for and
   /// not begun yet.
@@ -505,6 +517,7 @@ class ChatConversation extends ChangeNotifier {
         items.add(before[own]);
       }
       load = ChatLoad.loaded;
+      _landed = now();
       final held = _held ?? const [];
       _held = null;
       // The chat went on unheard: its last turn is another, and how long that took was not told.
@@ -813,12 +826,12 @@ class ChatConversation extends ChangeNotifier {
       _ended = false;
       _heardWorking = true;
       // One the computer picked back up began before, and it does not say when.
-      workingSince = payload['replay'] == true ? null : DateTime.now();
+      workingSince = payload['replay'] == true ? null : now();
       lastTurn = null;
     } else if (type == 'turn_ended') {
       _heardWorking = false;
       final since = workingSince;
-      lastTurn = since == null ? null : DateTime.now().difference(since);
+      lastTurn = since == null ? null : now().difference(since);
       lastTurnStopped = payload['aborted'] == true;
       workingSince = null;
       _endTried();
@@ -863,6 +876,7 @@ class ChatConversation extends ChangeNotifier {
   void _openHole() {
     _hole ??= (after: items.lastOrNull);
     _streamed = null;
+    _landed = null;
   }
 
   /// Rows may be missing from now on, whatever is being read: a page has to go out after this ([owesRead]), and its
@@ -903,6 +917,8 @@ class ChatConversation extends ChangeNotifier {
     final payload = rawPayload is Map
         ? rawPayload.cast<String, dynamic>()
         : const <String, dynamic>{};
+    // What has its row already ends nothing that stands after it.
+    if (live && _toldLate(type) && _alreadyAtTail(type, payload)) return;
     // A page holds each end that came, so one tool after another there says nothing of the first: side by side, it may
     // still wait for its permission. Live, whether its end was kept back is not known.
     if (_endsTools.contains(type) || (live && type == 'tool_start')) {
@@ -1020,8 +1036,17 @@ class ChatConversation extends ChangeNotifier {
     _started = starts && saysStartTwice ? row : null;
   }
 
-  /// Whether a live event held during a read is already in what the read returned. Its row is then told. Pieces of the
-  /// answer in [_streamed] are not looked for here ([_tell]).
+  /// Whether a live event of [type] may be one that the chat has: a tool always, as its id says which it is, and words
+  /// until [lateFor] after a page landed on this line. The pieces of a streamed answer are not whole rows ([_tell]).
+  bool _toldLate(String type) => switch (type) {
+    'tool_start' => true,
+    'text_delta' when !streamsText =>
+      _landed != null && now().difference(_landed!) < lateFor,
+    _ => false,
+  };
+
+  /// Whether a live event is already in what the read returned: one held during it, or told late ([_toldLate]). Its row
+  /// is then told. Pieces of the answer in [_streamed] are not looked for here ([_tell]).
   bool _alreadyAtTail(String type, Map<String, dynamic> payload) {
     final tail = items.length > 12 ? items.sublist(items.length - 12) : items;
     switch (type) {
@@ -1049,9 +1074,8 @@ class ChatConversation extends ChangeNotifier {
         _started = starts && saysStartTwice ? row : null;
         return true;
       case 'tool_start':
-        return tail.any(
-          (i) => i.role == ChatRole.tool && i.toolId == payload['id'],
-        );
+        final id = payload['id'];
+        return id != null && items.any((i) => i.toolId == id);
       default:
         return false;
     }
