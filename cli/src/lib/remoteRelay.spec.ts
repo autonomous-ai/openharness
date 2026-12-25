@@ -84,7 +84,7 @@ describe('RemoteRelayPool reports terminal_link_mode to the local sink', () => {
     // The data channel is up either way; what differs is which candidate pair ICE nominated. A relay
     // pair means every byte is going through Cloudflare TURN, which is the state that costs money —
     // and the one the badge could not tell apart before. A null pair keeps the pre-TURN optimism.
-    const entry = fakeEntry({ p2pPendingOpens: new Set(['req-turn']), p2p: { transport, watch: vi.fn() } })
+    const entry = fakeEntry({ p2pPendingOpens: new Set(['req-turn']), p2p: { transport, watch: vi.fn(), asked: vi.fn() } })
     pool.noteTerminalResponse(entry, { type: 'terminal_ready', payload: { requestId: 'req-turn', streamId: 'stream-turn' } }, 'p2p')
 
     expect(entry.p2pStreams.has('stream-turn')).toBe(true)
@@ -97,7 +97,7 @@ describe('RemoteRelayPool reports terminal_link_mode to the local sink', () => {
   it('a stream with no data channel stays mode:relay however the ICE pair reads', () => {
     // Guards the additive rename: 'relay' must keep meaning "on the backend WebSocket" so an older
     // Desktop build can never read a TURN session as a WS one.
-    const entry = fakeEntry({ p2pPendingOpens: new Set(['req-ws']), p2p: { transport: 'relay', watch: vi.fn() } })
+    const entry = fakeEntry({ p2pPendingOpens: new Set(['req-ws']), p2p: { transport: 'relay', watch: vi.fn(), asked: vi.fn() } })
     pool.noteTerminalResponse(entry, { type: 'terminal_ready', payload: { requestId: 'req-ws', streamId: 'stream-ws' } }, 'relay')
 
     expect(entry.sink.sendFrame).toHaveBeenCalledWith({
@@ -332,7 +332,7 @@ describe('RemoteRelayPool live-migration of already-open streams onto p2p', () =
     const entry = fakeEntry({
       streams: new Set(['s1']),
       p2pMigrating: new Map([['s1', Date.now()]]),
-      p2p: { isReady: true, send: p2pSend, watch: vi.fn() },
+      p2p: { isReady: true, send: p2pSend, watch: vi.fn(), asked: vi.fn() },
     })
     pool.commitMigration('machine-1', entry, 's1')
 
@@ -382,7 +382,7 @@ function fakeP2p(overrides: Partial<Record<string, unknown>> = {}) {
     send: vi.fn(() => true),
     sendWithBackpressureRetry: vi.fn(async () => true),
     stop: vi.fn(async () => {}),
-    watch: vi.fn(),
+    watch: vi.fn(), asked: vi.fn(),
     ...overrides,
   }
 }
@@ -606,7 +606,7 @@ function poolWithEntry() {
     lingerTimer: ReturnType<typeof setTimeout> | null
     viewers: { reset: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }
     ws: { send: ReturnType<typeof vi.fn> }
-    p2p: { isReady: boolean; send: ReturnType<typeof vi.fn>; watch: ReturnType<typeof vi.fn> } | null
+    p2p: { isReady: boolean; send: ReturnType<typeof vi.fn>; watch: ReturnType<typeof vi.fn>; asked: ReturnType<typeof vi.fn> } | null
     replies: ReplyRoutes<unknown>
   }
   ;(pool as unknown as { entries: Map<string, unknown> }).entries.set('m1', entry)
@@ -617,7 +617,7 @@ const sink = () => ({ sendFrame: vi.fn(() => true), sendBinary: vi.fn(() => true
 describe('RemoteRelayPool shares one upstream between every local client selected onto a machine', () => {
   it.each(['relay', 'p2p'])('preserves distinct view ownership on terminal opens over %s', async (transport) => {
     const { pool, entry } = poolWithEntry()
-    if (transport === 'p2p') entry.p2p = { isReady: true, send: vi.fn(() => true), watch: vi.fn() }
+    if (transport === 'p2p') entry.p2p = { isReady: true, send: vi.fn(() => true), watch: vi.fn(), asked: vi.fn() }
     const a = await pool.acquire('m1', 'env', { type: 'machine_select', payload: {} }, sink(), vi.fn())
     const b = await pool.acquire('m1', 'env', { type: 'machine_select', payload: {} }, sink(), vi.fn())
     const open = { type: 'terminal_open', payload: { requestId: 'one', agentId: 'agent-1', takeover: false, viewId: 'caller-value' } }

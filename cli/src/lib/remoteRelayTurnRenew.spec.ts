@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { TerminalBinaryKind } from './terminalBinary.js'
 import { RemoteRelayPool } from './remoteRelay.js'
 import { TerminalP2pInitiator, type TerminalP2pPolicy } from './terminalP2p.js'
 import { HourlyCounts } from './hourlyCounts.js'
@@ -21,7 +22,7 @@ function fakeP2p(overrides: Partial<Record<string, unknown>> = {}) {
   return {
     sessionId: 'live-session', isReady: true, transport: 'relay',
     send: vi.fn(() => true), sendWithBackpressureRetry: vi.fn(async () => true), stop: vi.fn(async () => {}),
-    watch: vi.fn(), waitUntilReady: vi.fn(async () => true),
+    watch: vi.fn(), asked: vi.fn(), waitUntilReady: vi.fn(async () => true),
     ...overrides,
   }
 }
@@ -55,9 +56,11 @@ interface Pool {
   takePolicy: (entry: Entry, raw: unknown) => void
   policyAnswered: (machineId: string, entry: Entry, frame: { type: string; payload?: unknown }) => boolean
   scheduleP2pRetry: (machineId: string, entry: Entry) => void
+  startP2p: (machineId: string, entry: Entry) => void
   scheduleRenewal: (machineId: string, entry: Entry) => void
   quietLink: (machineId: string, entry: Entry, p2p: unknown, probedAt: number) => void
   watchLink: (entry: Entry) => void
+  sessionFor: (machineId: string, entry: Entry) => { send: (frame: unknown) => Promise<void>; sendBinary: (frame: unknown) => Promise<void> }
   promoteShadow: (machineId: string, entry: Entry, shadow: unknown, reason: 'direct' | 'renew') => Promise<void>
 }
 
@@ -68,7 +71,7 @@ describe('RemoteRelayPool keeps a good TURN credential (#6191)', () => {
   ) as unknown as Pool
   const M = 'machine-1'
   let log: ReturnType<typeof vi.spyOn>
-  let built: Array<{ policy: TerminalP2pPolicy; upgrade?: boolean; relayOnly?: boolean }>
+  let built: Array<{ policy: TerminalP2pPolicy; upgrade?: boolean; relayOnly?: boolean; onUnavailable: (reason: string) => void }>
   let start: ReturnType<typeof vi.spyOn>
   const asks = (entry: Entry): number => entry.sent.filter((frame) => frame.type === 'p2p_policy').length
   const answer = (entry: Entry, p2p: unknown): boolean => pool.policyAnswered(M, entry, { type: 'p2p_policy', payload: { machineId: M, p2p } })
@@ -228,6 +231,20 @@ describe('RemoteRelayPool keeps a good TURN credential (#6191)', () => {
       expect(asks(entry)).toBeLessThanOrEqual(3)
     })
 
+    it.each(['P2P_TYPE_REJECTED', 'P2P_SIGNAL_REJECTED'])('a server that answers the ask %s leaves the live link as it is', async (code) => {
+      const entry = live(2 * HOUR)
+      entry.p2pStreams.add('stream-1')
+      const p2p = entry.p2p!
+      await vi.advanceTimersByTimeAsync(110 * 60_000)
+      expect(asks(entry)).toBe(1)
+      expect(pool.policyAnswered(M, entry, { type: 'p2p_transport_error', payload: { code } })).toBe(true)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(entry.p2p).toBe(p2p)
+      expect(p2p.stop).not.toHaveBeenCalled()
+      expect(entry.p2pStreams.has('stream-1')).toBe(true)
+      expect(entry.upgradeShadow).toBeNull()
+    })
+
     it('a link that is direct needs no credential: nothing is asked', async () => {
       const entry = live(30 * 60_000, { transport: 'direct' })
       await vi.advanceTimersByTimeAsync(2 * HOUR)
@@ -345,6 +362,30 @@ describe('RemoteRelayPool keeps a good TURN credential (#6191)', () => {
         expect(earlier.stop).toHaveBeenCalledWith('orphan_replaced', false)
       })
 
+      it('the old link kept without an ack fails at its credential\'s end: the live one stays', async () => {
+        const entry = entryWith(wire('first', HOUR))
+        pool.startP2p(M, entry)
+        // Moved since: the link startP2p made is the orphan, another one is live.
+        const shadow = fakeP2p({ sessionId: 'new-session' })
+        Object.assign(entry, { upgradeOrphan: entry.p2p, p2p: shadow })
+        entry.p2pStreams.add('stream-1')
+        built[0]!.onUnavailable('peer_failed')
+        expect(entry.p2p).toBe(shadow)
+        expect(shadow.stop).not.toHaveBeenCalled()
+        expect(entry.p2pStreams.has('stream-1')).toBe(true)
+        expect(entry.p2pRetryTimer).toBeNull()
+      })
+
+      it('the live link failing is a fall to the relay, as before', () => {
+        const entry = entryWith(wire('first', HOUR))
+        pool.startP2p(M, entry)
+        entry.p2pStreams.add('stream-1')
+        built[0]!.onUnavailable('peer_failed')
+        expect(entry.p2p).toBeNull()
+        expect(entry.p2pStreams.size).toBe(0)
+        expect(entry.p2pRetryTimer).not.toBeNull()
+      })
+
       it('a drain that does not come back leaves the live link as it was, and is tried again a minute later', async () => {
         const entry = live(30 * 60_000)
         const old = entry.p2p!
@@ -409,6 +450,23 @@ describe('RemoteRelayPool keeps a good TURN credential (#6191)', () => {
       entry.relayHeardAt = START + 100
       pool.quietLink(M, entry, fakeP2p(), START)
       expect(entry.p2p).not.toBeNull()
+    })
+
+    it('is told of what is typed or asked on it, not of the window\'s own heartbeat', async () => {
+      const p2p = fakeP2p()
+      const entry = entryWith(wire('first', HOUR), { p2p, p2pStreams: new Set(['stream-1']) })
+      const session = pool.sessionFor(M, entry)
+      await session.send({ type: 'terminal_alive', payload: { streamId: 'stream-1' } })
+      await session.send({ type: 'terminal_ack', payload: { streamId: 'stream-1', lastSeq: 4 } })
+      expect(p2p.send).toHaveBeenCalledTimes(2)
+      expect(p2p.asked).not.toHaveBeenCalled()
+      await session.sendBinary({ kind: TerminalBinaryKind.input, streamId: 'stream-1', seq: 0, compressed: false, bytes: new Uint8Array([97]) })
+      expect(p2p.asked).toHaveBeenCalledTimes(1)
+      await session.send({ type: 'terminal_resync', payload: { streamId: 'stream-1' } })
+      expect(p2p.asked).toHaveBeenCalledTimes(2)
+      // A terminal on the relay says nothing of the peer link.
+      await session.sendBinary({ kind: TerminalBinaryKind.input, streamId: 'stream-2', seq: 0, compressed: false, bytes: new Uint8Array([97]) })
+      expect(p2p.asked).toHaveBeenCalledTimes(2)
     })
 
     it('is asked only while a terminal is open on it', () => {

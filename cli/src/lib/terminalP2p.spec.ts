@@ -510,7 +510,7 @@ describe('terminal WebRTC data channel', () => {
         onData: (data) => { got.initiator.push(data.toString()) },
         onProbe: () => { got.probes++ },
         onQuiet: () => { got.quiet++ },
-        probeTimes: { afterMs: 40, waitMs: 2_000 },
+        probeTimes: { askMs: 40, afterMs: 40, waitMs: 2_000 },
       })
       initiator.start()
       expect(await initiator.waitUntilReady(5_000)).toBe(true)

@@ -41,6 +41,7 @@ it('nine terminals on another computer keep their link through three TURN creden
   let onB: LocalClient | undefined
   let view: LocalClient | undefined
   let window: ReturnType<typeof setInterval> | undefined
+  let typing: ReturnType<typeof setInterval> | undefined
   onTestFailed(() => {
     console.log(`---- A's p2p lines\n${logA().filter(line => /\[p2p|\[terminal-p2p/.test(line)).join('\n')}`)
     console.log(`---- TURN: allocated=${turn.allocated} refused=${turn.refused} live=${turn.liveAllocations} asks=${backend.policyAsks} minted=${minted.length}`)
@@ -142,12 +143,29 @@ it('nine terminals on another computer keep their link through three TURN creden
     await sleep(15_000)
     expect(said('[p2p] demoted')).toEqual([])
 
-    // The TURN server goes away. Every terminal is on the relay within 10 s, said as a quiet link.
+    // What the server counts: a renewal is no fall, and no new link either.
+    const results = () => [...backend.webSent.values()].flat().filter(frame => frame.type === 'p2p_result')
+      .map(frame => `${frame.payload?.outcome}:${frame.payload?.reason}`)
+    expect(results()).toEqual(['direct:relayed'])
+
+    // The TURN server goes away while a person types at one terminal, a key a second. Every terminal is on the relay
+    // within 10 s of it, said as a quiet link, and the one typed at has its screen again.
     const gone = Date.now()
+    const beforeGone = view.binaries.length
+    let keys = 0
+    const type = () => view!.sendBinary({ kind: TerminalBinaryKind.input, streamId: streams[0]!, seq: keys++, compressed: false, bytes: new TextEncoder().encode('k') })
     await turn.stop()
+    type()
+    typing = setInterval(type, 1_000)
     await until('every terminal on the relay', () => modes().every(mode => mode === 'relay'), 10_000, 50)
     const backOnRelay = Date.now() - gone
     expect(backOnRelay).toBeLessThan(10_000)
+    await view.waitForBinary(f => f.streamId === streams[0] && f.kind === TerminalBinaryKind.keyframe, Math.max(1, 10_000 - backOnRelay), 'the screen typed at, over the relay', beforeGone)
+    const screenBack = Date.now() - gone
+    clearInterval(typing)
+    // The keys left in the prompt go before the next line is sent to it.
+    view.sendBinary({ kind: TerminalBinaryKind.input, streamId: streams[0]!, seq: keys++, compressed: false, bytes: new Uint8Array([0x15]) })
+    expect(results().filter(result => result.startsWith('dropped'))).toEqual(['dropped:quiet_link'])
     expect(said('[p2p] demoted').join('\n')).toContain('reason=quiet_link')
     // And it works there: a line printed over the relay shows on a new screen.
     await print()
@@ -167,10 +185,11 @@ it('nine terminals on another computer keep their link through three TURN creden
     // TURN_RENEW_REPORT=<file> keeps the run's numbers.
     if (process.env.TURN_RENEW_REPORT) {
       writeFileSync(process.env.TURN_RENEW_REPORT, JSON.stringify({ moves: moves.length, asks: backend.policyAsks, minted: minted.length,
-        allocations: turn.allocated, refused: turn.refused, relayedBytes: turn.relayedBytes, backOnRelayMs: backOnRelay, rounds: round }) + '\n')
+        allocations: turn.allocated, refused: turn.refused, relayedBytes: turn.relayedBytes, backOnRelayMs: backOnRelay, screenBackMs: screenBack, rounds: round }) + '\n')
     }
   } finally {
     clearInterval(window)
+    clearInterval(typing)
     view?.close()
     onB?.close()
     await fleet.close()

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { env } from '../config/env.js'
 import { FakeTurn } from '../testing/fakeTurn.js'
-import { LINK_PROBE_AFTER_MS, LINK_PROBE_WAIT_MS } from './linkProbe.js'
+import { LINK_PROBE_ASK_MS, LINK_PROBE_WAIT_MS } from './linkProbe.js'
 import { TerminalP2pInitiator, TerminalP2pResponderPool } from './terminalP2p.js'
 
 // #6191, with real peers and a TURN server of our own whose credentials end as the real service's do.
@@ -57,17 +57,19 @@ describe('a peer link through TURN, at its credential\'s end', () => {
     expect(turn.relayedBytes).toBeGreaterThan(carried)
   }, 30_000)
 
-  it('is known quiet within 9 s of the end, where ICE alone has not noticed yet', async () => {
+  it('is known quiet 8 s after a key that got nothing back, where ICE alone has not noticed yet', async () => {
     const { initiator, seen, credential } = await link(60_000)
     initiator.watch(true)
-    // Alive: a probe goes out after 3 s of silence and comes back, so the next follows 3 s later.
-    await vi.waitFor(() => expect(seen.probes).toBeGreaterThanOrEqual(2), { timeout: 3 * LINK_PROBE_AFTER_MS, interval: 50 })
-    expect(seen.quiet).toEqual([])
-    const ended = Date.now()
+    // Alive: a key the far terminal shows nothing for is asked after, and the link answers.
+    initiator.asked()
+    await vi.waitFor(() => expect(seen.probes).toBe(1), { timeout: LINK_PROBE_ASK_MS + 1_000, interval: 50 })
+    await new Promise(resolve => setTimeout(resolve, 500))
     turn.end(credential.username)
     expect(turn.liveAllocations).toBe(0)
-    await vi.waitFor(() => expect(seen.quiet).toHaveLength(1), { timeout: LINK_PROBE_AFTER_MS + LINK_PROBE_WAIT_MS + 1_000, interval: 50 })
-    expect(seen.quiet[0]! - ended).toBeLessThanOrEqual(LINK_PROBE_AFTER_MS + LINK_PROBE_WAIT_MS + 200)
+    const typed = Date.now()
+    initiator.asked()
+    await vi.waitFor(() => expect(seen.quiet).toHaveLength(1), { timeout: LINK_PROBE_ASK_MS + LINK_PROBE_WAIT_MS + 1_000, interval: 50 })
+    expect(seen.quiet[0]! - typed).toBeLessThanOrEqual(LINK_PROBE_ASK_MS + LINK_PROBE_WAIT_MS + 200)
     // The link's own failure had not been said: until #6191 this was all that told, about 30 s later.
     expect(seen.unavailable).toEqual([])
   }, 40_000)

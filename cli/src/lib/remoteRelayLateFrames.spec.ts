@@ -35,6 +35,7 @@ vi.mock('./terminalP2p.js', async (importOriginal) => {
     get isReady() { return this.ready && !this.finished }
     start() {}
     watch() {}
+    asked() {}
     open() { this.ready = true; this.deps.onState?.('direct', 1); for (const waiter of this.waiters.splice(0)) waiter(true) }
     send(data: TerminalP2pData) { if (!this.isReady) return false; this.toMachine?.(data); return true }
     async sendWithBackpressureRetry(data: TerminalP2pData) { return this.send(data) }
