@@ -189,7 +189,8 @@ class ChatConversation extends ChangeNotifier {
   final List<ChatItem> items = [];
 
   /// [items] as they are drawn, oldest first: the tools between two messages are a run, and those of an open one stand
-  /// after it. Made once a change.
+  /// after it. They end where some may be missing ([outOfHearing]), and of what came after it the person's own messages
+  /// alone stand there: the rest comes with the read. Made once a change.
   List<ChatRow> get rows => _rows ??= _drawn();
   List<ChatRow>? _rows;
 
@@ -240,10 +241,33 @@ class ChatConversation extends ChangeNotifier {
   /// The newest page was asked for since the agent was last in its turn, whatever came of it.
   bool _asked = false;
 
+  /// How often the chat fell behind ([outOfHearing]): by now, as the last read of the newest page went out, and as the
+  /// last one that landed did.
+  int _fell = 0;
+  int _out = 0;
+  int _caught = 0;
+
+  /// Rows may be missing: no newest page that went out since the chat last fell behind has landed.
+  bool get behind => _caught != _fell;
+
+  /// The newest row as the line was lost, null where there was none: rows may be missing after it, until a page is read
+  /// that went out since. Null while there is no such hole.
+  ({ChatItem? after})? _hole;
+
+  /// How many of [items] stand before [_hole]: all of them where there is none.
+  int get _beforeHole => switch (_hole) {
+    null => items.length,
+    (:final after) => after == null ? 0 : items.indexOf(after) + 1,
+  };
+
+  /// The chat has to read its newest page again ([readAgain]): what was said may be missing ([behind]), or how a tool
+  /// ended is ([_owesTools]).
+  bool get owesRead => _owesTools || behind && _again == null && _out != _fell;
+
   /// The turn is over, and tools ran in it whose end was not told: the machine keeps each to itself while no terminal
   /// app is open (`TUI_ONLY_EVENTS`, cli/src/gateway/gateway.ts). The newest page has them ([readAgain]). Once a turn,
   /// and not where the page would hold more than [maxToolsRead].
-  bool get owesRead =>
+  bool get _owesTools =>
       load == ChatLoad.loaded &&
       !_asked &&
       !inTurn &&
@@ -309,10 +333,11 @@ class ChatConversation extends ChangeNotifier {
 
   /// Reads the newest page, whatever was read before: the rows held stay until it lands, and it replaces them. A
   /// shared agent's chat asks it at each open of its window, whose observer follows it only from a read of its own
-  /// and knows only the cursors it handed out. A row that is the same message stays the row it was ([_keepRows]).
-  /// Gives false when it can't be read.
+  /// and knows only the cursors it handed out. A row that is the same message stays the row it was ([_placesOf]).
+  /// Where rows may be missing, the pages before it are read too, back to the rows from before those and [maxFilled] in
+  /// all at most, and all of them land at once. Gives false when one can't be read.
   Future<bool> readNewest({bool again = false}) async {
-    final generation = ++_generation;
+    final generation = ++_generation, fell = _out = _fell;
     // A page before an older cursor lands nowhere: this one brings its own.
     loadingOlder = false;
     if (load != ChatLoad.loaded) load = ChatLoad.loading;
@@ -323,31 +348,56 @@ class ChatConversation extends ChangeNotifier {
     final told = before.where((row) => row._heard).toSet();
     final newest = before.lastOrNull;
     final over = newest?.toolOver ?? false;
+    final since = _beforeHole, back = again && _hole != null && since > 0;
     var failed = false;
     _changed();
     try {
-      final page = await read(null);
+      var page = await read(null);
       if (_disposed || generation != _generation) return true;
-      items.clear();
-      for (final event in page.events) {
-        _apply(event['type'], event['payload'], live: false);
-      }
-      final passed = _pageStart;
-      _whole = !page.hasMore && passed > 0;
+      final parsed = _parsed(page), rows = parsed.items;
+      final passed = parsed._pageStart;
+      final whole = !page.hasMore && passed > 0;
       for (var i = 1; i <= passed; i++) {
-        items[i]._passed = true;
+        rows[i]._passed = true;
       }
-      _keepRows(before);
+      var places = _placesOf(rows, before, since);
+      var joins = again ? _joinsAt(places, since) : null;
+      for (
+        var pages = 1;
+        back &&
+            joins == null &&
+            page.hasMore &&
+            page.oldestCursor != null &&
+            pages < maxFilled;
+        pages++
+      ) {
+        page = await read(page.oldestCursor);
+        if (_disposed || generation != _generation) return true;
+        rows.insertAll(0, _parsedOlder(page));
+        places = _placesOf(rows, before, since);
+        joins = _joinsAt(places, since);
+      }
+      // The rows from before the hole are further back still: the same words here are others.
+      if (back && joins == null && page.hasMore) {
+        places = _placesOf(rows, before, since, reached: false);
+      }
+      items.clear();
+      for (final (i, row) in rows.indexed) {
+        final place = places[i];
+        items.add(place == null ? row : (before[place].._takeOver(row)));
+      }
       for (final row in before) {
         row._heard = told.contains(row);
       }
       _started = started;
+      _whole = whole;
+      _caught = fell;
+      _hole = null;
       // Those the page ends on may still be running. Of any other it has the end, or there is none.
       final owed = _running.where((tool) => !tool.toolDone).toSet();
       // Its turn's end was heard live only: the page does not say it.
       if (over && identical(items.lastOrNull, newest)) _endTools();
-      final joins = again ? _joinsAt(before) : 0;
-      if (joins > 0) {
+      if (joins != null && joins > 0) {
         items.insertAll(0, before.take(joins));
       } else {
         hasMore = page.hasMore;
@@ -359,11 +409,13 @@ class ChatConversation extends ChangeNotifier {
       load = ChatLoad.loaded;
       final held = _held ?? const [];
       _held = null;
-      final rows = items.length, running = _running.toList();
+      final count = items.length, running = _running.toList();
       for (final (type, payload) in held) {
-        if (!_alreadyAtTail(type, payload)) {
+        if (type == _lineLost) {
+          _hole ??= (after: items.lastOrNull);
+        } else if (!_alreadyAtTail(type, payload)) {
           _apply(type, payload, live: true);
-        } else if (type == 'tool_start' && items.length == rows) {
+        } else if (type == 'tool_start' && items.length == count) {
           // The end of the turn before it, held too, was not of the tools the page ends on.
           for (final tool in running) {
             tool.toolOver = false;
@@ -386,12 +438,47 @@ class ChatConversation extends ChangeNotifier {
     return !failed;
   }
 
-  /// Puts each of [before] that was read again back in its place, so that the chat knows the row somebody is reading.
+  /// The chat [page] is by itself.
+  ChatConversation _parsed(ChatHistoryPage page) {
+    final chat = ChatConversation(read: read, streamsText: streamsText);
+    for (final event in page.events) {
+      chat._apply(event['type'], event['payload'], live: false);
+    }
+    return chat..dispose();
+  }
+
+  /// The rows of [page], which others go on after.
+  List<ChatItem> _parsedOlder(ChatHistoryPage page) =>
+      (_parsed(page).._endTools()).items;
+
+  /// Where each of [rows], as just read, stands in [before], null for one that is new: it stays the row it was, so that
+  /// the chat knows the row somebody is reading. Those of [before] from [since] on came live after a hole, and are looked
+  /// for after the rows from before it alone: in the same words they are others. Unless [reached], none from before it is
+  /// among [rows].
+  List<int?> _placesOf(
+    List<ChatItem> rows,
+    List<ChatItem> before,
+    int since, {
+    bool reached = true,
+  }) {
+    final places = _sameRows(
+      reached ? before.sublist(0, since) : const [],
+      rows,
+    );
+    final from = places.lastIndexWhere((place) => place != null) + 1;
+    final later = _sameRows(before.sublist(since), rows.sublist(from));
+    for (final (i, place) in later.indexed) {
+      if (place != null) places[from + i] = since + place;
+    }
+    return places;
+  }
+
+  /// Which of [before] each of [rows] is.
   ///
   /// Words said once in both say which row they are, and of a tool its id and name: heard live, its words come cut.
   /// Those said more than once ("go on") go by the row beside them. The rows kept stay in their order: words said again
   /// after them are a new message.
-  void _keepRows(List<ChatItem> before) {
+  static List<int?> _sameRows(List<ChatItem> before, List<ChatItem> rows) {
     (ChatRole, String?, String?) said(ChatItem row) =>
         (row.role, row.toolId, row.toolId == null ? row.text : row.tool);
     Map<(ChatRole, String?, String?), int> once(List<ChatItem> rows) {
@@ -402,43 +489,36 @@ class ChatConversation extends ChangeNotifier {
       return places;
     }
 
-    final onceBefore = once(before), onceNow = once(items);
-    final places = List<int?>.filled(items.length, null);
+    final onceBefore = once(before), onceNow = once(rows);
+    final places = List<int?>.filled(rows.length, null);
     final taken = <int>{};
     void keep(int i, int place) {
       if (places[i] != null || place < 0 || place >= before.length) return;
-      if (said(before[place]) == said(items[i]) && taken.add(place)) {
+      if (said(before[place]) == said(rows[i]) && taken.add(place)) {
         places[i] = place;
       }
     }
 
     var last = -1;
-    for (final (i, row) in items.indexed) {
+    for (final (i, row) in rows.indexed) {
       if (i > 0 && places[i - 1] != null) keep(i, places[i - 1]! + 1);
       final place = onceBefore[said(row)] ?? -1;
       if (place > last && onceNow[said(row)] == i) keep(i, place);
       last = places[i] ?? last;
     }
-    for (var i = items.length - 2; i >= 0; i--) {
+    for (var i = rows.length - 2; i >= 0; i--) {
       if (places[i + 1] != null) keep(i, places[i + 1]! - 1);
     }
-    for (final (i, place) in places.indexed) {
-      if (place == null) continue;
-      items[i] = before[place].._takeOver(items[i]);
-    }
+    return places;
   }
 
-  /// How many rows of [before] stand over the page just read, whose rows went through [_keepRows]: 0 when it does not
-  /// join onto them. Its first two rows have to follow each other there: one alone may be the same words said anew,
-  /// after messages this chat did not hear.
-  int _joinsAt(List<ChatItem> before) {
-    if (items.length < 2) return 0;
-    final at = before.indexWhere((row) => identical(row, items.first));
-    return at >= 0 &&
-            at + 1 < before.length &&
-            identical(before[at + 1], items[1])
-        ? at
-        : 0;
+  /// How many rows the chat had stand over those read, by the [places] these have there; null when they do not join onto
+  /// them. The first two read have to follow each other there, before [end]: one alone may be the same words said anew,
+  /// after messages this chat did not hear, and joined after a hole they would hide it.
+  static int? _joinsAt(List<int?> places, int end) {
+    if (places.length < 2) return null;
+    final at = places.first;
+    return at != null && places[1] == at + 1 && at + 1 < end ? at : null;
   }
 
   /// Not while the newest page is read again ([_held]), or is about to be ([_again]): it brings a cursor of its own.
@@ -456,7 +536,8 @@ class ChatConversation extends ChangeNotifier {
     return _readsOlder ? _reads = _readBefore(_oldestCursor!) : Future.value();
   }
 
-  /// The most pages read since somebody scrolled for one ([fill]): each costs the computer and the line something.
+  /// The most pages read since somebody scrolled for one ([fill]), and at once over a hole ([readNewest]): each costs the
+  /// computer and the line something.
   static const maxFilled = 5;
   int _filled = 0;
 
@@ -483,14 +564,7 @@ class ChatConversation extends ChangeNotifier {
     try {
       final page = await read(cursor);
       if (_disposed || generation != _generation) return;
-      final older = ChatConversation(read: read, streamsText: streamsText);
-      for (final event in page.events) {
-        older._apply(event['type'], event['payload'], live: false);
-      }
-      // What is held goes on after it.
-      older._endTools();
-      items.insertAll(0, older.items);
-      older.dispose();
+      items.insertAll(0, _parsedOlder(page));
       hasMore = page.hasMore;
       _oldestCursor = page.oldestCursor;
     } catch (_) {
@@ -592,11 +666,20 @@ class ChatConversation extends ChangeNotifier {
     _changed();
   }
 
-  /// The conversation was out of hearing: the turn under way may have ended, and another begun, unheard.
+  /// The conversation was out of hearing, its line lost or a new one there: the turn under way may have ended, and another
+  /// begun, unheard, and what was said meanwhile is never sent. Told more than once of one line, it is one hole.
   void outOfHearing() {
     _heardWorking = false;
     workingSince = null;
+    _hole ??= (after: items.lastOrNull);
+    // The page being read may still land, from before this.
+    _held?.add((_lineLost, const {}));
+    _fell++;
+    _changed();
   }
+
+  /// Among the events of [_held], where the line was lost.
+  static const _lineLost = 'line_lost';
 
   /// The events that say the tools before them are over. Their `tool_end` may never come: the machine sends none while
   /// no terminal app is open (`TUI_ONLY_EVENTS`, cli/src/gateway/gateway.ts).
@@ -640,6 +723,7 @@ class ChatConversation extends ChangeNotifier {
         final last = items.isEmpty ? null : items.last;
         if (streamsText &&
             last != null &&
+            !identical(last, _hole?.after) &&
             last.role == ChatRole.assistant &&
             last.commentary == commentary) {
           last.text += content;
@@ -751,9 +835,12 @@ class ChatConversation extends ChangeNotifier {
 
   List<ChatRow> _drawn() {
     // An answer may begin with line breaks alone: until it has a word there is nothing to see, and it ends no run.
+    final end = _beforeHole;
     final items = [
-      for (final item in this.items)
-        if (item.role == ChatRole.tool || item.text.contains(_word)) item,
+      for (final (i, item) in this.items.indexed)
+        if ((i < end || item.role == ChatRole.user) &&
+            (item.role == ChatRole.tool || item.text.contains(_word)))
+          item,
     ];
     final rows = <ChatRow>[], taken = <ChatRun>{};
     for (var at = 0; at < items.length;) {

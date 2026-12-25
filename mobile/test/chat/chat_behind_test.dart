@@ -119,7 +119,7 @@ void main() {
         for (var i = 0; i < 4; i++) 'a$i',
         for (var i = 0; i < 12; i++) 'b$i',
       ]);
-      expect(talk.reads, [null, null, '12', '7', '2']);
+      expect(talk.reads, [null, null, '12', '7']);
       expect(talk.chat.owesRead, isFalse);
     });
 
@@ -233,7 +233,7 @@ void main() {
       talk.misses(_many(3, 'b'));
       talk.hears(_many(7, 'c'));
       await talk.readsOwed();
-      expect(talk.reads, [null, null, '10', '5', '0']);
+      expect(talk.reads, [null, null, '10', '5']);
       expect(talk.held, [
         for (var i = 0; i < 5; i++) 'a$i',
         for (var i = 0; i < 3; i++) 'b$i',
