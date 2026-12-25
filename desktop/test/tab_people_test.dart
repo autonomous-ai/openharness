@@ -337,11 +337,18 @@ void main() {
           matching: find.textContaining(RegExp(' · $word\$')),
         );
         Future<void> turn(String type, {bool error = false}) async {
-          for (final (machine, agent) in [('m', 'a0'), ('m2', 'b0')]) {
+          for (final (machine, agent) in [
+            ('m', 'a0'),
+            ('m2', 'b0'),
+            if (shared) ('ma', 'a1'),
+          ]) {
             await app.handleEventForTest(machine, {
               'type': type,
               'agentId': agent,
-              'payload': {if (error) 'error': true},
+              // A failure's end is aborted too, as its computer sends it.
+              'payload': {
+                if (error) ...{'aborted': true, 'error': true},
+              },
             });
           }
           await tester.pump();
@@ -351,12 +358,15 @@ void main() {
         await turn('turn_ended', error: true);
         expect(says('m/a0', 'failed'), findsOneWidget);
         expect(says('m2/b0', 'failed'), findsOneWidget);
+        // Another account's agent in the same shared tab.
+        if (shared) expect(says('ma/a1', 'failed'), findsOneWidget);
         await turn('turn_started');
         expect(says('m/a0', 'working'), findsOneWidget);
         expect(says('m2/b0', 'working'), findsOneWidget);
         await turn('turn_ended');
         expect(says('m/a0', 'failed'), findsNothing);
         expect(says('m2/b0', 'failed'), findsNothing);
+        expect(says('ma/a1', 'failed'), findsNothing);
         await tester.pumpWidget(const SizedBox());
         // The turns' previews are told 80 ms later.
         await tester.pump(const Duration(milliseconds: 100));
