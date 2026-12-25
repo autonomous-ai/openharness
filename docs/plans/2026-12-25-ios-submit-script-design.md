@@ -108,3 +108,26 @@ A dry run is proven to make GETs only: a case counts the stand-in's requests by 
   copy of the notes is saved. The demo name and password are only read, on the version record: not set there, the run
   says so and stops before writing the notes (leader point 1).
 - **The dry run** prints each text it would put in beside the one that stands; for the notes only their length.
+
+## Settled after the second builder's review (2026-12-25)
+
+- **Texts**: an empty file is refused (it never wipes a text), and so are a file over Apple's limit (description and
+  What's New 4,000 characters, promotional text 170, keywords 100 bytes, notes 4,000 bytes), one that is not UTF-8 and
+  a name the script doesn't know; all before the store is asked, in a dry run too. A byte order mark is dropped and
+  CRLF goes as LF. What's New left empty on a version after the first stops the last line.
+- **Arguments**: an extra or unknown one is refused by its place, never quoting it.
+- **Pictures** go in natural order (2 before 10), and every run names each set's files in that order.
+- **The dry run saves the store's state too**, a copy on this computer only, so fetching the live pictures is proven
+  before the run that writes; the saved state names the record, its locale and build. The notes stay unsaved: the run
+  says so, and RELEASE.md says to copy them on the website first.
+- **Build**: one that has expired or is for internal testing only is refused; whether it carries the export answer is
+  said.
+- **A dry run reads on** past what would stop the run (the record's demo sign-in, another language, an empty What's
+  New), saying `would stop`, and exits 1 at its end. Its store client refuses any write.
+- **Reads** that get no answer, 429 or a server error are tried three times in all; writes never.
+- **Before the last line** a run that wrote reads everything again (release choice, build, languages, texts, each
+  set's pictures in order and finished, notes) and stops on a difference.
+- **Submission**: any state past the draft counts as submitted, named; a stop after the submission was sent says it
+  may have been submitted.
+- **Pictures a stopped run left unfinished** go first, beside a finished one, and are not counted toward the ten.
+- **Another language** on the record stops the run before its texts.
