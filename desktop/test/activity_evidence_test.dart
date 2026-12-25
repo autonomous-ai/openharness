@@ -253,6 +253,41 @@ void main() {
     await reading;
     expect(harnessActivity(app, 'm', 'a0'), HarnessActivity.failed);
   });
+
+  // Another agent's turn while the list is asked says nothing of this one's.
+  test('the list\'s word on one agent stands over another\'s turn while it '
+      'was asked (#6170)', () async {
+    final machine = _ListingMachine();
+    final app = createApp(connectionForTest: (_) => machine, connected: true);
+    addTearDown(app.dispose);
+    final other = <String, Object>{
+      ...row,
+      'id': 'a1',
+      'sessionId': 's1',
+      'name': 'other',
+    };
+    await sync(app);
+    await app.handleMachineEventForTest('m', {
+      'type': 'agent_synced',
+      'payload': {'agent': other},
+    });
+    machine.rows = [
+      {...row, 'lastTurn': 'failed'},
+      other,
+    ];
+    final answer = Completer<void>();
+    machine.held = answer.future;
+    final reading = app.syncAgentsIfChangedForTest('m');
+    for (final type in ['turn_started', 'turn_ended']) {
+      await app.handleMachineEventForTest('m', {
+        'type': type,
+        'payload': {'agentId': 'a1', 'sessionId': 's1'},
+      });
+    }
+    answer.complete();
+    await reading;
+    expect(harnessActivity(app, 'm', 'a0'), HarnessActivity.failed);
+  });
 }
 
 /// The computer as it answers its list: [rows], once [held] is done.
