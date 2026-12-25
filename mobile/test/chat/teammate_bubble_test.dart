@@ -360,7 +360,7 @@ void main() {
     expect(find.text('Builder03'), findsOneWidget);
   });
 
-  // Leader01, from the simulator's measure: over a slow line the row stood on the right, head and all, for a round
+  // From the simulator's measure: over a slow line the row stood on the right, head and all, for a round
   // trip, then moved. No row changes side as a chat opens or as a message comes in, and no row moves.
   group('over a slow line', () {
     /// The bubble that holds [text], with its head or without it.

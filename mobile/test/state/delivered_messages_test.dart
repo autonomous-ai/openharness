@@ -139,7 +139,7 @@ void main() {
     expect(conn.payloadsOf('agent_messages'), hasLength(2));
   });
 
-  // Leader01: a computer that can't say, or doesn't in time, is kept so for as long as its line stays up, so that
+  // A computer that can't say, or doesn't in time, is kept so for as long as its line stays up, so that
   // its rows stand as the person's from their first frame, and none of them moves.
   test('one that can\'t say, or doesn\'t in time, is asked nothing more on that line; a new line asks again', () async {
     final app = await rig();

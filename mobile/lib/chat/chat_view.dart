@@ -408,7 +408,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                             under: under,
                             onFold: () => fold(row),
                           ),
-                        // Where it will stay once its computer has said, its name not yet in sight (Leader01).
+                        // Where it will stay once its computer has said, its name not yet in sight.
                         ChatItem(
                           role: ChatRole.user,
                           awaitsWhose: true,
