@@ -145,6 +145,7 @@ const owner = { pid: 7, engine: 'claude' } as SessionOwner
 
 function setup(over: Partial<CreateAgentDeps> = {}) {
   const deps: CreateAgentDeps = {
+    receipts: { runFirst: (_kind, _prompt, launch) => launch('private-0123456789abcdef') },
     createBackend: { releaseHold: vi.fn(async () => {}), capabilities } as unknown as CreateAgentDeps['createBackend'],
     registry: { setLaunch: vi.fn(() => ({ ...pending, launch: { state: 'ready' } })) } as unknown as CreateAgentDeps['registry'],
     externalResume: vi.fn<CreateAgentDeps['externalResume']>(async () => ({ ok: true, session: pending })),
@@ -165,7 +166,8 @@ function setup(over: Partial<CreateAgentDeps> = {}) {
     syncProfileHome: vi.fn(async () => []),
     ...over,
   }
-  return { deps, create: createAgentCreator(deps) }
+  const runFirst = vi.spyOn(deps.receipts, 'runFirst')
+  return { deps, runFirst, create: createAgentCreator(deps) }
 }
 
 const installed = (over: Record<string, unknown> = {}) => ({ id: 'autonomous/blender', manifest: { name: 'Blender', kind: 'agent' }, ...over })
@@ -535,6 +537,7 @@ describe('creating an agent', () => {
     const input = request({ resumeSessionId: 'conversation' })
     expect(await test.create(input)).toEqual({ ok: true, session: pending })
     expect(externalResume).toHaveBeenCalledWith(input)
+    expect(test.runFirst).not.toHaveBeenCalled()
     expect(createAndRegisterPane).not.toHaveBeenCalled()
     expect(test.deps.prepareApiTools).not.toHaveBeenCalled()
   })
@@ -707,20 +710,33 @@ describe('creating an agent', () => {
 
     // The id a held first launch is rebuilt from (registry.ts `creationId`): the caller's intent names it, never the authority.
     it('records the creation intent\'s id on the row it registers, as the caller names it', async () => {
-      const prepared = await setup().create.prepare(request(),
+      const { create, runFirst } = setup()
+      const prepared = await create.prepare(request(),
         { id: 'harness-claude-fixture', label: 'harness-claude-fixture', current: () => true, hold: () => {} },
         { local: true, creationId: 'intent-0123456789abcdef' })
       expect(prepared.ok && await prepared.dispatch()).toMatchObject({ ok: true })
+      expect(runFirst).not.toHaveBeenCalled()
       expect(vi.mocked(createAndRegisterPane).mock.calls[0][0].creationId).toBe('intent-0123456789abcdef')
     })
 
-    it('records none for a create made without an intent, whatever its authority is called', async () => {
-      const run = setup()
-      expect(await run.create(request())).toMatchObject({ ok: true })
-      const prepared = await run.create.prepare(request(),
+    it('a bare launch names its recovery receipt before preparation', async () => {
+      const { create, runFirst, deps } = setup()
+      expect(await create(request({ prompt: 'print "$HOME"' }))).toEqual({ ok: true, session: pending })
+      expect(runFirst).toHaveBeenCalledTimes(1)
+      expect(runFirst).toHaveBeenCalledWith('create', 'print "$HOME"', expect.any(Function))
+      expect(runFirst).toHaveBeenCalledBefore(vi.mocked(deps.prepareApiTools))
+      const [pane] = vi.mocked(createAndRegisterPane).mock.calls[0]
+      expect(pane.creationId).toBe('private-0123456789abcdef')
+      expect(pane.sessionLabel).not.toBe(pane.creationId)
+    })
+
+    it('does not take the authority label as a receipt when preparing without an intent', async () => {
+      const { create, runFirst } = setup()
+      const prepared = await create.prepare(request(),
         { id: 'intent-0123456789abcdef', label: 'harness-claude-fixture', current: () => true, hold: () => {} }, { local: true })
       expect(prepared.ok && await prepared.dispatch()).toMatchObject({ ok: true })
-      for (const [pane] of vi.mocked(createAndRegisterPane).mock.calls) expect(pane).not.toHaveProperty('creationId')
+      expect(runFirst).not.toHaveBeenCalled()
+      expect(vi.mocked(createAndRegisterPane).mock.calls[0][0]).not.toHaveProperty('creationId')
     })
 
     // Its request claimed, a create is dispatched once: one refused there for its files stayed unconfirmed and never
@@ -825,8 +841,9 @@ describe('creating an agent', () => {
 
     it('opens a terminal ready at once, with nothing to watch', async () => {
       vi.mocked(createAndRegisterPane).mockResolvedValueOnce({ ok: true, spawned: { runtime: { paneId: '%2' } }, pending: { ...pending, engine: 'terminal' } } as never)
-      const { deps, create } = setup()
+      const { deps, create, runFirst } = setup()
       expect(await create(request({ engine: 'terminal' }))).toMatchObject({ ok: true, session: { launch: { state: 'ready' } } })
+      expect(runFirst).not.toHaveBeenCalled()
       expect(deps.createBackend!.releaseHold).toHaveBeenCalledWith({ paneId: '%2' })
       expect(deps.watchNewPane).not.toHaveBeenCalled()
       vi.mocked(createAndRegisterPane).mockResolvedValueOnce({ ok: true, spawned: { runtime: { paneId: '%3' } }, pending: { ...pending, engine: 'terminal' } } as never)

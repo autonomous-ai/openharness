@@ -619,6 +619,112 @@ describe('the first task of the receipt that made a launch', () => {
     return { start, effect, finish: (outcome: AgentCreationOutcome) => finish(outcome) }
   }
 
+  it.each(['create', 'fork'] as const)('a private first launch records one attempt for %s', async kind => {
+    const { directory, receipts } = fixture()
+    const other = kind === 'create' ? 'fork' : 'create'
+    const ids = new Set<string>()
+    for (const prompt of ['keep "$HOME" literal', null]) {
+      const answer = { ok: true as const, session: { agentId: 'agent-a' }, level: 'native' as const }
+      const launch = vi.fn(async (creationId?: string) => {
+        expect(creationId).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)
+        ids.add(creationId!)
+        expect(saved(directory, creationId)).toMatchObject({ version: 1, computer: kind, outcome: { state: 'pending' } })
+        const reopened = new AgentCreationReceipts(directory)
+        expect(reopened.status(creationId!)).toEqual({ state: 'unconfirmed' })
+        expect(reopened.firstLaunchTask(creationId!, 'agent-a', kind)).toEqual({ task: prompt })
+        for await (const item of reopened.pendingIntents()) expect(item).toBeNull()
+        return answer
+      })
+      expect(await receipts.runFirst(kind, prompt, launch)).toBe(answer)
+      expect(launch).toHaveBeenCalledOnce()
+      const creationId = launch.mock.calls[0][0]!
+      expect(saved(directory, creationId)).toMatchObject({ computer: kind, outcome: { ...createdFor('agent-a'), level: 'native' } })
+      const reopened = new AgentCreationReceipts(directory)
+      expect(reopened.firstLaunchTask(creationId, 'agent-a', kind)).toEqual({ task: prompt })
+      expect(reopened.firstLaunchTask(creationId, 'agent-a', other)).toBeNull()
+      expect(reopened.firstLaunchTask(creationId, 'agent-b', kind)).toBeNull()
+      expect(reopened.firstLaunchTask(id, 'agent-a', kind)).toBeNull()
+      writeFileSync(join(directory, `${creationId}.json`), '{partial')
+      expect(reopened.firstLaunchTask(creationId, 'agent-a', kind)).toBeNull()
+    }
+    expect(ids.size).toBe(2)
+  })
+
+  it.each(['storage failure', 'oversized receipt'])('a private reservation fails open only before dispatch: %s', async cause => {
+    const { directory, receipts } = fixture()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    // The text alone fits, but its UTF-8 bytes plus the reservation exceed the reader's limit.
+    const prompt = cause === 'oversized receipt' ? '界'.repeat(87_381) : 'private task'
+    if (cause === 'storage failure') writeFileSync(directory, 'blocked', { mode: 0o600 })
+    const answer = { ok: true as const, session: { agentId: 'agent-a' } }
+    const launch = vi.fn(async (_creationId?: string) => answer)
+    expect(await receipts.runFirst('create', prompt, launch)).toBe(answer)
+    expect(launch).toHaveBeenCalledOnce()
+    expect(launch.mock.calls[0][0]).toBeUndefined()
+    expect(warn.mock.calls).toEqual([['[agent] create first launch · CREATION_STORAGE_FAILED']])
+    if (cause === 'oversized receipt' && fs.existsSync(directory)) expect(fs.readdirSync(directory)).toEqual([])
+  })
+
+  it.each(['write failure', 'oversized outcome'])('keeps a private task after dispatch despite %s', async cause => {
+    const { directory, receipts } = fixture()
+    // The reservation fits, but replacing pending with the agent ID takes the saved outcome over the limit.
+    const prompt = cause === 'oversized outcome' ? '界'.repeat(87_325) : 'fix it'
+    const answer = { ok: true as const, session: { agentId: 'agent-a' } }
+    const launch = vi.fn(async (_creationId?: string) => {
+      if (cause === 'write failure') vi.mocked(fs.renameSync).mockImplementationOnce(() => { throw new Error('disk disconnected') })
+      return answer
+    })
+    expect(await receipts.runFirst('create', prompt, launch)).toBe(answer)
+    expect(launch).toHaveBeenCalledOnce()
+    const creationId = launch.mock.calls[0][0]!
+    expect(receipts.status(creationId)).toEqual(createdFor('agent-a'))
+    expect(receipts.firstLaunchTask(creationId, 'agent-a', 'create')).toEqual({ task: prompt })
+    expect(receipts.firstLaunchTask(creationId, 'agent-a', 'fork')).toBeNull()
+    const reopened = new AgentCreationReceipts(directory)
+    expect(reopened.status(creationId)).toEqual({ state: 'unconfirmed' })
+    expect(reopened.firstLaunchTask(creationId, 'agent-a', 'create')).toEqual({ task: prompt })
+  })
+
+  it.each([{ computer: 'resume' }, { computer: 'fork', guest: 'guest-a' }])('rejects conflicting private launch evidence %j', fields => {
+    const { directory, receipts } = fixture()
+    mkdirSync(directory, { mode: 0o700 })
+    writeFileSync(join(directory, `${id}.json`), JSON.stringify({
+      version: 1, fingerprint, ...fields, firstTask: 'fix it', outcome: createdFor('agent-a'),
+    }), { mode: 0o600 })
+    expect(receipts.firstLaunchTask(id, 'agent-a', 'fork')).toBeNull()
+  })
+
+  it('returns the exact private launch refusal and records the failure', async () => {
+    const { directory, receipts } = fixture()
+    const refusal = { ok: false as const, error: 'SOURCE_NOT_FOUND', detail: 'Source closed' }
+    const launch = vi.fn(async (_creationId?: string) => refusal)
+    expect(await receipts.runFirst('fork', 'fix it', launch)).toBe(refusal)
+    expect(launch).toHaveBeenCalledOnce()
+    const creationId = launch.mock.calls[0][0]!
+    const reopened = new AgentCreationReceipts(directory)
+    expect(reopened.status(creationId)).toEqual({ state: 'failed', error: refusal.error, detail: refusal.detail })
+    expect(reopened.firstLaunchTask(creationId, 'agent-a', 'fork')).toBeNull()
+  })
+
+  it('returns a private launch refusal without detail and records only its error', async () => {
+    const { directory, receipts } = fixture()
+    const refusal = { ok: false as const, error: 'SOURCE_NOT_FOUND' }
+    const launch = vi.fn(async (_creationId?: string) => refusal)
+    expect(await receipts.runFirst('fork', 'fix it', launch)).toBe(refusal)
+    const creationId = launch.mock.calls[0][0]!
+    const reopened = new AgentCreationReceipts(directory)
+    expect(reopened.status(creationId)).toStrictEqual({ state: 'failed', error: 'SOURCE_NOT_FOUND' })
+  })
+
+  it('propagates a thrown private launch error without starting again', async () => {
+    const { directory, receipts } = fixture()
+    const error = new Error('connection lost after spawn')
+    const launch = vi.fn(async (_creationId?: string) => { throw error })
+    await expect(receipts.runFirst('create', null, launch)).rejects.toBe(error)
+    expect(launch).toHaveBeenCalledOnce()
+    expect(new AgentCreationReceipts(directory).status(launch.mock.calls[0][0]!)).toEqual({ state: 'unconfirmed' })
+  })
+
   it('keeps a fork\'s first task with its reservation and its outcome, under the same fingerprint', async () => {
     const { directory, receipts } = fixture()
     const fork = running()
@@ -830,5 +936,113 @@ describe('a receipt whose temporary Windows still holds', () => {
     vi.mocked(fs.renameSync).mockImplementationOnce(() => { throw refused() })
     await expect(receipts.scrubCreated('fixture-agent')).rejects.toMatchObject({ code: 'CREATION_STORAGE_FAILED', detail: expect.stringContaining(directory) })
     expect(temporaries(directory)).toHaveLength(1)
+  })
+})
+
+describe('sweep of private first launches', () => {
+  const now = 1_800_000_000
+  const day = 86_400
+  const task = 'keep "$HOME" literal'
+
+  function store() {
+    const { directory, receipts } = fixture()
+    mkdirSync(directory, { mode: 0o700 })
+    vi.spyOn(Date, 'now').mockReturnValue(now * 1000)
+    const file = (name: string) => join(directory, `${name}.json`)
+    const age = (name: string, seconds: number) => fs.utimesSync(file(name), now - seconds, now - seconds)
+    const save = (name: string, computer: 'create' | 'fork', outcome: AgentCreationOutcome | { state: 'pending' }, seconds = day + 1) => {
+      writeFileSync(file(name), JSON.stringify({ version: 1, fingerprint, computer, firstTask: task, outcome }), { mode: 0o600 })
+      age(name, seconds)
+    }
+    const snapshot = () => fs.readdirSync(directory).sort().map(name => [name, readFileSync(join(directory, name))] as const)
+    return { directory, receipts, age, save, snapshot }
+  }
+
+  async function scan(receipts: AgentCreationReceipts) {
+    // A private reservation must never give startup an intent to dispatch.
+    for await (const entry of receipts.pendingIntents()) expect(entry).toBeNull()
+  }
+
+  it('keeps the last day of launches, including the exact boundary', async () => {
+    const { directory, save, snapshot } = store()
+    const outcome = { state: 'created' as const, agentId: 'agent-a' }
+    save(`${id}-fresh`, 'create', outcome, 0)
+    save(`${id}-boundary`, 'fork', outcome, day)
+    const before = snapshot()
+    save(`${id}-expired`, 'create', outcome, day + 1)
+    const restarted = new AgentCreationReceipts(directory, () => [{}])
+    await scan(restarted)
+    expect(restarted.status(`${id}-expired`)).toEqual({ state: 'missing' })
+    expect(snapshot()).toEqual(before)
+  })
+
+  it('keeps old private receipts when the registry is empty', async () => {
+    const { directory, save, snapshot } = store()
+    save(id, 'create', { state: 'pending' }, 7 * day)
+    const before = snapshot()
+    await scan(new AgentCreationReceipts(directory, () => []))
+    expect(snapshot()).toEqual(before)
+  })
+
+  it('recovers the held task a week later and keeps the failed row until it closes', async () => {
+    const { directory, save, snapshot } = store()
+    const failed = `${id}-failed`
+    save(id, 'fork', { state: 'created', agentId: 'held' }, 7 * day)
+    save(failed, 'create', { state: 'created', agentId: 'failed' }, 7 * day)
+    const rows = [{ creationId: id }, { creationId: failed }]
+    const restarted = new AgentCreationReceipts(directory, () => rows)
+    const before = snapshot()
+    await scan(restarted)
+    expect(snapshot()).toEqual(before)
+    expect(restarted.firstLaunchTask(id, 'held', 'fork')).toEqual({ task })
+    expect(restarted.status(failed)).toEqual({ state: 'created', agentId: 'failed' })
+    rows.pop()
+    await scan(restarted)
+    expect(restarted.status(failed)).toEqual({ state: 'missing' })
+    expect(restarted.firstLaunchTask(id, 'held', 'fork')).toEqual({ task })
+  })
+
+  it('continues to the next expired receipt when a file disappears during the scan', async () => {
+    const { directory, save } = store()
+    for (const suffix of ['a', 'b', 'c']) save(`${id}-${suffix}`, 'fork', { state: 'pending' })
+    const cursor = new AgentCreationReceipts(directory, () => [{}]).pendingIntents()
+    expect(await cursor.next()).toEqual({ done: false, value: null })
+    // The directory batch already includes both remaining entries, in either order.
+    fs.unlinkSync(join(directory, fs.readdirSync(directory)[0]))
+    for await (const entry of cursor) expect(entry).toBeNull()
+    expect(fs.readdirSync(directory)).toEqual([])
+  })
+
+  it.each([1, 1000])('restores the original files after %i confirmed launches, a closed failure, a deletion and an orphan', async count => {
+    const { directory, receipts, save, age, snapshot } = store()
+    const caller = { state: 'created' as const, agentId: 'caller' }
+    await receipts.run(id, fingerprint, async () => caller, undefined, task)
+    age(id, 30 * day)
+    const original = snapshot()
+    const began = performance.now()
+    for (let n = 0; n < count; n++) {
+      save(`${id}-${n}`, n % 2 ? 'fork' : 'create', { state: 'created', agentId: `agent-${n}` })
+    }
+    save(`${id}-closed`, 'create', { state: 'failed', error: 'ENGINE_DID_NOT_START' })
+    save(`${id}-deleted`, 'fork', { state: 'created', agentId: 'deleted' })
+    expect(await receipts.scrubCreated('deleted')).toBe(1)
+    age(`${id}-deleted`, day + 1)
+    save(`${id}-orphan`, 'create', { state: 'pending' })
+    const setupMs = performance.now() - began
+    const before = snapshot()
+    expect(before).toHaveLength(count + 4)
+    const restarted = new AgentCreationReceipts(directory, () => [{}])
+    const startScan = performance.now()
+    await scan(restarted)
+    const scanMs = performance.now() - startScan
+    const after = snapshot()
+    const bytes = (files: typeof before) => files.reduce((sum, [, data]) => sum + data.length, 0)
+    const retry = vi.fn()
+    expect(await restarted.run(id, fingerprint, retry)).toEqual(caller)
+    expect(retry).not.toHaveBeenCalled()
+    const measurement = `setup ${setupMs.toFixed(2)} ms, scan ${scanMs.toFixed(2)} ms, ` +
+      `${before.length} files (${bytes(before)} bytes) to ${after.length} files (${bytes(after)} bytes)`
+    expect(after.length, measurement).toBe(original.length)
+    expect(after).toEqual(original)
   })
 })

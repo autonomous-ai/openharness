@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, expect, it, onTestFailed } from 'vitest
 import { readLeanBundle } from '../src/harnessd/leanBundle.js'
 import { LocalClient, payloadOf } from './harness/client.js'
 import { assertHooksContained, CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
+import { FakeDial } from './harness/fakeDial.js'
 import { buildWithLean } from './harness/release.js'
 import { shellSingleQuote } from '../src/lib/shellQuote.js'
 
@@ -175,8 +176,10 @@ it('retains and cancels native-held requests across a core crash, then recovers 
 
 /** A Codex whose new pane's rc file changes its config once, after preparation, so the real final guard holds the
  *  launch; every dispatch's argv is recorded. A fork's source conversation is up first. */
-const postRcHeld = async (operation: 'create' | 'fork') => {
-  const d = daemon = await IsolatedDaemon.create({ scriptPath: bundle, env: { SHELL: '/bin/bash' } })
+const postRcHeld = async (operation: 'create' | 'fork', dial?: FakeDial) => {
+  const d = daemon = await IsolatedDaemon.create({ scriptPath: bundle, env: {
+    SHELL: '/bin/bash', ...(dial ? { CABLE_DISABLE: 'false', HARNESSD_TEST_DIAL_PORT: dial.path } : {}),
+  } })
   onTestFailed(() => console.log(d.log()))
   const executable = join(d.root, 'bin', 'codex'), calls = join(d.root, 'dispatches')
   const originalWrapper = readFileSync(executable, 'utf8'), line = originalWrapper.indexOf('\n') + 1
@@ -206,6 +209,31 @@ const postRcHeld = async (operation: 'create' | 'fork') => {
   const dispatched = (): string[][] => existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').map(one => JSON.parse(one)) : []
   return { d, c, cwd, source, dispatched }
 }
+
+it('starts a held dial Fork once when the pane changes Codex settings before launch', async () => {
+  const dial = await FakeDial.open()
+  try {
+    const { d, c, source, dispatched } = await postRcHeld('fork', dial)
+    const agentId = source!.id
+    c.send('app_swarms', { active: 't1', swarms: [{ id: 't1', name: 'Tab', agentIds: [agentId], panes: 1 }], tiles: [] })
+    c.send('app_panes', { agentIds: [agentId], foreground: true })
+    await dial.greet()
+    await dial.next(m => m.t === 'agent' && m.id === agentId, 30_000, 'the source on the dial')
+    dial.send({ t: 'agent.fork', agentId })
+    const forked = await c.waitFor(f => f.type === 'dial_forked' && f.payload?.sourceAgentId === agentId, 30_000, 'the window opening the fork')
+    const id = forked.payload!.agentId
+    const child = await until('the fork to start or fail', async () => {
+      const row = (await c.request('agents_list', { includeStopped: true })).agents.find((one: any) => one.id === id)
+      return row?.launch?.state === 'failed' || (row?.launch?.state === 'ready' && row.sessionId) ? row : null
+    }, 60_000)
+    expect(existsSync(join(d.root, 'change-once'))).toBe(false)
+    expect(child.launch).toEqual({ state: 'ready' })
+    expect(dispatched()).toHaveLength(2)
+    expect(dispatched()[1]).toEqual(expect.arrayContaining(['fork', source!.sessionId]))
+  } finally {
+    await dial.close()
+  }
+}, 120_000)
 
 it.each(['create', 'fork'] as const)('recovers a post-rc held %s from its receipt across a core restart, its request delivered once', async operation => {
   const { d, c: first, cwd, source, dispatched } = await postRcHeld(operation)
@@ -242,31 +270,26 @@ it.each(['create', 'fork'] as const)('recovers a post-rc held %s from its receip
   expect(launched.at(-1)!.at(-1)).toBe(prompt)
 }, 120_000)
 
-it('fails a post-rc held create made without a creationId, with words that say what to do', async () => {
+it('recovers a post-rc held bare Codex create and delivers its literal prompt once', async () => {
   const { d, c, cwd, dispatched } = await postRcHeld('create')
-  const response = await c.request('agent_create', { engine: 'codex', cwd, bypassPermission: true, prompt: 'original held prompt' }, 30_000)
-  expect(response.error, JSON.stringify(response)).toBeUndefined()
+  const prompt = 'original "held" prompt $HOME'
+  const response = await c.request('agent_create', { engine: 'codex', cwd, bypassPermission: true, prompt }, 30_000)
+  expect(response, JSON.stringify(response)).toStrictEqual({ requestId: expect.any(String), agent: expect.objectContaining({ id: expect.any(String) }) })
   const id = response.agent.id
-  const row = async () => (await c.request('agents_list', { includeStopped: true })).agents.find((one: any) => one.id === id)
-  const failed = { launch: { state: 'failed', error: 'ENGINE_DID_NOT_START', detail: 'This harness did not start. Close it and open a new one.' } }
-  // The hold's guard fails the create as it is held, so the row never shows held: it goes straight to failed.
-  await until('the guard to fail the post-rc native hold', () => d.log().split('\n').some(line =>
-    line.includes(`[launch] ${id.slice(0, 8)} starting → failed`) && line.includes('ENGINE_DID_NOT_START')), 30_000)
-  const { tmuxPane: pane } = await until('the create to fail with nothing to start again from', async () => {
-    const found = await row()
-    if (found?.launch?.state !== 'failed') throw new Error(`launch ${JSON.stringify(found?.launch ?? null)}`)
-    return found
-  }, 30_000)
-  expect(await row()).toMatchObject(failed)
-  expect(pane).toBeTruthy()
-  expect(dispatched()).toEqual([])
-  // Restart says what the row says, and starts nothing.
-  const { error, detail } = failed.launch
-  expect(await c.request('agent_restart', { agentId: id }, 15_000)).toMatchObject({ error, detail })
-  expect(await row()).toMatchObject(failed)
-  // The held shell stays: a closed pane would turn the tile Unavailable and let discovery remove the row, words and all.
-  expect((await d.tmux.run('list-panes', '-a', '-F', '#{pane_id}')).split('\n')).toContain(pane)
-  expect(dispatched()).toEqual([])
+  expect(response.agent.tmuxPane).toBeTruthy()
+  expect(response.agent).not.toHaveProperty('creationId')
+  const recovered = await until('the bare create to reach ready or fail', async () => {
+    const row = (await c.request('agents_list', { includeStopped: true })).agents.find((one: any) => one.id === id)
+    return row?.launch?.state === 'ready' || row?.launch?.state === 'failed' ? row : undefined
+  }, 60_000)
+  expect(existsSync(join(d.root, 'change-once'))).toBe(false)
+  expect(recovered.launch).toStrictEqual({ state: 'ready' })
+  expect(recovered.tmuxPane).toBe(response.agent.tmuxPane)
+  expect(recovered).not.toHaveProperty('creationId')
+  expect(d.log()).toContain(`[launch] ${id.slice(0, 8)} starting → held`)
+  const launched = dispatched()
+  expect(launched).toHaveLength(1)
+  expect(launched[0].at(-1)).toBe(prompt)
 }, 120_000)
 
 it.each([['missing', 'claude'], ['stalled', 'codex']] as const)(

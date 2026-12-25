@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { opendir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { readPrivateStateFile, secureStateDirectory, syncStateDirectory } from './secureState.js'
@@ -49,7 +49,9 @@ type Receipt = {
   fingerprint: string
   /** The guest a launch was made for. Absent for the owner's, and for every receipt written before guests existed. */
   guest?: string
-  /** A fork's first task, kept so a first launch the guard held is made again with it. Absent with none, and once scrubbed. */
+  /** The owning computer made this receipt for a launch without a caller ID. */
+  computer?: 'create' | 'fork'
+  /** The first task, kept so a launch the guard held is made again with it. Absent with none, and once scrubbed. */
   firstTask?: string
   outcome: AgentCreationOutcome | { state: 'pending' }
 }
@@ -103,8 +105,8 @@ export function creationFingerprint(value: unknown): string {
  *
  * Pending receipts survive crashes. If the daemon stopped between starting a
  * process and saving its result, its outcome is unconfirmed; we never guess
- * that nothing started and run the operation again. Receipts are not evicted by
- * age: even an old retry must not silently become a fresh launch.
+ * that nothing started and run the operation again. Caller receipts survive
+ * retries of any age. Only the computer's own first launches can expire.
  */
 export class AgentCreationReceipts {
   private readonly inFlight = new Map<string, { fingerprint: string; result: Promise<AgentCreationStatus> }>()
@@ -113,7 +115,7 @@ export class AgentCreationReceipts {
   private readonly unsaved = new Map<string, Receipt>()
   private readonly intentResults = new Map<string, IntentResult>()
 
-  constructor(private readonly directory: string) {}
+  constructor(private readonly directory: string, private readonly rows?: () => readonly { creationId?: string }[]) {}
 
   /** An existing ID is consulted before mutable installation checks. A fresh
    * legacy request still gets its original, correctable validation refusal. */
@@ -155,16 +157,18 @@ export class AgentCreationReceipts {
     return receipt?.version === 1 && receipt.guest !== undefined ? receipt.guest : null
   }
 
-  /** The first task of the launch receipt [id] made for [agentId]: a create's `native-create-v1` intent (`input.prompt`)
-   *  or a fork's receipt (`firstTask`), created for [agentId], pending or unconfirmed. `task` null: it had none, or it is
-   *  a fork's receipt that was scrubbed, which keeps no task (reached only by a row that outlives its purge's scrub).
+  /** The first task of the launch receipt [id] made for [agentId]: a create's `native-create-v1` intent (`input.prompt`),
+   *  a fork's receipt or a computer-made receipt (`firstTask`), created for [agentId], pending or unconfirmed.
+   *  `task` null: it had none, or the receipt was scrubbed (reached only by a row that outlives its purge's scrub).
    *  Null when the receipt cannot say: missing, another agent's, cancelled, a scrubbed intent, failed, the other kind, a
    *  model or legacy receipt, or unreadable. */
   firstLaunchTask(id: string, agentId: string, kind: 'create' | 'fork'): { task: string | null } | null {
     try {
-      const receipt = this.read(id), status = this.status(id)
-      if (receipt?.version !== (kind === 'create' ? 2 : 1) || (status.state !== 'pending' && status.state !== 'unconfirmed'
-        && (status.state !== 'created' || status.agentId !== agentId))) return null
+      const receipt = this.read(id)
+      if (!receipt || (receipt.version === 1 ? receipt.computer ?? 'fork' : 'create') !== kind) return null
+      const status = receipt.version === 1 ? receipt.outcome : this.intentStatus(id, receipt)
+      if (status.state !== 'pending' && status.state !== 'unconfirmed'
+        && (status.state !== 'created' || status.agentId !== agentId)) return null
       if (receipt.version === 1) return { task: receipt.firstTask ?? null }
       if ('cancelled' in receipt || receipt.request.kind !== 'native-create-v1') return null
       const { input } = receipt.request
@@ -175,10 +179,36 @@ export class AgentCreationReceipts {
     } catch { return null /* Damaged evidence cannot say what a launch was given. */ }
   }
 
+  /** A bare launch needs its task for a held pane, but never an intent that startup can dispatch. */
+  async runFirst<T extends { ok: true; session: { agentId: string }; level?: 'native' | 'handoff' }
+    | { ok: false; error: string; detail?: string }>(
+    kind: 'create' | 'fork', prompt: string | null, launch: (creationId?: string) => Promise<T>,
+  ): Promise<T> {
+    const id = randomUUID()
+    let dispatched: Promise<T> | undefined
+    try {
+      await this.run(id, creationFingerprint({ computer: kind, prompt }), async () => {
+        // Keep the caller's answer even when run records a thrown launch as unconfirmed.
+        dispatched = Promise.resolve().then(() => launch(id))
+        const result = await dispatched
+        if (!result.ok) return { state: 'failed', error: result.error, ...(result.detail !== undefined ? { detail: result.detail } : {}) }
+        return { state: 'created', agentId: result.session.agentId, ...(result.level ? { level: result.level } : {}) }
+      }, undefined, prompt ?? undefined, kind)
+    } catch {
+      // Only reservation can fail here. After dispatch, run marks thrown launches
+      // unconfirmed and keeps outcomes it cannot write in memory.
+    }
+    if (dispatched) return dispatched
+    console.warn(`[agent] ${kind} first launch · CREATION_STORAGE_FAILED`)
+    return launch()
+  }
+
   /** `guest` marks a launch made for a guest: it is kept on the receipt so that only that guest, and the owner, can
    * ask what became of it. A guest never attaches to a receipt that is not its own, whatever its fingerprint.
-   * `firstTask`: a fork's first task, kept beside its outcome (`firstLaunchTask`); the fingerprint already names it. */
-  run(id: string, fingerprint: string, create: () => Promise<AgentCreationOutcome>, guest?: string, firstTask?: string): Promise<AgentCreationStatus> {
+   * `firstTask` is kept beside its outcome (`firstLaunchTask`); the fingerprint already names it. */
+  run(id: string, fingerprint: string, create: () => Promise<AgentCreationOutcome>,
+    guest?: string, firstTask?: string, computer?: Receipt['computer'],
+  ): Promise<AgentCreationStatus> {
     const running = this.inFlight.get(id)
     if (running) {
       if (running.fingerprint !== fingerprint) throw new AgentCreationReceiptError('CREATION_CONFLICT')
@@ -191,7 +221,7 @@ export class AgentCreationReceipts {
       if (receipt.fingerprint !== fingerprint) throw new AgentCreationReceiptError('CREATION_CONFLICT')
       return Promise.resolve(this.status(id))
     }
-    const kept = { ...(guest === undefined ? {} : { guest }), ...(firstTask ? { firstTask } : {}) }
+    const kept = { ...(guest === undefined ? {} : { guest }), ...(firstTask ? { firstTask } : {}), ...(computer ? { computer } : {}) }
     // O_EXCL is also the guard against another daemon reaching the same intent.
     // A partial/corrupt reservation is refused, never treated as a missing one.
     try {
@@ -346,13 +376,28 @@ export class AgentCreationReceipts {
   /** Streaming recovery never loads an unbounded directory into the core. Old
    * receipts and terminal tombstones stay authoritative, but are not scheduled. */
   pendingIntent(id: string): PendingCreationIntent | null {
-    const receipt = this.read(id)
+    return this.pendingIntentFor(id, this.read(id))
+  }
+
+  private pendingIntentFor(id: string, receipt: Receipt | IntentReceipt | null): PendingCreationIntent | null {
     if (receipt?.version !== 2 || 'cancelled' in receipt || this.intentStatus(id, receipt, false).state !== 'pending') return null
     return { id, fingerprint: receipt.fingerprint, request: receipt.request, held: receipt.held }
   }
 
+  private sweep(id: string): void {
+    if (!this.rows) return
+    const file = this.file(id)
+    if (Date.now() - lstatSync(file).mtimeMs <= 24 * 60 * 60_000) return
+    // An empty registry can mean recovery failed. Check the current rows at removal
+    // so even a long-held launch keeps its first task throughout a scan.
+    const rows = this.rows()
+    if (!rows.length || rows.some(row => row.creationId === id)) return
+    unlinkSync(file)
+    this.unsaved.delete(id)
+  }
+
   async *pendingIntents(): AsyncGenerator<PendingCreationIntent | null> {
-    // A scan only reads: the core runs one every minute, and making the folder here fsynced its parent every time
+    // The core scans every minute, and making the folder here fsynced its parent every time
     // (#3880). No folder is no intent; a folder that is not safe to read still fails, as a read does.
     try { secureStateDirectory(this.directory, false) }
     catch (error) {
@@ -365,13 +410,15 @@ export class AgentCreationReceipts {
       const id = entry.name.slice(0, -5)
       if (!validCreationId(id)) { yield null; continue }
       try {
-        yield this.pendingIntent(id)
+        const receipt = this.read(id)
+        if (receipt?.version === 1 && receipt.computer) this.sweep(id)
+        yield this.pendingIntentFor(id, receipt)
       } catch { yield null /* Corrupt evidence remains held; one bad ID cannot block its siblings. */ }
     }
   }
 
-  /** A deleted harness gives up the request (task text, folder) of every intent that made it, and the first task of the
-   * fork that made it. The receipt stays, an intent's checksum over the scrubbed form, so a retried create or fork still
+  /** A deleted harness gives up the request (task text, folder) of every intent that made it, and the first task of its
+   * receipt. The receipt stays, an intent's checksum over the scrubbed form, so a retried create or fork still
    * answers its outcome and never launches again. */
   async scrubCreated(agentId: string): Promise<number> {
     try { secureStateDirectory(this.directory, false) }
@@ -579,6 +626,7 @@ export class AgentCreationReceipts {
       }
       if (value.version !== 1 || !/^[a-f0-9]{64}$/.test(value.fingerprint ?? '') || !outcome
           || (value.guest !== undefined && (typeof value.guest !== 'string' || !value.guest))
+          || (value.computer !== undefined && (value.guest !== undefined || (value.computer !== 'create' && value.computer !== 'fork')))
           || (value.firstTask !== undefined && (typeof value.firstTask !== 'string' || !value.firstTask)) ||
           !['pending', 'unconfirmed', 'created', 'failed'].includes(outcome.state) ||
           (outcome.state === 'created' && (typeof outcome.agentId !== 'string' || !outcome.agentId ||
@@ -596,6 +644,8 @@ export class AgentCreationReceipts {
   }
 
   private write(id: string, receipt: Receipt | IntentReceipt, exclusive: boolean): void {
+    const bytes = JSON.stringify(receipt)
+    if (Buffer.byteLength(bytes) > 262_144) throw new AgentCreationReceiptError('CREATION_STORAGE_FAILED')
     if (exclusive) this.ensureDirectory()
     else secureStateDirectory(this.directory, false)
     const file = this.file(id)
@@ -604,7 +654,7 @@ export class AgentCreationReceipts {
     try {
       const fd = openSync(writing, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
       opened = true
-      try { writeFileSync(fd, JSON.stringify(receipt)); fsyncSync(fd) }
+      try { writeFileSync(fd, bytes); fsyncSync(fd) }
       finally { closeSync(fd) }
       if (!exclusive) renameSync(writing, file)
       syncStateDirectory(dirname(file), constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
