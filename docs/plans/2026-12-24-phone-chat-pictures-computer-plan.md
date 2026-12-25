@@ -28,7 +28,8 @@ into the prompt", "Bounds", "On the computer", "Whose agent", "P0", "Order". The
 - **An answer to the agent's question** waits for a write that is in the pane 5 s at most (`ANSWER_WAIT_MS`), then is refused (#6176); all of a message's try counts as
   one write (`state.pasting`). So a question ends the pictures within a second wherever they stand, the wait for a turn at the clipboard too, and what is taken out fits in the rest.
 - **A message without pictures** makes the same calls to tmux in the same order, with its time before and after.
-- **Only the owner's phone** makes the computer read a file: `!local && owner` at the socket. A guest's, another agent's, a
+- **Only the owner's phone** (or browser) makes the computer read a file: at the socket `!local && owner`, and no computer (`machine` is absent):
+  another computer of the owner's comes in the same way, and so do its agents. One named rule beside `askerFor`, asked by Tasks 6 and 10. A guest's, another agent's, a
   window's and an older phone's text is typed as text, whatever its lines say. Only files the phone put down itself, directly
   in the drop folder, no link.
 - **`keepFiles` is said only by a proved system:** Linux with X11 now (`DISPLAY` set, no `WAYLAND_DISPLAY`, not WSL, `xclip`
@@ -387,7 +388,7 @@ it('the path way takes its turn only for the write', …)
 
 ```ts
 // TerminalStreamManagerDeps: the owner's own phone or browser, never a window here, a guest or a device
-mayKeepFiles?: (connId: string) => boolean      // main.ts: ({ local, owner } = backend.askerFor(connId)) => !local && owner
+mayKeepFiles?: (connId: string) => boolean      // main.ts: the socket's one rule for the owner's phone (Global Constraints)
 // pasteDropFiles.ts
 export function keepPicture(bytes: Uint8Array): Promise<string>              // …/picture-<uuid>.png
 export function keepFile(name: string, bytes: Uint8Array): Promise<string>   // …/file-<8 hex>-<clean name>
@@ -612,7 +613,7 @@ it('its outcome comes once for every ending', …)                              
   the pty host's `term/src/keys.rs` reads any `C-` name already)
 - Test: `cli/src/core/input.spec.ts`, `cli/src/backendSocket.spec.ts`, `cli/src/lib/terminalBackendCoordinator.spec.ts`
 
-**Interfaces — produces:** `messageProvider(payload, receipt, ownersPhone: boolean)`, set from `!local && owner` beside the guest check, never read from the frame; `InputDeps.count?:
+**Interfaces — produces:** `messageProvider(payload, receipt, ownersPhone: boolean)`, set from the socket's one rule for the owner's phone (Global Constraints) beside the guest check, never read from the frame; `InputDeps.count?:
 (metric: ProductUsageMetric) => void` (the type alone is imported). The door asks `takeKept` only for the owner's phone, an agent with `policy.pictures`, no `guest` on its row, and `picturesProved()`.
 
 - [ ] **Step 1: Write the failing tests**
