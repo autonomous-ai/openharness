@@ -1085,6 +1085,7 @@ class _TerminalPageState extends State<TerminalPage>
     widget.notifier.addListener(_onNotifier);
     widget.notifier.sentMessages.addListener(_onSentMessages);
     chatViewStore.addListener(_onChatView);
+    _chatChosen = chatViewStore.showsChat(widget.machineId, widget.agentId);
     HardwareKeyboard.instance.addHandler(_onSharedKey);
     // So the first menu already knows whether Change agent can be offered (see [_showActions]).
     final listed = widget.notifier
@@ -2215,14 +2216,37 @@ class _TerminalPageState extends State<TerminalPage>
     if (returnedTo(session) case final text?) unawaited(_deliverVoice(text));
   }
 
+  /// Whether the store said chat for this agent when it last moved: another agent's switch moves it too, and must
+  /// neither take this terminal nor hurry a watch that waits its turn (#6210).
+  late bool _chatChosen;
+
   /// The pane's session, able to take input — taken back first when another client took the
   /// terminal (the desktop, on a click there) while the take was being spoken. Speaking to a
   /// harness is as plain a claim on it as a tap or a scroll, and so are a tapped answer and
   /// Interrupt; [why] names which in the log. Null when it cannot be had in 6s.
-  /// Settings ▸ Chat UI or this agent's own switch moved.
+  /// Settings ▸ Chat UI or this agent's own switch moved. On the page in front, a chat that watches lets go of the
+  /// terminal ([AppNotifier.watchChat]), and its terminal shown is taken as an arrival takes it (#6210). A stream that
+  /// never watched for the chat (a computer without `chatWatches`, another account's agent) is left as it was.
   void _onChatView() {
     if (!mounted) return;
     setState(() {});
+    final chat = chatViewStore.showsChat(widget.machineId, widget.agentId);
+    if (chat != _chatChosen) {
+      _chatChosen = chat;
+      // A page beside the one in front: the arrival on it opens its terminal as it shows.
+      if (widget.isActive) {
+        final notifier = widget.notifier;
+        final session = notifier
+            .paneOfAgent(widget.machineId, widget.agentId)
+            ?.session;
+        if (chat) {
+          unawaited(notifier.watchChat(widget.machineId, widget.agentId));
+        } else if (session?.watchOnly == true) {
+          appLog.info('chat', 'terminal shown — taking it');
+          unawaited(notifier.takeControlOf(widget.machineId, widget.agentId));
+        }
+      }
+    }
     _raiseForQuestion();
     _raiseForFirstSession();
   }
