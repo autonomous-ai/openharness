@@ -201,7 +201,7 @@ today's line, then `Its picture wasn't kept. Add it again.`
   computer's temp folder, as with every picture pasted into it). One that went by its
   path, and every other file, goes after 24 hours, as today.
 - **The folder's mend.** Today files go only when somebody pastes again, so the last ones stay for good. From now on also at
-  the daemon's start and by a timer set when a file is put down, and past 500 MB the oldest go first. **One that a message
+  the daemon's start and by a timer set when a file is put down, and past 500 MB the oldest go first, what a guest pasted before any of the owner's. **One that a message
   still waiting names stays,** whatever its age or the size: else a message that waited through a long turn is refused for
   its picture, which by then the phone may not have either. The terminal's own pastes land there too and get the same rule.
   No work while the folder is empty.
