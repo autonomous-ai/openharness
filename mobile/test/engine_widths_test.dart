@@ -164,5 +164,19 @@ void main() {
       expect(_answers(view), approvals);
       expect(view.whole, isTrue);
     });
+
+    // The command is shown as its rows are drawn; an answer wrapped after a hyphen is one word again.
+    test("reads Codex's approval at 28 columns", () {
+      final view = readQuestionPane(
+        _screen('codex-G28-permission.txt').terminal,
+        QuestionEngine.codex,
+      )!;
+      expect(
+        view.question,
+        '$reason\$ touch\na-made-up-file-with-a-lo\nng-name.txt',
+      );
+      expect(_answers(view), approvals);
+      expect(view.whole, isTrue);
+    });
   });
 }
