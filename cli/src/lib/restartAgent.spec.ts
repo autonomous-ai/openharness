@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ResumePreparationError } from '../engines/facets/resumeRepair.js'
-import { AgentRestartCoordinator, bypassPermissionFor, engineEnded, restartAgent, type RestartAgentDeps } from './restartAgent.js'
+import { AgentRestartCoordinator, bypassPermissionFor, comingNow, comingOver, engineEnded, restartAgent, STILL_COMING_MS, stillComing, type RestartAgentDeps } from './restartAgent.js'
 import type { ProcessIdentity } from './registry.js'
 
 const IDENTITY: ProcessIdentity = { pid: 555, executable: 'claude', startMarker: 'Mon Aug  3 09:05:00 2026' }
@@ -573,5 +573,26 @@ describe('bypassPermissionFor', () => {
     expect(live).not.toHaveBeenCalled()
     await expect(bypassPermissionFor({}, live)).resolves.toBe(true)
     expect(live).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a restart\'s engine still coming (#6186)', () => {
+  it('is told for a minute, in the conversation it was started in, and then not', () => {
+    let now = 1_000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    stillComing('a1', true)
+    stillComing('a2', false)
+    expect([comingNow('a1'), comingNow('a2')]).toEqual([{ resumed: true }, { resumed: false }])
+    now += STILL_COMING_MS
+    expect(comingNow('a1')).toEqual({ resumed: true })
+    now += 1
+    expect([comingNow('a1'), comingNow('a2')]).toEqual([undefined, undefined])
+    vi.restoreAllMocks()
+  })
+
+  it('is over once it is there, and is nothing for an agent no restart told', () => {
+    stillComing('a3', true)
+    comingOver('a3')
+    expect([comingNow('a3'), comingNow('never')]).toEqual([undefined, undefined])
   })
 })

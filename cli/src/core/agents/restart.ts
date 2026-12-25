@@ -14,7 +14,7 @@ import { heldFirstLaunch, matchesLaunchReceipt, REGISTRY_HOLDS, type LaunchPubli
   type RegisteredSession } from '../../lib/registry.js'
 import { publishEngine, resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
 import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
-import { bypassPermissionFor, engineEnded, restartAgent, type RestartAgentDeps } from '../../lib/restartAgent.js'
+import { bypassPermissionFor, comingNow, comingOver, engineEnded, restartAgent, STILL_COMING_MS, stillComing, type RestartAgentDeps } from '../../lib/restartAgent.js'
 import { DID_NOT_START } from '../../lib/restoreAgents.js'
 import type { TerminalAgentReconciler } from '../../lib/terminalAgentReconciler.js'
 import { restartTargetOf, type RestartTarget } from '../../lib/terminalBackend.js'
@@ -55,8 +55,6 @@ async function engineInstalled(engine: AgentEngine): Promise<boolean | null> {
 
 type RestartAgentHandler = RestartAgent
 
-/** How long a restart answered as still coming answers another press the same (#6186): past it, a Restart is one again. */
-const STILL_COMING_MS = 60_000
 const STILL_STARTING = { ok: false, error: 'AGENT_BUSY', detail: 'This harness is still starting.' } as const
 
 const NO_ENGINE = 'the relaunched engine is not in its pane'
@@ -203,8 +201,6 @@ export function createAgentRestarter({
   terminalHintMachineName, announceSession, refreshGridAssignment, relaunchOverrides, downgradedPermission,
   liveBypassPermission, paneSwapDeps, restartHeld, moveHeld, startAgain, homeRestart,
 }: RestartDeps) {
-  /** Agents a restart answered as still coming (#6186), till when another press is told the same. */
-  const coming = new Map<string, { until: number; resumed: boolean }>()
   /**
    * Web or device restarted an agent (`agent_restart`): exit the live engine process and relaunch it in
    * the SAME pane, keeping the SAME agentId/session — restart must never look like delete+create to
@@ -268,16 +264,17 @@ export function createAgentRestarter({
     const { backend, runtime } = place
     // Its engine still coming from a restart answered so: another press says the same and starts nothing, other words or a
     // home are refused. Only for a while, in memory: an engine that hangs as it starts is then replaced, as before (#6186).
-    const waits = coming.get(session.agentId)
-    if (waits && (performance.now() > waits.until || session.processIdentity || !session.awaitsEngine)) coming.delete(session.agentId)
+    const waits = comingNow(session.agentId)
+    if (waits && (session.processIdentity || !session.awaitsEngine)) comingOver(session.agentId)
     else if (waits) {
       if (ask || (launchArgs !== undefined && JSON.stringify(launchArgs) !== JSON.stringify(session.launchArgs ?? []))) return STILL_STARTING
       if (!engineEnded(await backend.paneState(runtime))) {
+        // Taken by discovery meanwhile, it is up: that row is the answer.
         const row = registry.byAgent(session.agentId)
-        if (!row || row.processIdentity || !row.awaitsEngine) return { ok: false, error: 'AGENT_CHANGED', detail: 'The harness changed or stopped during restart.' }
+        if (!row || (!row.processIdentity && !row.awaitsEngine)) return { ok: false, error: 'AGENT_CHANGED', detail: 'The harness changed or stopped during restart.' }
         return { ok: true, session: structuredClone(row), resumed: waits.resumed }
       }
-      coming.delete(session.agentId)
+      comingOver(session.agentId)
     }
     const target = structuredClone(session), stopped = target.processIdentity
     const operation = () => operationCurrent() && terminals.backendFor(runtime) === backend
@@ -406,9 +403,14 @@ export function createAgentRestarter({
         const ended = engineEnded(await backend.paneState(runtime))
         if (!current()) return changed
         if (!ended) {
-          coming.set(session.agentId, { until: performance.now() + STILL_COMING_MS, resumed: respawned.resumed })
+          stillComing(session.agentId, respawned.resumed)
           const row = structuredClone(registry.byAgent(session.agentId)!)
           announceSession(row)
+          // Past that while it reads as any agent whose engine was not seen: the apps are told, and give back every control.
+          setTimeout(() => {
+            const waiting = registry.byAgent(session.agentId)
+            if (waiting && !waiting.processIdentity && waiting.awaitsEngine && !comingNow(session.agentId)) announceSession(structuredClone(waiting))
+          }, STILL_COMING_MS + 1).unref?.()
           console.log(`[restart] ${sid(session.agentId)} ${engine} · still coming`)
           return { ok: true, session: row, resumed: respawned.resumed }
         }

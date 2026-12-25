@@ -47,6 +47,37 @@ export type RestartAgentReply =
   /** [reason]: what keeps the harness from being restarted now, or which home it runs in after a failure (restartHome.ts). */
   | { ok: false; error: string; detail?: string; reason?: string }
 
+/*
+ * Agents a restart answered as still coming (#6186): its look ran out over a respawn that went out, and the pane does not
+ * say its engine ended. For a while the agent shows as starting and another press is told the same; past it, it reads as
+ * any agent whose engine was not seen, as before, and a press is a restart again. In memory only: a core that starts
+ * again knows none, and nothing of it is written.
+ */
+
+/** How long a restart's engine is told as still coming: a resume of a long conversation is seconds, one that hangs as it
+ *  starts never ends, and the person keeps every control of it once this is over. */
+export const STILL_COMING_MS = 60_000
+
+const until = new Map<string, { at: number; resumed: boolean }>()
+
+/** [agentId]'s engine is still coming from now, [resumed] in its own conversation or not. */
+export function stillComing(agentId: string, resumed: boolean): void {
+  until.set(agentId, { at: performance.now() + STILL_COMING_MS, resumed })
+}
+
+/** Whether [agentId]'s engine is told as still coming now, and in which conversation; undefined once it is not. */
+export function comingNow(agentId: string): { resumed: boolean } | undefined {
+  const coming = until.get(agentId)
+  if (coming && performance.now() <= coming.at) return { resumed: coming.resumed }
+  until.delete(agentId)
+  return undefined
+}
+
+/** [agentId]'s engine is not told as still coming any more: it is there, or something else became of it. */
+export function comingOver(agentId: string): void {
+  until.delete(agentId)
+}
+
 /** One process replacement per agent, even across clients and different receipt
  * IDs. Stop cancels the work before its next process-changing step. */
 export class AgentRestartCoordinator {
