@@ -2478,6 +2478,16 @@ private final class SwarmTabStrip: NSView {
     setShortcutHintsVisible(window?.isKeyWindow == true && NSEvent.modifierFlags.contains(.command))
   }
 
+  override func viewDidHide() {
+    super.viewDidHide()
+    syncActivityAnimation()
+  }
+
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    syncActivityAnimation()
+  }
+
   private func setShortcutHintsVisible(_ visible: Bool) {
     shortcutHintsVisible = visible
     for tab in tabs { tab.showsShortcutHint = showsShortcutHints }
