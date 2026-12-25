@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:xterm/xterm.dart';
 // The mirror is not exported: the phone reaches it through TerminalView, and
 // what is tested here lives in it.
@@ -837,6 +838,59 @@ void main() {
 
         expect(claude.top, newest);
         expect(mirror.isActive, isFalse);
+        await _close(tester, mirror, link);
+      },
+    );
+
+    testWidgets(
+      'a take over before a scroll is back on the newest row, then control '
+      'back: no key undoes what the other app did meanwhile',
+      (tester) async {
+        final memory = RemoteScrollMemory();
+        final session =
+            TerminalSession(
+                machineId: 'm',
+                agentId: 'a',
+                agentName: 'Agent',
+                engineId: 'claude',
+                send: (_, _) async => true,
+                sendBinary: (_) async => true,
+                scrollMemory: memory,
+              )
+              ..status = TerminalSessionStatus.controlling
+              ..streamId = 's';
+        addTearDown(session.dispose);
+        final claude = _FakeClaudeCode();
+        final link = _Link(claude, latency: _cellular);
+        final mirror = _mirrorOf(tester, link, memory: memory);
+        final newest = claude.top;
+        link.redraw();
+        await tester.pump(const Duration(seconds: 1));
+        await _upAndBack(tester, mirror, claude);
+        expect(claude.top, lessThan(newest - _FakeClaudeCode.page));
+
+        // The Desktop takes the terminal: the phone's stream ends, and what it
+        // sends goes nowhere.
+        await session.handleFrame('terminal_closed', {
+          'streamId': 's',
+          'code': 'TERMINAL_TAKEN_OVER',
+          'takenBy': {'kind': 'desktop', 'name': 'Mac mini'},
+        });
+        link.down = true;
+        await _rest(tester);
+        // Whoever is at the Desktop scrolls up on purpose.
+        claude.scroll(-100);
+        final scrolledTo = claude.top;
+
+        // The phone takes control back: a keyframe, a new emulator.
+        link.down = false;
+        final pages = link.pages;
+        mirror.reset();
+        link.redraw();
+        await _rest(tester);
+
+        expect(link.pages, pages);
+        expect(claude.top, scrolledTo);
         await _close(tester, mirror, link);
       },
     );
