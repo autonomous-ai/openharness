@@ -39,6 +39,12 @@ final _box = find.descendant(
   matching: find.byType(TextField),
 );
 
+/// What turns in the chat, apart from the message box: its first read, or a tool.
+final _turning = find.descendant(
+  of: find.byType(ChatTranscriptView),
+  matching: find.byType(CircularProgressIndicator),
+);
+
 /// The words as the chat shows them, not those in the message box.
 Finder _row(String text) => find.descendant(
   of: find.byType(ChatTranscriptView),
@@ -66,12 +72,23 @@ class _Line extends EdgeConn {
 
   int dials = 0;
   void Function()? onDial;
-  Completer<Never> _lost = Completer()..future.ignore();
 
-  /// The questions on it are over, as those of a line that is let go of.
+  /// Set, the old channel closes only once this completes, and until then nothing is said of the dial.
+  Completer<void>? closing;
+  Completer<Never> _lost = Completer()..future.ignore();
+  Completer<void> _up = Completer();
+
+  /// The questions on it are over, as those of a line that is let go of, and those that wait for it to be up.
   void lose() {
     _lost.completeError(StateError('WS disconnected'));
     _lost = Completer()..future.ignore();
+    _up = Completer();
+  }
+
+  /// What waited for it to be up goes out, which is after it said that it is (`WsConn._markReady`).
+  void flush() {
+    _up.complete();
+    _up = Completer();
   }
 
   @override
@@ -85,6 +102,7 @@ class _Line extends EdgeConn {
     dials++;
     ready = false;
     lose();
+    await closing?.future;
     onDial?.call();
   }
 
@@ -94,14 +112,22 @@ class _Line extends EdgeConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) {
-    final answer = super.request(type, payload: payload, timeout: timeout);
-    if (refused.contains(type)) throw refusal('UNSUPPORTED');
-    if (dead || !ready) {
-      return Future.any([
-        _lost.future,
+    final unanswered = <Future<Map<String, dynamic>>>[
+      _lost.future,
+      if (dead || !ready)
         Future.delayed(timeout, () => throw WsRequestTimeout(type)),
+    ];
+    if (!ready) {
+      return Future.any([
+        ...unanswered,
+        _up.future.then(
+          (_) => request(type, payload: payload, timeout: timeout),
+        ),
       ]);
     }
+    final answer = super.request(type, payload: payload, timeout: timeout);
+    if (refused.contains(type)) throw refusal('UNSUPPORTED');
+    if (dead) return Future.any(unanswered);
     final way = slow[type]?.future;
     return way == null
         ? answer
@@ -163,6 +189,7 @@ class _Phone extends ChatPhone {
       ..dead = false
       ..ready = true;
     app.connectionStatusForTest('m', ConnectionStatus.connected);
+    line.flush();
     await tester.pump();
     await tester.pump();
     await tester.pump();
@@ -269,6 +296,23 @@ void main() {
 
   Future<_Phone> open(WidgetTester tester, [_Events? page]) async {
     final phone = _Phone(tester)..page = page ?? had;
+    await phone.open();
+    return phone;
+  }
+
+  /// With agent `b` on the computer too.
+  Future<_Phone> both(WidgetTester tester) async {
+    final phone = _Phone(tester)..page = had;
+    phone
+      ..lists('idle', ['b'])
+      ..app.stateOf('m')!.agents = [
+        ...phone.app.stateOf('m')!.agents,
+        edgeAgent('b'),
+      ];
+    phone.pages = (asked) => {
+      'events': asked['sessionId'] == 'session-b' ? phone.others : phone.page,
+      'hasMore': false,
+    };
     await phone.open();
     return phone;
   }
@@ -779,22 +823,6 @@ void main() {
   });
 
   group("a notification leads straight into another agent's chat,", () {
-    Future<_Phone> both(WidgetTester tester) async {
-      final phone = _Phone(tester)..page = had;
-      phone
-        ..lists('idle', ['b'])
-        ..app.stateOf('m')!.agents = [
-          ...phone.app.stateOf('m')!.agents,
-          edgeAgent('b'),
-        ];
-      phone.pages = (asked) => {
-        'events': asked['sessionId'] == 'session-b' ? phone.others : phone.page,
-        'hasMore': false,
-      };
-      await phone.open();
-      return phone;
-    }
-
     testWidgets('one held from before: it is read, and it alone', (
       tester,
     ) async {
@@ -820,26 +848,77 @@ void main() {
       await phone.close();
     });
 
-    testWidgets('one never opened', (tester) async {
+    testWidgets('one never opened: its spinner says it, and the line only '
+        'what is old', (tester) async {
       final phone = await both(tester);
       phone.leavesAndLineDies();
       phone.others = [...phone.others, answer('The page is there.')];
+      final closing = phone.line.closing = Completer();
       await phone.comesBack();
       await phone.show(agentId: 'b');
+      void spins() {
+        expect(_turning, findsOneWidget);
+        expect(_reconnecting, findsNothing);
+      }
+
       await tester.pump(_second);
-      expect(
-        find.descendant(
-          of: find.byType(ChatTranscriptView),
-          matching: find.byType(CircularProgressIndicator),
-        ),
-        findsOneWidget,
-      );
-      expect(_reconnecting, findsNothing, reason: 'its spinner says it');
+      spins();
       await tester.pump(_answersWithin);
+      expect(phone.line.dials, 1);
+      await tester.pump(_second);
+      spins();
+      closing.complete();
+      final list = phone.line.slow['agents_list'] = Completer();
+      await tester.pump(_second);
+      spins();
       await phone.comesUp();
-      await frames(tester);
       phone.shows(['Add a page', 'The page is there.']);
-      expect(find.text("Couldn't load the chat."), findsNothing);
+      expect(_reconnecting, findsNothing, reason: 'not a second of it yet');
+      list.complete();
+      await phone.close();
+    });
+  });
+
+  group('a chat opened before its line is up is read once, and has no '
+      'Reconnecting…, though the list of agents is late:', () {
+    testWidgets('as the app starts', (tester) async {
+      final phone = _Phone(tester)
+        ..page = had
+        ..line.ready = false
+        ..app.stateOf('m')!.connectionStatus = ConnectionStatus.connecting;
+      await phone.open();
+      await tester.pump(const Duration(seconds: 2));
+      final list = phone.line.slow['agents_list'] = Completer();
+      await phone.comesUp();
+      phone.shows(hadWords);
+      for (var i = 0; i < 4; i++) {
+        expect(_reconnecting, findsNothing);
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      expect(phone.app.workKnown('m'), isFalse);
+      expect(phone.newestRead, 1);
+      list.complete();
+      await phone.close();
+    });
+
+    testWidgets('while the app dials it anew', (tester) async {
+      final phone = await both(tester);
+      final closing = phone.line.closing = Completer();
+      phone.leavesAndLineDies();
+      await phone.comesBack();
+      await tester.pump(_answersWithin);
+      expect(phone.line.dials, 1);
+      await phone.show(agentId: 'b');
+      closing.complete();
+      final list = phone.line.slow['agents_list'] = Completer();
+      await tester.pump(_second);
+      await phone.comesUp();
+      phone.shows(['Add a page']);
+      await tester.pump(const Duration(milliseconds: 1500));
+      expect(_reconnecting, findsNothing);
+      expect(phone.app.workKnown('m'), isFalse);
+      expect(phone.readsOf('b'), 1);
+      list.complete();
       await phone.close();
     });
   });

@@ -109,7 +109,8 @@ void main() {
         expect(conn.redials, 1);
         expect(rig.app.stateOf('m')!.nodeOnline, isFalse);
 
-        // Still stale a minute on: dialled again, not left on one attempt.
+        // Up again, and still stale a minute on: dialled again, not left on one attempt.
+        rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
         at(async, minutes(5, 21));
         expect(conn.redials, 2);
 
