@@ -256,12 +256,16 @@ static void share_keyboard_with_viewers(GtkWindow* window, GtkWidget* view) {
   g_signal_connect(press, "pressed", G_CALLBACK(view_pressed_cb), view);
 }
 
-// A viewer gets the size it was asked to have. GTK's own answer is its natural size, its whole
-// page's: it covered the pane below, and the divider once its pane shrank.
+// A viewer gets the size the plugin asked for. GTK's own answer is its natural size, its whole
+// page's: it covered the pane below, and the divider once its pane shrank. GTK's minimum size will
+// not do: it drops the request of a viewer that lies partly above or left of the window.
 static gboolean place_viewer_cb(GtkOverlay*, GtkWidget* viewer, GdkRectangle* place, gpointer) {
-  GtkRequisition asked;
-  gtk_widget_get_preferred_size(viewer, &asked, nullptr);
-  *place = {0, 0, asked.width, asked.height};  // Its margins, in the size, put it in its place.
+  gint width, height;
+  gtk_widget_get_size_request(viewer, &width, &height);
+  // With its margins, which put it in its place: GTK takes them off again. Never below 0, as for a
+  // viewer wholly above the window.
+  *place = {0, 0, MAX(gtk_widget_get_margin_start(viewer) + width, 0),
+            MAX(gtk_widget_get_margin_top(viewer) + height, 0)};
   return TRUE;
 }
 

@@ -618,10 +618,10 @@ requires reviewing its native code and rerunning Linux integration tests:
 `FLUTTER_TEST=1 flutter test -d linux integration_test/linux_webview_native_test.dart`, on an
 X server that is nobody's desktop (Xvfb), with `xdotool` and `xev`; no CI job runs it. The
 runner (`linux/runner/my_application.cc`) answers for two of 1.2.1's habits, a hole in the app's
-input shape and taking the keyboard; look there again when the plugin moves. The pin
-neither freezes the distribution's WebKitGTK security updates nor establishes that
-the plugin has been security-audited or endorsed by Flutter. It is MIT-licensed;
-retain its attribution in Flutter's bundled notices.
+input shape and taking the keyboard, and sizes each viewer by the size request and margins 1.2.1
+sets; look there again when the plugin moves. The pin neither freezes the distribution's
+WebKitGTK security updates nor establishes that the plugin has been security-audited or endorsed
+by Flutter. It is MIT-licensed; retain its attribution in Flutter's bundled notices.
 
 `webview_win_floating` is deliberately pinned to `2.3.2`, its last release that registers on
 Windows alone: `3.x` registers on Linux too, where it would replace `webview_all_linux`. Its
