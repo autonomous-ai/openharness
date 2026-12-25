@@ -1710,6 +1710,25 @@ void main() {
       }
     }
 
+    testWidgets('is not a tap on the second arrow just as the first one, sent '
+        'again, is there: nothing has moved', (tester) async {
+      final phone = await open(tester, size: smallestPhone);
+      await phone.putNotSent();
+      await phone.putNotSent();
+      await tester.pump(const Duration(seconds: 1));
+      final second = tester.getCenter(phone.item(notSent).last);
+      await tester.tap(phone.item(notSent).first);
+      await phone.begins(3);
+      await phone.accepts();
+      await phone.pastes();
+      expect(phone.shown, [there, notSent]);
+      expect(tester.getCenter(phone.item(notSent)), second);
+      await tester.tapAt(second);
+      await tester.pump();
+      expect(phone.shown, [there, onItsWay]);
+      await phone.close();
+    });
+
     testWidgets('and a quick tap where the next cross stood take off no third '
         'one', (tester) async {
       final phone = await open(tester, size: largePhone);
@@ -1751,6 +1770,34 @@ void main() {
     await frames(tester, count: 10);
     expect(find.byType(MediaPreviewPage), findsNothing);
     expect(tester.getRect(phone.presses.last), last);
+    await phone.close();
+  });
+
+  testWidgets('a picture closed while its page still came in hides no one not '
+      'sent as the chat is swiped back to', (tester) async {
+    final phone = await open(tester, size: smallestPhone);
+    await phone.putNotSent();
+    for (var i = 1; i < 6; i++) {
+      await phone.putThere('$i.png');
+      await tester.pump(const Duration(seconds: 1));
+    }
+    await phone.showPager();
+    await tester.drag(find.byType(ChatAttached), const Offset(-600, 0));
+    await frames(tester);
+    await tester.tap(phone.presses.last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    Navigator.of(
+      tester.element(find.byType(MediaPreviewPage, skipOffstage: false)),
+    ).pop();
+    await frames(tester, count: 15);
+    await phone.swipe(back: false);
+    await phone.swipe(back: true);
+    await frames(tester, count: 10);
+    expect(
+      tester.getRect(phone.item(notSent)).left,
+      greaterThanOrEqualTo(tester.getRect(find.byType(ChatAttached)).left),
+    );
     await phone.close();
   });
 
