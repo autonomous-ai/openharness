@@ -817,6 +817,16 @@ describe('the session input controller\'s dependencies', () => {
     expect(await blind.inject('a1', 'from the orchestrator', 'delivery')).toEqual(draftHold)
   })
 
+  // What a Stop put back of the person's own is read against the box in the lock: a read that fails knows nothing, and the
+  // message waits for the box as for any draft (#6217).
+  it('a person\'s message from an app, the box unread against what a Stop put back: it waits', async () => {
+    const run = deps({ submission: { ...inlineSubmission, read: async () => { throw new Error('gone') } } })
+    const wired = sessionInputDeps(run.deps, () => lock(run.calls))
+    run.setPane(readFileSync(new URL('../engines/claude/__fixtures__/multiline-draft-dialog-words-2.1.339-100x30.txt', import.meta.url), 'utf8'))
+    expect(await wired.inject('a1', 'from the app', 'person', undefined, ['what the Stop put back'])).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' })
+    expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual([])
+  })
+
   // Claude Code says `Starting MCP servers` under its empty box as it starts, which is no draft: a message is typed then
   // (messageHold.ts). Read as one, a delivery to an agent just launched waited for it, and was given up as `draft_open`.
   it('types a delivery into an empty box while Claude Code starts its MCP servers, the Device\'s too', async () => {

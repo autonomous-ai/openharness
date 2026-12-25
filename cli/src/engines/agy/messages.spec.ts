@@ -166,7 +166,9 @@ describe('a message to a working agy', () => {
     expect(t).toMatchObject({ said: ['held'], told: [messageHoldText('agy', hold)] })
   })
 
-  it('waits for the person\'s draft when it is a teammate\'s; the app\'s is sent behind that draft, with no key', async () => {
+  // The app's was once typed onto that draft, sent as one with it (#6217): it waits for the box as a teammate's does, and goes
+  // once the person has sent theirs.
+  it('waits for the person\'s draft, a teammate\'s and the app\'s alike; the app\'s goes once the box is empty', async () => {
     const { t, team, app, heard } = agy('working-draft-60x24', SHORT_ROW)
     team(HEADED)
     await pass(LONG)
@@ -174,6 +176,9 @@ describe('a message to a working agy', () => {
     expect(heard()).toEqual(['queued', 'rejected team_waiting_draft'])
     app('the app\'s')
     await pass(LONG)
+    expect(t).toMatchObject({ pane: [], told: [] })
+    t.screen = fixture(WORKING)
+    await pass(10_000)
     expect(t).toMatchObject({ pane: ['the app\'s', 'Enter'], told: [] })
   })
 
