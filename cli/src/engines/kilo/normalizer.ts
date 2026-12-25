@@ -32,6 +32,7 @@
  */
 
 import type { LastTurnText, SessionEvent, SubagentSummary } from '../../lib/normalize.js'
+import { taggedText } from '../kit/taggedText.js'
 
 export const MAX_OUTPUT = 2_000
 export const MAX_THINKING = 500
@@ -193,8 +194,7 @@ export function isTaskPart(part: KiloPart): boolean {
 
 /** The `<task_result>…</task_result>` body of a Task tool's output, else the raw text. */
 export function extractTaskResult(output: string): string {
-  const m = /<task_result>\s*([\s\S]*?)\s*<\/task_result>/.exec(output)
-  return (m ? m[1] : output).trim()
+  return taggedText(output, 'task_result') ?? output.trim()
 }
 
 /** Kilo's `task` tool spawns a sub-agent (a child session). Render it like Claude/Codex Task cards. */
