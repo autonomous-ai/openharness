@@ -102,14 +102,14 @@ function readProcess(pid: number): { parent: number; command: string } | null {
   }
 }
 
-/** A command line's program: a name or a path, in quotes or not. One with a `=`, a `?`, a control character or a `:` (but
- *  a drive's, and a title's last: `tmux: server`) can be a value or a link. */
-const PROGRAM = /^\s*("(?:[A-Za-z]:)?[^":=?\p{Cc}]+"|(?:[A-Za-z]:)?[^\s":=?\p{Cc}]+:?)(?=\s|$)/u
+/** A command line's program: a name or a path, in quotes or not. `\\?\` and a drive may start it, and a title may end in a
+ *  `:` (`tmux: server`). Any other `:` or `?`, or a `=`, can be a value or a link. No control character, no line break. */
+const PROGRAM = /^\s*("(?:\\\\\?\\)?(?:[A-Za-z]:)?[^":=?\p{Cc}\p{Zl}\p{Zp}]+"|(?:\\\\\?\\)?(?:[A-Za-z]:)?[^\s":=?\p{Cc}]+:?)(?=\s|$)/u
 /** A first word that is a name: a subcommand, a file, a short path. */
 const NAME = /^[\p{L}_.][\p{L}\p{M}\p{N}_.\\/-]{0,30}$/u
 /** A first word that is a path from the root, a drive, home or here. */
 const PATH = /^(?:[A-Za-z]:|~|\.{1,2})?[\\/][\p{L}\p{M}\p{N}_.@+~\\/-]*$/u
-/** As many characters in a row are a key or an id, in a path too. */
+/** Part of a path that is a key or an id: 32 such characters in a row. [NAME] is shorter. */
 const KEY = /[\w+-]{32}/
 
 /**
@@ -124,9 +124,12 @@ function programAndWord(command: string): string {
   const [start, program] = found
   const word = /^\s+("[^"]*"(?=\s|$)|\S+)/.exec(command.slice(start.length))?.[1] ?? ''
   const bare = word.replace(/^"([^"]*)"$/, '$1')
-  // Windows' options start with a slash too.
+  // On Windows a word that starts with a slash is an option. One that starts with a dash is neither a name nor a path.
   const option = process.platform === 'win32' && bare.startsWith('/')
-  return NAME.test(bare) || (PATH.test(bare) && !KEY.test(bare) && !option) ? `${program} ${word}` : program
+  const plain = NAME.test(bare) || (PATH.test(bare) && !KEY.test(bare) && !option)
+  const both = `${program} ${word}`
+  // A word the logs' redaction would blank is left out here, so the line stays the same each time it is kept.
+  return plain && redactSecretsInText(both) === both ? both : program
 }
 
 /** The line harness.log gets for one removal of the sign-in: why, how a person asked, and who ran it. [notDeleted] is the
@@ -199,8 +202,10 @@ function keptLine(line: string): string {
   return Buffer.byteLength(said) > REMOVAL_LINE_MAX ? cutTo(said, REMOVAL_LINE_MAX) : said
 }
 
+/** How each removal's line starts. A line that doesn't is the rest of a command line that had a line break. */
+const REMOVAL = /^\d{4}-\d\d-\d\d [\d:.]{12} \[auth\] /
 /** A command in a removal's line: from after its pid to the next process, or the end. */
-const COMMAND = /(?<=(?:pid|parent|above)=\d+ \()[^]*?(?=\)? · (?:parent|above)=(?:\d|unknown)|\)?$)/g
+const COMMAND = /(?<=(?:pid|parent|above)=\d+ \()[^]*?(?=\)? · (?:(?:parent|above)=\d+ \(|parent=unknown$)|\)?$)/g
 
 /** [line] cut on a whole character to at most [max] bytes, its ellipsis counted. */
 function cutTo(line: string, max: number): string {
@@ -220,7 +225,7 @@ function cutTo(line: string, max: number): string {
 function keepRemoval(line: string): void {
   const file = join(env.ADAPTER_DATA_DIR, REMOVALS_FILE)
   try {
-    const before = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : []
+    const before = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((old) => REMOVAL.test(old)) : []
     // Every line kept, those from before too: no secret a command line carried, and at most [REMOVAL_LINE_MAX] bytes (the third
     // review of #4221: the file has no age limit). Before #6214 a line held whole command lines.
     const earlier = before.slice(-(REMOVALS_KEPT - 1)).map((old) => old.replace(COMMAND, (command) => programAndWord(command)))
