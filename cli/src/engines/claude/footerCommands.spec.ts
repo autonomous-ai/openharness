@@ -194,14 +194,23 @@ describe('Claude Code\'s own turn, as a Stop reads it', () => {
     ['its steps fill a pane that cuts its footer', redrawn(stop('vim-ended'), (rows, at) => {
       const box = at(BOX) - 1; rows.splice(0, box, ...Array.from({ length: box }, (_, n) => `  ◻ step ${n}`)); rows[at(FOOTER)] = '  ⏸ manual mode on · 1 shell · ← for ag…' })],
     ['its steps fill the pane', redrawn(stop('vim-ended'), (rows, at) => { const box = at(BOX) - 1; rows.splice(0, box, ...Array.from({ length: box }, (_, n) => `  ◻ step ${n}`)) })],
-    ['its footer is cut', redrawn(stop('vim-ended'), (rows, at) => { rows[at(FOOTER)] = '  ⏸ manual mode on · 1 shell · ← for ag…' })],
-    ['its footer reaches the edge', redrawn(stop('vim-ended'), (rows, at) => { rows[at(FOOTER)] = `  ⏸ manual mode on · ${'a'.repeat(54)}` })],
     ['no footer of its own', redrawn(stop('vim-ended'), (rows, at) => { rows[at(FOOTER)] = '  -- INSERT -- ⏸ manual mode on' })],
     ['a workflow is waited for', redrawn(stop('subagents'), (rows, at) => { rows[at(/^✻ Waiting/)] = '✻ Waiting for 1 dynamic workflow to finish' })],
     ['its background tasks are', redrawn(stop('subagents'), (rows, at) => { rows[at(/^✻ Waiting/)] = '✻ Waiting for 2 background tasks to finish' })],
     ['a dialog is open over words in the box', readFileSync(new URL('./__fixtures__/draft-permission-2.1.358-80x24.txt', import.meta.url), 'utf8')],
   ])('is not told where %s', (_what, capture) => {
     expect(screen.inspect(capture).turn).toBeUndefined()
+  })
+
+  // Made from the captures. Not told, but no sign of it where one would be: what a Stop goes by after its key.
+  it.each([
+    ['its footer is cut', redrawn(stop('vim-ended'), (rows, at) => { rows[at(FOOTER)] = '  ⏸ manual mode on · 1 shell · ← for ag…' }), { gone: true }],
+    ['its footer reaches the edge', redrawn(stop('vim-ended'), (rows, at) => { rows[at(FOOTER)] = `  ⏸ manual mode on · ${'a'.repeat(54)}` }), { gone: true }],
+    ['its view is scrolled up over an empty box', stop('scrolled-ended'), { drawn: null, gone: true }],
+    ['the same with a wait it doesn\'t know', redrawn(stop('scrolled-ended'), (rows, at) => { rows[at(/^● Done\.$/)] = '✻ Waiting for 1 dynamic workflow to finish' }), { drawn: null }],
+    ['the same with sub-agents to manage', redrawn(stop('scrolled-ended'), (rows, at) => { rows[at(FOOTER)] += ' · ↓ to manage' }), { drawn: null }],
+  ])('says its sign is gone where %s', (_what, capture, turn) => {
+    expect(screen.inspect(capture).turn).toEqual(turn)
   })
 
   // Drawn over the box, the list hides the turn, and its hint is gone from the footer: it takes the next key.
@@ -264,7 +273,7 @@ describe('Claude Code\'s own turn, as a Stop reads it', () => {
   })
 
   // The view scrolled up shows no spinner, and words, vim's insert mode or sub-agents may take the hint from the footer.
-  it.each(['scrolled-ended', 'scrolled-draft', 'scrolled-draft-idle', 'scrolled-draft-ended'])('%s: can\'t be told', (name) => {
+  it.each(['scrolled-draft', 'scrolled-draft-idle', 'scrolled-draft-ended'])('%s: can\'t be told', (name) => {
     expect(screen.inspect(stop(name)).turn).toEqual({ drawn: null })
   })
 

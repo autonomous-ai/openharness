@@ -202,12 +202,13 @@ export interface ScreenReading {
   commandRunning?: true
   /** What a Stop reads of the agent's own turn, and nothing else reads (#6216); absent, the reader doesn't tell, never that no
    *  turn runs, and the Stop goes by [busy]. `drawn`: its own turn is drawn at work, with words in the box too;
-   *  false, the screen shows it over; null where the screen as it stands shows neither (Claude Code's view scrolled up): not
+   *  false, the screen shows it over; null where the screen as it stands shows neither (Claude Code's view scrolled up), absent with
+   *  `gone` alone: no sign of a turn is where one seen a moment before would show still, too little to say it is over: not
    *  its sub-agents nor commands left running, which are [busy] as well. `list`: a list over the box that [messageHold] does not
    *  name takes the next key, and may hide the turn. `agents`: its turn is over, and sub-agents of it are drawn at work;
    *  `empty`, beside one that is over, that the box surely holds no words. `again`: drawn, and it says the key just pressed ends it only
    *  once pressed again at once (OpenCode, Kilo). */
-  turn?: { drawn: boolean | null; again?: true; list?: true; agents?: true; empty?: true }
+  turn?: { drawn?: boolean | null; gone?: true; again?: true; list?: true; agents?: true; empty?: true }
 }
 /** What the question watcher reads of a pane: a question to answer, a dialog the person answers in the terminal, or
  *  a question queued while the turn goes on (#5520). */

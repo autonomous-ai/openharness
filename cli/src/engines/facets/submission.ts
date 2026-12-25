@@ -44,6 +44,8 @@ export interface StopPolicy {
   readonly key: 'Escape'
   readonly over: readonly MessageHold[]
   readonly closes: readonly MessageHold[]
+  /** Its reader tells no turn of its own (ScreenReading.turn): it goes by `busy`, not working being over. */
+  readonly byBusy?: true
   /** What the person reads when the screen still shows the turn going on after the key. */
   readonly notStoppedText: string
   /** While messages wait for the turn's next step (`waiting`), this key in [key]'s place, which gives them back to the box. */

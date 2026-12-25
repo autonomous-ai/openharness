@@ -35,7 +35,7 @@ function session(engine: RegisteredSession['engine'] = 'codex'): RegisteredSessi
  * The composers as the engines draw them, which a message is typed into only when on screen
  * (composerScreen.ts): Claude Code's ruled box and Codex's bold `›` row under a blank one.
  */
-const claudeBox = (draft: string, above = '') => `${above}${'─'.repeat(40)}\n❯ ${draft}\n${'─'.repeat(40)}\n  ? for shortcuts`
+const claudeBox = (draft: string, above = '● Done.\n\n') => `${above}${'─'.repeat(40)}\n❯ ${draft}\n${'─'.repeat(40)}\n  ? for shortcuts`
 const codexComposer = (draft: string, footer = '  ? for shortcuts') => `\n\u001b[1m›\u001b[0m ${draft}\n\n${footer}`
 /** [deps] of an engine whose turn is drawn, as a Stop must read it to press its key, until that key is in. */
 const untilStopped = <T extends Pick<SessionInputDeps, 'sendKey' | 'capture'>>(deps: T, box = claudeBox): T => {
@@ -3772,6 +3772,74 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(t.onError).not.toHaveBeenCalled()
     })
 
+    // Made from the captures. The engine wrote no line of the end: the sign of the turn is gone from where its screen drew it.
+    describe('where the screen after the key can\'t say more than that the sign of its turn is gone', () => {
+      const narrow = (row: string) => shot('claude', 'background-shell-2.1.357-42x24.txt').replace(/^.*Baked for .*$/m, row)
+      const ended = shot('claude', 'background-shell-2.1.357-42x24.txt')
+      it.each([
+        ['its view scrolled up, the hint gone from the footer', claude('stop-scrolled'), claude('stop-scrolled-ended')],
+        ['a narrow pane that cuts its footer', narrow('✻ Tidying… (4s · ↓ 5 tokens)'), ended],
+      ])('it is over: %s', async (_what, before, after) => {
+        const t = stopping('claude', before, (pane) => { pane.screen = after })
+        t.controller.setTurnOpen('s1', true)
+        expect(await t.stop()).toBe(true)
+        expect(t.keys).toEqual(['Escape'])
+        expect(t.ended).toHaveBeenCalledExactlyOnceWith({ read: true })
+        expect(t.onError).not.toHaveBeenCalled()
+      })
+
+      it('its sub-agents are, in a narrow pane too', async () => {
+        const before = shot('claude', 'background-shell-subagent-2.1.357-34x24.txt')
+        const t = stopping('claude', before, (pane) => { pane.screen = before.replace(/^.*Waiting for [^]*?finish.*$/m, '∷ Background agents stopped') })
+        expect(await t.stop()).toBe(true)
+        expect(t.keys).toEqual(['C-c'])
+        expect(t.onError).not.toHaveBeenCalled()
+      })
+    })
+
+    // Made from the captures. Each hides the turn, or stands in its place: no sign of it is no sign of its end.
+    describe('where the screen after the key hides the turn', () => {
+      const rows = (capture: string) => capture.split('\n')
+      const box = (capture: string) => rows(capture).findLastIndex((row) => row.includes('❯')) - 1
+      const steps = rows(claude('stop-vim-ended')).map((row, at, all) => at < box(all.join('\n')) ? `  ◻ step ${at}` : row.replace('manual mode on', 'manual mode on · 1 shell · ← for ag…')).join('\n')
+      const waits = claude('stop-subagents').replace(/Waiting for .*$/m, 'Waiting for 1 dynamic workflow to finish').replace(' · ↓ to manage', '')
+      it.each([
+        ['claude', 'nothing drawn', claude('stop-vim-insert'), ''],
+        ['claude', 'its steps over a footer that is cut, a form closed', claude('stop-form'), steps],
+        ['claude', 'a server to approve, a form closed', claude('stop-form'), shot('claude', 'mcp-approve-one-2.1.351-80x24.txt')],
+        ['claude', 'a wait it doesn\'t know', claude('stop-draft'), waits],
+        ['claude', 'its footer in vim\'s insert mode', claude('stop-scrolled'), claude('stop-scrolled').replace(/^.*⏸.*$/m, '  -- INSERT -- ⏸ manual mode on')],
+        ['claude', 'its footer with sub-agents to manage', claude('stop-scrolled'), claude('stop-scrolled').replace('esc to interrupt', '↓ to manage')],
+        ['agy', 'its list of models', agy('working-draft-80x24'), agy('model-picker-110x32')],
+      ] as const)('%s, %s: no second key, and it says it didn\'t stop', async (engine, _what, before, after) => {
+        const t = stopping(engine, before, (pane) => { pane.screen = after })
+        t.controller.setTurnOpen('s1', true)
+        expect(await t.stop()).toBe(false)
+        expect(t.keys).toEqual(['Escape'])
+        expect(t.ended).not.toHaveBeenCalled()
+        expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', `${engine === 'agy' ? 'Antigravity' : 'Claude Code'} didn't stop. Stop it in its terminal.`)
+      })
+
+      it('it is over once the record told the end', async () => {
+        const t = stopping('claude', claude('stop-draft'), (pane, _key, controller) => { pane.screen = waits; controller.onTurnEnded('s1', false, true) })
+        t.controller.setTurnOpen('s1', true)
+        expect(await t.stop()).toBe(true)
+        expect(t.keys).toEqual(['Escape'])
+        expect(t.onError).not.toHaveBeenCalled()
+      })
+
+      it('a frame with nothing drawn passes, and the rest goes on as it does', async () => {
+        const t = stopping('claude', claude('stop-vim-insert'), (pane) => {
+          const normal = pane.screen === claude('stop-vim-insert'); pane.screen = ''
+          setTimeout(() => { pane.screen = claude(normal ? 'stop-vim-normal' : 'stop-vim-ended') }, 250)
+        })
+        t.controller.setTurnOpen('s1', true)
+        expect(await t.stop()).toBe(true)
+        expect(t.keys).toEqual(['Escape', 'Escape'])
+        expect(t.onError).not.toHaveBeenCalled()
+      })
+    })
+
     // agy's Esc puts what waits in its queue back in the box, unsent, as Codex's Ctrl-C does: said the same (#6057), and no more
     // keys are pressed on words that wait. A teammate's is said at the person's next message.
     it.each([
@@ -4192,7 +4260,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     const dialog = (name: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '__fixtures__', `${name}-${engine}.txt`), 'utf8')
     afterEach(() => vi.useRealTimers())
     /** An engine whose screen goes on to the next of [after] at each key, 60 ms on, as it draws. */
-    const stopping = (screen: string, after: string[] = [], row: Partial<RegisteredSession> = {}) => {
+    const stopping = (screen: string, after: Array<string | [string, string]> = [], row: Partial<RegisteredSession> = {}) => {
       vi.useFakeTimers()
       const keys: string[] = [], at: number[] = [], onError = vi.fn(), ended = vi.fn(async () => {}), begun = Date.now()
       const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
@@ -4201,7 +4269,8 @@ describe('optional lamp delivery preserves legacy behavior', () => {
           if (allowed && !allowed()) return false
           keys.push(key); at.push(Date.now() - begun)
           const next = after[keys.length - 1]
-          if (next) setTimeout(() => { screen = next }, 60)
+          if (typeof next === 'string') setTimeout(() => { screen = next }, 60)
+          else if (next) next.forEach((frame, i) => setTimeout(() => { screen = frame }, 60 + 300 * i))
           return true
         }, capture: async () => screen, onError })
       const stop = async (ms = 6_000) => { const stopped = controller.cancel('s1', ended); await vi.advanceTimersByTimeAsync(ms); return stopped }
@@ -4216,6 +4285,23 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(t.at[1]).toBeLessThan(400)
       expect(t.ended).toHaveBeenCalledExactlyOnceWith({ read: true })
       expect(t.onError).not.toHaveBeenCalled()
+    })
+
+    it('waits out a frame with nothing drawn, and presses the second its footer asks for then', async () => {
+      const t = stopping(shot('working'), [['', shot('again-draft')], shot('stopped-draft')])
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual(['Escape', 'Escape'])
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
+    it.each(engine === 'opencode' ? ['permission', 'question'] : ['question'])('presses no second at a %s that came after the first, and says it didn\'t stop', async (name) => {
+      const t = stopping(shot('working'), [dialog(name)])
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(false)
+      expect(t.keys).toEqual(['Escape'])
+      expect(t.ended).not.toHaveBeenCalled()
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', `${called} didn't stop. Stop it in its terminal.`)
     })
 
     // The person pressed the first.

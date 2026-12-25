@@ -59,8 +59,9 @@ const HINT_ROOM = 5
  * Claude Code's own turn as a Stop reads it (ScreenReading.turn, #6216): its spinner is the last row at the edge over its box,
  * or its footer has the hint, which words in the box, vim's insert mode or sub-agents may take from it. Its view scrolled up
  * shows the hint alone, and a list may cover the spinner: null then, without it. Over is said only where the last row at the
- * edge is known for something else and the footer is whole. Not by [activity], which misses a name with a path in it and a row
- * that wraps. None where that isn't so, or its box isn't found, a dialog in its place.
+ * edge is known for something else and the footer is whole; `gone` where a sign of it seen before would show still, but for a
+ * footer with no room or that view. Not by [activity], which misses a name with a path in it and a row that wraps. None where
+ * neither is so, or its box isn't found, a dialog in its place.
  */
 export function ownTurn(capture: string): ScreenReading['turn'] {
   const { lines, raw } = screenLines(capture)
@@ -81,12 +82,16 @@ export function ownTurn(capture: string): ScreenReading['turn'] {
   const spins = SPINNER.test(said) || STILL_SPINNER.test(raw[last] ?? ''), agents = spins && AGENTS.test(said)
   if (footer?.trim().split(' · ').some((part) => INTERRUPT.test(part))
     || (spins && !agents && (whole.join('').includes('…') || (!DONE.test(said) && WORKING.test(said))))) return { drawn: true, ...(list && { list }) }
-  if (list || SCROLLED.test(near)) return { drawn: null, ...(list && { list }) }
+  const unknown = last < 0 || (spins && !DONE.test(said)) || OVER_WORDS.test(near) || !footer
+  const room = !!footer && !footer.endsWith('…') && footer.length + HINT_ROOM <= lines[bottom]!.length - 2
+  if (list || SCROLLED.test(near)) {
+    const gone = !list && !unknown && room && !box.typed && !footer!.includes('↓ to manage')
+    return { drawn: null, ...(list && { list }), ...(gone && { gone }) }
+  }
   const empty = !box.typed && { empty: true as const }
   if (agents) return { drawn: false, agents, ...empty }
-  if (last < 0 || (spins && !DONE.test(said)) || OVER_WORDS.test(near)) return undefined
-  if (!footer || footer.endsWith('…') || footer.length + HINT_ROOM > lines[bottom]!.length - 2) return undefined
-  return { drawn: false, ...empty }
+  if (unknown) return undefined
+  return room ? { drawn: false, ...empty } : { gone: true }
 }
 
 /** Native live indicator, read only from the current footer. */

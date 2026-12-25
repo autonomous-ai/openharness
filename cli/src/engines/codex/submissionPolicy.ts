@@ -28,7 +28,7 @@ export const policy: SubmissionPolicy = {
  * (__fixtures__/stop-*).
  */
 export const stop: StopPolicy = {
-  key: 'Escape', waitingKey: 'C-c', over: ['permission_open', 'question_open'], closes: ['popup_open'],
+  key: 'Escape', byBusy: true, waitingKey: 'C-c', over: ['permission_open', 'question_open'], closes: ['popup_open'],
   unsentText: "Codex didn't stop: its prompt has unsent text. Clear it in Codex's terminal, then press Stop again.",
   notStoppedText: "Codex didn't stop. Press Esc in its terminal.",
   // Esc ends the turn and leaves its commands running, as `background terminal running · /stop to close` says; /stop,
