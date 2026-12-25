@@ -73,6 +73,17 @@ const REFUSED_BACKOFF_MAX_MS = 30_000
 // A list that shows it online after one that had it offline lifts this at once.
 const OFFLINE_BACKOFF_FIRST_MS = 30_000
 const OFFLINE_BACKOFF_MAX_MS = 5 * 60_000
+// A machine with a session in the last minute that is refused as offline was most likely away only a moment: a backend
+// deploy, its own update, a blink of its network (#6196: back in 3 s, its terminals 27 s later). Its select waits while the
+// backend is asked again after about 1 s and then every 2 s, the backend's 30 s not followed meanwhile, so a machine back
+// is selected under 3 s from its return and the window never closes. Each step is spread by up to a fifth either way: the
+// account's computers do not all ask at the same moment after a deploy. No ask starts past BLINK_HOLD_MAX_MS, so the hold
+// ends before the Desktop's own 15 s wait for a select (ws_conn.dart firstConnectWindow). A machine really off costs the
+// backend these six asks once; after them it is held as above, and the next hold needs a session first.
+const RECENT_SESSION_MS = 60_000
+const BLINK_STEPS_MS: readonly number[] = [1_000, 2_000, 2_000, 2_000, 2_000, 2_000]
+const BLINK_SPREAD = 0.2
+export const BLINK_HOLD_MAX_MS = 13_000
 // A retry-after longer than this is read as this: a wrong answer must not shut a machine out for long.
 const RETRY_AFTER_MAX_MS = 5 * 60_000
 // A machine the account's machine list shows offline is not dialled at all: its selects are answered MACHINE_OFFLINE
@@ -354,6 +365,12 @@ export interface RemoteRelayPoolOptions {
   denials?: Map<string, number[]>
   /** Shared record of the machines being backed off after a failed dial (REFUSED_BACKOFF_MAX_MS). */
   refusals?: Map<string, Refusal>
+  /** Shared record of the machines seen a moment ago (BLINK_STEPS_MS). The pool given one is a background pool, whose
+   *  selects are not held: only the window's waits, so a machine really off is asked the hold's six times, not more. */
+  blinks?: Blinks
+  /** The hold's steps and its spread: a test's own. */
+  blinkStepsMs?: readonly number[]
+  random?: () => number
   /** The clock the backoff reads; a test's own. */
   now?: () => number
   /** Shared record of the machines the account's machine list last showed offline (LISTED_RECHECK_MS). */
@@ -373,6 +390,10 @@ export interface ListedOffline { ids: Map<string, number>; at: number; asked: nu
 /** A machine whose last dials failed `count` times in a row: selects of it before `until` get `error` back.
  *  `askedUntil`: the end of the backend's own retry-after, which even an explicit redial waits out. */
 interface Refusal { until: number; error: unknown; count: number; askedUntil: number }
+
+/** #6196: when each machine's session was last up, and the selects held for one away a moment (BLINK_STEPS_MS), each woken
+ *  at once when the machine is known back. One record for the window's pool and its background pools. */
+interface Blinks { seenAt: Map<string, number>; wakers: Map<string, Set<() => void>> }
 
 /** An explicit redial: the app saw its session die, or a person asked again. */
 const isRedial = (selectFrame: Frame): boolean =>
@@ -397,6 +418,11 @@ export class RemoteRelayPool {
   private readonly expectsTrust: ((machineId: string, pub: string) => boolean) | null
   private readonly denials: Map<string, number[]>
   private readonly refusals: Map<string, Refusal>
+  private readonly blinks: Blinks
+  private readonly holds: boolean
+  private readonly blinkStepsMs: readonly number[]
+  private readonly random: () => number
+  private closed = false
   private readonly now: () => number
   private readonly listedOffline: ListedOffline
   private readonly recheckList: ((maxAgeMs: number) => Promise<void>) | null
@@ -424,6 +450,10 @@ export class RemoteRelayPool {
     this.expectsTrust = opts.expectsTrust ?? null
     this.denials = opts.denials ?? new Map()
     this.refusals = opts.refusals ?? new Map()
+    this.blinks = opts.blinks ?? { seenAt: new Map(), wakers: new Map() }
+    this.holds = !opts.blinks
+    this.blinkStepsMs = opts.blinkStepsMs ?? BLINK_STEPS_MS
+    this.random = opts.random ?? Math.random
     this.now = opts.now ?? Date.now
     this.listedOffline = opts.listedOffline ?? { ids: new Map(), at: 0, asked: 0 }
     this.recheckList = opts.recheckList ?? null
@@ -443,6 +473,40 @@ export class RemoteRelayPool {
     }
     this.listedOffline.ids = next
     this.listedOffline.at = offline ? this.now() : 0
+    if (offline) for (const machineId of [...this.blinks.wakers.keys()]) if (!next.has(machineId)) this.wakeHolds(machineId)
+  }
+
+  /** A session with `machineId` is up, or was until now: it counts as seen a moment ago (RECENT_SESSION_MS). */
+  private seen(machineId: string): void {
+    this.blinks.seenAt.set(machineId, this.now())
+  }
+
+  /** Whether `machineId` had a session up in the last minute: a refusal of it is held for (BLINK_STEPS_MS). */
+  private recent(machineId: string): boolean {
+    const at = this.blinks.seenAt.get(machineId)
+    const now = this.now()
+    return at !== undefined && at <= now && now - at < RECENT_SESSION_MS
+  }
+
+  /** `machineId` is known back: every select held for it asks at once. */
+  private wakeHolds(machineId: string): void {
+    for (const wake of [...this.blinks.wakers.get(machineId) ?? []]) wake()
+  }
+
+  /** `ms`, or less if `machineId` is known back meanwhile. */
+  private waitOrWoken(machineId: string, ms: number): Promise<void> {
+    return new Promise((done) => {
+      const wakers = this.blinks.wakers.get(machineId) ?? new Set<() => void>()
+      this.blinks.wakers.set(machineId, wakers)
+      const finish = (): void => {
+        clearTimeout(timer)
+        wakers.delete(finish)
+        if (wakers.size === 0 && this.blinks.wakers.get(machineId) === wakers) this.blinks.wakers.delete(machineId)
+        done()
+      }
+      const timer = setTimeout(finish, ms)
+      wakers.add(finish)
+    })
   }
 
   /** Whether the machine list says `machineId` is offline, recently enough to answer its select without a dial. */
@@ -519,7 +583,7 @@ export class RemoteRelayPool {
     const shelf = this.idleIsolated.get(machineId) ?? []
     const pool = shelf.pop() ?? new RemoteRelayPool(this.auth, this.backendWsBase, this.selfIdentity, this.peers,
       { p2p: false, lingerMs: ISOLATED_LINGER_MS, dialCooldownMs: ISOLATED_DIAL_COOLDOWN_MS, dialFailures: this.lastDialFailure,
-        ...(this.expectsTrust ? { expectsTrust: this.expectsTrust } : {}), denials: this.denials, refusals: this.refusals, now: this.now,
+        ...(this.expectsTrust ? { expectsTrust: this.expectsTrust } : {}), denials: this.denials, refusals: this.refusals, blinks: this.blinks, now: this.now,
         listedOffline: this.listedOffline, ...(this.recheckList ? { recheckList: this.recheckList } : {}), replyCounts: this.replyCounts })
     const session = await pool.acquire(machineId, autonomousEnv, selectFrame, {
       ...sink,
@@ -582,6 +646,8 @@ export class RemoteRelayPool {
   /** Every session this pool holds, ended, for a gateway that is going (its core went away, or it is
    *  stopping): the windows on them are told by whoever holds their sockets, the core's local socket. */
   close(): void {
+    this.closed = true
+    if (this.holds) for (const machineId of [...this.blinks.wakers.keys()]) this.wakeHolds(machineId)
     for (const machineId of [...this.entries.keys()]) this.invalidate(machineId)
     for (const machineId of [...this.idleIsolated.keys()]) this.invalidateIsolated(machineId)
   }
@@ -600,7 +666,8 @@ export class RemoteRelayPool {
     const client: AttachedClient = { sink, onClosed }
     // Before the lookups below, so a select that waited for the list joins a dial begun meanwhile. Not even a redial is
     // dialled while held: the backend, whose list this is, would refuse it.
-    if (!this.entries.has(machineId) && !this.pending.has(machineId) && this.heldByList(machineId)) await this.askList(machineId, isRedial(selectFrame))
+    const holding = this.holds && this.recent(machineId)
+    if (!holding && !this.entries.has(machineId) && !this.pending.has(machineId) && this.heldByList(machineId)) await this.askList(machineId, isRedial(selectFrame))
     const existing = this.entries.get(machineId)
     if (existing) {
       if (existing.lingerTimer) { clearTimeout(existing.lingerTimer); existing.lingerTimer = null }
@@ -609,7 +676,7 @@ export class RemoteRelayPool {
       sink.sendFrame({ type: 'connected', payload: { machineId, e2ee: false } })
       return this.sessionFor(machineId, existing, client)
     }
-    const dial = this.pending.get(machineId) ?? this.connect(machineId, autonomousEnv, selectFrame)
+    const dial = this.pending.get(machineId) ?? (holding ? this.hold(machineId, autonomousEnv, selectFrame) : this.connect(machineId, autonomousEnv, selectFrame))
     this.waiting.set(dial, (this.waiting.get(dial) ?? 0) + 1)
     const entry = await dial
     entry.attached.add(client)
@@ -637,26 +704,70 @@ export class RemoteRelayPool {
     if (failed && this.dialCooldownMs > 0 && Date.now() - failed.at < this.dialCooldownMs) {
       return Promise.reject(failed.error)
     }
-    const attempt = (forceRefresh: boolean): Promise<Entry> => this.dial(machineId, autonomousEnv, selectFrame, forceRefresh)
-    // A stale access token is the single most likely reason the very first select fails (4401 on the
-    // upgrade) — one retry with a freshly-refreshed token is cheap next to surfacing that as a hard
-    // error to the user. Any other failure (env mismatch, not-your-machine, timeout) is not helped by
-    // a token refresh, so it is not retried.
-    const promise = attempt(false).catch((err) => {
-      if (err instanceof RelayConnectError && err.closeCode === 4401) return attempt(true)
-      throw err
-    })
+    const promise = this.dialOnce(machineId, autonomousEnv, selectFrame)
     if (this.dialCooldownMs > 0) {
       promise.then(
         () => { this.lastDialFailure.delete(machineId) },
         (error) => { this.lastDialFailure.set(machineId, { at: Date.now(), error }) },
       )
     }
-    promise.then(() => { this.refusals.delete(machineId) }, (error) => { this.backOff(machineId, error) })
+    promise.then(() => this.answered(machineId), (error) => { this.backOff(machineId, error) })
     this.pending.set(machineId, promise)
     // `.finally()` re-throws on rejection, producing a SECOND promise distinct from the one returned
     // below (which callers already await/catch) — left un-caught, every failed dial (e.g. NO_PEER_LINK
     // on an unlinked machine) becomes an unhandledRejection, one per attempt.
+    void promise
+      .finally(() => { if (this.pending.get(machineId) === promise) this.pending.delete(machineId) })
+      .catch(() => {})
+    return promise
+  }
+
+  /** One dial of `machineId`. A stale access token is the single most likely reason the very first select fails (4401 on
+   *  the upgrade): one retry with a freshly-refreshed token is cheap next to surfacing that as a hard error to the user.
+   *  Any other failure (env mismatch, not-your-machine, timeout) is not helped by a token refresh, so it is not retried. */
+  private dialOnce(machineId: string, autonomousEnv: string, selectFrame: Frame): Promise<Entry> {
+    const attempt = (forceRefresh: boolean): Promise<Entry> => this.dial(machineId, autonomousEnv, selectFrame, forceRefresh)
+    return attempt(false).catch((err) => {
+      if (err instanceof RelayConnectError && err.closeCode === 4401) return attempt(true)
+      throw err
+    })
+  }
+
+  /** A session with `machineId` came up: its refusal goes, and a select held for it in any pool asks at once. */
+  private answered(machineId: string): void {
+    this.refusals.delete(machineId)
+    this.seen(machineId)
+    this.wakeHolds(machineId)
+  }
+
+  /** The select of a machine seen a moment ago (BLINK_STEPS_MS): refused as offline, it is asked again while the select
+   *  waits; refused for any other reason, or still offline past the last step, it is answered as `connect` answers. */
+  private hold(machineId: string, autonomousEnv: string, selectFrame: Frame): Promise<Entry> {
+    const startedAt = Date.now()
+    const promise = (async (): Promise<Entry> => {
+      for (let step = 0; ; step++) {
+        try {
+          const entry = await this.dialOnce(machineId, autonomousEnv, selectFrame)
+          if (step > 0) console.log(`[relay] machine=${sid(machineId)} back after ${Date.now() - startedAt}ms, ${step + 1} asks`)
+          this.answered(machineId)
+          return entry
+        } catch (error) {
+          const offline = error instanceof RelayConnectError && error.message === 'MACHINE_OFFLINE'
+          const base = this.blinkStepsMs[step]
+          const wait = base === undefined ? null : Math.round(base * (1 + BLINK_SPREAD * (2 * this.random() - 1)))
+          if (!offline || wait === null || this.closed || Date.now() - startedAt + wait > BLINK_HOLD_MAX_MS) {
+            // The next hold needs a session first: a machine really off is asked these few times once.
+            this.blinks.seenAt.delete(machineId)
+            if (offline && step > 0) console.log(`[relay] machine=${sid(machineId)} still offline after ${step + 1} asks`)
+            this.backOff(machineId, error)
+            throw error
+          }
+          if (step === 0) console.log(`[relay] machine=${sid(machineId)} offline a moment after its session: asking again`)
+          await this.waitOrWoken(machineId, wait)
+        }
+      }
+    })()
+    this.pending.set(machineId, promise)
     void promise
       .finally(() => { if (this.pending.get(machineId) === promise) this.pending.delete(machineId) })
       .catch(() => {})
@@ -983,6 +1094,7 @@ export class RemoteRelayPool {
     }
     // Handshake done — from here on, a close is the entry's real end-of-life, not a handshake failure.
     ws.on('close', (code, reasonBuf) => {
+      if (crypto.ready) this.seen(machineId)
       entry.viewers?.close()
       entry.heartbeat?.stop()
       if (entry.lingerTimer) clearTimeout(entry.lingerTimer)
