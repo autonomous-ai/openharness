@@ -79,25 +79,27 @@ export function blankPersonal(text: string, home: string): string {
   return blankHome(blankEmails(text), home)
 }
 
-/** harness.log's own time, which starts each of its lines but the rest of one that had a line break; then its trim's line. */
-const TIMED = /^\d{4}-\d\d-\d\d [\d:.]{12} (\[log\] trimmed )?/
+/** harness.log's own time, which starts each of its lines but the rest of one that had a line break. */
+const TIME = String.raw`\d{4}-\d\d-\d\d [\d:.]{12}`
+/** The lines before the first with a time. */
+const UNTIMED_FIRST = new RegExp(String.raw`^(?!${TIME} )[^]*?(?:\n(?=${TIME} )|$)`)
+/** A sign-in line or the one of the log's own trim (log.ts): its time, the rest of it, and the lines after it without a time. */
+const SIGN_IN_OR_TRIM = new RegExp(String.raw`(?<=(?:^|\n)(${TIME}))( \[(?:auth\] sign-in|log\] trimmed) [^\n]*)([^]*?)(?=\n${TIME} |$)`, 'g')
 
 /**
  * [text] with each sign-in removal as it is written now (`shortRemoval`). Before 0.7.98 its line held whole command lines,
  * and one with a line break went on over the lines after it, which have no time: these are left out. So are the first
- * lines without a time after a cut, the export's ([cut]) or the log's own trim (log.ts), since what they belong to is
- * gone with it. Every other line is copied as it is.
+ * lines without a time after a cut, the export's ([cut]) or the log's own trim, since what they belong to is gone with
+ * it. An empty one stays: it says nothing. Every other line is copied as it is, and not looked at one by one: that took
+ * a quarter longer for the whole export of 5 MB.
  */
 function shortRemovals(text: string, cut: boolean): string {
-  const lines: string[] = []
-  let rest = cut
-  for (const line of text.split('\n')) {
-    const timed = TIMED.exec(line), short = shortRemoval(line)
-    if (timed) rest = short !== line || timed[1] !== undefined
-    // An empty line says nothing, and the last one is the text's last line break.
-    if (timed || !rest || !line) lines.push(short)
-  }
-  return lines.join('\n')
+  const whole = cut ? text.replace(UNTIMED_FIRST, (lines) => lines.replace(/[^\n]+\n?/g, '')) : text
+  return whole.replace(SIGN_IN_OR_TRIM, (found, time: string, said: string, after: string) => {
+    const line = time + said, short = shortRemoval(line)
+    if (short === line && !said.startsWith(' [log]')) return found
+    return short.slice(time.length) + after.replace(/\n[^\n]+/g, '')
+  })
 }
 
 function ymd(d: Date): string {
