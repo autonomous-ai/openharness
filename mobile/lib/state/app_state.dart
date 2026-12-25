@@ -13481,6 +13481,10 @@ class AppNotifier extends ChangeNotifier {
   /// ([_proveLine]).
   static const lineAnswersWithin = Duration(seconds: 3);
 
+  /// How long after the way back a machine that talks, and does not answer, is asked again
+  /// ([_proveLine]).
+  static const lineProvedWithin = Duration(seconds: 20);
+
   /// Back from a pocket, which the app went into at [pausedAt]: every socket that still calls itself
   /// open is asked whether its machine is there ([_proveLine]).
   ///
@@ -13528,7 +13532,8 @@ class AppNotifier extends ChangeNotifier {
   /// ⚠️ **A machine that talks meanwhile is asked again, not dialled again.** It answers one line's
   /// requests in order, so a restart or a long list holds the answer up, and a new dial would throw
   /// those requests away. What it said is no answer either: the system may have kept a frame from
-  /// before the line died, which costs one question more.
+  /// before the line died, which costs one question more. Only until [lineProvedWithin] after
+  /// [back], or one that never answers would be asked for ever.
   ///
   /// ⚠️ **While a request from before a short look away still waits, it has [staleProbeTimeout] to
   /// answer.** At work on that request it may say nothing at all. [away] for longer, the line is
@@ -13573,7 +13578,8 @@ class AppNotifier extends ChangeNotifier {
       return;
     }
     if (!answered) {
-      if (_heardOverRelaySince(connection, asked)) {
+      if (_heardOverRelaySince(connection, asked) &&
+          syncClock().difference(back) < lineProvedWithin) {
         unawaited(_proveLine(machine, connection, back: back, away: away));
       } else {
         _redialStaleTransport(
