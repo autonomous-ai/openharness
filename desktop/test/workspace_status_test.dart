@@ -996,6 +996,34 @@ void main() {
         await footer.close();
       },
     );
+
+    // The strip draws four accounts: a fifth is drawn as the pane's alone.
+    for (final (whose, limited, count) in [
+      ('another account', 1, 3),
+      ('the focused pane\'s account', 4, 5),
+    ]) {
+      testWidgets(
+        'a limit of $whose lifts at its own minute (native=$native)',
+        (tester) async {
+          final footer = await _AgingFooter.show(
+            tester,
+            () => [
+              for (var i = 0; i < count; i++)
+                _usedAccount(
+                  'account $i',
+                  at: 0,
+                  resetsAt: 90,
+                  limitedUntil: i == limited ? 3 : null,
+                ),
+            ],
+            native: native,
+          );
+          expect(footer.pane, 'account ${count - 1} 61%');
+          expect(await footer.minutes(5), [0, 0, 0, 1, 0]);
+          await footer.close();
+        },
+      );
+    }
   }
 
   testWidgets('visible close belongs to its pane without moving the title', (
