@@ -468,7 +468,7 @@ class ChatConversation extends ChangeNotifier {
         : newest!.text;
     final sent = before.indexWhere((row) => identical(row, _own?.row));
     final own = sent < 0 ? before.length : sent;
-    final since = min(_beforeHole, own);
+    final hole = _beforeHole, since = min(hole, own);
     // The answer that these rows end on, as far as it was told: the page may have more of it.
     final answer = before.take(since).lastOrNull;
     final words = streamsText && answer?.role == ChatRole.assistant
@@ -489,7 +489,7 @@ class ChatConversation extends ChangeNotifier {
         rows[i]._passed = true;
       }
       List<int?> placed({bool reached = true}) =>
-          _placesOf(rows, before, since, own, reached: reached);
+          _placesOf(rows, before, hole, own, reached: reached);
       // The row right before the hole has to be there too: two in the words of older ones, said since, would hide what is
       // between them. An answer told in pieces may have grown, and isn't looked for.
       int? joined(List<int?> places) =>
@@ -645,20 +645,20 @@ class ChatConversation extends ChangeNotifier {
       (_parsed(page).._endTools()).items;
 
   /// Where each of [rows], as just read, stands in [before], null for one that is new: it stays the row it was, so that
-  /// the chat knows the row somebody is reading. Those of [before] from [since] on came live after a hole, and are
-  /// looked for after the rows from before it alone: in the same words they are others. So is the person's message at
-  /// [own] ([_own]), after all from before it. Unless [reached], none from before the hole is among [rows].
+  /// the chat knows the row somebody is reading. Those of [before] from [hole] on came live after one, and are looked
+  /// for after the rows from before it alone: in the same words they are others. So is the person's message at [own]
+  /// ([_own]), after all from before it. Unless [reached], none from before the hole is among [rows].
   List<int?> _placesOf(
     List<ChatItem> rows,
     List<ChatItem> before,
-    int since,
+    int hole,
     int own, {
     required bool reached,
   }) {
     final places = List<int?>.filled(rows.length, null);
     var from = 0;
-    void place(int start, int end) {
-      final same = _sameRows(before.sublist(start, end), rows.sublist(from));
+    void place(int start, int stop) {
+      final same = _sameRows(before.sublist(start, stop), rows.sublist(from));
       final first = from;
       for (final (i, at) in same.indexed) {
         if (at == null) continue;
@@ -667,6 +667,14 @@ class ChatConversation extends ChangeNotifier {
       }
     }
 
+    // With no hole between them, that message and the rows around it are one after another there too.
+    final (start, stop) = own < hole ? (0, hole) : (hole, before.length);
+    if (_beginsAt(before.sublist(start, stop), rows) != null) {
+      place(start, stop);
+      place(stop, before.length);
+      return places;
+    }
+    final since = min(hole, own);
     if (reached) place(0, since);
     place(since, own);
     final first = from;
@@ -683,9 +691,9 @@ class ChatConversation extends ChangeNotifier {
 
   /// Which of [before] each of [rows] is.
   ///
-  /// Words said once in both say which row they are, and of a tool its id and name: heard live, its words come cut.
-  /// Those said more than once ("go on") go by the row beside them. The rows kept stay in their order: words said again
-  /// after them are a new message.
+  /// Rows that go on from the last of [before] say it all at once ([_beginsAt]). Else words said once in both say which
+  /// row they are, and of a tool its id and name: heard live, its words come cut. Those said more than once ("go on") go
+  /// by the row beside them. The rows kept stay in their order: words said again after them are a new message.
   static List<int?> _sameRows(List<ChatItem> before, List<ChatItem> rows) {
     Map<(ChatRole, String?, String?), int> once(List<ChatItem> rows) {
       final places = <(ChatRole, String?, String?), int>{};
@@ -695,6 +703,12 @@ class ChatConversation extends ChangeNotifier {
       return places;
     }
 
+    if (_beginsAt(before, rows) case final at?) {
+      return [
+        for (var i = at; i < at + rows.length; i++)
+          i < before.length ? i : null,
+      ];
+    }
     final onceBefore = once(before), onceNow = once(rows);
     final places = List<int?>.filled(rows.length, null);
     final taken = <int>{};
@@ -716,6 +730,20 @@ class ChatConversation extends ChangeNotifier {
       if (places[i + 1] != null) keep(i, places[i + 1]! - 1);
     }
     return places;
+  }
+
+  /// The one of [before] that [rows] begin with, where all after it are there next, two at least: one alone may be the
+  /// same words said anew. Null where there is none.
+  static int? _beginsAt(List<ChatItem> before, List<ChatItem> rows) {
+    for (
+      var at = max(0, before.length - rows.length);
+      at < before.length - 1;
+      at++
+    ) {
+      final rest = before.skip(at).indexed;
+      if (rest.every((row) => row.$2._mark == rows[row.$1]._mark)) return at;
+    }
+    return null;
   }
 
   /// How many rows the chat had stand over those read, by the [places] these have there; null when they do not join
