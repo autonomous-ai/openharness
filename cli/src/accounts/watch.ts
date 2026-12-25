@@ -25,14 +25,13 @@ import { errorKind } from '../lib/log.js'
 import { pathToWatch } from '../lib/pathToWatch.js'
 import { answeredAt, leadsTo } from './answered.js'
 import { FRESH_MS } from './events.js'
+import { TAIL_BYTES } from './files.js'
 import { counts } from './rules.js'
 import { lastAsked, stopIn, whichStop, type FoundStop } from './stops.js'
 import type { AccountEngine } from './types.js'
 
 /** How long a file has been left alone before it is looked at: a turn's end is several writes. */
 export const QUIET_MS = 300
-/** The most one read takes, from the file's end. */
-export const TAIL_BYTES = 256 * 1024
 /** How often a look that failed is made again by itself: 1.2 s later, then 4.8 s, and at last 20 minutes. */
 const TRIES_MAX = 6
 /** How many stops of an agent are remembered as told: its transcript can be put back to before the last one. */

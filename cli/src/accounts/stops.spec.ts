@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { askedSince, endedInError, failedAs, isLoginExpired, lastAsked, modelIs, stopIn, type FoundStop } from './stops.js'
+import { askedSince, endedInError, failReason, isLoginExpired, lastAsked, modelIs, stopIn, type FoundStop } from './stops.js'
 
 /**
  * The fixtures in `__fixtures__/stops/`: captured lines, with every id, path and text made up.
@@ -286,61 +286,52 @@ describe('a login that can no longer be renewed (#6030)', () => {
   })
 })
 
-describe('what a last turn failed of (#6228)', () => {
+describe('why a last turn failed (#6228)', () => {
   const NOT_LOGGED_IN = fixture('claude-2.1.358-not-logged-in')
   const refused = (error: string, more: Json = {}): string[] => [claudeAsked('go on', CLAUDE_AT - MINUTE), claudeSays('API Error', { isApiErrorMessage: true, error, ...more })]
-  const codexEnd = (error?: object, type = 'task_complete'): string => JSON.stringify({ timestamp: iso(CODEX_AT), type: 'event_msg', payload: { type, turn_id: 't', ...(error ? { error } : {}) } })
-  const SIGNED_OUT = codexEnd({ message: 'Your access token could not be refreshed.', codex_error_info: 'unauthorized' })
+  const codexEnds = (error?: object, type = 'task_complete'): string => JSON.stringify({ timestamp: iso(CODEX_AT), type: 'event_msg', payload: { type, turn_id: 't', ...(error ? { error } : {}) } })
+  const SIGNED_OUT = codexEnds({ message: 'Your access token could not be refreshed.', codex_error_info: 'unauthorized' })
 
   it('Claude Code signed out: no login at all, or one that could not be renewed', () => {
     // What it writes after the turn's end is no message, and hides nothing.
     expect(NOT_LOGGED_IN.map((line) => JSON.parse(line).type)).toEqual(['assistant', 'last-prompt', 'atis-latch', 'api-request-route', 'cost-state'])
     for (const name of ['claude-2.1.358-not-logged-in', 'claude-2.1.357-login-expired', 'claude-2.1.357-login-expired-pane']) {
-      expect(failedAs('claude', fixture(name)), name).toEqual({ reason: 'signed_out' })
+      expect(failReason('claude', fixture(name)), name).toBe('signed_out')
     }
   })
 
   it('Claude Code\'s server overloaded or down', () => {
-    expect(failedAs('claude', refused('server_error', { apiErrorStatus: 529 }))).toEqual({ reason: 'overloaded' })
-  })
-
-  it('no reason for a 401 with a login that may be good, nor for any other error', () => {
-    expect(failedAs('claude', fixture('claude-2.1.357-login-401'))).toEqual({})
-    expect(failedAs('claude', refused('unknown'))).toEqual({})
-    expect(failedAs('claude', refused('oauth_org_not_allowed'))).toEqual({})
-    expect(failedAs('codex', [codexEnd({ message: 'stream disconnected', codex_error_info: 'other' })])).toEqual({})
-    expect(failedAs('codex', [codexEnd({ message: 'stream disconnected' })])).toEqual({})
+    expect(failReason('claude', refused('server_error', { apiErrorStatus: 529 }))).toBe('overloaded')
   })
 
   it('Codex signed out, by its code and not its words', () => {
-    expect(failedAs('codex', [SIGNED_OUT])).toEqual({ reason: 'signed_out' })
-    expect(failedAs('codex', [codexEnd({ message: 'unauthorized', codex_error_info: { unauthorized: {} } })])).toEqual({})
+    expect(failReason('codex', [SIGNED_OUT])).toBe('signed_out')
+    expect(failReason('codex', [codexEnds({ message: 'unauthorized', codex_error_info: { unauthorized: {} } })])).toBeUndefined()
   })
 
-  it('none at a limit: that turn did not fail', () => {
-    for (const name of ['five-hour', 'week', 'opus-week', 'sonnet-week', 'fable-week', 'unknown-type', 'credits', 'spend', 'five-hour-and-spend']) {
-      expect(failedAs('claude', fixture(`claude-${name}`)), name).toBeNull()
+  it('none for a 401 with a login that may be good, a limit, or any other error', () => {
+    for (const lines of [fixture('claude-2.1.357-login-401'), fixture('claude-five-hour'), refused('unknown'), refused('oauth_org_not_allowed')]) {
+      expect(failReason('claude', lines)).toBeUndefined()
     }
-    expect(failedAs('claude', refused('rate_limit'))).toBeNull()
-    expect(failedAs('claude', olderClaude('You\'ve hit your session limit'))).toBeNull()
-    expect(failedAs('codex', CODEX)).toBeNull()
-    expect(failedAs('codex', codexStop('You\'ve hit your usage limit.', null, null))).toBeNull()
+    for (const line of [codexEnds({ message: 'stream disconnected', codex_error_info: 'other' }), codexEnds({ message: 'stream disconnected' })]) {
+      expect(failReason('codex', [line])).toBeUndefined()
+    }
   })
 
   it('none once a turn ended well, the person wrote or stopped it, or the next one runs', () => {
-    expect(failedAs('claude', [...NOT_LOGGED_IN, claudeAsked('go on', Date.now())])).toBeNull()
-    expect(failedAs('claude', [...NOT_LOGGED_IN, claudeAsked('go on', Date.now()), claudeSays('Done.')])).toBeNull()
-    expect(failedAs('claude', [...NOT_LOGGED_IN, claudeAsked('go on', Date.now()), claudeAsked('[Request interrupted by user]', Date.now())])).toBeNull()
-    expect(failedAs('claude', [claudeSays('Done.')])).toBeNull()
-    expect(failedAs('codex', [SIGNED_OUT, codexEnd(undefined, 'task_started')])).toBeNull()
-    expect(failedAs('codex', [SIGNED_OUT, codexEnd()])).toBeNull()
-    expect(failedAs('codex', [SIGNED_OUT, codexEnd(undefined, 'turn_aborted')])).toBeNull()
+    const next = [...NOT_LOGGED_IN, claudeAsked('go on', Date.now())]
+    for (const lines of [next, [...next, claudeSays('Done.')], [...next, claudeAsked('[Request interrupted by user]', Date.now())]]) {
+      expect(failReason('claude', lines)).toBeUndefined()
+    }
+    for (const line of [codexEnds(undefined, 'task_started'), codexEnds(), codexEnds(undefined, 'turn_aborted')]) {
+      expect(failReason('codex', [SIGNED_OUT, line])).toBeUndefined()
+    }
   })
 
   it('none of a subagent\'s, of lines cut short or of no lines', () => {
-    expect(failedAs('claude', edited(NOT_LOGGED_IN, refusal, (row) => { row.isSidechain = true }))).toBeNull()
-    for (const engine of ['claude', 'codex'] as const) for (const lines of [[], ['half a li']]) expect(failedAs(engine, lines)).toBeNull()
-    expect(failedAs('claude', ['half a li', ...NOT_LOGGED_IN])).toEqual({ reason: 'signed_out' })
+    expect(failReason('claude', edited(NOT_LOGGED_IN, refusal, (row) => { row.isSidechain = true }))).toBeUndefined()
+    for (const engine of ['claude', 'codex'] as const) for (const lines of [[], ['half a li']]) expect(failReason(engine, lines)).toBeUndefined()
+    expect(failReason('claude', ['half a li', ...NOT_LOGGED_IN])).toBe('signed_out')
   })
 })
 

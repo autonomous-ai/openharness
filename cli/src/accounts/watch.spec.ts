@@ -12,10 +12,11 @@ import { pathToWatch } from '../lib/pathToWatch.js'
 import { LOOK_MS } from './answered.js'
 import { createChoices } from './choices.js'
 import { createEvents } from './events.js'
+import { TAIL_BYTES } from './files.js'
 import { counts } from './rules.js'
 import type { FoundStop } from './stops.js'
 import { createAccountStore, readAccountKeys } from './store.js'
-import { createStopWatch, QUIET_MS, TAIL_BYTES } from './watch.js'
+import { createStopWatch, QUIET_MS } from './watch.js'
 
 /** What the disk is asked, passed on to the real one. `hold` keeps one ask of one file waiting. `asks`: each, by its path.
  *  `reads`: where each read began and how much it asked for. `born`: each file has the same number, as ext4

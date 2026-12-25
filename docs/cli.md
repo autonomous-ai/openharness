@@ -589,11 +589,13 @@ An agent Harness cannot follow until the person acts is shown as `held`, with wh
 (`namedState`; JSON adds `needsPerson: true`): `wait` ends on it with exit 3. A harness is `starting` until it has
 taken its first task. One whose launch failed is `failed`, with why (`failure`): `wait` ends on it with exit 1; one
 its machine refused ends it with exit 4. One whose last turn ended in an error is `failed` in `ps` and `show` until its
-next turn (JSON keeps its `state` and adds `lastTurn: "failed"`): `wait` ends on it as on an idle one. A named state
-Harness recovers from by itself does not end `wait`: `show`
-prints it, and so does `wait` when its time is up. A refusal (`SPAWN_LIMIT`,
-`TURNED_OFF`, `NOT_YOURS`) exits 5, with `code`, `reason` and `next` in its JSON. `harness help agents` prints the
-commands, states, exit codes and rules on one screen, and `harness --help` starts with it when an agent runs it.
+next turn (JSON keeps its `state` and adds `lastTurn: "failed"`): `wait` ends on it as on an idle one. `harness send`
+says so of a receiver after what became of the message, with why where Harness has words for it: `m1 → api: delivered
+(as a prompt) · its last turn failed: signed out, run /login` (JSON: `lastTurn` and `lastTurnReason` beside its `state`).
+A named state Harness recovers from by itself does not end `wait`: `show` prints it, and so does `wait` when its time is
+up. A refusal (`SPAWN_LIMIT`, `TURNED_OFF`, `NOT_YOURS`) exits 5, with `code`, `reason` and `next` in its JSON. `harness
+help agents` prints the commands, states, exit codes and rules on one screen, and `harness --help` starts with it when an
+agent runs it.
 
 ## Codex's update screen
 

@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { tailOf } from '../accounts/switcher.js'
+import { tailOf } from '../accounts/files.js'
 import type { Asker, BackendNotice, TurnDelivery } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { HOUR_MS, HourlyCounts } from '../lib/hourlyCounts.js'
@@ -27,8 +27,8 @@ import { TELL_OFF_TEXT, tellRefusal, type TellCheck } from './tell.js'
 import { PERSON_AGENT_ID, REPLY_OFF_TEXT, replyRefusal } from './replyLocal.js'
 
 // The real one, but where a test has a disk that never answers.
-vi.mock('../accounts/switcher.js', async (original) => {
-  const actual = await original<typeof import('../accounts/switcher.js')>()
+vi.mock('../accounts/files.js', async (original) => {
+  const actual = await original<typeof import('../accounts/files.js')>()
   return { ...actual, tailOf: vi.fn(actual.tailOf) }
 })
 

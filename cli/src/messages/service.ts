@@ -60,8 +60,8 @@ import { createHash } from 'node:crypto'
 import { hostname } from 'node:os'
 import { basename, join } from 'node:path'
 import { type Asker, SHARED_ACTIVITY_WINDOW_FRAME, SHARED_TABS_WINDOW_FRAME, type CoreApi, type ServiceRequests, type TabFrame, type TurnDelivery } from '../core/api.js'
-import { failedAs } from '../accounts/stops.js'
-import { tailOf } from '../accounts/switcher.js'
+import { tailOf } from '../accounts/files.js'
+import { failReason } from '../accounts/stops.js'
 import { env } from '../config/env.js'
 import { HourlyCounts } from '../lib/hourlyCounts.js'
 import { lineOf, shownPart } from '../lib/knownLine.js'
@@ -1502,7 +1502,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       }
     }
     if (recipients.length > LIMITS.recipients) throw new MessageError('too_many_recipients', { count: LIMITS.recipients })
-    const failed = text === undefined ? [] : await failedHere(recipients)
+    const failed = text === undefined ? [] : await failedHere({ to: recipients })
     // The first recipient's tab names the message's log. The directory and the setting can change while other
     // machines are asked for names, or this one for its agents: Agent Messages turned off, or the tab left, meanwhile
     // leaves none, and nothing is sent.
@@ -1602,10 +1602,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * The harnesses here among a message's receivers whose last turn failed, and why where their engine wrote it (#6228).
    * Looked up before the message is taken, as its text starts their next turn. Whether is the agents' list's word, asked
    * now: the agents this process holds don't carry it. Why is their conversation's. A list that can't be read names none.
+   * A message handed over again is not looked up: what failed by now may be the turn it began itself.
    */
-  async function failedHere(to: readonly Member[]): Promise<FailedTurn[]> {
+  async function failedHere({ id: messageId, to }: { id?: string; to: readonly Member[] }): Promise<FailedTurn[]> {
     const here = new Set(to.filter((r) => r.machineId === self()).map((r) => r.agentId))
-    if (!here.size) return []
+    if (!here.size || (messageId && store.entry(messageId))) return []
     const failed = new Map<string, FailedTurn>()
     const look = async (): Promise<void> => {
       const rows = await (listing ??= within(ownAgents(false), LAST_TURNS_MS).finally(() => { listing = null }))
@@ -1616,7 +1617,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         failed.set(id, { agentId: id, engine })
         // The list may name a later conversation than the one held here, whose lines say nothing of that turn.
         if ((engine !== 'claude' && engine !== 'codex') || session.sessionId !== sessionId || !transcriptPath) return
-        const reason = failedAs(engine, await tailOf(transcriptPath).catch(() => []))?.reason
+        const reason = failReason(engine, await tailOf(transcriptPath).catch(() => []))
         if (reason) failed.set(id, { agentId: id, engine, reason })
       }))
     }
@@ -2516,6 +2517,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (directory.on() && !await directory.refresh()) throw new MessageError('directory_unavailable_later')
     const sender = { machineId: handed.from.machineId, agentId: handed.from.agentId }
     await learnNames([sender], true)
+    const failed = await failedHere(handed)
     const tabId = handedTab(handed)
     // A sender that reaches no tab here reaches no one here: its message fails, and is kept under no tab, as the only tab
     // it could be kept under is the one its computer chose (security review, 2026-12-11). One already kept is answered
@@ -2529,9 +2531,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // Its engine is the sending computer's word: an engine's id alone (`cleanEngine`).
     const message = { ...handed, tabId: tabId ?? handed.tabId,
       from: { ...handed.from, name: namesOf([sender]).get(key(sender))!, engine: cleanEngine(handed.from.engine), machine: machineName(sender.machineId) } }
-    const failed = await failedBefore(message)
     fileHere(message)
-    return withFailed(acceptHandedOver(message), failed)
+    return acceptHandedOver(message, failed)
   }
 
   /**
@@ -2711,9 +2712,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * (`account`: listed under that account, for another account's sender) and Agent Messages are on here; otherwise it
    * fails at once.
    * Taken again after a lost reply, it is the same delivery, never a second. Its file (`fileHere`) stays for its agents,
-   * and nothing more of it is awaited.
+   * and nothing more of it is awaited. `failed`: the last turns that failed before it came (`failedHere`).
    */
-  function acceptHandedOver(handed: Message, account?: string): { statuses: Array<Omit<DeliveryStatus, 'ours'>> } {
+  function acceptHandedOver(handed: Message, failed: readonly FailedTurn[], account?: string): Record<string, unknown> {
     // An id kept here for another sender's message, or a key command's, is not this one's: answering would tell what
     // became of that one. Asked after the last wait, so that no entry kept meanwhile is answered either.
     if (keptForAnother(handed.id, handed.from)) throw new MessageError('id_taken')
@@ -2747,15 +2748,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     }
     saveQuietly()
     tellWindows(message.id)
-    return { statuses }
-  }
-
-  /** The last turns that failed before a hand-over (`failedHere`). One handed over again is not looked at: what failed by
-   *  now may be the turn it began itself. */
-  const failedBefore = async (message: Message): Promise<FailedTurn[]> => store.entry(message.id) ? [] : failedHere(message.to)
-
-  /** A hand-over's answer with those last turns, of the harnesses it reached alone: its sender learns nothing of another. */
-  function withFailed({ statuses }: { statuses: Array<Omit<DeliveryStatus, 'ours'>> }, failed: readonly FailedTurn[]): Record<string, unknown> {
+    // Of the harnesses it reached alone: its sender learns nothing of another.
     const lastTurns = failed.filter(({ agentId }) => statuses.some((s) => s.agentId === agentId && s.state !== 'failed'))
     return { statuses, ...(lastTurns.length ? { lastTurns } : {}) }
   }
@@ -2841,7 +2834,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       message = { ...message, tabId: desk }
     }
     if (directory.on() && !await directory.refresh()) throw new MessageError('directory_unavailable_later')
-    const failed = await failedBefore(message)
+    const failed = await failedHere(message)
     // Before the limits: a hand-over refused until its file is here is tried again, and is not another message.
     fileHere(message)
     // Counted once per message, after the last wait: a hand-over repeated after a lost reply is not another message.
@@ -2849,7 +2842,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       const limited = overTabLimit(ctx, message)
       if (limited) return failAll(message, 'RATE_LIMITED', limited)
     }
-    return withFailed(acceptHandedOver(message, ctx.from.userId), failed)
+    return acceptHandedOver(message, failed, ctx.from.userId)
   }
 
   /** Why a message through a shared tab is over the tab's limits on this side, or null, counting it when it is not. */

@@ -22,6 +22,8 @@ const SETTINGS_BYTES = 8 * 1024 * 1024
 /** Written at most before it is flushed, so that a flush is over in the time a disk has to answer, on one of 4 MB a second
  *  too. On a busy Mac none of 460 took over a quarter of a second (2026-12-19). */
 const FLUSH_BYTES = 8 * 1024 * 1024
+/** The most that is read of a conversation for its last turn, from the file's end. */
+export const TAIL_BYTES = 256 * 1024
 const BREAK = 0x0a
 // Windows refuses to replace or remove a file another process holds open (a scanner, a reader), for a moment.
 const HELD = new Set(['EPERM', 'EACCES', 'EBUSY'])
@@ -220,6 +222,14 @@ export async function* linesFrom(path: string, from: number): AsyncGenerator<str
     })
     yield* lines
   }
+}
+
+/** The last lines of the conversation at [path]: what its last turn came to is in them. */
+export async function tailOf(path: string): Promise<string[]> {
+  const place = await leadsTo(path), { size } = await answered(place, () => stat(place))
+  const lines: string[] = []
+  for await (const line of linesFrom(place, Math.max(0, size - TAIL_BYTES))) if (line !== null) lines.push(line)
+  return lines
 }
 
 /**
