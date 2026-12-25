@@ -3748,10 +3748,11 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       ['a question', 'question-2opt-2.1.339-60x13.txt'],
       ['a permission under its scrolled view', 'scrolled-permission-up-2.1.358-80x24.txt'],
       ['a permission under its scrolled view, in a light theme', 'scrolled-permission-up-light-2.1.358-80x24.txt'],
-      // What a real one does then is not measured; the screen after the key is another capture's.
-      ['a permission over words in the box', 'draft-permission-2.1.358-80x24.txt'],
-    ])('presses Esc, once and at once, on Claude Code asking %s', async (_what, name) => {
-      const t = stopping('claude', shot('claude', name), (pane) => { pane.screen = claude('stop-permission-esc') })
+      // Its own keys go into the box (#6173); Esc closes it with the turn, and the words stay.
+      ['a permission over words in the box', 'draft-permission-2.1.358-80x24.txt', 'stop-draft-permission-ended'],
+      ['a question over words in the box', 'draft-question-2.1.358-80x24.txt', 'stop-draft-question-ended'],
+    ])('presses Esc, once and at once, on Claude Code asking %s', async (_what, name, after = 'stop-permission-esc') => {
+      const t = stopping('claude', shot('claude', name), (pane) => { pane.screen = claude(after) })
       expect(await t.stop()).toBe(true)
       expect([t.keys, t.at]).toEqual([['Escape'], [0]])
       expect(t.onError).not.toHaveBeenCalled()

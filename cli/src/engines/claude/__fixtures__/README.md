@@ -539,6 +539,7 @@ folder's name is written over, with one of the same length. Each turn waits on a
 | File | Shows |
 |---|---|
 | stop-draft, stop-draft-ended | words in the box, and after Esc: the turn over, the words whole. `esc to interrupt` leaves the footer as soon as the box holds a word |
+| stop-draft-permission-ended, stop-draft-question-ended | after one Esc at a permission and at a question over the same words (`draft-permission`, `draft-question` below): the dialog closed, the turn over, the words whole. A second Esc 1.5 s later does nothing more |
 | stop-list, stop-list-closed | the `/` list, drawn over the box in place of the spinner, and after Esc: the list closed, the `/` left, the turn going on |
 | stop-vim-insert, stop-vim-normal, stop-vim-ended | Vim's insert mode, after one Esc (insert mode left, the turn going on) and after a second (the turn over) |
 | stop-scrolled, stop-scrolled-ended | its own view scrolled up, where the footer alone says that a turn runs, and after Esc |
