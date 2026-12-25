@@ -57,6 +57,7 @@ class SampleRuntime implements SampleHarnessHost {
   final Set<Timer> _timers = {};
   final Random _random = Random();
   int _created = 0;
+  int _owned = 0;
   int _questions = 0;
   bool _disposed = false;
 
@@ -456,8 +457,9 @@ class SampleRuntime implements SampleHarnessHost {
     final task = (payload['prompt'] as String?)?.trim();
     final agent = sampleAgentJson(
       id: 'sample-new-$number',
-      // Named for its task the way the others are named — `dark-mode-toggle` — or numbered.
-      name: (task == null ? null : sampleSlug(task)) ?? 'harness-${number + 5}',
+      // Named for its task the way the others are named — `dark-mode-toggle`. With none to name
+      // it by it is one's own: a numbered `harness-6` reads as "Untitled Pane" on every screen.
+      name: (task == null ? null : sampleSlug(task)) ?? _ownName(),
       engine: engine,
       project: project,
       branch: branch,
@@ -490,6 +492,9 @@ class SampleRuntime implements SampleHarnessHost {
     if (creationId is String) _creations[creationId] = reply;
     return reply;
   }
+
+  /// 'your own', then 'your own 2', 'your own 3' for each later one in this sample.
+  String _ownName() => ++_owned == 1 ? 'your own' : 'your own $_owned';
 
   String _cwdFor(Map<String, dynamic> payload, int number) {
     final cwd = payload['cwd'];
