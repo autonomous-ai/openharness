@@ -199,7 +199,6 @@ describe('a Claude Code permission in a pane not drawn anew yet', () => {
 
   it.each([
     ['a plan, which carries no command', 'permission-exit-plan-2.1.357-100x30.txt', 21],
-    ['a workflow, whose yes is the computer\'s already', 'permission-run-workflow-2.1.358-100x40.txt', 43],
   ])('%s: told as such, its card has its No alone free', (_what, name, cols) => {
     const view = claude.inspect(narrowed(fixture('claude', name), cols)).question
     if (view?.kind !== 'question') throw new Error('no question')
@@ -207,6 +206,14 @@ describe('a Claude Code permission in a pane not drawn anew yet', () => {
     expect(free(undrawnCard(view))).toEqual(['No'])
     // Drawn anew it is another card to every client, though its words stay.
     expect(undrawnCard(view).mark).not.toBe(view.mark)
+  })
+
+  it('a workflow, whose yes is the computer\'s already: the same card', () => {
+    const view = claude.inspect(narrowed(fixture('claude', 'permission-run-workflow-2.1.358-100x40.txt'), 43)).question
+    if (view?.kind !== 'question') throw new Error('no question')
+    expect(view).toMatchObject({ undrawn: true, frame: 43 })
+    expect(free(view)).toEqual(['No'])
+    expect(undrawnCard(view)).toBe(view)
   })
 
   it('is the drawing tmux leaves', () => {

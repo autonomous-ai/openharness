@@ -472,6 +472,8 @@ describe('PtyHostBackend capture', () => {
     expect(await backend.capture(PANE)).toEqual({ state: 'succeeded', value: 'screen', pane })
     const older = await ready({ capture: { state: 'ok', value: { text: 'screen' } } })
     expect(await older.backend.capture(PANE)).toEqual({ state: 'succeeded', value: 'screen' })
+    const some = await ready({ capture: { state: 'ok', value: { text: 'screen', cols: 43, rows: 40 } } })
+    expect(await some.backend.capture(PANE)).toEqual({ state: 'succeeded', value: 'screen' })
   })
 
   it('a failed capture says why', async () => {

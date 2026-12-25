@@ -56,6 +56,11 @@ describe('fresh tmux capture batching', () => {
     expect(await captureTmuxPaneSized('%7')).toBeNull()
   })
 
+  it.each(['80 24 \n', '80  1\n', 'wide 24 1\n', '80 24 2\n', '\n'])('a line that doesn\'t say how the pane is drawn (%j) is left out of the text, and says nothing', async (line) => {
+    childProcess.execFile.mockImplementation((_file, _args, _options, done) => done(null, `a row\n${line}`))
+    expect(await captureTmuxPaneSized('%7')).toEqual({ text: 'a row\n' })
+  })
+
   it('reads concurrent panes in one process without mixing ANSI, empty, or multiline captures', async () => {
     const h = server({ '%1': '\u001b[31mhello\u001b[0m\nnext\n', '%2': '\n', '%3': 'third\n\n' })
     expect(await Promise.all(['%1', '%2', '%3'].map(id => h.capture.capture(id)))).toEqual(Object.values(h.panes))

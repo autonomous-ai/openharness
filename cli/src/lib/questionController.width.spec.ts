@@ -35,9 +35,10 @@ const LONG = {
 }
 const LONG_OLD = narrowed(LONG.wide, 35)
 
-type Engine = 'claude' | 'codex' | 'copilot' | 'grok'
-/** [cols] undefined: a terminal that can't say how its pane is drawn. [dot]: a running dot, drawn otherwise at each read. */
-interface State { pane: string; cols?: number; rows?: number; alternate?: boolean; dot?: boolean; engine?: Engine; device?: boolean; asking?: string | null; call?: string }
+type Engine = 'claude' | 'codex'
+/** [cols] undefined: a terminal that can't say how its pane is drawn. [dot]: a running dot, drawn otherwise at each read. [unread]:
+ *  no read of the pane came before. */
+interface State { pane: string; cols?: number; rows?: number; alternate?: boolean; dot?: boolean; engine?: Engine; device?: boolean; asking?: string | null; call?: string | null; sessionId?: string; unread?: boolean }
 /** A daemon over [state]'s pane, its watcher and its answers wired as core/questions.ts wires them. A key closes the
  *  dialog; [onWait]: what happens while an answer waits before it looks again. */
 const daemon = (state: State, onWait: (nth: number) => void = () => {}) => {
@@ -45,29 +46,31 @@ const daemon = (state: State, onWait: (nth: number) => void = () => {}) => {
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   const engine = state.engine ?? 'claude'
-  const row = () => ({ agentId: 'agent', sessionId: 'session', engine, active: true, boundAt: 1 }) as RegisteredSession
+  const row = () => ({ agentId: 'agent', sessionId: state.sessionId ?? 'session', engine, active: true, boundAt: 1 }) as RegisteredSession
   const onQuestion = vi.fn(), onQuestionGone = vi.fn(), apply = vi.fn(async () => { state.pane = EMPTY; return true })
   let dots = 0
   const reads = vi.fn(async (_target: string, _lines?: number) => ({ text: state.dot ? `● ${++dots}\n${state.pane}` : state.pane, ...(state.cols === undefined ? {}
     : { pane: { cols: state.cols, rows: state.rows ?? 40, alternate: state.alternate ?? true } }) }))
-  const records = { asking: () => state.asking === undefined ? '1766538000000|toolu_1' : state.asking, openCall: () => state.call ?? 'toolu_2' }
+  const records = { asking: () => state.asking === undefined ? '1766538000000|toolu_1' : state.asking, openCall: () => state.call === undefined ? 'toolu_2' : state.call ?? undefined }
   const readPane = async (_session: RegisteredSession, pane: string) => screenFor(engine).inspect(pane)
-  const watcher = new QuestionWatcher({ getSession: row, capture: async () => state.pane, captureSized: reads, hasDevice: () => state.device !== false, ...records,
+  const watcher = new QuestionWatcher({ getSession: row, capture: reads, hasDevice: () => state.device !== false, ...records,
     readPane, onQuestion, onQuestionGone })
   let waits = 0
-  const controller = new AskQuestionController({ getSession: row, capture: async () => state.pane, captureSized: reads, acquireControl: () => () => {}, ...records,
+  const controller = new AskQuestionController({ getSession: row, capture: reads, acquireControl: () => () => {}, ...records,
     wait: async (ms) => { await vi.advanceTimersByTimeAsync(ms); onWait(++waits) }, readQuestion: async (session, pane) => (await readPane(session, pane)).question,
     sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true), questionControlFor: () => ({ apply }),
     heldRequestId: (id, view) => watcher.heldRequestId(id, view), wasLetGo: (id, view) => watcher.wasLetGo(id, view),
     heldQuestion: (id, requestId, view) => watcher.heldQuestion(id, requestId, view), isDrawn: (id, pane, view) => watcher.isDrawn(id, pane, view),
     onKeyed: (id, requestId) => watcher.noteKeyed(id, requestId), onAnswered: (id, requestId) => watcher.noteAnswered(id, requestId) })
   watcher.start('session')
+  // Read once already, with nothing on it.
+  if (!state.unread && state.cols !== undefined) watcher.isDrawn('session', { text: '', at: 0, pane: { cols: state.cols, rows: state.rows ?? 40, alternate: state.alternate ?? true } }, null)
   /** An answer to the card told last; `named` false: with its words alone. */
   const answer = (choice: string, named = true) => {
     const [, requestId, asked] = onQuestion.mock.lastCall!
     return controller.answer({ sessionId: 'session', ...(named ? { requestId } : {}), answers: { [asked[0].key]: choice } })
   }
-  return { watcher, onQuestion, onQuestionGone, apply, reads, answer, after: (ms: number) => vi.advanceTimersByTimeAsync(ms),
+  return { watcher, controller, onQuestion, onQuestionGone, apply, reads, answer, after: (ms: number) => vi.advanceTimersByTimeAsync(ms),
     cards: () => onQuestion.mock.calls.map(([, , asked, detail]) => ({ question: asked[0].q as string, options: asked[0].options as string[], whole: detail.whole as boolean | undefined })) }
 }
 type Daemon = ReturnType<typeof daemon>
@@ -207,6 +210,105 @@ describe('a card waits until the pane is drawn anew', () => {
     t.watcher.stopAll()
   })
 
+  it.each([
+    ['fewer rows', 'claude', LONG_OLD, 35, (pane: string) => pane.split('\n').map((row, i) => i < 6 ? '' : row).join('\n')],
+    ['fewer columns', 'codex', narrowed(CODEX.wide, 50), 50, (pane: string) => narrowed(pane, 48)],
+    ['fewer rows, its colours otherwise', 'claude', LONG_OLD, 35, (pane: string) => pane.split('\n').map((row, i) => i < 6 ? '' : row && `\u001b[39m${row}\u001b[0m`).join('\n')],
+    ['fewer columns, a link among them', 'claude', `see \u001b]8;;https://example.com/a+b\u001b\\the release notes\u001b]8;;\u001b\\\n${LONG_OLD}`, 35, (pane: string) => pane.replace('release notes', 'rel')],
+  ] as const)('two changes between two reads, %s and back: what the pane lost is no drawing', async (_what, engine, old, cols, back) => {
+    const state: State = { pane: EMPTY, cols: 100, engine }, t = daemon(state)
+    await t.after(POLL_MS)
+    Object.assign(state, { pane: `● one row\n● and one\n${old}`, cols })
+    await t.after(POLL_MS + LOOK_MS)
+    notWhole(t)
+    const less = back(state.pane)
+    expect(less).not.toBe(state.pane)
+    expect(read(less, engine).whole).toBe(true)
+    state.pane = less
+    await t.after(POLL_MS * 5)
+    expect(t.cards().map((card) => card.whole)).not.toContain(true)
+    // A drawing after them is one as any.
+    state.dot = true
+    await t.after(POLL_MS)
+    whole(t)
+    t.watcher.stopAll()
+  })
+
+  describe('a pane read no more for a while', () => {
+    /** The card's turn is over, and its slow reads too. */
+    const left = async (t: Daemon) => {
+      t.watcher.linger('session', 'turn')
+      await t.after(45 * 60_000)
+      const reads = t.reads.mock.calls.length
+      await t.after(60_000)
+      expect(t.reads).toHaveBeenCalledTimes(reads)
+    }
+
+    it('its size changed since its card was told: not whole until it is drawn', async () => {
+      const state: State = { pane: LONG.wide, cols: 100 }, t = daemon(state)
+      await t.after(POLL_MS)
+      whole(t)
+      await left(t)
+      Object.assign(state, { pane: LONG_OLD, cols: 35 })
+      t.watcher.reset()
+      await t.after(POLL_MS + LOOK_MS)
+      notWhole(t)
+      state.pane = LONG.narrow
+      await t.after(POLL_MS)
+      whole(t)
+      t.watcher.stopAll()
+    })
+
+    it('its card was told not whole: so it stays, at the same size, until it is drawn', async () => {
+      const state: State = { pane: EMPTY, cols: 100 }, t = daemon(state)
+      await t.after(POLL_MS)
+      Object.assign(state, { pane: LONG_OLD, cols: 35 })
+      await t.after(POLL_MS + LOOK_MS)
+      notWhole(t)
+      await left(t)
+      t.watcher.reset()
+      await t.after(POLL_MS + LOOK_MS)
+      notWhole(t)
+      expect(await t.answer(t.cards()[0].options[0])).toEqual(ON_COMPUTER)
+      expect(t.apply).not.toHaveBeenCalled()
+      t.watcher.stopAll()
+    })
+  })
+
+  describe('the first read of a pane', () => {
+    it('tells no permission: the look 300 ms on does, whole at the same size, and no later one waits', async () => {
+      const state: State = { pane: NARROW, cols: 43, unread: true }, t = daemon(state)
+      await t.after(POLL_MS + LOOK_MS - 1)
+      expect(t.onQuestion).not.toHaveBeenCalled()
+      await t.after(1)
+      expect(t.cards()).toHaveLength(1)
+      whole(t)
+      Object.assign(state, { pane: boxed(43, 'git push'), asking: '1766538000000|toolu_2', call: 'toolu_3' })
+      await t.after(POLL_MS - LOOK_MS)
+      expect(t.cards()).toHaveLength(2)
+      whole(t)
+      expect(t.reads).toHaveBeenCalledTimes(3)
+      t.watcher.stopAll()
+    })
+
+    it('another size at the look: not whole until it is drawn', async () => {
+      const state: State = { pane: LONG.wide, cols: 100, unread: true }, t = daemon(state)
+      await t.after(POLL_MS)
+      Object.assign(state, { pane: LONG_OLD, cols: 35 })
+      await t.after(LOOK_MS * 2)
+      expect(t.cards()).toHaveLength(1)
+      notWhole(t)
+      t.watcher.stopAll()
+    })
+
+    it('tells it as before on the normal screen', async () => {
+      const t = daemon({ pane: NARROW, cols: 43, alternate: false, unread: true })
+      await t.after(POLL_MS)
+      whole(t)
+      t.watcher.stopAll()
+    })
+  })
+
   it('two changes in a row: each has its look before anything is told', async () => {
     const state: State = { pane: WIDE, cols: 100 }, t = daemon(state)
     await t.after(POLL_MS)
@@ -232,6 +334,9 @@ describe('a card waits until the pane is drawn anew', () => {
     expect(drawn('two', 299)).toBe(false)
     expect(drawn('two', 300)).toBe(false)
     expect(drawn('two', 400)).toBe(false)
+    // Asked for before, answered after.
+    expect(drawn('one', 0)).toBe(false)
+    expect(drawn('three', 299)).toBe(false)
     // With no card open, a pane that asks nothing says so at any time.
     expect(drawn('two', 400, null)).toBe(true)
     expect(drawn('three', 400)).toBe(true)
@@ -277,6 +382,60 @@ describe('a card waits until the pane is drawn anew', () => {
     expect(t.cards()).toHaveLength(1)
     await t.after(LOOK_MS)
     notWhole(t)
+    t.watcher.stopAll()
+  })
+
+  it('a card whose asking no record says is no word for the next size', async () => {
+    const state: State = { pane: CODEX.wide, cols: 100, engine: 'codex', asking: null }, t = daemon(state)
+    await t.after(POLL_MS)
+    whole(t)
+    Object.assign(state, { pane: CODEX.narrow, cols: 80 })
+    expect(await t.answer(free(t)[0])).toEqual(ON_COMPUTER)
+    await t.after(POLL_MS + LOOK_MS)
+    notWhole(t)
+    state.dot = true
+    await t.after(POLL_MS)
+    whole(t)
+    t.watcher.stopAll()
+  })
+
+  it('a card whose call no record names keeps its Yes at the new width', async () => {
+    const state: State = { pane: WIDE, cols: 100, call: null }, t = daemon(state)
+    await t.after(POLL_MS)
+    Object.assign(state, { pane: NARROW, cols: 43 })
+    await t.after(POLL_MS * 4)
+    whole(t)
+    expect(t.cards().every((card) => card.whole)).toBe(true)
+    expect(await t.answer('Yes')).toEqual({ ok: true })
+    t.watcher.stopAll()
+  })
+
+  it.each([
+    'permission-ask-rule-fetch-2.1.358-43x30', 'permission-edit-path-cut-2.1.357-80x24', 'permission-run-workflow-2.1.358-100x40',
+  ])('a card whose No alone is ever free is told once through a change of size: %s', async (name) => {
+    const pane = screen('claude', name), cols = Number(/(\d+)x\d+$/.exec(name)![1]), state: State = { pane: EMPTY, cols: 120 }, t = daemon(state)
+    expect(read(pane).rows.filter((row) => !row.onComputer)).toEqual([expect.objectContaining({ label: expect.stringMatching(/^No\b/) })])
+    await t.after(POLL_MS)
+    Object.assign(state, { pane, cols })
+    await t.after(POLL_MS + LOOK_MS)
+    state.dot = true
+    await t.after(POLL_MS * 4)
+    expect(t.onQuestion).toHaveBeenCalledOnce()
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    t.watcher.stopAll()
+  })
+
+  it('a dialog of the turn before, still there, is told no more for a change of size', async () => {
+    const state: State = { pane: WIDE, cols: 100, call: null }, t = daemon(state)
+    t.watcher.stop('session')
+    t.watcher.noteTurnStart('session')
+    await t.after(1)
+    t.watcher.start('session')
+    await t.after(POLL_MS * 3)
+    expect(t.onQuestion).not.toHaveBeenCalled()
+    state.rows = 30
+    await t.after(POLL_MS * 4)
+    expect(t.onQuestion).not.toHaveBeenCalled()
     t.watcher.stopAll()
   })
 
@@ -360,6 +519,19 @@ describe('a card waits until the pane is drawn anew', () => {
       t.watcher.stopAll()
     })
 
+    it('fewer of its dialog\'s rows above are there than it was told with: its No alone is free', async () => {
+      const pane = screen('codex', 'approval-patch-0.180.0-80x24'), less = pane.split('\n').slice(10).join('\n')
+      expect(read(pane, 'codex').dialog).toMatch(/^1 \+Release notes\n/)
+      expect(read(less, 'codex')).toMatchObject({ question: read(pane, 'codex').question, rows: read(pane, 'codex').rows, dialog: expect.stringMatching(/^\+ Show details\n/) })
+      const state: State = { pane, cols: 80, rows: 24, engine: 'codex' }, t = daemon(state)
+      await t.after(POLL_MS)
+      expect(free(t)).toContain(read(pane, 'codex').rows[0].label)
+      Object.assign(state, { pane: less, rows: 14 })
+      await t.after(POLL_MS + LOOK_MS)
+      expect(free(t)).toEqual([expect.stringMatching(/^No\b/)])
+      t.watcher.stopAll()
+    })
+
     it.each([
       ['a choice', narrowed(CODEX.wide, 100), 50], ['a row above them alone', narrowed(CODEX.wide, 100).replace('Reason: Create the marker file', 'Reason: Create the marker file that the next step of this very long plan is to find again'), 90],
     ])('not drawn anew: no whole card, its No free; told by %s', async (_what, wide, cols) => {
@@ -373,37 +545,6 @@ describe('a card waits until the pane is drawn anew', () => {
       notWhole(t)
       t.watcher.stopAll()
     })
-  })
-
-  it.each(['copilot', 'grok'] as const)('%s\'s card waits too: its No alone is free until it is drawn, then its Yes', async (engine) => {
-    const wide = narrowed(readFileSync(new URL(`./__fixtures__/permission-${engine}.txt`, import.meta.url), 'utf8'), 200)
-    const state: State = { pane: wide, cols: 200, engine }, t = daemon(state)
-    await t.after(POLL_MS)
-    expect(free(t)).toHaveLength(t.cards()[0].options.length)
-    Object.assign(state, { pane: narrowed(wide, 60), cols: 60 })
-    await t.after(POLL_MS)
-    expect(t.cards()).toHaveLength(1)
-    await t.after(LOOK_MS + POLL_MS * 3)
-    expect(t.cards()).toHaveLength(2)
-    expect(free(t)).toEqual([expect.stringMatching(/^No, /)])
-    Object.assign(state, { pane: wide, cols: 200 })
-    await t.after(POLL_MS * 2)
-    state.dot = true
-    await t.after(POLL_MS * 2)
-    expect(free(t)).toHaveLength(t.cards()[0].options.length)
-    t.watcher.stopAll()
-  })
-
-  it('a card in a box stays with the box drawn for the new width', async () => {
-    const wide = narrowed(readFileSync(new URL('./__fixtures__/permission-copilot.txt', import.meta.url), 'utf8'), 200)
-    const less = wide.split('\n').map((line) => line.replace(/─{10}| {10}(?=[ │]*$)/, '')).join('\n')
-    expect(read(less, 'copilot').dialog).not.toBe(read(wide, 'copilot').dialog)
-    const state: State = { pane: wide, cols: 200, engine: 'copilot' }, t = daemon(state)
-    await t.after(POLL_MS)
-    Object.assign(state, { pane: less, cols: 190 })
-    await t.after(POLL_MS * 3)
-    expect(free(t)).toHaveLength(t.cards()[0].options.length)
-    t.watcher.stopAll()
   })
 
   it('a permission with a row for one\'s own words waits as any', () => {
@@ -442,6 +583,29 @@ describe('a card waits until the pane is drawn anew', () => {
     await t.after(POLL_MS * 3)
     expect(t.reads).toHaveBeenCalledTimes(7)
     expect(t.onQuestion).toHaveBeenCalledOnce()
+    t.watcher.stopAll()
+  })
+
+  it('a pane with no dialog is read once more for each change of size, and never otherwise', async () => {
+    const state: State = { pane: EMPTY, cols: 100, unread: true }, t = daemon(state)
+    await t.after(POLL_MS * 3)
+    expect(t.reads).toHaveBeenCalledTimes(3)
+    let more = 0
+    for (const size of [{ cols: 43 }, { rows: 30 }, { cols: 100, rows: 40 }]) {
+      Object.assign(state, size)
+      await t.after(POLL_MS * 4)
+      expect(t.reads).toHaveBeenCalledTimes(3 + ++more * 5)
+    }
+    // Whatever it draws meanwhile, its last column too.
+    const polled = t.reads.mock.calls.length
+    for (const pane of ['x'.repeat(100), 'a row\n'.repeat(40), `${'─'.repeat(43)}\n text`, EMPTY]) {
+      state.pane = pane
+      await t.after(POLL_MS * 2)
+    }
+    state.dot = true
+    await t.after(POLL_MS * 4)
+    expect(t.reads).toHaveBeenCalledTimes(polled + 12)
+    expect(t.onQuestion).not.toHaveBeenCalled()
     t.watcher.stopAll()
   })
 
@@ -661,6 +825,14 @@ describe('an answer waits until the pane is drawn anew', () => {
     expect(t.apply).not.toHaveBeenCalled()
     expect(await t.answer('No')).toEqual({ ok: true })
     expect(t.apply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ row: expect.objectContaining({ label: 'No' }) }))
+    t.watcher.stopAll()
+  })
+
+  it('an agent the watcher can\'t name: its Yes is answered on the computer', async () => {
+    const { t, state } = await told(WIDE)
+    state.sessionId = ''
+    expect(await t.controller.answer({ agentId: 'agent', answers: { [t.cards()[0].question]: 'Yes' } })).toEqual(ON_COMPUTER)
+    expect(t.apply).not.toHaveBeenCalled()
     t.watcher.stopAll()
   })
 

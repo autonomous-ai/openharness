@@ -19,7 +19,7 @@ function setup(over: Partial<QuestionDeps> = {}) {
     readQuestion: (session, capture) => ({ question: parseEngineQuestionPane(session.engine, capture), dialog: null }),
     resolve: (id) => agents.get(id),
     terminal: {
-      captureTerminal: vi.fn(async () => 'pane'),
+      captureSized: vi.fn(async () => ({ text: 'pane' })),
       submitTerminal: vi.fn(async () => true),
       keyTerminal: vi.fn(async () => true),
     },
@@ -89,12 +89,8 @@ describe('questions', () => {
     expect(asking.openRequestId('a7')).toBe('r7')
   })
 
-  it('reads how a pane is drawn where its terminal says it, and an answer asks the watcher of it', () => {
-    const { deps } = setup(), captureSized = vi.fn(async () => ({ text: 'pane' }))
-    const { asking } = setup({ terminal: { ...deps.terminal, captureSized } })
-    const controller = given(asking.questions), watcher = given(asking.questionWatcher)
-    expect(controller.captureSized).toBe(captureSized)
-    expect(watcher.captureSized).toBe(captureSized)
+  it('an answer asks the watcher whether its pane is drawn anew', () => {
+    const { asking } = setup(), controller = given(asking.questions)
     const isDrawn = vi.spyOn(asking.questionWatcher, 'isDrawn').mockReturnValue(false)
     expect(controller.isDrawn('s1', { text: 'pane', at: 1 }, null)).toBe(false)
     expect(isDrawn).toHaveBeenCalledExactlyOnceWith('s1', { text: 'pane', at: 1 }, null)
@@ -104,13 +100,13 @@ describe('questions', () => {
     const { deps, asking } = setup()
     const controller = given(asking.questions)
     expect((controller.getSession('s1') as RegisteredSession).agentId).toBe('a1')
-    expect(controller.capture).toBe(deps.terminal.captureTerminal)
+    expect(controller.capture).toBe(deps.terminal.captureSized)
     expect(controller.sendText).toBe(deps.terminal.submitTerminal)
     expect(controller.sendKey).toBe(deps.terminal.keyTerminal)
     expect(controller.acquireControl).toBe(deps.acquireTerminalControl)
     const watcher = given(asking.questionWatcher)
     expect((watcher.getSession('a1') as RegisteredSession).sessionId).toBe('s1')
-    expect(watcher.capture).toBe(deps.terminal.captureTerminal)
+    expect(watcher.capture).toBe(deps.terminal.captureSized)
     expect(watcher.hasDevice('s1')).toBe(true)
     const driving = vi.spyOn(asking.questions, 'isDriving').mockReturnValue(true)
     expect(watcher.isDriving('s1')).toBe(true)
@@ -530,7 +526,7 @@ describe('questions', () => {
     let pane = own('draft-permission-2.1.358-100x30')
     const heard = vi.fn(), apply = vi.fn(async () => false)
     const { deps, asking } = setup({
-      terminal: { captureTerminal: async () => pane, submitTerminal: vi.fn(async () => true), keyTerminal: vi.fn(async () => true) },
+      terminal: { captureSized: async () => ({ text: pane }), submitTerminal: vi.fn(async () => true), keyTerminal: vi.fn(async () => true) },
       resolve: () => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: 1 }) as RegisteredSession,
       liveTurn: () => ({ engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, asking: '7|c1', call: 'c2' }) }),
       readQuestion: (_session, capture) => { const { question, dialog } = screenFor('claude').inspect(capture); return { question, dialog } },
@@ -705,7 +701,7 @@ describe('questions', () => {
     it('costs one window of reads in all when it is a linked machine that comes again and again', async () => {
       const { deps, asking, here } = drawn(false)
       here.question = null
-      const reads = vi.mocked(deps.terminal.captureTerminal)
+      const reads = vi.mocked(deps.terminal.captureSized)
       asking.questionWatcher.linger('s1', 'attach')
       await vi.advanceTimersByTimeAsync(TEN_MINUTES + POLL)
       const each: number[] = []
@@ -727,7 +723,7 @@ describe('questions', () => {
       here.question = null
       asking.questionWatcher.linger('s1', 'attach')
       await vi.advanceTimersByTimeAsync(TEN_MINUTES)
-      const reads = vi.mocked(deps.terminal.captureTerminal)
+      const reads = vi.mocked(deps.terminal.captureSized)
       reads.mockClear()
       for (const app of ['phone', 'machine', 'phone-again']) {
         asking.reannounceRemote(app)
