@@ -345,6 +345,12 @@ class _AgentChange {
 /// What one line to a machine told of who works there, from the moment it came up, or the machine
 /// went off. A list writes to the one it was asked on, so an old line's says nothing of the next.
 class _LineWork {
+  _LineWork([Iterable<String> marked = const []]) : before = {...marked};
+
+  /// The agents marked at work before it, of whom it has yet to tell. Nobody says so if their turn
+  /// ended meanwhile, so the marks stand until its asking for the agents ends.
+  final Set<String> before;
+
   /// Its asking for the agents ended ([AppNotifier.workKnown]).
   bool known = false;
 
@@ -6160,8 +6166,12 @@ class AppNotifier extends ChangeNotifier {
       if (!_machineWorkCurrent(machine, revision)) return;
       machine.agentsRefreshing = false;
       // Slow, or refused: this line may not be asked again for minutes, and its beats say who works
-      // meanwhile. Where the line itself went, the next one asks.
+      // meanwhile. Where the line itself went, the next one asks, and the marks stand until then.
       work?.known = true;
+      if (identical(work, machine._work) &&
+          machine.connectionStatus == ConnectionStatus.connected) {
+        _endWorkBefore(machine);
+      }
       final heard = connection.lastHeardFromMachineAt;
       if (error is WsRequestTimeout &&
           listAskedAt != null &&
@@ -6953,11 +6963,16 @@ class AppNotifier extends ChangeNotifier {
       '$machineId\u0000$agentId';
 
   bool _markAgentProcessing(MachineState machine, String agentId) {
-    final changed = machine.processingAgentIds.add(agentId);
+    machine._work.before.remove(agentId);
+    _restartTurnWatchdog(machine, agentId);
+    return machine.processingAgentIds.add(agentId);
+  }
+
+  void _restartTurnWatchdog(MachineState machine, String agentId) {
     final key = _turnActivityKey(machine.machine.machineId, agentId);
     _turnActivityWatchdogs.remove(key)?.cancel();
     // None in a pocket ([handleAppPaused]); the way back starts it.
-    if (_pausedAt != null) return changed;
+    if (_pausedAt != null) return;
     _turnActivityWatchdogs[key] = Timer(turnActivityTimeout, () {
       _turnActivityWatchdogs.remove(key);
       // Closed even when the machine has been replaced under us: this path is
@@ -6968,13 +6983,12 @@ class AppNotifier extends ChangeNotifier {
       if (!identical(current, machine)) return;
       if (machine.processingAgentIds.remove(agentId)) notifyListeners();
     });
-    return changed;
   }
 
   /// Gives each turn known on [machine] its full time to be heard of again.
   void _restartTurnWatchdogs(MachineState machine) {
     for (final agentId in machine.processingAgentIds) {
-      _markAgentProcessing(machine, agentId);
+      _restartTurnWatchdog(machine, agentId);
     }
   }
 
@@ -6982,9 +6996,9 @@ class AppNotifier extends ChangeNotifier {
   /// changed anything to draw.
   ///
   /// Only a line's first list marks an agent at work: a turn begun while no line was up said so to
-  /// nobody, and its next beat may be seconds away, or held back by a question. From then on the
-  /// line tells each turn itself. What it told before that list wins over it: the list may have been
-  /// read before the turn's end.
+  /// nobody, and its next beat may be seconds away, or held back by a question. It ends the marks
+  /// from before the line that it does not confirm. From then on the line tells each turn itself.
+  /// What it told before that list wins over it: the list may have been read before that.
   bool _readWork(MachineState machine, _LineWork work, List<dynamic> rows) {
     final told = work.turnsHeard;
     var changed = !work.known;
@@ -6999,7 +7013,17 @@ class AppNotifier extends ChangeNotifier {
         if (_markAgentProcessing(machine, id)) changed = true;
       }
     }
+    _endWorkBefore(machine);
     return changed;
+  }
+
+  /// [machine]'s line has said who works, or will not: the marks left from before it are of turns
+  /// that ended meanwhile.
+  void _endWorkBefore(MachineState machine) {
+    for (final agentId in machine._work.before) {
+      _endWork(machine.machine.machineId, agentId);
+    }
+    machine._work.before.clear();
   }
 
   /// Whether [machineId]'s line is known to be alive: not from the moment the app leaves the screen
@@ -10716,13 +10740,11 @@ class AppNotifier extends ChangeNotifier {
     // opened since asked for goes out on this one, so it misses nothing.
     if (!online) chatConversations.outOfHearing(machineId);
     if (isNewLine || !online) {
-      machine._work = _LineWork();
       // A turn may have ended while no line was up, or the machine was off, and nothing says so
-      // again: the first list from here on says who works ([_readWork]). What an agent asks stays,
-      // for the machine does say that again (`commander_questions_open`).
-      for (final agentId in machine.processingAgentIds.toList()) {
-        _endWork(machineId, agentId);
-      }
+      // again: the first list from here on says who works ([_readWork]). Until then the marks stand
+      // as they stood, or Stop would go and come back under an agent that works all along. What an
+      // agent asks stays, for the machine does say that again (`commander_questions_open`).
+      machine._work = _LineWork(machine.processingAgentIds);
       machine.pendingProcessingSessions.clear();
     }
     // Asleep or awake decides how often a phone with nothing connected reads the list again; a
@@ -10749,6 +10771,8 @@ class AppNotifier extends ChangeNotifier {
       if (isNewLine || wasOnline == false && _connectionReady(machineId)) {
         _accounts?.machineConnected(machineId);
         machine._backAt = syncClock();
+        // No beat came meanwhile: the marks have the time that the list takes.
+        _restartTurnWatchdogs(machine);
       }
       if (wasOnline == false) {
         for (final pane in panesFor(machineId)) {
