@@ -1,4 +1,6 @@
 // A paste whose clipboard could not be read in time says so once, wherever it was made (#6256).
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +9,7 @@ import 'package:harness/app_shell.dart';
 import 'package:harness/clipboard/clipboard_unread.dart';
 import 'package:harness/clipboard/native_clipboard.dart';
 import 'package:harness/clipboard/native_clipboard_messenger.dart';
+import 'package:harness/core/crash_log.dart';
 
 const _words = 'Could not read the clipboard. Try Paste again.';
 
@@ -51,7 +54,7 @@ void main() {
       passedOn.add(error);
       return true;
     };
-    sayUnreadClipboards();
+    CrashLog.install(handled: sayIfClipboardUnread);
     try {
       await body();
     } finally {
@@ -84,7 +87,7 @@ void main() {
       expect(find.text(_words), findsOneWidget);
       expect(field.text, isEmpty);
 
-      // Another failed paste takes the first one's place: none waits behind it.
+      // Another failed paste while it is up adds none behind it.
       await paste(tester);
       expect(find.text(_words), findsOneWidget);
       await tester.pump(const Duration(seconds: 5));
@@ -165,6 +168,14 @@ void main() {
     expect(
       tester.widget<MaterialApp>(find.byType(MaterialApp)).scaffoldMessengerKey,
       appMessengerKey,
+    );
+  });
+
+  // Reads the source: startHarness starts the whole app.
+  test('the app starts with it', () {
+    expect(
+      File('lib/app_shell.dart').readAsStringSync(),
+      contains('CrashLog.install(handled: sayIfClipboardUnread);'),
     );
   });
 }

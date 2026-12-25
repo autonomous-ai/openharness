@@ -110,8 +110,7 @@ Future<void> startHarness({
   // install has somewhere to mirror to — see CrashLog.record.
   installFileLogs();
   startStallLog();
-  CrashLog.install();
-  sayUnreadClipboards();
+  CrashLog.install(handled: sayIfClipboardUnread);
   appLog.info('app', 'launched');
   // A Harness-named install becomes Tim's before anything is drawn, and this
   // copy quits for the renamed one (desktop only; the phone has no install).
