@@ -61,13 +61,14 @@ export function createCancel({
     if (record) beforeCancel?.(record)
     const met = turnStartedAt.has(sessionId)
     // Not reached when the Stop did not stop the turn, or can't know: the turn goes on, and every window reads it so.
-    const over = async ({ read, next }: StopOver): Promise<void> => {
+    // True when the engine's own record told the end.
+    const over = async ({ read, next }: StopOver): Promise<boolean> => {
       // The engine is at its next turn, a message it had queued: that one is the person's, and stays open.
-      if (next) return
+      if (next) return true
       const started = turnStartedAt.get(sessionId)
       await ownEnd(sessionId, started)
       const open = turnStartedAt.get(sessionId)
-      if (open !== undefined && open !== started) return
+      if (open !== undefined && open !== started) return true
       // Cursor's sub-agents end with its turn's cancel, in its worker (engines/others/streams.ts). Closed there first, a line
       // of the engine's that comes later tells no second end.
       normalizers.closeTurns(sessionId)
@@ -90,6 +91,7 @@ export function createCancel({
       turnStartedAt.delete(sessionId)
       turnActivity.observe(sessionId, 'turn_ended')
       tell(sessionId)
+      return open === undefined && (met || started !== undefined)
     }
     return confirmed ? input.cancelConfirmed(target, over).catch(() => false) : input.cancel(target, over)
   }

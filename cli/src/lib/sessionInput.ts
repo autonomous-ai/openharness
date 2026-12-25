@@ -8,6 +8,7 @@ import { adaptSlashCommand } from './goalCommand.js'
 import type { RegisteredSession } from './registry.js'
 import type { StopPolicy } from '../engines/facets/submission.js'
 import type { ScreenReading } from '../engines/facets/screen.js'
+import { engineName } from './agentNames.js'
 import { errorKind, sid } from './log.js'
 import { isMessageHold, messageBehindText, messageChangedText, messageHoldText, messageStillWaitsText, messageUnreadableText, messageWaitsText, messageWithheldText, passingHold, type MessageHold } from './messageHolds.js'
 import { HOLD_REFUSAL_TEXT, type HoldRefusal, type MoveGate } from './hostMove/gate.js'
@@ -366,6 +367,9 @@ interface InputState {
   backLook?: BackLook
   /** The Stop reading the screen and pressing its key now ([pressStop]): a second waits for it, and presses nothing. */
   stopping?: Promise<Pressed | null>
+  /** The turn a Ctrl-C was pressed for ([mayRun]): its end `telling` ([interrupt]), then `unproved` where the engine's record
+   *  told none, as the key may have done something else. */
+  ctrlC?: 'telling' | 'unproved'
   /** How many turns were told ended: a Stop tells the turn it met from the engine's next one by it ([stopShown]). */
   ends?: number
   /** A Stop that pressed nothing while a message's Enter had gone in: that message's turn, should it show by [until], is
@@ -464,6 +468,9 @@ export interface SessionInputDeps {
   sendKey: (terminalTarget: string, key: string, allowed?: () => boolean, leaveScroll?: true) => Promise<boolean | TerminalActionResult>
   /** Read what the engine's record has of [sessionId] that is not delivered yet (Watcher.pollSession). */
   drain?: (sessionId: string) => Promise<void>
+  /** Whether the engine's record holds a turn of [sessionId] open, one running when Harness came to it too, whose start is not
+   *  told here. */
+  recordOpen?: (sessionId: string) => boolean
   capture?: (terminalTarget: string) => Promise<string | null>
   /** The words Harness left in an agent's box (core/leftInBox.ts), by agent id. Absent: none are kept, and a message whose
    *  Enter was held back is the person's to send. */
@@ -1511,6 +1518,7 @@ export class SessionInputController {
     // A turn of other words is the person's: the Stop's late key is for the message it found sent and not started.
     const late = state.lateStop
     state.lateStop = undefined
+    state.ctrlC = undefined
     if (late && this.now() <= late.until && fingerprint(userMessage) === late.fingerprint) void this.lateStop(sessionId, state)
     const session = this.controlSession(sessionId)
     // An exact echo of the typed prompt needs no reading. Anything else is, for an engine whose own code
@@ -1666,6 +1674,7 @@ export class SessionInputController {
     else this.settle(state, state.turnOpen ? 'taken' : 'turn_ended', undefined, wentIn)
     state.turnOpen = false
     state.ends = (state.ends ?? 0) + 1
+    if (state.ctrlC === 'unproved') state.ctrlC = undefined
     state.awaitingFingerprint = null
     state.awaitingContent = null
     state.ahead = []
@@ -1767,7 +1776,7 @@ export class SessionInputController {
   /** The person's Stop. False when it is not known to have stopped what went on, which the person is told, by a dial too;
    *  never where nothing went on. [over] is waited for once it came to an end, before the messages held meanwhile go on: the
    *  turn is closed there. */
-  cancel(sessionId: string, over?: (stop: StopOver) => Promise<void>): Promise<boolean> {
+  cancel(sessionId: string, over?: (stop: StopOver) => Promise<boolean | void>): Promise<boolean> {
     return this.interrupt(sessionId, true, over).then(() => true, (error) => {
       console.warn(`[inject] ${sid(sessionId)} cancel failed · ${errorKind(error)}`)
       if (!(error instanceof StopUnsure && error.quiet)) this.deps.onError(sessionId, (error instanceof StopUnsure && error.told) || 'Stop did not reach this agent.')
@@ -1782,12 +1791,12 @@ export class SessionInputController {
     const sessionId = this.controlSession(agentId)?.sessionId
     for (const id of sessionId && sessionId !== agentId ? [agentId, sessionId] : [agentId]) {
       const state = this.states.get(id)
-      if (state) { state.lateStop = undefined; state.sends = (state.sends ?? 0) + 1; state.handTyped = (state.handTyped ?? 0) + 1 }
+      if (state) { state.lateStop = undefined; state.ctrlC = undefined; state.sends = (state.sends ?? 0) + 1; state.handTyped = (state.handTyped ?? 0) + 1 }
     }
   }
 
   /** The same, for one who answers for it: the person is told nothing here, and it throws where [cancel] answers false. */
-  cancelConfirmed(sessionId: string, over?: (stop: StopOver) => Promise<void>): Promise<boolean> {
+  cancelConfirmed(sessionId: string, over?: (stop: StopOver) => Promise<boolean | void>): Promise<boolean> {
     return this.interrupt(sessionId, false, over).then(() => true)
   }
 
@@ -1799,9 +1808,9 @@ export class SessionInputController {
    * 2026-11-10: received, never typed). It waits for the turn's end to be told too ([over]), or that end would settle it.
    * Held at most CANCEL_HOLD_MS: a key stuck behind another writer does not hold them for good.
    */
-  private async interrupt(sessionId: string, reportGone: boolean, over?: (stop: StopOver) => Promise<void>): Promise<void> {
+  private async interrupt(sessionId: string, reportGone: boolean, over?: (stop: StopOver) => Promise<boolean | void>): Promise<void> {
     const session = this.controlSession(sessionId)
-    if (!session) { return over?.({ read: false }) }
+    if (!session) { await over?.({ read: false }); return }
     const state = this.state(sessionId)
     const { attempt } = state
     state.cancelling++
@@ -1838,7 +1847,8 @@ export class SessionInputController {
     try {
       if (!await this.deps.validateRuntime(session)) {
         if (reportGone) this.deps.onError(sessionId, 'This agent process is no longer running.')
-        return await over?.({ read: false })
+        await over?.({ read: false })
+        return
       }
       let pressed: Pressed | null
       try { pressed = await this.pressStop(sessionId, session, state, begun) } catch (error) {
@@ -1854,7 +1864,10 @@ export class SessionInputController {
       // Refused, it moved nothing: what waits in the box stays kept as it was.
       this.keyPressed(sessionId, state, attempt, key !== 'not_started' && key !== 'rejected')
       if (!next) this.interrupted(sessionId, state)
-      await over?.({ read: !!this.deps.submission.stop(session.engine), ...(next && { next }) })
+      const read = !!this.deps.submission.stop(session.engine)
+      if (!read && key !== 'not_started') state.ctrlC = 'telling'
+      const ended = await over?.({ read, ...(next && { next }) })
+      if (state.ctrlC === 'telling') state.ctrlC = ended ? undefined : 'unproved'
     } finally { release() }
   }
 
@@ -1943,9 +1956,14 @@ export class SessionInputController {
    *  read once more before none is believed. Where the core doesn't surely see its turns, or has no conversation of it, one may. */
   private async mayRun(session: RegisteredSession, state: InputState, holdEnd: number): Promise<boolean> {
     const open = () => state.turnOpen || state.awaitingFingerprint !== null || state.pasting
+      || (!state.ctrlC && this.deps.recordOpen?.(session.sessionId) === true)
     if (open() || !session.sessionId || !this.deps.submission.seesTurns(session.engine)) return true
     await this.by(Math.min(this.now() + STOP_START_MS, holdEnd), this.deps.drain?.(session.sessionId) ?? Promise.resolve())
-    return open()
+    if (open()) return true
+    // The Ctrl-C before may not have ended its turn, and a second can quit an idle agent: none is pressed, and the person is
+    // told. What its record tells since is no proof of work: a stopped turn's last rows come late too.
+    if (state.ctrlC !== 'unproved') return false
+    throw new StopUnsure(`${engineName(session.engine)} didn't stop. Stop it in its terminal.`)
   }
 
   /**

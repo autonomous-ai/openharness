@@ -161,6 +161,19 @@ describe('the other engines\' live streams, in their worker', () => {
     expect((await run.ask(STREAMS_WAIT, { acks: { t1: 1 } })).answer).toEqual({ pages: [], lost: [] })
   })
 
+  // By each engine's own code: a Stop presses its one Ctrl-C by this (#6216).
+  it.each([
+    ['cursor', [{ role: 'user', message: { content: [{ type: 'text', text: 'go' }] } }, { role: 'assistant', message: { content: [{ type: 'text', text: 'on it' }] } }]],
+    ['copilot', [{ type: 'user.message', data: { content: 'go' } }, { type: 'assistant.turn_start', data: {} }, { type: 'tool.execution_start', data: { toolCallId: 'c1', toolName: 'bash' } }]],
+    ['muse', [{ record_type: 'event', payload: { kind: 'run', event: { kind: 'started', prompt: 'go' } } }]],
+  ])('%s: a turn running when its transcript is first read is open, and its start is told', async (engine, records) => {
+    const streams = createOtherStreams({ watcher: setup().watcher as never, warn: vi.fn(), log: vi.fn(), dataDir: '/no/such/data' })
+    const answer = await streams.open({ token: 't', live: false, held: false,
+      session: { agentId: 'a', sessionId: 's', engine, transcriptPath: file(records), store: null } } as never)
+    expect(answer).toMatchObject({ historyTurnOpen: true, turn: { turnOpen: true }, lastStarted: { type: 'turn_started', payload: { userMessage: 'go' } } })
+    streams.clear()
+  })
+
   it.each(['forget', 'clear', 'request'])('does not finish a worker open after %s while its engine loads', async (change) => {
     const run = setup()
     let loaded!: (value: typeof code) => void

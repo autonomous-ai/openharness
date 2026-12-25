@@ -1516,6 +1516,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const inputs = createInput({
     restop: (sessionId) => { void cancelLate?.(sessionId) },
     drain: (sessionId) => watcher.pollSession(sessionId),
+    sessionTurnOpen,
     shortTurns,
     readScreen: screens.read,
     submission: submissions,

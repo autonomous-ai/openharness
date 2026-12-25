@@ -4243,13 +4243,60 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       return { controller, keys, onError }
     }
 
+    /** The core's answer once it closed the turn: the engine's own record told the end, or not. */
+    const told = async () => true, untold = async () => false
+
     it.each(['cursor', 'copilot', 'devin', 'hermes', 'muse'])('%s: one Ctrl-C a turn, and none with no turn open, which is no failure', async (engine) => {
       const t = stopping(engine)
-      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(await t.controller.cancel('s1', told)).toBe(true)
       expect(t.keys).toEqual([])
       t.controller.setTurnOpen('s1', true)
-      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
-      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(await t.controller.cancel('s1', told)).toBe(true)
+      expect(await t.controller.cancel('s1', told)).toBe(true)
+      expect(t.keys).toEqual(['C-c'])
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
+    // Its Ctrl-C may have done something else, as empty the box, with the turn running on.
+    it('presses no second key after one whose end no record told, and says it didn\'t stop', async () => {
+      const t = stopping('hermes')
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.controller.cancel('s1', untold)).toBe(true)
+      expect(await t.controller.cancel('s1', untold)).toBe(false)
+      expect(t.keys).toEqual(['C-c'])
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', "Hermes didn't stop. Stop it in its terminal.")
+    })
+
+    it.each([
+      ['a turn since', (t: SessionInputController) => { t.onTurnStarted('s1', 'go on'); t.onTurnEnded('s1') }],
+      ['its end told late', (t: SessionInputController) => { t.onTurnEnded('s1') }],
+      ['the person\'s typing', (t: SessionInputController) => { t.personTyped('h1') }],
+    ])('takes it for idle again after %s', async (_what, since) => {
+      const t = stopping('hermes')
+      t.controller.setTurnOpen('s1', true)
+      await t.controller.cancel('s1', untold)
+      since(t.controller)
+      expect(await t.controller.cancel('s1', untold)).toBe(true)
+      expect(t.keys).toEqual(['C-c'])
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
+    // The core still reads the turn as open until the first is done closing it.
+    it('presses nothing for a second Stop while the first one\'s end is being told', async () => {
+      const t = stopping('hermes', { recordOpen: () => true })
+      let done!: (ended: boolean) => void
+      const first = t.controller.cancel('s1', () => new Promise<boolean>((resolve) => { done = resolve }))
+      await vi.waitFor(() => expect(done).toBeDefined())
+      expect(await t.controller.cancel('s1', told)).toBe(true)
+      done(true)
+      expect(await first).toBe(true)
+      expect(t.keys).toEqual(['C-c'])
+    })
+
+    // Running when Harness came to it, no start of it is told: its record alone holds it open.
+    it('presses for a turn that only its record holds open', async () => {
+      const t = stopping('devin', { recordOpen: (id) => id === 's1' })
+      expect(await t.controller.cancel('s1', told)).toBe(true)
       expect(t.keys).toEqual(['C-c'])
     })
 

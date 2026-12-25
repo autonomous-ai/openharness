@@ -11,7 +11,7 @@ function setup(stop: StopOver | 'unsure' = { read: true }, over: Partial<CancelD
   const calls: string[] = []
   const service = { turnEnded: vi.fn() }, mirror = { cancel: vi.fn() }
   const turnStartedAt = new Map([['s1', 1]])
-  const press = async (_id: string, ended?: (stop: StopOver) => Promise<void>) => { if (stop === 'unsure') return false; await ended?.(stop); return true }
+  const press = async (_id: string, ended?: (stop: StopOver) => Promise<boolean | void>) => { if (stop === 'unsure') return false; await ended?.(stop); return true }
   const own = {
     resolve: (id: string) => id === 'a1' ? ({ agentId: 'a1', sessionId: 's1' } as RegisteredSession) : undefined,
     normalizers: { closeTurns: vi.fn((sessionId: string) => { calls.push(`close ${sessionId}`) }) },
@@ -32,6 +32,13 @@ function setup(stop: StopOver | 'unsure' = { read: true }, over: Partial<CancelD
   /** The Stop, given [ms] on the clock. */
   const run = async (id = 'a1', confirmed = false, ms = 1_000) => { const done = cancelAgent(id, confirmed); await vi.advanceTimersByTimeAsync(ms); return done }
   return { deps, service, calls, cancelAgent, run }
+}
+/** What a Stop's [over] answered: whether the engine's record told the end. */
+const answered = async (t: ReturnType<typeof setup>): Promise<boolean | void> => {
+  let own: boolean | void = undefined
+  t.deps.input.cancel.mockImplementationOnce(async (_id, over) => { own = await over?.({ read: false }); return true })
+  await t.run()
+  return own
 }
 const aborted = ['s1', [{ type: 'turn_ended', payload: { aborted: true } }]]
 
@@ -62,6 +69,16 @@ describe('cancelling a turn', () => {
     expect(deps.emit.mock.calls).toEqual([aborted])
     // Closed first: a line of the engine's that comes later tells no second end.
     expect(calls).toEqual(['close s1', 'told', 'observe', 'tell'])
+  })
+
+  it('answers input whether the engine\'s own record told the end', async () => {
+    expect(await answered(setup())).toBe(false)
+    const told = setup()
+    told.deps.drain.mockImplementationOnce(async () => { told.deps.emit('s1') })
+    expect(await answered(told)).toBe(true)
+    const unseen = setup()
+    unseen.deps.turnStartedAt.clear()
+    expect(await answered(unseen)).toBe(false)
   })
 
   // Closed before its own line was read, the turn's end was told by nobody.

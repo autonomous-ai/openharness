@@ -47,6 +47,8 @@ export interface InputDeps {
   restop?: (sessionId: string) => void
   /** Read what an engine's record has that is not delivered yet (Watcher.pollSession). */
   drain?: (sessionId: string) => Promise<void>
+  /** Whether an engine's record holds a turn of the session open (core/transcripts/normalizers.ts). */
+  sessionTurnOpen?: (sessionId: string) => boolean
   /** An engine's own reading of a prompt typed into its pane, and the key it names after its Enter (core/engines/submissions.ts). */
   submission: SubmissionReader
   resolve: (id: string) => RegisteredSession | undefined
@@ -356,6 +358,7 @@ export function sessionInputDeps(
     submission: deps.submission,
     restop: deps.restop,
     drain: deps.drain,
+    recordOpen: deps.sessionTurnOpen,
     getSession: (id) => resolve(id),
     onDelivery: (event) => {
       // One listener's failure is its own: its throw kept a stop from answering every message behind this one (#6058).
