@@ -359,7 +359,7 @@ class _LineWork {
   /// null once that list came.
   Set<String>? turnsHeard = {};
 
-  /// The agents its first list said `unknown` of, until a turn's end is told: what one of them asks is asked in a turn.
+  /// The agents its first list said `unknown` of, until a turn's end is told: a question of theirs is asked in a turn.
   final Set<String> unknown = {};
 
   /// It told that [agentId]'s turn is over.
@@ -7047,7 +7047,8 @@ class AppNotifier extends ChangeNotifier {
   ///
   /// `unknown` is the computer not knowing, so it ends no mark. It says so of a turn that waits on
   /// the person, until the next beat, and of a killed agent's unfinished transcript: only a question,
-  /// told before the list or after it, makes a turn of it that the phone did not know.
+  /// told before the list or after it, makes a turn of it that the phone did not know. The engine's
+  /// own dialog ([PendingQuestion.dialog]) is of no turn, and Stop's Escape could close the agent there.
   ///
   /// An agent at work is at another turn than the one that failed. One that rests may not be: the
   /// list says idle after a turn that failed as after any other (cli/src/lib/turnActivity.ts).
@@ -7068,8 +7069,9 @@ class AppNotifier extends ChangeNotifier {
           when !told.contains(id)) {
         if (state == 'unknown') {
           work.unknown.add(id);
+          final asked = machine.blockedAgents[id];
           if (!machine.worksFromBefore(id) &&
-              !machine.blockedAgents.containsKey(id)) {
+              (asked == null || asked.dialog != null)) {
             continue;
           }
         }
@@ -13103,7 +13105,8 @@ class AppNotifier extends ChangeNotifier {
                 ? asked.withSince(known.since)
                 : asked;
             // The line's list came before this and could not tell the turn it is asked in ([_readWork]).
-            if (machine._work.unknown.contains(agentId)) {
+            if (asked.dialog == null &&
+                machine._work.unknown.contains(agentId)) {
               machine.failedTurnAgents.remove(agentId);
               _markAgentProcessing(machine, agentId);
             }
