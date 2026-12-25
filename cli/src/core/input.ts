@@ -852,7 +852,8 @@ export function createKeyRequest({ resolve, held, moveGate, key, alone }: KeyReq
       answer(result)
     }
     if (!named || !Array.isArray(keys) || keys.length < 1 || keys.length > KEYS_PER_REQUEST
-      || !keys.every((name) => typeof name === 'string' && terminalLogicalKey(name) !== null)
+      // Ctrl+V has an agent take what the person last copied: the core alone presses it, for a picture it just put there (#6162).
+      || !keys.every((name) => typeof name === 'string' && terminalLogicalKey(name) !== null && name !== 'C-v')
       || (engine !== undefined && typeof engine !== 'string')
       || (deadlineMs !== undefined && !(typeof deadlineMs === 'number' && Number.isFinite(deadlineMs)))) {
       finish(refused('INVALID_REQUEST'))

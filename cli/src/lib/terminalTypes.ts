@@ -194,6 +194,7 @@ export type TerminalLogicalKey =
   | 'ctrl-c'
   | 'ctrl-d'
   | 'ctrl-u'
+  | 'ctrl-v'
   | 'ctrl-w'
   | 'alt-m'
   | 'space'
