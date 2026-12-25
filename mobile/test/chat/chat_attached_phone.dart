@@ -66,6 +66,12 @@ class AttachPhone {
           'total': 0,
           'now': tester.binding.clock.now().millisecondsSinceEpoch,
         },
+        'models_list' => {
+          'commands': [
+            for (var i = 1; i <= commands; i++)
+              {'name': 'command-$i', 'description': 'What it does'},
+          ],
+        },
         _ => null,
       },
     )..handshaken = true;
@@ -101,6 +107,9 @@ class AttachPhone {
     chatEvent('user_message', {'content': 'Fix the header'}),
     answer('Fixed.'),
   ];
+
+  /// How many `/` commands the agent has.
+  int commands = 0;
 
   /// What the system's picker of pictures answers with: a path on the phone, or null for a person who backed out.
   Future<String?> Function() picker = () async => null;

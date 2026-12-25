@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
 import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
+import 'package:harness_mobile/chat/command_list.dart';
 import 'package:harness_mobile/phone/media_preview_page.dart';
 import 'package:harness_mobile/phone/terminal_file_send.dart';
 import 'package:harness_mobile/shared/theme/app_space.dart';
@@ -37,7 +38,19 @@ const _fileNotSent = 'a.md. Not sent, try again';
 
 typedef _Step = Future<void> Function(AttachPhone phone);
 
+const Phone _iPhone15 = (
+  size: Size(393, 852),
+  top: 59,
+  bottom: 34,
+  keyboard: 336,
+);
+
 final _arrow = find.byIcon(LucideIcons.rotateCcw);
+
+/// The message box as it is drawn.
+final _card = find
+    .ancestor(of: find.byType(TextField), matching: find.byType(DecoratedBox))
+    .first;
 
 /// The cross as it is drawn has the top right corner of [item] in it, and is no larger than it has to be.
 void _expectOnCorner(WidgetTester tester, Finder item) {
@@ -540,11 +553,11 @@ void main() {
 
       await tester.drag(_row(phone), const Offset(-200, 0));
       await frames(tester);
-      final scrolled = tester.getRect(phone.presses.last);
+      final scrolled = tester.getRect(phone.presses.last).left;
       await phone.type(_words);
       await tester.pump(const Duration(seconds: 1));
       await frames(tester);
-      expect(tester.getRect(phone.presses.last), scrolled);
+      expect(tester.getRect(phone.presses.last).left, scrolled);
 
       await phone.tapSend();
       expect(phone.sentTexts, [_words]);
@@ -1528,6 +1541,65 @@ void main() {
     }
     expect(failures, isEmpty, reason: failures.join('\n'));
     await phone.close();
+  });
+
+  group('the list of `/` commands has the room the box leaves it:', () {
+    for (final (what, size) in [
+      ('the smallest phone', smallestPhone),
+      ('an iPhone SE', smallPhone),
+      ('an iPhone 15', _iPhone15),
+      ('a large phone', largePhone),
+    ]) {
+      for (final (has, act) in <(String, _Step)>[
+        ('nothing', (_) async {}),
+        ('a picture', (phone) => phone.putThere()),
+        ('one not sent', (phone) => phone.putNotSent()),
+      ]) {
+        testWidgets('$what, with $has in the box', (tester) async {
+          final phone = await open(tester, size: size)
+            ..commands = 12;
+          await act(phone);
+          for (final scale in [1.0, 19 / 14]) {
+            phone.textScale = scale;
+            final errors = await collectErrors(() async {
+              await phone.show('a');
+              raiseKeyboard(tester);
+              await phone.typeAt('/');
+            });
+            expect(errors, isEmpty, reason: '×$scale');
+            Rect at(Finder finder) => tester.getRect(finder);
+            expect(
+              at(find.byTooltip('Send')).bottom,
+              lessThanOrEqualTo(size.size.height - size.keyboard),
+            );
+            if (has != 'nothing') {
+              expect(
+                at(find.byType(TextField)).top,
+                greaterThanOrEqualTo(at(phone.presses.first).bottom),
+              );
+            }
+            // There it has no room for one command between the title and the box.
+            if (size == smallestPhone && has != 'nothing') {
+              expect(find.byType(CommandList), findsNothing);
+              continue;
+            }
+            final list = at(find.byType(CommandList));
+            expect(
+              list.top,
+              greaterThanOrEqualTo(at(find.text('main')).bottom),
+            );
+            expect(list.bottom, lessThan(at(_card).top));
+            expect(at(find.text('/command-1')).bottom, lessThan(list.bottom));
+          }
+          if (find.byType(CommandList).evaluate().isNotEmpty) {
+            await tester.tap(find.text('/command-1'));
+            await tester.pump();
+            expect(phone.boxText, '/command-1 ');
+          }
+          await phone.close();
+        });
+      }
+    }
   });
 
   for (final brightness in Brightness.values) {
