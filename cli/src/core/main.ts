@@ -2925,6 +2925,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     resolve: (id) => registry.resolve(id),
     normalizers,
     input,
+    drain: (sessionId) => watcher.pollSession(sessionId),
+    emit: emitSessionEvents,
     device: () => wifiCore.feed,
     stopHeartbeat,
     questionWatcher,

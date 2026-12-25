@@ -1780,12 +1780,6 @@ export class SessionInputController {
     }
   }
 
-  /** Whether [sessionId]'s Stop reads its screen before and after its key, so a turn is over only once it says so (#6069). */
-  stopReadsScreen(sessionId: string): boolean {
-    const session = this.controlSession(sessionId)
-    return !!session && !!this.deps.submission.policy(session.engine)?.stop
-  }
-
   cancelConfirmed(sessionId: string, over?: (stop: StopOver) => Promise<void>): Promise<boolean> {
     return this.interrupt(sessionId, false, over)
   }

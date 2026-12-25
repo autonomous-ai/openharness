@@ -19,12 +19,16 @@ import { Watcher } from '../../watcher/watcher.js'
 import { createLiveTransport } from '../engines/liveTransport.js'
 import { createLiveWatcher } from '../engines/liveWatcher.js'
 import { createCancel } from '../turns/cancel.js'
+import type { StopOver } from '../../lib/sessionInput.js'
 import { createTurnHooks, STOP_HOOK_GRACE_MS } from '../turns/turnHooks.js'
 import { createAttach } from './attach.js'
 import { createIngest } from './ingest.js'
 import { createSessionNormalizers } from './normalizers.js'
 import { notAFile } from '../../testing/notAFile.js'
 import { inProcessOtherStreams } from '../../testing/otherStreamsInProcess.js'
+
+/** A Stop that pressed its key and read nothing of the screen. */
+const stopOver = async (_id: string, over?: (stop: StopOver) => Promise<void>): Promise<boolean> => { await over?.({ read: false }); return true }
 
 vi.mock('node:fs/promises', async original => {
   const actual = await original<typeof import('node:fs/promises')>()
@@ -108,10 +112,10 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
       return true
     } })
   ingest.wireWatcher(watcher)
-  const cancels = { input: { cancel: vi.fn(async () => true), cancelConfirmed: vi.fn(async () => true), stopReadsScreen: () => false }, device: { turnEnded: vi.fn() },
+  const cancels = { input: { cancel: vi.fn(stopOver), cancelConfirmed: vi.fn(stopOver) }, device: { turnEnded: vi.fn() },
     stopHeartbeat: vi.fn(), questionWatcher: { stop: vi.fn(), linger: vi.fn() }, mirror: { cancel: vi.fn() }, turnActivity: { observe: vi.fn() },
     turnStartedAt: new Map<string, number>(), tell: vi.fn() }
-  const cancel = createCancel({ ...cancels, device: () => cancels.device, resolve: () => row, beforeCancel: attach.beforeCancel, normalizers })
+  const cancel = createCancel({ ...cancels, drain: async () => watcher.pollSession(row.sessionId), emit, device: () => cancels.device, resolve: () => row, beforeCancel: attach.beforeCancel, normalizers })
   const stopLog = vi.fn()
   const hooks = createTurnHooks({ resolve: () => row, normalizers, others: others.streams, holdStop: attach.holdStop, afterStop: attach.afterStop,
     emit, drain: async () => watcher.pollSession(row.sessionId), announceTurnAborted: vi.fn(),
@@ -129,6 +133,21 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
       worker = { ...worker, [LIVE_PREPARE]: reply, [LIVE_READ]: reply }
     } }
 }
+
+// Closed before the engine's own line was read, a stopped turn's end was told by nobody, and its row said working on (#6216).
+it.each((['inline', 'worker'] as const).flatMap((mode) => ([['as it stops', 1], ['after the Stop told it', 2]] as const).map(([when, reads]) => [mode, when, reads] as const)))(
+  '%s tells a stopped turn\'s end once, Claude Code writing its own line %s', async (mode, _when, reads) => {
+    const t = setup(mode), interrupted = prompt('[Request interrupted by user]')
+    await t.attach.attachSession(t.row)
+    t.emit.mockClear()
+    t.cancels.turnStartedAt.set(t.row.sessionId, 1)
+    t.emit.mockImplementation((id: string, events: Array<{ type: string }>) => { if (events.some((event) => event.type === 'turn_ended')) t.cancels.turnStartedAt.delete(id) })
+    t.cancels.input.cancel.mockImplementationOnce(async (id, over) => { if (reads === 1) appendFileSync(t.file, interrupted); return stopOver(id, over) })
+    expect(await t.cancel(t.row.agentId)).toBe(true)
+    if (reads === 2) { appendFileSync(t.file, interrupted); await t.watcher.pollSession(t.row.sessionId) }
+    expect(t.emit.mock.calls.flatMap(([, events]) => events).filter((event: { type: string }) => event.type === 'turn_ended')).toEqual([{ type: 'turn_ended', payload: { aborted: true } }])
+    expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false)
+  })
 
 it.each(['inline', 'worker'] as const)('%s preserves Cancel → failed recovery → later prompt ordering', async mode => {
   const t = setup(mode)
@@ -706,7 +725,7 @@ it.skipIf(win).each(replacedModes.flatMap(([mode, turn, end]) => (['replaced', '
   t.cancels.turnStartedAt.set(t.row.sessionId, 1)
   expect(await t.cancel(t.row.agentId)).toBe(true)
   expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false)
-  expect(t.cancels.input.cancel).toHaveBeenCalledExactlyOnceWith(t.row.agentId)
+  expect(t.cancels.input.cancel).toHaveBeenCalledExactlyOnceWith(t.row.agentId, expect.any(Function))
   expect(t.cancels.device.turnEnded).toHaveBeenCalledExactlyOnceWith(t.row.agentId, true)
   for (const told of [t.cancels.stopHeartbeat, t.cancels.mirror.cancel, t.cancels.tell]) {
     expect(told).toHaveBeenCalledExactlyOnceWith(t.row.sessionId)
