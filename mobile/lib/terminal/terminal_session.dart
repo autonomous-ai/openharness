@@ -2627,6 +2627,9 @@ class TerminalSession extends ChangeNotifier {
     _cancelTimers();
     _inputBytes.clear();
     _endStream();
+    // Another app may take the terminal and give it back before this one is
+    // back, and nothing here says so: see [RemoteScrollMemory.handedOver].
+    scrollMemory?.handedOver();
     status = TerminalSessionStatus.error;
     errorCode = transportLostCode;
     errorMessage = message;
@@ -2691,6 +2694,7 @@ class TerminalSession extends ChangeNotifier {
     _cancelTimers();
     _inputBytes.clear();
     _endStream();
+    scrollMemory?.handedOver();
     status = TerminalSessionStatus.error;
     errorCode = code;
     errorMessage = message;

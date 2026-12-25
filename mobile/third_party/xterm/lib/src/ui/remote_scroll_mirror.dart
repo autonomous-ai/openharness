@@ -2119,7 +2119,8 @@ class RemoteScrollMirror {
     final page = _pageRowsNow;
     if (memory == null || memory._handovers != _handoversAtBegin) return;
     if (!_active || requestPage == null || page < _minPage) return;
-    if (!(pageKeysEnabled?.call() ?? false)) return;
+    // Over a question a Page Down moves its choice.
+    if (!(pageKeysEnabled?.call() ?? false) || !_pageKeysSafe) return;
     final rest = _clamp(_target).round();
     if (rest < _clamp(double.maxFinite).round()) return;
     final owed = rest - math.min(_remote, _requested);
@@ -2132,13 +2133,18 @@ class RemoteScrollMirror {
   }
 
   /// The Page Downs [_owe] counted, sent with a frame of the program's at rest
-  /// — in front, and over its prompt: over a question they would move its
-  /// choice. Refused (the link busy, or taking no input), they wait for the
-  /// next frame.
+  /// in front. A question in place of the prompt drops them: there they would
+  /// move its choice, and once it is answered the program may be anywhere.
+  /// Refused (the link busy, or taking no input), they wait for the next frame.
   void _payOwed(IndexAwareCircularBuffer<BufferLine> screen, int rowCount) {
     final memory = _memory;
     final owed = memory?._owedPages ?? 0;
-    if (owed == 0 || !_inFront || _promptRow(screen, rowCount) < 0) return;
+    if (owed == 0 || !_inFront) return;
+    if (_promptRow(screen, rowCount) < 0) {
+      memory!._owedPages = 0;
+      inputTrace(() => 'mirror: a question — $owed Page Downs owed dropped');
+      return;
+    }
     if (requestPage?.call(1, owed) != true) return;
     memory!._owedPages = 0;
     inputTrace(() => 'mirror: $owed Page Downs owed sent');
@@ -2408,7 +2414,7 @@ class RemoteScrollMemory {
   int _handovers = 0;
 
   /// The program is, or may have been, in another's hands: another app took
-  /// its terminal or holds it, or this one let it go. Nothing a scroll here
+  /// its terminal or holds it, or this one let it go or lost its line. Nothing a scroll here
   /// owed it is sent, nor anything a scroll begun before now comes to owe:
   /// it would undo what was done there meanwhile.
   void handedOver() {

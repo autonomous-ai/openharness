@@ -306,9 +306,10 @@ it if one is dropped.
     scroll of an agent is drawn from the document at once; the blank row over
     the box never joins the rows that scroll. No key goes to the program unless
     a person scrolls: a scroll cut short — a keyframe, the app in the
-    background, the line lost — with the screen on the newest row owes the
-    program the Page Downs back to it, sent with its next frame in front once
-    its terminal takes input again. "Quiet" waits a little over how long the
+    background — with the screen on the newest row owes the program the Page
+    Downs back to it, sent with its next frame in front. They are dropped once
+    another app may have had the terminal (taken, let go, the line lost) or a
+    question stands in place of the prompt. "Quiet" waits a little over how long the
     program has lately taken to answer, so a slow link does not have it asked
     twice. Catching up — still gliding, or let go of the edge of what is
     known — the screen still moves with the finger, the spring taking in only
