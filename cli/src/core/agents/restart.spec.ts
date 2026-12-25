@@ -62,7 +62,9 @@ const terminal = (over: Partial<RegisteredSession> = {}) => agent({ engine: 'ter
  *  (null: the row vanished mid-restart). `live` goes false to make the operation stale. */
 function setup(row: RegisteredSession | null = agent(), over: Partial<RestartDeps> = {}, refreshed: RegisteredSession | null = row) {
   const state = { live: true }
-  const tmuxBackend = { name: 'tmux', holdOpen: vi.fn(), respawn: vi.fn(async () => ({ state: 'succeeded' })), releaseHold }
+  // Its pane says the engine a failed relaunch started ended, as a failure is told only then (#6186).
+  const tmuxBackend = { name: 'tmux', holdOpen: vi.fn(), respawn: vi.fn(async () => ({ state: 'succeeded' })), releaseHold,
+    paneState: vi.fn(async () => ({ dead: false, exitStatus: null, command: 'zsh', engineExit: 1 })) }
   const deps: RestartDeps = {
     restartJobs: { run: vi.fn((_id: string, job: (current: () => boolean) => unknown) => job(() => state.live)) } as never,
     registry: {
@@ -78,6 +80,7 @@ function setup(row: RegisteredSession | null = agent(), over: Partial<RestartDep
       setLaunch: vi.fn<RestartDeps['registry']['setLaunch']>((_id, launch) => refreshed && Object.assign(refreshed, { launch })),
       clearProcessIdentity: vi.fn(() => { if (refreshed) refreshed.processIdentity = null; return !!refreshed }),
       updateProcessIdentity: vi.fn((_id: string, processIdentity: RegisteredSession['processIdentity']) => { if (refreshed) refreshed.processIdentity = processIdentity; return !!refreshed }),
+      putBackPaneLaunch: vi.fn(() => !!refreshed),
     } as unknown as RestartDeps['registry'],
     purgeBusy: vi.fn(() => false),
     stopJobs: new Map(),

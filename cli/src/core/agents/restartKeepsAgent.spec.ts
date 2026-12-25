@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { env } from '../../config/env.js'
 import { launch as codexLaunch } from '../../engines/codex/launch.js'
 import type { NativeLaunch } from '../../engines/nativeLaunch.js'
-import { agentFrame } from '../../lib/agentFrame.js'
+import { agentFrame, shownLaunch } from '../../lib/agentFrame.js'
 import { createKeepAbandonedConversation } from '../../lib/keepAbandonedConversation.js'
 import { AgentRestartCoordinator, engineEnded, type RestartAgentDeps } from '../../lib/restartAgent.js'
 import { resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
@@ -60,6 +60,8 @@ let row: RegisteredSession
 let reconcilers: TerminalAgentReconciler[]
 const projects = env.CLAUDE_PROJECTS_DIR
 const forgotten = vi.fn(async (_id: string, _options?: ForgetOptions) => {})
+/** What discovery tells the apps of an agent. */
+const announced = vi.fn((_session: RegisteredSession) => {})
 const send = vi.fn()
 
 const readPane = async () => unreadable ? 'unknown' as const : paneGone ? 'gone' as const : { dead: false, exitStatus: null, command: 'zsh', engineExit }
@@ -91,7 +93,7 @@ async function discovery(engine: 'codex' | 'claude', opened = true): Promise<Ter
       targets: [{ instanceId: 'tmux:default', result: { state: 'available' as const, ...(server === null ? { serverGone: true as const } : server ? { server } : {}),
         roots: paneGone || server === null ? [] : [{ runtime: pane, rootPid: 1, cwd: directory }] } }],
       agents: running ? [{ engine, cwd: directory, processIdentity: running, args: engine, resumeSessionId: null, runtimes: [pane], primaryRuntimeKey: terminalRouteKey(pane) }] : [] }),
-    ...createDiscoveryHandlers({ registry, attach: vi.fn(), taken: vi.fn(), forgetSession: forgotten, announceSession: vi.fn(),
+    ...createDiscoveryHandlers({ registry, attach: vi.fn(), taken: vi.fn(), forgetSession: forgotten, announceSession: announced,
       bindObservedAgent: async () => {}, bindDue: async () => false, syncRecapPool: vi.fn(), attachSession: async () => true,
       invalidateTerminalControl: vi.fn(), input: { forget: vi.fn() }, deviceInput: { forget: vi.fn() }, questionWatcher: { stop: vi.fn() },
       stopHeartbeat: vi.fn(), retainExitedSession: retain, stoppedAgents: store, send, sendCommander: vi.fn(), publishStoppedAgent: async () => {},
@@ -117,6 +119,7 @@ const onlyAgent = () => {
 
 beforeEach(() => {
   forgotten.mockReset().mockResolvedValue(undefined)
+  announced.mockReset()
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   directory = realpathSync(mkdtempSync(join(tmpdir(), 'restart-keeps-')))
@@ -155,6 +158,14 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
     expect(stopped).toMatchObject({ agentId: row.agentId, sessionId: 's1', cwd: directory })
     expect(registry.displayName(stopped)).toBe(registry.displayName(row))
   }
+  /** What a restart or a retarget whose look ran out answers, over a pane that does not say its engine ended: a restart's
+   *  is still coming (#6186). */
+  const lookRanOut = (kind: 'restart' | 'retarget') => kind === 'restart' ? { ok: true } : { ok: false, detail: `${engine} did not come back up after restart` }
+  /** Past the while in which a restart still coming answers another press the same. */
+  const pastStillComing = () => {
+    const now = performance.now.bind(performance)
+    vi.spyOn(performance, 'now').mockImplementation(() => now() + 60_001)
+  }
   /** The other stopped harnesses' conversations. */
   const kept = () => store.list().filter(({ agentId }) => agentId !== row.agentId).map(({ sessionId }) => sessionId)
   /** [respawned]: told of each respawn, by its number. [look]: what the operation's own look for the engine answers. */
@@ -169,19 +180,29 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
   const stopping = (releasing = () => {}) => coreSwap(async () => server ?? null, releasing).terminate
   const coreSwap = (serverOf: PaneSwapDeps['serverOf'], releasing = () => {}) => createPaneSwap({ byAgent: id => registry.byAgent(id), prepareSessionResume: async () => {},
     keepAbandonedConversation: () => {}, stopNative: async () => releasing(), askRunning: async () => null, serverOf }).paneSwapDeps(registry.byAgent(row.agentId)!, { backend, runtime: pane } as never)
+  /** A core's one restarter, by its discovery: what it keeps between presses is its own. */
+  const restarters = new Map<TerminalAgentReconciler, { run: (agentId: string, launchArgs?: string[]) => ReturnType<ReturnType<typeof createAgentRestarter>>; at: { paneSwapDeps: () => RestartAgentDeps; current: () => boolean }; announce: ReturnType<typeof vi.fn> }>()
+  /** What the restart of [reconciler]'s core tells the apps. */
+  const restarterAnnounce = (reconciler: TerminalAgentReconciler) => restarters.get(reconciler)!.announce
   const operation = (kind: 'restart' | 'retarget', reconciler: TerminalAgentReconciler, paneSwapDeps: () => RestartAgentDeps, current: () => boolean, launchArgs?: string[]) => {
-    const native = { token: '11111111-1111-1111-1111-111111111111', current } as NativeLaunch
+    const kept = kind === 'restart' ? restarters.get(reconciler) : undefined
+    if (kept) { kept.at.paneSwapDeps = paneSwapDeps; kept.at.current = current; return kept.run(row.agentId, launchArgs) }
+    const at = { paneSwapDeps, current }
+    const native = { token: '11111111-1111-1111-1111-111111111111', current: () => at.current() } as NativeLaunch
     const shared = { registry, purgeBusy: () => false, restartJobs: new AgentRestartCoordinator(), agentReconciler: reconciler,
-      paneSwapDeps: () => { const { server: on, respawnRefusal } = coreSwap(asked => reconciler.serverOf(asked)); return { ...paneSwapDeps(), server: on, respawnRefusal } },
+      paneSwapDeps: () => { const { server: on, respawnRefusal } = coreSwap(asked => reconciler.serverOf(asked)); return { ...at.paneSwapDeps(), server: on, respawnRefusal } },
       relaunchOverrides: async () => ({ ok: true, overrides: { native, env: {}, extraArgs: [], clearEnv: [] } }),
       downgradedPermission: async () => ({ bypassPermission: false, permissionMode: null }), liveBypassPermission: async () => false,
       announceSession: vi.fn(), refreshGridAssignment: vi.fn() }
-    return kind === 'restart'
-      ? createAgentRestarter({ ...shared, native: async () => ({ ok: true, launch: native }), stopJobs: new Map(), pinnedControls: new Set(),
+    if (kind === 'restart') {
+      const run = createAgentRestarter({ ...shared, native: async () => ({ ok: true, launch: native }), stopJobs: new Map(), pinnedControls: new Set(),
         terminals: { backendFor: () => backend }, terminalHintMachineName: () => 'studio', restartHeld: () => null,
         sameRestartTarget: (session: RegisteredSession) => registry.byAgent(session.agentId)?.registeredAt === session.registeredAt,
-        homeRestart: { run: async () => { throw new Error('no home was asked for') } } } as unknown as RestartDeps)(row.agentId, launchArgs)
-      : createAgentRetargeter({ ...shared, terminals: { backendFor: () => backend, instances: () => [backend] },
+        homeRestart: { run: async () => { throw new Error('no home was asked for') } } } as unknown as RestartDeps)
+      restarters.set(reconciler, { run, at, announce: shared.announceSession })
+      return run(row.agentId, launchArgs)
+    }
+    return createAgentRetargeter({ ...shared, terminals: { backendFor: () => backend, instances: () => [backend] },
         sessionTurnOpen: () => false, runtimeProfiles: { selectedModel: () => null }, acquireTerminalControl: () => () => {},
         launchOverridesDeps: { native: async () => ({ ok: true, launch: native }) }, opencodeDb: '/fixture/unused' } as unknown as RetargetDeps)({ agentId: row.agentId, grid: null })
   }
@@ -200,7 +221,7 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
     it.each(['running, its process unreadable', 'still starting'] as const)('keeps the agent when its look for the engine runs out: %s', async found => {
       const reconciler = await discovery(engine)
       const reply = await operation(kind, reconciler, swap(() => { if (found !== 'still starting') running = next }, async () => null), () => true)
-      expect(reply).toMatchObject({ ok: false, detail: `${engine} did not come back up after restart` })
+      expect(reply).toMatchObject(lookRanOut(kind))
       await passes(reconciler)
       running = next
       await passes(reconciler)
@@ -211,7 +232,7 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
     it.each(['long after', 'between the look and the next step'] as const)('starts nothing over a resumed engine that comes up %s', async when => {
       const reconciler = await discovery(engine), launches: number[] = []
       const reply = await operation(kind, reconciler, swap(count => { launches.push(count) }, async () => { if (when !== 'long after') running = next; return null }), () => true)
-      expect(reply).toMatchObject({ ok: false })
+      expect(reply).toMatchObject(lookRanOut(kind))
       await passes(reconciler)
       running = next
       await passes(reconciler)
@@ -267,7 +288,9 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
     // The first look ran out. Whatever is in the pane by the second press, one engine is left in the conversation.
     it.each(['nothing yet', 'its engine, not seen yet', 'what cannot be read', 'its engine, the pane not read'] as const)('takes a second press after its look ran out, over %s', async over => {
       const reconciler = await discovery(engine), done: string[] = [], third = process(engine, 8003)
-      expect(await operation(kind, reconciler, swap(() => {}, async () => null), () => true)).toMatchObject({ ok: false })
+      expect(await operation(kind, reconciler, swap(() => {}, async () => null), () => true)).toMatchObject(lookRanOut(kind))
+      // A restart's is answered as still coming for a while: past it, a press is one again (#6186).
+      pastStillComing()
       const unread = over === 'what cannot be read' || over === 'its engine, the pane not read'
       if (over.startsWith('its engine')) running = next
       unreadable = over === 'what cannot be read'
@@ -289,6 +312,7 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
       await operation(kind, reconciler, swap(() => {}, async () => null), () => true)
       const ends = () => { engineExit = 0; if (theirs !== 'nothing') running = typed }
       if (theirs !== 'their own engine, as the stop begins') ends()
+      pastStillComing()
       setAgentSignaller((pid, signal) => { done.push(`${signal} ${pid}`); if (running?.pid === pid) running = null })
       const reply = await operation(kind, reconciler, () => ({ ...swap(() => { done.push('respawn') }, async () => null)(), terminate: stopping(ends) }), () => true)
       expect(reply).toMatchObject({ ok: false, error: 'AGENT_CHANGED', detail: expect.stringContaining(`The harness changed or stopped during ${kind}.`) })
@@ -337,6 +361,7 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
     const reconciler = await discovery(engine)
     await operation('restart', reconciler, swap(() => {}, async () => null), () => true)
     expect(registry.byAgent(row.agentId)).toMatchObject({ processIdentity: null, awaitsEngine: expect.anything() })
+    pastStillComing()
     const reply = await operation('restart', reconciler, () => ({ ...swap(() => {}, async () => null)(), heldShell: async () => true }), () => true, ['--fixture'])
     expect(reply).toMatchObject({ ok: false })
     // No engine is on its way, so it waits for none.
@@ -513,13 +538,14 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
   }
 
   describe('a restart whose engine never comes, its shell standing', () => {
-    it('is shown ready, its terminal open to look at', async () => {
+    // Its row waits for it, and every app shows a launch starting while it does (#6186).
+    it('is shown starting, its terminal open to look at', async () => {
       const reconciler = await discovery(engine)
       const reply = await operation('restart', reconciler, swap(() => {}, async () => null), () => true)
-      expect(reply).toEqual({ ok: false, error: 'RESTART_FAILED', detail: `${engine} did not come back up after restart` })
+      expect(reply).toMatchObject({ ok: true, resumed: true, session: { agentId: row.agentId, processIdentity: null } })
       for (let n = 0; n < 10; n++) await reconciler.trigger()
       const frame = await agentFrame(registry.byAgent(row.agentId)!, { selectedModel: null, terminalAvailable: registry.terminalAvailable(row.agentId) })
-      expect(frame).toMatchObject({ id: row.agentId, sessionId: 's1', status: 'active', launch: { state: 'ready' }, starting: false, waitingFor: null, terminal: { available: true } })
+      expect(frame).toMatchObject({ id: row.agentId, sessionId: 's1', status: 'active', launch: { state: 'starting' }, waitingFor: null, terminal: { available: true } })
     })
 
     // `hangs`: its engine is up in the pane and never gets further, before discovery has recorded it.
@@ -646,5 +672,140 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
     await passes(reconciler)
     expect(registry.list()).toEqual([expect.objectContaining({ engine, processIdentity: running })])
     expect(registry.list()[0]!.agentId).not.toBe(row.agentId)
+  })
+
+  // #6186: an engine that comes after the look was started with the restart's new words, and the next restart builds from
+  // the row: the row keeps them as it would have in time.
+  it('keeps the new launch words of a restart whose engine comes after its look', async () => {
+    const reconciler = await discovery(engine)
+    await operation('restart', reconciler, swap(() => {}, async () => null), () => true, ['--fixture'])
+    running = next
+    await passes(reconciler)
+    onlyAgent()
+    expect(registry.byAgent(row.agentId)!.launchArgs).toEqual(['--fixture'])
+  })
+
+  // #6186: the look ran out and the pane does not say its engine ended. It is coming: no failure is told.
+  it.each(['still starting', 'the pane unreadable'] as const)('answers a restart whose engine is still coming, %s, as no failure', async how => {
+    const reconciler = await discovery(engine)
+    const reply = await operation('restart', reconciler, swap(() => { unreadable = how === 'the pane unreadable' }, async () => null), () => true)
+    expect(reply).toMatchObject({ ok: true })
+    unreadable = false
+    running = next
+    await passes(reconciler)
+    onlyAgent()
+  })
+
+  it('answers a restart whose engine ended at once with its failure, as today', async () => {
+    const reconciler = await discovery(engine)
+    const reply = await operation('restart', reconciler, swap(() => { engineExit = 1 }, async () => null), () => true)
+    expect(reply).toMatchObject({ ok: false, error: 'RESTART_FAILED' })
+  })
+
+  // #6186: a second press while it is coming answers the same, and nothing is stopped or started.
+  it('starts nothing at a second press while its engine is still coming', async () => {
+    const reconciler = await discovery(engine), done: string[] = []
+    await operation('restart', reconciler, swap(() => {}, async () => null), () => true)
+    setAgentSignaller((pid, signal) => { done.push(`${signal} ${pid}`); if (running?.pid === pid) running = null })
+    running = next
+    const reply = await operation('restart', reconciler, () => ({ ...swap(() => { done.push('respawn') }, async () => null)(), terminate: stopping() }), () => true)
+    expect(reply).toMatchObject({ ok: true })
+    expect(done).toEqual([])
+    await passes(reconciler)
+    onlyAgent()
+  })
+
+  // #6186: other words while it is coming would be dropped in silence: refused, and nothing is stopped or started.
+  it('refuses a second press with other words while its engine is still coming', async () => {
+    const reconciler = await discovery(engine), done: string[] = []
+    await operation('restart', reconciler, swap(() => {}, async () => null), () => true, ['--fixture'])
+    setAgentSignaller((pid, signal) => { done.push(`${signal} ${pid}`); if (running?.pid === pid) running = null })
+    running = next
+    const again = () => ({ ...swap(() => { done.push('respawn') }, async () => null)(), terminate: stopping() })
+    expect(await operation('restart', reconciler, again, () => true, ['--other'])).toEqual({ ok: false, error: 'AGENT_BUSY', detail: 'This harness is still starting.' })
+    expect(await operation('restart', reconciler, again, () => true, ['--fixture'])).toMatchObject({ ok: true })
+    expect(done).toEqual([])
+    await passes(reconciler)
+    onlyAgent()
+    expect(registry.byAgent(row.agentId)!.launchArgs).toEqual(['--fixture'])
+  })
+
+  // #6186: put back by what happened in the pane, never by a look that cannot see.
+  it.each(['never reached the pane', 'was refused on another server'] as const)('keeps its old words and process when its respawn %s, its pane unreadable', async how => {
+    const reconciler = await discovery(engine)
+    if (how === 'was refused on another server') server = '200:1766000500'
+    const reply = await operation('restart', reconciler, () => ({ ...swap(() => {}, async () => null)(), respawn: async () => { unreadable = true; return { ok: false, untouched: true } } }), () => true, ['--fixture'])
+    expect(reply).toMatchObject({ ok: false })
+    expect(registry.byAgent(row.agentId)).toMatchObject({ processIdentity: old })
+    expect(registry.byAgent(row.agentId)).not.toHaveProperty('launchArgs')
+  })
+
+  it.each(['still coming', 'ended'] as const)('judges a respawn whose end is not known by its pane: %s', async pane => {
+    const reconciler = await discovery(engine)
+    const reply = await operation('restart', reconciler, () => ({ ...swap(() => {}, async () => null)(), respawn: async () => { if (pane === 'ended') engineExit = 1; return { ok: false } } }), () => true, ['--fixture'])
+    expect(reply).toMatchObject({ ok: pane === 'still coming' })
+    const words = registry.byAgent(row.agentId)!.launchArgs
+    expect(words).toEqual(pane === 'still coming' ? ['--fixture'] : undefined)
+  })
+
+  it('keeps its old words when the guard holds a restart with new ones', async () => {
+    const reconciler = await discovery(engine)
+    const reply = await operation('restart', reconciler, () => ({ ...swap(() => {}, async () => null)(), heldShell: async () => true }), () => true, ['--fixture'])
+    expect(reply).toMatchObject({ ok: false })
+    expect(registry.byAgent(row.agentId)).not.toHaveProperty('launchArgs')
+  })
+
+  // #6186: the row on disk is true of its pane: a core that ends while the engine is coming finds the words it was launched with.
+  it('is taken with its new words by the next core when this one ends while its engine is still coming', async () => {
+    expect(await operation('restart', await discovery(engine), swap(() => {}, async () => null), () => true, ['--fixture'])).toMatchObject({ ok: true })
+    conversation()
+    await registry.flush()
+    nextCore()
+    await restoreAgents({ registry, livePane: async () => true, liveProcess: async () => running, retainStopped: vi.fn(async () => ({ state: 'not-published' as const })),
+      paneState: () => backend.paneState(pane), log: () => {} } as unknown as RestoreAgentsDeps)
+    const reconciler = await discovery(engine)
+    await passes(reconciler)
+    running = next
+    await passes(reconciler)
+    onlyAgent()
+    expect(registry.byAgent(row.agentId)!.launchArgs).toEqual(['--fixture'])
+  })
+
+  // #6186: shown starting while it comes, the apps are told once it is there, and past the while it reads as before.
+  it('tells the apps once the engine a restart answered as still coming is up', async () => {
+    const reconciler = await discovery(engine)
+    expect(await operation('restart', reconciler, swap(() => {}, async () => null), () => true)).toMatchObject({ ok: true })
+    await passes(reconciler)
+    expect(announced).not.toHaveBeenCalled()
+    running = next
+    await passes(reconciler)
+    onlyAgent()
+    expect(announced.mock.calls.map(([told]) => told.processIdentity)).toEqual([next])
+    expect(shownLaunch(announced.mock.calls[0]![0]).launch?.state).not.toBe('starting')
+  })
+
+  it('reads as any agent whose engine was not seen once a restart\'s while is over, and the apps are told', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const reconciler = await discovery(engine), told = vi.fn()
+      const reply = await operation('restart', reconciler, swap(() => {}, async () => null), () => true)
+      expect(reply).toMatchObject({ ok: true })
+      expect(shownLaunch(registry.byAgent(row.agentId)!).launch?.state).toBe('starting')
+      restarterAnnounce(reconciler).mockImplementation(told)
+      pastStillComing()
+      vi.advanceTimersByTime(60_001)
+      expect(told.mock.calls.map(([session]) => shownLaunch(session).launch?.state)).toEqual(['ready'])
+    } finally { vi.useRealTimers() }
+  })
+
+  // A retarget answers and writes as before #6186: only the grid models use it, and they are no longer maintained.
+  it.each(['comes after its look', 'ends'] as const)('leaves the old grid on the row of a retarget whose engine %s', async how => {
+    const grid = { baseUrl: 'https://grid.example.invalid', model: 'fixture-model' }
+    Object.assign(registry.byAgent(row.agentId)!, { grid })
+    row = structuredClone(registry.byAgent(row.agentId)!)
+    const reconciler = await discovery(engine)
+    const reply = await operation('retarget', reconciler, swap(() => { if (how === 'ends') engineExit = 1 }, async () => null), () => true)
+    expect(reply).toMatchObject({ ok: false, error: 'RESPAWN_FAILED' })
+    expect(registry.byAgent(row.agentId)!.grid).toEqual(grid)
   })
 })
