@@ -200,7 +200,7 @@ function keptLine(line: string): string {
 }
 
 /** A command in a removal's line: from after its pid to the next process, or the end. */
-const COMMAND = /(?<=(?:pid|parent|above)=\d+ \()[^]*?(?=\)? · (?:parent|above)=|\)?$)/g
+const COMMAND = /(?<=(?:pid|parent|above)=\d+ \()[^]*?(?=\)? · (?:parent|above)=(?:\d|unknown)|\)?$)/g
 
 /** [line] cut on a whole character to at most [max] bytes, its ellipsis counted. */
 function cutTo(line: string, max: number): string {
