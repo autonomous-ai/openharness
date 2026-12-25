@@ -433,7 +433,8 @@ async function submitVersion(ctx: Ctx, a: Args, home: string, now: () => number)
   const pictures = a.pictures ? readPictures(a.pictures) : undefined;
 
   ctx.at.step = 'app';
-  const app: Resource | undefined = (await api.get(`/v1/apps?filter[bundleId]=${BUNDLE_ID}`)).data[0];
+  // The docs don't say the filter matches exactly: only the bundle id itself counts.
+  const app = (await api.all(`/v1/apps?filter[bundleId]=${BUNDLE_ID}`)).data.find((a) => a.attributes?.bundleId === BUNDLE_ID);
   if (!app) stop(`no app ${BUNDLE_ID}`);
 
   const territories = await countriesStep(ctx, app.id, countries);
@@ -489,8 +490,10 @@ async function buildStep(ctx: Ctx, appId: string, version: string, number: strin
     const id = b.relationships?.preReleaseVersion?.data?.id;
     return res.included.find((i) => i.type === 'preReleaseVersions' && i.id === id)?.attributes?.version;
   };
-  const mine = res.data.filter((b) => versionOf(b) === version);
-  if (!mine.length) stop(res.data.length ? `build ${number} is ${res.data.map(versionOf).join(', ')}'s, not ${version}'s` : `no build ${number} of ${version}`);
+  // The docs don't say the filter matches exactly: only that number counts.
+  const numbered = res.data.filter((b) => b.attributes?.version === number);
+  const mine = numbered.filter((b) => versionOf(b) === version);
+  if (!mine.length) stop(numbered.length ? `build ${number} is ${numbered.map(versionOf).join(', ')}'s, not ${version}'s` : `no build ${number} of ${version}`);
   if (mine.length > 1) stop(`${mine.length} builds ${number} of ${version}; which one goes is not for this script to pick`);
   const state = mine[0].attributes.processingState;
   if (state !== 'VALID') stop(`build ${number} is ${state}, not VALID`);
