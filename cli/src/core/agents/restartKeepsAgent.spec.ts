@@ -333,6 +333,20 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
     expect(registry.byAgent(row.agentId)).toBeUndefined()
   })
 
+  it('ends as a stopped harness when the guard holds a second press, its row naming no engine since the first', async () => {
+    const reconciler = await discovery(engine)
+    await operation('restart', reconciler, swap(() => {}, async () => null), () => true)
+    expect(registry.byAgent(row.agentId)).toMatchObject({ processIdentity: null, awaitsEngine: expect.anything() })
+    const reply = await operation('restart', reconciler, () => ({ ...swap(() => {}, async () => null)(), heldShell: async () => true }), () => true, ['--fixture'])
+    expect(reply).toMatchObject({ ok: false })
+    // No engine is on its way, so it waits for none.
+    expect(registry.byAgent(row.agentId)?.processIdentity).toBeNull()
+    expect(registry.byAgent(row.agentId)).not.toHaveProperty('awaitsEngine')
+    await passes(reconciler)
+    stoppedAsItWas()
+    expect(registry.byAgent(row.agentId)).toBeUndefined()
+  })
+
   it.each(['this core', 'the next one'] as const)('an engine a person starts where the awaited one ended is a new agent, to %s', async core => {
     let reconciler = await discovery(engine)
     await operation('restart', reconciler, swap(() => {}, async () => null), () => true)

@@ -2256,6 +2256,15 @@ describe('an account removed, with agents on it', () => {
     expect(await listed()).toContain(idOf('work'))
   })
 
+  it('one that waits for its engine holds the account, named, when its close goes wrong, and the log says so', async () => {
+    onWork('one', { active: true, awaitsEngine: true, processIdentity: null })
+    begin({ close: async () => { throw new Error('PRIVATE') } })
+    expect(await remove()).toEqual(staying({ agentId: 'one', why: 'unsure' }))
+    expect(await listed()).toContain(idOf('work'))
+    expect(logged).toContain('[accounts] agent not closed · Error')
+    expect(logged.join('\n')).not.toContain('PRIVATE')
+  })
+
   // The switches before it take up to two minutes, and its engine may be at work by then.
   it('one whose engine came up while another was switched is not closed, and holds the account, named', async () => {
     onWork('one', { active: true, awaitsEngine: true, processIdentity: null })
