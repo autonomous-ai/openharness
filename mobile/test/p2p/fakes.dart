@@ -47,6 +47,10 @@ class FakeTerminalP2pLink implements TerminalP2pLink {
   bool started = false;
   bool ready = false;
   bool acceptSends = true;
+
+  /// Whether the machine's answer said it sends probes back.
+  @override
+  bool answersProbe = false;
   bool stopped = false;
   String? stopReason;
   bool? stopNotifiedPeer;
@@ -229,6 +233,12 @@ class FakeHost implements TerminalTransportHost {
   final FakeCodec codec;
   late TerminalP2pPlugin plugin;
 
+  /// What the server answers an ask for the policy with; null: one from before the ask, which refuses it.
+  /// [serverSilent]: it answers nothing.
+  Map<String, dynamic>? serverPolicy;
+  bool serverSilent = false;
+  int policyAsks = 0;
+
   /// Frames that reached the socket.
   final wsFrames = <Map<String, dynamic>>[];
 
@@ -253,8 +263,38 @@ class FakeHost implements TerminalTransportHost {
       force: force,
     );
     // Diagnostics ride the socket too, but no test is about where they went.
+    if (type == 'p2p_policy' && !taken) {
+      policyAsks++;
+      if (!serverSilent) await _answerPolicy();
+      return true;
+    }
     if (!taken && type != 'p2p_result') wsFrames.add(frame);
     return true;
+  }
+
+  Future<void> _answerPolicy() async {
+    final policy = serverPolicy;
+    final answer = policy == null
+        ? {
+            'type': 'p2p_transport_error',
+            'payload': <String, dynamic>{'code': 'P2P_TYPE_REJECTED'},
+          }
+        : {
+            'type': 'p2p_policy',
+            'payload': <String, dynamic>{
+              'machineId': 'machine-1234567890',
+              'p2p': policy,
+            },
+          };
+    final type = answer['type']! as String;
+    if (plugin.consumesInbound(type)) {
+      await plugin.handleInbound(
+        type,
+        answer['payload']! as Map<String, dynamic>,
+      );
+    } else {
+      await plugin.observeWsFrame(answer);
+    }
   }
 
   /// What `WsConn` does for a terminal frame from the app: ask before an open,
@@ -351,6 +391,7 @@ Map<String, dynamic> linkMode(String streamId, String mode) => {
   int peerVersion = 1,
   FakeAsync? async,
   bool firstTerminal = true,
+  double Function()? random,
 }) {
   final host = FakeHost(codec: FakeCodec(terminalP2pVersion: peerVersion));
   final links = FakeLinkFactory();
@@ -360,6 +401,7 @@ Map<String, dynamic> linkMode(String streamId, String mode) => {
     machineId: 'machine-1234567890',
     links: links,
     now: async == null ? null : () => async.getClock(epoch).now(),
+    random: random,
   );
   host.plugin = plugin;
   plugin.onConnectedAck({'machineId': 'machine-1234567890', 'p2p': policy});

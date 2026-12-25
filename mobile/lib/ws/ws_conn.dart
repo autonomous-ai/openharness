@@ -942,6 +942,8 @@ class WsConn {
     };
     final plugin = _plugin;
     final type = plain['type'];
+    // The backend's, in the clear. A sealed one is a machine's word, which says no policy.
+    if (type == 'p2p_policy' && payload['__e2e'] is Map) return;
     if (plugin != null && type is String && plugin.consumesInbound(type)) {
       await plugin.handleInbound(
         type,

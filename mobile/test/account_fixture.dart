@@ -2,8 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:harness_mobile/core/last_opened_agent.dart';
-import 'package:harness_mobile/notify/system_notices.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
@@ -140,27 +138,6 @@ extension AccountFrames on AppNotifier {
 
   Future<void> questionClosed(String requestId) =>
       frameOf('commander_question_close', {'requestId': requestId});
-}
-
-/// What reaches the OS notification centre, and what is taken from it.
-class RecordingNotices extends SilentSystemNotices {
-  final shown = <AgentNoticeMessage>[];
-  final up = <AgentRef>{};
-
-  /// Those that make a sound.
-  List<AgentNoticeMessage> get rung => [
-    for (final each in shown)
-      if (!each.quiet) each,
-  ];
-
-  @override
-  Future<void> show(AgentNoticeMessage message) async {
-    shown.add(message);
-    up.add(message.agent);
-  }
-
-  @override
-  Future<void> cancel(AgentRef agent) async => up.remove(agent);
 }
 
 /// The phone is put away for this test.

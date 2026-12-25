@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 
 import 'package:harness_mobile/core/harness_file_store.dart';
 import 'package:harness_mobile/core/local_key_value_store.dart';
-import 'package:harness_mobile/notify/system_notices.dart' show noticesWhen;
 
 import '../tty.dart';
 import '../tty_controls.dart';
@@ -84,16 +83,7 @@ class FocusHintsSeen {
 ///                    ( mic )
 /// ```
 class FocusHints extends StatefulWidget {
-  const FocusHints({
-    super.key,
-    required this.micBottom,
-    this.store,
-    this.onDone,
-  });
-
-  /// Called once, as the hints go — the moment to ask for what the next step needs (the
-  /// notification permission: a harness asking you something is what a notice is for).
-  final VoidCallback? onDone;
+  const FocusHints({super.key, required this.micBottom, this.store});
 
   /// Where the mic's centre sits, measured up from the bottom of this box.
   final double micBottom;
@@ -125,7 +115,6 @@ class _FocusHintsState extends State<FocusHints> {
     HapticFeedback.selectionClick();
     setState(() => _show = false);
     unawaited(_store.markSeen());
-    widget.onDone?.call();
   }
 
   @override
@@ -207,21 +196,6 @@ class _FocusHintsState extends State<FocusHints> {
                           ),
                         ],
                       ),
-                      // ⚠️ What [FocusHints.onDone] asks for next — the notification permission —
-                      // said before the OS asks it: the prompt used to come out of nowhere, the
-                      // moment the tips were touched away. Worded as what notices are for, not as
-                      // a promise of a prompt, which an OS that already has the answer never shows.
-                      if (widget.onDone != null) ...[
-                        const SizedBox(height: 28),
-                        Text(
-                          'Notifications tell you when $noticesWhen.',
-                          textAlign: TextAlign.center,
-                          style: tty.style(
-                            size: TtySize.meta,
-                            color: tty.faint,
-                          ),
-                        ),
-                      ],
                     ],
                   ),
                 ),

@@ -544,20 +544,6 @@ void main() {
     expect(kSystemDefault, 'System default');
   });
 
-  test('a notice says the engine and the reset, and no account', () {
-    String notice(AccountEngine engine, {DateTime? at, bool h24 = false}) =>
-        limitNoticeLine(engine, at, now, h24: h24);
-    expect(
-      notice(AccountEngine.claude, at: resets),
-      'Claude Code hit its limit (resets 3:45 pm)',
-    );
-    expect(
-      notice(AccountEngine.codex, at: resets, h24: true),
-      'Codex hit its limit (resets 15:45)',
-    );
-    expect(notice(AccountEngine.claude), 'Claude Code hit its limit');
-  });
-
   test('an account id is the CLI\'s: the shared vector', () {
     // The CLI's profileId (claudeHomes.ts) and the Desktop's accountId read the same file.
     final vectors =

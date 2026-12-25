@@ -8,7 +8,7 @@ import 'package:harness_mobile/core/local_key_value_store.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/e2ee/bytes.dart';
 import 'package:harness_mobile/e2ee/keys.dart';
-import 'package:harness_mobile/notify/system_notices.dart';
+import 'package:harness_mobile/phone/new_device_banner.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/pane_layout_store.dart';
 import 'package:harness_mobile/viewer/device_ack.dart';
@@ -223,17 +223,6 @@ class _GatedLayout extends PaneLayoutStore {
   }
 }
 
-class _Notices extends SilentSystemNotices {
-  final keys = <String>[];
-
-  @override
-  Future<void> showAccountNotice({
-    required String key,
-    required String title,
-    required String body,
-  }) async => keys.add(key);
-}
-
 void main() {
   late _Backend backend;
   late _Disk disk;
@@ -245,7 +234,7 @@ void main() {
   ///
   /// [profileId] is what the backend's `/me` says; [fresh] makes it a sign-in by hand just done (not
   /// a stored session). With a gate held, the boot is left running: the future is [lastBoot].
-  Future<(AppNotifier, _Notices)> launch({
+  Future<AppNotifier> launch({
     Completer<void>? profileGate,
     Completer<void>? machinesGate,
     Completer<void>? layoutGate,
@@ -253,7 +242,6 @@ void main() {
     bool fresh = false,
   }) async {
     final session = AuthSession(storage: MemoryKeyValueStore());
-    final notices = _Notices();
     final app = AppNotifier(
       config: AppConfig.dev,
       authSession: session,
@@ -261,7 +249,6 @@ void main() {
       cliLogin: FakeSignIn(),
       peerLinks: FakeLinks(),
       viewer: _Viewer(session, ViewerKeyStore(storage: disk)),
-      systemNotices: notices,
       connectionForTest: (_) => ScriptedConn(),
       paneLayoutStore: layoutGate == null ? null : _GatedLayout(layoutGate),
     );
@@ -292,7 +279,7 @@ void main() {
     if (!held) await lastBoot;
     await settle();
     if (!held) expect(app.status, AppStatus.authenticated);
-    return (app, notices);
+    return app;
   }
 
   List<String> pubs(List<DevLogMember> ms) => [for (final m in ms) m.pub];
@@ -311,24 +298,50 @@ void main() {
     apps.clear();
   });
 
-  test('a device that joins later is on the banner, and still is after a restart — announced once', () async {
-    await backend.add(box2, 'machine', _mid2, 'box2');
-    final (first, firstNotices) = await launch();
-    // What was there when this phone joined is not news.
-    expect(first.newDevices, isEmpty);
+  test(
+    'a device that joins later is on the banner, and still is after a restart',
+    () async {
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      final first = await launch();
+      // What was there when this phone joined is not news.
+      expect(first.newDevices, isEmpty);
 
-    await backend.add(box3, 'machine', _mid3, 'box3');
-    await first.deviceLog!.refresh();
-    await settle();
-    expect(pubs(first.newDevices), [b64e(box3.pub)]);
-    expect(firstNotices.keys, [b64e(box3.pub)]);
+      await backend.add(box3, 'machine', _mid3, 'box3');
+      await first.deviceLog!.refresh();
+      await settle();
+      expect(pubs(first.newDevices), [b64e(box3.pub)]);
 
+      first.dispose();
+      apps.remove(first);
+      final second = await launch();
+      expect(pubs(second.newDevices), [b64e(box3.pub)]);
+    },
+  );
+
+  // With no notice from the OS any more (#6195), the band is how a person hears of a new device: it is
+  // there at the next opening of an app that was closed when the device joined, and stays till seen.
+  test('a device that joined while the app was closed is on the band at the next opening, until the list is opened', () async {
+    final first = await launch();
     first.dispose();
     apps.remove(first);
-    final (second, secondNotices) = await launch();
+
+    await backend.add(box3, 'machine', _mid3, 'box3');
+    final second = await launch();
     expect(pubs(second.newDevices), [b64e(box3.pub)]);
-    // The OS was told once already.
-    expect(secondNotices.keys, isEmpty);
+    expect(NewDeviceBanner.showing(second), isTrue);
+
+    second.dispose();
+    apps.remove(second);
+    final third = await launch();
+    expect(NewDeviceBanner.showing(third), isTrue);
+    third.seenNewDevices();
+    await settle();
+    expect(NewDeviceBanner.showing(third), isFalse);
+
+    third.dispose();
+    apps.remove(third);
+    final fourth = await launch();
+    expect(NewDeviceBanner.showing(fourth), isFalse);
   });
 
   test('every read of the log names this phone\'s key; too many devices is said until a register lands', () async {
@@ -336,7 +349,7 @@ void main() {
     backend
       ..refuseAppends = true
       ..refuseWith = 'TOO_MANY';
-    final (app, _) = await launch();
+    final app = await launch();
     final me = b64e((await app.viewer.keys.identity()).pub);
     final api = app.api as _Api;
     expect(api.selves, isNotEmpty);
@@ -351,7 +364,7 @@ void main() {
   });
 
   test('"It’s mine" on one device holds across a restart', () async {
-    final (first, _) = await launch();
+    final first = await launch();
     await backend.add(box2, 'machine', _mid2, 'box2');
     await backend.add(box3, 'machine', _mid3, 'box3');
     await first.deviceLog!.refresh();
@@ -364,7 +377,7 @@ void main() {
 
     first.dispose();
     apps.remove(first);
-    final (second, _) = await launch();
+    final second = await launch();
     expect(pubs(second.newDevices), [b64e(box3.pub)]);
   });
 
@@ -372,7 +385,7 @@ void main() {
     final older = await E2eeIdentity.fromSeed(List.filled(32, 4));
     // On the account before this phone: a device it trusts to vouch.
     await backend.add(older, 'machine', 'd' * 32, 'older');
-    final (app, _) = await launch();
+    final app = await launch();
     final api = app.api as _Api;
     await backend.add(box2, 'machine', _mid2, 'box2');
     await backend.add(box3, 'machine', _mid3, 'box3');
@@ -411,7 +424,7 @@ void main() {
   });
 
   test('opening the list (seenNewDevices) holds across a restart', () async {
-    final (first, _) = await launch();
+    final first = await launch();
     await backend.add(box3, 'machine', _mid3, 'box3');
     await first.deviceLog!.refresh();
     await settle();
@@ -422,12 +435,12 @@ void main() {
 
     first.dispose();
     apps.remove(first);
-    final (second, _) = await launch();
+    final second = await launch();
     expect(second.newDevices, isEmpty);
   });
 
   test('opening the list before the banner is rebuilt still marks what the list read as seen', () async {
-    final (first, _) = await launch();
+    final first = await launch();
     await backend.add(box3, 'machine', _mid3, 'box3');
     await first.deviceLog!.refresh();
     await settle();
@@ -442,7 +455,7 @@ void main() {
   });
 
   test('a read of the log that started before a dismissal does not bring the device back', () async {
-    final (app, _) = await launch();
+    final app = await launch();
     await backend.add(box3, 'machine', _mid3, 'box3');
     await app.deviceLog!.refresh();
     await settle();
@@ -466,42 +479,42 @@ void main() {
     expect((await app.deviceLog!.list()).pending, isEmpty);
   });
 
-  test('a removal by a device nobody has looked at is red and keyed by the signer; a sign-out is not', () async {
-    final (app, notices) = await launch();
-    await backend.add(box2, 'machine', _mid2, 'box2');
-    await backend.add(box3, 'machine', _mid3, 'box3');
-    await app.deviceLog!.refresh();
-    await settle();
-    notices.keys.clear();
+  test(
+    'a removal by a device nobody has looked at is red; a sign-out is not',
+    () async {
+      final app = await launch();
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      await backend.add(box3, 'machine', _mid3, 'box3');
+      await app.deviceLog!.refresh();
+      await settle();
 
-    // box3 is still pending here when it takes box2 out.
-    await backend.removeBy(b64e(box2.pub), box3);
-    await app.deviceLog!.refresh();
-    await settle();
-    final red = app.deviceRemovals.single;
-    expect(red.pub, b64e(box2.pub));
-    expect(red.red, isTrue);
-    expect(red.title, 'Removed by a new device');
-    expect(
-      red.sentence,
-      'box2 was removed from your account by a new device you haven’t looked at '
-      '(box3 · ${fingerprint(box3.pub).split('·').take(2).join('·')}…).',
-    );
-    expect(notices.keys, ['removedBy:${b64e(box3.pub)}:${b64e(box2.pub)}']);
+      // box3 is still pending here when it takes box2 out.
+      await backend.removeBy(b64e(box2.pub), box3);
+      await app.deviceLog!.refresh();
+      await settle();
+      final red = app.deviceRemovals.single;
+      expect(red.pub, b64e(box2.pub));
+      expect(red.red, isTrue);
+      expect(red.title, 'Removed by a new device');
+      expect(
+        red.sentence,
+        'box2 was removed from your account by a new device you haven’t looked at '
+        '(box3 · ${fingerprint(box3.pub).split('·').take(2).join('·')}…).',
+      );
 
-    // box3 then signs itself out: neutral, and its notice is keyed by the removal.
-    await backend.removeBy(b64e(box3.pub), box3);
-    await app.deviceLog!.refresh();
-    await settle();
-    final out = app.deviceRemovals.last;
-    expect(out.selfRemoved, isTrue);
-    expect(out.red, isFalse);
-    expect(out.title, 'Device signed out');
-    expect(notices.keys.last, 'removed:${b64e(box3.pub)}');
-  });
+      // box3 then signs itself out: neutral.
+      await backend.removeBy(b64e(box3.pub), box3);
+      await app.deviceLog!.refresh();
+      await settle();
+      final out = app.deviceRemovals.last;
+      expect(out.selfRemoved, isTrue);
+      expect(out.red, isFalse);
+      expect(out.title, 'Device signed out');
+    },
+  );
 
   test('signing out drops the account’s device notices with it', () async {
-    final (app, _) = await launch();
+    final app = await launch();
     await backend.add(box2, 'machine', _mid2, 'box2');
     await backend.add(box3, 'machine', _mid3, 'box3');
     await app.deviceLog!.refresh();
@@ -521,7 +534,7 @@ void main() {
   test(
     'opening the list dismisses what was shown, not a device added since',
     () async {
-      final (app, _) = await launch();
+      final app = await launch();
       await backend.add(box2, 'machine', _mid2, 'box2');
       await backend.add(box3, 'machine', _mid3, 'box3');
       await app.deviceLog!.refresh();
@@ -538,7 +551,7 @@ void main() {
   test(
     'a session lost at runtime drops the notices and a read in flight',
     () async {
-      final (app, _) = await launch();
+      final app = await launch();
       await backend.add(box2, 'machine', _mid2, 'box2');
       await app.deviceLog!.refresh();
       await settle();
@@ -556,7 +569,7 @@ void main() {
   );
 
   test('a dismissal that could not be saved does not throw, and the banner does not bring the device back', () async {
-    final (app, _) = await launch();
+    final app = await launch();
     await backend.add(box2, 'machine', _mid2, 'box2');
     await app.deviceLog!.refresh();
     await settle();
@@ -579,7 +592,7 @@ void main() {
   group('a fork suspended a new key', () {
     Future<AppNotifier> forked() async {
       await backend.add(box2, 'machine', _mid2, 'box2');
-      final (app, _) = await launch();
+      final app = await launch();
       await backend.add(box3, 'machine', _mid3, 'box3');
       await app.deviceLog!.refresh();
       await settle();
@@ -626,7 +639,7 @@ void main() {
   });
 
   test('opening the list dismisses the banner as it was when the list was read, not a device announced meanwhile', () async {
-    final (app, _) = await launch();
+    final app = await launch();
     await backend.add(box2, 'machine', _mid2, 'box2');
     await app.deviceLog!.refresh();
     await settle();
@@ -644,46 +657,36 @@ void main() {
     expect((await app.deviceLog!.list()).pending, [b64e(box3.pub)]);
   });
 
-  test(
-    'a read of the account that signed out raises no banner and no notice',
-    () async {
-      final (app, notices) = await launch();
-      await app.logout();
-      await settle();
-      notices.keys.clear();
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      await app.deviceLog!.refresh();
-      await settle();
-      expect(app.newDevices, isEmpty);
-      expect(notices.keys, isEmpty);
-    },
-  );
+  test('a read of the account that signed out raises no banner', () async {
+    final app = await launch();
+    await app.logout();
+    await settle();
+    await backend.add(box3, 'machine', _mid3, 'box3');
+    await app.deviceLog!.refresh();
+    await settle();
+    expect(app.newDevices, isEmpty);
+  });
+
+  test('a read in flight when the session is lost raises no banner', () async {
+    final app = await launch();
+    await backend.add(box3, 'machine', _mid3, 'box3');
+    backend.fetchGate = Completer<void>();
+    unawaited(app.deviceLog!.refresh());
+    await settle();
+    app.authFailureForTest('gone');
+    backend.fetchGate!.complete();
+    await settle();
+    expect(app.newDevices, isEmpty);
+  });
 
   test(
-    'a read in flight when the session is lost raises no banner and no notice',
+    'a removal read in flight when the session is lost lists no removal',
     () async {
-      final (app, notices) = await launch();
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      backend.fetchGate = Completer<void>();
-      unawaited(app.deviceLog!.refresh());
-      await settle();
-      app.authFailureForTest('gone');
-      backend.fetchGate!.complete();
-      await settle();
-      expect(app.newDevices, isEmpty);
-      expect(notices.keys, isEmpty);
-    },
-  );
-
-  test(
-    'a removal read in flight when the session is lost raises no notice',
-    () async {
-      final (app, notices) = await launch();
+      final app = await launch();
       await backend.add(box2, 'machine', _mid2, 'box2');
       await backend.add(box3, 'machine', _mid3, 'box3');
       await app.deviceLog!.refresh();
       await settle();
-      notices.keys.clear();
       await backend.removeBy(b64e(box2.pub), box3);
       backend.fetchGate = Completer<void>();
       unawaited(app.deviceLog!.refresh());
@@ -692,41 +695,40 @@ void main() {
       backend.fetchGate!.complete();
       await settle();
       expect(app.deviceRemovals, isEmpty);
-      expect(notices.keys, isEmpty);
     },
   );
 
   group('while the app is still starting up', () {
-    test('a new device read before `authenticated` is announced once it is — the OS notice is not lost', () async {
-      await backend.add(box2, 'machine', _mid2, 'box2');
-      final layout = Completer<void>();
-      final (app, notices) = await launch(layoutGate: layout);
-      expect(app.status, AppStatus.bootstrapping);
-      // The first read (a connection coming up) joins the log; the next one finds a new key.
-      await app.deviceLog!.refresh();
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      await app.deviceLog!.refresh();
-      await settle();
-      expect(app.newDevices, isEmpty);
-      expect(notices.keys, isEmpty);
+    test(
+      'a new device read before `authenticated` is on the banner once it is',
+      () async {
+        await backend.add(box2, 'machine', _mid2, 'box2');
+        final layout = Completer<void>();
+        final app = await launch(layoutGate: layout);
+        expect(app.status, AppStatus.bootstrapping);
+        // The first read (a connection coming up) joins the log; the next one finds a new key.
+        await app.deviceLog!.refresh();
+        await backend.add(box3, 'machine', _mid3, 'box3');
+        await app.deviceLog!.refresh();
+        await settle();
+        expect(app.newDevices, isEmpty);
 
-      layout.complete();
-      await lastBoot;
-      await settle();
-      expect(app.status, AppStatus.authenticated);
-      expect(notices.keys, [b64e(box3.pub)]);
-      expect(pubs(app.newDevices), [b64e(box3.pub)]);
-    });
+        layout.complete();
+        await lastBoot;
+        await settle();
+        expect(app.status, AppStatus.authenticated);
+        expect(pubs(app.newDevices), [b64e(box3.pub)]);
+      },
+    );
 
     test('what was parked is checked against the log once replayed: a key dismissed meanwhile leaves the banner without waiting for the next read', () async {
       await backend.add(box2, 'machine', _mid2, 'box2');
       final layout = Completer<void>();
-      final (app, notices) = await launch(layoutGate: layout);
+      final app = await launch(layoutGate: layout);
       await app.deviceLog!.refresh();
       await backend.add(box3, 'machine', _mid3, 'box3');
       await app.deviceLog!.refresh();
       await settle();
-      expect(notices.keys, isEmpty);
       // Seen elsewhere (the log is shared) before the app is up: still parked here.
       // (By another instance over the same file, so this app is not told: only the replay can notice.)
       await ViewerDeviceLog(
@@ -746,12 +748,12 @@ void main() {
     });
 
     test(
-      'a removal read before `authenticated` is announced once it is',
+      'a removal read before `authenticated` is listed once it is',
       () async {
         await backend.add(box2, 'machine', _mid2, 'box2');
         await backend.add(box3, 'machine', _mid3, 'box3');
         final layout = Completer<void>();
-        final (app, notices) = await launch(layoutGate: layout);
+        final app = await launch(layoutGate: layout);
         await app.deviceLog!.refresh();
         await backend.removeBy(b64e(box2.pub), box3);
         await app.deviceLog!.refresh();
@@ -761,56 +763,29 @@ void main() {
         layout.complete();
         await lastBoot;
         await settle();
-        expect(notices.keys, contains('removed:${b64e(box2.pub)}'));
         expect(app.deviceRemovals.map((r) => r.pub), [b64e(box2.pub)]);
       },
     );
 
-    test(
-      'signed out meanwhile: what was parked is dropped, not posted',
-      () async {
-        await backend.add(box2, 'machine', _mid2, 'box2');
-        final layout = Completer<void>();
-        final (app, notices) = await launch(layoutGate: layout);
-        await app.deviceLog!.refresh();
-        await backend.add(box3, 'machine', _mid3, 'box3');
-        await app.deviceLog!.refresh();
-        await settle();
-        app.authFailureForTest('gone');
-        layout.complete();
-        await lastBoot;
-        await settle();
-        expect(app.status, AppStatus.unauthenticated);
-        expect(notices.keys, isEmpty);
-        expect(app.newDevices, isEmpty);
-      },
-    );
-
-    test(
-      'what was parked for a sign-in that ended is not posted by the next one',
-      () async {
-        await backend.add(box2, 'machine', _mid2, 'box2');
-        final layout = Completer<void>();
-        final (app, notices) = await launch(layoutGate: layout);
-        await app.deviceLog!.refresh();
-        await backend.add(box3, 'machine', _mid3, 'box3');
-        await app.deviceLog!.refresh();
-        await settle();
-        app.authFailureForTest('gone');
-        // The next sign-in (the session is still kept) reaches `authenticated`.
-        layout.complete();
-        await app.bootstrap();
-        await lastBoot;
-        await settle();
-        expect(app.status, AppStatus.authenticated);
-        // box3 was announced once, into a sign-in that is gone: the OS is not told again by this one.
-        expect(notices.keys, isEmpty);
-      },
-    );
+    test('signed out meanwhile: what was parked is dropped', () async {
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      final layout = Completer<void>();
+      final app = await launch(layoutGate: layout);
+      await app.deviceLog!.refresh();
+      await backend.add(box3, 'machine', _mid3, 'box3');
+      await app.deviceLog!.refresh();
+      await settle();
+      app.authFailureForTest('gone');
+      layout.complete();
+      await lastBoot;
+      await settle();
+      expect(app.status, AppStatus.unauthenticated);
+      expect(app.newDevices, isEmpty);
+    });
 
     test('a hand sign-in under a key the log removed is spent, not a sign-out (the id is begun once, not overwritten by register)', () async {
       await backend.add(box2, 'machine', _mid2, 'box2');
-      final (first, _) = await launch();
+      final first = await launch();
       final phone = b64e((await first.viewer.keys.identity()).pub);
       expect(
         (await first.deviceLog!.list()).members.map((r) => r.member.pub),
@@ -820,7 +795,7 @@ void main() {
       apps.remove(first);
       await backend.removeBy(phone, box2);
 
-      final (second, _) = await launch(fresh: true);
+      final second = await launch(fresh: true);
       expect(second.status, AppStatus.authenticated);
       final now = await second.viewer.keys.identity();
       expect(b64e(now.pub), isNot(phone));
@@ -832,7 +807,7 @@ void main() {
 
     test('a hand sign-in\'s id is minted before the boot can read the log: a read while the pane layout loads is judged by it', () async {
       await backend.add(box2, 'machine', _mid2, 'box2');
-      final (first, _) = await launch();
+      final first = await launch();
       expect((await first.deviceLog!.list()).frozen, isNull);
       first.dispose();
       apps.remove(first);
@@ -842,7 +817,7 @@ void main() {
       backend = _Backend('acct-2');
       await backend.add(box3, 'machine', _mid3, 'box3');
       final layout = Completer<void>();
-      final (second, _) = await launch(layoutGate: layout, fresh: true);
+      final second = await launch(layoutGate: layout, fresh: true);
       expect(second.status, AppStatus.bootstrapping);
       await second.deviceLog!.refresh();
       expect((await second.deviceLog!.list()).frozen?.reason, isNull);
@@ -855,7 +830,7 @@ void main() {
 
   group('a device that joined and left before anyone looked', () {
     test('flagged by the app, kept across a restart, until Got it', () async {
-      final (first, _) = await launch();
+      final first = await launch();
       await backend.add(box3, 'machine', _mid3, 'box3');
       await first.deviceLog!.refresh();
       await settle();
@@ -869,7 +844,7 @@ void main() {
 
       first.dispose();
       apps.remove(first);
-      final (second, _) = await launch();
+      final second = await launch();
       expect(second.departedDevices.map((d) => d.pub), [b64e(box3.pub)]);
 
       second.dismissDeparted(b64e(box3.pub));
@@ -878,12 +853,12 @@ void main() {
       expect((await second.deviceLog!.list()).departed, isEmpty);
       second.dispose();
       apps.remove(second);
-      final (third, _) = await launch();
+      final third = await launch();
       expect(third.departedDevices, isEmpty);
     });
 
     test('removed by another key: the signer is named; red while that signer is itself new', () async {
-      final (app, _) = await launch();
+      final app = await launch();
       await backend.add(box2, 'machine', _mid2, 'box2');
       await backend.add(box3, 'machine', _mid3, 'box3');
       await app.deviceLog!.refresh();
@@ -904,7 +879,7 @@ void main() {
     });
 
     test('a self sign-out notice\'s Got it leaves the departed mark and the History row pending', () async {
-      final (app, _) = await launch();
+      final app = await launch();
       await backend.add(box3, 'machine', _mid3, 'box3');
       await app.deviceLog!.refresh();
       await backend.removeBy(b64e(box3.pub), box3);
@@ -932,7 +907,7 @@ void main() {
     test(
       'opening the list (seenNewDevices) never dismisses a departed key',
       () async {
-        final (app, _) = await launch();
+        final app = await launch();
         await backend.add(box3, 'machine', _mid3, 'box3');
         await app.deviceLog!.refresh();
         await backend.removeBy(b64e(box3.pub), box3);
@@ -948,7 +923,7 @@ void main() {
     );
 
     test('opening the list with only it on the banner does not cancel a read of the log under way', () async {
-      final (app, _) = await launch();
+      final app = await launch();
       await backend.add(box3, 'machine', _mid3, 'box3');
       await app.deviceLog!.refresh();
       await settle();
@@ -975,7 +950,7 @@ void main() {
     });
 
     test('"It\'s mine" on a stale banner for it takes the banner down and marks nothing', () async {
-      final (app, _) = await launch();
+      final app = await launch();
       await backend.add(box3, 'machine', _mid3, 'box3');
       await app.deviceLog!.refresh();
       await settle();
@@ -997,7 +972,7 @@ void main() {
     test(
       'signing out drops it with the rest of the account\'s notices',
       () async {
-        final (app, _) = await launch();
+        final app = await launch();
         await backend.add(box3, 'machine', _mid3, 'box3');
         await app.deviceLog!.refresh();
         await backend.removeBy(b64e(box3.pub), box3);
@@ -1034,7 +1009,7 @@ void main() {
     );
 
     test('a sign-in by hand keeps the profile\'s account beside its id; a stored session does not', () async {
-      final (first, _) = await launch(fresh: true, profileId: _acct);
+      final first = await launch(fresh: true, profileId: _acct);
       expect(jsonDecode(disk.values['viewer_e2ee_sign_in_acct']!), {
         'epoch': disk.values['viewer_e2ee_sign_in'],
         'acct': _acct,
@@ -1059,7 +1034,7 @@ void main() {
       'a restored session whose profile id differs does not reset the list',
       () async {
         await backend.add(box2, 'machine', _mid2, 'box2');
-        final (first, _) = await launch(profileId: 'u1');
+        final first = await launch(profileId: 'u1');
         await backend.add(box3, 'machine', _mid3, 'box3');
         await first.deviceLog!.refresh();
         await settle();
@@ -1070,7 +1045,7 @@ void main() {
 
         // The backend answers /me with another id for the same stored session: it says nothing about
         // who signed in here.
-        final (second, _) = await launch(profileId: 'u2');
+        final second = await launch(profileId: 'u2');
         expect(pubs(second.newDevices), [b64e(box3.pub)]);
         expect(file()['joinedSeq'], joined);
         final listing = await second.deviceLog!.list();
@@ -1081,7 +1056,7 @@ void main() {
 
     test('a backend that says the account changed freezes the log; it does not start over', () async {
       await backend.add(box2, 'machine', _mid2, 'box2');
-      final (app, _) = await launch();
+      final app = await launch();
       expect((await app.deviceLog!.list()).frozen, isNull);
       backend.acct = 'acct-2';
       await app.deviceLog!.refresh();
@@ -1100,7 +1075,7 @@ void main() {
   // It is settled — the phone joins the log, reads it, dials again — before a password is asked for.
   group('a machine that refuses this phone for want of trust', () {
     Future<AppNotifier> withMachine() async {
-      final (app, _) = await launch();
+      final app = await launch();
       (app.api as _Api).onMachines = () async => [remoteMachine(_mid2)];
       await app.refreshMachines();
       await settle();
@@ -1241,7 +1216,7 @@ void main() {
 
   group('a phone that hears no machine', () {
     test('reads the machine list again on its own, and on coming back, until a machine connects', () async {
-      final (app, _) = await launch();
+      final app = await launch();
       final api = app.api as _Api;
       api.onMachines = () async => [remoteMachine(_mid2)];
       app.handleAppPaused();
@@ -1276,7 +1251,7 @@ void main() {
     });
 
     test('a `machines_changed` push reads the list again', () async {
-      final (app, _) = await launch();
+      final app = await launch();
       final api = app.api as _Api;
       api.onMachines = () async => [remoteMachine(_mid2)];
       await app.refreshMachines();
@@ -1288,6 +1263,237 @@ void main() {
       });
       await settle();
       expect(api.machineFetches, before + 1);
+    });
+  });
+
+  // #6200: a removal's band, as a joined device's, stays till it is seen: over a restart too, and per account.
+  group('a removed device', () {
+    Future<AppNotifier> restart(AppNotifier app) async {
+      app.dispose();
+      apps.remove(app);
+      return launch();
+    }
+
+    List<String> shown(AppNotifier app) => [
+      for (final r in NewDeviceBanner.removalsShown(app)) r.pub,
+    ];
+
+    test(
+      'told, the app started anew: its band is there; closed, it stays gone',
+      () async {
+        await backend.add(box2, 'machine', _mid2, 'box2');
+        await backend.add(box3, 'machine', _mid3, 'box3');
+        final first = await launch();
+        await backend.removeBy(b64e(box2.pub), box3);
+        await first.deviceLog!.refresh();
+        await settle();
+        expect(shown(first), [b64e(box2.pub)]);
+
+        final second = await restart(first);
+        expect(shown(second), [b64e(box2.pub)]);
+        expect(second.deviceRemovals.single.signerLabel, 'box3');
+
+        second.dismissDeviceRemoval(b64e(box2.pub));
+        await settle();
+        expect(shown(second), isEmpty);
+        final third = await restart(second);
+        expect(shown(third), isEmpty);
+      },
+    );
+
+    test('removed while the app was closed: on the band at the next opening, and the one after', () async {
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      await backend.add(box3, 'machine', _mid3, 'box3');
+      final first = await launch();
+      first.dispose();
+      apps.remove(first);
+      await backend.removeBy(b64e(box2.pub), box3);
+      final second = await launch();
+      expect(shown(second), [b64e(box2.pub)]);
+      final third = await restart(second);
+      expect(shown(third), [b64e(box2.pub)]);
+    });
+
+    test('a new device nobody had seen, signed out: one band, over a restart too, and none after its Got it', () async {
+      final first = await launch();
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      await first.deviceLog!.refresh();
+      await backend.removeBy(b64e(box2.pub), box2);
+      await first.deviceLog!.refresh();
+      await settle();
+      expect(first.departedDevices.map((d) => d.pub), [b64e(box2.pub)]);
+      expect(shown(first), isEmpty);
+      final second = await restart(first);
+      expect(second.departedDevices.map((d) => d.pub), [b64e(box2.pub)]);
+      expect(shown(second), isEmpty);
+      second.dismissDeparted(b64e(box2.pub));
+      await settle();
+      final third = await restart(second);
+      expect(third.departedDevices, isEmpty);
+      expect(third.deviceRemovals, isEmpty);
+    });
+
+    test('a close that could not be saved does not throw, and the next read does not bring the band back', () async {
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      await backend.add(box3, 'machine', _mid3, 'box3');
+      final app = await launch();
+      await backend.removeBy(b64e(box2.pub), box3);
+      await app.deviceLog!.refresh();
+      await settle();
+      expect(shown(app), [b64e(box2.pub)]);
+
+      disk.failDevLogWrites = true;
+      app.dismissDeviceRemoval(b64e(box2.pub));
+      await settle();
+      disk.failDevLogWrites = false;
+      expect(shown(app), isEmpty);
+      await backend.removeBy(b64e(box3.pub), box3);
+      await app.deviceLog!.refresh();
+      await settle();
+      expect(
+        (await app.deviceLog!.list()).removed.map((r) => r.pub),
+        contains(b64e(box2.pub)),
+      );
+      expect(shown(app), [b64e(box3.pub)]);
+    });
+
+    test(
+      'one this phone removed brings no band, also after a restart',
+      () async {
+        await backend.add(box2, 'machine', _mid2, 'box2');
+        final first = await launch();
+        expect(await first.removeDevice(b64e(box2.pub)), isNull);
+        await first.deviceLog!.refresh();
+        await settle();
+        expect(first.deviceRemovals, isEmpty);
+        final second = await restart(first);
+        expect(second.deviceRemovals, isEmpty);
+      },
+    );
+
+    test('more than the file keeps: the newest are kept over a restart, the oldest first out', () async {
+      final boxes = [
+        for (var i = 0; i < 34; i++)
+          await E2eeIdentity.fromSeed(List.filled(32, 10 + i)),
+      ];
+      for (final (i, b) in boxes.indexed) {
+        await backend.add(b, 'viewer', '', 'phone $i');
+      }
+      final first = await launch();
+      for (final b in boxes.skip(1)) {
+        await backend.removeBy(b64e(b.pub), boxes.first);
+      }
+      await first.deviceLog!.refresh();
+      await settle();
+      // The band counts the one pushed out too.
+      expect(first.deviceRemovals, hasLength(32));
+      expect(first.deviceRemovalsOver, 1);
+      final second = await restart(first);
+      expect(second.deviceRemovals.map((r) => r.label), [
+        for (var i = 2; i < 34; i++) 'phone $i',
+      ]);
+      expect(second.deviceRemovalsOver, 1);
+      // Each one closed, the count is what is left: still a band, also after a restart.
+      for (final r in [...second.deviceRemovals]) {
+        second.dismissDeviceRemoval(r.pub);
+      }
+      await settle();
+      expect(NewDeviceBanner.removalsShown(second), isEmpty);
+      expect(second.deviceRemovalsOver, 1);
+      expect(NewDeviceBanner.showing(second), isTrue);
+      final third = await restart(second);
+      expect(third.deviceRemovals, isEmpty);
+      expect(third.deviceRemovalsOver, 1);
+      expect(NewDeviceBanner.showing(third), isTrue);
+      // Closed while it cannot be saved: the next read does not bring it back.
+      disk.failDevLogWrites = true;
+      third.dismissDeviceRemovalsOver();
+      await settle();
+      disk.failDevLogWrites = false;
+      await third.deviceLog!.refresh();
+      await settle();
+      expect(NewDeviceBanner.showing(third), isFalse);
+      third.dismissDeviceRemovalsOver();
+      await settle();
+      final fourth = await restart(third);
+      expect(fourth.deviceRemovalsOver, 0);
+      expect(NewDeviceBanner.showing(fourth), isFalse);
+    });
+
+    test('a red removal is the last to leave the list', () async {
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      final first = await launch();
+      await backend.add(box3, 'machine', _mid3, 'box3');
+      await first.deviceLog!.refresh();
+      // box3, new here, takes box2 out: red.
+      await backend.removeBy(b64e(box2.pub), box3);
+      // Then 32 new ones join and sign themselves out, each told by its departed band.
+      for (var i = 0; i < 32; i++) {
+        final b = await E2eeIdentity.fromSeed(List.filled(32, 60 + i));
+        await backend.add(b, 'viewer', '', 'phone $i');
+        await backend.removeBy(b64e(b.pub), b);
+      }
+      await first.deviceLog!.refresh();
+      await settle();
+      List<(String, bool)> red(AppNotifier app) => [
+        for (final r in NewDeviceBanner.removalsShown(app)) (r.pub, r.red),
+      ];
+      expect(red(first), [(b64e(box2.pub), true)]);
+      final second = await restart(first);
+      expect(red(second), [(b64e(box2.pub), true)]);
+    });
+
+    for (final more in [32, 70]) {
+      test(
+        'a red removal stays red when its new signer signs out and $more more come and go',
+        () async {
+          await backend.add(box2, 'machine', _mid2, 'box2');
+          final first = await launch();
+          await backend.add(box3, 'machine', _mid3, 'box3');
+          await first.deviceLog!.refresh();
+          // box3, new here, takes box2 out and then signs itself out: still the device nobody looked at.
+          await backend.removeBy(b64e(box2.pub), box3);
+          await backend.removeBy(b64e(box3.pub), box3);
+          for (var i = 0; i < more; i++) {
+            final b = await E2eeIdentity.fromSeed(List.filled(32, 100 + i));
+            await backend.add(b, 'viewer', '', 'phone $i');
+            await backend.removeBy(b64e(b.pub), b);
+          }
+          await first.deviceLog!.refresh();
+          await settle();
+          List<(String, bool)> red(AppNotifier app) => [
+            for (final r in NewDeviceBanner.removalsShown(app))
+              if (r.pub == b64e(box2.pub)) (r.pub, r.red),
+          ];
+          expect(red(first), [(b64e(box2.pub), true)]);
+          final second = await restart(first);
+          expect(red(second), [(b64e(box2.pub), true)]);
+        },
+      );
+    }
+
+    test('each band keeps its own closing, also when it cannot be saved', () async {
+      final app = await launch();
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      await backend.add(box3, 'machine', _mid3, 'box3');
+      await app.deviceLog!.refresh();
+      // box3, new, takes box2 out, new too: a departed band and a removal band.
+      await backend.removeBy(b64e(box2.pub), box3);
+      await app.deviceLog!.refresh();
+      await settle();
+      expect(app.departedDevices.map((d) => d.pub), [b64e(box2.pub)]);
+      expect(shown(app), [b64e(box2.pub)]);
+
+      disk.failDevLogWrites = true;
+      app.dismissDeviceRemoval(b64e(box2.pub));
+      await settle();
+      disk.failDevLogWrites = false;
+      // The next read leaves the departed band as the file has it.
+      await backend.removeBy(b64e(box3.pub), box3);
+      await app.deviceLog!.refresh();
+      await settle();
+      expect(app.departedDevices.map((d) => d.pub), contains(b64e(box2.pub)));
+      expect(shown(app), isNot(contains(b64e(box2.pub))));
     });
   });
 }

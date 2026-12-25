@@ -3,10 +3,8 @@
 /// Ported from the firmware, which is where this was decided and argued out:
 /// `devices/harness-device/firmware/main/cable_client.c` (the `summary` frame)
 /// and `ui_notify_task_done` in `firmware/main/ui/ui_screens.c`. Keep the two in
-/// step — a turn the dial stays quiet about must not make the phone buzz.
+/// step — a turn the dial stays quiet about must not mark an agent on the phone.
 library;
-
-import 'agent_notice.dart';
 
 /// How loudly the daemon says one finished turn should be told — decided once
 /// for every screen (`cli/src/lib/notifyTier.ts`: rules first, Jev for the
@@ -88,25 +86,20 @@ bool isNewsEnd(TurnEnd end) {
   return reply != null && reply.trim().isNotEmpty;
 }
 
-/// Decides what one turn's end is worth.
+/// Whether one turn's end marks its agent.
 ///
 /// [inFront] is whether the app is on screen at all; [watching] whether the
 /// agent it is showing is the one that finished — only meaningful in front.
 ///
 /// An agent finishing a turn is badge only (Tony, 2026-11-06, task #3607): a
-/// mark on the agent and nothing louder — no chime, no system notice, whatever
-/// tier the daemon gave. A turn the daemon calls `silent`, one that is not
-/// news, and one of the agent the person is looking at (it shows its own news)
-/// are nothing. What a person must act on, a question, rings elsewhere
-/// (`question_notice.dart`).
-AgentNotice decideDoneNotice(
+/// mark on the agent and nothing louder, whatever tier the daemon gave. A turn
+/// the daemon calls `silent`, one that is not news, and one of the agent the
+/// person is looking at (it shows its own news) are no mark.
+bool turnEndMarks(
   TurnEnd end, {
   required bool inFront,
   required bool watching,
 }) {
-  if (!isNewsEnd(end)) return AgentNotice.none;
-  if (end.tier == NoticeTier.silent || (inFront && watching)) {
-    return AgentNotice.none;
-  }
-  return AgentNotice.filed;
+  if (!isNewsEnd(end)) return false;
+  return end.tier != NoticeTier.silent && !(inFront && watching);
 }
