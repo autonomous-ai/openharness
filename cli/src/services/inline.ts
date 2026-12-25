@@ -1,4 +1,7 @@
 import type { CoreApi, CorePorts, ServiceRequests } from '../core/api.js'
+import { env } from '../config/env.js'
+import { startGateway as startGatewayService, type GatewayHost, type StartedGateway } from '../gateway/start.js'
+import { keepBackendAddress } from '../lib/backendLookup.js'
 import { startDevices as startDevicesService, type DevicesDeps } from './devices.js'
 import { askAccounts } from './devicesLimits.js'
 import { listenForDevices } from './devicesListener.js'
@@ -32,7 +35,6 @@ export { providerMoveFor } from '../engines/providerMoves.js'
 export { prepareResume } from '../engines/resumePreparation.js'
 export { modelControlFor } from '../engines/modelControls.js'
 export { runtimeFor } from '../engines/runtime.js'
-export { startGateway } from '../gateway/start.js'
 export { startAccounts } from './accounts.js'
 export { startAgentBrowser } from './agentBrowser.js'
 export { startAgentCleanup } from './agentCleanup.js'
@@ -62,6 +64,15 @@ export { startWifi } from './wifi.js'
 export { startWindowNames } from './windowNames.js'
 export { startEngineProbe } from './engineProbe.js'
 export { startWorkspaces } from './workspaces.js'
+
+/**
+ * The gateway in the core's process, where every service runs on Windows: the backend's last known address stands in there
+ * too, for all of them, as in a service's own process (serviceProcess.ts).
+ */
+export function startGateway(host: GatewayHost): StartedGateway {
+  keepBackendAddress(env.BACKEND_WS_URL)
+  return startGatewayService(host)
+}
 
 /**
  * The devices in the core's process. On Windows with their own pipe, as in their own process: every service runs in the

@@ -46,6 +46,9 @@ const MAX_DELAY_MS = 30_000
 // showed 76% of relay sockets living under a second (#1795). A link that outlived the longest wait was
 // a real connection.
 const STABLE_MS = MAX_DELAY_MS
+/** A reason for no renewal that comes back is said again only after this: one that changes with each try, for hours, would
+ *  fill the log (38 lines in 9 minutes, measured). */
+const REASON_AGAIN_MS = 10 * 60_000
 const QUEUE_MAX = 2_000
 /** How long a stop waits for what is queued to go out. Local writes take far less; a socket that takes nothing must not
  *  hold the process's own stop, which has a moment for everything. */
@@ -114,6 +117,8 @@ export class UpstreamLink {
   private retryingAuth = false
   /** Why the sign-in is not renewed, as the log last said it: forgotten once a token is had. */
   private notRenewed: string | null = null
+  /** When each reason was last said: a handful, each a kind of error or a status. */
+  private readonly reasonSaidAt = new Map<string, number>()
   /** The token the backend last refused: read again from disk, it is not a token had. */
   private refusedToken: string | null = null
   /** When the link was lost or its first try failed; null while it is up. By `Date`, the one clock that counts a sleep
@@ -340,13 +345,16 @@ export class UpstreamLink {
     })
   }
 
-  /** Say why the sign-in was not renewed, once for each change of reason: the tries go on for as long as it lasts. With
-   *  no [delay] the link stops here. A link stopped already says nothing. */
+  /** Say why the sign-in was not renewed, once for each change of reason, and one that comes back once in 10 minutes: the
+   *  tries go on for as long as it lasts. With no [delay] the link stops here. A link stopped already says nothing. */
   private sayNotRenewed(error: unknown, delay?: number): void {
     const reason = renewalReason(error)
     if (this.closed || reason === this.notRenewed) return
-    this.notRenewed = reason // fixed words, never the error's own
-    console.log(`[backend] sign-in not renewed (${this.notRenewed})${delay === undefined ? '' : ` — next try in ${Math.round(delay / 1000)}s`}`)
+    const now = Date.now()
+    if (delay !== undefined && Math.abs(now - (this.reasonSaidAt.get(reason) ?? -Infinity)) < REASON_AGAIN_MS) return
+    this.notRenewed = reason
+    this.reasonSaidAt.set(reason, now)
+    console.log(`[backend] sign-in not renewed (${reason})${delay === undefined ? '' : ` — next try in ${Math.round(delay / 1000)}s`}`)
   }
 
   private redialIn(delay: number): void {

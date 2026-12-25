@@ -9,7 +9,8 @@
  *
  * Put over `dns.lookup`, which Node reads at each connection: it is the one place `fetch` and `ws` share, and `fetch`
  * takes no lookup of its own without another dependency. Only the address changes: the TLS hello and the certificate's
- * check keep the name. Behind a proxy the backend's name is not looked up here, so nothing changes.
+ * check keep the name, so a backend reached without TLS (a developer's own) has none kept. Behind a proxy the backend's
+ * name is not looked up here, so nothing changes.
  */
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import dns, { type LookupAddress } from 'node:dns'
@@ -21,6 +22,15 @@ import { codeOrLength, errorKind } from './log.js'
 /** How long the addresses are used, from the first connection that worked by them while the name was not found. Not from
  *  the first failed lookup: hours without a network would use it up. */
 const USED_FOR_MS = 2 * 60 * 60_000
+/** How long a connection by them may take to prove itself; then the name's own failure is the answer. With the line away a
+ *  request would else wait 10 s where it failed at once, the Desktop's first list of computers twice that, and a socket
+ *  with no limit of its own for good. Node gives each address 2 s (lib/connectWait.ts), so a second one is reached. */
+const WORKS_WITHIN_MS = 3_000
+/** And after one that did not, no other is made for this long: what the person asks for meanwhile fails at once, as with
+ *  no address kept, and the link is still back within a minute (its longest wait is 30 s). */
+const LEFT_ALONE_MS = 10_000
+/** A name found one time and not the next is said once in this long. */
+const SAID_AGAIN_MS = 10 * 60_000
 
 type Lookup = (name: string, ...rest: unknown[]) => void
 type Answer = (error: Error | null, ...found: unknown[]) => void
@@ -35,8 +45,12 @@ export function keepBackendAddress(backendUrl: string): () => void {
   let known: LookupAddress[] | null = null
   /** Set while [known] is used in place of a failed lookup; `until`, once a connection by it has worked. */
   let use: { until?: number } | null = null
-  /** [known], while a lookup hands it over: the socket that asked says `lookup` inside that same call. */
-  let handedOver: LookupAddress[] | null = null
+  /** Until when [known] is left alone, by the clock no one sets. */
+  let leftAloneUntil = 0
+  /** When it was last said that [known] is used. */
+  let saidAt = -Infinity
+  /** [known] and the lookup's failure, while it is handed over: the socket that asked says `lookup` in that same call. */
+  let handedOver: { addresses: LookupAddress[]; error: Error } | null = null
 
   const drop = (why: string): void => {
     known = use = null
@@ -46,28 +60,36 @@ export function keepBackendAddress(backendUrl: string): () => void {
   /** What stands in for the lookup that failed with [error]; null when nothing does. */
   const standIn = (error: Error, options: unknown): LookupAddress[] | null => {
     if (!known) return null
-    if (use?.until !== undefined && Date.now() >= use.until) {
-      drop(`the server's name was not found (${errorKind(error)}) for 2 hours`)
-      return null
+    const now = Date.now()
+    if (use?.until !== undefined) {
+      use.until = Math.min(use.until, now + USED_FOR_MS) // the clock was set back
+      if (now >= use.until) {
+        drop(`the server's name was not found (${errorKind(error)}) for 2 hours`)
+        return null
+      }
     }
+    if (performance.now() < leftAloneUntil) return null
     const asked = typeof options === 'object' ? (options as { family?: unknown } | null)?.family : options
     const family = Number(String(asked ?? 0).replace('IPv', ''))
     const found = known.filter((one) => !family || one.family === family)
     if (!found.length) return null
     // A refused connection's own error would hide that the name was not found: said once, until it is found.
-    if (!use) console.warn(`[backend] the server's name was not found (${errorKind(error)}) — using its last known address`)
+    if (!use && Math.abs(now - saidAt) >= SAID_AGAIN_MS) {
+      saidAt = now
+      console.warn(`[backend] the server's name was not found (${errorKind(error)}) — using its last known address`)
+    }
     use ??= {}
     return found
   }
 
   const lookup: Lookup = (name, ...rest) => {
-    if (name !== host) return system(name, ...rest)
+    if (name !== host || typeof rest.at(-1) !== 'function') return system(name, ...rest)
     const answer = rest.pop() as Answer
     return system(name, ...rest, (error: Error | null, ...found: unknown[]) => {
       if (!error) { use = null; return answer(null, ...found) }
       const instead = standIn(error, rest[0])
       if (!instead) return answer(error, ...found)
-      handedOver = known
+      handedOver = { addresses: known!, error }
       try {
         if ((rest[0] as { all?: boolean } | undefined)?.all) answer(null, instead)
         else answer(null, instead[0].address, instead[0].family)
@@ -76,6 +98,27 @@ export function keepBackendAddress(backendUrl: string): () => void {
   }
   // With what `util.promisify` reads on it.
   dns.lookup = Object.defineProperties(lookup, Object.getOwnPropertyDescriptors(system)) as unknown as typeof dns.lookup
+
+  /** A connection by [addresses], in place of the lookup that failed with [error]. */
+  const follow = (socket: TLSSocket, { addresses, error }: { addresses: LookupAddress[]; error: Error }): void => {
+    const limit = AbortSignal.timeout(WORKS_WITHIN_MS)
+    const late = (): void => {
+      if (socket.destroyed) return
+      leftAloneUntil = performance.now() + LEFT_ALONE_MS
+      socket.destroy(error)
+    }
+    const failed = (): void => {
+      const refused: unknown = socket.authorizationError
+      if (refused && addresses === known) drop(`the server's certificate was refused (${codeOrLength(refused)})`)
+    }
+    limit.addEventListener('abort', late)
+    ;(socket as EventEmitter).once(errorMonitor, failed)
+    socket.once('secureConnect', () => {
+      limit.removeEventListener('abort', late)
+      ;(socket as EventEmitter).off(errorMonitor, failed)
+      if (addresses === known && use) use.until ??= Date.now() + USED_FOR_MS
+    })
+  }
 
   // How each connection to the backend went, `fetch`'s and `ws`'s alike: Node names every client socket here before it
   // connects (a TLS one since 22.19 and 24.11 at the latest; with an older Node no address is learned, and nothing changes).
@@ -87,16 +130,9 @@ export function keepBackendAddress(backendUrl: string): () => void {
       if (error || name !== host) return
       found.push({ address, family: Number(family) })
       if (found.length > 1) return
-      const by = handedOver
-      const { encrypted } = socket as Partial<TLSSocket>
-      socket.once(encrypted ? 'secureConnect' : 'connect', () => {
-        if (!by) known = found
-        else if (by === known && use) use.until ??= Date.now() + USED_FOR_MS
-      })
-      if (by) (socket as EventEmitter).once(errorMonitor, () => {
-        const refused: unknown = (socket as Partial<TLSSocket>).authorizationError
-        if (refused && by === known) drop(`the server's certificate was refused (${codeOrLength(refused)})`)
-      })
+      if (handedOver) follow(socket as TLSSocket, handedOver)
+      // Its certificate has proved the name by now. A socket without TLS never says so, and teaches nothing.
+      else socket.once('secureConnect', () => { known = found })
     })
   }
   subscribe('net.client.socket', watch)

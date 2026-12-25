@@ -193,6 +193,18 @@ it.each(['fetch', 'ws'] as const)('%s: with the line away, a last known address 
   expect(lines).toEqual([USING])
 })
 
+it('a connection refused at once is not one that does not answer: the next is made', async () => {
+  const { backend, lose } = await started()
+  lose()
+  const limit = new AbortController()
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(limit.signal)
+  backend.network(false)
+  expect(await reach(backend.port, 'ws')).toBe('ECONNRESET')
+  limit.abort()
+  backend.network(true)
+  expect(await reach(backend.port, 'ws')).toBe('connected')
+})
+
 it('a name found one time and not the next is said once in 10 minutes, and stood in for every time', async () => {
   const { lookup, backend, lines, lose } = await started()
   vi.useFakeTimers({ toFake: ['Date'] })
