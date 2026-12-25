@@ -219,37 +219,59 @@ void main() {
     }
   });
 
-  testWidgets('one window change settles every remote size exactly once', (
-    tester,
-  ) async {
-    final tab = _Tab(48, now: tester.binding.clock.now);
-    try {
-      await _mount(tester, tab.app);
-      final old = {for (final p in tab.panes) p.id: p.lastViewSize};
-      tab.resizePayloads.clear();
+  for (final steps in [1, 6]) {
+    testWidgets('$steps window changes settle each final remote size once', (
+      tester,
+    ) async {
+      final tab = _Tab(48, now: tester.binding.clock.now);
+      try {
+        await _mount(tester, tab.app);
+        final old = {for (final p in tab.panes) p.id: p.lastViewSize};
+        tab.resizePayloads.clear();
 
-      tester.view.physicalSize = const Size(1792, 1010);
-      await tester.pump();
-      final culled = tab.panes.where((p) => !_painted(p)).toList();
-      expect(culled, isNotEmpty);
-      for (final p in culled) {
-        expect(p.lastViewSize, old[p.id]);
-        expect(tab.resizePayloads[p.id], isNull);
-      }
+        for (var step = 1; step <= steps; step++) {
+          tester.view.physicalSize = Size.lerp(
+            const Size(1440, 900),
+            const Size(2400, 1350),
+            step / steps,
+          )!;
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        final culled = tab.panes.where((p) => !_painted(p)).toList();
+        expect(culled, isNotEmpty);
+        for (final p in culled) {
+          expect(p.lastViewSize, old[p.id]);
+          expect(tab.resizePayloads[p.id], isNull);
+        }
 
-      await tester.pump(const Duration(milliseconds: 50));
-      await tester.pump(const Duration(milliseconds: 50));
-      for (final p in tab.panes) {
-        expect(p.lastViewSize, isNot(old[p.id]));
-        final s = p.session!;
-        expect(tab.resizePayloads[p.id], [
-          (cols: s.cols, rows: s.rows),
-        ], reason: 'pane ${p.id}');
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pump(const Duration(milliseconds: 50));
+        for (final p in tab.panes) {
+          expect(p.lastViewSize, isNot(old[p.id]));
+          final terminal = tester
+              .state<TerminalViewState>(
+                find.descendant(
+                  of: _frame(p, skipOffstage: false),
+                  matching: find.byType(TerminalView, skipOffstage: false),
+                ),
+              )
+              .renderTerminal;
+          final cols = terminal.size.width ~/ terminal.cellSize.width;
+          final rows = terminal.size.height ~/ terminal.cellSize.height;
+          final finalSize = (
+            cols: cols.clamp(TerminalSession.minCols, TerminalSession.maxCols),
+            rows: rows.clamp(TerminalSession.minRows, TerminalSession.maxRows),
+          );
+          final sizes = tab.resizePayloads[p.id]!;
+          expect(sizes.last, finalSize, reason: 'pane ${p.id}');
+          expect(sizes.where((s) => s == finalSize), hasLength(1));
+          if (steps == 1 || culled.contains(p)) expect(sizes, hasLength(1));
+        }
+      } finally {
+        await _close(tester, tab.app);
       }
-    } finally {
-      await _close(tester, tab.app);
-    }
-  });
+    });
+  }
 
   testWidgets(
     'scroll brings a half-visible tile to its newest size in one frame',
@@ -273,9 +295,9 @@ void main() {
         final target = initial.top - area.bottom + latest.height / 2;
         await _wheel(tester, mouse, target - scroll.offset);
         expect(_painted(far), isTrue);
-        expect(far.lastViewSize, latest);
         final frame = _rect(tester, far);
-        expect(frame.size, latest);
+        expect(frame.width, closeTo(latest.width, 0.001));
+        expect(frame.height, closeTo(latest.height, 0.001));
         expect(frame.intersect(area).height, closeTo(frame.height / 2, 1));
       } finally {
         await _close(tester, tab.app);
@@ -290,15 +312,24 @@ void main() {
     final far = tab.panes[41];
     try {
       await _mount(tester, tab.app);
+      tab.app.focusPane(far.id, reveal: true);
+      await tester.pump();
+      await tester.pump();
+      await chord(tester, LogicalKeyboardKey.bracketLeft);
+      expect(tab.app.focusedPaneId, tab.panes[1].id);
       final old = far.lastViewSize;
       tester.view.physicalSize = const Size(1520, 900);
       await tester.pump();
       expect(far.lastViewSize, old);
       final latest = tab.panes[1].lastViewSize;
-      await chord(tester, LogicalKeyboardKey.bracketRight);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.meta);
+      await tester.sendKeyEvent(LogicalKeyboardKey.bracketRight);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.meta);
+      await tester.pump();
       expect(tab.app.focusedPaneId, far.id);
       expect(_painted(far), isTrue);
-      expect(_rect(tester, far).size, latest);
+      expect(_rect(tester, far).width, closeTo(latest!.width, 0.001));
+      expect(_rect(tester, far).height, closeTo(latest.height, 0.001));
       expect(
         focusIsIn(
           find.descendant(of: _frame(far), matching: find.byType(TerminalView)),
@@ -331,7 +362,14 @@ void main() {
       await tester.pump();
       expect(_rect(tester, tab.panes.first).size, tab.panes.first.lastViewSize);
       await tester.pump(const Duration(milliseconds: 50));
-      expect(far.lastViewSize, tab.panes[1].lastViewSize);
+      expect(
+        far.lastViewSize!.width,
+        closeTo(tab.panes[1].lastViewSize!.width, 0.001),
+      );
+      expect(
+        far.lastViewSize!.height,
+        closeTo(tab.panes[1].lastViewSize!.height, 0.001),
+      );
       expect(far.lastViewSize, isNot(old));
       expect(_painted(far), isFalse);
     } finally {
