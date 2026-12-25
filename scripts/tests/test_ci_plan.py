@@ -1051,7 +1051,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(values["linux-e2e-must-pass"], "")
         canary = planner.LINUX_E2E_CANARY.removeprefix("cli/")
         for e2e in (dict(linux["e2e"], linux_files=["e2e/a.e2e.ts", canary]),
-                    dict(linux["e2e"], linux_files=[], linux_shards=10, linux_full=True)):
+                    dict(linux["e2e"], linux_files=[], linux_shards=16, linux_full=True)):
             with self.subTest(full=e2e["linux_full"]):
                 self.assertEqual(planner.outputs(dict(linux, e2e=e2e))["linux-e2e-must-pass"], canary)
 
@@ -2953,10 +2953,10 @@ class GitPlanTests(unittest.TestCase):
         full = planner.e2e_plan(files, {"linux-e2e"}, self.root, self.base)
         # The plan keeps the files it selected: make merge-pr holds a full run to them (#5281). Vitest gets none.
         self.assertEqual((full["linux_full"], full["linux_files"], full["linux_shards"]),
-                         (True, [path.removeprefix("cli/") for path in files], 10))
+                         (True, [path.removeprefix("cli/") for path in files], 16))
         values = planner.outputs(dict(draft=False, suites=["linux-e2e"], reused={}, e2e=full))
         self.assertEqual((values["linux-e2e-full"], values["linux-e2e-files"], values["linux-e2e-shards"]),
-                         ("true", "", "[1,2,3,4,5,6,7,8,9,10]"))
+                         ("true", "", "[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]"))
         self.hints({})
         head = self.commit()
         listed = planner.e2e_plan(files[:40], {"linux-e2e"}, self.root, head)
