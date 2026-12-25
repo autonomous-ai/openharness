@@ -2529,6 +2529,9 @@ describe('keys a client presses (agent_keys)', () => {
     ['a letter among them', { agentId: 'h1', keys: ['Enter', 'x'] }],
     ['a name in another case', { agentId: 'h1', keys: ['enter'] }],
     ['a member every object has, not a key', { agentId: 'h1', keys: ['toString'] }],
+    // An agent takes what the person last copied at Ctrl+V: no other agent may have it do so (#6162).
+    ['Ctrl+V, alone', { agentId: 'h1', keys: ['C-v'] }],
+    ['Ctrl+V, among others', { agentId: 'h1', keys: ['Down', 'C-v', 'Enter'] }],
     ['a number for a digit', { agentId: 'h1', keys: [2] }],
     ['one key, not a list', { agentId: 'h1', keys: 'Enter' }],
     ['a path for an agent', { agentId: '../x', keys: ['Enter'] }],

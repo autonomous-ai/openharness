@@ -105,6 +105,21 @@ describe('TerminalBackendCoordinator', () => {
     expect(native.sendKey).toHaveBeenCalledWith(expect.anything(), 'alt-m', undefined)
   })
 
+  // An agent takes a picture off the computer's clipboard at Ctrl+V (#6162). Who may ask for that key is its door's to say
+  // (core/input.ts `createKeyRequest`).
+  it('names Ctrl+V as one key for both backends (#6162)', async () => {
+    expect(terminalLogicalKey('C-v')).toBe('ctrl-v')
+    expect(terminalLogicalKey('C-V')).toBeNull()
+    expect(TMUX_KEYS['ctrl-v']).toBe('C-v')
+    const native = backend('tmux:default', vi.fn())
+    native.sendKey = vi.fn<TerminalBackend['sendKey']>(async () => ({ state: 'succeeded', dispatch: 'executed' }))
+    const coordinator = new TerminalBackendCoordinator([native], ['tmux'])
+    const lease = await coordinator.acquireLease(session())
+    if (lease.state !== 'succeeded') throw new Error('fixture lease was refused')
+    expect(await coordinator.sendLegacyKeyLease(lease.value, 'C-v')).toMatchObject({ state: 'succeeded' })
+    expect(native.sendKey).toHaveBeenCalledWith(expect.anything(), 'ctrl-v', undefined)
+  })
+
   // What every object inherits (`toString`, `constructor`, `__proto__`) is no key: found in the table, it was handed on
   // to the terminal as a function or an object.
   it.each(['toString', 'constructor', '__proto__', 'hasOwnProperty'])('takes %s for no key, on either route', async name => {
