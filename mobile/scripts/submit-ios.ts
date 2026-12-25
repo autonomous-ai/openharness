@@ -352,7 +352,7 @@ function visible(dir: string, what: string): string[] {
   }
 }
 
-// A text file's last newline is not part of its text.
+// Blank space and newlines at a text file's end are not part of its text.
 function readTexts(dir: string): { texts: Partial<Record<TextKey, string>>; notes?: string } {
   if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) stop("can't read the texts folder");
   const texts: Partial<Record<TextKey, string>> = {};
