@@ -4,6 +4,7 @@ import type { RTCPeerConnection, RTCDataChannel, RTCIceCandidateInit } from 'wer
 import { env } from '../config/env.js'
 import { pickTurnUrl, selectStunUrls, type StunSelector } from './stunSelect.js'
 import { armTurnTls } from './turnTlsGuard.js'
+import { LinkProbe, type LinkProbeTimes } from './linkProbe.js'
 import { AGENT_BROWSER_DOWN_TYPES, AGENT_BROWSER_UP_TYPES } from './e2ee/applicationFrames.js'
 
 export const TERMINAL_P2P_PROTOCOL_VERSION = 1
@@ -33,6 +34,9 @@ export const TERMINAL_P2P_MAX_BUFFERED_BYTES = 2 * 1024 * 1024
  * before giving up and reporting it as a real failure ourselves.
  */
 export const TERMINAL_P2P_DISCONNECT_GRACE_MS = 5_000
+/** What a silent link is asked with (linkProbe.ts): the answerer sends it straight back. The channel's frames are
+ *  JSON or sealed bytes, so these words are neither side's data. */
+export const TERMINAL_P2P_PROBE = 'p2p_probe'
 
 export const TERMINAL_P2P_SIGNAL_TYPES = new Set([
   'p2p_offer',
@@ -89,6 +93,9 @@ export interface TerminalP2pPolicy {
   stunUrls: string[]
   openWaitMs: number
   turn?: TerminalP2pTurn
+  /** When `turn` was handed to this computer and when it ends, on this computer's clock (the backend says how
+   *  long it has left). Absent from a backend that does not say: the credential is then used as it always was. */
+  turnLife?: { handedAt: number; endsAt: number }
 }
 
 export interface TerminalP2pSignal {
@@ -109,6 +116,9 @@ export interface TerminalP2pSignal {
   /** Set on the offer only when this negotiation is a TURN-to-direct upgrade trial for an already-live
    *  connId, not a fresh session — see TerminalP2pResponderPool.acceptUpgradeOffer(). */
   upgrade?: true
+  /** Set on the answer by an answerer that sends a probe back (TERMINAL_P2P_PROBE). One that does not say so is
+   *  sent none: to it a probe is a frame it cannot read. */
+  probe?: true
 }
 
 export interface TerminalP2pInitiatorDeps {
@@ -129,6 +139,10 @@ export interface TerminalP2pInitiatorDeps {
    *  candidates only, so ICE settles on the relay pair at once instead of timing out direct pairs for
    *  ~8s first. Ignored without a TURN credential, which would leave nothing to gather. */
   relayOnly?: boolean
+  /** A probe went out on the watched link, and the probe of `probedAt` brought nothing back (linkProbe.ts). */
+  onProbe?: () => void
+  onQuiet?: (probedAt: number) => void
+  probeTimes?: LinkProbeTimes
 }
 
 type ReadyWaiter = (ready: boolean) => void
@@ -301,12 +315,37 @@ export class TerminalP2pInitiator {
   private disconnectGraceTimer: ReturnType<typeof setTimeout> | null = null
   private waiters: ReadyWaiter[] = []
   private sawAnswer = false
+  private peerProbes = false
+  private watched = false
+  private readonly probe: LinkProbe
 
   constructor(private readonly deps: TerminalP2pInitiatorDeps) {
     this.now = deps.now ?? (() => Date.now())
     this.selectStunUrls = deps.selectStunUrls ?? selectStunUrls
     this.startedAt = this.now()
+    this.probe = new LinkProbe({
+      send: () => { if (channelCanSend(this.channel)) try { this.channel.send(TERMINAL_P2P_PROBE) } catch { /* the channel's own failure says so */ } },
+      onProbe: () => this.deps.onProbe?.(),
+      onQuiet: (probedAt) => this.deps.onQuiet?.(probedAt),
+      times: deps.probeTimes,
+    })
   }
+
+  /** Whether this link is asked when it falls silent: only while a terminal is open on it, so a link with none
+   *  costs no timer and no byte, and only with an answerer that sends probes back. */
+  watch(on: boolean): void {
+    this.watched = on
+    if (on && this.ready && this.peerProbes) this.probe.start()
+    else this.probe.stop()
+  }
+
+  /** A key or an ask went out on this link: with nothing back it is probed sooner (linkProbe.ts). */
+  asked(): void { this.probe.asked() }
+
+  get probing(): boolean { return this.probe.running }
+
+  /** The life of the TURN credential this link was negotiated with, when the backend said it. */
+  get turnLife(): TerminalP2pPolicy['turnLife'] { return this.deps.policy.turnLife }
 
   private step(label: string): void {
     this.deps.onStep?.(label, this.now() - this.startedAt)
@@ -422,6 +461,7 @@ export class TerminalP2pInitiator {
     try {
       if (type === 'p2p_answer' && typeof payload.sdp === 'string') {
         this.sawAnswer = true
+        this.peerProbes = payload.probe === true
         this.step('answer-in')
         await pc.setRemoteDescription({ type: 'answer', sdp: payload.sdp })
       } else if (type === 'p2p_ice_candidate') {
@@ -488,6 +528,7 @@ export class TerminalP2pInitiator {
     if (this.finished) return
     this.finished = true
     this.ready = false
+    this.probe.stop()
     if (this.timeout) clearTimeout(this.timeout)
     this.timeout = null
     this.clearDisconnectGrace()
@@ -540,13 +581,16 @@ export class TerminalP2pInitiator {
         if (this.timeout) clearTimeout(this.timeout)
         this.timeout = null
         for (const waiter of this.waiters.splice(0)) waiter(true)
+        this.watch(this.watched)
         this.deps.onState?.('direct', this.now() - this.startedAt)
       } else if ((state === 'closed' || state === 'closing') && this.ready) {
         this.fail('channel_closed')
       }
     })
     channel.onMessage.subscribe((data) => {
-      if (this.channel === channel && !this.finished) this.deps.onData(data)
+      if (this.channel !== channel || this.finished) return
+      this.probe.heard()
+      if (data !== TERMINAL_P2P_PROBE) this.deps.onData(data)
     })
     channel.error.subscribe(() => this.fail('channel_error'))
   }
@@ -852,6 +896,11 @@ export class TerminalP2pResponderPool {
         }
       })
       channel.onMessage.subscribe((data) => {
+        // The offerer asking whether the link is there: sent straight back, and no data of anyone's.
+        if (data === TERMINAL_P2P_PROBE) {
+          if (!entry.closing) try { channel.send(data) } catch { /* the channel's own failure says so */ }
+          return
+        }
         // True for the trial's own channel too — never actually reached before promote() moves this
         // entry into `entries`, since the initiator only ever writes to its OWN entry.p2p, which stays
         // the primary throughout a trial. Kept identical to the pre-refactor primary-only check instead
@@ -887,6 +936,7 @@ export class TerminalP2pResponderPool {
         sessionId: payload.sessionId,
         protocolVersion: TERMINAL_P2P_PROTOCOL_VERSION,
         sdp: local.sdp,
+        probe: true,
       })
       const { offeredAt, stunMs, libraryMs, turn } = entry.timing
       const total = performance.now() - offeredAt
