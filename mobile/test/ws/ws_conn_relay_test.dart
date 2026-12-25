@@ -390,6 +390,42 @@ void main() {
       },
     );
 
+    test('a request waits, since it was asked, until it has its '
+        'answer', () async {
+      final (conn, link) = await connected();
+      expect(conn.waiting, isEmpty);
+      final arrived = {
+        'agent_restart': Completer<void>(),
+        'agents_list': Completer<void>(),
+      };
+      relay.onFrame = (_, frame) => arrived[frame['type']]?.complete();
+      final start = DateTime.now();
+      final restarted = conn.request('agent_restart');
+      final between = DateTime.now();
+      final listed = conn.request('agents_list');
+      final [restart, list] = conn.waiting.toList();
+      expect((restart.type, list.type), ('agent_restart', 'agents_list'));
+      expect(restart.asked.isBefore(start), isFalse);
+      expect(restart.asked.isAfter(between), isFalse);
+      expect(list.asked.isBefore(between), isFalse);
+
+      Future<void> answer(String type, Future<Object?> reply) async {
+        await arrived[type]!.future;
+        final asked = link.opened(type).single;
+        link.send(
+          link.machine!.target('${type}_result', {
+            'requestId': asked['requestId'],
+          }),
+        );
+        await reply;
+      }
+
+      await answer('agent_restart', restarted);
+      expect(conn.waiting, [list]);
+      await answer('agents_list', listed);
+      expect(conn.waiting, isEmpty);
+    });
+
     test('a request nobody answers times out', () async {
       final (conn, _) = await connected();
       await expectLater(

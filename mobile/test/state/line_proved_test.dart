@@ -162,6 +162,119 @@ void main() {
       });
     });
 
+    // The computer answers one line's requests in order, so the question waits behind them.
+    test('that was asked for a restart before the look away is given the time '
+        'for it, and the restart is not lost', () {
+      onPhone((phone) {
+        final line = phone.line();
+        final restarted = phone.holds('agent_restart');
+        line.answers['terminal_capabilities'] = (_) async {
+          await restarted.single.future.timeout(
+            line.timeouts['terminal_capabilities']!,
+            onTimeout: () =>
+                throw const WsRequestTimeout('terminal_capabilities'),
+          );
+          return capabilities();
+        };
+        line.onRedial = () => restarted.single.completeError(
+          Exception('forcing relay reconnect'),
+        );
+        RestartAgentResult? said;
+        unawaited(phone.app.restartAgent('m', 'a').then((r) => said = r));
+        phone.awayAndBack();
+        phone.async.elapse(const Duration(milliseconds: 9999));
+        expect(said, isNull);
+        expect(line.redials, 0);
+
+        restarted.single.complete({});
+        phone.async.flushMicrotasks();
+        expect(said!.error, isNull);
+        expect(phone.app.lineProved('m'), isTrue);
+        expect(line.redials, 0);
+      });
+    });
+
+    test('silent for 10 s with a request from before the look away still '
+        'waiting is dialled anew', () {
+      onPhone((phone) {
+        phone
+          ..holds('agent_restart')
+          ..unanswered('terminal_capabilities');
+        unawaited(phone.app.restartAgent('m', 'a'));
+        phone.awayAndBack();
+        phone.async.elapse(const Duration(milliseconds: 9999));
+        expect(phone.line().redials, 0);
+        phone.async.elapse(const Duration(milliseconds: 1));
+        expect(phone.line().redials, 1);
+      });
+    });
+
+    test('has 10 s for the question asked again only while that request '
+        'waits', () {
+      for (final (waits, dialledAt) in [
+        (true, const Duration(seconds: 20)),
+        (false, const Duration(seconds: 13)),
+      ]) {
+        onPhone((phone) {
+          final restarted = phone.holds('agent_restart');
+          phone.unanswered('terminal_capabilities');
+          unawaited(phone.app.restartAgent('m', 'a'));
+          phone.awayAndBack();
+          phone.beats();
+          if (!waits) restarted.single.complete({});
+          const instant = Duration(milliseconds: 1);
+          phone.async.elapse(dialledAt - instant);
+          expect(phone.line().redials, 0, reason: 'waits: $waits');
+          phone.async.elapse(instant);
+          expect(phone.line().redials, 1, reason: 'waits: $waits');
+        });
+      }
+    });
+
+    test('has 3 s after minutes away, whatever waits from before', () {
+      onPhone((phone) {
+        phone.app.resumeRedialAfter = Duration.zero;
+        phone
+          ..holds('agent_restart')
+          ..unanswered('terminal_capabilities');
+        unawaited(phone.app.restartAgent('m', 'a'));
+        phone.awayAndBack();
+        phone.async.elapse(const Duration(seconds: 3));
+        expect(phone.line().redials, 1);
+      });
+    });
+
+    test('has 3 s though the question of the return before still '
+        'waits', () {
+      onPhone((phone) {
+        phone
+          ..unanswered('terminal_capabilities')
+          ..awayAndBack();
+        phone.async.elapse(const Duration(seconds: 1));
+        phone.awayAndBack();
+        phone.async.elapse(const Duration(milliseconds: 2999));
+        expect(phone.line().redials, 0);
+        phone.async.elapse(const Duration(milliseconds: 1));
+        expect(phone.line().redials, 1);
+      });
+    });
+
+    test('has 3 s for each question, whatever is asked on the return '
+        'itself', () {
+      onPhone((phone) {
+        phone
+          ..holds('agent_restart')
+          ..unanswered('terminal_capabilities')
+          ..awayAndBack();
+        unawaited(phone.app.restartAgent('m', 'a'));
+        phone.beats();
+        phone.async.elapse(const Duration(milliseconds: 5999));
+        expect(phone.line().redials, 0);
+        phone.async.elapse(const Duration(milliseconds: 1));
+        expect(phone.line().redials, 1);
+      });
+    });
+
     test('in the middle of a dial is left to it, and proved as it '
         'connects', () {
       onPhone((phone) {
@@ -620,10 +733,37 @@ class _Line extends ScriptedConn {
   DateTime? heard;
 
   @override
+  final List<({String type, DateTime asked})> waiting = [];
+
+  /// What a dial does to the requests still waiting.
+  void Function()? onRedial;
+
+  @override
   DateTime? get lastHeardFromMachineAt => heard;
 
   @override
   bool get canForceReconnect => true;
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final waits = (type: type, asked: DateTime.now());
+    waiting.add(waits);
+    try {
+      return await super.request(type, payload: payload, timeout: timeout);
+    } finally {
+      waiting.remove(waits);
+    }
+  }
+
+  @override
+  Future<void> forceReconnect() async {
+    await super.forceReconnect();
+    onRedial?.call();
+  }
 }
 
 /// The phone, its computers' lines, and what they say.
