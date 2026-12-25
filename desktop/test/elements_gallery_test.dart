@@ -81,7 +81,9 @@ import 'package:harness/widgets/copied_chip.dart';
 import 'package:harness/widgets/desk_sync_snack_bar.dart';
 import 'package:harness/widgets/desktop_chrome.dart';
 import 'package:harness/widgets/desktop_prompt_surface.dart';
+import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/widgets/engine_identity.dart' show kTerminalEngine;
+import 'package:harness/widgets/terminal_composer.dart';
 import 'package:harness/widgets/device_app_band.dart';
 import 'package:harness/widgets/layout_palette.dart';
 import 'package:harness/widgets/new_harness_form.dart';
@@ -435,6 +437,34 @@ Future<Future<void> Function()> _show(
   // A message from lead to api, a harness's keys in web's pane, and ops
   // stopped by the rate limit, each as its daemon's frame tells it. The marks
   // last longer than the test.
+  // Another computer's link down a moment (#6196): its pane was typed into and
+  // said Not sent; its composer keeps the message the link took, marked so.
+  final gapApp = createApp();
+  addTearDown(gapApp.dispose);
+  gapApp.machineStates['m']!
+    ..nodeOnline = true
+    ..agents = const [
+      Agent(
+        id: 'a0',
+        name: 'Agent 0',
+        engine: kTerminalEngine,
+        terminalAvailable: true,
+      ),
+    ];
+  final gapSession =
+      TerminalSession(
+          machineId: 'm',
+          agentId: 'a0',
+          agentName: 'Agent 0',
+          engineId: kTerminalEngine,
+          // Only the message is lost: the link falls as it is sent.
+          send: (type, _) async => type != 'message',
+          sendBinary: (_) async => true,
+        )
+        ..status = TerminalSessionStatus.controlling
+        ..streamId = 'stream-gap';
+  final gapPane = gapApp.adoptSessionForTest(gapSession);
+  gapApp.toggleComposer(gapPane.id);
   final paneMarks = AgentMessagesController(
     read: () async => null,
     request: (_, _) async => const {},
@@ -552,7 +582,7 @@ Future<Future<void> Function()> _show(
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 20100);
+  tester.view.physicalSize = const Size(760, 20400);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -569,6 +599,7 @@ Future<Future<void> Function()> _show(
           wideApp: wideApp,
           inboxApp: inboxApp,
           paneMarks: paneMarks,
+          gapApp: gapApp,
           listApp: listApp,
           listClock: listClock,
           listBrowserApps: listBrowserApps,
@@ -594,6 +625,20 @@ Future<Future<void> Function()> _show(
   await tester.pump();
   // A click opens the Account list.
   await tester.tap(find.byKey(const ValueKey('new-harness-field-profile')));
+  await tester.pump();
+  await tester.pump();
+  // The link takes the composer's message as Enter is pressed, then falls; a
+  // key typed in the pane meanwhile is not sent.
+  final gapField = find.descendant(
+    of: find.byType(TerminalComposer),
+    matching: find.byType(TextField),
+  );
+  await tester.enterText(gapField, 'Run the tests');
+  await tester.tap(gapField);
+  await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+  await tester.pump();
+  gapSession.status = TerminalSessionStatus.error;
+  gapSession.terminal.textInput('y');
   await tester.pump();
   await tester.pump();
   // Main left past 20, its right column scrolled a row and a half.
@@ -933,6 +978,7 @@ class _Gallery extends StatelessWidget {
     required this.wideApp,
     required this.inboxApp,
     required this.paneMarks,
+    required this.gapApp,
     required this.listApp,
     required this.listClock,
     required this.listBrowserApps,
@@ -966,6 +1012,7 @@ class _Gallery extends StatelessWidget {
   /// lead's message to api, its keys in web's pane and ops' rate limit,
   /// marking all four; Agent Messages' log reads its names.
   final AgentMessagesController paneMarks;
+  final AppNotifier gapApp;
 
   /// A List tab: a row working and selected, one asking, one idle, one
   /// working since a time unknown, and a viewer whose owner is elsewhere.
@@ -1412,6 +1459,19 @@ class _Gallery extends StatelessWidget {
                     ],
                   ),
                 ),
+            ],
+          ),
+          section(
+            'keys-not-sent',
+            'Keys typed while another computer\'s link was down: the pane '
+                'says Not sent; its composer keeps the message the link took, '
+                'marked Not sent',
+            [
+              SizedBox(
+                width: 700,
+                height: 220,
+                child: PaneGrid(notifier: gapApp, swarmMode: true),
+              ),
             ],
           ),
           section(

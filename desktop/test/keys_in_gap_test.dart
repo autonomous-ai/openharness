@@ -131,10 +131,15 @@ void main() {
     await tester.pump();
     expect(notSent, findsOneWidget, reason: 'said once, not per key');
 
-    // It comes back: nothing typed in the gap goes after it.
-    final retry = app.selectAgent('m', 'a0');
+    // Pressed, Not sent reconnects, as the chip it stands in for did. Once back, nothing typed in the
+    // gap goes after it.
+    int opens() =>
+        connection.sent.where((f) => f.type == 'terminal_open').length;
+    final before = opens();
+    await tester.tap(notSent);
     await tester.pump();
-    await retry;
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(opens(), before + 1);
     await _ready(app, connection, _next);
     await _screen(app, connection, _next);
     await tester.pump();

@@ -1029,6 +1029,7 @@ class TerminalSession extends ChangeNotifier {
             _resyncTimer?.cancel();
             _resyncTimer = null;
             status = TerminalSessionStatus.controlling;
+            _inputNotSent = false;
             _lastStreamActivityAt = _now();
             _inputAnswered('keyframe');
             // A fresh screen is no key's echo: the keys in flight are lost.
@@ -1352,7 +1353,10 @@ class TerminalSession extends ChangeNotifier {
   /// The caller must check [MachineState.terminalPasteRawAvailable] first: an older CLI does not know
   /// this binary kind at all, so sending it there would silently go nowhere.
   Future<bool> pasteText(String text) async {
-    if (!acceptsInput) return false;
+    if (!acceptsInput) {
+      _noteNotSent(text);
+      return false;
+    }
     // Forwarded verbatim, including a stray 0x03 — same as _onTerminalOutput/sendComposerText.
     if (text.isEmpty) return false;
     final currentStreamId = streamId;
@@ -1639,8 +1643,35 @@ class TerminalSession extends ChangeNotifier {
   /// inputs.
   String? _waitingMotion;
 
+  /// A key or a paste the person made while this terminal could not send it: its link was down, or it was reopening.
+  /// Nothing typed then is kept or sent later, since a question may have opened meanwhile and a held Enter would answer
+  /// it (#6196); the pane says Not sent, once, until the terminal is back.
+  bool get inputNotSent => _inputNotSent;
+  bool _inputNotSent = false;
+
+  void _noteNotSent(String data) {
+    if (_inputNotSent || data.isEmpty || readOnly || watching || _drawing) {
+      return;
+    }
+    final gap = switch (status) {
+      TerminalSessionStatus.opening ||
+      TerminalSessionStatus.resyncing ||
+      TerminalSessionStatus.error => true,
+      _ => false,
+    };
+    // A click or a focus change is the terminal's own report, not something the person typed.
+    if (!gap || _isMouseReport(data) || data == '\x1b[I' || data == '\x1b[O') {
+      return;
+    }
+    _inputNotSent = true;
+    notifyListeners();
+  }
+
   void _onTerminalOutput(String data) {
-    if (!acceptsInput || data.isEmpty) return;
+    if (!acceptsInput || data.isEmpty) {
+      _noteNotSent(data);
+      return;
+    }
     _onThisConnection();
     // A press, a release and a key are never dropped and never overtaken: the
     // motion that waited goes first.

@@ -455,6 +455,9 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// Who held the watched terminal when the last frame was built, and whether
   /// they left: the band names them, and both change with no status change.
   (TerminalClientDescriptor?, bool)? _builtHolder;
+
+  /// Whether the header said Not sent when it was built (#6196).
+  bool _builtNotSent = false;
   bool _wasBlocked = false;
 
   @override
@@ -774,7 +777,8 @@ class _TerminalPanelState extends State<TerminalPanel>
         widget.session.status != TerminalSessionStatus.opening) {
       setState(() => _retakingControl = false);
     } else if (_builtStatus != widget.session.status ||
-        _builtHolder != (widget.session.heldBy, widget.session.holderLeft)) {
+        _builtHolder != (widget.session.heldBy, widget.session.holderLeft) ||
+        _builtNotSent != widget.session.inputNotSent) {
       setState(() {});
     }
     // The band promises ⏎, so the focused tile puts the keyboard in its
@@ -2816,6 +2820,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     _syncTerminal(session.terminal);
     _builtStatus = session.status;
     _builtHolder = (session.heldBy, session.holderLeft);
+    _builtNotSent = session.inputNotSent;
     _syncCursorLock(
       session.readOnly && WorkspaceChrome.of(context).labelsPaneStatus,
     );
@@ -3297,6 +3302,7 @@ class _TerminalPanelState extends State<TerminalPanel>
       session: session,
       name: session.agentName,
       status: session.status,
+      notSent: session.inputNotSent,
       notice: widget.notice,
       readOnly: widget.readOnly || session.readOnly,
       error: session.errorMessage ?? session.errorCode,
@@ -3662,19 +3668,37 @@ class _TerminalHeader extends StatelessWidget {
         terminalThemeStore.value,
       ).foreground,
     );
-    final color = switch (session.status) {
-      TerminalSessionStatus.controlling => AppColors.success,
-      TerminalSessionStatus.opening ||
-      TerminalSessionStatus.resyncing => AppColors.warning,
-      TerminalSessionStatus.takenOver => AppColors.warning,
-      TerminalSessionStatus.error => AppColors.danger,
-      TerminalSessionStatus.closed => AppColors.mutedStrong,
-    };
+    // Not sent says what was lost, whichever way the terminal is coming back.
+    final color = session.inputNotSent
+        ? AppColors.danger
+        : switch (session.status) {
+            TerminalSessionStatus.controlling => AppColors.success,
+            TerminalSessionStatus.opening ||
+            TerminalSessionStatus.resyncing => AppColors.warning,
+            TerminalSessionStatus.takenOver => AppColors.warning,
+            TerminalSessionStatus.error => AppColors.danger,
+            TerminalSessionStatus.closed => AppColors.mutedStrong,
+          };
     final taker = session.takenOverBy?.label(
       (id) => notifier.stateOf(id)?.machine.displayName,
     );
+    final canReconnect =
+        notice == null &&
+        !readOnly &&
+        (session.status == TerminalSessionStatus.error ||
+            session.status == TerminalSessionStatus.closed ||
+            session.status == TerminalSessionStatus.takenOver);
     final status =
         notice ??
+        (session.inputNotSent
+            ? terminalNotice(
+                label: 'Not sent',
+                icon: AppIcons.circleAlert,
+                detail: 'Keys typed while the link was down were not sent.',
+                // Pressed, it still reconnects: the way out stays where it was.
+                actionLabel: canReconnect ? 'Reconnect' : null,
+              )
+            : null) ??
         switch (session.status) {
           TerminalSessionStatus.controlling => null,
           TerminalSessionStatus.opening => terminalNotice(
@@ -3717,12 +3741,6 @@ class _TerminalHeader extends StatelessWidget {
     // needs linking asks for its password there. Otherwise the button is the
     // session's own reconnect, which a notice has always suppressed.
     final noticeAction = notice?.onAction;
-    final canReconnect =
-        notice == null &&
-        !readOnly &&
-        (session.status == TerminalSessionStatus.error ||
-            session.status == TerminalSessionStatus.closed ||
-            session.status == TerminalSessionStatus.takenOver);
     final statusAction = noticeAction ?? (canReconnect ? onReconnect : null);
     final starting = status == null ? this.starting : null;
     final machine = notifier.stateOf(session.machineId);
