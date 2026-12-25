@@ -198,6 +198,19 @@ class Shards(Run):
             scene.run("cli-e2e.yml", 0.5 + k * 0.01, 30.0, jobs=[job("see my site (1)", 1, 1.0), job("see my site (2)", 1, 20.0)])
         self.assertEqual(self.checks(scene), [])
 
+    def test_a_suite_is_named_by_its_job_alone(self):
+        # A pull request's run names its jobs as it likes: none of its words reach the issue, a bare www. that GitHub links
+        # among them.
+        scene = Scene()
+        scene.steady()
+        for k in range(5):
+            scene.run("cli-e2e.yml", 0.5 + k * 0.01, 30.0, jobs=[job("e2e (www.evil.example/a, 1)", 1, 10.0),
+                                                               job("e2e (www.evil.example/a, 2)", 1, 19.0)])
+        result, _ = self.report(scene)
+        self.assertIn(("Shard spread", "e2e"), [(f["check"], f["where"]) for _, f in result["findings"]])
+        self.assertNotIn("www", result["text"])
+        self.assertNotIn("evil", json.dumps(result))
+
     def test_a_job_named_by_hand_is_no_shard(self):
         self.assertEqual(health.suite_of("e2e (macOS)"), None)
         self.assertEqual(health.suite_of("desktop-tests (linux, 2)"), "desktop-tests (linux)")
@@ -280,6 +293,14 @@ class KeptFromToday(Run):
 
 
 class Bound(Run):
+    def test_a_run_of_over_200_jobs_is_skipped_and_counted(self):
+        scene = Scene()
+        scene.steady()
+        scene.run("ci.yml", 0.2, 20.0, jobs=[job(f"j{n}", 1, 1.0) for n in range(201)])
+        result, _ = self.report(scene)
+        self.assertIn("CI: 1 run of over 200 jobs not read.", result["text"])
+        self.assertEqual(result["findings"], [])
+
     def test_past_the_read_bound_the_run_ends_red(self):
         scene = Scene()
         scene.steady()
@@ -323,10 +344,32 @@ class Writing(unittest.TestCase):
         self.assertEqual(self.published(scene), dict(action="added", issue=5))
         self.assertEqual([(m, p) for m, p, _ in scene.writes], [("POST", "issues/5/comments")])
         # A rerun of the same week finds its comment and writes nothing.
-        scene.comments = [dict(body=scene.writes[0][2]["body"])]
+        scene.comments = [dict(user=dict(login="github-actions[bot]"), body=scene.writes[0][2]["body"])]
         scene.writes = []
         self.assertEqual(self.published(scene)["action"], "none, this week is written")
         self.assertEqual(scene.writes, [])
+
+    def test_a_comment_by_someone_else_is_not_this_weeks(self):
+        scene = Scene()
+        scene.issues = [dict(number=5, user=dict(login="github-actions[bot]"),
+                             body=f"{health.MARKER}\n<!-- ci-weekly-report week:2026-W52 -->")]
+        scene.comments = [dict(user=dict(login="someone"), body="<!-- ci-weekly-report week:2026-W53 -->")]
+        self.assertEqual(self.published(scene), dict(action="added", issue=5))
+
+    def test_a_write_goes_once(self):
+        # GitHub may have written one that timed out: a rerun finds it, a retry would write it twice.
+        calls = []
+        def run(args, **_):
+            calls.append(args)
+            raise health.subprocess.TimeoutExpired(args, 30)
+        reads = health.Reads("owner/repo")
+        with mock.patch.object(health.subprocess, "run", run), mock.patch.object(health.time, "sleep", lambda s: None):
+            with self.assertRaises(health.subprocess.TimeoutExpired):
+                reads.write("POST", "issues/5/comments", [("body", "x")])
+            self.assertEqual(len(calls), 1)
+            with self.assertRaises(health.subprocess.TimeoutExpired):
+                reads.get("issues?state=open")
+            self.assertEqual(len(calls), 4)
 
     def test_another_open_proposal_is_not_it(self):
         scene = Scene()
@@ -380,7 +423,7 @@ class Main(unittest.TestCase):
 
 
 class Names(unittest.TestCase):
-    def test_a_name_cannot_mention_or_link(self):
+    def test_a_name_cannot_mention(self):
         self.assertEqual(health.plain("e2e (1) @someone [x](https://evil.example)"), "e2e (1) someone x(https//evil.example)")
         self.assertNotIn("@", health.plain("@a`b`<c>"))
 

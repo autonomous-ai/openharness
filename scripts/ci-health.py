@@ -46,21 +46,23 @@ class Reads:
         return self._gh(["api", f"repos/{self.repository}/{path}"])
 
     def write(self, method, path, fields):
+        """Sent once: GitHub may have written one that timed out, and a retry would write it twice. A failed write ends the
+        run red, and a rerun finds what went in."""
         args = ["api", "-X", method, f"repos/{self.repository}/{path}"]
         for key, value in fields:
             args += ["-f", f"{key}={value}"]
-        return self._gh(args)
+        return self._gh(args, tries=1)
 
     @staticmethod
-    def _gh(args):
-        # A transient API failure is retried within the job's deadline; one that stays ends the run red.
-        for attempt in range(3):
+    def _gh(args, tries=3):
+        # A transient read failure is retried within the job's deadline; one that stays ends the run red.
+        for attempt in range(tries):
             try:
                 result = subprocess.run(["gh", *args], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                         timeout=30, text=True)
                 return json.loads(result.stdout or "null")
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                if attempt == 2:
+                if attempt == tries - 1:
                     raise
                 time.sleep(2 ** attempt)
 
@@ -83,8 +85,8 @@ def p90(values):
 
 
 def plain(name):
-    """A job or workflow name as the report writes it: letters this repository's own names use, nothing that links or
-    mentions."""
+    """A job or workflow name as the report writes it: letters this repository's own names use, so it mentions no one. Only
+    names this repository's workflows have reach it, never a run's own words."""
     return re.sub(r"[^A-Za-z0-9 ._()/,-]", "", str(name))[:80].strip() or "?"
 
 
@@ -163,13 +165,15 @@ def read_week(reads, workflow, start, end, status=None):
 
 
 def jobs_of(reads, run_id):
-    jobs = []
-    for page in (1, 2):
-        data = reads.get(f"actions/runs/{run_id}/jobs?per_page=100&page={page}")
-        jobs += data["jobs"]
-        if len(jobs) >= data["total_count"]:
-            return jobs
-    raise RuntimeError(f"a run holds more than 200 jobs: run {run_id}")
+    """A run's jobs, or None for one of over 200: a pull request's run may hold as many as it likes, and the report goes on
+    without it."""
+    data = reads.get(f"actions/runs/{run_id}/jobs?per_page=100&page=1")
+    if data["total_count"] > 200:
+        return None
+    jobs = data["jobs"]
+    if len(jobs) < data["total_count"]:
+        jobs += reads.get(f"actions/runs/{run_id}/jobs?per_page=100&page=2")["jobs"]
+    return jobs
 
 
 def passing(runs):
@@ -199,9 +203,12 @@ def measure(reads, workflow, limit_of, now):
     sampled = sorted(now_pass, key=lambda r: r["created_at"], reverse=True)[:JOB_RUNS[workflow]]
     red = sorted([r for r in runs if r["conclusion"] in {"failure", "timed_out"}],
                  key=lambda r: r["created_at"], reverse=True)[:RED_RUNS]
-    spreads, waits, near, cut, unknown, groups = {}, [], {}, {}, set(), {}
+    spreads, waits, near, cut, unknown, groups, large = {}, [], {}, {}, set(), {}, 0
     for run, is_red in [(r, False) for r in sampled] + [(r, True) for r in red]:
         jobs = jobs_of(reads, run["id"])
+        if jobs is None:
+            large += 1
+            continue
         if is_red and workflow == "ci.yml":
             group = red_group(jobs)
             groups[group] = groups.get(group, 0) + 1
@@ -221,18 +228,22 @@ def measure(reads, workflow, limit_of, now):
                 most, n, _ = near.get(base, (0.0, 0, limit))
                 near[base] = (max(most, used), n + 1, limit)
             suite = suite_of(job["name"])
-            # A pull request's run may rename its jobs: a suite is named only when this repository's workflow has it.
+            # A pull request's run may rename its jobs: a suite counts only when this repository's workflow has its job,
+            # and is written by that job's name alone (the brackets are the run's words).
             if suite and not is_red and suite.split(" (")[0] in limit_of:
                 shards.setdefault(suite, []).append(used)
         for suite, used in shards.items():
             if len(used) >= 2:
                 spreads.setdefault(suite, []).append(max(used) - min(used))
-    for suite, values in sorted(spreads.items()):
+    widest = {}
+    for suite, values in spreads.items():
         if len(values) >= MIN_SHARD_RUNS:
-            spread = statistics.median(values)
-            if spread > SHARD_SPREAD_MIN:
-                out["findings"].append(dict(check="Shard spread", where=suite, this=f"{spread:.1f} min", before="",
-                                            limit=f"{SHARD_SPREAD_MIN} min"))
+            job_name = suite.split(" (")[0]
+            widest[job_name] = max(widest.get(job_name, 0.0), statistics.median(values))
+    for job_name, spread in sorted(widest.items()):
+        if spread > SHARD_SPREAD_MIN:
+            out["findings"].append(dict(check="Shard spread", where=job_name, this=f"{spread:.1f} min", before="",
+                                        limit=f"{SHARD_SPREAD_MIN} min"))
     for base, (limit, n) in sorted(cut.items()):
         out["findings"].append(dict(check="Cut by its time limit", where=base, this=f"{n} runs", before="",
                                     limit=f"{limit} min"))
@@ -242,6 +253,8 @@ def measure(reads, workflow, limit_of, now):
     if waits and p90(waits) > WAIT_P90_MIN:
         out["findings"].append(dict(check="Wait for a runner, 90th percentile", where="all jobs",
                                     this=f"{p90(waits):.1f} min", before="", limit=f"{WAIT_P90_MIN} min"))
+    if large:
+        out["notes"].append(f"{name}: {large} run{'s' if large > 1 else ''} of over 200 jobs not read")
     out.update(red_read=len(red), red_runs=sum(r["conclusion"] in {"failure", "timed_out"} for r in runs),
                red_groups=groups, unknown_limits=len(unknown))
     return out
@@ -325,7 +338,8 @@ def publish(reads, now, body):
         return dict(action="none, this week is written", issue=issue["number"])
     since = iso(now - timedelta(days=8))
     comments = reads.get(f"issues/{issue['number']}/comments?since={since}&per_page=100")
-    if any(week in (c.get("body") or "") for c in comments):
+    # Anyone may comment on the issue: only the workflow's own comment says this week is written.
+    if any((c.get("user") or {}).get("login") == BOT and week in (c.get("body") or "") for c in comments):
         return dict(action="none, this week is written", issue=issue["number"])
     reads.write("POST", f"issues/{issue['number']}/comments", [("body", f"{week}\n{body}")])
     return dict(action="added", issue=issue["number"])
