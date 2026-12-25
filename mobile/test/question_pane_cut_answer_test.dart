@@ -112,4 +112,65 @@ void main() {
       'usage-limit-menu-funds-2.1.357-60x20',
     });
   });
+
+  // Claude Code counts an answer's room in the terminal's cells: a Korean, Chinese or Japanese letter takes two, and
+  // so does an emoji, which may be one letter (⭐) or two (🍅). Made as its wrap makes them at 42 columns: the label's
+  // column ends 2 cells short of the pane.
+  List<String> screen(List<String> rows) => [
+    '─' * 42,
+    '  Ask · Beds',
+    '',
+    '  │ 토마토는 어디에 심을까요?',
+    ...rows,
+    '    4. Type something else',
+    '',
+    '  enter to select · esc to cancel',
+  ];
+  for (final (letters, rows, cut) in [
+    (
+      'Korean',
+      [
+        '  ❯ 1. 온실 안에',
+        '       따뜻하고 건조해요',
+        '    2. 토마토를 남쪽 벽을 따라 심어요',
+        '       헛간 옆에',
+        '       해가 가장 잘 들어요',
+        '    3. 문 옆 화분에',
+        '       옮기기 쉬워요',
+      ],
+      [
+        ('1', '온실 안에', false),
+        ('2', '토마토를 남쪽 벽을 따라 심어요', true),
+        ('3', '문 옆 화분에', false),
+      ],
+    ),
+    (
+      'emoji',
+      [
+        '  ❯ 1. In the greenhouse 🍅',
+        '       Warm and dry ☕',
+        '    2. Plant the tomatoes ⭐⭐⭐⭐⭐',
+        '       along the south wall',
+        '       Most sun',
+        '    3. In pots ⭐ by the door',
+        '       Easy to move',
+      ],
+      [
+        ('1', 'In the greenhouse 🍅', false),
+        ('2', 'Plant the tomatoes ⭐⭐⭐⭐⭐', true),
+        ('3', 'In pots ⭐ by the door', false),
+      ],
+    ),
+  ]) {
+    test('an answer of two rows in $letters is told cut, counted in cells', () {
+      final view = parseQuestionLines(
+        screen(rows),
+        QuestionEngine.claude,
+        columns: 42,
+      )!;
+      expect([
+        for (final row in view.rows) (row.number, row.label, row.cut),
+      ], cut);
+    });
+  }
 }
