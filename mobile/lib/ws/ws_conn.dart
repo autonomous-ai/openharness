@@ -953,7 +953,7 @@ class WsConn {
     // After, not before: for `terminal_ready` the session learns its streamId from
     // the frame itself, and anything the plugin derives from it (its own
     // `terminal_link_mode`) must land once that has happened.
-    await _plugin?.observeWsFrame(plain);
+    await _plugin?.observeWsFrame(plain, sealed: sealNumber(message));
   }
 
   /// The machine is reachable but this device may not talk to it: never linked, the link revoked

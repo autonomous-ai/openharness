@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/ws/terminal_transport_plugin.dart';
 import 'package:harness_mobile/p2p/terminal_p2p_link.dart';
+import 'package:harness_mobile/p2p/terminal_p2p_plugin.dart';
 
 import 'fakes.dart';
 
@@ -464,6 +465,79 @@ void main() {
         flush(async);
         expect(b.links.last.stopReason, 'relay_binary_received');
         b.plugin.dispose();
+      });
+    });
+
+    // #6187: a JSON answer for the stream that was already on the relay when the machine moved it
+    // lands after the channel's first frame. Taken for the machine moving it back, it took that
+    // stream off the channel, and its typing went over the relay from then on.
+    group('a JSON answer from before the move', () {
+      Map<String, dynamic> answer(int n) => {
+        'type': 'terminal_capabilities_result',
+        'payload': {
+          'streamId': streamA,
+          '__e2e': {'k': 'p', 'n': n},
+        },
+      };
+
+      /// A stream on the socket, moved onto the channel, its move confirmed by a channel frame.
+      ({TerminalP2pPlugin plugin, FakeHost host, FakeLinkFactory links}) moved(
+        FakeAsync async, {
+        Object? confirm,
+      }) {
+        final b = bootPlugin(async: async);
+        b.host.sendTerminalFrame('terminal_open', {'requestId': 'r1'});
+        async.elapse(const Duration(milliseconds: 1500));
+        flush(async);
+        b.host.receiveWs(ready(streamA, 'r1'));
+        flush(async);
+        b.links.last.open();
+        flush(async);
+        b.links.last.receive(
+          confirm ?? htrl(TerminalBinaryKind.output, streamA, seq: 4),
+        );
+        flush(async);
+        expect(b.plugin.linkModeFor(streamA), 'p2p');
+        return b;
+      }
+
+      test('is late below the seal number of the channel\'s first JSON frame for it: handed on, the stream stays', () {
+        fakeAsync((async) {
+          final b = moved(async, confirm: jsonEncode(answer(7)));
+          b.host.receiveWs(answer(5), sealed: 5);
+          flush(async);
+          expect(
+            b.host.dispatched.last['type'],
+            'terminal_capabilities_result',
+          );
+          expect(b.plugin.linkModeFor(streamA), 'p2p');
+          // Long after the move, by number all the same.
+          async.elapse(const Duration(seconds: 10));
+          b.host.receiveWs(answer(6), sealed: 6);
+          flush(async);
+          expect(b.plugin.linkModeFor(streamA), 'p2p');
+          // One sealed after it is the machine back on the relay: the stream goes, as before.
+          b.host.receiveWs(answer(8), sealed: 8);
+          flush(async);
+          expect(b.plugin.linkModeFor(streamA), 'relay');
+          expect(b.host.dispatched.last, linkMode(streamA, 'relay'));
+          b.plugin.dispose();
+        });
+      });
+
+      test('with no JSON frame on the channel yet, is late for two seconds after the move, and moves it after', () {
+        fakeAsync((async) {
+          final b = moved(async);
+          async.elapse(const Duration(milliseconds: 1900));
+          b.host.receiveWs(answer(3), sealed: 3);
+          flush(async);
+          expect(b.plugin.linkModeFor(streamA), 'p2p');
+          async.elapse(const Duration(milliseconds: 200));
+          b.host.receiveWs(answer(4), sealed: 4);
+          flush(async);
+          expect(b.plugin.linkModeFor(streamA), 'relay');
+          b.plugin.dispose();
+        });
       });
     });
 
