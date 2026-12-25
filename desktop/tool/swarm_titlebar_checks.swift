@@ -28,7 +28,8 @@ private extension NSView {
     bitmap.bitmapData!.initialize(repeating: 0, count: count)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-    draw(bounds)
+    if let tab = self as? SwarmTabButton { tab.drawSnapshot() }
+    else { draw(bounds) }
     NSGraphicsContext.restoreGraphicsState()
     return bitmap
   }
@@ -123,6 +124,7 @@ private extension SwarmTabStrip {
           "Only the 16-point glyph cells need paint")
         try checkTitlebar(!needsLayout && !tabs.contains { $0.needsLayout },
           "A spinner tick never requests tab or strip layout")
+        try working[0].checkWorkingGlyph(cells[0])
       }
     }
   }
@@ -151,6 +153,21 @@ private extension SwarmTabStrip {
 }
 
 private extension SwarmTabButton {
+  func checkWorkingGlyph(_ cell: NSView) throws {
+    let center = NSPoint(x: cell.frame.midX, y: cell.frame.midY)
+    try checkTitlebar(cell.frame == activityCell && cell.hitTest(center) == nil,
+      "The glyph stays centered in its slot and passes clicks through to the tab")
+    let first = cell.renderedPixels()
+    activityFrame = 2
+    try checkTitlebar(cell.renderedPixels() != first, "The glyph layer draws the next frame")
+    showsShortcutHint = true
+    layoutSubtreeIfNeeded()
+    try checkTitlebar(cell.isHidden, "Command replaces the spinner with the shortcut")
+    showsShortcutHint = false
+    layoutSubtreeIfNeeded()
+    try checkTitlebar(!cell.isHidden, "Releasing Command restores the spinner")
+  }
+
   func checkLabelMeasurementChanges() throws {
     // Reuse one populated tab through each single-property change. Compare it
     // with a newly constructed tab so an unrelated invalidation cannot hide
@@ -555,7 +572,7 @@ private extension SwarmTabButton {
   }
 
   func drawWithHoverControl() {
-    draw(bounds)
+    drawSnapshot()
     for control in [selectButton, closeButton] where !control.isHidden {
       NSGraphicsContext.saveGraphicsState()
       let transform = NSAffineTransform()
@@ -677,7 +694,7 @@ private extension SwarmTabButton {
     // × keeps one gap below, above and to the body's straight side, the shoulder in (#1453): 8 + 3 in a 40pt
     // tab, 8 + 9 in the window's 52pt strip.
     let closeInset: [CGFloat: CGFloat] = [40: 11, 52: 17]
-    try checkTitlebar(subviews.count == 2 &&
+    try checkTitlebar(subviews.filter { $0 is NSControl }.count == 2 &&
       closeInset[bounds.height].map { closeButton.frame.maxX == bounds.maxX - $0 } == true,
       "The close action alone stays inset inside the tab's curved body")
   }
@@ -1693,7 +1710,7 @@ private extension SwarmTabStrip {
     update(["enabled": true, "activeId": "work", "tabs": messageRows])
     try checkTitlebar(tabs.map(\.canShowAgentMessages) == [true, true, false, false],
       "Each row's Show Agent Messages reaches its tab; a row without one has none")
-    try checkTitlebar(tabs.allSatisfy { $0.subviews.count == 2 },
+    try checkTitlebar(tabs.allSatisfy { $0.subviews.filter { $0 is NSControl }.count == 2 },
       "No tab gains a control for Agent Messages")
     try checkTitlebar(!visibleAnimatedTabs.contains { $0 === tabs[0] },
       "A tab with an Agent Messages log animates nothing; only a working tab's spinner moves")

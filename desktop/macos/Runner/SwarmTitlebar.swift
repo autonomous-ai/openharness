@@ -3198,11 +3198,36 @@ private final class SwarmTabButton: NSView, NSDraggingSource, NSMenuItemValidati
   var selected = false { didSet { if selected != oldValue { invalidateLabel(); updateAccessibility() } } }
   var attention = false { didSet { if attention != oldValue { invalidateLabel(); updateAccessibility() } } }
   var activity: HarnessNativeActivity? {
-    didSet { if activity != oldValue { invalidateLabel(); updateAccessibility() } }
+    didSet {
+      guard activity != oldValue else { return }
+      if activity?.working == true {
+        if workingGlyph == nil {
+          let glyph = WorkingGlyph()
+          glyph.owner = self
+          glyph.wantsLayer = true
+          addSubview(glyph)
+          workingGlyph = glyph
+        }
+        workingGlyph?.needsDisplay = true
+      } else {
+        workingGlyph?.removeFromSuperview()
+        workingGlyph = nil
+      }
+      invalidateLabel()
+      updateAccessibility()
+    }
   }
+  // A dirty rect on the tab still runs its entire draw method, including the
+  // title. Only a moving mark needs a layer of its own.
+  private final class WorkingGlyph: NSView {
+    weak var owner: SwarmTabButton?
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) { owner?.drawActivity(in: bounds) }
+  }
+  private var workingGlyph: WorkingGlyph?
   var activityFrame = 0 {
     didSet {
-      if activityFrame != oldValue, activity?.working == true { setNeedsDisplay(activityRect) }
+      if activityFrame != oldValue { workingGlyph?.needsDisplay = true }
     }
   }
   // Keep the old question payload useful for an older Flutter fixture/runner.
@@ -3343,6 +3368,8 @@ private final class SwarmTabButton: NSView, NSDraggingSource, NSMenuItemValidati
     super.layout()
     selectButton.frame = bounds
     closeButton.frame = SwarmTabGeometry.closeFrame(in: bounds)
+    workingGlyph?.frame = activityCell
+    workingGlyph?.isHidden = displaysShortcut
     let fullName = name.trimmingCharacters(in: .whitespacesAndNewlines)
     var hints: [String] = []
     // A tooltip shows under the pointer, where the name has its revealed room.
@@ -3516,17 +3543,26 @@ private final class SwarmTabButton: NSView, NSDraggingSource, NSMenuItemValidati
         width: titleRect.width, height: text.size.height))
       drawSharedMark()
     }
-    let status = NSRect(x: activityRect.minX, y: contentCenterY - 8, width: activityRect.width, height: 16)
-    if !displaysShortcut, let activityMark {
-      NSGraphicsContext.saveGraphicsState()
-      bounds.clip()
-      HarnessNativeActivity.draw(activityMark, in: status, color: activity?.color ?? .systemOrange)
-      NSGraphicsContext.restoreGraphicsState()
-    }
+    if workingGlyph == nil { drawActivity(in: activityCell) }
     if displaysShortcut, let shortcut = shortcutLayout {
       shortcut.text.draw(in: NSRect(x: indicatorRect.minX, y: contentCenterY - shortcut.size.height / 2,
         width: indicatorRect.width, height: shortcut.size.height))
     }
+  }
+  private var activityCell: NSRect {
+    NSRect(x: activityRect.minX, y: contentCenterY - 8, width: activityRect.width, height: 16)
+  }
+  private func drawActivity(in cell: NSRect) {
+    guard !displaysShortcut, let activityMark else { return }
+    NSGraphicsContext.saveGraphicsState()
+    bounds.clip()
+    HarnessNativeActivity.draw(activityMark, in: cell, color: activity?.color ?? .systemOrange)
+    NSGraphicsContext.restoreGraphicsState()
+  }
+  // A drag image draws the tab directly, so include its separate glyph too.
+  func drawSnapshot() {
+    draw(bounds)
+    if workingGlyph != nil { drawActivity(in: activityCell) }
   }
   /// "Shared tab, 7 harnesses": the mark, said. The label stays "Select <name>" (UI tests find tabs by it).
   private var sharedHelp: String? {
@@ -3591,7 +3627,7 @@ private final class SwarmTabButton: NSView, NSDraggingSource, NSMenuItemValidati
     let dragging = NSDraggingItem(pasteboardWriter: item)
     let snapshot = NSImage(size: bounds.size)
     snapshot.lockFocus()
-    draw(bounds)
+    drawSnapshot()
     snapshot.unlockFocus()
     dragging.setDraggingFrame(bounds, contents: snapshot)
     beginDraggingSession(with: [dragging], event: event, source: self)

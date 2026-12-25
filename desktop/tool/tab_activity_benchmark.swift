@@ -48,7 +48,7 @@ for drawing in [false, true] {
       for tick in 0..<frames {
         for tab in tabBenchmarkViews {
           tabBenchmarkChecksum += tab.activityGeometryForBenchmark(tick)
-          if drawing { tab.draw(tab.bounds) }
+          if drawing { tab.drawSnapshot() }
         }
       }
     }
