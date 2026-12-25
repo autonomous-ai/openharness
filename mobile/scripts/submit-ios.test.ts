@@ -424,10 +424,13 @@ function route(srv: StandIn, s: Store, method: string, url: URL, body: any): Rep
   const links = (type: string, id: string) => ({ self: `${b}/v1/${type}/${id}` });
   const shaped = (type: string, id?: string) => body?.data?.type === type && (id === undefined || body.data.id === id);
 
+  // The deprecated appStoreState names two states its own way (AppStoreVersionState in Apple's
+  // OpenAPI spec), so a script that reads it in place of appVersionState misses them.
+  const storeState = (state: string) => ({ READY_FOR_DISTRIBUTION: 'READY_FOR_SALE', PROCESSING_FOR_DISTRIBUTION: 'PROCESSING_FOR_APP_STORE' } as Record<string, string>)[state] ?? state;
   const version = (v: Version) => ({
     type: 'appStoreVersions', id: v.id,
     attributes: {
-      platform: 'IOS', versionString: v.versionString, appStoreState: v.state, appVersionState: v.state,
+      platform: 'IOS', versionString: v.versionString, appStoreState: storeState(v.state), appVersionState: v.state,
       releaseType: v.releaseType, earliestReleaseDate: null, downloadable: true, createdDate: '2026-12-01T00:00:00.000-08:00',
     },
     relationships: { build: { links: { self: `${b}/v1/appStoreVersions/${v.id}/relationships/build`, related: `${b}/v1/appStoreVersions/${v.id}/build` } } },
