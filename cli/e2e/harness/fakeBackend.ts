@@ -149,8 +149,9 @@ export class FakeBackend {
   readonly renewals = new Map<string, { token: string; refreshToken?: string; expiresIn?: number }>()
   /** What `GET /api/auth/me` answers: the signed-in person; null, a 404 as before. */
   me: { id: string; email: string } | null = null
-  /** Opt-in fixture: older scenarios keep the endpoint absent, as on an older backend. */
-  productUsage: { enabled: boolean; revision: number; reports: Record<string, unknown>[]; stallReports?: boolean; busySeconds?: number } | null = null
+  /** Opt-in fixture: older scenarios keep the endpoint absent, as on an older backend. `answeredAt`: when the last
+   *  report was taken and answered. */
+  productUsage: { enabled: boolean; revision: number; reports: Record<string, unknown>[]; stallReports?: boolean; busySeconds?: number; answeredAt?: number } | null = null
   /** The paths answered with what reached the backend: its method, path and query, content type and body as sent. For
    *  tests of what the daemon forwards, after the sign-in is checked. */
   echo: RegExp | null = null
@@ -286,6 +287,7 @@ export class FakeBackend {
             res.end(json({ success: true, data: { accepted: false, reason: 'CHOICE_CHANGED' } }))
           } else {
             usage.reports.push(parsed)
+            usage.answeredAt = Date.now()
             res.end(json({ success: true, data: { accepted: true } }))
           }
         })

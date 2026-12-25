@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../accounts/account_lines.dart';
+import '../../../state/machine_reach.dart' show computerOfflineLine;
 import '../../../accounts/accounts_controller.dart';
 import '../../../accounts/accounts_models.dart';
 import '../../../shared/theme/app_icons.dart';
@@ -81,7 +82,7 @@ class ComputerAccounts extends StatelessWidget {
         if (status == AccountsStatus.away)
           Padding(
             padding: const EdgeInsets.only(bottom: AppDesktop.groupGap),
-            child: Text(unreachableLine(computer.name), style: quiet),
+            child: Text(computerOfflineLine(computer.name), style: quiet),
           ),
         if (status == AccountsStatus.reading)
           const SkeletonBlock(child: SkeletonListTile()),

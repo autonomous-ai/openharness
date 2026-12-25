@@ -490,6 +490,20 @@ void main() {
       await phone.close();
     }, variant: phoneSystems);
 
+    testWidgets('a slow press on a tool line, which opens it as a tap does', (
+      tester,
+    ) async {
+      final phone = await open(tester, events: linked);
+      await phone.write('half a tho');
+      final given = find.widgetWithText(SelectableText, 'last make');
+      expect(given, findsNothing);
+      await phone.pressSlowly(toolLine);
+      expect(given, findsOneWidget);
+      await phone.expectClosed();
+      expect(phone.typed, 'half a tho');
+      await phone.close();
+    }, variant: phoneSystems);
+
     testWidgets('a tap on words, and the terminal under the chat stays away', (
       tester,
     ) async {
@@ -599,10 +613,12 @@ void main() {
   });
 
   group('is left as it is by', () {
-    testWidgets('a long press on a tool line', (tester) async {
-      final phone = await open(tester, events: linked);
+    testWidgets('a long press on empty ground', (tester) async {
+      final phone = await open(tester, rows: 1);
       await phone.write('half a tho');
-      await tester.longPress(toolLine);
+      await tester.longPressAt(
+        tester.getTopLeft(phone.list) + const Offset(200, 200),
+      );
       await tester.pump();
       expect(phone.holder, _Holder.messageBox);
       await phone.close();

@@ -135,6 +135,33 @@ void main() {
       expect(activityOf(rig), PhoneActivity.background);
     });
 
+    test('a turn that only waits is Background all along where its line is '
+        'lost and back', () async {
+      final rig = await phone();
+      await push(rig, 'm', 'turn_started', {'agentId': 'a'});
+      await frame(rig, background: {'count': 1, 'waits': true});
+      final said = <PhoneActivity>{};
+      rig.app.addListener(() => said.add(activityOf(rig)));
+
+      rig.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+      await settle();
+      rig.conn('m').answers['agents_list'] = (_) => {
+        'agents': [
+          agentJson(
+            'a',
+            extra: {
+              'activity': {'state': 'working'},
+              'background': {'count': 1, 'waits': true},
+            },
+          ),
+        ],
+      };
+      rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+      await settle();
+      expect(said, {PhoneActivity.background});
+      expect(rig.app.agentIsProcessing('m', 'a'), isTrue);
+    });
+
     test('back from a drop, an agent at work is not Background by the waits '
         'of before it', () async {
       final rig = await phone();
@@ -520,6 +547,49 @@ void main() {
       for (final word in ['needs you', 'background · 4m', 'done · 4m']) {
         expect(ends('work-m', word), findsNothing, reason: word);
       }
+      await close(tester, rig);
+    });
+
+    testWidgets('says failed no more once a new line lists the agent at '
+        'another turn, which is then cancelled', (tester) async {
+      setPhone(tester, largePhone);
+      final rig = await signIn(tester);
+      await row(tester, rig);
+      await openFind(tester, rig);
+      await event(tester, rig, 'turn_started', {'agentId': 'a'});
+      await event(tester, rig, 'turn_ended', {'agentId': 'a', 'error': 'x'});
+      expect(ends('work-m', 'failed · 4m'), findsOneWidget);
+
+      rig.conn('m').answers['agents_list'] = (_) => {
+        'agents': [
+          agentJson(
+            'a',
+            name: 'work-m',
+            updatedAt: DateTime.now()
+                .subtract(const Duration(minutes: 4, seconds: 10))
+                .toUtc()
+                .toIso8601String(),
+            extra: {
+              'activity': {'state': 'working'},
+            },
+          ),
+        ],
+      };
+      await tester.runAsync(() async {
+        rig.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+        rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+        await settle();
+      });
+      await tester.pump();
+      expect(ends('work-m', 'working · 4m'), findsOneWidget);
+
+      // A cancel says no more than that the agent rests.
+      await event(tester, rig, 'agent_activity', {
+        'agentId': 'a',
+        'activity': {'state': 'idle'},
+      });
+      expect(ends('work-m', 'failed · 4m'), findsNothing);
+      expect(ends('work-m', '4m'), findsOneWidget);
       await close(tester, rig);
     });
 

@@ -38,13 +38,45 @@ export async function bypassPermissionFor(
 
 export type RestartOutcome =
   | { ok: true; processIdentity: ProcessIdentity; resumed: boolean }
-  /** [held]: its pane is its own launch's held shell (`heldShell`). */
-  | { ok: false; detail: string; error?: 'ENGINE_LAUNCH_REFUSED' | 'AGENT_CHANGED'; held?: true }
+  /** [held]: its pane is its own launch's held shell (`heldShell`). [respawned]: its look ran out over a respawn that went
+   *  out, so its engine may be coming up yet, in a long conversation: the pane says whether it ended (#6186). */
+  | { ok: false; detail: string; error?: 'ENGINE_LAUNCH_REFUSED' | 'AGENT_CHANGED'; held?: true; respawned?: { resumed: boolean } }
 
 export type RestartAgentReply =
   | { ok: true; session: RegisteredSession; resumed: boolean }
   /** [reason]: what keeps the harness from being restarted now, or which home it runs in after a failure (restartHome.ts). */
   | { ok: false; error: string; detail?: string; reason?: string }
+
+/*
+ * Agents a restart answered as still coming (#6186): its look ran out over a respawn that went out, and the pane does not
+ * say its engine ended. For a while the agent shows as starting and another press is told the same; past it, it reads as
+ * any agent whose engine was not seen, as before, and a press is a restart again. In memory only: a core that starts
+ * again knows none, and nothing of it is written.
+ */
+
+/** How long a restart's engine is told as still coming: a resume of a long conversation is seconds, one that hangs as it
+ *  starts never ends, and the person keeps every control of it once this is over. */
+export const STILL_COMING_MS = 60_000
+
+const until = new Map<string, { at: number; resumed: boolean }>()
+
+/** [agentId]'s engine is still coming from now, [resumed] in its own conversation or not. */
+export function stillComing(agentId: string, resumed: boolean): void {
+  until.set(agentId, { at: performance.now() + STILL_COMING_MS, resumed })
+}
+
+/** Whether [agentId]'s engine is told as still coming now, and in which conversation; undefined once it is not. */
+export function comingNow(agentId: string): { resumed: boolean } | undefined {
+  const coming = until.get(agentId)
+  if (coming && performance.now() <= coming.at) return { resumed: coming.resumed }
+  until.delete(agentId)
+  return undefined
+}
+
+/** [agentId]'s engine is not told as still coming any more: it is there, or something else became of it. */
+export function comingOver(agentId: string): void {
+  until.delete(agentId)
+}
 
 /** One process replacement per agent, even across clients and different receipt
  * IDs. Stop cancels the work before its next process-changing step. */
@@ -220,10 +252,14 @@ export async function restartAgent(
   // Told here: everything the transcript holds from now on is the new engine's, and the history, which preparing it can
   // rewrite, is prepared, as where a resume marks it (resumeAgentService.ts).
   if (resumeSessionId) deps.relaunching?.()
+  // Whether the last respawn went out: one refused before it reached the pane started nothing, whatever the pane says.
+  let sent = false
   const spawnAndWait = async (withResume: boolean): Promise<ProcessIdentity | 'held' | null> => {
+    sent = false
     if (!current()) return null
     const argv = deps.buildArgv({ bypassPermission, ...(!withResume ? {} : preparedFork ? { resumeSessionId: preparedFork } : reopen(resumeSessionId)) })
     const spawned = await deps.respawn(argv)
+    sent = spawned.ok || !spawned.untouched
     // Dispatched: from here the guard in the new shell judges the evidence, so only the owner is asked.
     if (!owned()) return null
     if (!spawned.ok) {
@@ -264,6 +300,6 @@ export async function restartAgent(
   // Only the owner was asked: the guard holds a launch whose evidence went stale after its respawn (the executable replaced
   // as the shell started), and asked `isCurrent`, the hold was never marked (e2e/heldLaunchRecovery.e2e.ts, 2026-11-25).
   if (identity === 'held') return { ok: false, held: true, detail: failed }
-  if (!identity) return { ok: false, detail: failed }
+  if (!identity) return { ok: false, detail: failed, ...(sent ? { respawned: { resumed } } : {}) }
   return { ok: true, processIdentity: identity, resumed }
 }

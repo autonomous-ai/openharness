@@ -15,13 +15,18 @@ import 'package:harness_mobile/shared/theme/app_space.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/app_type.dart';
 import 'package:harness_mobile/shared/widgets/touch_target.dart';
+import 'package:harness_mobile/state/pending_question.dart';
 import 'package:harness_mobile/terminal/question_pane.dart';
 
+import 'chat_code.dart';
+import 'chat_guard.dart';
 import 'chat_place.dart';
+import 'chat_run.dart';
 import 'chat_transcript.dart';
+import 'whose_menu.dart';
 
 /// An agent's conversation as chat: what was asked on the right, the agent's answers in Markdown,
-/// one line per tool it ran, and the dialog it is waiting on as buttons.
+/// one line for the tools it ran between them, and the dialog it is waiting on as buttons.
 ///
 /// It covers the terminal rather than replacing it (`phone/terminal_page.dart`): the pane stays
 /// attached underneath, because an open question is read off its screen and an answer is keyed
@@ -30,10 +35,14 @@ class ChatTranscriptView extends StatefulWidget {
   const ChatTranscriptView({
     super.key,
     required this.conversation,
+    this.waiting = const [],
     this.topInset = 0,
     this.question,
+    this.card,
     this.needsYou = false,
+    this.reconnects = false,
     this.onAnswer,
+    this.onCardAnswer,
     this.onAnswerInTerminal,
     this.questionReadOnly = false,
     this.onTouched,
@@ -41,17 +50,33 @@ class ChatTranscriptView extends StatefulWidget {
 
   final ChatConversation conversation;
 
+  /// Sent from here and not read by the agent yet, in the order sent. One whose reason is told over the message box, or
+  /// that was left in the agent's own prompt, has `says` false: the line there says it.
+  final List<({String id, String text, bool says})> waiting;
+
   /// Room left at the top for chrome floating over the view: the oldest row can scroll clear of it.
   final double topInset;
 
   /// The dialog open on the agent's screen; null when there is none.
   final QuestionPaneView? question;
 
+  /// The computer's own card of the permission the agent waits on (#6150), drawn in place of [question]: the computer's
+  /// word on it is final, whatever the screen's picture here shows.
+  final PendingQuestion? card;
+
   /// The agent asks something that can't be shown here: a card says so in [question]'s place, and leads to the terminal.
   final bool needsYou;
 
+  /// While this chat isn't up to date its computer is on its way back: the chat says so ([_Reconnecting]), and holds
+  /// what it said of the agent's work.
+  final bool reconnects;
+
   /// Presses [QuestionPaneRow.number] of [question].
   final void Function(QuestionPaneView view, String number)? onAnswer;
+
+  /// Answers [card] with one of its options through the computer: null once it went in, else what to say.
+  final Future<String?> Function(PendingQuestion card, String option)?
+  onCardAnswer;
 
   /// A dialog a tap cannot answer (several answers at once, a form's field): the terminal.
   final VoidCallback? onAnswerInTerminal;
@@ -68,7 +93,16 @@ class ChatTranscriptView extends StatefulWidget {
   State<ChatTranscriptView> createState() => ChatTranscriptViewState();
 }
 
-class ChatTranscriptViewState extends State<ChatTranscriptView> {
+/// What the chat's foot says of the agent's work.
+typedef _Work = ({
+  bool working,
+  DateTime? since,
+  Duration? lastTurn,
+  bool stopped,
+});
+
+class ChatTranscriptViewState extends State<ChatTranscriptView>
+    with WidgetsBindingObserver {
   final _place = ChatPlace();
 
   /// The reader is not at the end. Apart from the list, so that ↓ comes and goes without a row being built.
@@ -93,14 +127,150 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
     _longPress?.cancel();
   }
 
+  /// On while this chat is the one in front: those beside it are mounted too, and a page may open over it.
+  ValueListenable<TickerModeData>? _front;
+
+  void _onFront() {
+    _fillOnceDrawn();
+    _countOut();
+  }
+
+  /// The foot's words. While [_heldAt] is set they are held as they stood then: the chat isn't up to date, and they
+  /// neither go, come nor count on.
+  late _Work _work;
+  DateTime? _heldAt;
+
+  /// [ChatConversation.startsAnew], as this view last went by it.
+  late int _anew;
+
+  /// [_Reconnecting] stands: the chat hasn't been up to date for [_reconnectsAfter] with somebody looking.
+  final _reconnecting = ValueNotifier(false);
+  static const _reconnectsAfter = Duration(seconds: 1);
+
+  /// Counts that time out, and is kept from then on for as long as the line stands.
+  Timer? _count;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _hear();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Heard, not depended on: a page that opens over this one builds nothing here.
+    final front = TickerMode.getValuesNotifier(context);
+    if (!identical(front, _front)) {
+      _front?.removeListener(_onFront);
+      _front = front..addListener(_onFront);
+      _countOut();
+    }
+  }
+
+  @override
+  void didUpdateWidget(ChatTranscriptView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.conversation, widget.conversation)) {
+      oldWidget.conversation.removeListener(_onChat);
+      _hear();
+    }
+    _holdWork();
+    _countOut();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _countOut();
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.conversation.removeListener(_onChat);
+    _front?.removeListener(_onFront);
+    _count?.cancel();
     _noTap();
     focus.dispose();
     _place.dispose();
     _away.dispose();
+    _reconnecting.dispose();
     super.dispose();
   }
+
+  /// Shows [ChatTranscriptView.conversation] from now on.
+  void _hear() {
+    final chat = widget.conversation..addListener(_onChat);
+    _anew = chat.startsAnew;
+    _work = _workOf(chat);
+    _heldAt = null;
+    _holdWork();
+    // Opened anew, it asks again whose the rows are that got no answer (#6168).
+    chat.askWhoseAgain();
+  }
+
+  void _onChat() {
+    _holdWork();
+    _countOut();
+    if (_anew != widget.conversation.startsAnew) {
+      _anew = widget.conversation.startsAnew;
+      toEnd();
+    }
+  }
+
+  /// What the chat shows may be old, and its computer is on its way back.
+  bool get _behind => widget.reconnects && widget.conversation.fellBehind;
+
+  static _Work _workOf(ChatConversation chat) => (
+    working: chat.working,
+    since: chat.workingSince,
+    lastTurn: chat.lastTurn,
+    stopped: chat.lastTurnStopped,
+  );
+
+  void _holdWork() {
+    if (_behind) {
+      _heldAt ??= DateTime.now();
+    } else {
+      _heldAt = null;
+      _work = _workOf(widget.conversation);
+    }
+  }
+
+  /// Counts from the moment somebody can see the app with this chat: under a system sheet and beside another app too.
+  void _countOut() {
+    final looked = switch (WidgetsBinding.instance.lifecycleState) {
+      AppLifecycleState.resumed || AppLifecycleState.inactive || null => true,
+      _ => false,
+    };
+    if (_behind && looked && _front!.value.enabled) {
+      _count ??= Timer(_reconnectsAfter, () => _reconnecting.value = true);
+    } else {
+      _count?.cancel();
+      _count = null;
+      _reconnecting.value = false;
+    }
+  }
+
+  /// The room over the oldest row: a spinner's, with 16 points over and under it.
+  static const _olderRoom = 68.0;
+
+  /// While that room is in sight, the page before is read into it ([ChatConversation.fill]). Not before the newest one,
+  /// where that is owed.
+  void _fill() {
+    if (!mounted ||
+        !_place.hasClients ||
+        !_front!.value.enabled ||
+        widget.conversation.behind) {
+      return;
+    }
+    if (_place.position.extentAfter <
+        widget.topInset + AppSpace.s + _olderRoom) {
+      widget.conversation.fill();
+    }
+  }
+
+  void _fillOnceDrawn() =>
+      WidgetsBinding.instance.addPostFrameCallback((_) => _fill());
 
   bool _moved(Notification notification) {
     // The list's own, not those of code in one of its rows; and none said while it is laid out, when nothing can be
@@ -115,12 +285,13 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
         }
       case ScrollMetricsNotification(depth: 0, :final metrics):
         _away.value = !ChatPlace.atEnd(metrics.pixels);
+        _fill();
     }
     return false;
   }
 
-  /// The finger is only watched, so whatever it is on keeps its own tap, drag and long press. ↓ and the question's card
-  /// say it too: a screen reader's tap has no finger, and one pressed slowly is no tap here.
+  /// The finger is only watched, so whatever it is on keeps its own tap, drag and long press. ↓, a fold's button, those of
+  /// code and the question's card say it too: a screen reader's tap has no finger, and one pressed slowly is no tap here.
   @override
   Widget build(BuildContext context) => NotificationListener(
     onNotification: (ScrollStartNotification start) {
@@ -154,7 +325,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
   Widget _view(BuildContext context) {
     AppTheme.watch(context);
     final chat = ListenableBuilder(
-      listenable: widget.conversation,
+      listenable: Listenable.merge([widget.conversation, _reconnecting]),
       builder: (context, _) => _body(context),
     );
     final question = widget.question;
@@ -165,7 +336,8 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(child: chat),
-            if (question?.answerable ?? widget.needsYou)
+            if (widget.card != null ||
+                (question?.answerable ?? widget.needsYou))
               ConstrainedBox(
                 // Half of what is under the title: the conversation it asks about stays in sight.
                 constraints: BoxConstraints(
@@ -176,10 +348,15 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                 ),
                 child: _QuestionCard(
                   // The next one is a card of its own, from its top.
-                  key: ValueKey((question?.fingerprint, question?.message)),
-                  view: question,
+                  key: ValueKey(
+                    widget.card?.requestId ??
+                        (question?.fingerprint, question?.message),
+                  ),
+                  view: widget.card == null ? question : null,
+                  card: widget.card,
                   onPressed: widget.onTouched,
                   onAnswer: widget.onAnswer,
+                  onCardAnswer: widget.onCardAnswer,
                   onAnswerInTerminal: widget.onAnswerInTerminal,
                   readOnly: widget.questionReadOnly,
                 ),
@@ -219,21 +396,58 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
           "Update Harness on ${conversation.updateOn ?? "the owner's computer"}",
         );
       case ChatLoad.loaded:
-        break;
+        // A page all of one run with the rows there changes none of the list's measures.
+        _fillOnceDrawn();
     }
-    final items = conversation.items;
+    final rows = conversation.rows, reconnecting = _reconnecting.value;
+    void fold(ChatRow row) {
+      widget.onTouched?.call();
+      conversation.fold(row);
+    }
+
     // Newest at the bottom, and the list starts there: a reversed list, read from its end.
-    // The foot — the typing dots, then the turn's status — is index 0.
+    // The foot — the typing dots, the turn's status, then the messages that wait — is index 0.
     final foot = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (conversation.working) const TypingDots(),
-        _TurnStatus(conversation: conversation),
+        // It may be old: neither seen nor heard. Its room stays, so that no row moves.
+        Visibility(
+          visible: !reconnecting,
+          maintainState: true,
+          maintainAnimation: true,
+          maintainSize: true,
+          child: TickerMode(
+            enabled: !reconnecting,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_work.working) const TypingDots(),
+                _TurnStatus(
+                  work: _work,
+                  heldAt: _heldAt,
+                  waiting: widget.waiting.isNotEmpty,
+                ),
+              ],
+            ),
+          ),
+        ),
+        for (final (:id, :text, :says) in widget.waiting)
+          _WaitingBubble(
+            key: ValueKey(id),
+            text: text,
+            says: says,
+            open: conversation.openWaiting.contains(id),
+            onFold: () {
+              widget.onTouched?.call();
+              conversation.foldWaiting(id);
+            },
+          ),
       ],
     );
     final top = conversation.hasMore || conversation.loadingOlder ? 1 : 0;
-    final count = 1 + items.length + top;
+    final count = 1 + rows.length + top;
     return Stack(
       children: [
         NotificationListener<Notification>(
@@ -241,7 +455,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
           child: CustomScrollView(
             controller: _place,
             reverse: true,
-            // One shorter than the screen moves too: that is how the page before it is asked for.
+            // One shorter than the screen moves too: a finger asks for the page before it where [_fill] no longer does.
             physics: const AlwaysScrollableScrollPhysics(),
             semanticChildCount: count,
             slivers: [
@@ -250,46 +464,134 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                   AppSpace.l,
                   widget.topInset + AppSpace.s,
                   AppSpace.l,
-                  AppSpace.l,
+                  _Reconnecting.roomOf(context),
                 ),
                 sliver: ChatRows(
-                  rows: items.length,
+                  rows: rows.length,
+                  isOpenRun: (index) => switch (rows[rows.length - index]) {
+                    ChatRun(:final unfolded) => unfolded,
+                    ChatItem() => false,
+                  },
+                  overText: (index) =>
+                      switch (index == 0 ? null : rows[rows.length - index]) {
+                        ChatRun(tools: [_]) => runRowHeight + 2 * runRowReach,
+                        ChatItem(role: ChatRole.tool) => runLineHeight,
+                        _ => 0,
+                      },
                   delegate: SliverChildBuilderDelegate(
                     (context, index) {
                       if (index == 0) return foot;
-                      if (index > items.length) {
-                        return const Padding(
-                          padding: EdgeInsets.all(AppSpace.l),
-                          child: Center(
-                            child: CircularProgressIndicator.adaptive(),
-                          ),
+                      if (index > rows.length) {
+                        // It spins only while a page is read, and its room stays, so that the lines under it do.
+                        return SizedBox(
+                          height: _olderRoom,
+                          child: conversation.loadingOlder
+                              ? const Center(
+                                  child: CircularProgressIndicator.adaptive(),
+                                )
+                              : null,
                         );
                       }
-                      final item = items[items.length - index];
-                      final key = ObjectKey(item);
-                      return switch (item.role) {
-                        ChatRole.user => _UserBubble(key: key, text: item.text),
-                        ChatRole.assistant => _AssistantText(
+                      final row = rows[rows.length - index];
+                      final key = ObjectKey(_known(row));
+                      final under = _roomUnder(
+                        row,
+                        index == 1 ? null : rows[rows.length - index + 1],
+                      );
+                      return switch (row) {
+                        ChatRun(tools: [final tool]) => ChatToolLine(
                           key: key,
-                          item: item,
+                          item: tool,
+                          alone: true,
+                          old: reconnecting,
+                          onTap: () => fold(tool),
                         ),
-                        ChatRole.tool => _ToolLine(key: key, item: item),
+                        ChatRun() => ChatRunRow(
+                          key: key,
+                          run: row,
+                          atWork:
+                              _work.working &&
+                              identical(
+                                row.unfolded ? row.tools.last : row,
+                                rows.last,
+                              ),
+                          old: reconnecting,
+                          onTap: () => fold(row),
+                        ),
+                        ChatItem(
+                          role: ChatRole.user,
+                          teammate: final teammate?,
+                        ) =>
+                          _TeammateBubble(
+                            key: key,
+                            name: row.teammateName,
+                            account: teammate.account,
+                            about: teammate.about,
+                            words: teammate.words,
+                            open: row.open,
+                            under: under,
+                            onFold: () => fold(row),
+                          ),
+                        // Where it will stay once its computer has said, its name not yet in sight.
+                        ChatItem(
+                          role: ChatRole.user,
+                          awaitsWhose: true,
+                          presumed: final presumed?,
+                        ) =>
+                          _TeammateBubble(
+                            key: key,
+                            name: presumed.name,
+                            account: presumed.account,
+                            words: presumed.words,
+                            open: row.open,
+                            under: under,
+                            onFold: () => fold(row),
+                          ),
+                        ChatItem(role: ChatRole.user) => _UserBubble(
+                          key: key,
+                          text: row.text,
+                          open: row.open,
+                          under: under,
+                          onFold: () => fold(row),
+                        ),
+                        ChatItem(role: ChatRole.assistant) => _AssistantText(
+                          key: key,
+                          item: row,
+                          under: under,
+                          // The answer keeps it for as long as its words stay: asked of the widget then in place.
+                          onPressed: () => widget.onTouched?.call(),
+                        ),
+                        ChatItem(role: ChatRole.tool) => ChatToolLine(
+                          key: key,
+                          item: row,
+                          alone: false,
+                          old: reconnecting,
+                          under: under,
+                          onTap: () => fold(row),
+                        ),
                       };
                     },
                     childCount: count,
                     // Asked once a change for each row built, and answered from the newest: no walk of all of them for
                     // a reader near the end.
                     findChildIndexCallback: (key) {
-                      final at = items.lastIndexOf(
-                        (key as ObjectKey).value! as ChatItem,
+                      final known = (key as ObjectKey).value;
+                      final at = rows.lastIndexWhere(
+                        (row) => identical(_known(row), known),
                       );
-                      return at < 0 ? null : items.length - at;
+                      return at < 0 ? null : rows.length - at;
                     },
                   ),
                 ),
               ),
             ],
           ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: reconnecting ? const _Reconnecting() : const SizedBox.shrink(),
         ),
         Positioned(
           right: AppSpace.l,
@@ -312,6 +614,68 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// What [row] is known by: a command alone by its tool, so that it is the same row as a line of its run, once others join
+/// it.
+ChatRow _known(ChatRow row) => switch (row) {
+  ChatRun(tools: [final tool]) => tool,
+  _ => row,
+};
+
+/// The room from the words of [row] to those of [next], or as much of it as is not in the box of [next]. It lies under
+/// the upper row: a row's top edge holds the reader's place, and may not move for what comes over it. A run has its own.
+double _roomUnder(ChatRow row, ChatRow? next) => switch (row) {
+  ChatRun() => 0,
+  ChatItem(role: ChatRole.tool) => switch (next) {
+    ChatItem(role: ChatRole.tool) => 0,
+    _ => runRowReach,
+  },
+  ChatItem(:final role) =>
+    (role == ChatRole.user ? AppSpace.s : runRowReach) +
+        switch (next) {
+          ChatRun() => -runRowReach,
+          ChatItem(role: ChatRole.assistant) => runRowReach,
+          _ => 0,
+        },
+};
+
+/// Says that the chat may not be up to date, over its lower edge: in the room under its last row at the end, and on the
+/// chat's own ground further up. Nothing to press: a finger on it is on the chat.
+class _Reconnecting extends StatelessWidget {
+  const _Reconnecting();
+
+  static const _lineHeight = AppSpace.l / AppType.captionSize;
+
+  /// The list's margin at its end, [AppSpace.l], and more for letters larger than that.
+  static double roomOf(BuildContext context) => math.max(
+    AppSpace.l,
+    MediaQuery.textScalerOf(context).scale(AppType.captionSize) * _lineHeight,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    AppTheme.watch(context);
+    return IgnorePointer(
+      child: Semantics(
+        container: true,
+        liveRegion: true,
+        child: ColoredBox(
+          color: AppPalette.windowBg,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpace.l),
+            child: Text(
+              'Reconnecting…',
+              style: AppType.caption(
+                color: AppPalette.textSecondary,
+                height: _lineHeight,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -402,60 +766,344 @@ class ChatFlash extends StatelessWidget {
   }
 }
 
-class _UserBubble extends StatelessWidget {
-  const _UserBubble({super.key, required this.text});
+/// The room around the words in a person's bubble.
+const _bubblePadding = EdgeInsets.symmetric(
+  horizontal: AppSpace.m + 2,
+  vertical: AppSpace.s + 2,
+);
+const _bubbleCorner = BorderRadius.all(Radius.circular(18));
+
+/// What a bubble holds: a message's [text], its first [_folded] lines until it is [open]. One no longer than that is
+/// whole, with no button.
+class _FoldingText extends StatelessWidget {
+  const _FoldingText({
+    required this.text,
+    this.whose,
+    this.about,
+    required this.open,
+    required this.onFold,
+  });
 
   final String text;
 
+  /// A teammate's message's line over its selection menu ([WhoseMenu]); the person's own keep the system's menu.
+  final String? about;
+
+  /// Whose words they are, heard before them as one item; `Show more` stays a button of its own (#6168).
+  final String? whose;
+  final bool open;
+  final VoidCallback onFold;
+
+  static const _folded = 8;
+
+  /// More letters than that many lines hold on any phone: a long paste isn't measured again at each event of the chat.
+  static const _surelyLong = 4000;
+
+  /// [SelectableText] breaks its lines this much before its edge: its caret, and the gap to it.
+  static const _caretRoom = 3.0;
+
+  Widget _heardWith(Widget words) => switch (whose) {
+    final whose? => MergeSemantics(
+      child: Semantics(label: whose, child: words),
+    ),
+    null => words,
+  };
+
+  bool _isLong(BuildContext context, TextStyle style, double width) {
+    if (text.length > _surelyLong) return true;
+    final words = TextPainter(
+      text: TextSpan(
+        text: text,
+        // As [SelectableText] draws them, in bold too where the phone asks for it.
+        style: DefaultTextStyle.of(context).style
+            .merge(style)
+            .merge(
+              MediaQuery.boldTextOf(context)
+                  ? const TextStyle(fontWeight: FontWeight.bold)
+                  : null,
+            ),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: _folded,
+    )..layout(maxWidth: math.max(0, width - _caretRoom));
+    final long = words.didExceedMaxLines;
+    words.dispose();
+    return long;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = AppType.body(color: AppPalette.textPrimary, height: 1.4);
+    return LayoutBuilder(
+      builder: (context, room) {
+        final long = _isLong(
+          context,
+          style,
+          room.maxWidth - _bubblePadding.horizontal,
+        );
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: long
+                  ? _bubblePadding.copyWith(bottom: 0)
+                  : _bubblePadding,
+              child: _heardWith(
+                SelectableText(
+                  text,
+                  style: style,
+                  maxLines: long && !open ? _folded : null,
+                  // A finger on it moves the chat, never the words in it.
+                  scrollPhysics: const NeverScrollableScrollPhysics(),
+                  contextMenuBuilder: switch (about) {
+                    final about? => (context, editable) => WhoseMenu(
+                      line: about,
+                      editable: editable,
+                    ),
+                    null =>
+                      (context, editable) =>
+                          AdaptiveTextSelectionToolbar.editableText(
+                            editableTextState: editable,
+                          ),
+                  },
+                ),
+              ),
+            ),
+            if (long)
+              TextButton(
+                style: TextButton.styleFrom(
+                  // As a link in an answer: the button's own accent is hard to read on the dark bubble.
+                  foregroundColor: AppPalette.accentOnSurface,
+                  // The bubble's own room is the button's: a finger has its 44 points, and nothing is empty under it.
+                  padding: _bubblePadding,
+                  minimumSize: const Size(0, minTouchTarget),
+                  alignment: Alignment.bottomLeft,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.standard,
+                  shape: const RoundedRectangleBorder(
+                    borderRadius: _bubbleCorner,
+                  ),
+                ),
+                onPressed: () {
+                  ChatPlace.hold(context, foot: open);
+                  onFold();
+                },
+                child: Text(open ? 'Show less' : 'Show more'),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _UserBubble extends StatelessWidget {
+  const _UserBubble({
+    super.key,
+    required this.text,
+    required this.open,
+    this.under = AppSpace.s,
+    required this.onFold,
+  });
+
+  final String text;
+  final bool open;
+
+  /// The room to what comes next.
+  final double under;
+  final VoidCallback onFold;
+
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(
-      top: AppSpace.l,
-      bottom: AppSpace.s,
-      left: 48,
-    ),
+    padding: EdgeInsets.only(top: AppSpace.l, bottom: under, left: 48),
     child: Align(
       alignment: Alignment.centerRight,
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: AppSurface.recess,
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: _bubbleCorner,
         ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpace.m + 2,
-            vertical: AppSpace.s + 2,
-          ),
-          child: SelectableText(
-            text.trim(),
-            style: AppType.body(color: AppPalette.textPrimary, height: 1.4),
-          ),
-        ),
+        child: _FoldingText(text: text.trim(), open: open, onFold: onFold),
       ),
     ),
   );
 }
 
+/// A teammate's message (#6168): on the left, in the bubble's own ground, under its sender's name; its words without
+/// its head. The right side is the person's alone.
+class _TeammateBubble extends StatelessWidget {
+  const _TeammateBubble({
+    super.key,
+    required this.name,
+    this.account,
+    this.about,
+    required this.words,
+    required this.open,
+    required this.under,
+    required this.onFold,
+  });
+
+  /// Whose it is: the sender's name, and its account where it is another's.
+  final String name;
+  final String? account;
+
+  /// Whose it is whole, for the line over its selection menu ([Teammate.about]). Null while its computer is still to
+  /// say: then its name's line keeps its room unseen, and a screen reader hears nothing of it until it is settled.
+  final String? about;
+  final String words;
+
+  final bool open;
+
+  /// The room to what comes next.
+  final double under;
+  final VoidCallback onFold;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    excluding: about == null,
+    child: Padding(
+      padding: EdgeInsets.only(top: AppSpace.l, bottom: under, right: 48),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: EdgeInsets.only(
+              left: _bubblePadding.left,
+              bottom: AppSpace.xs,
+            ),
+            // Heard with the words, as one item ([_FoldingText.whose]).
+            child: ExcludeSemantics(
+              child: Visibility(
+                visible: about != null,
+                maintainSize: true,
+                maintainAnimation: true,
+                maintainState: true,
+                child: _line(),
+              ),
+            ),
+          ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: AppSurface.recess,
+              borderRadius: _bubbleCorner,
+            ),
+            child: _FoldingText(
+              text: words,
+              whose: [name, ?account].join(' · '),
+              about: about,
+              open: open,
+              onFold: onFold,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+extension on _TeammateBubble {
+  /// The name gives way, the account never: a long name is cut at its end, and the account follows it on the same line
+  /// where it fits, else on a line of its own. Only an account too long for two lines is cut, at its own end, its start
+  /// in sight.
+  Widget _line() {
+    final style = AppType.caption(color: AppPalette.textSecondary);
+    final name = Text(
+      this.name,
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+    final account = this.account;
+    if (account == null) return name;
+    return Wrap(
+      spacing: AppSpace.xs,
+      children: [
+        name,
+        Text(
+          '· $account',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: style,
+        ),
+      ],
+    );
+  }
+}
+
+/// A message the agent has not read yet: the person's own bubble, and that it waits.
+class _WaitingBubble extends StatelessWidget {
+  const _WaitingBubble({
+    super.key,
+    required this.text,
+    required this.says,
+    required this.open,
+    required this.onFold,
+  });
+
+  final String text;
+  final bool says;
+  final bool open;
+  final VoidCallback onFold;
+
+  @override
+  Widget build(BuildContext context) => MergeSemantics(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _UserBubble(text: text, open: open, onFold: onFold),
+        if (says)
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              'Waiting',
+              textAlign: TextAlign.end,
+              style: AppType.caption(color: AppPalette.textSecondary),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
 class _AssistantText extends StatelessWidget {
-  const _AssistantText({super.key, required this.item});
+  const _AssistantText({
+    super.key,
+    required this.item,
+    required this.under,
+    required this.onPressed,
+  });
 
   final ChatItem item;
 
+  /// The room to what comes next.
+  final double under;
+
+  /// A button of its code was pressed.
+  final VoidCallback onPressed;
+
   @override
   Widget build(BuildContext context) {
+    final code = ChatCode(item, onPressed: onPressed);
     final body = AppType.body(
       color: item.commentary
           ? AppPalette.textSecondary
           : AppPalette.textPrimary,
       height: 1.45,
     );
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: AppSpace.xs + 2),
+    return ChatGuard(
+      item: item,
+      style: body,
+      padding: EdgeInsets.only(bottom: under),
       child: MarkdownBody(
         data: item.text,
         selectable: true,
         softLineBreak: true,
         extensionSet: md.ExtensionSet.gitHubFlavored,
+        builders: {'pre': code},
+        blockSyntaxes: [code.order],
         styleSheet: _markdownStyle(context, body),
         imageBuilder: (uri, title, alt) => Text(
           alt?.isNotEmpty == true ? 'Image: $alt' : 'Image',
@@ -493,7 +1141,6 @@ MarkdownStyleSheet _markdownStyle(BuildContext context, TextStyle body) {
       color: AppSurface.wellFill,
       borderRadius: BorderRadius.circular(8),
     ),
-    codeblockPadding: const EdgeInsets.all(AppSpace.m),
     blockSpacing: 8,
     listIndent: 20,
     listBullet: body,
@@ -503,70 +1150,23 @@ MarkdownStyleSheet _markdownStyle(BuildContext context, TextStyle body) {
   );
 }
 
-/// One tool the agent ran: its name and what it was given, on one line.
-class _ToolLine extends StatelessWidget {
-  const _ToolLine({super.key, required this.item});
-
-  final ChatItem item;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = item.toolError
-        ? AppPalette.dangerFill
-        : AppPalette.textSecondary;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
-        children: [
-          SizedBox.square(
-            dimension: 14,
-            child: item.toolDone || item.toolOver
-                ? Icon(
-                    // Its end not heard, it is not said to have gone well.
-                    !item.toolDone
-                        ? LucideIcons.dot
-                        : item.toolError
-                        ? LucideIcons.x
-                        : LucideIcons.check,
-                    size: 14,
-                    color: color,
-                  )
-                : CircularProgressIndicator(
-                    strokeWidth: 1.6,
-                    color: AppPalette.textSecondary,
-                  ),
-          ),
-          const SizedBox(width: AppSpace.s),
-          Text(
-            item.tool ?? 'Tool',
-            style: AppType.label(
-              color: AppPalette.textPrimary,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          if (item.text.isNotEmpty) ...[
-            const SizedBox(width: AppSpace.s),
-            Expanded(
-              child: Text(
-                item.text,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppType.monoMeta(color: color),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
 /// "Working… 12s" while a turn runs; "Worked for 12s" once it ends. One whose beginning was not heard has no time, and
 /// says nothing at its end.
 class _TurnStatus extends StatefulWidget {
-  const _TurnStatus({required this.conversation});
+  const _TurnStatus({
+    required this.work,
+    required this.heldAt,
+    required this.waiting,
+  });
 
-  final ChatConversation conversation;
+  final _Work work;
+
+  /// Since when [work] is held: its time stands as it was then. Null while it is what is true now.
+  final DateTime? heldAt;
+
+  /// A message stands under it that is not read yet: it is the next turn of one that was stopped, so how long that one
+  /// took is left out.
+  final bool waiting;
 
   @override
   State<_TurnStatus> createState() => _TurnStatusState();
@@ -583,31 +1183,34 @@ class _TurnStatusState extends State<_TurnStatus> {
 
   @override
   Widget build(BuildContext context) {
-    final conversation = widget.conversation;
-    final since = conversation.workingSince;
-    String? line;
-    if (conversation.working) {
+    final (:working, :since, lastTurn: last, :stopped) = widget.work;
+    final heldAt = widget.heldAt;
+    if (working && heldAt == null) {
       _tick ??= Timer.periodic(
         const Duration(seconds: 1),
         (_) => mounted ? setState(() {}) : null,
       );
-      line = since == null
-          ? 'Working…'
-          : 'Working… ${_duration(DateTime.now().difference(since))}';
     } else {
       _tick?.cancel();
       _tick = null;
-      final last = conversation.lastTurn;
-      if (last != null) {
-        line = conversation.lastTurnStopped
-            ? 'Stopped after ${_duration(last)}'
-            : 'Worked for ${_duration(last)}';
-      }
+    }
+    String? line;
+    if (working) {
+      line = since == null
+          ? 'Working…'
+          : 'Working… ${_duration((heldAt ?? DateTime.now()).difference(since))}';
+    } else if (last != null && !(stopped && widget.waiting)) {
+      line = stopped
+          ? 'Stopped after ${_duration(last)}'
+          : 'Worked for ${_duration(last)}';
     }
     if (line == null) return const SizedBox(height: AppSpace.s);
     return Padding(
       padding: const EdgeInsets.only(top: AppSpace.m),
-      child: Text(line, style: AppType.caption(color: AppPalette.textFaint)),
+      child: Text(
+        line,
+        style: AppType.caption(color: AppPalette.textSecondary),
+      ),
     );
   }
 }
@@ -699,17 +1302,27 @@ String? notWholeWords(QuestionPaneView view) => switch (view) {
 /// waits.
 ///
 /// An answer is pressed only where all of it stands over that edge's fade: a tap on what runs under it shows the rest.
+///
+/// The computer's own [card] of a command's permission (#6150) is drawn in [view]'s place, as the round dial draws it:
+/// its answers only where the computer holds the whole command, and only the rows it leaves to the phone; Answer in
+/// terminal under it, in sight however long the command. An answer goes through the computer, which types it only into
+/// the dialog the card was drawn for, and what it says of one it did not type stays on the card.
 class _QuestionCard extends StatefulWidget {
   const _QuestionCard({
     super.key,
     required this.view,
+    this.card,
     this.onPressed,
     this.onAnswer,
+    this.onCardAnswer,
     this.onAnswerInTerminal,
     this.readOnly = false,
   });
 
   final QuestionPaneView? view;
+  final PendingQuestion? card;
+  final Future<String?> Function(PendingQuestion card, String option)?
+  onCardAnswer;
 
   /// Anything on it was pressed, before that does its own thing.
   final VoidCallback? onPressed;
@@ -726,6 +1339,26 @@ class _QuestionCardState extends State<_QuestionCard> {
 
   /// Something of it is below its edge.
   final _cut = ValueNotifier(false);
+
+  /// An answer to [_QuestionCard.card] is on its way, or went in: none other is sent. The next card is another of these.
+  bool _sending = false;
+
+  /// What the computer said of the last answer it did not type.
+  String? _said;
+
+  Future<void> _answerCard(PendingQuestion card, String option) async {
+    if (_sending) return;
+    setState(() {
+      _sending = true;
+      _said = null;
+    });
+    final said = await widget.onCardAnswer!(card, option);
+    if (!mounted) return;
+    setState(() {
+      _sending = said == null;
+      _said = said;
+    });
+  }
 
   @override
   void dispose() {
@@ -765,9 +1398,9 @@ class _QuestionCardState extends State<_QuestionCard> {
     }
   }
 
-  /// Presses [number], unless its button, [answer]'s, runs on under the fade: then what is under it comes in sight. A
-  /// screen reader says an answer whole wherever it stands.
-  void _press(BuildContext answer, QuestionPaneView view, String number) {
+  /// Does [press], unless its button, [answer]'s, runs on under the fade: then what is under it comes in sight. A screen
+  /// reader says an answer whole wherever it stands.
+  void _press(BuildContext answer, VoidCallback press) {
     final button = answer.findRenderObject()!, position = _scroll.position;
     final read =
         RenderAbstractViewport.of(button).getOffsetToReveal(button, 1).offset +
@@ -776,15 +1409,84 @@ class _QuestionCardState extends State<_QuestionCard> {
         position.extentAfter <= precisionErrorTolerance ||
         MediaQuery.accessibleNavigationOf(context)) {
       widget.onPressed?.call();
-      widget.onAnswer!(view, number);
+      press();
     } else {
       _goOn();
     }
   }
 
+  Widget _answerButton(String label, VoidCallback? press) => Padding(
+    padding: const EdgeInsets.only(top: AppSpace.xs),
+    child: Builder(
+      builder: (answer) => OutlinedButton(
+        style: OutlinedButton.styleFrom(
+          alignment: Alignment.centerLeft,
+          foregroundColor: AppPalette.textPrimary,
+          side: BorderSide(color: AppPalette.divider),
+        ),
+        onPressed: press == null ? null : () => _press(answer, press),
+        child: Text(label),
+      ),
+    ),
+  );
+
+  Widget get _inTerminal => TextButton(
+    onPressed: widget.onAnswerInTerminal == null
+        ? null
+        : () {
+            widget.onPressed?.call();
+            widget.onAnswerInTerminal!();
+          },
+    child: const Text('Answer in terminal'),
+  );
+
+  /// [card]'s words and answers, as the computer sent them.
+  List<Widget> _cardRows(PendingQuestion card) {
+    final command = card.card!;
+    const prefix = '${CommandCard.notWhole}: ';
+    final asked = card.prompt.startsWith(prefix)
+        ? card.prompt.substring(prefix.length)
+        : card.prompt;
+    // Numbered as the dialog numbers them, the rows kept for the computer counted.
+    final answers = widget.readOnly || widget.onCardAnswer == null
+        ? const <(int, String)>[]
+        : card.options.indexed.where((row) => CommandCard.answersHere(row.$2));
+    return [
+      if (!command.whole)
+        Text(
+          CommandCard.notWhole,
+          style: AppType.body(color: AppPalette.textSecondary),
+        ),
+      Text(
+        asked,
+        style: AppType.body(
+          color: AppPalette.textPrimary,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      const SizedBox(height: AppSpace.s),
+      for (final (i, option) in answers)
+        _answerButton(
+          '${i + 1}. $option',
+          _sending ? null : () => unawaited(_answerCard(card, option)),
+        ),
+      if (_said case final said?)
+        Semantics(
+          liveRegion: true,
+          child: Padding(
+            padding: const EdgeInsets.only(top: AppSpace.s),
+            child: Text(
+              said,
+              style: AppType.body(color: AppPalette.textSecondary),
+            ),
+          ),
+        ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
-    final view = widget.view;
+    final view = widget.view, card = widget.card;
     return Padding(
       padding: const EdgeInsets.fromLTRB(AppSpace.l, 0, AppSpace.l, AppSpace.s),
       child: Container(
@@ -794,86 +1496,95 @@ class _QuestionCardState extends State<_QuestionCard> {
           borderRadius: BorderRadius.circular(AppCard.radius),
           border: Border.all(color: AppPalette.divider),
         ),
-        child: Scrollbar(
-          controller: _scroll,
-          thumbVisibility: true,
-          child: Stack(
-            children: [
-              NotificationListener<Notification>(
-                onNotification: _moved,
-                child: SingleChildScrollView(
-                  controller: _scroll,
-                  padding: const EdgeInsets.all(AppSpace.m),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (view != null)
-                        if (notWholeWords(view) case final words?)
-                          Text(
-                            words,
-                            style: AppType.body(
-                              color: AppPalette.textSecondary,
-                            ),
-                          ),
-                      Semantics(
-                        // A question is told as it is read off the screen, wherever it shows. This is told here alone.
-                        liveRegion: view == null,
-                        child: Text(
-                          view?.asked ?? 'Needs you',
-                          style: AppType.body(
-                            color: AppPalette.textPrimary,
-                            fontWeight: FontWeight.w600,
-                          ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Flexible(
+              child: Scrollbar(
+                controller: _scroll,
+                thumbVisibility: true,
+                child: Stack(
+                  children: [
+                    NotificationListener<Notification>(
+                      onNotification: _moved,
+                      child: SingleChildScrollView(
+                        controller: _scroll,
+                        padding: const EdgeInsets.all(AppSpace.m),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: card != null
+                              ? _cardRows(card)
+                              : [
+                                  if (view != null)
+                                    if (notWholeWords(view) case final words?)
+                                      Text(
+                                        words,
+                                        style: AppType.body(
+                                          color: AppPalette.textSecondary,
+                                        ),
+                                      ),
+                                  Semantics(
+                                    // A question is told as it is read off the screen, wherever it shows. This is told here alone.
+                                    liveRegion: view == null,
+                                    child: Text(
+                                      view?.asked ?? 'Needs you',
+                                      style: AppType.body(
+                                        color: AppPalette.textPrimary,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: AppSpace.s),
+                                  if (view != null &&
+                                      view.tappable &&
+                                      view.whole &&
+                                      !widget.readOnly)
+                                    for (final row in view.rows)
+                                      _answerButton(
+                                        '${row.number}. ${row.label}',
+                                        widget.onAnswer == null
+                                            ? null
+                                            : () => widget.onAnswer!(
+                                                view,
+                                                row.number,
+                                              ),
+                                      )
+                                  else
+                                    _inTerminal,
+                                ],
                         ),
                       ),
-                      const SizedBox(height: AppSpace.s),
-                      if (view != null &&
-                          view.tappable &&
-                          view.whole &&
-                          !widget.readOnly)
-                        for (final row in view.rows)
-                          Padding(
-                            padding: const EdgeInsets.only(top: AppSpace.xs),
-                            child: Builder(
-                              builder: (answer) => OutlinedButton(
-                                style: OutlinedButton.styleFrom(
-                                  alignment: Alignment.centerLeft,
-                                  foregroundColor: AppPalette.textPrimary,
-                                  side: BorderSide(color: AppPalette.divider),
-                                ),
-                                onPressed: widget.onAnswer == null
-                                    ? null
-                                    : () => _press(answer, view, row.number),
-                                child: Text('${row.number}. ${row.label}'),
-                              ),
-                            ),
-                          )
-                      else
-                        TextButton(
-                          onPressed: widget.onAnswerInTerminal == null
-                              ? null
-                              : () {
-                                  widget.onPressed?.call();
-                                  widget.onAnswerInTerminal!();
-                                },
-                          child: const Text('Answer in terminal'),
-                        ),
-                    ],
-                  ),
+                    ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: ValueListenableBuilder(
+                        valueListenable: _cut,
+                        builder: (context, cut, _) =>
+                            cut ? _More(onTap: _goOn) : const SizedBox.shrink(),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: ValueListenableBuilder(
-                  valueListenable: _cut,
-                  builder: (context, cut, _) =>
-                      cut ? _More(onTap: _goOn) : const SizedBox.shrink(),
+            ),
+            // The computer's card: the way to the terminal stays in sight under a long command.
+            if (card != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpace.xs,
+                  0,
+                  AppSpace.xs,
+                  AppSpace.xs,
+                ),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: _inTerminal,
                 ),
               ),
-            ],
-          ),
+          ],
         ),
       ),
     );

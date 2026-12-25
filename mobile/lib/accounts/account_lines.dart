@@ -501,7 +501,8 @@ String resetTime(DateTime at, DateTime now, {required bool h24}) {
   return '${_months[local.month - 1]} ${local.day} $time';
 }
 
-String unreachableLine(String computer) => "$computer isn't reachable.";
+/// [computer] doesn't answer, in the Desktop's words for it (desktop/lib/state/machine_reach.dart, #6188).
+String computerOfflineLine(String computer) => '$computer is offline.';
 
 /// Why [computer] did not switch the agent.
 String switchError(Object? error, String computer) =>
@@ -604,7 +605,7 @@ String _inUse(String name, int count) => switch (count) {
 String updateLine(String computer) => 'Update Harness on $computer.';
 
 String? _computerError(Object? error, String computer) => switch (error) {
-  'UNREACHABLE' => unreachableLine(computer),
+  'UNREACHABLE' => computerOfflineLine(computer),
   'UNSUPPORTED' => updateLine(computer),
   _ => null,
 };

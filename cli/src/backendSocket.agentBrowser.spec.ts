@@ -8,7 +8,7 @@ import type { Asker, RemoteClient } from './core/api.js'
 import type { BrowserStreams } from './core/browserStreams.js'
 import { encodeTerminalLocal, TerminalBinaryKind, type TerminalBinaryClear } from './lib/terminalBinary.js'
 import * as logModule from './lib/log.js'
-import { dispatchDown, gatewayOf, relaySocket } from './testing/relaySocket.js'
+import { announce, dispatchDown, gatewayOf, relaySocket } from './testing/relaySocket.js'
 
 type Frame = { type: string; payload: Record<string, unknown> }
 const SETTLED = { timeout: 10_000 }
@@ -69,17 +69,21 @@ describe('the agent browser through the socket', () => {
     expect(counted).toHaveBeenCalledWith('agent_browser_enabled')
   })
 
-  it('asks as the socket knows the connection: a window here, the owner\'s own other Desktop, a share guest', () => {
+  it('asks as the socket knows the connection: a window here, the owner\'s own other Desktop, a share guest', async () => {
     socket.registerLocalClient('local:w', { sendFrame: () => true, sendBinary: () => true })
     const remote = (socket as unknown as { remoteClients: Map<string, RemoteClient> }).remoteClients
     remote.set('desk-2', { role: 'web', label: 'Dee’s Mac', identity: 'i2', direct: false, accountOwner: true, machineId: 'machine-2' })
     remote.set('guest-1', { role: 'web', label: null, identity: 'i3', direct: false, accountOwner: false, guest: 'kim@acme.io' })
     remote.set('dial-1', { role: 'device', label: null, identity: 'i4', direct: false })
-    expect(socket.askerFor('local:w')).toEqual({ local: true, owner: true, connection: 'local:w' })
-    expect(socket.askerFor('desk-2')).toEqual({ local: false, owner: true, accountOwner: true, machine: { machineId: 'machine-2', label: 'Dee’s Mac' }, connection: 'desk-2' })
-    expect(socket.askerFor('guest-1')).toEqual({ local: false, owner: false, accountOwner: false, guest: 'kim@acme.io', connection: 'guest-1' })
-    expect(socket.askerFor('dial-1')).toEqual({ local: false, owner: false, accountOwner: false, connection: 'dial-1' })
-    expect(socket.askerFor('gone')).toEqual({ local: false, owner: false, accountOwner: false, connection: 'gone' })
+    const askers: unknown[] = []
+    socket.serviceRouter = (_type, _payload, asker) => { askers.push(asker); return true }
+    socket.handleLocalFrame('local:w', { type: 'guest_folders', payload: {} })
+    await vi.waitFor(() => expect(askers).toHaveLength(1))
+    for (const connId of ['desk-2', 'guest-1', 'dial-1']) await socket.fromGateway.frame(connId, { type: 'guest_folders', payload: {} }, 'relay', remote.get(connId)!.role)
+    expect(askers[0]).toEqual({ local: true, owner: true, connection: 'local:w' })
+    expect(askers[1]).toEqual({ local: false, owner: true, accountOwner: true, machine: { machineId: 'machine-2', label: 'Dee’s Mac' }, connection: 'desk-2' })
+    expect(askers[2]).toEqual({ local: false, owner: false, accountOwner: false, guest: 'kim@acme.io', connection: 'guest-1' })
+    expect(askers[3]).toEqual({ local: false, owner: false, accountOwner: false, connection: 'dial-1' })
   })
 })
 
@@ -109,11 +113,12 @@ describe('agent browser streams through the socket', () => {
     socket.registerLocalClient('local:w', { sendFrame: () => true, sendBinary: () => true })
     const routed = vi.fn(() => false)
     socket.serviceRouter = routed
+    announce(socket, 'mac-2', { role: 'web' })
     socket.handleLocalFrame('local:w', { type: 'agent_browser_open', payload: { requestId: 'r1', agentId: 'a1' } })
     socket.handleLocalFrame('local:w', { type: 'agent_browser_ack', payload: { streamId: STREAM, bytes: 65536 } })
     await socket.fromGateway.frame('mac-2', { type: 'agent_browser_close', payload: { streamId: STREAM } }, 'relay', 'web')
     await vi.waitFor(() => expect(streams.ack).toHaveBeenCalledWith('local:w', { streamId: STREAM, bytes: 65536 }), SETTLED)
-    expect(streams.open).toHaveBeenCalledWith('local:w', { requestId: 'r1', agentId: 'a1' })
+    expect(streams.open).toHaveBeenCalledWith('local:w', { requestId: 'r1', agentId: 'a1' }, { local: true, owner: true, connection: 'local:w' })
     expect(streams.close).toHaveBeenCalledWith('mac-2', { streamId: STREAM })
     expect(routed).not.toHaveBeenCalled()
     expect(terminals.handleFrame).not.toHaveBeenCalled()

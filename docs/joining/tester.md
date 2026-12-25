@@ -39,6 +39,6 @@ works only with its own tab's leader (Only your tab), and the leader stands in f
 | Agent | Model and effort |
 |---|---|
 | Claude Code | Opus, effort `high` |
-| Codex | the newest GPT model the account offers, effort `high` |
+| Codex | the newest Sol model (`gpt-6.2-sol` now), effort `high` |
 
-Never a small or fast model (Sonnet, Haiku, mini models).
+Never any other model (Sonnet, Haiku, Astra, Terra, Luna, mini models).

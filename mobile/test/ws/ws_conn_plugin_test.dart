@@ -49,8 +49,10 @@ class _Wire implements TerminalTransportPlugin {
       calls.add('inbound:$type:${payload['sessionId']}');
 
   @override
-  Future<void> observeWsFrame(Map<String, dynamic> plain) async =>
-      calls.add('saw:${plain['type']}');
+  Future<void> observeWsFrame(Map<String, dynamic> plain, {int? sealed}) async {
+    calls.add('saw:${plain['type']}');
+    if (sealed != null) calls.add('sealed:${plain['type']}:$sealed');
+  }
 
   @override
   Future<void> observeWsBinary(Uint8List localFrame) async =>
@@ -196,6 +198,29 @@ void main() {
     expect(events.map((e) => e['type']), ['node_status']);
     // And it sees every other frame, after the app has.
     expect(wire.calls.last, 'saw:node_status');
+  });
+
+  // #6187: a JSON answer the machine sealed to this session reaches the wire with its seal number,
+  // the line by which one already on the relay when its stream moved is told apart.
+  test('it sees a sealed answer\'s seal number, and none for the relay\'s own frames', () async {
+    final (_, link, wire) = await connected();
+    final sealed = link.machine!.target('terminal_capabilities_result', {
+      'streamId': streamId,
+    });
+    link.send(sealed);
+    link.send({
+      'type': 'node_status',
+      'payload': {'online': true},
+    });
+    expect(
+      await eventually(() => wire.calls.contains('saw:node_status')),
+      isTrue,
+    );
+    final n = ((sealed['payload'] as Map)['__e2e'] as Map)['n'];
+    expect(n, isA<int>());
+    expect(wire.calls.where((c) => c.startsWith('sealed:')), [
+      'sealed:terminal_capabilities_result:$n',
+    ]);
   });
 
   test('it sees terminal bytes before the app does', () async {
