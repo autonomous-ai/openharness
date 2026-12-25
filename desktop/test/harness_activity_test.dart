@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/shared/theme/app_icons.dart';
+import 'package:harness/shared/theme/workspace_bar_style.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/harness_activity.dart';
 import 'package:harness/state/pending_question.dart';
@@ -396,12 +397,14 @@ void main() {
     );
     final pane = find.text('Pane');
     final tab = find.text('Work');
-    final rects = [
-      glyphs.first,
-      glyphs.last,
-      pane,
-      tab,
-    ].map(tester.getRect).toList();
+    final targets = [glyphs.first, glyphs.last, pane, tab];
+    final rects = targets.map(tester.getRect).toList();
+    for (final glyph in [glyphs.first, glyphs.last]) {
+      expect(
+        tester.getSize(glyph),
+        workspaceBarCellSizeOf(tester.element(glyph)),
+      );
+    }
     final painted = tester.renderObjectList(glyphs).toSet();
     final neighbors = {tester.renderObject(pane), tester.renderObject(tab)};
     var glyphPaints = 0;
@@ -414,11 +417,11 @@ void main() {
     try {
       for (var i = 0; i < 10; i++) {
         await tester.pump(activityFrameInterval);
+        expect(targets.map(tester.getRect), rects);
       }
     } finally {
       debugOnProfilePaint = previous;
     }
-    expect([glyphs.first, glyphs.last, pane, tab].map(tester.getRect), rects);
     expect(glyphPaints, 20);
     expect(neighborPaints, 0);
   });

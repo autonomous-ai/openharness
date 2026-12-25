@@ -57,6 +57,44 @@ void main() {
       expect(notifications, 1);
     });
 
+    test('creation compares the full snapshot by value', () async {
+      final changes = [
+        {'startedBy': 'agent'},
+        {
+          'launchArgs': ['--chrome'],
+        },
+        {'selectedModel': 'runtime-v1:a0:codex:gpt-6@high'},
+        {'selectedModel': 'runtime-v1:a0:codex:GPT-6@high'},
+        {
+          'location': 'cloud',
+          'cloud': {'messages': 1},
+        },
+        {
+          'location': 'cloud',
+          'cloud': {'messages': 2},
+        },
+        {
+          'location': 'cloud',
+          'cloud': {
+            'messages': 2,
+            'links': [
+              {'label': 'Review', 'url': 'https://example.invalid/review'},
+            ],
+          },
+        },
+      ];
+      for (final change in changes) {
+        final snapshot = {..._snapshot, ...change};
+        notifications = 0;
+        await created(snapshot);
+        expect(notifications, 1, reason: change.keys.join(', '));
+        final roster = machine.agents;
+        await created(snapshot);
+        expect(notifications, 1);
+        expect(machine.agents, same(roster));
+      }
+    });
+
     test('an already listed child can still open beside its parent', () async {
       final child = {
         ..._snapshot,
