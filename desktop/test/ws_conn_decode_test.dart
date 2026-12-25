@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/ws/relay_codec.dart';
 import 'package:harness/ws/ws_conn.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'support/loopback_websocket.dart';
 
@@ -50,6 +51,42 @@ class _ClosedSeal implements RelayCodec {
     opened++;
     return null;
   }
+}
+
+/// A socket whose messages the test hands over itself, so it knows their buffers.
+class _HandedSocket implements WebSocketChannel, WebSocketSink {
+  final messages = StreamController<dynamic>();
+
+  @override
+  Future<void> get ready async {}
+  @override
+  Stream<dynamic> get stream => messages.stream;
+  @override
+  WebSocketSink get sink => this;
+  @override
+  int? get closeCode => null;
+  @override
+  String? get closeReason => null;
+
+  @override
+  void add(dynamic data) {
+    final frame = jsonDecode(data as String) as Map<String, dynamic>;
+    if (frame['type'] != 'machine_select') return;
+    messages.add(
+      jsonEncode({
+        'type': 'connected',
+        'payload': {'machineId': 'm'},
+      }),
+    );
+  }
+
+  @override
+  Future<void> close([int? closeCode, String? closeReason]) async {
+    if (!messages.isClosed) unawaited(messages.close());
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {
@@ -132,6 +169,38 @@ void main() {
       expect(decoded, hasLength(1));
     },
   );
+
+  test('a binary message is handed on as it came, not copied', () async {
+    final handed = _HandedSocket(), connected = Completer<void>();
+    final got = <Uint8List>[];
+    final local = WsConn(
+      wsBaseUrl: 'ws://127.0.0.1:1',
+      autonomousEnv: 'prod',
+      machineId: 'm',
+      accessTokenProvider: (_, _) async => 'test-token',
+      onAuthFailure: (_) {},
+      onStatus: (status) {
+        if (status == ConnectionStatus.connected && !connected.isCompleted) {
+          connected.complete();
+        }
+      },
+      onEvent: (_) {},
+      openSocket: (_, _) => handed,
+    )..onBinaryFrame = (frame) async => got.add(frame);
+    addTearDown(local.close);
+    unawaited(local.connect());
+    await connected.future;
+
+    final message = Uint8List.fromList([1, 2, 3]);
+    handed.messages
+      ..add(message)
+      // A transport that hands over a plain list still works.
+      ..add(<int>[4, 5]);
+    await until(() => got.length == 2);
+
+    expect(got.first, same(message));
+    expect(got.last, [4, 5]);
+  });
 
   test('a small frame after a large one still arrives second', () async {
     hold = Completer<void>();

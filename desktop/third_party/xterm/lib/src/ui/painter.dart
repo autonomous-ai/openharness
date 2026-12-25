@@ -1,13 +1,12 @@
 import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/painting.dart';
-import 'package:quiver/collection.dart';
 
 import 'package:xterm/src/ui/block_glyphs.dart';
 import 'package:xterm/src/ui/box_glyphs.dart';
 import 'package:xterm/src/ui/line_picture_cache.dart';
 import 'package:xterm/src/ui/palette_builder.dart';
-import 'package:xterm/src/ui/paragraph_cache.dart';
+import 'package:xterm/src/ui/terminal_text_cache.dart';
 import 'package:xterm/xterm.dart';
 
 /// Returns the glyph text used to paint one terminal code point.
@@ -236,9 +235,11 @@ class TerminalPainter {
     required TerminalTheme theme,
     required TerminalStyle textStyle,
     required TextScaler textScaler,
+    TerminalTextCache? textCache,
   })  : _textStyle = textStyle,
         _theme = theme,
-        _textScaler = textScaler;
+        _textScaler = textScaler,
+        _textCache = textCache ?? TerminalTextCache.shared;
 
   /// A lookup table from terminal colors to Flutter colors.
   late var _colorPalette = PaletteBuilder(_theme).build();
@@ -246,14 +247,18 @@ class TerminalPainter {
   /// Size of each character in the terminal.
   late var _cellSize = _measureCharSize();
 
-  /// The cached for cells in the terminal. Should be cleared when the same
-  /// cell no longer produces the same visual output. For example, when
-  /// [_textStyle] is changed, or when the system font changes.
-  final _paragraphCache = ParagraphCache(10240);
+  /// Laid-out text, shared by every terminal. What a text looks like is all in
+  /// its key, so only a change of the fonts themselves clears it.
+  final TerminalTextCache _textCache;
 
-  /// Recorded lines, reused while they are unchanged. Cleared with
-  /// [_paragraphCache] and whenever anything else that shapes a drawing
-  /// changes.
+  /// The key this terminal asks for all of its text with, one after another.
+  late var _textKey = _newTextKey();
+
+  TerminalTextKey _newTextKey() =>
+      TerminalTextKey(TerminalTextFace(_textStyle, _textScaler));
+
+  /// Recorded lines, reused while they are unchanged. Cleared whenever anything
+  /// that shapes a drawing changes.
   final _lineCache = LinePictureCache();
 
   TerminalStyle get textStyle => _textStyle;
@@ -261,12 +266,8 @@ class TerminalPainter {
   set textStyle(TerminalStyle value) {
     if (value == _textStyle) return;
     _textStyle = value;
-    _cellSize = _measureCharSize();
-    _fittedSymbolFontSize = null;
-    _paragraphCache.clear();
-    _lineCache.clear();
-    _runParagraphs.clear();
-    _runAligned.clear();
+    _textKey = _newTextKey();
+    _resetMeasurements();
   }
 
   TextScaler get textScaler => _textScaler;
@@ -274,12 +275,8 @@ class TerminalPainter {
   set textScaler(TextScaler value) {
     if (value == _textScaler) return;
     _textScaler = value;
-    _cellSize = _measureCharSize();
-    _fittedSymbolFontSize = null;
-    _paragraphCache.clear();
-    _lineCache.clear();
-    _runParagraphs.clear();
-    _runAligned.clear();
+    _textKey = _newTextKey();
+    _resetMeasurements();
   }
 
   TerminalTheme get theme => _theme;
@@ -288,10 +285,8 @@ class TerminalPainter {
     if (value == _theme) return;
     _theme = value;
     _colorPalette = PaletteBuilder(value).build();
-    _paragraphCache.clear();
+    _textColorFlags = -1;
     _lineCache.clear();
-    _runParagraphs.clear();
-    _runAligned.clear();
   }
 
   /// Device pixels per logical pixel, used to snap block-glyph edges so that
@@ -307,12 +302,16 @@ class TerminalPainter {
   set devicePixelRatio(double value) {
     if (value == _devicePixelRatio) return;
     _devicePixelRatio = value;
+    _resetMeasurements();
+  }
+
+  /// Measures the cell again and drops what followed from the old one.
+  void _resetMeasurements() {
     _cellSize = _measureCharSize();
     _fittedSymbolFontSize = null;
-    _paragraphCache.clear();
-    _lineCache.clear();
-    _runParagraphs.clear();
+    _fittedSeparatorFontSize = null;
     _runAligned.clear();
+    _lineCache.clear();
   }
 
   Size _measureCharSize() {
@@ -343,12 +342,8 @@ class TerminalPainter {
   /// When the set of font available to the system changes, call this method to
   /// clear cached state related to font rendering.
   void clearFontCache() {
-    _cellSize = _measureCharSize();
-    _fittedSymbolFontSize = null;
-    _paragraphCache.clear();
-    _lineCache.clear();
-    _runParagraphs.clear();
-    _runAligned.clear();
+    _textCache.clear();
+    _resetMeasurements();
   }
 
   /// Paints the cursor based on the current cursor type.
@@ -430,14 +425,87 @@ class TerminalPainter {
     var picture = _lineCache.lookup(line, phase);
     if (picture == null) {
       final recorder = PictureRecorder();
-      paintLine(Canvas(recorder), phase, line);
+      final texts = _recordedTexts = <TerminalText>[];
+      try {
+        paintLine(Canvas(recorder), phase, line);
+      } catch (_) {
+        for (final text in texts) {
+          text.release();
+        }
+        rethrow;
+      } finally {
+        _recordedTexts = null;
+      }
       picture = recorder.endRecording();
-      _lineCache.store(line, picture, phase);
+      _lineCache.store(line, picture, phase, texts);
     }
     canvas.save();
     canvas.translate(offset.dx - phase.dx, offset.dy - phase.dy);
     canvas.drawPicture(picture);
     canvas.restore();
+  }
+
+  /// The texts the line being recorded was drawn with, held for its drawing;
+  /// null while a line is drawn straight to a canvas.
+  List<TerminalText>? _recordedTexts;
+
+  /// The text laid out for [key], held, or null when it must be laid out and
+  /// passed to [_add]. [_letGo] it once it is drawn.
+  TerminalText? _hold(TerminalTextKey key) {
+    final text = _textCache.hold(key);
+    if (text != null) _recordedTexts?.add(text);
+    return text;
+  }
+
+  TerminalText _add(TerminalTextKey key, Paragraph paragraph) {
+    final text = _textCache.add(key, paragraph);
+    _recordedTexts?.add(text);
+    return text;
+  }
+
+  /// Lets go of [text], unless the line being recorded keeps it.
+  void _letGo(TerminalText text) {
+    if (_recordedTexts == null) text.release();
+  }
+
+  Paragraph _layOut(String text, TextStyle style) {
+    final builder = ParagraphBuilder(style.getParagraphStyle())
+      ..pushStyle(style.getTextStyle(textScaler: _textScaler))
+      ..addText(text);
+    return builder.build()
+      ..layout(const ParagraphConstraints(width: double.infinity));
+  }
+
+  /// The [CellFlags] a layout depends on: the others are in the colour.
+  static const _layoutFlags =
+      CellFlags.bold | CellFlags.italic | CellFlags.underline;
+
+  /// The colour of a text, as [_resolveTextColor] last found it, and what it
+  /// found it for. The flags are -1 when that no longer holds.
+  late Color _textColor;
+  int _textArgb = 0;
+  int _textColorForeground = 0;
+  int _textColorBackground = 0;
+  int _textColorFlags = -1;
+
+  /// Finds the colour of [cellData]'s text, which mostly is that of the cell
+  /// before it.
+  void _resolveTextColor(CellData cellData) {
+    final flags = cellData.flags;
+    if (flags == _textColorFlags &&
+        cellData.foreground == _textColorForeground &&
+        cellData.background == _textColorBackground) {
+      return;
+    }
+    final color = flags & CellFlags.inverse == 0
+        ? resolveForegroundColor(cellData.foreground)
+        : resolveBackgroundColor(cellData.background);
+    _textColor =
+        flags & CellFlags.faint == 0 ? color : color.withValues(alpha: 0.5);
+    _textArgb = _textColor.toARGB32();
+    _textColorForeground = cellData.foreground;
+    _textColorBackground = cellData.background;
+    _textColorFlags = flags;
   }
 
   /// The part of [offset] that is not a whole number of device pixels.
@@ -524,9 +592,6 @@ class TerminalPainter {
   /// How many ASCII runs have been painted as one paragraph — a count for
   /// tests to see where runs were cut. Debug builds only.
   int debugAsciiRunsPainted = 0;
-
-  /// Laid-out runs of plain ASCII, keyed by their colours, flags and text.
-  final _runParagraphs = LruMap<String, Paragraph>(maximumSize: 2048);
 
   /// Whether each weight/slant (bold | italic << 1) sets every printable ASCII
   /// character exactly one cell wide, so a run of them lands on the grid.
@@ -630,29 +695,28 @@ class TerminalPainter {
       return true;
     }());
 
-    final text = String.fromCharCodes(codes);
-    final key = '${cellData.foreground}|${cellData.background}|$flags|'
-        '${_textScaler.hashCode}|$text';
-    var paragraph = _runParagraphs[key];
-    if (paragraph == null) {
-      var color = flags & CellFlags.inverse == 0
-          ? resolveForegroundColor(cellData.foreground)
-          : resolveBackgroundColor(cellData.background);
-      if (flags & CellFlags.faint != 0) color = color.withOpacity(0.5);
-      final style = _runTextStyle(
-        color,
-        bold: flags & CellFlags.bold != 0,
-        italic: flags & CellFlags.italic != 0,
-        underline: underline,
-      );
-      final builder = ParagraphBuilder(style.getParagraphStyle())
-        ..pushStyle(style.getTextStyle(textScaler: _textScaler))
-        ..addText(text);
-      paragraph = builder.build()
-        ..layout(const ParagraphConstraints(width: double.infinity));
-      _runParagraphs[key] = paragraph;
+    final string = String.fromCharCodes(codes);
+    _resolveTextColor(cellData);
+    final key = _textKey
+      ..set(_textStyle.fontSize, _textArgb, flags & _layoutFlags, string);
+    final text = _hold(key) ??
+        _add(
+          key,
+          _layOut(
+            string,
+            _runTextStyle(
+              _textColor,
+              bold: flags & CellFlags.bold != 0,
+              italic: flags & CellFlags.italic != 0,
+              underline: underline,
+            ),
+          ),
+        );
+    try {
+      canvas.drawParagraph(text.paragraph, offset);
+    } finally {
+      _letGo(text);
     }
-    canvas.drawParagraph(paragraph, offset);
   }
 
   final _lineCellData = CellData.empty();
@@ -696,7 +760,8 @@ class TerminalPainter {
       return;
     }
 
-    if (_symbolFace(charCode)) {
+    final symbol = _symbolFace(charCode);
+    if (symbol) {
       final outline = powerlineSeparatorPath(
         charCode,
         offset & _cellSize,
@@ -708,68 +773,24 @@ class TerminalPainter {
       }
     }
 
-    final cacheKey = cellData.getHash() ^ _textScaler.hashCode;
-    var paragraph = _paragraphCache.getLayoutFromCache(cacheKey);
-
-    if (paragraph == null) {
-      final cellFlags = cellData.flags;
-
-      var color = cellFlags & CellFlags.inverse == 0
-          ? resolveForegroundColor(cellData.foreground)
-          : resolveBackgroundColor(cellData.background);
-
-      if (cellData.flags & CellFlags.faint != 0) {
-        color = color.withOpacity(0.5);
-      }
-
-      var style = _textStyle.toTextStyle(
-        color: color,
-        bold: cellFlags & CellFlags.bold != 0,
-        italic: cellFlags & CellFlags.italic != 0,
-        underline: cellFlags & CellFlags.underline != 0,
-      );
-      if (_symbolFace(charCode)) {
-        // Read first for every icon: it drops paragraphs laid out before the
-        // face resolved.
-        final iconFontSize = _symbolFontSize;
-        final separator = powerlineSeparatorInk(charCode) != null;
-        style = style.copyWith(
-          fontFamily: _textStyle.symbolFontFamily,
-          // A separator is laid out one em tall, the em the cell's height,
-          // and stretched across the cell when painted.
-          fontSize: separator ? _separatorFontSize : iconFontSize,
-          height: separator ? 1.0 : null,
-          // Drawn at the text's place by [_paintIconUnderline]: the icon's own
-          // would follow its fitted size.
-          decoration: TextDecoration.none,
-          // A missing icon stays on the text face rather than a blank.
-          fontFamilyFallback: [
-            _textStyle.fontFamily,
-            ..._textStyle.fontFamilyFallback,
-          ],
-        );
-      }
-
-      // Flutter does not draw an underline below a space which is not between
-      // other regular characters. As only single characters are drawn, this
-      // will never produce an underline below a space in the terminal. As a
-      // workaround the regular space CodePoint 0x20 is replaced with
-      // the CodePoint 0xA0. This is a non breaking space and a underline can be
-      // drawn below it.
-      var char = terminalGlyphText(charCode);
-      if (cellFlags & CellFlags.underline != 0 && charCode == 0x20) {
-        char = String.fromCharCode(0xA0);
-      }
-
-      paragraph = _paragraphCache.performAndCacheLayout(
-        char,
-        style,
-        _textScaler,
-        cacheKey,
-      );
+    final text = _cellText(charCode, cellData, symbol);
+    try {
+      _paintCellText(
+          canvas, offset, cellData, charCode, symbol, text.paragraph);
+    } finally {
+      _letGo(text);
     }
+  }
 
-    if (_symbolFace(charCode)) {
+  void _paintCellText(
+    Canvas canvas,
+    Offset offset,
+    CellData cellData,
+    int charCode,
+    bool symbol,
+    Paragraph paragraph,
+  ) {
+    if (symbol) {
       final span = cellData.content >> CellContent.widthShift == 2 ? 2 : 1;
       final cell = Rect.fromLTWH(
         offset.dx,
@@ -811,6 +832,58 @@ class TerminalPainter {
       return;
     }
     canvas.drawParagraph(paragraph, offset);
+  }
+
+  /// The layout of the single character [charCode] of [cellData], an icon when
+  /// [symbol], held until [_letGo].
+  TerminalText _cellText(int charCode, CellData cellData, bool symbol) {
+    final separator = symbol && powerlineSeparatorInk(charCode) != null;
+    var flags = cellData.flags & _layoutFlags;
+    var fontSize = _textStyle.fontSize;
+    if (symbol) {
+      // Drawn at the text's place by [_paintIconUnderline]: the icon's own
+      // would follow its fitted size.
+      flags &= ~CellFlags.underline;
+      // Read first for every icon: it drops text laid out before the face
+      // resolved.
+      fontSize = _symbolFontSize;
+      // A separator is laid out one em tall, the em the cell's height, and
+      // stretched across the cell when painted.
+      if (separator) fontSize = _separatorFontSize;
+    } else if (flags & CellFlags.underline != 0 && charCode == 0x20) {
+      // Flutter does not draw an underline below a space which is not between
+      // other regular characters. As only single characters are drawn, this
+      // will never produce an underline below a space in the terminal. As a
+      // workaround the regular space CodePoint 0x20 is replaced with
+      // the CodePoint 0xA0. This is a non breaking space and a underline can be
+      // drawn below it.
+      charCode = 0xA0;
+    }
+
+    _resolveTextColor(cellData);
+    final key = _textKey..set(fontSize, _textArgb, flags, charCode);
+    final text = _hold(key);
+    if (text != null) return text;
+
+    var style = _textStyle.toTextStyle(
+      color: _textColor,
+      bold: flags & CellFlags.bold != 0,
+      italic: flags & CellFlags.italic != 0,
+      underline: flags & CellFlags.underline != 0,
+    );
+    if (symbol) {
+      style = style.copyWith(
+        fontFamily: _textStyle.symbolFontFamily,
+        fontSize: fontSize,
+        height: separator ? 1.0 : null,
+        // A missing icon stays on the text face rather than a blank.
+        fontFamilyFallback: [
+          _textStyle.fontFamily,
+          ..._textStyle.fontFamilyFallback,
+        ],
+      );
+    }
+    return _add(key, _layOut(terminalGlyphText(charCode), style));
   }
 
   /// Fills a filled Powerline separator's [outline] (see
@@ -864,9 +937,10 @@ class TerminalPainter {
 
   /// The font size whose em, scaled, is the cell's height.
   double get _separatorFontSize =>
-      _textStyle.fontSize *
-      _cellSize.height /
-      _textScaler.scale(_textStyle.fontSize);
+      _fittedSeparatorFontSize ??= _textStyle.fontSize *
+          _cellSize.height /
+          _textScaler.scale(_textStyle.fontSize);
+  double? _fittedSeparatorFontSize;
 
   /// The icon face, at a size that fits one cell. Null until the bundled face
   /// has actually resolved: a probe taken before it loads measures the text
@@ -882,9 +956,9 @@ class TerminalPainter {
     final fitted = _measureSymbolFontSize();
     if (_symbolProbeAdvance >= _textScaler.scale(_textStyle.fontSize) * 0.9) {
       _fittedSymbolFontSize = fitted;
-      // Paragraphs laid out before the face resolved stay under a key that
-      // does not include the font. Drop them, or the oversized glyph is reused.
-      _paragraphCache.clear();
+      // Text laid out before the face resolved stays under a key that does not
+      // tell, or in a recorded line. Drop it, or the wrong glyph is reused.
+      _textCache.iconFaceResolved(_textStyle.symbolFontFamily!);
       _lineCache.clear();
     }
     return fitted;
