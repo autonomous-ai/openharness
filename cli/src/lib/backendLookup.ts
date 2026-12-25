@@ -47,6 +47,8 @@ export function keepBackendAddress(backendUrl: string): () => void {
   let use: { until?: number } | null = null
   /** Until when [known] is left alone, by the clock no one sets. */
   let leftAloneUntil = 0
+  /** When a connection by [known] last worked, by the same clock. */
+  let workedAt = -Infinity
   /** When it was last said that [known] is used. */
   let saidAt = -Infinity
   /** [known] and the lookup's failure, while it is handed over: the socket that asked says `lookup` in that same call. */
@@ -101,10 +103,12 @@ export function keepBackendAddress(backendUrl: string): () => void {
 
   /** A connection by [addresses], in place of the lookup that failed with [error]. */
   const follow = (socket: TLSSocket, { addresses, error }: { addresses: LookupAddress[]; error: Error }): void => {
+    const began = performance.now()
     const limit = AbortSignal.timeout(WORKS_WITHIN_MS)
     const late = (): void => {
       if (socket.destroyed) return
-      leftAloneUntil = performance.now() + LEFT_ALONE_MS
+      // Not once another has worked since: the line is back, and this one was lost while it was away.
+      if (workedAt < began) leftAloneUntil = performance.now() + LEFT_ALONE_MS
       socket.destroy(error)
     }
     const failed = (): void => {
@@ -116,6 +120,7 @@ export function keepBackendAddress(backendUrl: string): () => void {
     socket.once('secureConnect', () => {
       limit.removeEventListener('abort', late)
       ;(socket as EventEmitter).off(errorMonitor, failed)
+      workedAt = performance.now()
       if (addresses === known && use) use.until ??= Date.now() + USED_FOR_MS
     })
   }
