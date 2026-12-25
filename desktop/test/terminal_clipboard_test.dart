@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/clipboard/clipboard_unread.dart';
+import 'package:harness/clipboard/native_clipboard.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/shortcuts/app_shortcuts.dart' show kTerminalOwnedKeys;
 import 'package:harness/terminal/terminal_binary.dart';
@@ -51,6 +53,7 @@ Future<void> mount(
 }) async {
   await tester.pumpWidget(
     MaterialApp(
+      scaffoldMessengerKey: appMessengerKey,
       home: Scaffold(
         body: TerminalPanel(
           notifier: app,
@@ -786,6 +789,36 @@ void main() {
       await key(tester, LogicalKeyboardKey.keyV, cmd: true);
       await tester.pump(const Duration(milliseconds: 20));
       expect(utf8.decode(frames.single.bytes), clipboard);
+      await tester.pumpWidget(const SizedBox());
+      session.dispose();
+      app.dispose();
+    },
+  );
+
+  onPlatform(
+    TargetPlatform.macOS,
+    'a held paste of a clipboard given up on says so once and sends nothing',
+    (tester) async {
+      final app = createApp();
+      app.stateOf('m')!.terminalPasteRawAvailable = true;
+      final frames = <TerminalBinaryFrame>[];
+      final session = liveSession('a0', frames);
+      readClipboard = () async =>
+          throw PlatformException(code: NativeClipboard.timedOut);
+      await mount(tester, app, session);
+      for (var repeat = 0; repeat < 3; repeat++) {
+        await key(tester, LogicalKeyboardKey.keyV, cmd: true);
+        await tester.pump();
+      }
+      expect(reads, 3);
+      final message = find.text(
+        'Could not read the clipboard. Try Paste again.',
+      );
+      expect(message, findsOneWidget);
+      ScaffoldMessenger.of(tester.element(message)).hideCurrentSnackBar();
+      await tester.pumpAndSettle();
+      expect(message, findsNothing);
+      expect(frames, isEmpty);
       await tester.pumpWidget(const SizedBox());
       session.dispose();
       app.dispose();
