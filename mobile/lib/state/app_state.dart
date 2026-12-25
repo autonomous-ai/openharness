@@ -342,8 +342,8 @@ class _AgentChange {
   bool launchFailed = false;
 }
 
-/// What one line to a machine told of who works there, from the moment it came up, or the machine
-/// went off. A list writes to the one it was asked on, so an old line's says nothing of the next.
+/// What one line to a machine told of who works there, from the moment it came up or was lost, or the
+/// machine went off. A list writes to the one it was asked on, so an old line's says nothing of the next.
 class _LineWork {
   _LineWork([Iterable<String> marked = const []]) : before = {...marked};
 
@@ -486,6 +486,10 @@ class MachineState {
   // opening a terminal stream against an unavailable node.
   String? pendingOfflineAgentId;
   final Set<String> processingAgentIds = {};
+
+  /// Whether [agentId] is marked at work by a line that is gone, and nothing told of it since.
+  bool worksFromBefore(String agentId) =>
+      processingAgentIds.contains(agentId) && _work.before.contains(agentId);
 
   /// When this app last SAW each agent's conversation move — a turn starting,
   /// beating or ending on this socket — by agentId.
@@ -3283,7 +3287,13 @@ class AppNotifier extends ChangeNotifier {
       // Pushes sent while this socket is down reach nobody: the list is no longer current.
       machine.agentsListedAt = null;
       _stopAgentSyncTimer(machineId);
-      _clearMachineActivity(machine);
+      // Said here too: a refused select sets the status with no word to the chats.
+      chatConversations.outOfHearing(machineId);
+      // The marks of who works stand as they stood, each until its clock runs out, for the next line's
+      // first list to confirm or end ([_readWork]). What an agent asks goes: the next line tells it again.
+      machine._work = _LineWork(machine.processingAgentIds);
+      machine.pendingProcessingSessions.clear();
+      machine.blockedAgents.clear();
       // Same reasoning as above, mirrored: capture pendingOfflineAgentId from the currently-open
       // terminal (if any) so the connected branch above can reattach it, for every machine — this
       // used to be local-only, which is why a remote machine's terminal never came back on its own
