@@ -68,6 +68,15 @@ describe('deviceErrorText', () => {
     expect(deviceErrorText(message)).toBe(message)
   })
 
+  it.each([
+    ['with the space before it', 'Denied. \n (trace ID: ab12) Again', 'Denied. Again'],
+    ['right after a word, in any case', 'Denied(TRACE ID:ab12).', 'Denied.'],
+    ['once', 'Denied (trace ID: ab) (trace ID: cd)', 'Denied (trace ID: cd)'],
+    ['only when it is whole', 'Denied (trace ID: xyz) (trace ID: ) (trace ID: ab', 'Denied (trace ID: xyz) (trace ID: ) (trace ID: ab'],
+  ])('drops a trace id %s', (_name, message, text) => {
+    expect(deviceErrorText(message)).toBe(text)
+  })
+
   /** The call runs on the test's own thread, where only vm can hold it to a limit. The limit is generous: a case asks
    *  for an answer, not how fast this computer is. */
   const textInTime = (message: string): string =>
@@ -77,5 +86,10 @@ describe('deviceErrorText', () => {
     const space = ' \n'.repeat(5_000)
     expect(textInTime(`Failed${space}again`)).toBe('Failed again')
     expect(textInTime(`Failed${space}visit${space}https://a.co${space}again`)).toBe('Failed again')
+  }, 30_000)
+
+  it('answers for a long text with a trace id', () => {
+    const space = ' \n'.repeat(100_000)
+    expect(textInTime(`Denied${space}again${space}(trace ID:${space}ab12)`)).toBe('Denied again')
   }, 30_000)
 })
