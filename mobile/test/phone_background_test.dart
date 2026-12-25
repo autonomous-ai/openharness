@@ -652,27 +652,19 @@ void main() {
       await tester.runAsync(() => rig.app.syncAgentsForTest('m'));
       await openFind(tester, rig);
       expect(ends('work-m', 'failed · 4m'), findsOneWidget);
-      await close(tester, rig);
 
       rig.conn('m').answers['agents_list'] = (_) => listed();
       await tester.runAsync(() => rig.app.syncAgentsForTest('m'));
       await openFind(tester, rig);
       expect(ends('work-m', 'failed · 4m'), findsNothing);
-      await close(tester, rig);
 
       // Asked, then the turn fails live before the answer: the answer is older.
-      final answer = Completer<void>();
       rig.conn('m').answers['agents_list'] = (_) async {
-        await answer.future;
-        return listed();
-      };
-      await tester.runAsync(() async {
-        final reading = rig.app.syncAgentsForTest('m');
         await push(rig, 'm', 'turn_started', {'agentId': 'a'});
         await push(rig, 'm', 'turn_ended', {'agentId': 'a', 'error': true});
-        answer.complete();
-        await reading;
-      });
+        return listed();
+      };
+      await tester.runAsync(() => rig.app.syncAgentsForTest('m'));
       await openFind(tester, rig);
       expect(ends('work-m', 'failed · 4m'), findsOneWidget);
       await close(tester, rig);

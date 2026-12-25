@@ -503,6 +503,9 @@ class MachineState {
   /// Agents whose last turn ended in an error, until their next turn: the Desktop's `failedTurnAgents`.
   final Set<String> failedTurnAgents = {};
 
+  /// Live turn starts and ends read: a list asked before one is older than it on whose last turn failed (#6170).
+  int _turnsRead = 0;
+
   /// When this app last SAW each agent's conversation move — a turn starting,
   /// beating or ending on this socket — by agentId.
   ///
@@ -3968,6 +3971,26 @@ class AppNotifier extends ChangeNotifier {
   /// Per machine, a [_syncAgentsIfChanged] still waiting on its answer.
   final Set<String> _agentSyncInFlight = {};
 
+  /// The computer's word on each listed agent's last turn (`lastTurn`, #6170): failed while it says so, until the
+  /// next turn, so a phone that was away reads what one that was there read. A list asked before a live turn start or
+  /// end ([turnsRead]) is older than it, and says nothing. Whether it changed anything.
+  bool _lastTurnsListed(
+    MachineState machine,
+    List<dynamic> rows,
+    int turnsRead,
+  ) {
+    if (machine._turnsRead != turnsRead) return false;
+    var changed = false;
+    for (final row in rows) {
+      if (row is! Map || row['id'] is! String) continue;
+      final id = row['id'] as String;
+      changed |= row['lastTurn'] == 'failed'
+          ? machine.failedTurnAgents.add(id)
+          : machine.failedTurnAgents.remove(id);
+    }
+    return changed;
+  }
+
   Future<void> _syncAgentsOnce(MachineState machine) async {
     if (machine.connectionStatus != ConnectionStatus.connected) return;
     if (machine.agentsLoadInFlight != null) {
@@ -3979,6 +4002,7 @@ class AppNotifier extends ChangeNotifier {
     final tickAsked = kTypingTrace ? (Stopwatch()..start()) : null;
     if (kTypingTrace) typingEvent('list tick ${_shortId(machineId)}: ask');
     final work = machine._work;
+    final turnsRead = machine._turnsRead;
     try {
       final response = await connection.request(
         'agents_list',
@@ -3999,6 +4023,7 @@ class AppNotifier extends ChangeNotifier {
       }
       final handling = kTypingTrace ? (Stopwatch()..start()) : null;
       final rawAgents = response['agents'] as List<dynamic>? ?? const [];
+      if (_lastTurnsListed(machine, rawAgents, turnsRead)) notifyListeners();
       final agents = rawAgents
           .map((item) => Agent.fromJson(item as Map<String, dynamic>))
           .toList();
@@ -6156,6 +6181,7 @@ class AppNotifier extends ChangeNotifier {
       if (!_machineWorkCurrent(machine, revision)) return;
       listAskedAt = syncClock();
       work = machine._work;
+      final turnsRead = machine._turnsRead;
       final asked = kTypingTrace ? (Stopwatch()..start()) : null;
       if (kTypingTrace) {
         typingEvent('list load ${_shortId(machine.machine.machineId)}: ask');
@@ -6170,6 +6196,7 @@ class AppNotifier extends ChangeNotifier {
       );
       if (!_machineWorkCurrent(machine, revision)) return;
       final rawAgents = response['agents'] as List<dynamic>? ?? [];
+      _lastTurnsListed(machine, rawAgents, turnsRead);
       final agents = StartupTrace.timeSync(
         'agents.parse ${_shortId(machine.machine.machineId)} '
         '(${rawAgents.length} agent(s))',
@@ -13211,6 +13238,7 @@ class AppNotifier extends ChangeNotifier {
             if (event['replay'] == true) {
               sentMessages.lineHeard(machineId, agentId, asked, replay: true);
             } else {
+              machine._turnsRead++;
               machine.failedTurnAgents.remove(agentId);
               sentMessages.turnStarted(machineId, agentId, asked);
               agentNotices.turnStarted((
@@ -13253,11 +13281,11 @@ class AppNotifier extends ChangeNotifier {
           machine._work.turnOver(agentId);
           // As the computer's own count has it (cli/src/lib/harnessMonitor.ts): a helper's end and a replayed one say
           // nothing of this turn, and a turn the person stopped did not fail.
+          // A failed end is the computer's flag, never words (#6170), aborted too where no recap follows it; a stopped one
+          // carries none.
           if (event['subagent'] != true && event['replay'] != true) {
-            final failed =
-                (event['error'] ?? payload['error']) != null &&
-                payload['aborted'] != true;
-            if (failed) {
+            machine._turnsRead++;
+            if (payload['error'] == true) {
               machine.failedTurnAgents.add(agentId);
             } else {
               machine.failedTurnAgents.remove(agentId);
