@@ -2,6 +2,7 @@ import 'dart:ui';
 import 'dart:typed_data';
 
 import 'package:xterm/src/core/buffer/line.dart';
+import 'package:xterm/src/ui/terminal_text_cache.dart';
 
 /// Recorded drawings of buffer lines, reused while their final cells match.
 ///
@@ -45,14 +46,20 @@ class LinePictureCache {
   }
 
   /// Holds [picture] as the drawing of [line] at its current version, recorded
-  /// at [phase], replacing (and disposing) any older one.
-  void store(BufferLine line, Picture picture, [Offset phase = Offset.zero]) {
+  /// at [phase], replacing (and disposing) any older one. The cache takes over
+  /// the holds on [texts], what it was drawn with, and releases them with it.
+  void store(
+    BufferLine line,
+    Picture picture, [
+    Offset phase = Offset.zero,
+    List<TerminalText> texts = const [],
+  ]) {
     final old = _entries[line];
-    if (old != null && !identical(old.picture, picture)) old.picture.dispose();
     if (old == null) {
-      _entries[line] = _LinePicture(picture, line, phase, _frame);
+      _entries[line] = _LinePicture(picture, texts, line, phase, _frame);
     } else {
-      old.update(picture, line, phase, _frame);
+      old.dispose();
+      old.update(picture, texts, line, phase, _frame);
     }
   }
 
@@ -61,7 +68,7 @@ class LinePictureCache {
   void endFrame() {
     _entries.removeWhere((_, entry) {
       if (entry.frame == _frame) return false;
-      entry.picture.dispose();
+      entry.dispose();
       return true;
     });
   }
@@ -70,27 +77,41 @@ class LinePictureCache {
   /// (theme, font, text scale or pixel ratio changed), or nothing is drawn.
   void clear() {
     for (final entry in _entries.values) {
-      entry.picture.dispose();
+      entry.dispose();
     }
     _entries.clear();
   }
 }
 
 class _LinePicture {
-  _LinePicture(this.picture, BufferLine line, this.phase, this.frame)
+  _LinePicture(
+      this.picture, this.texts, BufferLine line, this.phase, this.frame)
       : version = line.paintVersion,
         length = line.length,
         cells = Uint32List.fromList(line.data);
 
   Picture picture;
+
+  /// The texts [picture] was drawn with, held so that a line recorded again
+  /// finds them laid out.
+  List<TerminalText> texts;
   int version;
   Offset phase;
   int length;
   Uint32List cells;
   int frame;
 
-  void update(Picture picture, BufferLine line, Offset phase, int frame) {
+  void dispose() {
+    picture.dispose();
+    for (final text in texts) {
+      text.release();
+    }
+  }
+
+  void update(Picture picture, List<TerminalText> texts, BufferLine line,
+      Offset phase, int frame) {
     this.picture = picture;
+    this.texts = texts;
     version = line.paintVersion;
     this.phase = phase;
     this.frame = frame;
