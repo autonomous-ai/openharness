@@ -312,7 +312,7 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note`, `message-line` and
+`keys-not-sent`, `agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note`, `message-line` and
 `models-accounts`.
 Words are left out of the comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
@@ -572,6 +572,68 @@ this computer included. The rest of the app is used while it clones.
   too while the machine is offline or has not answered one. No Retry or Choose folder
   there: a start on the phone is its New page. The row becomes the agent's row
   once the agent is made.
+
+## Offline tile
+
+A tile whose computer can't be reached says why, from the one fact the app
+has for it (`machineReach`, `lib/state/machine_reach.dart`, #6188). Every
+sentence about it lives in that file: the tile, its large card, the retained
+screen's notice, New Harness, the viewer page and the accounts lines read it
+there. The first cause that holds wins, and while this computer
+is the cause nothing is said about the others.
+
+- **This computer's own Harness isn't running** (its daemon is down): `Harness
+  is not running on this computer.` The large card is headed `Harness is
+  offline`, with the `harness start` row, `Checking…` and Retry now. The other
+  computers' tiles say the same: the cause is here.
+- **This computer's own link is down** (its daemon's `/api/status` says no
+  link, for 5 s): the other computers' tiles read `This computer is offline.
+  Reconnecting…`. The large card is headed `This computer is offline`, then
+  the agent's name, and a spinner with `Reconnecting…`: no command, no Retry,
+  no other computer's name. This computer's own tiles go on as they are; its agents work without a
+  link. No other computer is asked about while it lasts.
+- **Another computer doesn't answer**: `<computer> is offline.` The large card
+  is headed `<computer> is offline`, then the agent's name, `It may be asleep,
+  have no internet, or not be running Harness. This tile comes back by
+  itself.`, `To start Harness there:` in the same quiet text over the
+  `harness start` row, and a spinner with `Checking…` beside
+  Retry now. `Checking…` names no interval: it asks at 5, 10, 20 and then every
+  30 s, the first at the hold's end when there is one. A card whose tab knows no name for its agent has no line under its
+  heading. Retry now asks at once, also during a wait, and the waits go on from
+  it; a second press while it asks starts nothing.
+- **The hold.** A drop of another computer's socket, of this computer's own
+  link, and one agent list that times out each get 5 s
+  (`AppNotifier.reachHold`, the first retry) before any tile changes: a drop
+  back by then changes nothing, not even the activity mark. When a socket's
+  hold ends this computer's own link is read once from its daemon first, so a
+  drop here never reads as another computer being off; then the account's
+  machine list, one read for every computer whose hold ends with it. Listed
+  online, its socket is woken and the tile waits 5 s more for it, saying
+  nothing; listed offline, or not back by then, it says `<computer> is
+  offline.` A hold still running when this computer's link comes back starts
+  over from then. When this computer's link is back, the tiles it left
+  unreached go on reading `This computer is offline. Reconnecting…` until their
+  socket connects, and say `<computer> is offline.` only if it has not 5 s
+  later; a link down again by then reads `This computer is offline` again at
+  once.
+- **Its name.** An empty tile is titled with its agent's name as this computer
+  last knew it, kept in this computer's layout file only (never in the desk),
+  and the computer's name only without one. Another account's harness shows
+  no more than it did. A tile with its last screen keeps it, under `Offline`
+  and the same sentence with `Retained output is read only.`
+- The tile comes back by itself, with no click, and the keyboard stays where
+  it was.
+- **Keys in the gap** (#6196). Nothing typed or pasted into a terminal while it
+  can't take input is kept or sent later: a question may have opened meanwhile,
+  and a held Enter would answer it. The first key says so once, in the header's
+  status place: `Not sent` in the danger color, its tooltip `Keys typed while
+  the link was down were not sent.`; pressed, it reconnects. It goes at the
+  next key that is sent. A click or a focus change is not a key and says
+  nothing. Keys typed before the drop but not yet sent count the same. Each
+  such gap writes one `terminal` log line with its length, no content. A composer message
+  the link took as it was sent stays in the field, `Not sent` at its right end
+  in the same color, and is never sent by itself; an edit makes it a new
+  message and takes the mark away. Gallery `keys-not-sent`.
 
 ## Phone
 

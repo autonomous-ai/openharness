@@ -841,7 +841,7 @@ void main() {
       for (final (error, line) in const [
         ('TOO_MANY', 'Claude Code has 32 accounts already.'),
         ('UNSUPPORTED', 'Update Harness on m.'),
-        ('UNREACHABLE', "m isn't reachable."),
+        ('UNREACHABLE', 'm is offline.'),
       ]) {
         final added = f.controller.add('m', AccountEngine.claude);
         await f.answer('m', {'error': error}, type: 'accounts_add');
@@ -860,7 +860,7 @@ void main() {
         f.away.add('m');
         expect(await f.controller.add('m', AccountEngine.claude), (
           id: null,
-          error: "m isn't reachable.",
+          error: 'm is offline.',
         ));
         expect(f.asked.where((each) => each.type == 'accounts_add'), isEmpty);
         expect(f.reads('m'), 1);

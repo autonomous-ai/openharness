@@ -184,6 +184,12 @@ class TerminalPane {
 
   /// First-arrival suggestion, local to this view and never part of the shared layout.
   String? firstTask;
+
+  /// Its agent's name as this computer last knew it, so a tile whose computer has told this run
+  /// nothing is still titled with it (`paneName`). Kept in this computer's layout file only
+  /// ([PaneLayoutEntry.agentName]), never in the desk; gone with the tile, or once its computer
+  /// lists the agent no more. Never for another account's harness ([sharedHarness]).
+  String? lastAgentName;
 }
 
 /// A tile as it survives a restart: intent only, never the session.
@@ -193,6 +199,7 @@ class PaneLayoutEntry {
     required this.agentId,
     this.composerVisible = false,
     this.pinnedSlot,
+    this.agentName,
   });
 
   final String machineId;
@@ -200,12 +207,19 @@ class PaneLayoutEntry {
   final bool composerVisible;
   final int? pinnedSlot;
 
+  /// [TerminalPane.lastAgentName]: this computer's file only.
+  final String? agentName;
+
+  /// Longer than any name a tile shows; a longer one in the file is not read.
+  static const agentNameMaxLength = 256;
+
   Map<String, dynamic> toJson() => {
     'machineId': machineId,
     'agentId': agentId,
     'composerVisible': composerVisible,
     // Absent for the tiles nobody pinned, which is nearly all of them.
     'pinnedSlot': ?pinnedSlot,
+    'agentName': ?agentName,
   };
 
   static PaneLayoutEntry? fromJson(Object? raw) {
@@ -227,6 +241,12 @@ class PaneLayoutEntry {
       // is worse than forgetting it.
       pinnedSlot: switch (raw['pinnedSlot']) {
         final int slot when slot >= 0 => slot,
+        _ => null,
+      },
+      agentName: switch (raw['agentName']) {
+        final String name
+            when name.trim().isNotEmpty && name.length <= agentNameMaxLength =>
+          name,
         _ => null,
       },
     );

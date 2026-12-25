@@ -117,6 +117,10 @@ class _TerminalComposerState extends State<TerminalComposer> {
   /// the next message into the middle of the one being sent.
   bool _sending = false;
 
+  /// The message the link took as it was sent (#6196): it stays in the field, marked Not sent, until it is edited.
+  /// Never sent again by itself: a message is a whole instruction, and one sent later could land on another question.
+  String? _notSent;
+
   Future<void> _submit() async {
     if (_sending || !widget.inputEnabled || !widget.session.acceptsInput) {
       return;
@@ -130,8 +134,10 @@ class _TerminalComposerState extends State<TerminalComposer> {
     _sending = true;
     try {
       if (!await session.sendComposerText(text)) {
+        if (mounted) setState(() => _notSent = text);
         return;
       }
+      if (mounted && _notSent != null) setState(() => _notSent = null);
       // A box that keeps its messages gave the text up as it went. The pane may have turned to another agent meanwhile,
       // whose text this is not.
       if (mounted &&
@@ -381,6 +387,22 @@ class _TerminalComposerState extends State<TerminalComposer> {
                       ),
                     ),
                   ),
+                ),
+                ListenableBuilder(
+                  listenable: _controller,
+                  builder: (context, _) =>
+                      _notSent == null || _controller.text != _notSent
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          padding: const EdgeInsets.only(right: 14),
+                          child: Text(
+                            'Not sent',
+                            key: const ValueKey('terminal-composer-not-sent'),
+                            style: grid.AppType.caption(
+                              color: AppColors.danger,
+                            ),
+                          ),
+                        ),
                 ),
               ],
             ),
