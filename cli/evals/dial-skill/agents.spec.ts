@@ -62,6 +62,7 @@ function staged(env: NodeJS.ProcessEnv = {}): Staged {
     held: false,
     deny: [],
     reads: [],
+    skillName: 'dial',
   }
 }
 
@@ -174,11 +175,16 @@ describe('claudeArgs', () => {
       const argv = claudeArgs(AGENT_CONFIG, { ...staged(), condition }, 'Fix it.')
       return JSON.parse(argv[argv.indexOf('--settings') + 1])
     }
-    const own = settingsFor({ condition: 'clean', reads: [] })
+    const own = settingsFor({ condition: 'clean', reads: [], skillName: 'dial' })
 
     expect(settings('name-only')).toEqual({ ...own, skillOverrides: { dial: 'name-only' } })
     expect(settings('crowd')).toEqual(own)
     expect(settings('clean')).toEqual(own)
+  })
+
+  it('drops the description of the dial skill by the name its text gives', () => {
+    expect(settingsFor({ condition: 'name-only', reads: [], skillName: 'harness-ring' })).toMatchObject({ skillOverrides: { 'harness-ring': 'name-only' } })
+    expect(settingsFor({ condition: 'name-only', reads: [], skillName: 'harness-ring' })).not.toHaveProperty('skillOverrides.dial')
   })
 
   it('never skips permissions', () => {
@@ -600,7 +606,8 @@ console.log('shown')`)
 
 describe('codex', () => {
   it("pins Codex's model and effort", () => {
-    expect(AGENT_CONFIG).toMatchObject({ codexModel: 'gpt-6.2-sol', codexEffort: 'low' })
+    // Codex 0.180.0's own default model, and that model's own default effort.
+    expect(AGENT_CONFIG).toMatchObject({ codexModel: 'gpt-6.3-astra', codexEffort: 'low' })
   })
 
   it('runs no Codex here', async () => {

@@ -6,13 +6,15 @@
  * asks for it on this computer: at a terminal, or through the desktop app's Sign out button, which says so
  * with [SIGN_OUT_BUTTON_FLAG]. An app from before the flag is known by its process. Nothing automatic deletes
  * it (an expired token, a refused refresh, a revoke): those report the computer signed out and wait for a
- * sign-in. Every removal is written to harness.log with the command and the processes above it.
+ * sign-in. Every removal is written to harness.log with the command and the processes above it, each by its
+ * program ([programAndWord]).
  */
 import { execFileSync } from 'child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readlinkSync } from 'fs'
 import { dirname, join } from 'path'
 import { env } from '../config/env.js'
-import { redactArgv } from './agentCreateDiagnosis.js'
+import { accountHome } from './accountHome.js'
+import { blankHome } from './blankHome.js'
 import { redactSecretsInText } from './redactSecrets.js'
 import { clearAuthSession } from './authSession.js'
 import { SecretNotDeleted } from './deleteSecretFile.js'
@@ -22,7 +24,7 @@ import { encodedCommandArgs, modulesByPath, powershellPath, withPrelude } from '
 /** What the desktop app's Sign out button passes to `harness logout`: a person asked, in the app. */
 export const SIGN_OUT_BUTTON_FLAG = '--from-sign-out-button'
 
-/** A process, as harness.log names it. */
+/** A process and its whole command line, which [isDesktopApp] reads and harness.log never holds. */
 export interface Asker { pid: number; command: string }
 
 /** How a person asked: at a terminal, with the app's button, or through an app from before the flag. */
@@ -102,6 +104,41 @@ function readProcess(pid: number): { parent: number; command: string } | null {
   }
 }
 
+/** A command line's program: a name or a path, in quotes or not. `\\?\` and a drive with its slash may start it, and a
+ *  title may end in a `:` (`tmux: server`). Any other `:` or `?`, or a `=`, can be a value or a link. No control character,
+ *  no line break. */
+const PROGRAM = /^\s*("(?:\\\\\?\\)?(?:[A-Za-z]:(?=[\\/]))?[^":=?\p{Cc}\p{Zl}\p{Zp}]+"|(?:\\\\\?\\)?(?:[A-Za-z]:(?=[\\/]))?[^\s":=?\p{Cc}]+:?)(?=\s|$)/u
+/** A first word that is a name: a subcommand, a file, a short path. */
+const NAME = /^[\p{L}_.][\p{L}\p{M}\p{N}_.\\/-]{0,30}$/u
+/** A first word that is a path from the root, a drive, home or here, or the home itself. */
+const PATH = /^(?:~|(?:[A-Za-z]:|~|\.{1,2})?[\\/][\p{L}\p{M}\p{N}_.@+~\\/-]*)$/u
+/** A key or an id, in a path that is a first word or in a program that is no path: 32 such characters in a row. [NAME] is
+ *  shorter. */
+const KEY = /[\w+-]{32}/
+
+/**
+ * What harness.log says of a command line: its program, and its first word when that is a plain name or path and no
+ * option. That names who signed the computer out. The rest is left out, and in doubt these are too: the processes above
+ * are anybody's programs, and no list knows which of their words are private. `ps` gives no quotes, so of a program's
+ * path with spaces its first two words are said at most. The home is written `~` first: cut at a space in its name, a path
+ * would say the start of that name and no program.
+ */
+function programAndWord(commandLine: string): string {
+  const command = blankHome(commandLine, accountHome())
+  const found = PROGRAM.exec(command)
+  if (!found) return 'unknown'
+  const [start, program] = found
+  if (KEY.test(program) && !/[\\/]/.test(program)) return 'unknown'
+  const word = /^\s+("[^"]*"(?=\s|$)|\S+)/.exec(command.slice(start.length))?.[1] ?? ''
+  const bare = word.replace(/^"([^"]*)"$/, '$1')
+  // On Windows a word that starts with a slash is an option. One that starts with a dash is neither a name nor a path.
+  const option = process.platform === 'win32' && bare.startsWith('/')
+  const plain = NAME.test(bare) || (PATH.test(bare) && !KEY.test(bare) && !option)
+  const both = `${program} ${word}`
+  // A word the logs' redaction would blank is left out here, so the line stays the same each time it is kept.
+  return plain && redactSecretsInText(both) === both ? both : program
+}
+
 /** The line harness.log gets for one removal of the sign-in: why, how a person asked, and who ran it. [notDeleted] is the
  *  word a sign-in that could not be deleted was said with: then the line says it is still here. */
 export function removalLine(opts: {
@@ -113,7 +150,7 @@ export function removalLine(opts: {
   notDeleted?: string
 }): string {
   const [parent, ...above] = opts.ancestors
-  const named = (asker: Asker): string => `${asker.pid} (${asker.command || 'unknown'})`
+  const named = (asker: Asker): string => `${asker.pid} (${programAndWord(asker.command)})`
   return [
     `${stamp(opts.now ?? new Date())} [auth] ${opts.notDeleted ? `sign-in not removed (${opts.notDeleted})` : 'sign-in removed'}`,
     `reason=${opts.reason}`,
@@ -163,13 +200,23 @@ export function removeSignIn(reason: string, asked: SignOutAsked, chain: () => r
  *  signed the person out. Never trimmed but by this. */
 export const REMOVALS_FILE = 'sign-in-removals.log'
 const REMOVALS_KEPT = 20
-/** The most of one removal's line kept, in bytes: a process's command line can be any length. */
+/** The most of one removal's line kept, in bytes: a program's path can be any length. */
 const REMOVAL_LINE_MAX = 2_048
 
-/** A removal's line as the file keeps it: through the redaction of logs and of command lines, cut to [REMOVAL_LINE_MAX] bytes. */
+/** A removal's line as harness.log and the file keep it: through the redaction of logs, cut to [REMOVAL_LINE_MAX] bytes. */
 function keptLine(line: string): string {
-  const said = redactArgv(redactSecretsInText(line))
+  const said = redactSecretsInText(line)
   return Buffer.byteLength(said) > REMOVAL_LINE_MAX ? cutTo(said, REMOVAL_LINE_MAX) : said
+}
+
+/** How each removal's line starts. In the kept file a line that doesn't is the rest of a command line that had a line break. */
+const REMOVAL = /^\d{4}-\d\d-\d\d [\d:.]{12} \[auth\] sign-in (?:not )?removed /
+/** A command in a removal's line: from after its pid to the next process, or the end. */
+const COMMAND = /(?<=(?:pid|parent|above)=\d+ \()[^]*?(?=\)? · (?:(?:parent|above)=\d+ \(|parent=unknown$)|\)?$)/g
+
+/** A removal's line as it is written now: one from before #6214 held whole command lines. Any other line as it is. */
+export function shortRemoval(line: string): string {
+  return REMOVAL.test(line) ? line.replace(COMMAND, (command) => programAndWord(command)) : line
 }
 
 /** [line] cut on a whole character to at most [max] bytes, its ellipsis counted. */
@@ -190,10 +237,11 @@ function cutTo(line: string, max: number): string {
 function keepRemoval(line: string): void {
   const file = join(env.ADAPTER_DATA_DIR, REMOVALS_FILE)
   try {
-    const before = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : []
+    const before = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((old) => REMOVAL.test(old)) : []
     // Every line kept, those from before too: no secret a command line carried, and at most [REMOVAL_LINE_MAX] bytes (the third
-    // review of #4221: the file keeps command lines with no age limit).
-    const kept = [...before.slice(-(REMOVALS_KEPT - 1)), line].map(keptLine)
+    // review of #4221: the file has no age limit).
+    const earlier = before.slice(-(REMOVALS_KEPT - 1)).map(shortRemoval)
+    const kept = [...earlier, line].map(keptLine)
     atomicWriteFile(file, kept.join('\n') + '\n', 'cache')
   } catch { /* a record, not a gate, as harness.log's line is */ }
 }

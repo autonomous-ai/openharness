@@ -80,7 +80,16 @@ const expectWaiting = (capture: string, dialog: PersonDialog, hold: MessageHold)
 // Nothing of the box leaves the reader: its kind alone.
 describe('Claude Code\'s permission or question over a draft', () => {
   const DRAFT = ['permission-2.1.358-160x50', 'permission-2.1.358-100x30', 'permission-2.1.358-80x24', 'permission-2.1.358-40x24',
-    'question-2.1.358-160x50', 'question-2.1.358-80x24', 'question-2.1.358-40x24']
+    'question-2.1.358-160x50', 'question-2.1.358-80x24', 'question-2.1.358-40x24',
+    // A notice on the row between that sentence and the box, the sentence cut to one row on a narrow pane (#6218): read
+    // as no dialog, a message from an app was typed onto the draft and sent with it, the permission still waiting.
+    'permission-effort-2.1.358-80x24', 'permission-effort-2.1.358-50x24', 'permission-effort-2.1.358-40x24', 'permission-effort-2.1.358-30x24',
+    'question-effort-2.1.358-80x24', 'question-effort-2.1.358-40x24', 'permission-ultracode-2.1.358-80x24', 'permission-ultracode-2.1.358-40x24',
+    'permission-notice-2.1.358-80x24', 'permission-notice-2.1.358-40x24', 'permission-tall-2.1.358-80x24',
+    // Other dialogs: a notebook's cell, an edit whose foot is out of sight, a tool of a server, a question's tabs.
+    'permission-notebook-2.1.358-80x24', 'permission-edit-2.1.358-80x13', 'permission-mcp-2.1.358-80x24', 'question-tabs-2.1.358-80x24',
+    // The draft says the same words itself.
+    'typed-both-asked-2.1.358-80x24', 'typed-rows-asked-2.1.358-80x24']
   const draft = (name: string) => own(`draft-${name}.txt`)
 
   it.each(DRAFT)('reads draft-%s as the dialog over a draft, held, and no question', (name) => {
@@ -147,6 +156,122 @@ describe('Claude Code\'s permission or question over a draft', () => {
   it('reads a dialog over words with a dim end as over a draft', () => {
     const dim = rows.with(rule + 1, `${rows[rule + 1]}\u001b[0;2mand more\u001b[0m`)
     expectWaiting(dim.join('\n'), 'draft', 'draft_open')
+  })
+
+  it.each(['one-2.1.358-80x24', 'one-2.1.358-40x24', 'two-2.1.358-80x24', 'two-2.1.358-40x24'])('reads it over pictures alone: %s', (name) => {
+    expectWaiting(own(`pictures-permission-over-${name}.txt`), 'draft', 'draft_open')
+  })
+
+  // The row right over the box is Claude Code's for its notices: each level as `/effort` sets it, a hint, or nothing. What it
+  // says is never asked, so a level no one has seen yet hides no permission.
+  describe('whatever its notice row says', () => {
+    const noted = draft('permission-effort-2.1.358-80x24').split('\n')
+    const notice = noted.findIndex((row) => plain(row).trim() === '◐ medium · /effort')
+    const says = (words: string) => noted.with(notice, `\u001b[39m${' '.repeat(Math.max(2, 78 - words.length))}\u001b[38;5;248m${words}`).join('\n')
+    it.each(['○ low · /effort', '◐ medium · /effort', '● high · /effort', '◉ xhigh · /effort', '◈ max · /effort', '◈ max · ultracode · /effort',
+      '✶ some level of tomorrow · /effort', 'ctrl+y to paste deleted text', ''])('reads it over `%s`', (words) => {
+      expect(notice).toBeGreaterThan(0)
+      expectWaiting(says(words), 'draft', 'draft_open')
+    })
+
+    it.each([
+      ['two rows between it and the box', [...noted.slice(0, notice), noted[notice]!, ...noted.slice(notice)]],
+      ['the sentence cut before `message`', noted.with(notice - 1, '\u001b[39m  \u001b[38;5;248mSend or clear your …')],
+      ['another sentence, cut', noted.with(notice - 1, '\u001b[39m  \u001b[38;5;248mSend or clear your messages …')],
+      ['words behind the cut', noted.with(notice - 1, '\u001b[39m  \u001b[38;5;248mSend or clear your message … now')],
+    ])('reads no dialog over a draft: %s', (_what, changed) => {
+      expect(screen.inspect(changed.join('\n')).dialog).not.toBe('draft')
+    })
+  })
+
+  // Claude Code draws its dialog's rules from the pane's edge, and sets every row of a reply in by two columns, its `●` alone
+  // at the edge: a reply that writes the whole dialog, coloured or not, is none. Real screens, the draft in the box.
+  describe('a reply that says it all', () => {
+    const REPLIES = ['plain-2.1.358-80x24', 'spans-2.1.358-80x24', 'fence-2.1.358-80x24', 'end-2.1.358-80x24', 'end-2.1.358-40x24']
+    const reply = (name: string) => draft(`reply-${name}`).split('\n')
+    it.each(REPLIES)('is no dialog: %s', (name) => {
+      expect(screen.inspect(reply(name).join('\n'))).toMatchObject({ dialog: null, messageHold: null })
+    })
+
+    // Its last row right over the box, where Claude Code keeps `✻ Baked for 1s` between: the nearest a reply could come. In
+    // code spans it has the sentence, its colour and the one row, all but the edge.
+    it.each(REPLIES.flatMap((name) => [[name, 'a notice'], [name, 'its own effort line'], [name, 'nothing']]))('is none right over the box either: %s, %s on the row', (name, between) => {
+      const drawn = reply(name)
+      const from = drawn.findIndex((row) => plain(row).includes('Send or clear your message'))
+      const box = drawn.findLastIndex((row, index) => /^─{3,}\s*$/.test(plain(row)) && plain(drawn[index + 1] ?? '').startsWith('❯'))
+      const last = plain(drawn[from + 1]!).includes('ctrl+s') ? from + 1 : from
+      const own = drawn.slice(last + 1).find((row) => plain(row).includes('/effort'))!
+      const row = { 'a notice': drawn[box - 1]!, 'its own effort line': own, nothing: '' }[between]!
+      expect(from).toBeGreaterThan(0)
+      expect(box).toBeGreaterThan(last)
+      expect(screen.inspect([...drawn.slice(0, last + 1), row, ...drawn.slice(box)].join('\n'))).toMatchObject({ dialog: null, messageHold: null })
+    })
+  })
+
+  // An older one frames the cell (2.1.209; 2.1.358 rules it off), its frame the nearest at the edge. Its real rows over a real
+  // sentence, notice row and box.
+  describe('a dialog that ends in a frame', () => {
+    const noted = draft('permission-effort-2.1.358-80x24').split('\n')
+    const foot = noted.findIndex((row) => plain(row).includes('Send or clear your message'))
+    const shown = own('permission-notebook-2.1.209-100x40.txt').split('\n')
+    const middle = shown.findIndex((row) => /^│ {2}2 \+print\(2\)/.test(plain(row))), bottom = shown.findIndex((row) => /^╰─+╯\s*$/.test(plain(row)))
+    const last = shown.findIndex((row) => /^ +3\. No/.test(plain(row)))
+    const over = (rows: string[], notice = noted[foot + 1]!) => [...rows, noted[foot]!, notice, ...noted.slice(foot + 2)].join('\n')
+    it.each<[string, string[]]>([
+      ['whole', shown.slice(0, last + 1)],
+      ['its frame\'s bottom row the first in sight', shown.slice(bottom, last + 1)],
+      ['cut at its foot, the frame open', [...shown.slice(0, middle + 1), ' ↓ 7 more lines']],
+      ['only the middle of the frame in sight', [shown[middle]!, ' ↓ 7 more lines']],
+    ])('reads it over a draft: %s', (_what, rows) => {
+      expect(foot).toBeGreaterThan(0)
+      expect(middle).toBeGreaterThan(0)
+      expect(bottom).toBeGreaterThan(middle)
+      expect(last).toBeGreaterThan(bottom)
+      expectWaiting(over(rows), 'draft', 'draft_open')
+      expectWaiting(over(rows, ''), 'draft', 'draft_open')
+    })
+
+    // As a reply sets its rows in, or a start-up notice (`▎`) stands at the edge.
+    it.each<[string, string[]]>([
+      ['a frame in by two columns', shown.slice(bottom, last + 1).map((row) => `  ${row}`)],
+      ['a frame\'s row left open', ['│ made-up words']],
+      ['a start-up notice', ['▎ made-up words']],
+    ])('reads no dialog under %s', (_what, rows) => {
+      expect(screen.inspect(over(rows)).dialog).not.toBe('draft')
+    })
+  })
+
+  // Its top out of sight, it is known by its mark or by the rule under its command: with neither, nothing says it is a dialog.
+  it('reads a dialog taller than the pane by its mark, or by a rule of its own', () => {
+    const tall = draft('permission-tall-2.1.358-80x24').split('\n')
+    const mark = tall.findIndex((row) => plain(row).trim() === '↑ 35 more lines'), dashed = tall.findLastIndex((row) => /^╌{6,}/.test(plain(row)))
+    expect(dashed).toBeGreaterThan(0)
+    expect(mark).toBeGreaterThan(dashed)
+    const read = (rows: string[]) => screen.inspect(rows.join('\n')).dialog
+    expect(read(tall.slice(dashed + 1))).toBe('draft')
+    expect(read(tall.toSpliced(mark, 1))).toBe('draft')
+    expect(read(tall.toSpliced(mark, 1).slice(dashed + 1))).not.toBe('draft')
+    // As a reply could write it, in by two columns.
+    expect(read(tall.with(mark, ` ${tall[mark]}`).slice(dashed + 1))).not.toBe('draft')
+  })
+
+  // Made from the capture. An MCP server's form says more in that sentence: it is no dialog of this kind but its turn's (#6216),
+  // whatever its notice row says and wherever a narrow pane cuts it, until the cut leaves the two one.
+  it('reads an MCP server\'s form over a draft as its turn\'s, by the same rows', () => {
+    const form = own('draft-mcp-form-2.1.358-80x24.txt').split('\n'), foot = form.findIndex((row) => plain(row).includes('Send or clear your message'))
+    const says = (words: string, notice = form[foot + 1]!) => screen.inspect(form.with(foot, `\u001b[39m  \u001b[38;5;248m${words}`).with(foot + 1, notice).join('\n'))
+    const whole = `${WORDS.trim()} · esc to decline`, effort = `\u001b[39m${' '.repeat(60)}\u001b[38;5;248m◐ medium · /effort`
+    expect(foot).toBeGreaterThan(0)
+    for (const read of [says(whole), says(whole, effort), says(`${whole.slice(0, -4)}…`, effort)]) expect(read).toMatchObject({ dialog: null, turn: { drawn: true } })
+    expect(says(`${WORDS.trim().slice(0, -3)}…`, effort).dialog).toBe('draft')
+    // With no rule at the pane's edge over it, as a reply sets its rows in, it is neither.
+    const reply = form.map((row, index) => index < foot && /^─{6,}/.test(plain(row)) ? '● made-up words' : row).join('\n')
+    expect(screen.inspect(reply)).toMatchObject({ dialog: null })
+    expect(screen.inspect(reply).turn?.drawn).not.toBe(true)
+  })
+
+  it.each(['typed-both-2.1.358-80x24', 'typed-rows-2.1.358-80x24'])('reads the same words typed into an idle box as a draft: %s', (name) => {
+    expect(screen.inspect(draft(name))).toMatchObject({ dialog: null, messageHold: null, pane: { draft: true } })
   })
 
   // A draft taller than the box, capped (`─── ↑ N more ───`, no `❯` row): a real capped box under the real footer.

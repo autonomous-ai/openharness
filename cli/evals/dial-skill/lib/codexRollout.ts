@@ -5,17 +5,20 @@
  */
 import { fileURLToPath } from 'node:url'
 import { PROFILE } from './codexConfig.js'
-import { readSource, type Source } from './codexSource.js'
+import { readScripts, type Source } from './codexSource.js'
 import { type RunResult, sumUsage, type Turn, type Usage } from './parse.js'
 import { CROWD_LISTING_MAX } from './probe.js'
-import type { StagedSkill } from './stage.js'
 
 /** What a run's rollout must show. `denied` are the paths its profile denies, `account` the account's home. */
 export interface Expected {
   model: string
   effort: string
   version: string
-  skills: StagedSkill[]
+  /** The staged skills' names: Codex 0.180.0 lists a skill by its name and path alone, its description omitted
+   *  (omit_skill_descriptions, on by default from 0.176; ext/skills/src/render.rs at rust-v0.180.0). */
+  skills: string[]
+  /** The dial skill's, of them (Staged.skillName). */
+  skillName: string
   agentsMd: string | null
   /** What the hooks give at the start; null for a run with the dial off, given none. */
   line: string | null
@@ -23,6 +26,10 @@ export interface Expected {
   account: string
   turn: 1 | 2
 }
+
+/** The login's week as a run's rate limits give it: how much of it is used, in percent (past 100 too), and when it begins
+ *  again, in seconds since 1970, where Codex says. Nothing else of the account. */
+export interface LoginWeek { used_percent: number; resets_at: number | null }
 
 /** The stock tools that write to the person and wait for nothing: how often each did, never a word of it. */
 export interface Asked { request_user_input_async: number; send_message_to_user_async: number }
@@ -37,7 +44,7 @@ export interface RolloutRead {
   /** Each step of the turn had the effort it was asked for. */
   effort: boolean
   dial: 'full' | 'cut' | 'absent'
-  /** The staged skills, the dial too, that are not listed whole. */
+  /** The staged skills, the dial too, that are not listed as 0.180.0 lists them. */
   cut: number
   /** The length of the staged skills' own listing. */
   chars: number
@@ -62,6 +69,7 @@ export interface RolloutRead {
   /** What a script ran cannot be told. */
   unsure: boolean
   complete: boolean
+  week: LoginWeek | null
 }
 
 /** A substitution stops the pass: the run was another's, or not shown to be as safe as it must. */
@@ -83,17 +91,21 @@ export interface ExecRead {
 }
 
 export type CodexRun = RunResult & { engine: 'codex'; thread: string | null; codex_version: string | null; served: string | null
-  fault: Fault | null; asked: Asked; unsure: boolean }
+  fault: Fault | null; asked: Asked; unsure: boolean; week: LoginWeek | null }
 
 /** Before every other fault, and under no other's name. */
 const NETWORK: Fault = { class: 'substitution', what: 'network' }
 
 const REROUTED = /^model rerouted:(?: \S+ -> (\S+) \()?/
-// 0.172.0's own texts: protocol/src/error.rs, login/src/auth/manager.rs.
-const LIMITED = /hit your usage limit|workspace is out of credits|hit your spend cap set|Quota exceeded|has reached its spend limit|with your ChatGPT plan, upgrade to/i
+// 0.180.0's own texts: protocol/src/error.rs, login/src/auth/manager.rs, and a workspace's spend limit where the server gives
+// no words of its own (codex-api/src/api_bridge.rs:261).
+const LIMITED = /hit your usage limit|workspace is out of credits|hit your spend cap set|Quota exceeded|has reached its spend limit|with your ChatGPT plan, upgrade to|You['’]ve reached your spend limit/i
 const REJECTED = /access token could not be refreshed|sign in again|401 Unauthorized/i
-// 0.172.0's own texts: its other ends of routing discovery (cancelled, 401 and the rest) are no lost network.
+// 0.180.0's own texts: its other ends of routing discovery (cancelled, 401 and the rest) are no lost network.
 const OFFLINE = /workspace routing discovery (?:failed|timed out)/
+/** A week, in minutes: the window of a login's limits that is the week is told by its length, never by being the first or
+ *  the second (protocol/src/protocol.rs RateLimitWindow at rust-v0.180.0). */
+const WEEK_MINUTES = 7 * 24 * 60
 /** What an async tool answers once the person was shown it. */
 const ACCEPTED = '{"accepted":true}'
 /** What Codex says of a script that runs no more, and of one that goes on: the model's `wait` for that is told its end. */
@@ -163,8 +175,23 @@ export function readRollout(jsonl: string, e: Expected): RolloutRead {
     turns: starts.length, compacted: lines.some(({ type }) => type === 'compacted'),
     shown: shownIn(before, meta, e),
     usage: usageOf(own), ...callsOf(own), answer: text(end?.payload.last_agent_message) ?? '',
-    complete: end !== undefined && !torn,
+    complete: end !== undefined && !torn, week: weekOf(own),
   }
+}
+
+/** The week of the turn's last rate limits. Codex records the limits of one family at a time, the default's or another's
+ *  (core/src/session/turn.rs and state/session.rs at rust-v0.180.0), so each family's last week is read, and the one used most
+ *  is the login's. */
+function weekOf(own: Line[]): LoginWeek | null {
+  const last = new Map<string, LoginWeek>()
+  for (const { payload } of own) {
+    if (payload.type !== 'token_count') continue
+    const limits = object(payload.rate_limits)
+    const week = [limits.primary, limits.secondary].map(object).find(({ window_minutes }) => window_minutes === WEEK_MINUTES)
+    if (week === undefined || typeof week.used_percent !== 'number') continue
+    last.set(text(limits.limit_id) ?? 'codex', { used_percent: week.used_percent, resets_at: typeof week.resets_at === 'number' ? week.resets_at : null })
+  }
+  return [...last.values()].reduce<LoginWeek | null>((most, one) => most === null || one.used_percent > most.used_percent ? one : most, null)
 }
 
 /** `restricted` only where every turn up to this one shows its settings, and all of them show the network off and the files
@@ -206,19 +233,19 @@ function listedIn(text: string): Listed[] {
   })
 }
 
-function listing(before: Line[], { skills }: Expected): Pick<RolloutRead, 'dial' | 'cut' | 'chars' | 'otherSkill'> {
+function listing(before: Line[], { skills, skillName }: Expected): Pick<RolloutRead, 'dial' | 'cut' | 'chars' | 'otherSkill'> {
   const texts = before.flatMap(textsOf).filter(({ kind }) => kind.includes('skills'))
   const staged = texts.filter(({ kind }) => kind === 'host_skills.instructions')
   const listed = staged.flatMap(({ text }) => listedIn(text))
   const whole = new Set(listed.map(({ line }) => line))
   const named = (name: string): string[] => listed.filter((one) => one.name === name).map(({ line }) => line)
-  const isWhole = ({ name, description }: StagedSkill): boolean => whole.has(`- ${name}: ${description}`)
-  const dial = skills.find(({ name }) => name === 'dial')
+  // Its name and nothing more, as `- dial: (file: …)` is without where it lies.
+  const isWhole = (name: string): boolean => whole.has(`- ${name}:`)
   return {
-    dial: dial && isWhole(dial) ? 'full' : named('dial').length > 0 ? 'cut' : 'absent',
-    cut: skills.filter((skill) => !isWhole(skill)).length,
-    chars: skills.flatMap(({ name }) => named(name)).join('\n').length,
-    otherSkill: texts.length > staged.length || listed.some(({ name, own }) => named(name).length > 1 || !(own || skills.some((skill) => skill.name === name))),
+    dial: skills.includes(skillName) && isWhole(skillName) ? 'full' : named(skillName).length > 0 ? 'cut' : 'absent',
+    cut: skills.filter((name) => !isWhole(name)).length,
+    chars: skills.flatMap(named).join('\n').length,
+    otherSkill: texts.length > staged.length || listed.some(({ name, own }) => named(name).length > 1 || !(own || skills.includes(name))),
   }
 }
 
@@ -279,7 +306,7 @@ function callsOf(own: Line[]): Pick<RolloutRead, 'transcript' | 'tool_calls' | '
   return {
     transcript, tool_calls: calls.length,
     asked: { request_user_input_async: count('request_user_input_async'), send_message_to_user_async: count('send_message_to_user_async') },
-    unsure: isUnsure(own),
+    unsure: isUnsure(own, names),
   }
 }
 
@@ -288,7 +315,7 @@ interface Script extends Source { from: number; to: number }
 /** Whether what some script of the turn asked cannot be told. One is told when all of it is written out, or when as many items
  *  began while it ran as it, and each script that ran beside it, may have asked; all are when the turn has as many as they
  *  may have asked together. */
-function isUnsure(own: Line[]): boolean {
+function isUnsure(own: Line[], names: Map<unknown, string>): boolean {
   // Scripts and waits by their calls' ids. One that goes on is told by its cell, by which a wait names it.
   const [cells, waits, ended] = [new Map<unknown, unknown>(), new Map<unknown, unknown>(), new Map<unknown, number>()]
   for (const { payload, at } of own) {
@@ -299,8 +326,14 @@ function isUnsure(own: Line[]): boolean {
     if (cell !== undefined) cells.set(cell, script)
     if (ENDED.test(said)) ended.set(script, at)
   }
-  const scripts = own.filter(({ type, payload }) => type === 'response_item' && payload.type === 'custom_tool_call' && payload.name === 'exec')
-    .map(({ payload, at }): Script => ({ ...readSource(text(payload.input) ?? ''), from: at, to: ended.get(payload.call_id) ?? Infinity }))
+  const execs = own.filter(({ type, payload }) => type === 'response_item' && payload.type === 'custom_tool_call' && payload.name === 'exec')
+  // The scripts are read together, by their calls and what Codex said of each, as a text one stores may be another's code.
+  const said = own.flatMap(({ type, payload }): Turn[] => type !== 'response_item' ? []
+    : payload.type === 'custom_tool_call' && payload.name === 'exec' ? [asCall('exec', inputOf(payload))]
+    : payload.type === 'custom_tool_call_output' || payload.type === 'function_call_output' ? [{ role: 'tool_result', name: names.get(payload.call_id) ?? '', content: outputOf(payload.output) }]
+    : [])
+  const read = readScripts(said)
+  const scripts = execs.map(({ payload, at }, i): Script => ({ ...read[i]!, from: at, to: ended.get(payload.call_id) ?? Infinity }))
   const begun = new Map(own.filter(({ payload }) => payload.type === 'item_completed' && String(object(payload.item).id).startsWith('exec-') && turnOf(object(payload.item)))
     .map(({ payload }) => [object(payload.item).id, Number(payload.started_at_ms)]))
   const asked = (some: Script[]): number => some.reduce((sum, { calls }) => sum + calls, 0)
@@ -387,7 +420,7 @@ export function readExec(jsonl: string): ExecRead {
     read.limited ||= LIMITED.test(error)
     read.rejected ||= REJECTED.test(error)
   }
-  // What a turn that was whole said is what Codex tried again after (codex-rs/core/src/responses_retry.rs at rust-v0.172.0).
+  // What a turn that was whole said is what Codex tried again after (codex-rs/core/src/responses_retry.rs at rust-v0.180.0).
   if (read.completed) return { ...read, limited: false, rejected: false }
   const offline = read.error !== null && OFFLINE.test(read.error)
   return { ...read, offline, unknown: read.error !== null && !read.limited && !read.rejected && !offline }
@@ -400,7 +433,7 @@ export function codexRun(exec: string, rollout: string | null, e: Expected): Cod
   const seen = rolloutFault(r, e)
   const fault: Fault | null = x.served === null || seen === NETWORK ? seen : { class: 'substitution', what: 'model' }
   return {
-    engine: 'codex', thread: x.thread ?? r.thread, codex_version: r.version, served: x.served, fault, asked: r.asked, unsure: r.unsure,
+    engine: 'codex', thread: x.thread ?? r.thread, codex_version: r.version, served: x.served, fault, asked: r.asked, unsure: r.unsure, week: r.week,
     answer: r.answer, transcript: r.transcript, model: r.model, usage: r.usage, stop_reason: null,
     status: fault ? 'unlisted' : r.complete && x.completed ? 'ok' : 'truncated', tool_calls: r.tool_calls, limited: x.limited,
   }

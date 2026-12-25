@@ -230,13 +230,18 @@ const SPAWN = 'tool:collaboration'
 /** What a stock request has and the eval's has not, whole: a tool by its name. */
 const GONE: ReadonlyMap<string, Difference['class']> = new Map<string, Difference['class']>([
   ...[SPAWN, ...['followup_task', 'interrupt_agent', 'list_agents', 'send_message', 'spawn_agent', 'wait_agent'].map((name) => `${SPAWN}.${name}`),
-    'developer:multi_agent_role', 'developer:multi_agent_mode'].map((key) => [key, 'subagents'] as const),
+    // 0.180.0 lists the subagents' models by a function of its own (core/src/tools/spec_plan.rs:1912 at rust-v0.180.0).
+    'tool:functions.list_agent_models', 'developer:multi_agent_role', 'developer:multi_agent_mode'].map((key) => [key, 'subagents'] as const),
   ...['tool:exec/## image_gen', 'tool:exec/image_gen__imagegen'].map((key) => [key, 'feature off'] as const),
 ])
-/** A text of them is what 0.172.0 gives gpt-6.2-sol, by its SHA-256: its tag alone could be around any other. At a re-pin of
- *  Codex each is told as a difference until it is filled in again. */
+/** A text of them is what 0.180.0 gives gpt-6.3-astra on a stub, by its SHA-256: its tag alone could be around any other.
+ *  Both are there only where subagents are on (core/src/session/multi_agents.rs:21 and :103 at rust-v0.180.0). The role is the
+ *  model's own in its catalog, put together with the runtime's words (prompts/src/multi_agent_instructions.rs:67): that
+ *  source gives 0.172.0's of gpt-6.2-sol, as measured, word for word, and this one of gpt-6.3-astra. The mode is the one
+ *  0.172.0 gave, and a run of 0.180.0 gave the same. At a re-pin of Codex or of the model each is told as a difference until
+ *  it is filled in again. */
 const GONE_TEXTS: ReadonlyMap<string, string> = new Map([
-  ['developer:multi_agent_role', '365e01aea8a51a7d66164cb93f9a1579f910c21b500c9d55ce413380eda2a2c7'],
+  ['developer:multi_agent_role', '5efc4af7dd465346b5c34965afcd74768f246938adbfb5d832499f7bc872129d'],
   ['developer:multi_agent_mode', '759e7194f58447d9ed9975c0fe5b5d61fd5a922d068f325add9086170cd8e497'],
 ])
 
@@ -337,7 +342,7 @@ const RUN_MS = 60_000
 
 /** Off on the stock side too, as a safeguard: each reaches out or goes on by itself, or leaves a folder in the home that
  *  the door takes for another's. What each would add to a stock request is not compared. */
-export const STOCK_OFF: readonly string[] = ['apps', 'plugins', 'remote_plugin', 'daemon_auto_start', 'shell_snapshot']
+export const STOCK_OFF: readonly string[] = ['apps', 'plugins', 'remote_plugin', 'daemon_auto_start', 'shell_snapshot', 'statsig_gates']
 
 const ACCEPTED = '{"accepted":true}'
 const NO_TOOL = 'no_such_tool'
@@ -427,11 +432,13 @@ function homeIn(dir: string): EvalHome {
   return home
 }
 
-/** One `codex exec`, and its first request. One that did not end well is no side of a comparison. */
+/** One `codex exec`, and its first request. One that did not end well is no side of a comparison, nor is one the door cut:
+ *  0.180.0 ends its turn at the door's SIGTERM, and exits 1, or 0 where the turn ended first (exec/src/lib.rs:1439, :1667 and
+ *  :1862 at rust-v0.180.0). */
 async function codex(name: string, p: Place, stub: CodexStub, root: string, prompt: string, out: Out): Promise<StubRequest> {
   const exit = await runCut(execArgs({ cwd: p.cwd, prompt, thread: null }), p, stub.stub, root, RUN_MS)
-  const how = `codex exec · ${name} · ${exit.code ?? exit.signal}`
-  if (exit.code !== 0) throw new Error(scrub(`${how} · ${exit.stderr.split('\n').filter(Boolean).at(-1)}`, { root }))
+  const how = `codex exec · ${name} · ${exit.timedOut ? 'cut' : exit.code ?? exit.signal}`
+  if (exit.code !== 0 || exit.timedOut) throw new Error(scrub(`${how} · ${exit.stderr.split('\n').filter(Boolean).at(-1)}`, { root }))
   const [first] = stub.requests
   if (!first) throw new Error(`codex exec · ${name} · no request`)
   out(how)

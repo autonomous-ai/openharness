@@ -495,6 +495,79 @@ describe('terminal WebRTC data channel', () => {
   // pane's connection is on a direct p2p data channel (backendSocket.ts's `handleP2pData` / remoteRelay.ts's
   // p2p-data handler) — no error, no log, indistinguishable from the wire itself hanging. That's exactly
   // what happened to the chunked-upload types when they were added to the JSON protocol but not here.
+  // #6191: a silent link is asked whether it is there (linkProbe.ts). The probe is the link's own: no terminal sees it.
+  describe('the quiet-link probe', () => {
+    async function pair(answer: (payload: TerminalP2pSignal) => TerminalP2pSignal = (payload) => payload) {
+      const got = { responder: [] as string[], initiator: [] as string[], probes: 0, quiet: 0 }
+      let initiator!: TerminalP2pInitiator
+      const responder = new TerminalP2pResponderPool({
+        sendSignal: (_connId, type, payload) => { void initiator.handleSignal(type, type === 'p2p_answer' ? answer(payload) : payload) },
+        onData: (_connId, data) => { got.responder.push(data.toString()) },
+      })
+      initiator = new TerminalP2pInitiator({
+        policy: { enabled: true, protocolVersion: 1, stunUrls: [], openWaitMs: 1_500 },
+        sendSignal: (type, payload) => { void responder.handleSignal('source-1', type, payload) },
+        onData: (data) => { got.initiator.push(data.toString()) },
+        onProbe: () => { got.probes++ },
+        onQuiet: () => { got.quiet++ },
+        probeTimes: { askMs: 40, afterMs: 40, waitMs: 2_000 },
+      })
+      initiator.start()
+      expect(await initiator.waitUntilReady(5_000)).toBe(true)
+      return { initiator, responder, got, close: async () => { await initiator.stop('test_complete', false); await responder.stop() } }
+    }
+
+    it('is sent back by the answerer, reaches neither side as data, and goes on while a terminal is watched', async () => {
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      const { initiator, responder, got, close } = await pair()
+      try {
+        expect(initiator.probing).toBe(false)
+        initiator.watch(true)
+        expect(initiator.probing).toBe(true)
+        // A second and a third probe 40 ms after each answer: with no answer the next would wait 2 s, as a quiet link.
+        await vi.waitFor(() => expect(got.probes).toBeGreaterThanOrEqual(3), { timeout: 1_500, interval: 10 })
+        expect(got.quiet).toBe(0)
+        // Data still passes, and only data.
+        expect(initiator.send('terminal-input')).toBe(true)
+        expect(responder.send('source-1', 'terminal-output')).toBe(true)
+        await vi.waitFor(() => expect([got.responder, got.initiator]).toEqual([['terminal-input'], ['terminal-output']]), { timeout: 2_000, interval: 10 })
+        // No terminal on the link: no probe, no timer.
+        initiator.watch(false)
+        expect(initiator.probing).toBe(false)
+      } finally {
+        log.mockRestore()
+        await close()
+      }
+    }, 10_000)
+
+    it('is not sent to an answerer that does not say it sends probes back', async () => {
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      // An older CLI's answer: to it a probe would be a frame it cannot read.
+      const { initiator, got, close } = await pair(({ probe: _probe, ...older }) => older)
+      try {
+        initiator.watch(true)
+        expect(initiator.probing).toBe(false)
+        expect(got.probes).toBe(0)
+      } finally {
+        log.mockRestore()
+        await close()
+      }
+    }, 10_000)
+
+    it('stops with the link', async () => {
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      const { initiator, close } = await pair()
+      try {
+        initiator.watch(true)
+        await initiator.stop('test_complete', false)
+        expect(initiator.probing).toBe(false)
+      } finally {
+        log.mockRestore()
+        await close()
+      }
+    }, 10_000)
+  })
+
   it('carries the chunked-upload begin/cancel down and its results/progress up', () => {
     expect(TERMINAL_P2P_DOWN_TYPES.has('terminal_chunked_upload_begin')).toBe(true)
     expect(TERMINAL_P2P_DOWN_TYPES.has('terminal_chunked_upload_cancel')).toBe(true)

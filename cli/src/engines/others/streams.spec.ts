@@ -921,6 +921,18 @@ describe('the other engines\' live streams, in their worker', () => {
     expect(run.watcher.removeSession).toHaveBeenCalledWith('s-t1')
   })
 
+  // #6170: Command Code's failed turn ends in the same read as its error row: that end says it failed.
+  it('ends a Command Code turn its run error closed as failed, and a plain one as before', async () => {
+    const run = setup()
+    await run.open('t1', 'commandcode', file([]))
+    const ended = { type: 'turn_ended', payload: {} }
+    run.listeners.get('line')!({ sessionId: 's-t1', engine: 'commandcode', text: JSON.stringify({ events: [ended] }) })
+    run.listeners.get('line')!({ sessionId: 's-t1', engine: 'commandcode', text: JSON.stringify({ events: [ended], failed: true }) })
+    const frames = (await run.ask(STREAMS_WAIT, { acks: {} })).answer.pages[0].frames
+    expect(frames.map((f: { events: LiveEvent[]; failure?: string }) => [f.events, f.failure]))
+      .toEqual([[[ended], undefined], [[{ type: 'turn_ended', payload: { error: true } }], 'Error: 500']])
+  })
+
   it('reads a store through its reader, polls it on a drain, and says a Devin turn its provider ended', async () => {
     const run = setup()
     hydrate.open = true
@@ -931,7 +943,7 @@ describe('the other engines\' live streams, in their worker', () => {
     await run.open('t2', 'devin', null)
     readers[1].opts.onTurnAborted!('provider error')
     const frames = (await run.ask(STREAMS_WAIT, { acks: { t1: 1 } })).answer.pages[0].frames
-    expect(frames.at(-1)).toMatchObject({ failure: 'provider error', events: [{ type: 'turn_ended', payload: {} }] })
+    expect(frames.at(-1)).toMatchObject({ failure: 'provider error', events: [{ type: 'turn_ended', payload: { error: true } }] })
     expect((await run.ask(STREAM_OP, { op: 'close', token: 't1' })).answer).toMatchObject({ closed: true, events: [], turn: { turnOpen: false } })
   })
 

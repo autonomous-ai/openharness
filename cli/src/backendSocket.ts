@@ -94,6 +94,9 @@ interface Sender {
   client: RemoteClient | null
 }
 
+/** Whether two sessions are the same app's. */
+const sameApp = (a: RemoteClient, b: RemoteClient): boolean => a.identity === b.identity && a.role === b.role && a.guest === b.guest
+
 export class BackendSocket {
   /** This machine's name as Harness shows it (Machines), from the backend's `machine_meta`. Null
    *  until the first one arrives. */
@@ -126,6 +129,8 @@ export class BackendSocket {
   /** The remote clients the gateway holds a session with, by connection: what the core reads of them
    *  synchronously (the label a terminal is named by), as the gateway last said. */
   private readonly remoteClients = new Map<string, RemoteClient>()
+  /** The last session each connection had, kept while it has none: its terminals are still open for that app's return. */
+  private readonly lastClients = new Map<string, RemoteClient>()
   /** The last window found gone when a reply for it came: its queued replies come in a burst, said once. */
   private goneReplyConn = ''
   /**
@@ -435,6 +440,17 @@ export class BackendSocket {
     return { transport, local, tool: local && this.toolClients.has(connId), role, client }
   }
 
+  /** Whether another client has the sender's connection now. */
+  private isAnothers(connId: string, { client }: Sender): boolean {
+    const now = client && this.remoteClient(connId)
+    return !!now && !sameApp(now, client)
+  }
+
+  /** Whether the sender, or the same app in a new session, is there now. */
+  private isThere(connId: string, sender: Sender): boolean {
+    return sender.local ? this.localClients.has(connId) : !!this.remoteClient(connId) && !this.isAnothers(connId, sender)
+  }
+
   constructor(machineId: string, onStatus: (connected: boolean) => void = () => {}) {
     this.onStatus = onStatus
     this.machineId = machineId
@@ -462,7 +478,10 @@ export class BackendSocket {
       this.wifi?.session(connId, client)
       if (client) {
         const joined = client.role === 'web' && this.remoteClients.get(connId)?.role !== 'web'
+        const last = this.lastClients.get(connId)
         this.remoteClients.set(connId, client)
+        this.lastClients.set(connId, client)
+        if (last && !sameApp(last, client)) void this.terminalStreams?.closeConnection(connId, 'the connection is another client\'s', false)
         // The client is registered whatever its replay does: a re-announce that throws costs only itself.
         if (joined) {
           try { this.onRemoteAppJoined?.(connId) } catch (error) {
@@ -477,7 +496,7 @@ export class BackendSocket {
     },
     disconnected: async (connId) => {
       this.wifi?.dropped(connId)
-      this.remoteClients.delete(connId)
+      this.remoteClients.delete(connId); this.lastClients.delete(connId)
       this.viewerStreams?.closed(connId); this.ownerCommands.closeConnection(connId); this.onConnectionClosed?.(connId)
       this.browserStreams?.closeConnection(connId)
       await this.terminalStreams?.closeConnection(
@@ -499,6 +518,7 @@ export class BackendSocket {
       this.observers?.closeAll()
       this.viewerStreams?.closedAll(); this.ownerCommands.closeAll(); for (const connId of this.remoteClients.keys()) this.onConnectionClosed?.(connId)
       for (const connId of this.remoteClients.keys()) this.browserStreams?.closeConnection(connId)
+      for (const connId of this.lastClients.keys()) if (!this.remoteClients.has(connId)) this.lastClients.delete(connId)
       void this.terminalStreams?.closeConnectionsWhere(
         (connId) => !isLocalClientId(connId),
         'backend disconnected',
@@ -1060,6 +1080,10 @@ export class BackendSocket {
     const measured = this.usageOutcomes.request(type, frame.payload, { local, tool: sender.tool, role })
     const reply = (t: string, rid: unknown, p: Record<string, unknown>): void => {
       if (t === type) measured?.answered(p)
+      if (this.isAnothers(connId, sender)) {
+        console.warn(`[backend] ${logSafeType(t)}'s answer dropped (conn:${sid(connId)}) — another client is there now`)
+        return
+      }
       this.emitReply(connId, t, rid, p)
     }
     // `guest`: a session trusted only because this machine is shared with its account (gateway/gateway.ts).
@@ -1140,6 +1164,7 @@ export class BackendSocket {
     // Which of a remote client's terminal streams ride its P2P channel is the gateway's, which noted this
     // frame's route as it opened it.
     if (type.startsWith('terminal_')) {
+      if (type === 'terminal_open' ? !this.isThere(connId, sender) : this.isAnothers(connId, sender)) return
       const taken = this.terminalStreams ? await this.terminalStreams.handleFrame(connId, type, payload) : false
       // `terminal_info` (what a pane runs and where, which hn asks) is not a stream's: the streams pass
       // it over, and it is answered below. From hn's first release it stopped here unanswered
@@ -1513,6 +1538,7 @@ export class BackendSocket {
       activity: () => this.activityFrameProvider?.(s) ?? null,
       waitingFor: () => this.waitingForProvider?.(s) ?? null,
       starting: () => this.startingProvider?.(s) ?? false,
+      lastTurnFailed: () => this.monitorCompletions.lastTurnFailed(s),
       gridAnnotation: this.gridAnnotation,
     })
   }

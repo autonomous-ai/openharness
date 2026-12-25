@@ -753,7 +753,7 @@ void main() {
       await app.handleMachineEventForTest('m', {
         'type': 'turn_ended',
         'agentId': 'a0',
-        if (failed) 'error': 'ENGINE_FAILED',
+        if (failed) 'payload': {'error': true},
       });
       await pumpEventQueue();
     }

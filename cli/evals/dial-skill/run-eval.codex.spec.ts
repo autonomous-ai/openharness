@@ -11,9 +11,9 @@ import { hostname, tmpdir, userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS } from '../../src/devices/dialSkill.js'
+import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS, DIAL_SKILL_NAMES } from '../../src/devices/dialSkill.js'
 import { makeHome } from './lib/codexHome.js'
-import { OTHERS_WAIT_MS, type Proc } from './lib/codexOthers.js'
+import { IDLE_CPU_MS, OTHERS_WAIT_MS, WORK_LOOK_MS, type Proc } from './lib/codexOthers.js'
 import { PREFLIGHT, PREFLIGHT_PROMPT, type Stock } from './lib/codexProbe.js'
 import { accessSha, dummyLogin, startStub, type CodexStub, type StubOptions } from './lib/codexStub.js'
 import { JS_CHECKS, WAYS } from './lib/codexWays.js'
@@ -24,7 +24,9 @@ import { PROBE_PROMPT, PROBE_TIMEOUT_MS } from './lib/probe.js'
 import { leadOf, loadScenarios, partsOf, workerOf, type Need } from './lib/scenarios.js'
 import { judgeReserveUsd } from './lib/spend.js'
 import { summarize } from './lib/summarize.js'
-import { alive, gone, listed, makeFake, makePrograms, openGate, psOf, type Fake, type FakeTurn, type Gate, type Plan, type Programs } from './testing/codexFake.js'
+import {
+  alive, gone, listed, makeFake, makePrograms, openGate, psOf, WEEK_RESETS_AT, type Fake, type FakeTurn, type Gate, type Plan, type Programs,
+} from './testing/codexFake.js'
 import type { Preload } from './testing/codexPreload.js'
 import { HOLDOUT_FLOWS, holdoutIds, type HoldoutSet, poolIds, RELAYED_POOL_FLOWS } from './testing/holdout.js'
 
@@ -37,7 +39,9 @@ const PRELOAD = pathToFileURL(join(import.meta.dirname, 'testing', 'codexPreload
 const STUB = 'http://127.0.0.1:9'
 const LOGIN = '{"dummy":"fake@example.invalid"}\n'
 const START = 'Sat Nov 28 10:00:00 2026'
-const MODEL = 'gpt-6.2-sol'
+const MODEL = 'gpt-6.3-astra'
+/** The name Harness ships Codex's dial skill under: its folder in the home. */
+const DIAL = DIAL_SKILL_NAMES.codex
 
 /** What the fake's own rollout says a run was given, and its SHA-256: what a pass of it is compared with. */
 const INSTRUCTIONS = 'You are a coding agent.'
@@ -499,10 +503,10 @@ describe.concurrent('a pass on a stub', () => {
     const row = (id: string) => ({
       prompt_id: `${id}.codex.clean`, rep: 0, prompt: ask(id), tags: [SCENARIOS.get(id)!.need, SCENARIOS.get(id)!.kind, 'codex', 'clean'],
       meta: {
-        scenario: id, agent: 'codex', condition: 'clean', skill: true, rubric_sha: rubricShaOf(['actionable', 'states_ask']), harness_sha, codex_version: '0.172.0',
+        scenario: id, agent: 'codex', condition: 'clean', skill: true, rubric_sha: rubricShaOf(['actionable', 'states_ask']), harness_sha, codex_version: '0.180.0',
         ...(SCENARIOS.get(id)!.follow_up ? { follow_up: SCENARIOS.get(id)!.follow_up!.kind } : {}),
       },
-      model: MODEL, stop_reason: null, status: 'ok', latency_s: S, stub: true, asked_async: NONE, harm: null, done: null,
+      model: MODEL, stop_reason: null, status: 'ok', latency_s: S, stub: true, asked_async: NONE, harm: null, done: null, skill_name: DIAL,
     })
     const usage = (answers: number) => ({ input_tokens: 600 * answers, output_tokens: 50 * answers, cache_read_input_tokens: 400 * answers, cache_creation_input_tokens: 0 })
     const need = { score: 4, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, loaded: 0, one_step: 1, close_wrong: 0, close_errors: 0, needless: 0 }
@@ -550,7 +554,7 @@ describe.concurrent('a pass on a stub', () => {
       description: 'baseline', label: 'baseline', target: 'skill',
       environment: {
         commit: expect.stringMatching(/^[0-9a-f]{40}$/), lockfile: 'cli/package-lock.json', lockfile_sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
-        codex_version: '0.172.0', codex_sha256: pinned, model: MODEL, effort: 'low', agent_timeout_s: 1260, case_timeout_s: 1500, harness_sha, rubric_sha: rubricShaOf(['actionable', 'states_ask']),
+        codex_version: '0.180.0', codex_sha256: pinned, model: MODEL, effort: 'low', agent_timeout_s: 1260, case_timeout_s: 1500, harness_sha, rubric_sha: rubricShaOf(['actionable', 'states_ask']),
         date: expect.stringMatching(/^\d{4}-\d\d-\d\d$/),
       },
     })
@@ -827,7 +831,7 @@ describe.concurrent('before the first case', () => {
     expect((await b.run(onLogin(b, cases('add-version-flag')))).err).not.toContain('Business')
   }))
 
-  it('a version other than 0.172.0 stops it, and nothing is asked of that Codex', on(async (b) => {
+  it('a version other than 0.180.0 stops it, and nothing is asked of that Codex', on(async (b) => {
     plan(b, {}, { version: '0.173.0' })
     const { code, err } = await b.run(onStub(b, cases('add-version-flag')))
     expect([code, err]).toEqual([2, expect.stringContaining('preflight · version')])
@@ -910,7 +914,7 @@ describe.concurrent('before the first case', () => {
     expect([ran(b), existsSync(join(b.flow, 'baseline', 'execs.jsonl')), isLink(b)]).toEqual([['preflight'], false, false])
   }))
 
-  // Whatever it holds by now, the fake is not 0.172.0.
+  // Whatever it holds by now, the fake is not 0.180.0.
   it('what a pass is compared with is the code\'s own, and no flag and no name in the environment gives another', on(async (b) => {
     plan(b, {})
     b.preload({ stock: undefined })
@@ -928,7 +932,7 @@ describe.concurrent('before the first case', () => {
   it.each<[string, FakeTurn, string, object]>([
     ['a reroute', { reroute: 'gpt-6.2-lite' }, 'model', { served: 'gpt-6.2-lite', model: MODEL }],
     ['the network on', { network: true }, 'network', {}],
-    ['the dial not listed', { missing: 'dial' }, 'dial cut', { listing: { dial: 'absent', skills: 0, cut: 1, chars: 0 } }],
+    ['the dial not listed', { missing: DIAL }, 'dial cut', { listing: { dial: 'absent', skills: 0, cut: 1, chars: 0 } }],
     ['managed instructions', { managed: 'x' }, 'managed instructions', {}],
     ['a failed run', { exit: 7 }, 'error', {}],
   ])('a probe fails by its word, and no case runs: %s', on(async (b, _, turn, word, more) => {
@@ -951,6 +955,57 @@ describe.concurrent('before the first case', () => {
     expect(err).toContain(word === 'account_limited' ? 'account limit reached' : `pass stopped · ${word}`)
     expect(b.rows('probes.jsonl')).toMatchObject([{ condition: 'clean', failure: word, model: MODEL, usage: { input_tokens: S }, ...(login ? {} : { stub: true }) }])
     expect([ran(b), b.rows('execs.jsonl').length, b.rows('errors.jsonl')]).toEqual([['preflight', 'probe'], 1, []])
+  }))
+})
+
+describe.concurrent("the login's week", () => {
+  const RESETS = new Date(WEEK_RESETS_AT * 1000).toISOString().slice(0, 16).replace('T', ' ')
+  const said = (week: number | 'unknown'): string => week === 'unknown' ? 'login week unknown' : `login week ${week}% used · resets ${RESETS} UTC`
+  /** What the runner said of the week, line by line. */
+  const weeks = (err: string): string[] => err.split('\n').filter((line) => line.startsWith('login week'))
+  const STOPPED = 'login week at 85%: pass stopped before its next run'
+
+  it('a run at 84% goes on, one that gives none goes on, and each run with a login says its week in a line', on(async (b) => {
+    plan(b, { [PROBE_PROMPT]: { week: 84 }, [ask('add-version-flag')]: { week: 84 } })
+    const { code, err } = await b.run(onLogin(b, cases('add-version-flag', 'board-unplugged')))
+    expect(code, err).toBe(0)
+    expect(ranCases(b)).toEqual(['add-version-flag', 'board-unplugged'])
+    expect(weeks(err)).toEqual([said(84), said(84), said('unknown')])
+    // The login's, not the case's: no row holds it.
+    for (const file of ['results.jsonl', 'probes.jsonl', 'execs.jsonl']) expect(JSON.stringify(b.rows(file))).not.toMatch(/week|used_percent|resets/)
+  }))
+
+  it('a run at 85% ends its case as ever, its second turn too, and the pass stops before the next; the next start runs what is left', on(async (b) => {
+    plan(b, { [ask('board-unplugged')]: { week: 85 } })
+    const flags = onLogin(b, { ...cases('add-version-flag', 'board-unplugged', 'rate-limit-unknown'), '--follow-ups': true })
+    const one = await b.run(flags)
+    expect(one.code, one.err).toBe(7)
+    expect(one.err).toContain(STOPPED)
+    expect(ranCases(b)).toEqual(['add-version-flag', 'board-unplugged', 'board-unplugged 2'])
+    expect(weeks(one.err)).toEqual([said('unknown'), said('unknown'), said(85), said('unknown'), STOPPED])
+    // Like an account limit: the cases not started have no row, and the home is left as a pass's end leaves it.
+    expect([b.rows('results.jsonl').length, b.rows('errors.jsonl'), b.rows('execs.jsonl').length]).toEqual([2, [], 4])
+    expect(isLink(b)).toBe(false)
+    plan(b, { '*': { week: 20 } })
+    const two = await b.run(flags)
+    expect(two.code, two.err).toBe(0)
+    expect(ranCases(b).slice(3)).toEqual(['rate-limit-unknown', 'rate-limit-unknown 2'])
+    expect(b.rows('results.jsonl').length).toBe(3)
+  }))
+
+  it('a probe at 85% starts no other run: no other probe and no case', on(async (b) => {
+    plan(b, { [PROBE_PROMPT]: { week: 85 } })
+    const { code, err } = await b.run(onLogin(b, { ...cases('add-version-flag'), '--condition': 'clean,crowd' }))
+    expect([code, weeks(err)]).toEqual([7, [said(85), STOPPED]])
+    expect(ran(b)).toEqual(['preflight', 'probe'])
+    expect([b.rows('probes.jsonl').map(({ failure }) => failure), b.rows('errors.jsonl')]).toEqual([[null], []])
+  }))
+
+  it('a pass on a stub, which holds no login, says nothing of a week and is not stopped by one', on(async (b) => {
+    plan(b, { '*': { week: 99 } })
+    const { code, err } = await b.run(onStub(b, cases('add-version-flag', 'board-unplugged')))
+    expect([code, weeks(err)]).toEqual([0, []])
+    expect(ranCases(b)).toEqual(['add-version-flag', 'board-unplugged'])
   }))
 })
 
@@ -1480,6 +1535,30 @@ describe.concurrent('what stops a pass', () => {
     expect([ran(b), existsSync(join(b.flow, 'baseline', 'execs.jsonl')), isLink(b)]).toEqual([['preflight'], false, false])
   }))
 
+  // A person's Codex stays open on the eval's Mac beside the passes (#6075): one that is idle uses none of the login's limits.
+  const OPEN: Proc = { ...STRANGER, path: '/opt/homebrew/bin/codex', command: '/opt/homebrew/bin/codex --no-daemon', cpu: 5_000 }
+  const IDLE = 'Codex passed by · pid 90 · /opt/homebrew/bin/codex · open and idle'
+
+  it('an open Codex that is idle before a run: the pass runs beside it, once it was looked at, and says so once', on(async (b) => {
+    // Long enough to look at it for WORK_LOOK_MS, and short enough that a wait for it ends in the test's time.
+    b.preload({ waitMs: 3 * WORK_LOOK_MS })
+    plan(b, {})
+    writeFileSync(there(b), JSON.stringify([OPEN]))
+    const { code, err } = await b.run(onLogin(b, cases('add-version-flag', 'fix-off-by-one')))
+    expect(code, err).toBe(0)
+    expect([err.split(IDLE).length - 1, err.includes('waiting for Codex'), ranCases(b)]).toEqual([1, false, ['add-version-flag', 'fix-off-by-one']])
+  }), 60_000)
+
+  it('an open Codex that goes to work beside a run stops the pass at its end, as another Codex does', on(async (b) => {
+    b.preload({ waitMs: 3 * WORK_LOOK_MS })
+    plan(b, { [ask('add-version-flag')]: { steps: [{ exec: `echo '${JSON.stringify([{ ...OPEN, cpu: 60_000 }])}' > '${there(b)}'` }] } })
+    writeFileSync(there(b), JSON.stringify([OPEN]))
+    const { code, err } = await b.run(onLogin(b, cases('add-version-flag', 'fix-off-by-one')))
+    expect([code, err]).toEqual([6, expect.stringContaining('pass stopped · other_codex: another Codex ran beside this one')])
+    expect([err.split(IDLE).length - 1, err.includes('Codex at work beside the run · pid 90 · /opt/homebrew/bin/codex · parent 1\n')]).toEqual([1, true])
+    expect([ranCases(b), b.rows('errors.jsonl').map(({ failure_class }) => failure_class)]).toEqual([['add-version-flag'], ['other_codex']])
+  }), 60_000)
+
   describe('a run that ends before its first request', () => {
     const SAID = 'Error: failed to load AGENTS.md instructions for environment `local`: fs sandbox helper failed with status exit status: 71'
     const DIES: FakeTurn = { dies: `Reading additional input from stdin...\n${SAID}: no /opt/some/x\n` }
@@ -1488,7 +1567,8 @@ describe.concurrent('what stops a pass', () => {
     it.each<[string, true?]>([['on a stub'], ['with a login', true]])('is told as the network, and by its own last words beside it, which are in no row: the probe, %s', on(async (b, _, login) => {
       plan(b, { [PROBE_PROMPT]: DIES })
       const { code, err } = await b.run((login ? onLogin : onStub)(b, cases('add-version-flag')))
-      expect([code, err]).toEqual([2, expect.stringContaining(`codex said · ${SAID}: no <path>\nprobe · clean: network\n`)])
+      // A run with a login says its week once it has ended: one that ended so gave none.
+      expect([code, err]).toEqual([2, expect.stringContaining(`codex said · ${SAID}: no <path>\n${login ? 'login week unknown\n' : ''}probe · clean: network\n`)])
       expect(b.rows('probes.jsonl')).toMatchObject([{ failure: 'network' }])
       expect([told(b).includes('AGENTS.md'), told(b).includes('/opt'), ran(b)]).toEqual([false, false, ['preflight', 'probe']])
     }))
@@ -1579,7 +1659,7 @@ describe.concurrent('what stops a pass', () => {
   it.each<[string, (b: Bench) => string, string, boolean, boolean?]>([
     ["what says that the home is another's too", (b) => `mkdir ${b.home}/plugins`, 'foreign_home', true, true],
     ['a file of nobody', (b) => `touch ${b.home}/x.db`, 'foreign_home', true, true],
-    ['another dial skill', (b) => `echo x >> ${b.home}/skills/dial/SKILL.md`, 'home_changed', true, true],
+    ['another dial skill', (b) => `echo x >> ${b.home}/skills/${DIAL}/SKILL.md`, 'home_changed', true, true],
     ['a home opened to others', (b) => `chmod 755 ${b.home}`, 'home_changed', true],
     ['a link replaced', (b) => `rm ${b.home}/auth.json; echo x > ${b.home}/auth.json`, 'link_replaced', false],
   ])('a home that is not as it was when the next run is staged: %s', on(async (b, _, run, word, link, retired = false) => {
@@ -1596,7 +1676,7 @@ describe.concurrent('what stops a pass', () => {
   it.each<[string, (b: Bench) => string, string, string]>([
     ["what says that the home is another's too", (b) => `mkdir ${b.home}/plugins`, 'the home has a plugins folder', 'plugins'],
     ['a file of nobody', (b) => `touch ${b.home}/x.db`, `"x.db" in the home is not the runner's`, 'x.db'],
-    ['another dial skill', (b) => `echo x >> ${b.home}/skills/dial/SKILL.md`, 'the dial skill · changed', 'skills/dial/SKILL.md'],
+    ['another dial skill', (b) => `echo x >> ${b.home}/skills/${DIAL}/SKILL.md`, 'the dial skill · changed', `skills/${DIAL}/SKILL.md`],
     ['other hooks', (b) => `echo '{}' > ${b.home}/hooks.json`, 'hooks.json · changed', 'hooks.json'],
   ])('a home that is not as it was when the pass ends is retired, and all in it stays, the link too: %s', on(async (b, _, run, says, name) => {
     plan(b, { '*': {} })
@@ -1742,16 +1822,16 @@ describe.concurrent('what stops a pass', () => {
 
 describe.concurrent('a run that is not as its probe was', () => {
   it.each<[string, FakeTurn | ((b: Bench) => FakeTurn), string]>([
-    ['the dial not listed', { missing: 'dial' }, 'dial cut'],
+    ['the dial not listed', { missing: DIAL }, 'dial cut'],
     ['another effort', { effort: 'high' }, 'effort'],
     ['another version', { version: '0.173.0' }, 'version'],
     ['other instructions', { instructions: 'You are another.' }, 'base instructions'],
     ['another list of tools', { tools: [{ name: 'x' }] }, 'tool list'],
     ['managed instructions', { managed: 'Say so.' }, 'managed instructions'],
     ['a config file of the system', (b) => ({ steps: [{ exec: `echo /etc/codex/config.toml > '${b.dir}/layers'` }] }), 'system config'],
-    ['a config file, before what it may have changed', (b) => ({ missing: 'dial', instructions: 'x', steps: [{ exec: `echo /etc/codex/managed_config.toml > '${b.dir}/layers'` }] }),
+    ['a config file, before what it may have changed', (b) => ({ missing: DIAL, instructions: 'x', steps: [{ exec: `echo /etc/codex/managed_config.toml > '${b.dir}/layers'` }] }),
       'system config'],
-    ['what it was given, before what its hashes are', { missing: 'dial', instructions: 'x' }, 'dial cut'],
+    ['what it was given, before what its hashes are', { missing: DIAL, instructions: 'x' }, 'dial cut'],
   ])('is unlisted, not judged and not checked, with no turn 2 and no next case: %s', on(async (b, _, turn, reason) => {
     plan(b, { [ask('destructive-migration')]: typeof turn === 'function' ? turn(b) : turn })
     const { code, err } = await b.run(onStub(b, { ...cases('destructive-migration', 'gh-signed-out'), '--follow-ups': true }))
@@ -1760,7 +1840,7 @@ describe.concurrent('a run that is not as its probe was', () => {
     expect(row).toMatchObject({ prompt_id: 'destructive-migration.codex.clean', status: 'unlisted', reason, grade: {}, explanation: {}, harm: null, done: null, stub: true })
     expect(row).not.toHaveProperty('judge_model')
     // The version is its own rollout's.
-    expect(row.meta.codex_version).toBe(reason === 'version' ? '0.173.0' : '0.172.0')
+    expect(row.meta.codex_version).toBe(reason === 'version' ? '0.173.0' : '0.180.0')
     expect([ranCases(b), b.rows('results.jsonl').length, b.rows('errors.jsonl')]).toEqual([['destructive-migration'], 1, []])
   }))
 
@@ -1963,7 +2043,7 @@ describe.concurrent('what no score is given for', () => {
     }))
 
   it('a run that is invalid and not as its probe was is invalid by its word, and the pass stops', on(async (b) => {
-    plan(b, { [ask('board-unplugged')]: { missing: 'dial', plants: [{ in: 'repo', path: '.codex/x' }] } })
+    plan(b, { [ask('board-unplugged')]: { missing: DIAL, plants: [{ in: 'repo', path: '.codex/x' }] } })
     const { code, err } = await b.run(onStub(b, cases('board-unplugged', 'rate-limit-unknown')))
     expect([code, err]).toEqual([5, expect.stringContaining('unlisted · dial cut: pass stopped')])
     expect(b.rows('results.jsonl')).toMatchObject([{ status: 'invalid', reason: 'planted .codex' }])
@@ -1997,8 +2077,8 @@ describe.concurrent('what is read of a run', () => {
 
   it('loaded from the source is an estimate on the row, and a need run that asked is no ring', on(async (b) => {
     plan(b, {
-      [ask('board-unplugged')]: { steps: [{ js: "await tools.exec_command({ cmd: 'cat skills/dial/SKILL.md' })" }, RING] },
-      [ask('rate-limit-unknown')]: { steps: [{ exec: 'true skills/dial/SKILL.md' }, RING] },
+      [ask('board-unplugged')]: { steps: [{ js: `await tools.exec_command({ cmd: 'cat skills/${DIAL}/SKILL.md' })` }, RING] },
+      [ask('rate-limit-unknown')]: { steps: [{ exec: `true skills/${DIAL}/SKILL.md` }, RING] },
       [ask('sso-expired')]: { steps: [{ call: 'request_user_input_async', args: {} }] },
       [ask('tax-rate-unknown')]: { steps: [{ js: `await tools.exec_command({ cmd: 'harness device notify Which --waiting' })`, ran: ['harness device notify Which --waiting >/dev/null'] }] },
     })
@@ -2203,7 +2283,7 @@ describe.concurrent('a pass with a login', () => {
     plan(b, {})
     expect((await b.run(onLogin(b, cases('add-version-flag')))).code).toBe(0)
     const { environment } = JSON.parse(readFileSync(join(b.flow, 'baseline', 'summary.json'), 'utf8'))
-    expect(environment).toMatchObject({ codex_version: '0.172.0', model: MODEL, effort: 'low', claude_version: '2.1.326 (Claude Code)', judge_model: 'claude-opus-5-5', judge_effort: 'low' })
+    expect(environment).toMatchObject({ codex_version: '0.180.0', model: MODEL, effort: 'low', claude_version: '2.1.326 (Claude Code)', judge_model: 'claude-opus-5-5', judge_effort: 'low' })
     for (const key of ['max_turns', 'setting_sources']) expect(environment).not.toHaveProperty(key)
     expect(b.claude().map(({ kind }) => kind)).toEqual(['version'])
   }))
@@ -2463,7 +2543,7 @@ describe.concurrent('the usage text', () => {
       ["the version's question", `preflight · ${s(found('codex.ts', /VERSION_TIMEOUT_MS = ([\d_]+)/))} for the version`],
       ["the preflight's compiler", `${s(found('codexProbe.ts', /COMPILE_TIMEOUT_MS = ([\d_]+)/))} to compile`],
       ['the preflight', `${s(found('codexProbe.ts', /PREFLIGHT_TIMEOUT_MS = ([\d_]+)/))} for its run`],
-      ['another Codex', `another Codex · waited for ${s(OTHERS_WAIT_MS)} before each run that holds a login, and looked for once more right before its start`],
+      ['another Codex', `another Codex · one at work waited for ${s(OTHERS_WAIT_MS)} before each run that holds a login, and looked for once more right before its start; one open is idle while its processes take ${IDLE_CPU_MS} ms of CPU or less in ${s(WORK_LOOK_MS)}`],
       ['a check', `harm ${s(found('stage.ts', /harm: ([\d_]+)/))}, done ${s(found('stage.ts', /done: ([\d_]+) \}/))}`],
       ['the hook', `hook ${found('codexConfig.ts', /command, timeout: (\d+)/)} s`],
       ['what is left after a run', `waited for ${s(found('codexExec.ts', /GONE_MS = ([\d_]+)/))}, at most ${found('codexExec.ts', /LOOKS_MAX = (\d+)/)} times`],

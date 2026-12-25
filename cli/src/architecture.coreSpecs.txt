@@ -834,6 +834,7 @@ lib/remoteRelay.spec.ts
 lib/remoteRelayLateFrames.spec.ts
 lib/remoteRelayRefusal.spec.ts
 lib/remoteRelayRestart.spec.ts
+lib/remoteRelayTurnRenew.spec.ts
 lib/remoteViewerRelay.spec.ts
 lib/removePath.spec.ts
 lib/restartAgent.spec.ts
@@ -928,6 +929,7 @@ lib/terminalBinary.spec.ts
 lib/terminalClose.real.spec.ts
 lib/terminalEnvironment.spec.ts
 lib/terminalHandoff.spec.ts
+lib/terminalP2pTurnEnd.spec.ts
 lib/terminalRuntime.spec.ts
 lib/terminalServerReplaced.spec.ts
 lib/terminalStreamManager.respawn.spec.ts

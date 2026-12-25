@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { MIN_CODEX } from '../src/devices/codexPlugin.js'
-import { DIAL_PLUGIN_ID, DIAL_SKILLS } from '../src/devices/dialSkill.js'
+import { DIAL_PLUGIN_ID, DIAL_SKILLS, DIAL_SKILL_NAMES } from '../src/devices/dialSkill.js'
 import { engineRunner } from '../src/lib/engineCommand.js'
 import { outputFolder } from '../src/lib/engineRuns.js'
 import { writeExecutable } from '../src/testing/executableFixture.js'
@@ -229,7 +229,7 @@ describe('a command of Codex that was left running', () => {
     masters.add(master)
     // Something of Harness's in Codex: its skill. The plugin's turn is the left command's.
     expect(await run('device', 'codex', 'enable')).toEqual({ code: 1, out: '', err: LINE })
-    const skill = join(d.env.CODEX_HOME!, 'skills', 'dial', 'SKILL.md')
+    const skill = join(d.env.CODEX_HOME!, 'skills', DIAL_SKILL_NAMES.codex, 'SKILL.md')
     expect(read(skill)).toBe(DIAL_SKILLS.codex)
 
     const { code, out, err } = await run('uninstall', '--yes')

@@ -1,4 +1,4 @@
-/** The preflight and the probe with the real Codex 0.172, on a stub: that they hold, and that each guard the preflight asks
+/** The preflight and the probe with the real Codex 0.180, on a stub: that they hold, and that each guard the preflight asks
  *  for is missed when it is taken away. A control touches what the preflight made alone. Run by hand (vitest.real.config.ts). */
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync } from 'node:fs'

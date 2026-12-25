@@ -1224,7 +1224,7 @@ describe('attaching a session', () => {
       }
       await vi.waitFor(() => expect(vi.mocked(run.deps.emit).mock.calls.map((call) => call[0])).toEqual(['opencode-s', 'kilo-s', 'hermes-s', 'devin-s', 'devin-s']))
       expect(warn).toHaveBeenCalledTimes(4)
-      expect(run.deps.emit).toHaveBeenLastCalledWith('devin-s', [{ type: 'turn_ended', payload: {} }])
+      expect(run.deps.emit).toHaveBeenLastCalledWith('devin-s', [{ type: 'turn_ended', payload: { error: true } }])
       devin.opts.onEvents([started('too late')])
       devin.opts.onTurnAborted('too late')
       await run.others.streams.drainAll()

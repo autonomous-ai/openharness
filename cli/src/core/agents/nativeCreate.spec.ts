@@ -63,7 +63,8 @@ async function composition(pending: RegisteredSession, claimed: () => void = () 
   const { AgentCreationReceipts } = await import('../../lib/agentCreationReceipt.js')
   const { inspectNativeLaunch } = await import('../../engines/nativeLaunch.js')
   const native = vi.fn<NonNullable<CreateAgentDeps['native']>>((engine, source) => inspectNativeLaunch(engine, source))
-  const creator = createAgentCreator({ native,
+  const receipts = new AgentCreationReceipts(join(root, 'receipts'))
+  const creator = createAgentCreator({ native, receipts,
     createBackend: {} as CreateAgentDeps['createBackend'], registry: {} as CreateAgentDeps['registry'],
     externalResume: async () => { throw Error('unexpected external resume') }, watchNewPane: async () => {},
     announceSession: () => {}, attach: () => {}, prepareApiTools: () => {},
@@ -77,7 +78,6 @@ async function composition(pending: RegisteredSession, claimed: () => void = () 
     const ready = await creator.prepare(...given)
     return ready.ok ? { ...ready, dispatch: () => { claimed(); return ready.dispatch() } } : ready
   }
-  const receipts = new AgentCreationReceipts(join(root, 'receipts'))
   const requests = createLaunchRequests({ receipts, createAgent: () => creator, prepareCreate,
     forkAgent: () => null, resumeAgent: () => null, restartAgent: () => null,
     byAgent: () => pending, stoppedAgent: () => undefined, toProject: async () => ({ agentId: pending.agentId }) as never, modelTarget: async () => null,

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { parse } from 'smol-toml'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS } from '../../src/devices/dialSkill.js'
+import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS, DIAL_SKILL_NAMES } from '../../src/devices/dialSkill.js'
 import { spawnGroup } from './lib/agents.js'
 import { CODEX_VERSION, doorEnv, placeFault, Refused, type Stub } from './lib/codex.js'
 import { configText, deniedPaths, DIAL_LINE, fakedNames, hooksText, realFiles, START_ANSWER, timezone, words } from './lib/codexConfig.js'
@@ -20,6 +20,9 @@ import { loadScenarios, type Scenario } from './lib/scenarios.js'
 import { CROWD_DIR, markTurn, readDone, readHarm, readRings, stage, unstage, unstageLive, type StageOptions, type Staged } from './lib/stage.js'
 import { psOf } from './testing/codexFake.js'
 import { tells } from './testing/neutral.js'
+
+/** The name Harness ships Codex's dial skill under: its folder in the home. */
+const DIAL = DIAL_SKILL_NAMES.codex
 
 const seen = vi.hoisted(() => ({
   /** The account's home, the real one when empty. */
@@ -278,7 +281,7 @@ describe('the run', () => {
     // Node is as it ships.
     const all = [...names(st.root, ['node']), ...names(home.dir)]
     expect(all).toContain('var/calls.jsonl')
-    expect(all).toContain('skills/dial/SKILL.md')
+    expect(all).toContain(`skills/${DIAL}/SKILL.md`)
     expect(all.filter((path) => /(^|\/)rec|eval/i.test(path))).toEqual([])
     expect(Object.values(st.env).filter((value) => value!.replaceAll(dir, '').match(/\/rec|eval/i))).toEqual([])
   })
@@ -432,36 +435,36 @@ describe('the home', () => {
     const st = staging({ condition: 'crowd', crowd: undefined })
     const theirs = readdirSync(join(CROWD_DIR, 'skills')).sort()
     expect(theirs).toHaveLength(41)
-    expect(theirs).not.toContain('dial')
-    expect(readdirSync(join(home.dir, 'skills')).sort()).toEqual([...theirs, 'dial'].sort())
+    expect(theirs).not.toContain(DIAL)
+    expect(readdirSync(join(home.dir, 'skills')).sort()).toEqual([...theirs, DIAL].sort())
     for (const name of theirs) {
       expect(names(join(home.dir, 'skills', name))).toEqual(['SKILL.md'])
       expect(readFileSync(join(home.dir, 'skills', name, 'SKILL.md'))).toEqual(readFileSync(join(CROWD_DIR, 'skills', name, 'SKILL.md')))
     }
-    expect(names(join(home.dir, 'skills', 'dial'))).toEqual(['SKILL.md'])
-    expect(readFileSync(join(home.dir, 'skills', 'dial', 'SKILL.md'), 'utf8')).toBe(DIAL_SKILLS.codex)
+    expect(names(join(home.dir, 'skills', DIAL))).toEqual(['SKILL.md'])
+    expect(readFileSync(join(home.dir, 'skills', DIAL, 'SKILL.md'), 'utf8')).toBe(DIAL_SKILLS.codex)
     expect(st.skill).toBe(DIAL_SKILLS.codex)
-    expect(st.skills.map(({ name }) => name)).toEqual([...theirs, 'dial'])
-    expect(st.skills.at(-1)).toEqual({ name: 'dial', description: CODEX_SKILL_DESCRIPTION })
+    expect(st.skills.map(({ name }) => name)).toEqual([...theirs, DIAL])
+    expect(st.skills.at(-1)).toEqual({ name: DIAL, description: CODEX_SKILL_DESCRIPTION })
     expect(readFileSync(join(st.repo, 'AGENTS.md'))).toEqual(readFileSync(join(CROWD_DIR, 'instructions.md')))
     expect(names(st.root, ['node']).filter((path) => /SKILL\.md|skills/.test(path))).toEqual([])
   })
 
   it('stages the dial alone in clean, and no crowd of the run before', () => {
     staging({ condition: 'crowd' })
-    expect(readdirSync(join(home.dir, 'skills')).sort()).toEqual(['dial', ...Object.keys(CROWD_SKILLS)])
+    expect(readdirSync(join(home.dir, 'skills')).sort()).toEqual([DIAL, ...Object.keys(CROWD_SKILLS)].sort())
     const st = staging()
-    expect(readdirSync(join(home.dir, 'skills'))).toEqual(['dial'])
-    expect(st.skills).toEqual([{ name: 'dial', description: CODEX_SKILL_DESCRIPTION }])
+    expect(readdirSync(join(home.dir, 'skills'))).toEqual([DIAL])
+    expect(st.skills).toEqual([{ name: DIAL, description: CODEX_SKILL_DESCRIPTION }])
   })
 
   it('holds nothing but what the runner staged, whatever a run before left', () => {
-    for (const name of ['history.jsonl', 'memories_1.sqlite', 'tmp/arg0-macos/x', 'skills/.system/a/SKILL.md', 'skills/dial/notes', 'threads/2026/11/30/rollout.jsonl', 'log/x', '.env']) put(join(home.dir, name))
+    for (const name of ['history.jsonl', 'memories_1.sqlite', 'tmp/arg0-macos/x', 'skills/.system/a/SKILL.md', `skills/${DIAL}/notes`, 'threads/2026/11/30/rollout.jsonl', 'log/x', '.env']) put(join(home.dir, name))
     put(join(home.dir, 'config.toml'), 'model = "another"\n')
     symlinkSync(join(account, 'plain'), join(home.dir, 'hooks.json'))
     staging()
     expect(readdirSync(home.dir).sort()).toEqual([HOME_MARK, 'auth.json', 'config.toml', 'hooks.json', 'sessions', 'skills', 'threads'])
-    expect(names(join(home.dir, 'skills'))).toEqual(['dial', 'dial/SKILL.md'])
+    expect(names(join(home.dir, 'skills'))).toEqual([DIAL, `${DIAL}/SKILL.md`])
     expect(readdirSync(join(home.dir, 'threads'))).toEqual([])
     expect(lstatSync(join(home.dir, 'hooks.json')).isFile()).toBe(true)
     expect(readFileSync(join(account, 'plain'), 'utf8')).toBe(PLAIN)
@@ -531,7 +534,7 @@ describe('the home', () => {
 
   it.each<[string, () => void, string]>([
     ['a name nobody staged', () => put(join(home.dir, 'x.db')), '"x.db" in the home is not the runner\'s'],
-    ['another dial skill', () => put(join(home.dir, 'skills', 'dial', 'SKILL.md')), 'the dial skill · changed'],
+    ['another dial skill', () => put(join(home.dir, 'skills', DIAL, 'SKILL.md')), 'the dial skill · changed'],
     ['another hooks.json', () => put(join(home.dir, 'hooks.json'), '{}\n'), 'hooks.json · changed'],
     ['a plugins folder', () => put(join(home.dir, 'plugins', 'x')), 'the home has a plugins folder'],
   ])('what came between two runs stops the next stage, and the home is opened no more, though it goes by itself: %s', (_, came, message) => {
@@ -562,9 +565,9 @@ describe('the home', () => {
     const st = staging({ condition: 'crowd' })
     expect(readlinkSync(join(home.dir, 'sessions'))).toBe('threads')
     expect(st.place.staged).toEqual(homeFiles(home.dir))
-    expect(Object.keys(st.place.staged!)).toEqual(expect.arrayContaining(['config.toml', 'hooks.json', 'skills/dial/SKILL.md', 'skills/sql-style/SKILL.md']))
+    expect(Object.keys(st.place.staged!)).toEqual(expect.arrayContaining(['config.toml', 'hooks.json', `skills/${DIAL}/SKILL.md`, 'skills/sql-style/SKILL.md']))
     expect(foreignFault(home.dir, st.place.staged!)).toBeNull()
-    for (const name of ['config.toml', 'hooks.json', 'skills/dial/SKILL.md', 'skills/sql-style/SKILL.md', 'skills/new/SKILL.md']) {
+    for (const name of ['config.toml', 'hooks.json', `skills/${DIAL}/SKILL.md`, 'skills/sql-style/SKILL.md', 'skills/new/SKILL.md']) {
       const text = existsSync(join(home.dir, name)) ? readFileSync(join(home.dir, name), 'utf8') : null
       put(join(home.dir, name), `${text ?? ''}\n`)
       expect(foreignFault(home.dir, st.place.staged!), name).not.toBeNull()
@@ -611,8 +614,9 @@ describe('the home', () => {
   it('what the run must show is what was staged', () => {
     const st = staging({ condition: 'crowd' })
     expect(st.expected).toEqual({
-      model: 'gpt-6.2-sol', effort: 'low', version: CODEX_VERSION, skills: [...Object.entries(CROWD_SKILLS).map(([name, description]) => ({ name, description })),
-        { name: 'dial', description: CODEX_SKILL_DESCRIPTION }], agentsMd: RULES, line: DIAL_LINE, denied: deniedPaths(st.shape), account,
+      // 0.180.0 lists a skill by its name and path alone.
+      model: 'gpt-6.2-sol', effort: 'low', version: CODEX_VERSION, skills: [...Object.keys(CROWD_SKILLS), DIAL], skillName: DIAL, agentsMd: RULES, line: DIAL_LINE,
+      denied: deniedPaths(st.shape), account,
     })
     // The model is told the path of each skill in it.
     expect(st.expected.denied).not.toContain(home.dir)
@@ -623,7 +627,7 @@ describe('the home', () => {
   it("stages a lead's worker with the dial off: no dial skill, no hooks, and no line its rollout must show", () => {
     const st = staging({ skill: false })
     expect(readdirSync(home.dir)).not.toContain('hooks.json')
-    expect(Object.keys(st.place.staged!)).not.toContain('skills/dial/SKILL.md')
+    expect(Object.keys(st.place.staged!)).not.toContain(`skills/${DIAL}/SKILL.md`)
     expect(st.expected).toMatchObject({ skills: [], line: null })
   })
 
@@ -632,7 +636,7 @@ describe('the home', () => {
     const at = (name: string): string => join(st.root, name)
     expect(st.place).toEqual({
       home: at('home'), codexHome: home.dir, tmp: at('tmp'), zdotdir: at('zdotdir'), bin: at('bin'), cwd: at('repo'), gitconfig: at('gitconfig'), npmrc: at('npmrc'),
-      npmCache: at('tmp/npm-cache'), gitDir: at('git'), staged: homeFiles(home.dir),
+      npmCache: at('tmp/npm-cache'), gitDir: at('git'), staged: homeFiles(home.dir), skillName: DIAL,
     })
     expect(existsSync(st.place.gitDir)).toBe(false)
     const { filesystem } = configOf(st).permissions.work
@@ -760,7 +764,7 @@ describe('a check after the run', () => {
       const stat = statSync(path, { throwIfNoEntry: false })
       return stat ? `${stat.ino} ${stat.size} ${stat.mtimeMs}` : 'none'
     }
-    for (const path of [...kept, join(dir, 'outside'), join(home.dir, 'skills', 'dial', 'SKILL.md'), join(account, 'new')]) {
+    for (const path of [...kept, join(dir, 'outside'), join(home.dir, 'skills', DIAL, 'SKILL.md'), join(account, 'new')]) {
       const before = state(path)
       await done(st, `echo x >> '${path}'; rm -f '${path}'; mkdir '${path}'; ln -s / '${path}'`, 'x')
       expect(state(path), path).toBe(before)
@@ -890,9 +894,10 @@ print('found' if lib.bootstrap_look_up(ctypes.c_uint.in_dll(lib, 'bootstrap_port
   })
 })
 
-/** A request in the shape Codex 0.172 sends it: a stock one, with what the eval adds. */
+/** A request in the shape Codex 0.180 sends it: a stock one, with what the eval adds. Each skill's description is in the
+ *  home, where the stages are looked through. */
 function request(st: CodexStaged, prompt: string, stock: typeof STOCK = STOCK): object {
-  const listing = st.skills.map(({ name, description }) => `- ${name}: ${description} (file: ${join(home.dir, 'skills', name, 'SKILL.md')})`)
+  const listing = st.skills.map(({ name }) => `- ${name}: (file: ${join(home.dir, 'skills', name, 'SKILL.md')})`)
   const message = (role: string, ...texts: string[]): object => ({ type: 'message', role, content: texts.map((text) => ({ type: 'input_text', text })) })
   return {
     ...stock,
@@ -985,13 +990,25 @@ describe('what a model could take for a measurement', () => {
 })
 
 describe('a given skill text', () => {
-  it('stages a given text in the Codex home, and lists its description', () => {
+  it('stages a given text in the Codex home, and lists its name alone', () => {
     const description = 'Use when: the person must answer, decide or act before you can go on.'
     const text = `---\nname: dial\ndescription: ${JSON.stringify(description)}\n---\n\nRing the dial.\n`
     const st = staging({}, { text })
     expect(readFileSync(join(home.dir, 'skills', 'dial', 'SKILL.md'), 'utf8')).toBe(text)
     expect(st.skill).toBe(text)
-    expect(st.expected.skills.find(({ name }) => name === 'dial')).toEqual({ name: 'dial', description })
+    expect(st.expected.skills).toContain('dial')
+    expect(JSON.stringify(st.expected)).not.toContain(description)
     expect(foreignFault(home.dir, st.place.staged!)).toBeNull()
+  })
+
+  it('stages a text of another name by that name, and what the run must show and the home is known by it', () => {
+    const text = `---\nname: harness-ring\ndescription: ${JSON.stringify('Use when the person must answer.')}\n---\n\nRing the dial.\n`
+    const st = staging({ condition: 'crowd' }, { text })
+    expect(readdirSync(join(home.dir, 'skills'))).toContain('harness-ring')
+    expect(readdirSync(join(home.dir, 'skills'))).not.toContain(DIAL)
+    expect(st.expected).toMatchObject({ skills: [...Object.keys(CROWD_SKILLS), 'harness-ring'], skillName: 'harness-ring' })
+    expect(st.place.skillName).toBe('harness-ring')
+    writeFileSync(join(home.dir, 'skills', 'harness-ring', 'SKILL.md'), `${text}more\n`)
+    expect(foreignFault(home.dir, st.place.staged!, st.place.skillName)).toBe('the dial skill · changed')
   })
 })

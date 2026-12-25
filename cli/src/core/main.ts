@@ -2715,9 +2715,9 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     cwd: accountHome(),
     label: (engine) => buildHarnessSessionLabel(engine),
   })
-  // The receipts of creates asked with a creationId: the launches write them, a restore reads a held first launch's
+  // Receipts of caller and computer launches: the launches write them, a restore reads a held first launch's
   // task from them, a purge scrubs a deleted harness's request.
-  const receipts = new AgentCreationReceipts(join(env.ADAPTER_DATA_DIR, 'agent-creations'))
+  const receipts = new AgentCreationReceipts(join(env.ADAPTER_DATA_DIR, 'agent-creations'), () => registry.list())
   const restoreLaunch = createRestoreLaunch({
     checkFolder, relaunchOverrides, prepareSessionResume, refreshGridWebSearch, receipts, askRunning: launchHelpers.askRunning,
     downgradedPermission: (entry, native) => downgradedPermission(entry, entry.bypassPermission === true, 'restore', native),
@@ -2980,6 +2980,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
 
   // Creating an agent (core/agents/create.ts).
   const creator = createAgentCreator({
+    receipts,
     publishConfig: publishGridConfigDir,
     native: prepareNativeLaunch,
     dshLaunch,
@@ -3011,6 +3012,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
 
   // Forking an agent (core/agents/fork.ts).
   backend.onForkAgent = createAgentForker({
+    receipts,
     native: prepareNativeLaunch,
     prepareNative: launchOverridesDeps.prepareNative,
     authority: launchAuthority,

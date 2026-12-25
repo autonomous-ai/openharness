@@ -1,4 +1,4 @@
-/** The eval's request against a stock one, with the real Codex 0.172 on a stub: six runs, one at a time, each in a home of
+/** The eval's request against a stock one, with the real Codex 0.180 on a stub: six runs, one at a time, each in a home of
  *  its own. Run by hand (vitest.real.config.ts). */
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'

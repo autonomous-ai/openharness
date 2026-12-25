@@ -427,7 +427,7 @@ export const screen: EngineScreen = {
       modal, composerState(capture), activity(capture), false, policy.typesWhileBusy)
     // Busy, a turn or a sub-agent is at work, and what runs beside it is not all that goes on (#6127).
     const background = reading.busy ? 0 : backgroundCommands(capture)
-    const turn = overDraft(capture, true) ? { drawn: true } : ownTurn(capture)
+    const turn = overDraft(capture) === 'form' ? { drawn: true } : ownTurn(capture)
     return { ...reading, ...(background > 0 && { background }), ...(turn && { turn }) }
   },
 }
@@ -474,32 +474,50 @@ const FOREGROUND: Ground = { own: '38', off: '39', plain: /^(?:3[0-7]|9[0-7])$/ 
 
 /**
  * Claude Code's permission or question over a draft in its box (2.1.358, #6173): no row of the dialog is marked, keys go
- * into the box, and in its footer's place it says so, then a blank row and the box (two rows at 40 columns), capped or
- * not. By its words alone on those rows, each word in a colour of Claude Code's own, over a box with words in it: the
- * transcript also keeps a blank row over the box, and the agent's words there draw in none (it drops their escapes); the
- * person's are in the box. A pane drawn with no colours (NO_COLOR) reads as before. The agent's code span is drawn in a
- * colour, and can say it while words stand in the box: then the dialog is told to answer on the computer, which no answer
- * from afar goes into, rings only on a wait its hook said (lib/questionController.ts), and holds the next message as that
- * draft holds it; Harness's own words there take their Enter (core/input.ts).
+ * into the box, and in its footer's place it says so (two rows at 40 columns), one row over the box, capped or not. That one
+ * row is Claude Code's for its notices, the effort level or a hint, which cut the sentence to one row: what it says is not
+ * asked, as wanting it blank left the permission told to nobody (#6218). By the sentence's words, each in a colour of Claude
+ * Code's own, under a dialog of its own drawing ([underDialog]), over a box with words in it. A reply can say every word in a
+ * code span's colour, but draws nothing at the pane's edge; the person's words are in the box. A pane drawn with no colours
+ * (NO_COLOR) reads as no dialog.
  */
 const OVER_DRAFT = 'Send or clear your message to answer · ctrl+s to stash'
-/** The last row of an MCP server's form ([form]), which an answer that ends with the words under it has not. Such a form over
- *  words is its turn's, and Esc closes it: the Stop alone goes by that (#6216). */
+/** As a narrow pane cuts it, never shorter than this says it. */
+const OVER_DRAFT_CUT = /^(Send or clear your message.*)…$/
+/** An MCP server's form says more in that sentence, and its last row is this, which an answer that ends with the words under it
+ *  has not. Such a form over words is its turn's, and Esc closes it: the Stop alone goes by that (#6216). */
+const OVER_DRAFT_FORM = `${OVER_DRAFT} · esc to decline`
 const FORM_ENDS = /^\s+(?:❯\s)?Accept\s{2,}(?:❯\s)?Decline\s*$/
-function overDraft(capture: string, form = false): boolean {
+function overDraft(capture: string): 'draft' | 'form' | null {
   const raw = capture.split('\n'), box = claudeBox(raw)
-  if (!box?.typed) return false
+  if (!box?.typed) return null
   const line = (index: number) => stripAnsi(raw[index]!).replace(/\u00a0/g, ' ')
-  const blank = box.top - 1
-  if (blank < 1 || line(blank).trim()) return false
   const footer: number[] = []
-  for (let index = blank - 1; index >= 0 && footer.length < 3; index -= 1) {
-    if (!/^ {2}\S/.test(line(index))) return false
+  for (let index = box.top - 2; index >= 0 && footer.length < 3; index -= 1) {
+    if (!/^ {2}\S/.test(line(index))) return null
     footer.unshift(index)
-    if (footer.map((row) => line(row).trim()).join(' ') === (form ? `${OVER_DRAFT} · esc to decline` : OVER_DRAFT)) {
-      const over = stripAnsi(raw.slice(0, index).findLast((row) => stripAnsi(row).trim()) ?? '')
-      return footer.every((row) => inColour(raw[row]!)) && (!form || FORM_ENDS.test(over))
-    }
+    const words = footer.map((row) => line(row).trim()).join(' '), cut = OVER_DRAFT_CUT.exec(words)?.[1]
+    const says = (sentence: string) => words === sentence || (cut !== undefined && sentence.startsWith(cut))
+    // Cut where the two are one still, it is told as a permission, which no key goes into from afar.
+    const over = says(OVER_DRAFT) ? 'draft' : says(OVER_DRAFT_FORM) ? 'form' : null
+    if (!over) continue
+    if (!footer.every((row) => inColour(raw[row]!)) || !underDialog(index, line)) return null
+    return over === 'draft' || FORM_ENDS.test(line(raw.findLastIndex((row, at) => at < index && stripAnsi(row).trim() !== ''))) ? over : null
+  }
+  return null
+}
+
+/**
+ * Whether the rows over [end] are a dialog's: the nearest one that begins at the pane's first column is a rule Claude Code
+ * draws there, the dialog's own, a command's or the bottom of a cell's frame (2.1.209), or, in a pane too short for the dialog,
+ * its ` ↑ 35 more lines` or ` ↓ 7 more lines` stands before any, set in by one. The words in a dialog begin after a space, and
+ * a reply's rows after two under the `●` at the edge (2.1.358).
+ */
+function underDialog(end: number, line: (index: number) => string): boolean {
+  for (let index = end - 1; index >= 0; index -= 1) {
+    const row = line(index)
+    if (/^ \S/.test(row) && SCROLLED_RE.test(row)) return true
+    if (/^\S/.test(row)) return /^(?:[─▔╌]{6,}|╰─{6,}╯)\s*$/.test(row)
   }
   return false
 }
@@ -516,7 +534,7 @@ function inColour(row: string): boolean {
 
 function takeover(capture: string): PaneTakeover | null {
   if (scrolledAway(capture)) return 'scrolled'
-  if (overDraft(capture)) return 'draft'
+  if (overDraft(capture) === 'draft') return 'draft'
   const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
   const bottom = lines.filter(line => line.trim()).slice(-3)
   // Below the prompt box's bottom rule, as kit/pane.ts reads Claude Code's other dialogs: with the box not found, under a
