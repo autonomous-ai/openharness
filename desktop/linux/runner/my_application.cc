@@ -208,17 +208,36 @@ static void keep_input_shape_whole(GtkWidget* view) {
   gtk_widget_set_parent_window(view, unseen);
 }
 
-// The keyboard is a viewer's only once the person presses in it. The plugin hands it over at every
-// showing, and a viewer that is hidden leaves it with nobody.
-static void window_set_focus_cb(GtkWindow*, GtkWidget* widget, gpointer user_data) {
+// Whether the press being handled right now is in this widget, not only somewhere in the window.
+static gboolean is_pressed(GtkWidget* widget) {
+  g_autoptr(GdkEvent) event = gtk_get_current_event();
+  const GdkEventType type = event != nullptr ? gdk_event_get_event_type(event) : GDK_NOTHING;
+  if (type != GDK_BUTTON_PRESS && type != GDK_TOUCH_BEGIN) return FALSE;
+  GtkWidget* pressed = gtk_get_event_widget(event);
+  return pressed != nullptr &&
+         (pressed == widget || gtk_widget_is_ancestor(pressed, widget));
+}
+
+// The keyboard is a viewer's only once the person presses in it, and stays there until they press
+// elsewhere or it goes. The plugin takes it for every viewer again at each showing and each new
+// window size, and a viewer that is hidden leaves it with nobody. A page's own prompt, inside the
+// viewer that has the keyboard, may take it.
+static void window_set_focus_cb(GtkWindow* window, GtkWidget* widget, gpointer user_data) {
+  // GTK would keep a pointer to a view that is going away.
+  if (gtk_widget_in_destruction(GTK_WIDGET(window))) return;
   GtkWidget* view = GTK_WIDGET(user_data);
-  if (widget == view) return;
-  if (widget != nullptr) {
-    g_autoptr(GdkEvent) event = gtk_get_current_event();
-    const GdkEventType type = event != nullptr ? gdk_event_get_event_type(event) : GDK_NOTHING;
-    if (type == GDK_BUTTON_PRESS || type == GDK_TOUCH_BEGIN) return;
+  if (widget == nullptr) {
+    gtk_widget_grab_focus(view);
+    return;
   }
-  gtk_widget_grab_focus(view);
+  static const gchar kHolder[] = "keyboard-holder";
+  GtkWidget* holder = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(window), kHolder));
+  if (widget == view || widget == holder || is_pressed(widget) ||
+      (holder != nullptr && gtk_widget_is_ancestor(widget, holder))) {
+    g_object_set_data(G_OBJECT(window), kHolder, widget);
+    return;
+  }
+  gtk_widget_grab_focus(holder != nullptr ? holder : view);
 }
 
 // FlView takes no focus at a press by itself: after one in a viewer the keyboard would stay there.
