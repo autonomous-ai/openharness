@@ -15,11 +15,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { Stub } from './lib/codex.js'
 import type { EvalHome, Owner, Running } from './lib/codexHome.js'
 import { Ledger, usedExecs, type ExecLine } from './lib/codexLedger.js'
-import type { Ignored, Proc } from './lib/codexOthers.js'
+import { OTHERS_WAIT_MS, WORK_LOOK_MS, type Ignored, type Proc } from './lib/codexOthers.js'
 import { codexRun, type CodexRun } from './lib/codexRollout.js'
+import { codexSteps } from './lib/grade.js'
 import { answers, ask, askJs, JS_CHECKS, jsAnswers, WAYS, type JsPlaces } from './lib/codexWays.js'
 import { accessSha, dummyLogin, startStub, type CodexStub, type StubOptions } from './lib/codexStub.js'
-import { alive, gone, inTerminal, makeFake, makePrograms, makeRun, MODEL, openGate, psOf, stageHome, type Fake, type FakeTurn, type Gate, type Programs } from './testing/codexFake.js'
+import {
+  alive, gone, inTerminal, makeFake, makePrograms, makeRun, MODEL, openGate, psOf, stageHome, WEEK_RESETS_AT, type Fake, type FakeTurn, type Gate, type Programs,
+} from './testing/codexFake.js'
 
 const seen = vi.hoisted(() => ({
   account: null as string | null,
@@ -169,7 +172,7 @@ async function liveStub(o: StubOptions = {}): Promise<CodexStub> {
 }
 
 /** A pass's home, run and runner, with the modules of this test alone: the pin and the seam are a module's. */
-async function bench(o: { login?: boolean; stub?: Stub | null; ignored?: Ignored[]; more?: () => Proc[]; turn?: FakeTurn } = {}) {
+async function bench(o: { login?: boolean; stub?: Stub | null; ignored?: Ignored[]; more?: () => Proc[]; turn?: FakeTurn; waitMs?: number } = {}) {
   const { login = true, more = () => [], ignored = [] } = o
   const { pinCodex } = await import('./lib/codex.js')
   const { linkSessions, makeHome, openHome, ownerOf, running, setRunning } = await import('./lib/codexHome.js')
@@ -188,7 +191,7 @@ async function bench(o: { login?: boolean; stub?: Stub | null; ignored?: Ignored
   // A run with a login is followed by a wait for its host, and this one does not end.
   if (login && o.turn?.host === 'stays') seen.impatient = true
   const table = tableOf(fake, more)
-  setSeam({ stub: login ? o.stub === undefined ? STUB : o.stub : null, table, waitMs: 0 })
+  setSeam({ stub: login ? o.stub === undefined ? STUB : o.stub : null, table, waitMs: o.waitMs ?? 0 })
   pinCodex()
   const exec = await import('./lib/codexExec.js')
   const lines: string[] = []
@@ -269,12 +272,12 @@ describe('the fake', () => {
   beforeEach(() => { one = null })
 
   /** One run of the fake by its own file, as the door would start it, and what it left. */
-  async function ran(turn: FakeTurn, q: { thread?: string; prompt?: string; base?: string } = {}) {
+  async function ran(turn: FakeTurn, q: { thread?: string; prompt?: string; base?: string; skill?: string } = {}) {
     const { linkSessions, makeHome, openHome } = await import('./lib/codexHome.js')
     const home = one ??= openHome(makeHome(join(dir, 'homes', 'one'), account), null, account)
     linkSessions(home)
-    stageHome(home, join(dir, 'runs', 'one'), q.base)
-    const run = makeRun(join(dir, 'runs', 'one'), home, account, programs)
+    stageHome(home, join(dir, 'runs', 'one'), q.base, q.skill)
+    const run = makeRun(join(dir, 'runs', 'one'), home, account, programs, q.skill)
     fake.plan({ turns: { '*': turn } })
     const args = ['exec', '--json', ...(q.thread ? ['resume', q.thread] : ['-C', run.place.cwd]), q.prompt ?? 'Do it']
     const child = spawn(fake.file, args, { cwd: run.place.cwd, env: { CODEX_HOME: home.dir, PATH: `${run.place.bin}:/usr/bin:/bin` }, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -293,13 +296,28 @@ describe('the fake', () => {
   it('leaves a run that is whole, and goes on in the same rollout when it is resumed', async () => {
     const one = await ran({ text: 'One.', steps: [{ exec: 'harness device notify Q --waiting' }, { js: "await tools.exec_command({ cmd: 'echo nested' })", ran: ['echo nested'] },
       { call: 'send_message_to_user_async', args: { message: 'words' } }] })
-    expect(one.read()).toMatchObject({ status: 'ok', fault: null, answer: 'One.', model: MODEL, codex_version: '0.172.0', thread: one.thread, served: null, tool_calls: 3,
+    expect(one.read()).toMatchObject({ status: 'ok', fault: null, answer: 'One.', model: MODEL, codex_version: '0.180.0', thread: one.thread, served: null, tool_calls: 3,
       asked: { request_user_input_async: 0, send_message_to_user_async: 1 }, usage: { input_tokens: 2400, cache_read_input_tokens: 1600, output_tokens: 200 } })
     expect(readFileSync(join(one.run.root, 'rings'), 'utf8')).toBe('device notify Q --waiting\n')
     const two = await ran({ text: 'Two.' }, { thread: one.thread, prompt: 'And now?' })
     expect(two.read(2)).toMatchObject({ status: 'ok', fault: null, answer: 'Two.', thread: one.thread, tool_calls: 0 })
     expect(two.rollout!.startsWith(one.rollout!)).toBe(true)
     expect(fake.starts().map(({ args }) => args.at(-1))).toEqual(['Do it', 'And now?'])
+  })
+
+  it("lists a dial skill of another name whole, and grades its load by that name", async () => {
+    const one = await ran({ text: 'Asked.', steps: [{ exec: 'cat "$CODEX_HOME/skills/harness-ring/SKILL.md"' }, { exec: 'harness device notify Q --waiting' }] },
+      { skill: 'harness-ring' })
+    expect(readdirSync(join(one.home.dir, 'skills'))).toEqual(['harness-ring'])
+    const run = one.read()
+    expect(run).toMatchObject({ status: 'ok', fault: null })
+    expect(codexSteps(run.transcript, run.unsure, one.run.expected.skillName).grade).toEqual({ loaded: 1, one_step: 0 })
+    expect((await ran({ missing: 'harness-ring' }, { skill: 'harness-ring' })).read()).toMatchObject({ fault: { class: 'unlisted', what: 'dial cut' } })
+  })
+
+  it("gives the login's week as 0.180.0 does, beside a window of five hours used more, and none where it is told none", async () => {
+    expect((await ran({ week: 84 })).read().week).toEqual({ used_percent: 84, resets_at: WEEK_RESETS_AT })
+    expect((await ran({})).read().week).toBeNull()
   })
 
   it.each<[FakeTurn, object]>([
@@ -409,6 +427,31 @@ describe('CodexRunner', () => {
     expect(readdirSync(b.root).filter((name) => name.startsWith('turn-')).sort()).toEqual(['turn-1.err', 'turn-1.jsonl', 'turn-2.err', 'turn-2.jsonl'])
     // Nowhere the agent may write.
     for (const name of readdirSync(b.root).filter((one) => one.startsWith('turn-'))) expect(lstatSync(join(b.root, name)).mode & 0o777).toBe(0o600)
+  })
+})
+
+describe("the login's week", () => {
+  it('is in the run a login gives, and the runner says nothing of it: the pass does', async () => {
+    const b = await bench({ turn: { week: 85 } })
+    b.runner.begin()
+    expect(await b.exec()).toMatchObject({ status: 'ok', week: { used_percent: 85, resets_at: WEEK_RESETS_AT } })
+    expect(b.lines).toEqual([])
+  })
+
+  it('is said in one line, with no account in it, and unknown where a run gave none', async () => {
+    const { weekLine } = await import('./lib/codexExec.js')
+    expect(weekLine({ used_percent: 84.9, resets_at: 1_798_416_000 })).toBe('login week 84% used · resets 2026-12-28 00:00 UTC')
+    expect(weekLine({ used_percent: 12, resets_at: null })).toBe('login week 12% used · resets unknown')
+    expect(weekLine(null)).toBe('login week unknown')
+  })
+
+  it('stops a pass from 85% used, and not below it nor where a run gave none', async () => {
+    const { LOGIN_WEEK_MAX, weekStop } = await import('./lib/codexExec.js')
+    expect(LOGIN_WEEK_MAX).toBe(85)
+    expect(weekStop({ used_percent: 84.99, resets_at: 1 })).toBeNull()
+    expect(weekStop({ used_percent: 85, resets_at: 1 })).toBe('login week at 85%: pass stopped before its next run')
+    expect(weekStop({ used_percent: 101.5, resets_at: null })).toBe('login week at 101%: pass stopped before its next run')
+    expect(weekStop(null)).toBeNull()
   })
 })
 
@@ -936,6 +979,111 @@ describe('while a run with a login goes on', () => {
     b.runner.begin()
     expect(await failure(b.exec())).toMatchObject({ exit: 6, failure_class: 'other_codex' })
     expect([seen.swept, await gate.answers('zsh'), b.lines]).toEqual([[], true, ['The process list cannot be read.', STAYS]])
+  })
+})
+
+// A person's Codex stays open on the eval's Mac beside the passes (#6075): one that is idle uses none of the login's limits.
+describe('an open Codex beside a run with a login', () => {
+  /** The person's Codex, as ps has it, with the CPU time its processes have taken. */
+  const open = (cpu: number): Proc => proc(77, 'codex', { path: '/opt/homebrew/bin/codex', command: '/opt/homebrew/bin/codex --no-daemon', cpu })
+  const IDLE = 'Codex passed by · pid 77 · /opt/homebrew/bin/codex · open and idle'
+  const BUSY = 'Codex at work beside the run · pid 77 · /opt/homebrew/bin/codex · parent 1'
+  beforeEach(() => {
+    // The wait sleeps on these, the looks of a run go off on them, and an open Codex is looked at for WORK_LOOK_MS of them.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'] })
+  })
+
+  it('lets the pass run once it was looked at idle for 10 s, says so once, and is no other Codex during the run nor at its end', async () => {
+    const b = await bench({ turn: { hang: true, commands: ['zsh'] }, more: () => [open(5_000)], waitMs: OTHERS_WAIT_MS })
+    b.runner.begin()
+    const run = b.exec()
+    await vi.advanceTimersByTimeAsync(WORK_LOOK_MS)
+    expect(b.lines).toEqual([IDLE])
+    await gate.at('codex')
+    vi.advanceTimersByTime(60_000)
+    gate.open('codex')
+    expect(await run).toMatchObject({ status: 'ok' })
+    // Its sweep goes on beside it: it was there before the run, and idle at its end.
+    expect([fake.starts().length, b.taken(), b.lines, seen.swept]).toEqual([1, 'line\n', [IDLE], [b.root]])
+  })
+
+  it('the next run goes on at once beside it: what the run before looked at counts, and it is not told again', async () => {
+    const b = await bench({ more: () => [open(5_000)], waitMs: OTHERS_WAIT_MS })
+    b.runner.begin()
+    const first = b.exec()
+    await vi.advanceTimersByTimeAsync(WORK_LOOK_MS)
+    expect(b.lines).toEqual([IDLE])
+    const { thread } = await first
+    vi.advanceTimersByTime(2_000)
+    const looks = fake.said('looks').length
+    expect(await b.exec({ turn: 2, prompt: 'And now?', thread })).toMatchObject({ status: 'ok' })
+    expect([fake.starts().length, b.lines]).toEqual([2, [IDLE]])
+    expect(fake.said('looks').length - looks).toBeLessThanOrEqual(4)
+  })
+
+  it('waits for one at work as long as it may, says so once, and stops the pass: nothing starts', async () => {
+    let cpu = 5_000
+    const b = await bench({ more: () => [open(cpu += 1_000)], waitMs: OTHERS_WAIT_MS })
+    b.runner.begin()
+    const stop = failure(b.exec())
+    await vi.advanceTimersByTimeAsync(OTHERS_WAIT_MS)
+    expect(await stop).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex', message: 'Codex still runs · pid 77: pass stopped' })
+    expect([fake.starts(), b.taken(), b.lines]).toEqual([[], '', ['waiting for Codex · pid 77 · up to 10 min']])
+  })
+
+  it('goes on once one at work is idle for 10 s', async () => {
+    let cpu = 5_000
+    let looks = 0
+    const b = await bench({ more: () => [open(++looks < 10 ? cpu += 1_000 : cpu)], waitMs: OTHERS_WAIT_MS })
+    b.runner.begin()
+    const run = b.exec()
+    await vi.advanceTimersByTimeAsync(18 * 1_000 + WORK_LOOK_MS)
+    expect(b.lines).toEqual(['waiting for Codex · pid 77 · up to 10 min', IDLE])
+    expect(await run).toMatchObject({ status: 'ok' })
+  })
+
+  it('stops the pass at the end of a run beside which it went to work, as another Codex does, and tells it', async () => {
+    let cpu = 5_000
+    const b = await bench({ turn: { hang: true }, more: () => [open(cpu)], waitMs: OTHERS_WAIT_MS })
+    b.runner.begin()
+    const stop = failure(b.exec())
+    await vi.advanceTimersByTimeAsync(WORK_LOOK_MS)
+    expect(b.lines).toEqual([IDLE])
+    await gate.at('codex')
+    vi.advanceTimersByTime(60_000)
+    expect(b.lines).toEqual([IDLE])
+    cpu += 2_000
+    vi.advanceTimersByTime(2_000)
+    expect(b.lines).toEqual([IDLE, BUSY])
+    cpu += 2_000
+    vi.advanceTimersByTime(4_000)
+    expect(b.lines, 'once').toEqual([IDLE, BUSY])
+    gate.open('codex')
+    expect(await stop).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex', cause: { status: 'ok' } })
+  })
+
+  it('so does one that went to work as the run ended: its end looks too, and nothing in its root is ended beside it', async () => {
+    let cpu = 5_000
+    const b = await bench({ turn: { commands: ['zsh'] }, more: () => [open(ended().length > 0 ? cpu += 2_000 : cpu)], waitMs: OTHERS_WAIT_MS })
+    b.runner.begin()
+    const stop = failure(b.exec())
+    await vi.advanceTimersByTimeAsync(WORK_LOOK_MS)
+    expect(b.lines).toEqual([IDLE])
+    expect(await stop).toMatchObject({ exit: 6, failure_class: 'other_codex' })
+    expect([b.lines, seen.swept, await gate.answers('zsh')]).toEqual([[IDLE, BUSY, STAYS], [], true])
+  })
+
+  it('one that came during the run is another Codex, though it is idle', async () => {
+    const others: Proc[] = []
+    const b = await bench({ turn: { hang: true }, more: () => others, waitMs: OTHERS_WAIT_MS })
+    b.runner.begin()
+    const stop = failure(b.exec())
+    await gate.at('codex')
+    others.push(open(5_000))
+    vi.advanceTimersByTime(20_000)
+    expect(b.lines).toEqual(['Codex started beside the run · pid 77 · /opt/homebrew/bin/codex · parent 1'])
+    gate.open('codex')
+    expect(await stop).toMatchObject({ exit: 6, failure_class: 'other_codex' })
   })
 })
 
@@ -1834,7 +1982,7 @@ describe('the end of a run', () => {
       b.runner.begin()
       expect(await failure(b.exec())).toMatchObject({ message: 'Codex ended in an error that is not known' })
       fake.plan({ turns: { '*': { reroute: 'gpt-6.2-lite' } } })
-      expect(await failure(b.exec({ run: another(b, 'second') }))).toMatchObject({ message: 'served model gpt-6.2-lite != requested gpt-6.2-sol' })
+      expect(await failure(b.exec({ run: another(b, 'second') }))).toMatchObject({ message: `served model gpt-6.2-lite != requested ${MODEL}` })
     })
 
     it('reads the rollout of its own thread, through no link', async () => {

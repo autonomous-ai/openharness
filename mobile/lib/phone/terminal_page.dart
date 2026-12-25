@@ -2247,8 +2247,10 @@ class _TerminalPageState extends State<TerminalPage>
     return _chatFor(agent);
   }
 
-  /// Whether [agent] can show as chat here: another account's only for an engine its owner's Share reads.
+  /// Whether [agent] can show as chat here: another account's only for an engine its owner's Share reads. Not in the
+  /// sample, which has no chat yet: its choice showed "Couldn't load the chat." (#6230).
   bool _chatFor(Agent? agent) =>
+      SampleMode.maybeOf(context) == null &&
       showsAsChat(agent) &&
       (!_shared || _sharedChatEngines.contains(agent!.engine));
 

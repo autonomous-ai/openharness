@@ -25,8 +25,8 @@ The outputs:
 - iOS: every AppIcon slot a full-bleed square of the frame with the tile and the T, flattened with no alpha (App Store
   Connect refuses one; iOS rounds it).
 - Android: an adaptive icon, the frame's gradient as its background and the tile with the T as its foreground, on the
-  72 dp the launcher shows; its monochrome layer (themed icons) and the status bar's ic_stat_tim are the T alone, in
-  one path; the legacy mipmap PNGs for Android 7 are the framed art.
+  72 dp the launcher shows; its monochrome layer (themed icons) is the T alone, in one path; the legacy mipmap PNGs
+  for Android 7 are the framed art.
 - The in-app logos: desktop/assets/app_icon.png is the macOS 256, mobile/assets/app_icon.png the framed 256.
 - The devices: .github/assets/apps/harness.png is the macOS 256 with no ancillary PNG chunk (test_app_icons.py).
   After a change here, rebake the Harness Max's app icons: devices/harness-pro/firmware/scripts/gen_app_icons.py --max.
@@ -313,8 +313,7 @@ def android() -> dict:
     return {f"{ANDROID_RES}/drawable/ic_launcher_foreground.xml": foreground.encode(),
             f"{ANDROID_RES}/drawable/ic_launcher_background.xml": background.encode(),
             f"{ANDROID_RES}/drawable/ic_launcher_monochrome.xml": MONOCHROME.encode(),
-            f"{ANDROID_RES}/mipmap-anydpi-v26/ic_launcher.xml": ADAPTIVE.encode(),
-            f"{ANDROID_RES}/drawable/ic_stat_tim.xml": NOTIFICATION.encode()}
+            f"{ANDROID_RES}/mipmap-anydpi-v26/ic_launcher.xml": ADAPTIVE.encode()}
 
 
 # The themed icon's monochrome layer: the T alone (logo B), one path, the tile mapped onto the 72 dp the launcher shows,
@@ -335,16 +334,6 @@ ADAPTIVE = """<?xml version="1.0" encoding="utf-8"?>
     <foreground android:drawable="@drawable/ic_launcher_foreground"/>
     <monochrome android:drawable="@drawable/ic_launcher_monochrome"/>
 </adaptive-icon>
-"""
-# The status bar draws a notification's small icon as a white silhouette on 24 dp: the mark alone, at a weight that
-# reads at that size, its line across the 22 dp live area and its arm from it to the live area's right edge. One path,
-# so no seam.
-NOTIFICATION = """<?xml version="1.0" encoding="utf-8"?>
-<!-- Tim's mark (logo B) for the status bar: written by docs/branding/tim/build_icons.py. -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFFFFFFF" android:pathData="M9.5,1H12.5V9.5H23V12.5H12.5V23H9.5Z"/>
-</vector>
 """
 
 

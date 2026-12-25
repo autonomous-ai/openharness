@@ -37,7 +37,7 @@ import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { CONTINUE_MAX_MS, CONTINUE_QUIET_MS, REPORT_WAIT_MS } from '../src/cable/hosts/observed.js'
 import { harnessPath, thisComputer } from '../src/config/harnessHome.js'
 import { DIAL_STOP_REASON, stopOutput } from '../src/deviceClaude/stop.js'
-import { DIAL_PLUGIN_ID } from '../src/devices/dialSkill.js'
+import { DIAL_PLUGIN_ID, DIAL_SKILL_NAMES } from '../src/devices/dialSkill.js'
 import { tellDevices } from '../src/devices/listenerClient.js'
 import { reminderHead, reminderLine } from '../src/lib/dialReminder.js'
 import { LocalClient } from './harness/client.js'
@@ -71,7 +71,8 @@ const reminded = (engine: Engine, cards: Array<{ id: string; line: string }>, ye
   return { code: 0, stdout: `${stopOutput(engine, yes ? `${DIAL_STOP_REASON} ${reminder}` : reminder)}\n`, stderr: '' }
 }
 
-const skillOf = (home: string): string => join(home, 'skills', 'dial', 'SKILL.md')
+/** [engine]'s skill in [home], under its name. */
+const skillOf = (home: string, engine: Engine): string => join(home, 'skills', DIAL_SKILL_NAMES[engine], 'SKILL.md')
 /** The plugin folder the setup carries, in Harness's marketplace folder for the daemon's home. */
 const carried = (d: IsolatedDaemon): string =>
   join(harnessPath('claude-marketplace', d.env.HOME!, process.platform, thisComputer(d.env)), 'plugins', 'harness-device')
@@ -220,7 +221,7 @@ describe('a second look when a turn stops', () => {
     launcher(d)
     if (engine === 'claude') {
       const claudeHome = claudeHomeOf(d)
-      await until('Claude Code\'s skill', () => existsSync(skillOf(claudeHome)), 45_000, 100)
+      await until('Claude Code\'s skill', () => existsSync(skillOf(claudeHome, 'claude')), 45_000, 100)
       await until('the carried Claude Code Stop hook', () => existsSync(join(carried(d), 'hooks', 'stop')), 45_000, 100)
       // The plugin as `claude plugin install` leaves it: its entry in the user settings.
       const settings = join(claudeHome, 'settings.json')
@@ -229,7 +230,7 @@ describe('a second look when a turn stops', () => {
     } else {
       // The fake Codex is older than MIN_CODEX, so the setup writes no plugin table: the test writes it.
       const codexHome = d.env.CODEX_HOME!
-      await until('Codex\'s skill', () => existsSync(skillOf(codexHome)), 45_000, 100)
+      await until('Codex\'s skill', () => existsSync(skillOf(codexHome, 'codex')), 45_000, 100)
       await until('the carried Codex Stop hook', () => existsSync(join(carried(d), 'hooks', 'codex-stop')), 45_000, 100)
       writeFileSync(join(codexHome, 'config.toml'), `[plugins."${DIAL_PLUGIN_ID}"]\nenabled = true\n`)
     }

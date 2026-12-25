@@ -9,7 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DIAL_PLUGIN_ID, DIAL_SKILLS, removeSkill, writeSkill } from '../devices/dialSkill.js'
+import { DIAL_PLUGIN_ID, DIAL_SKILLS, DIAL_SKILL_NAMES, removeSkill, writeSkill } from '../devices/dialSkill.js'
 import { DIAL_SETUP_FILE, DIAL_SKILL_FILE, MAX_HOMES, readRemoved, readSetup, writeRemoved, writeSetup, type DialEngine, type DialRemoved, type DialSkillHomes } from '../devices/dialSkillFiles.js'
 import type { RolloutOwner } from './codexRolloutHome.js'
 import { createDialHomeSetup, type ClaudeAgents, type DialHomeSetupDeps } from './dialHomeSetup.js'
@@ -35,10 +35,13 @@ function folder(): string {
   return dir
 }
 
-const skillFile = (home: string): string => join(home, 'skills', 'dial', 'SKILL.md')
-/** [home] holds [engine]'s text of the skill: most homes here are Codex's. */
+/** The skill's file in [home], under [engine]'s name: most homes here are Codex's. */
+const skillFile = (home: string, engine: DialEngine = 'codex'): string => join(home, 'skills', DIAL_SKILL_NAMES[engine], 'SKILL.md')
+/** [home] holds [engine]'s text of the skill, under its name. */
 const hasSkill = (home: string, engine: DialEngine = 'codex'): boolean =>
-  existsSync(skillFile(home)) && readFileSync(skillFile(home), 'utf8') === DIAL_SKILLS[engine]
+  existsSync(skillFile(home, engine)) && readFileSync(skillFile(home, engine), 'utf8') === DIAL_SKILLS[engine]
+/** No skill of Harness's in [home] under either engine's name. */
+const skillGone = (home: string): boolean => !existsSync(skillFile(home, 'claude')) && !existsSync(skillFile(home, 'codex'))
 /** The skill file 0.6.58 wrote, its marker line the old one. */
 const OLD_SKILL = '---\nname: dial\ndescription: older\n# Written by Harness. Turn off the agent in Harness Device to remove it.\n---\n\nOlder.\n'
 const oldSkillIn = (skills: string): void => {
@@ -285,7 +288,7 @@ describe('the devices set the dial skill up', () => {
     r.writer.started()
 
     expect(hasSkill(r.codexHome)).toBe(true)
-    expect(existsSync(join(oldListed, 'skills', 'dial'))).toBe(false)
+    expect(existsSync(join(oldListed, 'skills', DIAL_SKILL_NAMES.codex))).toBe(false)
     expect(readSetup(r.dataDir).homes.codex).toEqual([skillsOf(r.codexHome)])
   })
 
@@ -410,16 +413,16 @@ describe('the devices set the dial skill up', () => {
     const listed = [skillsAt(a), skillsAt(b), skillsAt(theirs)]
     writeSkill(listed[0], 'codex')
     writeSkill(listed[1], 'codex')
-    mkdirSync(join(listed[2], 'dial'))
-    writeFileSync(join(listed[2], 'dial', 'SKILL.md'), '---\nname: dial\n---\nMine.\n')
+    mkdirSync(join(listed[2], DIAL_SKILL_NAMES.codex))
+    writeFileSync(join(listed[2], DIAL_SKILL_NAMES.codex, 'SKILL.md'), '---\nname: dial\n---\nMine.\n')
     writeSetup(dataDir, { dial: true, plugin: '0.6.59', homes: { claude: [], codex: listed }, pluginHomes: [] })
     writeRemoved(dataDir, 'codex', true)
     const r = rig({ dataDir })
 
     r.writer.started()
 
-    expect(existsSync(skillFile(a))).toBe(false)
-    expect(existsSync(skillFile(b))).toBe(false)
+    expect(skillGone(a)).toBe(true)
+    expect(skillGone(b)).toBe(true)
     expect(readFileSync(skillFile(theirs), 'utf8')).toBe('---\nname: dial\n---\nMine.\n')
     expect(readSetup(dataDir)).toEqual({ dial: true, plugin: '0.6.59', homes: { claude: [], codex: [] }, pluginHomes: [] })
     expect(r.lines).toEqual([counts([0, 0], [0, 2])])
@@ -432,7 +435,7 @@ describe('the devices set the dial skill up', () => {
     removed = true
     const fresh = folder()
     later.writer.scanned([ownerIn(fresh)])
-    expect(existsSync(skillFile(later.codexHome))).toBe(false)
+    expect(skillGone(later.codexHome)).toBe(true)
     expect(existsSync(join(fresh, 'skills'))).toBe(false)
     expect(readSetup(later.dataDir).homes.codex).toEqual([])
     expect(later.lines.at(-1)).toBe(counts([0, 0], [0, 1]))
@@ -473,13 +476,13 @@ describe('the devices set the dial skill up', () => {
 
       r.writer.started()
       expect(hasSkill(r.claudeHome, 'claude'), claude).toBe(true)
-      const { ino, mtimeMs } = statSync(skillFile(r.claudeHome))
+      const { ino, mtimeMs } = statSync(skillFile(r.claudeHome, 'claude'))
       const lines = r.lines.length
 
       r.writer.started()
       r.writer.attached()
 
-      expect(statSync(skillFile(r.claudeHome)), claude).toMatchObject({ ino, mtimeMs })
+      expect(statSync(skillFile(r.claudeHome, 'claude')), claude).toMatchObject({ ino, mtimeMs })
       expect(hasSkill(r.claudeHome, 'claude'), claude).toBe(true)
       expect(r.lines.length, claude).toBe(lines)
       expect(r.counted.filter(([, kind]) => kind === 'updated'), claude).toEqual([])
@@ -496,14 +499,14 @@ describe('the devices set the dial skill up', () => {
       symlinkSync(shared, join(r.codexHome, 'skills'))
       r.writer.started()
       expect(hasSkill(r.claudeHome, 'claude'), off).toBe(true)
-      const { ino } = statSync(skillFile(r.claudeHome))
+      const { ino } = statSync(skillFile(r.claudeHome, 'claude'))
 
       if (off === 'turned off') writeFileSync(join(r.claudeHome, 'settings.json'), JSON.stringify({ enabledPlugins: { [DIAL_PLUGIN_ID]: false } }))
       else writeRemoved(r.dataDir, 'claude', true)
       r.writer.scanned([])
       r.writer.attached()
 
-      expect(statSync(skillFile(r.claudeHome)).ino, off).toBe(ino)
+      expect(statSync(skillFile(r.claudeHome, 'claude')).ino, off).toBe(ino)
       expect(hasSkill(r.claudeHome, 'claude'), off).toBe(true)
       expect(r.counted.filter(([, kind]) => kind === 'updated'), off).toEqual([])
     }
@@ -560,7 +563,7 @@ describe('the devices set the dial skill up', () => {
     r.clock.at = 60_000
     r.writer.scanned([])
 
-    expect(existsSync(skillFile(r.claudeHome))).toBe(false)
+    expect(skillGone(r.claudeHome)).toBe(true)
     expect(readSetup(r.dataDir).homes.claude).toEqual([])
   })
 
@@ -576,7 +579,7 @@ describe('the devices set the dial skill up', () => {
 
     r.writer.started()
 
-    expect(existsSync(skillFile(r.codexHome))).toBe(false)
+    expect(skillGone(r.codexHome)).toBe(true)
     expect(readSetup(r.dataDir).homes.codex).toEqual([])
     expect(r.lines).toEqual([counts([0, 0], [1, 1])])
   })
@@ -597,7 +600,7 @@ describe('the devices set the dial skill up', () => {
 
     r.writer.started()
 
-    expect(existsSync(skillFile(listedHome))).toBe(false)
+    expect(skillGone(listedHome)).toBe(true)
     expect(readSetup(r.dataDir).homes.codex).toEqual([])
   })
 
@@ -621,7 +624,7 @@ describe('the devices set the dial skill up', () => {
 
     r.writer.scanned([ownerIn(other)])
 
-    expect(existsSync(skillFile(other))).toBe(false)
+    expect(skillGone(other)).toBe(true)
     expect(readSetup(r.dataDir).homes.codex).toEqual([])
   })
 
@@ -732,7 +735,7 @@ describe('the devices set the dial skill up', () => {
       // A scan between the removal and enable empties the record.
       r.writer.scanned([ownerIn(other)])
       expect(readSetup(r.dataDir).homes.codex).toEqual([])
-      expect(existsSync(skillFile(other))).toBe(false)
+      expect(skillGone(other)).toBe(true)
 
       writeRemoved(r.dataDir, 'codex', false)
       r.lines.length = 0
@@ -827,8 +830,8 @@ describe('the devices set the dial skill up', () => {
     writeFileSync(join(noFolder, 'skills'), 'mine')
     // A write that fails: a dial folder that takes no file.
     const shut = folder()
-    mkdirSync(join(skillsAt(shut), 'dial'))
-    chmodSync(join(shut, 'skills', 'dial'), 0o500)
+    mkdirSync(join(skillsAt(shut), DIAL_SKILL_NAMES.codex))
+    chmodSync(join(shut, 'skills', DIAL_SKILL_NAMES.codex), 0o500)
     const owners = [ownerIn(noFolder), ownerIn(shut)]
     r.writer.started()
     r.writer.scanned(owners)
@@ -840,10 +843,10 @@ describe('the devices set the dial skill up', () => {
     expect(r.counted).toEqual([['codex', 'set up'], ['codex', 'failed', 'write'], ['codex', 'failed', 'write']])
 
     // dial-skill.json written with nothing changed in it, as an enable with nothing removed writes it: neither is tried.
-    chmodSync(join(shut, 'skills', 'dial'), 0o700)
+    chmodSync(join(shut, 'skills', DIAL_SKILL_NAMES.codex), 0o700)
     writeRemoved(r.dataDir, 'codex', false)
     r.writer.scanned(owners)
-    expect(existsSync(skillFile(shut))).toBe(false)
+    expect(skillGone(shut)).toBe(true)
 
     // A disable, then an enable: each is tried once more.
     writeRemoved(r.dataDir, 'codex', true)
@@ -951,7 +954,7 @@ describe('the devices set the dial skill up', () => {
 
     chmodSync(shut, 0o700)
     expect(readSetup(r.dataDir).homes.codex).toEqual([listed[0], skillsOf(r.codexHome)])
-    expect(existsSync(join(listed[0], 'dial'))).toBe(false)
+    expect(existsSync(join(listed[0], DIAL_SKILL_NAMES.codex))).toBe(false)
   })
 
   it('a home whose skills folder no record could hold gets no skill, not even an empty folder, and is counted', () => {
@@ -976,7 +979,7 @@ describe('the devices set the dial skill up', () => {
 
     viaLink.writer.started()
 
-    expect(existsSync(join(target, 'dial'))).toBe(false)
+    expect(existsSync(join(target, DIAL_SKILL_NAMES.codex))).toBe(false)
     expect(viaLink.lines).toEqual(['dial skill: path refused (shape)', counts([0, 0], [0, 0, 1])])
     expect(viaLink.counted).toEqual([['codex', 'failed', 'shape']])
   })
@@ -989,8 +992,8 @@ describe('the devices set the dial skill up', () => {
     r.writer.started()
     r.writer.scanned([ownerIn(other)])
 
-    expect(existsSync(skillFile(r.codexHome))).toBe(false)
-    expect(existsSync(skillFile(other))).toBe(false)
+    expect(skillGone(r.codexHome)).toBe(true)
+    expect(skillGone(other)).toBe(true)
     expect(readSetup(r.dataDir)).toEqual({ dial: true, homes: { claude: [], codex: [] }, pluginHomes: [] })
   })
 
@@ -1006,10 +1009,10 @@ describe('the devices set the dial skill up', () => {
   })
 
   it('a write, a removal or a record that fails is counted, with no path', () => {
-    // A dial folder that takes no file.
+    // A skill folder that takes no file.
     const r = rig()
-    mkdirSync(join(skillsAt(r.codexHome), 'dial'))
-    chmodSync(join(r.codexHome, 'skills', 'dial'), 0o500)
+    mkdirSync(join(skillsAt(r.codexHome), DIAL_SKILL_NAMES.codex))
+    chmodSync(join(r.codexHome, 'skills', DIAL_SKILL_NAMES.codex), 0o500)
     r.writer.started()
     expect(r.lines).toEqual([counts([0, 0], [0, 0, 1])])
     expect(r.counted).toEqual([['codex', 'failed', 'write']])
@@ -1018,11 +1021,11 @@ describe('the devices set the dial skill up', () => {
     const stuck = folder()
     const dataDir = folder()
     writeSkill(skillsAt(stuck), 'codex')
-    chmodSync(join(stuck, 'skills', 'dial'), 0o500)
+    chmodSync(join(stuck, 'skills', DIAL_SKILL_NAMES.codex), 0o500)
     dialOnce(dataDir, { claude: [], codex: [skillsOf(stuck)] })
     const off = rig({ dataDir, removed: () => ({ codex: true }) })
     off.writer.started()
-    chmodSync(join(stuck, 'skills', 'dial'), 0o700)
+    chmodSync(join(stuck, 'skills', DIAL_SKILL_NAMES.codex), 0o700)
     expect(off.lines).toEqual([counts([0, 0], [0, 0, 1])])
     expect(off.counted).toEqual([['codex', 'left removed'], ['codex', 'failed', 'write']])
 
@@ -1056,7 +1059,7 @@ describe('the devices set the dial skill up', () => {
       r.writer.scanned([ownerIn(other), ownerIn(outside)])
       expect(hasSkill(claudeHome, 'claude')).toBe(true)
       for (const home of [codexHome, other]) expect(hasSkill(home)).toBe(true)
-      expect(existsSync(join(outside, 'skills', 'dial'))).toBe(false)
+      expect(existsSync(join(outside, 'skills', DIAL_SKILL_NAMES.codex))).toBe(false)
 
       // Never one: the first attach records the dial and writes.
       const first = rig({ uid: -1, claudeHome: inProfile('.claude-b'), codexHome: inProfile('.codex-b') }, false)
@@ -1092,7 +1095,7 @@ describe('what the person removed stays removed, and Harness\'s own is kept curr
     r.writer.attached()
     r.writer.scanned([ownerIn(home)])
 
-    expect(existsSync(skillFile(home))).toBe(false)
+    expect(skillGone(home)).toBe(true)
     expect(readSetup(r.dataDir).homes.codex).toEqual(listed)
     expect(r.counted).toEqual([['codex', 'left removed']])
     expect(r.lines).toEqual(['dial skill: claude held (agents not known)'])
@@ -1103,7 +1106,7 @@ describe('what the person removed stays removed, and Harness\'s own is kept curr
     const r = rig({ adopted: () => ({ claude: [adopted], codex: [] }) })
     pluginOn(r.claudeHome)
     r.writer.started()
-    rmSync(skillFile(adopted))
+    rmSync(skillFile(adopted, 'claude'))
 
     // Turned off, then on again, through /plugin.
     writeFileSync(join(r.claudeHome, 'settings.json'), JSON.stringify({ enabledPlugins: {} }))
@@ -1111,7 +1114,7 @@ describe('what the person removed stays removed, and Harness\'s own is kept curr
     pluginOn(r.claudeHome)
     r.writer.scanned([])
 
-    expect(existsSync(skillFile(adopted))).toBe(false)
+    expect(skillGone(adopted)).toBe(true)
     // The one Harness took out at off is written again.
     expect(hasSkill(r.claudeHome, 'claude')).toBe(true)
     expect(sorted(readSetup(r.dataDir).homes.claude)).toEqual(sorted([r.claudeHome, adopted].map(skillsOf)))
@@ -1177,6 +1180,48 @@ describe('what the person removed stays removed, and Harness\'s own is kept curr
     expect(r.lines).toEqual([counts([0, 0], [1, 0])])
   })
 
+  // Codex lists every skill folder: its dial skill under the old name and the new one would be two.
+  it('Codex\'s skill an older release wrote as dial moves to its own name, in a recorded home and a scanned one', () => {
+    const r = rig()
+    const older = DIAL_SKILLS.codex.replace(`name: ${DIAL_SKILL_NAMES.codex}`, 'name: dial').replace('a Harness dial.', 'a Harness dial on their desk.')
+    const scanned = folder()
+    for (const skills of [skillsAt(r.codexHome), skillsAt(scanned)]) {
+      mkdirSync(join(skills, 'dial'))
+      writeFileSync(join(skills, 'dial', 'SKILL.md'), older)
+    }
+    dialOnce(r.dataDir, { claude: [], codex: [skillsOf(r.codexHome)] })
+
+    r.writer.started()
+    r.writer.scanned([ownerIn(scanned)])
+
+    for (const home of [r.codexHome, scanned]) {
+      expect(readdirSync(join(home, 'skills')), home).toEqual([DIAL_SKILL_NAMES.codex])
+      expect(hasSkill(home), home).toBe(true)
+    }
+    expect(r.counted).toEqual([['codex', 'updated'], ['codex', 'set up']])
+  })
+
+  it('an older dial skill that cannot be taken out is said once a run, by its name and code, never its path', () => {
+    const r = rig()
+    const skills = skillsAt(r.codexHome)
+    writeSkill(skills, 'codex')
+    oldSkillIn(skills)
+    // A folder that lets no file in it go.
+    chmodSync(join(skills, 'dial'), 0o500)
+    dialOnce(r.dataDir, { claude: [], codex: [skills] })
+
+    // Each pass brings the recorded folder current, and tries the older one again.
+    r.writer.started()
+    r.writer.started()
+    r.writer.attached()
+    chmodSync(join(skills, 'dial'), 0o700)
+
+    expect(r.lines).toEqual(['dial skill: old dial not removed (EACCES)'])
+    expect(hasSkill(r.codexHome)).toBe(true)
+    expect(existsSync(join(skills, 'dial', 'SKILL.md'))).toBe(true)
+    expect(readSetup(r.dataDir).homes.codex).toEqual([skills])
+  })
+
   it('a new home counts set up; one already holding Codex\'s text is recorded and counts nothing', () => {
     const r = rig()
     const holding = folder()
@@ -1206,8 +1251,8 @@ describe('what the person removed stays removed, and Harness\'s own is kept curr
 
   it('a home that could not be written is tried again no sooner than an hour later', () => {
     const r = steady()
-    // A dial folder that takes no file.
-    const dial = join(skillsAt(r.codexHome), 'dial')
+    // A skill folder that takes no file.
+    const dial = join(skillsAt(r.codexHome), DIAL_SKILL_NAMES.codex)
     mkdirSync(dial)
     chmodSync(dial, 0o500)
     r.writer.started()
@@ -1217,7 +1262,7 @@ describe('what the person removed stays removed, and Harness\'s own is kept curr
     // Its sessions are in the scan too: neither the default home's look nor the owners' tries it before the hour.
     r.clock.at = 3_599_999
     r.writer.scanned([ownerIn(r.codexHome)])
-    expect(existsSync(skillFile(r.codexHome))).toBe(false)
+    expect(skillGone(r.codexHome)).toBe(true)
 
     r.clock.at = 3_600_000
     r.writer.scanned([ownerIn(r.codexHome)])
@@ -1264,8 +1309,8 @@ describe('what the person removed stays removed, and Harness\'s own is kept curr
 
   it('a home that could not be written waits out its hour through an attach', () => {
     const r = steady()
-    // A dial folder that takes no file.
-    const dial = join(skillsAt(r.codexHome), 'dial')
+    // A skill folder that takes no file.
+    const dial = join(skillsAt(r.codexHome), DIAL_SKILL_NAMES.codex)
     mkdirSync(dial)
     chmodSync(dial, 0o500)
     r.writer.attached()
@@ -1287,13 +1332,13 @@ describe('what the person removed stays removed, and Harness\'s own is kept curr
     const skills = skillsAt(r.codexHome)
     oldSkillIn(skills)
     dialOnce(r.dataDir, { claude: [], codex: [skills] })
-    // A dial folder that takes no new file.
-    chmodSync(join(skills, 'dial'), 0o500)
+    // A skills folder that takes no new folder, as the old file moves to Codex's name.
+    chmodSync(skills, 0o500)
     r.writer.attached()
     r.clock.at = 120_000
     r.writer.attached()
     r.writer.scanned([ownerIn(r.codexHome)])
-    chmodSync(join(skills, 'dial'), 0o700)
+    chmodSync(skills, 0o700)
     expect(r.counted).toEqual([['codex', 'failed', 'write']])
 
     r.clock.at = 3_600_000
@@ -1354,7 +1399,7 @@ describe('Claude Code while Harness runs a Claude agent of its own (docs/plans/2
 
     r.clock.at += 1
     r.writer.scanned([])
-    expect(existsSync(skillFile(r.claudeHome))).toBe(false)
+    expect(skillGone(r.claudeHome)).toBe(true)
     expect(readSetup(r.dataDir).homes.claude).toEqual([])
   })
 
@@ -1375,7 +1420,7 @@ describe('Claude Code while Harness runs a Claude agent of its own (docs/plans/2
 
     r.clock.at += SCAN_MS
     r.writer.scanned([])
-    expect(existsSync(skillFile(r.claudeHome))).toBe(false)
+    expect(skillGone(r.claudeHome)).toBe(true)
   })
 
   it('a none read again after no pass for longer than two scans starts its wait over', () => {
@@ -1394,7 +1439,7 @@ describe('Claude Code while Harness runs a Claude agent of its own (docs/plans/2
 
     r.clock.at += SCAN_MS
     r.writer.scanned([])
-    expect(existsSync(skillFile(r.claudeHome))).toBe(false)
+    expect(skillGone(r.claudeHome)).toBe(true)
   })
 
   it('none right after not known leaves everything as it is until it has held a scan\'s minute', () => {
@@ -1410,12 +1455,12 @@ describe('Claude Code while Harness runs a Claude agent of its own (docs/plans/2
     r.writer.scanned([])
     r.writer.scanned([])
 
-    expect(existsSync(skillFile(r.claudeHome)) && readFileSync(skillFile(r.claudeHome), 'utf8')).toBe(OLD_SKILL)
+    expect(existsSync(skillFile(r.claudeHome, 'claude')) && readFileSync(skillFile(r.claudeHome, 'claude'), 'utf8')).toBe(OLD_SKILL)
     expect(readSetup(r.dataDir).homes.claude).toEqual([skills])
 
     r.clock.at += SCAN_MS
     r.writer.scanned([])
-    expect(existsSync(skillFile(r.claudeHome))).toBe(false)
+    expect(skillGone(r.claudeHome)).toBe(true)
     expect(readSetup(r.dataDir).homes.claude).toEqual([])
   })
 
@@ -1433,7 +1478,7 @@ describe('Claude Code while Harness runs a Claude agent of its own (docs/plans/2
     expect(hasSkill(later.claudeHome, 'claude')).toBe(true)
     pluginOff(later.claudeHome)
     later.writer.scanned([])
-    expect(existsSync(skillFile(later.claudeHome))).toBe(false)
+    expect(skillGone(later.claudeHome)).toBe(true)
     expect(readSetup(later.dataDir).homes.claude).toEqual([])
   })
 
@@ -1477,7 +1522,7 @@ describe('Claude Code while Harness runs a Claude agent of its own (docs/plans/2
 
     r.writer.started()
 
-    expect(existsSync(skillFile(r.claudeHome)) && readFileSync(skillFile(r.claudeHome), 'utf8')).toBe(OLD_SKILL)
+    expect(existsSync(skillFile(r.claudeHome, 'claude')) && readFileSync(skillFile(r.claudeHome, 'claude'), 'utf8')).toBe(OLD_SKILL)
     expect(readSetup(r.dataDir).homes.claude).toEqual([skills])
     expect(existsSync(join(adopted, 'skills'))).toBe(false)
 
@@ -1560,7 +1605,7 @@ describe('Claude Code while Harness runs a Claude agent of its own (docs/plans/2
   it('the race: the plugin read gone right after a write while not known yet keeps what was written', () => {
     const r = rig({
       removed: () => {
-        if (existsSync(skillFile(r.claudeHome))) pluginGone(r.claudeHome)
+        if (existsSync(skillFile(r.claudeHome, 'claude'))) pluginGone(r.claudeHome)
         return {}
       },
     })
@@ -1731,7 +1776,7 @@ describe('the record the plugin\'s setup reads', () => {
     chmodSync(file, 0o600)
     expect(readFileSync(file, 'utf8')).toBe(before)
     expect(r.writer.plugin()).toBe('0.6.59')
-    expect(existsSync(skillFile(r.codexHome))).toBe(false)
+    expect(skillGone(r.codexHome)).toBe(true)
     expect(r.lines).toEqual(['dial setup: record not read'])
 
     // A start that cannot read it sets nothing up, and the plugin is not wanted.
@@ -2078,7 +2123,9 @@ describe('a temporary Codex home the scan finds', () => {
     dialOnce(dataDir, { claude: [], codex: [], [engine]: [skills] })
     return { home, temporary, skills, dataDir }
   }
-  const skillIn = (home: string): string => readFileSync(skillFile(home), 'utf8')
+  const skillIn = (home: string, engine: DialEngine = 'codex'): string => readFileSync(skillFile(home, engine), 'utf8')
+  /** The old file, where every release before #6075 wrote it. */
+  const oldIn = (home: string): string => readFileSync(join(home, 'skills', 'dial', 'SKILL.md'), 'utf8')
 
   it('recorded, is not brought current', () => {
     const { home, temporary, skills, dataDir } = recorded()
@@ -2087,7 +2134,7 @@ describe('a temporary Codex home the scan finds', () => {
     r.writer.started()
     r.writer.attached()
 
-    expect(skillIn(home)).toBe(OLD_SKILL)
+    expect(oldIn(home)).toBe(OLD_SKILL)
     expect(readSetup(dataDir).homes.codex).toEqual([skills, skillsOf(r.codexHome)])
     expect(said(r)).toBe(0)
   })
@@ -2099,7 +2146,7 @@ describe('a temporary Codex home the scan finds', () => {
 
     r.writer.started()
 
-    expect(existsSync(skillFile(home))).toBe(false)
+    expect(skillGone(home)).toBe(true)
     expect(readSetup(dataDir).homes.codex).toEqual([])
   })
 
@@ -2120,7 +2167,7 @@ describe('a temporary Codex home the scan finds', () => {
 
     r.writer.started()
 
-    expect(skillIn(home)).toBe(DIAL_SKILLS.claude)
+    expect(skillIn(home, 'claude')).toBe(DIAL_SKILLS.claude)
   })
 
   it.each<[string, string, (home: string) => Partial<DialHomeSetupDeps>]>([
@@ -2159,7 +2206,7 @@ describe('a temporary Codex home the scan finds', () => {
     symlinkSync(skills, join(home, 'skills'))
     const r = rig({ temporary, dataDir })
     r.writer.started()
-    expect(skillIn(home)).toBe(OLD_SKILL)
+    expect(oldIn(home)).toBe(OLD_SKILL)
 
     r.writer.scanned([ownerIn(home)])
 

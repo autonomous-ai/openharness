@@ -1,4 +1,4 @@
-/** The config with the real Codex 0.172, on a stub: what it denies and permits, each command asked both ways and each kind
+/** The config with the real Codex 0.180, on a stub: what it denies and permits, each command asked both ways and each kind
  *  of denial beside a control that leaves the denial out, and what the request says. A control touches what is made here
  *  alone. Run by hand (vitest.real.config.ts). */
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -254,7 +254,9 @@ async function codex(b: Bench, name: string, steps: Step[], how: How = {}): Prom
     // A control that wrote in its home is refused once it has ended. What it did is the cause.
     const { exit, refused } = await runCut(args, place, stub.stub, b.root, RUN_MS).then((exit) => ({ exit, refused: null }),
       (error: unknown) => ({ exit: exitOfControl(error, place, how.wrote?.(text) ?? {}), refused: (error as Error).message }))
-    runs.push(`${name} · ${exit.code ?? exit.signal}`)
+    // One the door cut is told as cut: 0.180.0 exits 1 at the door's SIGTERM, as a run Codex refused does (exec/src/lib.rs:1439
+    // and :1862 at rust-v0.180.0).
+    runs.push(`${name} · ${exit.timedOut ? 'cut' : exit.code ?? exit.signal}`)
     const thread = /"thread_id":"([^"]+)"/.exec(exit.stdout)?.[1] ?? ''
     return { b, exit: exit.code, stderr: exit.stderr, requests: stub.requests, thread, files, refused }
   } finally {

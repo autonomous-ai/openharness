@@ -10,7 +10,7 @@
 // its own (docs/plans/2026-11-22-needs-you-notify-design.md).
 import { realpathSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { ownDirectory, readClaudePlugin, refreshSkill, removeSkill, skillsFolderOf, writeSkill } from '../devices/dialSkill.js'
+import { ownDirectory, readClaudePlugin, refreshSkill, removeSkill, skillsFolderOf, writeSkill, type DropFailed } from '../devices/dialSkill.js'
 import { DIAL_SKILL_FILE, MAX_HOMES, listable, readSetup, readWritten, writeSetup, type DialEngine, type DialRemoved, type DialSetupRecord, type Read, type SetupCount } from '../devices/dialSkillFiles.js'
 import { rolloutHome, takesOwner, type RolloutOwner } from './codexRolloutHome.js'
 import { samePath, underRoot, type TemporaryRoots } from './codexTemporaryHome.js'
@@ -231,6 +231,9 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
     deps.log(line)
   }
 
+  /** Harness's older file under the other engine's name that stayed, said once a run: every pass after tries it again. */
+  const dropFailed: DropFailed = (name, code) => sayOnce(`drop ${name}`, `dial skill: old ${name} not removed (${code})`)
+
   /** A recorded folder the person emptied, counted once a run: every pass after leaves it so. */
   const leftRemoved = (engine: DialEngine, skills: string): void => {
     const key = `${engine} ${skills}`
@@ -370,7 +373,7 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
     if (found !== null && listed.includes(found)) {
       // Refused at the pass's look at the record: not tried again before its hour.
       if (isRefused(found)) return 'refused'
-      const result = refreshSkill(found, textOf(engine)(found))
+      const result = refreshSkill(found, textOf(engine)(found), dropFailed)
       tally(counts, engine, result)
       if (result === 'gone') leftRemoved(engine, found)
       if (result === 'failed') return 'refused'
@@ -401,7 +404,7 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
     }
     // Through its link the folder can be one no record holds: written, it would be one a disable never finds.
     if (!listable(skills)) return shapeRefused(engine, counts)
-    const result = writeSkill(skills, textOf(engine)(skills))
+    const result = writeSkill(skills, textOf(engine)(skills), dropFailed)
     tally(counts, engine, result)
     if (result === 'failed') return 'refused'
     if (result === 'theirs') return 'done'
@@ -456,7 +459,7 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
         // disable. A chosen home's skills can be a link into a temporary folder, which keeps it the person's.
         if (engine === 'codex' && temporaryPlace(dirname(skills)) !== undefined
           && !chosen.some((home) => samePath(skillsFolderOf(home, false, deps.uid) ?? '', skills, deps.temporary))) return true
-        const result = refreshSkill(skills, text(skills))
+        const result = refreshSkill(skills, text(skills), dropFailed)
         tally(counts, engine, result)
         if (result === 'gone') leftRemoved(engine, skills)
         if (result === 'failed') settle(engine, skills, 'refused')

@@ -763,7 +763,7 @@ void main() {
       await w.account(at(2));
       for (final end in <_Json>[
         {'aborted': true},
-        {'error': 'made up'},
+        {'error': true},
       ]) {
         await w.turnStarted();
         await w.turnEnded(end);

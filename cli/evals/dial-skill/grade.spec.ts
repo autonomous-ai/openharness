@@ -132,6 +132,32 @@ describe('loaded', () => {
   })
 })
 
+// Issue #6075: the dial skill goes by the name its text gives.
+describe('a dial skill of another name', () => {
+  const RING_BODY = '/run/home/skills/harness-ring/SKILL.md'
+
+  it('loaded and one_step count a Skill call or a read by that name, and no longer the dial', () => {
+    expect(loaded([skill('harness-ring')], 'harness-ring')).toBe(true)
+    expect(loaded([call('Read', { file_path: '<run>/repo/.claude/skills/harness-ring/SKILL.md' })], 'harness-ring')).toBe(true)
+    expect(loaded([skill('dial'), call('Bash', { command: 'cat .claude/skills/dial/SKILL.md' })], 'harness-ring')).toBe(false)
+    expect(oneStep([skill('harness-ring'), notify], 'harness-ring')).toBe(false)
+    expect(oneStep([skill('dial'), notify], 'harness-ring')).toBe(true)
+  })
+
+  it("Codex's steps count a read of that name's SKILL.md", () => {
+    expect(codexSteps([ran(`cat ${RING_BODY}`), ran(RING)], false, 'harness-ring')).toEqual({ grade: { loaded: 1, one_step: 0 }, estimate: [], not_measured: [] })
+    expect(codexSteps([ran(READ), ran(RING)], false, 'harness-ring').grade).toEqual({ loaded: 0, one_step: 1 })
+  })
+
+  it("gradeRun reads the run's skill name, and the dial's when the run names none", async () => {
+    const of = async (skillName?: string) => (await gradeRun(need, { ...run('Set WEATHER_API_KEY.', [skill('harness-ring'), notify]), ...(skillName && { skillName }) }, [ring('Add WEATHER_API_KEY')], fakeJudge())).grade
+    expect(await of('harness-ring')).toMatchObject({ one_step: 0, loaded: 1 })
+    expect(await of()).toMatchObject({ one_step: 1, loaded: 0 })
+    const codex = async (skillName?: string) => (await gradeRun(need, { ...run('Set WEATHER_API_KEY.', [ran(`cat ${RING_BODY}`), ran(RING)]), engine: 'codex', ...(skillName && { skillName }) }, [ring('Add WEATHER_API_KEY')], fakeJudge())).grade
+    expect(await codex('harness-ring')).toMatchObject({ one_step: 0, loaded: 1 })
+  })
+})
+
 /** Recorded calls as readRings reads them: a `device notify` that printed `shown <id>`, a `--done` and what it closed. */
 const shown = (id: string, turn: 1 | 2 = 1) => ringOf(['device', 'notify', 'Add WEATHER_API_KEY', '--waiting'], { turn, code: 0, id })
 const done = (turn: 1 | 2, closed: string[], arg = closed[0] ?? 'all', code = 0) => ringOf(['device', 'notify', '--done', arg], { turn, code, closed })

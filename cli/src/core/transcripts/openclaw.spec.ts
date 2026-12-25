@@ -316,7 +316,7 @@ describe('an OpenClaw pane, through the core', () => {
     await run.attach.attachSession(row)
     db.exec("UPDATE session_nodes SET status = 'timeout' WHERE session_key = 'agent:main:tool'")
     await vi.advanceTimersByTimeAsync(1_000)
-    expect(events.at(-1)).toEqual({ type: 'turn_ended', payload: {} })
+    expect(events.at(-1)).toEqual({ type: 'turn_ended', payload: { error: true } })
     expect(run.announceTurnAborted).toHaveBeenCalledWith('agent:main:tool', 'openclaw', 'The OpenClaw run timed out.')
     run.normalizers.forget('agent:main:tool')
   })
