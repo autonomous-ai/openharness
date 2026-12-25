@@ -166,6 +166,15 @@ final _endpoint = LocalCliEndpoint(
   terminalProtocolVersion: 3,
 );
 
+/// The same daemon while it has no route to the backend.
+final _offlineEndpoint = LocalCliEndpoint(
+  computerId: _endpoint.computerId,
+  wsUri: _endpoint.wsUri,
+  protocolVersion: 1,
+  terminalProtocolVersion: 3,
+  backendOnline: false,
+);
+
 const _notStarted =
     'Harness is still starting on this computer. '
     'If this stays for a minute, run `harness start` in a terminal.';
@@ -794,9 +803,13 @@ void main() {
     );
   }
 
-  for (final proven in [true, false]) {
+  for (final (proven, offlineFirst) in [
+    (true, false),
+    (false, false),
+    (true, true),
+  ]) {
     _lateDaemonTest(
-      'a late daemon asks nothing of the account before the kept sign-in is ${proven ? 'proven' : 'found signed out'}, then loads',
+      'a late daemon${offlineFirst ? ' whose backend comes back' : ''} asks nothing of the account before the kept sign-in is ${proven ? 'proven' : 'found signed out'}, then loads',
       (async) {
         final daemon = _LateDaemon(() => async.elapsed);
         final cli = _HeldCli()
@@ -819,10 +832,18 @@ void main() {
         expect(app.status, AppStatus.authenticated);
         expect(app.lastError, _notStarted);
 
+        if (offlineFirst) {
+          daemon.answer = LocalCliProbe.ready(_offlineEndpoint);
+          async.elapse(const Duration(seconds: 10));
+          expect(app.backendOnline, isFalse);
+        }
         daemon.answer = LocalCliProbe.ready(_endpoint);
         async.elapse(const Duration(seconds: 20));
-        expect(api.lists, 0);
-        expect(api.profiles, 0);
+        expect(app.backendOnline, isTrue);
+        expect(
+          (lists: api.lists, profiles: api.profiles),
+          (lists: 0, profiles: 0),
+        );
 
         check.complete();
         async.elapse(const Duration(seconds: 10));
