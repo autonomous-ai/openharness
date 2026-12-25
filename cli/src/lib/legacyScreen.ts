@@ -21,7 +21,7 @@ export function legacyScreen(engine: AgentEngine, capture: string | null, waitin
   // agy's too, whose background task shows only in its tray. Its composer is read as well: a dialog no reader knows, the
   // trust question among them, takes the place of its box, and Enter would answer it.
   const agy = engine === 'agy' ? readAgyPane(capture) : null
-  const turn = engine === 'opencode' || engine === 'kilo' ? footerTurn(capture) : agy?.turn
+  const turn = engine === 'opencode' || engine === 'kilo' ? footerTurn(capture, engine === 'opencode') : agy?.turn
   // Masked as Claude Code's and Codex's are (lib/paneQuestionMask.ts). A question gains its place from a `Question n/m`
   // counter, as Codex's does (agy heads each question so). Other tabbed dialogs are not read for one (Command Code's
   // `● … | ◯ …` bar), so two of their questions alike once masked still read as one.

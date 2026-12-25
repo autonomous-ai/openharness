@@ -18,6 +18,13 @@ describe.each([['opencode', '1.19.6'], ['kilo', '7.11.3']] as const)('%s\'s own 
     expect(turn(shot('stopped-draft').replace('half a made-up sentence', ' '.repeat(23)))).toEqual({ drawn: false, empty: true })
   })
 
+  // Past 120 columns it draws one more column beside the box, its version on the footer's row or the dialog's last.
+  it('is told beside its side column too', () => {
+    const wide = `${version}-160x40`
+    expect([turn(shot('working', wide)), turn(shot('stopped', wide))]).toEqual([{ drawn: true }, { drawn: false, empty: true }])
+    expect([turn(shot('question', wide)), turn(shot('permission', wide))]).toEqual([{ drawn: true }, engine === 'opencode' ? { drawn: true } : undefined])
+  })
+
   // Made from the captures. A footer may take more rows, or lose its end, in a narrow pane.
   it('is at work by a footer of any height, and over by a whole one alone', () => {
     const under = (row: string, ...rows: string[]) => shot('stopped-draft').replace(/^.*commands.*$/m, [...rows, row].join('\n'))
@@ -50,13 +57,16 @@ describe.each([['opencode', '1.19.6'], ['kilo', '7.11.3']] as const)('%s\'s own 
     expect(turn(shot('stopped-draft').replace('hello there', 'esc interrupt'))).toEqual({ drawn: false })
   })
 
-  // The dialog is drawn in the box's place, and what a key does to it is not known.
-  it('is not told over a question or a permission, and nothing there reads as at work', () => {
-    for (const capture of [shared('question'), ...(engine === 'opencode' ? [shared('permission')] : [])]) {
-      expect(legacyScreen(engine, capture)).toMatchObject({ busy: false, messageHold: expect.stringMatching(/^(?:permission|question)_open$/) })
+  // The dialog is drawn in the box's place. Kilo's Esc at its permission only opens another; its older `question` is one too.
+  it('is drawn by a dialog of its own that Esc closes with the turn, and not told by any other', () => {
+    const closes = [shot('question'), ...(engine === 'opencode' ? [shot('permission'), shared('question'), shared('permission')] : [])]
+    expect(closes.map(turn)).toEqual(closes.map(() => ({ drawn: true })))
+    for (const capture of engine === 'kilo' ? [shot('permission'), shot('permission-esc'), shared('question')] : []) {
       expect(turn(capture)).toBeUndefined()
       // The footer's words in the conversation over it, as the agent can write them.
       expect(turn(`  ╹▀▀▀▀▀▀\n   esc interrupt   ctrl+p commands\n${capture}`)?.drawn).not.toBe(true)
     }
+    // Made from the captures: its rows in the conversation, the box under them.
+    for (const capture of closes) expect(turn(`${capture.trimEnd()}\n${shot('stopped-draft')}`)).toEqual({ drawn: false })
   })
 })

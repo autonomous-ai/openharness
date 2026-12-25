@@ -86,7 +86,10 @@ const hookToken = () => { try { return readFileSync(`,
 },
 } as const satisfies import('../kit/nativePlugin.js').NativePlugin
 
-/** As OpenCode's (opencode/contract.ts), measured on 7.11.3, but that Ctrl-C at an empty box does nothing. */
+/**
+ * As OpenCode's (opencode/contract.ts), measured on 7.11.3, but that Ctrl-C at an empty box does nothing, and that Esc at its
+ * permission ends nothing: it asks what to do differently, and a second goes back. No key is pressed there.
+ */
 export const KILO_STOP: StopPolicy = {
-  key: 'Escape', over: [], closes: [], notStoppedText: "Kilo didn't stop. Stop it in its terminal.",
+  key: 'Escape', over: ['question_open'], closes: [], notStoppedText: "Kilo didn't stop. Stop it in its terminal.",
 }

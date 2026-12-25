@@ -223,9 +223,9 @@ export const OPENCODE_LEGACY_REMOVAL = {
 
 /**
  * Measured on 1.19.6. Ctrl-C ends no turn: it empties the box, and an empty box's quits OpenCode. Esc asks for a second one
- * within a few seconds (`esc again to interrupt`), and that ends the turn and keeps the box's words. What Esc does to a
- * permission or a question is not measured: none is pressed there.
+ * within a few seconds (`esc again to interrupt`), and that ends the turn and keeps the box's words. At its permission or
+ * its question one closes it with the turn, the command not run.
  */
 export const OPENCODE_STOP: StopPolicy = {
-  key: 'Escape', over: [], closes: [], notStoppedText: "OpenCode didn't stop. Stop it in its terminal.",
+  key: 'Escape', over: ['permission_open', 'question_open'], closes: [], notStoppedText: "OpenCode didn't stop. Stop it in its terminal.",
 }
