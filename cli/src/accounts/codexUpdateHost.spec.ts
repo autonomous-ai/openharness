@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCodexUpdate, installerOf } from './codexUpdate.js'
 import { engineDownloading } from '../engines/kit/downloadMarker.js'
@@ -201,6 +201,21 @@ describe.skipIf(process.platform === 'win32')('the update behind Skip, on this c
     writeFileSync(join(root, 'home', '.harness'), '')
     await expect(host().hold()).rejects.toMatchObject({ code: 'ENOTDIR' })
     await vi.waitFor(() => { expect(holders()).toEqual([]) }, { timeout: 2_000 })
+  })
+
+  it('asks a Codex that is a Node script its version as agents launch it, with Harness\'s Node last on the PATH', async () => {
+    const program = join(root, 'codex.js')
+    writeFileSync(program, '#!/usr/bin/env node\nconsole.log("codex-cli 0.180.0")\n')
+    chmodSync(program, 0o755)
+    // Only folders with no node: as on a computer where Harness put the only Node.
+    expect(await host().version(program)).toBe('codex-cli 0.180.0')
+  })
+
+  it('names Harness\'s own Node and the npm beside it, by its real path', async () => {
+    const own = (await host().runtime())!
+    expect(own.node).toBe(realpathSync(process.execPath))
+    expect(own.cli).toBe(join(dirname(own.node), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'))
+    expect(existsSync(own.cli)).toBe(true)
   })
 
   it('reads a process\'s start time while it runs, and none once it is gone', async () => {

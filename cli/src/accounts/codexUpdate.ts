@@ -5,7 +5,8 @@
  * version" or turned its check off. Not on Windows, where the agents at the screen run the very program an installer
  * would replace.
  *
- * The installer is ours, never the screen's: npm, for a program that is an npm global install, with fixed arguments,
+ * The installer is ours, never the screen's: npm, for a program that is an npm global install, by the node and npm beside
+ * it, or, with neither pair there (the Codex Harness itself puts in ~/.local), by Harness's own pair; with fixed arguments,
  * no shell, its input closed and INSTALL_MS at most, then ended with its process group. Anything else is left at Skip.
  * Homebrew too: it rolls back an upgrade that failed but not one a signal ended, and by then it has taken the old
  * Codex away (Library/Homebrew/cask/upgrade.rb start_upgrade, `rescue => e`), so one ended at its time leaves none.
@@ -82,7 +83,10 @@ export interface UpdateDeps {
   platform: NodeJS.Platform
   /** The Codex program agents here launch, as a file. Null: none. */
   program(): Promise<Program | null>
-  /** `codex --version`, bounded. Null: no answer. */
+  /** Harness's own Node and its npm, as a pair, for a Codex with none beside it (Harness puts one in ~/.local so). Null:
+   *  none to tell. */
+  runtime(): Promise<{ node: string; cli: string } | null>
+  /** `codex --version`, bounded, run as agents here launch it. Null: no answer. */
   version(path: string): Promise<string | null>
   writable(folder: string): Promise<boolean>
   /** Whether [path] is there. */
@@ -117,7 +121,7 @@ const newer = (after: string, before: string): boolean => {
 }
 
 /** The installer of the program at [real], by where it lives alone. Null: none Harness runs. */
-export function installerOf(real: string, platform: NodeJS.Platform): Installer | null {
+export function installerOf(real: string, platform: NodeJS.Platform, runtime?: { node: string; cli: string }): Installer | null {
   if (platform === 'win32') return null
   const parts = real.split(sep)
   const modules = parts.findIndex((part, at) => part === 'node_modules' && parts[at - 1] === 'lib' && parts[at + 1] === '@openai' && parts[at + 2] === 'codex')
@@ -128,7 +132,8 @@ export function installerOf(real: string, platform: NodeJS.Platform): Installer 
   // npm by the node beside it, never by its own `#!/usr/bin/env node`, and into our staging folder by an argument, which
   // wins over ~/.npmrc and the person's npm_config_prefix or NPM_CONFIG_PREFIX (npm reads either case, the last one
   // set winning): another node first on the PATH, or a prefix of the person's, would install a second Codex elsewhere.
-  const cli = join(nodeModules, 'npm', 'bin', 'npm-cli.js'), node = join(prefix, 'bin', 'node')
+  // [runtime]: both of Harness's own instead, for a prefix with no node and npm of its own; never one of each.
+  const cli = runtime?.cli ?? join(nodeModules, 'npm', 'bin', 'npm-cli.js'), node = runtime?.node ?? join(prefix, 'bin', 'node')
   return { kind: 'npm', command: node, args: (spec) => [cli, 'install', '-g', `--prefix=${staging}`, `@openai/codex@${spec}`],
     env: { npm_config_fund: 'false', npm_config_audit: 'false', npm_config_update_notifier: 'false' },
     needs: [node, cli, target], folders: [nodeModules, scope], target, staging, staged,
@@ -145,6 +150,14 @@ export interface CodexUpdate {
 export function createCodexUpdate(deps: UpdateDeps): CodexUpdate {
   const { log } = deps
   let busy = false
+  /** Each program and why it was left out, said once a start. */
+  const told = new Set<string>()
+  const leftOut = (key: string, why: string): void => {
+    if (told.has(`${key}\n${why}`)) return
+    told.add(`${key}\n${why}`)
+    log(`[codex-update] update · left out · ${why}`)
+  }
+  const all = async (paths: readonly string[]): Promise<boolean> => (await Promise.all(paths.map((path) => deps.exists(path)))).every(Boolean)
 
   const entries = async (): Promise<UpdateEntry[]> => {
     try { return await deps.read() } catch (error) {
@@ -240,10 +253,15 @@ export function createCodexUpdate(deps: UpdateDeps): CodexUpdate {
     if (deps.platform === 'win32') return
     const program = await deps.program()
     if (!program) return
-    const installer = installerOf(program.real, deps.platform)
-    if (!installer || !(await Promise.all(installer.needs.map((path) => deps.exists(path)))).every(Boolean)) return
+    let installer = installerOf(program.real, deps.platform)
+    if (!installer) { leftOut(program.key, 'not installed with npm'); return }
+    if (!await all(installer.needs)) {
+      const runtime = await deps.runtime()
+      installer = runtime && installerOf(program.real, deps.platform, runtime)
+      if (!installer || !await all(installer.needs)) { leftOut(program.key, 'no node and npm to run'); return }
+    }
     const version = versionOf(await deps.version(program.path))
-    if (!version) return
+    if (!version) { leftOut(program.key, 'its version not read'); return }
     const { key, path, real } = program, entry = { key, version, path, real }
     const recent = (each: UpdateEntry) => each.key === key && each.state === 'failed' && Math.abs(deps.now() - each.at) < TRY_AGAIN_MS
     if ((await entries()).some((each) => each.state === 'running' || recent(each))) return

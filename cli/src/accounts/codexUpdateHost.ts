@@ -9,11 +9,13 @@
  * runs, both gone after it. A marker a live download holds is never written over.
  */
 import { execFile, spawn } from 'node:child_process'
-import { access, constants, mkdir, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { access, constants, mkdir, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { harnessPath } from '../config/harnessHome.js'
 import { accountHome } from '../lib/accountHome.js'
 import { DOWNLOAD_NAME, engineDownloading } from '../engines/kit/downloadMarker.js'
+import { withNodeForScript } from '../engines/kit/launchExecutable.js'
+import { managedNodePath } from '../lib/nodeRuntime.js'
 import { engineBin, executableFileIdentity } from '../lib/engineBin.js'
 import { resolveBinaryOnPath } from '../lib/binaryOnPath.js'
 import { psEnv } from '../lib/childLocale.js'
@@ -85,7 +87,14 @@ export function codexUpdateHost({ dataDir, env, log = (line) => { console.log(li
       const identity = path === null ? null : executableFileIdentity(path)
       return identity && { path: identity.path, real: identity.realPath, key: identity.realPath }
     },
-    version: async (path) => answerOf(path, ['--version'], await env()),
+    // With the environment a launch gives it: Harness's Node at the end of the PATH for a Node script where no folder
+    // has one. Asked otherwise, a Codex Harness put in ~/.local would answer nothing, and one agents can't start pass.
+    version: async (path) => answerOf(path, ['--version'], withNodeForScript(path, await env())),
+    // The Node Harness runs and installs its npm engines with, and the npm its install keeps beside it.
+    async runtime() {
+      const node = await realpath(managedNodePath()).catch(() => null)
+      return node ? { node, cli: join(dirname(node), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js') } : null
+    },
     writable: (folder) => can(folder, constants.W_OK),
     exists: (path) => can(path, constants.F_OK),
     async run(command, args, extra, ms, started) {

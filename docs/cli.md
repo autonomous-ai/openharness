@@ -598,7 +598,8 @@ commands, states, exit codes and rules on one screen, and `harness --help` start
 A Codex agent that starts or resumes with no task can stop at Codex's own "Update available" screen, which waits for a
 key. Harness answers it with **Skip** (Esc: this launch only), so the agent goes on, on the version it has. Then, on macOS
 and Linux, where that Codex is an npm global install (`<prefix>/lib/node_modules/@openai/codex`), Harness updates it behind
-the agent: the `npm` beside it, run by the `node` beside it, installs `@openai/codex@latest` into a folder of Harness's own
+the agent: the `npm` beside it, run by the `node` beside it (for one with neither beside it, such as the Codex Harness
+itself puts in `~/.local`, both of Harness's own Node), installs `@openai/codex@latest` into a folder of Harness's own
 beside the package (`lib/node_modules/.harness-codex-update`), with no shell, its input closed, 5 minutes at most, one at a
 time. After a failed try, Harness tries again a day later at the earliest. Only a newer Codex that answers there takes the old one's place, by two renames;
 the old one waits in `lib/node_modules/@openai/.harness-codex-before-update` until the new one answers, else goes back.
@@ -611,6 +612,9 @@ Nothing is updated:
 - where Codex showed no screen: after **Skip until next version**, or with its update check turned off
   (`check_for_update_on_startup = false` in Codex's `config.toml`). That setting is how to keep Harness from updating Codex;
 - where that npm can't write its folders.
+
+Each Codex left out says why once a start, with no path: `[codex-update] update · left out · not installed with npm`,
+`· no node and npm to run` or `· its version not read`.
 
 ## Accounts
 
