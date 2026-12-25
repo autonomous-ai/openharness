@@ -66,6 +66,11 @@ class _FakeClaudeCode {
   var question = false;
   var keysInQuestion = 0;
 
+  /// Whether it marks being scrolled up, as Claude Code 2.1.358 does: "Jump to
+  /// bottom" over its last transcript row, there only while it is above its
+  /// newest row.
+  var marksScrolledUp = false;
+
   void scroll(int rows) {
     if (question) return;
     top = (top + rows).clamp(0, newest);
@@ -80,6 +85,9 @@ class _FakeClaudeCode {
   }
 
   String _row(int i) {
+    if (marksScrolledUp && i == transcriptRows - 1 && top < newest) {
+      return '   Jump to bottom (click) ↓';
+    }
     if (i < transcriptRows) return transcript[top + i];
     if (question) {
       return switch (i - transcriptRows) {
@@ -803,6 +811,31 @@ void main() {
         },
       );
     }
+
+    testWidgets(
+      'a scroll begun above the newest row, nothing known below, cut short on '
+      'its way back: no key, the program left above the row it began on',
+      (tester) async {
+        final claude = _FakeClaudeCode()..marksScrolledUp = true;
+        claude.top -= 100;
+        final link = _Link(claude, latency: _cellular);
+        final mirror = _mirrorOf(tester, link, memory: RemoteScrollMemory());
+        link.redraw();
+        await tester.pump(const Duration(seconds: 1));
+        final began = claude.top;
+        await _upAndBack(tester, mirror, claude);
+        expect(claude.top, lessThan(began - _FakeClaudeCode.page));
+
+        mirror.reset();
+        final pages = link.pages;
+        link.redraw();
+        await _rest(tester);
+
+        expect(link.pages, pages);
+        expect(claude.top, lessThanOrEqualTo(began));
+        await _close(tester, mirror, link);
+      },
+    );
 
     testWidgets(
       'a way back still owed 3 s after the scroll is dropped: a quiet agent '
