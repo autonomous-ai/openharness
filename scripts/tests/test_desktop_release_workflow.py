@@ -165,6 +165,26 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         # The check and the key it trusts, the one the apps pin.
         self.assertLessEqual({"scripts/verify-desktop-release.py", "device-app/src-tauri/tauri.conf.json"}, checkout(job))
 
+    def test_build_macos_keeps_the_builds_dart_symbols_and_never_stops_for_them(self):
+        # The runner is gone when the job ends, and a build elsewhere is another build: its addresses are not the
+        # released app's (#6256). The one dSYM serves both variants, which are copies of the one build.
+        job = self.job("build-macos")
+        build = self.step(job, "build-macos-variants.py")
+        keep = steps(job)[build + 2]
+        self.assertIn("uses: actions/upload-artifact@", keep)
+        self.assertIn("path: desktop/build/macos/Build/Products/Release/App.framework.dSYM\n", keep)
+        self.assertRegex(keep, r"(?m)^          name: .*\$\{\{ needs\.version\.outputs\.version \}\}")
+        self.assertIn("if-no-files-found: warn\n", keep)
+        self.assertNotIn("continue-on-error", keep)
+        # Before it, says loudly, never stopping, where they are not the built App's, one UUID per chip.
+        match = steps(job)[build + 1]
+        self.assertIn("dwarfdump --uuid", match)
+        self.assertIn("release=build/macos/Build/Products/Release\n", match)
+        self.assertIn('"$release/App.framework.dSYM"', match)
+        self.assertIn('"$release/Harness.app/Contents/Frameworks/App.framework/App"', match)
+        self.assertIn("::warning", match)
+        self.assertNotRegex(match, r"\bexit [1-9]|set -[a-z]*e")
+
     def test_build_windows_runs_build_code_with_no_token(self):
         job = self.job("build-windows")
         self.assertRegex(job, READ_ONLY)
