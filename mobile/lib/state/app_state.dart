@@ -3,6 +3,7 @@ import '../accounts/accounts_controller.dart';
 import '../accounts/accounts_models.dart';
 import '../accounts/automatic_setting.dart';
 import '../chat/chat_transcript.dart';
+import '../chat/teammate_message.dart';
 import '../core/agent_command.dart';
 import '../core/agent_model_choice.dart';
 import '../core/app_version.dart';
@@ -58,6 +59,7 @@ import '../core/models.dart';
 import '../core/project_folder.dart';
 import '../core/project_history.dart';
 import '../core/retry.dart';
+import '../core/snapshot_store.dart';
 import '../logging/app_log.dart';
 import '../logging/startup_trace.dart';
 import '../logging/typing_trace.dart';
@@ -93,6 +95,7 @@ import 'pending_question.dart';
 import 'search_when.dart';
 import 'sent_messages.dart';
 import 'session_content_search.dart';
+import 'waiting_messages_store.dart';
 import '../usage/remote_usage.dart';
 import '../usage/usage_accounts.dart';
 import '../usage/usage_summary.dart';
@@ -340,9 +343,51 @@ class _AgentChange {
   bool launchFailed = false;
 }
 
+/// What one line to a machine told of who works there, from the moment it came up or was lost, or the
+/// machine went off. A list writes to the one it was asked on, so an old line's says nothing of the next.
+class _LineWork {
+  _LineWork([Iterable<String> marked = const []]) : before = {...marked};
+
+  /// The agents marked at work before it, of whom it has yet to tell. Nobody says so if their turn
+  /// ended meanwhile, so the marks stand until its asking for the agents ends.
+  final Set<String> before;
+
+  /// Its asking for the agents ended ([AppNotifier.workKnown]).
+  bool known = false;
+
+  /// The agents whose turn's end it told before its first list, which may be older than that word;
+  /// null once that list came.
+  Set<String>? turnsHeard = {};
+
+  /// The agents its first list said `unknown` of, until a turn's end is told: a question of theirs is asked in a turn.
+  final Set<String> unknown = {};
+
+  /// It told that [agentId]'s turn is over.
+  void turnOver(String agentId) {
+    turnsHeard?.add(agentId);
+    unknown.remove(agentId);
+  }
+}
+
+/// A line that is not proved ([AppNotifier.lineProved]). A new one each time the app leaves: an
+/// answer proves the line only while the one its question was asked under stands.
+class _Unproved {
+  _Unproved(this.since);
+
+  /// When the line lost its proof, kept as the app leaves again before it is proved.
+  final DateTime since;
+}
+
 class MachineState {
   Machine machine;
   ConnectionStatus connectionStatus = ConnectionStatus.disconnected;
+
+  /// Null while the line is proved.
+  _Unproved? _unproved;
+
+  /// Known from the start where no line ever comes up: the sample's computers.
+  _LineWork _work = _LineWork()..known = true;
+
   // Set when the local CLI's relay reports NO_PEER_LINK for this (non-local) machine — it needs
   // `harness link connect <machineId>` (the other machine's remote password) before it can
   // connect. The CLI owns E2EE entirely now; this is just "is trust established yet", not a
@@ -451,6 +496,10 @@ class MachineState {
   // opening a terminal stream against an unavailable node.
   String? pendingOfflineAgentId;
   final Set<String> processingAgentIds = {};
+
+  /// Whether [agentId] is marked at work by a line that is gone, and nothing told of it since.
+  bool worksFromBefore(String agentId) =>
+      processingAgentIds.contains(agentId) && _work.before.contains(agentId);
 
   /// Agents whose last turn ended in an error, until their next turn: the Desktop's `failedTurnAgents`.
   final Set<String> failedTurnAgents = {};
@@ -604,11 +653,18 @@ class AppNotifier extends ChangeNotifier {
   /// The agents open as chat (`chat/chat_view.dart`): each one's history, read
   /// a page at a time with `session_get` only when a chat is opened, and the
   /// same live events [sessionPreviews] hears.
-  late final chatConversations = ChatConversations(
+  late final ChatConversations chatConversations = ChatConversations(
     // A turn its chat heard begin goes on to its end, though nothing proves it meanwhile: a long quiet tool, a question.
     isWorking: (machineId, agentId, heard) =>
         heard || agentIsProcessing(machineId, agentId),
     isBackground: _turnWaitsForCommands,
+    isKnown: workKnown,
+    delivered: (machineId, agentId, ids) =>
+        _canAskWhose(machineId) ? deliveredIn(machineId, agentId, ids) : null,
+    whoseSaid: (machineId) =>
+        !_whoseUnsaid.contains(machineId) && !_whoseCant.contains(machineId),
+    lookFirst: (machineId, agentId, {required anew}) =>
+        sentMessages.lookFirst(machineId, agentId, anew: anew),
     reader: (machineId, sessionId) => (before) async {
       final reply = await _conn(machineId).request(
         'session_get',
@@ -639,26 +695,77 @@ class AppNotifier extends ChangeNotifier {
     answers: (machineId) =>
         stateOf(machineId)?.messageOutcomeAvailable ?? false,
     asking: (machineId, agentId) => questionFor(machineId, agentId) != null,
+    atWork: chatConversations.showsWork,
+    session: _sessionOf,
     readEnd: _readConversationEnd,
+    lineRead: (machineId, agentId) => chatConversations.readAgain(
+      machineId,
+      agentId,
+      _sessionOf(machineId, agentId),
+    ),
+    screen: _agentScreen,
+    store: _waitingMessages,
     now: () => syncClock(),
   );
 
+  /// The messages that waited as the app closed, still being read from the phone's disk; null once they are.
+  Future<void>? _sentRestoring;
+
+  void _restoreSentMessages() {
+    late final Future<void> restoring;
+    restoring = sentMessages.restore().whenComplete(() {
+      if (identical(_sentRestoring, restoring)) _sentRestoring = null;
+    });
+    _sentRestoring = restoring;
+  }
+
+  /// Runs [then] once [_sentRestoring] is over, for the same sign-in: at once, but as the app opens.
+  void _onceSentRestored(void Function() then) {
+    final restoring = _sentRestoring;
+    if (restoring == null) return then();
+    final revision = _authRevision;
+    unawaited(
+      restoring.then((_) {
+        if (_authWorkCurrent(revision)) then();
+      }),
+    );
+  }
+
+  /// [SentMessages.readEnd]. A conversation in which nobody asked anything yet is read, and empty.
   Future<ConversationEnd?> _readConversationEnd(
     String machineId,
     String agentId,
+    DateTime since,
+    Set<String> sessions,
   ) async {
-    final sessionId = stateOf(machineId)?.agents
-        .where((agent) => agent.id == agentId)
-        .firstOrNull
-        ?.sessionId;
-    if (sessionId == null) return null;
-    final reply = await _conn(machineId).request(
-      'session_tail',
-      // As much as it gives: a long answer would push the question looked for off the end.
-      payload: {'sessionId': sessionId, 'maxChars': 64000},
-      timeout: const Duration(seconds: 4),
-    );
-    return conversationEnd(reply, syncClock());
+    final machine = stateOf(machineId);
+    final agent = machine == null ? null : _knownAgent(machine, agentId);
+    if (agent == null) return null;
+    final ConversationEnd asked = [];
+    // The newest first, and its lines last.
+    for (final sessionId in {?agent.sessionId, ...sessions.toList().reversed}) {
+      try {
+        final end = await conversationBackTo(
+          since,
+          syncClock,
+          (beforeTurn) => _conn(machineId).request(
+            'session_tail',
+            // As much as it gives: fewer pages to read.
+            payload: {
+              'sessionId': sessionId,
+              'maxChars': 64000,
+              'beforeTurn': ?beforeTurn,
+            },
+            timeout: const Duration(seconds: 4),
+          ),
+        );
+        if (end == null) return null;
+        asked.insertAll(0, end);
+      } on WsRequestFailure catch (error) {
+        if (error.code != 'NOT_INDEXED') rethrow;
+      }
+    }
+    return asked;
   }
 
   /// What a finished turn or a question is worth — a tap, an unread mark, a
@@ -1595,6 +1702,7 @@ class AppNotifier extends ChangeNotifier {
     SystemNotices? systemNotices,
     MachineCache? machineCache,
     KeptScreenStore? keptScreenStore,
+    WaitingMessagesStore? waitingMessages,
     GroupSync? groupSync,
     this.turnActivityTimeout = const Duration(seconds: 12),
     this._sharedWindowDialForTest,
@@ -1628,6 +1736,11 @@ class AppNotifier extends ChangeNotifier {
        // cache of its own, kept in memory.
        _machineCache =
            machineCache ?? (paneLayoutStore == null ? null : MachineCache()),
+       _waitingMessages =
+           waitingMessages ??
+           (paneLayoutStore == null
+               ? null
+               : WaitingMessagesStore(FileSnapshotStore('sent-waiting'))),
        session = authSession,
        _store = configStore,
        config = configStore?.config ?? config,
@@ -1931,6 +2044,9 @@ class AppNotifier extends ChangeNotifier {
   /// Null in tests, which have no Harness home to cache into.
   final MachineCache? _machineCache;
 
+  /// The messages the agents have not read yet, for the next launch ([sentMessages]). Null as [_machineCache] is.
+  final WaitingMessagesStore? _waitingMessages;
+
   TerminalPane? get focusedPane {
     final id = focusedPaneId;
     if (id == null) return null;
@@ -2175,6 +2291,8 @@ class AppNotifier extends ChangeNotifier {
     // end in a read of the device log, which must be judged by THIS sign-in (a hand sign-in mints its
     // id here), not the previous account's. Synchronous: no await may come first.
     _beginDeviceLogSignIn(revision);
+    // Before any computer lists its agents.
+    _restoreSentMessages();
     // Signed in again: a removal the log reads from here on was made by another device. Not before
     // this line — the last Sign out by hand may still be reading its own removal back until the log
     // knows about this sign-in, which the line above just told it.
@@ -2724,6 +2842,8 @@ class AppNotifier extends ChangeNotifier {
     // The Settings row's usage figure was this account's — see [lastUsageSummary]. Here, before the
     // awaits below: a sign-in started meanwhile ends this early, and must not inherit the figure.
     lastUsageSummary.value = null;
+    // Nor the messages, which that sign-in reads from the phone's disk.
+    sentMessages.clear();
     _closedHistory.clear();
     // Best-effort and fire-and-forget: local state is cleared below regardless, but the saved
     // session goes too, so the NEXT launch doesn't silently sign back in without ever showing the
@@ -2763,6 +2883,7 @@ class AppNotifier extends ChangeNotifier {
     _keptScreenStore?.clear();
     sessionPreviews.clear();
     chatConversations.clear();
+    // Again: the terminals took their time to close, and one may have been sent meanwhile.
     sentMessages.clear();
     _modelChoices.clear();
     _commands.clear();
@@ -3121,13 +3242,20 @@ class AppNotifier extends ChangeNotifier {
       connected: nextStatus == ConnectionStatus.connected,
       failed: machine.needsLink || machine.nodeOnline == false,
     );
+    final wasUp = machine.connectionStatus == ConnectionStatus.connected;
     machine.connectionStatus = settling
         ? ConnectionStatus.connecting
         : nextStatus;
+    // Whatever is said after a line was up tells that it ended: one given back is heard no more once another is taken
+    // in its place ([WsPool.connFor]). Not before the status is set: a chat asks for its page as it hears this.
+    if (wasUp) chatConversations.outOfHearing(machineId);
     if (kTypingTrace) {
       typingEvent('link ${_shortId(machineId)} → ${nextStatus.name}');
     }
     if (nextStatus == ConnectionStatus.connected) {
+      // Just up is proof enough, but not in a pocket, where it can die again unseen: the return
+      // asks it ([_proveLines]).
+      machine._unproved = _pausedAt == null ? null : _Unproved(syncClock());
       // The first computer to answer ends the launch.
       launchMeasurement?.ready();
       _refreshDeviceLogAfterReconnect();
@@ -3176,7 +3304,14 @@ class AppNotifier extends ChangeNotifier {
       // Pushes sent while this socket is down reach nobody: the list is no longer current.
       machine.agentsListedAt = null;
       _stopAgentSyncTimer(machineId);
-      _clearMachineActivity(machine);
+      // Said here too: a dial that fails takes a chat's first read with it, which the next line owes, and a refused
+      // select sets the status with no word to the chats.
+      chatConversations.outOfHearing(machineId);
+      // The marks of who works stand as they stood, each until its clock runs out, for the next line's
+      // first list to confirm or end ([_readWork]). What an agent asks stands too, until that line says
+      // which questions are open (`commander_questions_open`).
+      machine._work = _LineWork(machine.processingAgentIds);
+      machine.pendingProcessingSessions.clear();
       // Same reasoning as above, mirrored: capture pendingOfflineAgentId from the currently-open
       // terminal (if any) so the connected branch above can reattach it, for every machine — this
       // used to be local-only, which is why a remote machine's terminal never came back on its own
@@ -3362,6 +3497,13 @@ class AppNotifier extends ChangeNotifier {
       _accounts?.machineGone(id);
       sentMessages.machineGone(id);
       return true;
+    });
+    // One that left while the app was closed has no state here to go.
+    _onceSentRestored(() {
+      final listed = {for (final machine in machines) machine.machineId};
+      for (final (:machineId, agentId: _) in sentMessages.unseen) {
+        if (!listed.contains(machineId)) sentMessages.machineGone(machineId);
+      }
     });
     for (final machine in machines) {
       final isNew = !machineStates.containsKey(machine.machineId);
@@ -3689,8 +3831,8 @@ class AppNotifier extends ChangeNotifier {
   @visibleForTesting
   static const staleProbesBeforeRedial = 2;
 
-  /// The clock the agent list's tick, the silence watch, [sentMessages] and an agent page's Interrupt read: a field
-  /// only so a test under a fake clock moves it.
+  /// The clock the agent list's tick, the silence watch, the question of a return ([_proveLine]), [sentMessages] and an
+  /// agent page's Interrupt read: a field only so a test under a fake clock moves it.
   DateTime Function() syncClock = DateTime.now;
 
   /// Per machine, the silence watch's look ([_checkSilence]), on its agent-list timer's lifetime.
@@ -3780,12 +3922,7 @@ class AppNotifier extends ChangeNotifier {
         machine.connectionStatus != ConnectionStatus.connected) {
       return;
     }
-    // Slow, not gone: the relay carried a frame from the machine after the probe went, so its
-    // session is alive and the answer is only behind the rest of its traffic.
-    final heard = connection.lastHeardOverRelayAt;
-    final heardSince =
-        heard != null && heard.isAfter(sent) && !heard.isAfter(syncClock());
-    if (!timedOut || heardSince) {
+    if (!timedOut || _heardOverRelaySince(connection, sent)) {
       _staleProbeTimeouts.remove(machineId);
       return;
     }
@@ -3803,6 +3940,13 @@ class AppNotifier extends ChangeNotifier {
       '${_shortId(machineId)}: $missed probes of a quiet relay timed out — redialling',
     );
     _recoverStaleSession(machine, connection);
+  }
+
+  /// Slow, not gone: whether the relay carried a frame from the machine after [asked], so its
+  /// session is alive and the answer is only behind the rest of its traffic.
+  bool _heardOverRelaySince(WsConn connection, DateTime asked) {
+    final heard = connection.lastHeardOverRelayAt;
+    return heard != null && heard.isAfter(asked) && !heard.isAfter(syncClock());
   }
 
   /// Silent safety-net reconciliation, ticked every [agentSyncInterval] while a machine is connected.
@@ -3842,6 +3986,7 @@ class AppNotifier extends ChangeNotifier {
     final connection = _conn(machineId);
     final tickAsked = kTypingTrace ? (Stopwatch()..start()) : null;
     if (kTypingTrace) typingEvent('list tick ${_shortId(machineId)}: ask');
+    final work = machine._work;
     try {
       final response = await connection.request(
         'agents_list',
@@ -3883,9 +4028,11 @@ class AppNotifier extends ChangeNotifier {
         for (final agent in machine.agents) {
           _accountRead(machine, agent);
         }
-        _lookForSentMessages(machine);
-        // The counts on it stand again (`phoneActivityOf`), and nothing else would draw them.
-        if (heldThroughDrop) notifyListeners();
+        final workRead = _readWork(machine, work, rawAgents);
+        _lookForSentMessages(machine, machine.agents, rawAgents);
+        // The counts on it stand again (`phoneActivityOf`), or it said who works, and nothing else
+        // would draw them.
+        if (heldThroughDrop || workRead) notifyListeners();
         return;
       }
       // The machine's own list for the next launch too: what changed reached this phone without a
@@ -3903,8 +4050,10 @@ class AppNotifier extends ChangeNotifier {
           _saveMachineCacheSoon();
         }
       }
+      final before = machine.agents;
       _replaceAgents(machine, agents);
-      _lookForSentMessages(machine);
+      _readWork(machine, work, rawAgents);
+      _lookForSentMessages(machine, before, rawAgents);
       notifyListeners();
       if (handling != null) {
         typingEvent(
@@ -5864,10 +6013,21 @@ class AppNotifier extends ChangeNotifier {
     if (machine.agentLoadStatus == AgentLoadStatus.loaded && !force) return;
     final inFlight = machine.agentsLoadInFlight;
     if (inFlight != null) return inFlight;
+    final revision = _authRevision;
+    final work = machine._work;
     late final Future<void> load;
     load = _performMachineDataLoad(machine).whenComplete(() {
       if (identical(machine.agentsLoadInFlight, load)) {
         machine.agentsLoadInFlight = null;
+      }
+      // A line that came up under this load, or a machine that came back, was handed this load in
+      // place of one of its own, and a list from before it does not say who works there now.
+      if (_machineWorkCurrent(machine, revision) &&
+          !identical(work, machine._work) &&
+          !machine._work.known &&
+          machine.connectionStatus == ConnectionStatus.connected &&
+          machine.nodeOnline != false) {
+        unawaited(_loadMachineData(machine, force: true));
       }
       // A machine the launch let go of has had its say: the next one may dial
       // ([_dialReleasedInTurn]).
@@ -5899,6 +6059,7 @@ class AppNotifier extends ChangeNotifier {
     // When the list was asked for — what a timeout is measured against, to tell a machine that
     // went quiet from one that is answering everything else first (see the catch below).
     DateTime? listAskedAt;
+    _LineWork? work;
     debugPrint('agents_list start: ${machine.machine.machineId}');
     if (kTypingTrace) {
       typingEvent(
@@ -5961,6 +6122,7 @@ class AppNotifier extends ChangeNotifier {
       await _yieldToFocusedTerminal(machine);
       if (!_machineWorkCurrent(machine, revision)) return;
       listAskedAt = syncClock();
+      work = machine._work;
       final asked = kTypingTrace ? (Stopwatch()..start()) : null;
       if (kTypingTrace) {
         typingEvent('list load ${_shortId(machine.machine.machineId)}: ask');
@@ -6006,8 +6168,10 @@ class AppNotifier extends ChangeNotifier {
           ' in ${asked.elapsedMilliseconds}ms (${agents.length} agents)',
         );
       }
+      final before = machine.agents;
       _replaceAgents(machine, agents);
-      _lookForSentMessages(machine);
+      _readWork(machine, work, rawAgents);
+      _lookForSentMessages(machine, before, rawAgents);
       machine.agentLoadStatus = AgentLoadStatus.loaded;
       machine.agentsListedAt = syncClock();
       machine.agentsRefreshing = false;
@@ -6029,6 +6193,13 @@ class AppNotifier extends ChangeNotifier {
     } catch (error) {
       if (!_machineWorkCurrent(machine, revision)) return;
       machine.agentsRefreshing = false;
+      // Slow, or refused: this line may not be asked again for minutes, and its beats say who works
+      // meanwhile. Where the line itself went, the next one asks, and the marks stand until then.
+      work?.known = true;
+      if (identical(work, machine._work) &&
+          machine.connectionStatus == ConnectionStatus.connected) {
+        _endWorkBefore(machine);
+      }
       final heard = connection.lastHeardFromMachineAt;
       if (error is WsRequestTimeout &&
           listAskedAt != null &&
@@ -6043,8 +6214,9 @@ class AppNotifier extends ChangeNotifier {
         machine.agentsLoadError = null;
         if (!hadAgents) _askSlowMachineAgain(machine, revision);
       } else if (error is WsRequestTimeout) {
-        machine.agentsLoadError =
-            'Harness is offline — run harness start on that machine';
+        machine.agentsLoadError = computerOfflineLine(
+          machine.machine.displayName,
+        );
         _recoverStaleSession(machine, connection);
       } else if (connection.isClosed || machine.nodeOnline == false) {
         machine.agentsLoadError = 'Could not load harnesses: $error';
@@ -6115,18 +6287,33 @@ class AppNotifier extends ChangeNotifier {
     if (machine.nodeOnline != false) {
       unawaited(_applyNodeStatus(machine, false));
     }
-    unawaited(connection.forceReconnect());
+    unawaited(_dialAnew(machine, connection));
+  }
+
+  /// Dials [machine]'s line again. The old one proves nothing from here on, and is up no more, which
+  /// [WsConn.forceReconnect] says only once its channel is closed. The chats hear it before the
+  /// questions on it fail: a first read among them is asked again.
+  Future<void> _dialAnew(MachineState machine, WsConn connection) {
+    if (connection.canForceReconnect) {
+      machine
+        .._unproved = _Unproved(syncClock())
+        ..connectionStatus = ConnectionStatus.connecting;
+      chatConversations.outOfHearing(machine.machine.machineId);
+    }
+    return connection.forceReconnect();
   }
 
   /// A socket that still calls itself open but has stopped bringing anything from its machine:
   /// put its terminals down as a dropped socket's are, and dial it again. True when it did; false
   /// leaves everything as it was, for the caller's own repair.
   ///
-  /// Two callers, one rule each:
+  /// Three callers, one rule each:
   /// - a terminal stream quiet for 15s on a socket that heard nothing from the machine in that time
   ///   ([TerminalSession.onTransportSilent]);
-  /// - the app back from the background after [resumeRedialAfter], on a socket that heard nothing
-  ///   while it was away ([handleAppResumed]).
+  /// - the app back from the background after [resumeRedialAfter], on a socket with a terminal that
+  ///   heard nothing while it was away ([_proveLines]);
+  /// - the app back from the background, on a socket whose machine did not answer whether it is
+  ///   still there ([_proveLine]).
   ///
   /// ⚠️ **The sessions go down first, because [WsConn.forceReconnect] does not say so.** It drops
   /// the old channel without a close event and dials again reporting `connecting`, which
@@ -6157,8 +6344,8 @@ class AppNotifier extends ChangeNotifier {
       '${_shortId(machine.machine.machineId)}: $why — dialling the relay again',
     );
     _markSessionsUnreachable(machine, 'Connection lost. Reconnecting…');
+    unawaited(_dialAnew(machine, connection));
     notifyListeners();
-    unawaited(connection.forceReconnect());
     return true;
   }
 
@@ -6349,13 +6536,66 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// [machine] has listed its agents: each conversation is read under the session the list names. Before the list
-  /// an agent may have none, and a message that could not be looked for reads as one that is not there.
-  void _lookForSentMessages(MachineState machine) {
-    final backAt = machine._backAt;
-    if (backAt == null) return;
-    machine._backAt = null;
-    sentMessages.reconnected(machine.machine.machineId, backAt);
+  /// [machine] has [listed] its agents, those it had [before] in their place: each conversation is read under the session
+  /// the list names. Before the list an agent may have none, and a message that could not be looked for reads as one that
+  /// is not there.
+  void _lookForSentMessages(
+    MachineState machine,
+    List<Agent> before,
+    List<dynamic> listed,
+  ) => _onceSentRestored(() {
+    final machineId = machine.machine.machineId;
+    if (!identical(machineStates[machineId], machine)) return;
+    if (machine._backAt case final backAt?) {
+      machine._backAt = null;
+      final ids = {for (final agent in machine.agents) agent.id};
+      // One that went while the app was closed is in no list before this one.
+      for (final sent in sentMessages.unseen) {
+        if (sent.machineId == machineId && !ids.contains(sent.agentId)) {
+          sentMessages.agentGone(machineId, sent.agentId);
+        }
+      }
+      sentMessages.reconnected(
+        machineId,
+        backAt,
+        resting: {
+          for (final row in listed)
+            if (row case {'id': final String id, 'activity': final Object said})
+              id: ?_restOf(machineId, id, row['engine'], said),
+        },
+      );
+    }
+    final held = {for (final agent in before) agent.id: agent};
+    for (final agent in machine.agents) {
+      _engineOf(machine, held[agent.id], agent);
+    }
+  });
+
+  /// The rest that [activity] says the agent is at; null for none. `unknown` is one of these two alone: other engines read
+  /// so while quietly at work. Nor is a turn held open for commands.
+  AgentRest? _restOf(
+    String machineId,
+    String agentId,
+    Object? engine,
+    Object? activity,
+  ) => _turnWaitsForCommands(machineId, agentId)
+      ? null
+      : switch (activity) {
+          {'state': 'idle'} => AgentRest.idle,
+          {'state': 'unknown'} when engine == 'claude' || engine == 'codex' =>
+            AgentRest.unknown,
+          _ => null,
+        };
+
+  /// Tells [sentMessages] when [agent] has no engine any more, or one that starts in place of the one it had [before]:
+  /// neither has what the old one had not read. An agent's first engine, still starting, may have a message to read.
+  void _engineOf(MachineState machine, Agent? before, Agent agent) {
+    if (agent.isStopped ||
+        agent.launchState == 'starting' &&
+            before != null &&
+            before.launchState != 'starting') {
+      sentMessages.engineGone(machine.machine.machineId, agent.id);
+    }
   }
 
   void _replaceAgents(MachineState machine, List<Agent> agents) {
@@ -6612,6 +6852,7 @@ class AppNotifier extends ChangeNotifier {
     machine.agentLoadStatus = AgentLoadStatus.loaded;
     machine.agentsLoadError = null;
     _accountRead(machine, agent);
+    _engineOf(machine, previous, agent);
     if (agent.launchState == 'failed' && previous?.launchState != 'failed') {
       _lastError = agent.launchDetail ?? 'Failed to start ${agent.name}';
       // The launch already ran and failed (e.g. the engine's automatic
@@ -6742,27 +6983,130 @@ class AppNotifier extends ChangeNotifier {
       type,
       payload,
     );
+    // A frame may be opened once its line is gone already: the end of a turn that it began may never be told.
+    if (machine.connectionStatus != ConnectionStatus.connected) {
+      chatConversations.outOfHearing(machine.machine.machineId);
+    }
   }
 
   String _turnActivityKey(String machineId, String agentId) =>
       '$machineId\u0000$agentId';
 
   bool _markAgentProcessing(MachineState machine, String agentId) {
-    final changed = machine.processingAgentIds.add(agentId);
+    machine._work.before.remove(agentId);
+    _restartTurnWatchdog(machine, agentId);
+    return machine.processingAgentIds.add(agentId);
+  }
+
+  void _restartTurnWatchdog(MachineState machine, String agentId) {
     final key = _turnActivityKey(machine.machine.machineId, agentId);
     _turnActivityWatchdogs.remove(key)?.cancel();
+    // None in a pocket ([handleAppPaused]); the way back starts it.
+    if (_pausedAt != null) return;
     _turnActivityWatchdogs[key] = Timer(turnActivityTimeout, () {
       _turnActivityWatchdogs.remove(key);
+      final current = machineStates[machine.machine.machineId];
+      // No beat is told while the turn waits on the person (cli/src/core/turns/heartbeats.ts): the
+      // question's close starts the clock again ([_questionGone]).
+      if (identical(current, machine) &&
+          machine.blockedAgents.containsKey(agentId)) {
+        return;
+      }
       // Closed even when the machine has been replaced under us: this path is
       // the only end a stalled turn ever gets, and a stats turn left open would
       // sit there until quit and then bank every hour since as work.
       stats.onTurnEnded(key);
-      final current = machineStates[machine.machine.machineId];
       if (!identical(current, machine)) return;
       if (machine.processingAgentIds.remove(agentId)) notifyListeners();
     });
+  }
+
+  /// Gives each turn known on [machine] its full time to be heard of again.
+  void _restartTurnWatchdogs(MachineState machine) {
+    for (final agentId in machine.processingAgentIds) {
+      _restartTurnWatchdog(machine, agentId);
+    }
+  }
+
+  /// What [agentId] asked is off its screen, and its beats come again: a turn at work has its full
+  /// time to be heard of.
+  void _questionGone(MachineState machine, String agentId) {
+    machine.blockedAgents.remove(agentId);
+    if (machine.processingAgentIds.contains(agentId)) {
+      _restartTurnWatchdog(machine, agentId);
+    }
+  }
+
+  /// Takes who works from [rows], a list of agents asked for on [work]'s line. True when that
+  /// changed anything to draw.
+  ///
+  /// Only a line's first list marks an agent at work: a turn begun while no line was up said so to
+  /// nobody, and its next beat may be seconds away, or held back by a question. It ends the marks
+  /// from before the line that it does not confirm. From then on the line tells each turn itself.
+  /// What it told before that list wins over it: the list may have been read before that.
+  ///
+  /// `unknown` is the computer not knowing, so it ends no mark. It says so of a turn that waits on
+  /// the person, until the next beat, and of a killed agent's unfinished transcript: only a question,
+  /// told before the list or after it, makes a turn of it that the phone did not know. The engine's
+  /// own dialog ([PendingQuestion.dialog]) is of no turn, and Stop's Escape could close the agent there.
+  ///
+  /// An agent at work is at another turn than the one that failed. One that rests may not be: the
+  /// list says idle after a turn that failed as after any other (cli/src/lib/turnActivity.ts).
+  bool _readWork(MachineState machine, _LineWork work, List<dynamic> rows) {
+    final told = work.turnsHeard;
+    var changed = !work.known;
+    work
+      ..known = true
+      ..turnsHeard = null;
+    if (!identical(work, machine._work)) return false;
+    if (told == null) return changed;
+    for (final row in rows) {
+      if (row
+          case {
+            'id': final String id,
+            'activity': {'state': final state && ('working' || 'unknown')},
+          }
+          when !told.contains(id)) {
+        if (state == 'unknown') {
+          work.unknown.add(id);
+          final asked = machine.blockedAgents[id];
+          if (!machine.worksFromBefore(id) &&
+              (asked == null || asked.dialog != null)) {
+            continue;
+          }
+        }
+        machine.failedTurnAgents.remove(id);
+        if (_markAgentProcessing(machine, id)) changed = true;
+      }
+    }
+    _endWorkBefore(machine);
     return changed;
   }
+
+  /// [machine]'s line has said who works, or will not: the marks left from before it are of turns
+  /// that ended meanwhile.
+  void _endWorkBefore(MachineState machine) {
+    for (final agentId in machine._work.before) {
+      _endWork(machine.machine.machineId, agentId);
+    }
+    machine._work.before.clear();
+  }
+
+  /// Whether [machineId]'s line is known to be alive: not from the moment the app leaves the screen
+  /// until the line answered on the way back ([_proveLines]), or a new one came up. An open socket
+  /// says nothing of it: the line dies under a frozen app, and the socket stays open.
+  bool lineProved(String machineId) {
+    final machine = machineStates[machineId];
+    return machine != null &&
+        machine.connectionStatus == ConnectionStatus.connected &&
+        machine._unproved == null;
+  }
+
+  /// Whether [agentIsProcessing] can be taken at its word on [machineId]: its line is proved, and
+  /// has listed the agents since it came up, or since the machine went off. A line whose list is
+  /// late or refused counts too: from then on its beats say who works.
+  bool workKnown(String machineId) =>
+      lineProved(machineId) && machineStates[machineId]!._work.known;
 
   /// Whether this agent is mid-turn, by the app's own reckoning.
   ///
@@ -6799,14 +7143,55 @@ class AppNotifier extends ChangeNotifier {
   PendingQuestion? questionFor(String machineId, String agentId) =>
       machineStates[machineId]?.blockedAgents[agentId];
 
+  /// Answers [asked]'s command card with [option] as the round dial does (#6150): through the computer, which types it
+  /// only into the dialog the card was drawn for, as the card showed it, and only a row its card leaves to the phone.
+  /// Null once it went in; else what the computer said, or that nothing is known of it.
+  Future<String?> answerCard(PendingQuestion asked, String option) async {
+    final card = asked.card;
+    if (card == null ||
+        !asked.options.contains(option) ||
+        !CommandCard.answersHere(option)) {
+      return CommandCard.onComputer;
+    }
+    // Its card stands over a lost line, where an answer would wait for the next one and look as if it went in.
+    if (stateOf(asked.machineId)?.connectionStatus !=
+        ConnectionStatus.connected) {
+      return 'Not sent. Try again.';
+    }
+    try {
+      final reply = await _conn(asked.machineId).requestAs(
+        asked.requestId,
+        'question_response',
+        payload: {
+          'agentId': asked.agentId,
+          'answers': {asked.answerKey: option},
+          'expectedQuestions': [card.asked],
+          'selectedLabels': {
+            asked.answerKey: [option],
+          },
+        },
+      );
+      if (reply['ok'] == true) return null;
+      final detail = reply['detail'];
+      return detail is String && detail.isNotEmpty ? detail : _notConfirmed;
+    } on WsRequestFailure catch (failure) {
+      return failure.detail ?? _notConfirmed;
+    } catch (_) {
+      return _notConfirmed;
+    }
+  }
+
+  static const _notConfirmed =
+      'Could not confirm the answer. Check the terminal.';
+
   /// The agent's work is over. What it asks stands: see [_cancelTurnActivity].
   void _endWork(String machineId, String agentId) {
     final key = _turnActivityKey(machineId, agentId);
     _turnActivityWatchdogs.remove(key)?.cancel();
     // Every ordinary end of a turn comes through here — `turn_ended`, a cancel's
-    // idle, a disconnect, a deleted agent — so this is where the clock stops. An
-    // end for a turn this process never saw start contributes nothing (see
-    // `HarnessStats.onTurnEnded`), which is what makes the disconnect sweep safe.
+    // idle, a new line's list, a deleted agent — so this is where the clock stops.
+    // An end for a turn this process never saw start contributes nothing (see
+    // `HarnessStats.onTurnEnded`), which is what makes the sweeps safe.
     stats.onTurnEnded(key);
     machineStates[machineId]?.processingAgentIds.remove(agentId);
   }
@@ -6825,7 +7210,7 @@ class AppNotifier extends ChangeNotifier {
     // A dialog is the engine's own screen, not the turn's: the daemon keeps it
     // past the turn's end while it is drawn and closes it itself, as the
     // Desktop's `clearQuestion: false` reads. So a turn's end ([keepDialog])
-    // leaves one; a disconnect or a deleted agent still clears it.
+    // leaves one; a computer that left or a deleted agent still clears it.
     final asked = machine?.blockedAgents[agentId];
     if (keepDialog && asked?.dialog != null) return;
     machine?.blockedAgents.remove(agentId);
@@ -8635,6 +9020,7 @@ class AppNotifier extends ChangeNotifier {
       final refused = await _closeAgentNow(machineId, agent);
       if (refused != null) return refused;
     }
+    final asked = syncClock();
     try {
       await _conn(machineId).request(
         'agent_resume',
@@ -8651,6 +9037,7 @@ class AppNotifier extends ChangeNotifier {
     } catch (_) {
       return "The computer didn't confirm the restart. Open the harness to check.";
     }
+    sentMessages.engineGone(machineId, agentId, asked: asked);
     return null;
   }
 
@@ -8723,6 +9110,38 @@ class AppNotifier extends ChangeNotifier {
     return request;
   }
 
+  Future<Map<String, dynamic>> _askClose(
+    String machineId,
+    Agent agent,
+    String mode,
+  ) => _conn(machineId).request(
+    'agent_close',
+    payload: {
+      'agentId': agent.id,
+      'sessionId': agent.sessionId ?? '',
+      'createdAt': agent.createdAt!.toUtc().toIso8601String(),
+      'mode': mode,
+    },
+    timeout: const Duration(seconds: 15),
+  );
+
+  /// [SentMessages.screen].
+  Future<AgentScreen?> _agentScreen(String machineId, String agentId) async {
+    final agent = stateOf(machineId)?.agents
+        .where((agent) => agent.id == agentId)
+        .firstOrNull;
+    if (agent == null || !canStopAfterTask(agent)) return null;
+    final seen = await _askClose(machineId, agent, 'inspect');
+    if (seen['inputUnderWay'] == true) return AgentScreen.busy;
+    return switch (seen['activity']) {
+      // Seen of Codex alone, at Stop. In another's prompt it may be someone else's text, and the message lost.
+      'draft' when agent.engine == 'codex' => AgentScreen.draft,
+      'idle' || 'draft' => AgentScreen.rests,
+      'working' || 'needs_input' => AgentScreen.busy,
+      _ => null,
+    };
+  }
+
   Future<String?> _sendClosePlan(
     String machineId,
     String agentId,
@@ -8739,16 +9158,7 @@ class AppNotifier extends ChangeNotifier {
     final revision = _authRevision;
     final Map<String, dynamic> result;
     try {
-      result = await _conn(machineId).request(
-        'agent_close',
-        payload: {
-          'agentId': agent.id,
-          'sessionId': agent.sessionId ?? '',
-          'createdAt': agent.createdAt!.toUtc().toIso8601String(),
-          'mode': mode,
-        },
-        timeout: const Duration(seconds: 15),
-      );
+      result = await _askClose(machineId, agent, mode);
     } on WsRequestFailure catch (failure) {
       if (failure.code == 'AGENT_CHANGED') {
         return 'The harness changed. Open its menu again.';
@@ -9108,6 +9518,71 @@ class AppNotifier extends ChangeNotifier {
   /// The computer answers within 12 s, having asked the others; past this the phone stops waiting.
   static const _closeChildrenWait = Duration(seconds: 15);
 
+  /// Computers that couldn't say whose the rows are on their line, or didn't in time ([deliveredWait]): asked no more
+  /// until a new line, or until they are on again after they were off.
+  final Set<String> _whoseUnsaid = {};
+
+  /// Those that can't at all (older, not the owner's): no row waits for them on a new line either, until they have
+  /// answered one.
+  final Set<String> _whoseCant = {};
+
+  /// Whether [machineId] can be asked whose the rows are now: in reach, and unless it couldn't say on this line.
+  bool _canAskWhose(String machineId) =>
+      !_whoseUnsaid.contains(machineId) && _inReach(machineId);
+
+  /// Whether [machineId] is on, its line proved and open: one that the app closes itself fails what was asked on it
+  /// before it says that it ended (`WsConn.close`).
+  bool _inReach(String machineId) =>
+      lineProved(machineId) &&
+      _connectionReady(machineId) &&
+      machineStates[machineId]!.nodeOnline != false;
+
+  /// Which of [ids], heads in the rows of [agentId]'s chat, name messages Harness typed into it from a teammate, as its
+  /// computer [machineId] knows them (#6168): at most [deliveredIds] distinct ids an ask. A computer that can't say
+  /// (older, not the owner's, not answering) knows nothing: every row stays the person's, as before.
+  Future<DeliveredAnswer> deliveredIn(
+    String machineId,
+    String agentId,
+    Iterable<String> ids,
+  ) async {
+    final asked = ids.toSet().take(deliveredIds).toList();
+    if (asked.isEmpty) return const DeliveredAnswer();
+    final work = machineStates[machineId]?._work;
+    try {
+      final reply = await _conn(machineId).request(
+        'agent_messages',
+        payload: {'action': 'delivered', 'agentId': agentId, 'ids': asked},
+        timeout: deliveredWait,
+      );
+      final answer = DeliveredAnswer.fromJson(reply);
+      _whoseCant.remove(machineId);
+      return answer;
+    } catch (error) {
+      final kind = switch (error) {
+        WsRequestFailure(code: 'UNKNOWN_ACTION') => 'old',
+        WsRequestFailure(code: 'OWNER_REQUIRED' || 'GUEST_NOT_ALLOWED') =>
+          'not owner',
+        // The line went under it, or the computer; or the app was put away, and the clock went on without the line.
+        _
+            when !_inReach(machineId) ||
+                !identical(work, machineStates[machineId]?._work) =>
+          'line lost',
+        WsRequestTimeout() => 'timeout',
+        _ => 'error',
+      };
+      appLog.warn('messages', 'delivered ask: $kind');
+      if (kind == 'line lost') {
+        return const DeliveredAnswer(answered: false, lost: true);
+      }
+      // Its rows stand as the person's from their first frame for as long as this line is up, and none moves.
+      if (kind != 'error') _whoseUnsaid.add(machineId);
+      // An older computer's no, or one not the owner's, is its answer; anything else is none, to be asked again.
+      final answered = kind == 'old' || kind == 'not owner';
+      if (answered) _whoseCant.add(machineId);
+      return DeliveredAnswer(answered: answered);
+    }
+  }
+
   /// Logs why a close's ask about its children failed, by kind only (no names, no ids), and gives
   /// the kind. [error] null is an answer that could not be read.
   String _closeChildrenAskFailed(Object? error) {
@@ -9186,7 +9661,7 @@ class AppNotifier extends ChangeNotifier {
     MachineState machine,
     Agent stopped,
   ) async {
-    final key = (machine.machine.machineId, stopped.id);
+    final key = (machine.machine.machineId, stopped.id), asked = syncClock();
     final checking = _agentResumes[key];
     final receipt = checking ?? _newReceiptId();
     _agentResumes[key] = receipt;
@@ -9287,6 +9762,11 @@ class AppNotifier extends ChangeNotifier {
       return const RestartAgentResult();
     }
     _upsertAgent(machine, resumed, json: json);
+    sentMessages.engineGone(
+      machine.machine.machineId,
+      resumed.id,
+      asked: asked,
+    );
     notifyListeners();
     return const RestartAgentResult();
   }
@@ -9381,6 +9861,7 @@ class AppNotifier extends ChangeNotifier {
     if (machine == null) {
       return const RestartAgentResult(error: 'Machine not found');
     }
+    final asked = syncClock();
     Map<String, dynamic> result;
     try {
       result = await _conn(machineId).request(
@@ -9409,6 +9890,7 @@ class AppNotifier extends ChangeNotifier {
         // Malformed reply agent — harmless, the CLI's own agent_synced push still lands.
       }
     }
+    sentMessages.engineGone(machineId, agentId, asked: asked);
     // Absent (older daemon build) reads as true — assume resumed rather than warn about a fresh
     // session that may not have happened, since this field is purely additive UI polish.
     final resumed = result['resumed'];
@@ -10390,9 +10872,17 @@ class AppNotifier extends ChangeNotifier {
     final machineId = machine.machine.machineId;
     final wasOnline = machine.nodeOnline;
     machine.nodeOnline = online;
-    // A new line too, not only a lost one ([_clearMachineActivity]): a redial never says the old one was lost
-    // ([WsConn.forceReconnect]).
-    if (isNewLine || !online) chatConversations.outOfHearing(machineId);
+    // Not of a new line: the chats heard the old one end as it did ([_onConnectionStatus], [_dialAnew]), and what one
+    // opened since asked for goes out on this one, so it misses nothing.
+    if (!online) chatConversations.outOfHearing(machineId);
+    if (isNewLine || !online) {
+      // A turn may have ended while no line was up, or the machine was off, and nothing says so
+      // again: the first list from here on says who works ([_readWork]). Until then the marks stand
+      // as they stood, or Stop would go and come back under an agent that works all along. What an
+      // agent asks stays, for the machine does say that again (`commander_questions_open`).
+      machine._work = _LineWork(machine.processingAgentIds);
+      machine.pendingProcessingSessions.clear();
+    }
     // Asleep or awake decides how often a phone with nothing connected reads the list again; a
     // machine going to sleep starts the fast reads again, before its own poll below starts.
     if (!online && wasOnline != false) {
@@ -10404,7 +10894,7 @@ class AppNotifier extends ChangeNotifier {
     if (!online) {
       _markSessionsUnreachable(
         machine,
-        'Harness is offline. Run harness start on that machine to reconnect.',
+        computerOfflineLine(machine.machine.displayName),
       );
       _startOfflineRetry(machine);
     } else {
@@ -10417,6 +10907,10 @@ class AppNotifier extends ChangeNotifier {
       if (isNewLine || wasOnline == false && _connectionReady(machineId)) {
         _accounts?.machineConnected(machineId);
         machine._backAt = syncClock();
+        // No beat came meanwhile: the marks have the time that the list takes.
+        _restartTurnWatchdogs(machine);
+        _whoseUnsaid.remove(machineId);
+        chatConversations.inHearing(machineId);
       }
       if (wasOnline == false) {
         for (final pane in panesFor(machineId)) {
@@ -11202,9 +11696,10 @@ class AppNotifier extends ChangeNotifier {
       // nothing to recover and the thing to do is wait: `_onConnectionStatus`
       // reattaches every pane the moment the handshake lands.
       onOpenStalled: () async {
+        final machine = machineStates[pane.machineId];
         final connection = _conn(pane.machineId);
-        if (!connection.isReady) return false;
-        await connection.forceReconnect();
+        if (machine == null || !connection.isReady) return false;
+        await _dialAnew(machine, connection);
         return true;
       },
       // A live stream gone quiet on a socket that heard nothing from the machine either — see
@@ -12372,6 +12867,18 @@ class AppNotifier extends ChangeNotifier {
     }
     if (SessionPreviewStore.eventTypes.contains(type)) {
       _ingestPreview(machine, event, type, payload);
+      if (type == 'user_message') {
+        final agentId = _eventAgentId(machine, event, payload);
+        final said = payload['content'];
+        if (agentId != null && said is String) {
+          sentMessages.lineHeard(
+            machineId,
+            agentId,
+            said,
+            replay: event['replay'] == true,
+          );
+        }
+      }
       // Content belongs to the preview's notifier. It must not invalidate the
       // whole app for every token or tool event.
       if (type != 'turn_started' && type != 'turn_ended') return;
@@ -12597,9 +13104,15 @@ class AppNotifier extends ChangeNotifier {
                 known != null && known.sameAs(asked)
                 ? asked.withSince(known.since)
                 : asked;
+            // The line's list came before this and could not tell the turn it is asked in ([_readWork]).
+            if (asked.dialog == null &&
+                machine._work.unknown.contains(agentId)) {
+              machine.failedTurnAgents.remove(agentId);
+              _markAgentProcessing(machine, agentId);
+            }
             // Whether it is NEWS is the announcer's to say, not [known]'s:
-            // `blockedAgents` is emptied on every dropped socket, and the
-            // re-announce that follows is the same question — see
+            // `blockedAgents` lets go of a question at its turn's end too, and
+            // the daemon may say the same one again — see
             // `notify/question_notice.dart`.
             _announceQuestion(machine, asked);
           }
@@ -12626,7 +13139,7 @@ class AppNotifier extends ChangeNotifier {
               (requestId is! String ||
                   requestId.isEmpty ||
                   open.requestId == requestId)) {
-            machine.blockedAgents.remove(agentId);
+            _questionGone(machine, agentId);
           }
           agentNotices.questionClosed((
             machineId: machine.machine.machineId,
@@ -12641,9 +13154,11 @@ class AppNotifier extends ChangeNotifier {
         final requestIds = payload['requestIds'];
         if (requestIds is! List) return;
         final open = requestIds.whereType<String>().toSet();
-        machine.blockedAgents.removeWhere(
-          (_, asked) => !open.contains(asked.requestId),
-        );
+        for (final asked in machine.blockedAgents.values.toList()) {
+          if (!open.contains(asked.requestId)) {
+            _questionGone(machine, asked.agentId);
+          }
+        }
         agentNotices.questionsOpen(machine.machine.machineId, open);
         sentMessages.questionsOpen(machineId, open);
         break;
@@ -12661,10 +13176,16 @@ class AppNotifier extends ChangeNotifier {
             stats.onTurnStarted(
               _turnActivityKey(machine.machine.machineId, agentId),
             );
+            final asked = switch (payload['userMessage']) {
+              final String asked => asked,
+              _ => '',
+            };
             // Live work, not a reconnect's replay: a harness resumed from here is back.
-            if (event['replay'] != true) {
+            if (event['replay'] == true) {
+              sentMessages.lineHeard(machineId, agentId, asked, replay: true);
+            } else {
               machine.failedTurnAgents.remove(agentId);
-              sentMessages.turnStarted(machineId, agentId);
+              sentMessages.turnStarted(machineId, agentId, asked);
               agentNotices.turnStarted((
                 machineId: machine.machine.machineId,
                 agentId: agentId,
@@ -12673,6 +13194,10 @@ class AppNotifier extends ChangeNotifier {
                 _turnActivityKey(machine.machine.machineId, agentId),
               );
             }
+          } else {
+            // Of a turn whose start may never have been told.
+            machine.failedTurnAgents.remove(agentId);
+            sentMessages.worked(machineId, agentId);
           }
         } else {
           final sessionId = _eventSessionId(event, payload);
@@ -12691,13 +13216,14 @@ class AppNotifier extends ChangeNotifier {
         onTurnEnded?.call(machine.machine.machineId);
         final agentId = _eventAgentId(machine, event, payload);
         if (agentId != null) {
-          sentMessages.turnEnded(
-            machineId,
-            agentId,
-            replay: event['replay'] == true,
-          );
+          final replay = event['replay'] == true;
+          sentMessages.turnEnded(machineId, agentId, replay: replay);
+          if (!replay) {
+            sentMessages.rested(machineId, agentId, AgentRest.ended);
+          }
           // The answer just landed — the moment a recency sort should follow.
           machine.agentActivityAt[agentId] = DateTime.now();
+          machine._work.turnOver(agentId);
           // As the computer's own count has it (cli/src/lib/harnessMonitor.ts): a helper's end and a replayed one say
           // nothing of this turn, and a turn the person stopped did not fail.
           if (event['subagent'] != true && event['replay'] != true) {
@@ -12745,8 +13271,19 @@ class AppNotifier extends ChangeNotifier {
       // be told it again after its end: nothing to redraw then. What the agent asks stays: a cancel says idle before
       // its dialog closes, if it does, and the computer tells that itself (`commander_question_close`).
       case 'agent_activity':
+        if (_eventAgentId(machine, event, payload) case final agentId?) {
+          final engine = machine.agents
+              .where((agent) => agent.id == agentId)
+              .firstOrNull
+              ?.engine;
+          final said = payload['activity'];
+          if (_restOf(machineId, agentId, engine, said) case final rest?) {
+            sentMessages.rested(machineId, agentId, rest);
+          }
+        }
         if (payload case {'activity': {'state': 'idle'}}) {
           final agentId = _eventAgentId(machine, event, payload);
+          if (agentId != null) machine._work.turnOver(agentId);
           final worked = machine.processingAgentIds.contains(agentId);
           if (worked) _endWork(machineId, agentId!);
           _ingestPreview(machine, event, type, payload);
@@ -12860,6 +13397,13 @@ class AppNotifier extends ChangeNotifier {
   Agent? _knownAgent(MachineState machine, String agentId) =>
       machine.agents.where((a) => a.id == agentId).firstOrNull;
 
+  /// The conversation [agentId] is in now, as far as this phone was told.
+  String? _sessionOf(String machineId, String agentId) =>
+      switch (stateOf(machineId)) {
+        final machine? => _knownAgent(machine, agentId)?.sessionId,
+        null => null,
+      };
+
   /// One agent's turn ended: tell the person as the dial would — see
   /// `notify/done_notice.dart` for when that is a tap, a mark or a notice —
   /// once the daemon's `turn_summary` says how loudly ([_announceTurnTier]).
@@ -12930,8 +13474,8 @@ class AppNotifier extends ChangeNotifier {
   /// Safe to call on every resume. [WsPool.reconnectAll] skips connections that are already open
   /// and connections somebody closed on purpose, so a tab switch that cost nothing costs nothing.
   ///
-  /// An open socket is not always a live one, though: after [resumeRedialAfter] away, one that
-  /// heard nothing from its machine meanwhile is dialled again too — see [_redialSocketsSilentSince].
+  /// An open socket is not always a live one, though: back from a pocket, each one that is still
+  /// open has to answer before the app goes by it again — see [_proveLines].
   void handleAppResumed() {
     if (kTypingTrace) {
       final pane = focusedPane;
@@ -12943,11 +13487,12 @@ class AppNotifier extends ChangeNotifier {
     final pausedAt = _pausedAt;
     _pausedAt = null;
     _pool?.reconnectAll();
-    // After reconnectAll, not before: a socket it has just started dialling is not ready, and is
-    // left to that dial.
-    if (pausedAt != null &&
-        DateTime.now().difference(pausedAt) >= resumeRedialAfter) {
-      _redialSocketsSilentSince(pausedAt);
+    if (pausedAt != null) {
+      machineStates.values.forEach(_restartTurnWatchdogs);
+      // After reconnectAll, not before: a socket it has just started dialling is not ready, and is
+      // left to that dial. Before anything else is asked down a line, so that nothing holds up the
+      // answer.
+      _proveLines(pausedAt);
     }
     // Back in front of the agent that was on screen: whatever it finished
     // while the phone was in a pocket has now been seen.
@@ -13012,7 +13557,7 @@ class AppNotifier extends ChangeNotifier {
         _startAgentSyncTimer(machineId);
         _agentSyncTick(machineId, now);
         // A terminal whose lease ran out in the pocket was closed there, on a socket that stayed
-        // up — so no redial puts it back ([_redialSocketsSilentSince]). Opened again now, as any
+        // up — so no redial puts it back ([_redialStaleTransport]). Opened again now, as any
         // other reattach: no takeover ([_attachPendingPanes]).
         _attachPendingPanes(machine, intent: AttachIntent.automatic);
       }
@@ -13040,6 +13585,23 @@ class AppNotifier extends ChangeNotifier {
     // The first pause of this time away: a second without a resume between (the OS repeating
     // itself) does not move the moment the phone actually left.
     _pausedAt ??= DateTime.now();
+    // Signed in only: the sample's computers have no line to ask on the way back.
+    if (status == AppStatus.authenticated) {
+      final now = syncClock();
+      for (final machine in machineStates.values) {
+        machine._unproved = _Unproved(machine._unproved?.since ?? now);
+      }
+      // The chats and their pages hear at once that nothing is known any more: told only on the way
+      // back that it is again, they would take it for no change.
+      chatConversations.fallBehind();
+      notifyListeners();
+    }
+    // The OS freezes the app, and a clock come due meanwhile would end a turn that goes on. The
+    // marks stay, and [handleAppResumed] starts the clocks again.
+    for (final timer in _turnActivityWatchdogs.values) {
+      timer.cancel();
+    }
+    _turnActivityWatchdogs.clear();
     _desk.pause();
     _stopDeafPoll();
     // And every other read on a timer: Android keeps an app in a pocket running, and it would go on
@@ -13102,8 +13664,8 @@ class AppNotifier extends ChangeNotifier {
     _machineReadsFast = null;
   }
 
-  /// How long the app has to have been away before [handleAppResumed] stops trusting an open
-  /// socket that heard nothing from its machine in that time.
+  /// How long the app has to have been away before [handleAppResumed] dials again, without asking
+  /// first, an open socket with a terminal that heard nothing from its machine in that time.
   ///
   /// ⚠️ **Thirty seconds, the daemon's terminal lease** (`HEARTBEAT_TIMEOUT_MS`,
   /// `cli/src/lib/terminalStreamManager.ts`). A phone the OS suspended sends no `terminal_alive`, so
@@ -13118,38 +13680,119 @@ class AppNotifier extends ChangeNotifier {
   @visibleForTesting
   Duration resumeRedialAfter = const Duration(seconds: 30);
 
-  /// Back after [resumeRedialAfter] away: dial again every socket that still calls itself open
-  /// but heard nothing from its machine since [since], the moment the app left.
+  /// How long a machine has to answer, on the way back, before its line is taken for dead
+  /// ([_proveLine]).
+  static const lineAnswersWithin = Duration(seconds: 3);
+
+  /// How long after the way back a machine that talks, and does not answer, is asked again
+  /// ([_proveLine]).
+  static const lineProvedWithin = Duration(seconds: 20);
+
+  /// Back from a pocket, which the app went into at [pausedAt]: every socket that still calls itself
+  /// open is asked whether its machine is there ([_proveLine]).
   ///
   /// ⚠️ **Why an open socket is not taken at its word.** The phone's line to the relay is lost by
   /// being backgrounded, and above all by the network changing under it — Wi-Fi giving way to 4G
   /// in a pocket — and the OS does not always say so: the old socket stays "open", bound to a
   /// network that is gone, and takes every send while nothing comes back. Waited out, that was the
   /// terminal's 15s watchdog plus its repairs, about twenty seconds of a screen that looked live
-  /// and took no keys; dialled now, the terminal is back in a couple of seconds.
+  /// and took no keys; asked now, a dead one is dialled again in three.
   ///
-  /// ⚠️ **Nothing heard while away is the test, not the time away alone.** A phone whose OS let it
-  /// run in the background (Android often does, for a while) kept its streams alive and heard
-  /// their sync frames: that socket is proved alive and left alone, terminals and all.
+  /// ⚠️ **What it heard since the app left proves nothing** (#6179). iOS lets an app run for some
+  /// seconds before it freezes it, so with an agent at work every socket heard a frame, and the
+  /// line of any could have gone in the minutes after.
   ///
-  /// Only a machine with a terminal attached: this exists to bring terminals back, and a machine
-  /// with none has nothing on screen waiting — its socket keeps its own repairs, as it did.
-  void _redialSocketsSilentSince(DateTime since) {
+  /// Dialled at once, unasked, only after [resumeRedialAfter] with nothing heard at all and a
+  /// terminal attached: that terminal has to be opened again whatever the answer.
+  void _proveLines(DateTime pausedAt) {
     if (status != AppStatus.authenticated) return;
-    final away = DateTime.now().difference(since).inSeconds;
+    final away = DateTime.now().difference(pausedAt);
+    final back = syncClock();
     for (final machine in machineStates.values.toList()) {
       final machineId = machine.machine.machineId;
-      if (!panesFor(machineId).any((pane) => pane.session != null)) continue;
       final connection = _heldConnection(machineId);
-      if (connection == null) continue;
+      if (connection == null || !connection.isReady) continue;
       final heard = connection.lastHeardFromMachineAt;
-      if (heard != null && heard.isAfter(since)) continue;
-      _redialStaleTransport(
-        machine,
-        connection,
-        why: 'back after ${away}s away with nothing heard from it',
-      );
+      if (away >= resumeRedialAfter &&
+          (heard == null || !heard.isAfter(pausedAt)) &&
+          panesFor(machineId).any((pane) => pane.session != null) &&
+          _redialStaleTransport(
+            machine,
+            connection,
+            why:
+                'back after ${away.inSeconds}s away with nothing heard from it',
+          )) {
+        continue;
+      }
+      unawaited(_proveLine(machine, connection, back: back));
     }
+  }
+
+  /// Asks [machine] whether it is still there, for this return alone: its line is proved by an
+  /// answer, and dialled again without one. `terminal_capabilities`, for the reasons the silence
+  /// watch asks it ([_probeStaleSession]).
+  ///
+  /// ⚠️ **A machine that talks meanwhile is asked again, not dialled again.** It answers one line's
+  /// requests in order, so a restart or a long list holds the answer up, and a new dial would throw
+  /// those requests away. What it said is no answer either: the system may have kept a frame from
+  /// before the line died, which costs one question more. Only until [lineProvedWithin] after
+  /// [back], or one that never answers would be asked for ever.
+  ///
+  /// ⚠️ **While a request from before the line lost its proof still waits, it has
+  /// [staleProbeTimeout] to answer.** At work on that request it may say nothing at all. Not for
+  /// what was asked since, as on a return before this one: nothing says that got through. Nor once
+  /// the proof is [resumeRedialAfter] old: the line is more likely gone.
+  Future<void> _proveLine(
+    MachineState machine,
+    WsConn connection, {
+    required DateTime back,
+  }) async {
+    final question = machine._unproved;
+    // Proved as it is: nothing to ask.
+    if (question == null) return;
+    final revision = _authRevision;
+    final waiting = connection.waitingSince;
+    final heldUp = waiting != null && waiting.isBefore(question.since);
+    final within = heldUp && back.difference(question.since) < resumeRedialAfter
+        ? staleProbeTimeout
+        : lineAnswersWithin;
+    final asked = syncClock();
+    var answered = true;
+    try {
+      await connection.request(
+        'terminal_capabilities',
+        payload: {'protocolVersion': TerminalSession.protocolVersion},
+        timeout: within,
+      );
+    } on WsRequestFailure {
+      // An older computer that does not know the question is there all the same.
+    } on WsRequestTimeout {
+      answered = false;
+    } catch (_) {
+      // The line went under the question, and the dial under way proves the next.
+      return;
+    }
+    // Not the question that counts any more: the app left again, or the line is another by now.
+    if (!_machineWorkCurrent(machine, revision) ||
+        !identical(machine._unproved, question)) {
+      return;
+    }
+    if (!answered) {
+      if (_heardOverRelaySince(connection, asked) &&
+          syncClock().difference(back) < lineProvedWithin) {
+        unawaited(_proveLine(machine, connection, back: back));
+      } else {
+        _redialStaleTransport(
+          machine,
+          connection,
+          why: 'back, and no answer from it in ${within.inSeconds}s',
+        );
+      }
+      return;
+    }
+    machine._unproved = null;
+    _restartTurnWatchdogs(machine);
+    notifyListeners();
   }
 
   /// The app lost the foreground for a moment — the app switcher, a system sheet. Nothing stops;

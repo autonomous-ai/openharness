@@ -390,6 +390,39 @@ void main() {
       },
     );
 
+    test('the oldest request still waiting says since when, until each has its '
+        'answer', () async {
+      final (conn, link) = await connected();
+      expect(conn.waitingSince, isNull);
+      final arrived = {
+        'agent_restart': Completer<void>(),
+        'agents_list': Completer<void>(),
+      };
+      relay.onFrame = (_, frame) => arrived[frame['type']]?.complete();
+      final start = DateTime.now();
+      final restarted = conn.request('agent_restart');
+      final between = DateTime.now();
+      final listed = conn.request('agents_list');
+      expect(conn.waitingSince!.isBefore(start), isFalse);
+      expect(conn.waitingSince!.isAfter(between), isFalse);
+
+      Future<void> answer(String type, Future<Object?> reply) async {
+        await arrived[type]!.future;
+        final asked = link.opened(type).single;
+        link.send(
+          link.machine!.target('${type}_result', {
+            'requestId': asked['requestId'],
+          }),
+        );
+        await reply;
+      }
+
+      await answer('agent_restart', restarted);
+      expect(conn.waitingSince!.isBefore(between), isFalse);
+      await answer('agents_list', listed);
+      expect(conn.waitingSince, isNull);
+    });
+
     test('a request nobody answers times out', () async {
       final (conn, _) = await connected();
       await expectLater(

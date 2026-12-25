@@ -442,7 +442,7 @@ void main() {
     expect(find.text('Opening the sign-in page…'), findsOneWidget);
     await tester.pump(AccountSignIn.opensWithin);
     await frames(tester);
-    expect(find.text("Mac Studio isn't reachable."), findsOneWidget);
+    expect(find.text('Mac Studio is offline.'), findsOneWidget);
     // The line may be back the next time.
     expect(find.text('Try again'), findsOneWidget);
     await unmount(tester);

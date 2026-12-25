@@ -49,6 +49,7 @@ class PendingQuestion {
     required this.since,
     this.dialog,
     this.dialogLine,
+    this.card,
   });
 
   final String machineId;
@@ -85,6 +86,10 @@ class PendingQuestion {
   /// null when none was kept, as from a daemon before #5694.
   final String? dialogLine;
 
+  /// The computer's own card of a command's permission (#6063, #6150), as the round dial shows it; null for any other
+  /// question, and from a computer before 0.7.91, which sends none.
+  final CommandCard? card;
+
   /// What a row says: a question's words, or a dialog's line. A kind this phone
   /// has never heard of still shows its daemon's line, with no app release.
   String get line => dialog == null ? prompt : dialogLine ?? 'Needs you';
@@ -120,6 +125,7 @@ class PendingQuestion {
     since: value,
     dialog: dialog,
     dialogLine: dialogLine,
+    card: card,
   );
 
   /// Build from a `commander_question` payload, or null if it carries nothing
@@ -175,6 +181,42 @@ class PendingQuestion {
       options: options,
       multi: first['multi'] == true,
       since: now,
+      card: CommandCard._from(payload['permission'], first),
+    );
+  }
+}
+
+/// A command's permission as the computer reads it (cli `permissionCard`): whether it is sure it has the whole command,
+/// and the question exactly as it was sent, which an answer names back so the computer checks it against its screen
+/// before a key (`question_response`'s `expectedQuestions`).
+class CommandCard {
+  const CommandCard._({required this.whole, required this.asked});
+
+  /// The computer's word: only a card it holds whole is answered yes here.
+  final bool whole;
+
+  /// `questions[0]` as it came.
+  final Map<String, Object?> asked;
+
+  /// What the computer says first of a card that isn't whole.
+  static const notWhole = 'Not the whole command';
+
+  /// What the computer says of a row it keeps for itself (cli questionController.ts `ON_COMPUTER`).
+  static const onComputer = 'Answer it on the computer.';
+
+  /// How the computer marks a row only the person at the computer answers (cli `offeredLabel`).
+  static const _onComputer = ' (answer on the computer)';
+
+  /// Whether [option] may be answered from here.
+  static bool answersHere(String option) => !option.endsWith(_onComputer);
+
+  static CommandCard? _from(Object? permission, Map<dynamic, dynamic> first) {
+    if (permission is! Map || permission['command'] is! String) return null;
+    final whole = permission['whole'];
+    if (whole is! bool) return null;
+    return CommandCard._(
+      whole: whole,
+      asked: Map<String, Object?>.unmodifiable(first.cast<String, Object?>()),
     );
   }
 }

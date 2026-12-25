@@ -8,13 +8,14 @@ import 'tty.dart';
 import 'tty_controls.dart';
 
 /// One of Find's rows: two lines, 60pt — the name at 17 with its state word at the right edge, and
-/// under it where the harness works (or, while it asks, its question).
+/// under it where the harness works (or, while it asks, its question). An agent's row has its
+/// engine's mark at the left ([mark]), and both lines start to the right of it.
 ///
 /// ```
-/// api-fix                               asking
-/// "Run the migration on the test db?"
-/// docs-rewrite                      working · 2m
-/// M2:site ⑂ docs-v2
+/// ✳ api-fix                               asking
+///   "Run the migration on the test db?"
+/// ◎ docs-rewrite                      working · 2m
+///   M2:site ⑂ docs-v2
 /// ```
 class FindRow extends StatelessWidget {
   const FindRow({
@@ -39,9 +40,21 @@ class FindRow extends StatelessWidget {
     this.accessory,
     this.accessoryRoom = 0,
     this.minHeight = FindRow.height,
+    this.mark,
   });
 
   final String title;
+
+  /// The engine's mark at the left of an agent's row, [markSize] square, centred on its two lines:
+  /// what the agent is, which no word on the row says. Null for every other row — a command, a
+  /// computer, `Show all tabs` — whose words then start at the row's left.
+  final Widget? mark;
+
+  /// The mark's square: about the 17 of the name it stands beside.
+  static const double markSize = 18;
+
+  /// Between the mark and the words.
+  static const double _markGap = 8;
 
   /// A harness row: its title's letters are lit the way harness rows match — see [fzfHighlight].
   final bool strict;
@@ -61,7 +74,7 @@ class FindRow extends StatelessWidget {
   /// After [detail], behind the branch icon — see [ttyBranchMark].
   final String? branch;
 
-  /// Last on line 2, after a `·`: a harness's account, or the engine of a conversation Harness did not start.
+  /// Last on line 2, after a `·`: a harness's account.
   final String? tail;
 
   /// `asking`, `working`, `exited` — one word, right-aligned on line 1. Null for a harness with
@@ -241,60 +254,67 @@ class FindRow extends StatelessWidget {
             Tty.origin,
             _pad,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (stateYields && state != null)
-                LayoutBuilder(
-                  builder: (context, line) => _lineOne(
-                    tty,
-                    wordFits: _wordFits(context, tty, line.maxWidth),
-                  ),
-                )
-              else
-                _lineOne(tty),
-              if (said case final said?) ...[
-                const SizedBox(height: _gap),
-                Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(text: said.lead, style: _base(tty)),
-                      for (final run in said.runs)
-                        TextSpan(
-                          text: run.text,
-                          style: run.matched
-                              ? tty.style(color: tty.green, size: TtySize.meta)
-                              : _base(tty),
-                        ),
-                    ],
-                  ),
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ] else if (detail case final detail? when detail.isNotEmpty) ...[
-                const SizedBox(height: _gap),
-                Text.rich(
-                  TextSpan(
-                    children: [
-                      ..._lit(detail, tty),
-                      if (branch case final branch? when branch.isNotEmpty) ...[
-                        ttyBranchMark(tty, color: detailColor ?? tty.faint),
-                        ..._lit(branch, tty),
+          child: _marked(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (stateYields && state != null)
+                  LayoutBuilder(
+                    builder: (context, line) => _lineOne(
+                      tty,
+                      wordFits: _wordFits(context, tty, line.maxWidth),
+                    ),
+                  )
+                else
+                  _lineOne(tty),
+                if (said case final said?) ...[
+                  const SizedBox(height: _gap),
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(text: said.lead, style: _base(tty)),
+                        for (final run in said.runs)
+                          TextSpan(
+                            text: run.text,
+                            style: run.matched
+                                ? tty.style(
+                                    color: tty.green,
+                                    size: TtySize.meta,
+                                  )
+                                : _base(tty),
+                          ),
                       ],
-                      if (tail case final tail? when tail.isNotEmpty) ...[
-                        TextSpan(text: ' · ', style: _base(tty)),
-                        ..._lit(tail, tty),
-                      ],
-                    ],
+                    ),
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  maxLines: detailLines,
-                  softWrap: detailLines > 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                ] else if (detail case final detail?
+                    when detail.isNotEmpty) ...[
+                  const SizedBox(height: _gap),
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        ..._lit(detail, tty),
+                        if (branch case final branch?
+                            when branch.isNotEmpty) ...[
+                          ttyBranchMark(tty, color: detailColor ?? tty.faint),
+                          ..._lit(branch, tty),
+                        ],
+                        if (tail case final tail? when tail.isNotEmpty) ...[
+                          TextSpan(text: ' · ', style: _base(tty)),
+                          ..._lit(tail, tty),
+                        ],
+                      ],
+                    ),
+                    maxLines: detailLines,
+                    softWrap: detailLines > 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -325,6 +345,24 @@ class FindRow extends StatelessWidget {
           height: center * 2,
           child: accessory,
         ),
+      ],
+    );
+  }
+
+  /// [lines] to the right of [mark], or alone where there is none.
+  ///
+  /// The mark's square is fixed: the words give way to it at any text size, never the reverse.
+  Widget _marked(Widget lines) {
+    final mark = this.mark;
+    if (mark == null) return lines;
+    return Row(
+      children: [
+        SizedBox.square(
+          dimension: markSize,
+          child: Center(child: mark),
+        ),
+        const SizedBox(width: _markGap),
+        Expanded(child: lines),
       ],
     );
   }

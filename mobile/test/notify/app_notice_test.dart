@@ -246,8 +246,9 @@ void main() {
     test('a reconnect re-announcing it does not make it new', () async {
       await ask(app, 'b');
       app.agentNotices.unread.clearAll();
-      // The disconnect sweep empties `blockedAgents`; the daemon re-announces.
-      app.stateOf('m')!.blockedAgents.clear();
+      app
+        ..connectionStatusForTest('m', ConnectionStatus.reconnecting)
+        ..connectionStatusForTest('m', ConnectionStatus.connected);
       await ask(app, 'b');
       expect(unread(app, 'b'), isFalse);
     });

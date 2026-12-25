@@ -1,12 +1,17 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/core/snapshot_store.dart';
+import 'package:harness_mobile/logging/app_log.dart';
 import 'package:harness_mobile/state/sent_message_words.dart';
 import 'package:harness_mobile/state/sent_messages.dart';
+import 'package:harness_mobile/state/waiting_messages_store.dart';
 
-// Kept in step with the Desktop's (desktop/test/sent_messages_test.dart), which doesn't say what was attached.
+// Kept in step with the Desktop's (desktop/test/sent_messages_test.dart), which doesn't say what was attached, nor which
+// message waits.
 
 const _words =
     'The agent has a permission open. Answer it, then send this again.';
@@ -14,18 +19,51 @@ final _start = DateTime(2026, 12, 23, 9);
 
 /// The app and what its computers say, on a clock the test moves.
 class _App {
-  _App(this._time);
+  _App(this._time, [MemorySnapshotStore? file])
+    : file = file ?? MemorySnapshotStore();
 
   final FakeAsync _time;
-  bool answers = true, asking = false;
+  bool answers = true, asking = false, working = false;
   final reads = <String>[];
   final _pending = <Completer<ConversationEnd?>>[];
+
+  /// The session of the agents' conversations, and what the last read was to go back to.
+  String? session = 'session';
+  ({DateTime since, Set<String> sessions})? back;
+
+  /// The agents whose screen was asked for, and the answers still out.
+  final panes = <String>[];
+  final _panes = <Completer<AgentScreen?>>[];
+
+  /// The chats read again, and the read that is still out, if one is to be.
+  final chats = <String>[];
+  Completer<bool>? chat;
+
+  /// The phone's disk.
+  final MemorySnapshotStore file;
+
+  /// How long the phone slept: its clock went on, its timers did not.
+  Duration slept = Duration.zero;
 
   late final sent = SentMessages(
     answers: (_) => answers,
     asking: (machineId, agentId) => asking && '$machineId/$agentId' == 'm/a',
-    readEnd: (machineId, agentId) {
+    atWork: (machineId, agentId) => working && '$machineId/$agentId' == 'm/a',
+    lineRead: (machineId, agentId) async {
+      chats.add('$machineId/$agentId');
+      return await chat?.future ?? true;
+    },
+    screen: (machineId, agentId) {
+      panes.add('$machineId/$agentId');
+      final pane = Completer<AgentScreen?>();
+      _panes.add(pane);
+      return pane.future;
+    },
+    store: WaitingMessagesStore(file),
+    session: (_, _) => session,
+    readEnd: (machineId, agentId, since, sessions) {
       reads.add('$machineId/$agentId');
+      back = (since: since, sessions: sessions);
       final read = Completer<ConversationEnd?>();
       _pending.add(read);
       return read.future;
@@ -33,7 +71,7 @@ class _App {
     now: () => now,
   );
 
-  DateTime get now => _start.add(_time.elapsed);
+  DateTime get now => _start.add(_time.elapsed + slept);
 
   /// A message that leaves from anywhere but the box: the mic, a first task.
   String send(String text, {String agent = 'a', Attached? attached}) =>
@@ -42,10 +80,55 @@ class _App {
   void hear(String id, String state, [String? words]) =>
       sent.outcome('m', {'messageId': id, 'state': state, 'message': ?words});
 
+  /// A turn begins with [text], live.
+  void start(String text, [String agent = 'a']) =>
+      sent.turnStarted('m', agent, text);
+
+  /// A line of the person's comes into the conversation, live.
+  void says(String text) => sent.lineHeard('m', 'a', text);
+
+  void rest([AgentRest rest = AgentRest.ended]) => sent.rested('m', 'a', rest);
+
+  /// The turn ends, live, as the app tells it.
+  void end() {
+    sent.turnEnded('m', 'a');
+    rest();
+  }
+
   /// Answers the oldest read still out.
   void read(ConversationEnd? end) {
     _pending.removeAt(0).complete(end);
     _time.flushMicrotasks();
+  }
+
+  /// Answers the oldest ask of a screen still out.
+  void pane(AgentScreen? shows) {
+    _panes.removeAt(0).complete(shows);
+    _time.flushMicrotasks();
+  }
+
+  /// The app closes, and opens again on the same phone.
+  _App reopened() {
+    _time.flushMicrotasks();
+    sent.dispose();
+    final app = _App(_time, file);
+    unawaited(app.sent.restore());
+    _time.flushMicrotasks();
+    return app;
+  }
+
+  /// The words that wait in the chat.
+  List<String> get rows => [for (final row in sent.rows('m', 'a')) row.text];
+
+  /// The words on the phone's disk.
+  List<Object?> get kept {
+    _time.flushMicrotasks();
+    final contents = file.contents;
+    return [
+      if (contents != null)
+        for (final message in (jsonDecode(contents) as Map)['messages'] as List)
+          (message as Map)['text'],
+    ];
   }
 
   ({String ask, DateTime at, bool dated}) asked(
@@ -54,6 +137,7 @@ class _App {
   ]) => (ask: text, at: now.subtract(ago), dated: true);
 
   SentLine? get line => sent.line('m', 'a');
+  SentLine? get chatLine => sent.line('m', 'a', inChat: true);
   void after(int milliseconds) =>
       _time.elapse(Duration(milliseconds: milliseconds));
 }
@@ -109,6 +193,20 @@ class _Box {
   }
 }
 
+/// The app's log, a line for each entry.
+class _Log implements AppLog {
+  final lines = <String>[];
+
+  @override
+  void record(
+    AppLogLevel level,
+    String category,
+    String message, {
+    Object? error,
+    StackTrace? stackTrace,
+  }) => lines.add('$category $message $error');
+}
+
 void _run(String name, void Function(_App app) body) =>
     test(name, () => fakeAsync((time) => body(_App(time))));
 
@@ -135,7 +233,9 @@ void main() {
     expect(app._time.pendingTimers, isEmpty);
 
     // One answered at once never shows it.
-    app.hear(box.send('and the readme'), 'sent');
+    final second = box.send('and the readme');
+    app.start('and the readme');
+    app.hear(second, 'sent');
     expect(app._time.pendingTimers, isEmpty);
     expect(app.line, isNull);
   });
@@ -381,7 +481,9 @@ void main() {
       box.replace('');
 
       // Heard as sent long ago, its line above what was read: the one line is the second's.
-      app.hear(box.send('continue'), 'sent');
+      final long = box.send('continue');
+      app.start('continue');
+      app.hear(long, 'sent');
       app.after(600000);
       app.hear(box.send('continue'), 'unknown');
       app.after(1000);
@@ -465,6 +567,85 @@ void main() {
     expect(conversationEnd({'error': 'NOT_INDEXED'}, heardAt), isNull);
     // Without the computer's clock a line can't be placed.
     expect(conversationEnd({'rows': <Object>[]}, heardAt), isNull);
+  });
+
+  group('a conversation read back to where a message was sent', () {
+    final sentAt = DateTime(2026, 12, 23, 9, 0, 0, 250);
+    final heardAt = sentAt.add(const Duration(hours: 5));
+    // The computer's clock is ten minutes ahead.
+    int at(int minutes) =>
+        sentAt.add(Duration(minutes: minutes + 10)).millisecondsSinceEpoch;
+    Map<String, dynamic> page(
+      List<(int turn, int? minutes, String ask)> rows, {
+      bool hasMore = true,
+      Map<String, Object?>? lastAsk,
+    }) => {
+      'now': at(300),
+      'hasMore': hasMore,
+      'rows': [
+        for (final (turn, minutes, ask) in rows)
+          {
+            'turn': turn,
+            'at': minutes == null ? null : at(minutes),
+            'ask': ask,
+          },
+      ],
+      'lastAsk': ?lastAsk,
+    };
+
+    /// Reads [pages], the last one first, the oldest again and again; and which were asked for.
+    Future<(ConversationEnd?, List<int?>)> readBack(
+      List<Map<String, dynamic>> pages,
+    ) async {
+      final asked = <int?>[];
+      final end = await conversationBackTo(sentAt, () => heardAt, (
+        before,
+      ) async {
+        asked.add(before);
+        return asked.length > pages.length
+            ? pages.last
+            : pages[asked.length - 1];
+      });
+      return (end, asked);
+    }
+
+    test('page by page, until one begins before it', () async {
+      final (end, asked) = await readBack([
+        page([(8, 240, '')], lastAsk: {'turn': 6, 'at': at(90), 'ask': 'next'}),
+        page([(6, 90, 'next'), (7, 120, '')]),
+        page([(4, -1, 'before'), (5, 2, 'fix the footer')]),
+      ]);
+      expect(asked, [null, 8, 6]);
+      expect(
+        [for (final row in end!) row.ask],
+        ['before', 'fix the footer', 'next', '', ''],
+      );
+      expect(end[1].at, sentAt.add(const Duration(minutes: 2)));
+    });
+
+    test('no further than it goes, than its rows are dated, or than 8 '
+        'pages', () async {
+      for (final (last, pages) in [
+        (page([(8, 240, 'next')], hasMore: false), 1),
+        (page([(8, null, 'next')]), 1),
+        (page([(8, 240, 'next')]), 8),
+      ]) {
+        final (end, asked) = await readBack([last]);
+        expect(end, isNotNull);
+        expect(asked, hasLength(pages));
+      }
+    });
+
+    test('a page with no rows is no answer', () async {
+      expect((await readBack([{}])).$1, isNull);
+      expect(
+        (await readBack([
+          page([(8, 240, 'next')]),
+          {},
+        ])).$1,
+        isNull,
+      );
+    });
   });
 
   _run("a conversation read whole has the first one's line in it", (app) {
@@ -922,7 +1103,7 @@ void main() {
     final box = _Box(app);
     // It gave text back: until the box is empty.
     app.hear(box.send('one'), 'refused', _words);
-    app.sent.turnStarted('m', 'a');
+    app.start('');
     box.type(' more');
     expect(app.line?.text, _words);
     box.replace('');
@@ -932,9 +1113,9 @@ void main() {
     app.hear(box.send('two'), 'in_prompt', _words);
     box.type('next');
     box.replace('');
-    app.sent.turnStarted('m', 'b');
+    app.start('', 'b');
     expect(app.line?.text, _words);
-    app.sent.turnStarted('m', 'a');
+    app.start('');
     expect(app.line, isNull);
 
     app.hear(box.send('three'), 'in_prompt', _words);
@@ -1025,12 +1206,14 @@ void main() {
     }
 
     // One with no time of its own.
-    app.hear(box.send('yes'), 'sent');
+    final before = box.send('yes');
+    app.start('yes');
+    app.hear(before, 'sent');
     app.after(1000);
     app.hear(box.send('yes'), 'in_prompt', _words);
     ends([(ask: 'yes', at: app.now, dated: false)]);
     expect(app.line, (text: _words, error: true));
-    app.sent.turnStarted('m', 'a');
+    app.start('');
 
     // One typed after the second was sent.
     final first = box.send('go on'), second = box.send('go on');
@@ -1313,7 +1496,7 @@ void main() {
     app.hear(box.send('one'), 'refused', _words);
     box.type(' more');
     expect(app.line, (text: _words, error: true));
-    app.sent.turnStarted('m', 'a');
+    app.start('');
     expect(app.line, isNull);
     expect(box.text, 'one more');
   });
@@ -1409,7 +1592,7 @@ void main() {
     expect(app.line, (text: _words, error: true));
     expect(box.text, '');
     // A refusal is about text they are done with.
-    app.sent.turnStarted('m', 'a');
+    app.start('');
     app.hear(deleted('two'), 'refused', _words);
     expect(app.line, isNull);
     expect(box.text, '');
@@ -1429,7 +1612,9 @@ void main() {
 
   _run('the same words before and after a /clear', (app) {
     final box = _Box(app);
-    app.hear(box.send('continue'), 'sent');
+    final before = box.send('continue');
+    app.start('continue');
+    app.hear(before, 'sent');
     // Harness is sure of it late.
     box.send('/clear');
     app.after(1000);
@@ -1478,12 +1663,37 @@ void main() {
     );
     expect(app.sent.returned('m', 'a'), isNull);
 
-    // Another message that ends the same is not it, nor is one with nothing attached.
+    // Another message that ends the same is not it, nor is one behind a file this one had not.
     look('row', '[Image #1] this arrow', attached: Attached.picture);
     expect(app.sent.returned('m', 'a'), 'row');
     app.sent.dropReturned('m', 'a');
-    look('this row', '[Image #1] this row');
+    look('this row', '/tmp/notes.md this row');
     expect(app.sent.returned('m', 'a'), 'this row');
+  });
+
+  _run("a teammate's message that ends the same is not the person's (#6168)", (
+    app,
+  ) {
+    void look(String text, String ask, {Attached? attached}) {
+      app.hear(app.send(text, attached: attached), 'unknown');
+      app.read([app.asked(ask)]);
+    }
+
+    const head = '[m0abc123 from Builder03-c484 · Claude Code · MacbookPro]';
+    look('please run the tests', '$head\nWhen you can, please run the tests');
+    expect(app.sent.returned('m', 'a'), 'please run the tests');
+    app.sent.dropReturned('m', 'a');
+    look(
+      'this row',
+      '[Harness] Agent Messages are on.\n\n$head\nLook: this row',
+      attached: Attached.picture,
+    );
+    expect(app.sent.returned('m', 'a'), 'this row');
+    app.sent.dropReturned('m', 'a');
+
+    // The person's own words with a head in them are theirs.
+    look('$head\nhi', '$head\nhi');
+    expect(app.sent.returned('m', 'a'), isNull);
   });
 
   _run(
@@ -1642,5 +1852,1706 @@ void main() {
     expect(told, 0);
     box.replace('one more');
     expect(told, 1);
+  });
+
+  /// One sent while the agent works, and in its own queue: it waits.
+  ({_Box box, String id}) queued(_App app, [String text = 'fix the footer']) {
+    app.working = true;
+    final box = _Box(app);
+    final id = box.send(text);
+    app.hear(id, 'sent');
+    expect(app.rows, [text]);
+    return (box: box, id: id);
+  }
+
+  /// Its words are in the box again, with the line that says why.
+  void isBack(_App app, String text) {
+    expect(app.rows, isEmpty);
+    expect(app.sent.box('m', 'a'), text);
+    expect(app.sent.returned('m', 'a'), text);
+    expect(app.line, (text: kMayNotHaveBeenSent, error: true));
+    expect(app.chatLine, app.line);
+  }
+
+  /// It waits on: nothing of it is in the box, and nothing is said.
+  void waitsOn(_App app, [String text = 'fix the footer']) {
+    expect(app.rows, [text]);
+    expect(app.sent.box('m', 'a'), '');
+    expect(app.line, isNull);
+  }
+
+  /// They are in the agent's own prompt: the line says so, their rows stand without a wait, and nothing is in the box.
+  void isLeft(_App app, List<String> texts, [String words = kStillInPrompt]) {
+    expect(
+      [for (final row in app.sent.rows('m', 'a')) (row.text, row.says)],
+      [for (final text in texts) (text, false)],
+    );
+    expect(app.line, (text: words, error: true));
+    expect(app.chatLine, app.line);
+    expect(app.sent.box('m', 'a'), '');
+  }
+
+  group("left in the agent's own prompt, its row stands with the line", () {
+    /// Two that waited, put back there by a Stop.
+    void leftTwo(_App app) {
+      queued(app, 'one');
+      app.after(1000);
+      app.hear(app.send('two'), 'sent');
+      app.working = false;
+      app.rest();
+      app.after(30000);
+      app.pane(AgentScreen.draft);
+      app.read([]);
+      isLeft(app, ['one', 'two']);
+      app.reads.clear();
+    }
+
+    void isGone(_App app) {
+      expect(app.rows, isEmpty);
+      expect(app.line, isNull);
+      expect(app.sent.box('m', 'a'), '');
+    }
+
+    for (final (what, ends) in <(String, void Function(_App))>[
+      ('one more is sent', (app) => app.send('three')),
+      (
+        "Enter is pressed in the agent's terminal here",
+        (app) => app.sent.entered('m', 'a'),
+      ),
+      ("the agent's next turn, by them", (app) => app.start('one\ntwo')),
+      ("the agent's next turn, by another word", (app) => app.start('')),
+      ('their line, in the middle of a turn', (app) => app.says('one\ntwo')),
+      ('the agent gone', (app) => app.sent.agentGone('m', 'a')),
+      ('the computer gone', (app) => app.sent.machineGone('m')),
+      ('signed out', (app) => app.sent.clear()),
+    ]) {
+      _run('until $what', (app) {
+        leftTwo(app);
+        ends(app);
+        isGone(app);
+        app.after(3600000);
+        expect(app.sent.box('m', 'a'), '');
+        expect(app.reads, isEmpty);
+      });
+    }
+
+    for (final (what, looks) in <(String, void Function(_App))>[
+      ("a turn's end", (app) => app.sent.turnEnded('m', 'a')),
+      ('the computer back', (app) => app.sent.reconnected('m', app.now)),
+    ]) {
+      _run('$what, and their line is in the conversation: until the chat has '
+          'it', (app) {
+        leftTwo(app);
+        app.after(1000);
+        looks(app);
+        app.chat = Completer();
+        app.read([app.asked('one\ntwo')]);
+        isLeft(app, ['one', 'two']);
+        app.chat!.complete(true);
+        app._time.flushMicrotasks();
+        isGone(app);
+      });
+
+      _run('$what, and it is not: they stand', (app) {
+        leftTwo(app);
+        looks(app);
+        app.read([]);
+        isLeft(app, ['one', 'two']);
+        looks(app);
+        app.read(null);
+        isLeft(app, ['one', 'two']);
+      });
+    }
+
+    _run('sent on in other words while the phone was away: a turn began since, '
+        'and took them', (app) {
+      leftTwo(app);
+      app.after(1000);
+      final changed = app.asked('one\ntwo, and the menu');
+      app.after(1000);
+      app.sent.reconnected('m', app.now);
+      app.read([changed]);
+      isGone(app);
+    });
+
+    _run('a turn from before they were left there, or of no known time, took '
+        'nothing', (app) {
+      final before = app.asked('fix the page');
+      leftTwo(app);
+      app.after(1000);
+      app.sent.reconnected('m', app.now);
+      app.read([before, (ask: 'fix it', at: app.now, dated: false)]);
+      isLeft(app, ['one', 'two']);
+    });
+
+    _run('read, and the chat cannot be: the line would be wrong, so both go', (
+      app,
+    ) {
+      leftTwo(app);
+      app.after(1000);
+      app.sent.turnEnded('m', 'a');
+      app.chat = Completer();
+      app.read([app.asked('one\ntwo')]);
+      app.chat!.complete(false);
+      app._time.flushMicrotasks();
+      isGone(app);
+    });
+
+    _run('one of the two read: the other stands on', (app) {
+      leftTwo(app);
+      app.says('one');
+      isLeft(app, ['two']);
+      app.after(1000);
+      app.sent.turnEnded('m', 'a');
+      app.read([app.asked('two')]);
+      isGone(app);
+    });
+
+    _run('read, as another is looked for: it goes', (app) {
+      app.working = true;
+      final first = app.send('one'), second = app.send('two');
+      app.hear(first, 'in_prompt', _words);
+      app.after(1000);
+      app.hear(second, 'unknown', _words);
+      app.read([app.asked('one')]);
+      expect(app.line, isNull);
+      expect(app.rows, ['two']);
+    });
+
+    _run('a question answered: they stand on', (app) {
+      leftTwo(app);
+      app.asking = true;
+      app.sent.entered('m', 'a');
+      isLeft(app, ['one', 'two']);
+    });
+
+    for (final again in [false, true]) {
+      _run('its engine gone${again ? ', another asked for here' : ''}, and its '
+          'prompt with it: the words are back', (app) {
+        leftTwo(app);
+        app.after(1000);
+        app.sent.engineGone('m', 'a', asked: again ? app.now : null);
+        app.read([app.asked('fix the page', const Duration(minutes: 1))]);
+        isBack(app, 'one\n\ntwo');
+        // Heard again of the same end, nothing is there twice.
+        app.sent.engineGone('m', 'a');
+        expect(app.sent.box('m', 'a'), 'one\n\ntwo');
+      });
+    }
+
+    _run('its engine gone, and sent on before: read, and not back', (app) {
+      leftTwo(app);
+      app.after(1000);
+      final its = app.asked('one\ntwo');
+      app.sent.engineGone('m', 'a');
+      app.read([its]);
+      isGone(app);
+    });
+
+    _run('its engine gone, and no answer: they are looked for as it is heard '
+        'again', (app) {
+      leftTwo(app);
+      app.sent.engineGone('m', 'a');
+      app.read(null);
+      expect(app.rows, ['one', 'two']);
+      expect(app.sent.box('m', 'a'), '');
+      app.sent.engineGone('m', 'a');
+      app.read([]);
+      isBack(app, 'one\n\ntwo');
+    });
+
+    _run('its engine gone: one that never had a row is back too, an older line '
+        'in its words not taken for it', (app) {
+      app.hear(app.send('go on'), 'sent');
+      app.after(1000);
+      app.hear(app.send('go on'), 'in_prompt', _words);
+      app.sent.engineGone('m', 'a');
+      app.read([(ask: 'go on', at: app.now, dated: false)]);
+      isBack(app, 'go on');
+    });
+
+    _run('the app closed: neither is there after', (app) {
+      leftTwo(app);
+      final again = app.reopened();
+      again.sent.reconnected('m', app.now);
+      isGone(again);
+      expect(again.reads, isEmpty);
+    });
+
+    _run('as the computer tells it, in the order sent, with the one that waits '
+        'on', (app) {
+      app.working = true;
+      final ids = [
+        for (final text in ['one', 'two', 'three'])
+          () {
+            app.after(100);
+            return app.send(text);
+          }(),
+      ];
+      app.hear(ids[2], 'in_prompt', _words);
+      app.hear(ids[0], 'in_prompt', _words);
+      expect(
+        [for (final row in app.sent.rows('m', 'a')) (row.text, row.says)],
+        [('one', false), ('two', true), ('three', false)],
+      );
+      expect(app.chatLine, (text: _words, error: true));
+      app.hear(ids[1], 'in_prompt', _words);
+      isLeft(app, ['one', 'two', 'three'], _words);
+    });
+
+    _run('one that never had a row gets none', (app) {
+      app.hear(app.send('one'), 'in_prompt', _words);
+      isLeft(app, [], _words);
+      app.working = true;
+      app.hear(app.send('/clear'), 'in_prompt', _words);
+      isLeft(app, [], _words);
+    });
+  });
+
+  group('sent while the agent works', () {
+    _run('a row at once, and none after its line', (app) {
+      app.working = true;
+      final box = _Box(app);
+      final id = box.send('fix the footer');
+      expect(app.sent.rows('m', 'a'), [
+        (id: id, text: 'fix the footer', says: true),
+      ]);
+      expect(app.sent.rows('m', 'b'), isEmpty);
+      expect(app.sent.rows('n', 'a'), isEmpty);
+
+      app.start('fix the footer');
+      app.hear(id, 'sent');
+      app.after(3000);
+      expect(app.rows, isEmpty);
+      expect(box.text, '');
+      expect(app.line, isNull);
+      expect(app._time.pendingTimers, isEmpty);
+    });
+
+    _run('sent ends no row', (app) {
+      final (:box, :id) = queued(app);
+      app.hear(id, 'sent');
+      app.after(60000);
+      waitsOn(app);
+      app.start('fix the footer');
+      expect(app.rows, isEmpty);
+      expect(box.text, '');
+    });
+
+    _run('taken in mid-turn', (app) {
+      app.working = true;
+      app.start('fix the page');
+      queued(app);
+      app.says('fix the footer');
+      expect(app.rows, isEmpty);
+      expect(app.sent.box('m', 'a'), '');
+      expect(app.reads, isEmpty);
+    });
+
+    _run('two the same: one line, one row left, then none', (app) {
+      app.working = true;
+      final first = app.send('go on'), second = app.send('go on');
+      app.hear(first, 'sent');
+      app.hear(second, 'sent');
+      app.after(1000);
+      app.says('go on');
+      expect(app.sent.rows('m', 'a').single.id, second);
+      app.says('go on');
+      expect(app.rows, isEmpty);
+
+      // Each its own turn, and both starts say the words.
+      app.send('go on');
+      final last = app.send('go on');
+      app.start('go on');
+      expect(app.sent.rows('m', 'a').single.id, last);
+      app.after(5000);
+      app.start('go on');
+      expect(app.rows, isEmpty);
+    });
+
+    _run("the running turn's own line, in the same words, is not its", (app) {
+      // Some engines say a turn's start again as a line of its own.
+      final running = app.send('go on');
+      app.start('go on');
+      app.hear(running, 'sent');
+      app.after(100);
+      queued(app, 'go on');
+      app.says('go on');
+      waitsOn(app, 'go on');
+
+      // Nor in the conversation, where it is from before.
+      app.rest();
+      app.after(30000);
+      app.pane(AgentScreen.rests);
+      app.read([(ask: 'go on', at: _start, dated: true)]);
+      isBack(app, 'go on');
+    });
+
+    _run('nor is an ask with no time of its own, which may be that turn', (
+      app,
+    ) {
+      final running = app.send('go on');
+      app.start('go on');
+      app.hear(running, 'sent');
+      app.after(1000);
+      queued(app, 'go on');
+      app.sent.engineGone('m', 'a');
+      app.read([(ask: 'go on', at: app.now, dated: false)]);
+      isBack(app, 'go on');
+    });
+
+    _run("a background notice's turn ends nothing", (app) {
+      queued(app);
+      app.start('<task-notification>\nfix the footer is done\n');
+      app.start('');
+      app.says('');
+      app.after(5000);
+      waitsOn(app);
+
+      // Nor when it begins just before the message is in the agent's queue.
+      final next = app.send('then the header');
+      app.start('<task-notification>\nthe build is done\n');
+      app.hear(next, 'sent');
+      expect(app.rows, ['fix the footer', 'then the header']);
+    });
+
+    _run("two joined by Codex's Esc: both end", (app) {
+      app.working = true;
+      for (final text in ['one', 'fix the footer', 'then the header']) {
+        app.hear(app.send(text), 'sent');
+      }
+      app.start('one\nfix the footer');
+      expect(app.rows, ['then the header']);
+      app.says('then the header');
+      expect(app.rows, isEmpty);
+
+      // The same when the line is only found.
+      for (final text in ['one', 'fix the footer']) {
+        app.hear(app.send(text), 'sent');
+      }
+      app.after(1000);
+      app.sent.engineGone('m', 'a');
+      app.read([app.asked('one\nfix the footer')]);
+      expect(app.rows, isEmpty);
+      expect(app.sent.box('m', 'a'), '');
+    });
+
+    _run('a paste', (app) {
+      queued(app, 'one\n\n  two  three\nfour');
+      app.start(
+        '<pasted_content id="1c18">\none\n\n  two  three\nfour\n</pasted_content id="1c18">\n',
+      );
+      expect(app.rows, isEmpty);
+    });
+
+    _run('a picture, and the line break its words then end with', (app) {
+      app.working = true;
+      app.send('this row', attached: Attached.picture);
+      app.says('[Image #1] this row\n');
+      expect(app.rows, isEmpty);
+      // One already in the agent's own box counts no more than that.
+      app.send('this row');
+      app.says('[Image #2]\nthis row\n');
+      expect(app.rows, isEmpty);
+    });
+
+    _run("a draft in the agent's own box, sent with it", (app) {
+      queued(app, 'fix the footer');
+      app.start('half a thought\n\nfix the footer');
+      expect(app.rows, isEmpty);
+      // Too short to tell: another's words may end the same.
+      app.send('yes');
+      app.start('say yes');
+      expect(app.rows, ['yes']);
+    });
+
+    _run('refused: no row, words and line back', (app) {
+      app.working = true;
+      final box = _Box(app);
+      final id = box.send('fix the footer');
+      app.hear(id, 'refused', _words);
+      expect(app.rows, isEmpty);
+      expect(box.text, 'fix the footer');
+      expect(app.line, (text: _words, error: true));
+      expect(app.chatLine, app.line);
+      // Refused is not in the agent's hands: the same words are another's.
+      app.start('fix the footer');
+      expect(box.text, 'fix the footer');
+    });
+
+    _run('cancelled: no row, and nothing back', (app) {
+      app.working = true;
+      app.hear(app.send('fix the footer'), 'cancelled', _words);
+      expect(app.rows, isEmpty);
+      expect(app.sent.box('m', 'a'), '');
+      expect(app.chatLine, isNull);
+    });
+
+    _run('not known what became of it: it waits on while the agent works', (
+      app,
+    ) {
+      app.working = true;
+      app.hear(app.send('fix the footer'), 'unknown', _words);
+      app.read([]);
+      waitsOn(app);
+      app.working = false;
+      app.rest();
+      app.after(30000);
+      app.pane(AgentScreen.rests);
+      app.read([]);
+      expect(app.sent.box('m', 'a'), 'fix the footer');
+      expect(app.line, (text: _words, error: true));
+    });
+
+    _run('refused, its text changed by the person meanwhile: no row', (app) {
+      final box = _Box(app);
+      final id = box.send('fix the footer');
+      app.sent.reconnected('m', app.now);
+      app.read([]);
+      box.type(' now');
+      app.hear(id, 'waiting', _words);
+      app.after(3000);
+      expect(app.rows, ['fix the footer']);
+      app.hear(id, 'refused', _words);
+      expect(app.rows, isEmpty);
+      expect(box.text, 'fix the footer now');
+      expect(app.line, (text: _words, error: true));
+    });
+
+    _run('it did not leave, and its text was changed meanwhile: no row', (app) {
+      final box = _Box(app);
+      app.hear(box.send('one'), 'refused', _words);
+      box.type('\n\ntwo');
+      app.after(600);
+      app.working = true;
+      final terminal = Completer<void>();
+      box.press((text) async {
+        await terminal.future;
+        app.sent.notSent(app.send(text));
+        return false;
+      });
+      box.type('s');
+      terminal.complete();
+      app._time.flushMicrotasks();
+      expect(app.rows, isEmpty);
+      expect(box.text, 'one\n\ntwos');
+      expect(app.line, (text: _words, error: true));
+    });
+
+    _run('a question open as it is sent: no row', (app) {
+      app
+        ..working = true
+        ..asking = true;
+      app.send('fix the footer');
+      app.after(3000);
+      expect(app.rows, isEmpty);
+      expect(app.chatLine, (text: kWaitingToSend, error: false));
+    });
+  });
+
+  group('at rest', () {
+    for (final sentFirst in [true, false]) {
+      _run('no row, whatever comes first of sent and the start: '
+          '${sentFirst ? 'sent' : 'the start'}', (app) {
+        app.sent.addListener(() => expect(app.rows, isEmpty));
+        final id = app.send('fix the page');
+        app.after(300);
+        if (sentFirst) app.hear(id, 'sent');
+        app.start('fix the page');
+        if (!sentFirst) app.hear(id, 'sent');
+        app.after(5000);
+        expect(app.rows, isEmpty);
+        expect(app.line, isNull);
+        expect(app._time.pendingTimers, isEmpty);
+        expect(app.kept, isEmpty);
+      });
+    }
+
+    _run('its turn begins with a draft too, and sent right behind: no row', (
+      app,
+    ) {
+      app.sent.addListener(() => expect(app.rows, isEmpty));
+      final id = app.send('ok, go');
+      app.after(300);
+      app.start('half a thought\n\nok, go');
+      app.hear(id, 'sent');
+      app.after(5000);
+      expect(app.rows, isEmpty);
+    });
+
+    _run('sent and no start for 2 s: a row', (app) {
+      app.hear(app.send('fix the footer'), 'sent');
+      app.after(1900);
+      expect(app.rows, isEmpty);
+      app.after(200);
+      waitsOn(app);
+      app.start('fix the footer');
+      expect(app.rows, isEmpty);
+    });
+
+    _run('held by Harness and no start for 2 s: a row', (app) {
+      final id = app.send('fix the footer');
+      app.hear(id, 'waiting');
+      app.after(1900);
+      expect(app.rows, isEmpty);
+      app.after(200);
+      expect(app.rows, ['fix the footer']);
+      app.start('fix the footer');
+      app.hear(id, 'sent');
+      expect(app.rows, isEmpty);
+    });
+
+    _run("nothing heard for 2 s: a row, though another's turn began", (app) {
+      app.send('fix the footer');
+      app.start('typed at the computer');
+      app.after(2100);
+      expect(app.rows, ['fix the footer']);
+    });
+
+    // Claude Code writes a command for its shell down as `<bash-input>`, never as a line of the person's.
+    for (final command in ['/compact', '!git push']) {
+      _run('a command, $command: no row, and its line in Chat', (app) {
+        app.working = true;
+        final id = app.send(command);
+        app.after(3000);
+        expect(app.rows, isEmpty);
+        expect(app.chatLine, isNull);
+        app.hear(id, 'waiting', _words);
+        expect(app.rows, isEmpty);
+        expect(app.chatLine, (text: _words, error: false));
+        app.hear(id, 'sent');
+        expect(app.chatLine, isNull);
+        expect(app.kept, isEmpty);
+      });
+    }
+
+    _run('an older computer: no row', (app) {
+      app
+        ..answers = false
+        ..working = true;
+      app.send('fix the footer');
+      app.after(3000);
+      app.rest();
+      app.after(3600000);
+      expect(app.rows, isEmpty);
+      expect(app.kept, isEmpty);
+      expect(app.panes, isEmpty);
+      expect(app.reads, isEmpty);
+    });
+  });
+
+  // Claude Code's computer never says live that a message was taken into the turn under way.
+  group("a turn's end, live:", () {
+    _run('what the turn took goes with it, and the other waits its 30 s', (
+      app,
+    ) {
+      queued(app);
+      app.hear(app.send('then the header'), 'sent');
+      app.after(1000);
+      app.end();
+      expect(app.reads, ['m/a']);
+      final its = app.asked('fix the footer');
+      app.read([its]);
+      expect(app.chats, ['m/a']);
+      waitsOn(app, 'then the header');
+      app.after(29900);
+      expect(app.panes, isEmpty);
+      app.after(200);
+      app.pane(AgentScreen.rests);
+      app.read([its]);
+      isBack(app, 'then the header');
+      expect(app.reads, hasLength(2));
+    });
+
+    _run('a new turn right behind it changes nothing', (app) {
+      queued(app);
+      app.after(1000);
+      app.end();
+      app.start('typed at the computer');
+      app.read([app.asked('fix the footer')]);
+      expect(app.rows, isEmpty);
+      expect(app.sent.box('m', 'a'), '');
+    });
+
+    _run('one it left begins the next turn, and is found before that is told: '
+        'the one Harness held behind it waits on', (app) {
+      queued(app);
+      app.after(1000);
+      final held = app.send('then the header');
+      app.hear(held, 'waiting');
+      app.after(1000);
+      app.end();
+      app.read([app.asked('fix the footer')]);
+      expect(app.rows, ['then the header']);
+      app.start('fix the footer');
+      app.after(500);
+      app.hear(held, 'sent');
+      waitsOn(app, 'then the header');
+      expect(app.kept, ['then the header']);
+    });
+
+    _run('the chat cannot be read: its row stays, for the look after 30 s', (
+      app,
+    ) {
+      queued(app);
+      app.after(1000);
+      final its = app.asked('fix the footer');
+      app.end();
+      app.chat = Completer()..complete(false);
+      app.read([its]);
+      waitsOn(app);
+      app.chat = null;
+      app.after(30000);
+      app.pane(AgentScreen.rests);
+      app.read([its]);
+      expect(app.rows, isEmpty);
+      expect(app.sent.box('m', 'a'), '');
+    });
+
+    _run('not found, and not known what became of it: back once the agent has '
+        'rested, no sooner', (app) {
+      app.working = true;
+      app.hear(app.send('fix the footer'), 'unknown', _words);
+      app.read([]);
+      app.working = false;
+      app.end();
+      app.read([]);
+      waitsOn(app);
+      app.after(30000);
+      app.pane(AgentScreen.rests);
+      app.read([]);
+      expect(app.sent.box('m', 'a'), 'fix the footer');
+      expect(app.line, (text: _words, error: true));
+    });
+
+    _run('no answer: it waits on', (app) {
+      queued(app);
+      app.end();
+      app.read(null);
+      waitsOn(app);
+      app.after(30000);
+      expect(app.panes, ['m/a']);
+    });
+
+    _run('an ask with no time of its own may be the one that began the turn', (
+      app,
+    ) {
+      app.start('go on');
+      app.after(1000);
+      queued(app, 'go on');
+      app.after(1000);
+      app.end();
+      app.read([(ask: 'go on', at: app.now, dated: false)]);
+      waitsOn(app, 'go on');
+    });
+
+    _run('nor is it that of one that waits, as another left in the prompt is '
+        'looked for', (app) {
+      app.start('go on');
+      app.after(1000);
+      queued(app, 'go on');
+      app.after(1000);
+      app.hear(app.send('and the header'), 'in_prompt', _words);
+      app.after(1000);
+      app.end();
+      app.read([(ask: 'go on', at: app.now, dated: false)]);
+      expect(app.rows, ['go on', 'and the header']);
+    });
+
+    _run(
+      'no answer, and one more end meanwhile: the page may be read, and what '
+      'waits is looked for again',
+      (app) {
+        queued(app);
+        app.after(1000);
+        app.end();
+        var mayRead = false;
+        unawaited(app.sent.lookFirst('m', 'a')!.then((_) => mayRead = true));
+        app.start('typed at the computer');
+        app.end();
+        app.read(null);
+        expect(mayRead, isTrue);
+        waitsOn(app);
+        app.read([app.asked('fix the footer')]);
+        expect(app.rows, isEmpty);
+        expect(app.reads, hasLength(2));
+      },
+    );
+
+    _run('looked for anew while the chat is read for one that was found: still '
+        'one read at a time', (app) {
+      queued(app);
+      app.hear(app.send('then the header'), 'sent');
+      app.after(1000);
+      app.end();
+      app.chat = Completer();
+      app.read([app.asked('fix the footer')]);
+      unawaited(app.sent.lookFirst('m', 'a', anew: true));
+      expect(app.reads, hasLength(2));
+      app.chat!.complete(true);
+      app.after(0);
+      waitsOn(app, 'then the header');
+      app.end();
+      expect(app.reads, hasLength(2));
+      app.read([]);
+      expect(app.reads, hasLength(3));
+      app.read([app.asked('then the header')]);
+      expect(app.rows, isEmpty);
+    });
+
+    _run('its words came back once and were changed: its row goes, theirs '
+        'stay', (app) {
+      final box = _Box(app);
+      final id = box.send('fix the footer');
+      app.sent.reconnected('m', app.now);
+      app.read([]);
+      box.type(' now');
+      app.hear(id, 'waiting');
+      app.after(3000);
+      app.hear(id, 'sent');
+      expect(app.rows, ['fix the footer']);
+      app.end();
+      app.read([app.asked('fix the footer')]);
+      expect(app.rows, isEmpty);
+      expect(box.text, 'fix the footer now');
+    });
+
+    _run('while the conversation is read: once more, as that answer may be '
+        'from before', (app) {
+      queued(app);
+      app.after(1000);
+      app.sent.reconnected('m', app.now);
+      app.end();
+      expect(app.reads, hasLength(1));
+      app.read([]);
+      waitsOn(app);
+      app.read([app.asked('fix the footer')]);
+      expect(app.rows, isEmpty);
+      expect(app.reads, hasLength(2));
+    });
+
+    _run("nothing of it in the agent's hands, or an end said again: no read", (
+      app,
+    ) {
+      app.end();
+      app.working = true;
+      final id = app.send('fix the footer');
+      app.hear(id, 'waiting');
+      app.end();
+      app.hear(id, 'sent');
+      app.sent.turnEnded('m', 'a', replay: true);
+      waitsOn(app);
+      expect(app.reads, isEmpty);
+    });
+  });
+
+  group('one place', () {
+    _run('a plain wait: no line in Chat, the row says it', (app) {
+      app.working = true;
+      final id = app.send('one');
+      app.send('two');
+      app.after(3000);
+      app.hear(id, 'waiting');
+      expect(app.chatLine, isNull);
+      expect(app.sent.rows('m', 'a').map((row) => row.says), [true, true]);
+    });
+
+    _run("a reason: the line, and the row doesn't", (app) {
+      app.working = true;
+      final id = app.send('one');
+      app.send('two');
+      app.hear(id, 'waiting', _words);
+      expect(app.chatLine, (text: _words, error: false));
+      expect(app.sent.rows('m', 'a').map((row) => row.says), [false, true]);
+      // An error takes the line, so the row says it again.
+      app.hear(app.send('three'), 'refused', 'Not that one.');
+      expect(app.chatLine, (text: 'Not that one.', error: true));
+      expect(app.sent.rows('m', 'a').map((row) => row.says), [true, true]);
+    });
+
+    _run('the terminal view keeps its line', (app) {
+      app.working = true;
+      final id = app.send('one');
+      app.after(1900);
+      expect(app.line, isNull);
+      app.after(200);
+      expect(app.line, (text: kWaitingToSend, error: false));
+      app.send('two');
+      app.after(2100);
+      expect(app.line, (text: messagesWaiting(2), error: false));
+      app.hear(id, 'sent');
+      expect(app.line, (text: kWaitingToSend, error: false));
+    });
+  });
+
+  group('not taken', () {
+    for (final rest in [AgentRest.ended, AgentRest.idle]) {
+      _run('${rest.name}: nothing asked before 30 s, then the pane once', (
+        app,
+      ) {
+        queued(app);
+        app.rest(rest);
+        app.after(29900);
+        expect(app.panes, isEmpty);
+        app.after(200);
+        expect(app.panes, ['m/a']);
+        app.after(14000);
+        expect(app.panes, ['m/a']);
+        expect(app.reads, isEmpty);
+        waitsOn(app);
+      });
+    }
+
+    _run('the pane rests, and it is not in the conversation: words back, the '
+        'line', (app) {
+      final (:box, id: _) = queued(app);
+      box.type('next');
+      app.rest();
+      app.after(30000);
+      app.pane(AgentScreen.rests);
+      expect(app.reads, ['m/a']);
+      app.read([app.asked('fix the page', const Duration(minutes: 1))]);
+      expect(box.text, 'fix the footer\n\nnext');
+      expect(app.rows, isEmpty);
+      expect(app.line, (text: kMayNotHaveBeenSent, error: true));
+      // Once: nothing is sent, asked or read again by itself.
+      app.after(3600000);
+      expect(app.reads, hasLength(1));
+      expect(app.panes, hasLength(1));
+    });
+
+    _run("the pane holds what waited: it is in the agent's own prompt, not in "
+        'the box too, and the line says so until it goes there', (app) {
+      queued(app);
+      app.hear(app.send('then the header'), 'sent');
+      app.rest();
+      app.after(30000);
+      app.pane(AgentScreen.draft);
+      app.read([app.asked('fix the page', const Duration(minutes: 1))]);
+      isLeft(app, ['fix the footer', 'then the header']);
+      expect(app.kept, isEmpty);
+      app.after(3600000);
+      expect(app.reads, hasLength(1));
+      expect(app.panes, hasLength(1));
+      // Enter there, in its terminal here.
+      app.sent.entered('m', 'a');
+      expect(app.line, isNull);
+      expect(app.rows, isEmpty);
+    });
+
+    _run('the pane holds what waited, and it was read: no row, no line', (app) {
+      queued(app);
+      app.rest();
+      app.after(30000);
+      app.pane(AgentScreen.draft);
+      app.read([app.asked('fix the footer')]);
+      expect(app.rows, isEmpty);
+      expect(app.line, isNull);
+    });
+
+    _run('the pane holds what waited, and Harness never said that this one '
+        'went: words back', (app) {
+      app.working = true;
+      app.send('fix the footer');
+      app.rest();
+      app.after(30000);
+      app.pane(AgentScreen.draft);
+      app.read([]);
+      isBack(app, 'fix the footer');
+    });
+
+    _run('there: no row, the chat read again first', (app) {
+      queued(app);
+      app.rest();
+      app.after(30000);
+      app.pane(AgentScreen.rests);
+      app.chat = Completer();
+      app.read([app.asked('fix the footer')]);
+      expect(app.chats, ['m/a']);
+      waitsOn(app);
+      app.chat!.complete(true);
+      app._time.flushMicrotasks();
+      expect(app.rows, isEmpty);
+      expect(app.sent.box('m', 'a'), '');
+      expect(app.line, isNull);
+    });
+
+    _run('there, and the chat cannot be read: its row stays until the chat '
+        'has its line, looked for again as the agent rests on', (app) {
+      queued(app);
+      final its = app.asked('fix the footer');
+      app.rest();
+      app.after(30000);
+      app.pane(AgentScreen.rests);
+      for (var tried = 1; tried <= 3; tried++) {
+        app.chat = Completer();
+        app.read([its]);
+        tried == 2
+            ? app.chat!.completeError(StateError('closed'))
+            : app.chat!.complete(false);
+        app._time.flushMicrotasks();
+        waitsOn(app);
+        app.after(59900);
+        expect(app.reads, hasLength(tried));
+        app.after(200);
+        expect(app.reads, hasLength(tried + 1));
+      }
+      app.chat = null;
+      app.read([its]);
+      expect(app.rows, isEmpty);
+      expect(app.sent.box('m', 'a'), '');
+      expect(app.panes, hasLength(1));
+      expect(app._time.pendingTimers, isEmpty);
+    });
+
+    _run('there, sent before the app closed, and the chat cannot be read: it '
+        'has a row until it can', (app) {
+      queued(app);
+      final its = app.asked('fix the footer');
+      final again = app.reopened();
+      again.sent.reconnected('m', app.now);
+      again.chat = Completer();
+      again.read([its]);
+      expect(again.rows, isEmpty);
+      again.chat!.complete(false);
+      again._time.flushMicrotasks();
+      waitsOn(again);
+    });
+
+    _run('there while the agent works on, and the chat cannot be read: its row '
+        'stays, and that is no rest', (app) {
+      queued(app);
+      app.after(1000);
+      app.sent.reconnected('m', app.now);
+      app.chat = Completer();
+      app.read([app.asked('fix the footer')]);
+      app.chat!.complete(false);
+      app._time.flushMicrotasks();
+      app.after(600000);
+      waitsOn(app);
+      expect(app.reads, hasLength(1));
+    });
+
+    _run('a line said again may be an older one: it is looked for, and waits '
+        'on unless it is there', (app) {
+      final (box: _, :id) = queued(app);
+      void again(String text) =>
+          app.sent.lineHeard('m', 'a', text, replay: true);
+      app.after(1000);
+      again('fix the page');
+      expect(app.reads, isEmpty);
+      again('fix the footer');
+      waitsOn(app);
+      app.read([app.asked('fix the footer', const Duration(minutes: 5))]);
+      waitsOn(app);
+      expect(app.sent.rows('m', 'a').single.id, id);
+      again('fix the footer');
+      app.read([
+        app.asked('fix the footer', const Duration(minutes: 5)),
+        app.asked('fix the footer'),
+      ]);
+      expect(app.rows, isEmpty);
+      expect(app.sent.box('m', 'a'), '');
+      expect(app.reads, hasLength(2));
+    });
+
+    _run('a line said again gives nothing back: one just sent is not looked '
+        'for', (app) {
+      app.send('go on');
+      app.sent.lineHeard('m', 'a', 'go on', replay: true);
+      expect(app.reads, isEmpty);
+    });
+
+    _run('the pane works for five minutes: it waits on, asked once in 30 s, '
+        'then the look', (app) {
+      queued(app);
+      app.rest();
+      for (var asked = 1; asked <= 10; asked++) {
+        app.after(30000);
+        expect(app.panes, hasLength(asked));
+        app.pane(AgentScreen.busy);
+        expect(app.reads, isEmpty);
+        waitsOn(app);
+      }
+      app.after(30000);
+      app.pane(AgentScreen.rests);
+      app.read([]);
+      isBack(app, 'fix the footer');
+    });
+
+    _run("the pane can't tell: the look at 60 s", (app) {
+      queued(app);
+      app.rest();
+      app.after(30000);
+      app.after(10000);
+      app.pane(null);
+      app.after(19900);
+      expect(app.reads, isEmpty);
+      app.after(200);
+      expect(app.panes, hasLength(1));
+      app.read([]);
+      isBack(app, 'fix the footer');
+    });
+
+    _run('an ask of the pane that fails is one that cannot tell', (app) {
+      queued(app);
+      app.rest();
+      app.after(30000);
+      app._panes.removeAt(0).completeError(StateError('closed'));
+      app.after(30000);
+      app.read([]);
+      isBack(app, 'fix the footer');
+    });
+
+    _run('no word but unknown: the look at 60 s, the pane never asked', (app) {
+      queued(app);
+      app.rest(AgentRest.unknown);
+      // Told again meanwhile, it counts on from the first.
+      app.after(40000);
+      app.rest(AgentRest.unknown);
+      app.after(19900);
+      expect(app.reads, isEmpty);
+      app.after(200);
+      expect(app.panes, isEmpty);
+      app.read([]);
+      isBack(app, 'fix the footer');
+    });
+
+    _run('an end after an idle word: counted from the end', (app) {
+      queued(app);
+      app.rest(AgentRest.idle);
+      app.after(10000);
+      app.rest();
+      // And an idle word after the end changes nothing.
+      app.rest(AgentRest.idle);
+      app.after(29900);
+      expect(app.panes, isEmpty);
+      app.after(200);
+      expect(app.panes, ['m/a']);
+    });
+
+    _run('unknown after an idle word: the pane is asked all the same, and '
+        'again while it works', (app) {
+      queued(app);
+      app.rest(AgentRest.idle);
+      app.after(10000);
+      app.rest(AgentRest.unknown);
+      app.after(20000);
+      expect(app.panes, hasLength(1));
+      app.rest(AgentRest.unknown);
+      app.pane(AgentScreen.busy);
+      app.rest(AgentRest.unknown);
+      app.after(30000);
+      expect(app.panes, hasLength(2));
+      expect(app.reads, isEmpty);
+      waitsOn(app);
+    });
+
+    _run('an idle word after unknown: the pane is asked from then on', (app) {
+      queued(app);
+      app.rest(AgentRest.unknown);
+      app.after(50000);
+      app.rest(AgentRest.idle);
+      app.after(29900);
+      expect(app.panes, isEmpty);
+      expect(app.reads, isEmpty);
+      app.after(200);
+      expect(app.panes, ['m/a']);
+    });
+
+    _run('the engine gone: at once', (app) {
+      queued(app);
+      app.sent.engineGone('m', 'a');
+      expect(app.reads, ['m/a']);
+      app.read([]);
+      isBack(app, 'fix the footer');
+      expect(app.panes, isEmpty);
+      expect(app._time.pendingTimers, isEmpty);
+    });
+
+    _run('looked for back to the first send, and in the conversation each was '
+        'sent in', (app) {
+      final sentAt = app.now;
+      app.session = 'before /clear';
+      queued(app);
+      app.after(1000);
+      app.session = 'after';
+      app.send('then the header');
+      app.after(1000);
+      app.sent.reconnected('m', app.now);
+      expect(app.back?.since, sentAt);
+      expect(app.back?.sessions, {'before /clear', 'after'});
+
+      // The next launch too.
+      final again = app.reopened();
+      again.sent.reconnected('m', app.now);
+      expect(again.back?.since, sentAt);
+      expect(again.back?.sessions, {'before /clear', 'after'});
+    });
+
+    _run('sent since the person asked for a new engine: looked for only once '
+        'that one rests', (app) {
+      queued(app);
+      app.after(1000);
+      final asked = app.now;
+      app.after(1000);
+      app.hear(app.send('then the header'), 'sent');
+      app.after(1000);
+      app.sent.engineGone('m', 'a', asked: asked);
+      app.read([]);
+      expect(app.rows, ['then the header']);
+      expect(app.sent.box('m', 'a'), 'fix the footer');
+      app.after(59900);
+      expect(app.reads, hasLength(1));
+      app.after(200);
+      app.read([]);
+      expect(app.rows, isEmpty);
+      expect(app.sent.box('m', 'a'), 'fix the footer\n\nthen the header');
+    });
+
+    _run(
+      'sent since the agent was last known to rest, and an older line in its '
+      'words said again: it may still be taken, so it waits on',
+      (app) {
+        queued(app);
+        app.sent.engineGone('m', 'a');
+        app.read([]);
+        app.working = false;
+        app.after(1000);
+        app.hear(app.send('go on'), 'sent');
+        app.after(2100);
+        app.sent.lineHeard('m', 'a', 'go on', replay: true);
+        app.read([app.asked('go on', const Duration(minutes: 5))]);
+        expect(app.rows, ['go on']);
+        expect(app.sent.box('m', 'a'), 'fix the footer');
+        app.rest();
+        app.after(30000);
+        app.pane(AgentScreen.rests);
+        app.read([]);
+        expect(app.rows, isEmpty);
+        expect(app.sent.box('m', 'a'), 'fix the footer\n\ngo on');
+      },
+    );
+
+    _run('held by Harness: never looked for', (app) {
+      app.working = true;
+      app.hear(app.send('fix the footer'), 'waiting');
+      app.rest();
+      app.after(300000);
+      app.rest(AgentRest.idle);
+      app.after(300000);
+      app.sent.engineGone('m', 'a');
+      expect(app.panes, isEmpty);
+      expect(app.reads, isEmpty);
+      expect(app.rows, ['fix the footer']);
+    });
+
+    _run('a start or a heartbeat ends the count', (app) {
+      queued(app);
+      for (final works in [
+        () => app.start('typed at the computer'),
+        () => app.sent.worked('m', 'a'),
+      ]) {
+        app.rest();
+        app.after(29000);
+        works();
+        app.after(600000);
+        // And its answer, if the pane was asked already.
+        app.rest();
+        app.after(30000);
+        works();
+        app.pane(AgentScreen.rests);
+        app.after(600000);
+        app.panes.clear();
+      }
+      expect(app.reads, isEmpty);
+      waitsOn(app);
+    });
+
+    _run('one more sent: the count begins again', (app) {
+      queued(app);
+      app.rest();
+      app.after(20000);
+      app.send('/compact');
+      app.after(29900);
+      expect(app.panes, isEmpty);
+      app.after(200);
+      expect(app.panes, ['m/a']);
+    });
+
+    _run('a question open: no count', (app) {
+      queued(app);
+      app.asking = true;
+      app.rest();
+      app.after(600000);
+      app.rest(AgentRest.idle);
+      app.after(600000);
+      expect(app.panes, isEmpty);
+      expect(app.reads, isEmpty);
+      waitsOn(app);
+      app.asking = false;
+      app.after(30000);
+      expect(app.panes, ['m/a']);
+    });
+
+    _run('a question answered: the count begins again', (app) {
+      queued(app);
+      app.asking = true;
+      app.rest();
+      app.after(29000);
+      app.asking = false;
+      app.sent.questionClosed('m', 'a', 'q');
+      app.after(29900);
+      expect(app.panes, isEmpty);
+      app.after(200);
+      expect(app.panes, ['m/a']);
+
+      // With no count, an answer begins none.
+      app.sent.worked('m', 'a');
+      app.sent.questionClosed('m', 'a', 'q');
+      app.after(600000);
+      expect(app.panes, ['m/a']);
+    });
+
+    // The computer refuses what meets an open question, so one it took went before it.
+    for (final (what, sent) in [
+      ('sent', (_App app, String id) => app.hear(id, 'sent')),
+      ('no word yet', (_App app, String id) {}),
+    ]) {
+      _run('a question within its 2 s, $what: it waits all the same', (app) {
+        final id = app.send('fix the footer');
+        sent(app, id);
+        app.after(1000);
+        app.asking = true;
+        app.after(1100);
+        app.hear(id, 'sent');
+        waitsOn(app);
+        expect(app.kept, ['fix the footer']);
+        app.asking = false;
+        app.says('fix the footer');
+        expect(app.rows, isEmpty);
+        expect(app.kept, isEmpty);
+      });
+    }
+
+    _run('a question open as the phone comes back: it waits all the same', (
+      app,
+    ) {
+      app.hear(app.send('fix the footer'), 'sent');
+      app
+        ..asking = true
+        ..slept = const Duration(minutes: 5);
+      app.sent.reconnected('m', app.now);
+      app.read([]);
+      waitsOn(app);
+    });
+
+    _run('held by Harness, a question open, and the line lost: not back', (
+      app,
+    ) {
+      final id = app.send('fix the footer');
+      app.hear(id, 'waiting');
+      app.asking = true;
+      app.after(2100);
+      app.sent.reconnected('m', app.now);
+      app.read([]);
+      expect(app.sent.box('m', 'a'), '');
+      expect(app.kept, ['fix the footer']);
+      app.hear(id, 'sent');
+      waitsOn(app);
+    });
+
+    _run('held by Harness, and the line lost: its ending may not have been '
+        'heard, so it is looked for as any other', (app) {
+      app.working = true;
+      final id = app.send('fix the footer');
+      app.hear(id, 'waiting', _words);
+      app.after(3000);
+      app.sent.reconnected('m', app.now, resting: {'a': AgentRest.unknown});
+      app.read([]);
+      expect(app.rows, ['fix the footer']);
+      app.after(60000);
+      app.read([]);
+      isBack(app, 'fix the footer');
+      // Sent again it has the same id: Harness, if it has it still, sends it once.
+      expect(app.send('fix the footer'), id);
+    });
+
+    _run('at work again by the answer: it waits on', (app) {
+      queued(app);
+      app.rest();
+      app.after(30000);
+      app.pane(AgentScreen.rests);
+      app.sent.worked('m', 'a');
+      app.read([]);
+      waitsOn(app);
+      // The next rest looks again.
+      app.rest();
+      app.after(30000);
+      app.pane(AgentScreen.rests);
+      app.read([]);
+      isBack(app, 'fix the footer');
+    });
+
+    _run('no answer: it waits on', (app) {
+      queued(app);
+      app.sent.engineGone('m', 'a');
+      app.read(null);
+      waitsOn(app);
+      app.after(600000);
+      expect(app.reads, hasLength(1));
+      app.sent.reconnected('m', app.now);
+      app.read(null);
+      waitsOn(app);
+    });
+
+    _run('time alone, with no word of rest: it waits on after an hour', (app) {
+      queued(app);
+      app.after(3600000);
+      waitsOn(app);
+      expect(app.panes, isEmpty);
+      expect(app.reads, isEmpty);
+    });
+
+    _run('sent, and the phone pocketed before any answer: it waits', (app) {
+      app.send('fix the footer');
+      app.after(500);
+      app.slept = const Duration(minutes: 5);
+      app.sent.reconnected('m', app.now);
+      app.read([]);
+      expect(app.rows, ['fix the footer']);
+      expect(app.sent.box('m', 'a'), '');
+      // It rests, by the computer's list.
+      app.sent.reconnected('m', app.now, resting: {'a': AgentRest.unknown});
+      app.read([]);
+      expect(app.rows, ['fix the footer']);
+      app.after(60000);
+      app.read([]);
+      isBack(app, 'fix the footer');
+    });
+
+    _run('read while the line was away: no row', (app) {
+      queued(app);
+      app.after(1000);
+      app.sent.reconnected('m', app.now);
+      app.read([app.asked('fix the footer')]);
+      expect(app.chats, ['m/a']);
+      expect(app.rows, isEmpty);
+      expect(app.sent.box('m', 'a'), '');
+    });
+
+    _run('a gone agent, and an app let go, count no more', (app) {
+      queued(app);
+      app.rest();
+      app.after(30000);
+      app.sent.agentGone('m', 'a');
+      app.pane(AgentScreen.rests);
+      expect(app.reads, isEmpty);
+      expect(app._time.pendingTimers, isEmpty);
+      queued(app);
+      app.rest();
+      app.sent.dispose();
+      expect(app._time.pendingTimers, isEmpty);
+    });
+  });
+
+  group('given back, then read', () {
+    _Box givenBack(_App app) {
+      final (:box, id: _) = queued(app);
+      app.sent.engineGone('m', 'a');
+      app.read([]);
+      isBack(app, 'fix the footer');
+      return box;
+    }
+
+    _run('unchanged: the words and the line go', (app) {
+      final box = givenBack(app)..type('\n\nnext');
+      app.says('fix the footer');
+      expect(box.text, 'next');
+      expect(app.line, isNull);
+      expect(app.rows, isEmpty);
+    });
+
+    _run("changed: the person's text stays", (app) {
+      final box = givenBack(app)..type(' and the menu');
+      app.start('fix the footer');
+      expect(box.text, 'fix the footer and the menu');
+      expect(app.line, isNull);
+      expect(app.sent.returned('m', 'a'), isNull);
+    });
+
+    _run(
+      'sent again: the first copy ends, the new row stays, and what was typed '
+      'since stays',
+      (app) {
+        final box = givenBack(app);
+        final again = box.send();
+        app.hear(again, 'sent');
+        box.type('next');
+        expect(app.sent.rows('m', 'a').single.id, again);
+        app.says('fix the footer');
+        expect(app.sent.rows('m', 'a').single.id, again);
+        expect(box.text, 'next');
+        expect(app.line, isNull);
+        app.says('fix the footer');
+        expect(app.rows, isEmpty);
+        expect(box.text, 'next');
+      },
+    );
+
+    _run('sent again at rest, the first copy lost: its turn ends it', (app) {
+      final box = givenBack(app);
+      app.working = false;
+      app.after(1000);
+      final again = box.send();
+      app.start('fix the footer');
+      app.hear(again, 'sent');
+      app.after(3000);
+      expect(app.rows, isEmpty);
+      expect(app.line, isNull);
+    });
+
+    _run('sent again, and one line in the conversation at rest: it is read', (
+      app,
+    ) {
+      final box = givenBack(app);
+      app.after(1000);
+      app.hear(box.send(), 'sent');
+      app.after(1000);
+      app.sent.engineGone('m', 'a');
+      app.read([app.asked('fix the footer')]);
+      expect(app.rows, isEmpty);
+      expect(box.text, '');
+    });
+
+    _run('sent again into a running turn, the first copy lost: its one line, '
+        'heard and then found, is not back once more', (app) {
+      final box = givenBack(app);
+      app.after(1000);
+      final again = box.send();
+      app.hear(again, 'sent');
+      app.after(1000);
+      app.says('fix the footer');
+      expect(app.sent.rows('m', 'a').single.id, again);
+      app.rest();
+      app.after(30000);
+      app.pane(AgentScreen.rests);
+      app.read([app.asked('fix the footer', const Duration(seconds: 30))]);
+      expect(app.rows, isEmpty);
+      expect(box.text, '');
+      expect(app.line, isNull);
+    });
+
+    _run('two sent again as one: a first copy refused is not back too', (app) {
+      final box = _Box(app);
+      final first = box.send('one');
+      box.send('two');
+      app.sent.reconnected('m', app.now);
+      app.read([]);
+      expect(box.text, 'one\n\ntwo');
+      app.after(1000);
+      box.send();
+      app.hear(first, 'refused', _words);
+      expect(box.text, '');
+      expect(app.line, isNull);
+    });
+
+    _run('one that never left is not read by the same words of another', (app) {
+      final box = _Box(app);
+      app.sent.notSent(box.send('yes'));
+      app.start('yes');
+      expect(box.text, 'yes');
+    });
+  });
+
+  group('closed and opened', () {
+    _run('the row is back after its first look', (app) {
+      queued(app);
+      app.working = false;
+      final again = app.reopened();
+      expect(again.rows, isEmpty);
+      expect(again.line, isNull);
+      again.sent.reconnected('m', app.now);
+      expect(again.reads, ['m/a']);
+      expect(again.rows, isEmpty);
+      again.read([]);
+      waitsOn(again);
+      again.start('fix the footer');
+      expect(again.rows, isEmpty);
+      expect(again.kept, isEmpty);
+    });
+
+    _run('several are back in the order they were sent, the new one last', (
+      app,
+    ) {
+      app.working = true;
+      for (final text in ['one', 'two', 'three']) {
+        app.send(text);
+      }
+      final again = app.reopened()..working = true;
+      again.send('four');
+      again.sent.reconnected('m', app.now);
+      again.read([]);
+      expect(again.rows, ['one', 'two', 'three', 'four']);
+      expect(again.kept, ['one', 'two', 'three', 'four']);
+    });
+
+    _run('read meanwhile: never drawn', (app) {
+      queued(app);
+      app.after(60000);
+      final again = app.reopened();
+      again.sent.addListener(() => expect(again.rows, isEmpty));
+      again.sent.reconnected('m', app.now);
+      again.read([again.asked('fix the footer', const Duration(seconds: 9))]);
+      expect(again.chats, ['m/a']);
+      expect(again.rows, isEmpty);
+      expect(again.sent.box('m', 'a'), '');
+      expect(again.kept, isEmpty);
+    });
+
+    _run('at work and not found: it waits on', (app) {
+      queued(app);
+      final again = app.reopened()..working = true;
+      again.sent.reconnected('m', app.now);
+      again.read([]);
+      again.after(3600000);
+      waitsOn(again);
+      expect(again.reads, hasLength(1));
+    });
+
+    _run('at rest and not found: words back after 60 s', (app) {
+      queued(app);
+      final again = app.reopened();
+      again.sent.reconnected(
+        'm',
+        app.now,
+        resting: {'a': AgentRest.unknown, 'b': AgentRest.unknown},
+      );
+      again.read([]);
+      waitsOn(again);
+      again.after(60000);
+      again.read([]);
+      isBack(again, 'fix the footer');
+      expect(again.panes, isEmpty);
+      expect(again.kept, isEmpty);
+    });
+
+    _run('sent with no answer before the app closed: it waits on', (app) {
+      app.send('fix the footer');
+      final again = app.reopened();
+      again.sent.reconnected('m', app.now);
+      again.read([]);
+      expect(again.rows, ['fix the footer']);
+      expect(again.sent.box('m', 'a'), '');
+    });
+
+    _run(
+      "what Harness held may have ended meanwhile: back once the agent rests",
+      (app) {
+        app.working = true;
+        app.hear(app.send('fix the footer'), 'waiting', _words);
+        final again = app.reopened();
+        again.sent.reconnected('m', app.now, resting: {'a': AgentRest.unknown});
+        again.read([]);
+        expect(again.rows, ['fix the footer']);
+        again.after(60000);
+        again.read([]);
+        isBack(again, 'fix the footer');
+      },
+    );
+
+    _run('what was attached to it is still known', (app) {
+      app.working = true;
+      app.send('this row', attached: Attached.file);
+      app.after(1000);
+      final again = app.reopened();
+      again.sent.reconnected('m', app.now);
+      again.read([again.asked('/tmp/notes.md this row')]);
+      expect(again.rows, isEmpty);
+      expect(again.sent.box('m', 'a'), '');
+    });
+
+    _run('sign-out, a gone agent and a gone computer empty the file', (app) {
+      for (final goes in [
+        () => app.sent.clear(),
+        () => app.sent.agentGone('m', 'a'),
+        () => app.sent.machineGone('m'),
+      ]) {
+        queued(app);
+        expect(app.kept, ['fix the footer']);
+        goes();
+        app._time.flushMicrotasks();
+        expect(app.file.isEmpty, isTrue);
+        expect(app.rows, isEmpty);
+      }
+    });
+
+    _run('signed in twice, it is there once', (app) {
+      queued(app);
+      final again = app.reopened();
+      unawaited(again.sent.restore());
+      again._time.flushMicrotasks();
+      again.sent.reconnected('m', app.now);
+      again.read([]);
+      waitsOn(again);
+      expect(again.kept, ['fix the footer']);
+    });
+
+    _run('sign-out during a restore', (app) {
+      queued(app);
+      app._time.flushMicrotasks();
+      app.sent.dispose();
+      final again = _App(app._time, app.file);
+      unawaited(again.sent.restore());
+      again.sent.clear();
+      again._time.flushMicrotasks();
+      again.sent.reconnected('m', app.now);
+      expect(again.reads, isEmpty);
+      expect(again.rows, isEmpty);
+      expect(again.file.isEmpty, isTrue);
+    });
+
+    _run('past 50 or 200,000 characters the oldest leaves the file', (app) {
+      for (var i = 0; i < 51; i++) {
+        app.sent.begin('m', '${i ~/ 20}', 'message $i');
+      }
+      expect(app.kept, [for (var i = 1; i < 51; i++) 'message $i']);
+      app.after(2100);
+      expect(app.sent.rows('m', '0').first.text, 'message 0');
+
+      app.sent.clear();
+      app.send('x' * 150000);
+      app.send('y' * 60000);
+      expect(app.kept, ['y' * 60000]);
+      app.after(2100);
+      expect(app.rows, hasLength(2));
+    });
+
+    _run('no log line holds the words', (app) {
+      final log = _Log();
+      final before = appLog;
+      appLog = log;
+      try {
+        app.working = true;
+        for (final text in ['fix the footer', 'then the header']) {
+          app.hear(app.send(text), 'sent');
+        }
+        final again = app.reopened();
+        again.sent.reconnected('m', app.now);
+        again.read([again.asked('fix the footer')]);
+        again.sent.engineGone('m', 'a');
+        again.read(null);
+        again.sent.engineGone('m', 'a');
+        again.read([]);
+        expect(again.sent.returned('m', 'a'), 'then the header');
+      } finally {
+        appLog = before;
+      }
+      expect(log.lines, isNotEmpty);
+      expect(
+        log.lines.where((line) => line.contains(RegExp('fix|then|header'))),
+        isEmpty,
+      );
+    });
   });
 }
