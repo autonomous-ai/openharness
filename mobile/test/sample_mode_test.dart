@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:harness_mobile/chat/chat_view.dart' show ChatTranscriptView;
+import 'package:harness_mobile/chat/chat_composer.dart' show ChatComposer;
+import 'package:harness_mobile/chat/chat_run.dart' show ChatRunRow;
+import 'package:harness_mobile/chat/chat_view.dart'
+    show ChatTranscriptView, TypingDots;
 import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/demo/sample_mode.dart';
@@ -395,56 +398,116 @@ void main() {
     await closeDown(tester);
   });
 
-  // The sample has no chat yet (#6230): choosing it showed "Couldn't load the chat.". Until it has
-  // one, its harnesses offer only their terminal, whatever Settings ▸ Chat UI says.
+  // Each sample harness's chat is told from the script its terminal plays (#6230): the same ask, the
+  // same tools, folded as the chat folds them, and the same answer.
   testWidgets(
-    'the sample offers no chat, and opens terminals with Chat UI on',
+    "every sample agent's chat opens with the turns its terminal shows",
     (tester) async {
       chatViewStore.storageForTest = MemoryKeyValueStore();
-      await chatViewStore.setChatByDefault(true);
-      addTearDown(() => chatViewStore.setChatByDefault(false));
       await openSample(tester);
-      for (final (machine, agent) in const [
-        (_studio, 'sample-fix-login'),
-        (_studio, 'sample-refactor-db'),
-        (_studio, 'sample-api-tests'),
-        ('sample-laptop', 'sample-docs-site'),
-        ('sample-laptop', 'sample-mobile-ui'),
+      for (final (machine, agent, asked, answer, tool) in const [
+        (
+          _studio,
+          'sample-fix-login',
+          'log users out after exactly an hour',
+          'reproduce it first',
+          'src/auth/session.ts',
+        ),
+        (
+          _studio,
+          'sample-refactor-db',
+          'split the sessions table',
+          'The migration is written',
+          'db/schema.sql',
+        ),
+        (
+          _studio,
+          'sample-api-tests',
+          'run the API tests and fix anything flaky',
+          'All 58 API tests pass',
+          'npm test -- api',
+        ),
+        (
+          'sample-laptop',
+          'sample-docs-site',
+          'dark-mode toggle to the docs header',
+          'add the toggle to the header',
+          'npm run build',
+        ),
+        (
+          'sample-laptop',
+          'sample-mobile-ui',
+          'show the machine name under each harness',
+          'Each row in Find now shows its machine',
+          'flutter test test/find_test.dart',
+        ),
       ]) {
         await open(tester, agent, machine);
-        expect(find.byType(ChatTranscriptView), findsNothing, reason: agent);
+        await tester.tap(find.byKey(const ValueKey('terminal-title')).first);
+        await settle(tester, const Duration(milliseconds: 500));
+        await tester.tap(find.text('Show chat'));
+        await settle(tester, const Duration(seconds: 2));
+        expect(find.byType(ChatTranscriptView), findsOneWidget, reason: agent);
         expect(
           find.text("Couldn't load the chat."),
           findsNothing,
           reason: agent,
         );
-      }
-      await chatViewStore.setChatByDefault(false);
-      await settle(tester, const Duration(milliseconds: 500));
-      await tester.tap(find.byKey(const ValueKey('terminal-title')).first);
-      await settle(tester, const Duration(milliseconds: 500));
-      expect(find.text('Rename'), findsOneWidget);
-      expect(find.text('Show chat'), findsNothing);
-      // Nor in its Settings, where the switch would do nothing.
-      await tester.tap(find.text('Settings'));
-      await settle(tester, const Duration(seconds: 1));
-      expect(find.text('Leave the sample'), findsOneWidget);
-      // Where it stands in the real app: between Terminal's rows and Voice (captions are lowercase).
-      await tester.scrollUntilVisible(
-        find.text('voice'),
-        200,
-        scrollable: find
-            .descendant(
-              of: find.byType(SettingsPage),
-              matching: find.byType(Scrollable),
+        Finder inChat(String text) => find.descendant(
+          of: find.byType(ChatTranscriptView),
+          matching: find.textContaining(text, findRichText: true),
+        );
+        // A tool's own row, below its run: a working run's row may name its latest step too.
+        int toolRows(String text) => inChat(text)
+            .evaluate()
+            .where(
+              (row) => row.findAncestorWidgetOfExactType<ChatRunRow>() == null,
             )
-            .first,
-      );
-      expect(find.text('chat ui'), findsNothing);
-      expect(find.text('Open agents in Chat UI'), findsNothing);
+            .length;
+        expect(inChat(asked), findsWidgets, reason: agent);
+        expect(inChat(answer), findsWidgets, reason: agent);
+        expect(toolRows(tool), 0, reason: '$agent: its run is folded');
+        await tester.tap(
+          find
+              .descendant(
+                of: find.byType(ChatTranscriptView),
+                matching: find.byType(ChatRunRow),
+              )
+              .first,
+        );
+        await settle(tester, const Duration(milliseconds: 500));
+        expect(toolRows(tool), greaterThan(0), reason: '$agent: its run opens');
+      }
       await closeDown(tester);
     },
   );
+
+  testWidgets('in chat, Stop shows while a harness works, and stops it', (
+    tester,
+  ) async {
+    chatViewStore.storageForTest = MemoryKeyValueStore();
+    await chatViewStore.setChatByDefault(true);
+    addTearDown(() => chatViewStore.setChatByDefault(false));
+    final notifier = await openSample(tester);
+    expect(notifier.agentIsProcessing(_studio, 'sample-fix-login'), isTrue);
+
+    await tester.tap(find.byTooltip('Stop'));
+    await settle(tester, const Duration(seconds: 1));
+
+    expect(notifier.agentIsProcessing(_studio, 'sample-fix-login'), isFalse);
+    expect(find.byTooltip('Stop'), findsNothing);
+    // The chat shows the turn ended: no working row is left, and its composer offers Send again.
+    expect(find.byType(TypingDots), findsNothing);
+    expect(find.textContaining('Working…'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(ChatComposer),
+        matching: find.byTooltip('Send'),
+      ),
+      findsOneWidget,
+    );
+    await closeDown(tester);
+  });
 
   // The closing card's green button leads to the page that says how to set a computer up, not
   // back to Settings, where the sample was opened from (#6230).
