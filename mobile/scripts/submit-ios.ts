@@ -697,6 +697,13 @@ async function picturesStep(ctx: Ctx, versionId: string | undefined, wanted: Map
     });
     return { type, files, setId: here?.id, ids, old: (here?.shots ?? []).filter((s) => !ids.includes(s.id)) };
   });
+  // The old pictures go only once the new are in, so a set holds both for a while: more than Apple
+  // takes is refused here, before any upload, not halfway through.
+  for (const p of plans) {
+    const stand = standing.find((s) => s.type === p.type)?.shots.length ?? 0;
+    const peak = stand + p.ids.filter((id) => !id).length;
+    if (peak > MAX_PICTURES) stop(`${p.type} would hold ${peak} pictures at once (${stand} stand, ${peak - stand} new); it takes at most ${MAX_PICTURES}: remove old ones on the website, then run again`);
+  }
   const dropped = standing.filter((s) => !wanted.has(s.type));
   const would = ctx.dry ? 'would ' : '';
   for (const p of plans) {
