@@ -18,8 +18,8 @@ export const ALLOWS = /^ *┃ +Allow once {2,}Allow always {2,}Reject(?: |$)/
 export function footerTurn(capture: string, permission: boolean, asks?: (rows: string[]) => boolean): ScreenReading['turn'] {
   const { lines } = screenLines(capture)
   if (/^ *┃(?: {4,}\S.*)?$/.test(lines.at(-1) ?? '')) {
-    if (/^ *┃ .* esc dismiss(?: {4}|$)/.test(lines.at(-2)!) || (permission && ALLOWS.test(lines.at(-2)!))) return { drawn: true }
     if (asks?.(lines.slice(lines.findLastIndex((line) => !/^ *┃/.test(line)) + 1))) return { drawn: true, asks: true }
+    if (/^ *┃ .* esc dismiss(?: {4}|$)/.test(lines.at(-2)!) || (permission && ALLOWS.test(lines.at(-2)!))) return { drawn: true }
   }
   const bottom = lines.findLastIndex((line) => /^ *╹▀/.test(line)), edge = lines[bottom] ?? ''
   const column = edge.indexOf('╹'), end = edge.lastIndexOf('▀') + 1

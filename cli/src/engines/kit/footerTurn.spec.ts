@@ -73,6 +73,13 @@ describe.each([['opencode', '1.19.6'], ['kilo', '7.11.3']] as const)('%s\'s own 
     // Kilo's Esc at its permission only opens another, and there goes back: both are told apart, whatever words are typed there. Its older `question` is a permission.
     const asks = engine === 'kilo' ? [shot('permission'), shared('question'), shot('permission-esc'), shot('permission-esc').replace(/^( *┃) {40}(?=.* enter )/m, '$1  use another file name, please            ')] : []
     expect(asks.map(turn)).toEqual(asks.map(() => ({ drawn: true, asks: true })))
+    // Made from the capture: words of the column beside it on the row over its title, and the question's own typed in it.
+    if (engine === 'kilo') {
+      const esc = shot('permission-esc').split('\n'), title = esc.findIndex((row) => row.includes('Reject permission'))
+      expect(esc[title - 1].replace(/\u001b\[[0-9;]*m/g, '').trim()).toBe('┃')
+      const beside = esc.with(title - 1, `  ┃${' '.repeat(100)}LSPs are disabled`).join('\n')
+      expect([beside, shot('permission-esc').replace(/^( *┃) {40}(?=.* enter )/m, `$1  ${'x '.repeat(13)}esc dismiss `)].map(turn)).toEqual([{ drawn: true, asks: true }, { drawn: true, asks: true }])
+    }
     // Made from the captures: its rows in the conversation, the box under them.
     for (const capture of [...closes, ...asks]) expect(turn(`${capture.trimEnd()}\n${shot('stopped-draft')}`)).toEqual({ drawn: false })
     // Nor with another title, or another last row.

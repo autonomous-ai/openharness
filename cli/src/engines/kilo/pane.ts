@@ -25,5 +25,5 @@ export function inspectKiloPane(capture: string): PaneInspection {
  *  (`Reject permission`, with a box for words), which Esc doesn't end (KILO_STOP). */
 export function kiloTurn(capture: string): ScreenReading['turn'] {
   return footerTurn(capture, false, (rows) => ALLOWS.test(rows.at(-2)!)
-    || (/ enter confirm {2,}esc cancel(?: {4}|$)/.test(rows.at(-2)!) && /^ *┃ {2}△ Reject permission(?: {4}|$)/.test(rows.find((row) => /[^ ┃]/.test(row))!)))
+    || (/ enter confirm {2,}esc cancel(?: {4}|$)/.test(rows.at(-2)!) && /^ *┃ {2}△ Reject permission(?: {4}|$)/.test(rows.find((row) => /^ *┃ {1,3}\S/.test(row)) ?? '')))
 }
