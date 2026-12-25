@@ -175,7 +175,9 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         self.assertIn("path: desktop/build/macos/Build/Products/Release/App.framework.dSYM\n", keep)
         self.assertRegex(keep, r"(?m)^          name: .*\$\{\{ needs\.version\.outputs\.version \}\}")
         self.assertIn("if-no-files-found: warn\n", keep)
-        self.assertNotIn("continue-on-error", keep)
+        # The versioned files are already uploaded by then: a failed job would cost the version, a rerun's new bytes
+        # being refused at the same path (gcs_put_once.py).
+        self.assertIn("continue-on-error: true\n", keep)
         # Before it, says loudly, never stopping, where they are not the built App's, one UUID per chip.
         match = steps(job)[build + 1]
         self.assertIn("dwarfdump --uuid", match)
