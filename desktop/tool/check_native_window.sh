@@ -14,8 +14,9 @@ set -euo pipefail
 #       --history-performance and --tab-performance (JSON), --status-preview (HARNESS_NATIVE_STATUS_CAPTURE_DIR from
 #       test/workspace_status_test.dart), --agent-messages-preview (to HARNESS_AGENT_MESSAGES_PREVIEW_DIR),
 #       --menu-copy (Edit ▸ Copy's pass-on to a field, on private pasteboards),
-#       --move-to-applications (MoveToApplications.swift alone: the names it finds an installed copy by) or
-#       --stall-log (MainThreadStallLog.swift alone: its lines while the check's own main thread is held).
+#       --move-to-applications (MoveToApplications.swift alone: the names it finds an installed copy by),
+#       --stall-log (MainThreadStallLog.swift alone: its lines while the check's own main thread is held) or
+#       --clipboard-reader (ClipboardReader.swift alone: private pasteboards whose owners answer late).
 #
 # The SDK is the argument, else this checkout's Flutter-Generated.xcconfig, else the flutter on PATH.
 desktop_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -50,7 +51,7 @@ if [[ -z "$mode" ]]; then
   }
   start keymap bash "$desktop_dir/tool/check_keymap_native.sh" "$flutter_sdk"
   for check in --window-zoom --history --history-performance --tab-performance --menu-copy \
-    --move-to-applications --stall-log; do
+    --move-to-applications --stall-log --clipboard-reader; do
     start "${check#--}" bash "${BASH_SOURCE[0]}" "$flutter_sdk" "$check"
   done
   start status-preview env HARNESS_NATIVE_STATUS_CAPTURE_DIR="$run_dir/status" \
@@ -94,6 +95,7 @@ case "$mode" in
   --menu-copy) check_source="$desktop_dir/tool/menu_copy_checks.swift" ;;
   --move-to-applications) check_source="$desktop_dir/tool/move_to_applications_checks.swift" ;;
   --stall-log) check_source="$desktop_dir/tool/stall_log_checks.swift" ;;
+  --clipboard-reader) check_source="$desktop_dir/tool/clipboard_reader_checks.swift" ;;
   *) echo "Unknown mode $mode" >&2; exit 2 ;;
 esac
 if [[ "$mode" == --move-to-applications ]]; then
@@ -103,6 +105,8 @@ elif [[ "$mode" == --stall-log ]]; then
   # It stands alone too. Exported, the check's own functions are what dladdr names in a line's place.
   cat "$desktop_dir/macos/Runner/MainThreadStallLog.swift" > "$check_dir/main.swift"
   link_flags=(-Xlinker -export_dynamic)
+elif [[ "$mode" == --clipboard-reader ]]; then
+  cat "$desktop_dir/macos/Runner/ClipboardReader.swift" > "$check_dir/main.swift"
 else
   cat "$desktop_dir/macos/Runner/HarnessKeymap.swift" > "$check_dir/main.swift"
   # The title bar shares menu ordering with the window. Include that production
