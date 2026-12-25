@@ -6,14 +6,25 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('only the words file says "not running on"', () {
+  // Of this computer the app knows it (its own daemon is down, or held down on purpose); of
+  // another computer it can't.
+  final ofAnother = RegExp(r'not running on (?!this computer)');
+  test('no file says "not running on" of another computer', () {
     final holders = [
       for (final file in Directory('lib').listSync(recursive: true))
         if (file is File &&
             file.path.endsWith('.dart') &&
-            file.readAsStringSync().contains('not running on'))
+            ofAnother.hasMatch(file.readAsStringSync()))
           file.path.replaceAll(r'\', '/'),
     ];
-    expect(holders, ['lib/state/machine_reach.dart']);
+    expect(holders, isEmpty);
+  });
+
+  test('the scan catches another computer', () {
+    expect(ofAnother.hasMatch(r"'Harness is not running on ${name}.'"), isTrue);
+    expect(
+      ofAnother.hasMatch("'Harness is not running on this computer.'"),
+      isFalse,
+    );
   });
 }
