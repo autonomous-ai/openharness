@@ -1096,7 +1096,7 @@ class _TerminalPageState extends State<TerminalPage>
     WidgetsBinding.instance.addObserver(this);
     widget.notifier.addListener(_onNotifier);
     widget.notifier.sentMessages.addListener(_onSentMessages);
-    chatViewStore.addListener(_onChatView);
+    _chatViewStore.addListener(_onChatView);
     HardwareKeyboard.instance.addHandler(_onSharedKey);
     // So the first menu already knows whether Change agent can be offered (see [_showActions]).
     final listed = widget.notifier
@@ -1137,6 +1137,7 @@ class _TerminalPageState extends State<TerminalPage>
     // Which of the page's rebuilds an inherited widget asked for — against
     // `page.update` (its parent) and `page.build` (all of them).
     if (kTypingTrace) typingCount('page.deps');
+    _scheduleEndCard();
     // Heard, not depended on: a page that opens over this one, or closes, builds nothing here.
     final mode = TickerMode.getValuesNotifier(context);
     if (!identical(mode, _tickerMode)) {
@@ -1235,7 +1236,7 @@ class _TerminalPageState extends State<TerminalPage>
   void dispose() {
     _ownChat?.removeListener(_readOwed);
     _tickerMode?.removeListener(_readOwed);
-    chatViewStore.removeListener(_onChatView);
+    _chatViewStore.removeListener(_onChatView);
     _takeSendBack();
     _endCardTimer?.cancel();
     // A take started here must not come back to a page that is gone.
@@ -1317,7 +1318,6 @@ class _TerminalPageState extends State<TerminalPage>
       _ when _askingElsewhere() != null => (1, '${_askingElsewhere()} →'),
       _ => (3, '← start one of your own'),
     };
-    if (step == 4) _scheduleEndCard(sample);
     // A step done: a tick you can feel, once.
     if (_guideStep != null && step > _guideStep!) {
       HapticFeedback.mediumImpact();
@@ -1331,11 +1331,25 @@ class _TerminalPageState extends State<TerminalPage>
   bool _showEndCard = false;
   Timer? _endCardTimer;
 
-  void _scheduleEndCard(SampleSession sample) {
+  /// From the page itself, not from the line above the mic: that line is not drawn over a chat,
+  /// nor while the keyboard is up, and the card is the way from the sample to one's own computer.
+  void _scheduleEndCard() {
+    final sample = SampleMode.maybeOf(context);
+    if (sample == null || !widget.agentId.startsWith('sample-new-')) return;
     if (_endCardTimer != null || sample.endCardSeen) return;
     _endCardTimer = Timer(const Duration(seconds: 8), () {
       if (!mounted || sample.endCardSeen) return;
       sample.endCardSeen = true;
+      // Only this page's keyboard: the one beside it in the swipe, a form opened over it (New) or a
+      // dialog (Rename, on the root navigator, under which this page is still current) has its
+      // own, which the person is typing into. Decided by where the focus is, as [_heldForCover].
+      final focus = FocusManager.instance.primaryFocus;
+      final scope = FocusScope.of(context);
+      final ours =
+          focus == null ||
+          focus is FocusScopeNode ||
+          focus.ancestors.contains(scope);
+      if (widget.isActive && ours) _dismissInput();
       setState(() => _showEndCard = true);
     });
   }
@@ -2231,6 +2245,13 @@ class _TerminalPageState extends State<TerminalPage>
     if (returnedTo(session) case final text?) unawaited(_deliverVoice(text));
   }
 
+  /// Settings ▸ Chat UI and this agent's own switch: the sample's own in the sample, so a choice
+  /// there never turns the real app's pages under it to chat.
+  late final ChatViewStore _chatViewStore = SampleMode.chatViewOf(
+    context,
+    widget.notifier,
+  );
+
   /// The pane's session, able to take input — taken back first when another client took the
   /// terminal (the desktop, on a click there) while the take was being spoken. Speaking to a
   /// harness is as plain a claim on it as a tap or a scroll, and so are a tapped answer and
@@ -2249,7 +2270,7 @@ class _TerminalPageState extends State<TerminalPage>
   /// has nothing to read.
   bool get _showsChat {
     // Another account's agent too (#5676): its chat is read through its window ([AppNotifier.sharedChat]).
-    if (!chatViewStore.showsChat(widget.machineId, widget.agentId)) {
+    if (!_chatViewStore.showsChat(widget.machineId, widget.agentId)) {
       return false;
     }
     final agent = widget.notifier
@@ -2261,15 +2282,13 @@ class _TerminalPageState extends State<TerminalPage>
     return _chatFor(agent);
   }
 
-  /// Whether [agent] can show as chat here: another account's only for an engine its owner's Share reads. Not in the
-  /// sample, which has no chat yet: its choice showed "Couldn't load the chat." (#6230).
+  /// Whether [agent] can show as chat here: another account's only for an engine its owner's Share reads.
   bool _chatFor(Agent? agent) =>
-      SampleMode.maybeOf(context) == null &&
       showsAsChat(agent) &&
       (!_shared || _sharedChatEngines.contains(agent!.engine));
 
   void _setShowsChat(bool chat) => unawaited(
-    chatViewStore.setShowsChat(widget.machineId, widget.agentId, chat),
+    _chatViewStore.setShowsChat(widget.machineId, widget.agentId, chat),
   );
 
   /// Chat's message box: only a tap on it opens the keyboard in a chat. One on its way down is then wanted again.

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/demo/sample_runtime.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
@@ -104,6 +105,25 @@ void main() {
       expect(listed.where((agent) => agent['id'] == id), isEmpty);
     },
   );
+
+  test('a harness started without a task is named your own', () async {
+    Future<Map> create(Map<String, dynamic> payload) async =>
+        (await connection.request('agent_create', payload: payload))['agent']
+            as Map;
+    final first = await create({});
+    expect(first['name'], 'your own');
+    expect(
+      Agent.fromJson(Map<String, dynamic>.from(first)).displayName,
+      'your own',
+    );
+    expect((await create({}))['name'], 'your own 2');
+    // A task with no words to name it by counts as none.
+    expect((await create({'prompt': 'fix it'}))['name'], 'your own 3');
+    expect(
+      (await create({'prompt': 'add dark mode toggle'}))['name'],
+      isNot(startsWith('your own')),
+    );
+  });
 
   test(
     'sample creation honors explicit folders and validates engines',
