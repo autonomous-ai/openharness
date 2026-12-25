@@ -933,6 +933,54 @@ void main() {
       });
     }
 
+    for (final (what, act) in <(String, _Step)>[
+      (
+        'somebody else\'s message took it',
+        (phone) =>
+            phone.hears('turn_started', {'userMessage': '[Image #1] look'}),
+      ),
+      (
+        'the agent has a new engine',
+        (phone) async => phone.app.sentMessages.engineGone('m', 'a'),
+      ),
+      (
+        'Enter was pressed in the terminal',
+        (phone) async => phone.session().terminal.keyInput(TerminalKey.enter),
+      ),
+      (
+        'the prompt was cleared',
+        (phone) async => phone.session().clearPrompt(),
+      ),
+      ('its cross was pressed', (phone) => phone.tester.tap(phone.remove)),
+    ]) {
+      testWidgets('a picture beside that one leaves the box, for $what: the '
+          'words stay, and never go without it unseen', (tester) async {
+        final phone = await open(tester);
+        await (what == 'its cross was pressed'
+            ? phone.putNotSent()
+            : phone.putThere());
+        await tester.pump(const Duration(seconds: 1));
+        await phone.pickPicture('two.png');
+        await phone.begins(2);
+        await phone.type(_words);
+        await phone.tapSend();
+        await act(phone);
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(phone.shown, [onItsWay]);
+        expect(phone.sendTurns, findsNothing);
+        await phone.accepts();
+        await phone.pastes();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        expect(phone.messages, isEmpty);
+        expect(phone.boxText, _words);
+        expect(phone.shown, [there]);
+        await phone.tapSend();
+        expect(phone.sentTexts, [_words]);
+        await phone.close();
+      });
+    }
+
     testWidgets('reading in the conversation, and a look at the picture, do '
         'not take it back', (tester) async {
       final phone = await pressed(tester);

@@ -280,6 +280,24 @@ void main() {
         expect(box.states, {'a': AttachedState.there});
       });
     });
+
+    test('is taken back by what takes one out of the box, and not where '
+        'nothing leaves it', () {
+      inTime((async, box) {
+        bool? goes;
+        ['a', 'b'].forEach(box.add);
+        async.flushMicrotasks();
+        box.box.there(#one).then((there) => goes = there);
+        box.box.leave(box.box.inPrompt);
+        async.flushMicrotasks();
+        expect(goes, isNull);
+        box.end(async, 'a', UploadEnd.pasted);
+        box.box.leave(box.box.inPrompt);
+        async.flushMicrotasks();
+        expect(goes, isFalse);
+        expect(box.states, {'b': AttachedState.onItsWay});
+      });
+    });
   });
 
   test('what ended after it left the box is nowhere, and the next goes on', () {
