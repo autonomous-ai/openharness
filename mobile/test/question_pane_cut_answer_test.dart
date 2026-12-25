@@ -162,7 +162,8 @@ void main() {
       ],
     ),
     (
-      // ❤️ is two cells to Claude Code, by its selector; 👍🏽 is one picture of two cells, as is a family.
+      // ❤️ is two cells to Claude Code, by its selector; 👍🏽 is one picture of two cells, as is a family. Each stands at
+      // its row's edge: 👍🏽 and the family counted by their parts would tell their rows cut.
       'emoji with a selector, or joined',
       [
         '  ❯ 1. In the greenhouse 👍🏽 by the',
@@ -170,13 +171,13 @@ void main() {
         '    2. Plant the tomatoes ❤️ along it',
         '       now by the shed',
         '       Most sun',
-        '    3. In pots 👨‍👩‍👧 by the door',
+        '    3. In pots 👨‍👩‍👧 by the red door',
         '       Easy to move',
       ],
       [
         ('1', 'In the greenhouse 👍🏽 by the', false),
         ('2', 'Plant the tomatoes ❤️ along it', true),
-        ('3', 'In pots 👨‍👩‍👧 by the door', false),
+        ('3', 'In pots 👨‍👩‍👧 by the red door', false),
       ],
     ),
   ]) {
