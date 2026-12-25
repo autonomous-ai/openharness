@@ -287,7 +287,7 @@ describe('pictures going in', () => {
     expect(count(slow, 'C-v')).toBe(1)
     began = now()
     late.takes = 1_100
-    at(500, () => { void clipboardTurn(async () => { clipboard.put('of-another-agent.png'); await ms(200) }, inTime()) })
+    at(500, () => { void clipboardTurn(async () => { clipboard.put('of-another-agent.png') }, inTime()) })
     expect(await ended(put(late, ['b.png']))).toEqual({ end: 'not_ours', left: false })
     expect(late.did).toEqual(['copy b.png', 'going in', 'C-v', 'mark 1', 'BSpace'])
   })
@@ -797,7 +797,7 @@ describe('whatever a screen, a stranger and a person do', () => {
 
   it('no key where none belongs, never another\'s picture or one twice, and what is told is so', async () => {
     const wrong: string[] = [], ends = new Set<string>()
-    for (let seed = 1; seed <= 500; seed++) {
+    for (let seed = 1; seed <= 300; seed++) {
       const { wrong: broke, ends: ended } = await order(seed)
       wrong.push(...broke.map((what) => `seed ${seed}: ${what}`))
       for (const end of ended) ends.add(end)

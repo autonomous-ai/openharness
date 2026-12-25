@@ -5,7 +5,7 @@
  * answer it: so every key follows a look at the screen of its own, and where a look leaves a doubt none is pressed.
  */
 import type { MessageHold } from '../engines/facets/screen.js'
-import type { BoxPictures } from '../engines/facets/submission.js'
+import type { BoxPictures, SubmissionPolicy } from '../engines/facets/submission.js'
 import { clipboardTurn } from '../lib/clipboardTurn.js'
 import { passingHold } from '../lib/messageHolds.js'
 import type { OsClipboardImageResult } from '../lib/osClipboard.js'
@@ -35,11 +35,11 @@ export type PutPictures =
 
 /** For all of a message's pictures together. Past it no key is pressed any more. */
 const MESSAGE_MS = 60_000
-/** For one picture: an agent that is starting takes none at first. */
+/** For one picture: an agent that is starting may take none at first, and a slow one shows its mark late. */
 const PICTURE_MS = 15_000
-/** How long a key's mark is waited for before the next key; and how often an agent that waits for its turn is looked at. */
+/** How long a key's mark is waited for in the turn, and before a next key; how often an agent that waits for its turn is looked at. */
 const TRY_MS = 1_000
-/** How long after its key a mark may still come. */
+/** How long after the last key one more mark is waited for: where a picture had two keys, and before anything is taken out. */
 const LATE_MS = 2_000
 /** How long a Backspace may take to show. */
 const SHOW_MS = 1_000
@@ -47,6 +47,7 @@ const LOOK_MS = 50
 /** The oldest look a key goes in on, as the key after a message's Enter has it (core/input.ts). */
 const FRESH_MS = 1_000
 
+type PicturePolicy = NonNullable<SubmissionPolicy['pictures']>
 type Look = PictureLook & { at: number }
 type Untouched = Extract<PutPictures, { end: 'untouched' }>
 /** What a look after a key says of the box. `again`: nothing new, so the key may be tried again. */
@@ -77,9 +78,9 @@ function came(before: BoxPictures, box: BoxPictures): Came {
   return more === 0 ? 'again' : more === 1 ? 'in' : 'shown_twice'
 }
 
-/** Puts [files] in, in order, with [apartMs] between two keys into this agent. It never throws: that would have the message
- *  written again, and the same pictures with it. */
-export async function putPictures(files: readonly string[], apartMs: number, hands: PictureHands): Promise<PutPictures> {
+/** Puts [files] in, in order, as the engine's [policy] has it. It never throws: that would have the message written again, and
+ *  the same pictures with it. */
+export async function putPictures(files: readonly string[], policy: PicturePolicy, hands: PictureHands): Promise<PutPictures> {
   const until = performance.now() + MESSAGE_MS
   const goes = (): boolean => hands.goes() && performance.now() < until
   const over = (): PictureEnd => hands.goes() ? 'too_long' : 'stopped'
@@ -101,8 +102,9 @@ export async function putPictures(files: readonly string[], apartMs: number, han
   }
 
   /**
-   * The look right before a key goes in: null, it may, with nothing open and the box as it was before this picture. A mark that
-   * came after its try is right only if nobody has copied since that try's own copy: [ours], null before the first.
+   * The look right before a key goes in, or for a mark that is late. Null: nothing is open and the box is as it was before this
+   * picture, so a key may go in. A mark that came after its try is right only if nobody has copied since that try's own copy:
+   * [ours], null before the first.
    */
   const ready = async (ours: (() => Promise<boolean>) | null): Promise<Came | PictureEnd | null> => {
     const { box } = await look()
@@ -163,15 +165,18 @@ export async function putPictures(files: readonly string[], apartMs: number, han
       return seen.box ? came(before, seen.box) : 'again'
     }
 
-    await pause(pressedAt + apartMs)
+    await pause(pressedAt + policy.apartMs)
     for (const began = performance.now(); ;) {
       if (!goes()) return over()
-      const tryAt = performance.now()
-      if (tryAt - began >= PICTURE_MS) return keys ? 'not_taken' : { end: 'untouched', reason: seen.hold ?? 'screen_unreadable' }
-      const tried = await inTurn(attempt)
+      // An agent that drops no key has ours: its mark is only late, and a second key would show the picture twice. That wait is
+      // outside the turn, as other agents have pictures too.
+      const late = tries > 0 && !policy.dropsKeys
+      const tryAt = performance.now(), since = late ? pressedAt : began
+      if (tryAt - since >= PICTURE_MS) return keys ? 'not_taken' : { end: 'untouched', reason: seen.hold ?? 'screen_unreadable' }
+      const tried = late ? await ready(ours).catch((): PictureEnd => 'clipboard_failed') ?? 'again' : await inTurn(attempt)
       if (tried === 'in') break
       if (tried !== 'again') return tried
-      await pause(tryAt + TRY_MS)
+      await pause(tryAt + (late ? LOOK_MS : TRY_MS))
     }
     let box = seen.box!
     if (tries > 1) {
