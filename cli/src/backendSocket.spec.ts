@@ -3774,6 +3774,18 @@ describe('the agents\' frames and the grid commands\' handshake', () => {
     await socket.stop()
   })
 
+  // #6170: a row says its last turn failed from the frames this socket sent, until the next turn.
+  it('says on an agent\'s row that its last turn failed, from the end it sent, until its next turn', async () => {
+    const socket = relaySocket('token')
+    const agent = { agentId: 'a-fail', sessionId: 's-fail', engine: 'codex', cwd: '/tmp', runtimes: [], registeredAt: 1, active: true } as unknown as RegisteredSession
+    expect(await socket.toProject(agent)).not.toHaveProperty('lastTurn')
+    socket.send({ type: 'turn_ended', agentId: 'a-fail', dbSessionId: 's-fail', payload: { error: true } })
+    expect(await socket.toProject(agent)).toMatchObject({ lastTurn: 'failed' })
+    socket.send({ type: 'turn_started', agentId: 'a-fail', dbSessionId: 's-fail', payload: { userMessage: 'again' } })
+    expect(await socket.toProject(agent)).not.toHaveProperty('lastTurn')
+    await socket.stop()
+  })
+
   // `agents_list`, the launch replies and the updates build frames here; only pushed frames carried it (E2E 2026-11-10).
   it('carries the engine\'s own workspace in every frame it builds', async () => {
     const socket = relaySocket('token')

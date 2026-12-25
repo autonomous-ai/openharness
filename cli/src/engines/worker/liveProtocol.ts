@@ -114,7 +114,7 @@ export function liveEvent(value: unknown): value is LiveEvent {
   if (!record(value) || !record(value.payload)) return false
   const p = value.payload
   if (value.type === 'turn_started') return typeof p.userMessage === 'string'
-  if (value.type === 'turn_ended') return p.aborted === undefined || p.aborted === true
+  if (value.type === 'turn_ended') return (p.aborted === undefined || p.aborted === true) && (p.error === undefined || p.error === true)
   return subagentFinished(value)
 }
 
