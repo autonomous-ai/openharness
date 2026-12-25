@@ -457,6 +457,7 @@ async function submitVersion(ctx: Ctx, a: Args, home: string, now: () => number)
   const territories = await countriesStep(ctx, app.id, countries);
   const buildId = await buildStep(ctx, app.id, a.version, a.build);
   const { record, live, submission } = await inFlightStep(ctx, app.id, a.version);
+  await liveSignIn(ctx, live);
 
   if (!ctx.dry) await saveStep(ctx, record ?? live, home, a.version, now);
   const releaseType = a.releaseWhenApproved ? 'AFTER_APPROVAL' : 'MANUAL';
@@ -547,6 +548,18 @@ async function inFlightStep(ctx: Ctx, appId: string, version: string): Promise<{
   if (named && !EDITABLE.has(stateOf(named)) && !drafted(named)) stop(`${version} is ${stateOf(named)}; a version is filled in only while it is being prepared`);
   ctx.log(`3 in flight: ${named && drafted(named) ? `only ${version}, in its draft submission` : 'nothing'}`);
   return { record, live, submission };
+}
+
+// Information only, before any record exists: whether the store answers the live version's demo
+// sign-in readably, which a new record may start from. Only set or not is ever said.
+async function liveSignIn(ctx: Ctx, live: Resource | undefined): Promise<void> {
+  ctx.at.step = 'live sign-in';
+  const head = "live version's demo sign-in:";
+  if (!live) return ctx.log(`${head} no version on sale`);
+  const d = await reviewDetail(ctx, live.id);
+  if (!d) return ctx.log(`${head} no review details`);
+  const set = (value: unknown) => (value ? 'yes' : 'no');
+  ctx.log(`${head} name set ${set(d.attributes?.demoAccountName)}, password set ${set(d.attributes?.demoAccountPassword)}`);
 }
 
 function utcStamp(ms: number): string {
