@@ -248,11 +248,11 @@ approval, and only the PM merges. The steps are in [phases.md](joining/phases.md
   tester.md). A recurring job ends 30 days after it is made, and its last run says so: the user's standing word is to
   create it again then, the same. A job may run late, a recurring one by up to half its period (at most 30 minutes): no
   step counts on a job's minute.
--  **Waiting.** Never `sleep` in the foreground or in a loop (the watcher, the GitHub watch and a Codex builder's timer
-  excepted). Wait for an event with a background command that ends when it does (`gh run watch`, `gh pr checks --watch`)
-  or with the message itself; wait for a time with a timed check (Team in builder.md). A GitHub run a tester could not
-  find gets a fresh tester for that group (`P<phase> e2e-rerun#n <group>`), its brief naming the workflow, the head SHA
-  and the first tester's start time. Still missing after that: a blocker for the leader.
+-  **Waiting.** Never `sleep` in the foreground or in a loop (the watcher, the GitHub watch, a turn's `take` and a Codex
+  builder's timer excepted). Wait for an event with a background command that ends when it does (`gh run watch`,
+  `gh pr checks --watch`) or with the message itself; wait for a time with a timed check (Team in builder.md). A GitHub
+  run a tester could not find gets a fresh tester for that group (`P<phase> e2e-rerun#n <group>`), its brief naming the
+  workflow, the head SHA and the first tester's start time. Still missing after that: a blocker for the leader.
 - **Machine gate**, checked by each builder on its own machine before starting tasks or testers: at least a tenth of
   memory free (`memory_pressure | tail -1` on macOS; `MemAvailable` against `MemTotal` in `/proc/meminfo` on Linux;
   the system's equivalent elsewhere). CPU load never gates. Gate shut: start nothing new, and check again when a task
