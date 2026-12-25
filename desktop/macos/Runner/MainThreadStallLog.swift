@@ -1,10 +1,10 @@
 import Darwin
 import Foundation
 
-/// Writes a line to the app's own log when the main thread is held for over 250 ms: how long, the kind of place it was
-/// held in, the chip, and the place as code locations only, never content (#6256). The app's Dart runs on this
-/// thread, so a held main thread is a window that stands still; the line is written from a thread of its own, so it is
-/// written while main is still held.
+/// Writes a line to the app's own log when the main thread is held for over 250 ms: how long, how much of it main
+/// computed and how many pages the app brought back, the kind of place it was held in, the chip, and the place as code
+/// locations only, never content (#6256). The app's Dart runs on this thread, so a held main thread is a window that
+/// stands still; the line is written from a thread of its own, so it is written while main is still held.
 ///
 /// Main only stamps a beat at each run-loop activity. A watcher thread reads the beats: parked while main waits (an
 /// idle app wakes it never), else asleep until the next moment a stall could cross the threshold. There it samples
@@ -53,8 +53,9 @@ final class MainThreadStallLog {
   private var waiting = false
   private var parked = false
   /// The gaps between two beats over the threshold while main was not waiting, until the watcher tells them: the held
-  /// times, measured on main.
-  private var ended: [(from: UInt64, ns: UInt64)] = []
+  /// times, measured on main, and the usage at their end. Main takes that itself: the watcher comes up to a look
+  /// later, or far later when the computer pages, and would count what main did next.
+  private var ended: [(from: UInt64, ns: UInt64, usage: Usage)] = []
   private var wakes = 0
 
   // Preallocated, so nothing is allocated while main is suspended (it may be suspended holding malloc's lock).
@@ -132,7 +133,7 @@ final class MainThreadStallLog {
     // Read under the lock here and in `watch`, so what the watcher takes for a stall main records as one.
     let now = Self.now()
     if !waiting && now &- lastBeat > thresholdNs && ended.count < maxEnded {
-      ended.append((from: lastBeat, ns: now &- lastBeat))
+      ended.append((from: lastBeat, ns: now &- lastBeat, usage: usage()))
     }
     let wakeWatcher = parked && !nowWaiting
     if wakeWatcher { parked = false }
@@ -142,9 +143,43 @@ final class MainThreadStallLog {
     if wakeWatcher { wake.signal() }
   }
 
-  /// A stall main was sampled in: the beat it began at, and where.
+  /// What tells a stall's kind: much computing is our own work, many pages is memory, neither is a wait. Both count
+  /// from the start of main and of the app, in milliseconds and in pages read from disk or decompressed; a page the
+  /// compressor had swapped out counts once.
+  private struct Usage {
+    var cpuMs = 0
+    var pages = 0
+  }
+
+  /// The usage so far, by three kernel calls: 3 µs in all, some ms when other threads map memory just then. Main makes
+  /// them only once a stall is over, and under the lock, which nothing but the watcher waits for. Never called while
+  /// main is suspended.
+  private func usage() -> Usage {
+    func read<Info>(_ info: inout Info, _ call: (task_info_t, inout mach_msg_type_number_t) -> kern_return_t) {
+      var count = mach_msg_type_number_t(MemoryLayout<Info>.size / MemoryLayout<integer_t>.size)
+      let words = Int(count)
+      withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: words) { _ = call($0, &count) }
+      }
+    }
+    var thread = thread_basic_info()
+    var events = task_events_info()
+    var memory = task_vm_info()
+    read(&thread) { thread_info(mainThread, thread_flavor_t(THREAD_BASIC_INFO), $0, &$1) }
+    read(&events) { task_info(mach_task_self_, task_flavor_t(TASK_EVENTS_INFO), $0, &$1) }
+    read(&memory) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &$1) }
+    let (user, system) = (thread.user_time, thread.system_time)
+    return Usage(
+      cpuMs: Int(user.seconds + system.seconds) * 1000 + Int(user.microseconds + system.microseconds) / 1000,
+      pages: Int(events.pageins) + Int(memory.decompressions))
+  }
+
+  /// A stall main was sampled in: the beat it began at, the usage at the sample, the count of `frames`, and where,
+  /// once `locate` named it.
   private struct Stall {
     let from: UInt64
+    var usage: Usage?
+    var count = 0
     var place = "other"
     var at = "?"
     var interimWritten = false
@@ -165,11 +200,17 @@ final class MainThreadStallLog {
       os_unfair_lock_unlock(lock)
 
       if !ended.isEmpty {
-        for (from, ns) in ended {
+        for (from, ns, usage) in ended {
           // Not sampled when the watcher itself could not run, as when the computer pages: told without its place.
-          let sampled = stall?.from == from ? stall! : Stall(from: from)
+          var sampled = stall?.from == from ? stall! : Stall(from: from)
+          if !sampled.interimWritten { locate(&sampled) }
           let ms = Int(ns / 1_000_000)
-          write("\(ms) ms", sampled, final: true)
+          // From the sample on: what the first 250 ms took is not in them. Below 0 when main ended in the middle of
+          // the interim line's lookup.
+          let used = sampled.usage.map {
+            " · cpu=\(usage.cpuMs - $0.cpuMs) ms · pages=\(max(0, usage.pages - $0.pages))"
+          }
+          write("\(ms) ms" + (used ?? ""), sampled, final: true)
           DispatchQueue.main.async { [onStall] in onStall(ms, sampled.place) }
         }
         stall = nil
@@ -183,6 +224,9 @@ final class MainThreadStallLog {
       } else {
         if stall?.interimWritten == false && age >= interimNs {
           stall!.interimWritten = true
+          let before = self.usage().pages
+          locate(&stall!)
+          stall!.usage?.pages += self.usage().pages - before
           write("over \(interimNs / 1_000_000) ms so far", stall!, final: false)
         }
         sleep(lookNs)
@@ -198,13 +242,21 @@ final class MainThreadStallLog {
   /// Samples the stall that began at [beat], or nil when it ended meanwhile: the stack may be main's next work.
   private func sample(from beat: UInt64) -> Stall? {
     let count = sampleMain()
+    let usage = usage()
     os_unfair_lock_lock(lock)
     let ended = lastBeat != beat
     os_unfair_lock_unlock(lock)
-    if ended { return nil }
-    let sampled = symbolize(count)
+    return ended ? nil : Stall(from: beat, usage: usage, count: count)
+  }
+
+  /// Names where [stall] was sampled, from `frames`, which hold it until the next sample. As late as its line allows,
+  /// after main's own reading: the lookup brings pages back itself, hundreds on a computer short of memory, and a
+  /// wait would read as one.
+  private func locate(_ stall: inout Stall) {
+    let sampled = symbolize(stall.count)
+    stall.place = Self.place(of: sampled)
     let at = sampled.prefix(printedFrames).map(\.text).joined(separator: " < ")
-    return Stall(from: beat, place: Self.place(of: sampled), at: at.isEmpty ? "?" : at)
+    if !at.isEmpty { stall.at = at }
   }
 
   /// Suspends main, walks its stack into `frames` and resumes it; the count of frames. The first is where main is,
@@ -378,8 +430,8 @@ final class MainThreadStallLog {
     calls.contains { $0.hasSuffix("*") ? frame.call.hasPrefix($0.dropLast()) : frame.call == $0 }
   }
 
-  /// Writes [stall], held [length], as an app log line if the hour has room, after the count of the stalls it had no
-  /// room for. A final line with no room counts its stall as not written.
+  /// Writes [stall], held [length] with its usage, as an app log line if the hour has room, after the count of the
+  /// stalls it had no room for. A final line with no room counts its stall as not written.
   private func write(_ length: String, _ stall: Stall, final: Bool) {
     var lines: [String] = []
     if notWritten > 0 && admit() {
