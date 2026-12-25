@@ -69,7 +69,8 @@ describe('deviceErrorText', () => {
   })
 
   it.each([
-    ['with the space before it', 'Denied. \n (trace ID: ab12) Again', 'Denied. Again'],
+    ['at the start of the text', '(trace ID: ab12) Denied', 'Denied'],
+    ['with the space before it', 'Denied \n (trace ID: ab12): again', 'Denied: again'],
     ['right after a word, in any case', 'Denied(TRACE ID:ab12).', 'Denied.'],
     ['once', 'Denied (trace ID: ab) (trace ID: cd)', 'Denied (trace ID: cd)'],
     ['only when it is whole', 'Denied (trace ID: xyz) (trace ID: ) (trace ID: ab', 'Denied (trace ID: xyz) (trace ID: ) (trace ID: ab'],
@@ -83,7 +84,7 @@ describe('deviceErrorText', () => {
     runInNewContext('text(message)', { text: deviceErrorText, message }, { timeout: 5_000 })
 
   it('answers for a long text', () => {
-    const space = ' \n'.repeat(5_000)
+    const space = ' \n'.repeat(100_000)
     expect(textInTime(`Failed${space}again`)).toBe('Failed again')
     expect(textInTime(`Failed${space}visit${space}https://a.co${space}again`)).toBe('Failed again')
   }, 30_000)
