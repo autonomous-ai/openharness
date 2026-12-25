@@ -1,23 +1,25 @@
 import Darwin
 import Foundation
 
-/// Writes a line to the app's own log when the main thread is held for over 250 ms: how long, and the place it was
-/// held, as code locations only, never content (#6256). The app's Dart runs on this thread, so a held main thread is a
-/// window that stands still; the line is written from a thread of its own, so it is written while main is still held.
+/// Writes a line to the app's own log when the main thread is held for over 250 ms: how long, the kind of place it was
+/// held in, the chip, and the place as code locations only, never content (#6256). The app's Dart runs on this
+/// thread, so a held main thread is a window that stands still; the line is written from a thread of its own, so it is
+/// written while main is still held.
 ///
 /// Main only stamps a beat at each run-loop activity. A watcher thread reads the beats: parked while main waits (an
 /// idle app wakes it never), polling while main works. At the threshold's crossing it samples main's stack once.
+/// Each stall that ends is also handed to `onStall` on main, for the count, past the line cap too.
 ///
 /// Foundation and Darwin only, so `check_native_window.sh --stall-log` builds it alone.
 final class MainThreadStallLog {
   /// The app's one log, from `start(directory:)`.
   private(set) static var shared: MainThreadStallLog?
 
-  /// Starts the app's log into [directory], the app log's own folder. Called on main, once: a second call does
-  /// nothing.
-  static func start(directory: String) {
+  /// Starts the app's log into [directory], the app log's own folder, handing each stall to [onStall]. Called on
+  /// main, once: a second call does nothing.
+  static func start(directory: String, onStall: @escaping (_ ms: Int, _ place: String) -> Void) {
     guard shared == nil else { return }
-    let log = MainThreadStallLog(directory: directory)
+    let log = MainThreadStallLog(directory: directory, onStall: onStall)
     shared = log
     log.start()
   }
@@ -27,6 +29,12 @@ final class MainThreadStallLog {
   private let pollNs: UInt64
   private let cap: Int
   private let windowNs: UInt64
+  /// Called on main once each stall ends, every stall, never for the interim line: its length and place.
+  private let onStall: ((Int, String) -> Void)?
+  /// `apple` on Apple silicon, under Rosetta too, else `intel`.
+  private let chip: String
+  /// This code's own image: the app's executable (or its debug dylib), whose frames are a Swift handler's.
+  private let ownImage = UInt(bitPattern: #dsohandle)
   /// A stall still held at this length writes a line before it ends, so a forced quit still leaves one.
   private let interimNs: UInt64 = 2_000_000_000
   /// Frames kept in a line: the innermost, where main was held.
@@ -67,7 +75,7 @@ final class MainThreadStallLog {
   /// The constants are injected only by the check. Call on main: it is the thread watched.
   init(
     directory: String, thresholdMs: UInt64 = 250, pollMs: UInt64 = 100, cap: Int = 30,
-    windowMs: UInt64 = 3_600_000
+    windowMs: UInt64 = 3_600_000, onStall: ((Int, String) -> Void)? = nil
   ) {
     precondition(Thread.isMainThread, "MainThreadStallLog watches the thread it is made on: main")
     self.directory = directory
@@ -75,6 +83,10 @@ final class MainThreadStallLog {
     pollNs = pollMs * 1_000_000
     self.cap = cap
     windowNs = windowMs * 1_000_000
+    self.onStall = onStall
+    var arm64: Int32 = 0
+    var size = MemoryLayout<Int32>.size
+    chip = sysctlbyname("hw.optional.arm64", &arm64, &size, nil, 0) == 0 && arm64 == 1 ? "apple" : "intel"
     mainThread = pthread_mach_thread_np(pthread_self())
     lock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
     lock.initialize(to: os_unfair_lock())
@@ -134,6 +146,7 @@ final class MainThreadStallLog {
   private func watch() {
     var stallFrom: UInt64?
     var place = ""
+    var at = ""
     var interimWritten = false
     while true {
       os_unfair_lock_lock(lock)
@@ -147,18 +160,26 @@ final class MainThreadStallLog {
 
       if let start = stallFrom {
         if beat != start {
-          let length = from == start ? held : now &- start
-          write("main thread held \(length / 1_000_000) ms · at \(place)", final: true)
+          let ms = Int((from == start ? held : now &- start) / 1_000_000)
+          write("main thread held \(ms) ms · place=\(place) · chip=\(chip) · at \(at)", final: true)
+          if let onStall {
+            let stallPlace = place
+            DispatchQueue.main.async { onStall(ms, stallPlace) }
+          }
           stallFrom = nil
         } else if !interimWritten && now &- start >= interimNs {
           interimWritten = true
-          write("main thread held over \(interimNs / 1_000_000) ms so far · at \(place)", final: false)
+          write(
+            "main thread held over \(interimNs / 1_000_000) ms so far · place=\(place) · chip=\(chip) · at \(at)",
+            final: false)
         }
       }
       if stallFrom == nil && !isWaiting && now &- beat > thresholdNs {
         stallFrom = beat
         interimWritten = false
-        place = describe(sampleMain())
+        let sampled = symbolize(sampleMain())
+        place = Self.place(of: sampled)
+        at = sampled.map(\.text).joined(separator: " < ")
       }
 
       // Main has waited a whole poll: park until it wakes, so an idle app costs no wake-up at all.
@@ -224,21 +245,121 @@ final class MainThreadStallLog {
     return count
   }
 
-  /// `image`symbol+0xoffset` for each frame, or `image+0xoffset` where the image exports no symbol before it, so a
-  /// Dart frame in App.framework is found offline in that release's symbols.
-  private func describe(_ count: Int) -> String {
-    (0..<count).map { index -> String in
+  /// A sampled frame, symbolized once main runs again.
+  private struct Frame {
+    /// `image`symbol+0xoffset`, or `image+0xoffset` where the image exports no symbol before it, so a Dart frame in
+    /// App.framework is found offline in that release's symbols.
+    var text: String
+    var image = ""
+    /// The symbol without its leading underscores and its variant suffixes (`__open_nocancel` is `open`).
+    var call = ""
+    var inOwnImage = false
+    var inDart = false
+    var inFlutter = false
+  }
+
+  private func symbolize(_ count: Int) -> [Frame] {
+    (0..<count).map { index -> Frame in
       let address = frames[index]
       var info = Dl_info()
       guard dladdr(UnsafeRawPointer(bitPattern: address), &info) != 0, let file = info.dli_fname else {
-        return "?+0x" + String(address, radix: 16)
+        return Frame(text: "?+0x" + String(address, radix: 16))
       }
-      let image = String(cString: file).split(separator: "/").last.map(String.init) ?? "?"
+      let path = String(cString: file)
+      let image = path.split(separator: "/").last.map(String.init) ?? "?"
+      var frame = Frame(text: "")
+      frame.image = image
+      frame.inOwnImage = UInt(bitPattern: info.dli_fbase) == ownImage
+      frame.inDart = path.contains("/App.framework/")
+      frame.inFlutter = path.contains("/FlutterMacOS.framework/")
       if let symbol = info.dli_sname, let start = info.dli_saddr {
-        return "\(image)`\(String(cString: symbol))+0x" + String(address &- UInt(bitPattern: start), radix: 16)
+        let name = String(cString: symbol)
+        frame.call = Self.call(name)
+        frame.text = "\(image)`\(name)+0x" + String(address &- UInt(bitPattern: start), radix: 16)
+      } else {
+        frame.text = "\(image)+0x" + String(address &- UInt(bitPattern: info.dli_fbase), radix: 16)
       }
-      return "\(image)+0x" + String(address &- UInt(bitPattern: info.dli_fbase), radix: 16)
-    }.joined(separator: " < ")
+      return frame
+    }
+  }
+
+  /// [symbol] as the plain call the rules name: `__open_nocancel`, `stat64`, `select$DARWIN_EXTSN`,
+  /// `_dispatch_semaphore_wait_slow` and `semaphore_wait_trap` are `open`, `stat`, `select`,
+  /// `dispatch_semaphore_wait` and `semaphore_wait`.
+  private static func call(_ symbol: String) -> String {
+    var name = Substring(symbol.drop { $0 == "_" })
+    if let dollar = name.firstIndex(of: "$") { name = name[..<dollar] }
+    for suffix in ["_nocancel", "_slow", "_trap", "64"] where name.hasSuffix(suffix) {
+      name = name.dropLast(suffix.count)
+    }
+    return String(name)
+  }
+
+  /// How a stall's place is told from its frames.
+  private enum Rule {
+    /// Any frame's image or symbol contains one of these.
+    case anyFrame([String])
+    /// The leaf frame is one of these calls; a trailing `*` takes any call it begins.
+    case leafCall([String])
+    /// A frame waits in one of these calls under a FlutterMacOS frame.
+    case waitUnderFlutter([String])
+    /// A frame is in the app's own executable.
+    case ownImage
+    /// A frame is in App.framework: the app's Dart.
+    case dart
+  }
+
+  /// The first rule that holds names the place; none, `other`. The names are shared with the count (#6256,
+  /// Builder09's design): change them only together with it.
+  private static let placeRules: [(place: String, rule: Rule)] = [
+    ("clipboard", .anyFrame(["NSPasteboard", "Pasteboard", "PBOX"])),
+    ("webview", .anyFrame(["WebKit", "WKWebView"])),
+    (
+      "text_layout",
+      .anyFrame([
+        "CoreText", "CTLine", "CTFont", "CTFramesetter", "TextKit", "NSLayoutManager", "TextLayout", "ParagraphLayout",
+      ])
+    ),
+    ("process_start", .leafCall(["posix_spawn", "fork", "execve", "vfork"])),
+    ("file_sync", .leafCall(["fsync", "fcntl"])),
+    (
+      "file_io",
+      .leafCall([
+        "open", "openat", "read", "pread", "write", "pwrite", "stat", "lstat", "fstat", "getattrlist",
+        "getdirentries", "close", "unlink", "rename", "mkdir",
+      ])
+    ),
+    ("socket_wait", .leafCall(["recv*", "send*", "connect", "accept", "select", "poll"])),
+    (
+      "raster_wait",
+      .waitUnderFlutter([
+        "semaphore_wait", "dispatch_semaphore_wait", "pthread_cond_wait", "dispatch_sync_f", "dispatch_sync_wait",
+      ])
+    ),
+    ("swift_handler", .ownImage),
+    ("dart", .dart),
+  ]
+
+  private static func place(of frames: [Frame]) -> String {
+    for (place, rule) in placeRules where holds(rule, frames) { return place }
+    return "other"
+  }
+
+  private static func holds(_ rule: Rule, _ frames: [Frame]) -> Bool {
+    switch rule {
+    case .anyFrame(let marks):
+      return frames.contains { frame in marks.contains { frame.image.contains($0) || frame.text.contains($0) } }
+    case .leafCall(let calls):
+      guard let leaf = frames.first?.call, !leaf.isEmpty else { return false }
+      return calls.contains { $0.hasSuffix("*") ? leaf.hasPrefix($0.dropLast()) : leaf == $0 }
+    case .waitUnderFlutter(let waits):
+      guard let wait = frames.firstIndex(where: { waits.contains($0.call) }) else { return false }
+      return frames[(wait + 1)...].contains { $0.inFlutter }
+    case .ownImage:
+      return frames.contains { $0.inOwnImage }
+    case .dart:
+      return frames.contains { $0.inDart }
+    }
   }
 
   /// Writes [message] as an app log line if the window has room, after the count of the stalls it had no room for.

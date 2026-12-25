@@ -20,7 +20,8 @@ private let kClipboardImageChannel = "harness/clipboard_image"
 /// `system_profiler SPFontsDataType` takes ~10s, and it can say which families are monospaced.
 private let kFontsChannel = "harness/fonts"
 
-/// Channel Dart starts the main thread's stall line on (`MainThreadStallLog.swift`), with the app log's folder.
+/// Channel Dart starts the main thread's stall line on (`MainThreadStallLog.swift`), with the app log's folder; each
+/// stall then comes back on it as `stall` for the count.
 private let kStallLogChannel = "harness/stall_log"
 
 class MainFlutterWindow: NSWindow, InstantResizing {
@@ -396,7 +397,7 @@ class MainFlutterWindow: NSWindow, InstantResizing {
 
   private func installStallLogChannel(messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: kStallLogChannel, binaryMessenger: messenger)
-    channel.setMethodCallHandler { call, result in
+    channel.setMethodCallHandler { [weak self] call, result in
       guard call.method == "start" else {
         result(FlutterMethodNotImplemented)
         return
@@ -405,7 +406,11 @@ class MainFlutterWindow: NSWindow, InstantResizing {
         result(FlutterError(code: "INVALID_ARGUMENT", message: "expected the log folder's path", details: nil))
         return
       }
-      MainThreadStallLog.start(directory: directory)
+      // On main, once each stall ends; with no handler on the Dart side it is dropped unanswered.
+      MainThreadStallLog.start(directory: directory) { [weak self] ms, place in
+        let visible = self.map { $0.occlusionState.contains(.visible) && !$0.isMiniaturized } ?? false
+        channel.invokeMethod("stall", arguments: ["ms": ms, "place": place, "visible": visible])
+      }
       result(nil)
     }
     stallLogChannel = channel

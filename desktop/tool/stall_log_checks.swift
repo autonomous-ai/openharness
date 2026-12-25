@@ -61,11 +61,19 @@ private func matches(_ line: String, _ pattern: String) -> Bool {
 }
 
 private let stamp = #"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] WARN  stall   "#
-private let frame = #"[^ `]+(`[^ ]+)?\+0x[0-9a-f]+"#
+// An Objective-C symbol has spaces (`-[NSPasteboard _dataForType:index:]`), so frames are split on " < " first.
+private let frame = #"^[^ `]+(`[^`]+)?\+0x[0-9a-f]+$"#
 private let places = "(clipboard|process_start|file_io|file_sync|socket_wait|webview|text_layout|raster_wait"
   + "|swift_handler|dart|other)"
 private let placeLine = stamp + #"main thread held (over 2000 ms so far|\d+ ms) · place="# + places
-  + #" · chip=(intel|apple) · at "# + frame + #"( < "# + frame + #"){0,11}$"#
+  + #" · chip=(intel|apple) · at "#
+
+/// Whether [line] is a stall line: its stamp, level, category, length, place, chip, and one to twelve frames.
+private func isPlaceLine(_ line: String) -> Bool {
+  guard let head = line.range(of: placeLine, options: .regularExpression) else { return false }
+  let frames = line[head.upperBound...].components(separatedBy: " < ")
+  return frames.count <= 12 && frames.allSatisfy { matches($0, frame) }
+}
 private let summaryLine = stamp + #"\d+ stalls? over \d+ ms not written in the last hour$"#
 
 /// The `place=` and `chip=` a line names.
@@ -153,7 +161,7 @@ private func runStallChecks() {
   checkStall(first[0].contains("stallCheckHoldMain"), "the place names the holding function: \(first[0])")
   // In the check, the app's own image is the check itself.
   expectStall(1, "the 700 ms stall", place: "swift_handler", ms: 650...1000)
-  checkStall(matches(first[0], placeLine), "the line is in the app log's format: \(first[0])")
+  checkStall(isPlaceLine(first[0]), "the line is in the app log's format: \(first[0])")
   let names = (try? FileManager.default.contentsOfDirectory(atPath: mainDirectory.path)) ?? []
   checkStall(names == [todayLogName()], "the line is in today's app log: \(names)")
 
@@ -197,7 +205,7 @@ private func runStallChecks() {
   expectStall(3, "the pipe read", place: "file_io", ms: 550...1000)
 
   // A sleep in the check's own code: swift_handler.
-  DispatchQueue.main.sync { usleep(600_000) }
+  DispatchQueue.main.sync { _ = usleep(600_000) }
   expectStall(4, "the sleep", place: "swift_handler", ms: 550...1000)
 
   // A private pasteboard whose owner answers after 600 ms: clipboard.
@@ -222,11 +230,14 @@ private func runStallChecks() {
   for count in 1...5 {
     DispatchQueue.main.sync { stallCheckHoldMain(180) }
     if count <= 3 {
-      waitForStall("capped line \(count): \(stallLines(cappedDirectory))", seconds: 2) { stallLines(cappedDirectory).count == count }
+      waitForStall("capped line \(count): \(stallLines(cappedDirectory))", seconds: 2) {
+        stallLines(cappedDirectory).count == count
+      }
     }
   }
   usleep(300_000)  // Past the threshold and a poll: a fourth or fifth line would be in by now.
-  checkStall(stallLines(cappedDirectory).count == 3, "five stalls under a cap of 3 wrote 3: \(stallLines(cappedDirectory))")
+  checkStall(
+    stallLines(cappedDirectory).count == 3, "five stalls under a cap of 3 wrote 3: \(stallLines(cappedDirectory))")
   usleep(1_600_000)  // The window passes.
   DispatchQueue.main.sync { stallCheckHoldMain(180) }
   waitForStall("the line after the window", seconds: 2) { stallLines(cappedDirectory).count == 5 }
@@ -245,7 +256,7 @@ private func runStallChecks() {
 
   // e) A line holds only the stamp, level, category, length and frames.
   for line in stallLines(mainDirectory) + stallLines(cappedDirectory) {
-    checkStall(matches(line, placeLine) || matches(line, summaryLine), "a line holds only what it may: \(line)")
+    checkStall(isPlaceLine(line) || matches(line, summaryLine), "a line holds only what it may: \(line)")
   }
   // A second start is a no-op: nothing went to the second directory, and its onStall was never called.
   checkStall(stallLines(secondDirectory).isEmpty, "a second start writes nowhere: \(stallLines(secondDirectory))")
