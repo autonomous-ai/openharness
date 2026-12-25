@@ -787,7 +787,7 @@ class RunCheckTests(PRFixture):
         """make merge-pr's answer for a run of every suite main selects for the diff, whose jobs passed in the rows
         main's plan asks for (windows-e2e's legs, the Device builds, linux-e2e's shards) but for record's conclusions
         (None: no such job). Its linux-e2e shards ran files (cli/-relative; by default main's, or in the full suite
-        every e2e file at the head, the canary and nine more), each case passing but for cases' statuses;
+        every e2e file at the head, the canary and fifteen more), each case passing but for cases' statuses;
         change(members) may then alter the artifacts. Its receipt holds the local receipts local, when given, and
         GitHub answers page for the PR (FakeClient.pr_page)."""
         paths, present, suites, _ = queue.planner.pr_selection(self.root, self.base, self.head)
@@ -806,7 +806,7 @@ class RunCheckTests(PRFixture):
             files = e2e["linux_files"]
             if e2e["linux_full"]:
                 files = sorted({*files, *self.head_e2e_files(), CANARY,
-                                *(f"e2e/full-{index}.e2e.ts" for index in range(1, 10))})
+                                *(f"e2e/full-{index}.e2e.ts" for index in range(1, 16))})
         members = self.shard_members(self.shards(123), files, cases or {})
         for shard in members:
             self.serve_shard(members, shard)
@@ -901,7 +901,7 @@ class RunCheckTests(PRFixture):
     def test_fewer_linux_e2e_shards_than_main_plans_is_refused(self):
         for name in ("bar", "baz", "foo"):
             self.pr_commit(f"cli/e2e/{name}.e2e.ts", "x\n")
-        rows = "run 123's linux-e2e jobs are not shards 1 to N, N at most 10"
+        rows = "run 123's linux-e2e jobs are not shards 1 to N, N at most 16"
         cases = [({"linux-e2e (3)": None}, f"main's plan runs linux-e2e on 3 shards; run 123 ran 2"),
                  ({"linux-e2e (2)": None, "linux-e2e (4)": "success"}, rows),
                  ({"linux-e2e (3)": None, "linux-e2e (03)": "success"}, rows)]
@@ -917,26 +917,26 @@ class RunCheckTests(PRFixture):
             self.assertEqual({key: result["pr_evidence"]["run_check"][key]
                               for key in ("linux_shards", "shard_artifacts", "linux_files")},
                              dict(linux_shards=shards, shard_artifacts=shards, linux_files=shards))
-        # Above LINUX_E2E_FILES_MAX files main plans the full suite on its ten shards.
+        # Above LINUX_E2E_FILES_MAX files main plans the full suite on its sixteen shards.
         with mock.patch.object(queue.planner, "LINUX_E2E_FILES_MAX", 0):
             for index, (record, error) in enumerate([
-                    ({"linux-e2e (10)": None}, "main's plan runs linux-e2e on 10 shards; run 123 ran 9"),
-                    ({"linux-e2e (11)": "success"}, rows)]):
+                    ({"linux-e2e (16)": None}, "main's plan runs linux-e2e on 16 shards; run 123 ran 15"),
+                    ({"linux-e2e (17)": "success"}, rows)]):
                 with self.subTest(full=record):
                     result = self.run_with(f"full-{index}", record)
                     self.assertEqual((result["status"], result["error"]), ("not_queued", f"{error}: {WAY_ON}"))
             result = self.run_with("full", {})
             self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
-            # bar, baz, foo, old, the canary and nine more.
+            # bar, baz, foo, old, the canary and fifteen more.
             self.assertEqual({key: result["pr_evidence"]["run_check"][key]
                               for key in ("linux_shards", "shard_artifacts", "linux_files")},
-                             dict(linux_shards=10, shard_artifacts=10, linux_files=14))
+                             dict(linux_shards=16, shard_artifacts=16, linux_files=20))
 
     def test_a_full_run_is_held_to_mains_files_and_every_e2e_file_at_the_head(self):
-        # Ten shards of other files pass as the full suite only if they ran what main selects and what the CI config
+        # Sixteen shards of other files pass as the full suite only if they ran what main selects and what the CI config
         # runs at the head (#5281).
         self.pr_e2e_files("bar", "baz", "foo")
-        others = [CANARY, *(f"e2e/full-{index}.e2e.ts" for index in range(1, 10))]
+        others = [CANARY, *(f"e2e/full-{index}.e2e.ts" for index in range(1, 16))]
         with mock.patch.object(queue.planner, "LINUX_E2E_FILES_MAX", 0):
             result = self.run_with("others", {}, others)
             self.assertRefused(result, "run 123's linux-e2e shards did not run cli/e2e/bar.e2e.ts, cli/e2e/baz.e2e.ts, "

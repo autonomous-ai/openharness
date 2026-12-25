@@ -7,6 +7,7 @@ import '../../../accounts/account_lines.dart';
 import '../../../accounts/account_sign_in.dart';
 import '../../../shared/theme/app_theme.dart' as grid;
 import '../../../shared/widgets/app_dialog.dart';
+import '../../../state/machine_reach.dart' show computerOfflineLine;
 import '../../../state/swarm_navigation.dart' show externalEngineName;
 import '../../../widgets/desktop_chrome.dart';
 import '../../../widgets/desktop_prompt_surface.dart';
@@ -105,7 +106,7 @@ class _SignInPanelState extends State<SignInPanel> {
     'ENGINE_LAUNCH_REFUSED' =>
       'Harness can\'t start $_engine on ${widget.machineName}.',
     'SIGN_IN_BUSY' => 'Too many sign-ins. Wait a minute.',
-    'UNAVAILABLE' => '${widget.machineName} isn\'t reachable.',
+    'UNAVAILABLE' => computerOfflineLine(widget.machineName),
     // An older Harness there knows no account to sign in.
     'INVALID_REQUEST' ||
     'UNSUPPORTED' ||

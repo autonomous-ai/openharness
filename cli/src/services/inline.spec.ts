@@ -12,9 +12,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { request } from 'node:http'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { env } from '../config/env.js'
 import { emptyPorts } from '../core/api.js'
 import { DEVICES_TOKEN_FILE, readDevicesRecord } from '../devices/listenerPipe.js'
 import { newPipeNonce, PIPE_AUTH_HEADER, pipeAuthValue, readDaemonToken } from '../lib/windows/pipeAuth.js'
+import { BACKEND, certificateFor, fakeBackend, LOOPBACK, SystemLookup, trust } from '../testing/backendByName.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import type { DevicesDeps } from './devices.js'
 import type { DevicesListener, ListenerHandler } from './devicesListener.js'
@@ -22,7 +24,7 @@ import { engineTranscriptFor } from '../engines/transcripts.js'
 import { databaseHistory } from '../engines/storeHistory.js'
 import { liveFor } from '../engines/live.js'
 import { runtimeFor } from '../engines/runtime.js'
-import { startGateway } from '../gateway/start.js'
+import { startGateway, type GatewayHost } from '../gateway/start.js'
 import { startAccounts } from './accounts.js'
 import { startAgentBrowser } from './agentBrowser.js'
 import { startAgentCleanup } from './agentCleanup.js'
@@ -55,16 +57,47 @@ import { startWindowNames } from './windowNames.js'
 import { startHomeBridgeInCore } from './homeBridge.js'
 import { startWorkspaces } from './workspaces.js'
 
-// The devices' own start, stood in for: what the door gives it is what is checked. And the pipe a Windows start names,
+// The devices' and the gateway's own starts, stood in for: what the door gives them is what is checked. And the pipe a Windows start names,
 // stood in for by a socket named harness-<32 hex> in the test's folder, as devicesListener.spec.ts does.
 const door = vi.hoisted(() => ({ pipe: '' }))
 vi.mock('./devices.js', async (importOriginal) => ({ ...await importOriginal<typeof import('./devices.js')>(), startDevices: vi.fn(() => ({})) }))
+vi.mock('../gateway/start.js', async (importOriginal) => ({ ...await importOriginal<typeof import('../gateway/start.js')>(), startGateway: vi.fn(() => ({})) }))
 vi.mock('../lib/windows/pipeAuth.js', async (importOriginal) => ({ ...await importOriginal<typeof import('../lib/windows/pipeAuth.js')>(), newPipePath: () => door.pipe }))
 
 describe('the services the core runs in its own process only when they do not run in theirs', () => {
-  it('are their own starts, unchanged: the same services either way, the devices aside', () => {
-    const { startDevices: _devices, ...rest } = inline
-    expect(rest).toEqual({ otherEngineRequests, engineTranscriptFor, databaseHistory, liveFor, runtimeFor, screenFor, submissionFor, nativeControlFor, backgroundJobFor, providerMoveFor, prepareResume, modelControlFor, questionControlFor, startAccounts, startAgentBrowser, startAgentCleanup, startBackground, startCloud, startConnectors, startEngineProbe, startHandoff, startHomeBridgeInCore, startGateway, startMemory, startModels, startMonitor, startOrchestrator, startOsDevice, startMachineAddons, startProjects, startRecaps, startRouter, startSearch, startSharedMachines, startSharing, startShell, startStoreInCore, startMessagesInCore, startUsageInCore, startViewers, startWifi, startWindowNames, startWorkspaces })
+  it('are their own starts, unchanged: the same services either way, the gateway and the devices aside', () => {
+    const { startDevices: _devices, startGateway: _gateway, ...rest } = inline
+    expect(rest).toEqual({ otherEngineRequests, engineTranscriptFor, databaseHistory, liveFor, runtimeFor, screenFor, submissionFor, nativeControlFor, backgroundJobFor, providerMoveFor, prepareResume, modelControlFor, questionControlFor, startAccounts, startAgentBrowser, startAgentCleanup, startBackground, startCloud, startConnectors, startEngineProbe, startHandoff, startHomeBridgeInCore, startMemory, startModels, startMonitor, startOrchestrator, startOsDevice, startMachineAddons, startProjects, startRecaps, startRouter, startSearch, startSharedMachines, startSharing, startShell, startStoreInCore, startMessagesInCore, startUsageInCore, startViewers, startWifi, startWindowNames, startWorkspaces })
+  })
+})
+
+describe('the gateway in the core\'s process', () => {
+  // Every service runs there on Windows, and none of them starts as a service's process does (serviceProcess.ts).
+  it('is its own start, and reaches the backend by its last known address while its name is not found, as in its own process', async () => {
+    const lookup = new SystemLookup().use()
+    const certificate = certificateFor(BACKEND)
+    const distrust = trust(certificate)
+    const backend = await fakeBackend(certificate)
+    const backendUrl = env.BACKEND_WS_URL
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      env.BACKEND_WS_URL = `wss://${BACKEND}:${backend.port}`
+      const given = {} as GatewayHost
+      expect(inline.startGateway(given)).toBe(vi.mocked(startGateway).mock.results[0].value)
+      expect(vi.mocked(startGateway).mock.calls).toEqual([[given]])
+      const ask = async (): Promise<number> => (await fetch(`https://${BACKEND}:${backend.port}/`)).status
+      lookup.names.set(BACKEND, [LOOPBACK])
+      expect(await ask()).toBe(200)
+      lookup.names.set(BACKEND, 'ENOTFOUND')
+      expect(await ask()).toBe(200)
+      expect(warned.mock.calls).toEqual([['[backend] the server\'s name was not found (ENOTFOUND) — using its last known address']])
+    } finally {
+      env.BACKEND_WS_URL = backendUrl
+      warned.mockRestore()
+      lookup.restore()
+      distrust()
+      await backend.close()
+    }
   })
 })
 

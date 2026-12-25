@@ -217,19 +217,27 @@ class _Rig {
   late final MachineState machine;
   final dialedAt = <Duration>[];
 
+  /// When the machine was called offline ([parkAndList]).
+  Duration offlineAt = Duration.zero;
+
   /// The relay lets the next dial in.
   var accept = false;
 
-  /// The relay refuses the first dial: the machine goes offline. Then a machine-list read, which
-  /// says offline and arms the backend's safety net.
+  /// The relay refuses the first dial: once the drop has outlasted the hold, whose end reads the
+  /// machine list, the machine is offline. Then a refresh, which says offline and arms the
+  /// backend's safety net.
   void parkAndList() {
     unawaited(conn.connect());
     async.elapse(const Duration(seconds: 1));
     expect(conn.isParked, isTrue);
+    expect(machine.nodeOnline, isTrue, reason: 'held');
+    async.elapse(AppNotifier.reachHold);
     expect(machine.nodeOnline, isFalse);
+    offlineAt = async.elapsed;
+    expect(api.reads, 1, reason: 'the hold\'s end');
     unawaited(app.refreshMachines());
     async.flushMicrotasks();
-    expect(api.reads, 1);
+    expect(api.reads, 2);
   }
 
   /// The gaps between consecutive dials, in whole seconds.
@@ -264,7 +272,10 @@ void main() {
       async.elapse(const Duration(seconds: 1));
 
       // Before the offline poll's first 5 s step, and long before the safety net's 15 minutes.
-      expect(async.elapsed, lessThan(const Duration(seconds: 5)));
+      expect(
+        async.elapsed - rig.offlineAt,
+        lessThan(const Duration(seconds: 5)),
+      );
       expect(pushedAt, lessThan(AppNotifier.machineListSafetyNetInterval));
       expect(rig.machine.nodeOnline, isTrue);
       expect(rig.conn.isParked, isFalse);
@@ -288,7 +299,7 @@ void main() {
       async.elapse(
         AppNotifier.machineListSafetyNetInterval + const Duration(seconds: 20),
       );
-      expect(rig.api.reads, 2, reason: 'the safety net read the list');
+      expect(rig.api.reads, 3, reason: 'the safety net read the list');
       expect(rig.gaps, [30, 60, 120, 240]);
       expect(rig.conn.isParked, isTrue);
       expect(rig.machine.nodeOnline, isFalse);
@@ -298,7 +309,7 @@ void main() {
       expect(rig.gaps, [30, 60, 120, 240, 480]);
       expect(rig.conn.isReady, isTrue);
       expect(rig.machine.nodeOnline, isTrue);
-      expect(rig.api.reads, 2);
+      expect(rig.api.reads, 3);
       rig.dispose();
     });
   });

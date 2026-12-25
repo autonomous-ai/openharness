@@ -1129,8 +1129,12 @@ void main() {
     pane.app.connectionStatusForTest('book', ConnectionStatus.disconnected);
     await pane.frame({..._choice(), 'stop': 'stop-2'});
     await pane.tap('Not now');
-    expect(pane.line, "Ada’s MacBook isn't reachable.");
+    expect(pane.line, "Ada’s MacBook is offline.");
     expect(pane.computer.switches, hasLength(1));
+    // The drop outlasts the hold: the computer is called offline, and the line stays.
+    await tester.pump(AppNotifier.reachHold);
+    expect(pane.app.machineStates['book']!.nodeOnline, isFalse);
+    expect(pane.line, "Ada’s MacBook is offline.");
   });
 
   testWidgets(

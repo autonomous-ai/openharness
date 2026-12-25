@@ -14,6 +14,7 @@ import 'package:harness/terminal/terminal_theme_store.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/new_harness.dart';
 import 'package:harness/widgets/new_harness_form.dart';
+import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 import 'keymap_host_test.dart' show key;
@@ -543,6 +544,14 @@ void main() {
     'only the local machine carries a note and disabled choices explain refusal',
     (tester) async {
       final scenario = await _mount(tester);
+      // This computer's daemon answers, as in a real window, so another computer's refusal is its
+      // own and not "Harness is not running on this computer".
+      scenario.app.machineStates['m']!.localEndpoint = LocalCliEndpoint(
+        computerId: 'm',
+        wsUri: Uri.parse('ws://fixture.invalid'),
+        protocolVersion: 1,
+        terminalProtocolVersion: 3,
+      );
       scenario.app.machineStates['studio']!.needsLink = true;
       await openLaunchRow(tester, 'machine');
       expect(

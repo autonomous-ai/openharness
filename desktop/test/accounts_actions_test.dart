@@ -888,7 +888,7 @@ void main() {
       await desk.tap(desk.within('work', find.text('Sign in')));
       await tester.pump(AccountSignIn.opensWithin);
       await desk.settle();
-      expect(find.text("$_computer isn't reachable."), findsOneWidget);
+      expect(find.text("$_computer is offline."), findsOneWidget);
     });
   });
 
@@ -1578,14 +1578,14 @@ void main() {
     expect(
       find.descendant(
         of: find.byType(Dialog),
-        matching: find.textContaining("$_computer isn't reachable."),
+        matching: find.textContaining("$_computer is offline."),
       ),
       findsOneWidget,
     );
     expect(service.of('accounts_remove'), isEmpty);
     await desk.tap(find.text('Cancel'));
     expect(find.text('Add account'), findsNothing);
-    expect(find.text("$_computer isn't reachable."), findsOneWidget);
+    expect(find.text("$_computer is offline."), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
