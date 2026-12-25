@@ -12,8 +12,7 @@ import type { AgentEngine } from '../engines/types.js'
  */
 export function redactArgv(args: string): string {
   return args
-    // Starts once in each word, at its first dash, and only where a value follows, so a long line is read once.
-    .replace(/((?<!-\w*)-(?=[\w-]*[= ]\S)[\w-]*?(?:key|token|secret|password|passwd|auth|credential)[\w-]*[= ])\S+/gi, '$1<redacted>')
+    .replace(/(--?[\w-]*(?:key|token|secret|password|passwd|auth|credential)[\w-]*[= ])\S+/gi, '$1<redacted>')
     // A long opaque run of credential-shaped characters is not something a launch argv needs to show.
     .replace(/\b[A-Za-z0-9_-]{32,}\b/g, '<redacted>')
 }
