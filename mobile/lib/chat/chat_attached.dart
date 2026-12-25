@@ -73,10 +73,15 @@ class _ChatAttachedState extends State<ChatAttached> {
       ),
   ];
 
+  /// This chat is the one in front: those beside it are mounted too, and a page may open over it.
+  bool _front = false;
+
   @override
-  void initState() {
-    super.initState();
-    _follow();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final front = TickerMode.valuesOf(context).enabled;
+    if (_shown.isEmpty || front && !_front) _follow(opened: true);
+    _front = front;
   }
 
   @override
@@ -112,8 +117,9 @@ class _ChatAttachedState extends State<ChatAttached> {
   }
 
   /// Draws [ChatAttached.items] as they are, and brings the last one that came or failed into view. Once nothing is on its
-  /// way any more, that is one not sent: Send goes without it, so the person must have seen it.
-  void _follow() {
+  /// way any more, and in a chat [opened] or come back to, that is one not sent: Send goes without it, so the person must
+  /// have seen it.
+  void _follow({bool opened = false}) {
     final before = _shown;
     _shown = _now(before);
     bool goes(_Shown one) => one.state == AttachedState.onItsWay;
@@ -122,7 +128,7 @@ class _ChatAttachedState extends State<ChatAttached> {
       final was = before.where((old) => old.item == one.item).firstOrNull;
       return was == null || one.state.failed && one.state != was.state;
     });
-    final ended = (before.isEmpty || before.any(goes)) && !_shown.any(goes);
+    final ended = (opened || before.any(goes)) && !_shown.any(goes);
     final left = ended
         ? news.where(isNotSent).lastOrNull ?? _shown.where(isNotSent).lastOrNull
         : null;
