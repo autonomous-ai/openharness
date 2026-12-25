@@ -315,6 +315,7 @@ A second failure is a real failure. A recorded flaky test is still a bug: its ow
 | `at a limit with no other account: told alone and never switched, until it is dismissed, and offered one that is added meanwhile` (`cli/e2e/accountSwitch.e2e.ts`, codex): the offered switch was refused `unsure`, as the core's answer to the agent's message came late, with the Mac Studio's load at 17-20, on a PR that changes no switch (#5976); 3 of 3 alone; its cause is #5985 | account e2e, run locally on a Mac | 2026-12-22 | #5976 at `269b2b94aa` |
 | `concurrent test actually overlaps requests and retains failed samples` (`store/tools/local-ai/test/vllm.test.mjs:44`): `ENOENT … rename state.json.tmp`; the test reads its folder back with a second `Store` (line 64) while the first still saves the finished job, and both rename one `state.json.tmp`; on a PR that changes nothing under `store/` (#6198). No fix: the Store folder is no longer maintained; the record goes when the folder does | `store-checks` | 2026-12-25 | [51721249456](https://github.com/autonomous-ai/openharness/actions/runs/51721249456) |
 | `a dev daemon beside the release one: each daemon's agents' hooks reach that daemon, whichever installed the hooks last` (`cli/e2e/twodaemons.e2e.ts:141`): `timed out after 60000ms waiting for dev-later to bind its conversation`; two daemons write one settings file as the new agent starts, and its held start is not made again; on `main` too, 2 of 4 on a loaded Mac; its cause is #6212 | `CLI end to end`, shard 6 | 2026-12-25 | [51722299993](https://github.com/autonomous-ai/openharness/actions/runs/51722299993) (attempt 1) |
+| `desktop-tests` shard 4 stopped at its 600 s limit with 9 files not reached and no test failed (1,816 passed): loading one file took up to 40 s on that runner, the shard's other runs that day took 4.5 to 7 minutes in all, and the pull request changes three files of the web link (#6229). No fix: a slow runner; if it comes again, the shards are balanced anew | `desktop-tests` (4) | 2026-12-25 | [51757402597](https://github.com/autonomous-ai/openharness/actions/runs/51757402597) |
 
 ### Suite details
 
@@ -431,14 +432,18 @@ When installation is needed, hosted jobs use the extracted SDK directly instead
 of copying it into the runner's discarded local tool cache. Authentication still
 runs normally; self-hosted runners retain the upstream tool-cache behavior.
 
-Closing a PR removes caches scoped to that PR's merge ref. Deleting a branch
-removes caches scoped to that absent branch. These finished-work caches cannot
-warm future releases from `main`; retaining them crowds the repository's cache
-storage. Cleanup uses default-branch code, checks the PR/branch state before and
-after listing, and deletes only IDs returned for that exact ref. The default
-branch, tags, open PRs and existing branches are preserved. For a read-only preview,
-run `python3 scripts/prune-finished-caches.py --repo OWNER/REPO --pull-request N`
-or use `--deleted-branch NAME`; `--apply` performs the selected cleanup.
+A sweep removes the caches of closed PRs (their merge refs) and of branches that
+no longer exist. It runs when a branch is deleted, so our own branches' caches go
+within minutes, and once a day, so a fork's closed PR, which deletes no branch
+here, has its caches wait a day at most. These finished-work caches cannot warm
+future releases from `main`; retaining them crowds the repository's cache
+storage. The sweep uses default-branch code, reads the cache inventory once,
+reads each ref's state again just before deleting, and deletes only IDs the
+inventory returned for that exact ref. The default branch, tags, open PRs and
+existing branches are preserved; a ref whose state cannot be read is kept and
+fails the run. For a read-only preview, run
+`python3 scripts/prune-finished-caches.py --repo OWNER/REPO`; `--apply` performs
+the cleanup.
 
 ### Package Desktop while final checks run
 

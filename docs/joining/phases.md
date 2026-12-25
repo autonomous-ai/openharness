@@ -12,8 +12,9 @@ A **small** item runs the phases with these changes:
   the code it touches and posts 3 to 5 lines for the leader: what, why, where, the test that must fail first (or "no
   behavior change"), and the effort (`medium` or `high`). The leader approves it or sends it back; its approval is the
   go. The design goes in the PR body (an item in a batch: on its issue).
-- Phase 3: one implementer (`P3 T1 <few words>`, the design's effort) whose brief carries the design instead of a
-  plan; test-first as always; no behavior change is one commit.
+- Phase 3: the builder writes it itself when it is a small change by [builder.md](builder.md#models-and-effort); else
+  one implementer (`P3 T1 <few words>`, the design's effort) whose brief carries the design instead of a plan.
+  Test-first either way; no behavior change is one commit.
 - Phase 4: one reviewer (small diff) with the design in its brief, when the change touches logic; docs, copy or config
   get no review. Testers only for the local gates of its area.
 
@@ -80,10 +81,19 @@ just fixed. Size the diff with `git diff --stat <base>...HEAD -- . ':!docs/plans
   that needs two areas' files goes to one implementer once those land (`P4 review-fix seams`); two that contradict are
   settled by the spec, else by the leader.
 
-When a fix touches security, data, migration or concurrency, a fresh fix-reviewer reviews **the fix diff only** (its
-brief carries those commits' SHAs) and fixes what it finds; any other fix's red-then-green test is its check. That is
-the last review round; anything open goes in the report. Then **REQUIRED SUB-SKILL:**
+When a fix touches the daemon core, security, data, migration or concurrency, a fresh fix-reviewer reviews **the fix
+diff only** (its brief carries those commits' SHAs) and fixes what it finds; any other fix's red-then-green test is
+its check. That is the last review round; anything open goes in the report. Then **REQUIRED SUB-SKILL:**
 superpowers:verification-before-completion: the build and the tests of what changed pass.
+
+**Security and core reviews.** A change that asks two security reviews (a file `make merge-pr` runs, or anything under
+`.github/workflows/` or `.github/actions/`: the [validation
+doc](../validation-and-release.md#reuse-after-update-branch)) gets them from two fresh reviewers of its own builder
+(`P4 security#1`, `P4 security#2`), find-only, each apart from the other and from the final review; a batch's core
+review (Batch pull requests) is one more (`P4 core`), dispatched by the batch's keeper. Never another builder: a fresh
+subagent reads the change from a small context, where a builder woken for it reads its whole conversation again. Each
+reports pass at the head or its findings; findings go to an implementer, and each such review runs again on the new
+head. The builder posts each result on the issue, signed, with its label.
 
 **Testers**, once, on the final head: the plan's Verification checks and the local gates (Local gates) of the areas the
 branch touches. None when Verification says "none" and no local gate applies. A check only the user can do goes to the
