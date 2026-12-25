@@ -4424,13 +4424,20 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(t.onError).not.toHaveBeenCalled()
     })
 
-    // Esc there only opens another, and a second one goes back.
-    it.runIf(engine === 'kilo').each(['permission', 'permission-esc'])('presses none at its %s, and says it did not reach', async (name) => {
-      const t = stopping(shot(name))
+    // Esc there only opens another, and a second one goes back; Ctrl-C ends the turn, and at a prompt it could do more.
+    it.runIf(engine === 'kilo').each(['permission', 'permission-esc'])('presses one Ctrl-C at its %s, and never a second', async (name) => {
+      const t = stopping(shot(name), [shot('stopped-draft')])
       t.controller.setTurnOpen('s1', true)
-      expect(await t.stop()).toBe(false)
-      expect(t.keys).toEqual([])
-      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', 'Stop did not reach this agent.')
+      const second = t.controller.cancel('s1')
+      expect(await t.stop()).toBe(true)
+      await second
+      expect(t.keys).toEqual(['C-c'])
+      expect(t.onError).not.toHaveBeenCalled()
+      const u = stopping(shot(name))
+      u.controller.setTurnOpen('s1', true)
+      expect(await u.stop()).toBe(false)
+      expect(u.keys).toEqual(['C-c'])
+      expect(u.onError).toHaveBeenCalledExactlyOnceWith('s1', "Kilo didn't stop. Stop it in its terminal.")
     })
 
     it.runIf(engine === 'kilo')('presses no second at a permission that came after the first, and says it didn\'t stop', async () => {
