@@ -16,6 +16,7 @@ import 'package:flutter/services.dart';
 import 'package:xterm/xterm.dart';
 
 import '../browser/browser_panel.dart' show BrowserButton;
+import '../clipboard/clipboard_unread.dart';
 import '../clipboard/native_clipboard.dart';
 import '../core/models.dart';
 import '../core/runtime_platform.dart';
@@ -2329,8 +2330,8 @@ class _TerminalPanelState extends State<TerminalPanel>
     ClipboardData? data;
     try {
       data = await Clipboard.getData(Clipboard.kTextPlain);
-    } on PlatformException {
-      if (mounted && stillOwnsPaste()) {
+    } on PlatformException catch (error) {
+      if (mounted && stillOwnsPaste() && !sayIfClipboardUnread(error)) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
           const SnackBar(
             content: Text('Could not read the clipboard. Try Paste again.'),
