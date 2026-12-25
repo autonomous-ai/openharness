@@ -100,9 +100,9 @@ The longest chain is six: 1 → 5 → 8 → 9 → 10 → 11 or 12.
 // clipboardTurn.ts: a line in memory, first come first served
 export const TURN_MAX_MS = 15_000
 /** [work] once it is its turn: within this call where nobody holds it. Null, never started: not by [until] (performance.now(); already past counts too), or [signal] ended the
- *  wait; a turn begun goes on. A throw is the caller's. Released as [work] ends, throws, or has run TURN_MAX_MS, whichever is first; [holdMs] later where given, its caller
- *  answered at once. mine(): not released yet. Its timers keep no process alive. */
-export function clipboardTurn<T>(work: (turn: { mine(): boolean }) => Promise<T>, options: { until: number; holdMs?: number; signal?: AbortSignal }): Promise<T | null>
+ *  wait; a turn begun goes on. A throw is the caller's. Released as [work] ends, throws, or has run TURN_MAX_MS, whichever is first, and as much later as
+ *  [work] asked for by hold(ms), its caller answered at once. mine(): not released yet. Its timers keep no process alive. */
+export function clipboardTurn<T>(work: (turn: { mine(): boolean; hold(ms: number): void }) => Promise<T>, options: { until: number; signal?: AbortSignal }): Promise<T | null>
 
 // macClipboard.ts: one osascript run that writes, says so, then waits on stdin to be asked
 export type MacCopy = { state: 'written'; stillOurs(): Promise<boolean>; done(): void } | { state: 'empty' | 'failed'; reason: string }
@@ -165,7 +165,7 @@ it('a turn that throws lets the next go', …)
 it('a turn that hangs lets the next go after 15 s, and mine() is false from then on', …)
 it('one that waits past its until is never started and answers null', …)
 it('one whose signal ends its wait is never started, and the next keeps its place', …)
-it('holdMs: the caller hears at once, the next goes only after it', …)
+it('hold: the caller hears at once, the next goes only after it', …)
 ```
 
 - [ ] **Step 2: Run them:** `npx vitest run src/lib/clipboardTurn.spec.ts src/lib/macClipboard.spec.ts src/lib/macClipboard.real.spec.ts` in `cli/`. Expected: FAIL, no such modules. Commit.
@@ -368,8 +368,8 @@ it('the path way takes its turn only for the write', …)
 ```
 
 - [ ] **Step 2: Run** both files. Expected: FAIL.
-- [ ] **Step 3: Implement.** `pasteImage`: `clipboardTurn(write and press, { until: now + 15_000, holdMs: 1_000 })`. No mark is known for the
-  other agents, so the second is what they get to read it in. The Mac's branch stays as it is, without `stillOurs`.
+- [ ] **Step 3: Implement.** `pasteImage`: `clipboardTurn(write, hold(1_000), press, { until: now + 15_000 })`. No mark is known for the
+  other agents, so the second is what they get to read it in; a write that failed holds nobody, so a computer without a screen is as fast as today. The Mac's branch stays as it is, without `stillOurs`: Task 12 brings it.
 - [ ] **Step 4: Run** both and `src/architecture.spec.ts`. Expected: PASS. **Step 5: Commit.**
 
 ---
@@ -670,6 +670,7 @@ it('agent_keys refuses C-v: no agent reads the person\'s clipboard with a key', 
   write: two pictures in order, ten runs each agent; a stranger's picture and words between write and mark, 16 runs each: never taken for ours; the picture key once. **Actions → CLI end to end → Run workflow** on the branch runs it (its macOS job). No account and no key goes there, the stand-in model only.
   A change this needs under `.github/` is a pull request of its own with its two security reviews, before the core commits.
 - [ ] **Step 2: Write the failing unit tests:** `picturesProved()` on a Mac · `mac_clipboard_empty` as today where a user has no window session (#5085), after which this computer stops saying `keepFiles` until a write works again.
+  And the terminal's key calls `done()` once its agent has had its second: the tool waits to be asked, and each paste would leave an `osascript` behind until the daemon ends.
 - [ ] **Step 3: Run,** FAIL. **Step 4: Implement. Step 5: Run,** PASS, and the workflow green. **Step 6: Commit.**
 
 ---
