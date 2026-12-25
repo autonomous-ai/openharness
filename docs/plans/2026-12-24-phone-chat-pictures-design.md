@@ -143,7 +143,9 @@ today's line, then `Its picture wasn't kept. Add it again.`
   session of the same kind, and the agents on it speak over it, so "the owner, from outside" is not enough. The gateway tells
   the core which session is such an app's, from the kind its key was paired under: one optional word on the session,
   `viewer`, in `core/api.ts`. Nothing is stored and nothing new leaves the computer. A session without the word, as one paired
-  by a code alone until the account's list names it and it connects again, keeps today's way.
+  by a code alone until the account's list names it and it connects again, keeps today's way. The kind is what a key said of itself
+  when it was paired: it tells an app from a computer, and doesn't stop a computer of the owner's that lies, which has the owner's
+  rights here already.
 - **Typing, for Claude Code and Codex.** The message writer takes the pictures' lines off the text and, before the words:
   1. waits for its turn at the clipboard, then looks for an open question;
   2. puts one picture on the clipboard, looks again for an open question, presses Ctrl+V, waits until the box shows one `[Image #n]` more, and sees that the
