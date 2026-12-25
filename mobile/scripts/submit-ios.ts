@@ -250,6 +250,8 @@ function client(baseUrl: string, creds: Creds, now: () => number): Api {
         method,
         headers: { authorization: `Bearer ${bearer()}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
         body: body === undefined ? undefined : JSON.stringify(body),
+        // A redirect would carry a write's body (the notes) elsewhere: it is a refusal, not followed.
+        redirect: 'manual',
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       text = await res.text();
