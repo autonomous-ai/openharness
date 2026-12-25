@@ -246,16 +246,21 @@ final class MainThreadStallLog {
   }
 
   /// A sampled frame, symbolized once main runs again.
-  private struct Frame {
+  struct Frame {
+    enum Owner { case app, dart, flutter, system }
+
     /// `image`symbol+0xoffset`, or `image+0xoffset` where the image exports no symbol before it, so a Dart frame in
     /// App.framework is found offline in that release's symbols.
-    var text: String
-    var image = ""
-    /// The symbol without its leading underscores and its variant suffixes (`__open_nocancel` is `open`).
-    var call = ""
-    var inOwnImage = false
-    var inDart = false
-    var inFlutter = false
+    let text: String
+    /// The symbol as the plain call the place rules name.
+    let call: String
+    let owner: Owner
+
+    init(image: String, symbol: String?, offset: UInt, owner: Owner) {
+      text = image + (symbol.map { "`" + $0 } ?? "") + "+0x" + String(offset, radix: 16)
+      call = symbol.map(MainThreadStallLog.call) ?? ""
+      self.owner = owner
+    }
   }
 
   private func symbolize(_ count: Int) -> [Frame] {
@@ -263,30 +268,26 @@ final class MainThreadStallLog {
       let address = frames[index]
       var info = Dl_info()
       guard dladdr(UnsafeRawPointer(bitPattern: address), &info) != 0, let file = info.dli_fname else {
-        return Frame(text: "?+0x" + String(address, radix: 16))
+        return Frame(image: "?", symbol: nil, offset: address, owner: .system)
       }
       let path = String(cString: file)
-      let image = path.split(separator: "/").last.map(String.init) ?? "?"
-      var frame = Frame(text: "")
-      frame.image = image
-      frame.inOwnImage = UInt(bitPattern: info.dli_fbase) == ownImage
-      frame.inDart = path.contains("/App.framework/")
-      frame.inFlutter = path.contains("/FlutterMacOS.framework/")
-      if let symbol = info.dli_sname, let start = info.dli_saddr {
-        let name = String(cString: symbol)
-        frame.call = Self.call(name)
-        frame.text = "\(image)`\(name)+0x" + String(address &- UInt(bitPattern: start), radix: 16)
-      } else {
-        frame.text = "\(image)+0x" + String(address &- UInt(bitPattern: info.dli_fbase), radix: 16)
-      }
-      return frame
+      let owner: Frame.Owner =
+        UInt(bitPattern: info.dli_fbase) == ownImage
+        ? .app
+        : path.contains("/App.framework/")
+          ? .dart : path.contains("/FlutterMacOS.framework/") ? .flutter : .system
+      let symbol = info.dli_saddr == nil ? nil : info.dli_sname.map { String(cString: $0) }
+      let start = symbol == nil ? info.dli_fbase : info.dli_saddr
+      return Frame(
+        image: path.split(separator: "/").last.map(String.init) ?? "?", symbol: symbol,
+        offset: address &- UInt(bitPattern: start), owner: owner)
     }
   }
 
   /// [symbol] as the plain call the rules name: `__open_nocancel`, `stat64`, `select$DARWIN_EXTSN`,
   /// `_dispatch_semaphore_wait_slow` and `semaphore_wait_trap` are `open`, `stat`, `select`,
   /// `dispatch_semaphore_wait` and `semaphore_wait`.
-  private static func call(_ symbol: String) -> String {
+  fileprivate static func call(_ symbol: String) -> String {
     var name = Substring(symbol.drop { $0 == "_" })
     if let dollar = name.firstIndex(of: "$") { name = name[..<dollar] }
     for suffix in ["_nocancel", "_slow", "_trap", "64"] where name.hasSuffix(suffix) {
@@ -340,7 +341,7 @@ final class MainThreadStallLog {
     ("dart", .dart),
   ]
 
-  private static func place(of frames: [Frame]) -> String {
+  static func place(of frames: [Frame]) -> String {
     for (place, rule) in placeRules where holds(rule, frames) { return place }
     return "other"
   }
@@ -348,17 +349,17 @@ final class MainThreadStallLog {
   private static func holds(_ rule: Rule, _ frames: [Frame]) -> Bool {
     switch rule {
     case .anyFrame(let marks):
-      return frames.contains { frame in marks.contains { frame.image.contains($0) || frame.text.contains($0) } }
+      return frames.contains { frame in marks.contains { frame.text.contains($0) } }
     case .leafCall(let calls):
       guard let leaf = frames.first?.call, !leaf.isEmpty else { return false }
       return calls.contains { $0.hasSuffix("*") ? leaf.hasPrefix($0.dropLast()) : leaf == $0 }
     case .waitUnderFlutter(let waits):
       guard let wait = frames.firstIndex(where: { waits.contains($0.call) }) else { return false }
-      return frames[(wait + 1)...].contains { $0.inFlutter }
+      return frames[(wait + 1)...].contains { $0.owner == .flutter }
     case .ownImage:
-      return frames.contains { $0.inOwnImage }
+      return frames.contains { $0.owner == .app }
     case .dart:
-      return frames.contains { $0.inDart }
+      return frames.contains { $0.owner == .dart }
     }
   }
 
