@@ -1729,11 +1729,18 @@ class _TerminalPageState extends State<TerminalPage>
           typedPromptText(session.terminal.buffer, session.engineId);
 
   /// Sends what was said to [session]'s prompt, in place of the first session's task where that stands ready: never
-  /// joined to it.
-  Future<bool> _sendSaid(TerminalSession session, String text, String engine) =>
-      _replacesFirstTask(session)
-      ? _sendFirstTask(session, text)
-      : session.sendComposerText(text, engine: engine);
+  /// joined to it. Its clearing keys take the terminal for that send alone ([_withTerminal]).
+  Future<bool> _sendSaid(
+    TerminalSession session,
+    String text,
+    String engine,
+  ) async => _replacesFirstTask(session)
+      ? await _withTerminal(
+              'voice',
+              (session) => _sendFirstTask(session, text),
+            ) ??
+            false
+      : await session.sendComposerText(text, engine: engine);
 
   /// Whether the first session's task is there to send while the voice has something to say: the microphone
   /// refused, or a take with no words, leaves it with its Send, and is said in place of its line. Not over
@@ -2340,25 +2347,25 @@ class _TerminalPageState extends State<TerminalPage>
   /// phone takes back first if another has it.
   Future<bool> _sendChat(String text) async {
     final engine = _engine, acts = _acts;
-    final session = await _sessionForInput(
-      why: 'chat',
-      keys: _replacesFirstTaskNow,
-    );
     // Harness turned out to have it, or some of it: what is left is in the box.
-    if (!widget.notifier.sentMessages.sending(
-      widget.machineId,
-      widget.agentId,
-    )) {
+    bool sending() =>
+        widget.notifier.sentMessages.sending(widget.machineId, widget.agentId);
+    Future<bool?> send(TerminalSession? session) async {
+      if (session == null || !sending()) return null;
+      // A first session's task stands ready in its prompt, out of sight here: the message replaces it, never joins it.
+      return _replacesFirstTask(session)
+          ? session.sendFirstTask(text)
+          : session.sendComposerText(text, engine: engine);
+    }
+
+    // Its clearing keys take the terminal for this send alone ([_withTerminal]).
+    final sent = _replacesFirstTaskNow
+        ? await _withTerminal('chat', send)
+        : await send(await _sessionForInput(why: 'chat', keys: false));
+    if (sent == null) {
+      if (sending() && mounted) _flash('✗ not sent', error: true);
       return false;
     }
-    if (session == null) {
-      if (mounted) _flash('✗ not sent', error: true);
-      return false;
-    }
-    // A first session's task stands ready in its prompt, out of sight here: the message replaces it, never joins it.
-    final sent = _replacesFirstTask(session)
-        ? await session.sendFirstTask(text)
-        : await session.sendComposerText(text, engine: engine);
     return _followSent(sent, acts);
   }
 
@@ -3586,7 +3593,7 @@ class _TerminalPageState extends State<TerminalPage>
   /// PNG: the binary kind, the file the CLI writes, and the three OS clipboard
   /// writers it hands the bytes to. A phone produces JPEG and HEIC.
   Future<void> _sendImage(TerminalSession session, ImageSource source) async {
-    if (_picking || !session.acceptsInput) return;
+    if (_picking || !session.acceptsMessages) return;
     _picking = true;
     final messenger = ScaffoldMessenger.maybeOf(context);
     void report(String message) {
@@ -3618,20 +3625,36 @@ class _TerminalPageState extends State<TerminalPage>
         case ImageTranscodeTooLarge():
           report('That image is too large to send, even scaled down.');
         case ImageTranscodeOk(:final pngBytes):
-          // Re-checked AFTER the picker, which the person may have had open for
-          // a while: the stream can have been taken over or dropped since, and
-          // `pasteImage` on a dead stream goes nowhere silently.
-          if (!session.acceptsInput) {
+          final pasted = await _afterPicker(
+            'image',
+            session,
+            (session) => session.pasteImage(pngBytes),
+          );
+          if (pasted == null) {
             report('The terminal is no longer accepting input.');
-            return;
-          }
-          if (!await session.pasteImage(pngBytes)) {
+          } else if (!pasted) {
             report('The image could not be sent.');
           }
       }
     } finally {
       _picking = false;
     }
+  }
+
+  /// [paste] on [session]'s terminal once a picker has closed on what it sends. Checked then, not at the tap: the person
+  /// may have had the picker open for a while, the stream taken over or dropped since, and a paste on a dead stream goes
+  /// nowhere silently. In a chat that only watches its terminal the take is made only now and lets go after
+  /// ([_withTerminal]), so a picker left open costs whoever works at the computer nothing (#6210). Null where the
+  /// terminal takes no input.
+  Future<bool?> _afterPicker(
+    String why,
+    TerminalSession session,
+    Future<bool> Function(TerminalSession session) paste,
+  ) async {
+    if (widget.notifier.chatWatches(widget.machineId, widget.agentId)) {
+      return _withTerminal(why, paste);
+    }
+    return session.acceptsInput ? paste(session) : null;
   }
 
   /// The key bar's "Choose a file": the system's document picker, then the file to the machine,
