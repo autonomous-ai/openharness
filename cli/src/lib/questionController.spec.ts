@@ -1358,6 +1358,112 @@ describe('a dialog that waits on the person (#5479)', () => {
     expect(t.words()).not.toContain('made-up sentence')
     t.watcher.stopAll()
   })
+  // A plan to approve is not drawn while a draft stands in the box, only a sentence that it waits (#6222): its hook's wait was
+  // taken back after two reads, and nobody was told.
+  it.each([['cleared'], ['sent']])('a plan behind a draft keeps its hook\'s wait, told once as long as the draft stands; the box %s, the plan comes on that id', async (how) => {
+    const t = overDraft([ownScreen('multiline-draft-2.1.358-40x24')])
+    await t.ticks(1)
+    t.now.screen = ownScreen('draft-plan-effort-2.1.358-80x24')
+    t.watcher.awaitDialog('s1')
+    await t.ticks(4)
+    t.now.screen = ownScreen('draft-plan-2.1.358-80x24')
+    await t.ticks(4)
+    const id = t.calls[0]?.[1]
+    expect(t.calls).toEqual([['dialog', expect.stringMatching(/^q_[0-9a-f]{8}$/), 'draft']])
+    t.now.screen = ownScreen(`draft-plan-${how}-2.1.358-80x24`)
+    await t.ticks(4)
+    expect(t.calls).toEqual([['dialog', id, 'draft'], ['question', id]])
+    expect(t.words()).not.toContain('made-up sentence')
+    t.watcher.stopAll()
+  })
+  // From the box's last word gone to the plan drawn it takes Claude Code 1.5 s (2.1.358), as long as from one read to the next:
+  // two reads can find neither. Closed on them, the same wait rang a second time.
+  describe('a plan behind a draft, one wait', () => {
+    const LINE = 'draft-plan-2.1.358-80x24', WHOLE = 'draft-plan-cleared-2.1.358-80x24', IDLE = 'multiline-draft-2.1.358-40x24'
+    /** The plan's sentence told under its id, by its hook. */
+    const told = async () => {
+      const asked = { now: 'toolu_1' }
+      const t = overDraft([ownScreen(IDLE)], { asking: () => asked.now })
+      await t.ticks(1)
+      const shows = async (name: string, reads: number) => { t.now.screen = ownScreen(name); await t.ticks(reads) }
+      t.watcher.awaitDialog('s1')
+      await shows(LINE, 2)
+      return { ...t, asked, shows, id: t.calls[0]![1] }
+    }
+    it.each([['clearing', 'cleared'], ['sending', 'sent']])('rings once, two reads between its sentence and itself: %s', async (between, whole) => {
+      const t = await told()
+      await t.shows(`draft-plan-${between}-2.1.358-80x24`, 2)
+      await t.shows(`draft-plan-${whole}-2.1.358-80x24`, 3)
+      expect(t.calls).toEqual([['dialog', t.id, 'draft'], ['question', t.id]])
+      t.watcher.stopAll()
+    })
+    it('rings once, its draft cleared and typed again and again', async () => {
+      const t = await told()
+      for (let n = 0; n < 3; n += 1) {
+        await t.shows('draft-plan-clearing-2.1.358-80x24', 2)
+        await t.shows(LINE, 2)
+      }
+      await t.shows(WHOLE, 2)
+      expect(t.calls).toEqual([['dialog', t.id, 'draft'], ['question', t.id]])
+      t.watcher.stopAll()
+    })
+    it('closes on the third read with nothing of it', async () => {
+      const t = await told()
+      await t.shows(IDLE, 2)
+      expect(t.calls).toHaveLength(1)
+      await t.shows(IDLE, 1)
+      expect(t.calls).toEqual([['dialog', t.id, 'draft'], ['gone', t.id]])
+      t.watcher.stopAll()
+    })
+    // Answered, its call has settled: whatever asks next is another wait.
+    it.each([['the next plan, behind a draft', LINE, 'dialog'], ['the next plan, the same words', WHOLE, 'question'], ['a permission', 'draft-permission-cleared-2.1.358-80x24', 'question'],
+      ['a permission over a draft', 'draft-permission-2.1.358-80x24', 'dialog']])('answered, %s rings anew', async (_what, next, as) => {
+      const t = await told()
+      await t.shows(WHOLE, 2)
+      t.asked.now = 'toolu_2'
+      await t.shows(IDLE, 2)
+      expect(t.calls).toEqual([['dialog', t.id, 'draft'], ['question', t.id], ['gone', t.id]])
+      t.watcher.awaitDialog('s1')
+      await t.shows(next, 2)
+      expect(t.calls.slice(3)).toEqual([[as, expect.not.stringMatching(t.id), ...(as === 'dialog' ? ['draft'] : [])]])
+      t.watcher.stopAll()
+    })
+  })
+  it.each([['form'], ['url']])('an MCP server\'s %s over a draft keeps its hook\'s wait, told once as long as the draft stands', async (what) => {
+    const t = overDraft([ownScreen('multiline-draft-2.1.358-40x24')])
+    await t.ticks(1)
+    t.now.screen = ownScreen(`draft-${what}-effort-2.1.358-80x24`)
+    t.watcher.awaitDialog('s1')
+    await t.ticks(8)
+    expect(t.calls).toEqual([['dialog', expect.stringMatching(/^q_[0-9a-f]{8}$/), 'draft']])
+    t.watcher.stopAll()
+  })
+  // The box cleared, the form is drawn as the dialog it is, answered on the computer: the same wait, so the same id.
+  it.each([
+    ['the same wait', () => 'turn|1' as string | null, 'turn|1' as string | null, true],
+    ['another, its call settled since', () => 'turn|1', 'turn|2', false],
+    ['no knowing', () => null, null, false],
+  ])('a form over a draft, the box cleared, comes on its id only as %s', async (_what, before, after, same) => {
+    let asking = before()
+    const t = overDraft([ownScreen('multiline-draft-2.1.358-40x24')], { asking: () => asking })
+    await t.ticks(1)
+    t.now.screen = ownScreen('draft-form-effort-2.1.358-80x24')
+    t.watcher.awaitDialog('s1')
+    await t.ticks(2)
+    const id = t.calls[0]![1]
+    asking = after
+    t.now.screen = ownScreen('draft-form-clearing-2.1.358-80x24')
+    await t.ticks(1)
+    t.now.screen = ownScreen('draft-form-cleared-2.1.358-80x24')
+    await t.ticks(4)
+    expect(t.calls).toEqual(same ? [['dialog', id, 'draft'], ['dialog', id, 'mcp_input']]
+      : [['dialog', id, 'draft'], ['gone', id], ['dialog', expect.stringMatching(/^d_/), 'mcp_input']])
+    // Answered, it closes on two reads as any dialog does.
+    t.now.screen = ownScreen('multiline-draft-2.1.358-40x24')
+    await t.ticks(2)
+    expect(t.calls.at(-1)).toEqual(['gone', t.calls.at(-2)![1]])
+    t.watcher.stopAll()
+  })
   it('a permission over a draft whose call moved before the box was cleared: the first closes, the next is its own', async () => {
     const asked = { now: 'toolu_1' }
     const t = overDraft([ownScreen('multiline-draft-2.1.358-40x24')], { asking: () => asked.now })
@@ -1408,6 +1514,19 @@ describe('a dialog that waits on the person (#5479)', () => {
       capture: async () => 'pane', readQuestion: async () => 'draft' as const, sendKey, sendText, wait: async () => {},
       questionControlFor: () => undefined })
     expect(await controller.answer({ requestId: Q, sessionId: 's1', answers: { 'Which drink?': 'Tea' } }))
+      .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'Clear your message to answer' })
+    expect(sendKey).not.toHaveBeenCalled()
+    expect(sendText).not.toHaveBeenCalled()
+  })
+  // Nothing to press for a plan behind a draft, or a server's form over one: a key would go into the box (#6222).
+  it.each([['a plan behind', 'plan'], ['a form over', 'form'], ['a URL to open over', 'url-effort']])('an answer to %s a draft types nothing, and says to clear the message', async (_what, name) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const sendKey = vi.fn(async () => true), sendText = vi.fn(async () => true), read = screenFor('claude').inspect(ownScreen(`draft-${name}-2.1.358-80x24`))
+    expect(read.question).toBeNull()
+    const controller = new AskQuestionController({ getSession: () => ({ ...row(), sessionId: 's1' }) as RegisteredSession,
+      capture: async () => 'pane', readQuestion: async () => (read.dialog === 'draft' ? read.dialog : null), sendKey, sendText, wait: async () => {},
+      questionControlFor: () => undefined })
+    expect(await controller.answer({ requestId: Q, sessionId: 's1', answers: { 'Would you like to proceed?': 'Yes, manually approve edits' } }))
       .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'Clear your message to answer' })
     expect(sendKey).not.toHaveBeenCalled()
     expect(sendText).not.toHaveBeenCalled()

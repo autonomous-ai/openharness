@@ -1,0 +1,24 @@
+
+           [1mClaude Code
+[0m[39m[49m           [38;5;248mv2.1.358
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [38;5;248mOpus 5.6
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mAPI Usage 
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248mBilling
+[39m           [38;5;248m~/work
+
+
+[48;5;236m❯ [38;5;231mmake a made-up file[39m   
+
+[38;5;114m[49m●[39m [1mUpdated plan
+[0m[38;5;248m[49m  ⎿  /plan to 
+[39m     [38;5;248mpreview
+Claude has a question 
+for you. It shows once 
+you send or clear what 
+you're typing.[39m  
+    [38;5;248m◐ medium · /effort
+[38;5;244m────────────────────────
+[38;5;248m❯ [39mhalf a made-up        
+  sentence[7m [0m[39m[49m           
+[38;5;244m────────────────────────
+[39m  [38;5;73m⏸ plan mode on[39m      

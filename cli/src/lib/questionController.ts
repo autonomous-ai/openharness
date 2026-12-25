@@ -1036,6 +1036,10 @@ const PROMPT_BASELINE_MS = 120_000
 // live question off the dial's screen — the exact failure this feature exists to prevent, inverted.
 // Two ticks costs 1.5s of delay on a real close and makes a flicker unable to cause one.
 const GONE_TICKS = 2
+// One told over a draft: its box emptied, Claude Code draws a plan 1.5 s later (2.1.358, #6222), so two polls can both fall
+// between and the same wait would ring twice. By the reads, as nothing here says that it still waits: a command it let run
+// is the same open call.
+const DRAFT_GONE_TICKS = 3
 // How long a pane is read on after its turn ends, or from an attach that finds no turn open (linger). An engine can
 // draw a dialog as its turn ends, after that end is read (#5326); a window, not the rest of the session, so an idle
 // agent costs no reads once it has passed. Counted in reads, not on a clock: a poll that reads nothing (no client to
@@ -2040,9 +2044,10 @@ export class QuestionWatcher {
     // A join's one read past a launch read's cap (readPastCap) is confirmed by itself: no read follows it, and left at one
     // miss its dialog stayed open until the bind. A capture taken mid-repaint can close it then; the next join's read
     // finds it again, and it rings again under its own id.
-    const misses = confirmed ? GONE_TICKS : (this.misses.get(sessionId) ?? 0) + 1
+    const ticks = this.toldOf(sessionId)?.draft ? DRAFT_GONE_TICKS : GONE_TICKS
+    const misses = confirmed ? ticks : (this.misses.get(sessionId) ?? 0) + 1
     this.misses.set(sessionId, misses)
-    if (misses < GONE_TICKS) {
+    if (misses < ticks) {
       // A slow read that missed is confirmed by the next poll, not SLOW_READ_MS on.
       const slow = this.slow.get(sessionId)
       if (slow) slow.wait = 1
@@ -2407,7 +2412,12 @@ export class QuestionWatcher {
     // The same kind on another id is another wait: a cut question after the one told cut (#6154).
     if (last === fingerprint && (id === undefined || id === this.lastId.get(sessionId))) return
     this.last.set(sessionId, fingerprint)
-    const requestId = id ?? dialogRequestId(this.idKey.get(sessionId) ?? sessionId, dialog)
+    // An MCP server's form told over a draft is this one, its box empty now, while its asking is the same (#6222): one
+    // wait, one id, as a question's words keep it (cutWords).
+    const told = dialog === 'mcp_input' ? this.toldOf(sessionId) : undefined
+    const same = told?.draft && told.askingThen && told.askingThen === this.deps.asking?.(sessionId) ? told.id : undefined
+    if (same) this.toldRows.delete(sessionId)
+    const requestId = id ?? same ?? dialogRequestId(this.idKey.get(sessionId) ?? sessionId, dialog)
     const held = this.lastId.get(sessionId)
     // Told already: its dialog was drawn between, and waited for its transcript, so nothing else was told (askingOf).
     if (held === requestId && last?.startsWith(UNATTACHED)) return

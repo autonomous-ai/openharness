@@ -580,6 +580,65 @@ is drawn again as with no draft, `❯` on its first row and its own footer.
 | `draft-question-2.1.358-{160x50,80x24,40x24}.txt` | an AskUserQuestion over the same draft |
 | `draft-{permission,question}-cleared-2.1.358-80x24.txt` | the same two, the box cleared with Ctrl+U |
 
+The row between that sentence and the box is Claude Code's for its notices (#6218; a container, no network, no account, a
+stand-in model, tmux 3.3a). In a fresh 2.1.358 the effort level stood there for the first 8 s, a tmux hint for the next 8 s, then
+nothing; sending a message brought none back, `/effort <level>` its own for 10 s. All in one grey, `38;5;248`: `○ low`,
+`◐ medium`, `● high`, `◉ xhigh`, `◈ max`, each with ` · /effort` behind it, at the right; `◈ max · ultracode · /effort` with ultracode
+on, and after `/effort auto` `◐ medium` again. While a notice stands there the sentence is one row, cut with `…` where the pane
+is narrow. Every rule of the dialog begins at the pane's first column. A reply's rows are set in by two, whatever it writes,
+its `●` alone at the edge, and Claude Code draws `✻ Baked for 1s` between a finished reply and that row.
+
+| File | Shows |
+|---|---|
+| `draft-permission-effort-2.1.358-{80x24,50x24,40x24,30x24,28x24,24x24}.txt` | a Bash permission over a draft, `◐ medium · /effort` on that row; at 28 and 24 columns the sentence is cut within `message` |
+| `draft-question-effort-2.1.358-{80x24,40x24}.txt` | an AskUserQuestion, the same |
+| `draft-permission-ultracode-2.1.358-{80x24,40x24}.txt` | `◐ medium · ultracode · /effort` there, and `ultracode` in the box's own rule |
+| `draft-permission-notice-2.1.358-{80x24,40x24}.txt` | the tmux hint there |
+| `draft-permission-tall-2.1.358-80x24.txt` | a command of 40 lines: the dialog's top is out of sight, ` ↑ 35 more lines` over the sentence |
+| `draft-permission-notebook-2.1.358-80x24.txt` | a notebook's cell to change, between two `╌` rules (2.1.209 framed it) |
+| `draft-permission-edit-2.1.358-80x13.txt` | an Edit whose foot is out of sight, ` ↓ 7 more lines` over the sentence |
+| `draft-permission-mcp-2.1.358-80x24.txt` | a tool of an MCP server, what it says of itself after ` │ ` |
+| `draft-question-tabs-2.1.358-80x24.txt` | an AskUserQuestion of two questions, on its first tab |
+| `pictures-permission-over-{one,two}-2.1.358-{80x24,40x24}.txt` | the draft one picture's mark, or two |
+| `draft-typed-{both,rows}-2.1.358-80x24.txt` | the sentence and the effort line pasted into an idle box, on one row or two |
+| `draft-typed-{both,rows}-asked-2.1.358-80x24.txt` | the same under a real permission |
+| `draft-reply-{plain,spans,fence}-2.1.358-80x24.txt` | no permission: a reply that writes the whole dialog as text, each row a code span, or a code block |
+| `draft-reply-end-2.1.358-{80x24,40x24}.txt` | a reply that ends in the sentence and the effort line, each a code span |
+
+An MCP server's form or URL to open (#6222; the same container, a small stdio server of our own) is drawn over a draft too, and its
+sentence ends on one key more: `Send or clear your message to answer · ctrl+s to stash · esc to decline`, cut to one row with a notice
+and without. The box cleared, `You can answer in a moment` stands in its place, and within 1.2 s the form is drawn with no box.
+
+| File | Shows |
+|---|---|
+| `draft-form-2.1.358-80x24.txt` | a form with one text field over a draft, nothing on the notice row |
+| `draft-form-effort-2.1.358-{80x24,64x24,40x24,28x24}.txt` | the same, `◐ medium · /effort` on that row; cut from 64 columns down |
+| `draft-url-effort-2.1.358-{80x24,40x24}.txt` | a URL to open |
+| `draft-form-clearing-2.1.358-80x24.txt` | 0.3 s after Ctrl+U |
+| `draft-{form,url}-cleared-2.1.358-80x24.txt` | after it, the form or the URL itself |
+
+A plan to approve (`ExitPlanMode`) is not drawn at all over a draft (#6222; the same container): `Claude has a question for you. It
+shows once you send or clear what you're typing.` stands over the notice row, wrapped and never cut, each row from the pane's first
+column, in the grey the row above left on. No other dialog gives it: a permission of each kind, an AskUserQuestion and an MCP form
+draw themselves over a draft. Cleared or sent, the sentence goes within 20 ms and the plan is drawn 1.5 s later, a permission 0.7 s
+later; between them `Waiting for permission…` stands over the box. A mod's band (`AbovePrompt`) stands between the sentence and the
+notice row, from the first column too, at any time; with all that is under it the sentence takes half of the pane's rows at most. The
+binary has a twin, `Claude has a suggestion for you. …`, which nothing here drew.
+
+| File | Shows |
+|---|---|
+| `draft-plan-2.1.358-80x24.txt` | a plan that waits behind a draft, nothing on the notice row |
+| `draft-plan-effort-2.1.358-{160x50,80x24,40x24,28x24,24x24}.txt` | the same, `◐ medium · /effort` on that row |
+| `draft-plan-two-rows-2.1.358-80x24.txt` | a draft of two rows |
+| `draft-plan-queued-2.1.358-80x24.txt` | a message queued before the plan |
+| `draft-plan-long-2.1.358-80x24.txt` | a conversation longer than the pane: no blank row over the sentence |
+| `draft-plan-band-2.1.358-80x24.txt`, `draft-plan-band-tall-2.1.358-{80x24,40x24}.txt` | a mod's band under the sentence, of one row, and of 30 rows, cut to what fits |
+| `draft-plan-{clearing,sending}-2.1.358-80x24.txt` | 0.3 s after Ctrl+U or Enter: the sentence gone, the plan not drawn yet |
+| `draft-plan-{cleared,sent}-2.1.358-80x24.txt` | the plan itself, after them |
+| `draft-reply-line-{plain,span}-2.1.358-80x24.txt` | no plan: a reply that says the sentence, as text or as a code span |
+| `draft-typed-line-2.1.358-80x24.txt`, `draft-typed-line-rows-2.1.358-80x24.txt` | the sentence pasted into an idle box, alone and with the effort line |
+| `draft-band-2.1.358-80x24.txt`, `draft-band-working-2.1.358-80x24.txt` | the band alone, idle, and over a draft while a turn works |
+
 ## Claude Code 2.1.357, its turn over (#6127)
 
 | File | Columns × rows | Shows |

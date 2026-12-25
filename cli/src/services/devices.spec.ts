@@ -34609,6 +34609,61 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     })
   })
 
+  // A question first told as a dialog, one over a draft in its box, whose words come on the same request once the box is
+  // empty: the row rang, and the words' frame made the round dial beep a second time (#6222).
+  describe('the words of a question told as a dialog first', () => {
+    const ready: Step = () => vi.advanceTimersByTimeAsync(5_000)
+    const overDraft: Step = (_p, on) => on.card({ type: 'commander_question', agentId: agentOf(on, 1), payload: { requestId: 'q_1', questions: [], dialog: 'draft' } })
+    const asked = (requestId: string): Step => (_p, on) => asks(on, requestId)
+    const closed: Step = (_p, on) => closesIt(on, 'q_1')
+    /** A question's frame: a round dial beeps at one with no tier. */
+    const frame = (id: string, tier = {}) => ({ t: 'question', id, ...tier, questions: [{ key: '', q: FIRST.q, options: [] }] })
+    const look = (seen: readonly Seen[]) => seen.slice(1).map(({ pro, round }) =>
+      [pro, round].map(({ rings, cards }) => [rings, cards.filter(({ t }) => t === 'question')]))
+
+    it('ring on no dial again, and the next question after them rings on each', async () => {
+      const { local, remote } = await parity([ready, overDraft, asked('q_1'), closed, asked('q_2')])
+      expect(look(local)).toEqual([
+        [[1, []], [1, []]],
+        // The Pro reads its Needs you rows alone and beeps at no question's frame.
+        [[0, [frame('q_1')]], [0, [frame('q_1', { tier: 'list' })]]],
+        [[0, []], [0, []]],
+        [[1, [frame('q_2')]], [1, [frame('q_2')]]],
+      ])
+      expect(look(remote)).toEqual(look(local))
+    })
+    it('another question in its place, never closed here, rings on each', async () => {
+      const { local, remote } = await parity([ready, overDraft, asked('q_2')])
+      expect(look(local)[1]).toEqual([[1, [frame('q_2')]], [1, [frame('q_2')]]])
+      expect(look(remote)).toEqual(look(local))
+    })
+    // An MCP server's form has no words for a dial: a dialog over a draft, then the dialog it is, on the same request.
+    it('a dialog that is another once the box is empty says so on its row, and rings on no dial again', async () => {
+      const form: Step = (_p, on) => on.card({ type: 'commander_question', agentId: agentOf(on, 1), payload: { requestId: 'q_1', questions: [], dialog: 'mcp_input' } })
+      const { local, remote } = await parity([ready, overDraft, form, closed])
+      const rows = (seen: readonly Seen[]) => seen.slice(1).map(({ pro, round }) => [pro, round].map((dial) => [dial.rings, dial.rows.map(({ text }) => text)]))
+      expect(rows(local)).toEqual([
+        [[1, ['Clear your message to answer']], [1, ['Clear your message to answer']]],
+        [[0, ['Answer an MCP server']], [0, ['Answer an MCP server']]],
+        [[0, []], [0, []]],
+      ])
+      expect(rows(remote)).toEqual(rows(local))
+    })
+    // It has no Needs you rows, so the dialog was never told on it.
+    it('ring on a round dial of an older firmware', async () => {
+      const { needs: _needs, ...older } = ROUND
+      const p = await pair({ dials: [PRO, older] }), dial = p.round
+      await ready(p, p.a)
+      await overDraft(p, p.a)
+      await settle()
+      expect(cardsOf(dial.heard)).toEqual([])
+      await asks(p.a, 'q_1')
+      await settle()
+      expect(cardsOf(dial.heard)).toEqual([frame('q_1')])
+      await p.stop()
+    })
+  })
+
   describe('opened on the round dial', () => {
     const asked: Step = (_p, on) => asks(on)
     const quota: Step = (_p, on) => on.listener.quota({ engine: 'claude', sessionId: `s-${on.machineId}-1`, kind: 'weekly' })

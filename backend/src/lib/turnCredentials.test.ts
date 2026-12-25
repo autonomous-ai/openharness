@@ -67,12 +67,47 @@ describe('Cloudflare TURN credentials', () => {
       urls: ['turn:turn.cloudflare.com:3478?transport=udp', 'turns:turn.cloudflare.com:443?transport=tcp'],
       username: 'u1',
       credential: 'c1',
+      expiresInMs: TTL_MS,
     })
     // Repeated reads inside the ttl never touch the network — this is the whole point of the snapshot.
     turnCredentials({ now, fetchImpl })
     turnCredentials({ now, fetchImpl })
     expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
+
+  it('says how long the credential has left, not when it ends', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => iceResponse())
+    startTurnCredentialRefresh({ now, fetchImpl })
+    await settle()
+
+    clock += TTL_MS * 0.4
+    expect(turnCredentials({ now, fetchImpl })!.expiresInMs).toBe(TTL_MS * 0.6)
+  })
+
+  it.each([['no failed try', 0], ['one failed try', 1], ['two failed tries', 2]])(
+    'a server nobody reads from renews on its own before the credential ends, after %s', async (_name, failures) => {
+      vi.useFakeTimers()
+      try {
+        const fetchImpl = vi.fn<typeof fetch>(async () => iceResponse('u1', 'c1'))
+        startTurnCredentialRefresh({ now, fetchImpl })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(fetchImpl).toHaveBeenCalledTimes(1)
+
+        fetchImpl.mockImplementation(async () => iceResponse('u2', 'c2'))
+        for (let failed = 0; failed < failures; failed++) fetchImpl.mockImplementationOnce(async () => new Response('busy', { status: 503 }))
+        // Fifteen sixteenths through, with no read but the timer's own.
+        for (let step = 1; step <= 60; step++) {
+          clock += TTL_MS / 64
+          await vi.advanceTimersByTimeAsync(TTL_MS / 64)
+        }
+        const creds = turnCredentials({ now, fetchImpl })!
+        expect(creds.credential).toBe('c2')
+        expect(creds.expiresInMs).toBeGreaterThan(TTL_MS * 3 / 4)
+        expect(fetchImpl).toHaveBeenCalledTimes(2 + failures)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
 
   it('keeps the stun-only entry out of the credential', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => iceResponse())
