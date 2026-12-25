@@ -95,6 +95,9 @@ type Store = {
   // Whether a new version brings the review details of the one on sale along: not known of the
   // real store, so the cases try both.
   carriesReviewDetails: boolean;
+  // How a to-one with nothing in it (a version's build or review details) is answered: data null,
+  // or 404. Apple's docs give neither, so the cases try both.
+  emptyAs: 'null' | '404';
   app: { id: string; bundleId: string };
   // Apps of the same account, listed before the app.
   otherApps: { id: string; bundleId: string }[];
@@ -143,6 +146,7 @@ function world(): Store {
   const s: Store = {
     seq: 0,
     carriesReviewDetails: true,
+    emptyAs: 'null',
     app: { id: 'app-1', bundleId: 'ai.autonomous.harness.ios' },
     otherApps: [],
     availability: { id: 'availability-1', availableInNewTerritories: true },
@@ -410,6 +414,7 @@ function route(srv: StandIn, s: Store, method: string, url: URL, body: any): Rep
   const one = (data: unknown, status = 200): Reply => ok({ data, links: { self: url.href } }, status);
   const conflict = (title: string): Reply => ({ status: 409, body: apiError('409', 'ENTITY_ERROR', title) });
   const missing: Reply = { status: 404, body: apiError('404', 'NOT_FOUND', 'The specified resource does not exist.') };
+  const empty = (): Reply => (s.emptyAs === '404' ? missing : one(null));
   const match = (re: RegExp): string | null => re.exec(p)?.[1] ?? null;
   const rel = (name: string): string | undefined => body?.data?.relationships?.[name]?.data?.id;
   const attrs = body?.data?.attributes ?? {};
@@ -534,7 +539,7 @@ function route(srv: StandIn, s: Store, method: string, url: URL, body: any): Rep
       const v = s.versions.find((x) => x.id === id);
       if (!v) return missing;
       const x = s.builds.find((y) => y.id === v.buildId);
-      return one(x ? build(x, false) : null);
+      return x ? one(build(x, false)) : empty();
     }
     if ((id = match(/^\/v1\/appStoreVersions\/([^/]+)\/appStoreVersionLocalizations$/))) {
       const vid = id;
@@ -543,7 +548,7 @@ function route(srv: StandIn, s: Store, method: string, url: URL, body: any): Rep
     if ((id = match(/^\/v1\/appStoreVersions\/([^/]+)\/appStoreReviewDetail$/))) {
       const vid = id;
       const d = s.reviewDetails.find((x) => x.versionId === vid);
-      return one(d ? detail(d) : null);
+      return d ? one(detail(d)) : empty();
     }
     if ((id = match(/^\/v1\/appStoreVersionLocalizations\/([^/]+)\/appScreenshotSets$/))) {
       const lid = id;
@@ -1023,6 +1028,20 @@ test('a record whose demo password is empty stops the run before any write; noth
   assert.equal(res.code, 1, res.out);
   assert.match(res.out, /stopped at 5 record: .*demo sign-in.*name: set, password: not set/);
   assert.equal(res.writes.length, 0);
+});
+
+test('a build or review details not there yet read as none when the store answers them with 404', async (t) => {
+  const r = await rig(t, (s) => { s.emptyAs = '404'; });
+  const res = await go(r, args(r));
+  assert.equal(res.code, 0, res.out);
+  assertFilled(r.store, 'PREPARE_FOR_SUBMISSION');
+  const bare = await rig(t, (s) => {
+    s.emptyAs = '404';
+    s.carriesReviewDetails = false;
+  });
+  const stopped = await go(bare, args(bare));
+  assert.equal(stopped.code, 1, stopped.out);
+  assert.match(stopped.out, /stopped at 5 record: .*demo sign-in.*name: not set, password: not set/);
 });
 
 test('the key: no --key, or no file at its path, is refused before the store is asked', async (t) => {
