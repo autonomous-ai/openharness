@@ -11,7 +11,7 @@ import { sid } from '../lib/log.js'
 import type { ScreenReader } from '../lib/screenReader.js'
 import { passingHold, type MessageHold } from '../lib/messageHolds.js'
 import type { SubmissionReading } from '../engines/facets/submission.js'
-import { fingerprint, LEFT_IN_BOX, LEFT_UNREAD, LEFT_UNSURE, PANE_WAIT_MAX_MS, type LeftEnd } from '../lib/sessionInput.js'
+import { fingerprint, LEFT_IN_BOX, LEFT_UNREAD, LEFT_UNSURE, PANE_WAIT_MAX_MS, typedPrint, type LeftEnd } from '../lib/sessionInput.js'
 import type { SubmissionReader } from '../lib/submissionReader.js'
 import { sameProcessIdentity } from '../lib/terminalRuntime.js'
 import type { ProcessIdentity } from '../lib/terminalTypes.js'
@@ -171,11 +171,7 @@ export class LeftInBox {
     const entry = this.left.get(agentId)
     if (!entry || entry.text === null) return
     const left = fingerprint(entry.text)
-    const is = (text: string) => fingerprint(text) === left
-    if (!is(prompt)) {
-      const span = await this.deps.submission.echo(entry.session, prompt).catch(() => null)
-      if (!span || !is(prompt.slice(span.start, span.end))) return
-    }
+    if (fingerprint(prompt) !== left && await typedPrint(this.deps.submission, entry.session, prompt) !== left) return
     if (entry.back) this.ended(agentId, entry, { end: 'gone' }, 'its turn began')
     else entry.taken = true
   }

@@ -51,11 +51,11 @@ export function splitPictures(text: string): { marks: string[]; words: string } 
 /** A file Harness kept for an agent, by its whole path: `…/file-<8 hex>-<name>`. */
 const KEPT_FILE = /^(?:\/|[A-Za-z]:[\\/]).*[\\/]file-[0-9a-f]{8}-[^\\/]+$/
 
-/** How many of the kept files that [words] end with, one a line, are named as a picture: an agent may make a mark of each. */
+/** How many marks an agent may make of [words] that are kept files named as a picture, one a line, and nothing else: Claude Code
+ *  2.1.358 and Codex 0.180.0 leave such a path under words as text. */
 export function mayBecomePictures(words: string): number {
-  const lines = words.trimEnd().split('\n').map((line) => line.trim())
-  const kept = lines.slice(lines.findLastIndex((line) => !KEPT_FILE.test(line)) + 1)
-  return kept.filter((line) => /\.(?:png|jpe?g|gif|webp)$/i.test(line)).length
+  const lines = words.trim().split('\n').map((line) => line.trim())
+  return lines.every((line) => KEPT_FILE.test(line) && /\.(?:png|jpe?g|gif|webp)$/i.test(line)) ? lines.length : 0
 }
 
 /** Pictures in the box, as Claude Code and Codex record them. */
@@ -67,19 +67,38 @@ const PROOF_LETTERS = 12
 
 const plain = (text: string): string => text.replace(PASTE_MARKS, ' ').replace(/\r\n/g, '\n').trim()
 
-/** What a turn's [prompt] holds before the message [sent], which it ends with; null when it does not. */
+/** What a turn's [prompt] holds before the message [sent], which it ends with; null when it does not. The marks [sent] begins with
+ *  stand right before its words, whatever blanks the engine puts between them; one whose number is known is that very picture. */
 export function heldBefore(prompt: string, sent: string): string | null {
-  const all = plain(prompt), message = plain(sent)
-  return all.endsWith(message) ? all.slice(0, all.length - message.length) : null
+  const all = plain(prompt), { marks, words } = splitPictures(plain(sent))
+  if (!all.endsWith(words)) return null
+  let at = all.length - words.length
+  if (!marks.length) return all.slice(0, at)
+  const found = [...all.slice(0, at).matchAll(/\[Image #\d+\]\s*/g)].slice(-marks.length)
+  if (found.length < marks.length) return null
+  for (const [i, mark] of [...marks.entries()].reverse()) {
+    const { index, 0: text } = found[i]!
+    if (index + text.length !== at || (mark !== ANY_PICTURE && !text.startsWith(mark))) return null
+    at = index
+  }
+  return all.slice(0, at)
 }
 
 /**
  * Whether a turn's [prompt] is the message [sent] with what its box already held before it: pictures, or a draft. A short one
- * behind a draft is not said to be: taken for sent when it was not, its words would be lost unseen.
+ * behind a draft is not said to be: taken for sent when it was not, its words would be lost unseen. Its pictures right before
+ * its words are proof, and so is a picture's number; one picture of any number is not. Kept files an agent made pictures of
+ * are looked for as the marks they became.
  */
 export function sentBehind(prompt: string, sent: string): boolean {
-  const before = heldBefore(prompt, sent)
-  return before !== null && (PICTURES.test(before) || (plain(sent).length >= PROOF_LETTERS && /\s$/.test(before)))
+  const { marks, words } = splitPictures(plain(sent)), before = heldBefore(prompt, sent)
+  if (before !== null) {
+    if (PICTURES.test(before)) return true
+    if (marks.length ? words || marks.some((mark) => mark !== ANY_PICTURE) : words.length >= PROOF_LETTERS && /\s$/.test(before)) return true
+  }
+  const made = mayBecomePictures(words)
+  const held = made ? heldBefore(prompt, marks.join('') + withPictures(made, '')) : null
+  return held === '' || (held !== null && PICTURES.test(held))
 }
 
 /** A row at the pane's edge that begins an input box, by any engine's marker, or a prompt sent before. */

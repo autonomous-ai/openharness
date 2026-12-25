@@ -1,7 +1,7 @@
 import type { ScreenReader } from './screenReader.js'
 import type { SubmissionReader } from './submissionReader.js'
 import { createHash } from 'crypto'
-import { composerHolds, composerShown, draftShown, heldBefore, normalizedTerminalText, sentBehind, visibleTerminal } from '../engines/kit/submission.js'
+import { composerHolds, composerShown, draftShown, heldBefore, normalizedTerminalText, sentBehind, splitPictures, visibleTerminal, withPictures } from '../engines/kit/submission.js'
 import { openclawBoxExactly, openclawBoxHolds, openclawClearKeys, readOpenclawScreen, type OpenclawBoxHidden, type OpenclawScreen } from '../engines/openclaw/contract.js'
 import { launchBound } from '../core/engines/sessionBinding.js'
 import { adaptSlashCommand } from './goalCommand.js'
@@ -607,8 +607,21 @@ function fromTeammate(deliveryId: string | undefined): boolean {
   return deliveryId !== undefined && deliveryId.startsWith('team:') && !deliveryId.startsWith('team:reply:')
 }
 
+/** A message's own print. The pictures it begins with count by how many they are: the engine gives each its number, and Claude Code
+ *  records blanks between their marks where Codex records none (#6162). */
 export function fingerprint(content: string): string {
-  return createHash('sha256').update(content.replace(/\r\n/g, '\n').trim()).digest('hex')
+  const text = content.replace(/\r\n/g, '\n').trim(), { marks, words } = splitPictures(text)
+  return createHash('sha256').update(withPictures(marks.length, words)).digest('hex')
+}
+
+/**
+ * The [fingerprint] of the prompt typed, from a turn's prompt as the engine recorded it: of the part of the record the
+ * engine says is the typed text, behind the marks of its pictures. Null, which matches none, with no reading.
+ */
+export async function typedPrint(submission: SubmissionReader, session: RegisteredSession, recorded: string): Promise<string | null> {
+  const { marks, words } = splitPictures(recorded)
+  const span = await submission.echo(session, words).catch(() => null)
+  return span && fingerprint(withPictures(marks.length, words.slice(span.start, span.end)))
 }
 
 /**
@@ -1500,7 +1513,7 @@ export class SessionInputController {
         const deliveryId = state.deliveryId
         state.deliveryId = undefined
         state.deliveryFingerprint = undefined
-        void this.typedPrint(session, userMessage).then(typed => this.delivery(sessionId, deliveryId,
+        void typedPrint(this.deps.submission, session, userMessage).then(typed => this.delivery(sessionId, deliveryId,
           typed === expected ? 'started' : 'unknown', typed === expected ? undefined : 'prompt_mismatch'))
       }
     }
@@ -1547,7 +1560,7 @@ export class SessionInputController {
         else if (session && over !== undefined) void this.sentOver(session, over, userMessage, content).then(behind)
         else behind(false)
       }
-      if (engineReads && expected !== observedFingerprint && !ahead.includes(observedFingerprint)) void this.typedPrint(session, userMessage).then(began)
+      if (engineReads && expected !== observedFingerprint && !ahead.includes(observedFingerprint)) void typedPrint(this.deps.submission, session, userMessage).then(began)
       else began(observedFingerprint)
       state.awaitingFingerprint = null
       state.awaitingContent = null
@@ -1569,15 +1582,6 @@ export class SessionInputController {
     const draft = heldBefore(prompt, sent)
     if (!draft || !draftShown(over, draft)) return false
     return (await this.deps.submission.read(session, over, draft).catch(() => null))?.box === 'own'
-  }
-
-  /**
-   * The [fingerprint] of the prompt typed, from a turn's prompt as the engine recorded it: of the part of the record the
-   * engine says is the typed text. Null, which matches none, with no reading.
-   */
-  private async typedPrint(session: RegisteredSession, recorded: string): Promise<string | null> {
-    const span = await this.deps.submission.echo(session, recorded).catch(() => null)
-    return span && fingerprint(recorded.slice(span.start, span.end))
   }
 
   /** A turn began with [prompt]: a teammate's words it is of were read, and so were those before them. Some engines read all
