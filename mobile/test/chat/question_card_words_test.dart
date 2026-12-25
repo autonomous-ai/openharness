@@ -245,4 +245,41 @@ void main() {
     expect(find.text('Answer in terminal'), findsOneWidget);
     await chat.close();
   });
+
+  testWidgets('a question whose last answer is "No, …" takes no other '
+      'question\'s words', (tester) async {
+    final chat = await openChat(
+      tester,
+      question: QuestionPaneView(
+        question: 'Which database for the old tests?',
+        rows: const [
+          QuestionPaneRow(
+            number: '1',
+            label: 'Yes, use the staging database for the',
+            checked: false,
+            cut: true,
+          ),
+          QuestionPaneRow(
+            number: '2',
+            label: 'No, keep the old one',
+            checked: false,
+          ),
+        ],
+        multi: false,
+        enterSubmits: false,
+        partial: false,
+      ),
+      asked: _asked([
+        'Yes, use the staging database for the integration tests',
+        'No, keep the old one',
+      ], prompt: 'Which database for the new tests?'),
+      phone: _phone61,
+    );
+    expect(
+      _answer('1. Yes, use the staging database for the…'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('integration'), findsNothing);
+    await chat.close();
+  });
 }
