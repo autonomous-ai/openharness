@@ -1371,6 +1371,98 @@ void main() {
     );
   });
 
+  group('told just after the page that has it landed,', () {
+    /// A chat that came back to [page], none of which was told yet.
+    Future<_Talk> back(List<_Event> page, {bool streamsText = false}) async {
+      final talk = _Talk([_asks('build')], streamsText: streamsText);
+      await talk.chat.open();
+      talk.chat.outOfHearing();
+      talk.misses(page);
+      await talk.readsOwed();
+      return talk;
+    }
+
+    ChatItem row(_Talk talk, String text) =>
+        talk.chat.items.singleWhere((row) => row.text == text);
+
+    test('a tool is there once, and still runs', () async {
+      final talk = await back([_says('I build.'), _runs('make')]);
+      talk.told([_runs('make')]);
+      expect(talk.held, ['build', 'I build.', 'make']);
+      expect(row(talk, 'make').toolOver, isFalse);
+      talk.told([_ends('make')]);
+      expect(row(talk, 'make').toolDone, isTrue);
+    });
+
+    test('a text is there once, and ends no tool that the page has after '
+        'it', () async {
+      final talk = await back([_says('I build.'), _runs('make')]);
+      talk.told([_says('I build.')]);
+      expect(talk.held, ['build', 'I build.', 'make']);
+      expect(row(talk, 'make').toolOver, isFalse);
+    });
+
+    test('a text, a tool and a text are there once, and what is said then '
+        'comes after them', () async {
+      const page = ['build', 'I build.', 'make', 'Built.'];
+      final talk = await back([
+        _says('I build.'),
+        _runs('make'),
+        _says('Built.'),
+      ]);
+      for (final event in [_says('I build.'), _runs('make'), _says('Built.')]) {
+        talk.told([event]);
+        expect(talk.held, page);
+      }
+      talk.told([_runs('push'), _says('Pushed.')]);
+      expect(talk.held, [...page, 'push', 'Pushed.']);
+    });
+
+    test('the same words said once more are another answer', () async {
+      final talk = await back([_says('Done.')]);
+      talk.told([_says('Done.')]);
+      expect(talk.held, ['build', 'Done.']);
+      talk.told([_says('Done.')]);
+      expect(talk.held, ['build', 'Done.', 'Done.']);
+    });
+
+    test('so are they on another line', () async {
+      final talk = await back([_says('Done.')]);
+      talk.chat.outOfHearing();
+      talk.hears([_says('Done.')]);
+      expect(talk.held, ['build', 'Done.', 'Done.']);
+      await talk.readsOwed();
+      expect(talk.held, ['build', 'Done.', 'Done.']);
+    });
+
+    test('two tools side by side are there once, and both still run', () async {
+      final talk = await back([_runs('make'), _runs('test')]);
+      talk.told([_runs('make'), _runs('test')]);
+      expect(talk.held, ['build', 'make', 'test']);
+      expect(row(talk, 'make').toolOver, isFalse);
+      expect(row(talk, 'test').toolOver, isFalse);
+    });
+
+    test('a tool of an engine that tells its answer in pieces ends none: the '
+        'pieces go on in the one after it', () async {
+      final talk = await back([
+        _says('I build.'),
+        _runs('make'),
+        _says('Now it ru'),
+      ], streamsText: true);
+      talk.told([_runs('make'), _says('Now '), _says('it runs.')]);
+      expect(talk.held, ['build', 'I build.', 'make', 'Now it runs.']);
+    });
+  });
+
+  test('a tool told twice is one, with no page read between', () async {
+    final talk = _Talk([_asks('build')]);
+    await talk.chat.open();
+    talk.told([_runs('make'), _says('Built.'), _runs('test'), _runs('make')]);
+    expect(talk.held, ['build', 'make', 'Built.', 'test']);
+    expect(talk.chat.items.last.toolOver, isFalse);
+  });
+
   group('a chat says that it starts anew', () {
     test(
       'where nothing of what it showed is there any more, and only there',
