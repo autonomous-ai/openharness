@@ -67,11 +67,44 @@ describe('Cloudflare TURN credentials', () => {
       urls: ['turn:turn.cloudflare.com:3478?transport=udp', 'turns:turn.cloudflare.com:443?transport=tcp'],
       username: 'u1',
       credential: 'c1',
+      expiresInMs: TTL_MS,
     })
     // Repeated reads inside the ttl never touch the network — this is the whole point of the snapshot.
     turnCredentials({ now, fetchImpl })
     turnCredentials({ now, fetchImpl })
     expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('says how long the credential has left, not when it ends', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => iceResponse())
+    startTurnCredentialRefresh({ now, fetchImpl })
+    await settle()
+
+    clock += TTL_MS * 0.4
+    expect(turnCredentials({ now, fetchImpl })!.expiresInMs).toBe(TTL_MS * 0.6)
+  })
+
+  it('a server nobody reads from renews while an eighth of the life is left', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetchImpl = vi.fn<typeof fetch>(async () => iceResponse('u1', 'c1'))
+      startTurnCredentialRefresh({ now, fetchImpl })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetchImpl).toHaveBeenCalledTimes(1)
+
+      fetchImpl.mockImplementation(async () => iceResponse('u2', 'c2'))
+      for (let eighth = 1; eighth <= 7; eighth++) {
+        clock += TTL_MS / 8
+        await vi.advanceTimersByTimeAsync(TTL_MS / 8)
+      }
+      // Seven eighths through, with no read but the timer's own: the new one is there already.
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
+      const creds = turnCredentials({ now, fetchImpl })!
+      expect(creds.credential).toBe('c2')
+      expect(creds.expiresInMs).toBe(TTL_MS)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('keeps the stun-only entry out of the credential', async () => {
