@@ -139,11 +139,9 @@ export async function run(argv: string[], opts: Options): Promise<number> {
     try {
       args = parse(argv);
     } catch (e) {
-      if (e instanceof Usage || String((e as { code?: string }).code).startsWith('ERR_PARSE_ARGS')) {
-        log(`${(e as Error).message}\n\n${USAGE}`);
-        return 2;
-      }
-      throw e;
+      if (!(e instanceof Usage)) throw e;
+      log(`${e.message}\n\n${USAGE}`);
+      return 2;
     }
     if (args === 'help') {
       log(USAGE);
@@ -165,17 +163,23 @@ export async function run(argv: string[], opts: Options): Promise<number> {
   }
 }
 
+const OPTIONS = {
+  version: { type: 'string' }, build: { type: 'string' }, countries: { type: 'string' }, key: { type: 'string' },
+  texts: { type: 'string' }, pictures: { type: 'string' }, 'release-when-approved': { type: 'boolean' },
+  submit: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' },
+} as const;
+
+// Node's own refusals quote the argument, and an argument can be a key's path (AuthKey_<id>.p8, as a
+// pattern that matches two files gives), so each refusal here names only its place.
 function parse(argv: string[]): Args | 'help' {
-  const { values } = parseArgs({
-    args: argv,
-    strict: true,
-    allowPositionals: false,
-    options: {
-      version: { type: 'string' }, build: { type: 'string' }, countries: { type: 'string' }, key: { type: 'string' },
-      texts: { type: 'string' }, pictures: { type: 'string' }, 'release-when-approved': { type: 'boolean' },
-      submit: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' },
-    },
-  });
+  const { values, tokens } = parseArgs({ args: argv, strict: false, allowPositionals: true, tokens: true, options: OPTIONS });
+  for (const token of tokens) {
+    const at = `argument ${token.index + 1}`;
+    if (token.kind !== 'option' || !Object.hasOwn(OPTIONS, token.name)) throw new Usage(`${at} is not an option this script takes`);
+    const type = OPTIONS[token.name as keyof typeof OPTIONS].type;
+    if (type === 'boolean' && token.value !== undefined) throw new Usage(`${at} takes no value`);
+    if (type === 'string' && (token.value === undefined || token.value.startsWith('-'))) throw new Usage(`${at} takes a value`);
+  }
   if (values.help) return 'help';
   // Both go into the store's query strings, so only their plain shapes pass.
   if (!/^\d+(\.\d+){0,2}$/.test(values.version ?? '')) throw new Usage('--version takes a version such as 1.0.16');
@@ -183,8 +187,8 @@ function parse(argv: string[]): Args | 'help' {
   if (!values.countries) throw new Usage('--countries is required');
   if (!values.key) throw new Usage("--key is required: the path to the API key's .p8");
   return {
-    version: values.version as string, build: values.build as string, countries: values.countries, key: values.key,
-    texts: values.texts, pictures: values.pictures, releaseWhenApproved: values['release-when-approved'] === true,
+    version: values.version as string, build: values.build as string, countries: values.countries as string, key: values.key as string,
+    texts: values.texts as string | undefined, pictures: values.pictures as string | undefined, releaseWhenApproved: values['release-when-approved'] === true,
     submit: values.submit === true, dryRun: values['dry-run'] === true,
   };
 }
