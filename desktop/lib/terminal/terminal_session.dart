@@ -124,7 +124,6 @@ class UploadProgress {
 /// Completers rather than one, since "the daemon accepted the announcement" and "the transfer is
 /// over (however it ended)" are resolved at different points and by different frames.
 class _ActiveUpload {
-  final released = Completer<void>();
   Completer<bool> beginAccepted = Completer<bool>();
   final Completer<bool> finished = Completer<bool>();
 
@@ -459,10 +458,7 @@ class TerminalSession extends ChangeNotifier {
   final Completer<({int cols, int rows})> _viewportSize = Completer();
   Future<void> _renderTail = Future<void>.value();
   Future<void> _inputSendTail = Future<void>.value();
-  int _pendingPastes = 0;
-  int _reservedPictures = 0;
-  Future<bool>? _pictureUpload;
-  int _picturesWaiting = 0;
+  Future<void>? _readingPaste;
 
   bool get acceptsInput =>
       !readOnly &&
@@ -563,10 +559,7 @@ class TerminalSession extends ChangeNotifier {
     _inputUnanswered('reopen');
     _renderTail = Future<void>.value();
     _inputSendTail = Future<void>.value();
-    _pendingPastes = 0;
-    _reservedPictures = 0;
-    _pictureUpload = null;
-    _picturesWaiting = 0;
+    _readingPaste = null;
     _endStream();
     errorCode = null;
     errorMessage = null;
@@ -1313,7 +1306,7 @@ class TerminalSession extends ChangeNotifier {
   Future<bool> sendComposerText(String text, {String? engine}) async {
     if (!acceptsInput) return false;
     final generation = _generation;
-    final beforeSend = _pendingPastes != 0 ? _inputSendTail : null;
+    final reading = _readingPaste;
     final named = engine ?? engineId;
     final content = text.trimRight();
     if (content.trim().isEmpty) return false;
@@ -1328,8 +1321,8 @@ class TerminalSession extends ChangeNotifier {
     );
     var left = false;
     try {
-      if (beforeSend != null) {
-        await beforeSend;
+      if (reading != null) {
+        await reading;
         if (!_isCurrent(generation) || !acceptsInput) return false;
       }
       left = await send('message', {
@@ -1347,6 +1340,27 @@ class TerminalSession extends ChangeNotifier {
       }
     }
     return left;
+  }
+
+  /// A second chord during the read is ignored. Release the keys after
+  /// dispatching the paste, while an image upload can still be in flight.
+  Future<void> readPaste(
+    Future<Object?> Function() read,
+    void Function(Object? value) deliver,
+  ) async {
+    if (_readingPaste != null || !acceptsInput) return;
+    final generation = _generation;
+    final done = Completer<void>();
+    _readingPaste = done.future;
+    try {
+      final value = await read();
+      if (!_isCurrent(generation) || !acceptsInput) return;
+      _readingPaste = null;
+      deliver(value);
+    } finally {
+      if (identical(_readingPaste, done.future)) _readingPaste = null;
+      done.complete();
+    }
   }
 
   /// A clipboard paste made directly into this pane, delivered as one atomic unit instead of going
@@ -1417,96 +1431,6 @@ class TerminalSession extends ChangeNotifier {
     );
     if (pasted) _attached = true;
     return pasted;
-  }
-
-  /// Start the read at the chord, but deliver it in the same order as keys.
-  /// Only the preparation holds the input tail. A slow upload can continue
-  /// alongside typing, while the next picture waits for the upload slot.
-  Future<void> orderPaste(
-    Future<Object?> Function(bool allowPicture) capture,
-    Future<void> Function(Object? value) deliver,
-    void Function(Object? error) failed,
-  ) {
-    if (_pendingPastes >= 4) {
-      failed(null);
-      return Future<void>.value();
-    }
-    final allowPicture = _reservedPictures + _picturesWaiting < 2;
-    final generation = _generation;
-    final stream = streamId;
-    unawaited(_flushInput());
-    _pendingPastes++;
-    // A read may still be waiting for its place in the input stream after
-    // it has answered. Only an unresolved read or a picture needs a slot.
-    var reserved = allowPicture;
-    if (reserved) _reservedPictures++;
-    void releaseReservation() {
-      if (!reserved || !_isCurrent(generation)) return;
-      reserved = false;
-      _reservedPictures--;
-    }
-
-    final read = capture(allowPicture)
-        .timeout(const Duration(seconds: 5))
-        .then(
-          (value) {
-            if (value is! Uint8List) releaseReservation();
-            return (ok: true, value: value);
-          },
-          onError: (Object error) {
-            releaseReservation();
-            failed(error);
-            return (ok: false, value: null);
-          },
-        );
-    final ordered = _inputSendTail
-        .then((_) async {
-          final result = await read;
-          if (!result.ok) return;
-          if (!_isCurrent(generation) || !acceptsInput || stream != streamId) {
-            failed(null);
-            return;
-          }
-          await deliver(result.value);
-        })
-        .whenComplete(() {
-          releaseReservation();
-          if (_isCurrent(generation)) _pendingPastes--;
-        });
-    _inputSendTail = ordered;
-    return ordered;
-  }
-
-  Future<bool> pasteClipboardPicture(
-    Uint8List bytes,
-    bool Function() allowed,
-  ) async {
-    final generation = _generation;
-    final previous = _pictureUpload;
-    Future<bool> sendPicture() async {
-      if (previous != null || _activeUpload != null) {
-        _picturesWaiting++;
-        try {
-          if (previous != null) await previous;
-          // Another drop can take a cancelled slot before this callback runs.
-          while (_isCurrent(generation) && _activeUpload != null) {
-            await _activeUpload!.released.future;
-          }
-        } finally {
-          if (_isCurrent(generation)) _picturesWaiting--;
-        }
-      }
-      if (!_isCurrent(generation) || !acceptsInput || !allowed()) return false;
-      return pasteImage(bytes);
-    }
-
-    final upload = sendPicture();
-    _pictureUpload = upload;
-    try {
-      return await upload;
-    } finally {
-      if (identical(_pictureUpload, upload)) _pictureUpload = null;
-    }
   }
 
   /// A dropped (non-image) FILE — sent as a chunked upload (see [_uploadBytes]) so the daemon can
@@ -1704,7 +1628,8 @@ class TerminalSession extends ChangeNotifier {
       lastStalledUpload = progress;
       appLog.warn(
         'terminal',
-        'upload stalled machine=$machineId agent=$agentId',
+        'upload stalled machine=$machineId agent=$agentId '
+            'confirmed=${progress?.bytesWritten}/${progress?.totalBytes}',
       );
     }
     final cancelled = send('terminal_chunked_upload_cancel', {
@@ -1716,7 +1641,6 @@ class TerminalSession extends ChangeNotifier {
   }
 
   void _clearUpload() {
-    _activeUpload?.released.complete();
     _activeUpload = null;
     uploadProgress = null;
     notifyListeners();
@@ -1746,6 +1670,14 @@ class TerminalSession extends ChangeNotifier {
 
   void _onTerminalOutput(String data) {
     if (!acceptsInput || data.isEmpty) return;
+    final reading = _readingPaste;
+    if (reading != null) {
+      final generation = _generation;
+      reading.then((_) {
+        if (_isCurrent(generation)) _onTerminalOutput(data);
+      });
+      return;
+    }
     _onThisConnection();
     // A press, a release and a key are never dropped and never overtaken: the
     // motion that waited goes first.
@@ -1829,69 +1761,6 @@ class TerminalSession extends ChangeNotifier {
     }
   }
 
-  /// Legacy text and Ctrl-V already occupy a position on the input tail.
-  /// Appending them to the tail again would put them after later keystrokes.
-  Future<void> sendLegacyPaste(String? text) async {
-    final stream = streamId;
-    if (stream == null) return;
-    final generation = _generation;
-    final data = text == null
-        ? '\x16'
-        : terminal.bracketedPasteMode
-        ? '\x1b[200~$text\x1b[201~'
-        : text;
-    final bytes = utf8.encode(data);
-    for (var offset = 0; offset < bytes.length; offset += kInputFrameMaxBytes) {
-      final end = min(offset + kInputFrameMaxBytes, bytes.length);
-      await _sendInputFrame(bytes.sublist(offset, end), generation, stream);
-    }
-  }
-
-  Future<void> _sendInputFrame(
-    List<int> bytes,
-    int generation,
-    String currentStreamId, [
-    VoidCallback? markSent,
-  ]) async {
-    if (!_isCurrent(generation) ||
-        !acceptsInput ||
-        streamId != currentStreamId) {
-      return;
-    }
-    // Numbered HERE, on the tail, not when the flush was asked for. A frame
-    // the guard above drops — the session went `resyncing` while an earlier
-    // send was still in flight — must not consume a seq: the daemon wants
-    // them contiguous and never re-syncs its counter, so one skipped number
-    // had the very next keystroke refused and the whole pane frozen. The
-    // tail runs one closure at a time, which is what keeps the numbers in
-    // order.
-    final frame = TerminalBinaryFrame(
-      kind: TerminalBinaryKind.input,
-      streamId: currentStreamId,
-      seq: _inputSeq++,
-      bytes: Uint8List.fromList(bytes),
-      compressed: false,
-    );
-    final sendStartedAt = _now();
-    markSent?.call();
-    _pasteSentLast = false;
-    final sent = await sendBinary(frame);
-    final sendTook = _now().difference(sendStartedAt);
-    if (sendTook >= _slowInputThreshold) {
-      appLog.warn(
-        'terminal',
-        'input send slow machine=$machineId agent=$agentId stream=$currentStreamId '
-            'link=$linkMode tookMs=${sendTook.inMilliseconds} bytes=${frame.bytes.length}',
-      );
-    }
-    if (!_isCurrent(generation)) return;
-    if (!sent) {
-      transportLost('Terminal input was not sent');
-      return;
-    }
-    _inputUnansweredSince ??= sendStartedAt;
-  }
-
   Future<void> _flushInput() async {
     _inputTimer?.cancel();
     _inputTimer = null;
@@ -1906,9 +1775,45 @@ class TerminalSession extends ChangeNotifier {
     final currentStreamId = streamId;
     if (currentStreamId == null) return;
     final generation = _generation;
-    final queued = _inputSendTail.then(
-      (_) => _sendInputFrame(bytes, generation, currentStreamId, batch?.sent),
-    );
+    final queued = _inputSendTail.then((_) async {
+      if (!_isCurrent(generation) ||
+          !acceptsInput ||
+          streamId != currentStreamId) {
+        return;
+      }
+      // Numbered HERE, on the tail, not when the flush was asked for. A frame
+      // the guard above drops — the session went `resyncing` while an earlier
+      // send was still in flight — must not consume a seq: the daemon wants
+      // them contiguous and never re-syncs its counter, so one skipped number
+      // had the very next keystroke refused and the whole pane frozen. The
+      // tail runs one closure at a time, which is what keeps the numbers in
+      // order.
+      final frame = TerminalBinaryFrame(
+        kind: TerminalBinaryKind.input,
+        streamId: currentStreamId,
+        seq: _inputSeq++,
+        bytes: Uint8List.fromList(bytes),
+        compressed: false,
+      );
+      final sendStartedAt = _now();
+      batch?.sent();
+      _pasteSentLast = false;
+      final sent = await sendBinary(frame);
+      final sendTook = _now().difference(sendStartedAt);
+      if (sendTook >= _slowInputThreshold) {
+        appLog.warn(
+          'terminal',
+          'input send slow machine=$machineId agent=$agentId stream=$currentStreamId '
+              'link=$linkMode tookMs=${sendTook.inMilliseconds} bytes=${frame.bytes.length}',
+        );
+      }
+      if (!_isCurrent(generation)) return;
+      if (!sent) {
+        transportLost('Terminal input was not sent');
+        return;
+      }
+      _inputUnansweredSince ??= sendStartedAt;
+    });
     _onThisConnection();
     _inputSendsUnderWay++;
     _inputSendTail = queued
@@ -2358,7 +2263,6 @@ class TerminalSession extends ChangeNotifier {
     if (_activeUpload?.finished.isCompleted == false) {
       _activeUpload!.finished.complete(false);
     }
-    _activeUpload?.released.complete();
     _activeUpload = null;
     uploadProgress = null;
   }

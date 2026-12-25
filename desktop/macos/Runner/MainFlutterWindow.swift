@@ -463,6 +463,7 @@ class MainFlutterWindow: NSWindow, InstantResizing {
           case .text(let text): result(text)
           case .png(let bytes): result(FlutterStandardTypedData(bytes: bytes))
           case .empty: result(nil)
+          case .timedOut: result(FlutterError(code: "CLIPBOARD_TIMED_OUT", message: nil, details: nil))
           case .failed: result(FlutterError(code: "CLIPBOARD_READ_FAILED", message: nil, details: nil))
           }
         }
@@ -573,7 +574,7 @@ enum HarnessAppMenu {
 /// data crosses to the converter, so a later Copy cannot replace it there.
 enum ClipboardPicture {
   enum Answer {
-    case text(String), png(Data), empty, failed
+    case text(String), png(Data), empty, timedOut, failed
   }
 
   private enum Snapshot {
@@ -597,7 +598,11 @@ enum ClipboardPicture {
       }
       return .ready(.empty)
     }, done: { result in
-      guard case .value(let snapshot) = result, board.changeCount == revision else {
+      guard case .value(let snapshot) = result else {
+        reply(.timedOut)
+        return
+      }
+      guard board.changeCount == revision else {
         reply(.failed)
         return
       }
