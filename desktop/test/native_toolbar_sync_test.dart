@@ -177,6 +177,38 @@ void main() {
   });
 
   testWidgets(
+    'a rename replaces the session title in the native menu before a frame',
+    (tester) async {
+      final app = _App();
+      addTearDown(app.dispose);
+      final machine = app.machineStates['m']!;
+      machine.agents = [
+        const Agent(
+          id: 'a',
+          name: 'Codex harness 9-20 9:15',
+          title: 'First title',
+          terminalAvailable: true,
+        ),
+      ];
+      await mount(tester, app, nativeTabs: true);
+      await tester.pumpAndSettle();
+      expect(machine.agents.single.displayName, 'First title');
+      calls.clear();
+
+      await app.handleEventForTest('m', {
+        'type': 'agent_renamed',
+        'payload': {'agentId': 'a', 'name': 'New name'},
+      });
+      await tester.idle();
+      expect(machine.agents.single.displayName, 'New name');
+      final update = calls.singleWhere((c) => c.method == 'machinesState');
+      final row = (update.arguments['machines'] as List).single;
+      expect((row['agents'] as List).single['title'], 'New name');
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'notification burst publishes the latest toolbar and inventory before a frame',
     (tester) async {
       final app = _App();

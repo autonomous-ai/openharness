@@ -852,10 +852,21 @@ class Agent {
       resumeMode == 'fresh' ||
       (resumeMode == 'conversation' && (sessionId?.isEmpty ?? true));
 
+  // Agent is immutable. A new snapshot gets its own label, and the association
+  // lets old snapshots go without a cache keyed by agent id.
+  static final _displayNames = Expando<String>();
+
   /// Explicit names win. An automatic CLI label gives way to its session title.
-  String get displayName => _automaticHarnessName.hasMatch(name)
-      ? (title?.trim().isNotEmpty == true ? title!.trim() : kUntitledPane)
-      : name;
+  String get displayName => _displayNames[this] ??= _resolveDisplayName();
+
+  String _resolveDisplayName() {
+    final label = name;
+    if (!isAutomaticHarnessName(label)) return label;
+    final sessionTitle = title?.trim();
+    return sessionTitle == null || sessionTitle.isEmpty
+        ? kUntitledPane
+        : sessionTitle;
+  }
 
   /// The engines whose sessions can be forked — natively (Claude Code's
   /// `--fork-session`, `codex fork`) or by a handoff message (OpenCode takes a
