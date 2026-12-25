@@ -86,7 +86,13 @@ void main() {
       ('claude-Ft28-1.txt', true),
     ]) {
       test('${shown ? 'seen' : 'not seen'} on $name', () {
-        expect(claudeFirstRunOnScreen(_screen(name).terminal), shown);
+        expect(
+          claudeFirstRunOnScreen(
+            _screen(name).terminal,
+            folder: '/home/me/harnesses/shop',
+          ),
+          shown,
+        );
       });
     }
   });
