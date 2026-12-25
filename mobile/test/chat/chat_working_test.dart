@@ -39,6 +39,14 @@ List<Map<String, dynamic>> _turn(Iterable<String> tools) => [
   answer('Done.'),
 ];
 
+/// The line of a phone that has it up.
+class _ReadyLine extends EdgeConn {
+  _ReadyLine(super.answers, super.respond);
+
+  @override
+  bool get isReady => true;
+}
+
 /// The chat says the agent works from the start of a turn it heard to its end, and else while the app does (#6134).
 void main() {
   setUp(() => chatViewStore.storageForTest = MemoryKeyValueStore());
@@ -123,8 +131,9 @@ void main() {
     phone.works(timed: true, listed: false);
 
     await phone.drops();
-    phone.rests();
+    phone.holds();
     await phone.returns();
+    phone.rests();
     await tester.pump(beat);
     phone.rests();
     expect(_worked, findsNothing);
@@ -132,7 +141,7 @@ void main() {
   });
 
   testWidgets(
-    'lost and back in the middle of a turn: gone, then there with the next heartbeat, with no time',
+    'lost and back in the middle of a turn: held, gone, then there with the next heartbeat, with no time',
     (tester) async {
       final phone = ChatPhone(tester);
       await phone.open();
@@ -143,10 +152,11 @@ void main() {
       phone.works(timed: true);
 
       await phone.drops();
-      phone.rests();
+      phone.holds();
       expect(_worked, findsNothing, reason: 'that was the turn before');
       await phone.returns();
       phone.rests();
+      expect(_worked, findsNothing, reason: 'that was the turn before');
       // This turn, or one after it: the heartbeat does not say.
       await phone.beats();
       phone.works(timed: false);
@@ -183,7 +193,8 @@ void main() {
     testWidgets('$name in the middle of a turn: what works then has no time', (
       tester,
     ) async {
-      final phone = ChatPhone(tester);
+      // A computer back on is asked for its agents, on a line that is up.
+      final phone = ChatPhone(tester, line: _ReadyLine.new);
       await phone.open();
       await phone.starts();
       await tester.pump(_pastWatchdog);

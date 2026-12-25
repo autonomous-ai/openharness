@@ -50,11 +50,12 @@ class ChatPhone {
       (type, payload) => type != 'session_get'
           ? null
           : readable
-          ? {
-              'events': payload['before'] == null ? page : older,
-              'hasMore': hasMore,
-              if (older != null) 'oldestCursor': '$pagesRead',
-            }
+          ? pages?.call(payload) ??
+                {
+                  'events': payload['before'] == null ? page : older,
+                  'hasMore': hasMore,
+                  if (older != null) 'oldestCursor': '$pagesRead',
+                }
           : {'error': 'timeout'},
     )..handshaken = true;
     app = edgeApp(
@@ -89,6 +90,9 @@ class ChatPhone {
 
   /// Each page before the newest, one more always there; null where none can be asked for.
   List<Map<String, dynamic>>? older;
+
+  /// Where set, answers each `session_get` in place of these.
+  Map<String, dynamic> Function(Map<String, dynamic> asked)? pages;
 
   /// What went to the agent's terminal as keys.
   final List<String> keys = [];
@@ -233,6 +237,15 @@ class ChatPhone {
   void rests() {
     expect(find.textContaining('Working…'), findsNothing);
     expect(find.byType(TypingDots), findsNothing);
+    expect(stopButton, findsNothing);
+    expect(app.agentIsProcessing('m', 'a'), isFalse, reason: 'the lists');
+  }
+
+  /// The line is lost in the middle of a turn heard from its start: its look stays as it stood (#6179), and there is
+  /// nothing to stop.
+  void holds() {
+    expect(timedWork, findsOneWidget);
+    expect(find.byType(TypingDots), findsOneWidget);
     expect(stopButton, findsNothing);
     expect(app.agentIsProcessing('m', 'a'), isFalse, reason: 'the lists');
   }
