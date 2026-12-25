@@ -1336,6 +1336,7 @@ class _TerminalPageState extends State<TerminalPage>
     _endCardTimer = Timer(const Duration(seconds: 8), () {
       if (!mounted || sample.endCardSeen) return;
       sample.endCardSeen = true;
+      _dismissInput();
       setState(() => _showEndCard = true);
     });
   }
