@@ -190,6 +190,12 @@ private func text(_ answer: ClipboardReader.Answer<String?>) -> String? {
     return item
   }
   let utf8 = "public.utf8-plain-text"
+  let password = item(utf8, Data("secret".utf8))
+  password.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+  password.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
+  let long = String(repeating: "caf\u{e9} \u{1F600}\n", count: 100_000)  // 1.1 MB
+  let file = item(utf8, Data("a b.png".utf8))
+  file.setData(Data("file:///etc/a%20b.png".utf8), forType: .fileURL)
   let copies: [(what: String, objects: [NSPasteboardWriting], text: String?, files: [String])] = [
     ("text", ["a\u{e9}\u{1F600}\n" as NSString], "a\u{e9}\u{1F600}\n", []),
     ("empty text", ["" as NSString], "", []),
@@ -198,6 +204,12 @@ private func text(_ answer: ClipboardReader.Answer<String?>) -> String? {
     ("text not in UTF-8", [item(utf8, Data([0x61, 0xff]))], nil, []),
     ("UTF-16", [item("public.utf16-plain-text", "x\u{e9}".data(using: .utf16)!)], "x\u{e9}", []),
     ("rich text", [item("public.rtf", Data(#"{\rtf1 hi}"#.utf8))], "hi", []),
+    ("rich text beside text", [item("public.rtf", Data(#"{\rtf1 hi}"#.utf8)), item(utf8, Data("two".utf8))], "hi\ntwo", []),
+    ("web page source", [item("public.html", Data("<b>hi</b>".utf8))], nil, []),
+    ("every line end", ["a\r\nb\rc\nd\n" as NSString], "a\r\nb\rc\nd\n", []),
+    ("a password", [password], "secret", []),
+    ("a very long text", [long as NSString], long, []),
+    ("a file as Finder copies it", [file], "a b.png", ["/etc/a b.png"]),
     ("a web address", [NSURL(string: "https://example.com/a")!], nil, []),
     (
       "two files", [NSURL(fileURLWithPath: "/etc/a b.png"), NSURL(fileURLWithPath: "/etc/hosts")], nil,
@@ -211,6 +223,9 @@ private func text(_ answer: ClipboardReader.Answer<String?>) -> String? {
     let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
     checkClipboard(pasteboard.string(forType: .string) == copy.text, "\(copy.what): NSPasteboard's text")
     checkClipboard((urls ?? []).map(\.path) == copy.files, "\(copy.what): NSPasteboard's files")
+    if copy.what != "text not in UTF-8" {  // Only a read can tell.
+      checkClipboard(ClipboardReader.hasText(pasteboard) == (copy.text != nil), "\(copy.what): hasText")
+    }
     let read = await withCheckedContinuation { given in
       ClipboardReader.read(
         pasteboard, body: { (ClipboardReader.text($0), ClipboardReader.filePaths($0)) },
@@ -242,21 +257,61 @@ private func text(_ answer: ClipboardReader.Answer<String?>) -> String? {
   pasteboard.releaseGlobally()
 }
 
-/// Four reads wait on a slow owner; a fifth, of another pasteboard, fails at once. Once they end, reads work again.
-@MainActor private func checkReadsOut(_ slow: ClipboardOwner, _ quick: ClipboardOwner) async {
+/// A stuck owner takes no more than its share: a fifth paste of its copy fails at once, and what is copied after it is
+/// read at once. Four stuck copies are the most that are waited for, and once they end reads work again.
+@MainActor private func checkStuckOwners(_ slow: ClipboardOwner) async {
   let answers = ClipboardAnswers()
-  let four = (0..<4).map { _ in Task { @MainActor in await readText(slow.pasteboard, limit: 5, answers) } }
-  while ClipboardReader.readsOut < 4 { await Task.yield() }
-  let fifth = await readText(quick.pasteboard, answers)
-  checkClipboard(isTimedOut(fifth.answer), "a fifth read out timed out: \(fifth)")
-  checkClipboard(fifth.ms < 100, "and at once: \(fifth.ms) ms")
-  for read in four {
-    let read = await read.value
-    checkClipboard(text(read.answer) == "copied text", "each of the four got the text: \(read)")
+  for _ in 0..<4 {
+    ClipboardReader.read(slow.pasteboard, body: ClipboardReader.text, done: { _ in answers.add() })
   }
-  let after = await readText(quick.pasteboard, answers)
-  checkClipboard(text(after.answer) == "copied text", "a read after them got the text: \(after)")
-  checkClipboard(answers.count == 6, "six reads, six answers: \(answers.count)")
+  let fifth = await readText(slow.pasteboard, answers)
+  checkClipboard(isTimedOut(fifth.answer), "a fifth read of a stuck copy timed out: \(fifth)")
+  checkClipboard(fifth.ms < 100, "and at once: \(fifth.ms) ms")
+  slow.pasteboard.clearContents()
+  slow.pasteboard.setString("copied after", forType: .string)
+  let after = await readText(slow.pasteboard, answers)
+  checkClipboard(text(after.answer) == "copied after", "what was copied after it was read: \(after)")
+  checkClipboard(after.ms < 1000, "without waiting for the stuck copy: \(after.ms) ms")
+
+  let answered = DispatchSemaphore(value: 0)
+  let stuck = (0..<4).map { _ in privatePasteboard() }
+  for pasteboard in stuck.dropLast() {
+    ClipboardReader.read(pasteboard, body: { _ in answered.wait() }, done: { _ in answers.add() })
+  }
+  let one = await readText(stuck[3], answers)
+  checkClipboard(isTimedOut(one.answer) && one.ms < 100, "a fifth stuck copy is not waited for: \(one)")
+  stuck.dropLast().forEach { _ in answered.signal() }
+  while answers.count < 10 { try? await Task.sleep(nanoseconds: 10_000_000) }
+  let again = await readText(slow.pasteboard, answers)
+  checkClipboard(text(again.answer) == "copied after", "a read after them got the text: \(again)")
+  try? await Task.sleep(nanoseconds: 2_000_000_000)  // Past every limit: a second answer would be in by now.
+  checkClipboard(answers.count == 11, "eleven reads, eleven answers: \(answers.count)")
+  stuck.forEach { $0.releaseGlobally() }
+}
+
+/// Something else is copied in the middle of a read: the paste is all of the new copy, never a part of the old one.
+@MainActor private func checkCopiedMeanwhile() async {
+  let pasteboard = privatePasteboard()
+  pasteboard.clearContents()
+  pasteboard.writeObjects(["one" as NSString, "two" as NSString])
+  let read = await withCheckedContinuation { given in
+    ClipboardReader.read(
+      pasteboard,
+      body: { items in
+        let first = items.first?.data(.string)
+        if first == Data("one".utf8) {
+          DispatchQueue.main.sync {
+            pasteboard.clearContents()
+            pasteboard.writeObjects(["new" as NSString, "copy" as NSString])
+          }
+        }
+        return ([first] + items.dropFirst().map { $0.data(.string) }).map { $0.map { String(decoding: $0, as: UTF8.self) } }
+      },
+      done: { given.resume(returning: $0) })
+  }
+  guard case .value(let texts) = read else { failClipboard("a copy made in the middle of a read timed out") }
+  checkClipboard(texts == ["new", "copy"], "a copy made in the middle of a read is read whole: \(texts)")
+  pasteboard.releaseGlobally()
 }
 
 /// The longest time main went without running a 5 ms timer.
@@ -282,7 +337,6 @@ if CommandLine.arguments.dropFirst().first == "--owner" {
 private let slowOwner = ClipboardOwner(delay: 3)
 private let quickOwner = ClipboardOwner(delay: 0)
 private let secondSlowOwner = ClipboardOwner(delay: 3)
-private let secondQuickOwner = ClipboardOwner(delay: 0)
 Task { @MainActor in
   let gap = MainGap()
   async let slow: Void = checkSlowOwner(slowOwner)
@@ -291,8 +345,9 @@ Task { @MainActor in
   async let same: Void = checkSameAsCocoa()
   _ = await (slow, quick, limit, same)
   await checkMainInUse()
-  // After them: the four reads take every place there is.
-  await checkReadsOut(secondSlowOwner, secondQuickOwner)
+  await checkCopiedMeanwhile()
+  // Last: it takes every place there is.
+  await checkStuckOwners(secondSlowOwner)
   checkClipboard(gap.longestMs < 100, "main was never held over 100 ms: \(gap.longestMs) ms")
   clipboardOwners.forEach { $0.end() }
   print("clipboard reader: \(clipboardCheckCount) checks passed (main's longest gap \(Int(gap.longestMs)) ms)")
