@@ -45,6 +45,8 @@ const STILL_SPINNER = /^(?:\u001b\[[\d;]*m)*?(\u001b\[(?:38;[\d;]+|3[0-7]|9[0-7]
 const WORKING = /\.{3}|\besc to interrupt\b/
 /** Its turn over, with nothing but sub-agents of it at work: that row whole, as a step can be named like its start. */
 const AGENTS = /^\S Waiting for [1-9]\d* background agents? to finish$/u
+/** A wait for that or anything else it left at work. */
+const WAITS = /^\S Waiting for \d/u
 /** The row picked in a list over the box, as 2.1.358 draws the `/` list; indented, as no message of the person's is. */
 const PICKED = /^ +❯ \S/
 /** Drawn over the last row above the box, in its middle, while its view is scrolled up (`Jump to bottom (ctrl+end) ↓`). */
@@ -85,7 +87,7 @@ export function ownTurn(capture: string): ScreenReading['turn'] {
   const spins = SPINNER.test(said) || STILL_SPINNER.test(raw[last] ?? ''), agents = spins && AGENTS.test(said)
   if (footer?.trim().split(' · ').some((part) => INTERRUPT.test(part))
     || (spins && !agents && (whole.join('').includes('…') || (!DONE.test(said) && WORKING.test(said))))) return { drawn: true, ...(list && { list }) }
-  const waits = spins && !DONE.test(said)
+  const waits = spins && WAITS.test(said)
   const room = !!footer && !footer.endsWith('…') && footer.length + HINT_ROOM <= lines[bottom]!.length - 2
   // Where a turn at work would have the hint.
   const hinted = room && !box.typed && !footer.includes('↓ to manage')

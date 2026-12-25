@@ -215,6 +215,11 @@ describe('Claude Code\'s own turn, as a Stop reads it', () => {
     expect(screen.inspect(capture).turn).toEqual({ drawn: null })
   })
 
+  // Made from the capture: a banner's row, say, has that glyph and says nothing of a turn.
+  it('is over under a row with its spinner\'s glyph that is no wait', () => {
+    expect(screen.inspect(redrawn(stop('stream-vim-ended'), (rows, at) => { rows[at(/^∷ Interrupted/)] = '✻ Welcome to Claude Code' })).turn).toEqual({ drawn: false, empty: true })
+  })
+
   it('is told of the same answer by the hint, and over by the row a Stop leaves', () => {
     expect(screen.inspect(stop('stream-vim-normal')).turn).toEqual({ drawn: true })
     expect(screen.inspect(stop('stream-draft-ended')).turn).toEqual({ drawn: false })
