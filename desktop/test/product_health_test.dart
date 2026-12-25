@@ -178,8 +178,8 @@ void main() {
         watched: 1,
         one: 1,
         five: 1,
-        for (final place in places) '${prefix}${place}_1s_to_5s': 1,
-        for (final place in places) '${prefix}${place}_over_5s': 1,
+        for (final place in places) '$prefix${place}_1s_to_5s': 1,
+        for (final place in places) '$prefix${place}_over_5s': 1,
       });
       expect(reports.map((r) => (r['counters'] as Map).length), [32, 1]);
       expect(reports.map((r) => r['id']).toSet(), hasLength(2));

@@ -34,6 +34,7 @@ void main() {
     messenger.setMockMethodCallHandler(channel, (call) async {
       requests.add(call);
       await reply.future;
+      return null;
     });
   });
 

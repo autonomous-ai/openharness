@@ -53,7 +53,7 @@ void main() {
       )..proxyVocabulary = 12;
       watch = StallWatch();
       runtime = createRuntime();
-      messenger.setMockMethodCallHandler(channel, (_) async {});
+      messenger.setMockMethodCallHandler(channel, (_) async => null);
       try {
         await run(tester);
       } finally {
