@@ -128,7 +128,7 @@ function leftInBox(deps: InputDeps): LeftInBox {
  * message may end it at any step, and is told each.
  */
 export function messageWriter({ readScreen, submission, resolve, terminal: { captureTerminal, validateTerminal, submitTerminalAction, keyTerminalAction }, promptTyped }: Pick<InputDeps, 'resolve' | 'terminal' | 'promptTyped' | 'readScreen' | 'submission'>, left?: LeftInBox) {
-  return async (id: string, text: string, hold?: (session: RegisteredSession, screen: ScreenReading | null, capture: string | null) => string | null, going = left?.going(id), typing?: Typing): Promise<TerminalActionResult> => {
+  return async (id: string, text: string, hold?: (session: RegisteredSession, screen: ScreenReading | null, capture: string | null) => string | null | Promise<string | null>, going = left?.going(id), typing?: Typing): Promise<TerminalActionResult> => {
     const session = resolve(id)
     if (!session) return terminalActionNotStarted('terminal agent is unavailable')
     const stopped = (): boolean => going?.() === false
@@ -152,14 +152,14 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
       const again = left.again(session.agentId, text)
       const before = await left.look(session.agentId, again && typing ? entersOf({ goes: typing.goes, at }) : undefined)
       // Not read at this look, the screen holds it as one not read below does: a delivery and the Device's wait for it.
-      if (before.end === 'waits') return terminalActionNotStarted((before.reason === 'screen_unreadable' && hold?.(session, null, null)) || before.reason)
+      if (before.end === 'waits') return terminalActionNotStarted((before.reason === 'screen_unreadable' && await hold?.(session, null, null)) || before.reason)
       if (before.end === 'unreadable') return terminalActionNotStarted(LEFT_UNREADABLE)
       if (before.end === 'sent') return again ? before.result : terminalActionNotStarted(LEFT_IN_BOX)
     }
     const capture = await captureTerminal(id)
     const screen = await readScreen(session, capture)
-    if (!screen) return terminalActionNotStarted(hold?.(session, null, capture) ?? 'screen_unreadable')
-    const reason = hold?.(session, screen, capture) ?? screen.messageHold
+    if (!screen) return terminalActionNotStarted((await hold?.(session, null, capture)) ?? 'screen_unreadable')
+    const reason = (await hold?.(session, screen, capture)) ?? screen.messageHold
     if (reason) return terminalActionNotStarted(reason)
     promptTyped?.(session, capture, screen)
     const policy = submission.policy(session.engine)
@@ -321,13 +321,17 @@ function deliveryHold(submission: SubmissionReader) {
  * (`team_waiting_idle`) and Claude Code's wait for its limit's reset send as before, the message typed into the box as it
  * stands. It waits for an empty box (lib/sessionInput.ts), as a delivery does.
  */
-function personHold(submission: SubmissionReader) {
-  return (session: RegisteredSession, screen: ScreenReading | null, capture: string | null): string | null => {
+function personHold(submission: SubmissionReader, back: readonly string[] = []) {
+  return async (session: RegisteredSession, screen: ScreenReading | null, capture: string | null): Promise<string | null> => {
     const openclaw = openclawHold(session, screen)
     if (openclaw || capture === null || !screen || screen.messageHold) return openclaw
     const draft = screen.pane.draft
       || (submission.policy(session.engine)?.typesWhileBusy === true && screen.teamHold === 'team_waiting_draft')
-    return draft ? BOX_NOT_EMPTY : null
+    if (!draft) return null
+    // Exactly what a Stop put back of the person's own messages, read in this lock: nobody's draft, and the message goes in
+    // with it, as it did before (#6217). One letter more or less is a draft.
+    for (const words of back) if ((await submission.read(session, capture, words).catch(() => null))?.box === 'own') return null
+    return BOX_NOT_EMPTY
   }
 }
 
@@ -356,7 +360,6 @@ export function sessionInputDeps(
   const { captureTerminal, validateTerminal, keyTerminalAction } = terminal
   const writeMessage = messageWriter(deps, left)
   const holdDelivery = deliveryHold(deps.submission)
-  const holdPerson = personHold(deps.submission)
   return {
     ...(deps.moveGate ? { moveGate: deps.moveGate } : {}),
     ...(deps.computerName ? { computerName: deps.computerName } : {}),
@@ -391,9 +394,9 @@ export function sessionInputDeps(
     terminalGone: terminal.terminalGone,
     // Under the pane's write lock, typed into a running turn (an OpenClaw's, only once it can send): a delivery and a person's
     // message from an app only into a box read empty in the lock (#4843, #6217); an agent's first task into the box as it stands.
-    inject: (id, text, holds, typing) => {
+    inject: (id, text, holds, typing, back) => {
       const going = left.going(id)
-      const hold = holds === 'delivery' ? holdDelivery : holds === 'person' ? holdPerson : openclawHold
+      const hold = holds === 'delivery' ? holdDelivery : holds === 'person' ? personHold(deps.submission, back) : openclawHold
       return deviceInput().legacyWrite(id, () => writeMessage(id, text, hold, going, typing))
     },
     // [allowed] is asked with the pane read, before it is waited for, and again last, right before the paste and its Enter.

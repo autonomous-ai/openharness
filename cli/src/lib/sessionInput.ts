@@ -11,6 +11,7 @@ import type { ScreenReading } from '../engines/facets/screen.js'
 import { errorKind, sid } from './log.js'
 import { boxNotSentText, boxWaitText, isMessageHold, messageBehindText, messageChangedText, messageHoldText, messageStillWaitsText, messageUnreadableText, messageWaitsText, messageWithheldText, passingHold, type MessageHold } from './messageHolds.js'
 import { HOLD_REFUSAL_TEXT, type HoldRefusal, type MoveGate } from './hostMove/gate.js'
+import { sameProcessIdentity } from './terminalRuntime.js'
 import { enterWithheldReason, TERMINAL_LEASE_REFUSED, terminalActionNotStarted, terminalEnterWithheld, type ProcessIdentity, type SubmitStep, type TerminalActionResult } from './terminalTypes.js'
 
 const MAX_QUEUE_ITEMS = 8
@@ -235,8 +236,8 @@ interface QueuedInput {
   first?: true
   /** When a message put back here after it was typed ([clearRefused]) was first pasted. */
   firstPaste?: number
-  /** When it was sent: a wait for its box counts from then (#6217). */
-  sentAt?: number
+  /** When it was sent: a wait for its box counts from then at the earliest (#6217). */
+  sentAt: number
 }
 
 /** A pending message retains capacity until its move, cancel or earlier-write callback is consumed. */
@@ -261,8 +262,8 @@ interface UnderWay {
   receipt?: MessageReceipt
   /** The agent's first task ([submitFirstTask]). */
   first?: true
-  /** When it was sent: a wait for its box counts from then, behind other messages too (#6217). */
-  sentAt?: number
+  /** When it was sent: a wait for its box counts from then at the earliest (#6217). */
+  sentAt: number
   /** Whether no Stop came since its write began: past one it is never typed, nor its Enter pressed (core/leftInBox.ts). */
   going: () => boolean
   /** How far its last try at the pane got. */
@@ -365,6 +366,13 @@ interface InputState {
   /** Since when a person's messages have waited for a prompt half typed in the box: from the first refused for it, kept
    *  for the ones behind it, and gone once one is typed or a turn begins (the person sent it). */
   boxSince?: number
+  /** Every message typed into a running turn, the engine queueing it, and not yet read as a turn, in the order typed: what a
+   *  Stop may put back in the box, as engines join them. Let go as a turn reads them ([unreadRead]) and at a Stop. */
+  typedUnread: Array<{ text: string; app: boolean }>
+  /** What the last Stop put back in the box of the messages the person sent from an app, as it put them, in the process and
+   *  conversation it stopped: a box holding exactly them holds no draft of anyone's, and the next message goes in with them,
+   *  as before #6217. Let go at a turn, a message typed, a key on the computer ([handTyped]) or another process. */
+  appBack?: { words: string; session: RegisteredSession; handTyped?: number }
   /** The message awaiting confirmation is a first task an earlier daemon typed ([adoptTypedFirstTask]): this one never
    *  pasted it, and the box may hold the person's draft, so it gets an Enter only on a box read to hold it. */
   adopted: boolean
@@ -428,8 +436,9 @@ export interface SessionInputDeps {
   /** Boolean is retained for direct controller tests and legacy embedders. Production returns dispatch evidence. [holds]: a
    *  delivery that is not Agent Messages' and a person's message from an app are typed only into an empty box, else refused,
    *  nothing written ([BOX_NOT_EMPTY]; a person's only on a draft that was read, #6217); an agent's first task into the box
-   *  as it stands. */
-  inject: (terminalTarget: string, content: string, holds?: 'delivery' | 'person', typing?: Typing) => Promise<boolean | TerminalActionResult>
+   *  as it stands. [back]: what a Stop put back of the person's own ([InputState.appBack]): a box holding exactly one of them
+   *  holds a person's message no more than an empty one. */
+  inject: (terminalTarget: string, content: string, holds?: 'delivery' | 'person', typing?: Typing, back?: readonly string[]) => Promise<boolean | TerminalActionResult>
   /** The name the person knows this computer by, for the words of a message that waits for its box; null when none is known. */
   computerName?: () => string | null
   /** Host serializes the preflight and paste with other terminal writers. */
@@ -817,7 +826,7 @@ export class SessionInputController {
     state.firstTaskRow = task
     state.firstTaskFingerprint = turnKey(typed)
     state.firstTaskAhead = true
-    state.queue.unshift({ content: typed, bytes: Buffer.byteLength(typed, 'utf8'), expiresAt: Infinity, first: true })
+    state.queue.unshift({ content: typed, bytes: Buffer.byteLength(typed, 'utf8'), expiresAt: Infinity, first: true, sentAt: this.now() })
     if (!state.firstTask) {
       state.firstTask = true
       this.deps.onWaitChanged?.(id)
@@ -1083,7 +1092,8 @@ export class SessionInputController {
         if (notReady) {
           // A person's message counts its wait for the box from when the box began to hold them, never before it was sent
           // nor through a turn it was queued behind (#6217): three over one draft end within three minutes of being sent.
-          notReadySince ??= (boxNotEmpty(delivery) ? forBox?.() : undefined) ?? now()
+          const box = boxNotEmpty(delivery) ? forBox?.() : undefined
+          notReadySince ??= box ?? now()
           if (!state.firstTask && now() - notReadySince >= PANE_WAIT_MAX_MS) break
           // Said from its first not-ready answer until it is typed or given up, each read of the pane included: the binding
           // pass reads it once a pass, and a read caught between two said it no more.
@@ -1134,6 +1144,7 @@ export class SessionInputController {
     if (!value) {
       value = {
         teamUnread: [],
+        typedUnread: [],
         turnOpen: false,
         awaitingFingerprint: null,
         awaitingContent: null,
@@ -1320,7 +1331,7 @@ export class SessionInputController {
       || (deliveryId && deliveryOnItsWay(state))
       || (!this.typesWhileBusy(session.engine) && (state.turnOpen || state.awaitingFingerprint || state.settling))) {
       console.log(`[inject] ${sid(sessionId)} queued · engine=${session.engine} · depth=${state.queue.length + 1}`)
-      this.enqueue(sessionId, state, content, deliveryId, said, sentAt)
+      this.enqueue(sessionId, state, content, sentAt, deliveryId, said)
       return Promise.resolve()
     }
     this.delivery(sessionId, deliveryId, 'queued')
@@ -1333,7 +1344,7 @@ export class SessionInputController {
     // agent as it is by then, which a restart in between may have changed.
     // With nothing in flight the write starts at once, so a cancel or a control request that follows
     // the submit sees it, as before.
-    return this.scheduleWrite(sessionId, content, deliveryId, said, undefined, undefined, sentAt)
+    return this.scheduleWrite(sessionId, content, sentAt, deliveryId, said)
   }
 
   /**
@@ -1343,7 +1354,7 @@ export class SessionInputController {
    * [firstPaste]: when a message typed again after it was cleared ([clearRefused]) was first pasted. [first]: the agent's
    * first task, which messages wait behind until its write starts. [sentAt]: when it was sent (#6217).
    */
-  private scheduleWrite(sessionId: string, content: string, deliveryId?: string, receipt?: MessageReceipt, firstPaste?: number, first?: true, sentAt?: number): Promise<void> {
+  private scheduleWrite(sessionId: string, content: string, sentAt: number, deliveryId?: string, receipt?: MessageReceipt, firstPaste?: number, first?: true): Promise<void> {
     const state = this.state(sessionId)
     let pending: HeldInput | undefined
     if (state.writes) {
@@ -1361,7 +1372,7 @@ export class SessionInputController {
       // whose box is not read. On any other it was dropped as the cancel began ([dropWaiting]).
       if (state.cancelling) {
         this.holdForCancel(sessionId, state, pending?.bytes ?? Buffer.byteLength(content, 'utf8'), deliveryId, receipt, 'writes',
-          () => void this.scheduleWrite(sessionId, content, deliveryId, receipt, firstPaste, first, sentAt), first)
+          () => void this.scheduleWrite(sessionId, content, sentAt, deliveryId, receipt, firstPaste, first), first)
         return Promise.resolve()
       }
       if (first) {
@@ -1500,8 +1511,9 @@ export class SessionInputController {
 
   onTurnStarted(sessionId: string, userMessage: string): void {
     const state = this.state(sessionId)
-    // The person sent what was in the box: a wait for it begins again.
+    // The person sent what was in the box: a wait for it begins again, and no words a Stop put back are in it as they were.
     state.boxSince = undefined
+    state.appBack = undefined
     // A turn of other words is the person's: the Stop's late key is for the message it found sent and not started.
     const late = state.lateStop
     state.lateStop = undefined
@@ -1549,6 +1561,7 @@ export class SessionInputController {
     // Words left in the box that this turn may be of: not while a later message awaits its own, which may read the same.
     if (session && !state.awaitingFingerprint) void this.deps.left?.turnStarted(session.agentId, userMessage)
     if (session && state.teamUnread.length) void this.teamRead(session, state, userMessage)
+    if (session && state.typedUnread.length) void this.unreadRead(session, state, userMessage)
     if (state.awaitingFingerprint) {
       const expected = state.awaitingFingerprint
       const content = state.awaitingContent!
@@ -1617,6 +1630,34 @@ export class SessionInputController {
     if (read(prompt)) return
     const span = await this.deps.submission.echo(session, prompt).catch(() => null)
     if (span) read(prompt.slice(span.start, span.end))
+  }
+
+  /** [content] was typed: into a running turn of an engine that queues it, it waits there, after those before it; else it began a turn
+   *  of its own, and nothing waits. */
+  private typedInto(state: InputState, session: RegisteredSession, text: string, app: boolean): void {
+    state.typedUnread = state.turnOpen && this.typesWhileBusy(session.engine) ? [...state.typedUnread, { text, app }].slice(-MAX_QUEUE_ITEMS) : []
+  }
+
+  /** A turn began with [prompt]: the messages typed it is of were read, and so were those before them ([teamRead]). */
+  private async unreadRead(session: RegisteredSession, state: InputState, prompt: string): Promise<void> {
+    const read = (text: string): boolean => {
+      const is = turnKey(text)
+      const last = state.typedUnread.findIndex(({ text: own }, i) => is === turnKey(own)
+        || is === turnKey(state.typedUnread.slice(0, i + 1).map((typed) => typed.text).join('\n')))
+      state.typedUnread = state.typedUnread.slice(last + 1)
+      return last >= 0
+    }
+    if (read(prompt)) return
+    const span = await this.deps.submission.echo(session, prompt).catch(() => null)
+    if (span) read(prompt.slice(span.start, span.end))
+  }
+
+  /** The words the last Stop put back of the person's own, while they may still be in the box as it put them ([appBack]). */
+  private appBackFor(state: InputState, session: RegisteredSession): readonly string[] | undefined {
+    const back = state.appBack
+    if (!back || back.handTyped !== state.handTyped || back.session.sessionId !== session.sessionId
+      || !((!back.session.processIdentity && !session.processIdentity) || sameProcessIdentity(back.session.processIdentity, session.processIdentity))) return undefined
+    return [back.words]
   }
 
   /** A Stop's key is in: what a teammate typed and was not seen read may be in the box, for the next message to send first. While one
@@ -1882,9 +1923,16 @@ export class SessionInputController {
     if (this.stopping) throw new StopUnsure()
     const policy = this.deps.submission.policy(session.engine)
     const stop = policy?.stop
+    // What the engine's queue holds as the key goes in, which it puts back in the box as it stood: the person's own among it
+    // lets their next message in with it (#6217). Taken before the key, as personsAhead is.
+    const ownAhead = tells && state.typedUnread.some((typed) => typed.app), queued = state.typedUnread.map((typed) => typed.text).join('\n')
     const press = async (key: string): Promise<boolean | TerminalActionResult> => {
       const result = await this.key(session.agentId, key)
       if (this.stopping && !keyWentIn(result)) throw new StopUnsure()
+      if (keyWentIn(result)) {
+        state.typedUnread = []
+        state.appBack = ownAhead && queued ? { words: queued, session: structuredClone(session), handTyped: state.handTyped } : undefined
+      }
       return result
     }
     if (!policy || !stop) {
@@ -2089,13 +2137,13 @@ export class SessionInputController {
 
   /** A person's message waits for a prompt half typed in its box to be sent or cleared (#6217): logged once, and said once
    *  to the app that sent it. Returns since when it has waited for the box ([InputState.boxSince], not before [sentAt]). */
-  private waitsForBox(sessionId: string, state: InputState, session: RegisteredSession, receipt?: MessageReceipt, sentAt?: number): number {
+  private waitsForBox(sessionId: string, state: InputState, session: RegisteredSession, receipt: MessageReceipt | undefined, sentAt: number): number {
     if (!state.boxWait) console.log(`[inject] ${sid(sessionId)} held · a prompt in its box · engine=${session.engine}`)
     state.boxWait = true
     this.toldWaiting(receipt)
     const now = this.now()
     state.boxSince ??= now
-    return Math.max(state.boxSince, sentAt ?? now)
+    return Math.max(state.boxSince, sentAt)
   }
 
   /** Why a person's message waits, said once a message however often its write is tried ([boxTold]). */
@@ -2185,6 +2233,8 @@ export class SessionInputController {
     if (state.firstTask) { this.forget(sessionId); return }
     this.keepGivenUp(sessionId, state)
     state.teamUnread = []
+    state.typedUnread = []
+    state.appBack = undefined
     this.onTurnEnded(sessionId, true)
   }
 
@@ -2413,7 +2463,10 @@ export class SessionInputController {
     // On an engine typed into between turns only, a turn begun meanwhile (its draft sent) takes it back to the queue.
     let written: boolean | TerminalActionResult
     try {
-      written = await this.injectWhenLeased(state, () => { state.observedStart = undefined; return going() ? this.deps.inject(session.agentId, content, holds, this.typingOf(writing)) : stoppedFirst() },
+      written = await this.injectWhenLeased(state, () => {
+        state.observedStart = undefined
+        return going() ? this.deps.inject(session.agentId, content, holds, this.typingOf(writing), holds && this.appBackFor(state, session)) : stoppedFirst()
+      },
         current, () => this.deps.moveGate?.refused(session.agentId) === true, firstPaste, holds === 'person' && !this.typesWhileBusy(session.engine),
         (open) => {
           receipt?.waits?.(messageBehindText(session.engine, open))
@@ -2471,6 +2524,8 @@ export class SessionInputController {
     console.log(`[inject] ${sid(sessionId)} paste ok · engine=${session.engine} · target=${session.agentId} · len=${content.length}`)
     // Nothing typed before it waits in the engine's queue.
     if (!state.turnOpen) state.teamUnread = []
+    this.typedInto(state, session, content, true)
+    state.appBack = undefined
     // A Stop since its Enter: it is over, and the check below would press Enter again on words the engine put back in its box.
     if (state.attempt?.stopped) { receipt?.('cancelled'); return }
     // The one typed before it, never refused, was taken as the message before this one.
@@ -2589,6 +2644,7 @@ export class SessionInputController {
       if (this.stopping) return
       if (wasTyped(written) && this.states.get(sessionId) === state) {
         if (!intoRunningTurn && !state.turnOpen) state.teamUnread = []
+        this.typedInto(state, session, content, false)
         if (fromTeammate(deliveryId) && this.typesWhileBusy(session.engine)) {
           state.teamUnread = [...state.teamUnread, content].slice(-MAX_QUEUE_ITEMS)
           state.teamSession = { ...structuredClone(session), processIdentity: writing.typedInto ?? session.processIdentity }
@@ -2606,7 +2662,7 @@ export class SessionInputController {
       if (gaveWay(delivery)) {
         // Still on its way, said so already: it is no longer the delivery the pane is typing.
         state.deliveryId = undefined
-        this.putBack(state, { content, deliveryId, receipt, firstPaste })
+        this.putBack(state, { content, deliveryId, receipt, firstPaste, sentAt: writing.sentAt })
         return
       }
       if (wasStoppedFirst(delivery)) {
@@ -2947,7 +3003,7 @@ export class SessionInputController {
     state.deliveryId = undefined
     state.deliveryFingerprint = undefined
     // Typed again as a drained message is: through the move gate, so never into a pane being replaced.
-    this.putBack(state, { content, deliveryId, receipt: awaitingReceipt, firstPaste: pastedAt })
+    this.putBack(state, { content, deliveryId, receipt: awaitingReceipt, firstPaste: pastedAt, sentAt: pastedAt })
     this.drainOne(sessionId, state)
     return true
   }
@@ -3271,7 +3327,7 @@ export class SessionInputController {
       return
     }
     // A drained delivery must own the same write chain as a new person's message, through paste and Enter.
-    await this.scheduleWrite(sessionId, next.content, next.deliveryId, next.receipt, next.firstPaste, next.first, next.sentAt)
+    await this.scheduleWrite(sessionId, next.content, next.sentAt, next.deliveryId, next.receipt, next.firstPaste, next.first)
   }
 
   /**
@@ -3279,15 +3335,15 @@ export class SessionInputController {
    * cleared from its box ([clearRefused]) or gave way to the first task ([GAVE_WAY]). It was said to be on its way
    * already, and its bound runs from [item.firstPaste] when it was typed before.
    */
-  private putBack(state: InputState, item: { content: string; deliveryId?: string; receipt?: MessageReceipt; firstPaste?: number; sentAt?: number }): void {
+  private putBack(state: InputState, item: { content: string; deliveryId?: string; receipt?: MessageReceipt; firstPaste?: number; sentAt: number }): void {
     const queued: QueuedInput = { ...item, bytes: Buffer.byteLength(item.content, 'utf8'), expiresAt: Date.now() + ITEM_TTL_MS }
     state.queue.splice(state.queue[0]?.first ? 1 : 0, 0, queued)
   }
 
-  private enqueue(sessionId: string, state: InputState, content: string, deliveryId?: string, receipt?: MessageReceipt, sentAt?: number): void {
+  private enqueue(sessionId: string, state: InputState, content: string, sentAt: number, deliveryId?: string, receipt?: MessageReceipt): void {
     const bytes = Buffer.byteLength(content, 'utf8')
     if (this.refusedFull(sessionId, state, bytes, deliveryId, receipt)) return
-    state.queue.push({ content, bytes, expiresAt: Date.now() + ITEM_TTL_MS, deliveryId, ...(receipt ? { receipt } : {}), ...(sentAt === undefined ? {} : { sentAt }) })
+    state.queue.push({ content, bytes, expiresAt: Date.now() + ITEM_TTL_MS, deliveryId, ...(receipt ? { receipt } : {}), sentAt })
     this.delivery(sessionId, deliveryId, 'queued')
   }
 
