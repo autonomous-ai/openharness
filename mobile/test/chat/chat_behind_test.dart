@@ -1754,15 +1754,15 @@ void main() {
       });
     });
 
-    test('they are drawn as soon as the agent rests', () async {
-      final page = [_says('Done.'), _asks('push'), _says('Pushed.')];
-      final talk = await back(page);
-      talk.told([_says('Done.'), ..._turnEnded]);
+    test('they are drawn as soon as the agent rests where the page has more of '
+        'that turn', () async {
+      final talk = await back([_says('Done.'), _says('Pushed.')]);
+      talk.told([_says('Done.')]);
       var drawn = talk.drawn;
-      expect(drawn, ['build', 'Done.', 'push', 'Pushed.']);
+      expect(drawn, ['build', 'Done.', 'Pushed.']);
       talk.chat.addListener(() => drawn = talk.drawn);
       talk.told(_idle);
-      expect(drawn, ['build', 'Done.', 'push', 'Pushed.', 'Done.']);
+      expect(drawn, ['build', 'Done.', 'Pushed.', 'Done.']);
     });
 
     test('so are they on another line', () async {
@@ -1831,28 +1831,37 @@ void main() {
 
   // The computer tells the rows in the order they were written, and a page ends at one of them.
   group('told while a page is read, or just after it:', () {
-    /// A chat that reads [page] and is [told] this shows [more] than the page.
-    Future<void> plays(
+    /// A chat that reads [page] and is [told] this shows [more] than the page: at once, or, where the page [may] have the
+    /// next turn, once the time for that is over.
+    void plays(
       List<_Event> page,
       List<_Event> told,
       List<String> more, {
       bool streamsText = false,
-    }) async {
+      bool may = false,
+    }) {
       for (final after in [false, true]) {
-        final talk = _Talk(page, streamsText: streamsText);
-        final comes = Completer<void>();
-        talk.comes = comes.future;
-        final read = talk.chat.open();
-        await _settle();
-        if (!after) talk.told(told);
-        comes.complete();
-        await read;
-        if (after) talk.told(told);
-        expect(talk.held, [
-          for (final {'payload': _Event said} in page)
-            said['content'] ?? said['input'],
-          ...more,
-        ], reason: after ? 'after it' : 'while it is read');
+        fakeAsync((async) {
+          final talk = _Talk(page, streamsText: streamsText);
+          final comes = Completer<void>();
+          talk.comes = comes.future;
+          unawaited(talk.chat.open());
+          async.flushMicrotasks();
+          if (!after) talk.told(told);
+          comes.complete();
+          async.flushMicrotasks();
+          if (after) talk.told(told);
+          final when = after ? 'after it' : 'while it is read';
+          final had = [
+            for (final {'payload': _Event said} in page)
+              said['content'] ?? said['input'],
+          ];
+          if (may) {
+            expect(talk.held, had, reason: when);
+            async.elapse(ChatConversation.lateFor);
+          }
+          expect(talk.held, [...had, ...more], reason: when);
+        });
       }
     }
 
@@ -1906,12 +1915,17 @@ void main() {
             [_says('Done.'), ..._turnEnded],
             ['Done.'],
           ),
-          (
-            'a turn in the words of an older one, and that the agent rests',
-            [_asks('go on'), _says('Done.'), _asks('push'), _says('Pushed.')],
-            [_starts('go on'), _says('Done.'), ..._turnEnded, ..._idle],
-            ['go on', 'Done.'],
-          ),
+          for (final (how, rests) in [
+            ('its end', [..._turnEnded, ..._idle]),
+            ('it stopped', _idle),
+          ])
+            (
+              'an answer, $how, the next turn, and more',
+              [_asks('build'), _says('Built.'), _asks('push'), _says('Done.')],
+              [_says('Built.'), ...rests, _starts('push'), _says('Done.')] +
+                  [...rests, _starts('tag it')],
+              ['tag it'],
+            ),
           (
             "what stands around a line of the person's that is never told",
             [_asks('build'), _runs('make'), _asks('tag it'), _says('Tagged.')],
@@ -1940,9 +1954,18 @@ void main() {
       test(what, () => plays(page, told, more));
     }
 
+    test('a turn in the words of an older one, and that the agent rests', () {
+      plays(
+        [_asks('go on'), _says('Done.'), _asks('push'), _says('Pushed.')],
+        [_starts('go on'), _says('Done.'), ..._turnEnded, ..._idle],
+        ['go on', 'Done.'],
+        may: true,
+      );
+    });
+
     test('an answer in pieces between two messages in the words of older '
-        'ones', () async {
-      await plays(
+        'ones', () {
+      plays(
         [_asks('go on'), _says('Done.'), _asks('go on'), _runs('make')],
         [_starts('go on'), _says('On '), _says('it.'), _starts('go on')] +
             [_runs('push')],
@@ -1952,12 +1975,13 @@ void main() {
     });
 
     test('a message in the words of an older one, with only answers in pieces '
-        'and messages after that one', () async {
-      await plays(
+        'and messages after that one', () {
+      plays(
         [_asks('go on'), _says('Done.'), _asks('push'), _says('Pushed.')],
         [_starts('go on'), _says('On '), _says('it.'), ..._turnEnded, ..._idle],
         ['go on', 'On it.'],
         streamsText: true,
+        may: true,
       );
     });
 
