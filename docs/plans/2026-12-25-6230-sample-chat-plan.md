@@ -114,6 +114,11 @@ and PM's decisions 1-6 in the planner brief, restated in Global Constraints. The
 
 ### Task 2: The sample holds the real Chat UI choices while it is open
 
+> **Replaced in the final review (leader, A):** a hold on the one global store still let the real app's pages under
+> the sample turn to chat and read their computers. The sample now has a Chat UI store of its own, in memory, starting
+> from the real default, read through `SampleMode.chatViewOf(context, notifier)` (the global store everywhere else);
+> `holdUnsaved` went out again. The task text below is what was first built.
+
 **Effort:** high (stored data). **Depends on:** none.
 
 **Files:**
