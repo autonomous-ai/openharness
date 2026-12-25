@@ -57,7 +57,8 @@ function resolveTarget(root: string, target: string): { path: string; workspaceO
  * After a first comment the tag may follow any later `-->`: what lies between is not checked, so a DOCTYPE between two
  * comments passes. */
 function startsAsSvg(start: string): boolean {
-  const xml = start.replace(/^\uFEFF/, '').trimStart().replace(/^<\?xml[^>]*>\s*/, '')
+  // trimStart takes a byte order mark too.
+  const xml = start.trimStart().replace(/^<\?xml[^>]*>\s*/, '')
   // Sticky: it looks at the one place it is given and no further.
   const tag = /\s*<svg[\s>]/y
   if (!xml.startsWith('<!--')) return tag.test(xml)

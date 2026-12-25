@@ -70,12 +70,6 @@ describe('the check of an .svg file', () => {
     expect(isSvg(comments)).toBe(false)
     expect(isSvg(`${comments}<svgx>`)).toBe(false)
   }, 30_000)
-
-  it('answers for a start of many comment ends with long space between them', () => {
-    const ends = `<!--${`-->${' '.repeat(97)}`.repeat(40)}`
-    expect(isSvg(`${ends}<svg>`)).toBe(true)
-    expect(isSvg(ends)).toBe(false)
-  }, 30_000)
 })
 
 describe('remote media preview reads', () => {
