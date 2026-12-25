@@ -37,8 +37,9 @@ final class MainThreadStallLog {
   private let ownImage = UInt(bitPattern: #dsohandle)
   /// A stall still held at this length writes a line before it ends, so a forced quit still leaves one.
   private let interimNs: UInt64 = 2_000_000_000
-  /// Frames kept in a line: the innermost, where main was held.
-  private let maxFrames = 12
+  /// Frames sampled, for the place; and of those, the innermost a line prints.
+  private let maxFrames = 32
+  private let printedFrames = 12
 
   private let mainThread: thread_act_t
   private let lock: UnsafeMutablePointer<os_unfair_lock>
@@ -56,7 +57,7 @@ final class MainThreadStallLog {
 
   // Preallocated, so nothing is allocated while main is suspended (it may be suspended holding malloc's lock).
   private let frames: UnsafeMutablePointer<UInt>
-  private let frameRead: UnsafeMutablePointer<UInt>
+  private let record: UnsafeMutablePointer<UInt>
   #if arch(arm64)
     private let state = UnsafeMutablePointer<arm_thread_state64_t>.allocate(capacity: 1)
     private let stateFlavor = ARM_THREAD_STATE64
@@ -92,9 +93,8 @@ final class MainThreadStallLog {
     lock.initialize(to: os_unfair_lock())
     lastBeat = Self.now()
     frames = UnsafeMutablePointer<UInt>.allocate(capacity: maxFrames)
-    frameRead = UnsafeMutablePointer<UInt>.allocate(capacity: 2)
-    stateWords = UnsafeMutableRawPointer(state).bindMemory(
-      to: natural_t.self, capacity: MemoryLayout.size(ofValue: state.pointee) / MemoryLayout<natural_t>.size)
+    record = UnsafeMutablePointer<UInt>.allocate(capacity: 2)
+    stateWords = UnsafeMutableRawPointer(state).assumingMemoryBound(to: natural_t.self)
     stateCount = mach_msg_type_number_t(MemoryLayout.size(ofValue: state.pointee) / MemoryLayout<natural_t>.size)
     written.reserveCapacity(cap)
   }
@@ -179,7 +179,7 @@ final class MainThreadStallLog {
         interimWritten = false
         let sampled = symbolize(sampleMain())
         place = Self.place(of: sampled)
-        at = sampled.map(\.text).joined(separator: " < ")
+        at = sampled.prefix(printedFrames).map(\.text).joined(separator: " < ")
       }
 
       // Main has waited a whole poll: park until it wakes, so an idle app costs no wake-up at all.
@@ -203,36 +203,35 @@ final class MainThreadStallLog {
     }
   }
 
-  /// Suspends main, walks its frame-pointer chain into `frames`, and resumes it; the count of frames. Between the
-  /// suspend and the resume nothing allocates, locks or logs, and every read of main's stack goes through
-  /// vm_read_overwrite, so a bad frame pointer ends the walk instead of faulting.
+  /// Suspends main, walks its stack into `frames` and resumes it; the count of frames. The first is where main is,
+  /// the second the caller of a call without a frame record, for `symbolize` to keep or drop, and then the frame
+  /// records' chain.
+  ///
+  /// Main may be suspended holding any lock: malloc's, the loader's, the Swift runtime's, this log's own. So between
+  /// the suspend and the resume there are kernel calls and arithmetic only; anything that may allocate, lock or
+  /// first set itself up would wait for main for good.
   @inline(never)
   private func sampleMain() -> Int {
     guard thread_suspend(mainThread) == KERN_SUCCESS else { return 0 }
     var count = 0
     var stateSize = stateCount
     if thread_get_state(mainThread, thread_state_flavor_t(stateFlavor), stateWords, &stateSize) == KERN_SUCCESS {
-      // A return address signed with pointer authentication (arm64e system libraries) loses its signature here.
+      // Clears pointer authentication's signature (arm64e system libraries) and the mark Swift sets in the frame
+      // record of an async function.
       let addressMask: UInt = 0x0000_7FFF_FFFF_FFFF
       #if arch(arm64)
-        let pc = UInt(state.pointee.__pc)
-        var fp = UInt(state.pointee.__fp)
+        frames[0] = UInt(state.pointee.__pc) & addressMask
+        frames[1] = UInt(state.pointee.__lr) & addressMask
+        var fp = UInt(state.pointee.__fp) & addressMask
       #elseif arch(x86_64)
-        let pc = UInt(state.pointee.__rip)
-        var fp = UInt(state.pointee.__rbp)
+        frames[0] = UInt(state.pointee.__rip)
+        frames[1] = readRecord(at: UInt(state.pointee.__rsp)) ? record[0] & addressMask : 0
+        var fp = UInt(state.pointee.__rbp) & addressMask
       #endif
-      frames[0] = pc & addressMask
-      count = 1
-      let frameSize = vm_size_t(2 * MemoryLayout<UInt>.size)
-      while count < maxFrames && fp != 0 && fp & 7 == 0 {
-        var read: vm_size_t = 0
-        guard
-          vm_read_overwrite(
-            mach_task_self_, vm_address_t(fp), frameSize, vm_address_t(UInt(bitPattern: frameRead)), &read)
-            == KERN_SUCCESS, read == frameSize
-        else { break }
-        let next = frameRead[0]
-        let returnAddress = frameRead[1] & addressMask
+      count = 2
+      while count < maxFrames && fp != 0 && fp & 7 == 0 && readRecord(at: fp) {
+        let next = record[0] & addressMask
+        let returnAddress = record[1] & addressMask
         if returnAddress == 0 { break }
         frames[count] = returnAddress
         count += 1
@@ -243,6 +242,16 @@ final class MainThreadStallLog {
     }
     thread_resume(mainThread)
     return count
+  }
+
+  /// Reads two words of main's stack into `record`, through the kernel, so a bad address is refused, never a fault.
+  @inline(__always)
+  private func readRecord(at address: UInt) -> Bool {
+    let size = vm_size_t(2 * MemoryLayout<UInt>.size)
+    var read: vm_size_t = 0
+    return vm_read_overwrite(
+      mach_task_self_, vm_address_t(address), size, vm_address_t(UInt(bitPattern: record)), &read) == KERN_SUCCESS
+      && read == size
   }
 
   /// A sampled frame, symbolized once main runs again.
@@ -264,24 +273,30 @@ final class MainThreadStallLog {
   }
 
   private func symbolize(_ count: Int) -> [Frame] {
-    (0..<count).map { index -> Frame in
-      let address = frames[index]
-      var info = Dl_info()
-      guard dladdr(UnsafeRawPointer(bitPattern: address), &info) != 0, let file = info.dli_fname else {
-        return Frame(image: "?", symbol: nil, offset: address, owner: .system)
-      }
-      let path = String(cString: file)
-      let owner: Frame.Owner =
-        UInt(bitPattern: info.dli_fbase) == ownImage
-        ? .app
-        : path.contains("/App.framework/")
-          ? .dart : path.contains("/FlutterMacOS.framework/") ? .flutter : .system
-      let symbol = info.dli_saddr == nil ? nil : info.dli_sname.map { String(cString: $0) }
-      let start = symbol == nil ? info.dli_fbase : info.dli_saddr
-      return Frame(
-        image: path.split(separator: "/").last.map(String.init) ?? "?", symbol: symbol,
-        offset: address &- UInt(bitPattern: start), owner: owner)
+    var sampled = (0..<count).map { symbolize(frames[$0]) }
+    // A system call's stub leaves no frame record, so the chain begins past its caller. Elsewhere the second is stale.
+    if count > 1 && (!sampled[0].text.hasPrefix("libsystem_kernel.dylib`") || sampled[1].text.hasPrefix("?")) {
+      sampled.remove(at: 1)
     }
+    return sampled
+  }
+
+  private func symbolize(_ address: UInt) -> Frame {
+    var info = Dl_info()
+    guard dladdr(UnsafeRawPointer(bitPattern: address), &info) != 0, let file = info.dli_fname else {
+      // No code is there, so the word may be anything from the stack: it stays out of the line.
+      return Frame(image: "?", symbol: nil, offset: 0, owner: .system)
+    }
+    let path = String(cString: file)
+    let owner: Frame.Owner =
+      UInt(bitPattern: info.dli_fbase) == ownImage
+      ? .app
+      : path.contains("/App.framework/") ? .dart : path.contains("/FlutterMacOS.framework/") ? .flutter : .system
+    let symbol = info.dli_saddr == nil ? nil : info.dli_sname.map { String(cString: $0) }
+    let start = symbol == nil ? info.dli_fbase : info.dli_saddr
+    return Frame(
+      image: path.split(separator: "/").last.map(String.init) ?? "?", symbol: symbol,
+      offset: address &- UInt(bitPattern: start), owner: owner)
   }
 
   /// [symbol] as the plain call the rules name: `__open_nocancel`, `stat64`, `select$DARWIN_EXTSN`,
