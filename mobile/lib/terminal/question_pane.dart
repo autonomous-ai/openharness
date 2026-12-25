@@ -50,12 +50,17 @@ class QuestionPaneRow {
     required this.number,
     required this.label,
     required this.checked,
+    this.cut = false,
   });
 
   /// The digit to press.
   final String number;
 
   final String label;
+
+  /// Its words may go on in the line under it, which the screen alone can't tell from its description: [label] is
+  /// then only its first line.
+  final bool cut;
 
   /// `[✔]` rather than `[ ]` — only ever set on a multi-select.
   final bool checked;
@@ -190,7 +195,7 @@ final RegExp _typeRow = RegExp(
 /// those. Missing one means the dialog is never seen at all — the update prompt
 /// went unread, and a tap on `1. Update now` pressed nothing (2026-11-09).
 final RegExp _footer = RegExp(
-  r'enter to (select|confirm|submit)|enter(/esc)?\s+(submit|confirm|toggle|continue)',
+  r'enter to (select|confirm|submit)|enter(/esc)?\s+(submit|confirm|toggle|continue)|(?:^|·)\s*space to toggle\s*(?:·|$)',
   caseSensitive: false,
 );
 
@@ -430,7 +435,12 @@ const int _maxRowScan = 40;
 QuestionPaneView? readQuestionPane(Terminal terminal, QuestionEngine engine) {
   final lines = questionPaneLines(terminal);
   if (lines.isEmpty) return null;
-  return parseQuestionLines(lines, engine, screen: terminal.viewHeight);
+  return parseQuestionLines(
+    lines,
+    engine,
+    screen: terminal.viewHeight,
+    columns: terminal.viewWidth,
+  );
 }
 
 /// The buffer as plain text, oldest line first, its letters as they came: [parseQuestionLines] tells a space from a
@@ -477,10 +487,12 @@ const int _bufferScan = 80;
 /// a captured pane without a live terminal.
 ///
 /// The last [screen] of the lines [drawn] are on the screen, all of them unless told; the others are its scrollback.
+/// [columns] is the pane's width: without it no answer is told cut.
 QuestionPaneView? parseQuestionLines(
   List<String> drawn,
   QuestionEngine engine, {
   int? screen,
+  int? columns,
 }) {
   final lines = plainSpaces(drawn);
   final top = lines.length - (screen ?? lines.length);
@@ -514,10 +526,16 @@ QuestionPaneView? parseQuestionLines(
   for (var i = footer - 1; i >= 0 && footer - i <= _maxRowScan; i--) {
     final row = _parseRow(lines[i], engine);
     if (row == null) continue;
-    rows.insert(
-      0,
-      engine == QuestionEngine.codex ? _codexWholeLabel(lines, i, row) : row,
-    );
+    rows.insert(0, switch (engine) {
+      QuestionEngine.codex => _codexWholeLabel(lines, i, row),
+      QuestionEngine.claude when _runsOn(lines, i, columns) => QuestionPaneRow(
+        number: row.number,
+        label: row.label,
+        checked: row.checked,
+        cut: true,
+      ),
+      _ => row,
+    });
     rowsAt.insert(0, i);
     if (_checkboxRow.hasMatch(lines[i])) checkbox = true;
     if (row.number == '1') {
@@ -1279,6 +1297,24 @@ _elicitationAnswerLines(Terminal terminal, String Function(int i) text) {
     ];
   }
   return const [];
+}
+
+/// Whether the answer on line [at] may go on in the line under it: that line stands under its words, and its first word
+/// would not have fit beside them. Claude Code wraps an answer two columns short of the pane's [columns], and draws its
+/// description under it the same way, so where the word would have fit it is the description.
+bool _runsOn(List<String> lines, int at, int? columns) {
+  if (columns == null || at + 1 >= lines.length) return false;
+  final line = lines[at], next = lines[at + 1];
+  if (next.trim().isEmpty || _row.hasMatch(next) || _footer.hasMatch(next)) {
+    return false;
+  }
+  final words = _row.firstMatch(line)!.group(2)!;
+  final label = _checkbox.firstMatch(words)?.group(2) ?? words;
+  if (next.length - next.trimLeft().length < line.length - label.length) {
+    return false;
+  }
+  final first = next.trimLeft().split(' ').first;
+  return line.length + 1 + first.length > columns - 2;
 }
 
 QuestionPaneRow? _parseRow(String line, QuestionEngine engine) {

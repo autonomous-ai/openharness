@@ -687,7 +687,6 @@ void main() {
               (row) => row.findAncestorWidgetOfExactType<ChatRunRow>() == null,
             )
             .length;
-        expect(inChat(asked), findsWidgets, reason: agent);
         expect(inChat(answer), findsWidgets, reason: agent);
         expect(toolRows(tool), 0, reason: '$agent: its run is folded');
         await tester.tap(
@@ -700,6 +699,16 @@ void main() {
         );
         await settle(tester, const Duration(milliseconds: 500));
         expect(toolRows(tool), greaterThan(0), reason: '$agent: its run opens');
+        // A question's card under the conversation leaves it less room: what was asked is up the chat.
+        final chat = tester.getRect(find.byType(ChatTranscriptView));
+        for (var i = 0; i < 10 && inChat(asked).evaluate().isEmpty; i++) {
+          await tester.dragFrom(
+            Offset(chat.center.dx, chat.top + 160),
+            const Offset(0, 200),
+          );
+          await settle(tester, const Duration(milliseconds: 300));
+        }
+        expect(inChat(asked), findsWidgets, reason: agent);
       }
       await closeDown(tester);
     },

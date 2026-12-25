@@ -503,6 +503,8 @@ its lines, under the blank row under its `Ask · Fruits` line. A question of one
 | ask-wrapped-2.1.357-{80x30,60x30,43x30}.txt, ask-wrapped-light-2.1.357-60x30.txt | 80, 60, 43 × 30 | the question over two or three gutter rows, its three options and `Type something else` |
 | ask-run-2.1.357-{80x30,43x30}.txt | 80, 43 × 30 | a made-up run of 133 letters after `Which of these fruits go with`: broken inside at the gutter's wrap, two cells short of the frame |
 | ask-run-alone-2.1.357-{80x30,43x30}.txt | the same | the run first, alone at its row's start |
+| ask-tworow-2.1.358-{42x39,48x45}.txt | 42, 48 × 39, 45: the terminals of a 6.1 and a 6.9 inch phone | a made-up answer of two rows over its description (#6254), two cells short of the pane |
+| ask-tworow-nodesc-2.1.358-42x39.txt | 42 × 39 | the same answer with an empty description: Claude Code refuses an answer without one |
 
 Real captures of Claude Code 2.1.357 in a throwaway home, in a container with no network, against a stand-in model
 that asks for the command; each dialog closed with Esc, never answered. With SGR, as tmux's `capture-pane -e` gives.
@@ -603,6 +605,7 @@ capture-pane -e -p -J -S -100`. Nothing was edited; the work folder is a throwaw
 | File | Shows | Reached by |
 |---|---|---|
 | `ticks-asked-2.1.357-80x24.txt` | the question, no tab bar (`Ask · Fruits`), its unnumbered `Submit` row under the choices | the ask |
+| `ticks-asked-2.1.358-{42x39,48x45}.txt` | the same at a 6.1 and a 6.9 inch phone's width, over `space to toggle · esc to cancel` (#6254) | the ask |
 | `ticks-at-submit-2.1.357-80x24.txt` | Apple ticked, the cursor on `Submit`, `enter to confirm` | `1`, then Tab |
 | `ticks-at-submit-2.1.358-80x24.txt` | the same on 2.1.358 | `1`, then Tab |
 | `ticks-at-submit-2.1.339-80x24.txt` | the same on 2.1.339, its footer `Enter to confirm` | `1`, then Tab |

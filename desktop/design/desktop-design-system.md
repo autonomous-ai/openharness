@@ -854,8 +854,17 @@ terminal's blur and spinner are not there under the chat.
 
 **Phone chat's question** (`mobile/lib/chat/chat_view.dart`, #6101): the
 agent's question is no row of the conversation. Its card stands under it, right
-over the message box and its lines, at the card radius (12), and takes at most
-half the room between the title and the message box. Its answers come after its
+over the message box and its lines, at the card radius (12), and takes only as
+much as it needs, at most two thirds of the room between the title and the
+message box, half while the keyboard is up (#6249): at 6.1 and 6.9 inches and
+the normal text size a plain permission's answers all show, and the
+conversation's last lines stay above it. Its way to the terminal and a line of
+its words keep their room on the smallest phone too. An answer of two lines
+grows its button and keeps the room over and under its words that a one-line
+answer has, and the space between every two answers is the same; each is
+pressed across 44 points. Where they don't all fit, the fold goes through an
+answer, never between two, and the answer above it stands clear of the fade,
+so its first tap answers. The card shows at its height from its first frame. Its answers come after its
 text in the same scroll, so a command is passed whole before its Yes, its rows
 one under the other as the agent draws them. Text and answers that fit show
 whole. While something is below, the edge the card is cut at fades out under a
@@ -868,8 +877,13 @@ A card the phone can't be sure is whole says so first, `Not the whole command`
 terminal`; a spoken answer presses nothing there. An MCP server's words stand
 over its `Accept`. An answer is pressed only while the terminal still asks what
 the card says, and once: for 2 seconds a second tap does nothing. One spoken is
-for the question that stood as the mic was let go of. Where the agent asks and
-the phone can't read what, the card says `Needs you`, with the same button: a
+for the question that stood as the mic was let go of. An answer shows the
+computer's words where its answers are the screen's (#6254); otherwise the
+screen's, and one whose next line may be its own ends in `…`, pressed by its
+number all the same; two of those that read alike have only `Answer in
+terminal`. A question with boxes to tick shows its words and `Answer in
+terminal`. Where the agent asks and the phone can't read what, the card says
+the computer's question, or `Needs you` without one, with the same button: a
 second after the computer says so, or 10 while the terminal has no screen yet or
 after a card of the same question went. A screen reader hears each of these as
 it comes, `Not the whole command` first.
