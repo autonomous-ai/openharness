@@ -126,6 +126,7 @@ import type { AgentGridTarget, GridAnnotation } from '../lib/gridAnnotation.js'
 import { confirmHomes, sessionCodexHome } from '../lib/engineHomes.js'
 import { sessionStoreContracts } from '../engines/sessionStoreContracts.js'
 import { paneServers } from '../lib/paneServers.js'
+import { sweepPasteDrops } from '../lib/pasteDropFiles.js'
 import type { TerminalRuntimeRef } from '../lib/terminalTypes.js'
 import { argvTokens, processRows } from '../lib/processTable.js'
 import { defaultTerminalBackends } from '../config/terminalConfig.js'
@@ -612,6 +613,9 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // harnessd's master saw this core crash again and again: start nothing that could do it again. The
   // master's updater runs on, and a published fix still lands (`enterSafeMode`).
   if (harnessd.HARNESSD_SAFE_MODE) throw new SafeModeRequest(harnessd.HARNESSD_SAFE_MODE)
+
+  // The files pasted before this start: their timer ended with the core that set it. It never rejects.
+  void sweepPasteDrops()
 
   const savedApis = new ApiConnectionMetadata(env.ADAPTER_DATA_DIR)
   // Instructions read metadata locally; a models outage must not change a workspace's tool instructions.

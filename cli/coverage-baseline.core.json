@@ -141,7 +141,6 @@
   "lib/osClipboard.ts": {"statements": 30, "branches": 26, "functions": 6, "lines": 26},
   "lib/ownerCommands.ts": {"statements": 1, "branches": 1, "functions": 0, "lines": 0},
   "lib/paneEngineProcess.ts": {"statements": 25, "branches": 34, "functions": 8, "lines": 16},
-  "lib/pasteDropFiles.ts": {"statements": 22, "branches": 4, "functions": 7, "lines": 20},
   "lib/pathToWatch.ts": {"statements": 1, "branches": 0, "functions": 1, "lines": 1},
   "lib/peerAccount.ts": {"statements": 12, "branches": 12, "functions": 3, "lines": 4},
   "lib/processEvidence.ts": {"statements": 17, "branches": 12, "functions": 5, "lines": 4},
