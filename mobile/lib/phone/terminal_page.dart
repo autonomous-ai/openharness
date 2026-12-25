@@ -3989,6 +3989,7 @@ class _TerminalPageState extends State<TerminalPage>
         topInset: _chatTop,
         question: _questionWatcher?.view,
         card: card,
+        asked: shared ? null : _askedBy(machine, agent),
         needsYou: needsYou,
         // A computer that is off or locked has words of its own.
         reconnects:
