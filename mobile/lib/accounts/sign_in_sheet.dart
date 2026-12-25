@@ -54,7 +54,7 @@ String signInFailureLine(
     'ENGINE_UNAVAILABLE' => "$name isn't installed on $machineName.",
     'ENGINE_LAUNCH_REFUSED' => "Harness can't start $name on $machineName.",
     'SIGN_IN_BUSY' => 'Too many sign-ins. Wait a minute.',
-    'UNAVAILABLE' => "$machineName isn't reachable.",
+    'UNAVAILABLE' => computerOfflineLine(machineName),
     // An older Harness there knows no account to sign in.
     'INVALID_REQUEST' ||
     'UNSUPPORTED' ||

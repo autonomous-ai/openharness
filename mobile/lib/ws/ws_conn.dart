@@ -225,6 +225,10 @@ class WsConn {
   DateTime? get lastHeardOverRelayAt => _lastHeardOverRelayAt;
   DateTime? _lastHeardOverRelayAt;
 
+  /// When the oldest request still waiting for its answer was asked; null while none waits. The
+  /// machine answers one connection's requests in order, so what is asked now waits behind it.
+  DateTime? get waitingSince => _pending.values.firstOrNull?.asked;
+
   void _heardFromMachine() => _lastHeardFromMachineAt = DateTime.now();
 
   /// A sealed frame the relay carried: both times, from one clock read, so they compare equal.
@@ -949,7 +953,7 @@ class WsConn {
     // After, not before: for `terminal_ready` the session learns its streamId from
     // the frame itself, and anything the plugin derives from it (its own
     // `terminal_link_mode`) must land once that has happened.
-    await _plugin?.observeWsFrame(plain);
+    await _plugin?.observeWsFrame(plain, sealed: sealNumber(message));
   }
 
   /// The machine is reachable but this device may not talk to it: never linked, the link revoked
@@ -1005,8 +1009,16 @@ class WsConn {
   }) async {
     final payload = (message['payload'] as Map<String, dynamic>?) ?? {};
     final requestId = payload['requestId'];
-    final answers = requestId is String && _pending.containsKey(requestId);
     final type = message['type'];
+    final by = requestId is String ? _pending[requestId]?.answeredBy : null;
+    final answers =
+        requestId is String &&
+        _pending.containsKey(requestId) &&
+        (by == null || type == by);
+    if (answers && by != null && !sealed && payload['error'] == null) {
+      appLog.warn('ws', 'dropped $type in the clear · ${_short(machineId)}');
+      return;
+    }
     if (!sealed &&
         (_sealedOnly.contains(type) ||
             (isolated && _isolatedSealedOnly.contains(type))) &&
@@ -1089,6 +1101,20 @@ class WsConn {
       // The read after a sign-in names the account just added.
       case 'accounts_list' when payload.containsKey('refresh'):
         return summariseForLog({...payload, 'refresh': '<redacted>'});
+      // A question's words and an answer's keys are the agent's: a command, a path, what it was told (#6150). Which
+      // one, and how many rows.
+      case 'question_response':
+        return '{agentId: ${payload['agentId']}, requestId: ${payload['requestId']}}';
+      case 'commander_question':
+        final questions = payload['questions'];
+        final first = questions is List && questions.isNotEmpty
+            ? questions.first
+            : null;
+        final options = first is Map ? first['options'] : null;
+        final permission = payload['permission'];
+        return '{agentId: ${payload['agentId']}, requestId: ${payload['requestId']}'
+            '${options is List ? ', options: ${options.length}' : ''}'
+            '${permission is Map && permission['whole'] is bool ? ', whole: ${permission['whole']}' : ''}}';
     }
     return summariseForLog(payload);
   }
@@ -1215,8 +1241,31 @@ class WsConn {
     String type, {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
-  }) {
-    final requestId = _newRequestId();
+  }) => _request(_newRequestId(), type, payload, timeout, null);
+
+  /// [request] under [id], for a request the machine knows by its own id: `question_response` names the question it
+  /// answers so, and its reply comes back under it (cli core/questions.ts). One still waiting for its reply is not sent
+  /// again.
+  ///
+  /// ⚠️ **The id is not the phone's alone.** The question's own frames carry it too (`commander_question`, its close):
+  /// only the request's result is its reply, and only sealed by the machine, but for an error, so a frame nobody sealed
+  /// can't say an answer went in.
+  Future<Map<String, dynamic>> requestAs(
+    String id,
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) => _pending.containsKey(id)
+      ? Future.error(StateError('WS request already waiting: $type'))
+      : _request(id, type, payload, timeout, '${type}_result');
+
+  Future<Map<String, dynamic>> _request(
+    String requestId,
+    String type,
+    Map<String, dynamic> payload,
+    Duration timeout,
+    String? answeredBy,
+  ) {
     final completer = Completer<Map<String, dynamic>>();
     final timer = Timer(timeout, () {
       _pending.remove(requestId);
@@ -1228,7 +1277,7 @@ class WsConn {
         completer.completeError(WsRequestTimeout(type));
       }
     });
-    _pending[requestId] = _PendingRpc(completer, timer);
+    _pending[requestId] = _PendingRpc(completer, timer, answeredBy);
     if (worthLogging(type)) {
       appLog.debug('ws', '→ $type ${summaryOf(type, payload)}');
       // A second listener on the same future purely to record how it ended. It
@@ -1681,7 +1730,11 @@ class _PluginHost implements TerminalTransportHost {
 }
 
 class _PendingRpc {
+  final DateTime asked = DateTime.now();
   final Completer<Map<String, dynamic>> completer;
   final Timer timer;
-  _PendingRpc(this.completer, this.timer);
+
+  /// The one type that answers it, sealed but for an error ([WsConn.requestAs]); null: any frame under its id.
+  final String? answeredBy;
+  _PendingRpc(this.completer, this.timer, [this.answeredBy]);
 }
