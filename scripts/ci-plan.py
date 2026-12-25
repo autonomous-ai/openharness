@@ -472,6 +472,20 @@ LISTING_FILES = ("server.json", "glama.json", ".claude-plugin/marketplace.json",
                  "cli/src/agentClient/mcp.ts", "cli/docker/harness-mcp/Dockerfile", "cli/src/cli.ts", "README.md",
                  "cli/README.md", "docs/design/2026-10-11-agent-client.md")
 
+# Tim's icon, drawn for the apps and the devices from one master by docs/branding/tim/build_icons.py, which the Pro's
+# test_app_icons.py runs with --check in firmware-checks: its script, its master and every file it writes or reads
+# (paths it builds from parts, which the cross-read scan cannot see). test_ci_plan's
+# test_every_file_tims_icon_script_writes_or_reads_runs_the_firmware_checks fails on one missing here.
+TIM_ICONS = ("desktop/assets/app_icon.png", "desktop/linux/harness.png", "desktop/macos/Runner/AppIcon.icon/",
+             "desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset/", "desktop/windows/runner/resources/app_icon.ico",
+             "docs/branding/tim/build_icons.py", "docs/branding/tim/tim-framed.svg", "mobile/assets/app_icon.png",
+             "mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/") + tuple(
+    f"mobile/android/app/src/main/res/{path}" for path in (
+        "drawable/ic_launcher_background.xml", "drawable/ic_launcher_foreground.xml",
+        "drawable/ic_launcher_monochrome.xml", "mipmap-anydpi-v26/ic_launcher.xml", "mipmap-hdpi/ic_launcher.png",
+        "mipmap-mdpi/ic_launcher.png", "mipmap-xhdpi/ic_launcher.png", "mipmap-xxhdpi/ic_launcher.png",
+        "mipmap-xxxhdpi/ic_launcher.png"))
+
 # Reuse after Update branch. Reusing an earlier result needs every file a suite may read outside its own directory,
 # because main's commits were never tested together with this PR: these sets are broad on purpose, as the scan misses a
 # path joined from parts, and a miss here would reuse a stale result. "dir/" is a prefix, else a file.
@@ -504,9 +518,10 @@ DEPENDS = {
                 "desktop/lib/daemons/plates.g.dart",
                 "desktop/lib/daemons/roster.g.dart", "mobile/lib/daemons/plates.g.dart", "mobile/lib/daemons/roster.g.dart"),
     # The round's test_upload_flasher.py and the Pro's test_upload_checks.sh and test_flash_checks.sh read the flasher.
+    # TIM_ICONS: above.
     "firmware": ("cli/scripts/", "cli/src/", "daemons/plates/tux.mjs", "daemons/review/traits.html",
                  "daemons/tools/illustrated/daemon_art.py", "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png",
-                 "website/src/app/flash-circle.sh/flash-circle.sh"),
+                 "website/src/app/flash-circle.sh/flash-circle.sh") + TIM_ICONS,
     # Harness Max still builds Pro sources: a Pro change on main reruns a Max PR's Max jobs rather than reusing them.
     # A Pro-only PR runs them only when it changes a file the Max compiles (PR_READS).
     "max": ("devices/harness-pro/",),
@@ -643,7 +658,7 @@ PR_READS = {
                  "cli/src/services/devices.ts",
                  "daemons/plates/tux.mjs", "daemons/review/traits.html", "daemons/tools/illustrated/daemon_art.py",
                  "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png",
-                 "website/src/app/flash-circle.sh/flash-circle.sh"),
+                 "website/src/app/flash-circle.sh/flash-circle.sh") + TIM_ICONS,
     # The Pro files the Max's builds compile, include or bake fonts with (main/CMakeLists.txt,
     # bootloader_components/wdt_pc/CMakeLists.txt, test/run.sh and test/golden.sh; the bootloader compiles the Pro's
     # wdt_pc.c, Talk the Pro's voice files, and the update the Pro's fw_update.c with its test_fw_update.c, on the host
