@@ -2567,8 +2567,9 @@ class _TerminalPageState extends State<TerminalPage>
   }
 
   /// [keys] false: what goes is a `message`, which the computer types itself. A chat that only watches
-  /// ([AppNotifier.chatWatches]) then waits up to the same 6s for its stream ([TerminalSession.acceptsMessages]) and
-  /// takes nothing, so whoever works at the computer keeps its keys and its size (#6210).
+  /// ([AppNotifier.chatWatches]) then watches its terminal again where its stream is gone, waits up to the same 6s for it
+  /// ([TerminalSession.acceptsMessages]) and takes nothing, so whoever works at the computer keeps its keys and its size
+  /// (#6210).
   Future<TerminalSession?> _sessionForInput({
     String why = 'voice',
     bool keys = true,
@@ -2583,7 +2584,9 @@ class _TerminalPageState extends State<TerminalPage>
     // Another account's agent this account may only watch: nothing to take, nothing to wait for.
     if (_shared && _sharedViewOnly(current())) return null;
     if (watches) {
-      appLog.info(why, 'terminal not watched at send — waiting for it');
+      // A stream the computer closed is opened again as a watcher, as an arrival opens it; one on its way is left.
+      appLog.info(why, 'terminal not watched at send — watching it again');
+      await widget.notifier.watchChat(widget.machineId, widget.agentId);
     } else {
       appLog.info(why, 'terminal not ours at send — taking it back');
       await _takeControl();
