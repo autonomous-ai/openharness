@@ -1,7 +1,8 @@
 import { readdirSync, lstatSync, statSync, openSync, fstatSync, readSync, closeSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { REMOVALS_FILE } from './signOut.js'
+import { REMOVALS_FILE, shortRemoval } from './signOut.js'
 import { writeZip, type ZipEntry } from './zipWriter.js'
+import { blankHome } from './blankHome.js'
 import { accountHome } from './accountHome.js'
 
 /**
@@ -14,6 +15,7 @@ import { accountHome } from './accountHome.js'
  *   harness-device/app-YYYYMMDD.log      the Harness menu-bar app's own log
  *   harness.log (tail)                   the daemon's console — the last few MB, which is where today is
  *   sign-in-removals.log                 the last 20 sign-in removals, kept apart from harness.log (signOut.ts)
+ *                                        in both, a removal says each process by its program, whichever version wrote it
  *   status.txt                           what the status commands printed, as the caller ran them
  *   README.txt                           when, which versions, what was included
  *
@@ -74,16 +76,28 @@ function blankEmails(text: string): string {
 
 /** Steps 2 and 3 of the bundle's blanking, after `redact`: email addresses, then the home folder. */
 export function blankPersonal(text: string, home: string): string {
-  const emailsBlanked = blankEmails(text)
-  const folder = home.replace(/[\\/]+$/, '')
-  // A root holds every path: it names no one, and blanking it would hide where each file is.
-  if (!folder || /^[A-Za-z]:$/.test(folder)) return emailsBlanked
-  // A log written as JSON doubles each `\` of a Windows home.
-  const spellings = [...new Set([folder.replaceAll('\\', '\\\\'), folder])]
-  const literal = spellings.map((spelling) => spelling.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
-  // The home as a whole folder, as `home_rule` in the menu-bar app's `log.rs`: `/Users/al` leaves `/Users/alice` alone.
-  // It ends where a character no folder name holds follows, or the text ends, after any dots that end a sentence.
-  return emailsBlanked.replace(new RegExp(`(?:${literal})(?=\\.*(?:[^A-Za-z0-9_.-]|$))`, 'g'), '~')
+  return blankHome(blankEmails(text), home)
+}
+
+/** harness.log's own time, which starts each of its lines but the rest of one that had a line break. */
+const TIME = String.raw`\d{4}-\d\d-\d\d [\d:.]{12}`
+/** The lines before the first with a time. */
+const UNTIMED_FIRST = new RegExp(String.raw`^(?!${TIME} )[^]*?(?:\n(?=${TIME} )|$)`)
+/** A sign-in removal or the line of the log's own trim (log.ts): its time, the rest of it, and the lines after it without a time. */
+const REMOVAL_OR_TRIM = new RegExp(String.raw`(?<=(?:^|\n)(${TIME}))( \[(?:auth\] sign-in (?:not )?removed|log\] trimmed) [^\n]*)([^]*?)(?=\n${TIME} |$)`, 'g')
+
+/**
+ * [text] with each sign-in removal as it is written now (`shortRemoval`). Before 0.7.98 its line held whole command lines,
+ * and one with a line break went on over the lines after it, which have no time. So these are left out after every
+ * removal: its first line can look like one of now, and the few that are another's go too. So are the first lines without
+ * a time after a cut, the export's ([cut]) or the log's own trim, since what they belong to is gone with it. An empty one
+ * stays: it says nothing. Every other line is copied as it is, and not looked at one by one: that took a quarter longer
+ * for the whole export of 5 MB.
+ */
+function shortRemovals(text: string, cut: boolean): string {
+  const whole = cut ? text.replace(UNTIMED_FIRST, (lines) => lines.replace(/[^\n]+\n?/g, '')) : text
+  return whole.replace(REMOVAL_OR_TRIM, (_, time: string, said: string, after: string) =>
+    shortRemoval(time + said).slice(time.length) + after.replace(/\n[^\n]+/g, ''))
 }
 
 function ymd(d: Date): string {
@@ -205,15 +219,16 @@ export function buildLogBundle(opts: LogBundleOptions): { zip: Buffer; included:
   }
 
   try {
-    const { data, mtime } = readLog(join(opts.dataDir, 'harness.log'), opts.harnessLogTailBytes ?? 5 * 1024 * 1024)
-    entries.push({ name: 'harness.log', data: Buffer.from(blank(data.toString('utf8'))), mtime })
+    const { data, mtime, cut } = readLog(join(opts.dataDir, 'harness.log'), opts.harnessLogTailBytes ?? 5 * 1024 * 1024)
+    entries.push({ name: 'harness.log', data: Buffer.from(blank(shortRemovals(data.toString('utf8'), cut))), mtime })
     included.push(`harness.log (last ${Math.round(data.length / 1024)} KB)`)
   } catch { /* no daemon log */ }
 
   // Kept apart because harness.log's trim can take its line (anh Dee's Mac, 2026-11-12): small and whole.
   try {
     const { data, mtime } = readLog(join(opts.dataDir, REMOVALS_FILE))
-    entries.push({ name: REMOVALS_FILE, data: Buffer.from(blank(data.toString('utf8'))), mtime })
+    // An earlier version kept the last 20 lines, whose first can be the rest of a removal.
+    entries.push({ name: REMOVALS_FILE, data: Buffer.from(blank(shortRemovals(data.toString('utf8'), true))), mtime })
     included.push(REMOVALS_FILE)
   } catch { /* no removal yet */ }
 

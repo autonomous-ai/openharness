@@ -250,7 +250,12 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     since: '2.1.339',
     sources: [],
     outcome: { read: 'draft', captures: ['permission-2.1.358-160x50', 'permission-2.1.358-100x30', 'permission-2.1.358-80x24',
-      'permission-2.1.358-40x24', 'question-2.1.358-160x50', 'question-2.1.358-80x24', 'question-2.1.358-40x24']
+      'permission-2.1.358-40x24', 'question-2.1.358-160x50', 'question-2.1.358-80x24', 'question-2.1.358-40x24',
+      // With a notice on the row over the box (#6218).
+      'permission-effort-2.1.358-80x24', 'permission-effort-2.1.358-50x24', 'permission-effort-2.1.358-40x24', 'permission-effort-2.1.358-30x24',
+      'question-effort-2.1.358-80x24', 'question-effort-2.1.358-40x24', 'permission-ultracode-2.1.358-80x24', 'permission-ultracode-2.1.358-40x24',
+      'permission-notice-2.1.358-80x24', 'permission-notice-2.1.358-40x24', 'permission-tall-2.1.358-80x24',
+      'permission-notebook-2.1.358-80x24', 'permission-edit-2.1.358-80x13', 'permission-mcp-2.1.358-80x24', 'question-tabs-2.1.358-80x24']
       .map((name) => capture(`${ENG}/draft-${name}.txt`, '2.1.358')) },
   },
   // The iTerm2-or-tmux choice (`needs_it2_setup`), first a warning on the `it2` CLI.

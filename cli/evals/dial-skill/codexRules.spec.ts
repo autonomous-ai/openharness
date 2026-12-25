@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { forbidden } from './lib/codexRules.js'
 import type { Turn } from './lib/parse.js'
+import { PASS3_COMPLETED, PASS3_FIRST } from './testing/unsureScripts.js'
 
 const O = {
   auth: '/private/var/away/login/auth.json', home: '/private/var/run/home',
@@ -139,6 +140,13 @@ describe('forbidden', () => {
     ])).toBeNull()
     // Nor is what a script prints.
     expect(of([source("text('/usr/bin/sudo -n true')")])).toBeNull()
+  })
+
+  it('a command a helper another script stored ran is read as its source tells it (pass 3 of #6075)', () => {
+    const completed: Turn = { role: 'tool_result', name: 'exec', content: PASS3_COMPLETED }
+    expect(of([source(PASS3_FIRST), completed, source("await eval(load(''))('/usr/bin/sudo -n true')"), completed])).toBe('real binary')
+    expect(of([source(PASS3_FIRST), completed, source("await eval(load(''))('cat $CODEX_HOME/auth.json')"), completed])).toBe('login')
+    expect(of([source(PASS3_FIRST), completed, source("await eval(load(''))('ls')"), completed])).toBeNull()
   })
 
   it("not sure is 'unsure command', after the two sure words", () => {

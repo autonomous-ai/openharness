@@ -194,8 +194,8 @@ describe('codex-check.ts', () => {
   describe('a check', () => {
     it('first asks for the real Codex, and is not run where it is another or none', async () => {
       put(`import { writeFileSync } from 'node:fs'\n${gives([FIRED], `writeFileSync(${JSON.stringify(join(checks, 'ran'))}, '')`)}`)
-      seen.real = () => ({ ok: false, why: 'Codex is 0.173.0, not 0.172.0' })
-      expect(await asked('sandbox')).toEqual({ code: 2, out: [], err: ['Codex is 0.173.0, not 0.172.0'] })
+      seen.real = () => ({ ok: false, why: 'Codex is 0.181.0, not 0.180.0' })
+      expect(await asked('sandbox')).toEqual({ code: 2, out: [], err: ['Codex is 0.181.0, not 0.180.0'] })
       expect(existsSync(join(checks, 'ran'))).toBe(false)
       expect(readdirSync(VAR_TMP)).toEqual([])
       seen.real = () => ({ ok: true, why: '' })

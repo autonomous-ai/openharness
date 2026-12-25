@@ -1,5 +1,5 @@
 import { REMOVALS_FILE } from './signOut.js'
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -30,7 +30,7 @@ vi.mock('node:fs', async (importOriginal) => {
     },
   }
 })
-afterEach(() => { race.afterList = () => {}; race.afterCheck = () => {}; race.ids = {} })
+afterEach(() => { race.afterList = () => {}; race.afterCheck = () => {}; race.ids = {}; vi.unstubAllEnvs() })
 
 describe('zipWriter', () => {
   it('round-trips deflated and stored entries', () => {
@@ -55,10 +55,10 @@ describe('buildLogBundle', () => {
     const root = mkdtempSync(join(tmpdir(), 'bundle-'))
     const logs = join(root, 'logs'), data = join(root, 'data')
     mkdirSync(logs); mkdirSync(data)
-    writeFileSync(join(data, REMOVALS_FILE), '2026-11-12 04:58:09.000 [auth] sign-in removed · reason=logout · pid=2 (x token=abcdefgh12345)\n')
+    writeFileSync(join(data, REMOVALS_FILE), '2026-11-12 04:58:09.000 [auth] sign-in removed · reason=token=abcdefgh12345 · pid=2 (x)\n')
     const { zip, included } = buildLogBundle({ logsDir: logs, dataDir: data, now: new Date(2026, 10, 12), version: '0.6.50', home: '/Users/nobody', redact: redactSecretsInText })
     const files = readZip(zip)
-    expect(files.get(REMOVALS_FILE)?.toString()).toBe('2026-11-12 04:58:09.000 [auth] sign-in removed · reason=logout · pid=2 (x token=<redacted>\n')
+    expect(files.get(REMOVALS_FILE)?.toString()).toBe('2026-11-12 04:58:09.000 [auth] sign-in removed · reason=token=<redacted> · pid=2 (x)\n')
     expect(included).toContain(REMOVALS_FILE)
   })
 
@@ -72,16 +72,16 @@ describe('buildLogBundle', () => {
     writeFileSync(join(logs, 'app-20260908.log'), 'too old\n')
     writeFileSync(join(logs, 'cli-20260915.log'), 'Bearer abcdefghijklmnop\n')
     writeFileSync(join(logs, 'unrelated.txt'), 'no\n')
-    writeFileSync(join(data, 'harness.log'), 'x'.repeat(100) + '\nTHE END\n')
+    writeFileSync(join(data, 'harness.log'), 'x'.repeat(100) + '\n2026-09-15 10:29:00.000 THE END\n')
     const { zip, included } = buildLogBundle({
       logsDir: logs, dataDir: data, now, version: '0.2.21', home: '/Users/nobody', redact: redactSecretsInText,
-      harnessLogTailBytes: 8, notes: ['app: 1.1.22'],
+      harnessLogTailBytes: 32, notes: ['app: 1.1.22'],
     })
     const files = readZip(zip)
     expect([...files.keys()]).toEqual(['README.txt', 'logs/app-20260910.log', 'logs/cli-20260915.log', 'logs/dial-20260915.log', 'harness.log'])
     expect(files.get('logs/dial-20260915.log')?.toString()).toBe('I (1) touch: press\nsession_token: <redacted>\n')
     expect(files.get('logs/cli-20260915.log')?.toString()).toBe('Bearer <redacted>\n')
-    expect(files.get('harness.log')?.toString()).toBe('THE END\n')
+    expect(files.get('harness.log')?.toString()).toBe('2026-09-15 10:29:00.000 THE END\n')
     expect(files.get('README.txt')?.toString()).toContain('app: 1.1.22')
     expect(included).toContain('dial-20260915.log')
     expect(bundleFileName(now)).toBe('harness-logs-20260915-1030.zip')
@@ -146,14 +146,14 @@ describe('buildLogBundle', () => {
     const root = mkdtempSync(join(tmpdir(), 'bundle-'))
     const logs = join(root, 'logs'), data = join(root, 'data')
     mkdirSync(join(logs, 'usb-AA'), { recursive: true }); mkdirSync(data)
-    writeFileSync(join(data, 'harness.log'), 'Bearer abcdefghijklmnop\nthe daemon\n')
+    writeFileSync(join(data, 'harness.log'), 'Bearer abcdefghijklmnop\n2026-09-15 10:29:00.000 the daemon\n')
     writeFileSync(join(logs, 'usb-AA', 'dial-20260915.log'), 'in /Users/somebody/project\nthe dial\n')
     const { zip } = buildLogBundle({
       logsDir: logs, dataDir: data, now: new Date(2026, 8, 15, 10, 30), version: '0', home: '/Users/somebody', redact: redactSecretsInText,
-      harnessLogTailBytes: 'the daemon\n'.length + 8, deviceLogCapBytes: 'the dial\n'.length + 'mebody/project\n'.length,
+      harnessLogTailBytes: '2026-09-15 10:29:00.000 the daemon\n'.length + 8, deviceLogCapBytes: 'the dial\n'.length + 'mebody/project\n'.length,
     })
     const files = readZip(zip)
-    expect(files.get('harness.log')?.toString()).toBe('the daemon\n')
+    expect(files.get('harness.log')?.toString()).toBe('2026-09-15 10:29:00.000 the daemon\n')
     expect(files.get('logs/usb-AA/dial-20260915.log')?.toString()).toBe('the dial\n')
   })
 
@@ -199,7 +199,7 @@ describe('buildLogBundle', () => {
     const root = mkdtempSync(join(tmpdir(), 'bundle-'))
     const logs = join(root, 'logs'), data = join(root, 'data'), app = join(root, 'app')
     mkdirSync(join(logs, 'usb-AA'), { recursive: true }); mkdirSync(data); mkdirSync(app)
-    const line = 'Bearer abcdefghijklmnop for person@example.com in /Users/somebody/project/src\n'
+    const line = '2026-09-15 10:29:00.000 Bearer abcdefghijklmnop for person@example.com in /Users/somebody/project/src\n'
     for (const path of [join(logs, 'cli-20260915.log'), join(logs, 'usb-AA', 'dial-20260915.log'), join(data, 'harness.log'), join(data, REMOVALS_FILE), join(app, 'app-20260915.log')]) writeFileSync(path, line)
     const { zip } = buildLogBundle({
       logsDir: logs, dataDir: data, deviceAppLogsDir: app, status: line, now: new Date(2026, 8, 15, 10, 30), version: '0',
@@ -208,7 +208,7 @@ describe('buildLogBundle', () => {
     const files = readZip(zip)
     const names = ['logs/cli-20260915.log', 'logs/usb-AA/dial-20260915.log', 'harness.log', REMOVALS_FILE, 'logs/harness-device/app-20260915.log', 'status.txt']
     expect(Object.fromEntries(names.map((name) => [name, files.get(name)?.toString()])))
-      .toEqual(Object.fromEntries(names.map((name) => [name, 'Bearer <redacted> for <email> in ~/project/src\n'])))
+      .toEqual(Object.fromEntries(names.map((name) => [name, '2026-09-15 10:29:00.000 Bearer <redacted> for <email> in ~/project/src\n'])))
   })
 
   it('the home is blanked as a whole folder', () => {
@@ -360,5 +360,119 @@ describe('buildLogBundle', () => {
       'The dial\'s firmware version is in harness.log: the `fw` on the `cable: dial … on fw …` line of each dial greeting.',
       'dial-*.log: the dial\'s own console',
     ].join('\n'))
+  })
+})
+
+// Before 0.7.98 a sign-out line held whole command lines: an export says each process by its program, as new lines do.
+describe('the sign-out lines of earlier versions', () => {
+  const AT = '2026-11-20 04:58:09.000'
+  const HEAD = `${AT} [auth] sign-in removed · reason=logout · asked=terminal`
+  const OLD = `${HEAD} · pid=4 (node cli.js logout) · parent=3 (tool --fig plum pear) · above=2 (-zsh)`
+  const SHORT = `${HEAD} · pid=4 (node cli.js) · parent=3 (tool) · above=2 (-zsh)`
+  const NEXT = '2026-11-20 04:58:10.000 [backend] connected\n'
+
+  /** What an export says of [name] in the data folder when it holds [text]; the file itself stays as it is. */
+  const exported = (text: string, { name = 'harness.log', tail, home = '/Users/nobody' }: { name?: string; tail?: number; home?: string } = {}): string => {
+    const root = mkdtempSync(join(tmpdir(), 'bundle-'))
+    writeFileSync(join(root, name), text)
+    const { zip } = buildLogBundle({ logsDir: join(root, 'none'), dataDir: root, version: '0', home, redact: redactSecretsInText, harnessLogTailBytes: tail })
+    expect(readFileSync(join(root, name), 'utf8')).toBe(text)
+    return readZip(zip).get(name)!.toString()
+  }
+
+  it.each([
+    [OLD, SHORT],
+    [`${HEAD} · pid=4 (node cli.js reset) · parent=unknown`, `${HEAD} · pid=4 (node cli.js) · parent=unknown`],
+    [`${HEAD} · pid=4 (node cli.js logout) · parent=3 (unknown)`, `${HEAD} · pid=4 (node cli.js) · parent=3 (unknown)`],
+    [`${HEAD} · pid=4 (node cli.js logout) · parent=3 (FIG=plum tool) · above=2 (tool a:plum) · above=1 (tmux: server)`,
+      `${HEAD} · pid=4 (node cli.js) · parent=3 (unknown) · above=2 (tool) · above=1 (tmux: server)`],
+    [`${AT} [auth] sign-in not removed (SIGN_IN_NOT_DELETED (EACCES)) · reason=logout · asked=sign-out button · pid=4 (node cli.js logout --fig) · parent=3 (tool --fig plum)`,
+      `${AT} [auth] sign-in not removed (SIGN_IN_NOT_DELETED (EACCES)) · reason=logout · asked=sign-out button · pid=4 (node cli.js) · parent=3 (tool)`],
+    [`${HEAD} · pid=4 (node cli.js logout) · parent=3 (tool --fig-token=plumpear) · above=2 (-zsh)`, `${HEAD} · pid=4 (node cli.js) · parent=3 (tool) · above=2 (-zsh)`],
+    // Cut at 2 KB, in a command and in the words between two.
+    [`${HEAD} · pid=4 (node cli.js logout) · parent=3 (tool --fig ${'plum '.repeat(400)}…`, `${HEAD} · pid=4 (node cli.js) · parent=3 (tool`],
+    [`${HEAD} · pid=4 (node cli.js logout) · parent=3 (tool --fig plum) · abo…`, `${HEAD} · pid=4 (node cli.js) · parent=3 (tool`],
+  ])('says each process by its program, in both files (%#)', (old, short) => {
+    for (const name of ['harness.log', REMOVALS_FILE]) {
+      expect(exported(`${old}\n`, { name })).toBe(`${short}\n`)
+      expect(exported(old, { name })).toBe(short)
+      expect(exported(`${short}\n`, { name })).toBe(`${short}\n`)
+    }
+  })
+
+  it('copies every other line as it is', () => {
+    const before = [
+      '    at a line with no time', '', `${AT} [backend] said "${OLD}"`, `${AT}  ${OLD}`, ` ${OLD}`, `[auth] sign-in removed · pid=4 (tool --fig plum)`,
+      `${AT} [auth] signed in · pid=4 (tool --fig plum)`, `${AT} [auth] sign-in asked · pid=4 (tool --fig plum)`, '    at one more', '\r', `${AT} [daemon] ready\r`, '',
+    ].join('\n')
+    const after = `${NEXT}    at a line with no time\n\n\r\n${AT} the end\n    at its last line`
+    expect(exported(before + after)).toBe(before + after)
+    expect(exported(`${before}${OLD}\n${after}`)).toBe(`${before}${SHORT}\n${after}`)
+    expect(exported(`${before}${SHORT}\n${after}`)).toBe(`${before}${SHORT}\n${after}`)
+  })
+
+  it('leaves out the other lines of a command line that had several, up to the next line with a time', () => {
+    const several = `${HEAD} · pid=4 (node cli.js logout) · parent=3 (tool --fig\nplum\n\n  pear [auth] sign-in \r\n${OLD.slice(24)}\npear) · above=2 (-zsh)`
+    const first = `${HEAD} · pid=4 (node cli.js) · parent=3 (tool`
+    for (const name of ['harness.log', REMOVALS_FILE]) {
+      expect(exported(`${several}\n${OLD}\n${several}\n${NEXT}    at a line with no time\n`, { name })).toBe(`${first}\n\n${SHORT}\n${first}\n\n${NEXT}    at a line with no time\n`)
+      expect(exported(several, { name })).toBe(`${first}\n`)
+    }
+    // The kept file holds the last 20 lines, whose first can be the rest of one.
+    expect(exported(`plum\npear) · above=2 (-zsh)\n${OLD}\n`, { name: REMOVALS_FILE })).toBe(`${SHORT}\n`)
+  })
+
+  it.each([
+    ['pid=4 (node cli.js\nplum) · parent=3 (-zsh)', 'pid=4 (node cli.js'],
+    ['pid=4 (tool\nplum pear) · parent=3 (-zsh)', 'pid=4 (tool'],
+    ['pid=4 (node cli.js) · parent=3 (tool\nplum) · above=2 (-zsh)', 'pid=4 (node cli.js) · parent=3 (tool'],
+    ['pid=4 (node cli.js) · parent=3 (-zsh)\nplum', 'pid=4 (node cli.js) · parent=3 (-zsh)'],
+  ])('leaves out the lines after a sign-out line that is short already (%#)', (old, short) => {
+    for (const head of [HEAD, HEAD.replace('sign-in removed', 'sign-in not removed (SIGN_IN_NOT_DELETED (EACCES))')]) {
+      for (const name of ['harness.log', REMOVALS_FILE]) {
+        expect(exported(`${head} · ${old}\n${NEXT}    at a line with no time\n`, { name })).toBe(`${head} · ${short}\n${NEXT}    at a line with no time\n`)
+      }
+    }
+  })
+
+  it('leaves them out where the first line of theirs is cut off', () => {
+    const rest = 'plum\npear) · above=2 (-zsh)\n', end = `${NEXT}    at a line with no time\n`
+    const text = `${NEXT}${HEAD} · pid=4 (node cli.js logout) · parent=3 (tool --fig\n${rest}${end}`
+    // By the export: every cut from the sign-out line's second character to the line after it.
+    const line = Buffer.byteLength(text) - Buffer.byteLength(NEXT)
+    for (let tail = Buffer.byteLength(end); tail < line; tail++) expect(exported(text, { tail }), String(tail)).toBe(end)
+    expect(exported(text, { tail: line })).toBe(`${HEAD} · pid=4 (node cli.js) · parent=3 (tool\n${end}`)
+    // By the log's own trim (log.ts), whose line then stands first.
+    const trimmed = `${AT} [log] trimmed — dropped the oldest 5 MB (cap 10 MB)\n`
+    expect(exported(`${trimmed}${rest}${end}`)).toBe(`${trimmed}${end}`)
+  })
+
+  it('blanks a home folder with a space in its name before a command is cut to its program', () => {
+    const home = 'C:\\Users\\Some One'
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    expect(exported(`${HEAD} · pid=4 (${home}\\AppData\\Local\\programs\\nodejs\\node.exe cli.js logout)\n`, { home }))
+      .toBe(`${HEAD} · pid=4 (~\\AppData\\Local\\programs\\nodejs\\node.exe cli.js)\n`)
+    // As 0.7.98 wrote it, the home written out.
+    expect(exported(`${HEAD} · pid=4 (${home}\\x\\node.exe) · parent=3 ("${home}\\x\\tool.exe" run)\n`, { home })).toBe(`${HEAD} · pid=4 (~\\x\\node.exe) · parent=3 ("~\\x\\tool.exe" run)\n`)
+  })
+
+  it('copies a new line as before: blanked, and nothing else', () => {
+    vi.stubEnv('HOME', '/Users/somebody')
+    vi.stubEnv('USERPROFILE', '/Users/somebody')
+    const line = `${HEAD} · pid=4 (node /srv/me@h.invalid/cli.js) · parent=3 (tool /Users/somebody) · above=2 (/Users/somebody/bin/tool)\n`
+    const blanked = `${HEAD} · pid=4 (node /srv/<email>/cli.js) · parent=3 (tool ~) · above=2 (~/bin/tool)\n`
+    for (const name of ['harness.log', REMOVALS_FILE]) expect(exported(line, { name, home: '/Users/somebody' })).toBe(blanked)
+  })
+
+  it('answers for a long text', () => {
+    const words = ' [auth] sign-in removed '.repeat(200_000)
+    for (const text of [words, `${HEAD} · pid=4 (tool ${words})`, `${OLD}\n${'plum\n'.repeat(1_000_000)}`]) {
+      const root = mkdtempSync(join(tmpdir(), 'bundle-'))
+      writeFileSync(join(root, 'harness.log'), text)
+      const started = performance.now()
+      buildLogBundle({ logsDir: join(root, 'none'), dataDir: root, version: '0', home: '/Users/nobody', redact: (t) => t })
+      expect(performance.now() - started).toBeLessThan(2_000)
+    }
   })
 })

@@ -123,10 +123,12 @@ describe('OpenclawLive', () => {
     const tail = live(path, 'agent:main:tool')
     await tail.stream.start()
     status(db, 'agent:main:tool', 'timeout')
-    await vi.waitFor(() => expect(ended(tail.events)).toEqual([{ type: 'turn_ended', payload: {} }]))
+    await vi.waitFor(() => expect(ended(tail.events)).toEqual([{ type: 'turn_ended', payload: { error: true } }]))
     tail.stream.stop()
     expect(tail.events).toContainEqual(expect.objectContaining({ type: 'tool_end', payload: expect.objectContaining({ output: 'Tool timed out', isError: true }) }))
     expect(tail.deps.onFailed).toHaveBeenCalledWith('The OpenClaw run timed out.')
+    // Its card goes before its end, as every other engine's does.
+    expect(vi.mocked(tail.deps.onFailed).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(tail.deps.onEvents).mock.invocationCallOrder.at(-1)!)
   })
 
   it('a slow run the pane reads idle stays open while the status says `running` and its rows arrive', async () => {

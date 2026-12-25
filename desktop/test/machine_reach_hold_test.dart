@@ -517,6 +517,72 @@ void main() {
       );
     }
 
+    // #6196: the daemon holds the select a moment instead of refusing it. The tile goes by the
+    // hold above while it waits, and is back at the ask that finds the computer back, not after
+    // the 30 s park a refusal brings.
+    for (final back in [2, 4, 8, 10]) {
+      test(
+        'held: back in $back s, its tile says what the hold above says and is back by the next ask',
+        () {
+          fakeAsync((async) {
+            final run = _Blink(async, Duration.zero, holds: true);
+            run.drop(back: Duration(seconds: back));
+            Duration? awayFrom, backAt;
+            var changes = 0;
+            MachineReach? said;
+            for (var t = 0; t < 240 && backAt == null; t++) {
+              async.elapse(const Duration(milliseconds: 50));
+              final now = run.away;
+              if (now != said) changes++;
+              said = now;
+              if (now != null) awayFrom ??= run.since;
+              if (run.connected && run.since > Duration(seconds: back)) {
+                backAt = run.since;
+              }
+            }
+            expect(backAt, isNotNull);
+            // The select is asked again 1 s after it reaches the daemon, then every 2 s.
+            expect(backAt!, lessThan(Duration(seconds: back + 3)));
+            if (back < 5) {
+              expect(awayFrom, isNull);
+            } else {
+              expect(awayFrom, isNotNull);
+              expect(
+                awayFrom!,
+                greaterThanOrEqualTo(const Duration(seconds: 5)),
+              );
+              expect(awayFrom, lessThanOrEqualTo(const Duration(seconds: 6)));
+              // Said once, gone once: no flip while the select is held.
+              async.elapse(const Duration(seconds: 1));
+              expect(run.away, isNull);
+              expect(changes, 2);
+            }
+            run.dispose();
+          });
+        },
+      );
+    }
+
+    test('held and not back in 13 s: refused, and parked as before', () {
+      fakeAsync((async) {
+        final run = _Blink(async, Duration.zero, holds: true);
+        run.drop(back: const Duration(seconds: 20));
+        async.elapse(const Duration(seconds: 6));
+        // From the hold's end on it reads offline, and goes back to no wrong word while the select
+        // is held or after it is refused.
+        for (var t = 0; t < 52; t++) {
+          expect(
+            run.away,
+            MachineReach.computerOffline,
+            reason: 'at ${run.since}',
+          );
+          async.elapse(const Duration(milliseconds: 250));
+        }
+        expect(run.connected, isFalse);
+        run.dispose();
+      });
+    });
+
     test('gone: its tile names it 5 to 6 s after the drop', () {
       fakeAsync((async) {
         final run = _Blink(async, Duration.zero);
@@ -591,7 +657,7 @@ const _latency = Duration(milliseconds: 50);
 /// Signed in, `m` connected through the real [WsConn] over sockets the test opens: its daemon
 /// refuses the select as `MACHINE_OFFLINE` while it is down, and the list says so.
 class _Blink {
-  _Blink(this.async, Duration offset) {
+  _Blink(this.async, Duration offset, {this.holds = false}) {
     api.listed = [_machine(online: true)];
     app = _App(api, _Discovery(), (_) => conn)
       ..status = AppStatus.authenticated
@@ -607,7 +673,10 @@ class _Blink {
       transportKind: WsTransportKind.localPlaintext,
       localWsUri: Uri.parse('ws://127.0.0.1:1/api/local-ws'),
       allowLocalTcpFixture: true,
-      openSocket: (uri, protocols) => _socket = _Socket(accepted: _up),
+      openSocket: (uri, protocols) => _socket = _Socket(
+        accepted: _up,
+        holdsUntil: holds ? () => _up : null,
+      ),
     );
     app.machines = [_machine(online: true)];
     machine = app.machineStates['m'] = MachineState(_machine(online: true))
@@ -627,6 +696,9 @@ class _Blink {
   }
 
   final FakeAsync async;
+
+  /// Its daemon holds a select of a computer it had a session with a moment ago, as #6196 has it.
+  final bool holds;
   late final _Api api = _Api(() => async.elapsed);
   late final _App app;
   late final WsConn conn;
@@ -676,9 +748,14 @@ class _Blink {
 /// A socket to this computer's daemon. Its relay refuses the select as `MACHINE_OFFLINE`, or, when
 /// [accepted], selects the machine, stays up and answers every request.
 class _Socket implements WebSocketChannel {
-  _Socket({required this.accepted});
+  _Socket({required this.accepted, this.holdsUntil});
 
   final bool accepted;
+
+  /// Set where the daemon holds a select its relay refused (#6196): it asks the relay again 1 s
+  /// after the select, then every 2 s, and answers at the first ask that finds the computer back
+  /// (`true`); none past 13 s, and the last refusal is told as before.
+  final bool Function()? holdsUntil;
   final _down = StreamController<dynamic>();
   late final _sink = _Sink(this);
   int? _closeCode;
@@ -700,6 +777,7 @@ class _Socket implements WebSocketChannel {
     final payload = frame['payload'] as Map<String, dynamic>? ?? const {};
     if (type == 'machine_select') {
       Timer(_latency, () {
+        if (!accepted && holdsUntil != null) return _hold(payload, 0);
         if (!accepted) return _drop(1011, 'MACHINE_OFFLINE');
         _send({
           'type': 'connected',
@@ -717,6 +795,21 @@ class _Socket implements WebSocketChannel {
         'payload': {..._answer(type), 'requestId': requestId},
       }),
     );
+  }
+
+  static const _asksMs = [1000, 3000, 5000, 7000, 9000, 11000];
+
+  void _hold(Map<String, dynamic> payload, int ask) {
+    if (ask == _asksMs.length) return _drop(1011, 'MACHINE_OFFLINE');
+    final wait = _asksMs[ask] - (ask == 0 ? 0 : _asksMs[ask - 1]);
+    Timer(Duration(milliseconds: wait), () {
+      if (_down.isClosed) return;
+      if (!holdsUntil!()) return _hold(payload, ask + 1);
+      _send({
+        'type': 'connected',
+        'payload': {'machineId': payload['machineId']},
+      });
+    });
   }
 
   static Map<String, dynamic> _answer(String type) => switch (type) {

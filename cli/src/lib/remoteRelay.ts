@@ -33,6 +33,7 @@ import {
   TERMINAL_P2P_UP_TYPES,
   readTurn,
   type TerminalP2pData,
+  type TerminalP2pInitiatorDeps,
   type TerminalP2pPolicy,
 } from './terminalP2p.js'
 import { RemoteViewerProxy } from './remoteViewerProxy.js'
@@ -73,6 +74,29 @@ const REFUSED_BACKOFF_MAX_MS = 30_000
 // A list that shows it online after one that had it offline lifts this at once.
 const OFFLINE_BACKOFF_FIRST_MS = 30_000
 const OFFLINE_BACKOFF_MAX_MS = 5 * 60_000
+// A machine with a session in the last minute that is refused as offline was most likely away only a moment: a backend
+// deploy, its own update, a blink of its network (#6196: back in 3 s, its terminals 27 s later). Its select waits while the
+// backend is asked again after about 1 s and then every 2 s, the backend's 30 s not followed meanwhile, so a machine back
+// is selected under 3 s from its return and the window never closes. Each step is spread by up to a fifth either way: the
+// account's computers do not all ask at the same moment after a deploy. No ask starts past BLINK_HOLD_MAX_MS, before the
+// Desktop's own 15 s wait for a select ends (ws_conn.dart firstConnectWindow); an ask the server does not answer runs its
+// CONNECT_TIMEOUT_MS as any dial does, so a hold can end up to that much later. A machine really off costs the
+// backend these six asks once; after them it is held as above, and the next hold needs a session first.
+const RECENT_SESSION_MS = 60_000
+const BLINK_STEPS_MS: readonly number[] = [1_000, 2_000, 2_000, 2_000, 2_000, 2_000]
+const BLINK_SPREAD = 0.2
+export const BLINK_HOLD_MAX_MS = 13_000
+
+/** The backend itself going or not up yet, as in a deploy, rather than its word on the machine: its socket refused or
+ *  reset, closed before the session with a transport code (a 4xxx is the backend's own refusal), a 5xx before the
+ *  upgrade, or no answer in time. A held select asks again after it, as after MACHINE_OFFLINE. */
+function serverGoing(error: unknown): boolean {
+  // Any other Error is the socket's own (refused, reset): a new kind thrown on the dial path must be weighed here, or it
+  // is asked again as the server going.
+  if (!(error instanceof RelayConnectError)) return error instanceof Error
+  if (error.message === 'relay closed before session ready') return error.closeCode === undefined || error.closeCode < 4000
+  return error.message === 'relay connect timed out' || /^relay refused: HTTP 5\d\d$/.test(error.message)
+}
 // A retry-after longer than this is read as this: a wrong answer must not shut a machine out for long.
 const RETRY_AFTER_MAX_MS = 5 * 60_000
 // A machine the account's machine list shows offline is not dialled at all: its selects are answered MACHINE_OFFLINE
@@ -136,7 +160,7 @@ const P2P_TURN_FIRST_MEMORY_MS = 12 * 60 * 60 * 1000
 // A connection that reached 'direct' only via a Cloudflare TURN relay pair still costs per GB — worth
 // trying, periodically, for a truly direct pair instead. Unlike p2pRetry* above this NEVER touches the
 // live connection until a replacement has already proven itself: see scheduleUpgradeAttempt() and
-// promoteToDirect(). Capped at 3 tries and never reset (no success to reset it FOR — reaching direct
+// promoteShadow(). Capped at 3 tries and never reset (no success to reset it FOR — reaching direct
 // ends the attempts for good, and 3 relay results in a row is treated as "this path is what it is").
 const P2P_UPGRADE_MAX_ATTEMPTS = 3
 const P2P_UPGRADE_RETRY_DELAY_MS = 60_000
@@ -148,6 +172,28 @@ const P2P_UPGRADE_ATTEMPT_TIMEOUT_MS = 15_000
 // already-live channel — 5s is generous for that, not for a cold negotiation.
 const P2P_UPGRADE_DRAIN_TIMEOUT_MS = 5_000
 const P2P_PROMOTE_ACK_TIMEOUT_MS = 5_000
+// A TURN credential ends (#6191). The policy is asked for again on the socket before every retry, and once
+// before the credential of a live link through TURN ends, to move that link onto the new one.
+// How long a retry waits for the backend's answer before it goes on with the policy it has.
+const P2P_POLICY_WAIT_MS = 3_000
+// A renewal is due a margin before the end: a fifth of the life the credential was handed with, within these.
+// The backend replaces its credential with a quarter of the life left, so by then its answer is a new one.
+const P2P_RENEW_MARGIN_MIN_MS = 60_000
+const P2P_RENEW_MARGIN_MAX_MS = 10 * 60_000
+// Everyone's credential is the same one and ends at the same moment: each link's ask falls at random in the
+// first half of its margin, so the backend and the TURN service are not asked by every computer at once.
+const P2P_RENEW_SPREAD = 0.5
+// The answer was the same credential still, or the move failed: again after this.
+const P2P_RENEW_RETRY_MS = 60_000
+// A renewal ends an agent browser's stream on that link (it cannot be drained; its view opens it again), so it
+// waits while a hand is on one: input this recently, looked at again this often, and no later than this before
+// the end, which is what a move takes at its slowest (negotiate 25 s, drain 5 s, ack 5 s) and some room.
+const P2P_RENEW_HAND_MS = 30_000
+const P2P_RENEW_HAND_RECHECK_MS = 5_000
+const P2P_RENEW_LAST_MS = 45_000
+// One credential asked for twice ends at the same moment but for how long each answer took: an answer is a newer
+// credential when it ends later than the link's by more than this.
+const P2P_RENEW_NEWER_MS = 5_000
 // Agent browser opens in flight on one machine: four viewers a browser, with room. The machine answers every one.
 const BROWSER_OPENS_MAX = 32
 
@@ -253,7 +299,19 @@ interface Entry {
    *  scheduleP2pRetry(). A rolling window, not a lifetime counter: old attempts age out on their own. */
   p2pRetryTimestamps: number[]
   p2pRetryTimer: ReturnType<typeof setTimeout> | null
-  /** TURN-to-direct upgrade trials — see scheduleUpgradeAttempt()/attemptUpgrade()/promoteToDirect().
+  /** The ask for the policy that is on its way (`askPolicy`): one at a time, settled by the answer, a refusal or
+   *  P2P_POLICY_WAIT_MS. */
+  policyAsk: { done: () => void; settled: Promise<void> } | null
+  /** The backend does not know the ask (an older one): not asked again on this socket. */
+  policyRefused: boolean
+  /** The renewal due before the live link's TURN credential ends (`scheduleRenewal`). */
+  renewTimer: ReturnType<typeof setTimeout> | null
+  /** When the relay socket last brought anything, a pong included: a quiet link is moved onto the relay only if
+   *  the relay was heard since the link was asked (`quietLink`). */
+  relayHeardAt: number
+  /** When an agent browser on the peer link last got a key or the mouse (`renew`). */
+  browserInputAt: number
+  /** TURN-to-direct upgrade trials — see scheduleUpgradeAttempt()/attemptUpgrade()/promoteShadow().
    *  Entirely separate bookkeeping from p2pMigrating/p2pRetry*: this never touches entry.p2p (the live,
    *  working connection) until a replacement has already proven itself direct AND drained. */
   upgradeAttempts: number
@@ -267,7 +325,7 @@ interface Entry {
    *  outstanding — the two never overlap, so one field is enough. */
   upgradeWaitResolve: (() => void) | null
   /** Set only when a promote_ack never arrived: the old connection was intentionally left open rather
-   *  than guessed closed (see promoteToDirect()) — cleaned up wherever the entry itself is torn down. */
+   *  than guessed closed (see promoteShadow()) — cleaned up wherever the entry itself is torn down. */
   upgradeOrphan: TerminalP2pInitiator | null
   /** True once this entry has either cut over to a true direct pair, or spent all 3 attempts without
    *  one — either way, stop trying. Never reset (unlike p2pRetryTimestamps' rolling window): there is
@@ -277,7 +335,7 @@ interface Entry {
   /**
    * Agent browser streams open through this entry, each with the P2P channel it opened on (null: the relay). Never in
    * `streams`: a terminal survives a move between wires through its resync and keyframe, and VNC has neither, so
-   * promoteOpenStreams(), demoteP2p() and promoteToDirect() never resync or move these. A stream whose channel goes
+   * promoteOpenStreams(), demoteP2p() and promoteShadow() never resync or move these. A stream whose channel goes
    * ends with reason `route`, and its panel opens a new one on whatever route there is then.
    */
   browserStreams: Map<string, TerminalP2pInitiator | null>
@@ -307,13 +365,27 @@ function p2pPolicy(value: unknown): TerminalP2pPolicy | null {
     ? Math.max(0, Math.min(5_000, raw.openWaitMs))
     : 1_500
   const turn = readTurn(raw.turn)
+  // How long the credential has left, as the backend says it (a length: its clock is not ours). At most the
+  // backend's own longest life; a backend that says nothing leaves the credential used as it always was.
+  const left = (raw.turn as { expiresInMs?: unknown } | undefined)?.expiresInMs
+  const handedAt = Date.now()
   return {
     enabled: true,
     protocolVersion: TERMINAL_P2P_PROTOCOL_VERSION,
     stunUrls,
     openWaitMs,
     ...(turn ? { turn } : {}),
+    ...(turn && typeof left === 'number' && Number.isFinite(left) && left >= 0
+      ? { turnLife: { handedAt, endsAt: handedAt + Math.min(left, 172_800_000) } } : {}),
   }
+}
+
+/** The policy to gather with now: a credential known to have ended is left out, so the negotiation gathers
+ *  direct candidates only, which is quick, instead of waiting on an allocation the TURN service refuses. */
+function usablePolicy(policy: TerminalP2pPolicy): TerminalP2pPolicy {
+  if (!policy.turn || !policy.turnLife || Date.now() < policy.turnLife.endsAt) return policy
+  const { turn: _ended, turnLife: _life, ...rest } = policy
+  return rest
 }
 
 /** A frame's pairwise seal number: the machine seals every JSON frame to this session in one sequence, whichever wire
@@ -354,6 +426,12 @@ export interface RemoteRelayPoolOptions {
   denials?: Map<string, number[]>
   /** Shared record of the machines being backed off after a failed dial (REFUSED_BACKOFF_MAX_MS). */
   refusals?: Map<string, Refusal>
+  /** Shared record of the machines seen a moment ago (BLINK_STEPS_MS). The pool given one is a background pool, whose
+   *  selects are not held: only the window's waits, so a machine really off is asked the hold's six times, not more. */
+  blinks?: Blinks
+  /** The hold's steps and its spread: a test's own. */
+  blinkStepsMs?: readonly number[]
+  random?: () => number
   /** The clock the backoff reads; a test's own. */
   now?: () => number
   /** Shared record of the machines the account's machine list last showed offline (LISTED_RECHECK_MS). */
@@ -373,6 +451,10 @@ export interface ListedOffline { ids: Map<string, number>; at: number; asked: nu
 /** A machine whose last dials failed `count` times in a row: selects of it before `until` get `error` back.
  *  `askedUntil`: the end of the backend's own retry-after, which even an explicit redial waits out. */
 interface Refusal { until: number; error: unknown; count: number; askedUntil: number }
+
+/** #6196: when each machine's session was last up, and the selects held for one away a moment (BLINK_STEPS_MS), each woken
+ *  at once when the machine is known back. One record for the window's pool and its background pools. */
+interface Blinks { seenAt: Map<string, number>; wakers: Map<string, Set<() => void>> }
 
 /** An explicit redial: the app saw its session die, or a person asked again. */
 const isRedial = (selectFrame: Frame): boolean =>
@@ -397,6 +479,11 @@ export class RemoteRelayPool {
   private readonly expectsTrust: ((machineId: string, pub: string) => boolean) | null
   private readonly denials: Map<string, number[]>
   private readonly refusals: Map<string, Refusal>
+  private readonly blinks: Blinks
+  private readonly holds: boolean
+  private readonly blinkStepsMs: readonly number[]
+  private readonly random: () => number
+  private closed = false
   private readonly now: () => number
   private readonly listedOffline: ListedOffline
   private readonly recheckList: ((maxAgeMs: number) => Promise<void>) | null
@@ -424,6 +511,10 @@ export class RemoteRelayPool {
     this.expectsTrust = opts.expectsTrust ?? null
     this.denials = opts.denials ?? new Map()
     this.refusals = opts.refusals ?? new Map()
+    this.blinks = opts.blinks ?? { seenAt: new Map(), wakers: new Map() }
+    this.holds = !opts.blinks
+    this.blinkStepsMs = opts.blinkStepsMs ?? BLINK_STEPS_MS
+    this.random = opts.random ?? (() => Math.random())
     this.now = opts.now ?? Date.now
     this.listedOffline = opts.listedOffline ?? { ids: new Map(), at: 0, asked: 0 }
     this.recheckList = opts.recheckList ?? null
@@ -443,6 +534,48 @@ export class RemoteRelayPool {
     }
     this.listedOffline.ids = next
     this.listedOffline.at = offline ? this.now() : 0
+    if (offline) for (const machineId of [...this.blinks.wakers.keys()]) if (!next.has(machineId)) this.wakeHolds(machineId)
+  }
+
+  /** A session with `machineId` is up, or was until now: it counts as seen a moment ago (RECENT_SESSION_MS). */
+  private seen(machineId: string): void {
+    this.blinks.seenAt.set(machineId, this.now())
+  }
+
+  /** Whether `machineId` had a session up in the last minute: a refusal of it is held for (BLINK_STEPS_MS). */
+  private recent(machineId: string): boolean {
+    const at = this.blinks.seenAt.get(machineId)
+    const now = this.now()
+    return at !== undefined && at <= now && now - at < RECENT_SESSION_MS
+  }
+
+  /** Whether `machineId` is refused, for another reason than offline, for a while yet: a held select then waits it out as
+   *  `connect` does. Only the backend's offline word is asked past while the machine was seen a moment ago. */
+  private refusedOtherwise(machineId: string, selectFrame: Frame): boolean {
+    const refused = this.refusals.get(machineId)
+    if (!refused || (refused.error instanceof RelayConnectError && refused.error.message === 'MACHINE_OFFLINE')) return false
+    return this.now() < (isRedial(selectFrame) ? refused.askedUntil : refused.until)
+  }
+
+  /** `machineId` is known back: every select held for it asks at once. */
+  private wakeHolds(machineId: string): void {
+    for (const wake of [...this.blinks.wakers.get(machineId) ?? []]) wake()
+  }
+
+  /** `ms`, or less if `machineId` is known back meanwhile. */
+  private waitOrWoken(machineId: string, ms: number): Promise<void> {
+    return new Promise((done) => {
+      const wakers = this.blinks.wakers.get(machineId) ?? new Set<() => void>()
+      this.blinks.wakers.set(machineId, wakers)
+      const finish = (): void => {
+        clearTimeout(timer)
+        wakers.delete(finish)
+        if (wakers.size === 0 && this.blinks.wakers.get(machineId) === wakers) this.blinks.wakers.delete(machineId)
+        done()
+      }
+      const timer = setTimeout(finish, ms)
+      wakers.add(finish)
+    })
   }
 
   /** Whether the machine list says `machineId` is offline, recently enough to answer its select without a dial. */
@@ -519,7 +652,7 @@ export class RemoteRelayPool {
     const shelf = this.idleIsolated.get(machineId) ?? []
     const pool = shelf.pop() ?? new RemoteRelayPool(this.auth, this.backendWsBase, this.selfIdentity, this.peers,
       { p2p: false, lingerMs: ISOLATED_LINGER_MS, dialCooldownMs: ISOLATED_DIAL_COOLDOWN_MS, dialFailures: this.lastDialFailure,
-        ...(this.expectsTrust ? { expectsTrust: this.expectsTrust } : {}), denials: this.denials, refusals: this.refusals, now: this.now,
+        ...(this.expectsTrust ? { expectsTrust: this.expectsTrust } : {}), denials: this.denials, refusals: this.refusals, blinks: this.blinks, now: this.now,
         listedOffline: this.listedOffline, ...(this.recheckList ? { recheckList: this.recheckList } : {}), replyCounts: this.replyCounts })
     const session = await pool.acquire(machineId, autonomousEnv, selectFrame, {
       ...sink,
@@ -566,6 +699,8 @@ export class RemoteRelayPool {
     if (entry.lingerTimer) clearTimeout(entry.lingerTimer)
     if (entry.p2pRetryTimer) clearTimeout(entry.p2pRetryTimer)
     if (entry.upgradeTimer) clearTimeout(entry.upgradeTimer)
+    if (entry.renewTimer) clearTimeout(entry.renewTimer)
+    entry.policyAsk?.done()
     void entry.upgradeShadow?.stop('invalidated', false)
     void entry.upgradeOrphan?.stop('invalidated', false)
     // The caller is invalidating so it can immediately acquire() a fresh entry on the SAME local
@@ -582,6 +717,8 @@ export class RemoteRelayPool {
   /** Every session this pool holds, ended, for a gateway that is going (its core went away, or it is
    *  stopping): the windows on them are told by whoever holds their sockets, the core's local socket. */
   close(): void {
+    this.closed = true
+    if (this.holds) for (const machineId of [...this.blinks.wakers.keys()]) this.wakeHolds(machineId)
     for (const machineId of [...this.entries.keys()]) this.invalidate(machineId)
     for (const machineId of [...this.idleIsolated.keys()]) this.invalidateIsolated(machineId)
   }
@@ -600,7 +737,8 @@ export class RemoteRelayPool {
     const client: AttachedClient = { sink, onClosed }
     // Before the lookups below, so a select that waited for the list joins a dial begun meanwhile. Not even a redial is
     // dialled while held: the backend, whose list this is, would refuse it.
-    if (!this.entries.has(machineId) && !this.pending.has(machineId) && this.heldByList(machineId)) await this.askList(machineId, isRedial(selectFrame))
+    const holding = this.holds && this.recent(machineId) && !this.refusedOtherwise(machineId, selectFrame)
+    if (!holding && !this.entries.has(machineId) && !this.pending.has(machineId) && this.heldByList(machineId)) await this.askList(machineId, isRedial(selectFrame))
     const existing = this.entries.get(machineId)
     if (existing) {
       if (existing.lingerTimer) { clearTimeout(existing.lingerTimer); existing.lingerTimer = null }
@@ -609,7 +747,7 @@ export class RemoteRelayPool {
       sink.sendFrame({ type: 'connected', payload: { machineId, e2ee: false } })
       return this.sessionFor(machineId, existing, client)
     }
-    const dial = this.pending.get(machineId) ?? this.connect(machineId, autonomousEnv, selectFrame)
+    const dial = this.pending.get(machineId) ?? (holding ? this.hold(machineId, autonomousEnv, selectFrame) : this.connect(machineId, autonomousEnv, selectFrame))
     this.waiting.set(dial, (this.waiting.get(dial) ?? 0) + 1)
     const entry = await dial
     entry.attached.add(client)
@@ -637,26 +775,77 @@ export class RemoteRelayPool {
     if (failed && this.dialCooldownMs > 0 && Date.now() - failed.at < this.dialCooldownMs) {
       return Promise.reject(failed.error)
     }
-    const attempt = (forceRefresh: boolean): Promise<Entry> => this.dial(machineId, autonomousEnv, selectFrame, forceRefresh)
-    // A stale access token is the single most likely reason the very first select fails (4401 on the
-    // upgrade) — one retry with a freshly-refreshed token is cheap next to surfacing that as a hard
-    // error to the user. Any other failure (env mismatch, not-your-machine, timeout) is not helped by
-    // a token refresh, so it is not retried.
-    const promise = attempt(false).catch((err) => {
-      if (err instanceof RelayConnectError && err.closeCode === 4401) return attempt(true)
-      throw err
-    })
+    const promise = this.dialOnce(machineId, autonomousEnv, selectFrame)
     if (this.dialCooldownMs > 0) {
       promise.then(
         () => { this.lastDialFailure.delete(machineId) },
         (error) => { this.lastDialFailure.set(machineId, { at: Date.now(), error }) },
       )
     }
-    promise.then(() => { this.refusals.delete(machineId) }, (error) => { this.backOff(machineId, error) })
+    promise.then(() => this.answered(machineId), (error) => { this.backOff(machineId, error) })
     this.pending.set(machineId, promise)
     // `.finally()` re-throws on rejection, producing a SECOND promise distinct from the one returned
     // below (which callers already await/catch) — left un-caught, every failed dial (e.g. NO_PEER_LINK
     // on an unlinked machine) becomes an unhandledRejection, one per attempt.
+    void promise
+      .finally(() => { if (this.pending.get(machineId) === promise) this.pending.delete(machineId) })
+      .catch(() => {})
+    return promise
+  }
+
+  /** One dial of `machineId`. A stale access token is the single most likely reason the very first select fails (4401 on
+   *  the upgrade): one retry with a freshly-refreshed token is cheap next to surfacing that as a hard error to the user.
+   *  Any other failure (env mismatch, not-your-machine, timeout) is not helped by a token refresh, so it is not retried. */
+  private dialOnce(machineId: string, autonomousEnv: string, selectFrame: Frame): Promise<Entry> {
+    const attempt = (forceRefresh: boolean): Promise<Entry> => this.dial(machineId, autonomousEnv, selectFrame, forceRefresh)
+    return attempt(false).catch((err) => {
+      if (err instanceof RelayConnectError && err.closeCode === 4401) return attempt(true)
+      throw err
+    })
+  }
+
+  /** A session with `machineId` came up: its refusal goes, and a select held for it in any pool asks at once. */
+  private answered(machineId: string): void {
+    this.refusals.delete(machineId)
+    this.seen(machineId)
+    this.wakeHolds(machineId)
+  }
+
+  /** The select of a machine seen a moment ago (BLINK_STEPS_MS): refused as offline, it is asked again while the select
+   *  waits; refused for any other reason, or still offline past the last step, it is answered as `connect` answers. */
+  private hold(machineId: string, autonomousEnv: string, selectFrame: Frame): Promise<Entry> {
+    const startedAt = Date.now()
+    // Whether every ask so far was answered offline by the backend: only then is the machine taken for really off.
+    let everyOffline = true
+    const promise = (async (): Promise<Entry> => {
+      for (let step = 0; ; step++) {
+        try {
+          const entry = await this.dialOnce(machineId, autonomousEnv, selectFrame)
+          if (step > 0) console.log(`[relay] machine=${sid(machineId)} back after ${Date.now() - startedAt}ms, ${step + 1} asks`)
+          this.answered(machineId)
+          return entry
+        } catch (error) {
+          const offline = error instanceof RelayConnectError && error.message === 'MACHINE_OFFLINE'
+          if (!offline) everyOffline = false
+          const base = this.blinkStepsMs[step]
+          const wait = base === undefined ? null : Math.round(base * (1 + BLINK_SPREAD * (2 * this.random() - 1)))
+          if ((!offline && !serverGoing(error)) || wait === null || this.closed || Date.now() - startedAt + wait > BLINK_HOLD_MAX_MS) {
+            // The next hold needs a session first: a machine the backend called offline at every ask is asked these few
+            // times once. The server itself going (a deploy) or any other answer says nothing of the machine: it stays
+            // seen, and that runs out by itself (RECENT_SESSION_MS).
+            if (everyOffline) this.blinks.seenAt.delete(machineId)
+            if (offline && step > 0) console.log(`[relay] machine=${sid(machineId)} still offline after ${step + 1} asks`)
+            this.backOff(machineId, error)
+            throw error
+          }
+          if (step === 0) console.log(`[relay] machine=${sid(machineId)} offline a moment after its session: asking again`)
+          await this.waitOrWoken(machineId, wait)
+          // A pool closed meanwhile (close() wakes its holds) dials no more: its select is refused as it last was.
+          if (this.closed) throw error
+        }
+      }
+    })()
+    this.pending.set(machineId, promise)
     void promise
       .finally(() => { if (this.pending.get(machineId) === promise) this.pending.delete(machineId) })
       .catch(() => {})
@@ -733,6 +922,11 @@ export class RemoteRelayPool {
       lateNoted: new Set(),
       p2pRetryTimestamps: [],
       p2pRetryTimer: null,
+      policyAsk: null,
+      policyRefused: false,
+      renewTimer: null,
+      relayHeardAt: 0,
+      browserInputAt: 0,
       upgradeAttempts: 0,
       upgradeTimer: null,
       upgradeShadow: null,
@@ -764,7 +958,9 @@ export class RemoteRelayPool {
       ws.once('open', () => {
         try { ws.send(JSON.stringify(selectFrame)) } catch { /* the close handler below rejects */ }
       })
+      ws.on('pong', () => { entry.relayHeardAt = Date.now() })
       ws.on('message', (raw, isBinary) => {
+        entry.relayHeardAt = Date.now()
         if (!crypto.ready) {
           if (isBinary) return
           let frame: Frame
@@ -783,7 +979,7 @@ export class RemoteRelayPool {
             if (frame.type === 'connected' && payload?.machineId === undefined) return
             if (frame.type === 'connected' && payload?.machineId === machineId) {
               selected = true
-              entry.p2pPolicy = p2pPolicy(payload.p2p)
+              this.takePolicy(entry, payload.p2p)
               // Names only, never the credential: whether the backend handed us a TURN credential
               // is invisible everywhere else (not in LOG_FRAMES, which covers backendSocket, never
               // this relay client; not in the badge; not in p2p_result).
@@ -906,6 +1102,8 @@ export class RemoteRelayPool {
           try { ws.close(4404, 'peer revoked trust') } catch { ws.terminate() }
           return
         }
+        // The backend's own answer to this pool's ask for the policy: in the clear, as `connected` is.
+        if (this.policyAnswered(machineId, entry, frame)) return
         // The relay cannot inject response bytes/headers into a local browser in plaintext, nor open or close an
         // agent browser's stream: those are sealed to this session alone.
         if (typeof frame.type === 'string' && (VIEWER_UP_TYPES.has(frame.type) || AGENT_BROWSER_UP_TYPES.has(frame.type) || AGENT_BROWSER_DOWN_TYPES.has(frame.type))
@@ -983,12 +1181,15 @@ export class RemoteRelayPool {
     }
     // Handshake done — from here on, a close is the entry's real end-of-life, not a handshake failure.
     ws.on('close', (code, reasonBuf) => {
+      if (crypto.ready) this.seen(machineId)
       entry.viewers?.close()
       entry.heartbeat?.stop()
       if (entry.lingerTimer) clearTimeout(entry.lingerTimer)
       entry.lingerTimer = null
       if (entry.p2pRetryTimer) clearTimeout(entry.p2pRetryTimer)
       if (entry.upgradeTimer) clearTimeout(entry.upgradeTimer)
+      if (entry.renewTimer) clearTimeout(entry.renewTimer)
+      entry.policyAsk?.done()
       void entry.upgradeShadow?.stop('relay_closed', false)
       void entry.upgradeOrphan?.stop('relay_closed', false)
       void entry.p2p?.stop('relay_closed', false)
@@ -1058,11 +1259,14 @@ export class RemoteRelayPool {
           ? payload.streamId
           : null
         if (useP2p && entry.p2p?.send(JSON.stringify(wrapped))) {
+          // The window's own heartbeat has no answer to wait for.
+          if (frame.type !== 'terminal_alive' && frame.type !== 'terminal_ack') entry.p2p.asked()
           if (closingStreamId) {
             entry.p2pStreams.delete(closingStreamId)
             entry.streams.delete(closingStreamId)
             entry.p2pMigrating.delete(closingStreamId)
             this.forgetFloor(entry, closingStreamId)
+            this.watchLink(entry)
           }
           return
         }
@@ -1091,7 +1295,7 @@ export class RemoteRelayPool {
         if (waited) {
           console.log(`[p2p] backpressure · machine=${sid(machineId)} drained=${p2pSent ? 'yes' : 'no'} after=${Date.now() - startedAt}ms`)
         }
-        if (p2pSent) return
+        if (p2pSent) { entry.p2p?.asked(); return }
         const p2pFailed = wantsP2p
         try { entry.ws.send(sealed, { binary: true }) } catch { /* closed — onClosed will fire */ }
         if (p2pFailed) this.demoteP2p(machineId, entry, 'send_failed')
@@ -1110,6 +1314,8 @@ export class RemoteRelayPool {
           if (!entry.sink) {
             if (entry.p2pRetryTimer) clearTimeout(entry.p2pRetryTimer)
             if (entry.upgradeTimer) clearTimeout(entry.upgradeTimer)
+            if (entry.renewTimer) clearTimeout(entry.renewTimer)
+            entry.policyAsk?.done()
             void entry.upgradeShadow?.stop('idle', false)
             void entry.upgradeOrphan?.stop('idle', false)
             void entry.p2p?.stop('idle', false)
@@ -1124,14 +1330,14 @@ export class RemoteRelayPool {
   }
 
   private startP2p(machineId: string, entry: Entry): void {
-    const policy = entry.p2pPolicy
+    const policy = entry.p2pPolicy && usablePolicy(entry.p2pPolicy)
     // The p2p-off guard lives HERE, not only at the dial-time call: scheduleP2pRetry() re-enters
     // through this same method, and a background pool must stay relay-only through every retry too.
     if (!policy || entry.p2p || !this.p2pEnabled) return
     let wasDirect = false
     const turnFirst = !!policy.turn && Date.now() - (this.turnOnly.get(machineId) ?? -Infinity) < P2P_TURN_FIRST_MEMORY_MS
     if (turnFirst) console.log(`[p2p] turn first · machine=${sid(machineId)} — only TURN reached it last time`)
-    const p2p = new TerminalP2pInitiator({
+    const p2p: TerminalP2pInitiator = new TerminalP2pInitiator({
       policy,
       relayOnly: turnFirst,
       sendSignal: (type, payload) => {
@@ -1158,7 +1364,10 @@ export class RemoteRelayPool {
           console.log(`[p2p] connected · machine=${sid(machineId)} via=${relayed ? 'turn' : 'direct'} setup=${Math.round(setupMs)}ms`)
           this.reportP2pResult(entry, 'direct', setupMs, relayed ? 'relayed' : undefined)
           this.promoteOpenStreams(machineId, entry)
+          this.watchLink(entry)
           if (relayed && !entry.upgradeDone) this.scheduleUpgradeAttempt(machineId, entry)
+          // A link through TURN lives only as long as its credential.
+          this.scheduleRenewal(machineId, entry)
         } else if (state === 'failed' && !wasDirect) {
           console.log(`[p2p] gave up · machine=${sid(machineId)} reason=${reason ?? 'unknown'} after=${Math.round(setupMs)}ms`
             + ` · ${p2p.negotiationFacts} — terminals stay on the ws relay`)
@@ -1172,10 +1381,150 @@ export class RemoteRelayPool {
           this.scheduleP2pRetry(machineId, entry)
         }
       },
-      onUnavailable: (reason) => this.demoteP2p(machineId, entry, reason),
+      // Only the live link's failure is a fall: one moved off and kept (upgradeOrphan) fails at its credential's end.
+      onUnavailable: (reason) => { if (entry.p2p === p2p) this.demoteP2p(machineId, entry, reason) },
+      ...this.probeDeps(machineId, entry, () => p2p),
     })
     entry.p2p = p2p
     p2p.start()
+  }
+
+  /** What a link asked whether it is there needs from the pool (linkProbe.ts): the relay is asked at the same
+   *  moment, with a ping the backend answers, so a verdict can tell a quiet link from a network that is gone. */
+  private probeDeps(machineId: string, entry: Entry, link: () => TerminalP2pInitiator): Pick<TerminalP2pInitiatorDeps, 'onProbe' | 'onQuiet'> {
+    return {
+      onProbe: () => { try { entry.ws.ping() } catch { /* relay close handles cleanup */ } },
+      onQuiet: (probedAt) => this.quietLink(machineId, entry, link(), probedAt),
+    }
+  }
+
+  /** The live link brought nothing back for its probe. Its terminals go back onto the relay at once, by the
+   *  demotion every other failure takes, and the retry asks for a policy first. Only when the relay itself was
+   *  heard since the probe went out: with both silent it is the network, the app says so as it always has, and
+   *  moving terminals onto a relay that is not there mends nothing. */
+  private quietLink(machineId: string, entry: Entry, p2p: TerminalP2pInitiator, probedAt: number): void {
+    if (entry.p2p !== p2p) return
+    if (entry.relayHeardAt < probedAt) {
+      console.log(`[p2p] quiet link, quiet relay · machine=${sid(machineId)} — the network: nothing moved`)
+      return
+    }
+    this.demoteP2p(machineId, entry, 'quiet_link')
+  }
+
+  /** The live link is asked when silent only while a terminal is open on it: a link with none costs no timer
+   *  and no byte. Called wherever `p2pStreams` or the link itself changes. */
+  private watchLink(entry: Entry): void {
+    entry.p2p?.watch(entry.p2pStreams.size > 0)
+  }
+
+  /** The backend's policy, from `connected` or from the answer to `askPolicy`. One that is no policy turns the
+   *  peer link off, as it does at the select. */
+  private takePolicy(entry: Entry, raw: unknown): void {
+    entry.p2pPolicy = p2pPolicy(raw)
+  }
+
+  /**
+   * Asks the backend for the policy of this moment, on the socket this entry has: the TURN credential in
+   * `connected` ends, and until #6191 a new one came only with a new socket. Settled by the answer, by a refusal
+   * or after P2P_POLICY_WAIT_MS, never rejected: the caller goes on with the policy the entry then holds. An older
+   * backend refuses the type at once (P2P_TYPE_REJECTED) and is not asked again on this socket.
+   */
+  private askPolicy(entry: Entry): Promise<void> {
+    if (entry.policyRefused) return Promise.resolve()
+    if (entry.policyAsk) return entry.policyAsk.settled
+    let done!: () => void
+    const settled = new Promise<void>((resolve) => {
+      const timer = setTimeout(() => done(), P2P_POLICY_WAIT_MS)
+      timer.unref?.()
+      done = () => {
+        clearTimeout(timer)
+        if (entry.policyAsk?.done === done) entry.policyAsk = null
+        resolve()
+      }
+    })
+    entry.policyAsk = { done, settled }
+    try { entry.ws.send(JSON.stringify({ type: 'p2p_policy' })) } catch { done() }
+    return settled
+  }
+
+  /** The backend's answer to `askPolicy`, or its refusal. True when the frame was this pool's to take. */
+  private policyAnswered(machineId: string, entry: Entry, frame: Frame): boolean {
+    if (frame.type === 'p2p_policy') {
+      const payload = framePayload(frame)
+      if (payload.machineId !== machineId) return true
+      this.takePolicy(entry, payload.p2p)
+      entry.policyAsk?.done()
+      return true
+    }
+    // It names no frame, so one meant for another settles the ask too: accepted, the policy in hand is kept either way.
+    if (frame.type !== 'p2p_transport_error' || !entry.policyAsk) return false
+    if (framePayload(frame).code === 'P2P_TYPE_REJECTED') {
+      entry.policyRefused = true
+      console.log(`[p2p] policy ask refused · machine=${sid(machineId)} — an older backend: the policy of the select is kept`)
+    }
+    entry.policyAsk.done()
+    return true
+  }
+
+  /**
+   * Arms the renewal of the live link's TURN credential: a margin before its end (see the constants), and each
+   * link at its own random moment in the first half of that margin. Nothing for a direct link, which uses no
+   * credential, nor for one whose backend did not say how long it has. `retry`: the last try got nowhere.
+   */
+  private scheduleRenewal(machineId: string, entry: Entry, retry = false): void {
+    if (entry.renewTimer) { clearTimeout(entry.renewTimer); entry.renewTimer = null }
+    const link = entry.p2p
+    const life = link?.turnLife
+    if (!link || !life || link.transport !== 'relay') return
+    const now = Date.now()
+    if (now >= life.endsAt) return
+    const margin = Math.min(P2P_RENEW_MARGIN_MAX_MS, Math.max(P2P_RENEW_MARGIN_MIN_MS, (life.endsAt - life.handedAt) / 5))
+    const delay = retry
+      ? P2P_RENEW_RETRY_MS
+      : Math.max(0, life.endsAt - margin + this.random() * P2P_RENEW_SPREAD * margin - now)
+    this.armRenewal(machineId, entry, delay)
+  }
+
+  private armRenewal(machineId: string, entry: Entry, delay: number): void {
+    entry.renewTimer = setTimeout(() => {
+      entry.renewTimer = null
+      if (this.entries.get(machineId) === entry) void this.renew(machineId, entry)
+    }, delay)
+    entry.renewTimer.unref?.()
+  }
+
+  /**
+   * Moves the live link onto a credential that has not ended, before its own does: asks for the policy (once),
+   * and if the answer is a newer credential negotiates a second link with it beside the live one and cuts over
+   * by the TURN-to-direct upgrade's own steps (`attemptUpgrade`, `promoteShadow`), so nothing is lost and a
+   * failure anywhere leaves the live link as it was. Past the end nothing is tried: the link is then quiet,
+   * `quietLink` puts its terminals on the relay and the retry asks first.
+   */
+  private async renew(machineId: string, entry: Entry): Promise<void> {
+    const link = entry.p2p
+    const life = link?.turnLife
+    if (!link || !life || !link.isReady || link.transport !== 'relay') return
+    const now = Date.now()
+    if (now >= life.endsAt) return
+    // One move at a time: a TURN-to-direct trial in flight ends within seconds, and a direct link needs no renewal.
+    const handOnBrowser = now - entry.browserInputAt < P2P_RENEW_HAND_MS && [...entry.browserStreams.values()].includes(link)
+    if (entry.upgradeShadow || (handOnBrowser && now < life.endsAt - P2P_RENEW_LAST_MS)) {
+      this.armRenewal(machineId, entry, P2P_RENEW_HAND_RECHECK_MS)
+      return
+    }
+    const newer = (): boolean => (entry.p2pPolicy?.turnLife?.endsAt ?? 0) > life.endsAt + P2P_RENEW_NEWER_MS
+    if (!newer()) {
+      await this.askPolicy(entry)
+      if (this.entries.get(machineId) !== entry || entry.p2p !== link) return
+    }
+    const left = Math.round((life.endsAt - Date.now()) / 1000)
+    if (!newer()) {
+      console.log(`[p2p-renew] no newer credential yet · machine=${sid(machineId)} — this one ends in ${left}s, asking again in ${P2P_RENEW_RETRY_MS / 1000}s`)
+      this.scheduleRenewal(machineId, entry, true)
+      return
+    }
+    console.log(`[p2p-renew] moving the link · machine=${sid(machineId)} — its credential ends in ${left}s`)
+    this.attemptUpgrade(machineId, entry, 'renew')
   }
 
   private handleP2pData(entry: Entry, data: TerminalP2pData): void {
@@ -1195,7 +1544,7 @@ export class RemoteRelayPool {
       // stream's bytes are now genuinely arriving over p2p — safe to re-arm the ordinary
       // demote-on-mismatch rule for it (see the guard in the ws binary handler above).
       if (entry.p2pMigrating.delete(clear.streamId)) entry.p2pConfirmedAt.set(clear.streamId, Date.now())
-      // Drain-barrier confirmation for a TURN-to-direct upgrade in flight (promoteToDirect() phase 1):
+      // Drain-barrier confirmation for a TURN-to-direct upgrade in flight (promoteShadow() phase 1):
       // this keyframe is the OLD (still-primary) connection's answer to the resync it sent to itself
       // over p2p, proving everything before that point has been accounted for.
       if (entry.upgradeDraining.delete(clear.streamId) && entry.upgradeDraining.size === 0) {
@@ -1249,7 +1598,8 @@ export class RemoteRelayPool {
     }
     // A stream still bound to a channel that is gone was closed with it: what the page sends for it goes nowhere.
     if (channel !== entry.p2p) return
-    if (await channel.sendWithBackpressureRetry(Buffer.from(sealed))) return
+    entry.browserInputAt = Date.now()
+    if (await channel.sendWithBackpressureRetry(Buffer.from(sealed))) { channel.asked(); return }
     if (entry.p2p === channel) this.demoteP2p(machineId, entry, 'send_failed')
   }
 
@@ -1312,7 +1662,7 @@ export class RemoteRelayPool {
     if (transport === 'p2p' && streamId && entry.p2pMigrating.delete(streamId)) entry.p2pConfirmedAt.set(streamId, Date.now())
     if (frame.type === 'terminal_ready' && requestId && streamId) {
       entry.streams.add(streamId) // the full "open, any transport" registry promoteOpenStreams() walks
-      if (entry.p2pPendingOpens.delete(requestId) && transport === 'p2p') entry.p2pStreams.add(streamId)
+      if (entry.p2pPendingOpens.delete(requestId) && transport === 'p2p') { entry.p2pStreams.add(streamId); this.watchLink(entry) }
       // Tell the local app (Desktop) which transport this stream just came up on — derived from
       // entry.p2pStreams' own post-update membership (the routing source of truth just above), not a
       // naive echo of `transport`, so a stale/duplicate terminal_ready can never report a mode that
@@ -1325,6 +1675,7 @@ export class RemoteRelayPool {
       entry.streams.delete(streamId)
       entry.p2pMigrating.delete(streamId)
       this.forgetFloor(entry, streamId)
+      this.watchLink(entry)
     }
     // A non-terminal_ready frame for a stream still marked p2p but physically delivered over relay: a
     // quieter, single-stream demotion than demoteP2p() (which also tears down the whole p2p connection)
@@ -1335,6 +1686,7 @@ export class RemoteRelayPool {
       && this.lateOnRelay(entry, streamId, { json: typeof frame.type === 'string' ? frame.type : '', sealed })) return
     if (transport === 'relay' && streamId && !entry.p2pMigrating.has(streamId) && entry.p2pStreams.delete(streamId)) {
       this.forgetFloor(entry, streamId)
+      this.watchLink(entry)
       entry.sink?.sendFrame({ type: 'terminal_link_mode', payload: { streamId, mode: 'relay' } })
     }
   }
@@ -1393,6 +1745,7 @@ export class RemoteRelayPool {
     // The primary just died (or is dying) — an upgrade trial in flight for it no longer means anything,
     // and scheduleP2pRetry() below is about to take over recovery via the normal path anyway.
     if (entry.upgradeTimer) { clearTimeout(entry.upgradeTimer); entry.upgradeTimer = null }
+    if (entry.renewTimer) { clearTimeout(entry.renewTimer); entry.renewTimer = null }
     if (entry.upgradeShadow) { void entry.upgradeShadow.stop('primary_demoted', true); entry.upgradeShadow = null }
     entry.upgradeDraining.clear()
     entry.upgradeWaitResolve = null
@@ -1457,7 +1810,14 @@ export class RemoteRelayPool {
         return
       }
       entry.p2p = null
-      this.startP2p(machineId, entry)
+      // With the policy of this moment: the credential the select brought may have ended since (#6191).
+      void this.askPolicy(entry).then(() => {
+        if (this.entries.get(machineId) !== entry) {
+          console.log(`[p2p] retry orphaned · machine=${sid(machineId)} — entry was torn down/replaced meanwhile`)
+          return
+        }
+        if (!entry.p2p) this.startP2p(machineId, entry)
+      })
     }, delay)
     entry.p2pRetryTimer.unref?.()
   }
@@ -1494,6 +1854,7 @@ export class RemoteRelayPool {
     const wrapped = entry.crypto.wrapOutgoing({ type: 'terminal_resync', payload: { streamId } })
     if (!entry.p2p.send(JSON.stringify(wrapped))) { entry.p2pMigrating.delete(streamId); return }
     entry.p2pStreams.add(streamId)
+    this.watchLink(entry)
     // p2pMigrating is deliberately NOT cleared yet — that happens only once a p2p-delivered frame for
     // this stream actually arrives (handleP2pData / noteTerminalResponse), which is the real proof the
     // responder committed its own flip. Until then the demote-on-mismatch rule stays suppressed for it.
@@ -1518,11 +1879,19 @@ export class RemoteRelayPool {
   /** One trial: negotiate a brand-new (shadow) p2p connection from scratch, entirely independent of the
    *  live primary, and see whether IT lands on a direct pair. The primary keeps serving traffic exactly
    *  as before for the whole trial — nothing here is wired into entry.p2pStreams/sessionFor() routing
-   *  until promoteToDirect() has already proven success, so nothing here can disrupt it. */
-  private attemptUpgrade(machineId: string, entry: Entry): void {
-    if (entry.upgradeDone || !entry.p2p?.isReady || entry.p2p.transport !== 'relay' || !entry.p2pPolicy) return
-    entry.upgradeAttempts++
-    const policy = entry.p2pPolicy
+   *  until promoteShadow() has already proven success, so nothing here can disrupt it.
+   *
+   *  The same steps move a live link onto a new TURN credential before its own ends (`renew`): for that
+   *  reason the shadow is taken whichever pair it lands on, and its tries are counted by the credential's
+   *  end, not by P2P_UPGRADE_MAX_ATTEMPTS. One shadow at a time, whatever the reason. */
+  private attemptUpgrade(machineId: string, entry: Entry, reason: 'direct' | 'renew' = 'direct'): void {
+    if (entry.upgradeShadow || !entry.p2p?.isReady || entry.p2p.transport !== 'relay' || !entry.p2pPolicy) return
+    if (reason === 'direct') {
+      if (entry.upgradeDone) return
+      entry.upgradeAttempts++
+    }
+    const tag = reason === 'direct' ? `[p2p-upgrade]` : `[p2p-renew]`
+    const policy = usablePolicy(entry.p2pPolicy)
     const shadow: TerminalP2pInitiator = new TerminalP2pInitiator({
       policy,
       upgrade: true,
@@ -1534,40 +1903,51 @@ export class RemoteRelayPool {
       // here yet, so this never actually fires) and after (once promoted, this IS the primary).
       onData: (data) => this.handleP2pData(entry, data),
       onStep: (step, elapsedMs) => {
-        console.log(`[p2p-upgrade] step · machine=${sid(machineId)} attempt=${entry.upgradeAttempts} ${step} +${Math.round(elapsedMs)}ms`)
+        console.log(`${tag} step · machine=${sid(machineId)} attempt=${entry.upgradeAttempts} ${step} +${Math.round(elapsedMs)}ms`)
       },
-      onState: (state, setupMs, reason) => {
-        console.log(`[p2p-upgrade] ${state} · machine=${sid(machineId)} attempt=${entry.upgradeAttempts}`
-          + ` +${Math.round(setupMs)}ms${reason ? ` reason=${reason}` : ''}`)
+      onState: (state, setupMs, why) => {
+        console.log(`${tag} ${state} · machine=${sid(machineId)} attempt=${entry.upgradeAttempts}`
+          + ` +${Math.round(setupMs)}ms${why ? ` reason=${why}` : ''}`)
       },
-      onUnavailable: (reason) => {
+      onUnavailable: (why) => {
         if (entry.p2p === shadow) {
           // Already promoted and now failing for real — an ordinary primary failure from here on.
-          this.demoteP2p(machineId, entry, reason)
+          this.demoteP2p(machineId, entry, why)
         } else if (entry.upgradeShadow === shadow) {
           // Died as a trial, before cutover — the primary was never touched. Just abandon this attempt.
           entry.upgradeShadow = null
           entry.upgradeDraining.clear()
           entry.upgradeWaitResolve = null
-          this.finishUpgradeAttempt(machineId, entry)
+          this.shadowAbandoned(machineId, entry, reason)
         }
       },
+      // Once promoted this is the live link, asked when silent as the one before it was.
+      ...this.probeDeps(machineId, entry, () => shadow),
     })
     entry.upgradeShadow = shadow
     shadow.start()
-    void this.runUpgradeAttempt(machineId, entry, shadow)
+    void this.runUpgradeAttempt(machineId, entry, shadow, reason)
   }
 
-  private async runUpgradeAttempt(machineId: string, entry: Entry, shadow: TerminalP2pInitiator): Promise<void> {
+  private async runUpgradeAttempt(machineId: string, entry: Entry, shadow: TerminalP2pInitiator, reason: 'direct' | 'renew'): Promise<void> {
     const ok = await shadow.waitUntilReady(P2P_UPGRADE_ATTEMPT_TIMEOUT_MS)
     if (entry.upgradeShadow !== shadow || this.entries.get(machineId) !== entry) return // superseded/torn down meanwhile
-    if (!ok || shadow.transport === 'relay') {
+    // A trial for a direct pair gains nothing from a second link through TURN; a renewal does.
+    if (!ok || (reason === 'direct' && shadow.transport === 'relay')) {
       entry.upgradeShadow = null
-      void shadow.stop('upgrade_no_gain', true)
-      this.finishUpgradeAttempt(machineId, entry)
+      void shadow.stop(reason === 'direct' ? 'upgrade_no_gain' : 'renew_failed', true)
+      this.shadowAbandoned(machineId, entry, reason)
       return
     }
-    await this.promoteToDirect(machineId, entry, shadow)
+    await this.promoteShadow(machineId, entry, shadow, reason)
+  }
+
+  /** A shadow that was given up before the cutover: the live link is as it was. A direct trial goes by its own
+   *  count; a renewal is tried again a minute later while its credential lasts, and hands the slot back. */
+  private shadowAbandoned(machineId: string, entry: Entry, reason: 'direct' | 'renew'): void {
+    if (reason === 'direct') { this.finishUpgradeAttempt(machineId, entry); return }
+    this.scheduleRenewal(machineId, entry, true)
+    this.scheduleUpgradeAttempt(machineId, entry)
   }
 
   private finishUpgradeAttempt(machineId: string, entry: Entry): void {
@@ -1580,17 +1960,18 @@ export class RemoteRelayPool {
   }
 
   /**
-   * Cuts entry.p2p over to `shadow`, which has already proven itself a true direct pair. Every bail-out
+   * Cuts entry.p2p over to `shadow`, which has already proven itself: a true direct pair, or for a renewal a link
+   * on a credential that has not ended. Every bail-out
    * before the actual swap (the `entry.p2p = shadow` line) leaves the primary completely untouched —
    * that line is the one moment this can no longer be undone, and everything before it is written to
    * make that moment as late and as certain as possible.
    */
-  private async promoteToDirect(machineId: string, entry: Entry, shadow: TerminalP2pInitiator): Promise<void> {
+  private async promoteShadow(machineId: string, entry: Entry, shadow: TerminalP2pInitiator, reason: 'direct' | 'renew' = 'direct'): Promise<void> {
     const old = entry.p2p
     if (!old || entry.upgradeShadow !== shadow || this.entries.get(machineId) !== entry) {
       void shadow.stop('upgrade_stale', true)
       if (entry.upgradeShadow === shadow) entry.upgradeShadow = null
-      this.finishUpgradeAttempt(machineId, entry)
+      this.shadowAbandoned(machineId, entry, reason)
       return
     }
     const streamIds = [...entry.p2pStreams]
@@ -1613,7 +1994,7 @@ export class RemoteRelayPool {
         entry.upgradeDraining.clear()
         entry.upgradeShadow = null
         void shadow.stop('upgrade_drain_timeout', true)
-        this.finishUpgradeAttempt(machineId, entry)
+        this.shadowAbandoned(machineId, entry, reason)
         return
       }
     }
@@ -1621,8 +2002,10 @@ export class RemoteRelayPool {
     // p2p and stays p2p, only the object behind entry.p2p changes. A browser stream cannot be drained or moved: it
     // ends here, after every bail-out above, so an abandoned upgrade closes nothing.
     this.closeBrowserStreamsOn(entry, old)
+    old.watch(false)
     entry.p2p = shadow
     entry.upgradeShadow = null
+    this.watchLink(entry)
     const acked = await this.waitForUpgradeMilestone(entry, () => {
       for (const streamId of streamIds) {
         void this.sessionFor(machineId, entry).send({ type: 'terminal_resync', payload: { streamId } })
@@ -1633,21 +2016,33 @@ export class RemoteRelayPool {
       })
       try { entry.ws.send(JSON.stringify(wrapped)) } catch { /* relay close handles cleanup */ }
     }, P2P_PROMOTE_ACK_TIMEOUT_MS)
-    entry.upgradeDone = true // either way, this entry is done trying — see the field's own doc comment
+    const direct = shadow.transport !== 'relay'
+    // A direct trial is done trying either way — see the field's own doc comment. A renewal that landed on
+    // TURN again leaves the trials their count, and has a credential of its own to renew.
+    if (reason === 'direct' || direct) entry.upgradeDone = true
+    const tag = reason === 'direct' ? '[p2p-upgrade]' : '[p2p-renew]'
     if (acked) {
-      void old.stop('upgraded', false)
-      console.log(`[p2p-upgrade] promoted · machine=${sid(machineId)} attempt=${entry.upgradeAttempts}`)
-      this.turnOnly.delete(machineId) // a direct pair exists after all: negotiate it first next time
+      void old.stop(reason === 'direct' ? 'upgraded' : 'renewed', false)
+      console.log(reason === 'direct'
+        ? `[p2p-upgrade] promoted · machine=${sid(machineId)} attempt=${entry.upgradeAttempts}`
+        : `[p2p-renew] moved · machine=${sid(machineId)} via=${direct ? 'direct' : 'turn'}`)
+      if (direct) this.turnOnly.delete(machineId) // a direct pair exists after all: negotiate it first next time
     } else {
       // Ack never arrived — keep OLD alive rather than guess it is safe to close; entry.upgradeOrphan is
-      // closed wherever the entry itself is torn down (invalidate/ws-close/idle-linger).
+      // closed wherever the entry itself is torn down (invalidate/ws-close/idle-linger). One at a time: an
+      // older one, whose credential has ended since, goes now.
+      void entry.upgradeOrphan?.stop('orphan_replaced', false)
       entry.upgradeOrphan = old
-      console.log(`[p2p-upgrade] promote ack timeout · machine=${sid(machineId)} — keeping the old connection`
+      console.log(`${tag} promote ack timeout · machine=${sid(machineId)} — keeping the old connection`
         + ' open until this entry is torn down')
+    }
+    if (reason === 'renew') {
+      this.scheduleRenewal(machineId, entry)
+      this.scheduleUpgradeAttempt(machineId, entry)
     }
   }
 
-  /** One shared waiter shape for promoteToDirect()'s two sequential phases (drain-complete, then
+  /** One shared waiter shape for promoteShadow()'s two sequential phases (drain-complete, then
    *  promote-ack) — they never overlap, so entry.upgradeWaitResolve is reused rather than doubled.
    *  `start` runs AFTER the timeout/resolver are armed, so a same-tick resolve inside it can never race
    *  past a listener that is not wired up yet. */
