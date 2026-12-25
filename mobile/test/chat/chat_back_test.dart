@@ -795,7 +795,7 @@ void main() {
       });
       await tester.pump(_screenTakes);
       await tester.pump();
-      expect(find.text('Needs you'), findsOneWidget);
+      expect(find.text('Which changelog?'), findsOneWidget);
       await phone.close();
     });
 
@@ -806,11 +806,11 @@ void main() {
       await phone.hear('commander_question', _question);
       await tester.pump(_screenTakes);
       await tester.pump();
-      expect(find.text('Needs you'), findsOneWidget);
+      expect(find.text('Which changelog?'), findsOneWidget);
       phone.leavesAndLineDies();
       await phone.comesBackOnNewLine();
       await phone.hear('commander_questions_open', {'requestIds': <String>[]});
-      expect(find.text('Needs you'), findsNothing);
+      expect(find.text('Which changelog?'), findsNothing);
       await phone.close();
     });
   });

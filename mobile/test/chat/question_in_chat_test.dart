@@ -167,9 +167,17 @@ class _Phone {
   }
 }
 
+/// The card of a question the phone can't read, told as it comes: the computer's words of it (#6254), or `Needs you`
+/// without them.
 final _needsYou = find.descendant(
-  of: find.byType(ChatTranscriptView),
-  matching: find.text('Needs you'),
+  of: find.descendant(
+    of: find.byType(ChatTranscriptView),
+    matching: find.byWidgetPredicate(
+      (widget) =>
+          widget is Semantics && (widget.properties.liveRegion ?? false),
+    ),
+  ),
+  matching: find.byType(Text),
 );
 final _inTerminal = find.text('Answer in terminal');
 
@@ -630,7 +638,7 @@ void main() {
       await phone.asks('q1', answers);
       expect(
         tester.getSemantics(_needsYou),
-        isSemantics(label: 'Needs you', isLiveRegion: true),
+        isSemantics(label: 'Do you want to proceed?', isLiveRegion: true),
       );
       semantics.dispose();
       await phone.close();
