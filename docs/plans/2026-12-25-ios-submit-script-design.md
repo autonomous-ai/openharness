@@ -44,25 +44,24 @@ Inputs:
 8. **Texts**: description, keywords, promotional text, What's New, from the files given.
 9. **Pictures**: the folder's pictures uploaded, each read until `COMPLETE`, put in order; only then the old ones and
    the sets the folder doesn't hold are removed. A picture already there (same checksum, same place) is left alone.
-10. **Review details**: with `notes.txt`, `{{code}}` is filled from the notes standing in the store (the digits after
-    "Enter the code"): exactly one found, else stop before writing; `{{code}}` left in the text: stop. In memory only.
+10. **Review details**: with `notes.txt`, the notes are written as they are.
     Then read back only whether a demo name and password are set; either missing: stop.
 11. **Submission**, only with `--submit`: a review submission, its item with the version, `submitted: true`; the version
     reads `WAITING_FOR_REVIEW`.
 
 A step that already holds what it would write is recognised and skipped, so a run can be repeated. `--dry-run` does
-the reads and says what each step would do, writing nothing (the code: "code found: yes/no" only).
+the reads and says what each step would do, writing nothing (the notes: their length only).
 
 ## What is never printed or saved
 
-The key, its two ids, the token, the demo sign-in, the notes, the code. Apple's error answers are printed as status,
+The key, its two ids, the token, the demo sign-in, the notes. Apple's error answers are printed as status,
 code and title only.
 
 ## Tests
 
 `mobile/scripts/submit-ios.test.ts`, `node --test`: a stand-in App Store Connect on a local port (it checks the token's
 signature with a key made for the test) holds a store's state; each case runs the real script against it, red first.
-No case reaches Apple. Cases with made-up digits for the code.
+No case reaches Apple.
 
 ## Not in it
 

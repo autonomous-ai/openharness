@@ -292,6 +292,21 @@ mic at the bottom right).
 
 ## Submitting
 
+An upload is not a submission. Submit only a build that is meant to go live: an approved version that waits for its
+release blocks the next one, and only **Developer Reject** on the website frees its record.
+
+### Before
+
+- The build went through TestFlight and was used on a real iPhone, with the checks its issues ask for.
+- It was put over the build the store has now, not only over the last TestFlight one: people come from the store's.
+- The demo account under **App Review Information** signs in, and its computer is online with a live session, until
+  Apple has answered. The computer holds nothing of anybody's: a reviewer can type into what they open.
+- The review notes and the pictures still fit the app.
+- [App Privacy](#app-privacy) still fits. It can't be read by the API: a person signed in on the website compares it with
+  the table there whenever a build sends something new, or sends it to a new service.
+- The export answer needs no hand: `ITSAppUsesNonExemptEncryption` in `Info.plist` gives it (see
+  [the open risk](#open-risk--export-compliance)).
+
 ### The steps
 
 `mobile/scripts/submit-ios.ts` does them in a fixed order, each read back from the store before the
@@ -319,6 +334,14 @@ owners' word for that version. Approved is not released: a Manual version waits 
 Release** on a button of yours, forever if you let it.
 
 `node mobile/scripts/submit-ios.ts --help` lists what each folder holds.
+
+### After
+
+- Until the review starts, the submission is taken back with `canceled: true` on it.
+- `MANUAL`: an approved version reads `PENDING_DEVELOPER_RELEASE` and waits, forever if you let it, for
+  `POST /v1/appStoreVersionReleaseRequests`.
+- Write the submission, and later the day it went live, into the build's row under [Already uploaded](#already-uploaded).
+- The key, its two ids, the demo sign-in and Apple's answers with them in stay out of logs, issues and messages.
 
 ## Open risk — export compliance
 
