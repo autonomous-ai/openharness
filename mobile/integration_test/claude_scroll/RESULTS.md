@@ -129,3 +129,6 @@ went peer to peer or through the relay.
   seeded. Each fix was reverted once to check its test fails.
 - `flutter test` on the 73 test files that touch the terminal: 1269 passed,
   27 skipped, 0 failed. `flutter analyze` on the changed files: no issues.
+
+Since #6203 the mirror no longer reads ahead at rest (the prefetch above):
+nothing is sent to Claude Code unless a person scrolls.

@@ -161,13 +161,11 @@ class _Link {
   }
 }
 
-/// A mirror over [link]; [fetchAhead] lets it read the screen for itself, as
-/// the phone's does, and so fetch rows ahead while nobody scrolls.
+/// A mirror over [link].
 RemoteScrollMirror _mirrorOf(
   WidgetTester tester,
   _Link link, {
   RemoteScrollMemory? memory,
-  bool fetchAhead = false,
 }) {
   final mirror = RemoteScrollMirror(
     onFrame: () {},
@@ -176,13 +174,6 @@ RemoteScrollMirror _mirrorOf(
     cancelRequests: () => 0,
     pageKeysEnabled: () => true,
     requestPage: link.page,
-    readScreen: fetchAhead
-        ? () => (
-            lines: link.claude.terminal.buffer.lines,
-            rowCount: _FakeClaudeCode.rowCount,
-            lineHeight: _FakeClaudeCode.lineHeight,
-          )
-        : null,
     clock: tester.binding.clock.stopwatch(),
   )..memory = memory;
   link.mirror = mirror;
@@ -237,6 +228,26 @@ Future<void> _close(
   await tester.pump(link.latency + const Duration(milliseconds: 150));
 }
 
+/// A person's finger on the glass, moving each of [rowsPerFrame] rows up a
+/// frame in turn — never below the newest row — and still on the glass.
+Future<void> _strokes(
+  WidgetTester tester,
+  RemoteScrollMirror mirror,
+  _FakeClaudeCode claude,
+  List<int> rowsPerFrame,
+) async {
+  final lines = claude.terminal.buffer.lines;
+  const rowCount = _FakeClaudeCode.rowCount;
+  const lineHeight = _FakeClaudeCode.lineHeight;
+  var pixels = 0.0;
+  mirror.begin(pixels, lines, rowCount, lineHeight);
+  for (final rows in rowsPerFrame) {
+    await tester.pump(_frame);
+    pixels = math.min(0, pixels - rows * lineHeight);
+    mirror.scrollTo(pixels, lines, rowCount, lineHeight);
+  }
+}
+
 /// A person's flick up into rows not yet seen — Page Up keys — and straight back
 /// down to the newest row, let go there: the screen rests on the newest row,
 /// the program still on its way back down to it.
@@ -245,20 +256,25 @@ Future<void> _upAndBack(
   RemoteScrollMirror mirror,
   _FakeClaudeCode claude,
 ) async {
-  final lines = claude.terminal.buffer.lines;
-  const rowCount = _FakeClaudeCode.rowCount;
-  const lineHeight = _FakeClaudeCode.lineHeight;
-  var pixels = 0.0;
-  mirror.begin(pixels, lines, rowCount, lineHeight);
-  for (final rows in [
+  await _strokes(tester, mirror, claude, [
     for (var f = 0; f < 20; f++) 6,
     for (var f = 0; f < 3; f++) -12,
-  ]) {
-    await tester.pump(_frame);
-    pixels = math.min(0, pixels - rows * lineHeight);
-    mirror.scrollTo(pixels, lines, rowCount, lineHeight);
-  }
+  ]);
   mirror.end();
+}
+
+/// A person reading 300 rows back and coming down to the newest row again, the
+/// program back on it: the rows above the screen known.
+Future<void> _readBack(
+  WidgetTester tester,
+  RemoteScrollMirror mirror,
+  _FakeClaudeCode claude,
+) async {
+  await _strokes(tester, mirror, claude, [
+    for (var f = 0; f < 100; f++) 3,
+    for (var f = 0; f < 110; f++) -3,
+  ]);
+  await _lift(tester, mirror);
 }
 
 /// Long enough for anything still to come to have come: frame by frame.
@@ -571,73 +587,29 @@ void main() {
       await _close(tester, second, link);
     });
 
-    testWidgets('an agent nobody has scrolled fetches the rows above while it is '
-        'quiet, its scrolling rows read off the prompt box', (tester) async {
-      final claude = _FakeClaudeCode();
-      final link = _Link(claude);
-      final mirror = _mirrorOf(tester, link, fetchAhead: true);
-      final newest = claude.top;
-      // The program draws once, then is quiet: no scroll has taught the mirror
-      // anything.
-      link.redraw();
-      for (var f = 0; f < 250; f++) {
-        await tester.pump(_frame);
-      }
-
-      expect(link.pages, greaterThan(0));
-      // The rows read off the prompt box: all above it but the first and the
-      // one over the box's rule — widened to every row that moved with them.
-      expect(mirror.top, 0);
-      expect(mirror.bottom, _FakeClaudeCode.scrollingRows - 1);
-      // Hundreds of rows above the screen are known, as the program showed
-      // them, and the program is back on the screen's row.
-      for (final row in [-1, -100, -350]) {
-        expect(
-          mirror.rowAt(row)?.getText().trimRight(),
-          claude.transcript[newest + row],
-          reason: 'document row $row',
-        );
-      }
-      expect(claude.top, newest);
-      expect(mirror.isActive, isFalse);
-
-      // The first scroll is drawn from them at once, nothing to learn first.
-      mirror.begin(
-        0,
-        claude.terminal.buffer.lines,
-        _FakeClaudeCode.rowCount,
-        _FakeClaudeCode.lineHeight,
-      );
-      expect(mirror.isActive, isTrue);
-      await _lift(tester, mirror);
-      await _close(tester, mirror, link);
-    });
-
     testWidgets(
-      'fetching ahead never blanks a row of the screen nobody scrolled',
+      'a quiet agent nobody has scrolled is sent nothing, and its first '
+      'scroll is drawn from the rows its prompt box says scroll',
       (tester) async {
         final claude = _FakeClaudeCode();
         final link = _Link(claude);
-        final mirror = _mirrorOf(tester, link, fetchAhead: true);
-        final newest = claude.top;
+        final mirror = _mirrorOf(tester, link);
         link.redraw();
-        // Every frame while it fetches and comes back: each row that scrolls
-        // is drawn — from the document — as the screen showed it.
-        var checked = 0;
-        for (var f = 0; f < 250; f++) {
-          await tester.pump(_frame);
-          if (!mirror.isActive) continue;
-          expect(mirror.display, 0);
-          for (var s = mirror.top; s <= mirror.bottom; s++) {
-            expect(
-              mirror.rowAt(s)?.getText().trimRight(),
-              claude.transcript[newest + s],
-              reason: 'screen row $s, ${f * 16} ms in',
-            );
-          }
-          checked++;
-        }
-        expect(checked, greaterThan(50));
+        await _rest(tester);
+        expect(link.pages, 0);
+        expect(link.wheelRows, 0);
+
+        mirror.begin(
+          0,
+          claude.terminal.buffer.lines,
+          _FakeClaudeCode.rowCount,
+          _FakeClaudeCode.lineHeight,
+        );
+        // All above the box but the first and the one over the box's rule.
+        expect(mirror.top, 1);
+        expect(mirror.bottom, _FakeClaudeCode.scrollingRows - 1);
+        expect(mirror.isActive, isTrue);
+        await _lift(tester, mirror);
         await _close(tester, mirror, link);
       },
     );
@@ -648,13 +620,13 @@ void main() {
       (tester) async {
         final claude = _FakeClaudeCode();
         final link = _Link(claude);
-        final mirror = _mirrorOf(tester, link, fetchAhead: true);
+        final mirror = _mirrorOf(tester, link);
         final newest = claude.top;
         link.redraw();
-        for (var f = 0; f < 250; f++) {
-          await tester.pump(_frame);
-        }
-        // Coming back from fetching ahead, the program crossed what it fetched.
+        await tester.pump(const Duration(seconds: 1));
+        await _readBack(tester, mirror, claude);
+        expect(claude.top, newest);
+        // Coming back down, the program crossed what it had read.
         expect(link.pageBatches.where((count) => count > 1), isNotEmpty);
         expect(link.pageBatches.every((count) => count <= 3), isTrue);
 
@@ -916,12 +888,11 @@ void main() {
       (tester) async {
         final claude = _FakeClaudeCode();
         final link = _Link(claude);
-        final mirror = _mirrorOf(tester, link, fetchAhead: true);
+        final mirror = _mirrorOf(tester, link);
         link.redraw();
-        // Rows above fetched ahead, so the drags below cross only rows known.
-        for (var f = 0; f < 250; f++) {
-          await tester.pump(_frame);
-        }
+        await tester.pump(const Duration(seconds: 1));
+        // Rows above read, so the drags below cross only rows known.
+        await _readBack(tester, mirror, claude);
         final lines = claude.terminal.buffer.lines;
         const rowCount = _FakeClaudeCode.rowCount;
         const lineHeight = _FakeClaudeCode.lineHeight;

@@ -39,14 +39,9 @@ class RemoteScrollMirror {
     required this.cancelRequests,
     this.pageKeysEnabled,
     this.requestPage,
-    this.readScreen,
     // A test's own clock, which its fake time moves.
     @visibleForTesting Stopwatch? clock,
   }) : _clock = (clock ?? Stopwatch())..start();
-
-  /// The program's whole screen now, for [_prefetch] to start from — null
-  /// when it cannot be read whole (a frame still arriving, another screen).
-  final RemoteScreen? Function()? readScreen;
 
   /// Whether the program may be scrolled a page at a time with its Page Up and
   /// Page Down keys at all — see [_pageOrWait].
@@ -177,38 +172,6 @@ class RemoteScrollMirror {
   /// ~400 (measured on a phone, 2026-10-07). Sent this far short, a page lands
   /// about as the finger gets there (p75 51ms).
   static const _pageLatency = 0.08;
-
-  /// How long the program must have drawn nothing, and the finger been off the
-  /// glass, before the rows above are fetched ahead — see [_prefetch].
-  ///
-  /// ⚠️ **A thumb goes back soon after it reads.** At 1.2 s, with the settle
-  /// before it, fetching ahead had barely begun when the next flick came, and
-  /// the flick met the edge of what was known at once (an iPhone 14 against
-  /// Claude Code faked over a 100 ms round trip, 2026-10-23). It gives way to
-  /// the finger the moment it comes ([begin]), with the program already part
-  /// of the way up.
-  static const _prefetchAfter = Duration(milliseconds: 500);
-
-  /// How many rows above the screen [_prefetch] has the document reach: ten
-  /// screens of a phone.
-  ///
-  /// ⚠️ **What is fetched ahead is all a flick gets at the finger's pace.**
-  /// Rows not yet seen come a page a round trip, ~160 a second, against a
-  /// flick of 300–400; over rows known the screen keeps up with the finger
-  /// (an iPhone 14 against Claude Code faked over a 100 ms round trip,
-  /// 2026-10-23: from 120 rows to 400, a flick's screen went 62% of the
-  /// finger's way to 71%). The program crosses them again several pages at a
-  /// time ([_pagesAtOnce]), so coming back costs a few round trips.
-  static const _prefetchRows = 400;
-
-  /// The fewest rows a fetch ahead must add to be worth one.
-  ///
-  /// ⚠️ **One row short, it went round again.** The rows that scroll widened
-  /// by one after a fetch, the rows known above the screen came to one less
-  /// than [_prefetchRows], and the program crossed all of them again for that
-  /// one row, and back — on and on (a test against a fake of 2.1.309,
-  /// 2026-10-24). Every fetch scrolls the agent's screen on its computer.
-  static const _prefetchGain = 100;
 
   /// How long the program must have drawn nothing for its prompt box to say
   /// which rows scroll — see [_seedScrollingRows].
@@ -351,25 +314,23 @@ class RemoteScrollMirror {
   /// Whether rows were learned since what is known was last kept in [_memory].
   bool _learned = false;
 
-  /// Fetching rows ahead while nobody scrolls ([_prefetch]): the timer that
-  /// starts it, whether it runs, the program's row 0 it goes to, and since when.
-  Timer? _prefetchTimer;
-  bool _prefetching = false;
-  int _prefetchGoal = 0;
-  int _prefetchStartedAtMs = 0;
-
   /// The document row the program's transcript starts at, once a page up went
-  /// nowhere: nothing above it to fetch.
+  /// nowhere ([_expirePage]).
   int? _topRow;
 
-  /// Whether the last page key went nowhere ([_expirePage]).
-  bool _pageNowhere = false;
+  /// Page Downs owed to the program, kept here when there is no [_memory] —
+  /// see [_owe].
+  int _owedHere = 0;
 
-  /// The program's own rows as they were when [_prefetch] began, drawn in
-  /// place of the live ones until it is over — see [heldRow] — and the
-  /// prompt's text then, which a key typed changes.
-  final _held = <int, BufferLine>{};
-  String? _heldPrompt;
+  int get _owed => _memory?._owedPages ?? _owedHere;
+  set _owed(int pages) {
+    final memory = _memory;
+    if (memory != null) {
+      memory._owedPages = pages;
+    } else {
+      _owedHere = pages;
+    }
+  }
 
   /// The document row of the program's screen row 0.
   int _remote = 0;
@@ -470,12 +431,6 @@ class RemoteScrollMirror {
   int get debugRenumbered => _renumbered;
   int _renumbered = 0;
 
-  /// The program's own screen row [row] to draw in place of the live one —
-  /// held as it was while rows are fetched ahead ([_prefetch]), so its pinned
-  /// prompt and "jump to bottom" line, which come up as the program scrolls,
-  /// do not flash on a screen nobody scrolled. Null: draw the live row.
-  BufferLine? heldRow(int row) => _held[row];
-
   /// Where what is known is kept between emulators and views — see
   /// [RemoteScrollMemory]. Null keeps it in this mirror only.
   RemoteScrollMemory? get memory => _memory;
@@ -508,8 +463,8 @@ class RemoteScrollMirror {
     if (screenWhole && _nowMs - _drewAtMs >= _seedQuiet.inMilliseconds) {
       _seedScrollingRows(screen, rowCount);
     }
-    // Fetching ahead gives way to the finger: what it asked is still counted.
-    _stopPrefetch();
+    // This scroll brings the program to where its own screen rests.
+    _owed = 0;
     _scrolling = true;
     _settling = false;
     _settleTimer?.cancel();
@@ -713,25 +668,13 @@ class RemoteScrollMirror {
     double lineHeight,
   ) {
     _drewAtMs = _nowMs;
-    if (!_scrolling && !_active) {
-      // The program drew: fetching ahead waits until it has been quiet.
-      _armPrefetch();
-      return;
-    }
+    if (!_scrolling && !_active) return _payOwed(screen, rowCount);
     if (!_sameGrid(screen, rowCount, lineHeight)) {
       inputTrace(() => 'mirror: the grid changed — back to the live screen');
       reset();
       return;
     }
     _readPrompt(screen, rowCount);
-    if (_held.isNotEmpty && _promptText(screen, rowCount) != _heldPrompt) {
-      // A key typed while rows were fetched ahead: the program's own rows are
-      // drawn live again, and it is brought back to the row on screen.
-      inputTrace(() => 'mirror: typed into while fetching ahead — back');
-      _held.clear();
-      if (_prefetching) _endPrefetch();
-      onFrame();
-    }
     // Trace only: what placing the frame took on this thread — the document
     // matched, rows set aside looked for — while the finger waits on it.
     final placing = xtermInputTrace == null ? null : (Stopwatch()..start());
@@ -743,14 +686,14 @@ class RemoteScrollMirror {
     }
     _activateIfReady();
     if (!_active) {
-      // Still learning which rows scroll: the program follows the finger.
+      // Still learning which rows scroll, the program following the finger —
+      // or, settling, the document lost ([_lost]).
+      if (!_scrolling) return _payOwed(screen, rowCount);
       _requestRemote();
       return;
     }
     _follow();
-    if (_prefetching) {
-      _prefetchStep();
-    } else if (_settling) {
+    if (_settling) {
       _settleStep();
     } else {
       _requestRemote();
@@ -761,10 +704,8 @@ class RemoteScrollMirror {
   /// Everything dropped: the document, the scroll, the drawing from here.
   void reset() {
     final wasActive = _active;
+    _owe();
     cancelRequests();
-    _prefetchTimer?.cancel();
-    _prefetchTimer = null;
-    _stopPrefetch();
     _save();
     _scrolling = false;
     _settling = false;
@@ -781,11 +722,10 @@ class RemoteScrollMirror {
   }
 
   void dispose() {
+    _owe();
     _save();
     _settleTimer?.cancel();
     _settleTimer = null;
-    _prefetchTimer?.cancel();
-    _prefetchTimer = null;
     _cancelTick();
     _document.clear();
     _aside = null;
@@ -1558,11 +1498,11 @@ class RemoteScrollMirror {
   void _lost() {
     _renumbered++;
     inputTrace(() => 'mirror: frame not placed — starting again from it');
+    if (!_scrolling) _owe();
     // The rows still waiting were counted in books that are gone.
     cancelRequests();
     _askedAtMs = null;
     _pageInFlight = false;
-    _stopPrefetch();
     _setAside();
     _document.clear();
     _topRow = null;
@@ -1717,14 +1657,12 @@ class RemoteScrollMirror {
       }
       onFrame();
     }
-    if (_prefetching) {
-      _prefetchStep();
-    } else if (_settling) {
+    if (_settling) {
       _settleStep();
     } else {
       _resyncIfStalled();
     }
-    if (_active && (_chasing || _settling || _prefetching)) _scheduleTick();
+    if (_active && (_chasing || _settling)) _scheduleTick();
   }
 
   /* The program */
@@ -1762,11 +1700,10 @@ class RemoteScrollMirror {
   /// while the content moves ([_learnFixedRows]).
   ///
   /// ⚠️ **An agent's first scroll waited to learn them.** Until one scroll had
-  /// placed two frames, nothing was drawn from the document and nothing was
-  /// fetched ahead: the screen moved with the program's redraws for the first
-  /// 150–200 ms, a round trip behind the finger, went on 3 rows by itself
-  /// after the finger stopped, and the first flick met the edge of one screen
-  /// (an iPhone 14 against Claude Code faked over a 100 ms round trip,
+  /// placed two frames, nothing was drawn from the document: the screen moved
+  /// with the program's redraws for the first 150–200 ms, a round trip behind
+  /// the finger, and went on 3 rows by itself after the finger stopped (an
+  /// iPhone 14 against Claude Code faked over a 100 ms round trip,
   /// 2026-10-23).
   void _seedScrollingRows(
     IndexAwareCircularBuffer<BufferLine> screen,
@@ -1785,15 +1722,6 @@ class RemoteScrollMirror {
     inputTrace(
       () => 'mirror: scrolling rows $top..$bottom read off the prompt box',
     );
-  }
-
-  /// The text of the prompt's row ([_promptRow]), or null when none shows.
-  static String? _promptText(
-    IndexAwareCircularBuffer<BufferLine> screen,
-    int rowCount,
-  ) {
-    final row = _promptRow(screen, rowCount);
-    return row < 0 ? null : screen[row].getText();
   }
 
   /// The screen row of Claude Code's prompt, or -1: a row starting `❯` with a
@@ -1883,7 +1811,6 @@ class RemoteScrollMirror {
     }
     _asked();
     _pageInFlight = true;
-    _pageNowhere = false;
     _pageDirection = direction;
     _pageCount = count;
     _pageSentAtMs = _nowMs;
@@ -1902,9 +1829,9 @@ class RemoteScrollMirror {
   /// screen among the rows known.
   ///
   /// ⚠️ **What has been seen came back at the pace of what has not.** Rows
-  /// fetched ahead, or read before, are drawn at once — but the program, one
-  /// page a round trip, has to cross them before it brings anything new: in a
-  /// flick over 120 rows fetched ahead the finger got to their edge long before
+  /// read before are drawn at once — but the program, one page a round trip,
+  /// has to cross them before it brings anything new: in a flick over 120
+  /// rows already known the finger got to their edge long before
   /// the program did, and the screen held there ~250 ms (an iPhone 14 against
   /// Claude Code faked over a 100 ms round trip, 2026-10-23). Pages that land
   /// among rows known are placed like any frame, however far they went: a
@@ -1987,198 +1914,13 @@ class RemoteScrollMirror {
       return;
     }
     _pageInFlight = false;
-    _pageNowhere = _remote == _pageFromRemote;
-    if (_pageNowhere && requestsIdle()) _requested = _remote;
+    final nowhere = _remote == _pageFromRemote;
+    if (nowhere && requestsIdle()) _requested = _remote;
     // A page up that went nowhere: the program's first row is where its
-    // transcript starts — nothing above it to fetch ahead ([_prefetch]).
+    // transcript starts.
     final top = _top;
-    if (_pageNowhere && _pageDirection < 0 && top != null) {
+    if (nowhere && _pageDirection < 0 && top != null) {
       _topRow = _remote + top;
-    }
-  }
-
-  /* Fetching ahead */
-
-  /// [_prefetch] in [_prefetchAfter] — again from now: the program drew, the
-  /// finger was on the glass, or a scroll just ended.
-  void _armPrefetch() {
-    if (readScreen == null || !(pageKeysEnabled?.call() ?? false)) return;
-    _prefetchTimer?.cancel();
-    _prefetchTimer = Timer(_prefetchAfter, _prefetch);
-  }
-
-  /// While nobody scrolls and the program is quiet, the rows above the screen
-  /// fetched into the document — [_prefetchRows] of them — a page key at a
-  /// time, the program then brought back to the row on screen.
-  ///
-  /// ⚠️ **What has not been seen comes at the program's pace.** In a long
-  /// session Claude Code draws a page in 50–150ms: ~200 rows a second, against
-  /// a flick of 300–400 — so every scroll into rows not yet seen caught up
-  /// with their edge and waited there (measured on a phone, 2026-10-06).
-  /// Fetched while the reader reads, the rows are there when the finger goes
-  /// for them. Nothing on the screen moves meanwhile: the rows that scroll
-  /// are drawn from the document where they are, and the program's own rows
-  /// — its pinned prompt, its "jump to bottom" line, which come up as it
-  /// scrolls — held as they were ([heldRow]). Only for a program whose page
-  /// keys are let scroll it, while it shows its prompt; given way to the
-  /// finger at once ([begin]) and to a key typed ([frame]); and only once
-  /// which rows scroll is known — learned in a scroll, or remembered.
-  void _prefetch() {
-    _prefetchTimer = null;
-    if (_scrolling || _active || _prefetching) {
-      return _skipPrefetch('a scroll is on');
-    }
-    if (!(pageKeysEnabled?.call() ?? false)) {
-      return _skipPrefetch('no page keys for this program');
-    }
-    // Not from the background: the link may be parked, a page key would go
-    // nowhere, and be taken for the top of the transcript.
-    final lifecycle = SchedulerBinding.instance.lifecycleState;
-    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
-      return _skipPrefetch('the app is not in front');
-    }
-    final now = readScreen?.call();
-    if (now == null) return _skipPrefetch('the screen cannot be read whole');
-    final screen = now.lines;
-    final rowCount = now.rowCount;
-    if (!_sameGrid(screen, rowCount, now.lineHeight)) {
-      _forget();
-      _takeGrid(screen, rowCount, now.lineHeight);
-      _load();
-    }
-    // Quiet since [_prefetchAfter]: what the prompt box says can be read.
-    _seedScrollingRows(screen, rowCount);
-    final top = _top;
-    final bottom = _bottom;
-    if (top == null || bottom == null) {
-      return _skipPrefetch('which rows scroll is not known yet');
-    }
-    _readPrompt(screen, rowCount);
-    if (!_pageKeysSafe) return _skipPrefetch('no prompt on the screen');
-    // Where the program stands now — nothing is on its way, before the frame
-    // and after it: what moved it since was output, not anything asked.
-    _requested = _remote;
-    _frame(screen, rowCount);
-    _requested = _remote;
-    if (_document.isEmpty || _documentMax < _documentMin) {
-      return _skipPrefetch('nothing written from the screen');
-    }
-    final want = _remote + top - _prefetchRows;
-    final topRow = _topRow;
-    final above = _remote + top - _documentMin;
-    if (above > _prefetchRows - _prefetchGain) {
-      return _skipPrefetch('$above rows above the screen known already');
-    }
-    if (topRow != null && _documentMin <= topRow) {
-      return _skipPrefetch('the top of the transcript is known, $above above');
-    }
-    _prefetchGoal = want - top;
-    _prefetching = true;
-    _prefetchStartedAtMs = _nowMs;
-    _heldPrompt = _promptText(screen, rowCount);
-    _held.clear();
-    final promptRow = _promptRow(screen, rowCount);
-    for (var i = 0; i < rowCount; i++) {
-      if (i >= top && i <= bottom) continue;
-      // From the prompt's rule down, live: what is typed shows.
-      if (promptRow >= 0 && i >= promptRow - 1) break;
-      final line = screen[i];
-      _held[i] = BufferLine(line.length)..copyFrom(line, 0, 0, line.length);
-    }
-    _active = true;
-    _display = _remote.toDouble();
-    _target = _display;
-    _lastTarget = _target;
-    _velocity = 0;
-    _chasing = false;
-    _streaming = false;
-    _settling = false;
-    _direction = 0;
-    _fingerVelocity = 0;
-    _startedAtMs = _nowMs;
-    _framesAligned = 0;
-    _framesLost = 0;
-    _clampedUpdates = 0;
-    _lagDropped = 0;
-    _settleAsks = 0;
-    _rowsGuarded = 0;
-    _rowsMended = 0;
-    _asksSpared = 0;
-    _rowsAsked = 0;
-    _pagesSent = 0;
-    _frameMicros = 0;
-    _frameMicrosMost = 0;
-    _pageKeysRefused = false;
-    _resyncs = 0;
-    _missesInARow = 0;
-    inputTrace(
-      () => 'mirror: fetching ahead · ${_remote - _prefetchGoal} rows up'
-          ' · ${_remote + top - _documentMin} known above the screen',
-    );
-    _prefetchStep();
-    _scheduleTick();
-  }
-
-  /// Trace only: why [_prefetch] fetched nothing this time.
-  void _skipPrefetch(String why) {
-    inputTrace(() => 'mirror: not fetching ahead — $why');
-  }
-
-  /// The program asked on up, a page at a time, until its screen reaches the
-  /// rows wanted — or a page goes nowhere: the top of its transcript.
-  void _prefetchStep() {
-    if (!_prefetching) return;
-    _expirePage();
-    if (!_pageInFlight && _pageNowhere) {
-      _topRow = _documentMin;
-      _endPrefetch();
-      return;
-    }
-    final remaining = _remote - _prefetchGoal;
-    if (remaining <= 0) {
-      _endPrefetch();
-      return;
-    }
-    final page = _pageRowsNow;
-    if (!_pageKeysSafe || _pageKeysRefused || page < _minPage) {
-      _endPrefetch();
-      return;
-    }
-    _pageOrWait(-math.max(page, remaining), fast: true);
-  }
-
-  /// Fetched: the program brought back to the row on screen, as a scroll that
-  /// has ended is ([_settleStep]); the held rows go once it stands there.
-  void _endPrefetch() {
-    if (!_prefetching) return;
-    _prefetching = false;
-    _pageNowhere = false;
-    final top = _top ?? 0;
-    inputTrace(
-      () => 'mirror: fetched ahead in ${_nowMs - _prefetchStartedAtMs}ms'
-          ' · ${_display.round() + top - _documentMin} rows above the screen'
-          ' known'
-          ' · $_pagesSent pages',
-    );
-    _settling = true;
-    _target = _display;
-    _lastTarget = _target;
-    _endedAtMs = _nowMs;
-    _armSettleTimer();
-    _settleStep();
-    _scheduleTick();
-  }
-
-  /// Fetching ahead given up — the finger came, or what is known went: the
-  /// held rows go, and what was asked stays on the books.
-  void _stopPrefetch() {
-    _prefetchTimer?.cancel();
-    _prefetchTimer = null;
-    _prefetching = false;
-    _pageNowhere = false;
-    if (_held.isNotEmpty) {
-      _held.clear();
-      onFrame();
     }
   }
 
@@ -2366,6 +2108,49 @@ class RemoteScrollMirror {
     _asked();
   }
 
+  /// A person's scroll cut short — the emulator replaced, the view gone, the
+  /// document lost, or the program no longer coming back — with the screen
+  /// resting on the newest row and the program above it: the Page Downs that
+  /// bring it there are owed, and go with its next frame ([_payOwed]).
+  ///
+  /// ⚠️ **Cut short, the way back was never sent.** A keyframe (the keyboard
+  /// raised, a take over) dropped the settle with a Page Up still on its way,
+  /// and the agent was left scrolled up under a screen that had shown its
+  /// newest row (#6203). Counted from the furthest up the program may go —
+  /// what is on its way included — and one page over: at the newest row a
+  /// Page Down does nothing, so one too many is safe and one too few is not.
+  /// Resting anywhere else, the person left it scrolled up, and the live
+  /// screen shows where it is.
+  void _owe() {
+    final page = _pageRowsNow;
+    if (!_active || requestPage == null || page < _minPage) return;
+    if (!(pageKeysEnabled?.call() ?? false)) return;
+    final rest = _clamp(_target).round();
+    if (rest < _clamp(double.maxFinite).round()) return;
+    final owed = rest - math.min(_remote, _requested);
+    if (owed <= 0) return;
+    _owed = (owed + page - 1) ~/ page + 1;
+    inputTrace(
+        () => 'mirror: cut short $owed rows up — $_owed Page Downs owed');
+  }
+
+  /// The Page Downs [_owe] counted, sent with a frame of the program's at rest
+  /// — in front, and over its prompt: over a question they would move its
+  /// choice. Refused (the link busy, or taking no input), they wait for the
+  /// next frame.
+  void _payOwed(IndexAwareCircularBuffer<BufferLine> screen, int rowCount) {
+    final owed = _owed;
+    if (owed == 0 || !_inFront || _promptRow(screen, rowCount) < 0) return;
+    if (requestPage?.call(1, owed) != true) return;
+    _owed = 0;
+    inputTrace(() => 'mirror: $owed Page Downs owed sent');
+  }
+
+  bool get _inFront {
+    final lifecycle = SchedulerBinding.instance.lifecycleState;
+    return lifecycle == null || lifecycle == AppLifecycleState.resumed;
+  }
+
   /// A request went out: when it did, unless an older one is still unanswered.
   void _asked() => _askedAtMs ??= _nowMs;
 
@@ -2404,15 +2189,17 @@ class RemoteScrollMirror {
     _settleTimer?.cancel();
     _settleTimer = null;
     _active = false;
-    _held.clear();
     _cancelTick();
     onFrame();
-    _armPrefetch();
   }
 
   void _settleTimedOut() {
     _settleTimer = null;
     if (!_active || !_settling) return;
+    // In the background nothing is drawn or sent, so nothing comes back: the
+    // settle goes on once the app is in front again.
+    if (!_inFront) return _armSettleTimer();
+    _owe();
     inputTrace(
       () => 'mirror: the program did not come back to row'
           ' ${_display.round()} (it is at $_remote) — showing where it is',
@@ -2423,10 +2210,8 @@ class RemoteScrollMirror {
     _chasing = false;
     _velocity = 0;
     _display = _remote.toDouble();
-    _held.clear();
     _cancelTick();
     onFrame();
-    _armPrefetch();
   }
 }
 
@@ -2589,14 +2374,6 @@ Map<int, List<int>> rowsBySignature<T>(
   return (d: d, agree: agree, share: share, runnerUp: runnerUp);
 }
 
-/// AUTONOMOUS PATCH: the program's whole screen, for [RemoteScrollMirror] to
-/// start fetching ahead from on its own — see [RemoteScrollMirror.readScreen].
-typedef RemoteScreen = ({
-  IndexAwareCircularBuffer<BufferLine> lines,
-  int rowCount,
-  double lineHeight,
-});
-
 /// AUTONOMOUS PATCH: what a [RemoteScrollMirror] knew of one program's rows —
 /// the rows seen, which rows scroll, which are the program's own — kept by the
 /// embedder for each program it shows (an agent), in memory only, and handed
@@ -2624,6 +2401,10 @@ class RemoteScrollMemory {
   /// By grid ([RemoteScrollMirror._gridKey]), least recently kept first.
   final _grids = <String, _Known>{};
 
+  /// Page Downs a scroll cut short still owes the program — see
+  /// `RemoteScrollMirror._owe` — for whichever view of it draws next.
+  int _owedPages = 0;
+
   void _keep(String grid, _Known known) {
     _grids.remove(grid);
     _grids[grid] = known;
@@ -2632,8 +2413,11 @@ class RemoteScrollMemory {
     }
   }
 
-  /// Everything known forgotten.
-  void clear() => _grids.clear();
+  /// Everything known forgotten, and anything owed.
+  void clear() {
+    _grids.clear();
+    _owedPages = 0;
+  }
 }
 
 /// What [RemoteScrollMemory] keeps of one grid.
