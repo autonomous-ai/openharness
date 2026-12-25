@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -322,6 +323,72 @@ void main() {
       expect(phone.keys.toString(), '12');
       await phone.close();
     });
+  });
+
+  group('a Codex form of questions', () {
+    // As the real one is drawn at this phone's width, on Codex 0.180.0.
+    String form(String name) =>
+        '\x1b[H\x1b[2J${File('../cli/src/engines/codex/__fixtures__/form-$name-0.180.0-46x30.txt').readAsStringSync().trimRight().replaceAll('\n', '\r\n')}';
+
+    for (final chat in [true, false]) {
+      testWidgets(
+        'is answered by the number alone, once, ${chat ? 'in the chat' : 'over the terminal'}',
+        (tester) async {
+          await chatViewStore.setChatByDefault(chat);
+          final phone = await open(tester);
+          final semantics = tester.ensureSemantics();
+          Future<void> tap(String answer) async {
+            if (chat) {
+              await tester.tap(find.text(answer));
+            } else {
+              final at = answer.replaceFirst('.', '');
+              tester.semantics.tap(
+                find.semantics.byLabel(RegExp('^Answer $at')),
+              );
+            }
+            await tester.pump();
+          }
+
+          await phone.draws(form('1-of-2'));
+          await tap('2. South wall');
+          // The finger once more, before the next question is drawn.
+          await tap('2. South wall');
+          await frames(tester);
+          expect(phone.keys.toString(), '2');
+
+          await phone.draws(form('2-of-2'));
+          // The chat holds the next answer until the agent's output comes, or 1.5 s: this test draws with none.
+          await tester.pump(const Duration(milliseconds: 1500));
+          await tap('1. Daily');
+          // The last one too, whose footer reads otherwise.
+          await tap('1. Daily');
+          // Keys pressed close together leave in one frame, a moment later.
+          await frames(tester);
+          expect(phone.keys.toString(), '21');
+          semantics.dispose();
+          await phone.close();
+        },
+      );
+
+      testWidgets(
+        'takes no answer while a note is open under it, ${chat ? 'in the chat' : 'over the terminal'}',
+        (tester) async {
+          await chatViewStore.setChatByDefault(chat);
+          final phone = await open(tester);
+          await phone.draws(form('note-open'));
+          await phone.speak(
+            'South wall',
+            chat
+                ? find.byType(ChatMicButton).hitTestable()
+                : find.byType(VoiceMicCore),
+          );
+          expect(find.text('2. South wall'), findsNothing);
+          expect(phone.keys.toString(), isNot(startsWith('2')));
+          expect(phone.keys.toString(), isNot(contains('\r')));
+          await phone.close();
+        },
+      );
+    }
   });
 
   group('a question no longer on the screen', () {
