@@ -590,7 +590,7 @@ its `●` alone at the edge, and Claude Code draws `✻ Baked for 1s` between a 
 
 | File | Shows |
 |---|---|
-| `draft-permission-effort-2.1.358-{80x24,50x24,40x24,30x24}.txt` | a Bash permission over a draft, `◐ medium · /effort` on that row |
+| `draft-permission-effort-2.1.358-{80x24,50x24,40x24,30x24,28x24,24x24}.txt` | a Bash permission over a draft, `◐ medium · /effort` on that row; at 28 and 24 columns the sentence is cut within `message` |
 | `draft-question-effort-2.1.358-{80x24,40x24}.txt` | an AskUserQuestion, the same |
 | `draft-permission-ultracode-2.1.358-{80x24,40x24}.txt` | `◐ medium · ultracode · /effort` there, and `ultracode` in the box's own rule |
 | `draft-permission-notice-2.1.358-{80x24,40x24}.txt` | the tmux hint there |

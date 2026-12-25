@@ -79,6 +79,8 @@ describe('Claude Code\'s permission or question over a draft', () => {
     // A notice on the row between that sentence and the box, the sentence cut to one row on a narrow pane (#6218): read
     // as no dialog, a message from an app was typed onto the draft and sent with it, the permission still waiting.
     'permission-effort-2.1.358-80x24', 'permission-effort-2.1.358-50x24', 'permission-effort-2.1.358-40x24', 'permission-effort-2.1.358-30x24',
+    // Narrower still, cut within `message` (#6222).
+    'permission-effort-2.1.358-28x24', 'permission-effort-2.1.358-24x24',
     'question-effort-2.1.358-80x24', 'question-effort-2.1.358-40x24', 'permission-ultracode-2.1.358-80x24', 'permission-ultracode-2.1.358-40x24',
     'permission-notice-2.1.358-80x24', 'permission-notice-2.1.358-40x24', 'permission-tall-2.1.358-80x24',
     // Other dialogs: a notebook's cell, an edit whose foot is out of sight, a tool of a server, a question's tabs.
@@ -165,7 +167,7 @@ describe('Claude Code\'s permission or question over a draft', () => {
 
     it.each([
       ['two rows between it and the box', [...noted.slice(0, notice), noted[notice]!, ...noted.slice(notice)]],
-      ['the sentence cut before `message`', noted.with(notice - 1, '\u001b[39m  \u001b[38;5;248mSend or clear your …')],
+      ['the sentence cut before `clear`', noted.with(notice - 1, '\u001b[39m  \u001b[38;5;248mSend or …')],
       ['another sentence, cut', noted.with(notice - 1, '\u001b[39m  \u001b[38;5;248mSend or clear your messages …')],
       ['words behind the cut', noted.with(notice - 1, '\u001b[39m  \u001b[38;5;248mSend or clear your message … now')],
     ])('reads no dialog over a draft: %s', (_what, changed) => {
