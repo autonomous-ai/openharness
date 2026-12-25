@@ -1029,7 +1029,7 @@ class TerminalSession extends ChangeNotifier {
             _resyncTimer?.cancel();
             _resyncTimer = null;
             status = TerminalSessionStatus.controlling;
-            _inputNotSent = false;
+            _noteGapEnded();
             _lastStreamActivityAt = _now();
             _inputAnswered('keyframe');
             // A fresh screen is no key's echo: the keys in flight are lost.
@@ -1382,8 +1382,10 @@ class TerminalSession extends ChangeNotifier {
     final sent = await sendBinary(frame);
     if (sent) {
       _attached = true;
+      _noteSent(text);
     } else if (_isCurrent(generation)) {
       transportLost('Terminal paste was not sent');
+      _noteNotSent(text);
     }
     return sent;
   }
@@ -1645,12 +1647,22 @@ class TerminalSession extends ChangeNotifier {
 
   /// A key or a paste the person made while this terminal could not send it: its link was down, or it was reopening.
   /// Nothing typed then is kept or sent later, since a question may have opened meanwhile and a held Enter would answer
-  /// it (#6196); the pane says Not sent, once, until the terminal is back.
+  /// it (#6196); the pane says Not sent, once, until the next key that is sent.
   bool get inputNotSent => _inputNotSent;
   bool _inputNotSent = false;
 
+  /// When the first key of this gap was not sent; the gap's measure line is written when the terminal is back.
+  DateTime? _notSentSince;
+
+  /// A click or a focus change is the terminal's own report, not something the person typed.
+  bool _isKey(String data) =>
+      data.isNotEmpty &&
+      !_isMouseReport(data) &&
+      data != '\x1b[I' &&
+      data != '\x1b[O';
+
   void _noteNotSent(String data) {
-    if (_inputNotSent || data.isEmpty || readOnly || watching || _drawing) {
+    if (_inputNotSent || readOnly || watching || _drawing || !_isKey(data)) {
       return;
     }
     final gap = switch (status) {
@@ -1659,12 +1671,30 @@ class TerminalSession extends ChangeNotifier {
       TerminalSessionStatus.error => true,
       _ => false,
     };
-    // A click or a focus change is the terminal's own report, not something the person typed.
-    if (!gap || _isMouseReport(data) || data == '\x1b[I' || data == '\x1b[O') {
-      return;
-    }
+    if (!gap) return;
     _inputNotSent = true;
+    _notSentSince ??= _now();
     notifyListeners();
+  }
+
+  static String _typed(List<int> bytes) =>
+      utf8.decode(bytes, allowMalformed: true);
+
+  void _noteSent(String data) {
+    if (!_inputNotSent || !_isKey(data)) return;
+    _inputNotSent = false;
+    notifyListeners();
+  }
+
+  /// One line per gap in which something typed was not sent: how long until the terminal was back. No content, no id.
+  void _noteGapEnded() {
+    final since = _notSentSince;
+    if (since == null) return;
+    _notSentSince = null;
+    appLog.info(
+      'terminal',
+      'keys not sent in a gap: back ${_now().difference(since).inMilliseconds} ms after the first',
+    );
   }
 
   void _onTerminalOutput(String data) {
@@ -1672,6 +1702,7 @@ class TerminalSession extends ChangeNotifier {
       _noteNotSent(data);
       return;
     }
+    _noteSent(data);
     _onThisConnection();
     // A press, a release and a key are never dropped and never overtaken: the
     // motion that waited goes first.
@@ -1759,6 +1790,8 @@ class TerminalSession extends ChangeNotifier {
     _inputTimer?.cancel();
     _inputTimer = null;
     if (!acceptsInput || _inputBytes.isEmpty) {
+      // Typed while it could, framed once it couldn't: not sent either.
+      if (_inputBytes.isNotEmpty) _noteNotSent(_typed(_inputBytes));
       _inputBytes.clear();
       return;
     }
@@ -1773,6 +1806,7 @@ class TerminalSession extends ChangeNotifier {
       if (!_isCurrent(generation) ||
           !acceptsInput ||
           streamId != currentStreamId) {
+        if (_isCurrent(generation)) _noteNotSent(_typed(bytes));
         return;
       }
       // Numbered HERE, on the tail, not when the flush was asked for. A frame
@@ -1804,6 +1838,7 @@ class TerminalSession extends ChangeNotifier {
       if (!_isCurrent(generation)) return;
       if (!sent) {
         transportLost('Terminal input was not sent');
+        _noteNotSent(_typed(bytes));
         return;
       }
       _inputUnansweredSince ??= sendStartedAt;

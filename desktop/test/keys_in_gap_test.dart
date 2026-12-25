@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/logging/app_log.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/terminal/terminal_session.dart';
@@ -66,21 +67,25 @@ Future<void> _ready(AppNotifier app, _Connection connection, String stream) =>
       },
     });
 
-Future<void> _screen(AppNotifier app, _Connection connection, String stream) =>
-    app.handleTerminalBinaryForTest(
-      'm',
-      encodeTerminalLocal(
-        TerminalBinaryFrame(
-          kind: TerminalBinaryKind.keyframe,
-          streamId: stream,
-          seq: 0,
-          compressed: false,
-          cols: connection.latestOpen['cols'] as int,
-          rows: connection.latestOpen['rows'] as int,
-          bytes: utf8.encode('\$ '),
-        ),
-      )!,
-    );
+Future<void> _screen(
+  AppNotifier app,
+  _Connection connection,
+  String stream, {
+  String text = '\$ ',
+}) => app.handleTerminalBinaryForTest(
+  'm',
+  encodeTerminalLocal(
+    TerminalBinaryFrame(
+      kind: TerminalBinaryKind.keyframe,
+      streamId: stream,
+      seq: 0,
+      compressed: false,
+      cols: connection.latestOpen['cols'] as int,
+      rows: connection.latestOpen['rows'] as int,
+      bytes: utf8.encode(text),
+    ),
+  )!,
+);
 
 /// A remote machine's agent in a tile, its terminal up.
 Future<(AppNotifier, _Connection, TerminalSession)> _tile(
@@ -112,9 +117,27 @@ Future<void> _done(
   await connection.close();
 }
 
+class _Log implements AppLog {
+  final lines = <String>[];
+  @override
+  void record(
+    AppLogLevel level,
+    String category,
+    String message, {
+    Object? error,
+    StackTrace? stackTrace,
+  }) {
+    if (category == 'terminal') lines.add(message);
+  }
+}
+
 void main() {
   testWidgets('keys typed while the link is down are never sent, and the pane '
       'says Not sent once', (tester) async {
+    final log = _Log();
+    final previous = appLog;
+    appLog = log;
+    addTearDown(() => appLog = previous);
     final (app, connection, session) = await _tile(tester);
     final notSent = find.text('Not sent');
     expect(notSent, findsNothing);
@@ -140,17 +163,33 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
     expect(opens(), before + 1);
+    // Meanwhile the agent opened a question: the yes and Enter typed in the gap do not answer it.
     await _ready(app, connection, _next);
-    await _screen(app, connection, _next);
+    await _screen(
+      app,
+      connection,
+      _next,
+      text: 'Allow edit to main.rs? (y/n) ',
+    );
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
     expect(session.status, TerminalSessionStatus.controlling);
     expect(connection.input, isEmpty);
-    expect(notSent, findsNothing);
+    expect(
+      notSent,
+      findsOneWidget,
+      reason: 'it goes at the next key that is sent',
+    );
+    // One measure line for the gap: its length, no content.
+    expect(log.lines.where((l) => l.startsWith('keys not sent')), [
+      matches(RegExp(r'^keys not sent in a gap: back \d+ ms after the first$')),
+    ]);
 
-    // What is typed once it is back goes.
-    session.terminal.textInput('x');
+    // What is typed once it is back goes, and Not sent goes with it.
+    session.terminal.textInput('n');
     await tester.pump(const Duration(milliseconds: 50));
     expect(connection.input, isNotEmpty);
+    expect(notSent, findsNothing);
     await _done(tester, app, connection);
   });
 

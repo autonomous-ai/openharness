@@ -627,8 +627,10 @@ is the cause nothing is said about the others.
   can't take input is kept or sent later: a question may have opened meanwhile,
   and a held Enter would answer it. The first key says so once, in the header's
   status place: `Not sent` in the danger color, its tooltip `Keys typed while
-  the link was down were not sent.` It goes when the terminal is back. A
-  click or a focus change is not a key and says nothing. A composer message
+  the link was down were not sent.`; pressed, it reconnects. It goes at the
+  next key that is sent. A click or a focus change is not a key and says
+  nothing. Keys typed before the drop but not yet sent count the same. Each
+  such gap writes one `terminal` log line with its length, no content. A composer message
   the link took as it was sent stays in the field, `Not sent` at its right end
   in the same color, and is never sent by itself; an edit makes it a new
   message and takes the mark away. Gallery `keys-not-sent`.
