@@ -794,6 +794,9 @@ rows it leaves to the phone (`No`). An answer goes through the computer, which
 types it only into the dialog the card was drawn for; what it says of one it
 didn't type stays on the card, and one that went in takes no other. `Answer in
 terminal` stands under the card's scroll, in sight however long the command.
+A card stands over a lost line until the next one says which questions are open
+(#6179); an answer pressed meanwhile isn't kept, and the card says
+`Not sent. Try again.`
 
 **Phone chat's keyboard** (`mobile/lib/phone/terminal_page.dart`, #6101): opens
 only at a tap on the message box, never for a question, a first task, words that

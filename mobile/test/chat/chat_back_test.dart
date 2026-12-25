@@ -1378,7 +1378,7 @@ void main() {
         'line says that it was answered elsewhere', (tester) async {
       final phone = await open(tester);
       await phone.starts();
-      phone.lists('unknown');
+      phone.lists('working');
       await phone.hear('commander_question', _permission);
       final was = tester.getRect(_row(hadWords.last));
       final seen = inFrames(
@@ -1411,8 +1411,8 @@ void main() {
       await phone.close();
     });
 
-    testWidgets('takes no answer until the next one is up, and says that it '
-        "wasn't sent", (tester) async {
+    testWidgets("says of an answer that it wasn't sent, and takes it once the "
+        'next one is up', (tester) async {
       final phone = await open(tester);
       await phone.hear('commander_question', _permission);
       phone.line.ready = false;
@@ -1425,10 +1425,13 @@ void main() {
       final no = find.widgetWithText(OutlinedButton, '2. No');
       await tester.tap(no);
       await frames(tester);
-      expect(find.text('Not sent. Try again once connected.'), findsOneWidget);
+      expect(find.text('Not sent. Try again.'), findsOneWidget);
 
       await phone.comesUp();
-      await frames(tester);
+      await phone.hear('commander_question', _permission);
+      await phone.hear('commander_questions_open', {
+        'requestIds': ['q_run'],
+      });
       expect(answers(), isEmpty, reason: 'it said so');
       await tester.tap(no);
       await frames(tester);

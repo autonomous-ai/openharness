@@ -53,11 +53,13 @@ that list is there an agent stays marked at work as it was, or Stop would go and
 along. Then the marks from before go that the list doesn't confirm, and all of them where it is refused or too slow. On a
 line that stays lost the watchdog ends them. A computer that went off and is back is no different. An agent whose turn was
 heard of since the line came up goes by that. In a pocket the watchdog stands still, as the beats may. An agent that
-only waits for its commands reads `Background` as long as its mark stands. A question still goes with a lost line, for
-the next one says it again.
+only waits for its commands reads `Background` as long as its mark stands.
 
 **The open question.** The computer says each open question again as a new line comes, then which are open at all
-(`commander_questions_open`), so a card that opened or was answered meanwhile is right. Nothing to change; tests hold it.
+(`commander_questions_open`), so a card that opened or was answered meanwhile is right. Until then it stands as it was,
+or it would go and come back under an agent that waits all along. An answer pressed on it with no line isn't kept for
+the next one: the card says `Not sent. Try again.` Everything goes at once for a computer that leaves the account and as
+the person signs out.
 
 ## What the person sees
 
@@ -104,8 +106,8 @@ Red first: a frame in the first second away, then silence: the line is dialled a
 - `workKnown(machineId)`: the line is proved, and since the line came up its agent list was answered, or was only slow
   (the branch that asks no redial).
 - `_onConnectionStatus` at a loss, and `_applyNodeStatus` for a new line, keep the marks from before (`_LineWork.before`)
-  until the first list; `phoneActivityOf` keeps the word of one that only waits (`worksFromBefore`). A line dialled anew
-  keeps the questions too.
+  until the first list; `phoneActivityOf` keeps the word of one that only waits (`worksFromBefore`). Questions
+  stand too (`blockedAgents`).
 - The list's rows: `activity.state == 'working'` marks the agent at work, unless `agentActivityAt` is later than the asking.
   Only for the first list of a line.
 - The turn watchdogs are cancelled at the pause with their marks kept, and start again once a kept line is proved.

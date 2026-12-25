@@ -19,11 +19,10 @@ import 'agent_notice.dart';
 
 /// Which question each agent was last announced for.
 ///
-/// Its own memory, and NOT the notifier's `blockedAgents`: that map is emptied
-/// whenever a machine's socket drops — which a phone does every time it goes
-/// into a pocket — and the daemon re-announces every open question on the way
-/// back. Read from there, each return to the app would buzz again for every
-/// question already known. Only the question's own end forgets it here.
+/// Its own memory, and NOT the notifier's `blockedAgents`: that map lets go of
+/// a question at its turn's end too, and the daemon re-announces every open
+/// question on each new line. Read from there, a return to the app could buzz
+/// again for one already known. Only the question's own end forgets it here.
 class AskedQuestions {
   final _asked = <String, String>{};
 
