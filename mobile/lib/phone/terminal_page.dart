@@ -1340,7 +1340,11 @@ class _TerminalPageState extends State<TerminalPage>
     _endCardTimer = Timer(const Duration(seconds: 8), () {
       if (!mounted || sample.endCardSeen) return;
       sample.endCardSeen = true;
-      _dismissInput();
+      // Only this page's keyboard: the one beside it in the swipe, or a form opened over it (New),
+      // has its own, which the person is typing into.
+      if (widget.isActive && (ModalRoute.of(context)?.isCurrent ?? true)) {
+        _dismissInput();
+      }
       setState(() => _showEndCard = true);
     });
   }
