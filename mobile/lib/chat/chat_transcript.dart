@@ -1147,8 +1147,10 @@ class ChatConversation extends ChangeNotifier {
 
   bool _isPiece(ChatItem row) => streamsText && row.role == ChatRole.assistant;
 
-  /// A page may have a line of the person's that is never told live, and an answer told in pieces is no row then.
-  bool _mayGoUntold(ChatItem row) => row.role == ChatRole.user || _isPiece(row);
+  /// A page may have a line of the person's that is never told live. An engine that tells its answers in pieces tells
+  /// each such line, and a piece is no row.
+  bool _mayGoUntold(ChatItem row) =>
+      row.role == (streamsText ? ChatRole.assistant : ChatRole.user);
 
   /// Whether nothing of the page has to be told any more, in one of the orders of [untold] ([_untold]).
   bool _reachEnd(Set<int> untold) =>
