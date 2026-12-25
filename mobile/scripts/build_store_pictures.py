@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Draw the App Store's iPhone pictures from the app's own screens (#6219).
 
-    python3 scripts/build_store_pictures.py SHOTS OUT --size 1290x2796
+    python3 scripts/build_store_pictures.py SHOTS store/app-store/1290x2796 --size 1290x2796
+    python3 scripts/build_store_pictures.py SHOTS store/app-store/1179x2556 --size 1179x2556
 
-SHOTS holds the five screens, `1.png` to `5.png`: the phone app at the release's code, in its sample mode
-(`lib/demo/main_sample.dart`) on an iPhone simulator, taken with `xcrun simctl io <id> screenshot`, at 9:41 with a
-full battery, dark. OUT gets `1.png` to `5.png` at the size asked for: a white line, a green block, the screen in a
+SHOTS holds the five screens, `1.png` to `5.png`: the phone app at the release's code on an iPhone simulator, signed in
+to a made-up account on a local server, its computers' agents on a stand-in model; taken with
+`xcrun simctl io <id> screenshot`, at 9:41 with a full battery, dark. OUT gets `1.png` to `5.png` at the size asked for: a white line, a green block, the screen in a
 phone. The size is an input because App Store Connect asks for more than one; every length below is a share of the
 width, so each size is the same picture. The drawing has no randomness and the files carry no date: drawing again from
 the same screens gives the same bytes.
