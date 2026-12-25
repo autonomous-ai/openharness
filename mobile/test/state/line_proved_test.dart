@@ -1328,6 +1328,27 @@ void main() {
       });
     }
 
+    test("is at no turn for the engine's own dialog, told before the list or "
+        'after it, and at one for a question that comes once that closed', () {
+      for (final asksFirst in [true, false]) {
+        onPhone((phone) {
+          final lists = phone.holds('agents_list');
+          phone.dialledAnew();
+          if (asksFirst) phone.asksItself();
+          lists.single.complete(_agents('unknown'));
+          phone.async.flushMicrotasks();
+          if (!asksFirst) phone.asksItself();
+          expect(phone.question, 'd1');
+          expect(phone.works, isFalse);
+
+          phone.says('commander_question_close', {'requestId': 'd1'});
+          expect(phone.works, isFalse);
+          phone.asks('q1');
+          expect(phone.works, isTrue);
+        });
+      }
+    });
+
     test("is not one it lists as idle, which the engine's own dialog holds "
         'up', () {
       onPhone((phone) {
