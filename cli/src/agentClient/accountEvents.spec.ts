@@ -329,6 +329,20 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
     expect([back.code, back.err]).toEqual([EXIT.needsInput, []])
   })
 
+  it('whose accounts service is down as its turn ends, and back within seconds: asked again, and the limit (#6241)', async () => {
+    const p = place(where), its = await wait(p, { 10_000: () => {
+      let asks = 0
+      p.bob.idles('bob')
+      p.bob.service.instead = () => {
+        if (++asks < 4) return { error: 'SERVICE_UNAVAILABLE' }
+        p.bob.service.instead = null
+        p.bob.service.tell('bob', { kind: 'limit', limit: LIMIT }, { account: 'Personal', limit: STANDS })
+        return null
+      }
+    } })
+    expect([its.code, its.err]).toEqual([EXIT.needsInput, []])
+  })
+
   it('that finished is asked for once', async () => {
     const p = place(where)
     expect((await wait(p, { 10_000: () => { p.bob.idles('bob', 'Done.') } })).code).toBe(EXIT.ok)
@@ -625,8 +639,8 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
   })
 
   it.each<[string, (service: Service) => void, number]>([
-    ['is down', (service) => { service.instead = () => ({ error: 'SERVICE_UNAVAILABLE' }) }, EXIT.ok],
-    // No answer can't say it has not stopped at a limit: the wait says so, with 1 (#5964).
+    // No answer can't say it has not stopped at a limit, and no more can a service that is down: the wait says so, with 1 (#5964, #6241).
+    ['is down', (service) => { service.instead = () => ({ error: 'SERVICE_UNAVAILABLE' }) }, EXIT.failed],
     ['stops answering', (service) => { service.instead = () => new Promise(() => {}) }, EXIT.failed],
     ['starts again without its file', (service) => { service.agents.clear(); service.seq = 0 }, EXIT.ok],
   ])('whose accounts service %s while the switch waits is what it looks like', async (_, makes, idleCode) => {
@@ -769,7 +783,8 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
   it.each<[string, (service: Service) => void, boolean]>([
     ['an older machine', (service) => { service.instead = () => ({ error: 'UNSUPPORTED' }) }, true],
     ['one that answers with its apps\' list', (service) => { service.instead = () => ({ engines: [{ engine: 'codex', accounts: [{ email: EMAIL, name: EMAIL }] }] }) }, true],
-    ['a service that is down', (service) => { service.instead = () => ({ error: 'SERVICE_UNAVAILABLE' }) }, true],
+    ['a service that is down', (service) => { service.instead = () => ({ error: 'SERVICE_UNAVAILABLE' }) }, false],
+    ['a service that fails', (service) => { service.instead = () => ({ error: 'INTERNAL' }) }, false],
     ['one that never answers', (service) => { service.instead = () => new Promise(() => {}) }, false],
     ['a line that fails', (service) => { service.instead = () => Promise.reject(new AgentClientError('DISCONNECTED', EMAIL)) }, false],
   ])('%s: what both verbs always said, byte for byte, but that no answer came', async (_, makes, isAnswered) => {

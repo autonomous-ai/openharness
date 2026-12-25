@@ -65,6 +65,9 @@ const ASKED_MS = 60_000
 const ASK_WAIT_MS = 1_000
 /** An agent's stop asks them when they were asked longer ago than this: a limit they told of since is here already. */
 const ASKED_FOR_STOP_MS = 10 * 60_000
+/** How long the core is waited for where a tool asks how an agent stands. Under the time such an answer has for all it reads
+ *  (events.ts FRESH_MS), so that what is known is read in the rest of it. */
+const CORE_WAIT_MS = 1_000
 /** How long a stop waits for its agent's home (choices.ts `homeHeard`). Measured on a busy Mac, it came 6-7 s after the
  *  stop (#6093). Under the minute for which a message heard meanwhile ends that stop (choices.ts LATE_MS). */
 const HOME_WAIT_MS = 30_000
@@ -186,7 +189,10 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const events = createEvents({
     store, home, env, now, log, identity: (id) => identityOf(id),
     switcher: { state: (agentId) => switcher.state(agentId), by: (agentId) => switcher.by(agentId), waits: (agentId) => switcher.waits(agentId) },
-    candidates: (engine) => labels.candidates(engine), lookNow: (agentIds) => watch.lookNow(agentIds),
+    candidates: (engine) => labels.candidates(engine), lookNow: async (agentIds) => {
+      const isHeard = await heardNow(agentIds)
+      return await watch.lookNow(agentIds) && isHeard
+    },
   })
   const choices = createChoices({
     store: events.store, home, env, now,
@@ -680,24 +686,45 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (switcher.state(agentId)?.show !== 'moving') choices.asked(agentId)
   }
 
+  function runs(session: AgentView): void {
+    events.row(session)
+    if (!isEngine(session.engine)) {
+      left(session.agentId)
+      core.agents.publishFrame?.(session, {})
+      return
+    }
+    const was = running.get(session.agentId)
+    if (!was) choices.back(session.agentId)
+    running.set(session.agentId, session)
+    if (homeHeard(session) || was?.sessionId !== session.sessionId) homeOver(session.agentId)
+    used()
+    inConversation(session.agentId)
+    watch.row(session)
+    mark(session.agentId)
+    switcher.back(session)
+    if (store.needsSignIn('claude').size) onMarked()
+  }
+
+  /** Hears which conversation each of [agentIds] is in by now. The core tells that at its next look at every agent alone, up to
+   *  5 s after a hook said it, and one that stopped at its limit in that time was answered as at none (#6241). False: the core
+   *  didn't say it in time. */
+  async function heardNow(agentIds: readonly string[]): Promise<boolean> {
+    let isHeard = false
+    await within(CORE_WAIT_MS, rows().then((all) => {
+      for (const row of eachOnce(all)) {
+        const { agentId, active, engine, sessionId, transcriptPath } = row, was = running.get(agentId)
+        if (!active || !isEngine(engine) || !agentIds.includes(agentId)) continue
+        if (was?.sessionId !== sessionId || was.transcriptPath !== transcriptPath) runs({ ...row, frameEpoch: was?.frameEpoch })
+      }
+      isHeard = true
+    }).catch((error: unknown) => { log(`agents' conversations not asked for · ${errorKind(error)}`) }))
+    return isHeard
+  }
+
   core.agents.follow?.((event) => {
     updateSkip.heard(event)
-    if (event.kind === 'running') events.row(event.session)
-    if (event.kind === 'running' && isEngine(event.session.engine)) {
-      if (!running.has(event.session.agentId)) choices.back(event.session.agentId)
-      const was = running.get(event.session.agentId)
-      running.set(event.session.agentId, event.session)
-      if (homeHeard(event.session) || was?.sessionId !== event.session.sessionId) homeOver(event.session.agentId)
-      used()
-      inConversation(event.session.agentId)
-      watch.row(event.session)
-      mark(event.session.agentId)
-      switcher.back(event.session)
-      if (store.needsSignIn('claude').size) onMarked()
-    } else if (event.kind === 'running') {
-      left(event.session.agentId)
-      core.agents.publishFrame?.(event.session, {})
-    } else if (event.kind === 'ended') {
+    if (event.kind === 'running') runs(event.session)
+    else if (event.kind === 'ended') {
       left(event.agentId)
       events.gone(event.agentId)
     }

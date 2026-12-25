@@ -4351,6 +4351,43 @@ describe('an agent that stops at its limit', () => {
         expect(await ask({ after: 0 })).toMatchObject({ cursor: 2, agents: [{ id: 'one', account: 'Account 2' }], events: [{ seq: 1 }, { seq: 2 }] })
       })
 
+      // The core tells a row again at its next look at every agent alone, seconds after a hook said the agent's conversation (#6241).
+      it.each<[string, () => AgentView]>([
+        ['none yet', () => row({ sessionId: '', transcriptPath: null })],
+        ['the one before', () => row({ sessionId: OTHER_SESSION, transcriptPath: join(dirname(path), `${OTHER_SESSION}.jsonl`) })],
+        ['a shell', () => row({ engine: 'terminal', sessionId: '', transcriptPath: null })],
+      ])('one that stopped in a conversation the service has not been told of, but %s, is answered with its limit', async (_, was) => {
+        begin()
+        writeFileSync(join(dirname(path), `${OTHER_SESSION}.jsonl`), '')
+        writeFileSync(path, refused(at))
+        service.tell({ kind: 'running', session: was() })
+        const answer = await ask()
+        expect(answer).toMatchObject({ agents: [{ id: 'one', account: 'Account 1', limit: { ...LIMIT, next: 'Account 2' } }] })
+        expect(answer).not.toHaveProperty('unread')
+      })
+
+      it.each<[string, () => Promise<AgentView[]>]>([
+        ['does not say', async () => { throw Object.assign(new Error('x'), { code: 'EMADEUP' }) }],
+        ['does not answer about', () => new Promise(() => {})],
+      ])('one whose conversation the core %s is not answered as one at no limit', async (_, rows) => {
+        begin({ rows })
+        service.tell({ kind: 'running', session: row({ sessionId: '', transcriptPath: null }) })
+        expect(await ask()).toMatchObject({ agents: [{ id: 'one', account: 'Account 1' }], unread: true })
+        // What it was told of before is read all the same.
+        writeFileSync(path, '')
+        service.tell({ kind: 'running', session: agent })
+        await ask()
+        appendFileSync(path, refused(at))
+        expect(await ask()).toMatchObject({ agents: [{ id: 'one', limit: LIMIT }] })
+      })
+
+      it('one that ended is not there again by the list of the stopped ones', async () => {
+        begin({ rows: async () => [{ ...agent, active: false }] })
+        service.tell({ kind: 'running', session: agent })
+        service.tell({ kind: 'ended', agentId: 'one' })
+        expect((await ask()).agents).toEqual([])
+      })
+
       it('its switch says who asked for it while it is under way', async () => {
         begin()
         writeFileSync(path, '')

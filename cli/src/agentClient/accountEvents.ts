@@ -58,7 +58,7 @@ export function followAccounts(daemon: Followed['daemon'], agentIds: ReadonlySet
   const told = new Set<string>()
   /** When each agent's last stop was. */
   const stops = new Map<string, number>()
-  let cursor: number | null = null, asking: Promise<boolean> | null = null, againAt = -Infinity, isClosed = false
+  let cursor: number | null = null, asking: Promise<'answered' | 'unanswered' | 'down'> | null = null, againAt = -Infinity, isClosed = false
 
   const named = (): string[] => [...agentIds].slice(0, AGENTS_MAX)
 
@@ -84,31 +84,34 @@ export function followAccounts(daemon: Followed['daemon'], agentIds: ReadonlySet
     return isNews
   }
 
-  /** True: its machine answered, whatever it said. */
-  async function ask(): Promise<boolean> {
+  /** `answered`: whatever it said. */
+  async function ask(): Promise<'answered' | 'unanswered' | 'down'> {
     const at = now(), ids = named(), since = cursor
     const asked = await accountsAsked(daemon, { agents: ids, after: since ?? ALL }, since === null ? FRESH_ANSWER_MS : HELD_MS)
-    const answer = asked === 'unanswered' ? null : asked, isAnswered = asked !== 'unanswered'
+    const answer = typeof asked === 'string' ? null : asked, how = typeof asked === 'string' ? asked : 'answered'
     asking = null
-    if (isClosed) return isAnswered
+    if (isClosed) return how
     const isNews = !!answer && take(answer, ids, since)
     againAt = answer && since === null ? at : at + (isNews ? MORE_MS : AGAIN_MS)
     if (isNews) heard()
     look()
-    return isAnswered
+    return how
   }
 
   /** [id] by itself, asked again while its machine has not read what it did last and so can't tell that it is at no limit (#6048).
-   *  Once that was said, an answer without [id] doesn't take it back: its service went down, or has just started again. */
+   *  Once that was said, an answer without [id] doesn't take it back: its service has just started again. One that is down is asked
+   *  again as well (#6241). */
   async function askedAfresh(id: string): Promise<AccountsAnswer | null | 'unanswered'> {
     const until = now() + FRESH_ANSWER_MS
     let isUnread = false
     for (let ms = FRESH_ANSWER_MS; ms > 0; ms = until - now()) {
       const asked = await accountsAsked(daemon, { agents: [id] }, ms)
       if (asked === 'unanswered') return asked
-      const its = asked?.agents.get(id)
-      isUnread = !!asked?.unread || isUnread && !its
-      if (!isUnread || its?.limit || its?.switching) return asked
+      if (asked !== 'down') {
+        const its = asked?.agents.get(id)
+        isUnread = !!asked?.unread || isUnread && !its
+        if (!isUnread || its?.limit || its?.switching) return asked
+      }
       await new Promise((done) => { setTimeout(done, Math.min(UNREAD_MS, until - now())) })
     }
     return 'unanswered'
@@ -128,10 +131,10 @@ export function followAccounts(daemon: Followed['daemon'], agentIds: ReadonlySet
      *  being switched is given with `unread` instead, as its switch is known. */
     async fresh(id: string): Promise<Fresh | null | 'unanswered'> {
       if (cursor === null && asking) {
-        const isAnswered = await asking
+        const how = await asking
         // It had its time, and hasn't answered.
-        if (!isAnswered) return 'unanswered'
-        if (cursor === null) return null
+        if (how === 'unanswered') return how
+        if (cursor === null && how === 'answered') return null
       }
       const asked = await askedAfresh(id)
       if (asked === 'unanswered') { standing.delete(id); return asked }
