@@ -44,6 +44,10 @@ final _turning = find.descendant(
   of: find.byType(ChatTranscriptView),
   matching: find.byType(CircularProgressIndicator),
 );
+final _composerTurns = find.descendant(
+  of: find.byType(ChatComposer),
+  matching: find.byType(CircularProgressIndicator),
+);
 
 /// The words as the chat shows them, not those in the message box.
 Finder _row(String text) => find.descendant(
@@ -1148,6 +1152,51 @@ void main() {
       expect(tester.getRect(_row(hadWords.first).first), rows);
       await phone.close();
     });
+  });
+
+  group('while the line stands, no tool turns or is heard to run, and its '
+      'words stay where they are:', () {
+    for (final (name, tools, opens) in [
+      ('one alone', ['t1'], false),
+      ('a folded run', ['t1', 't2'], false),
+      ('the lines of an open run', ['t1', 't2'], true),
+    ]) {
+      testWidgets(name, (tester) async {
+        final semantics = tester.ensureSemantics();
+        final phone = await open(tester);
+        await phone.starts();
+        await phone.runsTools(tools);
+        if (opens) {
+          await tester.tap(_row('${tools.last} make'));
+          await frames(tester);
+        }
+        final running = find.bySemanticsLabel(RegExp('Running'));
+        expect(_turning, findsWidgets);
+        expect(running, findsWidgets);
+        final was = phone.glass.lines;
+
+        phone.leavesAndLineDies();
+        await phone.comesBack();
+        await tester.pump(const Duration(milliseconds: 1100));
+        expect(_reconnecting, findsOneWidget);
+        expect(_turning, findsNothing);
+        expect(running, findsNothing);
+        phone.glass.still(was);
+        expect(stopButton, findsOneWidget);
+        expect(_composerTurns, findsOneWidget, reason: 'it stands with Stop');
+
+        phone
+          ..page = [...had, asked, for (final id in tools) toolStart(id)]
+          ..lists('working');
+        await tester.pump(_answersWithin);
+        await phone.comesUp();
+        await frames(tester);
+        expect(_reconnecting, findsNothing);
+        expect(_turning, findsWidgets);
+        semantics.dispose();
+        await phone.close();
+      });
+    }
   });
 }
 
