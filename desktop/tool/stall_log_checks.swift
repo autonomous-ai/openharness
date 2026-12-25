@@ -74,6 +74,19 @@ func dladdr(_ address: UnsafeRawPointer!, _ info: UnsafeMutablePointer<Dl_info>!
   return Darwin.dladdr(address, info)
 }
 
+/// What the next line written brings back, as `coldSymbols`.
+private var coldLine: UnsafeMutableRawPointer?
+
+/// The log's own stamps come here, as its lookups do above.
+@discardableResult
+func localtime_r(_ clock: UnsafePointer<time_t>!, _ local: UnsafeMutablePointer<tm>!) -> UnsafeMutablePointer<tm>! {
+  if let pages = coldLine {
+    coldLine = nil
+    touchCold(pages)
+  }
+  return Darwin.localtime_r(clock, local)
+}
+
 /// Swift marks the frame record of an async function.
 @MainActor @inline(never) func stallCheckHoldAsync(_ ms: UInt64) async { stallCheckHoldMain(ms) }
 
@@ -366,6 +379,7 @@ private func runStallChecks() {
   // c) Held 3 s: the interim line is in while main is still held, then the final line.
   let done = StallFlag()
   coldSymbols = coldPages()
+  coldLine = coldPages()
   DispatchQueue.main.async {
     stallCheckHoldMain(3000)
     done.raise()
@@ -379,8 +393,8 @@ private func runStallChecks() {
   checkStall(field("place", long[1]) == "swift_handler", "the interim line has the place: \(long[1])")
   // Handed on once, at the end: never for the interim line.
   let longLine = expectStall(2, "the 3 s stall", place: "swift_handler", ms: 2900...3600)
-  checkStall(coldSymbols == nil, "the interim line's lookup brought pages back")
-  checkStall(usage(longLine).map { $0.pages < 500 } == true, "the interim line's lookup is not the hold's: \(longLine)")
+  checkStall(coldSymbols == nil && coldLine == nil, "the interim line's lookup and its writing brought pages back")
+  checkStall(usage(longLine).map { $0.pages < 500 } == true, "the interim line's pages are not the hold's: \(longLine)")
 
   // A blocking read on a pipe nobody writes for 600 ms: file_io.
   var pipeEnds: [Int32] = [0, 0]
