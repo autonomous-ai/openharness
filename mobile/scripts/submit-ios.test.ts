@@ -1226,7 +1226,7 @@ test('a command line without --version, --build or --countries, or with a versio
 test('a countries file with a row that is not "<territory> <true|false>", a territory twice, no territory, or none at all is refused before the store is asked', async (t) => {
   const r = await rig(t);
   for (const [text, why] of [
-    ['# territories\nXAA true\nFrance yes\n', /line 3 .*is not "<territory> <true\|false>"/],
+    ['# territories\nXAA true\nZembla yes\n', /line 3 .*is not "<territory> <true\|false>"/],
     ['XAA true\nXAA false\n', /XAA is twice/],
     ['# nothing here\n\n', /names no territory/],
   ] as const) {
