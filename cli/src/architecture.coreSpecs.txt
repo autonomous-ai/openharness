@@ -48,6 +48,7 @@ backendSocket.lanes.spec.ts
 backendSocket.models.spec.ts
 backendSocket.optionalFeatures.spec.ts
 backendSocket.savedHome.spec.ts
+backendSocket.sender.spec.ts
 backendSocket.sessionMigrate.spec.ts
 backendSocket.spec.ts
 backendSocket.toolWatch.spec.ts
