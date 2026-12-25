@@ -2123,6 +2123,7 @@ class _TerminalPageState extends State<TerminalPage>
         asked == null ||
         asked.dialog != null ||
         !asked.single ||
+        asked.multi ||
         view.multi ||
         view.tabbed ||
         view.kind != QuestionPaneKind.choice ||
