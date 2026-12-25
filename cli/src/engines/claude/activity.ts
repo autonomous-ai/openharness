@@ -38,18 +38,21 @@ export function backgroundCommands(capture: string): number {
 /** A row Claude Code itself or the person's message starts at the screen's edge, what a Stop ended among them (`∷ Background
  *  agents stopped`). */
 const AT_EDGE = /^[⏺●•❯✢✳✶✻✽·*∷]/u
+/** Its spinner in reduced motion: `●` in the glyph's place, as an answer's bullet is, but glyph and words both in one colour. An
+ *  answer's words are drawn in none after its bullet's, or a code span's in another: Claude Code drops the escapes of the model. */
+const STILL_SPINNER = /^(?:\u001b\[[\d;]*m)*?(\u001b\[(?:38;[\d;]+|3[0-7]|9[0-7])m)(?:\u001b\[[\d;]*m)*●(?:\u001b\[[\d;]*m)* \1/u
 /** What else a spinner's row says at work, on older versions: `...` for `…`, or the key that ends the turn. */
 const WORKING = /\.{3}|\besc to interrupt\b/
 const AGENTS = /^\S Waiting for [1-9]\d* background agents?\b/u
 /** The row picked in a list over the box, as 2.1.358 draws the `/` list; indented, as no message of the person's is. */
 const PICKED = /^ +❯ \S/
-/** The row over the box while its view is scrolled up (`Jump to bottom (ctrl+end) ↓`). */
-const SCROLLED = /^ +(?:Jump to bottom|\d+ new messages?) \(.+\) ↓$/
+/** Drawn over the last row above the box, in its middle, while its view is scrolled up (`Jump to bottom (ctrl+end) ↓`). */
+const SCROLLED = / (?:Jump to bottom|\d+ new messages?) \([^)]+\) ↓(?: |$)/
 
 /**
  * Claude Code's own turn as a Stop reads it (ScreenReading.turn, #6216): its spinner is the last row at the edge over its box,
  * or its footer has the hint, which leaves it once the box holds a word. Its view scrolled up shows the hint alone, and with
- * words in the box neither: not known then. Not by [activity], which misses a name with a path in it and a row that wraps.
+ * words in the box neither: null then. Not by [activity], which misses a name with a path in it and a row that wraps.
  * None where its box isn't found, a dialog in its place.
  */
 export function ownTurn(capture: string): ScreenReading['turn'] {
@@ -68,9 +71,10 @@ export function ownTurn(capture: string): ScreenReading['turn'] {
   const whole = blank < 0 ? rows : rows.slice(0, blank), under = whole.findIndex((line) => /^ +[⎿◻◼✔☐☒]/u.test(line))
   const said = whole.slice(0, under < 0 ? whole.length : under).join(' ').replace(/ {2,}/g, ' ')
   const hint = lines.slice(bottom + 1).findLast((line) => FOOTER.test(line))?.trim().split(' · ').some((part) => INTERRUPT.test(part))
-  if (!hint && box.typed && SCROLLED.test(over.findLast((line) => line) ?? '')) return undefined
-  const drawn = hint === true || (SPINNER.test(said) && (whole.join('').includes('…') || (!DONE.test(said) && WORKING.test(said))))
-  const agents = !drawn && AGENTS.test(said)
+  if (!hint && box.typed && SCROLLED.test(over.findLast((line) => line) ?? '')) return { drawn: null, ...(list && { list }) }
+  const spins = SPINNER.test(said) || STILL_SPINNER.test(raw[last] ?? '')
+  const drawn = hint === true || (spins && (whole.join('').includes('…') || (!DONE.test(said) && WORKING.test(said))))
+  const agents = !drawn && spins && AGENTS.test(said)
   return { drawn, ...(list && { list }), ...(agents && { agents }), ...(agents && !box.typed && { empty: true as const }) }
 }
 

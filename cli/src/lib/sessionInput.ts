@@ -1987,12 +1987,15 @@ export class SessionInputController {
     // that nothing was sent there is none to wait for, and such a write may itself wait for this Stop's key ([letGoAtStop]).
     // One that only its sub-agents hold open is over, and waited for no more.
     const until = this.now() + STOP_START_MS
-    while (!goesOn(screen) && (sending || state.awaitingFingerprint !== null || (state.turnOpen && !screen.turn?.agents)) && this.now() < until) {
+    // Where the screen can't tell the turn, the record alone does: open there, one key goes in, which an idle engine takes for nothing.
+    const untold = () => state.turnOpen && screen.turn?.drawn === null
+    while (!goesOn(screen) && !untold() && (sending || state.awaitingFingerprint !== null || (state.turnOpen && !screen.turn?.agents)) && this.now() < until) {
       // Answered while the screen was read, it is read once more.
       sending = state.pasting
       await this.pause(STOP_REDRAW_MS)
       screen = await read()
     }
+    if (untold()) return { key: stop.key, before: screen, keys: STOP_KEYS }
     if (!goesOn(screen)) {
       if (stop.agents && screen.turn?.agents) {
         if (!stop.agents.key || !screen.turn.empty) throw new StopUnsure(stop.agents.text)
@@ -2003,7 +2006,7 @@ export class SessionInputController {
       // Open by this record all that time, its turn may be drawn out of the screen read (a long draft under it): pressing
       // nothing would leave it running, unsaid. Where the reader tells the turn, with nothing in the box or asked that could
       // hide it, it is over, and its end is told.
-      const shownOver = !!screen.turn && !screen.pane.draft && !screen.messageHold && !screen.question && !screen.dialog
+      const shownOver = screen.turn?.drawn === false && !screen.pane.draft && !screen.messageHold && !screen.question && !screen.dialog
       if (state.turnOpen && !shownOver) throw new StopUnsure()
       return { key: null, before: screen, keys }
     }
@@ -2044,7 +2047,9 @@ export class SessionInputController {
     { key, keys, asked, ends, released }: { key: string, keys: number, asked: boolean, ends: number | undefined, released: number }): Promise<{ after: ScreenReading | null, next?: true }> {
     // The sub-agents' key ends them, not a turn, which their end can begin.
     const agents = key !== stop.key && key === stop.agents?.key
-    const shownOver = (screen: ScreenReading) => agents ? !!screen.turn && !screen.turn.agents && !screen.turn.drawn : !stopGoesOn(stop, screen)
+    // Its end is the record's to tell where the screen can't.
+    const shownOver = (screen: ScreenReading) => screen.turn?.drawn === null ? state.ends !== ends
+      : agents ? !!screen.turn && !screen.turn.agents && !screen.turn.drawn : !stopGoesOn(stop, screen)
     const nextRuns = () => state.ends !== ends && state.turnOpen
     const fail = (): never => { throw new StopUnsure(this.now() < released ? stop.notStoppedText : undefined, this.now() >= released, true) }
     const told = () => state.ends === ends ? null : { after: null, ...(nextRuns() && { next: true as const }) }

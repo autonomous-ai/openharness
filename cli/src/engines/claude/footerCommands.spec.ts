@@ -197,6 +197,7 @@ describe('Claude Code\'s own turn, as a Stop reads it', () => {
   // Its Ctrl-C only empties the box then: words on any row of it count, not the first alone.
   it('its box is said to be empty beside them only where it is', () => {
     expect(screen.inspect(stop('subagents-draft')).turn).toEqual({ drawn: false, agents: true })
+    expect(screen.inspect(stop('subagents-command')).turn).toEqual({ drawn: false, agents: true })
     const second = redrawn(stop('subagents'), (rows, at) => { rows.splice(at(BOX) + 1, 0, '  half a thought') })
     expect(screen.inspect(second).turn).toEqual({ drawn: false, agents: true })
   })
@@ -240,12 +241,17 @@ describe('Claude Code\'s own turn, as a Stop reads it', () => {
   })
 
   // Words take the hint from the footer, and the view scrolled up shows no spinner: at work or not, it looks the same.
-  it.each(['scrolled', 'scrolled-ended'])('%s: not told with words in the box', (name) => {
-    const drafted = redrawn(stop(name), (rows, at) => {
-      rows[at(BOX)] = '❯\u00a0half a made-up sentence'
-      rows[at(FOOTER)] = '  ⏸ manual mode on'
-    })
-    expect(screen.inspect(drafted).turn).toBeUndefined()
+  it.each(['scrolled-draft', 'scrolled-draft-idle', 'scrolled-draft-ended'])('%s: can\'t be told', (name) => {
+    expect(screen.inspect(stop(name)).turn).toEqual({ drawn: null })
+  })
+
+  // Reduced motion draws its spinner as an answer's bullet, but in the spinner's own colour, which no answer can take.
+  it('is told by its spinner in reduced motion, and by no answer that reads the same', () => {
+    expect(screen.inspect(stop('reduced-motion')).turn).toEqual({ drawn: true })
+    const as = (row: string) => screen.inspect(redrawn(stop('reduced-motion'), (rows, at) => { rows[at(/^● Working…/)] = row })).turn
+    expect(as('\u001b[38;5;231m\u001b[49m●\u001b[39m Working… (3s · ↓ 5 tokens)')).toEqual({ drawn: false })
+    expect(as('\u001b[38;5;231m\u001b[49m●\u001b[39m \u001b[38;5;153mWorking… (3s)\u001b[39m')).toEqual({ drawn: false })
+    expect(as('\u001b[38;5;231m\u001b[49m●\u001b[39m Waiting for 1 background agent to finish')).toEqual({ drawn: false })
   })
 
   it('says nothing where its box is not on the screen, under a permission say', () => {

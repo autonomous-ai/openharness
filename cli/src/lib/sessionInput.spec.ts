@@ -3891,6 +3891,50 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(t.onError).not.toHaveBeenCalled()
     })
 
+    // Its first Esc answers the server, and the turn goes on.
+    it('presses Esc again on Claude Code whose first one closed an MCP server\'s form', async () => {
+      const t = stopping('claude', claude('stop-form'), (pane) => { pane.screen = claude(pane.screen === claude('stop-form') ? 'stop-draft' : 'stop-draft-ended') })
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual(['Escape', 'Escape'])
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
+    // Scrolled up with words in the box, a turn at work looks as one that is over: only its record tells them apart.
+    describe('with Claude Code\'s view scrolled up over words in the box', () => {
+      it('presses Esc once for a turn its record holds open, over once the record says so', async () => {
+        const t = stopping('claude', claude('stop-scrolled-draft'), (pane, _key, controller) => {
+          pane.screen = claude('stop-scrolled-draft-ended')
+          setTimeout(() => controller.onTurnEnded('s1', false, true), 300)
+        })
+        t.controller.setTurnOpen('s1', true)
+        const stopped = t.controller.cancel('s1', t.ended)
+        await vi.advanceTimersByTimeAsync(200)
+        expect([t.keys, t.at, t.ended.mock.calls]).toEqual([['Escape'], [0], []])
+        await vi.advanceTimersByTimeAsync(300)
+        expect(await stopped).toBe(true)
+        expect(t.ended).toHaveBeenCalledExactlyOnceWith({ read: true })
+        expect(t.keys).toEqual(['Escape'])
+        expect(t.onError).not.toHaveBeenCalled()
+      })
+
+      it('presses no second key where its record tells no end, and says it didn\'t stop', async () => {
+        const t = stopping('claude', claude('stop-scrolled-draft'))
+        t.controller.setTurnOpen('s1', true)
+        expect(await t.stop()).toBe(false)
+        expect(t.keys).toEqual(['Escape'])
+        expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', "Claude Code didn't stop. Stop it in its terminal.")
+        expect(t.ended).not.toHaveBeenCalled()
+      })
+
+      it('presses nothing and says nothing where its record holds none open', async () => {
+        const t = stopping('claude', claude('stop-scrolled-draft-idle'))
+        expect(await t.stop()).toBe(true)
+        expect(t.keys).toEqual([])
+        expect(t.onError).not.toHaveBeenCalled()
+      })
+    })
+
     it('presses three keys at most, the one for a list among them, then says it didn\'t stop', async () => {
       const t = stopping('claude', claude('stop-list'), (pane) => { pane.screen = claude('stop-list-closed') })
       t.controller.setTurnOpen('s1', true)
@@ -4081,8 +4125,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     // Words in the box may hide the turn, and a dialog no Stop's key is known for may hold it.
     it.each([
       ['with words in the box', claude('stop-draft-ended')],
-      ['its view scrolled up over words in the box', claude('stop-scrolled').replace('❯\u00a0', '❯\u00a0half a made-up sentence').replace(' · esc to interrupt', '')],
-      ['with a dialog in the box\'s place', shot('claude', 'mcp-elicitation-form-text-2.1.358-80x24.txt')],
+      ['with a dialog in the box\'s place', shot('claude', 'cross-session-held-2.1.351-80x24.txt')],
     ])('says it did not reach, and ends nothing, where only the record holds a turn open %s', async (_what, screen) => {
       const t = stopping('claude', screen)
       t.controller.setTurnOpen('s1', true)

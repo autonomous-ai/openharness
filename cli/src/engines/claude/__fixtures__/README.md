@@ -545,6 +545,11 @@ folder's name is written over, with one of the same length. Each turn waits on a
 | stop-scrolled, stop-scrolled-ended | its own view scrolled up, where the footer alone says that a turn runs, and after Esc |
 | stop-queued, stop-queued-next | a message in its own queue, and after Esc: the turn over, the queued message at work as the next turn. Ctrl-C does the same |
 | stop-subagents, stop-subagents-ended | its turn over and a sub-agent at work, and after Ctrl-C: `Background agents stopped`. Esc does nothing there |
+| stop-scrolled-draft, stop-scrolled-draft-ended | its view scrolled up and words in the box: neither the spinner nor the hint shows. After one Esc the turn is over, the words whole, the view still scrolled up |
+| stop-scrolled-draft-idle | the same with no turn running, where an Esc does nothing |
+| stop-reduced-motion | reduced motion, words in the box: `● Working…` in the spinner's colour, in its place |
+| stop-form | an MCP server's form open in a turn. Esc closes it and the turn goes on; the next Esc ends the turn |
+| stop-subagents-command | a sub-agent at work and a command in the box, the words it can take offered after the cursor in a grey of their own |
 | stop-subagents-draft | the same with words in the box, which Ctrl-C only empties: the sub-agent runs on |
 
 ## Claude Code 2.1.358 with a long folder in a choice (#6172)
