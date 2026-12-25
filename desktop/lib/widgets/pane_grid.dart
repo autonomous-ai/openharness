@@ -347,6 +347,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
   late String _activeId;
   late int _focusRequest;
   Size? _viewportSize;
+  Timer? _resizeSettle;
 
   /// Set by the first layout, which reads the viewport before either scroll
   /// view exists: the reveal waits for the inner one to attach (#4811).
@@ -635,6 +636,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
     _idleFocus.dispose();
     _scroll.dispose();
     _horizontalScroll.dispose();
+    _resizeSettle?.cancel();
     _inView.dispose();
     super.dispose();
   }
@@ -746,6 +748,13 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
       builder: (context, constraints) {
         final app = widget.notifier;
         final viewportChanged = _viewportSize != constraints.biggest;
+        if (viewportChanged && _viewportSize != null) {
+          // A single window change has no drag-end event either.
+          _resizeSettle?.cancel();
+          _resizeSettle = Timer(const Duration(milliseconds: 50), () {
+            setState(() => _resizeSettle = null);
+          });
+        }
         _viewportSize = constraints.biggest;
         // Before the reveal: a resize can cross the host's column line.
         _maxColumns = WorkspaceChrome.of(context)
@@ -958,6 +967,9 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
                                       ),
                                       id: pane.id,
                                       inView: _inView,
+                                      hold: _resizeSettle != null
+                                          ? pane.lastViewSize
+                                          : null,
                                       session: pane.session,
                                       visible: rectangles.containsKey(pane.id),
                                       presentation: _presentation(
@@ -1541,6 +1553,7 @@ class _PaneLayer extends StatefulWidget {
     super.key,
     required this.id,
     required this.inView,
+    required this.hold,
     required this.session,
     required this.visible,
     required this.presentation,
@@ -1550,6 +1563,7 @@ class _PaneLayer extends StatefulWidget {
   /// The pane's id, and the shown panes painted now.
   final int id;
   final ValueListenable<Set<int>> inView;
+  final Size? hold;
   final TerminalSession? session;
   final bool visible;
   final Object? presentation;
@@ -1569,6 +1583,7 @@ class _PaneLayerState extends State<_PaneLayer> {
   late Object? _presented;
 
   late bool _painted;
+  Size? _held;
   late Widget _layer;
 
   bool get _paintedNow =>
@@ -1612,7 +1627,9 @@ class _PaneLayerState extends State<_PaneLayer> {
         !identical(widget.session, _session) ||
         (!culled && widget.presentation != _presented);
     if (taken) _take();
-    if (taken || painted != _painted) {
+    final held = culled ? widget.hold : null;
+    if (taken || painted != _painted || held != _held) {
+      _held = held;
       _painted = painted;
       _layer = _buildLayer();
     }
@@ -1645,7 +1662,15 @@ class _PaneLayerState extends State<_PaneLayer> {
       child: Focus.withExternalFocusNode(
         focusNode: _focus,
         includeSemantics: false,
-        child: _child,
+        // The outer tile follows the new rectangle for scrolling. Release
+        // the old child constraints in the same build that turns paint on.
+        child: OverflowBox(
+          minWidth: _held?.width,
+          maxWidth: _held?.width,
+          minHeight: _held?.height,
+          maxHeight: _held?.height,
+          child: _child,
+        ),
       ),
     ),
   );
