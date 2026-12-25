@@ -1948,7 +1948,7 @@ export class SessionInputController {
    * The key an engine's declared Stop presses now, by its screen, or null when nothing on it goes on, with the screen it
    * chose by and how many keys it pressed with it; null alone when only its commands in the background go on. It throws when
    * no key is known to be right: the screen unreadable, read past [STOP_READ_MS], a list over the box that stays, a turn this
-   * record holds open that the screen does not show, or one no key stops as the screen stands, with the engine's words for it.
+   * record holds open that the screen may hide, or one no key stops as the screen stands, with the engine's words for it.
    * A turn being sent, just sent, or open by this record is given [STOP_START_MS] to show, which the screen is read again for
    * before nothing going on is believed.
    */
@@ -1997,8 +1997,10 @@ export class SessionInputController {
       // One that waits on its commands in the background alone has no turn to end: no failure, and nothing to settle.
       if (state.turnOpen && screen.waits) return null
       // Open by this record all that time, its turn may be drawn out of the screen read (a long draft under it): pressing
-      // nothing would leave it running, unsaid.
-      if (state.turnOpen) throw new StopUnsure()
+      // nothing would leave it running, unsaid. Where the reader tells the turn, with nothing in the box or asked that could
+      // hide it, it is over, and its end is told.
+      const shownOver = !!screen.turn && !screen.pane.draft && !screen.messageHold && !screen.question && !screen.dialog
+      if (state.turnOpen && !shownOver) throw new StopUnsure()
       return { key: null, before: screen, keys }
     }
     if (!screen.waiting || !stop.waitingKey) return { key: stop.key, before: screen, keys }
@@ -2035,9 +2037,9 @@ export class SessionInputController {
    */
   private async stopShown(session: RegisteredSession, stop: StopPolicy, state: InputState,
     { key, keys, ends, released }: { key: string, keys: number, ends: number | undefined, released: number }): Promise<{ after: ScreenReading | null, next?: true }> {
-    // The sub-agents' key ends them, not a turn.
+    // The sub-agents' key ends them, not a turn, which their end can begin.
     const agents = key !== stop.key && key === stop.agents?.key
-    const shownOver = (screen: ScreenReading) => agents ? !!screen.turn && !screen.turn.agents : !stopGoesOn(stop, screen)
+    const shownOver = (screen: ScreenReading) => agents ? !!screen.turn && !screen.turn.agents && !screen.turn.drawn : !stopGoesOn(stop, screen)
     const nextRuns = () => state.ends !== ends && state.turnOpen
     let deadline = this.now() + STOP_SHOWN_MS
     for (;;) {

@@ -3956,6 +3956,15 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', "Claude Code didn't stop. Stop it in its terminal.")
       })
 
+      // The sub-agents' end can begin the lead's own turn, which that Ctrl-C did not end.
+      it('says it didn\'t stop where the agent\'s own turn is drawn after the key', async () => {
+        const t = stopping('claude', claude('stop-subagents'), (pane) => { pane.screen = claude('stop-draft') })
+        expect(await t.stop(10_000)).toBe(false)
+        expect(t.keys).toEqual(['C-c'])
+        expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', "Claude Code didn't stop. Stop it in its terminal.")
+        expect(t.ended).not.toHaveBeenCalled()
+      })
+
       // Ctrl-C only empties the box there.
       it('presses nothing with words in the box, and says where to go on', async () => {
         const t = stopping('claude', claude('stop-subagents-draft'))
@@ -4021,6 +4030,36 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(await t.stop()).toBe(true)
       expect(t.keys).toEqual(['Escape'])
       expect(t.onError).not.toHaveBeenCalled()
+    })
+
+    // Its end lost or late in the record, the agent stood as working on a screen that says otherwise, each Stop refused.
+    it.each([
+      ['claude', claude('stop-permission-esc')], ['claude', claude('stop-scrolled-ended')], ['agy', agy('idle-first-110x32')],
+    ] as const)('ends a turn that only the record of %s holds open, its box empty, once it had its time to show', async (engine, screen) => {
+      const t = stopping(engine, screen)
+      t.controller.setTurnOpen('s1', true)
+      const stopped = t.controller.cancel('s1', t.ended)
+      await vi.advanceTimersByTimeAsync(1_400)
+      expect(t.ended).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(500)
+      expect(await stopped).toBe(true)
+      expect(t.keys).toEqual([])
+      expect(t.ended).toHaveBeenCalledExactlyOnceWith({ read: true })
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
+    // Words in the box may hide the turn, and a dialog no Stop's key is known for may hold it.
+    it.each([
+      ['with words in the box', claude('stop-draft-ended')],
+      ['its view scrolled up over words in the box', claude('stop-scrolled').replace('❯\u00a0', '❯\u00a0half a made-up sentence').replace(' · esc to interrupt', '')],
+      ['with a dialog in the box\'s place', shot('claude', 'mcp-elicitation-form-text-2.1.358-80x24.txt')],
+    ])('says it did not reach, and ends nothing, where only the record holds a turn open %s', async (_what, screen) => {
+      const t = stopping('claude', screen)
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(false)
+      expect(t.keys).toEqual([])
+      expect(t.ended).not.toHaveBeenCalled()
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', 'Stop did not reach this agent.')
     })
 
     // Its end told, the turn's late end can't take what was sent meanwhile for its own.
