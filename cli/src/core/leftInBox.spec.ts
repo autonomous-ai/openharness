@@ -1324,6 +1324,19 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.done()
     })
 
+    // Builder09's read: a second Stop forgot them at its key, and the next message waited behind the person's own words.
+    it('the app\'s own put back, then a second Stop: the next goes in with them', async () => {
+      const r = atWork(engine)
+      await r.send('from the app', 'app')
+      await r.stop()
+      await r.stop()
+      expect(r.t.box).toBe('from the app')
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t.sent).toEqual(['from the appgo on'])
+      r.done()
+    })
+
     it.each<[string, (r: ReturnType<typeof atWork>) => void]>([
       ['a letter more', (r) => { r.t.box = 'from the app!' }],
       ['a letter less', (r) => { r.t.box = 'from the ap' }],
