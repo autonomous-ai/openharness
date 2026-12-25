@@ -63,6 +63,13 @@ export interface LeftInBoxDeps {
 /** Whether both rows' engine is one process, or neither has one yet. */
 const sameProcess = ({ processIdentity: a }: RegisteredSession, { processIdentity: b }: RegisteredSession): boolean => (!a && !b) || sameProcessIdentity(a, b)
 
+/** [now], while its engine is the one [typed] was typed into, in whatever conversation by then: its box is the same one. */
+export function sameBox(typed: RegisteredSession, now: RegisteredSession | undefined): RegisteredSession | undefined {
+  if (!now) return undefined
+  const session = launchBound(typed, now)
+  return sameProcess(session, now) && session.engine === now.engine ? now : undefined
+}
+
 /** The agents whose last Stop is kept: many more than have a message being typed at once. */
 export const MAX_STOPS = 500
 
@@ -230,10 +237,7 @@ export class LeftInBox {
     if (!entry) return { end: 'gone' }
     const now = this.deps.resolve(agentId)
     if (!now) return this.ended(agentId, entry, { end: 'lost' }, 'agent gone')
-    const session = launchBound(entry.session, now)
-    if (!sameProcess(session, now) || session.engine !== now.engine) {
-      return this.ended(agentId, entry, { end: 'lost' }, 'another process')
-    }
+    if (!sameBox(entry.session, now)) return this.ended(agentId, entry, { end: 'lost' }, 'another process')
     // Typed before its first conversation: known by that one from now on ([unread]).
     if (!entry.session.sessionId) entry.session = structuredClone(now)
     if (entry.back && entry.session.sessionId !== now.sessionId) return this.ended(agentId, entry, { end: 'gone' }, 'another conversation')

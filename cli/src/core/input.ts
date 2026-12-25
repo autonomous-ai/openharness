@@ -39,7 +39,7 @@ import { terminalLogicalKey } from '../lib/terminalBackendCoordinator.js'
 import { TMUX_KEYS } from '../lib/terminalKeys.js'
 import type { TerminalControl } from './terminals/control.js'
 import { launchBound } from './engines/sessionBinding.js'
-import { LeftInBox, type LeftInBoxDeps } from './leftInBox.js'
+import { LeftInBox, sameBox, type LeftInBoxDeps } from './leftInBox.js'
 import { putPictures, takeOut, type PictureHands, type PictureLook } from './messagePictures.js'
 import type { ShortTurnGuard } from './turns/shortTurnGuard.js'
 
@@ -194,10 +194,10 @@ export function messageWriter(deps: PictureDeps & Pick<InputDeps, 'promptTyped'>
       for (let tries = 1; ; tries++) {
         // Read under the record as it now stands when it is the launch typed into, bound to its first
         // conversation since (sessionBinding.ts `launchBound`); under any other change, as typed, which
-        // the reading's fence refuses.
+        // the reading's fence refuses. With pictures in the box, under any conversation that engine is in by now.
         seenAt = performance.now()
         const capture = await captureTerminal(id)
-        const now = resolve(id), read = launchBound(session, now)
+        const now = resolve(id), read = pictures?.row() ?? launchBound(session, now)
         const next = await readScreen(read, capture)
         let before: string | null = next ? next.messageHold : 'screen_unreadable'
         if (!before || before === 'popup_open') {
@@ -303,6 +303,8 @@ interface PicturesIn {
   words: string
   /** The box held nothing before the first. */
   clean: boolean
+  /** The agent's row as it stands, to read that box under: none once it is closed, or another engine or process has its pane. */
+  row(): RegisteredSession | undefined
   /** Null while the very marks seen stand in a box read against [content], else why Enter waits: not read, or [MARKS_CHANGED]. */
   amiss(reading: SubmissionReading | null): string | null
   /** How the message [went]: null once it is typed, else its failure, the pictures out again where nothing else is touched. */
@@ -321,25 +323,32 @@ async function picturesFirst({ resolve, readScreen, submission, terminal: { capt
   const policy = submission.policy(engine)?.pictures
   // Another engine's agent since the message was sent, which would be typed its marks as text.
   if (!policy) return picturesFailed({ end: 'not_taken', left: false })
-  const began = performance.now()
-  const inTime = (): boolean => goes() && performance.now() - began < PICTURES_MS
-  const over = (end: PictureFailure['end'] | 'taken', left = false): void => {
+  // A copy: the row changes in place, another process included.
+  const began = performance.now(), typed = structuredClone(session)
+  const row = (): RegisteredSession | undefined => sameBox(typed, resolve(agentId))
+  const goesOn = (): boolean => goes() && row() !== undefined
+  const inTime = (): boolean => goesOn() && performance.now() - began < PICTURES_MS
+  const over =(end: PictureFailure['end'] | 'taken', left = false): void => {
     console.log(`[inject] ${sid(agentId)} pictures · ${end} · ${files.length} · ${Math.round(performance.now() - began)} ms`)
     for (const what of left ? [end, 'left_in_box'] as const : [end]) count?.(`message_pictures_${engine as 'claude' | 'codex'}_${what}`)
   }
-  const failed = (failure: PictureFailure): TerminalActionResult => {
-    over(failure.end, failure.left)
+  const failed = ({ end, left, ...open }: PictureFailure): TerminalActionResult => {
+    // Ended by no Stop, but as its engine is gone: with no key in, asked for again as any message is, of what is there by then.
+    const gone = end === 'stopped' && goes()
+    if (gone && !left) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
+    const failure: PictureFailure = { end: gone ? 'not_taken' : end, left, ...open }
+    over(failure.end, left)
     return picturesFailed(failure)
   }
   let seen: PictureLook = NOT_READ
   const look = async (): Promise<PictureLook> => {
-    const capture = await captureTerminal(agentId), read = launchBound(session, resolve(agentId))
-    const screen = await readScreen(read, capture)
+    const capture = await captureTerminal(agentId), read = row()
+    const screen = read && await readScreen(read, capture)
     if (!screen || capture === null) return NOT_READ
     return { hold: screen.messageHold, box: (await submission.read(read, capture, ''))?.pictures ?? null }
   }
-  // `goes` is the message's alone here: the 60 seconds are told apart from a Stop (core/messagePictures.ts), and kept there too.
-  const hands: PictureHands = { goes, pressing: () => at('pictures'), copy: writeImageToOsClipboard,
+  // `goes` has no clock here: the 60 seconds are told apart from a Stop (core/messagePictures.ts), and kept there too.
+  const hands: PictureHands = { goes: goesOn, pressing: () => at('pictures'), copy: writeImageToOsClipboard,
     look: async () => (seen = await look().catch(() => NOT_READ)), press: (key, allowed) => keyTerminalAction(agentId, key, allowed) }
   const put = await putPictures(files, policy, hands)
   if (put.end === 'untouched') return terminalActionNotStarted(put.reason)
@@ -352,18 +361,20 @@ async function picturesFirst({ resolve, readScreen, submission, terminal: { capt
     const left = seen.box?.marks.join() !== theirs || !await takeOut(clean, { ...hands, goes: inTime })
     return failed({ end, left, ...(seen.hold ? { hold: seen.hold } : {}) })
   }
-  for (;;) {
+  for (const until = performance.now() + ENTER_CHECK_TRIES * ENTER_CHECK_RETRY_MS; ;) {
     const { hold, box } = await hands.look()
-    if (!inTime()) return failed({ end: goes() ? 'too_long' : 'stopped', left: true })
+    if (!inTime()) return failed({ end: goesOn() ? 'too_long' : 'stopped', left: true })
     if (hold && !passingHold(hold)) return takenOut('question_open')
     if (!hold && box) {
       if (box.marks.join() !== theirs) return failed({ end: 'unknown_mark', left: true })
       break
     }
+    // Not read for as long as before Enter: the pane is held meanwhile, and an answer to a question waits for it.
+    if (performance.now() >= until) return failed({ end: 'too_long', left: true })
     await new Promise((settle) => setTimeout(settle, ENTER_CHECK_RETRY_MS))
   }
   return {
-    content, words, clean,
+    content, words, clean, row,
     amiss: (reading) => {
       if (!reading || reading.box === 'unreadable') return 'screen_unreadable'
       if (reading.box === 'empty') return MARKS_CHANGED

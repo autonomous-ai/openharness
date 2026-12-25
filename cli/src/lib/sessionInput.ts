@@ -2450,10 +2450,9 @@ export class SessionInputController {
     const delivery = !enterWithheldReason(written) ? written : await this.finishTyped(sessionId, state, session, written, current, undefined, receipt,
       () => { state.observedStart = undefined })
     if (delivery === null) return
-    const accepted = wasTyped(delivery)
-    if (!current()) { gone(accepted ? 'ambiguous' : 'agent_gone'); return }
+    const accepted = wasTyped(delivery), failure = pictureFailure(delivery)
+    if (!current() && !failure?.left) { gone(accepted ? 'ambiguous' : 'agent_gone'); return }
     if (gaveWay(delivery)) { this.putBack(state, { content, receipt, firstPaste, pictures: writing.pictures }); return }
-    const failure = pictureFailure(delivery)
     if (wasStoppedFirst(delivery) || (failure?.end === 'stopped' && !failure.left)) { this.neverTyped(sessionId, undefined, receipt); return }
     if (failure) { this.picturesNotIn(sessionId, session.engine, failure, receipt); return }
     // From here as its box shows it, with the numbers its pictures got.
