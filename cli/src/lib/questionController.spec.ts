@@ -1438,6 +1438,32 @@ describe('a dialog that waits on the person (#5479)', () => {
     expect(t.calls).toEqual([['dialog', expect.stringMatching(/^q_[0-9a-f]{8}$/), 'draft']])
     t.watcher.stopAll()
   })
+  // The box cleared, the form is drawn as the dialog it is, answered on the computer: the same wait, so the same id.
+  it.each([
+    ['the same wait', () => 'turn|1' as string | null, 'turn|1' as string | null, true],
+    ['another, its call settled since', () => 'turn|1', 'turn|2', false],
+    ['no knowing', () => null, null, false],
+  ])('a form over a draft, the box cleared, comes on its id only as %s', async (_what, before, after, same) => {
+    let asking = before()
+    const t = overDraft([ownScreen('multiline-draft-2.1.358-40x24')], { asking: () => asking })
+    await t.ticks(1)
+    t.now.screen = ownScreen('draft-form-effort-2.1.358-80x24')
+    t.watcher.awaitDialog('s1')
+    await t.ticks(2)
+    const id = t.calls[0]![1]
+    asking = after
+    t.now.screen = ownScreen('draft-form-clearing-2.1.358-80x24')
+    await t.ticks(1)
+    t.now.screen = ownScreen('draft-form-cleared-2.1.358-80x24')
+    await t.ticks(4)
+    expect(t.calls).toEqual(same ? [['dialog', id, 'draft'], ['dialog', id, 'mcp_input']]
+      : [['dialog', id, 'draft'], ['gone', id], ['dialog', expect.stringMatching(/^d_/), 'mcp_input']])
+    // Answered, it closes on two reads as any dialog does.
+    t.now.screen = ownScreen('multiline-draft-2.1.358-40x24')
+    await t.ticks(2)
+    expect(t.calls.at(-1)).toEqual(['gone', t.calls.at(-2)![1]])
+    t.watcher.stopAll()
+  })
   it('a permission over a draft whose call moved before the box was cleared: the first closes, the next is its own', async () => {
     const asked = { now: 'toolu_1' }
     const t = overDraft([ownScreen('multiline-draft-2.1.358-40x24')], { asking: () => asked.now })

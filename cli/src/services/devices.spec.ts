@@ -34637,6 +34637,18 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       expect(look(local)[1]).toEqual([[1, [frame('q_2')]], [1, [frame('q_2')]]])
       expect(look(remote)).toEqual(look(local))
     })
+    // An MCP server's form has no words for a dial: a dialog over a draft, then the dialog it is, on the same request.
+    it('a dialog that is another once the box is empty says so on its row, and rings on no dial again', async () => {
+      const form: Step = (_p, on) => on.card({ type: 'commander_question', agentId: agentOf(on, 1), payload: { requestId: 'q_1', questions: [], dialog: 'mcp_input' } })
+      const { local, remote } = await parity([ready, overDraft, form, closed])
+      const rows = (seen: readonly Seen[]) => seen.slice(1).map(({ pro, round }) => [pro, round].map((dial) => [dial.rings, dial.rows.map(({ text }) => text)]))
+      expect(rows(local)).toEqual([
+        [[1, ['Clear your message to answer']], [1, ['Clear your message to answer']]],
+        [[0, ['Answer an MCP server']], [0, ['Answer an MCP server']]],
+        [[0, []], [0, []]],
+      ])
+      expect(rows(remote)).toEqual(rows(local))
+    })
     // It has no Needs you rows, so the dialog was never told on it.
     it('ring on a round dial of an older firmware', async () => {
       const { needs: _needs, ...older } = ROUND
