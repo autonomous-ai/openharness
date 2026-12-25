@@ -13,8 +13,15 @@ export type MacCopy =
 /** The path and the pasteboard's name are its arguments, never put into it. `clearContents` answers the count of our own
  *  ownership, and nothing else is ever taken for it: a second read would leave a gap for somebody's copy to hide in.
  *  AppKit's numbers come as strings here. What lies there is asked for its types, never its data, and the count comes after
- *  that: a copy between the two read as `empty`, which says that this user has no clipboard. Then it waits for a line on its
- *  stdin and answers each with a word, until its stdin ends. */
+ *  that: a copy between the two read as `empty`, which says that this user has no clipboard.
+ *
+ *  `clearContents` itself can answer the count of a copy that came right behind it, about once in 65 writes against somebody
+ *  who copied every 2 ms: the count reads as ours, and our picture was refused each time. Whoever copies clears first and puts
+ *  second, so for 200 ms it looks whether something comes to lie there or the count moves on: another's copy, which showed
+ *  within 3 ms. It doesn't clear again, which would wipe that copy. Somebody who only clears in that moment, as a password
+ *  manager does, still reads as `empty`.
+ *
+ *  Then it waits for a line on its stdin and answers each with a word, until its stdin ends. */
 const SCRIPT = `
 ObjC.import('AppKit')
 function run(argv) {
@@ -25,9 +32,15 @@ function run(argv) {
   const own = Number(board.clearContents)
   const ours = () => Number(board.changeCount) === own
   const set = board.setDataForType(png, 'public.png')
-  const there = (ObjC.deepUnwrap(board.types) || []).includes('public.png')
+  const types = () => ObjC.deepUnwrap(board.types) || []
+  const there = types().includes('public.png')
   if (!ours()) { say('other'); return }
-  if (!set || !there) { say('empty'); return }
+  if (!set || !there) {
+    const nothing = () => types().length === 0 && ours()
+    for (let looks = 0; looks < 40 && nothing(); looks++) $.NSThread.sleepForTimeInterval(0.005)
+    say(nothing() ? 'empty' : 'other')
+    return
+  }
   say('held')
   const asked = $.NSFileHandle.fileHandleWithStandardInput
   while (Number(asked.availableData.length) > 0) say(ours() ? 'ours' : 'other')
