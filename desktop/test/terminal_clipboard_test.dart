@@ -1356,6 +1356,35 @@ void main() {
     },
   );
 
+  onPlatform(
+    TargetPlatform.windows,
+    'a clipboard read from a previous stream cannot upload to its replacement',
+    (tester) async {
+      final app = createApp();
+      app.stateOf('m')!.terminalImagePasteAvailable = true;
+      final controls = <String>[];
+      final session = liveSession(
+        'a0',
+        [],
+        engine: 'claude',
+        controls: controls,
+      );
+      final imageRead = Completer<Uint8List>();
+      clipboard = null;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(imageChannel, (_) => imageRead.future);
+      await mount(tester, app, session);
+      await key(tester, LogicalKeyboardKey.keyV, ctrl: true);
+      session.streamId = 'replacement';
+      imageRead.complete(Uint8List.fromList([1]));
+      await tester.pump();
+      expect(controls, isNot(contains('terminal_chunked_upload_begin')));
+      await tester.pumpWidget(const SizedBox());
+      session.dispose();
+      app.dispose();
+    },
+  );
+
   for (final engine in ['claude', 'codex']) {
     for (final shift in [false, true]) {
       onPlatform(
