@@ -62,6 +62,9 @@ class FakeTerminalP2pLink implements TerminalP2pLink {
   TerminalP2pTransport? get transport => ready ? _transport : null;
 
   @override
+  bool get answersProbe => false;
+
+  @override
   void start() {
     started = true;
     onState?.call(TerminalP2pLinkState.connecting, Duration.zero, null);
