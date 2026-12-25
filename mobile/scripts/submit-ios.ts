@@ -364,14 +364,22 @@ function readTexts(dir: string): { texts: Partial<Record<TextKey, string>>; note
   return { texts, notes: existsSync(notes) ? readFileSync(notes, 'utf8').trimEnd() : undefined };
 }
 
-// The size and colour type from a PNG's IHDR chunk; types 4 and 6 carry an alpha channel.
-function pngHead(b: Buffer): { width: number; height: number; alpha: boolean } | null {
+// The size from a PNG's IHDR chunk, and whether it has transparency: colour types 4 and 6 carry an
+// alpha channel, and a tRNS chunk (before the image data) makes other types transparent.
+function pngHead(b: Buffer): { width: number; height: number; transparent: boolean } | null {
   const isPng = b.length >= 26 && b.readUInt32BE(0) === 0x89504e47 && b.toString('latin1', 12, 16) === 'IHDR';
-  return isPng ? { width: b.readUInt32BE(16), height: b.readUInt32BE(20), alpha: b[25] === 4 || b[25] === 6 } : null;
+  if (!isPng) return null;
+  let transparent = b[25] === 4 || b[25] === 6;
+  for (let at = 8; !transparent && at + 8 <= b.length; at += 12 + b.readUInt32BE(at)) {
+    const type = b.toString('latin1', at + 4, at + 8);
+    if (type === 'IDAT' || type === 'IEND') break;
+    transparent = type === 'tRNS';
+  }
+  return { width: b.readUInt32BE(16), height: b.readUInt32BE(20), transparent };
 }
 
-// Every picture is checked here, before the store is asked anything: a wrong size or an alpha
-// channel (Apple takes no transparency) is refused before any upload.
+// Every picture is checked here, before the store is asked anything: a wrong size or transparency
+// (Apple takes none) is refused before any upload.
 function readPictures(dir: string): Map<string, Picture[]> {
   const sets = new Map<string, Picture[]>();
   for (const type of visible(dir, 'the pictures folder')) {
@@ -384,7 +392,7 @@ function readPictures(dir: string): Map<string, Picture[]> {
       const bytes = readFileSync(path.join(dir, type, name));
       const size = /\.png$/i.test(name) ? pngHead(bytes) : null;
       if (!size) stop(`${type}/${name} is not a PNG`);
-      if (size.alpha) stop(`${type}/${name} has an alpha channel; Apple takes none`);
+      if (size.transparent) stop(`${type}/${name} has transparency; Apple takes none`);
       if (size.width !== width || size.height !== height) stop(`${type}/${name} is ${size.width} x ${size.height}; ${type} takes ${width} x ${height}`);
       return { name, bytes, md5: createHash('md5').update(bytes).digest('hex'), width, height };
     }));

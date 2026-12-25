@@ -45,8 +45,8 @@ Inputs:
 8. **Texts**: description, keywords, promotional text, What's New, from the files given.
 9. **Pictures**: the folder's pictures uploaded, each read until `COMPLETE`, put in order; only then the old ones and
    the sets the folder doesn't hold are removed. A picture already there (same checksum, same place) is left alone.
-   A picture with an alpha channel, or a set that would hold more than Apple's ten at once, is refused before any
-   upload.
+   A picture with transparency (an alpha channel or a tRNS chunk), or a set that would hold more than Apple's ten at
+   once, is refused before any upload.
 10. **Review details**: with `notes.txt`, the notes are written as they are.
     Then read back only whether a demo name and password are set; either missing: stop.
 11. **Submission**, only with `--submit`: a review submission, its item with the version, `submitted: true`; the version
