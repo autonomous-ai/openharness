@@ -88,8 +88,9 @@ const hookToken = () => { try { return readFileSync(`,
 
 /**
  * As OpenCode's (opencode/contract.ts), measured on 7.11.3, but that Ctrl-C at an empty box does nothing, and that Esc at its
- * permission ends nothing: it asks what to do differently, and a second goes back. No key is pressed there.
+ * permission ends nothing: it asks what to do differently, and a second goes back. Ctrl-C ends the turn at both; Enter could
+ * approve the command, were the first back by then.
  */
 export const KILO_STOP: StopPolicy = {
-  key: 'Escape', over: ['question_open'], closes: [], notStoppedText: "Kilo didn't stop. Stop it in its terminal.",
+  key: 'Escape', over: ['question_open'], closes: [], asksKey: 'C-c', notStoppedText: "Kilo didn't stop. Stop it in its terminal.",
 }

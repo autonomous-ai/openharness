@@ -53,6 +53,8 @@ export interface StopPolicy {
   /** What the person reads with messages waiting and words in the box as well, where no key is pressed: it would only clear
    *  the words, or put the messages over them. */
   readonly unsentText?: string
+  /** At a dialog of its own that [key] doesn't end (ScreenReading.turn, `asks`), this key in its place, once a Stop. */
+  readonly asksKey?: 'C-c'
   /** Its turn over and sub-agents of it at work (ScreenReading.turn): [key] ends them all, pressed once a Stop and only into
    *  a box that is surely empty. Where it is not, or no key ends them, none is pressed and the person reads [text]. */
   readonly agents?: { readonly key?: 'C-c', readonly text: string }

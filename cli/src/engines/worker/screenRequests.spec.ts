@@ -200,11 +200,11 @@ it('takes a reading with messages waiting, and refuses any other value there', (
 
 // A Stop presses its key on this alone (#6216).
 it('takes what a reader tells a Stop of the turn, and refuses any other shape of it', () => {
-  for (const turn of [{ drawn: true }, { drawn: null }, { drawn: true, again: true }, { drawn: false, list: true }, { drawn: false, agents: true }, { drawn: false, agents: true, empty: true }, { drawn: false, empty: true }, { drawn: null, gone: true }, { gone: true }]) {
+  for (const turn of [{ drawn: true }, { drawn: true, asks: true }, { drawn: null }, { drawn: true, again: true }, { drawn: false, list: true }, { drawn: false, agents: true }, { drawn: false, agents: true, empty: true }, { drawn: false, empty: true }, { drawn: null, gone: true }, { gone: true }]) {
     expect(screenReading({ ...answer, turn }), JSON.stringify(turn)).toBe(true)
   }
   for (const turn of [null, true, {}, { drawn: 'yes' }, { drawn: true, agents: true }, { drawn: true, empty: true }, { drawn: true, gone: true }, { gone: false }, { drawn: null, empty: true }, { drawn: false, list: false },
-    { drawn: false, agents: true, empty: 1 }, { drawn: false, again: true }, { drawn: null, again: true }, { drawn: null, agents: true }, { drawn: true, more: 1 }]) expect(screenReading({ ...answer, turn }), JSON.stringify(turn)).toBe(false)
+    { drawn: false, agents: true, empty: 1 }, { drawn: false, again: true }, { drawn: false, asks: true }, { drawn: true, asks: 1 }, { drawn: null, again: true }, { drawn: null, agents: true }, { drawn: true, more: 1 }]) expect(screenReading({ ...answer, turn }), JSON.stringify(turn)).toBe(false)
 })
 
 // Codex at work on a command: its Stop types /stop only for the command it waits on, and says how many it leaves running

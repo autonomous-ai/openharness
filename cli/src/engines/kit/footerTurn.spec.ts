@@ -22,7 +22,7 @@ describe.each([['opencode', '1.19.6'], ['kilo', '7.11.3']] as const)('%s\'s own 
   it('is told beside its side column too', () => {
     const wide = `${version}-160x40`
     expect([turn(shot('working', wide)), turn(shot('stopped', wide))]).toEqual([{ drawn: true }, { drawn: false, empty: true }])
-    expect([turn(shot('question', wide)), turn(shot('permission', wide))]).toEqual([{ drawn: true }, engine === 'opencode' ? { drawn: true } : undefined])
+    expect([turn(shot('question', wide)), turn(shot('permission', wide))]).toEqual([{ drawn: true }, engine === 'opencode' ? { drawn: true } : { drawn: true, asks: true }])
   })
 
   // In a narrow pane its footer wraps in columns, words run into each other: the bar before the key's name stays whole.
@@ -66,16 +66,25 @@ describe.each([['opencode', '1.19.6'], ['kilo', '7.11.3']] as const)('%s\'s own 
     expect(turn(shot('stopped-draft').replace('hello there', 'esc interrupt'))).toEqual({ drawn: false })
   })
 
-  // The dialog is drawn in the box's place. Kilo's Esc at its permission only opens another; its older `question` is one too.
+  // The dialog is drawn in the box's place.
   it('is drawn by a dialog of its own that Esc closes with the turn, and not told by any other', () => {
     const closes = [shot('question'), ...(engine === 'opencode' ? [shot('permission'), shared('question'), shared('permission')] : [])]
     expect(closes.map(turn)).toEqual(closes.map(() => ({ drawn: true })))
-    for (const capture of engine === 'kilo' ? [shot('permission'), shot('permission-esc'), shared('question')] : []) {
-      expect(turn(capture)).toBeUndefined()
-      // The footer's words in the conversation over it, as the agent can write them.
-      expect(turn(`  ╹▀▀▀▀▀▀\n   esc interrupt   ctrl+p commands\n${capture}`)?.drawn).not.toBe(true)
+    // Kilo's Esc at its permission only opens another, and there goes back: both are told apart, whatever words are typed there. Its older `question` is a permission.
+    const asks = engine === 'kilo' ? [shot('permission'), shared('question'), shot('permission-esc'), shot('permission-esc').replace(/^( *┃) {40}(?=.* enter )/m, '$1  use another file name, please            ')] : []
+    expect(asks.map(turn)).toEqual(asks.map(() => ({ drawn: true, asks: true })))
+    // Made from the capture: words of the column beside it on the row over its title, and the question's own typed in it.
+    if (engine === 'kilo') {
+      const esc = shot('permission-esc').split('\n'), title = esc.findIndex((row) => row.includes('Reject permission'))
+      expect(esc[title - 1].replace(/\u001b\[[0-9;]*m/g, '').trim()).toBe('┃')
+      const beside = esc.with(title - 1, `  ┃${' '.repeat(100)}LSPs are disabled`).join('\n')
+      expect([beside, shot('permission-esc').replace(/^( *┃) {40}(?=.* enter )/m, `$1  ${'x '.repeat(13)}esc dismiss `)].map(turn)).toEqual([{ drawn: true, asks: true }, { drawn: true, asks: true }])
     }
     // Made from the captures: its rows in the conversation, the box under them.
-    for (const capture of closes) expect(turn(`${capture.trimEnd()}\n${shot('stopped-draft')}`)).toEqual({ drawn: false })
+    for (const capture of [...closes, ...asks]) expect(turn(`${capture.trimEnd()}\n${shot('stopped-draft')}`)).toEqual({ drawn: false })
+    // Nor with another title, or another last row.
+    for (const [was, now] of [['Reject permission', 'Another matter'], ['cancel', 'repeat']] as const) {
+      if (engine === 'kilo') expect(turn(shot('permission-esc').replace(was, now))).toBeUndefined()
+    }
   })
 })

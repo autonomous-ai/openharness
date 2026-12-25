@@ -2041,6 +2041,7 @@ export class SessionInputController {
       return { key: null, before: screen, keys }
     }
     if (stopLosesWords(stop, screen) && !await this.heldBackThere(session, stop, state, deadline)) throw new StopUnsure(stop.unsentText)
+    if (screen.turn?.asks && stop.asksKey) return { key: stop.asksKey, before: screen, keys: STOP_KEYS }
     if (!screen.waiting || !stop.waitingKey) return { key: stop.key, before: screen, keys }
     return { key: stop.waitingKey, before: screen, keys: STOP_KEYS }
   }
@@ -2098,7 +2099,7 @@ export class SessionInputController {
       : !stopGoesOn(stop, screen) && (stop.byBusy === true || screen.turn?.drawn === false || state.ends !== ends || signGone(screen))
     // Where a key may go in again: a turn that shows, or what the key ends with it.
     const meets = (screen: ScreenReading) => stop.byBusy === true || (screen.messageHold ? stopAsked(stop, screen)
-      : screen.turn?.drawn === true && !screen.question && !screen.dialog)
+      : screen.turn?.drawn === true && !screen.turn.asks && !screen.question && !screen.dialog)
     const nextRuns = () => state.ends !== ends && state.turnOpen
     const fail = (): never => { throw new StopUnsure(this.now() < released ? stop.notStoppedText : undefined, this.now() >= released, true) }
     const told = () => state.ends === ends ? null : { after: null, ...(nextRuns() && { next: true as const }) }
