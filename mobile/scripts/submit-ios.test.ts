@@ -816,8 +816,20 @@ test('a dry run only reads, and shows each text beside the one that stands; of t
   assert.deepEqual(res.reqs.filter((q) => q.method !== 'GET').map((q) => `${q.method} ${q.path}`), []);
   for (const k of TEXT_KEYS) assert.ok(res.out.includes(PREPARED[k]) && res.out.includes(NEW[k]), `${k}:\n${res.out}`);
   assert.ok(res.out.includes(`notes: ${NOTES.length} of 4000 bytes`), res.out);
-  assert.equal(existsSync(path.join(r.home, '.appstoreconnect', 'saved')), false);
   assert.equal(record(r.store)?.releaseType, 'AFTER_APPROVAL');
+});
+
+test("a dry run saves the store's state too, its pictures fetched, a copy on this computer only, and says where", async (t) => {
+  const r = await rig(t);
+  const res = await go(r, args(r, '--dry-run'));
+  assert.equal(res.code, 0, res.out);
+  assert.deepEqual(res.writes.map((q) => `${q.method} ${q.path}`), []);
+  const dir = path.join(r.home, '.appstoreconnect', 'saved', '1.0.16-20261225T080000Z');
+  assert.ok(res.out.includes(`4 saved, a copy on this computer only; the store is unchanged: ${dir}`), res.out);
+  const state = JSON.parse(readFileSync(path.join(dir, 'state.json'), 'utf8'));
+  assert.deepEqual(state.texts, OLD);
+  assert.deepEqual(readFileSync(path.join(dir, 'APP_IPHONE_65', '01-old-65.png')), OLD_65);
+  assert.equal(count(res, 'GET', /^\/image\//), 4);
 });
 
 test('countries that differ from the file stop the run before any write, saying whether later countries stay on', async (t) => {
