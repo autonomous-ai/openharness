@@ -528,6 +528,32 @@ void main() {
     await closeDown(tester);
   });
 
+  // A dialog is pushed on the root navigator, so the page under it is still its route's current
+  // one: the dialog's keyboard stays up all the same.
+  testWidgets('the closing card leaves the keyboard of a dialog over it', (
+    tester,
+  ) async {
+    await openSample(tester);
+    await startOwn(tester);
+    await tester.tap(find.byKey(const ValueKey('terminal-title')).first);
+    await settle(tester, const Duration(milliseconds: 500));
+    await tester.tap(find.text('Rename'));
+    await settle(tester, const Duration(milliseconds: 500));
+    await tester.enterText(find.byType(TextField).last, 'flaky-test');
+    expect(tester.testTextInput.isVisible, isTrue);
+
+    await settle(tester, const Duration(seconds: 10));
+
+    expect(find.text('That’s Harness.'), findsOneWidget);
+    expect(
+      find.widgetWithText(TextField, 'flaky-test'),
+      findsOneWidget,
+      reason: 'Rename is still open',
+    );
+    expect(tester.testTextInput.isVisible, isTrue);
+    await closeDown(tester);
+  });
+
   // The card is the way from the sample to one's own computer, so it comes over a chat too: the
   // same one rule as in the terminal, a message half typed in the box not holding it back.
   testWidgets(
