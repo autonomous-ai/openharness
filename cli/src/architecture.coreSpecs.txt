@@ -561,6 +561,7 @@ lib/captureResumeIdentity.spec.ts
 lib/cellAdvance.spec.ts
 lib/childLocale.spec.ts
 lib/claudeProfiles.test.ts
+lib/clipboardTurn.spec.ts
 lib/cloneStaging.real.spec.ts
 lib/closeAgentService.spec.ts
 lib/cloudAgents.spec.ts
@@ -710,6 +711,7 @@ lib/loginShellEnv.deadline.spec.ts
 lib/loginShellEnv.spec.ts
 lib/loopbackGet.spec.ts
 lib/loopbackRequest.spec.ts
+lib/macClipboard.real.spec.ts
 lib/macProcessRows.spec.ts
 lib/machineHardware.spec.ts
 lib/machineMcp.spec.ts

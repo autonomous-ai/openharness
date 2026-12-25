@@ -25,12 +25,12 @@ const after = (ms: number, then: () => void): NodeJS.Timeout => setTimeout(then,
 /**
  * [work] once it is its turn: within this call where nobody holds the clipboard. Null, and never started, where [until]
  * (performance.now(), already past counts too) or [signal] ended the wait; a turn begun goes on. A throw is the caller's.
- * The turn is released as [work] ends, throws or has run TURN_MAX_MS, whichever is first, or [holdMs] after that, its caller
- * answered at once all the same. `mine()`: not released yet.
+ * The turn is released as [work] ends, throws or has run TURN_MAX_MS, whichever is first. `mine()`: not released yet.
+ * `hold(ms)`: released that much later, however it ends, its caller answered at once all the same.
  */
 export function clipboardTurn<T>(
-  work: (turn: { mine(): boolean }) => Promise<T>,
-  { until, holdMs = 0, signal }: { until: number; holdMs?: number; signal?: AbortSignal },
+  work: (turn: { mine(): boolean; hold(ms: number): void }) => Promise<T>,
+  { until, signal }: { until: number; signal?: AbortSignal },
 ): Promise<T | null> {
   return new Promise((resolve) => {
     const over = () => signal?.aborted || performance.now() >= until
@@ -45,12 +45,13 @@ export function clipboardTurn<T>(
       if (over()) { giveUp(); return } // asked here too: its turn may come before a timer that is due
       leaveLine()
       held = true
-      let mine = true
+      let mine = true, holdMs = 0
       // Once, though a turn that hung ends a second time later: by then it is somebody else's.
       const release = () => { if (mine) { mine = false; letNextGo() } }
       const end = () => { clearTimeout(longest); if (holdMs > 0) after(holdMs, release); else release() }
       const longest = after(TURN_MAX_MS, end)
-      const run = async () => { try { return await work({ mine: () => mine }) } finally { end() } }
+      const turn = { mine: () => mine, hold: (ms: number) => { holdMs = ms } }
+      const run = async () => { try { return await work(turn) } finally { end() } }
       resolve(run())
     }
     if (!held || over()) { begin(); return }

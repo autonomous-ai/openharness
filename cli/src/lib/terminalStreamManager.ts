@@ -4,9 +4,10 @@ import { unlink } from 'node:fs/promises'
 import { deflateSync } from 'node:zlib'
 import { ENGINES } from '../engines/types.js'
 import { launchContract } from '../engines/launches.js'
+import { clipboardTurn } from './clipboardTurn.js'
 import { codeOrLength, errorKind, hashOf } from './log.js'
 import type { RegisteredSession } from './registry.js'
-import { writeImageToOsClipboard } from './osClipboard.js'
+import { writeImageToOsClipboard, type OsClipboardImageResult } from './osClipboard.js'
 import { sleptFor } from './sleepAware.js'
 import { writePasteDropFile, writePasteImageFile } from './pasteDropFiles.js'
 import type { TerminalBackendCoordinator } from './terminalBackendCoordinator.js'
@@ -33,6 +34,19 @@ import {
  *  attached to the pane reads its OWN OS clipboard exactly as it already does for a locally-driven
  *  session — see `pasteImage()`. */
 const CTRL_V_BYTE = Uint8Array.of(0x16)
+
+/** How long a pasted picture waits for its turn at the computer's one clipboard, while others go in. */
+const CLIPBOARD_TURN_WAIT_MS = 15_000
+/** What an agent gets to read the clipboard in once its key is in: nothing here can tell when it has. Where no key goes in,
+ *  the next picture waits for nothing. */
+const CLIPBOARD_READ_MS = 1_000
+
+/** What a picture's turn at the clipboard came to: its key, whatever became of it; no clipboard, so its path goes in; or no
+ *  turn in time, or one that passed to the next before its key. */
+type PictureKey =
+  | { key: TerminalActionResult }
+  | { clipboard: Exclude<OsClipboardImageResult, { state: 'written' }> }
+  | { noTurn: true }
 
 /** Per-chunk size for a chunked image/file upload — comfortably under the 512 KiB per-binary-message
  *  ceiling shared by the backend relay and the P2P data channel (with AEAD/framing overhead room to
@@ -1080,11 +1094,28 @@ export class TerminalStreamManager {
       return
     }
     if (this.moveRefused(state, 'TERMINAL_PASTE_IMAGE_FAILED')) { void unlink(path).catch(() => {}); return }
-    const clipboard = await writeImageToOsClipboard(path, bytes)
-    if (clipboard.state === 'written') {
+    // From the clipboard's write until the agent has read it, no other picture of ours may lie there (clipboardTurn.ts).
+    const went = await clipboardTurn(async ({ mine, hold }): Promise<PictureKey> => {
+      // Asked again after the wait: what the person copied last stays theirs where no key can follow.
+      if (this.deps.moveGate?.refused(state.agentId)) return { key: terminalActionNotStarted(HOLD_REFUSAL_TEXT.held) }
+      const clipboard = await writeImageToOsClipboard(path)
+      if (clipboard.state !== 'written') return { clipboard }
+      if (!mine()) return { noTurn: true }
+      hold(CLIPBOARD_READ_MS)
+      return { key: await this.writeRawTo(state, CTRL_V_BYTE, held) }
+    }, { until: performance.now() + CLIPBOARD_TURN_WAIT_MS }) ?? { noTurn: true }
+    if ('noTurn' in went) {
+      void unlink(path).catch(() => { /* best effort */ })
+      this.diagnostic(state, 'paste_image_no_turn')
+      this.sendError(state.connId, 'TERMINAL_PASTE_IMAGE_FAILED', {
+        streamId: state.streamId, message: 'Another picture was going in. Paste it again.',
+      })
+      return
+    }
+    if ('key' in went) {
       // The OS clipboard now owns the bytes — the file was only a hand-off.
       void unlink(path).catch(() => { /* best effort */ })
-      const result = await this.writeRawTo(state, CTRL_V_BYTE, held)
+      const result = went.key
       if (result.state !== 'succeeded') {
         this.sendError(state.connId, 'TERMINAL_PASTE_IMAGE_FAILED', { streamId: state.streamId, message: result.reason })
         if (result.dispatch === 'possibly_executed') await this.sendKeyframe(state, 'input')
@@ -1096,6 +1127,7 @@ export class TerminalStreamManager {
       })
       return
     }
+    const { clipboard } = went
     // 'failed' and 'unavailable' get the same treatment: whether the clipboard tool is missing
     // entirely or was found but couldn't actually reach a display (the exact case a Docker test rig
     // with a stale $DISPLAY and no X server hits — xclip is on PATH, so this lands in 'failed', not

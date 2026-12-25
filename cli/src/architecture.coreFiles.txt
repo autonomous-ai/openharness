@@ -326,6 +326,7 @@ lib/cardUpdate.ts
 lib/cellAdvance.ts
 lib/childLocale.ts
 lib/claudeHomes.ts
+lib/clipboardTurn.ts
 lib/closeAgentService.ts
 lib/cloudAgents.ts
 lib/codexHomes.ts

@@ -6,12 +6,17 @@
  * `pasteImage()` — so writing the clipboard here and then replaying that keystroke is all that's
  * needed; no OS-level keystroke synthesis is involved.
  */
-import { execFile, spawn } from 'node:child_process'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { closeSync, open } from 'node:fs'
 import { release } from 'node:os'
+import { setImmediate as nextRound } from 'node:timers/promises'
+import { promisify } from 'node:util'
 import { binaryOnPath } from './binaryOnPath.js'
 
 export type OsClipboardImageResult =
-  | { state: 'written' }
+  /** The picture lies there. `stillOurs`: whether it still does, or somebody has copied since; `done`: nobody asks any
+   *  more. Each is absent where this system can't say, or has nothing to end. */
+  | { state: 'written'; stillOurs?(): Promise<boolean>; done?(): void }
   /** No clipboard reachable at all right now (tool missing, or genuinely no X11/Wayland session) —
    *  not an error, just nothing to write to. Caller falls back to pasting a file path instead. */
   | { state: 'unavailable'; reason: string }
@@ -19,48 +24,131 @@ export type OsClipboardImageResult =
    *  keeps no reason's words (they can carry what the tool printed). */
   | { state: 'failed'; reason: string; code?: 'mac_clipboard_empty' }
 
-function runWithStdin(command: string, args: string[], input: Uint8Array): Promise<{ ok: boolean; message?: string }> {
+/** How long the tools of one write have, all of them together: well within a turn at the clipboard (clipboardTurn.ts). */
+const WRITE_MS = 5_000
+/** How long the holder of the picture before may take to end once ours has the clipboard. */
+const HOLDER_ENDS_MS = 1_000
+/** How long the end of a holder may take to get here, before anybody is told that the clipboard is still ours. */
+const STILL_OURS_MS = 20
+/** Two runs put a picture there whoever's copy it held. More are needed only while somebody copies in between. */
+const MOST_RUNS = 4
+
+/**
+ * What `xclip` and `wl-copy` leave behind: having loaded the picture, each forks into a background process that stays alive
+ * to answer whoever pastes (X11 and Wayland know no "set once"), and that ends by itself as soon as anybody copies next. So
+ * nobody ends it, and it outlives this daemon. It inherits the tool's error pipe, and Node says `close` only once every pipe
+ * is closed: the tool's `exit` is the end of the write, and its `close` the end of what it left behind. Neither is polled.
+ */
+interface Holder { ended: Promise<void> }
+
+type ToolRun = { ok: true; copy: Holder; before: Holder | null } | { ok: false; reason: string }
+
+/** Ours that holds the clipboard, the last whose tool said "done"; null once that has ended, as somebody else's copy lies there. */
+let holder: Holder | null = null
+
+const openFile = promisify(open)
+
+/** What has ended by now is heard after it. A daemon that was held up finds its timers due before it has looked at any pipe,
+ *  and a pipe's end takes up to three rounds of the loop to become its process's `close`. */
+const heard = async (): Promise<void> => { for (let round = 0; round < 3; round++) await nextRound() }
+
+/**
+ * One run of a clipboard tool, until it says "done" or [until] (performance.now()) has passed. The picture is its stdin as an
+ * open file, so none of its bytes come through this process. `before`: the holder of ours that lived as it started.
+ */
+async function runTool(command: string, args: string[], pngPath: string, until: number): Promise<ToolRun> {
+  let picture: number
+  try { picture = await openFile(pngPath, 'r') } catch { return { ok: false, reason: 'the picture could not be read' } }
+  let child: ChildProcess
+  let before: Holder | null
+  try {
+    // A copy of somebody's that nobody here has heard of yet would let the holder it ended pass for a living one.
+    await heard()
+    if (performance.now() >= until) return { ok: false, reason: `no time left for ${command}` }
+    before = holder
+    child = spawn(command, args, { stdio: [picture, 'ignore', 'pipe'] })
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) }
+  } finally {
+    closeSync(picture)
+  }
   return new Promise((resolve) => {
-    let child: ReturnType<typeof spawn>
-    try {
-      child = spawn(command, args, { stdio: ['pipe', 'ignore', 'pipe'] })
-    } catch (error) {
-      resolve({ ok: false, message: error instanceof Error ? error.message : String(error) })
-      return
+    const copy: Holder = {
+      ended: new Promise((ended) => {
+        child.once('close', () => {
+          if (holder === copy) holder = null
+          ended()
+        })
+      }),
     }
-    let stderr = ''
-    child.stderr?.on('data', (chunk) => { stderr += String(chunk) })
-    child.once('error', (error) => resolve({ ok: false, message: error.message }))
-    // 'exit', NOT 'close': both xclip and wl-copy load the clipboard data and then fork into a
-    // background process that STAYS ALIVE to serve paste requests (X11/Wayland clipboard ownership
-    // has no concept of "set once" — someone has to keep answering selection requests) — and that
-    // forked process inherits this one's stdio pipes. Node's 'close' waits for every stdio stream to
-    // close too, which then never happens: confirmed live against real xclip on Ubuntu, where a
-    // `close` listener here hung indefinitely even though the write itself completes in milliseconds.
-    // 'exit' only waits on the process we actually spawned, which is what answers "did the write
-    // succeed" — whatever it forked into afterwards is background clipboard-owner housekeeping we
-    // don't need to wait on.
-    child.once('exit', (code) => {
-      // The stdio PIPE handles this process handed to the child may still be held open by whatever
-      // it forked into (see above), and each is its own libuv handle independent of the child
-      // process handle — `child.unref()` alone measurably left the pipes still keeping the event
-      // loop alive (reproduced live: the write completed but the process needed a hard timeout to
-      // return). `stdin`/`stderr` are `net.Socket`s for pipe-based stdio, which do have `.unref()` at
-      // runtime even though the general `Writable`/`Readable` types TypeScript sees here don't
-      // declare it — hence the cast.
-      type Unrefable = { unref?: () => void }
-      (child.stdin as unknown as Unrefable | null)?.unref?.()
-      ;(child.stderr as unknown as Unrefable | null)?.unref?.()
+    const answer = (run: ToolRun): void => {
+      clearTimeout(limit)
+      // The error pipe is a libuv handle of its own, held open by what the tool left behind: `child.unref()` alone kept the
+      // event loop alive (reproduced live: the write was over and the process needed a hard timeout to end). It is a
+      // `net.Socket`, which has `unref()`, though the `Readable` TypeScript sees here doesn't say so.
+      const errorPipe = child.stderr as unknown as { unref(): void } | null
+      errorPipe?.unref()
       child.unref()
-      resolve(code === 0 ? { ok: true } : { ok: false, message: stderr.trim() || `exited with code ${code}` })
+      resolve(run)
+    }
+    const limit = setTimeout(() => {
+      child.kill('SIGKILL')
+      answer({ ok: false, reason: `${command} gave no answer in time` })
+    }, until - performance.now())
+    let said = ''
+    child.stderr?.on('data', (chunk) => { said = (said + String(chunk)).slice(0, 1_000) }) // what it left may live for days
+    child.on('error', (error) => answer({ ok: false, reason: error.message }))
+    child.once('exit', (code) => {
+      // Also where it was given up a moment before: what it left behind is ours all the same.
+      if (code === 0) holder = copy
+      answer(code === 0 ? { ok: true, copy, before } : { ok: false, reason: said.trim() || `exited with code ${code}` })
     })
-    child.stdin?.end(Buffer.from(input))
   })
+}
+
+/** Whether [copy] has ended, or does within [ms]. */
+function endsWithin(copy: Holder, ms: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const limit = setTimeout(() => resolve(false), ms)
+    void copy.ended.then(() => { clearTimeout(limit); resolve(true) })
+  })
+}
+
+/** Whether the clipboard is still [copy]'s, with a moment for its end to get here. */
+async function stillHeld(copy: Holder): Promise<boolean> {
+  await new Promise((resolve) => { setTimeout(resolve, STILL_OURS_MS) })
+  await heard()
+  return holder === copy
+}
+
+/**
+ * X11. `xclip` may say "done" before what it leaves behind owns the clipboard, and a Ctrl+V in between hands the agent what
+ * lay there before. The end of our holder before it is the proof that the clipboard changed hands. With none of ours alive
+ * somebody else's copy lies there, whose end nobody hears: so the picture is written twice, and the end of the first proves
+ * the second. One that ended before the next was begun proves nothing about it, and the same goes on from there.
+ */
+async function writeX11Clipboard(pngPath: string): Promise<OsClipboardImageResult> {
+  const until = performance.now() + WRITE_MS
+  for (let runs = 0; runs < MOST_RUNS; runs++) {
+    const run = await runTool('xclip', ['-selection', 'clipboard', '-t', 'image/png', '-i'], pngPath, until)
+    if (!run.ok) return { state: 'failed', reason: run.reason }
+    const { copy, before } = run
+    if (!before) continue
+    if (!await endsWithin(before, HOLDER_ENDS_MS)) return { state: 'failed', reason: 'the picture before it stayed on the clipboard' }
+    if (holder === copy) return { state: 'written', stillOurs: () => stillHeld(copy) }
+  }
+  return { state: 'failed', reason: 'something else was copied each time' }
+}
+
+/** Whether a picture put on this computer's clipboard is proved to be the one an agent takes: Linux with X11 alone (#6162).
+ *  Asked each time, never kept: `xclip` may be installed while the daemon runs. */
+export function picturesProved(): boolean {
+  return process.platform === 'linux' && !!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY && !isWsl() && binaryOnPath('xclip')
 }
 
 /** macOS: `osascript` ships with the OS, nothing to detect. Reads the PNG bytes back off disk (the
  *  `read … as «class PNGf»` idiom needs a POSIX file path, not stdin) — `pngPath` must already hold
- *  `pngBytes`. A zero exit is no proof here: a user with no GUI session (another user at the screen) has
+ *  the picture. A zero exit is no proof here: a user with no GUI session (another user at the screen) has
  *  no pasteboard, the write exits 0 and the clipboard holds nothing, so Ctrl+V attached no image and
  *  nobody was told (Mac Studio, 2026-12-10, #5085). The same run reads back how many PNGs the clipboard
  *  holds, which costs no second process. */
@@ -98,7 +186,7 @@ export function isWsl(env: NodeJS.ProcessEnv = process.env, kernel: string = rel
  *  checked per-call rather than once at startup — `$WAYLAND_DISPLAY`/`$DISPLAY` reflect the
  *  session the daemon is currently running under. Neither set means no display server at all
  *  (a genuinely headless box), which no clipboard tool can fix. */
-async function writeLinuxClipboard(pngBytes: Uint8Array): Promise<OsClipboardImageResult> {
+async function writeLinuxClipboard(pngPath: string): Promise<OsClipboardImageResult> {
   // Under WSL the Linux clipboard is WSLg's mirror of the Windows one, and WSLg syncs an image back
   // from Windows as BMP only (microsoft/wslg#833) — a PNG written here is replaced before the engine
   // reads it, and Codex/Claude Code then find no image at all (openharness#107). The path fallback
@@ -108,26 +196,26 @@ async function writeLinuxClipboard(pngBytes: Uint8Array): Promise<OsClipboardIma
     if (!binaryOnPath('wl-copy')) {
       return { state: 'unavailable', reason: 'wl-copy not found (install the wl-clipboard package)' }
     }
-    const result = await runWithStdin('wl-copy', ['--type', 'image/png'], pngBytes)
-    return result.ok ? { state: 'written' } : { state: 'failed', reason: result.message ?? 'wl-copy failed' }
+    const run = await runTool('wl-copy', ['--type', 'image/png'], pngPath, performance.now() + WRITE_MS)
+    return run.ok ? { state: 'written' } : { state: 'failed', reason: run.reason }
   }
   if (process.env.DISPLAY) {
     if (!binaryOnPath('xclip')) {
       return { state: 'unavailable', reason: 'xclip not found (install the xclip package)' }
     }
-    const result = await runWithStdin('xclip', ['-selection', 'clipboard', '-t', 'image/png', '-i'], pngBytes)
-    return result.ok ? { state: 'written' } : { state: 'failed', reason: result.message ?? 'xclip failed' }
+    return writeX11Clipboard(pngPath)
   }
   return { state: 'unavailable', reason: 'no X11 or Wayland display on this machine' }
 }
 
 /**
- * Writes `pngBytes` (already saved at `pngPath`) into this machine's native OS clipboard. Never on Windows, where the keystroke
- * replayed after it does nothing: Claude Code takes an image on Alt+V there, not Ctrl+V, and a paste said it worked and attached
- * nothing (Claude Code 2.1.318, DESKTOP-0TFH0OJ, 2026-11-04). The saved file's path, pasted as text, is an image to every engine.
+ * Writes the picture saved at `pngPath` into this machine's native OS clipboard; the tool reads the file. Its caller has the
+ * turn at the clipboard (clipboardTurn.ts). Never on Windows, where the keystroke replayed after it does nothing: Claude Code
+ * takes an image on Alt+V there, not Ctrl+V, and a paste said it worked and attached nothing (Claude Code 2.1.318,
+ * DESKTOP-0TFH0OJ, 2026-11-04). The saved file's path, pasted as text, is an image to every engine.
  */
-export async function writeImageToOsClipboard(pngPath: string, pngBytes: Uint8Array): Promise<OsClipboardImageResult> {
+export async function writeImageToOsClipboard(pngPath: string): Promise<OsClipboardImageResult> {
   if (process.platform === 'darwin') return writeMacClipboard(pngPath)
-  if (process.platform === 'linux') return writeLinuxClipboard(pngBytes)
+  if (process.platform === 'linux') return writeLinuxClipboard(pngPath)
   return { state: 'unavailable', reason: `no clipboard writer for ${process.platform}` }
 }
