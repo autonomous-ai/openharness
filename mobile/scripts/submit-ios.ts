@@ -951,10 +951,31 @@ async function submitStep(ctx: Ctx, appId: string, versionId: string | undefined
       },
     }), holds);
   }
-  await change(ctx, `${version} WAITING_FOR_REVIEW`, () => ctx.api.write('PATCH', `/v1/reviewSubmissions/${submissionId}`, {
-    data: { type: 'reviewSubmissions', id: submissionId, attributes: { submitted: true } },
-  }), async () => yes(stateOf((await ctx.api.get(`/v1/appStoreVersions/${versionId}`)).data) === 'WAITING_FOR_REVIEW'));
-  ctx.log(`11 submission: ${version} is WAITING_FOR_REVIEW`);
+  // Once the store took it, or its answer was lost, the version may be with Apple whatever ends this
+  // run: a stop says so; a refusal of it does not. Any state past the draft (WAITING_FOR_REVIEW, or
+  // already IN_REVIEW, WAITING_FOR_EXPORT_COMPLIANCE...) is submitted.
+  let sent = false;
+  let state: string;
+  try {
+    state = await change(ctx, `${version} submitted`, async () => {
+      try {
+        await ctx.api.write('PATCH', `/v1/reviewSubmissions/${submissionId}`, {
+          data: { type: 'reviewSubmissions', id: submissionId, attributes: { submitted: true } },
+        });
+      } catch (e) {
+        sent = e instanceof Lost;
+        throw e;
+      }
+      sent = true;
+    }, async () => {
+      const now = stateOf((await ctx.api.get(`/v1/appStoreVersions/${versionId}`)).data);
+      return IN_FLIGHT.has(now) && now !== 'READY_FOR_REVIEW' ? now : undefined;
+    });
+  } catch (e) {
+    if (!(e instanceof Stop) || !sent) throw e;
+    stop(`${e.message}; it may have been submitted: look at the version on the website before running again`);
+  }
+  ctx.log(`11 submission: ${version} is ${state}`);
 }
 
 if (import.meta.main) {

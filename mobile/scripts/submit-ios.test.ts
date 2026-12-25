@@ -1260,6 +1260,7 @@ test('a submission Apple refuses leaves the record in its draft; the next run su
   const first = await go(r, args(r, '--submit'));
   assert.equal(first.code, 1, first.out);
   assert.match(first.out, /stopped at 11 submission: .*409/);
+  assert.doesNotMatch(first.out, /may have been submitted/);
   assert.equal(record(r.store)?.state, 'READY_FOR_REVIEW');
   r.srv.failOn = null;
   r.clock.t += 60_000;
