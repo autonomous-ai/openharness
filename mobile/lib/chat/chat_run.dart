@@ -66,6 +66,7 @@ class ChatRunRow extends StatelessWidget {
     super.key,
     required this.run,
     required this.atWork,
+    required this.old,
     required this.onTap,
   });
 
@@ -73,6 +74,9 @@ class ChatRunRow extends StatelessWidget {
 
   /// The agent works, and this is the newest thing in the chat: it says the step, and not yet what was done.
   final bool atWork;
+
+  /// What is told of it may be old: no tool of it is said to run.
+  final bool old;
   final VoidCallback onTap;
 
   @override
@@ -86,7 +90,7 @@ class ChatRunRow extends StatelessWidget {
       child: _Line(
         height: runRowHeight + 2 * runRowReach,
         mark: atWork
-            ? _toolMark(step, ink)
+            ? _toolMark(step, ink, old: old)
             : Icon(LucideIcons.squareTerminal, size: _markSize, color: ink),
         children: [
           Flexible(
@@ -127,12 +131,16 @@ class ChatToolLine extends StatelessWidget {
     super.key,
     required this.item,
     required this.alone,
+    required this.old,
     this.under = 0,
     required this.onTap,
   });
 
   final ChatItem item;
   final bool alone;
+
+  /// As [ChatRunRow.old].
+  final bool old;
 
   /// The room to what comes next.
   final double under;
@@ -147,7 +155,7 @@ class ChatToolLine extends StatelessWidget {
         : AppPalette.textSecondary;
     final line = _Line(
       height: alone ? runRowHeight + 2 * runRowReach : runLineHeight,
-      mark: _toolMark(item, ink),
+      mark: _toolMark(item, ink, old: old),
       children: [
         Flexible(
           child: _ToolWords(
@@ -192,7 +200,8 @@ const double _markSize = 14;
 /// A line of words at the usual text size. One in the code type is as high, so the two stand level.
 const double _lineHeight = 16;
 
-Widget _toolMark(ChatItem tool, Color color) => tool.toolDone || tool.toolOver
+Widget _toolMark(ChatItem tool, Color color, {required bool old}) =>
+    tool.toolDone || tool.toolOver || old
     ? Icon(
         // Its end not heard, it is not said to have gone well.
         !tool.toolDone
