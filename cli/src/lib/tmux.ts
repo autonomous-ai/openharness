@@ -14,7 +14,7 @@ import { tmuxFeatures, type TmuxFeatures } from './tmuxVersion.js'
 import type { SubmitOptions, TerminalPaneInfo, TerminalPaneRead, TerminalPaneState } from './terminalTypes.js'
 import { processRows, type ProcessRow } from './processTable.js'
 import { isKittyGraphicsCommand } from './terminalTitle.js'
-export { captureTmuxPane, captureTmuxPaneSized, tmuxCaptureArgs } from './tmuxCapture.js'
+export { captureTmuxPane, tmuxCaptureArgs } from './tmuxCapture.js'
 
 // Every tmux and `ps` call here: a held event loop must not turn a timeout into an empty answer
 // (patientExec.ts).

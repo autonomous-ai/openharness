@@ -45,14 +45,13 @@ const daemon = (state: State, onWait: (nth: number) => void = () => {}) => {
   vi.useFakeTimers()
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
-  const engine = state.engine ?? 'claude'
-  const row = () => ({ agentId: 'agent', sessionId: state.sessionId ?? 'session', engine, active: true, boundAt: 1 }) as RegisteredSession
+  const row = () => ({ agentId: 'agent', sessionId: state.sessionId ?? 'session', engine: state.engine ?? 'claude', active: true, boundAt: 1 }) as RegisteredSession
   const onQuestion = vi.fn(), onQuestionGone = vi.fn(), apply = vi.fn(async () => { state.pane = EMPTY; return true })
   let dots = 0
   const reads = vi.fn(async (_target: string, _lines?: number) => ({ text: state.dot ? `● ${++dots}\n${state.pane}` : state.pane, ...(state.cols === undefined ? {}
     : { pane: { cols: state.cols, rows: state.rows ?? 40, alternate: state.alternate ?? true } }) }))
   const records = { asking: () => state.asking === undefined ? '1766538000000|toolu_1' : state.asking, openCall: () => state.call === undefined ? 'toolu_2' : state.call ?? undefined }
-  const readPane = async (_session: RegisteredSession, pane: string) => screenFor(engine).inspect(pane)
+  const readPane = async (_session: RegisteredSession, pane: string) => screenFor(state.engine ?? 'claude').inspect(pane)
   const watcher = new QuestionWatcher({ getSession: row, capture: reads, hasDevice: () => state.device !== false, ...records,
     readPane, onQuestion, onQuestionGone })
   let waits = 0
@@ -129,6 +128,9 @@ describe('a card waits until the pane is drawn anew', () => {
     await t.after(POLL_MS)
     expect(t.cards()).toHaveLength(2)
     whole(t)
+    // Another card to every client, under an id of its own.
+    const [first, second] = t.onQuestion.mock.calls.map(([, id]) => id)
+    expect(second).not.toBe(first)
     t.watcher.stopAll()
   })
 
@@ -374,10 +376,11 @@ describe('a card waits until the pane is drawn anew', () => {
   it.each([
     ['Claude Code', 'claude', () => [boxed(100, 'git push'), boxed(43, 'git push')], 43],
     ['an engine with no rows of its own to compare', 'codex', () => [CODEX.wide, CODEX.narrow], 80],
-  ] as const)('the same words of another request are not the open card: %s', async (_what, engine, panes, cols) => {
+    ['Claude Code, another call of the same asking', 'claude', () => [boxed(100, 'git push'), boxed(43, 'git push')], 43, { call: 'toolu_3' }],
+  ] as const)('the same words of another request are not the open card: %s', async (_what, engine, panes, cols, records: Partial<State> = { asking: '1766538000000|toolu_2', call: 'toolu_3' }) => {
     const [before, now] = panes(), state: State = { pane: before, cols: 100, engine }, t = daemon(state)
     await t.after(POLL_MS)
-    Object.assign(state, { pane: now, cols, asking: '1766538000000|toolu_2', call: 'toolu_3' })
+    Object.assign(state, { pane: now, cols }, records)
     await t.after(POLL_MS)
     expect(t.cards()).toHaveLength(1)
     await t.after(LOOK_MS)
@@ -796,6 +799,18 @@ describe('an answer waits until the pane is drawn anew', () => {
     t.watcher.stopAll()
   })
 
+  it('another permission the same answer names, once the first went in: it takes no key', async () => {
+    const wide = narrowed(CODEX.wide, 100), state: State = { pane: wide, cols: 100, engine: 'codex' }, t = daemon(state)
+    await t.after(POLL_MS)
+    const other = narrowed(wide.replace('$ touch ordinary.txt', '$ touch second.txt --one --two --three --four --five --six && echo done'), 62), next = read(other, 'codex')
+    expect(next).toMatchObject({ whole: true, rows: expect.arrayContaining([expect.not.objectContaining({ onComputer: true })]) })
+    t.apply.mockImplementationOnce(async () => { Object.assign(state, { pane: other, cols: 62 }); return true })
+    const [, requestId, asked] = t.onQuestion.mock.lastCall!, answers = { [asked[0].key]: free(t)[0], [next.question]: next.rows[0].label }
+    expect(await t.controller.answer({ sessionId: 'session', requestId, answers })).toEqual(ON_COMPUTER)
+    expect(t.apply).toHaveBeenCalledOnce()
+    t.watcher.stopAll()
+  })
+
   it('told not whole, then drawn anew before the next read: its Yes is refused, with no key', async () => {
     const { t, state } = await told(LONG.wide)
     Object.assign(state, { pane: LONG_OLD, cols: 35 })
@@ -828,11 +843,21 @@ describe('an answer waits until the pane is drawn anew', () => {
     t.watcher.stopAll()
   })
 
-  it('an agent the watcher can\'t name: its Yes is answered on the computer', async () => {
+  it('an agent the watcher can\'t name: its Yes is answered on the computer, a question as before', async () => {
+    const question = screen('codex', 'stop-question-0.180.0-80x24'), { question: words, rows } = read(question, 'codex')
     const { t, state } = await told(WIDE)
     state.sessionId = ''
     expect(await t.controller.answer({ agentId: 'agent', answers: { [t.cards()[0].question]: 'Yes' } })).toEqual(ON_COMPUTER)
     expect(t.apply).not.toHaveBeenCalled()
+    Object.assign(state, { pane: question, engine: 'codex' })
+    expect(await t.controller.answer({ agentId: 'agent', answers: { [words]: rows[0].label } })).toEqual({ ok: true })
+    t.watcher.stopAll()
+  })
+
+  it('a card told before its agent was bound is asked of by the name it has now', async () => {
+    const { t } = await told(WIDE)
+    t.controller.remember(t.onQuestion.mock.lastCall![1], 'agent')
+    expect(await t.answer('Yes')).toEqual({ ok: true })
     t.watcher.stopAll()
   })
 

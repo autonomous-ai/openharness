@@ -23,7 +23,7 @@ export interface QuestionDeps {
   /** One read of the pane: the answer drive takes its question, the watcher the dialog too (#5479). */
   readQuestion: import('../lib/questionController.js').QuestionWatcherDeps['readPane']
   resolve: (id: string) => RegisteredSession | undefined
-  terminal: Pick<TerminalControl, 'captureTerminal' | 'submitTerminal' | 'keyTerminal'> & Partial<Pick<TerminalControl, 'captureSized'>>
+  terminal: Pick<TerminalControl, 'captureSized' | 'submitTerminal' | 'keyTerminal'>
   /** Holds a pane, queue and terminal both, for the whole multi-step answer (Input.acquireTerminalControl). */
   acquireTerminalControl: (id: string, opts?: { forAnswer?: boolean }) => (() => void) | null
   /** The dial (`sendCommander`), the windows on this computer (`sendLocal`) and the owner's apps away from
@@ -47,7 +47,7 @@ export function createQuestions({
   questionControlFor, readQuestion, resolve, terminal, acquireTerminalControl, clients, agentIdFor, sessionTurnOpen, liveTurn, someoneCanAnswer, followedByTool, deviceInput,
   waitOver,
 }: QuestionDeps) {
-  const { captureTerminal, captureSized, submitTerminal, keyTerminal } = terminal
+  const { captureSized, submitTerminal, keyTerminal } = terminal
   // Which asking a dialog on [id]'s pane is, by its engine's own records (#6147): null when they can't tell, undefined
   // while its transcript is not attached yet. Only the engines with a reader of their own say it. They say it of the lead:
   // whether a dialog is a subagent's, asked in its lead's pane, is the screen's to say (lib/questionController.ts inDoubt).
@@ -73,8 +73,7 @@ export function createQuestions({
   const questions = new AskQuestionController({
     questionControlFor,
     getSession: (id) => resolve(id),
-    capture: captureTerminal,
-    captureSized,
+    capture: captureSized,
     readQuestion: async (session, capture) => {
       const read = await readQuestion(session, capture)
       return read.dialog === 'scrolled' || read.dialog === 'draft' ? read.dialog : read.question
@@ -150,8 +149,7 @@ export function createQuestions({
   const hearQuestions = (listener: typeof heard): void => { heard = listener }
   const questionWatcher = new QuestionWatcher({
     getSession: (id) => resolve(id),
-    capture: captureTerminal,
-    captureSized,
+    capture: captureSized,
     readPane: readQuestion,
     // A tool cannot answer, but the agent waiting on this harness tells the person: with no window, dial or app here
     // the question was never looked for, and `harness wait` read the screen itself every 3 s to find it.

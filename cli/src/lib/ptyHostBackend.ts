@@ -58,7 +58,6 @@ import {
   type TerminalActionResult,
   type TerminalBackendCapabilities,
   type TerminalCaptureOptions,
-  type TerminalCaptureResult,
   type TerminalCreateRequest,
   type TerminalCreateResult,
   type TerminalInventoryResult,
@@ -725,7 +724,7 @@ export class PtyHostBackend implements TerminalBackend<PtyRuntimeRef> {
    * Exactly as `TmuxBackend.capture` hands the options to `tmuxCaptureArgs`: `visible` is the screen alone,
    * every other mode history bounded to 20–300 lines (100 by default), with colours unless asked for none.
    */
-  async capture(runtime: PtyRuntimeRef, options: TerminalCaptureOptions = {}): Promise<TerminalCaptureResult> {
+  async capture(runtime: PtyRuntimeRef, options: TerminalCaptureOptions = {}): Promise<TerminalReadResult<string>> {
     const client = this.clientFor(runtime)
     if (!client) return { state: 'failed', reason: this.goneFor(runtime) ? HOST_GONE : UNAVAILABLE }
     const visible = options.mode === 'visible'
@@ -737,8 +736,8 @@ export class PtyHostBackend implements TerminalBackend<PtyRuntimeRef> {
       ansi: options.ansi !== false,
     })
     if (result.state !== 'ok') return { state: 'failed', reason: result.reason }
-    const { text, cols, rows, alternate = false } = result.value
-    return { state: 'succeeded', value: text, ...(cols !== undefined && rows !== undefined && { pane: { cols, rows, alternate } }) }
+    const { text, cols, rows, alternate } = result.value
+    return { state: 'succeeded', value: text, ...(cols !== undefined && rows !== undefined && alternate !== undefined && { pane: { cols, rows, alternate } }) }
   }
 
   /** Typed as `tmux paste-buffer` without `-p` types it (sendLiteralToTmux): each newline a carriage return. */

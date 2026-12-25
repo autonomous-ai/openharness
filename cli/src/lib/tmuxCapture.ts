@@ -100,14 +100,10 @@ export class TmuxCaptureBatcher {
 const captures = new TmuxCaptureBatcher()
 
 /** Capture fresh terminal text with independently selectable ANSI and history. */
-export function captureTmuxPane(pane: string, historyLines = 100, options: CaptureOptions = {}): Promise<string | null> {
-  return captures.capture(pane, historyLines, options)
-}
-
-/** The same with how the pane was drawn, which tmux prints on the last line. */
-export async function captureTmuxPaneSized(pane: string, historyLines = 100, options: CaptureOptions = {}): Promise<SizedCapture | null> {
-  const printed = await captureTmuxPane(pane, historyLines, { ...options, sized: true })
-  if (printed === null) return null
-  const last = printed.lastIndexOf('\n', printed.length - 2) + 1, [cols, rows, alternate] = printed.slice(last).split(' ').map(Number)
-  return { text: printed.slice(0, last), pane: { cols, rows, alternate: alternate === 1 } }
+export async function captureTmuxPane(pane: string, historyLines = 100, options: CaptureOptions = {}): Promise<SizedCapture | null> {
+  const printed = await captures.capture(pane, historyLines, options)
+  if (printed === null || !options.sized) return printed === null ? null : { text: printed }
+  // How it was drawn is the last line tmux prints; not known where that line says something else.
+  const last = printed.lastIndexOf('\n', printed.length - 2) + 1, drawn = /^(\d+) (\d+) ([01])$/m.exec(printed.slice(last))
+  return { text: printed.slice(0, last), ...(drawn && { pane: { cols: +drawn[1], rows: +drawn[2], alternate: drawn[3] === '1' } }) }
 }

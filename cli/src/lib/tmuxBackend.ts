@@ -12,7 +12,6 @@ import {
   type TerminalActionResult,
   type TerminalBackendCapabilities,
   type TerminalCaptureOptions,
-  type TerminalCaptureResult,
   type TerminalCreateRequest,
   type TerminalCreateResult,
   type TerminalInventoryResult,
@@ -34,7 +33,6 @@ import { TMUX_SERVER_FORMAT, tmuxServerIn } from './paneServers.js'
 import { TmuxControlStream } from './tmuxStream.js'
 import {
   captureTmuxPane,
-  captureTmuxPaneSized,
   cleanPaneTitle,
   clearPaneRemainOnExit,
   ENGINE_EXIT_PANE_OPTION,
@@ -677,16 +675,15 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
     return tmuxPanePid(runtime.paneId)
   }
 
-  async capture(runtime: TmuxRuntimeRef, options: TerminalCaptureOptions = {}): Promise<TerminalCaptureResult> {
-    const how = { visible: options.mode === 'visible', ansi: options.ansi }
-    if (options.sized) {
-      const sized = await captureTmuxPaneSized(runtime.paneId, options.historyLines, how)
-      return sized ? { state: 'succeeded', value: sized.text, pane: sized.pane } : { state: 'failed', reason: 'tmux capture failed' }
-    }
-    const captured = await captureTmuxPane(runtime.paneId, options.historyLines, how)
+  async capture(runtime: TmuxRuntimeRef, options: TerminalCaptureOptions = {}): Promise<TerminalReadResult<string>> {
+    const captured = await captureTmuxPane(runtime.paneId, options.historyLines, {
+      visible: options.mode === 'visible',
+      ansi: options.ansi,
+      sized: options.sized,
+    })
     return captured === null
       ? { state: 'failed', reason: 'tmux capture failed' }
-      : { state: 'succeeded', value: captured }
+      : { state: 'succeeded', value: captured.text, pane: captured.pane }
   }
 
   async typeLiteral(runtime: TmuxRuntimeRef, text: string, allowed?: () => boolean): Promise<TerminalActionResult> {
