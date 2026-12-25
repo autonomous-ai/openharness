@@ -302,7 +302,7 @@ describe('remoteCommand', () => {
 
   it('remoteFailureLine puts the daemon\'s codes into words', () => {
     const box = machines[1]
-    expect(remoteFailureLine(new LoopbackError('NOT_A_HARNESS_PANE'), box)).toContain('inside a Harness terminal')
+    expect(remoteFailureLine(new LoopbackError('NOT_A_HARNESS_PANE'), box)).toContain('Run `harness remote` inside a Tim terminal tile.')
     expect(remoteFailureLine(new LoopbackError('DAEMON_UNREACHABLE', 'ECONNREFUSED'), box)).toContain('harness start')
     expect(remoteFailureLine(new LoopbackError('WEIRD', 'because'), box)).toBe('WEIRD: because')
     expect(remoteFailureLine(new Error('plain'), box)).toBe('plain')
