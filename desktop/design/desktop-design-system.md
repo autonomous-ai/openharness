@@ -890,8 +890,10 @@ files, in the order added, 8 points apart, that scrolls sideways. A picture is 5
 points square with the control radius. A file is a card as high, on the recess
 ground: a paper clip, and the name on at most two lines of the caption size, cut
 in its middle so that its ending shows. The box grows by that row and one line
-under it, never more; the newest is in view, and one that fails comes into view,
-but not while a finger scrolls the row. On its way, one is dimmed with a spinner
+under it, never more. The newest is in view, and one that fails comes into view;
+once nothing is on its way any more, one `Not sent` that is out of view comes
+back, as Send goes without it. A row under a finger waits for it to let go. On
+its way, one is dimmed with a spinner
 in its middle, a file's in the clip's place. There, it has no words: it goes with
 this message. That it surely never went is said by `Not sent` under it in the
 danger color and the try-again arrow where the spinner stood; a tap sends it
