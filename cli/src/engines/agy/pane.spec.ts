@@ -31,7 +31,7 @@ const namesKey = () => ({ ...inlineSubmission, nextKey: vi.fn(async () => 'alt-m
 const WORKING = [
   'working-tool-110x32', 'working-42x21', 'working-queued-110x32', 'working-two-queued-110x40', 'working-queued-42x21',
   'working-queued-long-42x21', 'working-queued-30x18', 'working-queued-two-110x34', 'working-queued-lines-110x34',
-  'working-queued-lines-42x24', 'working-queued-wide-110x34', 'working-sent-now-42x21', 'working-sent-now-110x40',
+  'working-queued-lines-42x24', 'working-queued-wide-110x34', 'working-queued-80x24', 'working-sent-now-42x21', 'working-sent-now-110x40',
 ]
 /** The same with words in the box, or a list open over it. */
 const WORKING_UNDER = ['working-draft-60x24', 'working-draft-80x24', 'working-draft-long-110x40', 'working-list-80x24', 'working-list-closed-80x24']
@@ -522,12 +522,17 @@ describe('what only looks like agy\'s box', () => {
 describe('agy\'s own turn, as a Stop reads it', () => {
   it.each([...WORKING, ...WORKING_UNDER])('%s: drawn', (name) => { expect(legacyScreen('agy', fixture(name)).turn).toEqual({ drawn: true }) })
 
-  it.each(['idle-first-110x32', 'idle-exit-hint-110x32', 'idle-background-110x32', 'draft-42x18', 'stopped-draft-80x24',
+  it.each(['idle-first-110x32', 'idle-exit-hint-110x32', 'idle-background-110x32', 'draft-42x18', 'stopped-draft-80x24', 'stopped-queued-80x24',
     'popup-slash-110x32', 'popup-at-110x32', 'background-waiting-130x40'])(
     '%s: not drawn', (name) => { expect(legacyScreen('agy', fixture(name)).turn).toEqual({ drawn: false }) })
 
   it.each(['idle-subagent-110x30', 'background-helper-working-130x40', 'background-helper-waiting-130x40'])(
     '%s: a sub-agent at work with its own turn over', (name) => { expect(legacyScreen('agy', fixture(name)).turn).toEqual({ drawn: false, agents: true }) })
+
+  // What its Esc puts back in the box.
+  it.each([...WORKING, ...WORKING_UNDER, 'stopped-queued-80x24', 'stopped-two-110x40', 'idle-first-110x32'])('%s: says a message waits only where its queue shows one', (name) => {
+    expect(legacyScreen('agy', fixture(name)).waiting).toBe(/queued/.test(name) && name.startsWith('working-') ? true : undefined)
+  })
 
   // Made from the capture: the person's own status line in place of agy's row.
   it('is told by its spinner under a status line of the person\'s', () => {

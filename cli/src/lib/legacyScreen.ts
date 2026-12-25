@@ -30,6 +30,7 @@ export function legacyScreen(engine: AgentEngine, capture: string | null, waitin
     ...assembleScreen(engine, capture, (openclaw ?? agy)?.pane ?? inspectPane(engine, capture),
       maskPaneView(view, agy ? '' : questionText(engine, capture), questionCounter(capture, view)), null, agy?.composer, (openclaw ?? agy)?.activity ?? null),
     ...(agy?.background && { background: agy.background, waits: true as const }),
+    ...(agy?.waiting && { waiting: true as const }),
     ...(agy?.turn && { turn: agy.turn }),
   }
   // agy takes typing whenever its box is there: at work, or where its idle hint can't be read. A dialog, a question and a

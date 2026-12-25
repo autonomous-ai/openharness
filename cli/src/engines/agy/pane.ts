@@ -66,9 +66,9 @@ export interface AgyTall { above: number; rows: string[]; columns: number }
 /** `top`: the row of its top rule. `text`: '' for agy's placeholder. */
 interface Box { top: number; shell: boolean; text: string; tall?: AgyTall; tray: string[]; footer: string; list: boolean }
 
-/** [background]: what runs on with no turn at work ([leftRunning]). [turn]: whether a turn is drawn at work, whatever the box
- *  holds; none with no box on screen. */
-export function readAgyPane(capture: string): { pane: PaneInspection; composer: ComposerState; activity: ScreenReading['activity']; working: boolean; background?: number; turn?: ScreenReading['turn'] } {
+/** [background]: what runs on with no turn at work ([leftRunning]). [waiting]: messages wait in its queue. [turn]: whether a
+ *  turn is drawn at work, whatever the box holds; none with no box on screen. */
+export function readAgyPane(capture: string): { pane: PaneInspection; composer: ComposerState; activity: ScreenReading['activity']; working: boolean; background?: number; waiting?: true; turn?: ScreenReading['turn'] } {
   const { lines, raw } = screenLines(capture)
   const box = liveBox(lines, raw)
   if (!box) return { pane: { idle: false, plan: false, dialog: dialogOpen(lines), draft: false }, composer: 'absent', activity: null, working: false }
@@ -83,6 +83,7 @@ export function readAgyPane(capture: string): { pane: PaneInspection; composer: 
     activity: box.tray.length ? { label: 'background task', indicator: box.tray.join(' ') } : null,
     working: !draft && WORKING_ROW.test(box.footer),
     ...(background > 0 && { background }),
+    ...(drawn && queued(lines.slice(0, box.top))?.length !== 0 && { waiting: true as const }),
     turn: { drawn, ...(!drawn && box.tray.some((row) => row.startsWith('● Agent(')) && { agents: true as const }) },
   }
 }

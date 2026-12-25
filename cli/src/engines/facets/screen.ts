@@ -186,8 +186,9 @@ export interface ScreenReading {
   refusesConversation?: boolean
   /** A queued question's part of the pane; absent when none of it shows, and for an engine that queues none (#5520). */
   queued?: QueuedReading
-  /** Present, and `true`, while messages wait under the working line for the turn's next step (Codex's `Messages to be
-   *  submitted after next tool call`): a Stop presses its [StopPolicy.waitingKey] then (#6069). Absent otherwise. */
+  /** Present, and `true`, while messages wait beside a turn at work for its next step or its end (Codex's `Messages to be
+   *  submitted after next tool call`, Antigravity's queue), which the engine's Stop puts back in the box: with its
+   *  [StopPolicy.waitingKey], where it has one (#6069), else with its own key (#6216). Absent otherwise. */
   waiting?: true
   /** How many commands the engine runs in the background, as it counts them, the command the turn waits on among them
    *  (Codex's `1 background terminal running`): what a Stop leaves running (#6069). Claude Code's and Antigravity's is
