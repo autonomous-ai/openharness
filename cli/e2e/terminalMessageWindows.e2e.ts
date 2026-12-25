@@ -35,8 +35,9 @@ it.runIf(process.platform === 'win32')('a message to a Terminal under PowerShell
     const client = await LocalClient.over(openLocalWs(d.dataDir, d.port, (url, headers) => new WebSocket(url, { headers })), readFileSync(join(d.root, 'computer-id'), 'utf8').trim())
     const [asked, byHand, sent] = await Promise.all(['asked', 'by-hand', 'sent'].map((what) => PlainTerminal.open(client, join(d.root, 'work', what), /PS [A-Z]:\\/)))
 
-    // The first command of a PowerShell loads the modules it is in, which a new profile has no list of: 30 s was not enough once (#6240).
-    // That is the shell's start and no message's, so each does it before one is sent, by a line that it writes itself.
+    // Once the first message ran no command in 30 s on a runner (#6240), likely a new PowerShell slow to run its first one.
+    // That is the shell's start and no message's, so each runs one before, and says how long it took. A message to a
+    // PowerShell that has run nothing is the `harness stop` test's, which waits for none.
     const from = Date.now()
     await Promise.all([asked, byHand, sent].map(async (terminal, i) => {
       terminal.type("Get-Command Read-Host | Out-Null; Add-Content ready 'ready'\r")
