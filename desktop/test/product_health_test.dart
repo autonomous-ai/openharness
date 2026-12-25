@@ -171,6 +171,8 @@ void main() {
       for (final measure in ProductHealthMeasure.values.take(7)) {
         usage.health(measure);
       }
+      // Coverage already counted collector_days, so the first seven add six keys.
+      usage.health(ProductHealthMeasure.frameworkError);
       await usage.flush();
       expect(stalls(), {
         watched: 1,
@@ -205,6 +207,7 @@ void main() {
         });
       }
       expect(totals()['health_desktop_collector_days'], 2);
+      expect(totals()['health_desktop_framework_error'], 1);
       for (final m in ProductHealthMeasure.values.skip(1).take(6)) {
         expect(totals()['health_desktop_${m.wire}'], 1);
       }
