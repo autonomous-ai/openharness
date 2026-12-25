@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -17,6 +18,7 @@ spec = importlib.util.spec_from_file_location('cache_pruner', Path(__file__).res
 pruner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pruner)
 
+WORKFLOW = Path(__file__).resolve().parents[2] / '.github' / 'workflows' / 'cache-cleanup.yml'
 MB = 1_000_000
 OWN_PAGES = object()
 
@@ -268,6 +270,32 @@ class ClientGuards(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 pruner.Client('owner/repo', budget=0).api()
             run.assert_not_called()
+
+
+class TheWorkflow(unittest.TestCase):
+    """Who starts the sweep and what it runs, read from the workflow's text."""
+
+    def setUp(self):
+        self.text = WORKFLOW.read_text()
+
+    def test_only_this_repository_starts_it_and_no_event_field_steers_it(self):
+        # A ref's deletion here or the schedule, each on the default branch's head: no fork or PR starts a run.
+        on = self.text.split('\non:\n', 1)[1].split('\n\n', 1)[0]
+        self.assertEqual(re.findall(r'(?m)^  ([a-z_]+):', on), ['delete', 'schedule'])
+        self.assertIn('\npermissions:\n  contents: read\n  actions: write\n  pull-requests: read\n\n', self.text)
+        # The token is the one value a run is given: no event field reaches a shell, a checkout or a condition.
+        self.assertEqual(re.findall(r'\$\{\{.*?\}\}', self.text), ['${{ github.token }}'])
+        # The checkout is the run's own commit, and it holds the script alone.
+        checkout = self.text.split('- uses: actions/checkout@', 1)[1].split('\n      - ', 1)[0]
+        self.assertEqual(re.findall(r'(?m)^          ([\w-]+): (.*)$', checkout),
+                         [('sparse-checkout', '/scripts/prune-finished-caches.py'),
+                          ('sparse-checkout-cone-mode', 'false')])
+
+    def test_every_run_sweeps_so_a_newer_waiting_run_drops_none(self):
+        # GitHub keeps one waiting run per group and cancels an older waiting one: a run that skipped its sweep, a tag's
+        # deletion, would drop the sweep of the branch deletion it replaced.
+        self.assertIn('\nconcurrency:\n  group: cache-cleanup\n  cancel-in-progress: false\n', self.text)
+        self.assertNotRegex(self.text, r'(?m)^\s+if:')
 
 
 if __name__ == '__main__':
