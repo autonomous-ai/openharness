@@ -503,8 +503,12 @@ class MachineState {
   /// Agents whose last turn ended in an error, until their next turn: the Desktop's `failedTurnAgents`.
   final Set<String> failedTurnAgents = {};
 
-  /// Live turn starts and ends read: a list asked before one is older than it on whose last turn failed (#6170).
+  /// Live turn starts and ends read, counted, and the count at each agent's last: a list asked before an agent's is
+  /// older than it on whether that agent's last turn failed (#6170). One entry per agent the list holds.
   int _turnsRead = 0;
+  final Map<String, int> _turnReadAt = {};
+
+  void _turnRead(String agentId) => _turnReadAt[agentId] = ++_turnsRead;
 
   /// When this app last SAW each agent's conversation move — a turn starting,
   /// beating or ending on this socket — by agentId.
@@ -3972,18 +3976,18 @@ class AppNotifier extends ChangeNotifier {
   final Set<String> _agentSyncInFlight = {};
 
   /// The computer's word on each listed agent's last turn (`lastTurn`, #6170): failed while it says so, until the
-  /// next turn, so a phone that was away reads what one that was there read. A list asked before a live turn start or
-  /// end ([turnsRead]) is older than it, and says nothing. Whether it changed anything.
+  /// next turn, so a phone that was away reads what one that was there read. On an agent whose live turn started or
+  /// ended after the list was asked ([turnsRead]) the list is older, and says nothing. Whether it changed anything.
   bool _lastTurnsListed(
     MachineState machine,
     List<dynamic> rows,
     int turnsRead,
   ) {
-    if (machine._turnsRead != turnsRead) return false;
     var changed = false;
     for (final row in rows) {
       if (row is! Map || row['id'] is! String) continue;
       final id = row['id'] as String;
+      if ((machine._turnReadAt[id] ?? 0) > turnsRead) continue;
       changed |= row['lastTurn'] == 'failed'
           ? machine.failedTurnAgents.add(id)
           : machine.failedTurnAgents.remove(id);
@@ -6963,6 +6967,7 @@ class AppNotifier extends ChangeNotifier {
     machine.sessionAgentIds.removeWhere((_, id) => id == agentId);
     machine.agentActivityAt.remove(agentId);
     machine.failedTurnAgents.remove(agentId);
+    machine._turnReadAt.remove(agentId);
     _cancelTurnActivity(machine.machine.machineId, agentId);
     if (machine.activeAgentId == agentId) machine.activeAgentId = null;
     if (machine.pendingOfflineAgentId == agentId) {
@@ -13238,7 +13243,7 @@ class AppNotifier extends ChangeNotifier {
             if (event['replay'] == true) {
               sentMessages.lineHeard(machineId, agentId, asked, replay: true);
             } else {
-              machine._turnsRead++;
+              machine._turnRead(agentId);
               machine.failedTurnAgents.remove(agentId);
               sentMessages.turnStarted(machineId, agentId, asked);
               agentNotices.turnStarted((
@@ -13284,7 +13289,7 @@ class AppNotifier extends ChangeNotifier {
           // A failed end is the computer's flag, never words (#6170), aborted too where no recap follows it; a stopped one
           // carries none.
           if (event['subagent'] != true && event['replay'] != true) {
-            machine._turnsRead++;
+            machine._turnRead(agentId);
             if (payload['error'] == true) {
               machine.failedTurnAgents.add(agentId);
             } else {
