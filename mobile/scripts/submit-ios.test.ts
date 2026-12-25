@@ -1224,6 +1224,25 @@ test('a command line without --version, --build or --countries, or with a versio
   }
 });
 
+test('an extra or unknown argument gets the usage and its place, never its value, and asks nothing', async (t) => {
+  // A key path given twice, as a pattern that matches two files does: it carries a key's id.
+  const r = await rig(t);
+  const other = path.join(r.work, 'AuthKey_OTHERKEY99.p8');
+  for (const [extra, why] of [
+    [[other], /argument 13 is not an option this script takes/],
+    [['--', other], /argument 13 is not an option this script takes/],
+    [[`--kee=${other}`], /argument 13 is not an option this script takes/],
+    [[`--submit=${other}`], /argument 13 takes no value/],
+  ] as const) {
+    const res = await go(r, args(r, ...extra));
+    assert.equal(res.code, 2, res.out);
+    assert.match(res.out, why);
+    assert.match(res.out, /--version 1\.0\.16 --build 106/);
+    assert.ok(!res.out.includes('OTHERKEY99'), res.out);
+    assert.equal(res.reqs.length, 0);
+  }
+});
+
 test('a countries file with a row that is not "<territory> <true|false>", a territory twice, no territory, or none at all is refused before the store is asked', async (t) => {
   const r = await rig(t);
   for (const [text, why] of [
