@@ -4174,7 +4174,8 @@ class _TerminalPageState extends State<TerminalPage>
         firstRunSession != null &&
         claudeFirstRunOnScreen(
           firstRunSession.terminal,
-          folder: agent?.project?.cwd,
+          // On an added account none: the computer records the trust for System default alone.
+          folder: agent?.claudeHome == null ? agent?.project?.cwd : null,
         );
     bool signInNow() => agent != null && (signedOutNow() || waitsOnFirstRun());
     // Its engines read again as the page came, not answered yet: a report from before the engine was installed (the New

@@ -114,6 +114,7 @@ class _Phone {
     required String screen,
     String folder = '/home/me/harnesses/claude-1',
     bool signedIn = false,
+    String? account,
   }) {
     computer = WatchComputer(
       cols: at.cols,
@@ -128,6 +129,7 @@ class _Phone {
               sessionId: 'session-a',
               extra: {
                 'project': {'name': 'claude-1', 'cwd': folder},
+                'claudeHome': ?account,
               },
             ),
           ],
@@ -288,14 +290,29 @@ void main() {
 
     // Continue where what the computer records answers the question, else the terminal alone: a
     // Continue there brought the same page back, with no word why (build 106, #6250).
-    for (final (what, folder, asks, continues) in [
-      ('a folder Harness made', '/home/me/harnesses/shop', _folderTrust, true),
-      ('a folder elsewhere', '/home/me/code/shop', _folderTrust, false),
-      ('a repository', '/home/me/code/shop/lib', _repositoryTrust, false),
+    for (final (what, folder, account, asks, continues) in [
+      (
+        'a folder Harness made',
+        '/home/me/harnesses/shop',
+        null,
+        _folderTrust,
+        true,
+      ),
+      ('a folder elsewhere', '/home/me/code/shop', null, _folderTrust, false),
+      ('a repository', '/home/me/code/shop/lib', null, _repositoryTrust, false),
       (
         "a folder's own settings",
         '/home/me/harnesses/shop',
+        null,
         _settingsTrust,
+        false,
+      ),
+      // The computer records it for System default alone.
+      (
+        'a folder Harness made, on an added account,',
+        '/home/me/harnesses/shop',
+        '/home/me/.harness/claude-profiles/2',
+        _folderTrust,
         false,
       ),
     ]) {
@@ -308,6 +325,7 @@ void main() {
             at: at,
             screen: _keyframe(['─' * at.cols, ...asks.split('\n')], at),
             folder: folder,
+            account: account,
             signedIn: true,
           );
           await phone.open();

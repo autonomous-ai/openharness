@@ -156,6 +156,16 @@ void main() {
     ]) {
       expect(_seen(asks, folder: folder), isFalse, reason: '$folder');
     }
+    expect(
+      _seen(
+        _screen(
+          '${'─' * 60}\n Trust this folder?\n'
+          ' Files here can run code without asking. Learn more\n'
+          ' ❯ No, exit\n   Yes, I trust this folder and its repository',
+        ),
+      ),
+      isFalse,
+    );
     // The setup before it is finished in any folder.
     expect(
       _seen(_screen(' Choose the text style'), folder: '/Users/me/code/shop'),

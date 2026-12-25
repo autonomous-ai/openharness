@@ -5,8 +5,8 @@ import 'package:xterm/xterm.dart';
 /// ("prompt_hidden"), and Chat UI cannot show the screens, so it offers Sign in or Continue instead
 /// (`chat/engine_sign_in.dart`; Claude Code 2.1, MSI, 2026-11-26). Continue types nothing into them: the computer records
 /// the setup and starts the harness again. So the trust of [folder] counts only where that answers it ([_recorded]): in
-/// any other the same question came back after Continue, with no word why (build 106, #6250). There the chat says
-/// "Needs you", with Answer in terminal.
+/// any other, or where none is given, the same question came back after Continue, with no word why (build 106, #6250). There
+/// the chat says "Needs you", with Answer in terminal.
 bool claudeFirstRunOnScreen(Terminal terminal, {required String? folder}) {
   final lines = terminal.buffer.lines;
   final bottom = lines.length;
@@ -41,7 +41,7 @@ bool _asksTrust(List<String> rows) {
       .where((row) => row.isNotEmpty)
       .join(' ');
   return under.contains('No, exit') &&
-      under.contains('Yes, I trust this folder') &&
+      under.contains(RegExp('Yes, I trust this folder(?! and )')) &&
       (under.contains('Files here can run code') ||
           under.contains('Quick safety check'));
 }
