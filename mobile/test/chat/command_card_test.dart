@@ -248,6 +248,26 @@ final _field = find.descendant(
   matching: find.byType(EditableText),
 );
 
+/// A small Android phone: 360 by 640, its status bar over the top.
+const Phone _android = (
+  size: Size(360, 640),
+  top: 24,
+  bottom: 0,
+  keyboard: 280,
+);
+
+/// The strip at the card's foot that fades out while something is below.
+final _fade = find.descendant(
+  of: _cardBox,
+  matching: find.byWidgetPredicate(
+    (widget) => switch (widget) {
+      DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient())) =>
+        true,
+      _ => false,
+    },
+  ),
+);
+
 /// A phone on its side: the iPhone 16's screen, wide.
 const Phone _landscape = (
   size: Size(852, 393),
@@ -474,46 +494,61 @@ void main() {
     await phone.close();
   });
 
-  testWidgets('where they do not all fit, the fold cuts through an answer, '
-      'never between two, on the smallest phone', (tester) async {
-    final phone = await open(tester, phone: smallestPhone);
-    var cuts = 0;
-    for (final (scale, long) in [(1.0, 20), (1.0, 45), (1.5, 20)]) {
-      tester.platformDispatcher.textScaleFactorTestValue = scale;
-      for (var words = 1; words <= 60; words += 1) {
-        await phone.asks(_asking(words, id: 'q$words', long: long));
-        final fold = _cardView(tester).bottom;
-        final answers = _answers(tester);
-        if (answers.isNotEmpty &&
-            answers.last.bottom > fold + .01 &&
-            answers.first.top < fold) {
-          cuts++;
-          expect(
-            answers.where((a) => a.top < fold && a.bottom > fold),
-            isNotEmpty,
-            reason:
-                '$words words, $long, at $scale: the fold at $fold, $answers',
-          );
-        }
-        await phone.gone('q$words');
-      }
+  // The smallest iPhone the app runs on, the iPhone SE and a small Android phone, at the text sizes Settings reaches.
+  for (final (name, size) in [
+    ('the smallest iPhone', smallestPhone),
+    ('an iPhone SE', smallPhone),
+    ('a small Android phone', _android),
+  ]) {
+    for (final scale in [1.0, 19 / 14, 1.5]) {
+      testWidgets(
+        'where they do not all fit on $name at ${scale.toStringAsFixed(2)}, '
+        'the fold cuts through an answer, never between two',
+        (tester) async {
+          final phone = await open(tester, phone: size, textScale: scale);
+          var cuts = 0;
+          for (final long in [20, 45]) {
+            for (var words = 1; words <= 40; words += 1) {
+              await phone.asks(_asking(words, id: 'q$words', long: long));
+              final fold = _cardView(tester).bottom;
+              final answers = _answers(tester);
+              if (answers.isNotEmpty &&
+                  answers.last.bottom > fold + .01 &&
+                  answers.first.top < fold) {
+                cuts++;
+                expect(
+                  answers.where((a) => a.top + 4 < fold && a.bottom - 4 > fold),
+                  isNotEmpty,
+                  reason: '$words words, $long: the fold at $fold, $answers',
+                );
+              }
+              await phone.gone('q$words');
+            }
+          }
+          expect(cuts, greaterThan(10));
+          await phone.close();
+        },
+      );
     }
-    tester.platformDispatcher.clearTextScaleFactorTestValue();
-    expect(cuts, greaterThan(10));
-    await phone.close();
-  });
+  }
 
   for (final (raise, name) in [(true, 'rises'), (false, 'goes')]) {
     testWidgets('as the keyboard $name under a finger already down, the tap '
         'answers what was there, or nothing', (tester) async {
-      final phone = await open(tester, phone: _phone61);
+      final phone = await open(tester, phone: _phone69);
       if (!raise) {
         raiseKeyboard(tester);
         await frames(tester);
       }
       await phone.asks(_permission('npm test'));
-      // The lowest answer in sight, whole or in part, which the card's move takes furthest.
+      // The lowest answer in sight above the fade, which the card's move takes furthest.
       final view = _cardView(tester);
+      final fade = _fade.evaluate().isEmpty
+          ? view.bottom
+          : tester.getRect(_fade.first).top;
+      final clear = view.intersect(
+        Rect.fromLTRB(view.left, view.top, view.right, fade),
+      );
       final target =
           [
             '1. Yes',
@@ -523,17 +558,17 @@ void main() {
             (answer) =>
                 tester
                     .getRect(find.widgetWithText(OutlinedButton, answer))
-                    .intersect(view)
+                    .intersect(clear)
                     .height >=
                 12,
           );
       final button = find.widgetWithText(OutlinedButton, target);
-      final at = tester.getRect(button).intersect(view).center;
-      final finger = await tester.startGesture(at);
+      final before = tester.getRect(button);
+      final finger = await tester.startGesture(before.intersect(clear).center);
       await tester.pump();
       raise ? raiseKeyboard(tester) : lowerKeyboard(tester);
       await frames(tester);
-      expect(tester.getCenter(button), isNot(at), reason: 'it moved');
+      expect(tester.getRect(button).top, isNot(before.top), reason: 'it moved');
       await finger.up();
       await frames(tester);
       expect(
@@ -548,6 +583,10 @@ void main() {
 
   for (final (name, size, scale) in [
     ('larger text', _phone61, 2.0),
+    ('the smallest iPhone', smallestPhone, 1.0),
+    ('the smallest iPhone with larger text', smallestPhone, 1.5),
+    ('a small Android phone with larger text', _android, 1.5),
+    ('a small Android phone with the largest text', _android, 2.0),
     ('a phone on its side', _landscape, 1.0),
     ('a phone on its side with larger text', _landscape, 1.5),
   ]) {
@@ -606,6 +645,20 @@ void main() {
     expect(one.above, greaterThan(4));
     expect(two.above, moreOrLessEquals(one.above, epsilon: .5));
     expect(two.below, moreOrLessEquals(one.below, epsilon: .5));
+
+    // The same space between every two answers, after one of two lines too, where a wrong tap costs most.
+    final drawn = _answers(tester);
+    expect(drawn, hasLength(3));
+    final first = drawn[1].top - drawn[0].bottom;
+    expect(first, greaterThan(8));
+    expect(
+      drawn[2].top - drawn[1].bottom,
+      moreOrLessEquals(first, epsilon: .5),
+    );
+    // And each is still pressed across a thumb's reach, by its edge.
+    await tester.tapAt(drawn[2].bottomCenter + const Offset(0, 5));
+    await frames(tester);
+    expect(phone.answers.single['answers'], {'Approve Bash': 'No'});
     await phone.close();
   });
 }
