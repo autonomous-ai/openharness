@@ -7,6 +7,7 @@ import 'package:harness_mobile/chat/chat_composer.dart';
 import 'package:harness_mobile/chat/chat_transcript.dart';
 import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
+import 'package:harness_mobile/chat/teammate_message.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/app_type.dart';
@@ -64,6 +65,23 @@ class _Line extends EdgeConn {
   /// The answers on their way until these complete, by what was asked.
   final Map<String, Completer<void>> slow = {};
 
+  /// The teammates' messages it says it typed into the agent (#6168); null for an older one, which can't say.
+  List<String>? typed = const [];
+
+  Map<String, dynamic> _whose(List<String> ids) => {
+    'messages': [
+      for (final text in typed ?? (throw refusal('UNKNOWN_ACTION')))
+        if (ids.contains(headIdOf(text)))
+          {
+            'id': headIdOf(text),
+            'head': text.split('\n').first,
+            'from': RegExp(r' from (\S+)').firstMatch(text)!.group(1),
+            'fyi': false,
+            'typed': typedHash(text),
+          },
+    ],
+  };
+
   int dials = 0;
   void Function()? onDial;
   Completer<Never> _lost = Completer()..future.ignore();
@@ -94,7 +112,12 @@ class _Line extends EdgeConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) {
-    final answer = super.request(type, payload: payload, timeout: timeout);
+    var answer = super.request(type, payload: payload, timeout: timeout);
+    if (type == 'agent_messages') {
+      // Heard by nobody while it is on its way, a refusal is no error yet.
+      answer = answer.then((_) => _whose(payload['ids'] as List<String>))
+        ..ignore();
+    }
     if (refused.contains(type)) throw refusal('UNSUPPORTED');
     if (dead || !ready) {
       return Future.any([
@@ -135,6 +158,11 @@ class _Phone extends ChatPhone {
       )
       .length;
   int get newestRead => readsOf('a');
+
+  /// The heads' ids its computer was asked whose they are, an ask each.
+  List<Object?> get whoseAsked => [
+    for (final ask in conn.payloads['agent_messages'] ?? const []) ask['ids'],
+  ];
 
   @override
   Future<void> open({bool isActive = true}) async {
@@ -178,6 +206,15 @@ class _Phone extends ChatPhone {
     await tester.pump();
     await comesUp();
     await frames(tester);
+  }
+
+  /// The computer goes off, or is on again, and its line stays.
+  Future<void> turns({required bool on}) async {
+    await app.handleMachineEventForTest('m', {
+      'type': 'node_status',
+      'payload': {'online': on},
+    });
+    await tester.pump(_second);
   }
 
   /// The computer's list of agents says `a` is [state], and has [others].
@@ -351,17 +388,9 @@ void main() {
       tester,
     ) async {
       final phone = await open(tester);
-      Future<void> turns({required bool on}) async {
-        await phone.app.handleMachineEventForTest('m', {
-          'type': 'node_status',
-          'payload': {'online': on},
-        });
-        await tester.pump(_second);
-      }
-
-      await turns(on: false);
+      await phone.turns(on: false);
       phone.page = [...had, ...missed];
-      await turns(on: true);
+      await phone.turns(on: true);
       await tester.pump(_second);
       phone.shows([...hadWords, ...missedWords]);
       expect(phone.chat.upToDate, isTrue);
@@ -774,6 +803,311 @@ void main() {
       phone.shows([...hadWords, 'The header is fixed.']);
       expect(phone.boxText, text);
       expect(_row(text), findsNothing);
+      await phone.close();
+    });
+  });
+
+  // #6168 with #6179: on a new line the page is read and whose the rows are is asked again, once each, and no row
+  // changes side.
+  group("a teammate's message:", () {
+    const message =
+        '[m4fbfmpz from Builder03-c484 · Claude Code · studio]\nPlease check the footer.';
+    const other =
+        '[m7qk2x9d from Builder07-7870 · Codex · studio]\nThe tests pass here.';
+    const third =
+        '[m2bb7c1x from Builder09-f9d6 · Codex · studio]\nMerge it once it is green.';
+    const live =
+        '[m9live00 from Builder05-9f9f · Codex · studio]\nIt is merged now.';
+    const id = ['m4fbfmpz'], otherId = ['m7qk2x9d'], thirdId = ['m2bb7c1x'];
+    String wordsOf(String message) => message.split('\n').last;
+
+    /// [message] stands on the left without its head, under its sender's name or, not [named], that line's empty room.
+    void onTheLeft(WidgetTester tester, String message, {required bool named}) {
+      expect(_row(message), findsNothing, reason: 'on the right');
+      expect(_row(wordsOf(message)), findsOneWidget);
+      expect(tester.getTopLeft(_row(wordsOf(message))).dx, lessThan(40));
+      final name = RegExp(r' from (\w+)-').firstMatch(message)!.group(1)!;
+      expect(
+        _row(name).hitTestable(),
+        named ? findsOneWidget : findsNothing,
+        reason: 'its name',
+      );
+    }
+
+    /// [message] stands as the person's own: all of its text, its head too.
+    void onTheRight(String message) =>
+        expect(_row(message), findsOneWidget, reason: 'on the left');
+
+    /// [holds] at each frame of [time].
+    Future<void> through(
+      WidgetTester tester,
+      Duration time,
+      void Function() holds,
+    ) async {
+      const frame = Duration(milliseconds: 100);
+      for (var at = Duration.zero; at < time; at += frame) {
+        await tester.pump(frame);
+        holds();
+      }
+    }
+
+    /// The chat with [message] just told in it, its computer asked whose it is, and the answer not there yet.
+    Future<_Phone> asking(WidgetTester tester) async {
+      final phone = await open(tester);
+      phone
+        ..line.typed = [message]
+        ..line.dead = true;
+      await phone.hear('turn_started', {'userMessage': message});
+      expect(phone.whoseAsked, [id]);
+      onTheLeft(tester, message, named: false);
+      phone.page = [...had, _says(message)];
+      return phone;
+    }
+
+    Future<void> dialledAnew(_Phone phone) async {
+      phone.leaves();
+      await phone.comesBack();
+      await phone.tester.pump(_answersWithin);
+      expect(phone.line.dials, 1);
+    }
+
+    Future<void> lost(_Phone phone) async {
+      phone.line
+        ..ready = false
+        ..lose();
+      await phone.drops();
+    }
+
+    for (final (how, goes) in [('dialled anew', dialledAnew), ('lost', lost)]) {
+      testWidgets('its line $how while its computer is asked whose it is, it '
+          'stays on the left until the new line has answered', (tester) async {
+        final phone = await asking(tester);
+        await goes(phone);
+        void waits() => onTheLeft(tester, message, named: false);
+        await through(tester, const Duration(seconds: 6), waits);
+        expect(phone.whoseAsked, [id], reason: 'not before there is a line');
+
+        final gate = phone.line.slow['agent_messages'] = Completer();
+        await phone.comesUp();
+        await through(tester, _second, waits);
+        gate.complete();
+        await frames(tester);
+        onTheLeft(tester, message, named: true);
+        phone.shows([...hadWords, wordsOf(message)]);
+        expect(phone.whoseAsked, [id, id]);
+        expect(phone.newestRead, 2);
+        await phone.close();
+      });
+    }
+
+    for (final (over, away) in [
+      ('on the way back', const Duration(seconds: 3)),
+      ('in the pocket', const Duration(minutes: 5)),
+    ]) {
+      testWidgets('the app put away while its computer is asked whose it is, '
+          'and the time for that over $over: it is asked once more on the line '
+          'that was kept', (tester) async {
+        final phone = await asking(tester);
+        await tester.pump(_second);
+        phone.leaves();
+        await tester.pump(away);
+        phone.line.dead = false;
+        final gate = phone.line.slow['terminal_capabilities'] = Completer();
+        // Twice in a row.
+        await phone.comesBack();
+        phone.leaves();
+        await phone.comesBack();
+        await through(
+          tester,
+          const Duration(seconds: 2),
+          () => onTheLeft(tester, message, named: false),
+        );
+        expect(phone.whoseAsked, [id], reason: 'not before the line is proved');
+
+        gate.complete();
+        await frames(tester);
+        onTheLeft(tester, message, named: true);
+        expect(phone.whoseAsked, [id, id]);
+        expect(phone.newestRead, 2);
+        expect(phone.line.dials, 0);
+        await phone.close();
+      });
+    }
+
+    testWidgets('told in the first second away, then silence: asked of once, '
+        'on the new line', (tester) async {
+      final phone = await open(tester);
+      phone
+        ..leavesAndLineDies()
+        ..line.typed = [message];
+      await phone.told('user_message', {'content': message});
+      phone.page = [...had, _says(message)];
+      await phone.comesBack();
+      await tester.pump(_answersWithin);
+      await tester.pump();
+      onTheLeft(tester, message, named: false);
+      expect(phone.whoseAsked, isEmpty);
+
+      await phone.comesUp();
+      await frames(tester);
+      onTheLeft(tester, message, named: true);
+      expect(phone.whoseAsked, [id]);
+      await phone.close();
+    });
+
+    // The time to answer is over once it is on again, or while it is off.
+    for (final off in const [Duration(seconds: 1), Duration(seconds: 20)]) {
+      testWidgets('the computer off for ${off.inSeconds} s while it is asked '
+          'whose it is, on a line that stayed: it is asked once more', (
+        tester,
+      ) async {
+        final phone = await asking(tester);
+        await phone.turns(on: false);
+        await through(
+          tester,
+          off,
+          () => onTheLeft(tester, message, named: false),
+        );
+        expect(phone.whoseAsked, [id], reason: 'not while it is off');
+        phone.line.dead = false;
+        await phone.turns(on: true);
+        await through(tester, const Duration(seconds: 4), () {
+          final named = phone.whoseAsked.length > 1;
+          onTheLeft(tester, message, named: named);
+        });
+        onTheLeft(tester, message, named: true);
+        expect(phone.whoseAsked, [id, id]);
+        await phone.close();
+      });
+    }
+
+    testWidgets("one its computer didn't say in time of is asked of once more "
+        'as that is off and on again, on a line that stayed', (tester) async {
+      final phone = await asking(tester);
+      await tester.pump(deliveredWait);
+      await tester.pump();
+      onTheRight(message);
+      await phone.turns(on: false);
+      phone
+        ..line.dead = false
+        ..line.typed = [message, other]
+        ..page = [...phone.page, answer('It is there.'), _says(other)];
+      await phone.turns(on: true);
+      await tester.pump(_second);
+      onTheLeft(tester, message, named: true);
+      onTheLeft(tester, other, named: true);
+      expect(phone.whoseAsked, [id, id, otherId]);
+      await phone.close();
+    });
+
+    testWidgets('missed while the app was away, it is on the left from its '
+        'first frame, in its place, and its name moves no row', (tester) async {
+      final phone = _Phone(tester)
+        ..page = [...had, _says(message)]
+        ..line.typed = [message, other];
+      await phone.open();
+      onTheLeft(tester, message, named: true);
+      phone
+        ..leavesAndLineDies()
+        ..page = [
+          ...phone.page,
+          answer('The footer is fixed.'),
+          _says(other),
+          answer('Then it can go in.'),
+        ];
+      await phone.comesBack();
+      await tester.pump(_answersWithin);
+      await tester.pump();
+      final gate = phone.line.slow['agent_messages'] = Completer();
+      await phone.comesUp();
+      await through(tester, _second, () {
+        onTheLeft(tester, message, named: true);
+        onTheLeft(tester, other, named: false);
+      });
+      final was = phone.glass.lines;
+      gate.complete();
+      await frames(tester);
+      onTheLeft(tester, other, named: true);
+      phone.glass.still(was);
+      phone.shows([
+        ...hadWords,
+        wordsOf(message),
+        'The footer is fixed.',
+        wordsOf(other),
+        'Then it can go in.',
+      ]);
+      expect(phone.whoseAsked, [id, otherId]);
+      expect(phone.newestRead, 2);
+      await phone.close();
+    });
+
+    testWidgets('missed, under somebody who reads further up: their row stays '
+        'as it comes and as its name does', (tester) async {
+      final phone = await open(tester, chatRows(40));
+      final glass = phone.glass;
+      await glass.up(400);
+      final was = glass.lines;
+      phone
+        ..leavesAndLineDies()
+        ..line.typed = [message]
+        ..page = [...chatRows(40), _says(message), answer('It is there.')];
+      final gate = phone.line.slow['agent_messages'] = Completer();
+      await phone.comesBackOnNewLine();
+      expect(phone.whoseAsked, [id]);
+      glass.still(was);
+      gate.complete();
+      await frames(tester);
+      glass.still(was);
+
+      await tester.tap(toEnd);
+      await frames(tester);
+      onTheLeft(tester, message, named: true);
+      expect(phone.whoseAsked, [id]);
+      await phone.close();
+    });
+
+    testWidgets("of an older computer, which can't say, it stays the person's "
+        'over any number of returns, asked of once a line at most, until the '
+        'computer can', (tester) async {
+      final phone = _Phone(tester)
+        ..page = [...had, _says(message)]
+        ..line.typed = null;
+      await phone.open();
+      onTheRight(message);
+      expect(phone.whoseAsked, hasLength(1));
+
+      phone.leaves();
+      await phone.comesBack();
+      await through(tester, _second, () => onTheRight(message));
+      expect(phone.whoseAsked, hasLength(1), reason: 'the line was kept');
+
+      final there = [message];
+      for (final missed in [other, third]) {
+        final asked = phone.whoseAsked.length;
+        phone.leavesAndLineDies();
+        phone.page = [...phone.page, answer('Done.'), _says(missed)];
+        await phone.comesBack();
+        await tester.pump(_answersWithin);
+        await tester.pump();
+        final gate = phone.line.slow['agent_messages'] = Completer();
+        await phone.comesUp();
+        there.add(missed);
+        await through(tester, _second, () => there.forEach(onTheRight));
+        gate.complete();
+        await through(tester, _second, () => there.forEach(onTheRight));
+        expect(phone.whoseAsked.length, lessThanOrEqualTo(asked + 1));
+      }
+
+      // Its Harness is a newer one now.
+      phone
+        ..leavesAndLineDies()
+        ..line.typed = [...there, live];
+      await phone.comesBackOnNewLine();
+      onTheLeft(tester, third, named: true);
+      expect(phone.whoseAsked.last, thirdId);
+      phone.line.slow['agent_messages'] = Completer();
+      await phone.hear('user_message', {'content': live});
+      onTheLeft(tester, live, named: false);
       await phone.close();
     });
   });

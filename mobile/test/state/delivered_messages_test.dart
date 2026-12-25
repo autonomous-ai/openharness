@@ -112,6 +112,23 @@ void main() {
     },
   );
 
+  // #6179: its rows wait on for the next line.
+  test(
+    'an ask whose line went is logged as that, and is no word on the computer',
+    () async {
+      final app = await rig();
+      final conn = app.conn('m');
+      conn.answers['agent_messages'] = (_) {
+        app.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+        throw const WsRequestTimeout('agent_messages');
+      };
+      final answer = await app.app.deliveredIn('m', 'lead', ['m0000001']);
+      expect(answer.answered, isFalse);
+      expect(log.lines, ['warn messages delivered ask: line lost']);
+      expect(app.app.chatConversations.whoseSaid!('m'), isTrue);
+    },
+  );
+
   test('one\'s own chat asks again what got no answer once its computer\'s line is up again', () async {
     final app = await rig();
     final conn = app.conn('m');
