@@ -5,6 +5,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
+import { runInNewContext } from 'node:vm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { copyPictureOnMac, type MacCopy } from './macClipboard.js'
 
@@ -48,9 +49,60 @@ async function written() {
   return { ...started, copy: copy as Extract<MacCopy, { state: 'written' }> }
 }
 
+/** The tool's own script, run by Node on a clipboard the test plays: whether that [took] our picture, and what lies there and its
+ *  count by the ms the script has waited. What it says, and how long it waited for that. */
+function played({ took = false, types, count }: { took?: boolean; types(ms: number): string[]; count(ms: number): number }) {
+  tool()
+  void copyPictureOnMac(PICTURE, BOARD)
+  const script = vi.mocked(spawn).mock.calls[0]![1][3]!
+  let ms = 0
+  const said: string[] = []
+  const board = {
+    clearContents: '7', // AppKit's numbers come as strings
+    setDataForType: () => took,
+    get types() { return types(ms) },
+    get changeCount() { return String(count(ms)) },
+  }
+  const $ = Object.assign((text: string) => ({ dataUsingEncoding: () => text }), {
+    NSData: { dataWithContentsOfFile: () => ({ isNil: () => false }) },
+    NSFileHandle: {
+      fileHandleWithStandardOutput: { writeData: (text: string) => { said.push(text.trim()) } },
+      fileHandleWithStandardInput: { availableData: { length: '0' } },
+    },
+    NSPasteboard: { pasteboardWithName: () => board },
+    NSThread: { sleepForTimeInterval: (seconds: number) => { ms += seconds * 1_000 } },
+  })
+  const ObjC = { import: () => {}, deepUnwrap: (value: unknown) => value }
+  runInNewContext(`${script}\nrun(argv)`, { $, ObjC, argv: [PICTURE, BOARD] }, { timeout: 1_000 })
+  return { said, ms }
+}
+
 describe('copyPictureOnMac', () => {
   beforeEach(() => { vi.useFakeTimers() })
   afterEach(() => { vi.useRealTimers(); vi.mocked(spawn).mockReset() })
+
+  // `clearContents` may answer the count of a copy that came right behind it, and our picture is refused there.
+  describe('our picture did not go in, and the count reads as ours', () => {
+    const theirs = ['public.utf8-plain-text']
+    it.each([
+      ['somebody\'s words lie there', () => theirs, () => 7],
+      ['somebody\'s words come late', (ms: number) => ms >= 150 ? theirs : [], () => 7],
+      ['somebody\'s picture lies there', () => ['public.png'], () => 7],
+      ['the count moves on', () => [], (ms: number) => ms >= 150 ? 8 : 7],
+    ])('%s: another\'s copy', (_what, types, count) => {
+      const { said, ms } = played({ types, count })
+      expect(said).toEqual(['other'])
+      expect(ms).toBeLessThanOrEqual(150)
+    })
+
+    it('nothing lies there for 200 ms: this user has no clipboard', () => {
+      expect(played({ types: () => [], count: () => 7 })).toEqual({ said: ['empty'], ms: 200 })
+    })
+  })
+
+  it('our picture went in: said at once', () => {
+    expect(played({ took: true, types: () => ['public.png'], count: () => 7 })).toEqual({ said: ['held'], ms: 0 })
+  })
 
   it.each(['no_file', 'other', 'empty'])('%s: its state and fixed reason, no tool left', async (word) => {
     const { child, says } = tool()

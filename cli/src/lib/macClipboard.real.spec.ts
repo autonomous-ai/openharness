@@ -64,7 +64,7 @@ const spread = (times: readonly number[]): string => {
 }
 
 describe.runIf(process.platform === 'darwin')('a Mac\'s clipboard, on a pasteboard of its own', () => {
-  let picture: string, stranger: ChildProcess, strangerEnded: Promise<unknown>, words: AsyncIterator<string>
+  let picture: string, small: string, stranger: ChildProcess, strangerEnded: Promise<unknown>, words: AsyncIterator<string>
   const copies: Array<Extract<MacCopy, { state: 'written' }>> = []
 
   const ask = async (command: string): Promise<string> => {
@@ -98,10 +98,13 @@ describe.runIf(process.platform === 'darwin')('a Mac\'s clipboard, on a pasteboa
   const noToolLeft = () => vi.waitFor(() => expect(tools()).toEqual([]), { timeout: 1_900 })
 
   beforeAll(async () => {
-    picture = join(mkdtempSync(join(tmpdir(), 'mac-clipboard-')), 'picture.png')
-    const png = Buffer.alloc(PICTURE_BYTES)
-    Buffer.from(PIXEL, 'base64').copy(png)
+    const folder = mkdtempSync(join(tmpdir(), 'mac-clipboard-'))
+    picture = join(folder, 'picture.png')
+    small = join(folder, 'small.png')
+    const pixel = Buffer.from(PIXEL, 'base64'), png = Buffer.alloc(PICTURE_BYTES)
+    pixel.copy(png)
     writeFileSync(picture, png)
+    writeFileSync(small, pixel)
     stranger = spawn('osascript', ['-l', 'JavaScript', '-e', STRANGER, board], { stdio: ['pipe', 'pipe', 'inherit'] })
     strangerEnded = once(stranger, 'exit')
     words = createInterface({ input: stranger.stdout! })[Symbol.asyncIterator]()
@@ -151,6 +154,24 @@ describe.runIf(process.platform === 'darwin')('a Mac\'s clipboard, on a pasteboa
     await annotate(`a copy in between in ${between} of 50 runs, after the write in ${50 - between - kept}, before it in ${kept}; ${strangers} copies in all`)
     expect(between).toBeGreaterThan(0)
   }, 180_000)
+
+  // With a small picture and three writers at once, about one write in 65 met a copy in that very moment: 4 to 11 in 12 s.
+  it('a stranger copies in the moment of the clear: never told as a user with no clipboard', async ({ annotate }) => {
+    const ends: Record<string, number> = {}
+    let over = false
+    const copying = ask('copy 20000').finally(() => { over = true })
+    const writer = async (): Promise<void> => {
+      while (!over) {
+        const copy = await copyPictureOnMac(small, board)
+        ends[copy.state] = (ends[copy.state] ?? 0) + 1
+        if (copy.state === 'written') copy.done()
+      }
+    }
+    await Promise.all([writer(), writer(), writer()])
+    await annotate(`${await copying} copies in all; our writes: ${JSON.stringify(ends)}`)
+    expect(ends.failed).toBeGreaterThan(0)
+    expect(ends.empty ?? 0).toBe(0)
+  }, 40_000)
 
   it('a second write of ours ends the first: only the last is ours', async () => {
     const first = await written(), second = await written()
