@@ -1771,13 +1771,26 @@ describe('a message with pictures going into its agent (#6162)', () => {
       expect(it.counted()).toEqual(['stopped', 'left_in_box'])
     })
 
-    it('the 60 seconds are over: too_long, never told as a Stop', async () => {
+    it('its screen can\'t be read for 3 seconds: too_long, as nobody waits longer before Enter', async () => {
       const { agent, write, counted } = writer(), began = performance.now()
       agent.whileProving = () => { agent.screen = SCREENLESS }
       expect(await write([first], 'Compare them')).toMatchObject({ state: 'failed', pictures: { end: 'too_long', left: true } })
-      expect(performance.now() - began).toBeGreaterThanOrEqual(60_000)
-      expect(performance.now() - began).toBeLessThan(63_000)
+      expect(performance.now() - began).toBeGreaterThanOrEqual(3_000)
+      expect(performance.now() - began).toBeLessThan(3_500)
       expect(agent.did).toEqual([`copy ${first}`, 'C-v'])
+      expect(counted()).toEqual(['too_long', 'left_in_box'])
+    })
+
+    it('the 60 seconds are over: too_long, never told as a Stop', async () => {
+      const { agent, write, counted } = writer(), began = performance.now(), ten = Array.from({ length: 10 }, (_, i) => `${i}`)
+      // The last mark shows in the last seconds, and the screen can't be read over their end.
+      agent.takes = 5_850
+      agent.whileProving = () => { if (performance.now() - began > 57_500) agent.screen = SCREENLESS }
+      expect(await write(ten, 'Compare them')).toMatchObject({ state: 'failed', pictures: { end: 'too_long', left: true } })
+      expect(performance.now() - began).toBeGreaterThanOrEqual(60_000)
+      expect(performance.now() - began).toBeLessThan(60_500)
+      expect(agent.did.filter((step) => step === 'C-v')).toHaveLength(10)
+      expect(agent.did.at(-1)).toBe('C-v')
       expect(counted()).toEqual(['too_long', 'left_in_box'])
       const slow = writer()
       slow.agent.takes = 8_000
