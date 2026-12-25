@@ -12,13 +12,18 @@ private let kMenuChannel = "harness/app_menu"
 /// `_paste()` — so a real image (a screenshot, "Copy Image" from a browser, ...) needs this native
 /// round trip instead. The other direction of `harness/clipboard_image` (Dart calling Swift) rather
 /// than `harness/app_menu`'s (Swift calling Dart). It also answers for the FILES a pasteboard
-/// holds (`readFilePaths`), which Flutter's `Clipboard` cannot see either.
+/// holds (`readFilePaths`), which Flutter's `Clipboard` cannot see either, and for its text (`hasText`, `readText`),
+/// which Flutter's engine reads on main (`lib/clipboard/native_clipboard_messenger.dart`).
 private let kClipboardImageChannel = "harness/clipboard_image"
 
 /// Channel Dart asks for the font families installed on this Mac, for the terminal font picker
 /// (`lib/terminal/installed_fonts.dart`). `NSFontManager` answers in a fraction of a second where
 /// `system_profiler SPFontsDataType` takes ~10s, and it can say which families are monospaced.
 private let kFontsChannel = "harness/fonts"
+
+/// Channel Dart starts the main thread's stall line on (`MainThreadStallLog.swift`), with the app log's folder; each
+/// stall then comes back on it as `stall` for the count.
+private let kStallLogChannel = "harness/stall_log"
 
 class MainFlutterWindow: NSWindow, InstantResizing {
   /// True only while the opening maximise runs (task #3559). AppKit's zoom
@@ -35,6 +40,7 @@ class MainFlutterWindow: NSWindow, InstantResizing {
   private var menuChannel: FlutterMethodChannel?
   private var clipboardImageChannel: FlutterMethodChannel?
   private var fontsChannel: FlutterMethodChannel?
+  private var stallLogChannel: FlutterMethodChannel?
   private var notifications: HarnessNotifications?
 
   override func awakeFromNib() {
@@ -61,6 +67,7 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     swarmTitlebar = SwarmTitlebar(window: self, messenger: flutterViewController.engine.binaryMessenger)
     installClipboardImageChannel(messenger: flutterViewController.engine.binaryMessenger)
     installFontsChannel(messenger: flutterViewController.engine.binaryMessenger)
+    installStallLogChannel(messenger: flutterViewController.engine.binaryMessenger)
     notifications = HarnessNotifications(messenger: flutterViewController.engine.binaryMessenger)
 
     // Flutter's own theme does not reach AppKit — every native surface (the
@@ -75,7 +82,8 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     installViewMenuItems()
     installHelpMenuItems()
     takeOverAboutItem()
-    takeOverCopyItem()
+    takeOverEditItem("copy:", with: #selector(copyFromMenuBar(_:)))
+    takeOverEditItem("paste:", with: #selector(pasteFromMenuBar(_:)))
     HarnessAppMenu.arrange()
 
     super.awakeFromNib()
@@ -110,32 +118,44 @@ class MainFlutterWindow: NSWindow, InstantResizing {
   /// holds none of the pane's text, so the item was dimmed. Dart copies a
   /// focused pane's selection as its other ways to copy do and answers true;
   /// anywhere else, or with another window in front, copy: is passed on as
-  /// AppKit's menu sends it ([MenuBarCopy]), a text field's own.
+  /// AppKit's menu sends it ([MenuBarEdit]), a text field's own.
   ///
   /// Retargeted rather than replaced, as About is, so it keeps its place,
   /// title and localisation from the nib. It still has no key equivalent:
   /// ⌘C stays Flutter's.
-  private func takeOverCopyItem() {
+  private func takeOverEditItem(_ original: String, with action: Selector) {
     for menu in NSApp.mainMenu?.items ?? [] {
-      guard let copy = menu.submenu?.items.first(where: {
-        $0.action.map(NSStringFromSelector) == "copy:"
+      guard let item = menu.submenu?.items.first(where: {
+        $0.action.map(NSStringFromSelector) == original
       }) else { continue }
-      copy.target = self
-      copy.action = #selector(copyFromMenuBar(_:))
+      item.target = self
+      item.action = action
       return
     }
   }
 
   @objc private func copyFromMenuBar(_ sender: Any?) {
     guard NSApp.keyWindow === self, let channel = menuChannel else {
-      MenuBarCopy.send(from: sender)
+      MenuBarEdit.send(from: sender)
       return
     }
     channel.invokeMethod("copy", arguments: nil) { answer in
       if (answer as? Bool) != true {
-        MenuBarCopy.send(from: sender)
+        MenuBarEdit.send(from: sender)
       }
     }
+  }
+
+  /// Flutter's input view is an NSTextView. Its paste: reads the clipboard
+  /// on main, bypassing the pane and the Flutter field's clipboard reader.
+  @objc private func pasteFromMenuBar(_ sender: Any?) {
+    guard NSApp.keyWindow === self, let channel = menuChannel,
+          let responder = firstResponder,
+          Bundle(for: type(of: responder)) == Bundle(for: FlutterViewController.self) else {
+      MenuBarEdit.send(from: sender, action: "paste:")
+      return
+    }
+    channel.invokeMethod("paste", arguments: nil)
   }
 
   /// Puts Check for Updates… in the application menu; [HarnessAppMenu.arrange]
@@ -389,6 +409,27 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     fontsChannel = channel
   }
 
+  private func installStallLogChannel(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: kStallLogChannel, binaryMessenger: messenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "start" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      guard let directory = call.arguments as? String, directory.hasPrefix("/") else {
+        result(FlutterError(code: "INVALID_ARGUMENT", message: "expected the log folder's path", details: nil))
+        return
+      }
+      // On main, once each stall ends; with no handler on the Dart side it is dropped unanswered.
+      MainThreadStallLog.start(directory: directory) { [weak self] ms, place in
+        let visible = self.map { $0.occlusionState.contains(.visible) && !$0.isMiniaturized } ?? false
+        channel.invokeMethod("stall", arguments: ["ms": ms, "place": place, "visible": visible])
+      }
+      result(nil)
+    }
+    stallLogChannel = channel
+  }
+
   /// Every installed family as `{family, mono}`, hidden system families (a leading `.`) left out.
   ///
   /// CoreText, not `NSFontManager`: this runs off the main thread so a large font catalog never
@@ -430,39 +471,38 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     channel.setMethodCallHandler { call, result in
       switch call.method {
       case "readImagePng":
-        result(MainFlutterWindow.readClipboardImagePng())
+        ClipboardPicture.read(.general, includeText: call.arguments as? Bool == true) { answer in
+          switch answer {
+          case .text(let text): result(text)
+          case .png(let bytes): result(FlutterStandardTypedData(bytes: bytes))
+          case .empty: result(nil)
+          case .timedOut: result(FlutterError(code: "CLIPBOARD_TIMED_OUT", message: nil, details: nil))
+          case .failed: result(FlutterError(code: "CLIPBOARD_READ_FAILED", message: nil, details: nil))
+          }
+        }
       case "writeImagePng":
         guard let bytes = (call.arguments as? FlutterStandardTypedData)?.data else {
           result(FlutterError(code: "INVALID_ARGUMENT", message: "expected PNG bytes", details: nil))
           return
         }
         result(MainFlutterWindow.writeClipboardImagePng(bytes))
+      case "hasText":
+        result(ClipboardReader.hasText(.general))
+      case "readText":
+        ClipboardReader.read(.general, body: ClipboardReader.text) {
+          result(MainFlutterWindow.clipboardAnswer($0))
+        }
       case "readFilePaths":
-        result(MainFlutterWindow.readClipboardFilePaths())
+        // Beside the files Finder also leaves each file's NAME as text and its ICON as an image, so a caller that
+        // wants the files has to ask for them first: the text and the picture are not what was copied.
+        ClipboardReader.read(.general, body: ClipboardReader.filePaths) {
+          result(MainFlutterWindow.clipboardAnswer($0))
+        }
       default:
         result(FlutterMethodNotImplemented)
       }
     }
     clipboardImageChannel = channel
-  }
-
-  /// Reads the general pasteboard for image data, returned as PNG bytes — or `nil` when the
-  /// clipboard holds no image (the normal case for a plain-text paste, which the caller is
-  /// expected to fall back to). Prefers an existing PNG representation; falls back to TIFF (what
-  /// "Copy Image" from Safari, Preview, and many other apps actually put on the pasteboard),
-  /// re-encoded to PNG since the terminal wire protocol only carries one image format.
-  private static func readClipboardImagePng() -> FlutterStandardTypedData? {
-    let pasteboard = NSPasteboard.general
-    if let pngData = pasteboard.data(forType: .png) {
-      return FlutterStandardTypedData(bytes: pngData)
-    }
-    guard let tiffData = pasteboard.data(forType: .tiff),
-      let bitmap = NSBitmapImageRep(data: tiffData),
-      let pngData = bitmap.representation(using: .png, properties: [:])
-    else {
-      return nil
-    }
-    return FlutterStandardTypedData(bytes: pngData)
   }
 
   /// Writes PNG bytes onto the general pasteboard, replacing whatever was there — the LOCAL half
@@ -476,17 +516,15 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     return pasteboard.setData(data, forType: .png)
   }
 
-  /// The files the general pasteboard holds, as paths in the order they were copied — what
-  /// Finder's Copy puts there. Empty when the clipboard holds none. Beside them Finder also
-  /// leaves each file's NAME as text and its ICON as an image, so a caller that wants the files
-  /// has to ask for them first: the text and the picture are not what was copied.
-  private static func readClipboardFilePaths() -> [String] {
-    let urls =
-      NSPasteboard.general.readObjects(
-        forClasses: [NSURL.self],
-        options: [.urlReadingFileURLsOnly: true]
-      ) as? [URL] ?? []
-    return urls.map { $0.path }
+  /// A clipboard read as the channel answers it. The code is `NativeClipboard.timedOut` in Dart.
+  private static func clipboardAnswer<Value>(_ answer: ClipboardReader.Answer<Value>) -> Any? {
+    switch answer {
+    case .value(let value):
+      return value
+    case .timedOut:
+      return FlutterError(
+        code: "CLIPBOARD_TIMED_OUT", message: "the clipboard's owner did not answer in time", details: nil)
+    }
   }
 }
 
@@ -545,21 +583,79 @@ enum HarnessAppMenu {
   }
 }
 
-/// Edit ▸ Copy passes copy: on as AppKit's own menu would send it (#6081): only
-/// to a target that says it can copy now. The item no longer has copy: as its
-/// action, so AppKit's validation never asks the field; a Flutter text field's
-/// input view with nothing chosen answers copy: anyway, by emptying the
-/// clipboard, where AppKit's menu would have dimmed the item.
-enum MenuBarCopy {
+/// Capture now, even if an earlier TIFF is still converting. Only the owned
+/// data crosses to the converter, so a later Copy cannot replace it there.
+enum ClipboardPicture {
+  enum Answer {
+    case text(String), png(Data), empty, timedOut, failed
+  }
+
+  private enum Snapshot {
+    case ready(Answer), tiff(Data)
+  }
+
+  private static let worker = DispatchQueue(label: "harness.clipboard.png", qos: .userInitiated)
+  private static var converting = 0
+
+  static func read(_ board: NSPasteboard, includeText: Bool, reply: @escaping (Answer) -> Void) {
+    let revision = board.changeCount
+    ClipboardReader.read(board, body: { items -> Snapshot in
+      if includeText, let text = ClipboardReader.text(items), !text.isEmpty {
+        return .ready(.text(text))
+      }
+      for item in items {
+        if let png = item.data(.png) { return .ready(.png(png)) }
+      }
+      for item in items {
+        if let tiff = item.data(.tiff) { return .tiff(tiff) }
+      }
+      return .ready(.empty)
+    }, done: { result in
+      guard case .value(let snapshot) = result else {
+        reply(.timedOut)
+        return
+      }
+      guard board.changeCount == revision else {
+        reply(.failed)
+        return
+      }
+      switch snapshot {
+      case .ready(let answer): reply(answer)
+      case .tiff(let data): convert(data, reply: reply)
+      }
+    })
+  }
+
+  static func convert(_ tiff: Data, reply: @escaping (Answer) -> Void) {
+    guard converting < 2 else {
+      reply(.failed)
+      return
+    }
+    converting += 1
+    worker.async {
+      let png = autoreleasepool {
+        NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+      }
+      DispatchQueue.main.async {
+        converting -= 1
+        reply(png.map(Answer.png) ?? .failed)
+      }
+    }
+  }
+}
+
+/// Pass a retargeted Edit command on only when its original target can act.
+/// AppKit validates the menu's new action, so ask again about copy: or paste:.
+enum MenuBarEdit {
   /// `target` nil is the first responder's chain, as for `NSApp.sendAction`.
-  static func send(to target: Any? = nil, from sender: Any?) {
-    let copy = NSSelectorFromString("copy:")
-    guard let receiver = NSApp.target(forAction: copy, to: target, from: sender) as AnyObject? else { return }
-    // Asked about copy: itself, as AppKit asks: the menu's own item runs copyFromMenuBar:.
+  static func send(to target: Any? = nil, from sender: Any?, action: String = "copy:") {
+    let selector = NSSelectorFromString(action)
+    guard let receiver = NSApp.target(forAction: selector, to: target, from: sender) as AnyObject? else { return }
+    // Ask about the original action, as AppKit would before the item was retargeted.
     let item = (sender as? NSMenuItem)?.copy() as? NSMenuItem ?? NSMenuItem()
-    item.action = copy
+    item.action = selector
     // AppKit's order: validateMenuItem:, else validateUserInterfaceItem:, else able.
     let able = receiver.validateMenuItem?(item) ?? receiver.validateUserInterfaceItem?(item) ?? true
-    if able { NSApp.sendAction(copy, to: receiver, from: sender) }
+    if able { NSApp.sendAction(selector, to: receiver, from: sender) }
   }
 }

@@ -458,6 +458,7 @@ class TerminalSession extends ChangeNotifier {
   final Completer<({int cols, int rows})> _viewportSize = Completer();
   Future<void> _renderTail = Future<void>.value();
   Future<void> _inputSendTail = Future<void>.value();
+  Future<void>? _readingPaste;
 
   bool get acceptsInput =>
       !readOnly &&
@@ -558,6 +559,7 @@ class TerminalSession extends ChangeNotifier {
     _inputUnanswered('reopen');
     _renderTail = Future<void>.value();
     _inputSendTail = Future<void>.value();
+    _readingPaste = null;
     _endStream();
     errorCode = null;
     errorMessage = null;
@@ -1303,6 +1305,8 @@ class TerminalSession extends ChangeNotifier {
   /// a terminal runs what it is sent. Empty where that isn't known; a terminal refuses a message that names none.
   Future<bool> sendComposerText(String text, {String? engine}) async {
     if (!acceptsInput) return false;
+    final generation = _generation;
+    final reading = _readingPaste;
     final named = engine ?? engineId;
     final content = text.trimRight();
     if (content.trim().isEmpty) return false;
@@ -1317,6 +1321,10 @@ class TerminalSession extends ChangeNotifier {
     );
     var left = false;
     try {
+      if (reading != null) {
+        await reading;
+        if (!_isCurrent(generation) || !acceptsInput) return false;
+      }
       left = await send('message', {
         'content': content,
         'agentId': agentId,
@@ -1332,6 +1340,27 @@ class TerminalSession extends ChangeNotifier {
       }
     }
     return left;
+  }
+
+  /// A second chord during the read is ignored. Release the keys after
+  /// dispatching the paste, while an image upload can still be in flight.
+  Future<void> readPaste(
+    Future<Object?> Function() read,
+    void Function(Object? value) deliver,
+  ) async {
+    if (_readingPaste != null || !acceptsInput) return;
+    final generation = _generation;
+    final done = Completer<void>();
+    _readingPaste = done.future;
+    try {
+      final value = await read();
+      if (!_isCurrent(generation) || !acceptsInput) return;
+      _readingPaste = null;
+      deliver(value);
+    } finally {
+      if (identical(_readingPaste, done.future)) _readingPaste = null;
+      done.complete();
+    }
   }
 
   /// A clipboard paste made directly into this pane, delivered as one atomic unit instead of going
@@ -1641,6 +1670,14 @@ class TerminalSession extends ChangeNotifier {
 
   void _onTerminalOutput(String data) {
     if (!acceptsInput || data.isEmpty) return;
+    final reading = _readingPaste;
+    if (reading != null) {
+      final generation = _generation;
+      reading.then((_) {
+        if (_isCurrent(generation)) _onTerminalOutput(data);
+      });
+      return;
+    }
     _onThisConnection();
     // A press, a release and a key are never dropped and never overtaken: the
     // motion that waited goes first.

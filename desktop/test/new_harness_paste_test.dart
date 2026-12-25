@@ -6,7 +6,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/clipboard/clipboard_unread.dart';
 import 'package:harness/clipboard/copied_files.dart';
+import 'package:harness/clipboard/native_clipboard.dart';
 import 'package:harness/clipboard/pasted_files.dart';
 import 'package:harness/clipboard/pasted_text.dart';
 import 'package:harness/state/harness_attachments.dart';
@@ -23,12 +25,24 @@ void main() {
   /// What the system clipboard holds as text; null is none.
   String? clipboardText;
 
+  /// Whether the app that owns the clipboard is late with its text.
+  var clipboardLate = false;
+  var textReads = 0;
+
   setUp(() {
     clipboardText = null;
+    clipboardLate = false;
+    textReads = 0;
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') {
+        textReads++;
+        if (clipboardLate) {
+          throw PlatformException(code: NativeClipboard.timedOut);
+        }
+      }
       return switch (call.method) {
         'Clipboard.getData' =>
           clipboardText == null ? null : {'text': clipboardText},
@@ -49,6 +63,7 @@ void main() {
       tooLarge: const [],
       onDisk: const [],
     ),
+    Future<CopiedFiles> Function()? readFiles,
     bool enabled = true,
     int limitBytes = HarnessAttachments.maxBytes,
   }) async {
@@ -60,12 +75,13 @@ void main() {
     addTearDown(focus.dispose);
     await tester.pumpWidget(
       MaterialApp(
+        scaffoldMessengerKey: appMessengerKey,
         home: Scaffold(
           body: NewHarnessPasteTarget(
             attachments: files,
             enabled: enabled,
             focusNode: focus,
-            readFiles: () async => copied,
+            readFiles: readFiles ?? () async => copied,
             readImage: () async => image,
             child: TextField(controller: task, focusNode: focus),
           ),
@@ -207,6 +223,31 @@ void main() {
     await paste(tester);
     expect(harness.files.isEmpty, isTrue);
     expect(find.text('cad.step is over 20 MB.'), findsOneWidget);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('a clipboard not read in time says so once, after one wait', (
+    tester,
+  ) async {
+    const words = 'Could not read the clipboard. Try Paste again.';
+    clipboardLate = true;
+    final box = await mount(tester, image: _png);
+    await paste(tester);
+    expect(find.text(words), findsOneWidget);
+    expect(textReads, 1);
+    expect(box.files.isEmpty, isTrue);
+    expect(box.task.text, isEmpty);
+
+    // Copied files that are late end the paste too.
+    textReads = 0;
+    await mount(
+      tester,
+      readFiles: () async =>
+          throw PlatformException(code: NativeClipboard.timedOut),
+    );
+    await paste(tester);
+    expect(find.text(words), findsOneWidget);
+    expect(textReads, 0);
     debugDefaultTargetPlatformOverride = null;
   });
 
