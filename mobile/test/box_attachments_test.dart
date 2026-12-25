@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:developer' show reachabilityBarrier;
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -399,6 +400,35 @@ void main() {
         });
       });
     }
+  });
+
+  test('lets go of a paste that has run: it has hold of its page, and of all '
+      'its terminal ever showed', () async {
+    final box = BoxAttachments(() {});
+    WeakReference<Object> add() {
+      final page = Object();
+      box.add(
+        Attached.picture,
+        path: '/picked/a',
+        name: 'a',
+        paste: () async =>
+            identical(page, box) ? UploadEnd.pasted : UploadEnd.notSent,
+      );
+      return WeakReference(page);
+    }
+
+    final page = add();
+    await pumpEventQueue();
+    expect(box.items.single.state, AttachedState.notSent);
+
+    // Until all that nothing has hold of is gone: two whole rounds of the collector, which works as memory is asked for.
+    final rounds = reachabilityBarrier;
+    var filler = <int>[];
+    while (reachabilityBarrier < rounds + 2) {
+      filler = List.filled(1 << 20, filler.length);
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(page.target, isNull);
   });
 
   test('its owner is told of each change, and not when nothing changed', () {
