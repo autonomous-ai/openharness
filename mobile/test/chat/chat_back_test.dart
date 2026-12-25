@@ -959,6 +959,25 @@ void main() {
       await phone.close();
     });
 
+    testWidgets('comes as well for a line lost under a system sheet, with the '
+        'app in sight and not in front', (tester) async {
+      final phone = await open(tester);
+      await phone.starts();
+      lifecycleTo(AppLifecycleState.inactive);
+      await tester.pump(_second);
+      await phone.drops();
+      expect(_reconnecting, findsNothing);
+      await tester.pump(_second);
+      expect(_reconnecting, findsOneWidget);
+      expect(timedWork.hitTestable(), findsNothing);
+
+      await phone.comesBack();
+      expect(_reconnecting, findsOneWidget);
+      await phone.returns();
+      expect(_reconnecting, findsNothing);
+      await phone.close();
+    });
+
     testWidgets('is heard once, though the chat goes on under it', (
       tester,
     ) async {
