@@ -201,6 +201,19 @@ describe('Claude Code\'s own turn, as a Stop reads it', () => {
     expect(screen.inspect(second).turn).toEqual({ drawn: false, agents: true })
   })
 
+  // Its placeholder is dim from its first letter on but for the cursor's cell; what is dim after typed words is no placeholder.
+  it.each([
+    ['its placeholder', '\u001b[39m❯\u00a0\u001b[7m\u001b[39mP\u001b[0;2mress up to edit queued messages\u001b[0m', true],
+    ['its placeholder with no cursor drawn', '\u001b[39m❯\u00a0\u001b[2mPress up to edit queued messages\u001b[0m', true],
+    ['words with a dim end', '\u001b[39m❯\u00a0half a thought\u001b[7m \u001b[0;2mand more\u001b[0m', false],
+    ['words with an italic end', '\u001b[39m❯\u00a0half a thought\u001b[3m and more\u001b[0m', false],
+    ['one letter, the cursor after it', '\u001b[39m❯\u00a0a\u001b[7m \u001b[0;2mnd more\u001b[0m', false],
+    ['one letter after a cursor\'s cell that ended', '\u001b[39m❯\u00a0\u001b[7m \u001b[27ma\u001b[2mnd more\u001b[0m', false],
+  ])('tells its placeholder from words beside them: %s', (_what, row, empty) => {
+    const box = redrawn(stop('subagents'), (rows, at) => { rows[at(BOX)] = row })
+    expect(screen.inspect(box).turn).toEqual({ drawn: false, agents: true, ...(empty && { empty }) })
+  })
+
   it.each(['shell-2.1.357-130x40', 'shell-monitor-2.1.357-42x24', 'none-2.1.357-130x40'])('%s: commands left running are no turn', (name) => {
     expect(screen.inspect(fixture(name)).turn).toEqual({ drawn: false })
   })

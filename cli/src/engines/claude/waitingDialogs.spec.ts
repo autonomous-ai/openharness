@@ -138,6 +138,12 @@ describe('Claude Code\'s permission or question over a draft', () => {
     expect(read.messageHold).not.toBe('draft_open')
   })
 
+  // An ending Claude Code offers for typed words is dim, as its placeholder is: the words before it are still a draft.
+  it('reads a dialog over words with a dim end as over a draft', () => {
+    const dim = rows.with(rule + 1, `${rows[rule + 1]}\u001b[0;2mand more\u001b[0m`)
+    expectWaiting(dim.join('\n'), 'draft', 'draft_open')
+  })
+
   // A draft taller than the box, capped (`─── ↑ N more ───`, no `❯` row): a real capped box under the real footer.
   it('reads a dialog over a capped draft as over a draft', () => {
     const capped = own('capped-draft-2.1.339-100x27.txt').split('\n')
