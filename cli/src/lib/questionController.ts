@@ -2412,7 +2412,12 @@ export class QuestionWatcher {
     // The same kind on another id is another wait: a cut question after the one told cut (#6154).
     if (last === fingerprint && (id === undefined || id === this.lastId.get(sessionId))) return
     this.last.set(sessionId, fingerprint)
-    const requestId = id ?? dialogRequestId(this.idKey.get(sessionId) ?? sessionId, dialog)
+    // An MCP server's form told over a draft is this one, its box empty now, while its asking is the same (#6222): one
+    // wait, one id, as a question's words keep it (cutWords).
+    const told = dialog === 'mcp_input' ? this.toldOf(sessionId) : undefined
+    const same = told?.draft && told.askingThen && told.askingThen === this.deps.asking?.(sessionId) ? told.id : undefined
+    if (same) this.toldRows.delete(sessionId)
+    const requestId = id ?? same ?? dialogRequestId(this.idKey.get(sessionId) ?? sessionId, dialog)
     const held = this.lastId.get(sessionId)
     // Told already: its dialog was drawn between, and waited for its transcript, so nothing else was told (askingOf).
     if (held === requestId && last?.startsWith(UNATTACHED)) return

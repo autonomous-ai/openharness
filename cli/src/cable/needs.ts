@@ -277,7 +277,9 @@ export class Needs {
     const held = this.panes.get(agentId)
     if (held?.request === requestId) {
       // A cut question, told as a dialog, read whole now (#6154): its row says its words, under the same id, time and ring.
-      if (held.dialog && kind === 'question') { held.text = text; delete held.dialog }
+      // So does a form told over a draft, a dialog of its own kind once the box is empty (#6222).
+      if (held.dialog) held.text = text
+      if (kind === 'question') delete held.dialog
       return 'same'
     }
     if (follows && held) {
