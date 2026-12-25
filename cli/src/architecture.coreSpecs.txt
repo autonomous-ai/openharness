@@ -311,6 +311,7 @@ engines/claude/live.spec.ts
 engines/claude/restartProfile.spec.ts
 engines/claude/runtimeProfile.spec.ts
 engines/claude/shortPane.spec.ts
+engines/claude/startDialogs358.spec.ts
 engines/claude/statusLine.spec.ts
 engines/claude/subagentStats.spec.ts
 engines/claude/wrappedQuestion.spec.ts

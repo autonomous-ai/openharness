@@ -793,8 +793,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // its settings are and saved whole, without one; Codex's
   // `[projects."<folder>"] trust_level = "trusted"` in its CODEX_HOME's config.toml (0.160:
   // onboarding/directory_trust.rs, whatever the permission flags). Codex: Enter or 1 trusts and saves it as it
-  // does; Esc, 2 or ctrl+c quits. Claude Code draws its dialog as recorded (src/lib/__fixtures__/takeoverScreens.ts
-  // CLAUDE_TRUST_PROMPT, 2.1.289), which its screen reader names: `No, exit` first and highlighted, so Enter quits,
+  // does; Esc, 2 or ctrl+c quits. Claude Code draws its dialog as recorded (src/engines/claude/__fixtures__/
+  // trust-2.1.358-*, #6250), which its screen reader names: `No, exit` first and highlighted, so Enter quits,
   // and Down then Enter trusts; Esc or ctrl+c quits. The fake's own numbered rows were read as no dialog (#5624).
   // Off unless a test asks: the real ones also skip folders this models
   // nothing of (Codex a folder outside any project, Claude Code a sandbox), and the daemon answers the
@@ -819,12 +819,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
       let yes = false
       const claudeRow = (label, on) => on ? ` \x1b[38;5;153m❯\x1b[39m \x1b[38;5;153m${label}\x1b[39m` : `   ${label}`
       const claudeDialog = () => ['\x1b[H\x1b[2J' + `\x1b[38;5;220m${'─'.repeat(100)}\x1b[39m`,
-        ' \x1b[1m\x1b[38;5;220mAccessing workspace:\x1b[0m', '', ` \x1b[1m${cwd}\x1b[0m`, '',
-        ' Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open',
-        ' source project, or work from your team). If not, take a moment to review what’s in this folder first.', '',
-        ' Claude Code’ll be able to read, edit, and execute files here.', '', ' \x1b[2mSecurity guide\x1b[0m', '',
+        ' \x1b[1m\x1b[38;5;220mTrust this folder?\x1b[0m', '', ` \x1b[1m${cwd}\x1b[0m`, '',
+        ' Files here can run code without asking. \x1b[38;5;248mLearn more\x1b[39m', '',
         claudeRow('No, exit', !yes), claudeRow('Yes, I trust this folder', yes), '',
-        ' \x1b[2m\x1b[3mEnter to confirm · Esc to cancel\x1b[0m', ''].join('\r\n')
+        ' \x1b[38;5;248menter to confirm · esc to cancel\x1b[39m', ''].join('\r\n')
       process.stdout.write(engine === 'claude'
         ? claudeDialog()
         : `\r\n> You are in ${cwd}\r\n\r\n  Trust this folder? Codex can read, edit, and run files here, subject to your permission settings.\r\n\r\n`

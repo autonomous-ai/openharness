@@ -10,8 +10,10 @@ import { screen } from './screen.js'
  * never offered as a Reply. A narrow pane wraps a title and a short one cuts it, so each is read from any two of its own
  * lines; and only the kind's code leaves the reader, never a word of the screen.
  */
-const sizes = (screenName: string, dialog: PersonDialog, hold: MessageHold, title: RegExp) =>
-  ['100x30', '80x24', '60x20'].map(size => [`${screenName}-2.1.351-${size}.txt`, dialog, hold, title] as [string, PersonDialog, MessageHold, RegExp])
+const sizes = (screenName: string, dialog: PersonDialog, hold: MessageHold, title: RegExp, version = '2.1.351', shapes = ['100x30', '80x24', '60x20']) =>
+  shapes.map(size => [`${screenName}-${version}-${size}.txt`, dialog, hold, title] as [string, PersonDialog, MessageHold, RegExp])
+/** 2.1.358's, with the 28 columns that wrap its rows (#6250). */
+const SHAPES_358 = ['220x50', '80x24', '28x60']
 
 /** Screens no capture reached (#5622): built from the 2.1.351 binary's own strings (__fixtures__/README.md), with a
  *  person's values as `<account>`, `<model>`, `<setting>`, `<host>` and `N`. The account dialog at 2.1.351 has no title
@@ -45,6 +47,9 @@ const SCREENS: Array<[file: string, dialog: PersonDialog, hold: MessageHold, tit
   ...sizes('fullscreen-offer', 'renderer', 'renderer_open', /^\s*Try the new fullscreen renderer\?/),
   // A third trust check, beside the folder and a `.mcp.json`'s servers: files a CLAUDE.md imports from outside the folder.
   ...sizes('claudemd-external-imports', 'trust', 'trust_open', /^\s*Allow external CLAUDE\.md file imports\?/),
+  ...sizes('bypass-warning', 'bypass', 'bypass_open', /^\s*WARNING: Claude Code\b/, '2.1.358', SHAPES_358),
+  ...sizes('apikey-approve', 'api_key', 'api_key_open', /^\s*Detected a custom\b/, '2.1.358', SHAPES_358),
+  ...sizes('claudemd-external-imports', 'trust', 'trust_open', /^\s*Allow external CLAUDE\.md\b/, '2.1.358', SHAPES_358),
   // Mid-session: a message another session sent, held for the person; an MCP server's form and its URL to open.
   ...sizes('cross-session-held', 'held_message', 'held_message_open', /^\s*Held message from another session/),
   ...sizes('mcp-elicitation-form', 'mcp_input', 'mcp_input_open', /^\s*MCP server “[^”]*” requests your input/),

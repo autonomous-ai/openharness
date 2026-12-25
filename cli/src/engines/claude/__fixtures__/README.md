@@ -14,7 +14,8 @@ answered in the terminal; it is never offered as a question. A **question** or *
 | Tool permission, edit approval, plan approval | permission | — | inline in the reader's specs |
 | Remote hook confirmation (`A hook run for this remote session requires confirmation`) | permission: the notice of a permission ask in a session that runs elsewhere, whose pane draws the ordinary permission prompt | — | none (linux-x64 103550211, 103550270, 109221281) |
 | AskUserQuestion | question | — | `question-*` |
-| Folder trust | `trust` | `Trust this folder?` | `trust-2.1.347-*`, `trust-2.1.351-100x30.txt` |
+| Folder trust, also of a repository, a worktree, the home folder and changed settings | `trust` | `Trust this folder?` | `trust-2.1.347-*`, `trust-2.1.351-100x30.txt`, `trust-*2.1.358-*` |
+| A folder added to the session | `trust` | `Trust this folder?` | `add-dir-*2.1.358-*` |
 | `.mcp.json` servers, one and several | `trust` | `Trust this folder?` | `mcp-approve-one-2.1.351-*`, `mcp-approve-several-2.1.351-*` |
 | External CLAUDE.md imports | `trust` | `Trust this folder?` | `claudemd-external-imports-2.1.351-*` |
 | Sign-in | `sign_in` | `Sign in` | `sign-in-2.1.347-*` |
@@ -692,6 +693,35 @@ again at each width, back at 100 columns as at first.
 | permission-width-edit-2.1.358-{100x40,60x40,43x40}.txt | the lead's own Edit: its second row wraps at each, and at 43 its question too, before `notes.txt?` |
 | permission-subagent-width-2.1.358-{100x40,60x40,43x40}.txt | a background subagent's command: at 43 its heading stands in two columns over two rows |
 | permission-subagent-edit-2.1.358-{100x40,43x40}.txt | a background subagent's Edit: at 43 `Edit file · from the general-purpose` stands whole and `agent` under its `·`. Its work folder's name was put for another of the same length |
+
+## Claude Code 2.1.358 start screens (#6250)
+
+Real captures of Claude Code 2.1.358 (linux-arm64, from its npm package) in a container with no network: a throwaway
+`HOME`, a local stand-in of the Messages API with a made-up token. Format: `tmux capture-pane -p -e -J -S -100`; the API
+key's prefix is written as `x`s, nothing else was edited. At 220 × 50, 80 × 24 and 28 × 60 but where one is named; at
+28 columns Claude Code wraps the rows itself, so `-J` does not join them. None was answered.
+
+The folder's trust has new words: `Trust this folder?`, the folder, `Files here can run code without asking.`, then
+`❯ No, exit` and `Yes, I trust this folder`. "Quick safety check: …" is gone (2.1.351 still had it).
+
+| File | Shows |
+|---|---|
+| `trust-2.1.358-*` | a folder it has not seen |
+| `trust-home-2.1.358-80x24.txt` | the home folder: `Yes lasts for this session only.` |
+| `trust-repository-2.1.358-*` | a folder inside a repository: `Trust this repository?` |
+| `trust-worktree-2.1.358-*` | a worktree of a repository not trusted: `Opened from <worktree>` |
+| `trust-home-repository-2.1.358-*` | the home folder is the repository: `Trust this repository and your home folder?` |
+| `trust-permissions-2.1.358-80x24.txt` | trusted by a folder above, with permissions in its own settings: `An earlier Yes doesn't cover it.`, `❯ No, continue without its permissions` |
+| `trust-worktree-permissions-2.1.358-80x24.txt` | the same of a worktree whose own path is trusted, its repository not |
+| `add-dir-2.1.358-*` | `--add-dir` of a folder it has not seen: `Adding a new directory:`, `❯ No, start without it`, `Yes, add it` |
+| `add-dir-typed-2.1.358-80x24.txt` | `/add-dir` in a session: `❯ No, leave it out` |
+| `mcp-approve-one-2.1.358-*`, `mcp-approve-several-2.1.358-*`, `claudemd-external-imports-2.1.358-*`, `sign-in-2.1.358-*`, `bypass-warning-2.1.358-*`, `apikey-approve-2.1.358-*` | their words are 2.1.351's; at 28 columns each wraps and was not read |
+
+From the binary's strings alone: `Trust every worktree listed in this folder, now or later?`, `Yes, I trust this folder
+and its repository`, `Add and trust this folder?` and `Files here can run code and change settings without asking.`, none
+of them reached. Two start screens are not read: the costly resume, whose title and row (`Continue this conversation?`,
+`Compact, then continue`) are gone from 2.1.358 for words no capture has, as the lister says; and the theme picker
+(`Choose the text style that looks best with your terminal`), before the sign-in in a home with nothing set up.
 
 ## Claude Code 2.1.358 MCP elicitation (form, choice, URL)
 
