@@ -5,12 +5,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/logging/app_log.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/pane_preset.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/widgets/terminal_composer.dart';
 import 'package:harness/ws/ws_conn.dart';
+import 'package:xterm/xterm.dart' show TerminalView;
 
-import 'swarm_screen_test.dart' show mount;
+import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show createApp;
 
 /// #6196: what a person types while another computer's link is down for a moment. Nothing typed then is kept or sent
@@ -140,29 +142,43 @@ void main() {
     addTearDown(() => appLog = previous);
     final (app, connection, session) = await _tile(tester);
     final notSent = find.text('Not sent');
+    final away = find.text('Not sent · reconnect');
     expect(notSent, findsNothing);
 
     // The link falls; the person goes on typing, Enter among it.
     session.transportLost();
     await tester.pump();
-    expect(notSent, findsNothing, reason: 'nothing was typed yet');
+    expect(away, findsNothing, reason: 'nothing was typed yet');
     session.terminal.textInput('yes');
     session.terminal.textInput('\r');
     await tester.pump();
-    expect(notSent, findsOneWidget);
+    // While it is away the pill keeps its state, so away and back never look the same.
+    expect(away, findsOneWidget);
+    expect(notSent, findsNothing);
     session.terminal.textInput('more');
     await tester.pump();
-    expect(notSent, findsOneWidget, reason: 'said once, not per key');
+    expect(away, findsOneWidget, reason: 'said once, not per key');
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is Tooltip &&
+            (w.message ?? '').startsWith(
+              "What you typed while the link was down wasn't sent.",
+            ),
+      ),
+      findsOneWidget,
+    );
 
     // Pressed, Not sent reconnects, as the chip it stands in for did. Once back, nothing typed in the
     // gap goes after it.
     int opens() =>
         connection.sent.where((f) => f.type == 'terminal_open').length;
     final before = opens();
-    await tester.tap(notSent);
+    await tester.tap(away);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
     expect(opens(), before + 1);
+    expect(find.text('Not sent · connecting'), findsOneWidget);
     // Meanwhile the agent opened a question: the yes and Enter typed in the gap do not answer it.
     await _ready(app, connection, _next);
     await _screen(
@@ -213,10 +229,140 @@ void main() {
     await tester.pump();
     expect(await session.pasteText('make test\r'), isFalse);
     await tester.pump();
-    expect(find.text('Not sent'), findsOneWidget);
+    expect(find.text('Not sent · reconnect'), findsOneWidget);
     expect(connection.input, isEmpty);
     await _done(tester, app, connection);
   });
+
+  testWidgets(
+    'a composer message that goes through, once it is back, ends Not sent',
+    (tester) async {
+      final (app, connection, session) = await _tile(tester);
+      final pane = app.panes.single;
+      app.toggleComposer(pane.id);
+      await tester.pump();
+      session.transportLost();
+      await tester.pump();
+      session.terminal.textInput('y');
+      await tester.pump();
+      final retry = app.selectAgent('m', 'a0');
+      await tester.pump();
+      await retry;
+      await _ready(app, connection, _next);
+      await _screen(app, connection, _next);
+      await tester.pump();
+      expect(find.text('Not sent'), findsOneWidget);
+      final field = find.descendant(
+        of: find.byType(TerminalComposer),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(field, 'Run the tests');
+      await tester.tap(field);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(connection.sent.where((f) => f.type == 'message'), hasLength(1));
+      expect(find.text('Not sent'), findsNothing);
+      await _done(tester, app, connection);
+    },
+  );
+
+  testWidgets(
+    'in a narrow pane the pill is its icon: the agent\'s name stays',
+    (tester) async {
+      final (app, connection, session) = await _tile(tester);
+      // Three terminals across the window: each is under the header's narrow width.
+      app.adoptSessionForTest(terminal('a1', []));
+      app.adoptSessionForTest(terminal('a2', []));
+      app.setPreset(3, PanePreset.cols3);
+      await tester.pump();
+      expect(
+        tester.getSize(find.byType(TerminalView).first).width,
+        lessThan(560),
+      );
+      double nameWidth() => tester.getSize(find.text(session.agentName)).width;
+      final live = nameWidth();
+      session.transportLost();
+      await tester.pump();
+      final lost = nameWidth();
+      session.terminal.textInput('y');
+      await tester.pump();
+      expect(find.text('Not sent · reconnect'), findsNothing);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Tooltip &&
+              (w.message ?? '').startsWith('Not sent · reconnect: '),
+        ),
+        findsOneWidget,
+      );
+      // The name keeps the room it had beside the state's own icon.
+      expect(nameWidth(), lost);
+      expect(live - lost, lessThan(8));
+      await _done(tester, app, connection);
+    },
+  );
+
+  testWidgets(
+    'away, the pill keeps its state\'s own words and button: an error, then taken over',
+    (tester) async {
+      final (app, connection, session) = await _tile(tester);
+      Finder tip(String part) => find.byWidgetPredicate(
+        (w) => w is Tooltip && (w.message ?? '').contains(part),
+      );
+      session.transportLost('Terminal input was not sent');
+      await tester.pump();
+      session.terminal.textInput('y');
+      await tester.pump();
+      expect(find.text('Not sent · reconnect'), findsOneWidget);
+      expect(tip('Terminal input was not sent'), findsOneWidget);
+
+      // A polite open, refused because another app holds the terminal: taken over.
+      session.takeover = false;
+      await session.reopen();
+      await tester.pump();
+      expect(find.text('Not sent · connecting'), findsOneWidget);
+      await app.handleMachineEventForTest('m', {
+        'type': 'terminal_error',
+        'payload': {
+          'requestId': connection.latestOpen['requestId'],
+          'code': 'CONTROL_LEASE_HELD',
+        },
+      });
+      await tester.pump();
+      expect(session.status, TerminalSessionStatus.takenOver);
+      expect(find.text('Not sent · take control'), findsOneWidget);
+      expect(tip('controls this terminal. Take control'), findsOneWidget);
+      // Pressed, it takes control, as Take control does.
+      int opens() =>
+          connection.sent.where((f) => f.type == 'terminal_open').length;
+      final before = opens();
+      await tester.tap(find.text('Not sent · take control'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(opens(), before + 1);
+      expect(connection.latestOpen['takeover'], isTrue);
+      await _done(tester, app, connection);
+    },
+  );
+
+  testWidgets(
+    'a closed terminal forgets its gap: no Not sent, and the next gap is measured from its own start',
+    (tester) async {
+      final log = _Log();
+      final previous = appLog;
+      appLog = log;
+      addTearDown(() => appLog = previous);
+      final (app, connection, session) = await _tile(tester);
+      session.transportLost();
+      await tester.pump();
+      session.terminal.textInput('y');
+      await session.close();
+      expect(session.inputNotSent, isFalse);
+      expect(log.lines.where((l) => l.startsWith('keys not sent')), isEmpty);
+      await _done(tester, app, connection);
+    },
+  );
 
   testWidgets('a composer message the link took stays, marked Not sent', (
     tester,
