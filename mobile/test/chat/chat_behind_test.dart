@@ -1091,6 +1091,260 @@ void main() {
     );
   });
 
+  // The computer looks at such an engine's answer once a second and tells what is new in it. A page has the answer as it
+  // is when the page is made: up to a second more than was told by then, and told after the page came.
+  group('an answer told in pieces, read in the middle of it,', () {
+    const full = 'It built, ran the tests twice and pushed.';
+
+    /// A chat that is asked for its newest page once [full] was told up to [told], and gets one that has it up to
+    /// [page]. It is told up to [cut] and then the rest, [held] of these two before the page comes. What it shows of
+    /// the answer then, after each.
+    Future<List<String>> shown(
+      String line, {
+      required int told,
+      required int page,
+      required int cut,
+      required int held,
+      String full = full,
+    }) async {
+      List<_Event> piece(int from, int to) => [
+        if (to > from) _says(full.substring(from, to)),
+      ];
+      final talk = _Talk([_asks('build')], streamsText: true);
+      if (line != 'its first') {
+        await talk.chat.open();
+        if (line == 'new') {
+          talk
+            ..told(piece(0, told ~/ 3))
+            ..chat.outOfHearing()
+            ..told(piece(told ~/ 2, told));
+        } else {
+          talk
+            ..told(piece(0, told))
+            ..chat.fallBehind();
+        }
+      }
+      talk.misses(piece(0, page));
+      final comes = Completer<void>();
+      talk.comes = comes.future;
+      final read = line == 'its first' ? talk.chat.open() : talk.chat.catchUp();
+      await _settle();
+      final pieces = [piece(told, cut), piece(cut, full.length)];
+      pieces.take(held).forEach(talk.told);
+      comes.complete();
+      await read;
+      String answer() => talk.held.skip(1).join('|');
+      return [
+        answer(),
+        for (final rest in pieces.skip(held)) (talk..told(rest), answer()).$2,
+      ];
+    }
+
+    for (final line in ['its first', 'kept', 'new']) {
+      test('on $line line: each word is there once, at each moment, wherever '
+          'the page ends', () async {
+        final ends = [for (var i = 0; i < full.length; i += 4) i, full.length];
+        for (final told in ends) {
+          for (final page in ends.where((end) => end >= told)) {
+            for (final cut in ends.where((end) => end >= told)) {
+              for (var held = 0; held <= 2; held++) {
+                final all = await shown(
+                  line,
+                  told: told,
+                  page: page,
+                  cut: cut,
+                  held: held,
+                );
+                final where = 'told $told, page $page, cut $cut, held $held';
+                expect(all.last, full, reason: where);
+                var least = page;
+                for (final text in all) {
+                  expect(full, startsWith(text), reason: where);
+                  expect(text.length, greaterThanOrEqualTo(least));
+                  least = text.length;
+                }
+              }
+            }
+          }
+        }
+      });
+    }
+
+    test(
+      'on a line that was kept is right to the letter in words that repeat',
+      () async {
+        const full = 'ha ha ha\n\n\nha haaa';
+        for (var told = 1; told <= full.length; told++) {
+          for (var page = told; page <= full.length; page++) {
+            for (var cut = told; cut <= full.length; cut++) {
+              for (var held = 0; held <= 2; held++) {
+                final all = await shown(
+                  'kept',
+                  told: told,
+                  page: page,
+                  cut: cut,
+                  held: held,
+                  full: full,
+                );
+                expect(
+                  all.last,
+                  full,
+                  reason: 'told $told, page $page, cut $cut, held $held',
+                );
+              }
+            }
+          }
+        }
+      },
+    );
+
+    test('of which the page has less than the chat: nothing that was there '
+        'goes', () async {
+      for (final held in [0, 1, 2]) {
+        final all = await shown('kept', told: 20, page: 9, cut: 30, held: held);
+        expect(all.first, startsWith(full.substring(0, 20)));
+        expect(all.last, full);
+      }
+    });
+
+    test('ends on a piece that the page has further up: it is there once the '
+        'turn is over', () async {
+      final talk = _Talk([
+        _asks('build'),
+        _says('Yes or no? I say'),
+      ], streamsText: true);
+      await talk.chat.open();
+      talk.told([_says(' no'), ..._turnEnded]);
+      expect(talk.held.last, 'Yes or no? I say no');
+    });
+
+    /// What the chat shows once [told] was told while [page] was read.
+    Future<List<Object>> readWhile(
+      List<_Event> page,
+      List<_Event> told, {
+      List<_Event> then = const [],
+    }) async {
+      final talk = _Talk([_asks('build')], streamsText: true);
+      await talk.chat.open();
+      talk
+        ..told([_says('It ')])
+        ..chat.fallBehind()
+        ..misses(page);
+      final comes = Completer<void>();
+      talk.comes = comes.future;
+      final read = talk.chat.catchUp();
+      await _settle();
+      talk.told(told);
+      comes.complete();
+      await read;
+      talk.told(then);
+      return talk.drawn;
+    }
+
+    test('goes on after a command that the page has: what was told before that '
+        'is there once', () async {
+      expect(
+        await readWhile(
+          [_says('It built.'), _runs('make'), _says('Now it ru')],
+          [_says('built.'), _runs('make'), _says('Now ')],
+          then: [_says('it runs.')],
+        ),
+        [
+          'build',
+          'It built.',
+          ['make'],
+          'Now it runs.',
+        ],
+      );
+      expect(
+        await readWhile(
+          [_says('It built.'), _runs('make')],
+          [_says('built.'), _runs('make')],
+          then: [_says('Now it runs.')],
+        ),
+        [
+          'build',
+          'It built.',
+          ['make'],
+          'Now it runs.',
+        ],
+      );
+    });
+
+    test('ends at a command that the page does not have yet', () async {
+      expect(
+        await readWhile(
+          [_says('It bui')],
+          [_says('built.'), _runs('make'), _says('It bui')],
+          then: [_says('lt.')],
+        ),
+        [
+          'build',
+          'It built.',
+          ['make'],
+          'It built.',
+        ],
+      );
+    });
+
+    test('ends at a message of the person that the page has: what was told '
+        'before that is there once', () async {
+      expect(
+        await readWhile(
+          [_says('It built.'), _asks('push'), _says('It pu')],
+          [_says('built.'), ..._turnEnded, _starts('push'), _says('It ')],
+          then: [_says('pushed.')],
+        ),
+        ['build', 'It built.', 'push', 'It pushed.'],
+      );
+    });
+
+    test('ends where the line went while it was read, and the piece after that '
+        'is of its own', () async {
+      final talk = _Talk([_asks('build')], streamsText: true);
+      await talk.chat.open();
+      talk
+        ..told([_says('It ')])
+        ..misses([_says('It bui')]);
+      final comes = Completer<void>();
+      talk.comes = comes.future;
+      final read = talk.chat.readAgain();
+      await _settle();
+      talk
+        ..told([_says('built')])
+        ..chat.outOfHearing()
+        ..told([_says('built again.')]);
+      comes.complete();
+      await read;
+      expect(talk.held, ['build', 'It built', 'built again.']);
+      expect(talk.drawn, ['build', 'It built']);
+      talk.told([_says(' Twice.'), ..._turnEnded]);
+      expect(talk.held, ['build', 'It built', 'built again. Twice.']);
+    });
+
+    test(
+      'read whole at the end of its turn leaves the next one alone',
+      () async {
+        final talk = _Talk([_asks('build')], streamsText: true);
+        await talk.chat.open();
+        talk
+          ..told([_starts('build')])
+          ..hears([_runs('make'), _says('It built.')])
+          ..told(_turnEnded);
+        expect(talk.chat.owesRead, isTrue);
+        await talk.chat.catchUp();
+        talk.told([_starts('again'), _says('It built.'), _says(' Again.')]);
+        expect(talk.drawn, [
+          'build',
+          ['make'],
+          'It built.',
+          'again',
+          'It built. Again.',
+        ]);
+      },
+    );
+  });
+
   group('a chat says that it starts anew', () {
     test(
       'where nothing of what it showed is there any more, and only there',
