@@ -1012,12 +1012,14 @@ void main() {
           });
       await mount(tester, app, session);
       await key(tester, LogicalKeyboardKey.keyV, cmd: true);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyA, character: 'a');
+      tester.testTextInput.enterText('a');
       picture = 2;
       await key(tester, LogicalKeyboardKey.keyV, cmd: true);
       picture = 3;
+      await key(tester, LogicalKeyboardKey.keyV, cmd: true);
       await tester.pump(const Duration(milliseconds: 20));
       expect(snapshots, [1, 2]);
+      expect(find.textContaining('Try Paste again'), findsOneWidget);
       expect(input(frames), isEmpty);
       conversions.last.complete(Uint8List.fromList([2]));
       await tester.pump();
@@ -1076,6 +1078,18 @@ void main() {
           controls.contains('terminal_chunked_upload_begin'),
           !closeStream,
         );
+        if (!closeStream) {
+          await session.handleFrame('terminal_chunked_upload_begin_result', {
+            'streamId': session.streamId,
+            'accepted': true,
+          });
+          await tester.pump();
+          await session.handleFrame('terminal_paste_image_result', {
+            'streamId': session.streamId,
+            'outcome': 'clipboard',
+          });
+          await tester.pump();
+        }
         session.dispose();
         await tester.pump();
       }
@@ -1103,7 +1117,7 @@ void main() {
           .setMockMethodCallHandler(imageChannel, (_) => conversion.future);
       await mount(tester, app, session);
       await key(tester, LogicalKeyboardKey.keyV, cmd: true);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyA, character: 'a');
+      tester.testTextInput.enterText('a');
       await tester.pump(const Duration(seconds: 5));
       await tester.pump();
       expect(input(frames), 'a');

@@ -1013,7 +1013,13 @@ void main() {
       });
       messenger.setMockMethodCallHandler(
         images,
-        (call) async => call.method == 'readImagePng' ? clipboardImage : null,
+        (call) async {
+          if (call.method != 'readImagePng') return null;
+          if (call.arguments == true && clipboardText != null) {
+            return clipboardText;
+          }
+          return clipboardImage;
+        },
       );
       addTearDown(() {
         messenger.setMockMethodCallHandler(SystemChannels.platform, null);
