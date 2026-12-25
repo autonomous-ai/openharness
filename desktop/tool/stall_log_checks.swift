@@ -103,12 +103,84 @@ private final class StallCalls {
 private let mainCalls = StallCalls()
 private let cappedCalls = StallCalls()
 
-/// Answers its pasteboard's one type lazily, after holding the thread that asked for 600 ms.
-private final class SlowPasteboardOwner: NSObject, NSPasteboardTypeOwner {
-  func pasteboard(_ sender: NSPasteboard, provideDataForType type: NSPasteboard.PasteboardType) {
+/// Answers its board's one type lazily, after holding the thread that asked for 600 ms. No Swift name in here says
+/// pasteboard, so only AppKit's own frames can.
+private final class SlowOwner: NSObject {
+  @objc(pasteboard:provideDataForType:) func answer(_ board: AnyObject, type: NSString) {
     stallCheckHoldMain(600)
-    sender.setData(Data("x".utf8), forType: type)
   }
+}
+
+/// A made-up frame: of the system's [image], or of the app, its Dart or Flutter.
+private func madeUp(
+  _ symbol: String?, _ owner: MainThreadStallLog.Frame.Owner = .system, image: String = "libsystem_kernel.dylib"
+) -> MainThreadStallLog.Frame {
+  .init(image: image, symbol: symbol, offset: 8, owner: owner)
+}
+
+/// The place rules over made-up stacks, innermost frame first: the places a check cannot hold main in, and the ones
+/// told apart by what lies nearest. Every wrong one is named at once.
+private func checkPlaceRules() {
+  let flutter = madeUp("FlutterDartProject", .flutter, image: "FlutterMacOS")
+  let dart = madeUp("kDartSnapshotText", .dart, image: "App")
+  let handler = madeUp("$s7Harness17MainFlutterWindowC", .app, image: "Harness")
+  let appKit = madeUp("-[NSApplication run]", image: "AppKit")
+  let entry = [
+    appKit, madeUp("NSApplicationMain", image: "AppKit"), madeUp("main", .app, image: "Harness"),
+    madeUp("start", image: "dyld"),
+  ]
+  let condition = [madeUp("__psynch_cvwait"), madeUp("_pthread_cond_wait", image: "libsystem_pthread.dylib")]
+  let runLoop = [
+    madeUp("mach_msg2_trap"), madeUp("__CFRunLoopRun", image: "CoreFoundation"),
+    madeUp("_CFRunLoopRunSpecificWithOptions", image: "CoreFoundation"),
+  ]
+  let stacks: [(place: String, what: String, frames: [MainThreadStallLog.Frame])] = [
+    ("clipboard", "a clipboard read from Dart", [
+      madeUp("mach_msg2_trap"), madeUp("_CFPasteboardCopyData", image: "CoreFoundation"), flutter, dart,
+    ]),
+    ("webview", "a web view opening", [madeUp("mach_msg2_trap"), madeUp(nil, image: "WebKit"), handler]),
+    ("text_layout", "text laid out by the system", [
+      madeUp("memmove"), madeUp("CTLineCreateWithAttributedString", image: "CoreText"), handler,
+    ]),
+    ("process_start", "a program started", [madeUp("__posix_spawn"), madeUp("posix_spawn"), handler]),
+    ("process_start", "a fork from Dart", [madeUp("__fork"), madeUp("fork"), flutter, dart]),
+    ("file_sync", "an fsync from Dart", [madeUp("fsync"), dart]),
+    ("file_sync", "a full sync", [madeUp("__fcntl_nocancel"), flutter, dart]),
+    ("file_io", "a read from Dart", [madeUp("__read_nocancel"), flutter, dart]),
+    ("file_io", "a stat", [madeUp("stat64"), handler]),
+    ("socket_wait", "a socket's select", [madeUp("__select$DARWIN_EXTSN"), handler]),
+    ("socket_wait", "a socket's recvfrom", [madeUp("__recvfrom"), handler]),
+    ("raster_wait", "Flutter waits for its raster thread", condition + [flutter, appKit]),
+    ("raster_wait", "the same, in a handler that resized the window", condition + [flutter, appKit, handler]),
+    ("raster_wait", "a resize waits for its frame in Flutter's own run loop", runLoop + [flutter, flutter, appKit]),
+    ("dart", "Dart works while a resize waits for its frame", [dart, flutter] + runLoop + [flutter, appKit]),
+    ("dart", "a garbage collection waits for its helpers", condition + [flutter, flutter, dart, flutter]),
+    ("swift_handler", "a handler Flutter called waits for a queue", [
+      madeUp("kevent_id"), madeUp("_dispatch_sync_f_slow", image: "libdispatch.dylib"), handler, flutter,
+    ]),
+    ("swift_handler", "a handler Dart called", [madeUp("memmove"), handler, flutter, dart, flutter]),
+    ("dart", "Dart a handler called", [dart, flutter, handler, appKit]),
+    ("swift_handler", "a handler whose name says pasteboard", [
+      madeUp("$sSo16NSPasteboardTypeaSHSCWl", .app, image: "Harness"), flutter,
+    ]),
+    ("other", "AppKit at work", [madeUp("memmove")]),
+    ("other", "nothing sampled", []),
+  ]
+  var wrong: [String] = []
+  for stack in stacks {
+    let place = MainThreadStallLog.place(of: stack.frames + (stack.frames.isEmpty ? [] : entry))
+    if place != stack.place { wrong.append("\(stack.what): \(place), not \(stack.place)") }
+  }
+  checkStall(wrong.isEmpty, "the place rules:\n  " + wrong.joined(separator: "\n  "))
+  stallCheckCount += stacks.count - 1
+}
+
+/// A blocking C call as main's whole task: nothing of the app is on the stack but its `main`.
+private func mainCallsUsleep(_ microseconds: Int) {
+  typealias Post = @convention(c) (DispatchQueue, UnsafeRawPointer?, UnsafeRawPointer) -> Void
+  let process = UnsafeMutableRawPointer(bitPattern: -2)  // RTLD_DEFAULT
+  let post = unsafeBitCast(dlsym(process, "dispatch_async_f"), to: Post.self)
+  post(.main, UnsafeRawPointer(bitPattern: microseconds), dlsym(process, "usleep"))
 }
 
 /// Waits for the [count]th line of the main log and the [count]th stall handed on, and checks they agree.
@@ -151,6 +223,7 @@ for directory in [mainDirectory, secondDirectory, cappedDirectory] {
 }
 
 private func runStallChecks() {
+  checkPlaceRules()
   DispatchQueue.main.sync {}
 
   // a) Held 700 ms in a named function: one line, its length, and the place names the function.
@@ -211,13 +284,17 @@ private func runStallChecks() {
   // A private pasteboard whose owner answers after 600 ms: clipboard.
   let board = NSPasteboard(name: NSPasteboard.Name("ai.autonomous.harness.stall-check.\(UUID().uuidString)"))
   let slowType = NSPasteboard.PasteboardType("ai.autonomous.harness.stall-check")
-  let owner = SlowPasteboardOwner()
+  let owner = SlowOwner()
   DispatchQueue.main.sync {
     board.declareTypes([slowType], owner: owner)
     _ = board.data(forType: slowType)
   }
   board.releaseGlobally()
   expectStall(5, "the pasteboard read", place: "clipboard", ms: 550...1000)
+
+  // A system call with nothing of the app above its `main`: other.
+  mainCallsUsleep(600_000)
+  expectStall(6, "a bare system call", place: "other", ms: 550...1000)
 
   // d) A cap of 3 lines a window: five stalls write three; after the window, the next line says two were not written.
   var capped: MainThreadStallLog!
