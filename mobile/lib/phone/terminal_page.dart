@@ -2858,9 +2858,12 @@ class _TerminalPageState extends State<TerminalPage>
     // Another account's agent this account may only watch: nothing to take, nothing to wait for.
     if (_shared && _sharedViewOnly(current())) return null;
     if (watches) {
-      // A stream the computer closed is opened again as a watcher, as an arrival opens it; one on its way is left.
-      appLog.info(why, 'terminal not watched at send — watching it again');
-      await widget.notifier.watchChat(widget.machineId, widget.agentId);
+      // A stream the computer closed is opened again as a watcher, as an arrival opens it; one on its way is left. So
+      // is a row's take on its way ([_withTerminal]): watching again would drop it, and once up it takes this too.
+      if (_rowsOnTerminal == 0) {
+        appLog.info(why, 'terminal not watched at send — watching it again');
+        await widget.notifier.watchChat(widget.machineId, widget.agentId);
+      }
     } else {
       appLog.info(why, 'terminal not ours at send — taking it back');
       await _takeControl();
