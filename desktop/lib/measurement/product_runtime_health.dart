@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart' show AppLifecycleListener;
 
 import '../core/app_version.dart';
 import '../core/harness_file_store.dart';
+import '../logging/stall_log.dart';
 import 'product_measurement.dart';
 
 /// Only the last consented run's control flags live locally. No history or content.
@@ -25,7 +26,9 @@ class ProductRuntimeHealth {
     this.writeState,
     this.readVersion,
     AppLifecycleState? Function()? lifecycle,
-  }) : _lifecycle =
+    StallWatch? stallWatch,
+  }) : _stallWatch = stallWatch ?? appStallWatch,
+       _lifecycle =
            lifecycle ?? (() => SchedulerBinding.instance.lifecycleState) {
     measurement.addListener(_choiceChanged);
   }
@@ -34,6 +37,8 @@ class ProductRuntimeHealth {
   final Future<void> Function(Map<String, dynamic>)? writeState;
   final Future<String> Function()? readVersion;
   final AppLifecycleState? Function() _lifecycle;
+  final StallWatch _stallWatch;
+  void Function(int, String)? _stallListener;
   AppLifecycleListener? _lifecycleListener;
   String? _scope;
   String? _accountId;
@@ -90,7 +95,15 @@ class ProductRuntimeHealth {
     _stop();
     _active = true;
     _revision = measurement.choiceRevision;
-    unawaited(_start(_epoch));
+    final epoch = _epoch;
+    if (measurement.context!.platform == 'macos') {
+      // A completion can arrive while startup is still reading state.
+      _stallListener = (ms, place) {
+        if (_active && epoch == _epoch) measurement.visibleStall(ms, place);
+      };
+      _stallWatch.onVisibleStall = _stallListener;
+    }
+    unawaited(_start(epoch));
   }
 
   Future<void> _start(int epoch) async {
@@ -207,6 +220,7 @@ class ProductRuntimeHealth {
   /// alone (task #2953), and what it would say is the memory of an app nobody is using.
   void sampleResources() {
     if (!_active || !measurement.sharing || _hidden(_lifecycle())) return;
+    if (_stallWatch.running) measurement.stallWatched();
     try {
       final rss = ProcessInfo.currentRss;
       measurement.health(
@@ -322,6 +336,10 @@ class ProductRuntimeHealth {
   void _stop() {
     _epoch++;
     _active = false;
+    if (identical(_stallWatch.onVisibleStall, _stallListener)) {
+      _stallWatch.onVisibleStall = null;
+    }
+    _stallListener = null;
     _sample?.cancel();
     _sample = null;
     if (_timingsInstalled) {
