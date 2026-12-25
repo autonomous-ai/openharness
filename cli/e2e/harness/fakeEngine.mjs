@@ -64,9 +64,10 @@
 // scrollback mode, `!search` searching its prompt history, as ctrl+r does, `!config` (Claude Code) in its
 // settings and `!center` (Codex) in its agent command center, screens the daemon has no name for,
 // `!permitnext <command>` keeps its turn open and asks permission to run the command the moment a
-// message is pasted, before its Enter (a request arriving mid-turn), `!latestart` (with `submissionGate` in
-// the config) takes the prompt off the composer and holds its turn's start, the prompt hook and the record,
-// until the test's release file exists, as a CLI does whose hooks or first record are slow, `!latestop` (Claude
+// message is pasted, before its Enter (a request arriving mid-turn), `!permitpicture <n> <command>` the moment n pictures
+// stand in the box, or with 0 at the paste behind them (see `pasteImage`; Claude Code's then stays over the box: see
+// `overBox`), `!latestart` (with `submissionGate` in the config) takes the prompt off the composer and holds its turn's
+// start, the prompt hook and the record, until the test's release file exists, as a CLI does whose hooks or first record are slow, `!latestop` (Claude
 // Code) has its Stop and the next prompt's hook reach the daemon only after that prompt's turn is on disk (see
 // `lateStop`), `!heldstop` has the turn's Stop reach the daemon only once the test writes `held-stop.release`, alone or
 // before another directive (`!heldstop !permit printf hi`), `!lagwrite` (Claude Code) writes its turn to the transcript
@@ -173,7 +174,7 @@
 //
 // Codex runs as npm installs it: a Node wrapper, the command the pane starts, with the engine as its
 // child in the same process group and terminal (`codexWrapper`).
-import { execFileSync, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -1251,6 +1252,14 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // dim placeholder, a blank row, and its status line (tui/src/bottom_pane, snapshot `empty`). A draft's
   // further lines are indented under the first.
   let buffer = ''
+  // The pictures its boxes took, each by the mark that stands for it in the draft (`pasteImage`), and those of [text]. What
+  // came of each Ctrl+V, and what each Enter sent with pictures, is a line of `pictures` in the test's root. With no `xclip`
+  // of a test's on the daemon's PATH (harness/fakeClipboard.ts) it takes none, and the key is a letter as ever.
+  const pictures = new Map()
+  const picturesIn = (text) => (text.match(/\[Image #\d+\]/g) ?? []).filter((mark) => pictures.has(mark))
+  const pictureClipboard = config.root ? join(config.root, 'bin', 'xclip') : ''
+  const takesPictures = () => existsSync(pictureClipboard)
+  const notePicture = (what) => appendFileSync(join(config.root, 'pictures'), `${JSON.stringify({ agent: basename(cwd), ...what })}\n`)
   let composerRows = 0
   // What else is drawn there (`bottom`): Codex's footer pursuing a goal (on the right of its status line),
   // the footer of its transcript browser with the composer dimmed whole, a search through the prompt
@@ -1260,6 +1269,13 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // transcript view.
   let bottom = null
   let dialog = null
+  /**
+   * Claude Code's permission over a box that holds something, as 2.1.358 draws it (src/engines/claude/__fixtures__/
+   * pictures-permission-over-two-2.1.358-80x24.txt): no row of it is marked and none takes a key, the box stays under it and
+   * keeps them all, and in its footer's place it says so. Only with a picture in the box as it asked (`dialog.over`); over a
+   * draft of words this stand-in draws its dialog in the box's place, as before. A box sent or emptied, it goes there too.
+   */
+  const overBox = () => dialog?.over === true && buffer !== ''
   // Codex's `/model` picker while it is open, in the composer's place (see `openModelPicker`).
   let picker = null
   // `!queued` (Codex, #5520): the questions a call queued while the turn goes on, in the order asked (`questions`), those
@@ -1392,7 +1408,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
       const rule = `\x1b[38;5;244m${'─'.repeat(columns())}\x1b[39m`
       const input = text ? `\x1b[39m❯ ${first}` : '\x1b[39m❯ \x1b[2mTry "fix lint errors"\x1b[0m'
       const popup = suggestions(text)
-      return [rule, input, ...rest, rule, ...(popup ? popupRows(popup) : [bottom?.footer ?? (text ? '' : '  \x1b[2m? for shortcuts\x1b[0m')])]
+      const draft = [input, ...rest]
+      // Its cursor, reversed: with pictures in the box Harness reads by it that a Backspace took the space behind one (#6162).
+      if (text === buffer && picturesIn(text).length) draft.push(`${draft.pop()}\x1b[7m \x1b[0m`)
+      return [...(overBox() ? overBoxLines() : []), rule, ...draft, rule, ...(popup ? popupRows(popup) : [bottom?.footer ?? (text ? '' : '  \x1b[2m? for shortcuts\x1b[0m')])]
     }
     // `!queued`: the working line and the queued block over the composer, or, with its view open, in the composer's place.
     // Any other turn open: its working line over the composer, as Codex draws one while its turn goes on (0.175.0 and
@@ -1461,7 +1480,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     if (bottom?.pager) { process.stdout.write(bottom.pager); composerRows = 0; return }
     // A dialog takes the composer's place, as the CLIs draw theirs, until it is answered; so does Codex's
     // model picker, until a choice or Esc closes it.
-    if (dialog || picker) return
+    if ((dialog && !overBox()) || picker) return
     const rows = composerLines()
     process.stdout.write(rows.join('\r\n'))
     composerRows = rows.reduce((sum, row) => sum + rowsOf(row), 0)
@@ -1747,7 +1766,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
     return ['  Would you like to run the following command?', '', '  Environment: local', '',
       `  $ ${first}`, ...more.map((line) => `  ${line}`), '', '', ...rows, '', '  Press enter to confirm or esc to cancel']
   }
+  const overBoxLines = () => [...claudePermit(dialog.command, null, dialog.by?.agent_type).slice(0, -1),
+    '  \x1b[38;5;248mSend or clear your message to answer · ctrl+s to stash\x1b[39m', '']
   const drawDialog = () => {
+    if (overBox()) { draw(); return }
     const rule = '─'.repeat(60)
     const mark = (i, on) => (dialog.cursor === i ? on : ' ')
     if (dialog.kind === 'many') {
@@ -2294,7 +2316,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
   const PERMIT_NOTICE_MS = 6_000
   const noticeDialog = (state, notice, noticeMs = PERMIT_NOTICE_MS) => {
     eraseComposer()
-    dialog = { cursor: 0, drawn: 0, ...state, idle: setTimeout(() => { void runHooks('Notification', notice) }, noticeMs) }
+    const over = engine === 'claude' && state.kind === 'permit' && picturesIn(buffer).length > 0
+    dialog = { cursor: 0, drawn: 0, over, ...state, idle: setTimeout(() => { void runHooks('Notification', notice) }, noticeMs) }
     drawDialog()
   }
   /** What a permission request hands its hooks: the tool and its input, as each CLI names them. */
@@ -2344,13 +2367,13 @@ export async function run(engine, config = {}, { native = false } = {}) {
     }
     return choice
   }
-  // `!permitnext`: the request waiting for the next paste.
+  // `!permitnext` and `!permitpicture`: the request waiting for the next paste, or for that many pictures in the box.
   let armed = null
-  const askOnPaste = () => {
-    if (!armed) return
-    const { command, turn: turnOf } = armed
+  const askIfArmed = (pictures = 0) => {
+    if (armed?.pictures !== pictures) return
+    const { command, settled } = armed
     armed = null
-    askPermission(command, (row) => { void permitted(command, row, turnOf) })
+    askPermission(command, settled)
   }
 
   /** A Codex turn's first records: its start, what it runs and the person's prompt. */
@@ -2722,7 +2745,15 @@ export async function run(engine, config = {}, { native = false } = {}) {
     }
     if (directive?.[1] === 'permitnext') {
       // The turn goes on; its request arrives with the next paste, between it and its Enter.
-      armed = { command: directive[2] || 'printf hi', turn }
+      const command = directive[2] || 'printf hi', turnOf = turn
+      armed = { command, pictures: 0, settled: (row) => { void permitted(command, row, turnOf) } }
+      return
+    }
+    if (directive?.[1] === 'permitpicture') {
+      // A message sent meanwhile waits for the end of this turn, which its answer brings.
+      const [, pictures, command] = /^(\d+)\s+(.+)$/.exec(directive[2])
+      const row = await new Promise((settled) => { armed = { command, pictures: Number(pictures), settled } })
+      await permitted(command, row)
       return
     }
     if (directive?.[1] === 'permit') {
@@ -3195,6 +3226,14 @@ export async function run(engine, config = {}, { native = false } = {}) {
     await finish(`answer ${turn}: ${prompt}`)
   }
 
+  /** The box under Claude Code's permission sent or emptied: the permission takes its place, and [rest], the keys behind that
+   *  one, are its own. */
+  const boxGone = (rest) => {
+    if (!dialog?.over || overBox()) return false
+    drawDialog()
+    dialogKeys(rest)
+    return true
+  }
   // Raw input: bracketed paste brackets the text, Enter (\r) submits, Ctrl-C interrupts, Ctrl+Z suspends.
   process.stdin.setEncoding('utf8')
   let queue = Promise.resolve()
@@ -3220,6 +3259,34 @@ export async function run(engine, config = {}, { native = false } = {}) {
     pastes.clear()
     return text
   }
+  /**
+   * Ctrl+V with a picture on the clipboard (#6162): read as the engine reads it, by the `xclip` on the daemon's PATH, and drawn
+   * at the end of the box as `[Image #n]`. Codex 0.180.0 takes none within 250 ms of the last Ctrl+V, a dropped one included,
+   * and none while it starts: as long as `<folder>.starting` is in the test's root. A test holds back the k-th picture an agent
+   * takes by `<folder>.picture-<k>.hold` there, until it writes `….hold.release`: it is read only then, as a slow engine reads
+   * what lies there by then.
+   */
+  let picturesTaken = 0, pressedAt = -Infinity
+  const pasteImage = async () => {
+    const at = Date.now(), soon = at - pressedAt < 250
+    pressedAt = at
+    if (engine === 'codex' && (soon || existsSync(join(config.root, `${basename(cwd)}.starting`)))) { notePicture({ dropped: true }); return }
+    notePicture({ pressed: true })
+    const place = ++picturesTaken, hold = join(config.root, `${basename(cwd)}.picture-${place}.hold`)
+    if (existsSync(hold)) await released(`${hold}.release`)
+    const picture = await new Promise((resolve) => execFile(pictureClipboard, ['-selection', 'clipboard', '-t', 'image/png', '-o'], (error, out) => resolve(error ? '' : out)))
+    if (!picture) { notePicture({ empty: true }); return }
+    // Claude Code counts a conversation's pictures, Codex those in its box.
+    const number = engine === 'claude' ? place : picturesIn(buffer).length + 1
+    pictures.set(`[Image #${number}]`, picture)
+    typeIn(`[Image #${number}]`)
+    draw()
+    notePicture({ took: picture, mark: number })
+    askIfArmed(picturesIn(buffer).length)
+  }
+  /** Puts [text] at the end of the box. Claude Code sets a space between a picture and what comes behind it, Codex none. */
+  const typeIn = (text) => { buffer += engine === 'claude' && pictureAtEnd() ? ` ${text}` : text }
+  const pictureAtEnd = () => picturesIn(buffer).find((mark) => buffer.endsWith(mark))
   const noteSuspend = (what) => {
     if (!config.root) return
     try { appendFileSync(join(config.root, 'suspends'), `${what} ${process.pid}\n`) } catch { /* a note, never a failure */ }
@@ -3251,7 +3318,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     if (queuedTurn && queuedTurn === open) for (const key of input.match(KEY_TOKENS) ?? []) noteDialogKey(key)
     // The key, not the byte: a Ctrl+Z inside a paste is pasted text.
     if (input.includes('\x1a') && !pasting && !input.includes('\x1b[200~')) { suspend(); return }
-    if (dialog) { dialogKeys(input); return }
+    if (dialog && !overBox()) { dialogKeys(input); return }
     let chunk = input
     if (picker) {
       chunk = pickerKeys(chunk)
@@ -3339,18 +3406,22 @@ export async function run(engine, config = {}, { native = false } = {}) {
       if (!rest) return
       chunk = rest
     }
-    const parts = chunk.split(/(\x1b\[20[01]~|\x1b\[[0-9;]*[A-Za-z~]|\x1b|\x7f|\r|\n|\x03)/)
+    const parts = chunk.split(/(\x1b\[20[01]~|\x1b\[[0-9;]*[A-Za-z~]|\x1b|\x7f|\r|\n|\x03|\x16)/)
     for (const [index, part] of parts.entries()) {
+      if (part === '\x16' && !pasting && takesPictures()) { void pasteImage(); continue }
       if (part === '\x1b[200~') { pasting = true; pasted = ''; continue }
       if (part === '\x1b[201~') {
         pasting = false
-        buffer += placeholder(pasted)
+        typeIn(placeholder(pasted))
+        // `<folder>.picture-gone`: the person takes the first picture out as the words come.
+        const gone = config.root && join(config.root, `${basename(cwd)}.picture-gone`)
+        if (gone && existsSync(gone)) { rmSync(gone); buffer = buffer.replace(picturesIn(buffer)[0], '').trimStart() }
         const hide = config.root && join(config.root, 'composer.hide')
         if (hide && existsSync(hide)) { rmSync(hide); hidden = true }
         draw()
-        askOnPaste()
+        askIfArmed()
         // What follows the paste goes to the request, once it is up.
-        if (dialog) { dialogKeys(parts.slice(index + 1).join('')); return }
+        if (dialog && !overBox()) { dialogKeys(parts.slice(index + 1).join('')); return }
         continue
       }
       if (pasting) { pasted += part === '\r' ? '\n' : part; continue }
@@ -3373,7 +3444,13 @@ export async function run(engine, config = {}, { native = false } = {}) {
         if (part === '\x1b' && popup) { dismissed = popup.token; draw() }
         continue
       }
-      if (part === '\x7f') { buffer = buffer.slice(0, -1); draw(); continue }
+      if (part === '\x7f') {
+        // A picture goes whole.
+        buffer = buffer.slice(0, -(pictureAtEnd()?.length ?? 1))
+        draw()
+        if (boxGone(parts.slice(index + 1).join(''))) return
+        continue
+      }
       if ((part === '\r' || part === '\n') && suggestions(buffer)) {
         const popup = suggestions(buffer)
         // Codex runs the highlighted command on Enter (chat_composer/slash_input.rs), the draft cleared; of
@@ -3414,6 +3491,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
         else draw()
       } else if (part === '\r' || part === '\n') {
         const line = expand(buffer)
+        const marks = picturesIn(line)
+        if (marks.length) notePicture({ sent: line, pictures: marks.map((mark) => pictures.get(mark)) })
         buffer = ''
         // Taken off the composer at once, whatever the engine is doing: a prompt sent while a turn runs
         // waits its turn out of the composer, as both CLIs queue one.
@@ -3437,8 +3516,9 @@ export async function run(engine, config = {}, { native = false } = {}) {
           const texts = waiting.take(sent)
           return texts && handle(texts.join('\n'), texts)
         })
+        if (boxGone(parts.slice(index + 1).join(''))) return
       } else if (part) {
-        buffer += part
+        typeIn(part)
         draw()
       }
     }
