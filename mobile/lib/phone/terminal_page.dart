@@ -1154,12 +1154,14 @@ class _TerminalPageState extends State<TerminalPage>
     _readOwed();
   }
 
-  /// Reads what [_ownChat] owes ([ChatConversation.owesRead]), if somebody can see it and its computer answers. Asked
-  /// as any of that changes: its computer in reach again comes with a build ([_PageFacts]). Not once its computer is
-  /// [PhoneMachineStatus.ready]: that waits for the list of agents too, and this page has its agent.
+  /// Reads what [_ownChat] owes ([ChatConversation.owesRead]), if somebody can see it, under a system sheet and beside
+  /// another app too, and its computer answers. Asked as any of that changes: its computer in reach again comes with a
+  /// build ([_PageFacts]). Not once its computer is [PhoneMachineStatus.ready]: that waits for the list of agents too,
+  /// and this page has its agent.
   void _readOwed() {
     if (!(_ownChat?.owesRead ?? false) ||
-        _lifecycle != AppLifecycleState.resumed ||
+        (_lifecycle != AppLifecycleState.resumed &&
+            _lifecycle != AppLifecycleState.inactive) ||
         !(_tickerMode?.value.enabled ?? true)) {
       return;
     }
@@ -3257,6 +3259,7 @@ class _TerminalPageState extends State<TerminalPage>
     super.didChangeAppLifecycleState(state);
     final was = _lifecycle;
     _lifecycle = state;
+    _readOwed();
     if (state != AppLifecycleState.resumed) {
       // Only the step OUT of the foreground reads the keyboard — see [_lifecycle].
       if (was == AppLifecycleState.resumed) {
@@ -3271,7 +3274,6 @@ class _TerminalPageState extends State<TerminalPage>
       }
       return;
     }
-    _readOwed();
     if (!_keyboardHeldForBackground) return;
     _keyboardHeldForBackground = false;
     _restoreKeyboard();
