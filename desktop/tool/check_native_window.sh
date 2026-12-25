@@ -13,8 +13,9 @@ set -euo pipefail
 #       One of them: --window-layout (the title bar and the native window's layout), --window-zoom, --history,
 #       --history-performance and --tab-performance (JSON), --status-preview (HARNESS_NATIVE_STATUS_CAPTURE_DIR from
 #       test/workspace_status_test.dart), --agent-messages-preview (to HARNESS_AGENT_MESSAGES_PREVIEW_DIR),
-#       --menu-copy (Edit ▸ Copy's pass-on to a field, on private pasteboards) or
-#       --move-to-applications (MoveToApplications.swift alone: the names it finds an installed copy by).
+#       --menu-copy (Edit ▸ Copy's pass-on to a field, on private pasteboards),
+#       --move-to-applications (MoveToApplications.swift alone: the names it finds an installed copy by) or
+#       --stall-log (MainThreadStallLog.swift alone: its lines while the check's own main thread is held).
 #
 # The SDK is the argument, else this checkout's Flutter-Generated.xcconfig, else the flutter on PATH.
 desktop_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -49,7 +50,7 @@ if [[ -z "$mode" ]]; then
   }
   start keymap bash "$desktop_dir/tool/check_keymap_native.sh" "$flutter_sdk"
   for check in --window-zoom --history --history-performance --tab-performance --menu-copy \
-    --move-to-applications; do
+    --move-to-applications --stall-log; do
     start "${check#--}" bash "${BASH_SOURCE[0]}" "$flutter_sdk" "$check"
   done
   start status-preview env HARNESS_NATIVE_STATUS_CAPTURE_DIR="$run_dir/status" \
@@ -81,6 +82,7 @@ fi
 check_dir="$(mktemp -d "${TMPDIR:-/tmp}/harness-native-window.XXXXXX")"
 trap 'rm -rf "$check_dir"' EXIT
 optimization=(-Onone)
+link_flags=()
 case "$mode" in
   --window-layout) check_source="$desktop_dir/tool/swarm_titlebar_checks.swift" ;;
   --window-zoom) check_source="$desktop_dir/tool/window_zoom_checks.swift" ;;
@@ -91,11 +93,16 @@ case "$mode" in
   --agent-messages-preview) check_source="$desktop_dir/tool/agent_messages_preview.swift" ;;
   --menu-copy) check_source="$desktop_dir/tool/menu_copy_checks.swift" ;;
   --move-to-applications) check_source="$desktop_dir/tool/move_to_applications_checks.swift" ;;
+  --stall-log) check_source="$desktop_dir/tool/stall_log_checks.swift" ;;
   *) echo "Unknown mode $mode" >&2; exit 2 ;;
 esac
 if [[ "$mode" == --move-to-applications ]]; then
   # It stands alone: no window, title bar or keymap.
   cat "$desktop_dir/macos/Runner/MoveToApplications.swift" > "$check_dir/main.swift"
+elif [[ "$mode" == --stall-log ]]; then
+  # It stands alone too. Exported, the check's own functions are what dladdr names in a line's place.
+  cat "$desktop_dir/macos/Runner/MainThreadStallLog.swift" > "$check_dir/main.swift"
+  link_flags=(-Xlinker -export_dynamic)
 else
   cat "$desktop_dir/macos/Runner/HarnessKeymap.swift" > "$check_dir/main.swift"
   # The title bar shares menu ordering with the window. Include that production
@@ -106,7 +113,7 @@ fi
 cat "$check_source" >> "$check_dir/main.swift"
 xcrun swiftc -swift-version 5 "${optimization[@]}" -module-cache-path "$check_dir/module-cache" \
   -F "$framework_dir" -framework FlutterMacOS \
-  -Xlinker -rpath -Xlinker "$framework_dir" \
+  -Xlinker -rpath -Xlinker "$framework_dir" ${link_flags[@]+"${link_flags[@]}"} \
   "$check_dir/main.swift" -o "$check_dir/check-native-window"
 # --window-layout and --window-zoom create a hidden NSWindow. They never show
 # the window, boot Flutter, connect to agents or read saved app data.
