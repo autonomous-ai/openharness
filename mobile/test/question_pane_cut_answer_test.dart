@@ -161,6 +161,24 @@ void main() {
         ('3', 'In pots ⭐ by the door', false),
       ],
     ),
+    (
+      // ❤️ is two cells to Claude Code, by its selector; 👍🏽 is one picture of two cells, as is a family.
+      'emoji with a selector, or joined',
+      [
+        '  ❯ 1. In the greenhouse 👍🏽 by the',
+        '       Warm and dry',
+        '    2. Plant the tomatoes ❤️ along it',
+        '       now by the shed',
+        '       Most sun',
+        '    3. In pots 👨‍👩‍👧 by the door',
+        '       Easy to move',
+      ],
+      [
+        ('1', 'In the greenhouse 👍🏽 by the', false),
+        ('2', 'Plant the tomatoes ❤️ along it', true),
+        ('3', 'In pots 👨‍👩‍👧 by the door', false),
+      ],
+    ),
   ]) {
     test('an answer of two rows in $letters is told cut, counted in cells', () {
       final view = parseQuestionLines(
