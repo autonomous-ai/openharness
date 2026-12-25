@@ -2084,7 +2084,7 @@ class _TerminalPageState extends State<TerminalPage>
   QuestionPaneView? _answered;
   Timer? _answerLands;
 
-  /// Whether the card in the chat had an answer a moment ago ([_answered]); if not, it has one now.
+  /// Whether the card had an answer a moment ago ([_answered]); if not, it has one now.
   bool _answeredJustNow() {
     final card = _questionWatcher?.view;
     if (card != null && identical(card, _answered)) return true;

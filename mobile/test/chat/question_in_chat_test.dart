@@ -353,12 +353,17 @@ void main() {
           await tap('2. South wall');
           // The finger once more, before the next question is drawn.
           await tap('2. South wall');
+          await frames(tester);
           expect(phone.keys.toString(), '2');
 
           await phone.draws(form('2-of-2'));
           // The chat holds the next answer until the agent's output comes, or 1.5 s: this test draws with none.
           await tester.pump(const Duration(milliseconds: 1500));
           await tap('1. Daily');
+          // The last one too, whose footer reads otherwise.
+          await tap('1. Daily');
+          // Keys pressed close together leave in one frame, a moment later.
+          await frames(tester);
           expect(phone.keys.toString(), '21');
           semantics.dispose();
           await phone.close();
