@@ -1619,6 +1619,16 @@ function preparedForEveryWrite(s: Store): void {
   addShot(s, set, '01-home.png', P67_HOME);
 }
 
+test('a dry run over a record that needs every kind of write, a rename first, writes nothing', async (t) => {
+  const r = await rig(t, preparedForEveryWrite);
+  const res = await go(r, args(r, '--dry-run', '--submit'));
+  assert.equal(res.code, 0, res.out);
+  assert.deepEqual(writesOf(res), []);
+  assert.match(res.out, /5 record: would rename 1\.0\.17 to 1\.0\.16/);
+  assert.match(res.out, /11 submission: would submit for review/);
+  assert.equal(r.store.versions.find((v) => v.id === 'ver-1016')?.versionString, '1.0.17');
+});
+
 test('a lost answer to any write is looked for, and nothing is sent twice', async (t) => {
   type Drop = [string, RegExp, ((e: Entry) => boolean)?];
   const worlds: { edit: (s: Store) => unknown; extra: string[]; state: string; drops: Drop[] }[] = [
