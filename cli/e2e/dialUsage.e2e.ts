@@ -98,14 +98,16 @@ describe('the dial\'s usage counts', () => {
     return acrossDays(byDay)[metric] ?? 0
   }
   const usageFile = (): string => join(d.dataDir, DIAL_USAGE_FILE)
-  /** What the gateway's queue (gateway/productUsage.ts, a file per account) has taken of the devices' days, a day it
-   *  closed included (takenDays). */
-  const taken = (): Record<string, number> => {
+  /** The gateway's queues (gateway/productUsage.ts), a file per account. */
+  const queues = (): Array<{ pending?: { id: string } | null; dial?: { sent?: Record<string, Record<string, number>>; closedThrough?: string | null } }> => {
     const folder = join(d.dataDir, 'product-usage')
-    const queues = existsSync(folder) ? readdirSync(folder).filter((name) => name.endsWith('.json')) : []
+    return (existsSync(folder) ? readdirSync(folder).filter((name) => name.endsWith('.json')) : [])
+      .map((name) => JSON.parse(readFileSync(join(folder, name), 'utf8')))
+  }
+  /** What the gateway's queues have taken of the devices' days, a day they closed included (takenDays). */
+  const taken = (): Record<string, number> => {
     const days = (JSON.parse(readFileSync(usageFile(), 'utf8')) as { days: Record<string, Record<string, number>> }).days
-    return Object.assign({}, ...queues.map((name) => acrossDays(takenDays((JSON.parse(readFileSync(join(folder, name), 'utf8')) as {
-      dial?: { sent?: Record<string, Record<string, number>>; closedThrough?: string | null } }).dial, days))))
+    return Object.assign({}, ...queues().map((queue) => acrossDays(takenDays(queue.dial, days))))
   }
   /** A window with the agent on a tab, so a tap on the dial is handed to it. */
   const openWindow = async (): Promise<LocalClient> => {
@@ -321,6 +323,17 @@ describe('the dial\'s usage counts', () => {
     expect(day).not.toHaveProperty('dial_notice_present_roused')
     // The gateway's tick took the day into its queue, which the restart keeps.
     await until('the gateway to take the day', () => taken().dial_open_ok === 1 || null, TAKEN_MS, 1_000)
+    // The red of #6189: the restart lands while a report is on its way. The backend holds the next report unanswered;
+    // seen in the queue twice, a second apart, it is that one, not one being answered that moment.
+    backend.productUsage!.stallReports = true
+    let seen = ''
+    await until('a report held on its way', () => {
+      const id = queues().find((queue) => queue.pending)?.pending?.id ?? ''
+      const again = id !== '' && id === seen
+      seen = id
+      return again || null
+    }, REPORTED_MS, 1_000)
+    backend.productUsage!.stallReports = false
 
     await desk.unplug(SERIAL)
     await d.restart()
@@ -352,5 +365,5 @@ describe('the dial\'s usage counts', () => {
       expect(wire).not.toContain(secret)
       expect(file).not.toContain(secret)
     }
-  }, 900_000)
+  }, 1_200_000)
 })
