@@ -1951,6 +1951,16 @@ void main() {
       );
     });
 
+    test('a message in the words of an older one, with only answers in pieces '
+        'and messages after that one', () async {
+      await plays(
+        [_asks('go on'), _says('Done.'), _asks('push'), _says('Pushed.')],
+        [_starts('go on'), _says('On '), _says('it.'), ..._turnEnded, ..._idle],
+        ['go on', 'On it.'],
+        streamsText: true,
+      );
+    });
+
     test('rows whose last is in the words of an older one, in a page that '
         'begins at the last row told', () async {
       final talk = _Talk([_asks('go on'), _says('Done.')], size: 3);
