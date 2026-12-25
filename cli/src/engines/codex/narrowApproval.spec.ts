@@ -104,7 +104,18 @@ describe('a card that isn\'t sure says so, and offers only No', () => {
       expect(free(read(pane))).toEqual([NO])
     }
     expect(unsure('python').map(([width]) => Number(width))).toEqual([38, 39, 40, 41, 42, 43, 44, 45])
-    expect(unsure('cp').map(([width]) => Number(width))).toEqual([39, 40, 42, 43, 44, 45, 46, 47, 48, 53, 54, 55, 58, 59, 60, 61])
+    expect(unsure('cp').map(([width]) => Number(width))).toEqual([36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61])
+  })
+
+  // Joined with a blank after a `/` or a `-`, it would name another command than Codex's row does.
+  it.each([
+    ['its quotes are Codex\'s own', "printf 'one/two three-four'", 'printf "one/two three-four"'],
+    ['the command stands over two rows', 'cat a-long-file-name-in-the-garden-of-made-up-things.txt', 'cat a-long-file-name-in-the-garden-of-made-up-things.txt'],
+  ])('a choice broken after a `/` or a `-` is free only as Codex wrote it: %s', (_what, command, start) => {
+    const choices = [YES, always(start), NO]
+    const offered = WIDTHS.map((width) => free(read(drawn(width, command, { choices })))).filter((labels) => labels.length > 1)
+    expect(offered.length).toBeGreaterThan(0)
+    for (const labels of offered) expect(labels).toEqual(choices)
   })
 
   // At every width: Codex's words before the start may stand over two rows too.
