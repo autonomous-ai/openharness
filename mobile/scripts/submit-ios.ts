@@ -537,7 +537,7 @@ async function submitVersion(ctx: Ctx, a: Args, home: string, now: () => number)
   await releaseStep(ctx, readId, releaseType);
   await buildOnRecordStep(ctx, readId, buildId, a.build);
   await textsStep(ctx, readId, !recordId, a.texts ? texts : undefined);
-  const pictureCount = await picturesStep(ctx, readId, pictures);
+  const { summary: pictureCount, order } = await picturesStep(ctx, readId, pictures);
   await notesStep(ctx, readId, notes);
 
   ctx.at.step = 'last line';
@@ -546,12 +546,50 @@ async function submitVersion(ctx: Ctx, a: Args, home: string, now: () => number)
     problem(ctx, "What's New is empty; Apple asks it of every version after the first: give whats-new.txt, then run again");
   }
   if (ctx.problems.length) stop(`the run would stop at ${ctx.problems.join(', ')}; see above`);
+  if (recordId && !ctx.dry) await readAgain(ctx, recordId, { releaseType, buildId, texts, order, notes });
   log(`${ctx.dry ? 'would be ready' : 'ready'}: ${a.version}, build ${a.build}, release ${releaseType}, countries ${territories.on} of ${territories.total} on, ${pictureCount}`);
   if (!a.submit) {
     log('not submitted: --submit sends it for review');
     return;
   }
   await submitStep(ctx, app.id, readId, a.version, submission);
+}
+
+// Everything the run wrote, read again before its last line: the store can show a change late (a new
+// record's copies of the live version's sets, say), and "ready" is said of what the store holds.
+async function readAgain(ctx: Ctx, versionId: string, want: {
+  releaseType: string;
+  buildId: string;
+  texts: Partial<Record<TextKey, string>>;
+  order?: Map<string, string[]>;
+  notes?: string;
+}): Promise<void> {
+  const differ: string[] = [];
+  const v = (await ctx.api.get(`/v1/appStoreVersions/${versionId}`)).data;
+  if (v.attributes.releaseType !== want.releaseType) differ.push(`the release choice is ${v.attributes.releaseType}`);
+  if ((await ctx.api.one(`/v1/appStoreVersions/${versionId}/build`))?.id !== want.buildId) differ.push('another build is on it');
+  const all = await localizations(ctx, versionId);
+  const others = all.map((l) => l.attributes.locale).filter((l) => l !== LOCALE);
+  if (others.length) differ.push(`it has texts in ${others.join(', ')}`);
+  const loc = all.find((l) => l.attributes.locale === LOCALE);
+  for (const [k, text] of Object.entries(want.texts)) if (loc?.attributes[k] !== text) differ.push(`${k} is not as given`);
+  if (want.order) {
+    const sets = loc ? await setsOf(ctx, loc.id) : [];
+    for (const set of sets) {
+      const type: string = set.attributes.screenshotDisplayType;
+      const ids = want.order.get(type);
+      if (!ids) {
+        differ.push(`it has an ${type} set the folder doesn't`);
+        continue;
+      }
+      const shots = await picturesIn(ctx, set.id);
+      if (shots.map((x) => x.id).join() !== ids.join() || !shots.every(finished)) differ.push(`${type} is not the folder's pictures, finished, in its order`);
+    }
+    for (const type of want.order.keys()) if (!sets.some((x) => x.attributes.screenshotDisplayType === type)) differ.push(`it has no ${type} set`);
+  }
+  if (want.notes !== undefined && (await reviewDetail(ctx, versionId))?.attributes?.notes !== want.notes) differ.push('the notes are not as given');
+  if (differ.length) stop(`read again, the record differs from what was written: ${differ.join('; ')}; run again`);
+  ctx.log('last line: read again, as written');
 }
 
 async function countriesStep(ctx: Ctx, appId: string, file: Map<string, boolean>): Promise<{ on: number; total: number }> {
@@ -810,7 +848,8 @@ const finished = (shot: Resource): boolean => shot.attributes.assetDeliveryState
 // The folder takes the place of every set on the version. In a set that stays, the new pictures go
 // in and read COMPLETE before the old ones go, and the sets the folder doesn't hold go only after
 // every new picture is COMPLETE: a set is never empty, and an upload that fails leaves the old ones.
-async function picturesStep(ctx: Ctx, versionId: string | undefined, wanted: Map<string, Picture[]> | undefined): Promise<string> {
+// Returns the last line's count and, after a run that writes, each set's pictures in order.
+async function picturesStep(ctx: Ctx, versionId: string | undefined, wanted: Map<string, Picture[]> | undefined): Promise<{ summary: string; order?: Map<string, string[]> }> {
   ctx.at.step = '9 pictures';
   const loc = await localization(ctx, versionId);
   // The sets hang off the en-US texts.
@@ -822,7 +861,7 @@ async function picturesStep(ctx: Ctx, versionId: string | undefined, wanted: Map
   if (!wanted) {
     const n = standing.reduce((sum, s) => sum + s.shots.length, 0);
     ctx.log(`9 pictures: none given; ${n} stand`);
-    return `pictures ${n}`;
+    return { summary: `pictures ${n}` };
   }
   // A picture already there (the same file, finished) stays where it is wanted; any other goes.
   const plans: SetPlan[] = [...wanted].map(([type, files]) => {
@@ -854,7 +893,7 @@ async function picturesStep(ctx: Ctx, versionId: string | undefined, wanted: Map
   for (const d of dropped) ctx.log(`9 pictures: ${d.type}: not in the folder; the set ${would}goes with its ${d.shots.length}`);
   const total = plans.reduce((sum, p) => sum + p.files.length, 0);
   const summary = `pictures ${total} (${plans.map((p) => `${p.type} ${p.files.length}`).join(', ')})`;
-  if (ctx.dry) return summary;
+  if (ctx.dry) return { summary };
   const locId = (loc as Resource).id;
 
   for (const p of plans) {
@@ -886,7 +925,7 @@ async function picturesStep(ctx: Ctx, versionId: string | undefined, wanted: Map
       async () => yes(!(await setsOf(ctx, locId)).some((s) => s.id === d.id)));
     ctx.log(`9 pictures: ${d.type}: removed`);
   }
-  return summary;
+  return { summary, order: new Map(plans.map((p) => [p.type, p.ids as string[]])) };
 }
 
 async function removePicture(ctx: Ctx, type: string, setId: string, shot: Resource): Promise<void> {
