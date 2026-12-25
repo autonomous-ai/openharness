@@ -60,10 +60,15 @@ const cells = (text: string): number => Array.from(stripVTControlCharacters(text
 /** Whether an SGR turns reverse video on: a 7 of its own, not a colour's number. */
 const reverses = (params: string): boolean => /(?:^|;)7(?:;|$)/.test(params.replace(/[34]8;(?:5;\d+|2;\d+;\d+;\d+)/g, ''))
 
-/** The cell of the box's cursor, which Claude Code draws reversed: over all its [rows], each [width] wide, from the first after `❯ `. */
+/** The cell of the box's cursor, which Claude Code draws reversed: over all its [rows], each [width] wide, from the first after `❯ `;
+ *  null with none drawn there, or a reversed cell before it. */
 function cursorCell(rows: string[], width: number): number | null {
   for (const [index, row] of rows.entries()) {
-    for (const sgr of row.matchAll(/\u001b\[([0-9;:]*)m/g)) if (reverses(sgr[1]!)) return index * width + cells(row.slice(0, sgr.index)) - 2
+    for (const sgr of row.matchAll(/\u001b\[([0-9;:]*)m/g)) {
+      if (!reverses(sgr[1]!)) continue
+      const cell = index * width + cells(row.slice(0, sgr.index)) - 2
+      return cell < 0 ? null : cell
+    }
   }
   return null
 }
