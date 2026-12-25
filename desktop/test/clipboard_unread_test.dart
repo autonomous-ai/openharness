@@ -100,6 +100,35 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets('it waits behind a message that is up, and takes none away', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        scaffoldMessengerKey: appMessengerKey,
+        home: const Scaffold(),
+      ),
+    );
+    appMessengerKey.currentState!.showSnackBar(
+      const SnackBar(content: Text('The image upload stopped.')),
+    );
+    await tester.pumpAndSettle();
+    final late = PlatformException(code: NativeClipboard.timedOut);
+    expect(sayIfClipboardUnread(late), isTrue);
+    expect(sayIfClipboardUnread(late), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.text('The image upload stopped.'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.text('The image upload stopped.'), findsNothing);
+    expect(find.text(_words), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.text(_words), findsNothing);
+  });
+
   testWidgets(
     'a read nobody waited for says so too, and other errors pass on',
     (tester) async {
