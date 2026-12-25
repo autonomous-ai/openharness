@@ -343,6 +343,10 @@ What it takes:
    step would do. Read every line:
    - `1 countries`: whether later countries stay on is as wanted.
    - `2 build`: the number, and that the export answer is on the build.
+   - `live version's demo sign-in`: name and password set, yes or no, on the version on sale. Before the new
+     record exists this is the only sign of them: `password set no` here gives no `would stop`, but the run would
+     stop at `5 record` if the new record has none.
+   - `4 saved`: where the copy went. A dry run that stops at `4 save` saved nothing usable: run it again.
    - `5 record`: which record is made, renamed or filled, and that its demo sign-in is set.
    - `8 texts`: each new text beside the one that stands; `no file, stays` for one left as it is.
    - `9 pictures`: each set's order, what is uploaded and removed, and any set that would go.
