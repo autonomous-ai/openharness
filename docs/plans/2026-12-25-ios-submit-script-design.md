@@ -33,7 +33,8 @@ Inputs:
    Never "the newest".
 3. **Nothing in flight**: a version waiting for review, in review or waiting for its release, or an open review
    submission the script did not make (one holding a different version), stops the run. Nothing is cancelled or
-   released.
+   released. The record in a draft that holds only it reads `READY_FOR_REVIEW` and goes on, so a submission Apple
+   refused can be run again.
 4. **Save the store's state**: the current version's texts, release choice, pictures' order and files, into
    `~/.appstoreconnect/saved/<version>-<UTC time>/`, before any write. The reviewer's notes are left out, and the
    saved file says so.
@@ -44,6 +45,8 @@ Inputs:
 8. **Texts**: description, keywords, promotional text, What's New, from the files given.
 9. **Pictures**: the folder's pictures uploaded, each read until `COMPLETE`, put in order; only then the old ones and
    the sets the folder doesn't hold are removed. A picture already there (same checksum, same place) is left alone.
+   A picture with an alpha channel, or a set that would hold more than Apple's ten at once, is refused before any
+   upload.
 10. **Review details**: with `notes.txt`, the notes are written as they are.
     Then read back only whether a demo name and password are set; either missing: stop.
 11. **Submission**, only with `--submit`: a review submission, its item with the version, `submitted: true`; the version
