@@ -13,14 +13,15 @@ permissions:
   pull-requests: read
 
 # One sweep at a time, and a new one waits rather than cutting a running one short: the waiting one sweeps the whole
-# repository after it, so a branch deleted mid-run is still covered, and each run gets to print its report.
+# repository after it, so a branch deleted mid-run is still covered, and each run gets to print its report. GitHub
+# keeps one waiting run and cancels an older one, so every run sweeps, a tag's deletion's too: one that skipped would
+# drop the sweep of the run it replaced.
 concurrency:
   group: cache-cleanup
   cancel-in-progress: false
 
 jobs:
   cleanup:
-    if: github.event_name == 'schedule' || github.event.ref_type == 'branch'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
