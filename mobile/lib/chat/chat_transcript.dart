@@ -453,7 +453,7 @@ class ChatConversation extends ChangeNotifier {
     // As the read begins.
     final before = [...items];
     // How many of them were told before that, as far as is known.
-    final told =
+    final int told =
         before.length - (_taken.firstOrNull?.$3 ?? _untold).fold(0, max);
     final newest = before.lastOrNull;
     final over = newest?.toolOver ?? false;
@@ -555,9 +555,9 @@ class ChatConversation extends ChangeNotifier {
       for (final row in items) {
         row._owed = owed.contains(row);
       }
-      // Any number of the page's last rows, back to one that was told before the read began.
-      final known = places.lastIndexWhere((at) => at != null && at < told) + 1;
-      _untold = _upTo(rows.length - known);
+      // Any number of the page's last rows, back to the last that was told before the read began. Where that one isn't
+      // found, one from before it says nothing: it may be a new row in the same words.
+      _untold = _upTo(rows.length - 1 - places.indexOf(told - 1));
       _taken.clear();
       // One heard before the chat fell behind again may be further back too.
       if (own < before.length &&
