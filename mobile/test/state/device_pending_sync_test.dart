@@ -1265,4 +1265,106 @@ void main() {
       expect(api.machineFetches, before + 1);
     });
   });
+
+  // #6200: a removal's band, as a joined device's, stays till it is seen: over a restart too, and per account.
+  group('a removed device', () {
+    Future<AppNotifier> restart(AppNotifier app) async {
+      app.dispose();
+      apps.remove(app);
+      return launch();
+    }
+
+    List<String> shown(AppNotifier app) => [
+      for (final r in NewDeviceBanner.removalsShown(app)) r.pub,
+    ];
+
+    test(
+      'told, the app started anew: its band is there; closed, it stays gone',
+      () async {
+        await backend.add(box2, 'machine', _mid2, 'box2');
+        await backend.add(box3, 'machine', _mid3, 'box3');
+        final first = await launch();
+        await backend.removeBy(b64e(box2.pub), box3);
+        await first.deviceLog!.refresh();
+        await settle();
+        expect(shown(first), [b64e(box2.pub)]);
+
+        final second = await restart(first);
+        expect(shown(second), [b64e(box2.pub)]);
+        expect(second.deviceRemovals.single.signerLabel, 'box3');
+
+        second.dismissDeviceRemoval(b64e(box2.pub));
+        await settle();
+        expect(shown(second), isEmpty);
+        final third = await restart(second);
+        expect(shown(third), isEmpty);
+      },
+    );
+
+    test('removed while the app was closed: on the band at the next opening, and the one after', () async {
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      await backend.add(box3, 'machine', _mid3, 'box3');
+      final first = await launch();
+      first.dispose();
+      apps.remove(first);
+      await backend.removeBy(b64e(box2.pub), box3);
+      final second = await launch();
+      expect(shown(second), [b64e(box2.pub)]);
+      final third = await restart(second);
+      expect(shown(third), [b64e(box2.pub)]);
+    });
+
+    test('a new device nobody had seen, signed out: one band, over a restart too, and none after its Got it', () async {
+      final first = await launch();
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      await first.deviceLog!.refresh();
+      await backend.removeBy(b64e(box2.pub), box2);
+      await first.deviceLog!.refresh();
+      await settle();
+      expect(first.departedDevices.map((d) => d.pub), [b64e(box2.pub)]);
+      expect(shown(first), isEmpty);
+      final second = await restart(first);
+      expect(second.departedDevices.map((d) => d.pub), [b64e(box2.pub)]);
+      expect(shown(second), isEmpty);
+      second.dismissDeparted(b64e(box2.pub));
+      await settle();
+      final third = await restart(second);
+      expect(third.departedDevices, isEmpty);
+      expect(third.deviceRemovals, isEmpty);
+    });
+
+    test(
+      'one this phone removed brings no band, also after a restart',
+      () async {
+        await backend.add(box2, 'machine', _mid2, 'box2');
+        final first = await launch();
+        expect(await first.removeDevice(b64e(box2.pub)), isNull);
+        await first.deviceLog!.refresh();
+        await settle();
+        expect(first.deviceRemovals, isEmpty);
+        final second = await restart(first);
+        expect(second.deviceRemovals, isEmpty);
+      },
+    );
+
+    test('more than the file keeps: the newest are kept over a restart, the oldest first out', () async {
+      final boxes = [
+        for (var i = 0; i < 34; i++)
+          await E2eeIdentity.fromSeed(List.filled(32, 10 + i)),
+      ];
+      for (final (i, b) in boxes.indexed) {
+        await backend.add(b, 'viewer', '', 'phone $i');
+      }
+      final first = await launch();
+      for (final b in boxes.skip(1)) {
+        await backend.removeBy(b64e(b.pub), boxes.first);
+      }
+      await first.deviceLog!.refresh();
+      await settle();
+      final second = await restart(first);
+      expect(second.deviceRemovals.map((r) => r.label), [
+        for (var i = 2; i < 34; i++) 'phone $i',
+      ]);
+    });
+  });
 }
