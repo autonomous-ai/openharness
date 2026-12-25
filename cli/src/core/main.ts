@@ -3333,7 +3333,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     if (deliveryId) void sent.then((result) => deliveries.settled({ deliveryId, sessionId: id, state: result.ok ? 'delivered' : 'rejected', ...(result.ok ? {} : { reason: result.error }) }))
   }
   const cloudMessage = createCloudMessage({ owns: cloud.owns, deliver: cloud.deliver, take: (id, receipt) => input.take(id, receipt), told: inputs.told })
-  backend.messageProvider = (payload, receipt) => { if (!cloudMessage(payload)) inputs.messageRequest(payload, receipt) }
+  backend.messageProvider = (payload, receipt, ownersPhone) => { if (!cloudMessage(payload)) inputs.messageRequest(payload, receipt, ownersPhone) }
   backend.onCancelOrchestratorMessage = id => input.cancelDelivery(id)
   backend.inputAckProvider = deliveries.acknowledged
   backend.keysProvider = createKeyRequest({ resolve: (id) => registry.byAgent(id), held: (id) => input.controlHeld(id), moveGate,

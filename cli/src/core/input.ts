@@ -23,7 +23,10 @@ import { engineName } from '../lib/agentNames.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { HOLD_REFUSAL_TEXT, type MoveGate } from '../lib/hostMove/gate.js'
 import { ANSWER_WITHIN_MS, behindLeft, BOX_NOT_EMPTY, entersOf, GONE, LEFT_IN_BOX, LEFT_UNREADABLE, NOT_CONFIRMED, OPENCLAW_NOT_READY, QUEUE_FULL, SessionInputController, STOPPED_FIRST, type MessageOutcome, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps, type Typing } from '../lib/sessionInput.js'
-import { isMessageHold, messageHoldText, messageStillWaitsText, messageWithheldText, passingHold } from '../lib/messageHolds.js'
+import { isMessageHold, messageHoldText, messageStillWaitsText, messageWithheldText, NOT_DELIVERED, passingHold, type PictureWord } from '../lib/messageHolds.js'
+import { picturesProved } from '../lib/osClipboard.js'
+import { takeKept } from '../lib/pasteDropFiles.js'
+import { withPictures } from '../engines/kit/submission.js'
 import { pasteComesAsKeys, pasteOnScreen } from '../lib/pasteOnScreen.js'
 import type { ScreenReader } from '../lib/screenReader.js'
 import type { SubmissionReader } from '../lib/submissionReader.js'
@@ -526,8 +529,32 @@ export function createInput(deps: InputDeps) {
   }
   const terminalMessages = createTerminalMessages(deps, { take: (id, receipt) => input.take(id, receipt), error: inputDeps.onError,
     alone: (id, until, write) => deviceInput.exclusiveWrite(id, until, write) })
-  /** [seen]: the engine a person's `message` frame says its sender saw there. No other words are typed into a plain Terminal. */
-  const submitAgent = (id: string, content: string, deliveryId?: string, receipt?: MessageReceipt, seen?: AgentEngine): void => {
+  /**
+   * A message of the owner's phone, whose last lines may name files it put down here: its pictures go in as pictures, and are
+   * deleted at its ending, whatever that is. A copy is told apart first: the files it names are the first one's, which may
+   * still be going in. [adapted]: the message as its engine takes it as text; behind a picture a slash command is none.
+   */
+  const submitKept = (target: string, content: string, adapted: string, receipt?: MessageReceipt): void => {
+    const said = input.take(target, receipt)
+    if (said === null) return
+    const kept = takeKept(content)
+    if (kept === null || kept === 'gone') { input.submit(target, adapted, undefined, said, kept ?? undefined); return }
+    const became: MessageReceipt['became'] = (state, words, picture) => {
+      if (receipt?.became) said?.became?.(state, words, picture)
+      // No window hears this one, as the app is told it alone; one that gave its message no id is told as of any error.
+      else if (picture === 'copied') inputDeps.onError(target, words!)
+    }
+    const ends = Object.assign((outcome: MessageOutcome, words?: string, asked?: true): void => {
+      kept.ended()
+      said?.(outcome, words, asked)
+    }, { waits: (words?: string) => said?.waits?.(words), became })
+    const { pictures: files, words } = kept
+    if (files.length) input.submit(target, withPictures(files.length, words), undefined, ends, { files, words })
+    else input.submit(target, adapted, undefined, ends)
+  }
+  /** [seen]: the engine a person's `message` frame says its sender saw there. No other words are typed into a plain Terminal.
+   *  [ownersPhone]: it came over the owner's own phone's connection, the one sender whose message may have files read here. */
+  const submitAgent = (id: string, content: string, deliveryId?: string, receipt?: MessageReceipt, seen?: AgentEngine, ownersPhone = false): void => {
     const record = resolve(id)
     const sessionId = record?.sessionId ?? id
     const engine = record?.engine ?? 'claude'
@@ -543,18 +570,20 @@ export function createInput(deps: InputDeps) {
     if (log) console.log(`[msg] ${sid(sessionId)} recv · engine=${engine} · bytes=${Buffer.byteLength(adapted, 'utf8')}`)
     const target = record?.agentId ?? sessionId
     if (seen && isTerminalEngine(engine)) terminalMessages.send(target, adapted, seen, receipt)
+    // Not into a guest's agent, whose guest reads all that goes into it.
+    else if (ownersPhone && record && !record.guest && deps.submission.policy(engine)?.pictures && picturesProved()) submitKept(target, content, adapted, receipt)
     else input.submit(target, adapted, deliveryId, receipt)
   }
   /** Tells the apps what became of the message [messageId] sent to [target], where `onError` tells them why it did not go. */
   const told = (target: string, messageId: unknown): TellOutcome => {
     const id = resolve(target)?.agentId ?? target
-    return (state, words, asked) => {
+    return (state, words, asked, picture) => {
       const open = asked && deps.openRequestId?.(id)
       deps.clients.send({ type: 'message_outcome', agentId: deps.agentIdFor(id), dbSessionId: id,
-        payload: { messageId, state, ...(words ? { message: words } : {}), ...(asked ? { question: open ? { id: open } : {} } : {}) } })
+        payload: { messageId, state, ...(words ? { message: words } : {}), ...(asked ? { question: open ? { id: open } : {} } : {}), ...(picture ? { picture } : {}) } })
     }
   }
-  const messageRequest = createMessageRequest((id, content, receipt, seen) => submitAgent(id, content, undefined, receipt, seen), deps.typed, told)
+  const messageRequest = createMessageRequest((id, content, receipt, seen, ownersPhone) => submitAgent(id, content, undefined, receipt, seen, ownersPhone), deps.typed, told)
   /** What the daemon does first as it stops or restarts for an update: every message that waits is answered, an agent's and a
    *  Terminal's, and none is typed after (#6058). */
   const answerWaiting = async (): Promise<void> => {
@@ -568,8 +597,9 @@ export function createInput(deps: InputDeps) {
  *  own prompt; `unknown`, typed, and not seen taken. */
 export type OutcomeState = 'sent' | 'refused' | 'in_prompt' | 'unknown' | 'cancelled'
 /** `waiting` ends nothing: why it waits, told before its ending. [asked]: refused for an open permission or question, which the
- *  app is told by its id (`question`), so that the line goes when that one closes (#6124). */
-export type TellOutcome = (state: OutcomeState | 'waiting', words?: string, asked?: true) => void
+ *  app is told by its id (`question`), so that the line goes when that one closes (#6124). [picture]: what a refused one's
+ *  pictures came to, for the app to act on (#6162). */
+export type TellOutcome = (state: OutcomeState | 'waiting', words?: string, asked?: true, picture?: PictureWord) => void
 
 /** Where the controller tells the app nothing else first ([MessageReceipt.became]). */
 const OUTCOME_STATES: Record<MessageOutcome, OutcomeState> = {
@@ -578,7 +608,6 @@ const OUTCOME_STATES: Record<MessageOutcome, OutcomeState> = {
   queue_full: 'refused', queue_expired: 'refused', invalid: 'refused',
   withheld: 'in_prompt', ambiguous: 'unknown', prompt_mismatch: 'unknown', turn_ended: 'unknown', cancelled: 'cancelled',
 }
-const NOT_DELIVERED = 'The message could not be delivered to the agent.'
 const SHELL_ENDED = 'Not sent: this terminal has ended. Open a new one.'
 const agentEnded = (engine: AgentEngine): string => `Not sent: ${engineName(engine)} has ended, and this is a terminal now. Sent again, your message runs as a command.`
 const MESSAGE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -590,7 +619,8 @@ export function outcomeReceipt(tell: TellOutcome, messageId: unknown, usage?: Me
   return Object.assign((outcome: MessageOutcome, words?: string, asked?: true): void => {
     // A count that fails is its own loss. `invalid` never reached the controller, which has the words for the rest.
     try { usage?.(outcome) } finally { if (!told) tell(OUTCOME_STATES[outcome], outcome === 'invalid' ? NOT_DELIVERED : words, asked) }
-  }, { id: messageId, waits: (words: string) => tell('waiting', words), became: (state: OutcomeState, words?: string) => { told = true; tell(state, words) } })
+  }, { id: messageId, waits: (words?: string) => tell('waiting', words),
+    became: (state: OutcomeState, words?: string, picture?: PictureWord) => { told = true; tell(state, words, undefined, picture) } })
 }
 
 /**
@@ -721,10 +751,11 @@ function createTerminalMessages(deps: InputDeps, { take, alone, error }: {
  *
  * Moved verbatim out of the socket's request switch (docs/design/2026-10-03-harnessd.md).
  */
-export function createMessageRequest(submit: (id: string, content: string, receipt?: MessageReceipt, seen?: AgentEngine) => void, typed?: (id: string) => void,
-  told?: (target: string, messageId: unknown) => TellOutcome) {
-  // [usage]: what became of it, for the request's measurement (lib/sessionInput.ts `MessageReceipt`).
-  return (payload: Record<string, unknown>, usage?: MessageReceipt): void => {
+export function createMessageRequest(submit: (id: string, content: string, receipt: MessageReceipt | undefined, seen: AgentEngine | undefined, ownersPhone: boolean) => void,
+  typed?: (id: string) => void, told?: (target: string, messageId: unknown) => TellOutcome) {
+  // [usage]: what became of it, for the request's measurement (lib/sessionInput.ts `MessageReceipt`). [ownersPhone]: what the
+  // socket knows of the connection it came over, never what the frame says.
+  return (payload: Record<string, unknown>, usage?: MessageReceipt, ownersPhone = false): void => {
     const content = payload.content as string | undefined
     const target = (payload.agentId as string | undefined) || (payload.sessionId as string | undefined)
     const receipt = told ? outcomeReceipt(told(target ?? '', payload.messageId), payload.messageId, usage) : usage
@@ -734,7 +765,7 @@ export function createMessageRequest(submit: (id: string, content: string, recei
     typed?.(target)
     // From the relay this is only reached sealed: text typed into an agent is never taken from the relay
     // in the clear.
-    submit(target, content, receipt, ENGINES.find((engine) => engine === payload.engine))
+    submit(target, content, receipt, ENGINES.find((engine) => engine === payload.engine), ownersPhone)
   }
 }
 

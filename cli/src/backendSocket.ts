@@ -2,7 +2,7 @@ import type { MessageReceipt } from './lib/sessionInput.js'
 import { isLocalOnly, withoutUpdate } from './lib/cardUpdate.js'
 import { slimForRelay } from './lib/slimForRelay.js'
 import type { PurgeAgentService } from './lib/purgeAgentService.js'
-import { MESSAGES_REQUESTS, SHARE_REQUESTS, type Asker, type LocalWindows, type WindowSurface, type BackendNotice, type GatewayEvents, type GatewayPort, type ModelsPort, type RemoteClient, type RemoteRole, type RemoteTransport, type TabFrame } from './core/api.js'
+import { isOwnersPhone, MESSAGES_REQUESTS, SHARE_REQUESTS, type Asker, type LocalWindows, type WindowSurface, type BackendNotice, type GatewayEvents, type GatewayPort, type ModelsPort, type RemoteClient, type RemoteRole, type RemoteTransport, type TabFrame } from './core/api.js'
 import { ServiceUnavailableError } from './core/serviceHost.js'
 import { countWindows } from './lib/windowSurfaces.js'
 import type { ViewerStreams } from './core/viewerStreams.js'
@@ -305,8 +305,8 @@ export class BackendSocket {
   onMessage: ((sessionId: string, content: string, deliveryId?: string) => void) | null = null
   /** Takes a `message` frame: text a person typed for an agent, into its pane (cli.ts binds core/input.ts).
    *  Agent Messages and the orchestrator deliver through `onMessage` above. [receipt]: what became of it, for
-   *  its request's measurement (core/usageOutcomes.ts). */
-  messageProvider: ((payload: Record<string, unknown>, receipt?: MessageReceipt) => void) | null = null
+   *  its request's measurement (core/usageOutcomes.ts). [ownersPhone]: its connection is the owner's own phone's. */
+  messageProvider: ((payload: Record<string, unknown>, receipt: MessageReceipt | undefined, ownersPhone: boolean) => void) | null = null
   /** Answers `input_ack`: words typed into an agent, once its engine has taken them (core/deliveries.ts). */
   inputAckProvider: ((payload: Record<string, unknown>, answer: (result: Record<string, unknown>) => void) => void) | null = null
   /** Answers `agent_keys`: keys pressed in order in one agent's pane, for the owner (core/input.ts `createKeyRequest`). */
@@ -1430,7 +1430,7 @@ export class BackendSocket {
 
         // Text typed for an agent, into its pane (core/input.ts, bound by cli.ts).
         case 'message':
-          if (this.messageProvider) this.messageProvider(payload, measured?.receipt)
+          if (this.messageProvider) this.messageProvider(payload, measured?.receipt, isOwnersPhone(sender.client))
           else console.warn('[backend] message handler is not wired; terminal input was not dispatched')
           return
 

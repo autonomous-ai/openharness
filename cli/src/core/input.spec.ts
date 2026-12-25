@@ -1386,7 +1386,8 @@ describe('a message that names files put down here (#6162)', () => {
   const phone = (over: Partial<InputDeps> = {}) => {
     const run = deps(over), inputs = createInput(run.deps), usage = vi.fn()
     const send = (content: string, { agentId = 'a1', id = messageId as string | null, count = usage as MessageReceipt | null, ownersPhone = true } = {}) =>
-      inputs.messageRequest({ agentId, content, ...(id ? { messageId: id } : {}) }, count ?? undefined, ownersPhone)
+      // Whoever sends it, the frame says of itself that it is the owner's phone's.
+      inputs.messageRequest({ agentId, content, ownersPhone: true, ...(id ? { messageId: id } : {}) }, count ?? undefined, ownersPhone)
     const heard = () => vi.mocked(run.deps.clients.send).mock.calls.map(([frame]) => frame).filter(({ type }) => type === 'message_outcome' || type === 'error')
       .map(({ type, payload: { messageId: _id, ...said } }) => ({ type, ...said }))
     return { run, inputs, usage, send, heard, into: () => vi.spyOn(inputs.input, 'submit').mockImplementation(() => {}) }
