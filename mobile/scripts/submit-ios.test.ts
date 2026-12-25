@@ -1181,6 +1181,17 @@ test('a version of another number in a draft submission stops the run, and the d
   assert.equal(res.writes.length, 0);
 });
 
+test('the version reading READY_FOR_REVIEW beside an empty draft submission stops the run: that draft is not where it waits', async (t) => {
+  const r = await rig(t, (s) => {
+    prepared(s).state = 'READY_FOR_REVIEW';
+    s.submissions.push({ id: 'sub-empty', state: 'READY_FOR_REVIEW' });
+  });
+  const res = await go(r, args(r, '--submit'));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 3 in flight: 1\.0\.16 is READY_FOR_REVIEW/);
+  assert.equal(res.writes.length, 0);
+});
+
 test("Apple's errors are printed as status, code and title only", async (t) => {
   const r = await rig(t);
   r.srv.failOn = (e) => (e.method === 'PATCH' && e.path.startsWith('/v1/appStoreVersionLocalizations/')
