@@ -151,6 +151,44 @@ void main() {
     expect(tabActivity(app, Swarm(id: 'store', kind: 'store')), isNull);
   });
 
+  test('a tab\'s people and Tab Activity say a failed turn is failed, until '
+      'its next (#6228)', () {
+    final app = createApp(connected: true);
+    addTearDown(app.dispose);
+    final machine = app.stateOf('m')!;
+    String said() => tabMemberActivity(app, 'm', 'a0').name;
+    machine.agents = [agentFrame('a0')];
+    expect(said(), 'idle');
+    machine.failedTurnAgents.add('a0');
+    expect(said(), 'failed');
+    for (final waits in [false, true]) {
+      machine.agents = [
+        agentFrame('a0', background: {'count': 1, 'waits': waits}),
+      ];
+      expect(said(), 'failed', reason: 'waits: $waits');
+    }
+    machine.processingAgentIds.add('a0');
+    expect(said(), 'failed', reason: 'held open for its commands alone');
+    machine.agents = [
+      agentFrame('a0', background: {'count': 1}),
+    ];
+    expect(said(), 'working');
+    machine.blockedAgents['a0'] = activityQuestion('a0');
+    expect(said(), 'working', reason: 'a question in its turn, as before');
+    machine.blockedAgents.clear();
+    machine.processingAgentIds.clear();
+    machine.failedTurnAgents.clear();
+    machine.agents = [
+      agentFrame(
+        'a0',
+        more: {
+          'launch': {'state': 'failed', 'error': 'ENGINE_EXITED'},
+        },
+      ),
+    ];
+    expect(said(), 'failed', reason: 'its start failed');
+  });
+
   group('Background (#6127)', () {
     late AppNotifier app;
     late MachineState machine;

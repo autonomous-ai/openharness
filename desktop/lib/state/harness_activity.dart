@@ -111,8 +111,8 @@ HarnessActivity? harnessActivity(
 }
 
 /// [harnessActivity] for a tab's people, Tab Activity and a viewer's header,
-/// which know `working`, `background` and `idle` only: a turn that waits on the
-/// person is still working there.
+/// which know `working`, `failed`, `background` and `idle` only: a turn that
+/// waits on the person is still working there.
 HarnessActivity tabMemberActivity(
   AppNotifier app,
   String machineId,
@@ -121,11 +121,10 @@ HarnessActivity tabMemberActivity(
   final processing =
       app.stateOf(machineId)?.processingAgentIds.contains(agentId) ?? false;
   return switch (harnessActivity(app, machineId, agentId)) {
-    HarnessActivity.background => HarnessActivity.background,
     // Its turn is over, though its engine may still hold it open.
-    HarnessActivity.failed ||
-    HarnessActivity.done ||
-    HarnessActivity.unknown => HarnessActivity.idle,
+    HarnessActivity.failed => HarnessActivity.failed,
+    HarnessActivity.background => HarnessActivity.background,
+    HarnessActivity.done || HarnessActivity.unknown => HarnessActivity.idle,
     _ when processing => HarnessActivity.working,
     _ => HarnessActivity.idle,
   };

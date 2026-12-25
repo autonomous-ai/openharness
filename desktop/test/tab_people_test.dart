@@ -306,6 +306,74 @@ void main() {
     );
   }
 
+  // A turn that ended in an error (#6228), until the next one starts.
+  for (final shared in [false, true]) {
+    testWidgets(
+      '${shared ? 'shared' : 'unshared'} People: failed after a turn that '
+      'failed, also with a command running, and working once the next starts',
+      (tester) async {
+        late AppNotifier app;
+        late String tab;
+        await tester.runAsync(() async {
+          final (a, _, d) = await _started();
+          app = a;
+          app.newSwarm();
+          tab = app.activeSwarmId;
+          await _put(app, tab, 'm', 'a0');
+          await _put(app, tab, 'm2', 'b0');
+          if (shared) {
+            d.shares = _shares(ownerIsMe: true, tabId: tab);
+            await app.sharedTabs.refresh();
+            await _settle();
+          }
+        });
+        app.machineStates['m2']!.agents = [
+          agentFrame('b0', background: {'count': 1}),
+        ];
+        await _pumpPeople(tester, app, tab, shared: shared);
+        await tester.pump();
+        Finder says(String key, String word) => find.descendant(
+          of: find.byKey(ValueKey('people-harness:$key')),
+          matching: find.textContaining(RegExp(' · $word\$')),
+        );
+        Future<void> turn(String type, {bool error = false}) async {
+          for (final (machine, agent) in [
+            ('m', 'a0'),
+            ('m2', 'b0'),
+            if (shared) ('ma', 'a1'),
+          ]) {
+            await app.handleEventForTest(machine, {
+              'type': type,
+              'agentId': agent,
+              // A failure's end is aborted too, as its computer sends it.
+              'payload': {
+                if (error) ...{'aborted': true, 'error': true},
+              },
+            });
+          }
+          await tester.pump();
+        }
+
+        await turn('turn_started');
+        await turn('turn_ended', error: true);
+        expect(says('m/a0', 'failed'), findsOneWidget);
+        expect(says('m2/b0', 'failed'), findsOneWidget);
+        // Another account's agent in the same shared tab.
+        if (shared) expect(says('ma/a1', 'failed'), findsOneWidget);
+        await turn('turn_started');
+        expect(says('m/a0', 'working'), findsOneWidget);
+        expect(says('m2/b0', 'working'), findsOneWidget);
+        await turn('turn_ended');
+        expect(says('m/a0', 'failed'), findsNothing);
+        expect(says('m2/b0', 'failed'), findsNothing);
+        expect(says('ma/a1', 'failed'), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+        // The turns' previews are told 80 ms later.
+        await tester.pump(const Duration(milliseconds: 100));
+      },
+    );
+  }
+
   // Final review I1: an unshared tab's People and Tasks need the account's
   // switch on, not only a daemon that supports them.
   testWidgets(
