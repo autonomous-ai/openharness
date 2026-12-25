@@ -30,7 +30,8 @@ class BoxAttachment {
   final String path;
   final String name;
 
-  Future<UploadEnd> Function() _paste;
+  /// Until its turn comes, and no longer: it has hold of a page, and so of that page's terminal.
+  Future<UploadEnd> Function()? _paste;
   AttachedState _state = AttachedState.onItsWay;
   AttachedState get state => _state;
 
@@ -133,9 +134,11 @@ class BoxAttachments {
 
   Future<void> _go(BoxAttachment item) async {
     _going = item;
+    final paste = item._paste!;
+    item._paste = null;
     var end = UploadEnd.unknown;
     try {
-      end = await item._paste();
+      end = await paste();
     } catch (_) {
       // Nobody can say how far it came.
     }
