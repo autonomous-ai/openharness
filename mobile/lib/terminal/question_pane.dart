@@ -1269,7 +1269,8 @@ _elicitationAnswerLines(Terminal terminal, String Function(int i) text) {
 
 /// Whether the answer on line [at] may go on in the line under it: that line stands under its words, and its first word
 /// would not have fit beside them. Claude Code wraps an answer two columns short of the pane's [columns], and draws its
-/// description under it the same way, so where the word would have fit it is the description.
+/// description under it the same way, so where the word would have fit it is the description. It counts cells, as the
+/// terminal draws them: a Korean, Chinese or Japanese letter, or an emoji, takes two.
 bool _runsOn(List<String> lines, int at, int? columns) {
   if (columns == null || at + 1 >= lines.length) return false;
   final line = lines[at], next = lines[at + 1];
@@ -1278,12 +1279,19 @@ bool _runsOn(List<String> lines, int at, int? columns) {
   }
   final words = _row.firstMatch(line)!.group(2)!;
   final label = _checkbox.firstMatch(words)?.group(2) ?? words;
-  if (next.length - next.trimLeft().length < line.length - label.length) {
+  if (next.length - next.trimLeft().length <
+      _cells(line.substring(0, line.length - label.length))) {
     return false;
   }
   final first = next.trimLeft().split(' ').first;
-  return line.length + 1 + first.length > columns - 2;
+  return _cells(line) + 1 + _cells(first) > columns - 2;
 }
+
+/// The terminal's cells [text] takes, by the table it draws with.
+int _cells(String text) => text.runes.fold(
+  0,
+  (cells, rune) => cells + math.max(0, unicodeV11.wcwidth(rune)),
+);
 
 QuestionPaneRow? _parseRow(String line, QuestionEngine engine) {
   final m = _row.firstMatch(line);
