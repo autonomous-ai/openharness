@@ -179,10 +179,12 @@ class _MeasuredPane extends TerminalPane {
   }
 
   int layouts = 0;
+  VoidCallback? onLayout;
 
   @override
   set lastViewSize(Size? size) {
     layouts++;
+    onLayout?.call();
     super.lastViewSize = size;
   }
 }
@@ -214,6 +216,36 @@ void main() {
           );
         }
       }
+    } finally {
+      await _close(tester, tab.app);
+    }
+  });
+
+  testWidgets('a busy frame does not count as idle time during a drag', (
+    tester,
+  ) async {
+    final tab = _Tab(48, now: tester.binding.clock.now);
+    final panes = [for (final pane in tab.panes) _MeasuredPane(pane)];
+    tab.app.panes.setAll(0, panes);
+    tab.panes.setAll(0, panes);
+    try {
+      await _mount(tester, tab.app);
+      for (final pane in panes) {
+        pane.layouts = 0;
+      }
+      final binding = tester.binding as AutomatedTestWidgetsFlutterBinding;
+      panes.first.onLayout = () {
+        binding.elapseBlocking(const Duration(milliseconds: 300));
+      };
+      var expected = 0;
+      for (var step = 1; step <= 20; step++) {
+        tester.view.physicalSize = Size(1440 + 16.0 * step, 900);
+        await tester.pump();
+        expected += panes.where(_painted).length;
+        // Let any overdue timer run before the next window event arrives.
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(panes.fold(0, (sum, pane) => sum + pane.layouts), expected);
     } finally {
       await _close(tester, tab.app);
     }
