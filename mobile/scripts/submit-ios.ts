@@ -105,6 +105,8 @@ type Ctx = {
   at: { step: string };
   dry: boolean;
   wait: { intervalMs: number; limitMs: number };
+  // The steps a dry run read on past, each of which would stop the run itself.
+  problems: string[];
 };
 
 // A refusal. Its message is printed as it stands, so it is built only from what may be printed:
@@ -117,6 +119,14 @@ class Lost extends Error {}
 
 function stop(why: string): never {
   throw new Stop(why);
+}
+
+// A refusal that a dry run notes and reads on past, so that one dry run shows every step; the run
+// itself stops there.
+function problem(ctx: Ctx, why: string): void {
+  if (!ctx.dry) stop(why);
+  ctx.problems.push(ctx.at.step);
+  ctx.log(`${ctx.at.step}: would stop: ${why}`);
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -141,7 +151,7 @@ export async function run(argv: string[], opts: Options): Promise<number> {
     }
     at.step = 'key';
     const creds = credentials(args.key, opts.home, opts.env ?? {});
-    const ctx: Ctx = { api: client(opts.baseUrl, creds, opts.now ?? Date.now), log, at, dry: args.dryRun, wait: opts.wait ?? WAIT };
+    const ctx: Ctx = { api: client(opts.baseUrl, creds, opts.now ?? Date.now), log, at, dry: args.dryRun, wait: opts.wait ?? WAIT, problems: [] };
     await submitVersion(ctx, args, opts.home, opts.now ?? Date.now);
     return 0;
   } catch (e) {
@@ -387,6 +397,10 @@ function readText(dir: string, k: TextKey | 'notes', file: string): string | und
 
 function readTexts(dir: string): { texts: Partial<Record<TextKey, string>>; notes?: string } {
   if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) stop("can't read the texts folder");
+  // A misspelt name would leave its text as it stands without a word.
+  const known = [...Object.values(TEXT_FILES), NOTES_FILE];
+  const unknown = visible(dir, 'the texts folder').find((name) => !known.includes(name));
+  if (unknown) stop(`${unknown} is not a text this script knows: ${known.join(', ')}`);
   const texts: Partial<Record<TextKey, string>> = {};
   for (const [key, file] of Object.entries(TEXT_FILES)) {
     const text = readText(dir, key as TextKey, file);
@@ -499,11 +513,16 @@ async function submitVersion(ctx: Ctx, a: Args, home: string, now: () => number)
   const readId = recordId ?? live?.id;
   await releaseStep(ctx, readId, releaseType);
   await buildOnRecordStep(ctx, readId, buildId, a.build);
-  await textsStep(ctx, readId, texts);
+  await textsStep(ctx, readId, !recordId, a.texts ? texts : undefined);
   const pictureCount = await picturesStep(ctx, readId, pictures);
   await notesStep(ctx, readId, notes);
 
   ctx.at.step = 'last line';
+  // Apple asks What's New of every version after the first, and a new record starts without it.
+  if (live && texts.whatsNew === undefined && !(recordId && (await localization(ctx, recordId))?.attributes.whatsNew)) {
+    problem(ctx, "What's New is empty; Apple asks it of every version after the first: give whats-new.txt, then run again");
+  }
+  if (ctx.problems.length) stop(`the run would stop at ${ctx.problems.join(', ')}; see above`);
   log(`${ctx.dry ? 'would be ready' : 'ready'}: ${a.version}, build ${a.build}, release ${releaseType}, countries ${territories.on} of ${territories.total} on, ${pictureCount}`);
   if (!a.submit) {
     log('not submitted: --submit sends it for review');
@@ -706,18 +725,22 @@ async function buildOnRecordStep(ctx: Ctx, versionId: string | undefined, buildI
   ctx.log(`7 build on the record: ${number}, read back`);
 }
 
-async function textsStep(ctx: Ctx, versionId: string | undefined, texts: Partial<Record<TextKey, string>>): Promise<void> {
+// fromLive: a dry run with no record reads the version on sale, and a new record may not start with
+// its texts, so none of them is said to be as given.
+async function textsStep(ctx: Ctx, versionId: string | undefined, fromLive: boolean, texts: Partial<Record<TextKey, string>> | undefined): Promise<void> {
   ctx.at.step = '8 texts';
+  if (!texts) return ctx.log('8 texts: none given');
   const keys = Object.keys(texts) as TextKey[];
-  if (!keys.length) return ctx.log('8 texts: none given');
+  for (const k of Object.keys(TEXT_FILES) as TextKey[]) if (!keys.includes(k)) ctx.log(`8 texts: ${k}: no file, stays`);
+  if (!keys.length) return;
   const loc = await localization(ctx, versionId);
   if (!loc) stop(`the record has no ${LOCALE} texts`);
   const stands = (k: TextKey): string => loc.attributes[k] ?? '';
-  const differ = keys.filter((k) => stands(k) !== texts[k]);
+  const differ = keys.filter((k) => fromLive || stands(k) !== texts[k]);
   for (const k of keys) {
     const head = `8 texts: ${k}, ${measure(k, texts[k] as string)}`;
     if (!differ.includes(k)) ctx.log(`${head}: as given`);
-    else ctx.log(`${head}\n    stands:   ${JSON.stringify(stands(k))}\n    ${ctx.dry ? 'would be' : 'becomes'}: ${JSON.stringify(texts[k])}`);
+    else ctx.log(`${head}\n    ${fromLive ? 'on sale: ' : 'stands:  '} ${JSON.stringify(stands(k))}\n    ${ctx.dry ? 'would be' : 'becomes'}: ${JSON.stringify(texts[k])}`);
   }
   if (!differ.length || ctx.dry) return;
   const id = loc.id;
