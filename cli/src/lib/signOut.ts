@@ -102,21 +102,31 @@ function readProcess(pid: number): { parent: number; command: string } | null {
   }
 }
 
-/** A first word harness.log may hold: a subcommand, a file or a full path. In doubt it is left out. */
-const PLAIN_WORD = /^(?:(?:[a-z]:|~|\.{1,2})?[\\/][\p{L}\p{M}\p{N}_.@+~\\/-]*|[\p{L}\p{M}\p{N}_.@+~\\/-]{1,31})$/iu
+/** A command line's program: a name or a path, in quotes or not. One with a `=`, a `?`, a control character or a `:` (but
+ *  a drive's, and a title's last: `tmux: server`) can be a value or a link. */
+const PROGRAM = /^\s*("(?:[A-Za-z]:)?[^":=?\p{Cc}]+"|(?:[A-Za-z]:)?[^\s":=?\p{Cc}]+:?)(?=\s|$)/u
+/** A first word that is a name: a subcommand, a file, a short path. */
+const NAME = /^[\p{L}_.][\p{L}\p{M}\p{N}_.\\/-]{0,30}$/u
+/** A first word that is a path from the root, a drive, home or here. */
+const PATH = /^(?:[A-Za-z]:|~|\.{1,2})?[\\/][\p{L}\p{M}\p{N}_.@+~\\/-]*$/u
+/** As many characters in a row are a key or an id, in a path too. */
+const KEY = /[\w+-]{32}/
 
 /**
- * What harness.log says of a command line: its program, and its first word when that is a plain one and no option.
- * That names who signed the computer out. The rest is left out: the processes above are anybody's programs, and no
- * list knows which of their words are private. `ps` gives no quotes, so of a program's path with spaces its first two
- * words are said at most.
+ * What harness.log says of a command line: its program, and its first word when that is a plain name or path and no
+ * option. That names who signed the computer out. The rest is left out, and in doubt these are too: the processes above
+ * are anybody's programs, and no list knows which of their words are private. `ps` gives no quotes, so of a program's
+ * path with spaces its first two words are said at most.
  */
 function programAndWord(command: string): string {
-  const [, program = 'unknown', word = ''] = /^\s*("[^"]*"|\S+)(?:\s+("[^"]*"(?=\s|$)|\S+))?/.exec(command) ?? []
+  const found = PROGRAM.exec(command)
+  if (!found) return 'unknown'
+  const [start, program] = found
+  const word = /^\s+("[^"]*"(?=\s|$)|\S+)/.exec(command.slice(start.length))?.[1] ?? ''
   const bare = word.replace(/^"([^"]*)"$/, '$1')
-  const option = bare.startsWith('-') || (process.platform === 'win32' && bare.startsWith('/'))
-  // 32 characters in a row are a key or an id, in a path too.
-  return option || !PLAIN_WORD.test(bare) || /[\w-]{32}/.test(bare) ? program : `${program} ${word}`
+  // Windows' options start with a slash too.
+  const option = process.platform === 'win32' && bare.startsWith('/')
+  return NAME.test(bare) || (PATH.test(bare) && !KEY.test(bare) && !option) ? `${program} ${word}` : program
 }
 
 /** The line harness.log gets for one removal of the sign-in: why, how a person asked, and who ran it. [notDeleted] is the
