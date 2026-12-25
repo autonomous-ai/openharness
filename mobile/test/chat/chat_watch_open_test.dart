@@ -151,4 +151,46 @@ void main() {
       await phone.close();
     },
   );
+
+  // A chat that watched, then no more: the computer stops saying it may, or the agent shows as its terminal. Its next
+  // open, an automatic one, is as before #6210, and a message waits for a stream that takes keys.
+  for (final (why, stops) in <(String, Future<void> Function(ChatPhone))>[
+    (
+      'its computer stops saying chatWatches',
+      (phone) async {
+        // An older CLI put back on the computer.
+        (computerOf(phone).capabilities['features'] as Map).remove(
+          'chatWatches',
+        );
+        await phone.readsComputer();
+      },
+    ),
+    (
+      'its agent shows as its terminal from another page',
+      (phone) => chatViewStore.setShowsChat('m', 'a', false),
+    ),
+  ]) {
+    testWidgets('a chat that watched opens as before once $why', (
+      tester,
+    ) async {
+      final phone = phoneOn(tester);
+      await phone.openWatched();
+      final computer = computerOf(phone);
+      expect(computer.opened.single['watch'], isTrue);
+      // Off the page in front, so nothing on it takes the terminal for the switch.
+      await phone.show(isActive: false);
+
+      await stops(phone);
+      expect(phone.app.chatWatches('m', 'a'), isFalse);
+      await computer.lapses();
+      await tester.pump(const Duration(seconds: 2));
+      await frames(tester);
+
+      expect(computer.opened, hasLength(2), reason: 'the lapse reopens it');
+      expect(computer.opened.last.containsKey('watch'), isFalse);
+      expect(phone.session.watchOnly, isFalse);
+      expect(phone.session.acceptsMessages, phone.session.acceptsInput);
+      await phone.close();
+    });
+  }
 }
