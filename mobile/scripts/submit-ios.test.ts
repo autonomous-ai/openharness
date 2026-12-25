@@ -1276,6 +1276,49 @@ test('a pictures folder of no display type, a file that is no PNG or has transpa
   }
 });
 
+test("a text file that is empty, longer than Apple takes or not UTF-8 is refused before the store is asked, in a dry run too", async (t) => {
+  const r = await rig(t);
+  const cases: [string, string | Buffer, RegExp][] = [
+    // An empty file never wipes a text: leaving the file out keeps it.
+    ['description.txt', '\n  \n', /description\.txt is empty/],
+    ['notes.txt', '', /notes\.txt is empty/],
+    // Apple's limits (App Store Connect Help): keywords and the notes in bytes, the rest in characters.
+    ['description.txt', 'd'.repeat(4001), /description\.txt is 4001 characters; Apple takes at most 4000/],
+    ['whats-new.txt', 'w'.repeat(4001), /whats-new\.txt is 4001 characters; Apple takes at most 4000/],
+    ['promotional.txt', 'p'.repeat(171), /promotional\.txt is 171 characters; Apple takes at most 170/],
+    ['keywords.txt', 'é'.repeat(51), /keywords\.txt is 102 bytes; Apple takes at most 100/],
+    ['notes.txt', `${'n'.repeat(3999)}é`, /notes\.txt is 4001 bytes; Apple takes at most 4000/],
+    ['description.txt', Buffer.from([0x41, 0xff, 0x42]), /description\.txt is not UTF-8/],
+  ];
+  for (const [i, [file, content, why]] of cases.entries()) {
+    const texts = writeFolder(path.join(r.work, `texts-${i}`), { [file]: content });
+    for (const extra of [[], ['--dry-run']]) {
+      const res = await go(r, [...args(r).map((a) => (a === r.texts ? texts : a)), ...extra]);
+      assert.equal(res.code, 1, `${file} ${extra}:\n${res.out}`);
+      assert.match(res.out, /stopped at 8 texts: /);
+      assert.match(res.out, why);
+      assert.equal(res.reqs.length, 0);
+    }
+  }
+  // Apple's limits themselves go through.
+  const full = writeFolder(path.join(r.work, 'texts-full'), {
+    'description.txt': 'd'.repeat(4000), 'keywords.txt': 'é'.repeat(50), 'promotional.txt': 'p'.repeat(170), 'whats-new.txt': 'w'.repeat(4000),
+  });
+  const res = await go(r, [...args(r).map((a) => (a === r.texts ? full : a)), '--dry-run']);
+  assert.equal(res.code, 0, res.out);
+  assert.match(res.out, /keywords, 100 of 100 bytes/);
+});
+
+test("a text file's byte order mark is dropped and its CRLF line ends go as LF", async (t) => {
+  const r = await rig(t, prepared);
+  const texts = writeFolder(path.join(r.work, 'texts-crlf'), { 'description.txt': '\uFEFFFirst line.\r\nSecond line.\r\n' });
+  const res = await go(r, args(r).map((a) => (a === r.texts ? texts : a)));
+  assert.equal(res.code, 0, res.out);
+  const v = record(r.store);
+  assert.ok(v);
+  assert.equal(textsOf(r.store, v).description, 'First line.\nSecond line.');
+});
+
 test("the key's ids come from the environment before the release .env; with neither, or a key file that is no key, the run is refused before the store is asked", async (t) => {
   const r = await rig(t);
   const envFile = path.join(r.home, '.appstoreconnect', 'harness-release.env');
