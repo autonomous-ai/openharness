@@ -42,7 +42,14 @@ class _FakeClaudeCode {
   /// The transcript row shown at screen row 0.
   late int top;
 
+  /// Whether it asks a question — "Do you want to proceed?" over a list to
+  /// choose from — in place of its prompt box, and the page keys it was sent
+  /// meanwhile: there they move the choice, and nothing scrolls.
+  var question = false;
+  var keysInQuestion = 0;
+
   void scroll(int rows) {
+    if (question) return;
     top = (top + rows).clamp(0, transcript.length - scrollingRows);
   }
 
@@ -56,6 +63,15 @@ class _FakeClaudeCode {
 
   String _row(int i) {
     if (i < scrollingRows) return transcript[top + i];
+    if (question) {
+      return switch (i - scrollingRows) {
+        1 => '─' * columns,
+        2 => ' Do you want to proceed?',
+        3 => ' ❯ 1. Yes',
+        4 => '   2. No',
+        _ => '',
+      };
+    }
     return switch (i - scrollingRows) {
       1 || 3 => '─' * columns,
       2 => '❯ ',
@@ -135,6 +151,7 @@ class _Link {
     _sent();
     pages += count;
     pageBatches.add(count);
+    if (claude.question) claude.keysInQuestion += count;
     Timer(latency, () => _land(direction * count * _FakeClaudeCode.page));
     return true;
   }
@@ -277,6 +294,20 @@ Future<void> _readBack(
   ]);
   await _lift(tester, mirror);
 }
+
+/// The phone's session of Claude Code, driving its stream, over [memory].
+TerminalSession _controlling(RemoteScrollMemory memory) =>
+    TerminalSession(
+        machineId: 'm',
+        agentId: 'a',
+        agentName: 'Agent',
+        engineId: 'claude',
+        send: (_, _) async => true,
+        sendBinary: (_) async => true,
+        scrollMemory: memory,
+      )
+      ..status = TerminalSessionStatus.controlling
+      ..streamId = 's';
 
 /// Long enough for anything still to come to have come: frame by frame.
 Future<void> _rest(WidgetTester tester) async {
@@ -816,8 +847,43 @@ void main() {
     );
 
     testWidgets(
-      'the line lost before a scroll is back on the newest row, the program is '
-      'on it once the line is back',
+      'the line lost before a scroll is back on the newest row: once it is '
+      'back no key goes, as another app may have had the terminal meanwhile',
+      (tester) async {
+        final memory = RemoteScrollMemory();
+        final session = _controlling(memory);
+        addTearDown(session.dispose);
+        final claude = _FakeClaudeCode();
+        final link = _Link(claude, latency: _cellular);
+        final mirror = _mirrorOf(tester, link, memory: memory);
+        final newest = claude.top;
+        link.redraw();
+        await tester.pump(const Duration(seconds: 1));
+        await _upAndBack(tester, mirror, claude);
+        expect(claude.top, lessThan(newest - _FakeClaudeCode.page));
+
+        link.down = true;
+        session.transportLost();
+        await _rest(tester);
+        final left = claude.top;
+        // Back: the stream's keyframe, a new emulator.
+        link.down = false;
+        final pages = link.pages;
+        mirror.reset();
+        link.redraw();
+        await _rest(tester);
+
+        // Left where it was, and the screen shows it there.
+        expect(link.pages, pages);
+        expect(claude.top, left);
+        expect(mirror.isActive, isFalse);
+        await _close(tester, mirror, link);
+      },
+    );
+
+    testWidgets(
+      'a question asked before a scroll is back on the newest row gets no page '
+      'key, and once it is answered the screen shows where the program is',
       (tester) async {
         final claude = _FakeClaudeCode();
         final link = _Link(claude, latency: _cellular);
@@ -828,15 +894,18 @@ void main() {
         await _upAndBack(tester, mirror, claude);
         expect(claude.top, lessThan(newest - _FakeClaudeCode.page));
 
-        link.down = true;
+        claude.question = true;
+        link.redraw();
         await _rest(tester);
-        // Back: the stream's keyframe, a new emulator.
-        link.down = false;
-        mirror.reset();
+        expect(claude.keysInQuestion, 0);
+        // Answered: the prompt box is back.
+        claude.question = false;
+        final pages = link.pages;
         link.redraw();
         await _rest(tester);
 
-        expect(claude.top, newest);
+        expect(claude.keysInQuestion, 0);
+        expect(link.pages, pages);
         expect(mirror.isActive, isFalse);
         await _close(tester, mirror, link);
       },
@@ -847,18 +916,7 @@ void main() {
       'back: no key undoes what the other app did meanwhile',
       (tester) async {
         final memory = RemoteScrollMemory();
-        final session =
-            TerminalSession(
-                machineId: 'm',
-                agentId: 'a',
-                agentName: 'Agent',
-                engineId: 'claude',
-                send: (_, _) async => true,
-                sendBinary: (_) async => true,
-                scrollMemory: memory,
-              )
-              ..status = TerminalSessionStatus.controlling
-              ..streamId = 's';
+        final session = _controlling(memory);
         addTearDown(session.dispose);
         final claude = _FakeClaudeCode();
         final link = _Link(claude, latency: _cellular);
