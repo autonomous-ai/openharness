@@ -509,10 +509,7 @@ async function buildStep(ctx: Ctx, appId: string, version: string, number: strin
 async function inFlightStep(ctx: Ctx, appId: string, version: string): Promise<{ record?: Resource; live?: Resource; submission?: Resource }> {
   ctx.at.step = '3 in flight';
   const versions = await versionsOf(ctx, appId);
-  const busy = versions.find((v) => IN_FLIGHT.has(stateOf(v)));
-  if (busy) stop(`${busy.attributes.versionString} is ${stateOf(busy)}; nothing here cancels or releases it`);
   const named = versions.find((v) => v.attributes.versionString === version);
-  if (named && !EDITABLE.has(stateOf(named))) stop(`${version} is ${stateOf(named)}; a version is filled in only while it is being prepared`);
   const record = named ?? versions.find((v) => EDITABLE.has(stateOf(v)));
   const live = versions.find((v) => stateOf(v) === ON_SALE);
   // An open submission may hold only this run's record (an earlier run made it). One that holds
@@ -526,7 +523,13 @@ async function inFlightStep(ctx: Ctx, appId: string, version: string): Promise<{
     }
     submission = s;
   }
-  ctx.log('3 in flight: nothing');
+  // The record an earlier run put in its draft reads READY_FOR_REVIEW until it is submitted: that
+  // run goes on from there, so a refused submission can be run again.
+  const drafted = (v: Resource) => v === named && stateOf(v) === 'READY_FOR_REVIEW' && submission?.attributes.state === 'READY_FOR_REVIEW';
+  const busy = versions.find((v) => IN_FLIGHT.has(stateOf(v)) && !drafted(v));
+  if (busy) stop(`${busy.attributes.versionString} is ${stateOf(busy)}; nothing here cancels or releases it`);
+  if (named && !EDITABLE.has(stateOf(named)) && !drafted(named)) stop(`${version} is ${stateOf(named)}; a version is filled in only while it is being prepared`);
+  ctx.log(`3 in flight: ${named && drafted(named) ? `only ${version}, in its draft submission` : 'nothing'}`);
   return { record, live, submission };
 }
 
@@ -578,7 +581,7 @@ async function recordStep(ctx: Ctx, appId: string, version: string, record: Reso
   ctx.at.step = '5 record';
   const lookFor = async () => (await versionsOf(ctx, appId)).find((v) => v.attributes.versionString === version)?.id;
   if (record?.attributes.versionString === version) {
-    ctx.log(`5 record: ${version}, being prepared`);
+    ctx.log(`5 record: ${version}, ${stateOf(record)}`);
     return record.id;
   }
   if (record) {
