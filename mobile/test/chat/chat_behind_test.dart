@@ -1008,6 +1008,19 @@ void main() {
       },
     );
 
+    test('asked for by two at once is one read, and both hear what came of '
+        'it', () async {
+      final talk = _Talk([_asks('build')])..fails = {1, 2};
+      final opening = talk.chat.open();
+      talk.chat.outOfHearing();
+      await opening;
+      for (final read in [false, true]) {
+        final asked = [talk.chat.catchUp(), talk.chat.catchUp()];
+        expect(await Future.wait(asked), [read, read]);
+      }
+      expect(talk.reads, [null, null, null]);
+    });
+
     test('has failed once its tries are used up, and a new line reads it '
         'again', () {
       fakeAsync((async) {
