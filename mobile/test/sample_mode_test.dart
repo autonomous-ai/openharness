@@ -399,6 +399,23 @@ void main() {
       await settle(tester, const Duration(milliseconds: 500));
       expect(find.text('Rename'), findsOneWidget);
       expect(find.text('Show chat'), findsNothing);
+      // Nor in its Settings, where the switch would do nothing.
+      await tester.tap(find.text('Settings'));
+      await settle(tester, const Duration(seconds: 1));
+      expect(find.text('Leave the sample'), findsOneWidget);
+      // Where it stands in the real app: between Terminal's rows and Voice (captions are lowercase).
+      await tester.scrollUntilVisible(
+        find.text('voice'),
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byType(SettingsPage),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(find.text('chat ui'), findsNothing);
+      expect(find.text('Open agents in Chat UI'), findsNothing);
       await closeDown(tester);
     },
   );
