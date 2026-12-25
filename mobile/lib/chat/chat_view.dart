@@ -23,6 +23,7 @@ import 'chat_guard.dart';
 import 'chat_place.dart';
 import 'chat_run.dart';
 import 'chat_transcript.dart';
+import 'whose_menu.dart';
 
 /// An agent's conversation as chat: what was asked on the right, the agent's answers in Markdown,
 /// one line for the tools it ran between them, and the dialog it is waiting on as buttons.
@@ -203,6 +204,8 @@ class ChatTranscriptViewState extends State<ChatTranscriptView>
     _work = _workOf(chat);
     _heldAt = null;
     _holdWork();
+    // Opened anew, it asks again whose the rows are that got no answer (#6168).
+    chat.askWhoseAgain();
   }
 
   void _onChat() {
@@ -516,6 +519,35 @@ class ChatTranscriptViewState extends State<ChatTranscriptView>
                               ),
                           onTap: () => fold(row),
                         ),
+                        ChatItem(
+                          role: ChatRole.user,
+                          teammate: final teammate?,
+                        ) =>
+                          _TeammateBubble(
+                            key: key,
+                            name: row.teammateName,
+                            account: teammate.account,
+                            about: teammate.about,
+                            words: teammate.words,
+                            open: row.open,
+                            under: under,
+                            onFold: () => fold(row),
+                          ),
+                        // Where it will stay once its computer has said, its name not yet in sight.
+                        ChatItem(
+                          role: ChatRole.user,
+                          awaitsWhose: true,
+                          presumed: final presumed?,
+                        ) =>
+                          _TeammateBubble(
+                            key: key,
+                            name: presumed.name,
+                            account: presumed.account,
+                            words: presumed.words,
+                            open: row.open,
+                            under: under,
+                            onFold: () => fold(row),
+                          ),
                         ChatItem(role: ChatRole.user) => _UserBubble(
                           key: key,
                           text: row.text,
@@ -750,11 +782,19 @@ const _bubbleCorner = BorderRadius.all(Radius.circular(18));
 class _FoldingText extends StatelessWidget {
   const _FoldingText({
     required this.text,
+    this.whose,
+    this.about,
     required this.open,
     required this.onFold,
   });
 
   final String text;
+
+  /// A teammate's message's line over its selection menu ([WhoseMenu]); the person's own keep the system's menu.
+  final String? about;
+
+  /// Whose words they are, heard before them as one item; `Show more` stays a button of its own (#6168).
+  final String? whose;
   final bool open;
   final VoidCallback onFold;
 
@@ -765,6 +805,13 @@ class _FoldingText extends StatelessWidget {
 
   /// [SelectableText] breaks its lines this much before its edge: its caret, and the gap to it.
   static const _caretRoom = 3.0;
+
+  Widget _heardWith(Widget words) => switch (whose) {
+    final whose? => MergeSemantics(
+      child: Semantics(label: whose, child: words),
+    ),
+    null => words,
+  };
 
   bool _isLong(BuildContext context, TextStyle style, double width) {
     if (text.length > _surelyLong) return true;
@@ -807,12 +854,25 @@ class _FoldingText extends StatelessWidget {
               padding: long
                   ? _bubblePadding.copyWith(bottom: 0)
                   : _bubblePadding,
-              child: SelectableText(
-                text,
-                style: style,
-                maxLines: long && !open ? _folded : null,
-                // A finger on it moves the chat, never the words in it.
-                scrollPhysics: const NeverScrollableScrollPhysics(),
+              child: _heardWith(
+                SelectableText(
+                  text,
+                  style: style,
+                  maxLines: long && !open ? _folded : null,
+                  // A finger on it moves the chat, never the words in it.
+                  scrollPhysics: const NeverScrollableScrollPhysics(),
+                  contextMenuBuilder: switch (about) {
+                    final about? => (context, editable) => WhoseMenu(
+                      line: about,
+                      editable: editable,
+                    ),
+                    null =>
+                      (context, editable) =>
+                          AdaptiveTextSelectionToolbar.editableText(
+                            editableTextState: editable,
+                          ),
+                  },
+                ),
               ),
             ),
             if (long)
@@ -873,6 +933,108 @@ class _UserBubble extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// A teammate's message (#6168): on the left, in the bubble's own ground, under its sender's name; its words without
+/// its head. The right side is the person's alone.
+class _TeammateBubble extends StatelessWidget {
+  const _TeammateBubble({
+    super.key,
+    required this.name,
+    this.account,
+    this.about,
+    required this.words,
+    required this.open,
+    required this.under,
+    required this.onFold,
+  });
+
+  /// Whose it is: the sender's name, and its account where it is another's.
+  final String name;
+  final String? account;
+
+  /// Whose it is whole, for the line over its selection menu ([Teammate.about]). Null while its computer is still to
+  /// say: then its name's line keeps its room unseen, and a screen reader hears nothing of it until it is settled.
+  final String? about;
+  final String words;
+
+  final bool open;
+
+  /// The room to what comes next.
+  final double under;
+  final VoidCallback onFold;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    excluding: about == null,
+    child: Padding(
+      padding: EdgeInsets.only(top: AppSpace.l, bottom: under, right: 48),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: EdgeInsets.only(
+              left: _bubblePadding.left,
+              bottom: AppSpace.xs,
+            ),
+            // Heard with the words, as one item ([_FoldingText.whose]).
+            child: ExcludeSemantics(
+              child: Visibility(
+                visible: about != null,
+                maintainSize: true,
+                maintainAnimation: true,
+                maintainState: true,
+                child: _line(),
+              ),
+            ),
+          ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: AppSurface.recess,
+              borderRadius: _bubbleCorner,
+            ),
+            child: _FoldingText(
+              text: words,
+              whose: [name, ?account].join(' · '),
+              about: about,
+              open: open,
+              onFold: onFold,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+extension on _TeammateBubble {
+  /// The name gives way, the account never (Builder09): a long name is cut at its end, and the account follows it on
+  /// the same line where it fits, else on a line of its own. Only an account too long for two lines is cut, at its own
+  /// end, its start in sight.
+  Widget _line() {
+    final style = AppType.caption(color: AppPalette.textSecondary);
+    final name = Text(
+      this.name,
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+    final account = this.account;
+    if (account == null) return name;
+    return Wrap(
+      spacing: AppSpace.xs,
+      children: [
+        name,
+        Text(
+          '· $account',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: style,
+        ),
+      ],
+    );
+  }
 }
 
 /// A message the agent has not read yet: the person's own bubble, and that it waits.

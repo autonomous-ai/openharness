@@ -3,6 +3,7 @@ import '../accounts/accounts_controller.dart';
 import '../accounts/accounts_models.dart';
 import '../accounts/automatic_setting.dart';
 import '../chat/chat_transcript.dart';
+import '../chat/teammate_message.dart';
 import '../core/agent_command.dart';
 import '../core/agent_model_choice.dart';
 import '../core/app_version.dart';
@@ -628,6 +629,8 @@ class AppNotifier extends ChangeNotifier {
         heard || agentIsProcessing(machineId, agentId),
     isBackground: _turnWaitsForCommands,
     isKnown: workKnown,
+    delivered: deliveredIn,
+    whoseSaid: (machineId) => !_whoseUnsaid.contains(machineId),
     lookFirst: (machineId, agentId, {required anew}) =>
         sentMessages.lookFirst(machineId, agentId, anew: anew),
     reader: (machineId, sessionId) => (before) async {
@@ -9403,6 +9406,43 @@ class AppNotifier extends ChangeNotifier {
   /// The computer answers within 12 s, having asked the others; past this the phone stops waiting.
   static const _closeChildrenWait = Duration(seconds: 15);
 
+  /// Computers that couldn't say whose the rows are on their line, or didn't in time ([deliveredWait]): asked no more
+  /// until a new line.
+  final Set<String> _whoseUnsaid = {};
+
+  /// Which of [ids], heads in the rows of [agentId]'s chat, name messages Harness typed into it from a teammate, as its
+  /// computer [machineId] knows them (#6168): at most [deliveredIds] distinct ids an ask. A computer that can't say
+  /// (older, not the owner's, not answering) knows nothing: every row stays the person's, as before.
+  Future<DeliveredAnswer> deliveredIn(
+    String machineId,
+    String agentId,
+    Iterable<String> ids,
+  ) async {
+    final asked = ids.toSet().take(deliveredIds).toList();
+    if (asked.isEmpty) return const DeliveredAnswer();
+    try {
+      final reply = await _conn(machineId).request(
+        'agent_messages',
+        payload: {'action': 'delivered', 'agentId': agentId, 'ids': asked},
+        timeout: deliveredWait,
+      );
+      return DeliveredAnswer.fromJson(reply);
+    } catch (error) {
+      final kind = switch (error) {
+        WsRequestFailure(code: 'UNKNOWN_ACTION') => 'old',
+        WsRequestFailure(code: 'OWNER_REQUIRED' || 'GUEST_NOT_ALLOWED') =>
+          'not owner',
+        WsRequestTimeout() => 'timeout',
+        _ => 'error',
+      };
+      appLog.warn('messages', 'delivered ask: $kind');
+      // Its rows stand as the person's from their first frame for as long as this line is up, and none moves.
+      if (kind != 'error') _whoseUnsaid.add(machineId);
+      // An older computer's no, or one not the owner's, is its answer; anything else is none, to be asked again.
+      return DeliveredAnswer(answered: kind == 'old' || kind == 'not owner');
+    }
+  }
+
   /// Logs why a close's ask about its children failed, by kind only (no names, no ids), and gives
   /// the kind. [error] null is an answer that could not be read.
   String _closeChildrenAskFailed(Object? error) {
@@ -10706,6 +10746,10 @@ class AppNotifier extends ChangeNotifier {
         _endWork(machineId, agentId);
       }
       machine.pendingProcessingSessions.clear();
+    }
+    if (isNewLine && online) {
+      _whoseUnsaid.remove(machineId);
+      chatConversations.inHearing(machineId);
     }
     // Asleep or awake decides how often a phone with nothing connected reads the list again; a
     // machine going to sleep starts the fast reads again, before its own poll below starts.

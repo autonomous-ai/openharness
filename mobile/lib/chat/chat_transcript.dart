@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import 'teammate_message.dart';
 import 'tool_input.dart';
 
 /// One row of an agent's conversation as chat (`chat/chat_view.dart`).
@@ -59,6 +60,28 @@ class ChatItem extends ChatRow {
 
   final String? toolId;
   final String? tool;
+
+  /// A teammate's message, as the computer says (#6168): drawn on the left under its name, without its head. Null for
+  /// the person's own, and until the computer has said.
+  Teammate? teammate;
+
+  /// How [teammate] is named over its bubble: whole where another sender in the chat is named so too.
+  String teammateName = '';
+
+  /// The id of a head in a person's row, to ask the computer of.
+  late final String? headId = role == ChatRole.user ? headIdOf(text) : null;
+
+  /// Whether it was the first row with its head's id when [teammate] was settled; null until then.
+  bool? _settledFirst;
+
+  /// A row with a head's form whose computer is still to say whose it is: drawn where a teammate's stands, its name
+  /// left out, so that no row changes side or moves as the answer comes.
+  bool awaitsWhose = false;
+
+  /// How [awaitsWhose] draws it, from its own head ([presumedTeammateOf]).
+  late final Teammate? presumed = headId == null
+      ? null
+      : presumedTeammateOf(text);
 
   /// A tool's end has arrived.
   bool toolDone = false;
@@ -160,10 +183,126 @@ class ChatConversation extends ChangeNotifier {
     this.isWorking,
     this.isBackground,
     this.isKnown,
+    this.delivered,
+    this.whoseSaid,
     this.lookFirst,
     this.now = DateTime.now,
   }) {
     _told = _work;
+  }
+
+  /// Asks the agent's computer which of the heads in its rows name messages Harness typed into it (#6168); none for a
+  /// chat nobody can ask that of, a guest's.
+  final Future<DeliveredAnswer> Function(List<String> ids)? delivered;
+
+  /// Whether the computer says whose the rows are on this line: not once it couldn't, or didn't in time. Then its rows
+  /// stand as the person's from their first frame, and are not asked of.
+  final bool Function()? whoseSaid;
+
+  /// The heads' ids asked of [delivered], and what it said of them.
+  final Set<String> _whoseAsked = {};
+  final Map<String, Delivered> _named = {};
+  final Set<String> _others = {};
+  bool _whoseAsking = false;
+
+  /// Ids whose ask is over, however it went: their rows wait for it no more.
+  final Set<String> _whoseDone = {};
+
+  bool get _whoseSaid => whoseSaid?.call() ?? true;
+
+  /// Some row waited at the last settling: it is settled again once its computer can't say.
+  bool _awaiting = false;
+
+  /// Ids an ask got no answer for (a timeout, a lost line): asked again by [askWhoseAgain] alone.
+  final Set<String> _whoseUnanswered = {};
+
+  /// Asks again what got no answer: once the computer is in reach again, the chat is opened anew or its page read
+  /// again, never at each change.
+  void askWhoseAgain() {
+    if (_whoseUnanswered.isEmpty) return;
+    _whoseAsked.removeAll(_whoseUnanswered);
+    _whoseUnanswered.clear();
+    _askWhose();
+  }
+
+  /// Asks [delivered] of the heads' ids not asked yet, [deliveredIds] at most an ask and one ask at a time; its answer
+  /// settles whose those rows are, and asks for the rest.
+  void _askWhose() {
+    final ask = delivered;
+    if (ask == null || _whoseAsking || !_whoseSaid) return;
+    final ids = <String>{};
+    for (final item in items) {
+      final id = item.headId;
+      if (id != null && !_whoseAsked.contains(id)) ids.add(id);
+      if (ids.length == deliveredIds) break;
+    }
+    if (ids.isEmpty) return;
+    _whoseAsked.addAll(ids);
+    _whoseAsking = true;
+    unawaited(
+      ask(ids.toList())
+          .then((answer) {
+            _named.addAll(answer.named);
+            _others.addAll(answer.others);
+            if (!answer.answered) _whoseUnanswered.addAll(ids);
+          })
+          // It says why itself (AppNotifier.deliveredIn): the rows stay the person's until it is asked again.
+          .catchError((Object _) => _whoseUnanswered.addAll(ids))
+          .whenComplete(() {
+            _whoseAsking = false;
+            _whoseDone.addAll(ids);
+            _changed();
+          }),
+    );
+  }
+
+  /// Whose each row with a head the computer answered for is: settled again only where being the first with its id
+  /// changed, as a page read before it can bring one. One still to be answered waits where a teammate's stands
+  /// ([ChatItem.awaitsWhose]), while the computer can say.
+  void _settleWhose() {
+    final waits = delivered != null && _whoseSaid;
+    if (!waits && !_awaiting && _named.isEmpty && _others.isEmpty) return;
+    _awaiting = false;
+    final answer = DeliveredAnswer(named: _named, others: _others);
+    final seen = <String>{};
+    var settled = false;
+    for (final item in items) {
+      final id = item.headId;
+      if (id == null) continue;
+      final first = seen.add(id);
+      final known = _named.containsKey(id) || _others.contains(id);
+      final awaits =
+          waits &&
+          first &&
+          !known &&
+          !_whoseDone.contains(id) &&
+          item.presumed != null;
+      _awaiting |= awaits;
+      if (item.awaitsWhose != awaits) {
+        item.awaitsWhose = awaits;
+        settled = true;
+      }
+      if (!known) continue;
+      if (item._settledFirst == first) continue;
+      item._settledFirst = first;
+      item.teammate = teammateOf(item.text, firstWithId: first, answer: answer);
+      settled = true;
+    }
+    // The lines change only with a row settled now: not at each word of an answer.
+    if (!settled) return;
+    // Two senders named alike but for their id's end are named whole (Builder03-c484, Builder03-1a2b).
+    final senders = <String, Set<String>>{};
+    for (final teammate in items.map((item) => item.teammate).nonNulls) {
+      (senders[teammate.name] ??= {}).add(teammate.sender);
+    }
+    for (final item in items) {
+      final teammate = item.teammate;
+      if (teammate == null) continue;
+      final name = senders[teammate.name]!.length > 1
+          ? teammate.sender
+          : teammate.name;
+      item.teammateName = name;
+    }
   }
 
   /// Tells how many history events a page asks for — transcript records, not chat rows.
@@ -391,6 +530,7 @@ class ChatConversation extends ChangeNotifier {
   /// reading further up: the older pages stay where the page joins onto them, and all of the chat does when it fails,
   /// which is all that gives false.
   Future<bool> readAgain() {
+    askWhoseAgain();
     // What was looked for by now is old once that read is over: the agent may have taken more.
     final anew = loadingOlder || _held != null;
     return _again ??= _reads = _reads.then<bool>((_) {
@@ -1106,7 +1246,10 @@ class ChatConversation extends ChangeNotifier {
   void _changed() {
     if (inTurn) _asked = false;
     _rows = null;
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    _settleWhose();
+    _askWhose();
+    notifyListeners();
   }
 
   static final _word = RegExp(r'\S');
@@ -1169,6 +1312,8 @@ class ChatConversations {
     required this.isWorking,
     this.isBackground,
     this.isKnown,
+    this.delivered,
+    this.whoseSaid,
     this.lookFirst,
   });
 
@@ -1187,6 +1332,17 @@ class ChatConversations {
   /// Whether what [isWorking] says of the agents of [machineId] is known now: not from its line's loss until it has
   /// said anew. Null: it always is.
   final bool Function(String machineId)? isKnown;
+
+  /// Which heads in one's own agent's rows name messages Harness typed into it from a teammate (#6168).
+  final Future<DeliveredAnswer> Function(
+    String machineId,
+    String agentId,
+    List<String> ids,
+  )?
+  delivered;
+
+  /// Whether [machineId]'s computer says whose the rows are on this line ([ChatConversation.whoseSaid]).
+  final bool Function(String machineId)? whoseSaid;
 
   /// Looks for the messages one's own agent has not read, as far as is known: the newest page of its chat may have their
   /// lines. Done once that page may be read; null when none waits. `anew`: a look that is done by now is too old.
@@ -1239,6 +1395,14 @@ class ChatConversations {
           isWorking: (heard) => isWorking(machineId, agentId, heard),
           isBackground: () => isBackground?.call(machineId, agentId) ?? false,
           isKnown: () => isKnown?.call(machineId) ?? true,
+          delivered: switch (delivered) {
+            final delivered? => (ids) => delivered(machineId, agentId, ids),
+            null => null,
+          },
+          whoseSaid: switch (whoseSaid) {
+            final whoseSaid? => () => whoseSaid(machineId),
+            null => null,
+          },
           lookFirst: ({required anew}) =>
               lookFirst?.call(machineId, agentId, anew: anew),
         );
@@ -1286,6 +1450,13 @@ class ChatConversations {
   void fallBehind() {
     for (final conversation in _open.values) {
       conversation.fallBehind();
+    }
+  }
+
+  /// [machineId]'s line is up again: what its chats asked of it and got no answer for is asked again (#6168).
+  void inHearing(String machineId) {
+    for (final MapEntry(:key, value: conversation) in _open.entries) {
+      if (key.startsWith('$machineId\u0000')) conversation.askWhoseAgain();
     }
   }
 

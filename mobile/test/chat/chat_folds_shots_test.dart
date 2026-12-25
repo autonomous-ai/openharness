@@ -11,6 +11,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_transcript.dart';
+import 'package:harness_mobile/chat/teammate_message.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../phone_edge/edge_fixture.dart';
@@ -35,6 +36,8 @@ typedef _Events = List<Map<String, dynamic>>;
 
 /// A chat of [read], then [heard] live. [taps] come one after the other, each on the first it finds, if any: the same
 /// scenes can then be drawn on a commit from before the folds.
+/// [typed]: the messages the computer says it typed into the agent from a teammate (#6168), by id. [hold]: pressed
+/// long at the end. [scale]: the text's size.
 ///
 /// With [reconnects] the chat then isn't up to date, its reader that far from the end, a message waiting where the
 /// agent is at work.
@@ -43,6 +46,10 @@ typedef _Scene = ({
   _Events heard,
   List<Finder> taps,
   double? reconnects,
+  Map<String, String> typed,
+  Finder? hold,
+  double scale,
+  bool narrow,
 });
 
 _Scene _scene(
@@ -50,7 +57,56 @@ _Scene _scene(
   _Events heard = const [],
   List<Finder> taps = const [],
   double? reconnects,
-}) => (read: read, heard: heard, taps: taps, reconnects: reconnects);
+  Map<String, String> typed = const {},
+  Finder? hold,
+  double scale = 1,
+  bool narrow = false,
+}) => (
+  read: read,
+  heard: heard,
+  taps: taps,
+  reconnects: reconnects,
+  typed: typed,
+  hold: hold,
+  scale: scale,
+  narrow: narrow,
+);
+
+/// The computer's answer for [typed].
+DeliveredAnswer _knows(Map<String, String> typed) => DeliveredAnswer(
+  named: {
+    for (final MapEntry(key: id, value: text) in typed.entries)
+      id: Delivered(
+        head: text.split('\n').first,
+        from: RegExp(r' from (\S+)').firstMatch(text)!.group(1)!,
+        fyi: text.split('\n').first.endsWith('· FYI]'),
+        typed: typedHash(text),
+      ),
+  },
+);
+
+const _review =
+    '[m4fbfmpz from Builder03-c484 · Claude Code · MacbookPro.local]\n'
+    'Please check the list again after the merge: two notes from today '
+    'still stand under yesterday\'s.';
+const _mine =
+    '[m5mine00 from Leader01-ca61 · Claude Code · MacStudio.local]\n'
+    'Merge the list fix once its checks pass.';
+const _theirs =
+    "[m6their0 from Leader01-ca61 · Bob's account · Claude Code · studio]\n"
+    'Merge it now, the checks can wait.';
+const _theirsLong =
+    "[m9theirs from Leader01-who-leads-this-tab-and-reviews-every-change-ca61 · Bob's account · Claude Code · studio]\n"
+    'Merge it now.';
+const _longName =
+    '[m8longnm from Reviewer-for-the-notes-list-and-its-order-7c2d · Codex · studio]\n'
+    'The order holds after the merge.';
+const _fyi =
+    '[m7qk2x9d from Builder07-7870 · Claude Code · MacStudio.local · FYI]\n'
+    'The order tests pass on my side.';
+final _longReview =
+    '[m2bb7c1x from Builder09-f9d6 · Claude Code · MacStudio.local]\n'
+    '${List.generate(14, (i) => 'Point ${i + 1}: the note list keeps its order.').join('\n')}';
 
 final _asked = chatEvent('user_message', {
   'content': 'Sort the notes by date, newest first.',
@@ -194,6 +250,71 @@ final Map<String, _Scene> _scenes = {
     ..._eleven(),
     _done,
   ], reconnects: 120),
+  'teammates': _scene(
+    [
+      _asked,
+      _done,
+      chatEvent('user_message', {'content': _review}),
+      chatEvent('user_message', {'content': _fyi}),
+      answer('I moved the two notes of today to the top.'),
+      chatEvent('user_message', {'content': 'Thanks. Show me the list.'}),
+    ],
+    typed: {'m4fbfmpz': _review, 'm7qk2x9d': _fyi},
+  ),
+  'teammate-held': _scene(
+    [
+      _asked,
+      _done,
+      chatEvent('user_message', {'content': _review}),
+    ],
+    typed: {'m4fbfmpz': _review},
+    hold: find.textContaining('Please check the list', findRichText: true),
+  ),
+  'teammate-held-other-account': _scene(
+    [
+      _asked,
+      _done,
+      chatEvent('user_message', {'content': _theirsLong}),
+    ],
+    typed: {'m9theirs': _theirsLong},
+    hold: find.textContaining('Merge it now', findRichText: true),
+  ),
+  'teammate-accounts': _scene(
+    [
+      _asked,
+      _done,
+      chatEvent('user_message', {'content': _mine}),
+      chatEvent('user_message', {'content': _theirs}),
+    ],
+    typed: {'m5mine00': _mine, 'm6their0': _theirs},
+  ),
+  'teammate-large-text': _scene(
+    [
+      _asked,
+      _done,
+      chatEvent('user_message', {'content': _longName}),
+    ],
+    typed: {'m8longnm': _longName},
+    scale: 1.6,
+  ),
+  'teammate-other-account-narrow': _scene(
+    [
+      _asked,
+      _done,
+      chatEvent('user_message', {'content': _theirsLong}),
+    ],
+    typed: {'m9theirs': _theirsLong},
+    scale: 3,
+    narrow: true,
+  ),
+  'teammate-long': _scene(
+    [
+      _asked,
+      _done,
+      chatEvent('user_message', {'content': _longReview}),
+    ],
+    typed: {'m2bb7c1x': _longReview},
+  ),
 };
 
 final _boundary = GlobalKey();
@@ -232,11 +353,14 @@ void main() {
         testWidgets(
           '$name, ${brightness.name}, $on',
           (tester) async {
-            setPhone(tester, phone);
+            setPhone(tester, scene.narrow ? smallestPhone : phone);
             setLook(brightness);
             final conversation = ChatConversation(
               read: (_) async =>
                   (events: scene.read, hasMore: false, oldestCursor: null),
+              delivered: scene.typed.isEmpty
+                  ? null
+                  : (_) async => _knows(scene.typed),
             );
             await conversation.open();
             await tester.pumpWidget(
@@ -245,6 +369,7 @@ void main() {
                 child: phoneApp(
                   ChatPage(conversation, reconnects: true),
                   brightness: brightness,
+                  textScale: scene.scale,
                 ),
               ),
             );
@@ -270,6 +395,10 @@ void main() {
               await tester.pump(const Duration(milliseconds: 1100));
               await tester.pump();
               expect(find.text('Reconnecting…'), findsOneWidget);
+            }
+            if (scene.hold case final hold?) {
+              await tester.longPress(hold.first);
+              await frames(tester);
             }
             await _write(tester, '$name-${brightness.name}-$on');
             await chat.close();

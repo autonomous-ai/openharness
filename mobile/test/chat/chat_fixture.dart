@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
 import 'package:harness_mobile/chat/chat_transcript.dart';
 import 'package:harness_mobile/chat/chat_view.dart';
+import 'package:harness_mobile/chat/teammate_message.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/appearance_builder.dart';
 import 'package:harness_mobile/shared/theme/appearance_prefs_store.dart';
@@ -364,6 +365,7 @@ Future<OpenChat> openChat(
   Phone phone = largePhone,
   double textScale = 1,
   Brightness brightness = Brightness.dark,
+  Future<DeliveredAnswer> Function(List<String> ids)? delivered,
 }) async {
   setPhone(tester, phone);
   final newest = events ?? chatRows(rows);
@@ -380,6 +382,7 @@ Future<OpenChat> openChat(
       return (events: older, hasMore: false, oldestCursor: null);
     },
     streamsText: streamsText,
+    delivered: delivered,
   );
   await conversation.open();
   await tester.pumpWidget(

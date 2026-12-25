@@ -727,6 +727,36 @@ button under its words in the bubble; open, `Show less`. One that waits does
 too. A finger on it moves the chat, never the words in it. Select all, then
 Copy, gives the whole message, folded or not. An agent's answer never folds.
 
+**Phone chat's teammate message** (`mobile/lib/chat/chat_view.dart`, #6168): a
+message Harness typed into the agent from a teammate stands on the left, in the
+person's bubble's ground and corners, with 48 points free on its right; the
+right side is the person's alone. Over it, aligned with its words, the sender's
+name as its tab names it (`Builder03`), in the meta size and the secondary
+color, one line, cut at its end. Two senders named alike but for their id's end
+are named whole (`Builder03-c484`). A sender of another account says so after
+its name, as its head does: `Leader01 · Bob's account`. The name gives way, the
+account never: where both don't fit, the account stands on a line of its own,
+and only one too long for two lines is cut, at its end. Its head line is gone:
+no id, engine or computer. One that only informs looks the same; two in one turn
+are two, each with its name. It folds as a long message of the person's does,
+and a long press gives the system's own bar, Copy and Select all of its words
+without the head, under one quiet line of the chat's: whose it is in its head's
+words, `Builder03-c484 · Claude Code · MacbookPro`, its account where it is
+another's, in the meta size and the secondary color on the bar's ground, no
+button. The name is never cut there: the line takes a second row and a third
+before it cuts its end, and with the bar it stays on the screen, over the words
+where they fit, else under them, never past the top, the keyboard or the sides.
+A screen reader hears the name line, then the words, as one item, `Show more` as
+a button of its own, and the menu's line as words before Copy.
+Only the computer's word makes a row one: the row's text must be what it typed
+under that id into this agent. Until it has said, a row with a head stands where
+a teammate's does, its words without the head and its name's line empty at its
+height, unheard by a screen reader; the answer fills the name in and nothing
+moves. The same head typed by anybody goes to the right, head and all, once the
+computer says no. A computer that can't say (an older one), or doesn't within 5
+seconds, and a guest's view leave the row the person's, head and all, from its
+first frame for as long as that line stays up.
+
 **Phone chat's code** (`mobile/lib/chat/chat_code.dart`, #6163): a code block in
 an answer has one ground, `AppSurface.wellFill`, at radius 8. Its head says the
 language the agent named, else `Code`, in the meta size and the secondary color,

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show listEquals, mergeSort;
 import 'package:flutter/widgets.dart';
 
+import '../chat/teammate_message.dart' show headIdOf;
 import '../logging/app_log.dart';
 import '../measurement/product_measurement.dart' show newProductReceipt;
 import 'sent_message_words.dart';
@@ -209,10 +210,12 @@ class _Message {
 
   late final folded = _folded(text);
 
-  /// Whether [ask], from the conversation, is this message.
+  /// Whether [ask], from the conversation, is this message. One with a teammate's head in it is a message Harness typed
+  /// (#6168): it is this one only word for word, never by its end or start.
   bool isLine(String ask) {
     var said = _folded(ask);
     if (said.isEmpty) return false;
+    if (headIdOf(ask) != null) return said == folded;
     if (attached != null) {
       // What was attached stands before the text: `/tmp/notes.md this row`.
       final start = RegExp.escape(
