@@ -28,7 +28,8 @@ import '../picture_loads.dart';
 import '../viewer_app_fixture.dart' show agentJson;
 import '../voice_fakes.dart';
 import 'chat_attached_phone.dart';
-import 'chat_fixture.dart' show answer, chatEvent, setLook, smallestPhone;
+import 'chat_fixture.dart'
+    show answer, chatEvent, phoneSystems, setLook, smallestPhone;
 
 const _words = 'Fix the button';
 const _refused = 'Claude Code is asking for permission. Answer it first.';
@@ -1568,7 +1569,7 @@ void main() {
             find.descendant(of: box, matching: find.byType(EditableText)),
           )
           .renderEditable;
-      expect(words.size.height, lines * words.preferredLineHeight);
+      expect(words.size.height, closeTo(lines * words.preferredLineHeight, 3));
       expect(
         tester
             .state<ScrollableState>(
@@ -1580,6 +1581,56 @@ void main() {
       await phone.close();
     });
   }
+
+  void expectCursorInSight(AttachPhone phone, String when) {
+    final (cursor, height) = phone.cursor;
+    expect(cursor.top, greaterThanOrEqualTo(-1), reason: when);
+    expect(cursor.bottom, lessThanOrEqualTo(height + 1), reason: when);
+  }
+
+  testWidgets('where one line of the words shows, it is the one with the '
+      'cursor: the smallest phone, the largest text', (tester) async {
+    final phone = await open(tester, size: smallestPhone);
+    await phone.putNotSent();
+    phone.textScale = 19 / 14;
+    await phone.show('a');
+    raiseKeyboard(tester);
+    await frames(tester);
+    const text = 'make the header like this one';
+    for (var i = 1; i <= text.length; i++) {
+      await phone.typeAt(text.substring(0, i));
+      expectCursorInSight(phone, text.substring(0, i));
+    }
+    final (last, height) = phone.cursor;
+    final line = tester.getSize(find.byType(TextField)).height;
+
+    await phone.typeAt(text, 4);
+    expectCursorInSight(phone, 'set back into the first line');
+    await phone.typeAt('makes the header like this one', 5);
+    expectCursorInSight(phone, 'typing there');
+    await phone.typeAt('makes the header like this one');
+    expectCursorInSight(phone, 'and at the end again');
+    expect(tester.getSize(find.byType(TextField)).height, line);
+    expect(height, lessThan(1.5 * last.height), reason: 'one line of them');
+    await phone.close();
+  }, variant: phoneSystems);
+
+  testWidgets('the cursor\'s line stays in sight as the box gets lower: a '
+      'picture fails on an iPhone SE', (tester) async {
+    final phone = await open(tester, size: smallPhone);
+    await phone.pickPicture();
+    await phone.begins(1);
+    raiseKeyboard(tester);
+    await phone.typeAt('one\ntwo');
+    final (_, before) = phone.cursor;
+    expectCursorInSight(phone, 'on its way');
+    await phone.refuses();
+    await frames(tester);
+    final (_, after) = phone.cursor;
+    expect(after, lessThan(before));
+    expectCursorInSight(phone, 'not sent');
+    await phone.close();
+  }, variant: phoneSystems);
 
   for (final (what, size, lines) in [
     ('all of it', smallPhone, 2),

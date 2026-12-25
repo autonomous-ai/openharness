@@ -368,6 +368,30 @@ class AttachPhone {
     await tester.pump();
   }
 
+  /// [text] by the keyboard, with the cursor [at], or after it; then the time a field takes to scroll to it.
+  Future<void> typeAt(String text, [int? at]) async {
+    await tester.showKeyboard(_box);
+    tester.testTextInput.updateEditingValue(
+      TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: at ?? text.length),
+      ),
+    );
+    await frames(tester);
+  }
+
+  /// The words' cursor, from the top of what shows of them, and the height of that.
+  (Rect, double) get cursor {
+    final field = tester.state<EditableTextState>(
+      find.descendant(of: _box, matching: find.byType(EditableText)),
+    );
+    final words = field.renderEditable;
+    return (
+      words.getLocalRectForCaret(field.textEditingValue.selection.extent),
+      words.size.height,
+    );
+  }
+
   Future<void> tapSend() async {
     await tester.tap(find.byTooltip('Send'));
     await tester.pump();
