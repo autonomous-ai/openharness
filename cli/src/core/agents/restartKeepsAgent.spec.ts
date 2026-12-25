@@ -765,4 +765,15 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
     onlyAgent()
     expect(registry.byAgent(row.agentId)!.launchArgs).toEqual(['--fixture'])
   })
+
+  // A retarget answers and writes as before #6186: only the grid models use it, and they are no longer maintained.
+  it.each(['comes after its look', 'ends'] as const)('leaves the old grid on the row of a retarget whose engine %s', async how => {
+    const grid = { baseUrl: 'https://grid.example.invalid', model: 'fixture-model' }
+    Object.assign(registry.byAgent(row.agentId)!, { grid })
+    row = structuredClone(registry.byAgent(row.agentId)!)
+    const reconciler = await discovery(engine)
+    const reply = await operation('retarget', reconciler, swap(() => { if (how === 'ends') engineExit = 1 }, async () => null), () => true)
+    expect(reply).toMatchObject({ ok: false, error: 'RESPAWN_FAILED' })
+    expect(registry.byAgent(row.agentId)!.grid).toEqual(grid)
+  })
 })

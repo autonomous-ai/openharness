@@ -38,8 +38,9 @@ export async function bypassPermissionFor(
 
 export type RestartOutcome =
   | { ok: true; processIdentity: ProcessIdentity; resumed: boolean }
-  /** [held]: its pane is its own launch's held shell (`heldShell`). */
-  | { ok: false; detail: string; error?: 'ENGINE_LAUNCH_REFUSED' | 'AGENT_CHANGED'; held?: true }
+  /** [held]: its pane is its own launch's held shell (`heldShell`). [respawned]: its look ran out over a respawn that went
+   *  out, so its engine may be coming up yet, in a long conversation: the pane says whether it ended (#6186). */
+  | { ok: false; detail: string; error?: 'ENGINE_LAUNCH_REFUSED' | 'AGENT_CHANGED'; held?: true; respawned?: { resumed: boolean } }
 
 export type RestartAgentReply =
   | { ok: true; session: RegisteredSession; resumed: boolean }
@@ -220,10 +221,14 @@ export async function restartAgent(
   // Told here: everything the transcript holds from now on is the new engine's, and the history, which preparing it can
   // rewrite, is prepared, as where a resume marks it (resumeAgentService.ts).
   if (resumeSessionId) deps.relaunching?.()
+  // Whether the last respawn went out: one refused before it reached the pane started nothing, whatever the pane says.
+  let sent = false
   const spawnAndWait = async (withResume: boolean): Promise<ProcessIdentity | 'held' | null> => {
+    sent = false
     if (!current()) return null
     const argv = deps.buildArgv({ bypassPermission, ...(!withResume ? {} : preparedFork ? { resumeSessionId: preparedFork } : reopen(resumeSessionId)) })
     const spawned = await deps.respawn(argv)
+    sent = spawned.ok || !spawned.untouched
     // Dispatched: from here the guard in the new shell judges the evidence, so only the owner is asked.
     if (!owned()) return null
     if (!spawned.ok) {
@@ -264,6 +269,6 @@ export async function restartAgent(
   // Only the owner was asked: the guard holds a launch whose evidence went stale after its respawn (the executable replaced
   // as the shell started), and asked `isCurrent`, the hold was never marked (e2e/heldLaunchRecovery.e2e.ts, 2026-11-25).
   if (identity === 'held') return { ok: false, held: true, detail: failed }
-  if (!identity) return { ok: false, detail: failed }
+  if (!identity) return { ok: false, detail: failed, ...(sent ? { respawned: { resumed } } : {}) }
   return { ok: true, processIdentity: identity, resumed }
 }

@@ -268,8 +268,10 @@ export async function lastActivityAt(s: RegisteredSession): Promise<number> {
  *  search) is that service's hold, as any launch held for it. The registry keeps the true hold, which the restore and
  *  the held passes run on; `startsAgain` is the core's own word, which no client sees, and so is the home a launch is on
  *  its way to: a client sees the home the agent has. */
-export function shownLaunch(row: Pick<RegisteredSession, 'launch' | 'active'>): { launch: AgentLaunch | undefined; active: boolean } {
+export function shownLaunch(row: Pick<RegisteredSession, 'launch' | 'active' | 'awaitsEngine' | 'processIdentity'>): { launch: AgentLaunch | undefined; active: boolean } {
   const launch = row.launch
+  // A relaunch's engine not seen yet, which the row waits for (#6146): starting, in the words every app has for it (#6186).
+  if (row.awaitsEngine && !row.processIdentity && (!launch || launch.state === 'ready')) return { launch: { state: 'starting' }, active: row.active }
   if ((launch?.state === 'starting' || launch?.state === 'ready') && launch.home) {
     const { home: _, ...shown } = launch
     return { launch: shown, active: row.active }
