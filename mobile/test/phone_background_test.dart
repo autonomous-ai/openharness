@@ -384,6 +384,59 @@ void main() {
     });
   });
 
+  group('the summary after a turn that failed (#6228)', () {
+    PhoneSummary summaryOf(ViewerRig rig) =>
+        phoneAgentSummary(rig.app.stateOf('m')!, agentOf(rig.app, 'm'));
+
+    Future<void> turn(
+      ViewerRig rig, [
+      Map<String, dynamic> end = const {},
+    ]) async {
+      await push(rig, 'm', 'turn_started', {'agentId': 'a'});
+      expect(summaryOf(rig).label, 'Working…');
+      await push(rig, 'm', 'turn_ended', {'agentId': 'a', ...end});
+    }
+
+    test('says Failed over Background and the engine\'s name, until the next '
+        'turn', () async {
+      final rig = await phone();
+      const failed = (label: 'Failed', tone: PhoneTone.bad);
+      await turn(rig, _failedEnd);
+      expect(summaryOf(rig), failed);
+
+      await frame(rig, background: {'count': 1});
+      expect(summaryOf(rig), failed);
+
+      await turn(rig);
+      expect(summaryOf(rig).label, 'Background');
+    });
+
+    test('says Background after a turn the person stopped', () async {
+      final rig = await phone();
+      await frame(rig, background: {'count': 1});
+      await turn(rig, {'aborted': true});
+      expect(summaryOf(rig), (label: 'Background', tone: PhoneTone.quiet));
+    });
+
+    test('says first what says more', () async {
+      final rig = await phone();
+      await turn(rig, _failedEnd);
+      await push(rig, 'm', 'agent_synced', {
+        'agent': agentJson('a', terminal: false),
+      });
+      expect(summaryOf(rig).label, startsWith('terminal unavailable'));
+
+      await push(rig, 'm', 'agent_synced', {
+        'agent': agentJson('a', extra: {'namedState': 'Gateway is down.'}),
+      });
+      expect(summaryOf(rig).label, 'Gateway is down.');
+
+      await frame(rig);
+      await push(rig, 'm', 'commander_question', _question);
+      expect(summaryOf(rig).label, 'Needs you');
+    });
+  });
+
   group('Find', () {
     /// `a`'s frame, last active four minutes ago, named for its computer.
     Future<void> row(
@@ -605,6 +658,10 @@ void main() {
       await event(tester, rig, 'turn_started', {'agentId': 'a'});
       await event(tester, rig, 'turn_ended', {'agentId': 'a', 'error': true});
       expect(ends('work-m', 'failed · 4m'), findsOneWidget);
+      // Over background, as on its computer's page.
+      await row(tester, rig, background: {'count': 1});
+      expect(ends('work-m', 'failed · 4m'), findsOneWidget);
+      await row(tester, rig);
       // Over done: the turn's end did not go well, whatever it said.
       rig.app.agentNotices.unread.mark((
         machineId: 'm',
@@ -786,6 +843,9 @@ const Phone _narrowPhone = (
 /// The test font draws each glyph a whole em wide; the phone's monospaced face takes six tenths of
 /// one. At this scale a line is as wide here as it is on a phone at the default text size.
 const double _asOnAPhone = 0.6;
+
+/// The end its computer sends of a turn that failed: aborted too, so no recap follows it.
+const _failedEnd = {'aborted': true, 'error': true};
 
 const _question = {
   'agentId': 'a',
