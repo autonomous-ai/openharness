@@ -7,7 +7,7 @@ import { AsyncResource, createHook, executionAsyncId } from 'node:async_hooks'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { LEFT_IN_BOX, LEFT_UNREADABLE, LEFT_UNSURE, PANE_WAIT_MAX_MS, SessionInputController, STOPPED_FIRST, type LeftEnd, type MessageOutcome, type MessageReceipt, type SessionInputDeps } from './sessionInput.js'
+import { fingerprint, LEFT_IN_BOX, LEFT_UNREADABLE, LEFT_UNSURE, PANE_WAIT_MAX_MS, SessionInputController, STOPPED_FIRST, typedPrint, type LeftEnd, type MessageOutcome, type MessageReceipt, type SessionInputDeps } from './sessionInput.js'
 import { readOpenclawScreen } from '../engines/openclaw/contract.js'
 import { MoveGate } from './hostMove/gate.js'
 import { messageHoldText, messageStillWaitsText, type MessageHold } from './messageHolds.js'
@@ -18,7 +18,10 @@ import { createSubmissions } from '../core/engines/submissions.js'
 import { screenFor } from '../engines/screens.js'
 import { submissionFor } from '../engines/submissions.js'
 import { submissionPolicy } from '../engines/submissionPolicies.js'
-import { visibleTerminal } from '../engines/kit/submission.js'
+import { visibleTerminal, withPictures } from '../engines/kit/submission.js'
+import type { LiveEvent } from '../engines/kit/events.js'
+import { lineToEvents, newTurnState } from '../engines/claude/normalize.js'
+import { CodexNormalizer } from '../engines/codex/normalizer.js'
 
 function session(engine: RegisteredSession['engine'] = 'codex'): RegisteredSession {
   return {
@@ -6652,6 +6655,82 @@ describe('a message the app gave an id', () => {
         t.controller.forget('s1')
       }
     })
+  })
+
+  // Real rows, read by each engine's own live parser (#6162, engines/{claude,codex}/__fixtures__/pictures-row-*).
+  describe('with pictures', () => {
+    const WORDS = 'compare these made-up pictures'
+    const records = { claude: '2.1.358', codex: '0.180.0' } as const
+    type Recorded = keyof typeof records
+    const eventsOf = (engine: Recorded, row: string): LiveEvent[] => {
+      const codex = new CodexNormalizer('live'), claude = newTurnState()
+      return readFileSync(new URL(`../engines/${engine}/__fixtures__/pictures-row-${row}-${records[engine]}.jsonl`, import.meta.url), 'utf8')
+        .split('\n').filter(Boolean).flatMap((line) => engine === 'codex' ? codex.ingest(line) : lineToEvents(line, claude))
+    }
+    const promptsOf = (engine: Recorded, row: string): string[] =>
+      eventsOf(engine, row).flatMap((event) => event.type === 'turn_started' ? [event.payload.userMessage] : [])
+    const began = async (engine: Recorded, content: string, prompt: string) => {
+      const t = setup(engine), { said, receipt } = message()
+      t.controller.submit('s1', content, undefined, receipt)
+      await pass(0)
+      t.controller.onTurnStarted('s1', prompt)
+      await pass(0)
+      t.controller.forget('s1')
+      return said
+    }
+
+    it.each<[Recorded, string, string]>((['claude', 'codex'] as const).flatMap((engine): Array<[Recorded, string, string]> => [
+      [engine, 'two-words', withPictures(2, WORDS)], [engine, 'busy-next', withPictures(2, WORDS)], [engine, 'one', withPictures(1, '')],
+      [engine, 'kept-mark', withPictures(1, `${WORDS}\n${engine === 'codex' ? '/var/tmp' : '/tmp'}/h/paste-drops/file-3f9a1c07-logo.png`)],
+      [engine, 'kept-words', `${WORDS}\n${engine === 'codex' ? '/var/tmp' : '/tmp'}/h/paste-drops/file-3f9a1c07-logo.png`],
+    ]))('%s\'s turn of %s is known as its own', async (engine, row, content) => {
+      const prompts = promptsOf(engine, row)
+      expect(prompts).toHaveLength(1)
+      expect(await began(engine, content, prompts[0]!)).toEqual([['started']])
+    })
+
+    it.each(['claude', 'codex'] as const)('%s\'s turn of a picture\'s path alone, made a mark by the agent, is sent', async (engine) => {
+      const [prompt] = promptsOf(engine, 'kept-alone')
+      expect(await began(engine, '/tmp/h/paste-drops/file-3f9a1c07-logo.png', prompt!)).toEqual([['sent'], ['prompt_mismatch']])
+    })
+
+    it.each(['claude', 'codex'] as const)('%s\'s turn of another count of pictures, or other words, is not', async (engine) => {
+      const [prompt] = promptsOf(engine, 'two-words')
+      for (const content of [withPictures(3, WORDS), withPictures(2, 'something else')]) expect(await began(engine, content, prompt!)).toEqual([['prompt_mismatch']])
+    })
+
+    // The marks stand before Claude Code's envelope, not in it.
+    it('is known with its words in Claude Code\'s marks around a paste', async () => {
+      const pasted = '<pasted_content id="1c18">\nfirst line\nsecond line\n</pasted_content id="1c18">'
+      expect(await began('claude', withPictures(2, 'first line\nsecond line'), `[Image #1] [Image #2]\n\n${pasted}\n`)).toEqual([['started']])
+      expect(await began('claude', withPictures(1, 'first line\nsecond line'), `[Image #1] [Image #2]\n\n${pasted}\n`)).toEqual([['sent'], ['prompt_mismatch']])
+      expect(await typedPrint(inlineSubmission, session('claude'), `[Image #1] ${pasted}`)).toBe(fingerprint(withPictures(1, 'first line\nsecond line')))
+      expect(await typedPrint({ ...inlineSubmission, echo: async () => { throw new Error('the worker is gone') } }, session('claude'), '[Image #1] run')).toBeNull()
+    })
+
+    // It opens no turn: the running one's record says it was read, in the very words the app is told of a message without pictures.
+    it('taken into Claude Code\'s running turn, is sent, and read as words are', async () => {
+      const t = setup(), { said, receipt } = message(), events = eventsOf('claude', 'busy-tool')
+      t.controller.setTurnOpen('s1', true)
+      t.controller.submit('s1', withPictures(2, WORDS), undefined, receipt)
+      await pass(0)
+      expect(events.map(({ type }) => type)).toEqual(['user_message'])
+      expect(fingerprint((events[0] as Extract<LiveEvent, { type: 'user_message' }>).payload.content)).toBe(fingerprint(withPictures(2, WORDS)))
+      t.controller.onTurnEnded('s1')
+      await pass(0)
+      expect(said).toEqual([['sent'], ['taken']])
+      t.controller.forget('s1')
+    })
+  })
+
+  it('is told apart by its pictures\' count and its words, never by the numbers they got or the blanks between them', () => {
+    expect(fingerprint('[Image #3] [Image #4] run')).toBe(fingerprint(withPictures(2, 'run')))
+    expect(fingerprint('[Image #3][Image #4]\nrun\r\n')).toBe(fingerprint(withPictures(2, 'run')))
+    expect(fingerprint('[Image #3] run')).not.toBe(fingerprint(withPictures(2, 'run')))
+    expect(fingerprint('[Image #3]  ru n')).not.toBe(fingerprint(withPictures(1, 'run')))
+    // Only those it begins with.
+    expect(fingerprint('see [Image #3]')).not.toBe(fingerprint('see [Image #4]'))
+    expect(fingerprint('see  this')).not.toBe(fingerprint('see this'))
   })
 
   // The engine sends what its box already held with the message, and records them as one prompt.

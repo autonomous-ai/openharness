@@ -401,6 +401,7 @@ engines/kit/sessionLocation.spec.ts
 engines/kit/statusLine.spec.ts
 engines/kit/storePool.spec.ts
 engines/kit/storeSource.spec.ts
+engines/kit/submission.spec.ts
 engines/kit/terminalRecord.spec.ts
 engines/kit/transcriptDiscovery.spec.ts
 engines/kit/transcriptOpen.guard.spec.ts

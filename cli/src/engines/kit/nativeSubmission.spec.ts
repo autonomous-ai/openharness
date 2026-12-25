@@ -390,12 +390,13 @@ describe('the words of a message with pictures', () => {
     expect(splitPictures(' see [Image #3]')).toEqual({ marks: [], words: ' see [Image #3]' })
   })
 
-  it('may hold kept files an agent makes pictures of: those named as one among its last lines', () => {
+  // Under words both agents leave the path as text (pictures-row-kept-words-*).
+  it('may be kept files an agent makes pictures of: nothing but those named as one', () => {
     const kept = (name: string) => `/data/pasted/file-3f9a1c07-${name}`
     expect(mayBecomePictures(kept('logo.png'))).toBe(1)
-    expect(mayBecomePictures(['Use these', kept('a logo.PNG'), kept('notes.txt'), kept('b.jpeg'), kept('c.webp')].join('\n'))).toBe(3)
+    expect(mayBecomePictures([kept('a logo.PNG'), kept('b.jpeg'), kept('c.webp'), ''].join('\n'))).toBe(3)
     expect(mayBecomePictures(`C:\\data\\pasted\\file-3f9a1c07-logo.gif`)).toBe(1)
-    for (const words of ['', 'run it', kept('notes.txt'), `${kept('logo.png')}\nrun it`, '/data/pasted/logo.png', 'see file-3f9a1c07-logo.png', 'file-3f9a1c07-logo.png',
+    for (const words of ['', 'run it', kept('notes.txt'), `Use this\n${kept('logo.png')}`, `${kept('notes.txt')}\n${kept('logo.png')}`, `${kept('logo.png')}\nrun it`, '/data/pasted/logo.png', 'see file-3f9a1c07-logo.png', 'file-3f9a1c07-logo.png',
       '/data/file-3f9a1c07-logo.png/notes']) expect(mayBecomePictures(words), words).toBe(0)
   })
 })

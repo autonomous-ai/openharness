@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { withPictures } from '../engines/kit/submission.js'
 import type { RegisteredSession, WordsInBox } from '../lib/registry.js'
 import { LEFT_IN_BOX, LEFT_UNREAD, LEFT_UNREADABLE, LEFT_UNSURE, NOT_CONFIRMED, PANE_WAIT_MAX_MS } from '../lib/sessionInput.js'
 import { messageBehindText, messageHoldText, messageStillWaitsText, messageWaitsText } from '../lib/messageHolds.js'
@@ -326,6 +327,17 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
     expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNREAD })
     echo.mockResolvedValue({ start: 3, end: 16 })
     await a.left.turnStarted('a1', '<p>the first ask</p>')
+    expect(await a.left.look('a1')).toEqual({ end: 'gone' })
+  })
+
+  // The marks stand before the engine's envelope, and the record has the numbers its pictures got (#6162).
+  it('with pictures, in a box that cannot be read, is let go by its own turn, and by no turn of another count of them', async () => {
+    const a = unread(withPictures(2, 'the first ask'))
+    const words = engine === 'claude' ? '\n\n<pasted_content id="1c18">\nthe first ask\n</pasted_content id="1c18">\n' : 'the first ask'
+    await a.left.turnStarted('a1', `[Image #3]${words}`)
+    await a.left.turnStarted('a1', 'the first ask')
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNREAD })
+    await a.left.turnStarted('a1', `[Image #3] [Image #4]${words}`)
     expect(await a.left.look('a1')).toEqual({ end: 'gone' })
   })
 
