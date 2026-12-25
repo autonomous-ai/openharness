@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_transcript.dart';
 
@@ -41,9 +42,12 @@ class _Talk {
   /// The cursor of each page asked for, null for the newest.
   final List<String?> reads = [];
 
-  /// Each page comes once this has; and the reads asked for from now on that fail, by their number.
+  /// Each page asked for from now on comes once this has.
   Future<void>? comes;
+
+  /// The reads that fail, by their number; and whether all do as they come.
   Set<int> fails = {};
+  bool readable = true;
 
   Future<ChatHistoryPage> _read(String? before) async {
     reads.add(before);
@@ -52,7 +56,7 @@ class _Talk {
     final start = max(0, end - size);
     final events = kept.sublist(start, end);
     await comes;
-    if (fails.contains(read)) throw StateError('TIMEOUT');
+    if (fails.contains(read) || !readable) throw StateError('TIMEOUT');
     return (events: events, hasMore: start > 0, oldestCursor: '$start');
   }
 
@@ -82,14 +86,32 @@ class _Talk {
       },
   ];
 
-  /// The page on the screen reads what the chat owes, once.
+  /// What the chat owes is read, once.
   Future<void> readsOwed() async {
     expect(chat.owesRead, isTrue);
-    await chat.readAgain();
+    await chat.catchUp();
   }
+
+  /// The chat is on the screen: its page reads what it owes, whenever it does.
+  void isShown() => chat.addListener(() {
+    if (chat.owesRead) unawaited(chat.catchUp());
+  });
 }
 
 Future<void> _settle() => Future<void>.delayed(Duration.zero);
+
+const _turnEnded = <_Event>[
+  {'type': 'turn_ended', 'payload': <String, dynamic>{}},
+];
+
+/// Idle, which comes after a turn's end too, and in its place where the turn was cancelled.
+const _idle = <_Event>[
+  {'type': 'agent_activity', 'payload': <String, dynamic>{}},
+];
+_Event _starts(String text) => {
+  'type': 'turn_started',
+  'payload': {'userMessage': text},
+};
 
 /// A chat of one's own agent misses nothing that was said while the phone was away or its line was down (#6179).
 void main() {
@@ -264,9 +286,7 @@ void main() {
     test('told lost three times, one line is one read', () async {
       final talk = _Talk([_asks('build')]);
       await talk.chat.open();
-      talk.chat.addListener(() {
-        if (talk.chat.owesRead) unawaited(talk.chat.readAgain());
-      });
+      talk.isShown();
       for (var i = 0; i < 3; i++) {
         talk.chat.outOfHearing();
       }
@@ -284,7 +304,7 @@ void main() {
       talk.hears([_asks('go on')]);
       final was = [...talk.chat.items], drawn = talk.drawn;
       talk.fails = {3};
-      await talk.chat.readAgain();
+      expect(await talk.chat.catchUp(), isFalse);
       expect(talk.reads, [null, null, '13']);
       expect(talk.chat.items, was);
       expect(talk.drawn, drawn);
@@ -349,5 +369,372 @@ void main() {
       final ls = talk.chat.items.last;
       expect((ls.text, ls.toolDone, ls.toolOver), ('ls', false, false));
     });
+  });
+
+  group('fallen behind on a line that was kept', () {
+    test('a chat shows what comes live at once, and is read once', () async {
+      final talk = _Talk([_asks('build'), _runs('a')]);
+      await talk.chat.open();
+      talk.chat.fallBehind();
+      expect(talk.chat.behind, isTrue);
+      talk.hears([_runs('b'), _says('Built.')]);
+      final live = [
+        'build',
+        ['a', 'b'],
+        'Built.',
+      ];
+      expect(talk.drawn, live);
+      await talk.readsOwed();
+      expect(talk.drawn, live);
+      expect(talk.reads, [null, null]);
+      expect(talk.chat.behind, isFalse);
+      expect(talk.chat.owesRead, isFalse);
+    });
+
+    for (final times in [1, 3]) {
+      test('$times times while a page is read: it lands, and exactly one more '
+          'is read after it', () async {
+        final talk = _Talk([_asks('build')]);
+        await talk.chat.open();
+        talk
+          ..isShown()
+          ..chat.fallBehind();
+        final page = Completer<void>();
+        talk.comes = page.future;
+        await _settle();
+        expect(talk.reads, [null, null]);
+        talk.comes = null;
+        for (var i = 0; i < times; i++) {
+          talk.chat.fallBehind();
+          await _settle();
+        }
+        expect(talk.reads, [null, null]);
+        var landed = 0;
+        talk.chat.addListener(() {
+          if (talk.reads.length == 2) landed++;
+        });
+        page.complete();
+        await _settle();
+        expect(landed, greaterThan(0));
+        expect(talk.reads, [null, null, null]);
+        expect(talk.chat.behind, isFalse);
+      });
+    }
+
+    test('and lost while a page is read: that page is there as it lands, what '
+        'came after the line went is not, and the chat stays behind', () async {
+      final talk = _Talk([_asks('build')]);
+      await talk.chat.open();
+      final page = Completer<void>();
+      talk.comes = page.future;
+      final read = talk.chat.readAgain();
+      await _settle();
+      talk.told([_says('Built.')]);
+      talk.chat.outOfHearing();
+      talk.told([_says('Pushed.')]);
+      page.complete();
+      await read;
+      expect(talk.held, ['build', 'Built.', 'Pushed.']);
+      expect(talk.drawn, ['build', 'Built.']);
+      expect(talk.chat.behind, isTrue);
+      talk.misses([_says('Built.'), _says('Tested.'), _says('Pushed.')]);
+      await talk.readsOwed();
+      expect(talk.drawn, ['build', 'Built.', 'Tested.', 'Pushed.']);
+    });
+  });
+
+  group('a read that fails', () {
+    const wait = ChatConversation.tryAgainAfter;
+    const maxTries = ChatConversation.maxTries;
+
+    /// A chat that is loaded and on the screen, and can not be read from now on.
+    _Talk unreadable(FakeAsync async) {
+      final talk = _Talk([_asks('build')]);
+      unawaited(talk.chat.open());
+      async.flushMicrotasks();
+      return talk
+        ..isShown()
+        ..reads.clear()
+        ..readable = false;
+    }
+
+    test('is tried again after its time, and no more once one lands', () {
+      fakeAsync((async) {
+        final talk = unreadable(async)..chat.outOfHearing();
+        async.flushMicrotasks();
+        expect(talk.reads, hasLength(1));
+        expect(talk.chat.owesRead, isFalse, reason: 'it waits');
+        async.elapse(wait - const Duration(milliseconds: 1));
+        expect(talk.reads, hasLength(1));
+        async.elapse(const Duration(milliseconds: 1));
+        expect(talk.reads, hasLength(2));
+
+        talk
+          ..misses([_says('Built.')])
+          ..readable = true;
+        expect(talk.chat.behind, isTrue);
+        async.elapse(wait);
+        expect(talk.reads, hasLength(3));
+        expect(talk.held, ['build', 'Built.']);
+        expect(talk.chat.behind, isFalse);
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+
+    test('is tried $maxTries times a line, then no more: the chat ends where '
+        'the line went, and a new line tries again', () {
+      fakeAsync((async) {
+        final talk = unreadable(async)
+          ..chat.outOfHearing()
+          ..hears([_says('Built.')]);
+        async.elapse(wait * 10);
+        expect(talk.reads, hasLength(maxTries));
+        expect(talk.chat.owesRead, isFalse);
+        expect(talk.chat.behind, isTrue);
+        expect(talk.drawn, ['build']);
+        expect(talk.chat.load, ChatLoad.loaded);
+        expect(async.pendingTimers, isEmpty);
+
+        talk.chat.outOfHearing();
+        async.elapse(wait * 10);
+        expect(talk.reads, hasLength(2 * maxTries));
+        expect(async.pendingTimers, isEmpty);
+
+        talk
+          ..readable = true
+          ..chat.fallBehind();
+        async.flushMicrotasks();
+        expect(talk.drawn, ['build', 'Built.']);
+        expect(talk.chat.behind, isFalse);
+      });
+    });
+
+    test('is tried once more at the end of each turn heard after that, '
+        'however often that is told', () {
+      fakeAsync((async) {
+        final talk = unreadable(async)..chat.outOfHearing();
+        async.elapse(wait * 10);
+        var reads = maxTries;
+        expect(talk.reads, hasLength(reads));
+        for (final (what, turn, asks) in [
+          // It began before the line was there.
+          ('ends', _turnEnded, 1),
+          ('that end again', _turnEnded, 0),
+          ('is idle', _idle, 0),
+          ('runs', [_starts('push'), _runs('git push')], 0),
+          ('ends', _turnEnded, 1),
+          ('is idle', _idle, 0),
+          ('runs', [_starts('and tag it')], 0),
+          ('is cancelled', _idle, 1),
+          ('that end after it', _turnEnded, 0),
+        ]) {
+          talk.told(turn);
+          async.elapse(wait * 10);
+          expect(talk.reads, hasLength(reads += asks), reason: what);
+          expect(async.pendingTimers, isEmpty);
+        }
+        talk
+          ..readable = true
+          ..misses([_says('Built.')])
+          ..told([_starts('and rest'), ..._turnEnded]);
+        async.flushMicrotasks();
+        expect(talk.chat.behind, isFalse);
+        expect(talk.drawn, contains('Built.'));
+      });
+    });
+
+    test('from before the line went is no try on the new one', () {
+      fakeAsync((async) {
+        final talk = unreadable(async);
+        final page = Completer<void>();
+        talk
+          ..comes = page.future
+          ..chat.fallBehind();
+        async.flushMicrotasks();
+        expect(talk.reads, hasLength(1));
+        talk
+          ..comes = null
+          ..chat.outOfHearing();
+        page.complete();
+        async.flushMicrotasks();
+        expect(talk.reads, hasLength(2), reason: 'at once');
+        async.elapse(wait * 10);
+        expect(talk.reads, hasLength(1 + maxTries));
+      });
+    });
+
+    test('is not waited for by a read asked for meanwhile', () {
+      fakeAsync((async) {
+        final talk = unreadable(async)..chat.outOfHearing();
+        async.flushMicrotasks();
+        expect(async.pendingTimers, hasLength(1));
+        talk.readable = true;
+        unawaited(talk.chat.catchUp());
+        async.flushMicrotasks();
+        expect(talk.chat.behind, isFalse);
+        expect(async.pendingTimers, isEmpty);
+        async.elapse(wait * 10);
+        expect(talk.reads, hasLength(2));
+      });
+    });
+
+    for (final (what, end) in <(String, void Function(ChatConversation))>[
+      ('disposed', (chat) => chat.dispose()),
+      ('forgotten', (chat) => chat.forget()),
+    ]) {
+      test('of a chat that is $what is not tried again', () {
+        fakeAsync((async) {
+          final talk = unreadable(async)..chat.outOfHearing();
+          async.flushMicrotasks();
+          expect(async.pendingTimers, hasLength(1));
+          end(talk.chat);
+          expect(async.pendingTimers, isEmpty);
+          async.elapse(wait * 10);
+          expect(talk.reads, hasLength(1));
+        });
+      });
+    }
+
+    test('of a chat that is disposed while it is read starts nothing', () {
+      fakeAsync((async) {
+        final page = Completer<void>();
+        final talk = unreadable(async)
+          ..comes = page.future
+          ..chat.outOfHearing();
+        async.flushMicrotasks();
+        talk.chat.dispose();
+        page.complete();
+        async.flushMicrotasks();
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+  });
+
+  group("a chat's first read", () {
+    test(
+      'whose line went goes on on the new line, and is no failure',
+      () async {
+        final talk = _Talk([_asks('build')])..isShown();
+        final page = Completer<void>();
+        talk
+          ..comes = page.future
+          ..fails = {1};
+        final loads = <ChatLoad>{};
+        talk.chat.addListener(() => loads.add(talk.chat.load));
+        unawaited(talk.chat.open());
+        await _settle();
+        talk.chat.outOfHearing();
+        talk.comes = null;
+        page.complete();
+        await _settle();
+        expect(talk.reads, [null, null]);
+        expect(loads, {ChatLoad.loading, ChatLoad.loaded});
+        expect(talk.drawn, ['build']);
+        expect(talk.chat.behind, isFalse);
+      },
+    );
+
+    test(
+      'whose line went and that lands all the same is read once more',
+      () async {
+        final talk = _Talk([_asks('build')])..isShown();
+        final page = Completer<void>();
+        talk.comes = page.future;
+        unawaited(talk.chat.open());
+        await _settle();
+        talk.chat.outOfHearing();
+        talk.misses([_says('Built.')]);
+        talk.comes = null;
+        page.complete();
+        await _settle();
+        expect(talk.reads, [null, null]);
+        expect(talk.drawn, ['build', 'Built.']);
+      },
+    );
+
+    test(
+      'is owed until its new line is there, however long that takes',
+      () async {
+        final talk = _Talk([_asks('build')])..readable = false;
+        final opening = talk.chat.open();
+        talk.chat.outOfHearing();
+        await opening;
+        expect(talk.chat.load, ChatLoad.loading);
+        expect(talk.chat.owesRead, isTrue);
+        talk.readable = true;
+        expect(await talk.chat.catchUp(), isTrue);
+        expect(talk.chat.load, ChatLoad.loaded);
+        expect(talk.chat.owesRead, isFalse);
+      },
+    );
+
+    test('has failed once its tries are used up, and a new line reads it '
+        'again', () {
+      fakeAsync((async) {
+        final talk = _Talk([_asks('build')])
+          ..isShown()
+          ..readable = false;
+        unawaited(talk.chat.open());
+        talk.chat.outOfHearing();
+        async.flushMicrotasks();
+        for (var i = 1; i < ChatConversation.maxTries; i++) {
+          expect(talk.chat.load, ChatLoad.loading);
+          async.elapse(ChatConversation.tryAgainAfter);
+        }
+        expect(talk.reads, hasLength(1 + ChatConversation.maxTries));
+        expect(talk.chat.load, ChatLoad.failed);
+        expect(talk.chat.owesRead, isFalse);
+        expect(async.pendingTimers, isEmpty);
+
+        talk
+          ..readable = true
+          ..chat.outOfHearing();
+        async.flushMicrotasks();
+        expect(talk.chat.load, ChatLoad.loaded);
+      });
+    });
+
+    test('that fails on a line that stood has failed at once, and is owed '
+        'nothing', () async {
+      final talk = _Talk([_asks('build')])
+        ..isShown()
+        ..readable = false;
+      await talk.chat.open();
+      expect(talk.chat.load, ChatLoad.failed);
+      expect(talk.chat.owesRead, isFalse);
+      await talk.chat.catchUp();
+      expect(talk.reads, [null]);
+    });
+
+    test(
+      'is not asked for twice while the messages that wait are looked for',
+      () async {
+        final look = Completer<void>();
+        var reads = 0;
+        final chat = ChatConversation(
+          read: (_) async {
+            if (++reads == 1) throw StateError('TIMEOUT');
+            return (
+              events: [_asks('build')],
+              hasMore: false,
+              oldestCursor: null,
+            );
+          },
+          lookFirst: ({required anew}) => reads == 0 ? null : look.future,
+        );
+        chat.addListener(() {
+          if (chat.owesRead) unawaited(chat.catchUp());
+        });
+        final opening = chat.open();
+        chat.outOfHearing();
+        await opening;
+        await _settle();
+        expect(reads, 1);
+        look.complete();
+        await _settle();
+        expect(reads, 2);
+        expect(chat.load, ChatLoad.loaded);
+      },
+    );
   });
 }
