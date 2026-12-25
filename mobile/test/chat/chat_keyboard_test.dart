@@ -964,7 +964,7 @@ void main() {
       await readable('a');
       await readable('studio:web');
       await readable('main');
-      await readable('b asking');
+      await readable('b needs you');
       machine
         ..nodeOnline = false
         ..connectionStatus = ConnectionStatus.disconnected;

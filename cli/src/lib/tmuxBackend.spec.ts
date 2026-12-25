@@ -234,7 +234,7 @@ esac
       // daemon's tag: another daemon on this tmux server must never see the pane untagged.
       // All three on the pane itself, where tmux has pane options: they go with it wherever the person
       // moves it, and never touch the rest of a window of theirs.
-      'new-session -d -P -F #{pane_id} -c /tmp/work -s harness-test ; set-option -p remain-on-exit on ; set-option destroy-unattached off ; set-option -p window-style bg=#181818,fg=#f5f5f5 ; set-option -p @harness_daemon daemon-a',
+      'new-session -d -P -F #{pane_id} #{pid}:#{start_time} -c /tmp/work -s harness-test ; set-option -p remain-on-exit on ; set-option destroy-unattached off ; set-option -p window-style bg=#181818,fg=#f5f5f5 ; set-option -p @harness_daemon daemon-a',
       'set-option -t %42 mouse on',
       'kill-pane -t %42',
     ])
@@ -404,7 +404,7 @@ esac
     const styleCalls = () => readFileSync(calls, 'utf8').trim().split('\n').filter((line) => line.includes('window-style'))
     await settled()
     const [created, ...restyled] = styleCalls()
-    expect(created).toBe('new-session -d -P -F #{pane_id} -c /tmp/work -s harness-codex-1 ; set-option -p remain-on-exit on ; set-option destroy-unattached off ; set-option -p window-style bg=#171b29,fg=#f5f5f5 ; set-option -p @harness_daemon daemon-a')
+    expect(created).toBe('new-session -d -P -F #{pane_id} #{pid}:#{start_time} -c /tmp/work -s harness-codex-1 ; set-option -p remain-on-exit on ; set-option destroy-unattached off ; set-option -p window-style bg=#171b29,fg=#f5f5f5 ; set-option -p @harness_daemon daemon-a')
     // Sorted: the restyles run beside each other, and which writes its line first is the machine's choice.
     expect(restyled.sort()).toEqual([
       // The pane this daemon did not create is styled on the first scan; %7 already was. Each pane on
@@ -613,7 +613,7 @@ printf '%s\\n' "$*" >> "$TMUX_BACKEND_CALLS"
     // Order is load-bearing: everything after the first non-flag argument is the session's
     // shell-command, so an `-e` placed after `command` would be handed to the engine instead of tmux.
     expect(tmux.stdin()).toBe(tmuxScript([
-      'new-session', '-d', '-P', '-F', '#{pane_id}', '-c', '/tmp/work', '-s', 'harness-test',
+      'new-session', '-d', '-P', '-F', '#{pane_id} #{pid}:#{start_time}', '-c', '/tmp/work', '-s', 'harness-test',
       '-e', 'ANTHROPIC_BASE_URL=https://relay.example/relay', '-e', 'ANTHROPIC_AUTH_TOKEN=gridkey-abc123',
       '/bin/zsh', '-lic', 'exec "$@"', 'harness-engine', 'claude',
       // Each option names the new session: from `source-file`, an untargeted one went to another session's pane.
@@ -643,7 +643,7 @@ printf '%s\\n' "$*" >> "$TMUX_BACKEND_CALLS"
   it('keeps a create with no variables on the command line it always had', async () => {
     const tmux = scriptTmux()
     await new TmuxBackend(undefined, () => 'daemon-a').create({ label: 'harness-test', command: ['claude'] })
-    expect(tmux.calls()[0]).toBe('new-session -d -P -F #{pane_id} -s harness-test claude ; set-option -p remain-on-exit on'
+    expect(tmux.calls()[0]).toBe('new-session -d -P -F #{pane_id} #{pid}:#{start_time} -s harness-test claude ; set-option -p remain-on-exit on'
       + ' ; set-option destroy-unattached off ; set-option -p window-style bg=#181818,fg=#f5f5f5 ; set-option -p @harness_daemon daemon-a')
     expect(tmux.stdin()).toBe('')
   })
@@ -756,7 +756,7 @@ describe('TmuxBackend on a tmux before 3.0', () => {
     const created = await new TmuxBackend(undefined, () => 'daemon-a').create({ cwd: '/tmp/work', label: 'harness-test', command })
     expect(created).toEqual({ state: 'succeeded', dispatch: 'executed', runtime: { backend: 'tmux', paneId: '%42' } })
     expect(calls()[0]).toBe(
-      'new-session -d -P -F #{pane_id} -c /tmp/work -s harness-test'
+      'new-session -d -P -F #{pane_id} #{pid}:#{start_time} -c /tmp/work -s harness-test'
       // The start command goes with the pane wherever the person moves it, where a window option stays.
       + ' /usr/bin/env HARNESS_DAEMON=daemon-a /bin/zsh -lic exec "$@" harness-engine claude'
       + ' ; set-option -w remain-on-exit on ; set-option destroy-unattached off'
@@ -769,7 +769,7 @@ describe('TmuxBackend on a tmux before 3.0', () => {
   it('starts tmux\'s default shell as it is: env with nothing to run would print and exit', async () => {
     const calls = recordingTmux()
     await new TmuxBackend(undefined, () => 'daemon-a').create({ label: 'harness-test' })
-    expect(calls()[0]).toMatch(/^new-session -d -P -F #\{pane_id\} -s harness-test ; set-option -w remain-on-exit on/)
+    expect(calls()[0]).toMatch(/^new-session -d -P -F #\{pane_id\} #\{pid\}:#\{start_time\} -s harness-test ; set-option -w remain-on-exit on/)
   })
 
   it('respawns with the tag kept in the new start command and the exit mark on the window', async () => {
@@ -1257,10 +1257,15 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a real tmux server that ends', ()
     const first = await backend.create({ label: 'harness-gone-first', command: ['/bin/sleep', '300'] })
     if (first.state !== 'succeeded') throw new Error(first.reason)
     const live = await backend.inventory()
-    expect(live).toMatchObject({ state: 'available', roots: [{ runtime: first.runtime }], server: expect.stringMatching(/^\d+$/) })
+    // The pane is made knowing the server it is on, the one the inventory then names.
+    expect(first.server).toBe(live.state === 'available' && live.server)
+    expect(live).toMatchObject({ state: 'available', roots: [{ runtime: first.runtime }], server: expect.stringMatching(/^\d+:\d{10}$/) })
     expect(live).not.toHaveProperty('serverGone')
+    // Asked on its own, it says the same as in a listing.
+    expect(await backend.server()).toBe(live.state === 'available' && live.server)
 
     await killServer(tmux.run)
+    expect(await backend.server()).toBeNull()
     expect(await backend.inventory()).toEqual({ state: 'available', roots: [], serverGone: true })
 
     // The next agent starts a new server.
@@ -1270,8 +1275,9 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a real tmux server that ends', ()
     expect(back).toMatchObject({ state: 'available', roots: [{ runtime: next.runtime }] })
     expect(back.state === 'available' && back.roots).toHaveLength(1)
     expect(back).not.toHaveProperty('serverGone')
-    // Another server answers, which is how a server replaced between two scans is told (#5407).
-    expect(back).toMatchObject({ server: expect.stringMatching(/^\d+$/) })
+    // Another server answers, which is how a server replaced between two scans is told (#5407): the pane's id is the same.
+    expect(next.runtime).toEqual(first.runtime)
+    expect(back).toMatchObject({ server: expect.stringMatching(/^\d+:\d{10}$/) })
     expect(back.state === 'available' && back.server).not.toBe(live.state === 'available' && live.server)
   })
 })

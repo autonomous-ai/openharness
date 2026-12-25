@@ -609,9 +609,20 @@ export class CableFleet {
   /** The Needs you rows changed: each dial that holds them is told, by what it was told before. */
   syncNeeds() { return this.send('syncNeeds') }
   agentSeen(...args: Parameters<Surface['agentSeen']>) { return this.send('agentSeen', ...args) }
-  question(...args: Parameters<Surface['question']>) { return this.send('question', ...args) }
-  hold(...args: Parameters<Surface['hold']>) { return this.send('hold', ...args) }
-  questionClose(...args: Parameters<Surface['questionClose']>) { return this.send('questionClose', ...args) }
+  // dial-rang.json is told here, with no dial plugged in too: a request closed while none was keeps nothing silent after
+  // a restart, and one the core asks again keeps its entry (#6157).
+  question(...args: Parameters<Surface['question']>) {
+    this.host.rang?.open(args[1])
+    return this.send('question', ...args)
+  }
+  hold(...args: Parameters<Surface['hold']>) {
+    this.host.rang?.open(args[1])
+    return this.send('hold', ...args)
+  }
+  questionClose(...args: Parameters<Surface['questionClose']>) {
+    this.host.rang?.closed(args[1])
+    return this.send('questionClose', ...args)
+  }
   turnStarted(...args: Parameters<Surface['turnStarted']>) { return this.send('turnStarted', ...args) }
   turnStep(...args: Parameters<Surface['turnStep']>) { return this.send('turnStep', ...args) }
   turnReply(...args: Parameters<Surface['turnReply']>) { return this.send('turnReply', ...args) }

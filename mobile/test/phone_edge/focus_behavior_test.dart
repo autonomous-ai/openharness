@@ -323,22 +323,22 @@ void main() {
             edgeAgent('c', name: 'docs'),
           ],
         );
-        expect(find.textContaining('asking'), findsNothing);
+        expect(find.textContaining('needs you'), findsNothing);
 
         await focus.question('b');
         await frames(tester);
-        expect(find.text('api-fix asking'), findsOneWidget);
+        expect(find.text('api-fix needs you'), findsOneWidget);
 
         // Two asking are counted, not named.
         await focus.question('c');
         await frames(tester);
-        expect(find.text('2 asking'), findsOneWidget);
+        expect(find.text('2 need you'), findsOneWidget);
 
         // Answered elsewhere: the word goes.
         await focus.answered('b');
         await focus.answered('c');
         await frames(tester);
-        expect(find.textContaining('asking'), findsNothing);
+        expect(find.textContaining('need'), findsNothing);
         await focus.close();
       },
     );
@@ -353,7 +353,7 @@ void main() {
       );
       await focus.question('b');
       await frames(tester);
-      await tester.tap(find.text('api-fix asking'));
+      await tester.tap(find.text('api-fix needs you'));
       await frames(tester);
       expect(find.byType(TerminalSearchOverlay), findsOneWidget);
       await focus.close();

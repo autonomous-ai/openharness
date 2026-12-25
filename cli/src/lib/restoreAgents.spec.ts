@@ -233,6 +233,7 @@ function harness(rows: RegisteredSession[], opts: { livePanes?: string[]; aliveP
         try { return await apply() } finally { h.transactionDepth-- }
       },
       clearProcessIdentity: (id) => { note(`clearIdentity:${id}`); const r = h.rows.get(id); if (r) r.processIdentity = null; return !!r },
+      setActive: (id, active) => { const r = h.rows.get(id); if (r) r.active = active; return !!r },
       updateRuntimes: (id, runtimes: readonly TerminalRuntimeRef[], key) => {
         note(`updateRuntimes:${id}:${(runtimes[0] as TmuxRuntimeRef).paneId}`)
         const r = h.rows.get(id); if (!r) return false
@@ -349,7 +350,7 @@ describe('restore ownership across asynchronous work', () => {
     h.deps.probeProcess = () => probe.promise
     await restoreAgents(h.deps)
     const swap = createPaneSwap({ restartJobs, byAgent: h.deps.registry.byAgent,
-      prepareSessionResume: async () => {}, keepAbandonedConversation: () => {}, stopNative: async () => {}, askRunning: async () => null })
+      prepareSessionResume: async () => {}, keepAbandonedConversation: () => {}, stopNative: async () => {}, askRunning: async () => null, serverOf: async () => true })
     expect(swap.restartJobs).toBe(restartJobs)
     probe.resolve(identity(8))
     await settled(h, 1, 1)

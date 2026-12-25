@@ -216,6 +216,19 @@ describe('the ends of turns', () => {
     expect([worked, ended, rested]).toEqual([['a'], ['b'], ['b']])
   })
 
+  it('a prompt is told to who asks for it, and to nobody else', async () => {
+    const prompted: string[] = []
+    turns.follow(['a'])
+    await settled()
+    expect(() => lines[0].tell('a', 'user_message')).not.toThrow()
+    turns = createTurnWatch({ ...heard, works: (agentId) => { worked.push(agentId) }, prompted: (agentId) => { prompted.push(agentId) } })
+    turns.follow(['a', 'b'])
+    await settled()
+    lines[1].tell('b', 'user_message')
+    lines[1].tell('a', 'agent_activity', { state: 'working' })
+    expect([prompted, worked, ended, rested]).toEqual([['b'], ['a'], [], []])
+  })
+
   it('asks the daemon for turns only when it is told to, and as any watch when not', async () => {
     turns.follow(['a'])
     await settled()

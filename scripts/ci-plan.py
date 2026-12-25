@@ -720,6 +720,8 @@ PR_READS = {
                 # personal_variables_drift_test.dart holds the test home's lists to the CLI's path variables (#5923).
                 "cli/src/config/localPath.ts",
                 "cli/src/lib/__fixtures__/github-repository-vectors.json",
+                # state_words_test.dart holds an agent's state words to the one list the phone reads too (#6169).
+                "cli/src/lib/__fixtures__/state-words.json",
                 # The Desktop's dialog tests read the kinds and lines the daemon sends (#5479, #5694).
                 "cli/src/lib/dialogLines.ts", "cli/src/lib/e2ee/applicationFrames.ts",
                 "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineInstall.ts", "cli/src/lib/engineLaunch.ts",

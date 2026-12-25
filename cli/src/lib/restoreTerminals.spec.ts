@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { lookupPaneEngineProcess, resolvePaneEngineProcess } from './paneEngineProcess.js'
 import type { RegisteredSession } from './registry.js'
+import { paneServers } from './paneServers.js'
 import { restoreTerminals } from './restoreTerminals.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import type { TerminalRuntimeRef } from './terminalTypes.js'
@@ -64,6 +65,15 @@ describe('a row whose pane was on a host that takes no new panes', () => {
 const entry = (runtimes: TerminalRuntimeRef[]) => ({ agentId: 'a1', engine: 'claude', runtimes }) as unknown as RegisteredSession
 
 describe('restore, on each pane\'s own backend', () => {
+  it('remembers the tmux server a rebuilt pane was made on, for the row it was rebuilt for', async () => {
+    const { terminals, tmuxBackend } = setup()
+    const runtime: TerminalRuntimeRef = { backend: 'tmux', paneId: '%9' }
+    tmuxBackend.create.mockResolvedValue({ state: 'succeeded', dispatch: 'executed', runtime, server: '10:1' } as never)
+    expect(await terminals.createPane(entry([tmux]), { argv: ['claude'] }, { current: () => true })).toEqual({ ok: true, runtime })
+    expect([paneServers.of('a1', runtime), paneServers.of('a1', tmux)]).toEqual(['10:1', undefined])
+    paneServers.keep([])
+  })
+
   it('restores only on a backend with the restart primitives', () => {
     const { terminals, backendFor, ptyBackend } = setup()
     expect(terminals.restorable(pty)).toBe(true)

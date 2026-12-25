@@ -1,0 +1,70 @@
+
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;248mv2.1.358[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus 5.6 · API Usage Billing[39m
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m/tmp/rec/c-ls/project[39m
+
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:Bash {"command":"ls /tmp/a-rather-lon[39m
+  [38;5;231mg-folder-name/with-another-long-one-insi[39m
+  [38;5;231mde-it/and-a-third-to-reach/one-hundred-l[39m
+  [38;5;231metters","description":"List a folder"}[39m
+
+[38;5;248m[49m●[39m Listing a folder
+[38;5;248m  ⎿  $ ls /tmp/a-rather-long-folder-name/wi
+[39m     [38;5;248mth-another-long-one-inside-it/and-a-th
+[39m     [38;5;248mird-to-reach/one-hundred-letters[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[38;5;153m───────────────────────────────────────────
+[39m [1m[38;5;153mBash command[0m
+ [38;5;248mList a folder[39m
+
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m [2m│[0m ls /tmp/a-rather-long-folder-name/with-
+ [2m│[0m another-long-one-inside-it/and-a-third-
+ [2m│[0m to-reach/one-hundred-letters
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+[39m Do you want to proceed?
+ [38;5;153m❯[39m [38;5;248m1. [38;5;153mYes[39m
+   [38;5;248m2. [39mYes, allow reading from
+      [1m/tmp/a-rather-long-folder-name/with-[0m
+      [1manother-long-one-inside-it/and-a-thi[0m
+      [1mrd-to-reach/one-hundred-letters[0m from
+      this project
+   [38;5;248m3. [39mYes, and switch to auto mode[38;5;248m · auto [39m
+      [38;5;248mmode handles these prompts for you[39m
+   [38;5;248m4. [39mNo
+
+ [38;5;248mtab to amend · esc to cancel[39m

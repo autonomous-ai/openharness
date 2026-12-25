@@ -836,7 +836,7 @@ class _TerminalPageState extends State<TerminalPage>
       unawaited(
         SemanticsService.sendAnnouncement(
           View.of(context),
-          'Asking: $told',
+          'Needs you: $told',
           Directionality.of(context),
         ),
       );
@@ -1020,7 +1020,7 @@ class _TerminalPageState extends State<TerminalPage>
       lineProved: notifier.lineProved(widget.machineId),
       imagePaste: machine?.terminalImagePasteAvailable ?? false,
       machineName: machine?.machine.displayName,
-      // ⚠️ The title's `api-fix asking` is drawn from here too. Left out, a harness elsewhere
+      // ⚠️ The title's `api-fix needs you` is drawn from here too. Left out, a harness elsewhere
       // that stopped to ask moved no fact this page compared, so the word never appeared — the
       // one signal the title carries about the rest of the fleet, missing until something
       // unrelated happened to rebuild the page.
@@ -1271,8 +1271,8 @@ class _TerminalPageState extends State<TerminalPage>
     super.dispose();
   }
 
-  /// Harnesses other than this one that are asking something — the title's `api-fix asking`,
-  /// or `2 asking` when there are several. Null when none are.
+  /// Harnesses other than this one that are asking something — the title's `api-fix needs you`,
+  /// or `2 need you` when there are several. Null when none are.
   String? _askingElsewhere() {
     final asking = [
       for (final entry in visibleAgents(agentIndex(widget.notifier)))
@@ -1282,8 +1282,8 @@ class _TerminalPageState extends State<TerminalPage>
           entry,
     ];
     if (asking.isEmpty) return null;
-    if (asking.length > 1) return '${asking.length} asking';
-    return '${_windowName(asking.single.agent.displayName)} asking';
+    if (asking.length > 1) return '${asking.length} need you';
+    return '${_windowName(asking.single.agent.displayName)} needs you';
   }
 
   /// In the sample, the one thing to try next — `refactor-db needs you →` — following what has
@@ -1300,10 +1300,7 @@ class _TerminalPageState extends State<TerminalPage>
         2,
         'say “yes”, or tap an answer',
       ),
-      _ when _askingElsewhere() != null => (
-        1,
-        '${_askingElsewhere()!.replaceFirst(' asking', '')} needs you →',
-      ),
+      _ when _askingElsewhere() != null => (1, '${_askingElsewhere()} →'),
       _ => (3, '← start one of your own'),
     };
     if (step == 4) _scheduleEndCard(sample);

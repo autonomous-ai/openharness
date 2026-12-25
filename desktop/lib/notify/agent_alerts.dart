@@ -34,9 +34,9 @@ class AgentAlert {
 
   /// What the banner says under the agent's name.
   String get sentence => switch (kind) {
-    AlertKind.done => 'Finished',
+    AlertKind.done => 'Done',
     AlertKind.failed => 'Failed',
-    AlertKind.needsYou => 'Waiting on you',
+    AlertKind.needsYou => 'Needs you',
   };
 }
 

@@ -82,7 +82,7 @@ function answering(engine: Engine, panes: string[], held?: (sessionId: string, v
   const controller = new AskQuestionController({
     getSession: () => current, capture: async () => panes[pane] ?? '', sendKey, sendText, wait: async () => {},
     readQuestion: (_session, capture) => screenFor(engine).inspect(capture).question,
-    questionControlFor: () => ({ apply }), heldRequestId: held,
+    questionControlFor: () => ({ apply }), heldRequestId: held, asking: () => '1|a',
   })
   return { controller, apply, sendKey, sendText, current }
 }
@@ -271,10 +271,11 @@ describe('two tabbed questions that mask to the same words', () => {
 
   it('are both answerable from a device, each in its own place', async () => {
     vi.useFakeTimers()
-    const { controller, apply, sendText, current } = answering('claude', [tabbed(1, KEY), tabbed(2, OTHER_KEY)])
+    const { controller, apply, sendText, current } = answering('claude', [tabbed(1, KEY), tabbed(2, OTHER_KEY), fixture('question-review')],
+      (sessionId, view) => watcher.heldRequestId(sessionId, view))
     const announced: Array<{ requestId: string; shaped: ShapedQuestion }> = []
     let pane = () => tabbed(1, KEY)
-    const watcher = new QuestionWatcher({ getSession: () => current, capture: async () => pane(), hasDevice: () => true,
+    const watcher = new QuestionWatcher({ getSession: () => current, capture: async () => pane(), hasDevice: () => true, asking: () => '1|a',
       readPane: (_session, capture) => screenFor('claude').inspect(capture),
       onQuestion: (_session, requestId, shaped) => { announced.push({ requestId, shaped: shaped[0] }) } })
     watcher.start(current.sessionId)
@@ -287,14 +288,15 @@ describe('two tabbed questions that mask to the same words', () => {
     // The dialog moved on to the second tab: a question of its own, announced under an id of its own.
     pane = () => tabbed(2, OTHER_KEY)
     await vi.advanceTimersByTimeAsync(1_500)
-    watcher.stopAll()
     expect(announced.map(({ shaped }) => shaped.q)).toEqual(['(1) Use [secret] for this step?', '(2) Use [secret] for this step?'])
     expect(announced[1].requestId).not.toBe(announced[0].requestId)
     expect(await controller.answer({ agentId: 'agent', requestId: announced[1].requestId,
       answers: { [announced[1].shaped.key]: 'Green' } })).toEqual({ ok: true })
-    expect(apply).toHaveBeenCalledTimes(2)
-    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '2', label: 'Green' }) }))
+    expect(apply).toHaveBeenCalledTimes(3)
+    expect(apply).toHaveBeenNthCalledWith(2, expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '2', label: 'Green' }) }))
+    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'review' }))
     expect(sendText).not.toHaveBeenCalled()
+    watcher.stopAll()
   })
 })
 
@@ -326,7 +328,7 @@ describe('two Codex questions that mask to the same words', () => {
     const { controller, apply, sendText, current } = answering('codex', [first, second], (s, v) => watcher?.heldRequestId(s, v))
     const announced: Array<{ requestId: string; shaped: ShapedQuestion }> = []
     let pane = first
-    watcher = new QuestionWatcher({ getSession: () => current, capture: async () => pane, hasDevice: () => true,
+    watcher = new QuestionWatcher({ getSession: () => current, capture: async () => pane, hasDevice: () => true, asking: () => '1|a',
       readPane: (_session, capture) => screenFor('codex').inspect(capture),
       onQuestion: (_session, requestId, shaped) => { announced.push({ requestId, shaped: shaped[0] }) } })
     watcher.start(current.sessionId)

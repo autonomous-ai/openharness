@@ -39,7 +39,7 @@ export async function bypassPermissionFor(
 export type RestartOutcome =
   | { ok: true; processIdentity: ProcessIdentity; resumed: boolean }
   /** [held]: its pane is its own launch's held shell (`heldShell`). */
-  | { ok: false; detail: string; error?: 'ENGINE_LAUNCH_REFUSED'; held?: true }
+  | { ok: false; detail: string; error?: 'ENGINE_LAUNCH_REFUSED' | 'AGENT_CHANGED'; held?: true }
 
 export type RestartAgentReply =
   | { ok: true; session: RegisteredSession; resumed: boolean }
@@ -107,12 +107,17 @@ export interface RestartAgentDeps {
   /** Validate + SIGTERM/SIGKILL the saved process. Same contract as `terminateDeletedAgent`. */
   terminate: (checkAfterMs?: number) => Promise<TerminateOutcome>
   /** `tmux respawn-pane -k` (or the pty host's `respawn`, the same in place) with a fully-built argv. */
-  respawn: (argv: string[]) => Promise<{ ok: boolean; reason?: string }>
+  respawn: (argv: string[]) => Promise<{ ok: boolean; reason?: string; /** Refused before it reached the pane. */ untouched?: boolean }>
   /** Why `respawn` would be refused here (a tmux too old for what the relaunch needs), asked before
    *  anything is stopped; null when it would try. Left out, never refused. */
   respawnRefusal?: () => Promise<string | null>
+  /** The terminal server the pane is on now (`TerminalAgentReconciler.serverOf`), null when the pane may be someone else's. */
+  server?: () => Promise<string | true | null>
   /** Poll the pane for a recognizable engine process, up to an internal budget. Null on timeout. */
   waitForProcess: () => Promise<ProcessIdentity | null>
+  /** Whether the pane says the engine started in it ended (`engineEnded`): the fresh fallback is started only then, as an
+   *  engine still coming up is writing in the conversation. */
+  engineEnded: () => Promise<boolean>
   /** Whether the pane is the native guard's held shell under this swap's own launch token. Left out: never asked. */
   heldShell?: () => Promise<boolean | 'unknown'>
   /** Prepare persisted history only once the old writer is confirmed stopped. A failure must
@@ -137,7 +142,8 @@ export interface RestartAgentDeps {
    *  cmd.exe would read, lib/windows/launch.ts), asked before anything is stopped; null when it is not. */
   launchRefusal?: (opts: RelaunchArgvOptions) => string | null
   log: (message: string) => void
-  /** Keeps the conversation the fresh fallback left as a stopped harness (keepAbandonedConversation.ts). */
+  /** Keeps the conversation the fresh fallback left as a stopped harness (keepAbandonedConversation.ts). Told also of one
+   *  whose engine was not seen, unless that ended too: it can come up later, in its new conversation. */
   keepAbandoned?: () => void
 }
 
@@ -145,6 +151,12 @@ export interface RestartAgentDeps {
  *  the engine in another one: hostMove/moveAgent.ts). `not-ours` and `failed` are NOT here on purpose: never
  *  respawn over a target the kill sequence could not confirm. */
 export const KILL_CONFIRMED: ReadonlySet<TerminateOutcome> = new Set(['gone', 'terminated', 'killed'])
+
+/** Whether [state], a pane's, says the engine started in it ended: a pane that could not be asked says nothing. */
+export function engineEnded(state: { dead: boolean; engineExit?: number | null } | 'gone' | 'unknown'): boolean {
+  if (state === 'unknown') return false
+  return state === 'gone' || state.dead || state.engineExit != null
+}
 
 /**
  * [session.continueInFork]: the conversation goes on in a fork of it (`codex fork <id>`) instead of being resumed — the
@@ -181,6 +193,8 @@ export async function restartAgent(
     return { ok: false, detail: `could not stop the running ${session.engine} session: ${error instanceof Error ? error.message : error}` }
   }
   if (!current()) return changed
+  // Nothing was started, so it is said as it is, not as a restart that may still come.
+  if (outcome === 'not-ours') return { ok: false, error: 'AGENT_CHANGED', detail: 'The harness changed or stopped during restart.' }
   if (!KILL_CONFIRMED.has(outcome)) {
     return { ok: false, detail: `could not confirm the running ${session.engine} process was stopped (${outcome})` }
   }
@@ -231,24 +245,25 @@ export async function restartAgent(
   let resumed = !!resumeSessionId
   let identity = await spawnAndWait(resumed)
   // An engine that starts writes to its own settings: asked for the evidence, a restart that had worked answered "changed",
-  // and discovery opened the engine as another agent (#6146). With none seen it is asked: a second launch needs it fresh.
-  const ours = () => identity ? owned() : current()
-  if (!ours()) return changed
-  if (!identity && resumed && !session.resumeOnly) {
+  // and discovery opened the engine as another agent (#6146).
+  if (!owned()) return changed
+  // Only over an engine that ended: one that refused its resume. One still coming up in a long conversation is waited
+  // for by its row. And a second launch, so its evidence is asked again: stale, nothing more is started either.
+  if (!identity && resumed && !session.resumeOnly && current() && await deps.engineEnded() && current()) {
     // Safe degradation: a working agent with a FRESH session under the same agentId/pane beats a dead
     // pane. Retry once with no resume attempt before giving up entirely.
     deps.log(`[restart] ${session.engine} did not come back up resuming its session — retrying fresh`)
     resumed = false
     identity = await spawnAndWait(false)
+    // The agent works on in a new conversation; the one it was in, which the engine could not reopen, is kept as a
+    // stopped harness to read and to resume once it can (round 24). A /clear keeps nothing.
+    if (identity ? identity !== 'held' : !await deps.engineEnded()) deps.keepAbandoned?.()
   }
   const failed = `${session.engine} did not come back up after restart`
-  if (!ours()) return changed
+  if (!owned()) return changed
   // Only the owner was asked: the guard holds a launch whose evidence went stale after its respawn (the executable replaced
   // as the shell started), and asked `isCurrent`, the hold was never marked (e2e/heldLaunchRecovery.e2e.ts, 2026-11-25).
   if (identity === 'held') return { ok: false, held: true, detail: failed }
   if (!identity) return { ok: false, detail: failed }
-  // The agent works on in a new conversation; the one it was in, which the engine could not reopen, is
-  // kept as a stopped harness to read and to resume once it can (round 24). A /clear keeps nothing.
-  if (resumeSessionId && !resumed) deps.keepAbandoned?.()
   return { ok: true, processIdentity: identity, resumed }
 }

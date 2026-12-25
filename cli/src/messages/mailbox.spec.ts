@@ -12,7 +12,7 @@ import { readInlineScreen } from '../testing/inlineScreen.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { PaneInbox } from './inbox.js'
 import { ATTEMPT_MS, deliveryKey, FINISHED_KEEP_MS, HOLD_LOG_MS, HOOKLESS_MS, Mailbox, MAX_BACKOFF_MS, PARK_MS, PARKED_MAX_MS, PUMP_MS, TURN_FRESH_MS, type MailboxAgent, type MailboxDeps } from './mailbox.js'
-import { deliveryLine, LIMITS, NOTICE_TEXT, paneNotice, type DeliveryStatus, type Message, type Why } from './model.js'
+import { deliveryLine, LIMITS, NOTICE_TEXT, paneNotice, typedHash, type DeliveryStatus, type Message, type Why } from './model.js'
 import { REPLIED_TAB } from './replyLocal.js'
 import { MessageStore, type LocalDelivery } from './store.js'
 import { LEFT_UNREADABLE } from '../lib/sessionInput.js'
@@ -108,6 +108,22 @@ describe('Agent Messages\' mailbox', () => {
     t.event('team:other', 'started')
     t.event(id, 'rejected', 'team_waiting_idle')
     expect(delivery.state).toBe('delivered')
+  })
+
+  // #6168: what was typed is the computer's word that a row in the agent's chat is the message: its hash is kept on the
+  // message's entry for that agent, here only, never on a status, which goes back to its sender.
+  it('keeps the hash of what it typed on the entry, for that agent, and none for what the hook took', () => {
+    const t = setup()
+    const typed = t.accept()
+    t.event(typed.attempt!.id, 'started')
+    expect(t.store.entry('m0000001')!.typed).toEqual({ api: typedHash('[m0000001] review 3f2a9c1') })
+    expect(t.statuses.at(-1)).not.toHaveProperty('typed')
+    const hooked = t.accept({ ...message(), id: 'm0000002' })
+    t.event(hooked.attempt!.id, 'rejected', 'team_waiting_idle')
+    t.claim('%3', hooked.key)
+    t.mailbox.pump()
+    expect(hooked).toMatchObject({ state: 'delivered', via: 'hook' })
+    expect(t.store.entry('m0000002')!.typed).toBeUndefined()
   })
 
   it('gives a message back to the hook while the agent works, and the hook delivers it at its next tool call', () => {

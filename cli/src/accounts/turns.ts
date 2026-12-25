@@ -11,13 +11,15 @@ import { openInTime } from './coreDoor.js'
 /** How often a line that was cut or didn't open is tried again by itself: 1 s later, then twice as long each time. */
 const TRIES_MAX = 6
 
-export function createTurnWatch({ name = 'accounts', turnsOnly, works, open, ended, rests, caughtUp, asked, log }: {
+export function createTurnWatch({ name = 'accounts', turnsOnly, works, prompted, open, ended, rests, caughtUp, asked, log }: {
   /** Whose line it is, in the log. */
   name?: string
   /** No question of theirs is looked for on this line's account (agentClient/daemon.ts `watch`). */
   turnsOnly?: true
   /** It started to work. */
   works?(agentId: string): void
+  /** It was given a prompt, which may have joined its open turn: told only on a line with `turnsOnly`, never its words. */
+  prompted?(agentId: string): void
   open(): Promise<Daemon>
   ended(agentId: string): void
   /** A question of its opened: its words are not told here, only that it asks. */
@@ -62,6 +64,7 @@ export function createTurnWatch({ name = 'accounts', turnsOnly, works, open, end
     const follows = await mine.watch?.(ids, (agentId, { type, payload }) => {
       if (type === 'turn_ended') ended(agentId)
       else if (type === 'agent_activity' && payload.state === 'working') works?.(agentId)
+      else if (type === 'user_message') prompted?.(agentId)
       else if (type === 'commander_question') asked?.(agentId)
       else if (type === 'commander_question_close' || type === 'agent_activity' && payload.state === 'idle') rests(agentId)
     }, (error) => {

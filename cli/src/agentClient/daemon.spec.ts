@@ -466,6 +466,14 @@ describe('what a watch has the daemon look for', () => {
     daemon.close()
   })
 
+  it('is told of a prompt on such a watch, by the harness\'s id alone', async () => {
+    const daemon = await open(), heard: unknown[] = []
+    await daemon.watch!(['kid'], (agentId, event) => heard.push([agentId, event]), undefined, { turnsOnly: true })
+    backend.send({ type: 'user_message', agentId: 'kid', payload: { agentId: 'kid', content: 'PRIVATE' } })
+    expect(heard).toEqual([['kid', { type: 'user_message', payload: { agentId: 'kid' } }]])
+    daemon.close()
+  })
+
   it.each([['wait', waitCommand], ['watch', watchCommand]])('is its questions too for `harness %s`', async (_, command) => {
     let clock = Date.parse('2026-12-24T12:00:00Z')
     const followed: boolean[] = [], said: string[] = []

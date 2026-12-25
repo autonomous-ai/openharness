@@ -72,7 +72,7 @@ async function restarted(engine: 'claude' | 'codex', screen: string, table: Proc
     downgradedPermission: async () => ({ bypassPermission: false, permissionMode: 'auto' }), liveBypassPermission: async () => false,
     syncProfileHome: async () => [],
     paneSwapDeps: (): RestartAgentDeps => ({ holdOpen: async () => ({ ok: true }), terminate, respawn: async () => ({ ok: true }),
-      waitForProcess: async () => NEW, buildArgv: () => [], log: () => {} }),
+      waitForProcess: async () => NEW, engineEnded: async () => false, buildArgv: () => [], log: () => {} }),
     agentReconciler: { holdRoute: () => () => {} }, inputUnderWay: () => false, checkpoints: { dropHome: async () => {} },
     attachSession: async () => {}, announceSession: () => {}, refreshGridAssignment: () => {}, startAgain: () => {}, retainExitedSession: async () => {},
   } as unknown as HomeRestartDeps)

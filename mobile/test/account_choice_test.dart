@@ -1317,14 +1317,17 @@ void main() {
       find.textContaining('Personal hit its limit', findRichText: true),
       findsOneWidget,
     );
-    expect(find.textContaining('asking', findRichText: true), findsOneWidget);
+    expect(
+      find.textContaining('needs you', findRichText: true),
+      findsOneWidget,
+    );
     await page.app.questionClosed('menu');
     await page.frame(null);
     expect(
       find.textContaining('hit its limit', findRichText: true),
       findsNothing,
     );
-    expect(find.textContaining('asking', findRichText: true), findsNothing);
+    expect(find.textContaining('needs you', findRichText: true), findsNothing);
     await page.close();
   });
 

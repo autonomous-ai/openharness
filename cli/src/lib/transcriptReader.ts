@@ -63,11 +63,10 @@ export function lineNormalizer(engine: string, sessionId: string): LineNormalize
 }
 
 /**
- * The person's words that Claude Code writes outside its prompt records. The live view leaves them out
- * on purpose, since neither opens a turn there, but both are things a person remembers asking:
- *  - a message typed while the agent was working, delivered mid-turn as a `queued_command` attachment
- *    (sub-agent hand-backs arrive the same way and are filed under the agent by `askKind`; task
- *    notifications are not prompts and are left out);
+ * What Claude Code writes outside its prompt records and the live view leaves out, but search keeps:
+ *  - a sub-agent's hand-back, delivered mid-turn as a `queued_command` attachment and filed under the agent
+ *    by `askKind`. The person's own message comes the same way, and `lineToEvents` says that one; task
+ *    notifications are not prompts and are left out;
  *  - a `/goal`, whose text is recorded only in the bookkeeping line that turns its Stop hook on.
  */
 export function claudeSideAsk(line: string): string | null {
@@ -81,8 +80,9 @@ export function claudeSideAsk(line: string): string | null {
   if (queued) {
     const attachment = raw.attachment
     if (attachment?.type !== 'queued_command' || attachment.commandMode !== 'prompt') return null
-    // "Goal set: …", which Claude queues for itself: the goal's own line below already holds it.
-    if (attachment.origin?.kind === 'auto-continuation') return null
+    // The person's, which `lineToEvents` says; and "Goal set: …", which Claude queues for itself: the goal's own
+    // line below already holds it.
+    if (attachment.origin?.kind === 'human' || attachment.origin?.kind === 'auto-continuation') return null
     return promptText(attachment.prompt)
   }
   if (raw.type !== 'user' || raw.isMeta !== true) return null

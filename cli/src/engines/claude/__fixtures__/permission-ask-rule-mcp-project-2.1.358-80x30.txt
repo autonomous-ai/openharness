@@ -1,0 +1,29 @@
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;248mv2.1.358
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus 5.6 · API Usage Billing
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m/tmp/htmux-ebOftc/projects/real
+
+
+[48;5;236m❯ [38;5;231mDO:mcp__mini__echo {"text":"hello"}[39m                                           
+
+[38;5;248m[49m●[39m Calling mini…
+
+
+[38;5;153m────────────────────────────────────────────────────────────────────────────────
+[39m [1m[38;5;153mTool use
+[0m [1mmini — Echo Tool:[0m[38;5;248m (MCP)
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m [38;5;248mtext: [39m"hello"
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m [3mAbout the [1mmini — Echo[0;3m Tool:
+[0m [2m│[0m [3m[38;5;248mSays the words back
+
+[0m Rule [1mmcp__mini__echo[0m from shared project settings says to ask.
+ [38;5;248m/permissions to update rules
+
+[39m [2m│[0m This tool: mini — Echo
+ Do you want to proceed?
+ [38;5;153m❯[39m [38;5;248m1. [38;5;153mYes
+[39m   [38;5;248m2. [39mYes, and don't ask again for this tool in this project
+   [38;5;248m3. [39mNo
+
+ [38;5;248mtab to amend · esc to cancel

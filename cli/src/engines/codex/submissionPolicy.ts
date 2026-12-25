@@ -12,6 +12,9 @@ export const policy: SubmissionPolicy = {
   typesWhileBusy: true,
   verifyMs: 1_500,
   busyInput: { mode: 'native_input', steeringSince: [0, 106] },
+  // A No or an Esc to its approval ends the turn and puts a message typed into it back in the box, unsent: measured with
+  // 0.180.0 through Harness (__fixtures__/aborted-message-back-*). Claude Code 2.1.358 sends such a message as its next turn.
+  abortGivesBack: true,
   // The app's Stop (#6069). Ctrl-C quits a Codex that is idle, as one is when a Stop lands just as its turn ends, so Esc, the
   // key its working line names, and only while its turn goes on or it asks: on an approval Esc is "No, and tell Codex what
   // to do differently", which ends the turn and runs nothing, and on a question it ends the turn, as its footer says. A
