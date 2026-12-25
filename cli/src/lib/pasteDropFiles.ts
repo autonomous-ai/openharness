@@ -10,8 +10,8 @@
  *  - an upload with `keep: true`: what the owner's phone puts down for the message it sends next, which names each by its
  *    path (`takeKept`). Nothing is typed (#6162).
  *
- * All need the same thing: a durable-enough file and a bound on how much accumulates over time: a day, and 500 MB, the
- * oldest going first. It is kept at the daemon's start, after each file put down, and by one timer set to the end of the
+ * All need the same thing: a durable-enough file and a bound on how much accumulates over time: a day, and 500 MB, a guest's
+ * going first, then the oldest. It is kept at the daemon's start, after each file put down, and by one timer set to the end of the
  * oldest file's day: when only the next paste cleaned, the last files stayed for good (#6162).
  *
  * The sweep deletes a person's files, so it takes little: a file or a link directly in the folder, by a name the folder
@@ -35,8 +35,9 @@ const MAX_BYTES = 500 * 1024 * 1024
 /** How long until what could not be cleaned is tried again. */
 const AGAIN_MS = 60 * 60 * 1000
 /** How every name given here begins: an image's id, or the short id before a dropped file's own name, and before either the
- *  word of one kept for a message. */
-const OURS = /^(?:picture-|file-)?[0-9a-f]{8}-/
+ *  word of one kept for a message, or of one pasted into a guest's harness (a shared machine's), so that a sweep knows it. */
+const OURS = /^(?:picture-|file-|guest-)?[0-9a-f]{8}-/
+const GUESTS = 'guest-'
 /** The whole name of a picture kept for a message, and of another file, with its own name as `cleanName` left it. */
 const KEPT_PICTURE = /^picture-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.png$/
 const KEPT_FILE = /^file-[0-9a-f]{8}-(.+)$/
@@ -83,14 +84,16 @@ async function sweep(): Promise<void> {
     await closeToOthers(PASTE_DROPS_DIR, folder, 0o700)
     const drops = await listDrops()
     const now = Date.now()
+    // Past its day each goes. Then, for the room, a guest's before any of the owner's, which it would push out; the oldest first.
+    const turn = ({ path, writtenAt }: Drop) => writtenAt + RETENTION_MS <= now ? 0 : path.startsWith(DIRECTLY_IN + GUESTS) ? 1 : 2
+    drops.sort((a, b) => turn(a) - turn(b) || a.writtenAt - b.writtenAt)
     let bytes = drops.reduce((sum, drop) => sum + drop.bytes, 0)
     let left = 0
     let why = ''
     for (const drop of drops) {
       if (isHeld(drop.path)) continue
       const end = drop.writtenAt + RETENTION_MS
-      // The oldest first, so every one after it stays too.
-      if (end > now && bytes <= MAX_BYTES) { next = Math.min(next, end - now); break }
+      if (end > now && bytes <= MAX_BYTES) { next = Math.min(next, end - now); continue }
       try {
         if (await take(drop)) bytes -= drop.bytes
         else next = AGAIN_MS
@@ -111,7 +114,7 @@ async function sweep(): Promise<void> {
   timer.unref()
 }
 
-/** The files and links given a name here, oldest first. One look at a time: a full folder leaves the other threads of
+/** The files and links given a name here. One look at a time: a full folder leaves the other threads of
  *  Node's small pool to the terminals. */
 async function listDrops(): Promise<Drop[]> {
   const drops: Drop[] = []
@@ -124,7 +127,7 @@ async function listDrops(): Promise<Drop[]> {
     if (info.isFile() && info.nlink === 1) await closeToOthers(path, info, 0o600)
     drops.push({ path, bytes: info.size, writtenAt: info.mtimeMs })
   }
-  return drops.sort((a, b) => a.writtenAt - b.writtenAt)
+  return drops
 }
 
 /** Deletes [drop]: true once it is gone, false when it stays, as it is another file by now or a message holds it. */
@@ -175,16 +178,16 @@ async function putDown(name: string, bytes: Uint8Array): Promise<string> {
 
 /** Writes `bytes` to a freshly named PNG file under the harness data dir and returns its absolute path. Used only by
  *  `pasteImage()`'s fallback path — the name is opaque (a PNG needs no recognizable name) and does
- *  not carry a client-supplied filename. */
-export function writePasteImageFile(bytes: Uint8Array): Promise<string> {
-  return putDown(`${randomUUID()}.png`, bytes)
+ *  not carry a client-supplied filename. [guests]: pasted into a guest's harness. */
+export function writePasteImageFile(bytes: Uint8Array, guests = false): Promise<string> {
+  return putDown(`${guests ? GUESTS : ''}${randomUUID()}.png`, bytes)
 }
 
 /** Writes `bytes` under a name derived from `originalFilename` (sanitized, prefixed with a short
  *  random id to avoid collisions) so the path pasted into the pane stays recognizable — e.g.
  *  `.../a1b2c3d4-report.pdf` rather than an opaque id. Used by `pasteFile()` for a dropped file. */
-export function writePasteDropFile(originalFilename: string, bytes: Uint8Array): Promise<string> {
-  return putDown(`${randomUUID().slice(0, 8)}-${cleanName(originalFilename)}`, bytes)
+export function writePasteDropFile(originalFilename: string, bytes: Uint8Array, guests = false): Promise<string> {
+  return putDown(`${guests ? GUESTS : ''}${randomUUID().slice(0, 8)}-${cleanName(originalFilename)}`, bytes)
 }
 
 /** Writes a picture for the message that will name it, and returns its absolute path. Its name is of a kind no paste gives,

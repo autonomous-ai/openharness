@@ -1077,6 +1077,11 @@ export class TerminalStreamManager {
     }
   }
 
+  /** Whether a stream shows a guest's harness, which only that guest drives (core/guestPolicy.ts). */
+  private isGuests(state: ActiveStream): boolean {
+    return !!this.deps.resolveAgent(state.agentId)?.guest
+  }
+
   /**
    * A clipboard IMAGE paste (raw PNG bytes, already fully assembled from a chunked upload — see
    * `receiveUploadChunk`) — writes the bytes into THIS machine's own OS clipboard (see
@@ -1098,7 +1103,7 @@ export class TerminalStreamManager {
     state.expiresAt = this.now() + HEARTBEAT_TIMEOUT_MS
     let path: string
     try {
-      path = await writePasteImageFile(bytes)
+      path = await writePasteImageFile(bytes, this.isGuests(state))
     } catch (error) {
       this.sendError(state.connId, 'TERMINAL_PASTE_IMAGE_FAILED', {
         streamId: state.streamId,
@@ -1185,7 +1190,7 @@ export class TerminalStreamManager {
     state.expiresAt = this.now() + HEARTBEAT_TIMEOUT_MS
     let path: string
     try {
-      path = await writePasteDropFile(filename, bytes)
+      path = await writePasteDropFile(filename, bytes, this.isGuests(state))
     } catch (error) {
       this.sendError(state.connId, 'TERMINAL_PASTE_FILE_FAILED', {
         streamId: state.streamId,
