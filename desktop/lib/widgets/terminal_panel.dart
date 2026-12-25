@@ -2395,7 +2395,8 @@ class _TerminalPanelState extends State<TerminalPanel>
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
         await target.readPaste(capture, deliver);
       } else {
-        deliver(await capture());
+        final value = await capture();
+        if (stillOwnsPaste()) deliver(value);
       }
     } on PlatformException catch (error) {
       if (mounted && stillOwnsPaste() && !sayIfClipboardUnread(error)) {
