@@ -40,6 +40,7 @@
 
 import type { EngineNormalizer } from '../types.js'
 import type { LastTurnText, LiveEvent, SessionEvent } from '../../lib/normalize.js'
+import { taggedText } from '../kit/taggedText.js'
 
 type JsonObject = Record<string, unknown>
 
@@ -141,9 +142,8 @@ export const NON_RESULT_TYPES = new Set(['USER_INPUT', 'PLANNER_RESPONSE', 'CHEC
 
 /** `<USER_REQUEST>…</USER_REQUEST>` plus the metadata block agy appends to every prompt. */
 export function agyUserText(content: string): string {
-  const request = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/.exec(content)
-  const body = request ? request[1] : content.replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/g, '')
-  return body.trim()
+  return taggedText(content, 'USER_REQUEST')
+    ?? content.replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/g, '').trim()
 }
 
 /**
