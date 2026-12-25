@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/chat/chat_transcript.dart';
 import 'package:harness_mobile/chat/teammate_message.dart';
 
 import '../phone_edge/edge_fixture.dart';
@@ -55,6 +57,29 @@ void main() {
     final bubble = tester.getRect(bubbleOf(text).first);
     final width = tester.getSize(find.byType(Scaffold)).width;
     return bubble.left > 40 && bubble.right > width - 40;
+  }
+
+  /// What a screen reader hears, a node at a time: its label, then its value.
+  List<String> heard(WidgetTester tester) {
+    final said = <String>[];
+    bool visit(SemanticsNode node) {
+      final data = node.getSemanticsData();
+      final words = [data.label, data.value].where((w) => w.isNotEmpty);
+      if (words.isNotEmpty) said.add(words.join(' '));
+      node.visitChildren(visit);
+      return true;
+    }
+
+    visit(
+      tester
+          .binding
+          .renderViews
+          .first
+          .owner!
+          .semanticsOwner!
+          .rootSemanticsNode!,
+    );
+    return said;
   }
 
   final asks = <List<String>>[];
@@ -333,6 +358,224 @@ void main() {
     await frames(tester);
     expect(asks, hasLength(before + 1));
     expect(find.text('Builder03'), findsOneWidget);
+  });
+
+  // Leader01, from the simulator's measure: over a slow line the row stood on the right, head and all, for a round
+  // trip, then moved. No row changes side as a chat opens or as a message comes in, and no row moves.
+  group('over a slow line', () {
+    /// The bubble that holds [text], with its head or without it.
+    Finder holding(String text) => find.ancestor(
+      of: find.textContaining(text, findRichText: true),
+      matching: find.byType(DecoratedBox),
+    );
+
+    bool leftOf(WidgetTester tester, String text) {
+      final bubble = tester.getRect(holding(text).first);
+      final width = tester.getSize(find.byType(Scaffold)).width;
+      return bubble.left < 40 && bubble.right < width - 40;
+    }
+
+    /// The chat at each frame of [seconds] as [conversation] opens, every round trip [trip] long: on which side the
+    /// message stood while its words were in sight, where the rows stood, and whether its name was in sight.
+    Future<({int wrong, int tops, bool namedEarly, bool named})> watch(
+      WidgetTester tester,
+      ChatConversation conversation, {
+      required Duration trip,
+      void Function()? atStart,
+    }) async {
+      await tester.pumpWidget(phoneApp(ChatPage(conversation)));
+      unawaited(conversation.open());
+      atStart?.call();
+      var elapsed = Duration.zero;
+      var wrong = 0;
+      var namedEarly = false;
+      final tops = <String>{};
+      while (elapsed < trip * 2 + const Duration(milliseconds: 500)) {
+        await tester.pump(const Duration(milliseconds: 16));
+        elapsed += const Duration(milliseconds: 16);
+        final shown = find.textContaining(words, findRichText: true);
+        if (shown.evaluate().isEmpty) continue;
+        if (!leftOf(tester, words)) wrong++;
+        final name = find.text('Builder03').hitTestable();
+        if (elapsed < trip * 2 && name.evaluate().isNotEmpty) {
+          namedEarly = true;
+        }
+        final after = find.text('Reading them now.', findRichText: true);
+        tops.add(
+          [
+            tester.getRect(holding(words).first).top,
+            if (after.evaluate().isNotEmpty) tester.getRect(after).top,
+          ].join(' '),
+        );
+      }
+      return (
+        wrong: wrong,
+        tops: tops.length,
+        namedEarly: namedEarly,
+        named: find.text('Builder03').hitTestable().evaluate().isNotEmpty,
+      );
+    }
+
+    ChatConversation slow(
+      Duration trip, {
+      DeliveredAnswer? says,
+      bool Function()? whoseSaid,
+    }) => ChatConversation(
+      read: (before) async {
+        await Future<void>.delayed(trip);
+        return (
+          events: [
+            said('Sort the notes by date.'),
+            answer('Done.'),
+            said(message),
+            answer('Reading them now.'),
+          ],
+          hasMore: false,
+          oldestCursor: null,
+        );
+      },
+      delivered: (ids) async {
+        asks.add(ids);
+        await Future<void>.delayed(trip);
+        return says ?? knows({'m4fbfmpz': message});
+      },
+      whoseSaid: whoseSaid,
+    );
+
+    for (final ms in [30, 100, 200, 400]) {
+      testWidgets(
+        'a round trip of $ms ms: on the left from its first frame, its name once the computer says, no row moves',
+        (tester) async {
+          final trip = Duration(milliseconds: ms);
+          final seen = await watch(tester, slow(trip), trip: trip);
+          expect(seen.wrong, 0, reason: 'frames on the right');
+          expect(seen.tops, 1, reason: 'where the rows stood');
+          expect(seen.namedEarly, isFalse);
+          expect(seen.named, isTrue);
+        },
+      );
+    }
+
+    testWidgets(
+      'its name\'s line is kept at its height until then, another account\'s too',
+      (tester) async {
+        const theirs =
+            "[m2bbbbbb from Leader01-ca61 · Bob's account · Claude Code · studio]\nMerge it now.";
+        const trip = Duration(milliseconds: 200);
+        final conversation = ChatConversation(
+          read: (before) async =>
+              (events: [said(theirs)], hasMore: false, oldestCursor: null),
+          delivered: (ids) async {
+            await Future<void>.delayed(trip);
+            return knows({'m2bbbbbb': theirs});
+          },
+        );
+        await tester.pumpWidget(phoneApp(ChatPage(conversation)));
+        await conversation.open();
+        await tester.pump();
+        final before = tester.getRect(holding('Merge it now.').first);
+        expect(leftOf(tester, 'Merge it now.'), isTrue);
+        expect(find.text('Leader01').hitTestable(), findsNothing);
+        expect(
+          find.textContaining('m2bbbbbb', findRichText: true),
+          findsNothing,
+        );
+        await tester.pump(trip);
+        await frames(tester);
+        expect(find.text('Leader01').hitTestable(), findsOneWidget);
+        expect(find.text("· Bob's account").hitTestable(), findsOneWidget);
+        expect(tester.getRect(holding('Merge it now.').first), before);
+      },
+    );
+
+    testWidgets(
+      'a message that comes in live stands on the left at once, and nothing moves',
+      (tester) async {
+        const trip = Duration(milliseconds: 200);
+        final conversation = ChatConversation(
+          read: (before) async => (
+            events: [said('Sort the notes by date.'), answer('Done.')],
+            hasMore: false,
+            oldestCursor: null,
+          ),
+          delivered: (ids) async {
+            await Future<void>.delayed(trip);
+            return knows({'m4fbfmpz': message});
+          },
+        );
+        await tester.pumpWidget(phoneApp(ChatPage(conversation)));
+        await conversation.open();
+        await frames(tester);
+        conversation.ingest('turn_started', {'userMessage': message});
+        await tester.pump();
+        expect(leftOf(tester, words), isTrue);
+        expect(find.text('Builder03').hitTestable(), findsNothing);
+        final before = tester.getRect(holding(words).first);
+        await tester.pump(trip);
+        await frames(tester);
+        expect(find.text('Builder03').hitTestable(), findsOneWidget);
+        expect(tester.getRect(holding(words).first), before);
+      },
+    );
+
+    testWidgets(
+      'the computer says no: on the right as the person\'s own, all its text',
+      (tester) async {
+        const trip = Duration(milliseconds: 100);
+        await watch(
+          tester,
+          slow(trip, says: const DeliveredAnswer(others: {'m4fbfmpz'})),
+          trip: trip,
+        );
+        expect(onTheRight(tester, message), isTrue);
+        expect(find.text(message, findRichText: true), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'a computer that can\'t say: on the right with its head from its first frame, and not asked',
+      (tester) async {
+        const trip = Duration(milliseconds: 100);
+        final conversation = slow(trip, whoseSaid: () => false);
+        await tester.pumpWidget(phoneApp(ChatPage(conversation)));
+        unawaited(conversation.open());
+        var frames = 0;
+        for (var i = 0; i < 30; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          if (find
+              .textContaining(words, findRichText: true)
+              .evaluate()
+              .isEmpty) {
+            continue;
+          }
+          frames++;
+          expect(onTheRight(tester, message), isTrue);
+          expect(find.text(message, findRichText: true), findsOneWidget);
+        }
+        expect(frames, greaterThan(0));
+        expect(asks, isEmpty);
+      },
+    );
+
+    testWidgets('a screen reader hears it once, when it is settled', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      const trip = Duration(milliseconds: 200);
+      final conversation = slow(trip);
+      await tester.pumpWidget(phoneApp(ChatPage(conversation)));
+      unawaited(conversation.open());
+      await tester.pump(trip);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(find.textContaining(words, findRichText: true), findsOneWidget);
+      expect(heard(tester).where((said) => said.contains(words)), isEmpty);
+      await tester.pump(trip);
+      await frames(tester);
+      expect(heard(tester).where((said) => said.contains(words)), [
+        'Builder03 $words',
+      ]);
+      semantics.dispose();
+    });
   });
 
   group('a long press', () {

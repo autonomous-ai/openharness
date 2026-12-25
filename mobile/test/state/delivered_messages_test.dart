@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/chat/teammate_message.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/logging/app_log.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
@@ -136,6 +137,56 @@ void main() {
     app.app.connectionStatusForTest('m', ConnectionStatus.connected);
     await settle();
     expect(conn.payloadsOf('agent_messages'), hasLength(2));
+  });
+
+  // Leader01: a computer that can't say, or doesn't in time, is kept so for as long as its line stays up, so that
+  // its rows stand as the person's from their first frame, and none of them moves.
+  test('one that can\'t say, or doesn\'t in time, is asked nothing more on that line; a new line asks again', () async {
+    final app = await rig();
+    final conn = app.conn('m');
+    const row =
+        '[m4fbfmpz from Builder03-c484 · Claude Code · MacbookPro.local]\nRead it.';
+    conn.answers['session_get'] = (_) => {
+      'events': [
+        {
+          'type': 'user_message',
+          'payload': {'content': row},
+        },
+      ],
+      'hasMore': false,
+    };
+    for (final fails in <Object>[
+      refusal('UNKNOWN_ACTION'),
+      refusal('OWNER_REQUIRED'),
+      const WsRequestTimeout('agent_messages'),
+    ]) {
+      conn.answers['agent_messages'] = (_) => throw fails;
+      final asked = conn.payloadsOf('agent_messages').length;
+      final first = app.app.chatConversations.open('m', 'lead', 's$asked');
+      await settle();
+      expect(conn.payloadsOf('agent_messages'), hasLength(asked + 1));
+      expect(conn.timeouts['agent_messages'], deliveredWait);
+      expect(first.items.single.awaitsWhose, isFalse);
+      final next = app.app.chatConversations.open('m', 'lead', 'n$asked');
+      expect(next.items, isEmpty);
+      await settle();
+      expect(next.items.single.awaitsWhose, isFalse, reason: '$fails');
+      expect(conn.payloadsOf('agent_messages'), hasLength(asked + 1));
+      // On the new line it answers; what got none is asked again there.
+      conn.answers['agent_messages'] = (_) => {'messages': <Object>[]};
+      app.app.connectionStatusForTest('m', ConnectionStatus.disconnected);
+      await settle();
+      app.app.connectionStatusForTest('m', ConnectionStatus.connected);
+      await settle();
+    }
+    // A lost line or an answer that can't be read is no word on the computer: the next chat asks.
+    conn.answers['agent_messages'] = (_) => throw StateError('line lost');
+    app.app.chatConversations.open('m', 'lead', 'lost');
+    await settle();
+    final asked = conn.payloadsOf('agent_messages').length;
+    app.app.chatConversations.open('m', 'lead', 'after');
+    await settle();
+    expect(conn.payloadsOf('agent_messages'), hasLength(asked + 1));
   });
 }
 

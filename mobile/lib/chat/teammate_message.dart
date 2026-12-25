@@ -97,6 +97,10 @@ class DeliveredAnswer {
 /// The most ids the computer reads in one ask (cli messages/service.ts `DELIVERED_IDS`).
 const deliveredIds = 50;
 
+/// How long the computer has to say whose the rows are: past it, they stand as the person's for as long as its line
+/// stays up.
+const deliveredWait = Duration(seconds: 5);
+
 /// A line that has a head's form: `[<id> from <sender> · …]` (cli messages/model.ts `header`).
 final _head = RegExp(r'^\[(m[0-9a-z]{7}) from ([^\n]+?)\]$', multiLine: true);
 

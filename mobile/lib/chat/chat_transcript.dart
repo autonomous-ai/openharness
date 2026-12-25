@@ -73,6 +73,10 @@ class ChatItem extends ChatRow {
   /// Whether it was the first row with its head's id when [teammate] was settled; null until then.
   bool? _settledFirst;
 
+  /// A row with a head's form whose computer is still to say whose it is: drawn where a teammate's stands, its name
+  /// left out, so that no row changes side or moves as the answer comes.
+  bool awaitsWhose = false;
+
   /// A tool's end has arrived.
   bool toolDone = false;
   bool toolError = false;
@@ -166,6 +170,7 @@ class ChatConversation extends ChangeNotifier {
     this.isWorking,
     this.isBackground,
     this.delivered,
+    this.whoseSaid,
     this.lookFirst,
   }) {
     _told = (inTurn, working);
@@ -174,6 +179,10 @@ class ChatConversation extends ChangeNotifier {
   /// Asks the agent's computer which of the heads in its rows name messages Harness typed into it (#6168); none for a
   /// chat nobody can ask that of, a guest's.
   final Future<DeliveredAnswer> Function(List<String> ids)? delivered;
+
+  /// Whether the computer says whose the rows are on this line: not once it couldn't, or didn't in time. Then its rows
+  /// stand as the person's from their first frame, and are not asked of.
+  final bool Function()? whoseSaid;
 
   /// The heads' ids asked of [delivered], and what it said of them.
   final Set<String> _whoseAsked = {};
@@ -908,6 +917,7 @@ class ChatConversations {
     required this.isWorking,
     this.isBackground,
     this.delivered,
+    this.whoseSaid,
     this.lookFirst,
   });
 
@@ -930,6 +940,9 @@ class ChatConversations {
     List<String> ids,
   )?
   delivered;
+
+  /// Whether [machineId]'s computer says whose the rows are on this line ([ChatConversation.whoseSaid]).
+  final bool Function(String machineId)? whoseSaid;
 
   /// Looks for the messages one's own agent has not read, as far as is known: the newest page of its chat may have their
   /// lines. Done once that page may be read; null when none waits. `anew`: a look that is done by now is too old.
@@ -986,6 +999,10 @@ class ChatConversations {
           isBackground: () => isBackground?.call(machineId, agentId) ?? false,
           delivered: switch (delivered) {
             final delivered? => (ids) => delivered(machineId, agentId, ids),
+            null => null,
+          },
+          whoseSaid: switch (whoseSaid) {
+            final whoseSaid? => () => whoseSaid(machineId),
             null => null,
           },
           lookFirst: ({required anew}) =>
