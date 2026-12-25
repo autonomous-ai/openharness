@@ -834,26 +834,25 @@ function codexCommand(lines: string[], start: number, raw: string[]): ReadComman
     return (i === 0 ? line.replace(CODEX_DOLLAR_RE, '') : line.replace(/^ {2}/, '')).trimEnd()
   }))
   // Its `don't ask again` row names the command's start, its words quoted as Codex quotes them (`'…'` for `"…"`): one
-  // whose words the command doesn't begin with is another's.
-  // The row wraps at a space, which its wrap's indent stands for, or after a `/` or a `-`, where none is (#6253).
+  // whose words the command doesn't begin with is another's. The row wraps at a space, which its wrap's indent stands for;
+  // broken after a `/` or a `-`, it is read only as `codexNamed` joins it, since its label would show a blank there (#6253).
   const command = rows.join('\n')
   const named = lines.slice(start).join('\n').match(CODEX_NAMED_RE)?.[1]
-  const begins = named === undefined
-    || [named, named.replace(/([/-])\n\s*/g, '$1')].some((words) => startsWithWords(command, words.replace(/\n\s*/g, ' ')))
+  const begins = named === undefined || startsWithWords(command, codexNamed(lines, start, command)?.start ?? named.replace(/\n\s*/g, ' '))
   return { header: CODEX_HEADER, command, whole: whole && rows.length > 0 && begins }
 }
 
 const CODEX_ALWAYS = "Yes, and don't ask again for commands that start with"
 const CODEX_ALWAYS_RE = new RegExp(`^[\u203a ] (\\d)\\. ${CODEX_ALWAYS} \`([^\`]*)\` \\(p\\)$`.replace(/ (?=[a-z\`\\])/g, '(?: |\\n {5})'), 'm')
 
-/** Codex's `don't ask again` row under line `start`, by its number, where it names the start of [command] letter for letter
- *  and [command] shows that start on one row; null for any other. A pane breaks the row at a blank, dropped there, or after
- *  a `/` or a `-`: [command] says which (#6253). */
-function codexNamed(lines: string[], start: number, command: string): { number: string; label: string } | null {
+/** Codex's `don't ask again` row under line `start`, its number and the start of [command] it names, letter for letter,
+ *  where [command] shows that start on one row; null for any other. A pane breaks the row at a blank, dropped there, or
+ *  after a `/` or a `-`: [command] says which (#6253). */
+function codexNamed(lines: string[], start: number, command: string): { number: string; start: string } | null {
   const row = CODEX_ALWAYS_RE.exec(lines.slice(start).map((line) => line.trimEnd()).join('\n'))
   if (!row) return null
   const said = row[2].split(/\n {5}/).reduce((text, part) => `${text}${command[text.length] === ' ' ? ' ' : ''}${part}`)
-  return `${command} `.startsWith(`${said} `) ? { number: row[1], label: `${CODEX_ALWAYS} \`${said}\` (p)` } : null
+  return `${command} `.startsWith(`${said} `) ? { number: row[1], start: said } : null
 }
 
 // Codex's edits: its title alone in the pane, in its own column, and its three rows to the letter; the card
@@ -1188,7 +1187,7 @@ function looseRows(found: FoundDialog, lines: string[], start: number | undefine
   // its own words around it. A wrap that reads as a row is the folder's.
   const scope = (i: number, first: string): void => {
     if (engine === 'codex' && row) {
-      const label = always?.number === row.number ? always.label : CODEX_EDITS_ROWS.find((words) => ownRows(lines, i, words) > 0)
+      const label = always?.number === row.number ? `${CODEX_ALWAYS} \`${always.start}\` (p)` : CODEX_EDITS_ROWS.find((words) => ownRows(lines, i, words) > 0)
       if (label !== undefined) { scoped.set(row.number, label); text = label }
       return
     }
