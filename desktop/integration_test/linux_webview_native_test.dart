@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -143,6 +144,9 @@ void main() {
     await desk.fits('coming back to half the width');
     await desk.show(viewer: true);
     await desk.fits('having the width again');
+    // As in a scrolled pane area: only what is still in the window is left of it.
+    await desk.show(viewer: true, up: 200);
+    await desk.fits('going partly above the window');
   });
 }
 
@@ -207,7 +211,11 @@ class _Desk {
   late final _another = WebViewController();
   late final String _window;
 
-  Future<void> show({required bool viewer, bool another = false}) async {
+  Future<void> show({
+    required bool viewer,
+    bool another = false,
+    double up = 0,
+  }) async {
     await _tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -218,9 +226,12 @@ class _Desk {
                 child: Row(
                   children: [
                     Expanded(
-                      child: viewer
-                          ? WebViewWidget(controller: _controller)
-                          : const SizedBox.expand(),
+                      child: Transform.translate(
+                        offset: Offset(0, -up),
+                        child: viewer
+                            ? WebViewWidget(controller: _controller)
+                            : const SizedBox.expand(),
+                      ),
                     ),
                     if (another)
                       Expanded(child: WebViewWidget(controller: _another)),
@@ -257,14 +268,15 @@ class _Desk {
   }
 
   Future<void> fits(String what) async {
-    final pane = _tester.getSize(find.byType(WebViewWidget).first);
-    final want = '${pane.width.truncate()}x${pane.height.truncate()}';
+    final pane = _tester.getRect(find.byType(WebViewWidget).first);
+    final above = math.min(0, pane.top.truncate());
+    final want = '${pane.width.truncate()}x${pane.height.truncate() + above}';
     final giveUp = DateTime.now().add(const Duration(seconds: 10));
     while (true) {
       final page = await _controller.runJavaScriptReturningResult(
         "innerWidth + 'x' + innerHeight",
       );
-      if ('$page'.contains(want)) return;
+      if (page == want) return;
       if (DateTime.now().isAfter(giveUp)) {
         fail('After $what: the viewer is $page in a pane of $want.');
       }
