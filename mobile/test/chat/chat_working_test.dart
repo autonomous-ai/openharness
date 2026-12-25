@@ -286,10 +286,10 @@ void main() {
         ],
       });
       await tester.pump(_pastWatchdog);
-      phone.works(timed: true, listed: false);
+      phone.works(timed: true);
 
       await phone.hear('commander_question_close', {'requestId': 'q1'});
-      phone.works(timed: true, listed: false);
+      phone.works(timed: true);
       await phone.beats();
       phone.works(timed: true);
       await phone.ends();
