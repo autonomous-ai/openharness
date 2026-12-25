@@ -344,6 +344,7 @@ typedef _PageFacts = ({
   bool machinePresent,
   PhoneMachineStatus? machineStatus,
   bool machineAway,
+  bool lineProved,
   bool imagePaste,
   String? machineName,
   String? asking,
@@ -1015,6 +1016,8 @@ class _TerminalPageState extends State<TerminalPage>
       machineStatus: machine == null ? null : phoneMachineStatusOf(machine),
       // Not implied by `machineStatus`: the account's record moves it too — see [phoneMachineAway].
       machineAway: machine != null && phoneMachineAway(machine),
+      // The chat reads what it missed once its line is known to be alive ([_readOwed]).
+      lineProved: notifier.lineProved(widget.machineId),
       imagePaste: machine?.terminalImagePasteAvailable ?? false,
       machineName: machine?.machine.displayName,
       // ⚠️ The title's `api-fix asking` is drawn from here too. Left out, a harness elsewhere
@@ -1152,7 +1155,8 @@ class _TerminalPageState extends State<TerminalPage>
   }
 
   /// Reads what [_ownChat] owes ([ChatConversation.owesRead]), if somebody can see it and its computer answers. Asked
-  /// as any of that changes: its computer in reach again comes with a build ([_PageFacts]).
+  /// as any of that changes: its computer in reach again comes with a build ([_PageFacts]). Not once its computer is
+  /// [PhoneMachineStatus.ready]: that waits for the list of agents too, and this page has its agent.
   void _readOwed() {
     if (!(_ownChat?.owesRead ?? false) ||
         !widget.isActive ||
@@ -1162,7 +1166,8 @@ class _TerminalPageState extends State<TerminalPage>
     }
     final machine = widget.notifier.stateOf(widget.machineId);
     if (machine == null ||
-        phoneMachineStatusOf(machine) != PhoneMachineStatus.ready) {
+        machine.nodeOnline == false ||
+        !widget.notifier.lineProved(widget.machineId)) {
       return;
     }
     final agent = machine.agents
@@ -3267,6 +3272,9 @@ class _TerminalPageState extends State<TerminalPage>
       }
       return;
     }
+    // The pocket told nobody that no line is proved any more ([AppNotifier.handleAppPaused]): seen here, the proof is a
+    // change to the page.
+    _onNotifier();
     _readOwed();
     if (!_keyboardHeldForBackground) return;
     _keyboardHeldForBackground = false;
@@ -3836,6 +3844,11 @@ class _TerminalPageState extends State<TerminalPage>
         question: _questionWatcher?.view,
         card: card,
         needsYou: needsYou,
+        // A computer that is off or locked has words of its own.
+        reconnects:
+            !machineAway &&
+            machine != null &&
+            phoneMachineStatusOf(machine) != PhoneMachineStatus.needsPassword,
         onAnswer: (view, number) =>
             _tapAnswer(view, (label: '', number: number)),
         onCardAnswer: widget.notifier.answerCard,
@@ -4185,11 +4198,14 @@ class _TerminalPageState extends State<TerminalPage>
                                   // ⚠️ **Unless the panel already shows a screen this
                                   // terminal drew** — see `reconnecting` above. Then the
                                   // screen stays and only [_Reconnecting] lies over it.
-                                  if (reconnecting && !sharedCovers)
-                                    const Positioned.fill(
-                                      child: _Reconnecting(),
-                                    )
-                                  else if (session != null &&
+                                  //
+                                  // Never under one's own chat, which says it itself: a screen reader would hear both.
+                                  if (reconnecting && !sharedCovers) ...[
+                                    if (chat == null || shared)
+                                      const Positioned.fill(
+                                        child: _Reconnecting(),
+                                      ),
+                                  ] else if (session != null &&
                                       (!session.hasScreen || sharedCovers))
                                     Positioned.fill(child: placeholder),
                                   if (chat != null &&

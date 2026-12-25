@@ -691,13 +691,14 @@ the end too, and what opens comes under it (#6163). `Show less` stands at the
 foot of a long message, so there the foot stays. As a second tool joins a
 command that stands open alone, the command's text stays and the row of their
 run comes over it. A long message that waits, read by the agent while the reader
-is in the middle of it, stands folded at the end, and the chat goes there. Where
-the whole chat fits the screen its end wins: no blank room is made under it.
-While the room over the oldest row is in sight, the page before it is read by
-itself, five in a row at most until the reader scrolls, and none once the chat
-holds 750 messages and tools; a page that failed is asked for again only by a
-scroll. The spinner there turns only while a page is being read, and its room
-stays.
+is in the middle of it, stands folded at the end, and the chat goes there. So it
+does where more than five pages were missed: they take the place of all it had,
+the rows being read with it (#6179). Where the whole chat fits the screen its
+end wins: no blank room is made under it. While the room over the oldest row is
+in sight, the page before it is read by itself, five in a row at most until the
+reader scrolls, and none once the chat holds 750 messages and tools; a page that
+failed is asked for again only by a scroll. The spinner there turns only while a
+page is being read, and its room stays.
 
 **Phone chat's tools** (`mobile/lib/chat/chat_run.dart`, #6101, #6163): the
 tools between two messages are one row, folded: `Edited 2 files, ran 9 commands`
@@ -743,7 +744,22 @@ while the lists say the agent works. `Working… 12s` counts, and `Worked for 12
 follows, only for a turn the phone heard begin, with the computer in reach
 since. The line is in the secondary color, as `Waiting` is. Stop, or Interrupt
 in the agent's menu, pressed again within a second does nothing: two Escs that
-close open Claude Code's Rewind.
+close open Claude Code's Rewind. While the chat isn't up to date, `Working…`, the
+dots and `Worked for 12s` stay as they stood and count no further; once it is,
+they say what is true. Stop doesn't wait for that.
+
+**Phone chat's way back** (`mobile/lib/chat/chat_view.dart`, #6179): back in the
+app, or on a new line to the computer, the chat reads by itself what it missed.
+Once it hasn't been up to date for a second, with somebody looking at it,
+`Reconnecting…` stands over its lower edge, right over the message box, and goes
+the moment it is. In the meta size and the secondary color, as `Waiting` is, at
+the chat's own margin and on its own ground. At the end it takes the room under
+the last row, so no row moves as it comes or goes, and the work line and the
+dots give way to it but keep their room. It is no button, and ↓ stays on top.
+A screen reader hears it once each time. It stays while the reads fail, until a
+later one lands. The first read has its spinner instead, a computer that is off
+or locked its own words, and another account's agent no such line. The
+terminal's blur and spinner are not there under the chat.
 
 **Phone chat's question** (`mobile/lib/chat/chat_view.dart`, #6101): the
 agent's question is no row of the conversation. Its card stands under it, right

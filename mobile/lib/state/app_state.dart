@@ -627,6 +627,7 @@ class AppNotifier extends ChangeNotifier {
     isWorking: (machineId, agentId, heard) =>
         heard || agentIsProcessing(machineId, agentId),
     isBackground: _turnWaitsForCommands,
+    isKnown: workKnown,
     lookFirst: (machineId, agentId, {required anew}) =>
         sentMessages.lookFirst(machineId, agentId, anew: anew),
     reader: (machineId, sessionId) => (before) async {
@@ -6237,9 +6238,13 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// Dials [machine]'s line again. The old one proves nothing from here on, though it is called
-  /// connected until its channel is closed ([WsConn.forceReconnect]).
+  /// connected until its channel is closed ([WsConn.forceReconnect]), and what its agents say until
+  /// the new one is up is in no chat.
   Future<void> _dialAnew(MachineState machine, WsConn connection) {
-    if (connection.canForceReconnect) machine._unproved = Object();
+    if (connection.canForceReconnect) {
+      machine._unproved = Object();
+      chatConversations.outOfHearing(machine.machine.machineId);
+    }
     return connection.forceReconnect();
   }
 
@@ -13383,6 +13388,11 @@ class AppNotifier extends ChangeNotifier {
       for (final machine in machineStates.values) {
         machine._unproved = Object();
       }
+      // The chats hear at once that nothing is known any more: told only on the way back that it is
+      // again, they would take it for no change.
+      chatConversations
+        ..fallBehind()
+        ..workingChanged();
     }
     // The OS freezes the app, and a clock come due meanwhile would end a turn that goes on. The
     // marks stay, and [handleAppResumed] starts the clocks again.

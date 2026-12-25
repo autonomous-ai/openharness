@@ -39,6 +39,7 @@ class ChatTranscriptView extends StatefulWidget {
     this.question,
     this.card,
     this.needsYou = false,
+    this.reconnects = false,
     this.onAnswer,
     this.onCardAnswer,
     this.onAnswerInTerminal,
@@ -65,6 +66,10 @@ class ChatTranscriptView extends StatefulWidget {
   /// The agent asks something that can't be shown here: a card says so in [question]'s place, and leads to the terminal.
   final bool needsYou;
 
+  /// While this chat isn't up to date its computer is on its way back: the chat says so ([_Reconnecting]), and holds
+  /// what it said of the agent's work.
+  final bool reconnects;
+
   /// Presses [QuestionPaneRow.number] of [question].
   final void Function(QuestionPaneView view, String number)? onAnswer;
 
@@ -87,7 +92,16 @@ class ChatTranscriptView extends StatefulWidget {
   State<ChatTranscriptView> createState() => ChatTranscriptViewState();
 }
 
-class ChatTranscriptViewState extends State<ChatTranscriptView> {
+/// What the chat's foot says of the agent's work.
+typedef _Work = ({
+  bool working,
+  DateTime? since,
+  Duration? lastTurn,
+  bool stopped,
+});
+
+class ChatTranscriptViewState extends State<ChatTranscriptView>
+    with WidgetsBindingObserver {
   final _place = ChatPlace();
 
   /// The reader is not at the end. Apart from the list, so that ↓ comes and goes without a row being built.
@@ -115,33 +129,139 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
   /// On while this chat is the one in front: those beside it are mounted too, and a page may open over it.
   ValueListenable<TickerModeData>? _front;
 
+  void _onFront() {
+    _fillOnceDrawn();
+    _countOut();
+  }
+
+  /// The foot's words. While [_heldAt] is set they are held as they stood then: the chat isn't up to date, and they
+  /// neither go, come nor count on.
+  late _Work _work;
+  DateTime? _heldAt;
+
+  /// [ChatConversation.startsAnew], as this view last went by it.
+  late int _anew;
+
+  /// [_Reconnecting] stands: the chat hasn't been up to date for [_reconnectsAfter] with somebody looking.
+  final _reconnecting = ValueNotifier(false);
+  static const _reconnectsAfter = Duration(seconds: 1);
+
+  /// Counts that time out, and is kept from then on for as long as the line stands.
+  Timer? _count;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _hear();
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     // Heard, not depended on: a page that opens over this one builds nothing here.
     final front = TickerMode.getValuesNotifier(context);
     if (!identical(front, _front)) {
-      _front?.removeListener(_fillOnceDrawn);
-      _front = front..addListener(_fillOnceDrawn);
+      _front?.removeListener(_onFront);
+      _front = front..addListener(_onFront);
+      _countOut();
     }
   }
 
   @override
+  void didUpdateWidget(ChatTranscriptView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.conversation, widget.conversation)) {
+      oldWidget.conversation.removeListener(_onChat);
+      _hear();
+    }
+    _holdWork();
+    _countOut();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _countOut();
+
+  @override
   void dispose() {
-    _front?.removeListener(_fillOnceDrawn);
+    WidgetsBinding.instance.removeObserver(this);
+    widget.conversation.removeListener(_onChat);
+    _front?.removeListener(_onFront);
+    _count?.cancel();
     _noTap();
     focus.dispose();
     _place.dispose();
     _away.dispose();
+    _reconnecting.dispose();
     super.dispose();
+  }
+
+  /// Shows [ChatTranscriptView.conversation] from now on.
+  void _hear() {
+    final chat = widget.conversation..addListener(_onChat);
+    _anew = chat.startsAnew;
+    _work = _workOf(chat);
+    _heldAt = null;
+    _holdWork();
+  }
+
+  void _onChat() {
+    _holdWork();
+    _countOut();
+    if (_anew != widget.conversation.startsAnew) {
+      _anew = widget.conversation.startsAnew;
+      toEnd();
+    }
+  }
+
+  /// What the chat shows may be old, and its computer is on its way back.
+  bool get _behind => widget.reconnects && !widget.conversation.upToDate;
+
+  static _Work _workOf(ChatConversation chat) => (
+    working: chat.working,
+    since: chat.workingSince,
+    lastTurn: chat.lastTurn,
+    stopped: chat.lastTurnStopped,
+  );
+
+  void _holdWork() {
+    if (_behind) {
+      _heldAt ??= DateTime.now();
+    } else {
+      _heldAt = null;
+      _work = _workOf(widget.conversation);
+    }
+  }
+
+  /// Counts from the moment the app is in front of somebody with this chat, and not again for a moment on the app
+  /// switcher.
+  void _countOut() {
+    final looked = switch (WidgetsBinding.instance.lifecycleState) {
+      AppLifecycleState.resumed || null => true,
+      AppLifecycleState.inactive => _count != null,
+      _ => false,
+    };
+    if (_behind && looked && _front!.value.enabled) {
+      _count ??= Timer(_reconnectsAfter, () => _reconnecting.value = true);
+    } else {
+      _count?.cancel();
+      _count = null;
+      _reconnecting.value = false;
+    }
   }
 
   /// The room over the oldest row: a spinner's, with 16 points over and under it.
   static const _olderRoom = 68.0;
 
-  /// While that room is in sight, the page before is read into it ([ChatConversation.fill]).
+  /// While that room is in sight, the page before is read into it ([ChatConversation.fill]). Not before the newest one,
+  /// where that is owed.
   void _fill() {
-    if (!mounted || !_place.hasClients || !_front!.value.enabled) return;
+    if (!mounted ||
+        !_place.hasClients ||
+        !_front!.value.enabled ||
+        widget.conversation.behind) {
+      return;
+    }
     if (_place.position.extentAfter <
         widget.topInset + AppSpace.s + _olderRoom) {
       widget.conversation.fill();
@@ -290,10 +410,28 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (conversation.working) const TypingDots(),
-        _TurnStatus(
-          conversation: conversation,
-          waiting: widget.waiting.isNotEmpty,
+        ValueListenableBuilder(
+          valueListenable: _reconnecting,
+          // It may be old: neither seen nor heard. Its room stays, so that no row moves.
+          builder: (context, reconnecting, work) => Visibility(
+            visible: !reconnecting,
+            maintainState: true,
+            maintainAnimation: true,
+            maintainSize: true,
+            child: TickerMode(enabled: !reconnecting, child: work!),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_work.working) const TypingDots(),
+              _TurnStatus(
+                work: _work,
+                heldAt: _heldAt,
+                waiting: widget.waiting.isNotEmpty,
+              ),
+            ],
+          ),
         ),
         for (final (:id, :text, :says) in widget.waiting)
           _WaitingBubble(
@@ -326,7 +464,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                   AppSpace.l,
                   widget.topInset + AppSpace.s,
                   AppSpace.l,
-                  AppSpace.l,
+                  _Reconnecting.roomOf(context),
                 ),
                 sliver: ChatRows(
                   rows: rows.length,
@@ -371,7 +509,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                           key: key,
                           run: row,
                           atWork:
-                              conversation.working &&
+                              _work.working &&
                               identical(
                                 row.unfolded ? row.tools.last : row,
                                 rows.last,
@@ -415,6 +553,16 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                 ),
               ),
             ],
+          ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: ValueListenableBuilder(
+            valueListenable: _reconnecting,
+            builder: (context, reconnecting, _) =>
+                reconnecting ? const _Reconnecting() : const SizedBox.shrink(),
           ),
         ),
         Positioned(
@@ -465,6 +613,44 @@ double _roomUnder(ChatRow row, ChatRow? next) => switch (row) {
           _ => 0,
         },
 };
+
+/// Says that the chat may not be up to date, over its lower edge: in the room under its last row at the end, and on the
+/// chat's own ground further up. Nothing to press: a finger on it is on the chat.
+class _Reconnecting extends StatelessWidget {
+  const _Reconnecting();
+
+  static const _lineHeight = AppSpace.l / AppType.captionSize;
+
+  /// The list's margin at its end, [AppSpace.l], and more for letters larger than that.
+  static double roomOf(BuildContext context) => math.max(
+    AppSpace.l,
+    MediaQuery.textScalerOf(context).scale(AppType.captionSize) * _lineHeight,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    AppTheme.watch(context);
+    return IgnorePointer(
+      child: Semantics(
+        container: true,
+        liveRegion: true,
+        child: ColoredBox(
+          color: AppPalette.windowBg,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpace.l),
+            child: Text(
+              'Reconnecting…',
+              style: AppType.caption(
+                color: AppPalette.textSecondary,
+                height: _lineHeight,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// ↓, over whatever stands under the conversation, while its end is out of sight.
 class _ToEnd extends StatelessWidget {
@@ -809,9 +995,16 @@ MarkdownStyleSheet _markdownStyle(BuildContext context, TextStyle body) {
 /// "Working… 12s" while a turn runs; "Worked for 12s" once it ends. One whose beginning was not heard has no time, and
 /// says nothing at its end.
 class _TurnStatus extends StatefulWidget {
-  const _TurnStatus({required this.conversation, required this.waiting});
+  const _TurnStatus({
+    required this.work,
+    required this.heldAt,
+    required this.waiting,
+  });
 
-  final ChatConversation conversation;
+  final _Work work;
+
+  /// Since when [work] is held: its time stands as it was then. Null while it is what is true now.
+  final DateTime? heldAt;
 
   /// A message stands under it that is not read yet: it is the next turn of one that was stopped, so how long that one
   /// took is left out.
@@ -832,27 +1025,26 @@ class _TurnStatusState extends State<_TurnStatus> {
 
   @override
   Widget build(BuildContext context) {
-    final conversation = widget.conversation;
-    final since = conversation.workingSince;
-    String? line;
-    if (conversation.working) {
+    final (:working, :since, lastTurn: last, :stopped) = widget.work;
+    final heldAt = widget.heldAt;
+    if (working && heldAt == null) {
       _tick ??= Timer.periodic(
         const Duration(seconds: 1),
         (_) => mounted ? setState(() {}) : null,
       );
-      line = since == null
-          ? 'Working…'
-          : 'Working… ${_duration(DateTime.now().difference(since))}';
     } else {
       _tick?.cancel();
       _tick = null;
-      final last = conversation.lastTurn;
-      final stopped = conversation.lastTurnStopped;
-      if (last != null && !(stopped && widget.waiting)) {
-        line = stopped
-            ? 'Stopped after ${_duration(last)}'
-            : 'Worked for ${_duration(last)}';
-      }
+    }
+    String? line;
+    if (working) {
+      line = since == null
+          ? 'Working…'
+          : 'Working… ${_duration((heldAt ?? DateTime.now()).difference(since))}';
+    } else if (last != null && !(stopped && widget.waiting)) {
+      line = stopped
+          ? 'Stopped after ${_duration(last)}'
+          : 'Worked for ${_duration(last)}';
     }
     if (line == null) return const SizedBox(height: AppSpace.s);
     return Padding(
