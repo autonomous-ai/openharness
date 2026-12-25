@@ -707,13 +707,13 @@ async function recordStep(ctx: Ctx, appId: string, version: string, record: Reso
 
 // The demo sign-in is only read, on the record: this script never writes or prints it. A record
 // without it (a new one may not bring it along) can't go to review, so the run stops before anything
-// more is written to it.
+// more is written to it; a dry run reads on, to show the steps after it.
 async function demoSignInStep(ctx: Ctx, versionId: string, version: string): Promise<void> {
   const d = await reviewDetail(ctx, versionId);
   const name = Boolean(d?.attributes?.demoAccountName);
   const password = Boolean(d?.attributes?.demoAccountPassword);
   const said = `name: ${name ? 'set' : 'not set'}, password: ${password ? 'set' : 'not set'}`;
-  if (!name || !password) stop(`the demo sign-in on ${version} is not complete (${said}); set it in App Review Information, then run again`);
+  if (!name || !password) return problem(ctx, `the demo sign-in on ${version} is not complete (${said}); set it in App Review Information, then run again`);
   ctx.log(`5 record: demo sign-in ${said}`);
 }
 
