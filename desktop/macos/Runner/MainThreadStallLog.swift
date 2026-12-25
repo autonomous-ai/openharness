@@ -38,6 +38,8 @@ final class MainThreadStallLog {
   private let interimNs: UInt64 = 2_000_000_000
   /// How often a held main is looked at for its end, and how long main waits before the watcher parks.
   private let lookNs: UInt64 = 100_000_000
+  /// Ended stalls kept for a watcher that cannot run, over a minute of them; those past it are not told.
+  private let maxEnded = 256
   /// Frames sampled, for the place; and of those, the innermost a line prints.
   private let maxFrames = 32
   private let printedFrames = 12
@@ -50,8 +52,9 @@ final class MainThreadStallLog {
   private var lastBeat: UInt64
   private var waiting = false
   private var parked = false
-  /// The last gap between two beats over the threshold while main was not waiting: the held time, measured on main.
-  private var ended: (from: UInt64, ns: UInt64) = (0, 0)
+  /// The gaps between two beats over the threshold while main was not waiting, until the watcher tells them: the held
+  /// times, measured on main.
+  private var ended: [(from: UInt64, ns: UInt64)] = []
   private var wakes = 0
 
   // Preallocated, so nothing is allocated while main is suspended (it may be suspended holding malloc's lock).
@@ -128,7 +131,9 @@ final class MainThreadStallLog {
     os_unfair_lock_lock(lock)
     // Read under the lock here and in `watch`, so what the watcher takes for a stall main records as one.
     let now = Self.now()
-    if !waiting && now &- lastBeat > thresholdNs { ended = (from: lastBeat, ns: now &- lastBeat) }
+    if !waiting && now &- lastBeat > thresholdNs && ended.count < maxEnded {
+      ended.append((from: lastBeat, ns: now &- lastBeat))
+    }
     let wakeWatcher = parked && !nowWaiting
     if wakeWatcher { parked = false }
     lastBeat = now
@@ -147,25 +152,26 @@ final class MainThreadStallLog {
 
   private func watch() {
     var stall: Stall?
-    var told: UInt64 = 0
     while true {
       os_unfair_lock_lock(lock)
       wakes += 1
       let now = Self.now()
       let (beat, isWaiting, ended) = (lastBeat, waiting, ended)
+      self.ended = []
       let age = now &- beat
-      let park = isWaiting && age >= lookNs && ended.from == told
+      let park = isWaiting && age >= lookNs && ended.isEmpty
       parked = park
       os_unfair_lock_unlock(lock)
 
-      if ended.from != told {
-        told = ended.from
-        // Not sampled when the watcher itself could not run, as when the computer pages: told without its place.
-        let sampled = stall?.from == told ? stall! : Stall(from: told)
+      if !ended.isEmpty {
+        for (from, ns) in ended {
+          // Not sampled when the watcher itself could not run, as when the computer pages: told without its place.
+          let sampled = stall?.from == from ? stall! : Stall(from: from)
+          let ms = Int(ns / 1_000_000)
+          write("\(ms) ms", sampled, final: true)
+          DispatchQueue.main.async { [onStall] in onStall(ms, sampled.place) }
+        }
         stall = nil
-        let ms = Int(ended.ns / 1_000_000)
-        write("\(ms) ms", sampled, final: true)
-        DispatchQueue.main.async { [onStall] in onStall(ms, sampled.place) }
       } else if park {
         wake.wait()
       } else if isWaiting || age <= thresholdNs {
