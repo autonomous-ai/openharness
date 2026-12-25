@@ -322,6 +322,11 @@ export const PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS = [
 /** A Codex status run Harness ended (#5995): a `codex login status` still running a minute after its answer, counted once
  * as it ends, by the process that ran it. Claude Code's is never ended. Never a pid, an id, a name, an email or a path. */
 export const PRODUCT_USAGE_ACCOUNT_STATUS_METRICS = ['account_status_codex_ended_by_harness'] as const
+/** How a message with pictures from the phone's chat ended (docs/plans/2026-12-24-phone-chat-pictures-computer-plan.md):
+ * one count a message, by engine, and `left_in_box` beside it where something may still stand in the agent's prompt.
+ * Never a path, a name, a word or a hash. */
+export const MESSAGE_PICTURE_ENDS = ['taken', 'question_open', 'not_taken', 'shown_twice', 'unknown_mark', 'not_ours',
+  'too_long', 'left_in_box', 'clipboard_failed', 'stopped', 'words_failed'] as const
 /** The Layout palette's choice (docs/plans/2026-12-11-desktop-list-layout-design.md, Design): one count per choice
  * applied, List or a grid shape. Names only: never a pane count, a tab or a shape. */
 export const PRODUCT_USAGE_LAYOUT_METRICS = ['ui_desktop_layout_chosen_list', 'ui_desktop_layout_chosen_grid'] as const
@@ -371,6 +376,7 @@ export const PRODUCT_USAGE_METRICS = [
   ...PRODUCT_USAGE_ACCOUNT_METRICS,
   ...PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS,
   ...PRODUCT_USAGE_ACCOUNT_STATUS_METRICS,
+  ...(['claude', 'codex'] as const).flatMap(engine => MESSAGE_PICTURE_ENDS.map(end => `message_pictures_${engine}_${end}` as const)),
   // Written by the backend itself: a report that named counters this backend does not know yet, which
   // it kept without them (routes/productUsage.ts). One per report, never the names.
   'health_cli_report_unknown_metric', 'health_desktop_report_unknown_metric', 'health_phone_report_unknown_metric',
