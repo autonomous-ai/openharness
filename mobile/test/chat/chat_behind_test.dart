@@ -1371,6 +1371,69 @@ void main() {
         ]);
       },
     );
+
+    test('stays the row that somebody reads as it grew on a line that was '
+        'lost', () async {
+      final talk = _Talk([_asks('build')], streamsText: true);
+      await talk.chat.open();
+      talk.hears([_says('It bui')]);
+      final row = talk.chat.items.last;
+      talk
+        ..chat.outOfHearing()
+        ..hears([_says('lt.'), _asks('push')])
+        ..misses([_runs('git push'), _says('It built.')]);
+      await talk.readsOwed();
+      expect(talk.held, [
+        'build',
+        'It built.',
+        'push',
+        'git push',
+        'It built.',
+      ]);
+      expect(talk.chat.items[1], same(row));
+      expect(talk.chat.startsAnew, 0);
+    });
+
+    test('stays the row it was where the page has more than was told, and as '
+        'more is told while it is read', () async {
+      for (final told in ['', 'bu', 'built.']) {
+        final talk = _Talk([_asks('build')], streamsText: true);
+        await talk.chat.open();
+        talk
+          ..hears([_says('It ')])
+          ..chat.fallBehind()
+          ..misses([_says('bui')]);
+        final row = talk.chat.items.last;
+        final comes = Completer<void>();
+        talk.comes = comes.future;
+        final read = talk.chat.catchUp();
+        await _settle();
+        if (told.isNotEmpty) talk.told([_says(told)]);
+        comes.complete();
+        await read;
+        expect(talk.chat.items.last, same(row), reason: 'told "$told"');
+        talk.told([
+          if (told != 'built.') _says('built.'.substring(told.length)),
+        ]);
+        expect(talk.held, ['build', 'It built.']);
+      }
+    });
+
+    test('is another in what is read where that does not reach back to '
+        'it', () async {
+      final talk = _Talk([_asks('build')], size: 5, streamsText: true);
+      await talk.chat.open();
+      talk.hears([_says('It ')]);
+      final row = talk.chat.items.last;
+      talk.chat.outOfHearing();
+      for (var i = 0; i < 40; i++) {
+        talk.misses([_asks('push$i'), _says('It pushed $i.')]);
+      }
+      await talk.readsOwed();
+      expect(talk.held.first, 'It pushed 27.');
+      expect(talk.chat.items.first, isNot(same(row)));
+      expect(talk.chat.startsAnew, 1);
+    });
   });
 
   group('told just after the page that has it landed,', () {
