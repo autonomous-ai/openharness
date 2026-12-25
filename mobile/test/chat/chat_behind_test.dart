@@ -620,6 +620,30 @@ void main() {
       expect(talk.drawn, ['build', 'Built.', 'push', 'On it.', 'and tag it']);
     });
 
+    test('is there once where the page has it and what was told while that was '
+        'read', () async {
+      final talk = await back([_asks('build')], missed: [_says('Built.')]);
+      final since = [_says('On it.'), _asks('and tag it'), _says('Tagged.')];
+      talk
+        ..misses([_asks('push'), ...since])
+        ..told([_starts('push')]);
+      final page = Completer<void>();
+      talk.comes = page.future;
+      final read = talk.chat.catchUp();
+      await _settle();
+      talk.told(since);
+      page.complete();
+      await read;
+      expect(talk.drawn, [
+        'build',
+        'Built.',
+        'push',
+        'On it.',
+        'and tag it',
+        'Tagged.',
+      ]);
+    });
+
     test('ends the command that the page ends on', () async {
       final talk = await back([_asks('build')], missed: [_runs('make')]);
       talk.told([_starts('push')]);
@@ -667,6 +691,24 @@ void main() {
       expect(talk.drawn, ['build', 'Built.', 'push']);
     });
 
+    test('is there once where the line went again since, and the computer went '
+        'on past it', () async {
+      final talk = await back([_asks('build')], missed: [_says('Built.')]);
+      talk
+        ..hears([_asks('push')])
+        ..chat.outOfHearing()
+        ..misses([_says('Pushed.'), _asks('and tag it'), _says('Tagged.')]);
+      await talk.readsOwed();
+      expect(talk.drawn, [
+        'build',
+        'Built.',
+        'push',
+        'Pushed.',
+        'and tag it',
+        'Tagged.',
+      ]);
+    });
+
     test('stays on a line that was kept too', () async {
       final talk = _Talk([_asks('go on'), _says('Done.')]);
       await talk.chat.open();
@@ -704,7 +746,7 @@ void main() {
         'did since', () async {
       final talk = await back(
         [_asks('build')],
-        missed: [_asks('push'), _runs('git push'), _says('Pushed.')],
+        missed: [_asks('push'), _runs('git push'), _asks('and tag it')],
       );
       talk.told([
         {
@@ -717,7 +759,7 @@ void main() {
         'build',
         'push',
         ['git push'],
-        'Pushed.',
+        'and tag it',
       ]);
     });
 
