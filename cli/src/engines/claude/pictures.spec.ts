@@ -47,21 +47,43 @@ describe('the marks in its box', () => {
     }
   })
 
-  // No recording: drawn by hand, as the capped box over its first rows is.
-  it('are not told where the box says that it goes on below', () => {
-    const rows = shown('two-words').split('\n'), bottom = rows.findLastIndex((row) => /─{40}/.test(row))
-    const scrolled = rows.with(bottom, `${'─'.repeat(30)} ↓ 12 more ${'─'.repeat(39)}`).join('\n')
-    expect(submission.read(scrolled, withPictures(2, WORDS))).toMatchObject({ box: 'maybe', pictures: null })
+  it.each(['80x24', '40x24'])('are not told where the box says that it goes on below, at %s', (size) => {
+    const typed = withPictures(2, Array.from({ length: 30 }, (_, n) => `made-up line ${n + 1}`).join('\n'))
+    for (const name of ['over-middle', 'over-top']) {
+      expect(read(name, typed, size), name).toMatchObject({ box: 'maybe', pictures: null })
+    }
   })
 
   // What a connected IDE has open stands in the box as a chip: nobody typed it, and it changes as they select something else.
-  it('are read beside an IDE\'s chip, which is nothing the box holds', () => {
-    const idle = readFileSync(new URL('../../lib/__fixtures__/claude-ide-chip-idle.txt', import.meta.url), 'utf8')
-    const beside = (text: string) => submission.read(idle.replace('[⧉ In .env]', `[⧉ In .env]${text}`), '').pictures
-    expect(beside('')).toMatchObject({ marks: [], rest: '' })
-    expect(beside(' [Image #1]')).toMatchObject({ marks: [1], rest: '' })
-    expect(beside(' [⧉ Selected 3 lines from a.ts] [Image #1] [Image #2]')).toMatchObject({ marks: [1, 2], rest: '' })
-    expect(beside(' [Image #1] half')).toMatchObject({ marks: [1], rest: expect.stringMatching(/^[0-9a-f]{16}$/) })
+  it.each(['80x24', '40x24'])('are read beside an IDE\'s chip, which is nothing the box holds, at %s', (size) => {
+    expect(pictures('ide-box-empty', size)).toMatchObject({ marks: [], rest: '' })
+    expect(pictures('ide-one', size)).toMatchObject({ marks: [1], rest: '' })
+    expect(pictures('ide-two', size)).toMatchObject({ marks: [1, 2], rest: '' })
+    expect(pictures('ide-selected-two', size)).toMatchObject({ marks: [1, 2], rest: '' })
+  })
+})
+
+describe('a message beside an IDE\'s chip', () => {
+  const inPlaceOfTheMark = (text: string, prompt = text) => submission.read(shown('ide-one').replace('[Image #1]', text), prompt)
+
+  it.each(['80x24', '40x24'])('is its own with its marks, whatever the chip says, at %s', (size) => {
+    for (const name of ['ide-two', 'ide-selected-two']) {
+      expect(read(name, withPictures(2, ''), size), name).toMatchObject({ box: 'own', draft: true, nativeDraft: 'pending' })
+      expect(read(name, withPictures(1, ''), size).box, name).toBe('other')
+    }
+    expect(read('ide-box-empty', withPictures(2, ''), size)).toMatchObject({ box: 'empty', draft: false, nativeDraft: 'clear' })
+  })
+
+  it('is its own with words, and somebody else\'s are not', () => {
+    expect(inPlaceOfTheMark(WORDS)).toMatchObject({ box: 'own', draft: true, nativeDraft: 'pending' })
+    expect(inPlaceOfTheMark(`[Image #1] ${WORDS}`, withPictures(1, WORDS))).toMatchObject({ box: 'own', draft: true, nativeDraft: 'pending' })
+    expect(inPlaceOfTheMark('half a draft', WORDS)).toMatchObject({ box: 'other', draft: false, nativeDraft: 'clear' })
+  })
+
+  // Copied from a screen, say: then it is a part of what was typed.
+  it('is its own where it begins with such a chip itself, and no IDE is there', () => {
+    const quoted = `[⧉ In notes.md] ${WORDS}`
+    expect(submission.read(shown('one').replace('[Image #1]', quoted), quoted)).toMatchObject({ box: 'own', draft: true, nativeDraft: 'pending' })
   })
 })
 

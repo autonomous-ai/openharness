@@ -21,6 +21,12 @@ describe('the marks in its box', () => {
     expect(pictures('ten', size)).toEqual({ marks: TEN, rest: '', cursor: null })
   })
 
+  it.each(['80x24', '40x24'])('are read with nothing of the person\'s in its status line, at %s', (size) => {
+    expect(pictures('no-status-box-empty', size)).toEqual({ marks: [], rest: '', cursor: null })
+    expect(pictures('no-status-one', size)).toEqual({ marks: [1], rest: '', cursor: null })
+    expect(read('no-status-two-words', withPictures(2, WORDS), size)).toMatchObject({ box: 'own', draft: true, nativeDraft: 'pending', pictures: { marks: [1, 2] } })
+  })
+
   // The footer shows the thread's title, which begins with the marks of its first message: `[Image #1][Image #2]compare…`.
   it.each(['80x24', '40x24'])('are the box\'s alone, never the footer\'s, at %s', (size) => {
     for (const name of ['back-after-esc', 'back-after-no']) {
