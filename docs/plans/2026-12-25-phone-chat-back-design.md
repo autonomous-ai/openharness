@@ -29,8 +29,8 @@ was read on a proved line.
 - It hears of the loss at once, whichever way the line ends: its socket closes, the app dials it anew, the computer goes
   off or leaves the account, or its connection is given back and another taken. A new line tells it nothing: a chat opened
   before that is up, as at the app's start, asks for its page on it, and is read once.
-- Only the chat on the screen reads, with the app in front. The others read as they are shown. The app switcher alone
-  (`inactive`) reads nothing.
+- Only the chat on the screen reads, with the app in sight, under a system sheet and beside another app too. The others
+  read as they are shown. The app switcher alone reads nothing, for nothing is missing then.
 - One read for one return. A return while a read is under way asks for one more after it, never for more than one.
 - A read that fails is tried again, `maxTries` 3 times a line, 2 seconds apart. Then it rests until the next return or
   line, or the end of a turn heard meanwhile, which allows one more try.
@@ -48,11 +48,13 @@ the newest row the chat had.
 - The person's own messages are shown all along: one sent on return stays, once, though the page doesn't have it yet.
 
 **Working and Stop.** The computer's list of agents, asked on every new line already, says each agent's `activity`; the
-phone reads it, where today it waits for the next beat (5 s) or for its own watchdog (12 s). Until that list is there an
-agent stays marked at work as it was, or Stop would go and come back under one that works all along. Then the marks from
-before go that the list doesn't confirm, and all of them where it is refused or too slow. A computer that went off and is
-back is no different. An agent whose turn was heard of since the line came up goes by that. In a pocket the watchdog
-stands still, as the beats may.
+phone reads it, where today it waits for the next beat (5 s) or for its own watchdog (12 s). From the loss of a line until
+that list is there an agent stays marked at work as it was, or Stop would go and come back under one that works all
+along. Then the marks from before go that the list doesn't confirm, and all of them where it is refused or too slow. On a
+line that stays lost the watchdog ends them. A computer that went off and is back is no different. An agent whose turn was
+heard of since the line came up goes by that. In a pocket the watchdog stands still, as the beats may. An agent that
+only waits for its commands reads `Background` as long as its mark stands. A question still goes with a lost line, for
+the next one says it again.
 
 **The open question.** The computer says each open question again as a new line comes, then which are open at all
 (`commander_questions_open`), so a card that opened or was answered meanwhile is right. Nothing to change; tests hold it.
@@ -101,8 +103,9 @@ Red first: a frame in the first second away, then silence: the line is dialled a
 - `connected` proves the line, but in a pocket: there the return asks.
 - `workKnown(machineId)`: the line is proved, and since the line came up its agent list was answered, or was only slow
   (the branch that asks no redial).
-- `_applyNodeStatus` for a new line keeps the marks from before (`_LineWork.before`) until its first list, and the
-  questions.
+- `_onConnectionStatus` at a loss, and `_applyNodeStatus` for a new line, keep the marks from before (`_LineWork.before`)
+  until the first list; `phoneActivityOf` keeps the word of one that only waits (`worksFromBefore`). A line dialled anew
+  keeps the questions too.
 - The list's rows: `activity.state == 'working'` marks the agent at work, unless `agentActivityAt` is later than the asking.
   Only for the first list of a line.
 - The turn watchdogs are cancelled at the pause with their marks kept, and start again once a kept line is proved.
@@ -139,7 +142,8 @@ as a person goes through it, and the pictures test.
 away, then silence; a reader further up; a turn that ended meanwhile, and one that began; a failed first try. Then: more
 than a page, more than five; a message sent just before leaving, one that waits, one sent on return before the page is
 read, and what is typed; three returns in a row; a notification straight into another agent's chat, held and never read;
-a new line with the app open; the app switcher alone; a question opened and one answered meanwhile; an older computer; a
+a new line with the app open, and with it in sight and not in front; a socket that closes by itself with an agent at
+work; the app switcher alone; a question opened and one answered meanwhile; an older computer; a
 shared chat.
 
 ## Verification

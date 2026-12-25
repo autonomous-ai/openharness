@@ -746,8 +746,9 @@ since. The line is in the secondary color, as `Waiting` is. Stop, or Interrupt
 in the agent's menu, pressed again within a second does nothing: two Escs that
 close open Claude Code's Rewind. While the chat isn't up to date, `Working…`, the
 dots and `Worked for 12s` stay as they stood and count no further; once it is,
-they say what is true. Stop doesn't wait for that. On a new line to the computer
-it stands until the computer has said who works.
+they say what is true. Stop doesn't wait for that. With the line to the computer
+lost, and on a new one, it stands until the computer has said who works, and for
+12 seconds without a word at most.
 
 **Phone chat's way back** (`mobile/lib/chat/chat_view.dart`, #6179): back in the
 app, or on a new line to the computer, the chat reads by itself what it missed.
