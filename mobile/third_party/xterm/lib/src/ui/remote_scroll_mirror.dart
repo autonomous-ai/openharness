@@ -1509,6 +1509,8 @@ class RemoteScrollMirror {
     _renumbered++;
     inputTrace(() => 'mirror: frame not placed — starting again from it');
     if (!_scrolling) _owe();
+    // The newest row seen is in the numbers that go now: a later way back can't be counted from it.
+    _liveBottom = null;
     // The rows still waiting were counted in books that are gone.
     cancelRequests();
     _askedAtMs = null;
