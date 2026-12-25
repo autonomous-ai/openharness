@@ -314,6 +314,28 @@ jobs:
           python3 -I scripts/build-macos-variants.py "$VERSION" \
             --metadata-prefix "$MACOS_METADATA_PREFIX" --artifact-prefix "$ARTIFACT_PREFIX"
 
+      # The build's Dart symbols, kept for a stall's or a crash's function names: the runner is gone when the job ends,
+      # and a build elsewhere is another build (#6256). Both variants are copies of this one build, and its dSYM holds
+      # both chips. Its UUIDs are checked against the built App's first; neither check nor keep ever stops a release.
+      - name: Check the Dart symbols are the built app's
+        run: |
+          release=build/macos/Build/Products/Release
+          # Run as bash -eo pipefail: a missing file is a warning below, never the step's failure.
+          uuids() { { dwarfdump --uuid "$1" 2>/dev/null || true; } | awk '{print $2, $3}' | sort | tr '\n' ' '; }
+          symbols=$(uuids "$release/App.framework.dSYM")
+          app=$(uuids "$release/Harness.app/Contents/Frameworks/App.framework/App")
+          if [ -z "$symbols" ] || [ "$symbols" != "$app" ]; then
+            echo "::warning title=Dart symbols::App.framework.dSYM is not the built App's: dSYM ${symbols:-missing}, App ${app:-missing}"
+          else
+            echo "Dart symbols match the built App: $symbols"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dart-symbols-${{ needs.version.outputs.version }}
+          path: desktop/build/macos/Build/Products/Release/App.framework.dSYM
+          if-no-files-found: warn
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
