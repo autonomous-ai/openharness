@@ -460,6 +460,7 @@ class TerminalSession extends ChangeNotifier {
   Future<void> _renderTail = Future<void>.value();
   Future<void> _inputSendTail = Future<void>.value();
   int _pendingPastes = 0;
+  int _reservedPictures = 0;
   Future<bool>? _pictureUpload;
   int _picturesWaiting = 0;
 
@@ -563,6 +564,7 @@ class TerminalSession extends ChangeNotifier {
     _renderTail = Future<void>.value();
     _inputSendTail = Future<void>.value();
     _pendingPastes = 0;
+    _reservedPictures = 0;
     _pictureUpload = null;
     _picturesWaiting = 0;
     _endStream();
@@ -1429,16 +1431,30 @@ class TerminalSession extends ChangeNotifier {
       failed(null);
       return Future<void>.value();
     }
-    final allowPicture = _pendingPastes + _picturesWaiting < 2;
+    final allowPicture = _reservedPictures + _picturesWaiting < 2;
     final generation = _generation;
     final stream = streamId;
     unawaited(_flushInput());
     _pendingPastes++;
+    // A read may still be waiting for its place in the input stream after
+    // it has answered. Only an unresolved read or a picture needs a slot.
+    var reserved = allowPicture;
+    if (reserved) _reservedPictures++;
+    void releaseReservation() {
+      if (!reserved || !_isCurrent(generation)) return;
+      reserved = false;
+      _reservedPictures--;
+    }
+
     final read = capture(allowPicture)
         .timeout(const Duration(seconds: 5))
         .then(
-          (value) => (ok: true, value: value),
+          (value) {
+            if (value is! Uint8List) releaseReservation();
+            return (ok: true, value: value);
+          },
           onError: (Object error) {
+            releaseReservation();
             failed(error);
             return (ok: false, value: null);
           },
@@ -1454,6 +1470,7 @@ class TerminalSession extends ChangeNotifier {
           await deliver(result.value);
         })
         .whenComplete(() {
+          releaseReservation();
           if (_isCurrent(generation)) _pendingPastes--;
         });
     _inputSendTail = ordered;
@@ -1465,15 +1482,21 @@ class TerminalSession extends ChangeNotifier {
     bool Function() allowed,
   ) async {
     final generation = _generation;
-    final previous = _pictureUpload ?? _activeUpload?.released.future;
+    final previous = _pictureUpload;
     Future<bool> sendPicture() async {
-      if (previous != null) {
+      if (previous != null || _activeUpload != null) {
         _picturesWaiting++;
-        await previous;
-        if (!_isCurrent(generation)) return false;
-        _picturesWaiting--;
+        try {
+          if (previous != null) await previous;
+          // Another drop can take a cancelled slot before this callback runs.
+          while (_isCurrent(generation) && _activeUpload != null) {
+            await _activeUpload!.released.future;
+          }
+        } finally {
+          if (_isCurrent(generation)) _picturesWaiting--;
+        }
       }
-      if (!acceptsInput || !allowed()) return false;
+      if (!_isCurrent(generation) || !acceptsInput || !allowed()) return false;
       return pasteImage(bytes);
     }
 
