@@ -2428,7 +2428,9 @@ class _TerminalPageState extends State<TerminalPage>
     final session = widget.notifier
         .paneOfAgent(widget.machineId, widget.agentId)
         ?.session;
-    final footer = session == null ? null : opencodeFooter(session.terminal);
+    final footer = session == null
+        ? null
+        : opencodeFooter(session.terminal, cols: session.keyframeCols);
     if (footer != null) _footerModel = footer;
     return footer ?? _footerModel;
   }

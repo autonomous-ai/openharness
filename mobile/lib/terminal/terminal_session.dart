@@ -416,6 +416,10 @@ class TerminalSession extends ChangeNotifier {
   int cols = 80;
   int rows = 24;
 
+  /// The computer's own width, as its last keyframe came: [cols] is held to [minCols], so a pane narrower than that is
+  /// drawn on a wider screen here, and a row of it ends at this column, not at the screen's edge. Null before one came.
+  int? keyframeCols;
+
   /// Set while an image/file upload is in flight ([pasteImage]/[pasteFile]); `null` otherwise. The
   /// terminal panel's overlay shows a progress pill exactly when this is non-null.
   UploadProgress? uploadProgress;
@@ -1630,6 +1634,7 @@ class TerminalSession extends ChangeNotifier {
     _drewScreen = true;
     cols = _clampCols(nextCols);
     rows = _clampRows(nextRows);
+    keyframeCols = nextCols;
     _utf8Tail = decoded.tail;
     _remoteCursorVisible = terminal.cursorVisibleMode;
     _cursorBlinkPhaseVisible = true;
