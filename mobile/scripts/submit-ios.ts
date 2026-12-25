@@ -443,7 +443,7 @@ async function submitVersion(ctx: Ctx, a: Args, home: string, now: () => number)
 
   ctx.at.step = 'app';
   // The docs don't say the filter matches exactly: only the bundle id itself counts.
-  const app = (await api.all(`/v1/apps?filter[bundleId]=${BUNDLE_ID}`)).data.find((a) => a.attributes?.bundleId === BUNDLE_ID);
+  const app = (await api.all(`/v1/apps?filter[bundleId]=${BUNDLE_ID}`)).data.find((x) => x.attributes?.bundleId === BUNDLE_ID);
   if (!app) stop(`no app ${BUNDLE_ID}`);
 
   const territories = await countriesStep(ctx, app.id, countries);
