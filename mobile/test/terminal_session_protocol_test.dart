@@ -2115,6 +2115,36 @@ void main() {
       }
     }
 
+    for (final (moment, pieces, wanted) in [
+      ('before it is accepted', null, UploadEnd.notSent),
+      ('with a piece still here', 5, UploadEnd.notSent),
+      ('after the last piece', 1, UploadEnd.unknown),
+    ]) {
+      test('the session is let go $moment: ${wanted.name}, at once', () async {
+        final s = session(disposeAtEnd: false);
+        await s.open();
+        await s.handleBinary(_keyframe(await ready(s)));
+
+        UploadEnd? end;
+        unawaited(
+          s
+              .pasteImage(Uint8List(terminalUploadChunkBytes * (pieces ?? 1)))
+              .then((value) => end = value),
+        );
+        await Future<void>.delayed(Duration.zero);
+        if (pieces != null) {
+          await answer(s, 'terminal_chunked_upload_begin_result', {
+            'accepted': true,
+          });
+          await Future<void>.delayed(Duration.zero);
+        }
+        expect(end, isNull);
+        s.dispose();
+        await Future<void>.delayed(Duration.zero);
+        expect(end, wanted);
+      });
+    }
+
     test('what is answered late of the one before says nothing of the next, '
         'which ends by its own answer', () async {
       final (s, _) = await live();

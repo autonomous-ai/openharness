@@ -880,6 +880,24 @@ void main() {
       await phone.close();
     });
 
+    testWidgets('the agent\'s terminal is gone meanwhile: the press is over at '
+        'once, and the words stay', (tester) async {
+      final phone = await pressed(tester);
+      await phone.accepts();
+      await phone.app.handleMachineEventForTest('m', {
+        'type': 'agent_synced',
+        'payload': {
+          'agent': agentJson('a', sessionId: 'session-a', terminal: false),
+        },
+      });
+      await frames(tester);
+      expect(phone.sendTurns, findsNothing);
+      expect(phone.shown, [unknown]);
+      expect(phone.boxText, _words);
+      expect(phone.messages, isEmpty);
+      await phone.close();
+    });
+
     testWidgets('a screen reader hears that it waits', (tester) async {
       final semantics = tester.ensureSemantics();
       final phone = await pressed(tester);
