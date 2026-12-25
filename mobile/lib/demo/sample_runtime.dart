@@ -17,6 +17,7 @@ import 'sample_harness.dart';
 import 'sample_notifier.dart';
 import 'sample_screen.dart';
 import 'sample_scripts.dart';
+import 'sample_session.dart';
 import 'sample_text.dart';
 import 'sample_voice.dart';
 
@@ -377,6 +378,23 @@ class SampleRuntime implements SampleHarnessHost {
               {'kind': 'summary', 'text': reply},
           ],
         };
+      case 'session_get':
+        final session = payload['sessionId'];
+        for (final harness in _harnesses.values) {
+          if (harness.machineId == machineId &&
+              harness.agent['sessionId'] == session) {
+            return sampleSessionPage(
+              harness,
+              limit: payload['limit'] as int? ?? 80,
+              before: payload['before'] as String?,
+            );
+          }
+        }
+        throw const WsRequestFailure(
+          responseType: 'session_get_result',
+          code: 'SESSION_NOT_FOUND',
+          detail: 'No sample harness has that session.',
+        );
       case 'usage_read':
         return {};
       case 'grid_models_list':
