@@ -26,11 +26,11 @@ You write the implementation plan, or update it.
 2. Read the spec and every decision in your brief, and the code the spec touches.
 3. Save the plan as `docs/plans/YYYY-MM-DD-<topic>-plan.md` in the main checkout. Never commit.
 
-Every task names: the files it may touch, tests included; the test that must fail before the change (a task that changes
-no behavior, such as docs or copy, has none and is one commit); the tasks it depends on; its effort, `high` when it
-touches concurrency, security, data or migration, else `medium`. A Desktop feature's tasks include the Flutter test that
-clicks through it. No waves: name every file and every real dependency, and none that is not real. Split a long task
-when its parts can run apart.
+Every task names: the files it may touch, tests included; the test that must fail before the change (a task that
+changes no behavior, such as docs or copy, has none and is one commit); the tasks it depends on; its effort, `high`
+when it touches the daemon core, concurrency, security, data or migration, else `medium`. A Desktop feature's tasks
+include the Flutter test that clicks through it. No waves: name every file and every real dependency, and none that is
+not real. Split a long task when its parts can run apart.
 
 End with a **Verification** section: each end-to-end check the feature needs (what to build and run, on which machine
 or device, against which isolated local or disposable backend per
@@ -77,11 +77,12 @@ mode.
 **Whole branch.** Review `git diff <base>...HEAD` against the spec and plan (or the small item's design) and this
 repository's rules: correctness, every case of the same cause, failures seen (timeouts, logs, named errors), security
 (secrets, outside input as data), data and migration (a Design section where data is stored, synced or exposed), the
-daemon core, hot-path cost, dead code, naming and copy, tests at the right layer, and the spec's line on how the feature
-works on and for the person's other computers, and what cannot, with why. Fix every finding on the feature branch: a
-behavior fix with a red test commit first, then the fix; a small fix (dead code, naming, copy) just fixed and committed.
-Run the tests of what you changed. Report each finding (file:line, what was wrong), its fix commit, which fixes touch
-security, data, migration or concurrency (they go to the fix-reviewer), and anything left open.
+daemon core, hot-path cost, dead code, naming and copy, tests at the right layer, and the spec's line on how the
+feature works on and for the person's other computers, and what cannot, with why. Fix every finding on the feature
+branch: a behavior fix with a red test commit first, then the fix; a small fix (dead code, naming, copy) just fixed
+and committed. Run the tests of what you changed. Report each finding (file:line, what was wrong), its fix commit,
+which fixes touch the daemon core, security, data, migration or concurrency (they go to the fix-reviewer), and
+anything left open.
 
 **One area** (your brief names one area of a large diff, in your own worktree at the feature branch's head): review only
 that area's diff with the same checks, reading into other areas where its code calls them or they call it, so the seams

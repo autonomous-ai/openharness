@@ -81,9 +81,9 @@ just fixed. Size the diff with `git diff --stat <base>...HEAD -- . ':!docs/plans
   that needs two areas' files goes to one implementer once those land (`P4 review-fix seams`); two that contradict are
   settled by the spec, else by the leader.
 
-When a fix touches security, data, migration or concurrency, a fresh fix-reviewer reviews **the fix diff only** (its
-brief carries those commits' SHAs) and fixes what it finds; any other fix's red-then-green test is its check. That is
-the last review round; anything open goes in the report. Then **REQUIRED SUB-SKILL:**
+When a fix touches the daemon core, security, data, migration or concurrency, a fresh fix-reviewer reviews **the fix
+diff only** (its brief carries those commits' SHAs) and fixes what it finds; any other fix's red-then-green test is
+its check. That is the last review round; anything open goes in the report. Then **REQUIRED SUB-SKILL:**
 superpowers:verification-before-completion: the build and the tests of what changed pass.
 
 **Testers**, once, on the final head: the plan's Verification checks and the local gates (Local gates) of the areas the

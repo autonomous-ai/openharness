@@ -73,15 +73,15 @@ implementer writes the code, a CI fix or a rebase too. **A small change the buil
 - its cause is known;
 - it touches neither the daemon core, nor security, nor stored data.
 
-Its red test still comes first, and a reviewer who wrote none of it reads it. A finding's fix goes back to that same
-reviewer.
+Its red test still comes first, and one reviewer who wrote none of it reviews it and fixes what it finds; a second round
+goes to that same reviewer.
 
 Every dispatch passes an effort matched to its work, never below `medium`:
 
 | Work | Effort |
 |---|---|
 | An implementer's task or fix | `medium` |
-| A task or fix that touches concurrency, security, data or migration; a task sent back; every plan and plan update; every review; a tester; the builder check | `high` |
+| A task or fix that touches the daemon core, concurrency, security, data or migration; a task sent back; every plan and plan update; every review; a tester; the builder check | `high` |
 
 No `xhigh`. An implementer works from a plan that already holds the decisions, so `medium` is enough; the review
 catches what a task gets wrong.
