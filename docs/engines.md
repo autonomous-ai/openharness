@@ -49,6 +49,7 @@ else.
    `npx vitest run src/engines/waitingScreens`. Its problems are the new sources.
 3. Give each new source a screen in `cli/src/engines/waitingScreens/<engine>.ts`:
    - capture it in a throwaway home with fakes, never a real account (the capture rules of #5622), and give it a reader;
+     Codex's approvals at 100, 48 and 42 columns too, as its own words wrap there;
    - or take it from source, when no fake reaches it;
    - or mark it `notAWait`, with the reason.
 4. For Codex, check the hook hash scheme as before

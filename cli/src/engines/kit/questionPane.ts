@@ -775,11 +775,21 @@ const CLAUDE_ORDINARY_RE = new RegExp([...CLAUDE_REASONS.map((reason) => reason.
 // Codex asks `Would you like to run the following command?`, then its environment and the reason (the reason's own rows
 // following it), each after a blank row, then `$ <command>` to its rows, indented two; a command taller than the pane is
 // drawn `[\u2026 12 lines] ^a view all` (0.180.0). Whole only with one title in the pane, one `$ `, and nothing else above it.
-const CODEX_RUN_RE = /^\s*Would you like to run the following command\?\s*$/
+const CODEX_RUN = 'Would you like to run the following command?'
+const CODEX_NO = 'No, and tell Codex what to do differently (esc)'
+/** Row `i`, over a dialog's first, and the one under it as one: a narrow pane draws Codex's own rows over two lines (#6253). */
+const twoRows = (lines: string[], i: number): string => `${lines[i].trimEnd()} ${lines[i + 1].trimStart()}`
+/** How many rows Codex's own [words] take from row `i`, a title after two blanks or a choice after its number: one, or two
+ *  in the one column, their words to the letter. 0 for any other. */
+function ownRows(lines: string[], i: number, words: string): number {
+  const [, lead, first] = /^([\u203a ] \d\. | {2})(.*)$/.exec(lines[i].trimEnd()) ?? ['', '', '']
+  if (first === words) return 1
+  return words.startsWith(`${first} `) && lines[i + 1]?.trimEnd() === `${' '.repeat(lead.length)}${words.slice(first.length + 1)}` ? 2 : 0
+}
 const CODEX_HIDDEN_RE = /^\s*\[\u2026 \d+ lines?\]/
 const CODEX_DOLLAR_RE = /^\s*\$(?: |$)/
 const CODEX_APPROVAL_ROW_RE = /^\s*(?:\u203a\s*)?\d+\. No, and tell Codex what to do differently\b/
-const CODEX_NAMED_RE = /don't ask again for commands that start with `([^`]*)`/
+const CODEX_NAMED_RE = /don't\s+ask\s+again\s+for\s+commands\s+that\s+start\s+with\s+`([^`]*)`/
 // Codex names no heading for a command.
 const CODEX_HEADER = 'Shell command'
 
@@ -801,10 +811,10 @@ function codexCommand(lines: string[], start: number, raw: string[]): ReadComman
   const floor = earlierDialogEnd(lines, start, 25)
   // Its title and its approval rows are its marks. Under its own rows the title is found past an earlier dialog's end too,
   // which may be a row of the command (then it isn't whole); with its title out of the pane, its command can't be read.
-  const own = lines.slice(start, start + 8).some((line) => CODEX_APPROVAL_ROW_RE.test(line))
+  const own = lines.slice(start, start + 8).some((line, i) => CODEX_APPROVAL_ROW_RE.test(line) || ownRows(lines, start + i, CODEX_NO) > 0)
   let title = -1, asks = false
   for (let i = start - 1; i > (own ? -1 : floor) && start - i <= 25; i--) {
-    if (CODEX_RUN_RE.test(lines[i])) { title = i; break }
+    if ([lines[i], twoRows(lines, i)].some((row) => row.trim() === CODEX_RUN)) { title = i; break }
     asks ||= codexTitle(lines, i)
   }
   if (title < 0 && own) { const edits = codexEdits(lines, start, raw); if (edits) return edits }
@@ -813,9 +823,10 @@ function codexCommand(lines: string[], start: number, raw: string[]): ReadComman
   // Its title in its own column, its own rows under it, and no other title in the pane: a command's rows or the
   // conversation may draw one, a column in or not, over any of Codex's dialogs; Codex keeps its own on screen as it cuts
   // a command short.
-  const sure = title > floor && /^ {2}\S/.test(lines[title]) && own && codexTitles(lines, start).length === 1
+  const titled = ownRows(lines, title, CODEX_RUN)
+  const sure = title > floor && titled > 0 && own && codexTitles(lines, start).length === 1
     && dollars.length === 1
-    && codexAbove(lines.slice(title + 1, dollars[0]))
+    && codexAbove(lines.slice(title + titled, dollars[0]))
   if (dollars.length === 0) return { header: CODEX_HEADER, command: '\u2026', whole: false }
   let whole = sure
   const rows = trimmedRows(raw.slice(dollars[0], start).map((line, i) => {
@@ -824,32 +835,51 @@ function codexCommand(lines: string[], start: number, raw: string[]): ReadComman
   }))
   // Its `don't ask again` row names the command's start, its words quoted as Codex quotes them (`'…'` for `"…"`): one
   // whose words the command doesn't begin with is another's.
-  // The row wraps at a space, which its wrap's indent stands for.
-  const named = lines.slice(start).join('\n').match(CODEX_NAMED_RE)?.[1].replace(/\n\s*/g, ' ')
+  // The row wraps at a space, which its wrap's indent stands for, or after a `/` or a `-`, where none is (#6253).
   const command = rows.join('\n')
-  return { header: CODEX_HEADER, command, whole: whole && rows.length > 0 && (named === undefined || startsWithWords(command, named)) }
+  const named = lines.slice(start).join('\n').match(CODEX_NAMED_RE)?.[1]
+  const begins = named === undefined
+    || [named, named.replace(/([/-])\n\s*/g, '$1')].some((words) => startsWithWords(command, words.replace(/\n\s*/g, ' ')))
+  return { header: CODEX_HEADER, command, whole: whole && rows.length > 0 && begins }
 }
 
-// Codex's edits: its title alone in the pane, in its own column, and its three rows to the letter, one a line; the card
+const CODEX_ALWAYS = "Yes, and don't ask again for commands that start with"
+const CODEX_ALWAYS_RE = new RegExp(`^[\u203a ] (\\d)\\. ${CODEX_ALWAYS} \`([^\`]*)\` \\(p\\)$`.replace(/ (?=[a-z\`\\])/g, '(?: |\\n {5})'), 'm')
+
+/** Codex's `don't ask again` row under line `start`, by its number, where it names the start of [command] letter for letter
+ *  and [command] shows that start on one row; null for any other. A pane breaks the row at a blank, dropped there, or after
+ *  a `/` or a `-`: [command] says which (#6253). */
+function codexNamed(lines: string[], start: number, command: string): { number: string; label: string } | null {
+  const row = CODEX_ALWAYS_RE.exec(lines.slice(start).map((line) => line.trimEnd()).join('\n'))
+  if (!row) return null
+  const said = row[2].split(/\n {5}/).reduce((text, part) => `${text}${command[text.length] === ' ' ? ' ' : ''}${part}`)
+  return `${command} `.startsWith(`${said} `) ? { number: row[1], label: `${CODEX_ALWAYS} \`${said}\` (p)` } : null
+}
+
+// Codex's edits: its title alone in the pane, in its own column, and its three rows to the letter; the card
 // names its `Destination:`, on its row or the rows under it (approval-patch-0.178.0-*).
-const CODEX_EDITS_RE = /^ {2}Would you like to make the following edits\?$/
+const CODEX_EDITS = 'Would you like to make the following edits?'
 const CODEX_EDITS_HEADER = 'edits'
-const CODEX_EDITS_ROWS = ['Yes, proceed (y)', "Yes, and don't ask again for these files (a)", 'No, and tell Codex what to do differently (esc)']
+const CODEX_EDITS_SAID = 'Description: Apply proposed file edits'
+const CODEX_EDITS_ROWS = ['Yes, proceed (y)', "Yes, and don't ask again for these files (a)", CODEX_NO]
 
 /** The card of Codex's edits whose first row is at `start`, or null for any other dialog. A destination over many rows is
  *  joined, and not whole: the pane breaks a long name in a word or at a space, which it doesn't draw, and the two read
  *  alike. */
 function codexEdits(lines: string[], start: number, raw: string[]): ReadCommand | null {
   const titles = codexTitles(lines, start)
-  if (titles.length !== 1 || !CODEX_EDITS_RE.test(lines[titles[0]].trimEnd())) return null
-  const title = titles[0]
-  const rows = lines.slice(start, start + 4).map((line) => line.trimEnd().replace(/^ *(?:\u203a *)?\d\. /, ''))
-  const between = lines.slice(title + 1, start)
-  const at = between.flatMap((line, i) => /^ {2}Destination:/.test(line) ? [title + 1 + i] : [])
+  const titled = titles.length === 1 ? ownRows(lines, titles[0], CODEX_EDITS) : 0
+  if (titled === 0) return null
+  const under = titles[0] + titled
+  // Where its three rows end, or -1: one of them isn't there.
+  const ended = CODEX_EDITS_ROWS.reduce((i, words) => { const rows = i < 0 ? 0 : ownRows(lines, i, words); return rows ? i + rows : -1 }, start)
+  const between = lines.slice(under, start)
+  const at = between.flatMap((line, i) => /^ {2}Destination:/.test(line) ? [under + i] : [])
   // Its rows: a description, then its destination; a row of any other kind is not its.
-  const described = between.slice(0, at[0] === undefined ? 0 : at[0] - title - 1).filter((line) => line.trim())
-  const layout = rows.slice(0, 3).join('\n') === CODEX_EDITS_ROWS.join('\n') && !rows[3]?.trim()
-    && described.length <= 1 && described.every((line) => /^ {2}Description: \S/.test(line)) && !lines[title + 1].trim() && at.length === 1 && !between.some((line) => CODEX_DOLLAR_RE.test(line) || CODEX_HIDDEN_RE.test(line))
+  const described = between.slice(0, at[0] === undefined ? 0 : at[0] - under).filter((line) => line.trim())
+  const layout = ended > 0 && !lines[ended]?.trim()
+    && (described.length <= 1 ? described.every((line) => /^ {2}Description: \S/.test(line)) : described.length === ownRows(described, 0, CODEX_EDITS_SAID))
+    && !lines[under].trim() && at.length === 1 && !between.some((line) => CODEX_DOLLAR_RE.test(line) || CODEX_HIDDEN_RE.test(line))
   if (at.length !== 1) return { header: CODEX_EDITS_HEADER, command: '\u2026', whole: false }
   let end = at[0] + 1
   while (end < start && lines[end].trim()) end++
@@ -934,9 +964,9 @@ const CODEX_KNOWN: { title: RegExp; rows: RegExp; under?: RegExp }[] = [
 function codexTitles(lines: string[], start: number): number[] {
   return range(0, start).filter((i) => codexTitle(lines, i))
 }
-/** Whether line `i` starts a title of Codex's, one it wraps too: an MCP tool's long name wraps before `MCP server to`. */
+/** Whether line `i` starts a title of Codex's, one over two rows too, in any column (#6253). */
 function codexTitle(lines: string[], i: number): boolean {
-  return CODEX_TITLE_RE.test(lines[i]) || (/^\s*Allow the \S/.test(lines[i]) && /^\s*MCP server to /.test(lines[i + 1] ?? ''))
+  return /\S/.test(lines[i]) && CODEX_TITLE_RE.test(`${twoRows(lines, i)} `)
 }
 // Every title Codex asks an approval under, by its own first words (0.178.0 and 0.180.0 captures, and its source): a pane
 // with two is not read as either, whoever drew the other. A model's own `Do you want to …?` is none.
@@ -1152,10 +1182,17 @@ function looseRows(found: FoundDialog, lines: string[], start: number | undefine
   // A folder's row that reads two ways (#6166): its every join, and its label cut where it may part.
   const doubt = new Map<string, { joins: string[], label: string }>()
   let row: QuestionRow | undefined, column = 0, twoColumns = false, text = '', said = ''
+  // Codex's own choice, over two rows too, and the one that names the start of the command its whole card shows (#6253).
+  const always = engine === 'codex' && view.whole && view.command !== undefined ? codexNamed(lines, start, view.command) : null
   // Claude Code's row naming a folder: whole only with its folder, one wrapped joined as a path (`wrappedPath`), and in
   // its own words around it. A wrap that reads as a row is the folder's.
   const scope = (i: number, first: string): void => {
-    if (engine !== 'claude' || !row || !CLAUDE_SCOPE_START_RE.test(first)) return
+    if (engine === 'codex' && row) {
+      const label = always?.number === row.number ? always.label : CODEX_EDITS_ROWS.find((words) => ownRows(lines, i, words) > 0)
+      if (label !== undefined) { scoped.set(row.number, label); text = label }
+      return
+    }
+    if (!row || !CLAUDE_SCOPE_START_RE.test(first)) return
     let end = i + 1
     while (end < lines.length && lines[end].trim() && (!parseRow(lines[end]) || wrapsAbove(lines, end))
       && cells(/^\s*/.exec(lines[end])![0]) === column) end++

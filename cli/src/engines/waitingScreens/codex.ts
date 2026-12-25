@@ -22,6 +22,9 @@ export const CODEX_SCREENS: readonly Screen[] = [
         // 0.147.0: its version banner.
         { file: 'lib/__fixtures__/permission-codex.txt', version: '0.147.0' },
         { file: `${ENG}/codex-0.172.0-approval-100x30.txt`, version: '0.172.0' },
+        // Wide, and as a phone opens it: its own words wrap there (#6253).
+        { file: `${ENG}/approval-command-ordinary-0.180.0-100x30.txt`, version: '0.180.0' },
+        { file: `${ENG}/approval-command-narrow-0.180.0-48x45.txt`, version: '0.180.0' },
       ],
     },
   },

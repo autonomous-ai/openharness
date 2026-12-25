@@ -294,6 +294,20 @@ version written 0.175.0), plain text with no escapes. **The layout is assumed, n
 
 Real captures of Codex 0.180.0 in a throwaway home, in a container with no network, against a stand-in model that asks
 for the command; each closed with Esc, never answered. With SGR, as tmux's `capture-pane -e` gives.
+
+## Codex 0.180.0's own rows over two lines (#6253)
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| approval-command-narrow-0.180.0-48x45.txt | 48 × 45 | `touch notes.txt` in a pane a phone narrowed: its choices over two rows, its title on one |
+| approval-sweep-{touch,python,cp}-0.180.0-36to200x40.json | 36 to 120, 140, 160 and 200 × 40 | a command each, one pane a width by its width: `touch notes.txt`, a `python3 scripts/check.py` with two options, a `cp` of two long paths |
+| approval-sweep-edits-0.180.0-36to200x40.json | the same | edits of `/tmp/garden/notes.txt`, with its `Description:` row |
+| approval-own-words-0.180.0-42to100x40.json | 42, 48 and 100 × 40 | commands that print Codex's title (`head`) or its No row (`no`): `1` with `\n` in the command, `2` over two rows of it |
+| approval-asked-twice-{first,second}-0.180.0-48x40.txt | 48 × 40 | `touch notes.txt` asked twice in one turn: the first dialog, and the second once the first was answered |
+
+Real captures of Codex 0.180.0 against a stand-in model, in a made-up folder; the sweeps are one dialog each, its pane
+resized, each screen taken once five looks 120 ms apart matched. The JSON files have their colours off.
+
 ## A narrow pane (#6110)
 
 Real captures of codex-cli 0.180.0 (Homebrew) and 0.177.4 (npm, in a scratch folder) on macOS (arm64), in a private tmux

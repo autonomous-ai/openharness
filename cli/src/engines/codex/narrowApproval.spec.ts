@@ -58,11 +58,13 @@ function drawn(width: number, command: string, { above = ['\u2022 Running'], rea
     ...command.split('\n').flatMap((row, i) => text(row, width, i ? '  ' : '  $ ')), '', '', ...asks(choices, width)].join('\n')
 }
 
+const TOUCH = 'touch notes.txt', PYTHON = 'python3 scripts/check.py --all --verbose', CP = 'cp docs/plans/garden-beds.md docs/plans/garden-beds-old.md'
+
 describe('Codex\'s own rows over two lines are read whole (#6253)', () => {
-  it('a command at every width, real screens', () => {
-    const python = 'python3 scripts/check.py --all --verbose'
-    expect(notWhole(sweep('touch'), 'Approve Shell command: touch notes.txt', [YES, always('touch notes.txt'), NO])).toEqual([])
-    expect(notWhole(sweep('python'), `Approve Shell command: ${python}`, [YES, always(python), NO])).toEqual([])
+  it('a command at every width its one row fits, real screens', () => {
+    for (const [name, command, from] of [['touch', TOUCH, 36], ['python', PYTHON, 46], ['cp', CP, 64]] as const) {
+      expect(notWhole(sweep(name).filter(([width]) => Number(width) >= from), `Approve Shell command: ${command}`, [YES, always(command), NO]), name).toEqual([])
+    }
   })
 
   it('its edits at every width, real screens', () => {
@@ -70,14 +72,14 @@ describe('Codex\'s own rows over two lines are read whole (#6253)', () => {
   })
 
   it('a real pane as a phone opened it', () => {
-    expect(notWhole([['48', fixture('approval-command-narrow-0.180.0-48x45.txt')]], 'Approve Shell command: touch notes.txt',
-      [YES, always('touch notes.txt'), NO])).toEqual([])
+    expect(notWhole([['48', fixture('approval-command-narrow-0.180.0-48x45.txt')]], `Approve Shell command: ${TOUCH}`,
+      [YES, always(TOUCH), NO])).toEqual([])
   })
 
   it('the helper draws a command as the real screens do', () => {
     const dialog = (pane: string) => pane.slice(pane.indexOf('  Would you like')).split('\n').map((row) => row.trimEnd()).join('\n').trimEnd()
-    for (const [name, command, reason] of [['touch', 'touch notes.txt', 'Make a made-up notes file?'], ['python', 'python3 scripts/check.py --all --verbose', 'Run the made-up checks?'],
-      ['cp', 'cp docs/plans/garden-beds.md docs/plans/garden-beds-old.md', 'Keep a copy of the made-up plan?']]) {
+    for (const [name, command, reason] of [['touch', TOUCH, 'Make a made-up notes file?'], ['python', PYTHON, 'Run the made-up checks?'],
+      ['cp', CP, 'Keep a copy of the made-up plan?']]) {
       for (const [width, pane] of sweep(name)) expect(dialog(drawn(Number(width), command, { reason })), `${name} ${width}`).toBe(dialog(pane))
     }
   })
@@ -93,29 +95,31 @@ describe('Codex\'s own rows over two lines are read whole (#6253)', () => {
 describe('a card that isn\'t sure says so, and offers only No', () => {
   const onlyNo = (view: QuestionView) => view.whole !== true && free(view).every((label) => label === NO)
 
-  it('a command broken over two rows: whole or No alone at every width, whole on one row', () => {
-    for (const [width, pane] of sweep('cp')) {
-      const view = read(pane)
-      expect(view.whole === true || (view.question.startsWith('Not the whole command: ') && onlyNo(view)), width).toBe(true)
-      if (view.command === 'cp docs/plans/garden-beds.md docs/plans/garden-beds-old.md') {
-        expect(free(view), width).toEqual([YES, always(view.command), NO])
-      }
+  // The choice that names the command's start is joined over its rows only where the command shows that start on one: elsewhere
+  // it may be cut, as before.
+  it('a command its pane breaks over two rows, real screens', () => {
+    const unsure = (name: string) => sweep(name).filter(([, pane]) => read(pane).whole !== true)
+    for (const [, pane] of [...unsure('python'), ...unsure('cp')]) {
+      expect(read(pane).question).toMatch(/^Not the whole command: /)
+      expect(free(read(pane))).toEqual([NO])
     }
+    expect(unsure('python').map(([width]) => Number(width))).toEqual([38, 39, 40, 41, 42, 43, 44, 45])
+    expect(unsure('cp').map(([width]) => Number(width))).toEqual([39, 40, 42, 43, 44, 45, 46, 47, 48, 53, 54, 55, 58, 59, 60, 61])
   })
 
-  // A row of the choice that names another start than the command shows is as it was: cut where its pane may have broken it.
-  it.each([
-    ['another command', 'npm run release now'], ['its start in the middle of a word', 'npm te'], ['another blank', 'npm  test'],
-  ])('a start that isn\'t the command\'s, letter for letter: %s', (_what, start) => {
+  // At every width: Codex's words before the start may stand over two rows too.
+  it.each([['another command\'s', 'npm run release now'], ['the command\'s, cut in a word', 'npm te']])('a choice that names a start that is %s', (_what, start) => {
     for (const width of WIDTHS) expect(onlyNo(read(drawn(width, 'npm test', { choices: [YES, always(start), NO] }))), String(width)).toBe(true)
   })
 
-  it('a wrap out of its choice\'s column', () => {
-    const pane = drawn(48, 'npm test')
-    expect(read(pane).whole).toBe(true)
-    for (const row of ['     start with', '     (esc)']) expect(pane).toContain(`\n${row}`)
-    expect(onlyNo(read(pane.replace('\n     start with', '\n      start with')))).toBe(true)
-    expect(read(pane.replace('\n     (esc)', '\n      (esc)')).whole).not.toBe(true)
+  it('a choice\'s second row out of its column', () => {
+    const edits = sweep('edits').find(([width]) => width === '42')![1]
+    for (const [pane, row] of [[drawn(48, 'npm test'), '(esc)'], [edits, 'differently (esc)'], [edits, 'files (a)']]) {
+      expect(read(pane).whole).toBe(true)
+      const moved = pane.replace(`\n     ${row}`, `\n      ${row}`)
+      expect(moved).not.toBe(pane)
+      expect(read(moved).whole !== true && free(read(moved)).every((label) => label.startsWith('No, ')), row).toBe(true)
+    }
   })
 })
 

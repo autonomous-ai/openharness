@@ -21,7 +21,7 @@ export function questionPane(capture: string): PaneView {
   if (!found || isQueuedView(capture) || composerState(capture.split('\n').slice(found.at + 1).join('\n')) !== 'absent') return null
   if (isUpsell(paneLines(capture))) return null
   const view = withCodexLabels(found.view)
-  return maskPaneView(view, capture, questionCounter(capture, view))
+  return maskPaneView(view, capture, questionCounter(capture, view), found.spaced)
 }
 export function inspectRuntimePane(capture: string) {
   const pane = inspectPane('codex', capture, takeover, /\bplan mode\b/i)
