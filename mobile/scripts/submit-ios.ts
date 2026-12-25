@@ -785,12 +785,20 @@ async function textsStep(ctx: Ctx, versionId: string | undefined, fromLive: bool
   }
   if (!differ.length || ctx.dry) return;
   const id = loc.id;
-  await change(ctx, `the texts ${differ.join(', ')}`, () => ctx.api.write('PATCH', `/v1/appStoreVersionLocalizations/${id}`, {
-    data: { type: 'appStoreVersionLocalizations', id, attributes: Object.fromEntries(differ.map((k) => [k, texts[k]])) },
-  }), async () => {
-    const l = await localization(ctx, versionId);
-    return yes(differ.every((k) => l?.attributes?.[k] === texts[k]));
-  });
+  // A store that keeps a text otherwise than sent never shows it: giving up says what it holds.
+  let held: Resource | undefined;
+  try {
+    await change(ctx, `the texts ${differ.join(', ')}`, () => ctx.api.write('PATCH', `/v1/appStoreVersionLocalizations/${id}`, {
+      data: { type: 'appStoreVersionLocalizations', id, attributes: Object.fromEntries(differ.map((k) => [k, texts[k]])) },
+    }), async () => {
+      held = await localization(ctx, versionId);
+      return yes(differ.every((k) => held?.attributes?.[k] === texts[k]));
+    });
+  } catch (e) {
+    if (!(e instanceof Stop) || !held) throw e;
+    const shown = differ.filter((k) => held?.attributes?.[k] !== texts[k]);
+    stop(`${e.message}${shown.map((k) => `\n  ${k}\n    holds: ${JSON.stringify(held?.attributes?.[k] ?? null)}\n    sent:  ${JSON.stringify(texts[k])}`).join('')}`);
+  }
   ctx.log(`8 texts: ${differ.join(', ')} written, read back`);
 }
 
