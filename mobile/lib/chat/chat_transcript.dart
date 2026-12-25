@@ -258,8 +258,8 @@ class ChatConversation extends ChangeNotifier {
   /// The newest page was asked for since the agent was last in its turn, whatever came of it.
   bool _asked = false;
 
-  /// How often the chat fell behind ([fallBehind]): by now, as the last read of the newest page went out, and as the last
-  /// one that landed did.
+  /// How often the chat fell behind ([fallBehind]): by now, as the last read of the newest page went out, and as the
+  /// last one that landed did.
   int _fell = 0;
   int _out = 0;
   int _caught = 0;
@@ -298,13 +298,13 @@ class ChatConversation extends ChangeNotifier {
     (:final after) => after == null ? 0 : items.indexOf(after) + 1,
   };
 
-  /// The person's newest message heard since the chat fell behind. Its computer tells it a moment before the page has it:
-  /// it stays, last, through a read that lacks it. With how often the chat had fallen behind by then.
+  /// The person's newest message heard since the chat fell behind. Its computer tells it a moment before the page has
+  /// it: it stays, last, through a read that lacks it. With how often the chat had fallen behind by then.
   ({ChatItem row, int fell})? _own;
 
-  /// The chat has to be read now ([catchUp]): how a tool ended is missing ([_owesTools]), or rows may be ([behind]). Not
-  /// while a read that brings them is asked for or under way, while one that failed waits for its next try, and once
-  /// [maxTries] have: then the end of each turn allows one more.
+  /// The chat has to be read now ([catchUp]): how a tool ended is missing ([_owesTools]), or rows may be ([behind]).
+  /// Not while a read that brings them is asked for or under way, while one that failed waits for its next try, and
+  /// once [maxTries] have: then the end of each turn allows one more.
   bool get owesRead =>
       _owesTools ||
       behind &&
@@ -351,8 +351,10 @@ class ChatConversation extends ChangeNotifier {
 
   /// Reads the newest page, once; a failed read can be asked again. Gives false when it can't be read.
   Future<bool> open() async {
-    if (load == ChatLoad.loaded || load == ChatLoad.loading && !_firstLost) {
-      return true;
+    if (load == ChatLoad.loaded) return true;
+    if (load == ChatLoad.loading && !_firstLost) {
+      await _reads;
+      return load == ChatLoad.loaded;
     }
     load = ChatLoad.loading;
     final read = _readLooked(again: false, anew: true);
@@ -362,11 +364,11 @@ class ChatConversation extends ChangeNotifier {
     return read;
   }
 
-  /// Reads what the chat owes ([owesRead]), after any read under way: [readAgain], or [open] where the line went under its
-  /// first read. Gives false when it can't be read.
+  /// Reads what the chat owes ([owesRead]), after any read under way: [readAgain], or [open] where the line went under
+  /// its first read. Gives false when it can't be read.
   Future<bool> catchUp() async {
     final read = await readAgain();
-    return _firstLost ? open() : read;
+    return behind && load != ChatLoad.loaded ? open() : read;
   }
 
   /// Reads the newest page of a loaded chat once more, after any read under way. It runs by itself, so somebody may be
@@ -554,10 +556,10 @@ class ChatConversation extends ChangeNotifier {
       (_parsed(page).._endTools()).items;
 
   /// Where each of [rows], as just read, stands in [before], null for one that is new: it stays the row it was, so that
-  /// the chat knows the row somebody is reading. Those of [before] from [since] on came live after a hole, and are looked
-  /// for after the rows from before it alone: in the same words they are others. So is the person's message at [own]
-  /// ([_own]), after all from before it; [lately], the chat has not fallen behind since it was heard. Unless [reached],
-  /// none from before the hole is among [rows].
+  /// the chat knows the row somebody is reading. Those of [before] from [since] on came live after a hole, and are
+  /// looked for after the rows from before it alone: in the same words they are others. So is the person's message at
+  /// [own] ([_own]), after all from before it; [lately], the chat has not fallen behind since it was heard. Unless
+  /// [reached], none from before the hole is among [rows].
   List<int?> _placesOf(
     List<ChatItem> rows,
     List<ChatItem> before,
@@ -583,8 +585,8 @@ class ChatConversation extends ChangeNotifier {
     final first = from;
     place(own, before.length);
     if (own < before.length && !places.any((at) => at != null && at > own)) {
-      // Nothing heard after it is there. Heard lately, it is the last of the person's then, but for those told since the
-      // page was asked for, or it is not there yet: the same words further up are another message.
+      // Nothing heard after it is there. Heard lately, it is the last of the person's then, but for those told since
+      // the page was asked for, or it is not there yet: the same words further up are another message.
       final at = places.indexOf(own);
       if (at >= 0) places[at] = null;
       final text = before[own].text;
@@ -642,9 +644,9 @@ class ChatConversation extends ChangeNotifier {
     return places;
   }
 
-  /// How many rows the chat had stand over those read, by the [places] these have there; null when they do not join onto
-  /// them. The first two read have to follow each other there, before [end]: one alone may be the same words said anew,
-  /// after messages this chat did not hear, and joined after a hole they would hide it.
+  /// How many rows the chat had stand over those read, by the [places] these have there; null when they do not join
+  /// onto them. The first two read have to follow each other there, before [end]: one alone may be the same words said
+  /// anew, after messages this chat did not hear, and joined after a hole they would hide it.
   static int? _joinsAt(List<int?> places, int end) {
     if (places.length < 2) return null;
     final at = places.first;
@@ -666,8 +668,8 @@ class ChatConversation extends ChangeNotifier {
     return _readsOlder ? _reads = _readBefore(_oldestCursor!) : Future.value();
   }
 
-  /// The most pages read since somebody scrolled for one ([fill]), and at once over a hole ([readNewest]): each costs the
-  /// computer and the line something.
+  /// The most pages read since somebody scrolled for one ([fill]), and at once over a hole ([readNewest]): each costs
+  /// the computer and the line something.
   static const maxFilled = 5;
   int _filled = 0;
 
@@ -827,8 +829,8 @@ class ChatConversation extends ChangeNotifier {
     fallBehind();
   }
 
-  /// Rows may be missing from now on, whatever is being read: a page has to go out after this ([owesRead]), and its tries
-  /// begin anew.
+  /// Rows may be missing from now on, whatever is being read: a page has to go out after this ([owesRead]), and its
+  /// tries begin anew.
   void fallBehind() {
     _fell++;
     _tries = 0;
@@ -1072,8 +1074,8 @@ class ChatConversations {
   /// Whether one's own agent holds its turn open for its commands alone: its chat then has the look of idle, and Stop.
   final bool Function(String machineId, String agentId)? isBackground;
 
-  /// Whether what [isWorking] says of the agents of [machineId] is known now: not from its line's loss until it has said
-  /// anew. Null: it always is.
+  /// Whether what [isWorking] says of the agents of [machineId] is known now: not from its line's loss until it has
+  /// said anew. Null: it always is.
   final bool Function(String machineId)? isKnown;
 
   /// Looks for the messages one's own agent has not read, as far as is known: the newest page of its chat may have their
