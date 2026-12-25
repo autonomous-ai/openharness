@@ -156,7 +156,7 @@ void main() {
         await app.handleEventForTest('m', {
           'type': 'turn_ended',
           'agentId': 'a0',
-          'error': 'Test failure',
+          'payload': {'error': true},
         });
         await tester.pump(const Duration(milliseconds: 100));
         if (native) {

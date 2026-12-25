@@ -582,6 +582,31 @@ is drawn again as with no draft, `❯` on its first row and its own footer.
 | `draft-question-2.1.358-{160x50,80x24,40x24}.txt` | an AskUserQuestion over the same draft |
 | `draft-{permission,question}-cleared-2.1.358-80x24.txt` | the same two, the box cleared with Ctrl+U |
 
+The row between that sentence and the box is Claude Code's for its notices (#6218; a container, no network, no account, a
+stand-in model, tmux 3.3a). In a fresh 2.1.358 the effort level stood there for the first 8 s, a tmux hint for the next 8 s, then
+nothing; sending a message brought none back, `/effort <level>` its own for 10 s. All in one grey, `38;5;248`: `○ low`,
+`◐ medium`, `● high`, `◉ xhigh`, `◈ max`, each with ` · /effort` behind it, at the right; `◈ max · ultracode · /effort` with ultracode
+on, and after `/effort auto` `◐ medium` again. While a notice stands there the sentence is one row, cut with `…` where the pane
+is narrow. Every rule of the dialog begins at the pane's first column. A reply's rows are set in by two, whatever it writes,
+its `●` alone at the edge, and Claude Code draws `✻ Baked for 1s` between a finished reply and that row.
+
+| File | Shows |
+|---|---|
+| `draft-permission-effort-2.1.358-{80x24,50x24,40x24,30x24}.txt` | a Bash permission over a draft, `◐ medium · /effort` on that row |
+| `draft-question-effort-2.1.358-{80x24,40x24}.txt` | an AskUserQuestion, the same |
+| `draft-permission-ultracode-2.1.358-{80x24,40x24}.txt` | `◐ medium · ultracode · /effort` there, and `ultracode` in the box's own rule |
+| `draft-permission-notice-2.1.358-{80x24,40x24}.txt` | the tmux hint there |
+| `draft-permission-tall-2.1.358-80x24.txt` | a command of 40 lines: the dialog's top is out of sight, ` ↑ 35 more lines` over the sentence |
+| `draft-permission-notebook-2.1.358-80x24.txt` | a notebook's cell to change, between two `╌` rules (2.1.209 framed it) |
+| `draft-permission-edit-2.1.358-80x13.txt` | an Edit whose foot is out of sight, ` ↓ 7 more lines` over the sentence |
+| `draft-permission-mcp-2.1.358-80x24.txt` | a tool of an MCP server, what it says of itself after ` │ ` |
+| `draft-question-tabs-2.1.358-80x24.txt` | an AskUserQuestion of two questions, on its first tab |
+| `pictures-permission-over-{one,two}-2.1.358-{80x24,40x24}.txt` | the draft one picture's mark, or two |
+| `draft-typed-{both,rows}-2.1.358-80x24.txt` | the sentence and the effort line pasted into an idle box, on one row or two |
+| `draft-typed-{both,rows}-asked-2.1.358-80x24.txt` | the same under a real permission |
+| `draft-reply-{plain,spans,fence}-2.1.358-80x24.txt` | no permission: a reply that writes the whole dialog as text, each row a code span, or a code block |
+| `draft-reply-end-2.1.358-{80x24,40x24}.txt` | a reply that ends in the sentence and the effort line, each a code span |
+
 ## Claude Code 2.1.357, its turn over (#6127)
 
 | File | Columns × rows | Shows |

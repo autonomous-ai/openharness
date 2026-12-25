@@ -901,26 +901,35 @@ describe('agent_create with a receipt', () => {
     expect(create).toHaveBeenCalledOnce()
   })
 
-  it('answers outside the connection\'s line, with the creation id and the new agent, and a retry is the same launch', async () => {
+  it('keeps both reply shapes for a create and answers a retry with the same launch', async () => {
+    const request = { engine: 'claude', cwd: '/w' }
+    expect(await setup().ask(request)).toStrictEqual({ agent: { id: 'new-agent' } })
     let finish!: (value: { ok: true; session: RegisteredSession }) => void
     const create = vi.fn(() => new Promise<{ ok: true; session: RegisteredSession }>((resolve) => { finish = resolve }))
     const { ask, replies, status } = setup({}, { create })
-    await ask({ engine: 'claude', cwd: '/w', creationId: CREATION })
+    await ask({ ...request, creationId: CREATION })
     expect(replies).toEqual([])
     expect(await status({ creationId: CREATION })).toStrictEqual({ creationId: CREATION, state: 'pending' })
     finish({ ok: true, session: session('new-agent') })
     await vi.waitFor(() => expect(replies).toHaveLength(2))
     expect(replies[1]).toStrictEqual({ creationId: CREATION, state: 'created', agent: { id: 'new-agent' } })
     expect(Object.keys(replies[1])).toEqual(['creationId', 'state', 'agent'])
-    await ask({ engine: 'claude', cwd: '/w', creationId: CREATION })
+    await ask({ ...request, creationId: CREATION })
     await vi.waitFor(() => expect(replies).toHaveLength(3))
+    expect(replies[2]).toStrictEqual(replies[1])
     expect(create).toHaveBeenCalledOnce()
     // The same id for another launch is a conflict, never a second process.
     await ask({ engine: 'codex', cwd: '/w', creationId: CREATION })
     expect(replies.at(-1)).toStrictEqual({ error: 'CREATION_CONFLICT' })
   })
 
-  it('records a launch that may have started as unconfirmed, and any other refusal as failed, with its folder and its cause, cut short', async () => {
+  it('keeps both reply shapes for a create refusal and records an uncertain launch as unconfirmed', async () => {
+    const refused = setup({}, { create: vi.fn(async () => ({ ok: false as const, error: 'ENGINE_MISSING', detail: 'Codex is not installed.' })) })
+    const request = { engine: 'codex', cwd: '/w' }
+    expect(await refused.ask(request)).toStrictEqual({ error: 'ENGINE_MISSING', detail: 'Codex is not installed.' })
+    await refused.ask({ ...request, creationId: CREATION })
+    await vi.waitFor(() => expect(refused.replies).toHaveLength(2))
+    expect(refused.replies[1]).toStrictEqual({ creationId: CREATION, state: 'failed', failure: { code: 'ENGINE_MISSING', detail: 'Codex is not installed.' } })
     for (const [error, expected] of [['SPAWN_FAILED', 'unconfirmed'], ['REGISTRATION_FAILED', 'unconfirmed'], ['ENGINE_MISSING', 'failed']] as const) {
       const { ask, replies } = setup({}, { create: vi.fn(async () => ({ ok: false as const, error, detail: 'd'.repeat(3000) })) })
       await ask({ engine: 'claude', cwd: '/w', creationId: `${CREATION}-${error.toLowerCase()}`.slice(0, 64).replace(/_/g, '-') })
@@ -1859,14 +1868,22 @@ describe('agent_fork', () => {
     expect(await bare.forkAsk({ agentId: 'a1' })).toStrictEqual({ error: 'NOT_FORKABLE' })
   })
 
-  it('keeps a receipt like agent_create: one fork per creation id, a spawn it cannot confirm unconfirmed, a refusal failed and cut short', async () => {
+  it('keeps both reply shapes for a fork and its refusal, with one fork per creation id', async () => {
+    const request = { agentId: 'a1' }
+    expect(await setup().forkAsk(request)).toStrictEqual({ agent: { id: 'forked' }, level: 'native' })
     const { forkAsk, replies, fork } = setup()
-    await forkAsk({ agentId: 'a1', creationId: CREATION })
+    await forkAsk({ ...request, creationId: CREATION })
     await vi.waitFor(() => expect(replies).toHaveLength(1))
     expect(replies[0]).toStrictEqual({ creationId: CREATION, state: 'created', agent: { id: 'forked' }, level: 'native' })
-    await forkAsk({ agentId: 'a1', creationId: CREATION })
+    await forkAsk({ ...request, creationId: CREATION })
     await vi.waitFor(() => expect(replies).toHaveLength(2))
+    expect(replies[1]).toStrictEqual(replies[0])
     expect(fork).toHaveBeenCalledOnce()
+    const refused = setup({}, { fork: vi.fn(async () => ({ ok: false as const, error: 'NOT_FORKABLE', detail: 'The source has no conversation.' })) })
+    expect(await refused.forkAsk(request)).toStrictEqual({ error: 'NOT_FORKABLE', detail: 'The source has no conversation.' })
+    await refused.forkAsk({ ...request, creationId: CREATION })
+    await vi.waitFor(() => expect(refused.replies).toHaveLength(2))
+    expect(refused.replies[1]).toStrictEqual({ creationId: CREATION, state: 'failed', failure: { code: 'NOT_FORKABLE', detail: 'The source has no conversation.' } })
     for (const [error, state] of [['SPAWN_FAILED', 'unconfirmed'], ['REGISTRATION_FAILED', 'unconfirmed'], ['NOT_FORKABLE', 'failed']] as const) {
       const run = setup({}, { fork: vi.fn(async () => ({ ok: false as const, error, detail: 'd'.repeat(3000) })) })
       await run.forkAsk({ agentId: 'a1', creationId: CREATION })

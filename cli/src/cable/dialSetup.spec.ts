@@ -12,7 +12,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { ClaudePluginFiles, ClaudeRun } from '../devices/claudePlugin.js'
 import { installedRoot } from '../devices/codexPlugin.js'
-import { DIAL_PLUGIN_ID, DIAL_SKILLS, removeSkill } from '../devices/dialSkill.js'
+import { DIAL_PLUGIN_ID, DIAL_SKILLS, DIAL_SKILL_NAMES, removeSkill } from '../devices/dialSkill.js'
 import { DIAL_SETUP_FILE, readRemoved, readSetup, writePluginHomes, writeRemoved, writeSetup, type DialEngine } from '../devices/dialSkillFiles.js'
 import * as engineCommand from '../lib/engineCommand.js'
 import { setProcessTableSource, type ProcessRow } from '../lib/processTable.js'
@@ -68,10 +68,13 @@ function folder(): string {
   return dir
 }
 
-const skillFile = (home: string): string => join(home, 'skills', 'dial', 'SKILL.md')
-/** [home] holds [engine]'s text of the skill: most homes here are Codex's. */
+/** The skill's file in [home], under [engine]'s name: most homes here are Codex's. */
+const skillFile = (home: string, engine: DialEngine = 'codex'): string => join(home, 'skills', DIAL_SKILL_NAMES[engine], 'SKILL.md')
+/** [home] holds [engine]'s text of the skill, under its name. */
 const hasSkill = (home: string, engine: DialEngine = 'codex'): boolean =>
-  existsSync(skillFile(home)) && readFileSync(skillFile(home), 'utf8') === DIAL_SKILLS[engine]
+  existsSync(skillFile(home, engine)) && readFileSync(skillFile(home, engine), 'utf8') === DIAL_SKILLS[engine]
+/** No skill of Harness's in [home] under either engine's name. */
+const skillGone = (home: string): boolean => !existsSync(skillFile(home, 'claude')) && !existsSync(skillFile(home, 'codex'))
 
 /** A Codex session's rollout in [home], held open in a terminal. */
 const ownerIn = (home: string): RolloutOwner =>
@@ -282,7 +285,7 @@ describe('createDialSetup', () => {
     await r.setup.attached()
     await r.setup.started()
 
-    expect(existsSync(skillFile(r.claudeHome))).toBe(false)
+    expect(skillGone(r.claudeHome)).toBe(true)
     expect(r.fake.writes()).toEqual([add(r.dataDir), INSTALL])
     expect(hasSkill(r.codexHome)).toBe(true)
   })
@@ -304,7 +307,7 @@ describe('createDialSetup', () => {
     await r.setup.attached()
     await r.setup.scanned([ownerIn(other), ownerIn(folder())])
 
-    for (const home of [r.claudeHome, r.codexHome, other]) expect(existsSync(skillFile(home))).toBe(false)
+    for (const home of [r.claudeHome, r.codexHome, other]) expect(skillGone(home)).toBe(true)
     expect(r.fake.calls).toHaveLength(calls)
     expect(r.looked).toHaveLength(looked)
   })

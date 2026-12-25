@@ -455,7 +455,7 @@ describe('a login that cannot be saved', () => {
     expect(names(h.dir)).toEqual([HOME_MARK])
   })
 
-  // As 0.172.0 names it (codex-rs/login/src/auth/storage_commit.rs at rust-v0.172.0).
+  // As 0.180.0 names it (codex-rs/login/src/auth/storage_commit.rs at rust-v0.180.0).
   it.each([['other.json', 'other.json.lock'], ['login', 'login.json.lock'], ['a.b.c', 'a.b.json.lock']])('is asked of %s at the name of its own lock, %s', (name, lock) => {
     const file = join(store, name)
     writeFileSync(file, LOGIN)

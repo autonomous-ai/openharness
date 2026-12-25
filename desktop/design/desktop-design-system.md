@@ -312,7 +312,7 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note`, `message-line` and
+`keys-not-sent`, `agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note`, `message-line` and
 `models-accounts`.
 Words are left out of the comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
@@ -625,6 +625,25 @@ is the cause nothing is said about the others.
   and the same sentence with `Retained output is read only.`
 - The tile comes back by itself, with no click, and the keyboard stays where
   it was.
+- **Keys in the gap** (#6196). Nothing typed or pasted into a terminal while it
+  can't take input is kept or sent later: a question may have opened meanwhile,
+  and a held Enter would answer it. The first key says so once, in the header's
+  status pill, in the danger color. While the terminal is still away the pill
+  keeps its state beside it: `Not sent · connecting`, `Not sent · restoring`,
+  `Not sent · reconnect` or `Not sent · take control`, so away and back never
+  look the same. Pressed, it does what that state's own pill does: reconnect,
+  or take control; while connecting or restoring there is nothing to press.
+  Back, it is `Not sent` alone. Its tooltip: `What you typed while the link was
+  down wasn't sent.`, then the state's own words (the error, or who controls
+  the terminal). It goes when anything of the person's is sent: a key, a paste,
+  a composer message, a file. A click or a focus change is not a key and says
+  nothing. Keys typed before the drop but not yet sent count the same. In a
+  narrow pane the pill is its icon, as every state's is, with the words in its
+  tooltip: the agent's name keeps the room it had. Each such gap writes one
+  `terminal` log line with its length, no content. A composer message the
+  link took as it was sent stays in the field, `Not sent` at its right end in
+  the same color, and is never sent by itself; an edit makes it a new message
+  and takes the mark away. Gallery `keys-not-sent`.
 
 ## Phone
 

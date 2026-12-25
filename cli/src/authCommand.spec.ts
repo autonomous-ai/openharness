@@ -275,7 +275,7 @@ describe('signing out takes a person', () => {
     expect(line).toContain('reason=logout')
     expect(line).toContain('asked=sign-out button')
     expect(line).toContain(`parent=${process.pid}`)
-    // The parent's own command line: here, the node running this suite.
+    // The parent's program: here, the node running this suite.
     expect(line).toContain(process.execPath.split('/').pop()!)
   })
 

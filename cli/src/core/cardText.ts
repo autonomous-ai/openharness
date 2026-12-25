@@ -16,7 +16,7 @@
 const AGENT_DID_NOT_ACCEPT = 'The agent did not accept the message. Please try again.'
 
 /** Any http(s) link, together with the "Visit …" lead-in that introduces one. */
-const URL_CLAUSE = /\s*(?:visit|see|go to|open)?\s+https?:\/\/\S+/gi
+const URL_CLAUSE = /(?<!\s)(?:\s*(?:visit|see|go to|open))?\s+https?:\/\/\S+/gi
 
 export function deviceErrorText(message: string, engine?: string | null): string {
   if (message === AGENT_DID_NOT_ACCEPT && engine === 'claude') {
@@ -25,7 +25,7 @@ export function deviceErrorText(message: string, engine?: string | null): string
   // Nothing engine-specific matched: still drop what the device can never act on.
   const stripped = message
     .replace(URL_CLAUSE, '')
-    .replace(/\s*\(trace ID:\s*[0-9a-f]+\)/i, '')
+    .replace(/(?<!\s)\s*\(trace ID:\s*[0-9a-f]+\)/i, '')
     .replace(/\s{2,}/g, ' ')
     .replace(/\s+([.,])/g, '$1')
     .trim()
