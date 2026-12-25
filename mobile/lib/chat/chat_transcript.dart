@@ -264,6 +264,7 @@ class ChatConversation extends ChangeNotifier {
   /// told from the read's beginning on is first the page's last rows, those not told by then, up to its end, and new
   /// after that, whatever its words ([_isInPage]).
   Set<int> _untold = const {};
+  static Set<int> _upTo(int most) => {for (var i = 0; i <= most; i++) i};
 
   /// What was taken for rows of the page and leads to its end in no order yet, each with [_untold] as it was before it:
   /// new too, if none does ([_endUntold]).
@@ -557,7 +558,7 @@ class ChatConversation extends ChangeNotifier {
       }
       // Any number of the page's last rows, back to one that was told before the read began.
       final known = places.lastIndexWhere((at) => at != null && at < told) + 1;
-      _untold = {for (var i = 0; i <= rows.length - known; i++) i};
+      _untold = _upTo(rows.length - known);
       _taken.clear();
       if (own < before.length && !places.any((at) => at != null && at >= own)) {
         _endTools();
@@ -597,7 +598,10 @@ class ChatConversation extends ChangeNotifier {
       }
       for (final (i, (type, payload)) in held.indexed) {
         if (type == _lineLost) {
+          // The page may have been made after that, on the next line: it can have what is told there.
+          final most = _untold.fold(0, max);
           _openHole();
+          _untold = _upTo(most);
         } else if (i > from || type != 'text_delta') {
           _apply(type, payload, live: true);
         }
