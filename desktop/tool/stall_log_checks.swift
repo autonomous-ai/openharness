@@ -287,13 +287,14 @@ private func runStallChecks() {
   checkStall(stallLines(mainDirectory).count == 1, "short tasks wrote nothing: \(stallLines(mainDirectory))")
 
   // A frame's work every 16 ms, as while the app animates: a few wakes a second, not one a frame.
-  let framesFrom = MainThreadStallLog.shared!.watcherWakes
+  let framesFrom = (wakes: MainThreadStallLog.shared!.watcherWakes, ms: uptimeMs())
   for _ in 0..<60 {
     DispatchQueue.main.sync { stallCheckHoldMain(2) }
     usleep(14_000)
   }
-  let frameWakes = MainThreadStallLog.shared!.watcherWakes - framesFrom
-  checkStall(frameWakes <= 6, "the watcher woke \(frameWakes) times in a second of frames")
+  let frameWakes = MainThreadStallLog.shared!.watcherWakes - framesFrom.wakes
+  let framesMs = Int(uptimeMs() - framesFrom.ms)
+  checkStall(frameWakes <= framesMs / 250 + 2, "the watcher woke \(frameWakes) times in \(framesMs) ms of frames")
 
   // Main in AppKit's loop for a menu or a window's resize, and in a modal panel's: waiting there is not held.
   // NSApplication makes both modes common ones in the app; there is none here.
