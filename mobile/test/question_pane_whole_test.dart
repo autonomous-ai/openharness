@@ -38,6 +38,8 @@ final _cut = {
   'question-3opt-2.1.339-60x19',
   'question-4opt-2.1.339-60x24',
   'question-tabs-2.1.339-60x24',
+  // Read since `Space to toggle` is known (#6254).
+  'question-multi-2.1.339-60x26',
   'approval-command-rows-cut-0.180.0-100x12',
   'approval-command-rows-cut-0.180.0-80x10',
   // Two answers of its four.
@@ -143,8 +145,9 @@ void main() {
     // The 125 read before it was asked whether they are whole, #6124's two of Codex's approval under a live line, and
     // #6144's two of Claude Code's question back at the bottom after a scroll, whole, #6158's 36 of Claude Code's tab
     // bar, its Submit tab and a question's own Submit row, eleven of 2.1.358's MCP forms, #6173's question over a
-    // cleared draft, #6176's Codex approval over a message put back, and #6177's four of a fetch an ask rule raised.
-    expect(read, hasLength(182));
+    // cleared draft, #6176's Codex approval over a message put back, #6177's four of a fetch an ask rule raised, and
+    // #6254's twelve of boxes to tick over `space to toggle` and its five at the phones' widths.
+    expect(read, hasLength(199));
     expect(cut, _cut);
     expect(blank, _noQuestion);
     // The row that opens a text field is no answer.

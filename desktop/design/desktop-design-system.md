@@ -877,8 +877,13 @@ A card the phone can't be sure is whole says so first, `Not the whole command`
 terminal`; a spoken answer presses nothing there. An MCP server's words stand
 over its `Accept`. An answer is pressed only while the terminal still asks what
 the card says, and once: for 2 seconds a second tap does nothing. One spoken is
-for the question that stood as the mic was let go of. Where the agent asks and
-the phone can't read what, the card says `Needs you`, with the same button: a
+for the question that stood as the mic was let go of. An answer shows the
+computer's words where its answers are the screen's (#6254); otherwise the
+screen's, and one whose next line may be its own ends in `…`, pressed by its
+number all the same; two of those that read alike have only `Answer in
+terminal`. A question with boxes to tick shows its words and `Answer in
+terminal`. Where the agent asks and the phone can't read what, the card says
+the computer's question, or `Needs you` without one, with the same button: a
 second after the computer says so, or 10 while the terminal has no screen yet or
 after a card of the same question went. A screen reader hears each of these as
 it comes, `Not the whole command` first.

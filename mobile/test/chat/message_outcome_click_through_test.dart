@@ -981,7 +981,8 @@ void main() {
         await phone.refusedFor({'id': 'q1'});
         await tester.pump(const Duration(seconds: 1));
         // Losing the computer answers nothing: the chat goes on saying that a question is asked, too.
-        const both = ['Needs you', _refused];
+        // The question in the computer's words (#6254).
+        const both = ['Which changelog?', _refused];
         expect(phone.said, both);
         await phone.drop();
         expect(phone.said, both);
@@ -1031,7 +1032,7 @@ void main() {
 
         // Its terminal shows no question, so once the phone had time to read it the chat says that one is asked
         // (#6101), beside what became of the words in the box, and until it is answered.
-        const asked = 'Needs you';
+        const asked = 'Which changelog?';
         await tester.pump(const Duration(seconds: 1));
         expect(phone.said, [asked, _refused]);
 

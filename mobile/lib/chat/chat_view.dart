@@ -39,6 +39,7 @@ class ChatTranscriptView extends StatefulWidget {
     this.topInset = 0,
     this.question,
     this.card,
+    this.asked,
     this.needsYou = false,
     this.reconnects = false,
     this.onAnswer,
@@ -63,6 +64,10 @@ class ChatTranscriptView extends StatefulWidget {
   /// The computer's own card of the permission the agent waits on (#6150), drawn in place of [question]: the computer's
   /// word on it is final, whatever the screen's picture here shows.
   final PendingQuestion? card;
+
+  /// The question the computer says the agent asks, with its own words: the card takes them where they are the screen's
+  /// question, and says it where the screen can't be read.
+  final PendingQuestion? asked;
 
   /// The agent asks something that can't be shown here: a card says so in [question]'s place, and leads to the terminal.
   final bool needsYou;
@@ -357,6 +362,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView>
                 ),
                 view: widget.card == null ? question : null,
                 card: widget.card,
+                asked: widget.asked,
                 onPressed: widget.onTouched,
                 onAnswer: widget.onAnswer,
                 onCardAnswer: widget.onCardAnswer,
@@ -1322,6 +1328,7 @@ class _QuestionCard extends StatefulWidget {
     super.key,
     required this.view,
     this.card,
+    this.asked,
     this.onPressed,
     this.onAnswer,
     this.onCardAnswer,
@@ -1333,6 +1340,7 @@ class _QuestionCard extends StatefulWidget {
 
   final QuestionPaneView? view;
   final PendingQuestion? card;
+  final PendingQuestion? asked;
   final Future<String?> Function(PendingQuestion card, String option)?
   onCardAnswer;
 
@@ -1596,6 +1604,7 @@ class _QuestionCardState extends State<_QuestionCard> {
   @override
   Widget build(BuildContext context) {
     final view = widget.view, card = widget.card;
+    final shown = view == null ? null : _shownAnswers(view, widget.asked);
     _lineRoom = _measureLineRoom(context);
     final line = MediaQuery.textScalerOf(context).scale(AppSpace.xl);
     return ConstrainedBox(
@@ -1657,7 +1666,9 @@ class _QuestionCardState extends State<_QuestionCard> {
                                         // A question is told as it is read off the screen, wherever it shows. This is told here alone.
                                         liveRegion: view == null,
                                         child: Text(
-                                          view?.asked ?? 'Needs you',
+                                          view?.asked ??
+                                              _askedWords(widget.asked) ??
+                                              'Needs you',
                                           style: AppType.body(
                                             color: AppPalette.textPrimary,
                                             fontWeight: FontWeight.w600,
@@ -1666,6 +1677,7 @@ class _QuestionCardState extends State<_QuestionCard> {
                                       ),
                                       const SizedBox(height: AppSpace.s),
                                       if (view != null &&
+                                          shown != null &&
                                           view.tappable &&
                                           view.whole &&
                                           !widget.readOnly)
@@ -1674,7 +1686,7 @@ class _QuestionCardState extends State<_QuestionCard> {
                                           _answerButton(
                                             n,
                                             view.rows.length,
-                                            '${row.number}. ${row.label}',
+                                            '${row.number}. ${shown[n]}',
                                             widget.onAnswer == null
                                                 ? null
                                                 : () => widget.onAnswer!(
@@ -1724,6 +1736,43 @@ class _QuestionCardState extends State<_QuestionCard> {
       ),
     );
   }
+}
+
+/// The computer's words of what is asked, where it is a question: a dialog's line is the computer's own way to it, and
+/// the card's is the terminal.
+String? _askedWords(PendingQuestion? asked) =>
+    asked == null || asked.dialog != null || asked.prompt.trim().isEmpty
+    ? null
+    : asked.prompt;
+
+/// What the card says of each of [view]'s answers. The computer's words, where [asked] is the same question
+/// ([PendingQuestion.isOn]) with the screen's answers, as many and in the same order: one the screen holds whole the
+/// same, one it cuts going on past its words. Otherwise the screen's, one that may go on ending in "…": pressed all the
+/// same, by its number. Null where two cut ones read alike: only the terminal tells them apart.
+List<String>? _shownAnswers(QuestionPaneView view, PendingQuestion? asked) {
+  String flat(String words) => words.replaceAll(RegExp(r'\s+'), ' ').trim();
+  bool goesOn(String words, String label) =>
+      words.length > label.length && words.startsWith(label);
+  final rows = view.rows, said = [...?asked?.options.map(flat)];
+  final theirs =
+      asked != null &&
+      asked.isOn(view) &&
+      // In its words too: an approval's answers, which [PendingQuestion.isOn] takes without, are never cut.
+      asked.asks(view.question) &&
+      said.length == rows.length &&
+      rows.indexed.every(
+        (row) => row.$2.cut
+            ? goesOn(said[row.$1], flat(row.$2.label))
+            : said[row.$1] == flat(row.$2.label),
+      );
+  final shown = theirs
+      ? said
+      : [for (final row in rows) row.cut ? '${row.label}…' : row.label];
+  final cut = [
+    for (final (i, row) in rows.indexed)
+      if (row.cut) shown[i],
+  ];
+  return cut.toSet().length < cut.length ? null : shown;
 }
 
 /// Lays its scroll out at [most] of the room it is given, then again where [foldAt] puts the fold, in the same layout:

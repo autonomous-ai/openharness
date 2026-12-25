@@ -766,29 +766,10 @@ class _TerminalPageState extends State<TerminalPage>
     }
     final read = !_reading!.isActive;
     // A card that still stands once there was time to read the question is that question's.
-    if (read && card != null || _card != null && _sameQuestion(asked, _card!)) {
+    if (read && card != null || _card != null && asked.isOn(_card!)) {
       _carded = asked.requestId;
     }
     return read && card == null && asked.requestId != _carded;
-  }
-
-  /// By their answers and words, of which the computer may tell fewer answers, and longer ones: it reads each to its end.
-  /// Of an approval it tells words of its own, and the answers alone say which it is.
-  static bool _sameQuestion(PendingQuestion asked, QuestionPaneView card) {
-    final rows = card.rows.iterator;
-    bool offered(String answer) {
-      while (rows.moveNext()) {
-        if (answer.startsWith(rows.current.label)) return true;
-      }
-      return false;
-    }
-
-    String bare(String words) => words.replaceAll(RegExp(r'\s+'), '');
-    final said = bare(asked.prompt), read = bare(card.question);
-    return asked.options.every(offered) &&
-        (read.contains(said) ||
-            said.contains(read) ||
-            card.rows.last.label.startsWith('No, '));
   }
 
   /// Reads another account's agent's terminal for a question, for its chat's card alone (#5676).
@@ -3989,6 +3970,7 @@ class _TerminalPageState extends State<TerminalPage>
         topInset: _chatTop,
         question: _questionWatcher?.view,
         card: card,
+        asked: shared ? null : _askedBy(machine, agent),
         needsYou: needsYou,
         // A computer that is off or locked has words of its own.
         reconnects:

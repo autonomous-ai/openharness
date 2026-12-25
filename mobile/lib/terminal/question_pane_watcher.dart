@@ -120,7 +120,12 @@ class QuestionPaneWatcher extends ChangeNotifier {
     final dialog = _readDialog(
       drawn.isEmpty
           ? null
-          : parseQuestionLines(drawn, engine, screen: terminal.viewHeight),
+          : parseQuestionLines(
+              drawn,
+              engine,
+              screen: terminal.viewHeight,
+              columns: terminal.viewWidth,
+            ),
     );
     final queue = _readQueued(
       engine == QuestionEngine.codex && lines.isNotEmpty
