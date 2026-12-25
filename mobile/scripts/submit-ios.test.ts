@@ -955,16 +955,17 @@ test('the release choice is MANUAL unless --release-when-approved is given in th
   assert.equal(record(r.store)?.releaseType, 'MANUAL');
 });
 
-test('a text whose file is missing stays as it stands; a given one is written and read back', async (t) => {
-  const r = await rig(t);
+test('a text whose file is missing stays as it stands, and is named; a given one is written and read back', async (t) => {
+  const r = await rig(t, prepared);
   const texts = writeFolder(path.join(r.work, 'only-description'), { 'description.txt': 'Only this changes.\n' });
   // The store shows each write two looks late: the read-back has to wait for it.
   r.srv.lagLooks = 2;
   const res = await go(r, ['--version', '1.0.16', '--build', '106', '--countries', r.countries, '--key', r.keyPath, '--texts', texts]);
   assert.equal(res.code, 0, res.out);
+  for (const k of ['keywords', 'promotionalText', 'whatsNew']) assert.match(res.out, new RegExp(`8 texts: ${k}: no file, stays`));
   const v = record(r.store);
   assert.ok(v);
-  assert.deepEqual(textsOf(r.store, v), { ...OLD, description: 'Only this changes.', whatsNew: '' });
+  assert.deepEqual(textsOf(r.store, v), { ...PREPARED, description: 'Only this changes.' });
   const sent = res.reqs.filter((q) => q.method === 'PATCH' && q.path.startsWith('/v1/appStoreVersionLocalizations/'));
   assert.deepEqual(sent.map((q) => Object.keys(q.body.data.attributes)), [['description']]);
 });
@@ -1307,6 +1308,40 @@ test("a text file that is empty, longer than Apple takes or not UTF-8 is refused
   const res = await go(r, [...args(r).map((a) => (a === r.texts ? full : a)), '--dry-run']);
   assert.equal(res.code, 0, res.out);
   assert.match(res.out, /keywords, 100 of 100 bytes/);
+});
+
+test('a file in the texts folder whose name the script does not know is refused before the store is asked, naming the names it knows', async (t) => {
+  const r = await rig(t);
+  const texts = writeFolder(path.join(r.work, 'texts-misspelt'), { 'description.txt': 'A description.', 'whatsnew.txt': 'Spelt another way.' });
+  const res = await go(r, args(r).map((a) => (a === r.texts ? texts : a)));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 8 texts: whatsnew\.txt is not a text this script knows: description\.txt, keywords\.txt, promotional\.txt, whats-new\.txt, notes\.txt/);
+  assert.equal(res.reqs.length, 0);
+});
+
+test("What's New left empty on a version after the first stops the run at its last line, before any submission; a dry run says so too", async (t) => {
+  // A new record starts with no What's New, and Apple asks it of every version after the first.
+  const r = await rig(t);
+  const texts = writeFolder(path.join(r.work, 'texts-no-news'), { 'description.txt': `${NEW.description}\n` });
+  const withTexts = (...extra: string[]) => [...args(r).map((a) => (a === r.texts ? texts : a)), ...extra];
+  const dry = await go(r, withTexts('--dry-run', '--submit'));
+  assert.equal(dry.code, 1, dry.out);
+  assert.match(dry.out, /What's New is empty/);
+  assert.equal(dry.writes.length, 0);
+  const res = await go(r, withTexts('--submit'));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at last line: What's New is empty/);
+  assert.equal(res.writes.filter((q) => q.path.startsWith('/v1/reviewSubmission')).length, 0);
+  assert.equal(record(r.store)?.state, 'PREPARE_FOR_SUBMISSION');
+});
+
+test('a dry run with no record never says a text is as given: a new record may not start with it', async (t) => {
+  const r = await rig(t);
+  const texts = writeFolder(path.join(r.work, 'texts-as-live'), { 'description.txt': OLD.description, 'whats-new.txt': OLD.whatsNew });
+  const res = await go(r, [...args(r).map((a) => (a === r.texts ? texts : a)), '--dry-run']);
+  assert.equal(res.code, 0, res.out);
+  assert.doesNotMatch(res.out, /as given/);
+  assert.match(res.out, /8 texts: description, [^\n]*\n {4}on sale: +"Your agents keep working\."\n {4}would be: "Your agents keep working\."/);
 });
 
 test("a text file's byte order mark is dropped and its CRLF line ends go as LF", async (t) => {
