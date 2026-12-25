@@ -610,6 +610,51 @@ void main() {
     });
   });
 
+  group('a computer that went off and came back on the same line', () {
+    test('works no more at the turn from before, where its list says it '
+        'rests', () {
+      onPhone((phone) {
+        phone
+          ..says('turn_started')
+          ..says('node_status', {'online': false});
+        phone.async.elapse(const Duration(seconds: 3));
+        phone.says('node_status', {'online': true});
+
+        expect(phone.app.workKnown('m'), isTrue);
+        expect(phone.works, isFalse);
+      });
+    });
+
+    test('nor where it went off in a pocket', () {
+      onPhone((phone) {
+        phone.says('turn_started');
+        phone.app.handleAppPaused();
+        phone.says('node_status', {'online': false});
+        phone.async.elapse(const Duration(minutes: 10));
+        phone.app.handleAppResumed();
+        phone.says('node_status', {'online': true});
+
+        expect(phone.app.workKnown('m'), isTrue);
+        expect(phone.works, isFalse);
+      });
+    });
+
+    test('nor at one of an agent the phone could not name yet', () {
+      onPhone((phone) {
+        phone
+          ..says('turn_started', {'agentId': null, 'sessionId': 's-b'})
+          ..says('node_status', {'online': false});
+        phone.line().answers['agents_list'] = (_) => {
+          'agents': [agentJson('b', sessionId: 's-b')],
+        };
+        phone.says('node_status', {'online': true});
+
+        expect(phone.app.workKnown('m'), isTrue);
+        expect(phone.app.agentIsProcessing('m', 'b'), isFalse);
+      });
+    });
+  });
+
   group('in a pocket', () {
     test('a turn stands still, and has its full time once the line that was '
         'kept is proved', () {
