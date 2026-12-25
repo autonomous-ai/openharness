@@ -2,7 +2,8 @@
  * What an agent still runs once its turn is over: how many commands, on its row as `background`
  * (docs/plans/2026-12-24-background-state-design.md). The daemon pushes a turn's start and end, and no engine says when one
  * of its commands is over, so this looks 2 s after a turn's end, and each minute from then on while some run. An Antigravity
- * at work is looked at too, as its open turn may only wait on them.
+ * at work is looked at too, as its open turn may only wait on them, and 2 s after a prompt, which joins that turn and
+ * starts none.
  *
  * In the edge host, and on Windows in the core's process. It holds a small record of each live agent, in memory alone, and
  * one timer, only while a look is due. Of what it reads, a process table or the answer to an `inspect`, it keeps the number:
@@ -18,8 +19,8 @@ import { processRows, type ProcessRow } from '../lib/processTable.js'
 import { sameProcessIdentity } from '../lib/terminalRuntime.js'
 
 /** After a turn's end, for the process table and Antigravity's screen, and so that turns in quick succession are looked at
- *  once; and after an Antigravity is told at work. Codex needs none of it: the redraw that ends its turn has its line of
- *  what still runs (20 ms, 0.180.0). */
+ *  once; and after an Antigravity is told at work, or is given a prompt there. Codex needs none of it: the redraw that ends
+ *  its turn has its line of what still runs (20 ms, 0.180.0). */
 export const LOOK_AFTER_MS = 2_000
 export const LOOK_EVERY_MS = 60_000
 /** Measured in a Linux container with stand-in engines: a look costs the daemon 10 ms at the median, and 49 ms at most with
@@ -45,8 +46,8 @@ export interface BackgroundDeps {
 
 interface Agent {
   row: AgentView
-  /** Goes up at a turn's start and end, at another conversation and as the agent ends: what a look says of it counts only
-   *  while this is the number it was asked at. */
+  /** Goes up at a turn's start and end, at a prompt in an Antigravity's open turn, at another conversation and as the agent
+   *  ends: what a look says of it counts only while this is the number it was asked at. */
   run: number
   /** Null: not known, so the daemon's list is asked. */
   at: 'work' | 'rest' | null
@@ -89,9 +90,9 @@ export function startBackground(core: CoreApi, {
   }
 
   /** Only an Antigravity's open turn may be one that waits on its commands, and the daemon doesn't tell when that begins or
-   *  is over: it is looked at soon, then each minute. What is shown stays until that look, also as a turn starts: its start is
-   *  told 5 s in, when a look may have seen it wait already. A count the turn before left has no `waits`, so beside a turn at
-   *  work every app reads it as Working. */
+   *  is over: it is looked at soon, then each minute, and soon after each prompt (`prompted` below). What is shown stays until
+   *  that look, also as a turn starts: its start is told 5 s in, when a look may have seen it wait already. A count the turn
+   *  before left has no `waits`, so beside a turn at work every app reads it as Working. */
   function working(a: Agent): void {
     a.at = 'work'
     if (a.row.engine === 'agy') a.due = now() + LOOK_AFTER_MS
@@ -211,6 +212,11 @@ export function startBackground(core: CoreApi, {
       if (a.at === 'work') return
       turned(a, 'work')
       working(a)
+    }),
+    // It joins the open turn, so no start is told. A look under way read the screen before it: its answer is dropped, or the
+    // next look would be a minute later.
+    prompted: (id) => about([id], (a) => {
+      if (a.row.engine === 'agy' && a.at === 'work') turned(a, 'work', LOOK_AFTER_MS)
     }),
     // A turn's start is told at its first beat, 5 s in, so of a shorter one only the end is: a look meanwhile counted what
     // that turn ran itself.

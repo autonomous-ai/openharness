@@ -114,6 +114,7 @@ const tell = (agentId: string, type: string, payload: Record<string, unknown> = 
 }
 const works = (agentId: string) => tell(agentId, 'agent_activity', { state: 'working' })
 const ends = (agentId: string) => tell(agentId, 'turn_ended')
+const prompted = (agentId: string) => tell(agentId, 'user_message')
 /** The lines whose agents are followed, and those the looks are asked on. */
 const watches = () => lines.filter(({ ids }) => ids.length)
 const asking = () => lines.filter(({ ids }) => !ids.length)
@@ -620,6 +621,60 @@ describe('each engine', () => {
     ends('a')
     await after(LOOK_AFTER_MS)
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('a waiting Antigravity given a prompt in its open turn is looked at 2 s later, then each minute', async () => {
+    const waits = { background: { count: 1, waits: true } }
+    states.set('a', 'working')
+    screens.set('a', { activity: 'working', ...waits })
+    start([agent('a', 'agy')])
+    await settled()
+    asked = []
+    screens.set('a', { activity: 'working', background: { count: 0 } })
+    prompted('a')
+    await after(LOOK_AFTER_MS - 1)
+    expect([asked, said('a')]).toEqual([[], [waits]])
+    await after(1)
+    expect([asked, said('a')]).toEqual([['look a'], [waits, {}]])
+    await after(LOOK_EVERY_MS - 1)
+    expect(asked).toEqual(['look a'])
+    await after(1)
+    expect(asked).toEqual(['look a', 'look a'])
+  })
+
+  it('a prompt while an Antigravity is looked at drops that answer, and it is looked at 2 s after the prompt', async () => {
+    const waits = { background: { count: 1, waits: true } }
+    states.set('a', 'working')
+    screens.set('a', { activity: 'working', ...waits })
+    start([agent('a', 'agy')])
+    await settled()
+    asked = []
+    // Read before the prompt, and answered after it.
+    screens.set('a', { activity: 'working', background: { count: 2, waits: true } })
+    lookTakes = 500
+    await after(LOOK_EVERY_MS)
+    const [before] = starts.slice(-1)
+    expect(asked).toEqual(['look a'])
+    prompted('a')
+    const at = performance.now()
+    screens.set('a', { activity: 'working', background: { count: 0 } })
+    await after(LOOK_AFTER_MS - 1)
+    expect([asked, said('a')]).toEqual([['look a'], [waits]])
+    await after(501)
+    expect([asked, said('a')]).toEqual([['look a', 'look a'], [waits, {}]])
+    expect(starts.slice(-2)).toEqual([before, at + LOOK_AFTER_MS])
+  })
+
+  it('a prompt has no working Claude Code or Codex looked at, nor an Antigravity at rest', async () => {
+    states = new Map([['claude', 'working'], ['codex', 'working'], ['agy', 'idle']])
+    screens.set('agy', idle(0))
+    start([agent('claude', 'claude'), agent('codex'), agent('agy', 'agy')])
+    await settled()
+    asked = []
+    for (const id of states.keys()) prompted(id)
+    expect(vi.getTimerCount()).toBe(0)
+    await after(2 * LOOK_EVERY_MS)
+    expect([asked, tables]).toEqual([[], 0])
   })
 })
 
