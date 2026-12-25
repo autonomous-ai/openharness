@@ -87,8 +87,28 @@ class _ChatAttachedState extends State<ChatAttached> {
 
   @override
   void dispose() {
+    _doubleTap?.cancel();
     _scroll.dispose();
     super.dispose();
+  }
+
+  /// Where the last tap was, for as long as a second one makes it a double tap.
+  Offset? _tapped;
+  Timer? _doubleTap;
+
+  /// [act], unless the tap on [item], at [at], is the second half of a double tap. What stands in the place of the first
+  /// one is what that put there: the picture on its way again, or the next one, once a cross took one off.
+  void _onTap(BoxAttachment item, Offset at, VoidCallback act) {
+    final slot = _shown.firstWhere((one) => one.item == item).key;
+    final place = slot.currentContext!.findRenderObject()! as RenderBox;
+    final before = _tapped;
+    if (before != null && place.size.contains(place.globalToLocal(before))) {
+      return;
+    }
+    _tapped = at;
+    _doubleTap?.cancel();
+    _doubleTap = Timer(const Duration(milliseconds: 500), () => _tapped = null);
+    act();
   }
 
   /// Draws [ChatAttached.items] as they are, and brings the last one that came or failed into view. Once nothing is on its
@@ -387,7 +407,9 @@ class _ChatAttachedState extends State<ChatAttached> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         excludeFromSemantics: true,
-        onTap: onTap,
+        onTapUp: onTap == null
+            ? null
+            : (tap) => _onTap(item, tap.globalPosition, onTap),
         child: child,
       ),
     );
@@ -404,7 +426,9 @@ class _ChatAttachedState extends State<ChatAttached> {
       onTap: onTap,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: onTap,
+        onTapUp: onTap == null
+            ? null
+            : (tap) => _onTap(item, tap.globalPosition, onTap),
         child: SizedBox.square(
           dimension: minTouchTarget,
           child: Align(

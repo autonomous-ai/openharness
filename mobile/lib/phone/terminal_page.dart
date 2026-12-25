@@ -2557,7 +2557,6 @@ class _TerminalPageState extends State<TerminalPage>
 
   /// A tap on what is in the message box: what was not sent goes again, any other picture opens.
   void _onAttached(BoxAttachment item) {
-    if (_isDoubleTap()) return;
     if (item.state == AttachedState.notSent) {
       _attachments.again(
         item,
@@ -2566,21 +2565,6 @@ class _TerminalPageState extends State<TerminalPage>
     } else {
       unawaited(openMediaPreview(context, item.path));
     }
-  }
-
-  void _removeAttached(BoxAttachment item) {
-    if (!_isDoubleTap()) _attachments.remove(item);
-  }
-
-  DateTime? _attachedTapAt;
-
-  /// The second half of a double tap is not for what the first one put in its place: the picture on its way again, or the
-  /// next one's cross.
-  bool _isDoubleTap() {
-    final now = widget.notifier.syncClock(), last = _attachedTapAt;
-    _attachedTapAt = now;
-    return last != null &&
-        now.difference(last).abs() < const Duration(milliseconds: 500);
   }
 
   /// The permission mode this agent's Claude Code shows in its footer, read off the terminal under the chat.
@@ -4510,7 +4494,7 @@ class _TerminalPageState extends State<TerminalPage>
                                       ? () => _attachToChat(machine)
                                       : null,
                                   onAttached: blocked ? null : _onAttached,
-                                  onRemoveAttached: _removeAttached,
+                                  onRemoveAttached: _attachments.remove,
                                   model: _chatModelOnScreen(agent),
                                   onModel: blocked
                                       ? null
