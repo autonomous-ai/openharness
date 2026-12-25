@@ -159,6 +159,11 @@ export interface RegisteredSession {
   active: boolean
   /** Harness-created panes can be rendered before their engine process exists. Absent on legacy rows. */
   launch?: AgentLaunch
+  /** A restart or a retarget started its engine in its pane and has not seen it: the one that comes up there is this
+   *  agent's (core/agents/restart.ts `namingNone`). Only with no process and nothing else said of its launch
+   *  (`awaitsEngine`), so whatever records its process, or ends or replaces its launch, ends the wait. Its value is the
+   *  terminal server the pane is on (`TerminalAgentReconciler.serverOf`): on another, the pane of that id is not its. */
+  awaitsEngine?: string | true
   /** Fresh evidence is unavailable; retain the binding and expose its reason without persisting an authority verdict. */
   identityHold?: string
   /** Pending native hook evidence; it does not revoke an already-bound conversation. */
@@ -748,8 +753,15 @@ function paneProjection(runtimes: readonly TerminalRuntimeRef[]): string {
   return runtimes.length ? primaryRuntime({ runtimes }).paneId : ''
 }
 
+/** Whether [row]'s own `awaitsEngine` still holds, live and as read back from disk: a server is `<pid>:<start>`. */
+function awaitsEngine<T extends Pick<Partial<RegisteredSession>, 'awaitsEngine' | 'processIdentity' | 'launch' | 'engine'>>(row: T): row is T & { awaitsEngine: string | true } {
+  return (row.awaitsEngine === true || (typeof row.awaitsEngine === 'string' && /^\d+:\d+$/.test(row.awaitsEngine)))
+    && !row.processIdentity && (row.launch?.state ?? 'ready') === 'ready' && row.engine !== 'terminal'
+}
+
 function persistedRow(entry: RegisteredSession): RegisteredSession | Omit<RegisteredSession, 'tmuxPane'> {
-  const { identityHold: _hold, evidenceRevision: _revision, interpretationHold: _interpretation, admissionHold: _admission, ...saved } = entry
+  const { identityHold: _hold, evidenceRevision: _revision, interpretationHold: _interpretation, admissionHold: _admission, awaitsEngine: _awaits, ...rest } = entry
+  const saved: RegisteredSession = { ...rest, ...(awaitsEngine(entry) ? { awaitsEngine: entry.awaitsEngine } : {}) }
   if (saved.tmuxPane) return { ...saved, runtimes: saved.runtimes.map((runtime) => ({ ...runtime })) }
   const { tmuxPane: _legacy, ...row } = saved
   return { ...row, runtimes: row.runtimes.map((runtime) => ({ ...runtime })) }
@@ -789,7 +801,7 @@ export function strictPersistedRow(raw: unknown): RegisteredSession | null {
   // `forkedFrom` is out too, so an invalid one is dropped rather than spread back in as-is.
   // `swarmSkill` is a Swarm role a build before the Swarm was deleted (2026-11-14) saved: dropped, and gone from the file at
   // its next write. Remove it from here on or after 2027-01-14.
-  const { identityHold: _identityHold, evidenceRevision: _revision, interpretationHold: _interpretation, admissionHold: _admission, lastOpenedAt: rawOpenedAt, closePlan: rawClosePlan, forkedFrom: rawForkedFrom, scmLaunch: rawScmLaunch, launchModel: rawLaunchModel, externalResume: _externalResume, startedBy: rawStartedBy, parentAgentId: rawParentAgentId, launchArgs: rawLaunchArgs, browser: rawBrowser, quietTitle: rawQuietTitle, firstTask: _firstTask, firstTaskTyped: _firstTaskTyped, wordsInBox: rawWordsInBox, creationId: rawCreationId, openclawLocal: rawOpenclawLocal, earlierSessionIds: rawEarlierSessionIds, hermesHomeDerived: _hermesHomeDerived, swarmSkill: _retiredSwarmSkill, ...rest } = row as Partial<RegisteredSession> & { swarmSkill?: unknown }
+  const { identityHold: _identityHold, evidenceRevision: _revision, interpretationHold: _interpretation, admissionHold: _admission, lastOpenedAt: rawOpenedAt, closePlan: rawClosePlan, forkedFrom: rawForkedFrom, scmLaunch: rawScmLaunch, launchModel: rawLaunchModel, externalResume: _externalResume, startedBy: rawStartedBy, parentAgentId: rawParentAgentId, launchArgs: rawLaunchArgs, browser: rawBrowser, quietTitle: rawQuietTitle, firstTask: _firstTask, firstTaskTyped: _firstTaskTyped, wordsInBox: rawWordsInBox, creationId: rawCreationId, openclawLocal: rawOpenclawLocal, earlierSessionIds: rawEarlierSessionIds, hermesHomeDerived: _hermesHomeDerived, swarmSkill: _retiredSwarmSkill, awaitsEngine: _awaits, ...rest } = row as Partial<RegisteredSession> & { swarmSkill?: unknown }
   const lastOpenedAt = normalizedOpenedAt(rawOpenedAt)
   // Out of the spread for the same reason: a half-formed record is dropped, never relaunched with.
   const scmLaunch = parseScmLaunchRecord(rawScmLaunch)
@@ -802,6 +814,7 @@ export function strictPersistedRow(raw: unknown): RegisteredSession | null {
     ...(externalResume ? { externalResume } : {}),
     ...storedFirstTask(row),
     ...storedWordsInBox(rawWordsInBox, row.processIdentity),
+    ...(awaitsEngine(row) ? { awaitsEngine: row.awaitsEngine } : {}),
     ...(validCreationId(rawCreationId) ? { creationId: rawCreationId } : {}),
     ...(openclawLocal ? { openclawLocal } : {}),
     ...(earlierSessionIds ? { earlierSessionIds } : {}),
@@ -1403,6 +1416,7 @@ class Registry {
   onEnter: ((engine: AgentEngine) => void) | null = null
 
   private index(entry: RegisteredSession, notify = true): void {
+    if (!awaitsEngine(entry)) delete entry.awaitsEngine
     this.agents.set(entry.agentId, entry)
     if (entry.sessionId) this.sessionIndex.set(entry.sessionId, entry.agentId)
     for (const runtime of entry.runtimes) this.runtimeIndex.set(terminalRouteKey(runtime), entry.agentId)
@@ -1638,6 +1652,8 @@ class Registry {
           ...(typeof raw?.openclawStateDir === 'string' && raw.openclawStateDir ? { openclawStateDir: raw.openclawStateDir } : {}),
           ...storedFirstTask(raw),
           ...storedWordsInBox(raw.wordsInBox, processIdentity),
+          // Not over a reboot: its pane is gone, and its id another's.
+          ...(!rebooted && awaitsEngine(raw) ? { awaitsEngine: raw.awaitsEngine } : {}),
           ...(validCreationId(raw.creationId) ? { creationId: raw.creationId } : {}),
           ...(storedOpenclawLocal(raw.openclawLocal) ? { openclawLocal: storedOpenclawLocal(raw.openclawLocal) } : {}),
           ...(earlierSessionKeys(raw.earlierSessionIds) ? { earlierSessionIds: earlierSessionKeys(raw.earlierSessionIds) } : {}),
@@ -2547,6 +2563,7 @@ class Registry {
         // or failed by a watcher that gave up too early — it is over, and the frame reads `ready`.
         // Nor what a bind ends or never had: `creationId` (the engine ran and has its first task), `previousAgentId` (of
         // the shell this pane was) and `launcherId` (old records alone). `admissionHold` is live: the commit puts it back.
+        ...(existing?.awaitsEngine ? { awaitsEngine: existing.awaitsEngine } : {}),
         agentId,
         sessionId,
         boundAt: isNew ? now : existing?.boundAt ?? now,
@@ -2925,6 +2942,7 @@ class Registry {
     if (home) { entry[homeField(entry.engine)] = home.home; entry.transcriptPath = home.transcriptPath }
     const before = entry.launch
     entry.launch = normalizedLaunch(launch)
+    if (!awaitsEngine(entry)) delete entry.awaitsEngine
     // A held agent runs no engine yet: it is not active until its launch is.
     entry.active = launch.state !== 'failed' && launch.state !== 'held'
     entry.touchedAt = Date.now()
@@ -3176,14 +3194,17 @@ class Registry {
     return true
   }
 
-  /** Forget the process an agent was last seen as — its pane is gone, so the pid is gone with it. */
-  clearProcessIdentity(agentId: string): boolean {
+  /** Forget the process an agent was last seen as — its pane is gone, so the pid is gone with it. [awaited]: another is
+   *  about to start in that pane, on that server, and is this agent's (`awaitsEngine`). */
+  clearProcessIdentity(agentId: string, awaited?: string | true): boolean {
     this.writer.assertOpen()
     const session = this.agents.get(agentId)
     if (!session) return false
-    if (!session.processIdentity) return true
+    if (!session.processIdentity && session.awaitsEngine === awaited) return true
     this.drop(session)
     session.processIdentity = null
+    if (awaited) session.awaitsEngine = awaited
+    else delete session.awaitsEngine
     delete session.wordsInBox
     session.touchedAt = Date.now()
     this.index(session)

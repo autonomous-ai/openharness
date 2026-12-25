@@ -3701,6 +3701,103 @@ describe('fork origin record — persistence edges', () => {
   })
 })
 
+// #6146: a restart or a retarget cleared the process and has not seen its engine come up yet.
+describe('a row that waits for the engine a restart started', () => {
+  beforeEach(() => { dataDir = mkdtempSync(join(tmpdir(), 'adapter-awaits-')) })
+  afterEach(async () => {
+    await settleRegistries()
+    rmSync(dataDir, { recursive: true, force: true })
+    delete process.env.ADAPTER_DATA_DIR
+    delete process.env.CLAUDE_PROJECTS_DIR
+    delete process.env.CODEX_HOME
+    delete process.env.CURSOR_HOME
+  })
+  const file = () => join(dataDir, 'registry.json')
+  const onDisk = () => (JSON.parse(readFileSync(file(), 'utf8')) as Array<Record<string, unknown>>)[0]
+  const hook = () => ({ engine: 'claude' as const, sessionId: 'waits', transcriptPath: join(dataDir, 'waits.jsonl'), tmuxPane: '%40', cwd: '/tmp/w' })
+  type Registry = Awaited<ReturnType<typeof loadRegistryModule>>['registry']
+  const SERVER = '4242:1766000000'
+  const waiting = async (): Promise<{ registry: Registry; agentId: string }> => {
+    writeFileSync(join(dataDir, 'waits.jsonl'), '{}\n')
+    const { registry } = await loadRegistryModule()
+    registry.load()
+    const { agentId } = (await registerProcess(registry, hook()))!.entry
+    registry.clearProcessIdentity(agentId, SERVER)
+    await registry.flush()
+    expect(registry.byAgent(agentId)).toMatchObject({ processIdentity: null, awaitsEngine: SERVER })
+    expect(onDisk()).toMatchObject({ processIdentity: null, awaitsEngine: SERVER })
+    return { registry, agentId }
+  }
+  const TOKEN = '11111111-1111-1111-1111-111111111111'
+
+  it.each<[string, (registry: Registry, agentId: string) => unknown]>([
+    ['discovery attaches its engine', (registry, agentId) => registry.openProcessAgent({ agentId, engine: 'claude', tmuxPane: '%40', processIdentity: processIdentity(9) })],
+    ['its process is observed', (registry, agentId) => registry.updateProcessIdentity(agentId, processIdentity(9))],
+    ['a restart, a retarget or a restore commits', (registry, agentId) => registry.confirmLaunch(agentId, { processIdentity: processIdentity(9) })],
+    ['a restore starts it', (registry, agentId) => registry.beginNativeDispatch(agentId, TOKEN)],
+    ['a move to another home starts it', (registry, agentId) => registry.beginHomeRestart(agentId, TOKEN, { home: '/tmp/claude', transcriptPath: join(dataDir, 'waits.jsonl') })],
+    ['its start fails', (registry, agentId) => registry.setLaunch(agentId, { state: 'failed', error: 'START_TIMEOUT' })],
+    ['its start is held', (registry, agentId) => registry.setLaunch(agentId, { state: 'held', service: 'native', detail: 'Waiting.' })],
+    ['its pane has gone', (registry, agentId) => registry.clearProcessIdentity(agentId)],
+    ['its engine left it a shell', (registry, agentId) => registry.confirmEngineExit(agentId, 'shell')],
+  ])('waits no more once %s, saved so too', async (_, ends) => {
+    const { registry, agentId } = await waiting()
+    await ends(registry, agentId)
+    await registry.flush()
+    expect(registry.byAgent(agentId)).toBeDefined()
+    expect(registry.byAgent(agentId)).not.toHaveProperty('awaitsEngine')
+    expect(onDisk()).not.toHaveProperty('awaitsEngine')
+  })
+
+  it('comes back from the archive, in the shell its engine left, waiting for nothing', async () => {
+    const { registry, agentId } = await waiting()
+    const saved = structuredClone(registry.byAgent(agentId)!)
+    const shell = (await releaseRegistryEngine(registry, agentId, true))!
+    expect(shell).not.toHaveProperty('awaitsEngine')
+    expect(await registry.reinstateArchived(shell.agentId, saved, processIdentity(9))).not.toHaveProperty('awaitsEngine')
+  })
+
+  it('waits on over a hook that names no process, and over the next core\'s first step', async () => {
+    const { registry, agentId } = await waiting()
+    await registry.register(hook())
+    expect(registry.byAgent(agentId)).toMatchObject({ processIdentity: null, awaitsEngine: SERVER })
+    await registry.flush()
+    const { registry: next } = await loadRegistryModule()
+    next.load()
+    next.setActive(agentId, false)
+    await next.flush()
+    expect(next.byAgent(agentId)).toMatchObject({ sessionId: 'waits', active: false, awaitsEngine: SERVER })
+    expect(onDisk()).toMatchObject({ awaitsEngine: SERVER })
+  })
+
+  // `true`: a pty host's, which never gives a pane's number out again.
+  it.each<[string | true]>([[true], ['7:1766000500']])('waits on the server its last restart was on: %s', async server => {
+    const { registry, agentId } = await waiting()
+    registry.clearProcessIdentity(agentId, server)
+    await registry.flush()
+    expect(onDisk()).toMatchObject({ awaitsEngine: server })
+    const { registry: next } = await loadRegistryModule()
+    next.load()
+    expect(next.byAgent(agentId)).toMatchObject({ awaitsEngine: server })
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['another value', { awaitsEngine: 'yes' }],
+    ['a server\'s pid alone, which another may have by now', { awaitsEngine: '4242' }],
+    ['a process beside it', { processIdentity: processIdentity(9) }],
+    ['a launch that says otherwise', { launch: { state: 'failed', error: 'START_TIMEOUT' } }],
+  ])('is read from disk only as it was written: %s', async (_, saved) => {
+    const { registry, agentId } = await waiting()
+    await registry.flush()
+    writeFileSync(file(), JSON.stringify([{ ...onDisk(), ...saved }]), { mode: 0o600 })
+    const { registry: next, strictPersistedRow } = await loadRegistryModule()
+    next.load()
+    expect(next.byAgent(agentId)).toBeDefined()
+    expect(next.byAgent(agentId)).not.toHaveProperty('awaitsEngine')
+    expect(strictPersistedRow({ ...registry.byAgent(agentId), ...saved })).not.toHaveProperty('awaitsEngine')
+  })
+})
+
 describe('every field of a row at a bind', () => {
   beforeEach(() => { dataDir = mkdtempSync(join(tmpdir(), 'adapter-bindfields-')) })
   afterEach(async () => {
@@ -3719,6 +3816,7 @@ describe('every field of a row at a bind', () => {
     creationId: 'the engine ran and has its first task: a later launch must never read it again',
     previousAgentId: 'of the shell an exit left, gone once an engine runs there',
     launcherId: 'of old records alone: the agent id is read from it at load',
+    awaitsEngine: 'this row names a process, which ends the wait',
     touchedAt: 'when this bind changed the row',
     lastHookAt: 'when this bind\'s hook came',
   }
@@ -3732,7 +3830,7 @@ describe('every field of a row at a bind', () => {
     primaryRuntimeKey: row.primaryRuntimeKey, tmuxPane: row.tmuxPane,
     processIdentity: processIdentity(4242), terminalHost: true, resumeOnly: true,
     boundAt: 5, registeredAt: 5, touchedAt: 5, lastHookAt: 5, lastTranscriptAt: 5, lastOpenedAt: 5,
-    launch: { state: 'failed', error: 'START_TIMEOUT' },
+    launch: { state: 'failed', error: 'START_TIMEOUT' }, awaitsEngine: true,
     identityHold: 'held', admissionHold: 'held', interpretationHold: 'held', evidenceRevision: 7,
     externalResume: {
       token: '0'.repeat(36), request: { sessionId: row.sessionId, engine: 'claude' }, takeOver: 'idle', phase: 'admitted',

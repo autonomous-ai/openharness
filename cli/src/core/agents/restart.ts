@@ -14,7 +14,8 @@ import { heldFirstLaunch, matchesLaunchReceipt, REGISTRY_HOLDS, type LaunchPubli
   type RegisteredSession } from '../../lib/registry.js'
 import { publishEngine, resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
 import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
-import { bypassPermissionFor, restartAgent } from '../../lib/restartAgent.js'
+import { bypassPermissionFor, restartAgent, type RestartAgentDeps } from '../../lib/restartAgent.js'
+import { DID_NOT_START } from '../../lib/restoreAgents.js'
 import type { TerminalAgentReconciler } from '../../lib/terminalAgentReconciler.js'
 import { restartTargetOf, type RestartTarget } from '../../lib/terminalBackend.js'
 import type { TerminalBackendCoordinator } from '../../lib/terminalBackendCoordinator.js'
@@ -70,6 +71,29 @@ export interface RelaunchCommitDeps {
   registry: Pick<typeof registry, 'confirmLaunch' | 'byAgent'>
   announceSession: (session: RegisteredSession) => void
   refreshGridAssignment: (session: RegisteredSession) => void
+}
+
+/**
+ * A swap's [respawn], the row naming no process from it on. The one it names is confirmed stopped by then, and a row that
+ * names none has the next engine in its pane for its own, however the swap ends: on the dead one's name, that engine took
+ * the pane as a new agent (#6146). A respawn that never reached the pane leaves the row as it was, and there is none in a
+ * pane that may be someone else's (`server`). [moved]: the caller's receipt of the row is to be taken again.
+ */
+export const namingNone = (rows: Pick<typeof registry, 'byAgent' | 'clearProcessIdentity' | 'updateProcessIdentity'>, agentId: string,
+  { respawn, server }: Pick<RestartAgentDeps, 'respawn' | 'server'>, owned: () => boolean, moved: () => void): RestartAgentDeps['respawn'] => async (argv) => {
+  const on = server ? await server() : true
+  if (!on || !owned()) return { ok: false, reason: 'the pane may be on another terminal server' }
+  const stopped = rows.byAgent(agentId)?.processIdentity
+  rows.clearProcessIdentity(agentId, on); moved()
+  const result = await respawn(argv)
+  if (result.untouched && stopped && owned()) { rows.updateProcessIdentity(agentId, stopped); moved() }
+  return result
+}
+
+/** After [namingNone], once no engine is on its way: the row names [stopped] again, the one that ended, if it named one. */
+export const namingEnded = (rows: Pick<typeof registry, 'clearProcessIdentity' | 'updateProcessIdentity'>, agentId: string, stopped: ProcessIdentity | null): void => {
+  if (stopped) rows.updateProcessIdentity(agentId, stopped)
+  else rows.clearProcessIdentity(agentId)
 }
 
 /**
@@ -226,7 +250,7 @@ export function createAgentRestarter({
     const place = restartTargetOf(session, (candidate) => terminals.backendFor(candidate))
     if (!place) return { ok: false, error: 'RESTART_UNSUPPORTED_BACKEND' }
     const { backend, runtime } = place
-    const target = structuredClone(session)
+    const target = structuredClone(session), stopped = target.processIdentity
     const operation = () => operationCurrent() && terminals.backendFor(runtime) === backend
     // Its pane ending with its server meanwhile changes no receipt of an agent already inactive: only the mark says so.
     const current = () => operation() && sameRestartTarget(target) && matchesLaunchReceipt(registry.byAgent(target.agentId), target)
@@ -269,7 +293,13 @@ export function createAgentRestarter({
         releaseRoute()
       }
     }
-    if (!session.processIdentity) return { ok: false, error: 'NO_ACTIVE_PROCESS' }
+    // A start that failed for good says on its row what to do (lib/restoreAgents.ts); no restart brings it back.
+    if (!session.processIdentity && session.launch?.state === 'failed' && session.launch.error === DID_NOT_START.error) {
+      return { ok: false, error: session.launch.error, detail: session.launch.detail }
+    }
+    // With none seen since the last restart, this one looks in the pane itself before it starts another (swap.ts
+    // `terminate`). A move to another home needs an engine that reads as idle.
+    if (!session.processIdentity && (ask || !session.awaitsEngine)) return { ok: false, error: 'NO_ACTIVE_PROCESS' }
     if (ask) return homeRestart.run(session, place, ask, operation)
     // Launched in the home its conversation is in, which a Claude Code started by hand has no word of in its row (#5751).
     // Nothing is done on it before the inspection below, which asks whether this restart is still current.
@@ -310,10 +340,13 @@ export function createAgentRestarter({
         await bypassPermissionFor(row, () => liveBypassPermission(session)), 'restart', built.overrides.native)
       if (restartPermission.nativeHold || built.overrides.native?.current() === false) return { ok: false, error: 'NATIVE_LAUNCH_HELD', detail: restartPermission.nativeHold ?? 'Waiting for fresh executable and hook evidence.' }
       const dispatchCurrent = () => current() && built.overrides.native?.current() !== false
+      const swap = paneSwapDeps(session, place, built.overrides, restartPermission.permissionMode ?? null, dispatchCurrent)
       const outcome = await restartAgent(
         { engine, sessionId: session.sessionId, ...(session.resumeOnly ? { resumeOnly: true as const } : {}) },
         restartPermission.bypassPermission === true,
-        { ...paneSwapDeps(session, place, built.overrides, restartPermission.permissionMode ?? null, dispatchCurrent), isCurrent: dispatchCurrent, isOwned: current },
+        { ...swap, isCurrent: dispatchCurrent, isOwned: current,
+          respawn: namingNone(registry, target.agentId, swap, current,
+            () => { target.processIdentity = registry.byAgent(target.agentId)?.processIdentity ?? null }) },
       )
 
       if (!current()) return changed
@@ -330,6 +363,8 @@ export function createAgentRestarter({
         console.log(`[restart] ${sid(session.agentId)} ${engine} · held by the native guard · starting again`)
         return { ok: true, session: row, resumed: true }
       }
+      // Held and not started again above, no engine is on its way: discovery retires the row, by the one that ended.
+      if (!outcome.ok && outcome.held) namingEnded(registry, session.agentId, stopped)
       // A refused relaunch (Windows: a batch-file engine cmd.exe would misread) stopped nothing: its own code.
       if (!outcome.ok) return { ok: false, error: outcome.error ?? 'RESTART_FAILED', detail: outcome.detail }
 
