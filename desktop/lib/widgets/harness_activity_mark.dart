@@ -105,7 +105,7 @@ final _activityClock = ActivityClock();
 
 /// One status cell, with a stable semantic label outside the animated subtree.
 /// Only this repaint boundary changes on a tick, never the terminal or tab.
-class ActivityMark extends StatefulWidget {
+class ActivityMark extends StatelessWidget {
   const ActivityMark({
     super.key,
     required this.activity,
@@ -124,67 +124,18 @@ class ActivityMark extends StatefulWidget {
   final ActivityClock? clock;
 
   @override
-  State<ActivityMark> createState() => _ActivityMarkState();
-}
-
-class _ActivityMarkState extends State<ActivityMark> {
-  ActivityClock get clock => widget.clock ?? _activityClock;
-  bool _listening = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _sync();
-  }
-
-  @override
-  void didUpdateWidget(ActivityMark oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.clock != widget.clock && _listening) {
-      (oldWidget.clock ?? _activityClock).removeListener(_tick);
-      _listening = false;
-    }
-    _sync();
-  }
-
-  void _sync() {
-    final listen =
-        widget.activity == HarnessActivity.working &&
-        widget.visible &&
+  Widget build(BuildContext context) {
+    final animate =
+        activity == HarnessActivity.working &&
+        visible &&
         TickerMode.valuesOf(context).enabled &&
         !MediaQuery.disableAnimationsOf(context);
-    if (listen == _listening) return;
-    _listening = listen;
-    if (listen) {
-      clock.addListener(_tick);
-    } else {
-      clock.removeListener(_tick);
-    }
-  }
-
-  void _tick() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  void dispose() {
-    if (_listening) clock.removeListener(_tick);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final mark = _listening
-        ? activitySpinnerFrames[clock.frame]
-        : widget.showIdle && widget.activity == HarnessActivity.idle
+    final mark = showIdle && activity == HarnessActivity.idle
         ? '○'
-        : widget.activity.mark;
+        : activity.mark;
     final cell = workspaceBarCellSizeOf(context);
-    final style =
-        workspaceBarTextStyle(
-          color: widget.color,
-          emphasized: widget.emphasized,
-        ).copyWith(
+    final style = workspaceBarTextStyle(color: color, emphasized: emphasized)
+        .copyWith(
           fontFamilyFallback: [
             ...?workspaceBarTextStyle().fontFamilyFallback,
             // SF Mono and Menlo lack Braille; the fixed cell still uses
@@ -193,38 +144,50 @@ class _ActivityMarkState extends State<ActivityMark> {
             'DejaVu Sans',
           ],
         );
+    Widget glyph(String text) => Text(
+      text,
+      textAlign: TextAlign.center,
+      maxLines: 1,
+      overflow: TextOverflow.clip,
+      style: style,
+    );
+
+    final ticker = clock ?? _activityClock;
     final child = Semantics(
-      label: widget.activity.label,
+      label: activity.label,
       child: ExcludeSemantics(
         child: RepaintBoundary(
           // Failed is the triangle, never the terminal's ✗: in the app an X
           // means close (task #4461). It keeps the text's cell.
-          child: widget.activity == HarnessActivity.failed
+          child: activity == HarnessActivity.failed
               ? SizedBox(
                   width: cell.width,
                   height: cell.height,
                   child: Icon(
                     AppIcons.triangleAlert,
                     size: math.min(cell.height, style.fontSize ?? cell.height),
-                    color: widget.color,
+                    color: color,
                   ),
                 )
               : SizedBox(
                   width: cell.width,
-                  child: Text(
-                    mark,
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    overflow: TextOverflow.clip,
-                    style: style,
-                  ),
+                  height: animate ? cell.height : null,
+                  // A local build scope keeps ticks out of the header or tab's
+                  // LayoutBuilder. Tight constraints stop layout here too.
+                  child: animate
+                      ? LayoutBuilder(
+                          builder: (context, _) => ListenableBuilder(
+                            listenable: ticker,
+                            builder: (context, _) =>
+                                glyph(activitySpinnerFrames[ticker.frame]),
+                          ),
+                        )
+                      : glyph(mark),
                 ),
         ),
       ),
     );
-    return widget.tooltip
-        ? Tooltip(message: widget.activity.label, child: child)
-        : child;
+    return tooltip ? Tooltip(message: activity.label, child: child) : child;
   }
 }
 

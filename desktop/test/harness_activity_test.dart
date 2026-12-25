@@ -1,14 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show debugOnProfilePaint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/shared/theme/app_icons.dart';
+import 'package:harness/shared/theme/workspace_bar_style.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/harness_activity.dart';
 import 'package:harness/state/pending_question.dart';
 import 'package:harness/state/swarm.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_theme.dart';
+import 'package:harness/widgets/desktop_workspace_tab.dart';
 import 'package:harness/widgets/harness_activity_mark.dart';
 import 'package:harness/widgets/terminal_panel.dart';
 
@@ -352,6 +355,76 @@ void main() {
       expect(harnessActivity(app, 'm', 'a1'), HarnessActivity.idle);
     },
   );
+
+  testWidgets('a Working tick paints just the glyph on a line and in a tab', (
+    tester,
+  ) async {
+    final clock = ActivityClock(now: tester.binding.clock.now);
+    addTearDown(clock.dispose);
+    ActivityMark mark({bool tab = false}) => ActivityMark(
+      activity: HarnessActivity.working,
+      color: Colors.cyan,
+      tooltip: !tab,
+      emphasized: tab,
+      clock: clock,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Column(
+          children: [
+            Row(children: [const Text('Pane'), mark()]),
+            SizedBox(
+              width: 240,
+              height: 36,
+              child: DesktopWorkspaceTab(
+                id: 'work',
+                label: 'Work',
+                selected: true,
+                showShortcuts: const AlwaysStoppedAnimation(false),
+                onSelect: null,
+                onClose: null,
+                activity: mark(tab: true),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pump();
+    final glyphs = find.descendant(
+      of: find.byType(ActivityMark),
+      matching: find.byType(RichText),
+    );
+    final pane = find.text('Pane');
+    final tab = find.text('Work');
+    final targets = [glyphs.first, glyphs.last, pane, tab];
+    final rects = targets.map(tester.getRect).toList();
+    for (final glyph in [glyphs.first, glyphs.last]) {
+      expect(
+        tester.getSize(glyph),
+        workspaceBarCellSizeOf(tester.element(glyph)),
+      );
+    }
+    final painted = tester.renderObjectList(glyphs).toSet();
+    final neighbors = {tester.renderObject(pane), tester.renderObject(tab)};
+    var glyphPaints = 0;
+    var neighborPaints = 0;
+    final previous = debugOnProfilePaint;
+    debugOnProfilePaint = (object) {
+      if (painted.contains(object)) glyphPaints++;
+      if (neighbors.contains(object)) neighborPaints++;
+    };
+    try {
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(activityFrameInterval);
+        expect(targets.map(tester.getRect), rects);
+      }
+    } finally {
+      debugOnProfilePaint = previous;
+    }
+    expect(glyphPaints, 20);
+    expect(neighborPaints, 0);
+  });
 
   testWidgets(
     'one synchronized clock stops for hidden, reduced-motion, and inactive marks',
