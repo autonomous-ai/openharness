@@ -633,11 +633,12 @@ class ChatConversation extends ChangeNotifier {
       List<int?> placed({bool reached = true}) =>
           _placesOf(rows, before, hole, own, reached: reached);
       // The row right before the hole has to be there too: two in the words of older ones, said since, would hide what is
-      // between them. An answer told in pieces may have grown, and isn't looked for.
+      // between them. An answer told in pieces may have grown, and isn't looked for. The page before this one, if there is
+      // one, shows whether two that it begins in are the older ones.
       int? joined(List<int?> places) =>
           !again || back && words == null && !places.contains(end - 1)
           ? null
-          : _joinsAt(places, end);
+          : _joinsAt(rows, places, end, sure: back && page.hasMore);
       var places = placed();
       var joins = joined(places);
       for (
@@ -892,13 +893,27 @@ class ChatConversation extends ChangeNotifier {
     return null;
   }
 
-  /// How many rows the chat had stand over those read, by the [places] these have there; null when they do not join
-  /// onto them. The first two read have to follow each other there, before [end]: one alone may be the same words said
-  /// anew, after messages this chat did not hear, and joined after a hole they would hide it.
-  static int? _joinsAt(List<int?> places, int end) {
-    if (places.length < 2) return null;
-    final at = places.first;
-    return at != null && places[1] == at + 1 && at + 1 < end ? at : null;
+  /// How many rows the chat had stand over [rows], as read, by the [places] these have there; null when they do not join
+  /// onto them. The first two read have to follow each other there, before [end], or the chat's first two where the read
+  /// went back past them: one alone may be the same words said anew, after messages this chat did not hear, and joined
+  /// after a hole they would hide it. So may two: where it has to be [sure], a third does it, or a tool, by its id.
+  static int? _joinsAt(
+    List<ChatItem> rows,
+    List<int?> places,
+    int end, {
+    required bool sure,
+  }) {
+    final first = places.firstOrNull == null ? places.indexOf(0) : 0;
+    if (first < 0) return null;
+    final at = places[first]!;
+    var same = 1;
+    while (first + same < rows.length &&
+        at + same < end &&
+        places[first + same] == at + same) {
+      same++;
+    }
+    final byId = rows.skip(first).take(same).any((row) => row._mark.$2 != null);
+    return same > (sure && !byId ? 2 : 1) ? at : null;
   }
 
   /// Not while the newest page is read again ([_held]), or is about to be ([_again]): it brings a cursor of its own.
