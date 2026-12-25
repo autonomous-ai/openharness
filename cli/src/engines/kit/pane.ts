@@ -1,6 +1,7 @@
 import { stripVTControlCharacters } from 'node:util'
 import type { AgentEngine } from '../types.js'
 import type { PaneInspection, PaneTakeover } from '../facets/screen.js'
+import { pastIdeLabels } from './submission.js'
 
 type Takeover = (capture: string, currentUi: string) => PaneTakeover | null
 export function stripAnsi(value: string): string {
@@ -312,19 +313,26 @@ export function inspectPane(engine: AgentEngine, capture: string, takeover: Take
   const rawTail = rawMarker >= 0 ? prompt.slice(rawMarker + 1) : ''
   // Devin 3000.11 greys its placeholder in truecolor, with no dim or italic: all of it muted, it is the placeholder.
   const placeholder = hasPlaceholderSgr(rawTail) || (engine === 'devin' && allVisibleTextIsMuted(rawTail))
-  if (placeholder || IDE_CONTEXT_CHIPS.test(visible)) visible = ''
+  if (placeholder) visible = ''
+  else visible = (pastLabels(rawLines, promptIndex)?.join(' ') ?? pastIdeLabels(visible)).trim()
   const draft = visible.length > 0
   return { idle: !!prompt && !dialog && !draft, plan, dialog, draft }
 }
 
 /**
- * Claude Code shows what the connected IDE has open or selected as a chip in the empty composer, `❯ [⧉ In .env]` or
- * `❯ [⧉ Selected 3 lines from a.ts]`, in a colour of its own (not dim, not grey). It is context sent with the next
- * message, not text anyone typed. Read as a draft, an idle pane held every delivery as
- * `team_waiting_draft`, and the same message was retried every second (2026-10-21, 10:44-10:49, 266 times).
- * ONLY chips and nothing else: any word typed beside one is a real draft and still holds.
+ * The rows of Claude Code's box from its prompt row at [at] to its bottom rule, the marker off and the labels of a connected IDE
+ * left out ([pastIdeLabels]); null where it begins with none, or no rule ends it. Read as a draft, such a label held every
+ * delivery to an idle pane, retried each second (2026-10-21, 266 times). It is read over all its rows: a name takes two of a
+ * narrow pane, and words that don't fit beside it stand on the next (#6246). Any word there is a draft and still holds.
  */
-const IDE_CONTEXT_CHIPS = /^(?:\[⧉ [^\]]+\]\s*)+$/u
+export function pastLabels(rawLines: string[], at: number): string[] | null {
+  if (at < 0 || !rawLines[at]!.includes('[⧉')) return null
+  const clean = (line: string) => stripAnsi(line).replace(/\u00a0/g, ' ')
+  const first = clean(rawLines[at]!).replace(/^[❯>] ?/, '')
+  const bottom = rawLines.findIndex((line, index) => index > at && ruled(line))
+  if (!first.trimStart().startsWith('[⧉') || bottom < 0) return null
+  return pastIdeLabels([first, ...rawLines.slice(at + 1, bottom).map(clean)].join('\n')).split('\n')
+}
 
 /** The rows drawn as the engine's prompt, in order: its prompt markers, and Claude Code's boxed `>` on Windows. The last is
  *  the prompt; a list row can be drawn as one (Claude Code's agent list under its prompt, a row selected). */
@@ -396,11 +404,13 @@ export function claudeBoxBottom(rawLines: string[]): number {
 export function claudeBox(rawLines: string[]): { top: number; typed: boolean } | null {
   const prompt = claudePromptRow(rawLines)
   if (prompt >= 1) {
+    const labelled = pastLabels(rawLines, prompt)
+    if (labelled) return { top: prompt - 1, typed: labelled.some((line) => line.trim()) }
     const row = rawLines[prompt]!, tail = row.slice(row.search(/[❯>]/) + 1)
     const first = hasPlaceholderSgr(tail) ? '' : stripAnsi(tail).replace(/\u00a0/g, ' ').trim()
     const bottom = rawLines.findIndex((line, index) => index > prompt && ruled(line))
     const more = bottom > prompt && rawLines.slice(prompt + 1, bottom).some((line) => stripAnsi(line).trim())
-    return { top: prompt - 1, typed: (first.length > 0 && !IDE_CONTEXT_CHIPS.test(first)) || more }
+    return { top: prompt - 1, typed: first.length > 0 || more }
   }
   const capped = claudeCappedRule(rawLines)
   return capped >= 0 ? { top: capped, typed: true } : null

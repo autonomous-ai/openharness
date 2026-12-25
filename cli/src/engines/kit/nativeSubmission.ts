@@ -6,8 +6,8 @@
  */
 import type { SubmissionReading } from '../facets/submission.js'
 import type { AgentEngine } from '../types.js'
-import { inspectPane } from './pane.js'
-import { composerHolds, composerShown, visibleTerminal } from './submission.js'
+import { claudeCappedRule, inspectPane } from './pane.js'
+import { composerHolds, composerShown, pastIdeLabels, visibleTerminal } from './submission.js'
 
 /** The Device's reading: only `❯` and `›` start a composer, a pane with neither is unreadable rather than read
  *  whole, and the prompt is compared as typed. */
@@ -30,14 +30,13 @@ const codexLabel = (prompt: string): string => `[PastedContent${[...prompt].leng
 /** Text compared without spaces: a row wraps inside a word too. */
 const bare = (text: string): string => visibleTerminal(text).replace(/\s+/g, '')
 
-/** What a connected IDE has open or selected, which Claude Code draws at the start of its box (kit/pane.ts `IDE_CONTEXT_CHIPS`):
- *  nothing the box holds, and another as the person selects something else. */
-const IDE_CHIPS = /^(?:\[⧉[^\]]+\])+/
-/** What [rows] of a box hold, every space out: such a chip is a part of it only where the [prompt] begins with one too. */
+/** What [rows] of a box hold, every space out: an IDE's label is a part of it only where the [prompt] begins with one too. */
 function heldIn(engine: AgentEngine, rows: string[], prompt: string): string {
-  const drawn = bare(rows.join(''))
-  return engine === 'claude' && !IDE_CHIPS.test(bare(prompt)) ? drawn.replace(IDE_CHIPS, '') : drawn
+  const drawn = bare(rows.join('')), typed = bare(prompt)
+  return engine === 'claude' && pastIdeLabels(typed) === typed ? pastIdeLabels(drawn) : drawn
 }
+/** The end of such a label, its first row out of sight in a capped box: a guess, so never the prompt's own for sure. */
+const LABEL_END = /^[^[\]]*\]/
 
 /**
  * The box's rows against the prompt, compared without spaces. Codex's label counts the characters, which is its own;
@@ -54,7 +53,8 @@ function readBox(engine: AgentEngine, capture: string, rows: string[] | null, pr
   if (label) return Number(label[1] ?? 0) === prompt.split('\n').length - 1 ? 'maybe' : 'other'
   const cut = engine === 'claude' ? CLAUDE_CUT.exec(shown) : null
   if (cut) return typed.startsWith(cut[1]) && typed.endsWith(cut[2]) ? 'maybe' : 'other'
-  return typed.includes(shown) ? 'maybe' : 'other'
+  const rest = engine === 'claude' && claudeCappedRule(capture.split('\n')) >= 0 ? shown.replace(LABEL_END, '') : shown
+  return typed.includes(shown) || typed.includes(rest) ? 'maybe' : 'other'
 }
 
 /** A box as its engine's reader finds it: its rows, and the screen's rows under them where nothing drawn ends it. */

@@ -34,6 +34,15 @@ export function composerShown(capture: string): boolean {
   return /^\s*[›❯→]/mu.test(visibleTerminal(capture))
 }
 
+/** What a connected IDE has open or selected, which Claude Code draws first in its box, `[⧉ In .env]` or `[⧉ 3 lines selected]`,
+ *  in a colour of its own (neither dim nor grey). It goes with the next message, and changes as the person opens something else:
+ *  nobody typed it. A long name is cut in its middle and its `]` drawn as `)`, so the first `]` ends it (2.1.358, #6246). */
+const IDE_LABELS = /^\s*(?:\[⧉[^\]]+\]\s*)+/u
+/** The [text] of a box without such labels at its start; its rows stay as many. */
+export function pastIdeLabels(text: string): string {
+  return text.replace(IDE_LABELS, (labels) => labels.replace(/[^\n]/g, ''))
+}
+
 /** Pictures in the box, as Claude Code and Codex record them. */
 const PICTURES = /^(?:\[Image #\d+\]\s*)+$/
 /** Claude Code's marks around a paste, which a message typed by Harness is (engines/claude/submission.ts). */
@@ -64,11 +73,12 @@ const MARKED_ROW = /^[›»❯>](?:\s|$)/
 /**
  * Whether [capture] shows [draft] word for word from the last marked row on, spaces aside: beside an engine's reading that its
  * box holds exactly that, which a label counting as many characters is taken for too. Not where nothing is drawn over that
- * row: a draft as tall as the pane may begin out of sight.
+ * row: a draft as tall as the pane may begin out of sight. An IDE's label before it is no word of it.
  */
 export function draftShown(capture: string, draft: string): boolean {
   const bare = (text: string): string => text.replace(/\s+/g, '')
   const rows = visibleTerminal(capture).split('\n')
   const first = rows.findLastIndex((row) => MARKED_ROW.test(row))
-  return rows.slice(0, Math.max(0, first)).some((row) => /[\p{L}\p{N}]/u.test(row)) && bare(rows.slice(first).join('')).slice(1).startsWith(bare(draft))
+  const held = bare(rows.slice(first).join('')).slice(1), words = bare(draft)
+  return rows.slice(0, Math.max(0, first)).some((row) => /[\p{L}\p{N}]/u.test(row)) && (held.startsWith(words) || pastIdeLabels(held).startsWith(words))
 }

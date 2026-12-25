@@ -1,7 +1,7 @@
 import { stripVTControlCharacters } from 'node:util'
 import type { AgentEngine } from '../types.js'
 import type { ComposerState, MessageHold, PaneInspection, PaneModal, PaneView, PersonDialog, ScreenReading } from '../facets/screen.js'
-import { claudeWindowsComposer, inspectPane, lastDrawn, mutedAt, promptRows } from './pane.js'
+import { claudeWindowsComposer, inspectPane, lastDrawn, mutedAt, pastLabels, promptRows } from './pane.js'
 import { isApprovalDialog, parseQuestionPane } from './questionPane.js'
 const HOLDS: Record<NonNullable<PaneModal>, MessageHold> = {
   rewind: 'rewind_picker_open', transcript: 'transcript_open', search: 'search_open', trust: 'trust_open',
@@ -130,6 +130,8 @@ export function teamHold(engine: AgentEngine, capture: string, pane: PaneInspect
   if (['claude', 'codex', 'cursor', 'hermes'].includes(engine)) {
     const index = Math.max(lines.findLastIndex(line => /^\s*[›❯→]/u.test(line)), engine === 'claude' ? claudeWindowsComposer(lines) : -1)
     if (index < 0) return 'team_waiting_idle'
+    const labelled = engine === 'claude' ? pastLabels(lines, index) : null
+    if (labelled) return labelled.some(line => line.trim()) ? 'team_waiting_draft' : null
     // Codex shows its styled placeholder only when the whole composer is empty.
     // Its configurable model/cwd/task footer below that placeholder is not draft
     // text. The profile inspector has already proved this visible prompt text is
