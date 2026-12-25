@@ -5,20 +5,20 @@
  */
 import dns from 'node:dns'
 import { once } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer } from 'ws'
-import { waitForReady } from '../lib/daemonLaunch.js'
 
 const authDir = mkdtempSync(join(tmpdir(), 'harness-renewal-lines-'))
 process.env.HARNESS_AUTH_DIR = authDir
 const { env } = await import('../config/env.js')
 const { AuthSessionManager } = await import('../lib/authRefresh.js')
 const { clearAuthSession, writeAuthSession } = await import('../lib/authSession.js')
+const { waitForReady } = await import('../lib/daemonLaunch.js')
 const { UpstreamLink } = await import('./upstream.js')
 
 const HOST = 'planted-host.test'
@@ -210,6 +210,17 @@ describe('a sign-in that is not renewed', () => {
     await link.stop()
     await until(() => revoked > 0)
     expect(renewals()).toEqual([])
+  })
+
+  it('says the lock\'s own refusal when another process holds it', async () => {
+    const lock = join(authDir, 'session.lock')
+    writeFileSync(lock, '')
+    utimesSync(lock, START / 1000 + 30, START / 1000 + 30) // taken just now, all through the wait for it
+    try {
+      link.connect()
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(renewals()).toEqual(['[backend] sign-in not renewed (AuthSessionError UNAVAILABLE) — next try in 2s'])
+    } finally { rmSync(lock) }
   })
 
   it('a computer signed out says so once for each reason', async () => {

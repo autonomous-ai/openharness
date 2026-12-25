@@ -1,6 +1,6 @@
 /**
- * Why a renewal failed, carried as the error's cause so a log can say it by its kind (gateway/upstream.ts). Against a
- * server of the test's own on loopback; no name is asked of the network.
+ * Why a renewal failed, carried in fixed words for the log (gateway/upstream.ts), and never the error it came from, whose
+ * words a command that fails would print. Against a server of the test's own on loopback; no name is asked of the network.
  */
 import dns from 'node:dns'
 import { once } from 'node:events'
@@ -9,6 +9,7 @@ import { createServer, type RequestListener, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { format } from 'node:util'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { errorKind } from './log.js'
 
@@ -16,6 +17,9 @@ const authDir = mkdtempSync(join(tmpdir(), 'harness-auth-refresh-'))
 process.env.HARNESS_AUTH_DIR = authDir
 const { AuthSessionError, clearAuthSession, writeAuthSession } = await import('./authSession.js')
 const { AuthSessionManager } = await import('./authRefresh.js')
+
+const HOST = 'planted-host.test'
+const SERVER_SAYS = 'planted words of the server'
 
 const message = (said = ''): string => `Could not renew this computer's sign-in${said}. `
   + 'That is usually the SSO service having a moment, but it is also what a lapsed sign-in looks '
@@ -29,7 +33,7 @@ beforeEach(async () => {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   writeAuthSession({
-    version: 1, accessToken: 'old', refreshToken: 'refresh-1', expiresAt: 1, autonomousEnv: 'prod', computerId: 'computer-1', updatedAt: 1,
+    version: 1, accessToken: 'planted-access-token', refreshToken: 'planted-refresh-token', expiresAt: 1, autonomousEnv: 'prod', computerId: 'computer-1', updatedAt: 1,
   })
 })
 
@@ -58,20 +62,25 @@ async function failure(url = address(), refreshTimeoutMs?: number): Promise<Erro
   )
 }
 
-describe('a renewal that could not be made carries its cause', () => {
-  const expectUnavailable = (error: Error, cause: string, said?: string): void => {
+describe('a renewal that could not be made carries its reason', () => {
+  const expectUnavailable = (error: Error, reason: string, said?: string): void => {
     expect(error).toBeInstanceOf(AuthSessionError)
     expect(error).toMatchObject({ code: 'UNAVAILABLE', message: message(said) })
     // Every other line that names this error says what it said before.
     expect(errorKind(error)).toBe('AuthSessionError UNAVAILABLE')
-    expect(errorKind(error.cause)).toBe(cause)
+    // As a command that fails on it prints it (lib/commandFailure.ts): what today's message says, and no more.
+    const printed = format('Failed to start adapter:', error).replace(message(said), '')
+    for (const planted of [HOST, '127.0.0.1', 'planted-access-token', 'planted-refresh-token', SERVER_SAYS.slice(0, 7)]) {
+      expect(printed).not.toContain(planted)
+    }
+    expect(error).toHaveProperty('reason', reason)
   }
 
   it('a name that is not found', async () => {
     vi.spyOn(dns, 'lookup').mockImplementation(((host: string, _options: object, done: (error: Error) => void) => {
       setImmediate(done, Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: 'ENOTFOUND' }))
     }) as unknown as typeof dns.lookup)
-    expectUnavailable(await failure(address('backend.test')), 'TypeError ENOTFOUND')
+    expectUnavailable(await failure(address(HOST)), 'TypeError ENOTFOUND')
   })
 
   it('a connection refused', async () => {
@@ -96,17 +105,17 @@ describe('a renewal that could not be made carries its cause', () => {
   })
 
   it('a page in place of the answer', async () => {
-    answer = (_request, response) => { response.writeHead(200).end('<html>Sign in to this network</html>') }
+    answer = (_request, response) => { response.writeHead(200).end(`${SERVER_SAYS}: sign in to this network`) }
     expectUnavailable(await failure(), 'SyntaxError')
   })
 
   it.each([
-    ['the server\'s own refusal', json(503, { error: { code: 'AUTH_SERVICE_UNAVAILABLE', message: 'Try later' } }), 'HTTP_503', ' (Try later)'],
-    ['a proxy\'s page with an error status', ((_request, response) => { response.writeHead(502).end('<html>') }) as RequestListener, 'HTTP_502', ''],
+    ['the server\'s own refusal', json(503, { error: { code: 'AUTH_SERVICE_UNAVAILABLE', message: SERVER_SAYS } }), 'HTTP_503', ` (${SERVER_SAYS})`],
+    ['a proxy\'s page with an error status', ((_request, response) => { response.writeHead(502).end(SERVER_SAYS) }) as RequestListener, 'HTTP_502', ''],
     ['a success with no token', json(200, { success: true, data: {} }), 'HTTP_200', ''],
-  ])('%s, by its status', async (_name, given, cause, said) => {
+  ])('%s, by its status', async (_name, given, reason, said) => {
     answer = given
-    expectUnavailable(await failure(), cause, said)
+    expectUnavailable(await failure(), reason, said)
   })
 })
 
@@ -119,13 +128,13 @@ describe('a sign-in that is over says so by its own code', () => {
     answer = given
     const error = await failure()
     expect(errorKind(error)).toBe(`AuthSessionError ${code}`)
-    expect(error.cause).toBeUndefined()
+    expect(error).not.toHaveProperty('reason')
   })
 
   it('MISSING', async () => {
     clearAuthSession()
     const error = await failure()
     expect(errorKind(error)).toBe('AuthSessionError MISSING')
-    expect(error.cause).toBeUndefined()
+    expect(error).not.toHaveProperty('reason')
   })
 })
