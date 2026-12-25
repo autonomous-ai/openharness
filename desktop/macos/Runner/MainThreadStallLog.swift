@@ -7,8 +7,8 @@ import Foundation
 /// written while main is still held.
 ///
 /// Main only stamps a beat at each run-loop activity. A watcher thread reads the beats: parked while main waits (an
-/// idle app wakes it never), polling while main works. At the threshold's crossing it samples main's stack once.
-/// Each stall that ends is also handed to `onStall` on main, for the count, past the line cap too.
+/// idle app wakes it never), else asleep until the next moment a stall could cross the threshold. There it samples
+/// main's stack once. Each stall that ends is also handed to `onStall` on main, for the count, past the line cap too.
 ///
 /// Foundation and Darwin only, so `check_native_window.sh --stall-log` builds it alone.
 final class MainThreadStallLog {
@@ -26,17 +26,18 @@ final class MainThreadStallLog {
 
   private let directory: String
   private let thresholdNs: UInt64
-  private let pollNs: UInt64
   private let cap: Int
   private let windowNs: UInt64
   /// Called on main once each stall ends, every stall, never for the interim line: its length and place.
-  private let onStall: ((Int, String) -> Void)?
+  private let onStall: (Int, String) -> Void
   /// `apple` on Apple silicon, under Rosetta too, else `intel`.
   private let chip: String
   /// This code's own image: the app's executable (or its debug dylib), whose frames are a Swift handler's.
   private let ownImage = UInt(bitPattern: #dsohandle)
   /// A stall still held at this length writes a line before it ends, so a forced quit still leaves one.
   private let interimNs: UInt64 = 2_000_000_000
+  /// How often a held main is looked at for its end, and how long main waits before the watcher parks.
+  private let lookNs: UInt64 = 100_000_000
   /// Frames sampled, for the place; and of those, the innermost a line prints.
   private let maxFrames = 32
   private let printedFrames = 12
@@ -49,10 +50,8 @@ final class MainThreadStallLog {
   private var lastBeat: UInt64
   private var waiting = false
   private var parked = false
-  /// The last gap between two beats over the threshold while main was not waiting, and the beat it began at: the
-  /// held time, measured on main itself rather than by the watcher's poll.
-  private var heldFrom: UInt64 = 0
-  private var heldNs: UInt64 = 0
+  /// The last gap between two beats over the threshold while main was not waiting: the held time, measured on main.
+  private var ended: (from: UInt64, ns: UInt64) = (0, 0)
   private var wakes = 0
 
   // Preallocated, so nothing is allocated while main is suspended (it may be suspended holding malloc's lock).
@@ -70,18 +69,16 @@ final class MainThreadStallLog {
 
   // The watcher's own: when each of the window's lines was written, and the stalls not written since the last line.
   private var written: [UInt64] = []
-  private var oldestWritten = 0
   private var notWritten = 0
 
   /// The constants are injected only by the check. Call on main: it is the thread watched.
   init(
-    directory: String, thresholdMs: UInt64 = 250, pollMs: UInt64 = 100, cap: Int = 30,
-    windowMs: UInt64 = 3_600_000, onStall: ((Int, String) -> Void)? = nil
+    directory: String, thresholdMs: UInt64 = 250, cap: Int = 30, windowMs: UInt64 = 3_600_000,
+    onStall: @escaping (Int, String) -> Void
   ) {
     precondition(Thread.isMainThread, "MainThreadStallLog watches the thread it is made on: main")
     self.directory = directory
     thresholdNs = thresholdMs * 1_000_000
-    pollNs = pollMs * 1_000_000
     self.cap = cap
     windowNs = windowMs * 1_000_000
     self.onStall = onStall
@@ -96,7 +93,6 @@ final class MainThreadStallLog {
     record = UnsafeMutablePointer<UInt>.allocate(capacity: 2)
     stateWords = UnsafeMutableRawPointer(state).assumingMemoryBound(to: natural_t.self)
     stateCount = mach_msg_type_number_t(MemoryLayout.size(ofValue: state.pointee) / MemoryLayout<natural_t>.size)
-    written.reserveCapacity(cap)
   }
 
   /// Watcher wake-ups so far, for the check: none while main waits.
@@ -119,8 +115,8 @@ final class MainThreadStallLog {
     CFRunLoopAddObserver(CFRunLoopGetMain(), asleep, .commonModes)
     let watcher = Thread { [self] in watch() }
     watcher.name = "harness.stall-log"
-    // Not utility: macOS gives a utility thread's sleeps about 100 ms of slack, so a 100 ms poll came at 200 and
-    // the crossing was missed. The watcher sleeps nearly always, so the higher class costs nothing.
+    // Not utility: macOS gives a utility thread's sleeps about 100 ms of slack, so a stall just over the threshold
+    // was over before it was sampled. The watcher sleeps nearly always, so the higher class costs nothing.
     watcher.qualityOfService = .userInitiated
     watcher.start()
   }
@@ -129,13 +125,11 @@ final class MainThreadStallLog {
 
   /// On main, at each run-loop activity: a stamp and the waiting flag, and the watcher's wake on main's waking.
   private func beat(waiting nowWaiting: Bool) {
-    let now = Self.now()
     os_unfair_lock_lock(lock)
-    if !waiting && now &- lastBeat > thresholdNs {
-      heldFrom = lastBeat
-      heldNs = now &- lastBeat
-    }
-    let wakeWatcher = waiting && !nowWaiting && parked
+    // Read under the lock here and in `watch`, so what the watcher takes for a stall main records as one.
+    let now = Self.now()
+    if !waiting && now &- lastBeat > thresholdNs { ended = (from: lastBeat, ns: now &- lastBeat) }
+    let wakeWatcher = parked && !nowWaiting
     if wakeWatcher { parked = false }
     lastBeat = now
     waiting = nowWaiting
@@ -143,64 +137,67 @@ final class MainThreadStallLog {
     if wakeWatcher { wake.signal() }
   }
 
-  private func watch() {
-    var stallFrom: UInt64?
-    var place = ""
-    var at = ""
+  /// A stall main was sampled in: the beat it began at, and where.
+  private struct Stall {
+    let from: UInt64
+    var place = "other"
+    var at = "?"
     var interimWritten = false
+  }
+
+  private func watch() {
+    var stall: Stall?
+    var told: UInt64 = 0
     while true {
       os_unfair_lock_lock(lock)
       wakes += 1
-      let beat = lastBeat
-      let isWaiting = waiting
-      let from = heldFrom
-      let held = heldNs
-      os_unfair_lock_unlock(lock)
       let now = Self.now()
+      let (beat, isWaiting, ended) = (lastBeat, waiting, ended)
+      let age = now &- beat
+      let park = isWaiting && age >= lookNs && ended.from == told
+      parked = park
+      os_unfair_lock_unlock(lock)
 
-      if let start = stallFrom {
-        if beat != start {
-          let ms = Int((from == start ? held : now &- start) / 1_000_000)
-          write("main thread held \(ms) ms · place=\(place) · chip=\(chip) · at \(at)", final: true)
-          if let onStall {
-            let stallPlace = place
-            DispatchQueue.main.async { onStall(ms, stallPlace) }
-          }
-          stallFrom = nil
-        } else if !interimWritten && now &- start >= interimNs {
-          interimWritten = true
-          write(
-            "main thread held over \(interimNs / 1_000_000) ms so far · place=\(place) · chip=\(chip) · at \(at)",
-            final: false)
+      if ended.from != told {
+        told = ended.from
+        // Not sampled when the watcher itself could not run, as when the computer pages: told without its place.
+        let sampled = stall?.from == told ? stall! : Stall(from: told)
+        stall = nil
+        let ms = Int(ended.ns / 1_000_000)
+        write("\(ms) ms", sampled, final: true)
+        DispatchQueue.main.async { [onStall] in onStall(ms, sampled.place) }
+      } else if park {
+        wake.wait()
+      } else if isWaiting || age <= thresholdNs {
+        // No stall can cross the threshold sooner; 1 ms later it has.
+        sleep(isWaiting ? thresholdNs : thresholdNs &- age &+ 1_000_000)
+      } else if stall?.from != beat {
+        stall = sample(from: beat)
+      } else {
+        if stall?.interimWritten == false && age >= interimNs {
+          stall!.interimWritten = true
+          write("over \(interimNs / 1_000_000) ms so far", stall!, final: false)
         }
+        sleep(lookNs)
       }
-      if stallFrom == nil && !isWaiting && now &- beat > thresholdNs {
-        stallFrom = beat
-        interimWritten = false
-        let sampled = symbolize(sampleMain())
-        place = Self.place(of: sampled)
-        at = sampled.prefix(printedFrames).map(\.text).joined(separator: " < ")
-      }
-
-      // Main has waited a whole poll: park until it wakes, so an idle app costs no wake-up at all.
-      if stallFrom == nil && isWaiting && now &- beat >= pollNs {
-        os_unfair_lock_lock(lock)
-        let park = waiting
-        if park { parked = true }
-        os_unfair_lock_unlock(lock)
-        if park {
-          wake.wait()
-          continue
-        }
-      }
-      var sleepNs = pollNs
-      if stallFrom == nil && !isWaiting && beat &+ thresholdNs >= now {
-        // Wake at the crossing itself, so a stall just over the threshold is seen too.
-        sleepNs = min(sleepNs, beat &+ thresholdNs &- now &+ 1_000_000)
-      }
-      var pause = timespec(tv_sec: Int(sleepNs / 1_000_000_000), tv_nsec: Int(sleepNs % 1_000_000_000))
-      nanosleep(&pause, nil)
     }
+  }
+
+  private func sleep(_ ns: UInt64) {
+    var pause = timespec(tv_sec: Int(ns / 1_000_000_000), tv_nsec: Int(ns % 1_000_000_000))
+    nanosleep(&pause, nil)
+  }
+
+  /// Samples the stall that began at [beat], or nil when it ended meanwhile: the stack may be main's next work.
+  private func sample(from beat: UInt64) -> Stall? {
+    let count = sampleMain()
+    os_unfair_lock_lock(lock)
+    let ended = lastBeat != beat
+    os_unfair_lock_unlock(lock)
+    if ended { return nil }
+    let sampled = symbolize(count)
+    let at = sampled.prefix(printedFrames).map(\.text).joined(separator: " < ")
+    return Stall(from: beat, place: Self.place(of: sampled), at: at.isEmpty ? "?" : at)
   }
 
   /// Suspends main, walks its stack into `frames` and resumes it; the count of frames. The first is where main is,
@@ -364,37 +361,30 @@ final class MainThreadStallLog {
     calls.contains { $0.hasSuffix("*") ? frame.call.hasPrefix($0.dropLast()) : frame.call == $0 }
   }
 
-  /// Writes [message] as an app log line if the window has room, after the count of the stalls it had no room for.
-  /// A final line with no room counts its stall as not written.
-  private func write(_ message: String, final: Bool) {
-    let now = Self.now()
+  /// Writes [stall], held [length], as an app log line if the hour has room, after the count of the stalls it had no
+  /// room for. A final line with no room counts its stall as not written.
+  private func write(_ length: String, _ stall: Stall, final: Bool) {
     var lines: [String] = []
-    if notWritten > 0 {
-      guard admit(now) else {
-        if final { notWritten += 1 }
-        return
-      }
+    if notWritten > 0 && admit() {
       let stalls = notWritten == 1 ? "stall" : "stalls"
-      lines.append("\(notWritten) \(stalls) over \(thresholdNs / 1_000_000) ms not written in the last hour")
+      lines.append(
+        "\(notWritten) \(stalls) over \(thresholdNs / 1_000_000) ms not written · \(cap) lines an hour at most")
       notWritten = 0
     }
-    if admit(now) {
-      lines.append(message)
+    if admit() {
+      lines.append("main thread held \(length) · place=\(stall.place) · chip=\(chip) · at \(stall.at)")
     } else if final {
       notWritten += 1
     }
     if !lines.isEmpty { append(lines) }
   }
 
-  /// Takes one of the window's `cap` lines, if one is free.
-  private func admit(_ now: UInt64) -> Bool {
-    if written.count < cap {
-      written.append(now)
-      return true
-    }
-    guard now &- written[oldestWritten] >= windowNs else { return false }
-    written[oldestWritten] = now
-    oldestWritten = (oldestWritten + 1) % cap
+  /// Takes one of the hour's `cap` lines, if one is free.
+  private func admit() -> Bool {
+    let now = Self.now()
+    written.removeAll { now &- $0 >= windowNs }
+    guard written.count < cap else { return false }
+    written.append(now)
     return true
   }
 
@@ -404,18 +394,16 @@ final class MainThreadStallLog {
     var clock = time(nil)
     var local = tm()
     localtime_r(&clock, &local)
-    let year = Int(local.tm_year) + 1900
-    let month = Int(local.tm_mon) + 1
-    let day = Int(local.tm_mday)
-    let stamp = String(
-      format: "%04d-%02d-%02d %02d:%02d:%02d", year, month, day, Int(local.tm_hour), Int(local.tm_min),
-      Int(local.tm_sec))
-    let text = messages.map { "[\(stamp)] WARN  stall   \($0)\n" }.joined()
-    let path = directory + String(format: "/app-%04d%02d%02d.log", year, month, day)
-    let file = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o666)
+    func format(_ pattern: String) -> String {
+      var text = [CChar](repeating: 0, count: 64)
+      strftime(&text, text.count, pattern, &local)
+      return String(cString: text)
+    }
+    let stamp = format("[%Y-%m-%d %H:%M:%S]")
+    let text = messages.map { "\(stamp) WARN  stall   \($0)\n" }.joined()
+    let file = open(directory + format("/app-%Y%m%d.log"), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o666)
     guard file >= 0 else { return }
-    var bytes = Array(text.utf8)
-    _ = Darwin.write(file, &bytes, bytes.count)
+    _ = Darwin.write(file, text, text.utf8.count)
     close(file)
   }
 }

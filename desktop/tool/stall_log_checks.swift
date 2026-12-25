@@ -96,7 +96,7 @@ private func matches(_ line: String, _ pattern: String) -> Bool {
 
 private let stamp = #"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] WARN  stall   "#
 // An Objective-C symbol has spaces (`-[NSPasteboard _dataForType:index:]`), so frames are split on " < " first.
-private let frame = #"^[^ `]+(`[^`]+)?\+0x[0-9a-f]+$"#
+private let frame = #"^([^ `]+(`[^`]+)?\+0x[0-9a-f]+|\?)$"#
 private let places = "(clipboard|process_start|file_io|file_sync|socket_wait|webview|text_layout|raster_wait"
   + "|swift_handler|dart|other)"
 private let placeLine = stamp + #"main thread held (over 2000 ms so far|\d+ ms) · place="# + places
@@ -217,7 +217,8 @@ private func mainCallsUsleep(_ microseconds: Int) {
   post(.main, UnsafeRawPointer(bitPattern: microseconds), dlsym(process, "usleep"))
 }
 
-/// Waits for the [count]th line of the main log and the [count]th stall handed on, checks they agree, and gives the line.
+/// Waits for the [count]th line of the main log and the [count]th stall handed on, checks they agree, and gives the
+/// line.
 @discardableResult
 private func expectStall(_ count: Int, _ what: String, place: String, ms: ClosedRange<Int>) -> String {
   waitForStall("\(what)'s line: \(stallLines(mainDirectory))", seconds: 3) {
@@ -405,7 +406,8 @@ private func runStallChecks() {
   let afterWindow = stallLines(cappedDirectory)
   let summaries = afterWindow.filter { $0.contains("not written") }
   checkStall(
-    summaries.count == 1 && summaries[0].hasSuffix("] WARN  stall   2 stalls over 100 ms not written · 3 lines an hour at most"),
+    summaries.count == 1
+      && summaries[0].hasSuffix("] WARN  stall   2 stalls over 100 ms not written · 3 lines an hour at most"),
     "one line says 2 stalls were not written: \(afterWindow)")
   checkStall(heldMs(afterWindow[4]) != nil, "the stall after the window has its own line: \(afterWindow)")
   // Every stall is handed on, those past the cap too.
