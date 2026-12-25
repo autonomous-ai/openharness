@@ -220,4 +220,29 @@ void main() {
     expect(find.text('Answer in terminal'), findsOneWidget);
     await chat.close();
   });
+
+  testWidgets('where the computer has only its own line, no question, the '
+      'card says Needs you', (tester) async {
+    final chat = await openChat(
+      tester,
+      asked: PendingQuestion(
+        machineId: 'm',
+        agentId: 'a',
+        requestId: 'q',
+        answerKey: '',
+        prompt: '',
+        options: const [],
+        multi: false,
+        since: DateTime(2026, 12, 25),
+        dialog: 'cut',
+        dialogLine: 'Answer on the computer',
+      ),
+      needsYou: true,
+      phone: _phone61,
+    );
+    expect(find.text('Needs you'), findsOneWidget);
+    expect(find.text('Answer on the computer'), findsNothing);
+    expect(find.text('Answer in terminal'), findsOneWidget);
+    await chat.close();
+  });
 }
