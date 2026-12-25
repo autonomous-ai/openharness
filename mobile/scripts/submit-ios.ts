@@ -21,9 +21,12 @@ const LOCALE = 'en-US';
 // Apple takes tokens of up to 20 minutes; a new one is made a minute before this one runs out.
 const TOKEN_LIFE_S = 15 * 60;
 const REQUEST_TIMEOUT_MS = 120_000;
+// 2,000 rows at 50 a page: far above any list this app has, and still a bound.
+const MAX_PAGES = 40;
 const WAIT = { intervalMs: 2_000, limitMs: 300_000 };
 
 const SIZES: Record<string, [number, number]> = { APP_IPHONE_67: [1290, 2796], APP_IPHONE_61: [1179, 2556] };
+const MAX_PICTURES = 10; // Apple's limit for one display type
 const TEXT_FILES = { description: 'description.txt', keywords: 'keywords.txt', promotionalText: 'promotional.txt', whatsNew: 'whats-new.txt' };
 type TextKey = keyof typeof TEXT_FILES;
 
@@ -44,8 +47,8 @@ node mobile/scripts/submit-ios.ts --version 1.0.16 --build 106 --countries <file
   [--texts <folder>] [--pictures <folder>] [--release-when-approved] [--submit] [--dry-run]
 
   --countries   rows of "<territory> <true|false>", every territory; blank and # lines skipped
-  --key         the API key's .p8, mode 600; ASC_KEY_ID and ASC_ISSUER_ID come from
-                ~/.appstoreconnect/harness-release.env
+  --key         the API key's .p8, mode 600; ASC_KEY_ID and ASC_ISSUER_ID come from the
+                environment or ~/.appstoreconnect/harness-release.env
   --texts       description.txt keywords.txt promotional.txt whats-new.txt notes.txt; a missing
                 file leaves that text; notes.txt goes whole, as it is
   --pictures    one folder per display type (APP_IPHONE_67, APP_IPHONE_61), pictures in name
@@ -59,6 +62,7 @@ The demo sign-in is only read: set it on the version's App Review Information yo
 export type Options = {
   baseUrl: string;
   home: string;
+  env?: Record<string, string | undefined>;
   log?: (line: string) => void;
   now?: () => number;
   wait?: { intervalMs: number; limitMs: number };
@@ -128,13 +132,17 @@ export async function run(argv: string[], opts: Options): Promise<number> {
       return 0;
     }
     at.step = 'key';
-    const creds = credentials(args.key, opts.home);
+    const creds = credentials(args.key, opts.home, opts.env ?? {});
     const ctx: Ctx = { api: client(opts.baseUrl, creds, opts.now ?? Date.now), log, at, dry: args.dryRun, wait: opts.wait ?? WAIT };
     await submitVersion(ctx, args, opts.home, opts.now ?? Date.now);
     return 0;
   } catch (e) {
-    if (!(e instanceof Stop)) throw e;
-    log(`stopped at ${at.step}: ${e.message}`);
+    if (e instanceof Stop) {
+      log(`stopped at ${at.step}: ${e.message}`);
+      return 1;
+    }
+    // Anything else may carry text from an answer, so only its kind is printed.
+    log(`stopped at ${at.step}: unexpected ${(e as Error)?.name ?? 'error'}`);
     return 1;
   }
 }
@@ -151,17 +159,21 @@ function parse(argv: string[]): Args | 'help' {
     },
   });
   if (values.help) return 'help';
+  // Both go into the store's query strings, so only their plain shapes pass.
+  if (!/^\d+(\.\d+){0,2}$/.test(values.version ?? '')) throw new Usage('--version takes a version such as 1.0.16');
+  if (!/^\d+(\.\d+){0,2}$/.test(values.build ?? '')) throw new Usage('--build takes a build number such as 106');
+  if (!values.countries) throw new Usage('--countries is required');
   if (!values.key) throw new Usage("--key is required: the path to the API key's .p8");
   return {
-    version: values.version as string, build: values.build as string, countries: values.countries as string, key: values.key,
+    version: values.version as string, build: values.build as string, countries: values.countries, key: values.key,
     texts: values.texts, pictures: values.pictures, releaseWhenApproved: values['release-when-approved'] === true,
     submit: values.submit === true, dryRun: values['dry-run'] === true,
   };
 }
 
-// The key as release-ios.sh finds it: the ids from the release .env, the .p8 from the path given.
-// The path is never printed: it usually carries the key's id (AuthKey_<id>.p8).
-function credentials(keyPath: string, home: string): Creds {
+// The key as release-ios.sh finds it: the ids from the environment or the release .env, the .p8 from
+// the path given. The path is never printed: it usually carries the key's id (AuthKey_<id>.p8).
+function credentials(keyPath: string, home: string, env: Record<string, string | undefined>): Creds {
   let mode: number;
   try {
     mode = statSync(keyPath).mode;
@@ -169,8 +181,22 @@ function credentials(keyPath: string, home: string): Creds {
     stop('no key file at the path --key gives');
   }
   if (mode & 0o077) stop('the key file is open to group or others: chmod 600 it');
-  const vars = envFile(readFileSync(path.join(home, '.appstoreconnect', 'harness-release.env'), 'utf8'));
-  return { keyId: vars.ASC_KEY_ID, issuerId: vars.ASC_ISSUER_ID, key: createPrivateKey(readFileSync(keyPath)) };
+  let keyId = env.ASC_KEY_ID;
+  let issuerId = env.ASC_ISSUER_ID;
+  const file = path.join(home, '.appstoreconnect', 'harness-release.env');
+  if ((!keyId || !issuerId) && existsSync(file)) {
+    const vars = envFile(readFileSync(file, 'utf8'));
+    keyId = vars.ASC_KEY_ID;
+    issuerId = vars.ASC_ISSUER_ID;
+  }
+  if (!keyId || !issuerId) stop('ASC_KEY_ID and ASC_ISSUER_ID are in neither the environment nor ~/.appstoreconnect/harness-release.env');
+  let key: KeyObject;
+  try {
+    key = createPrivateKey(readFileSync(keyPath));
+  } catch {
+    stop('the key file is not a private key');
+  }
+  return { keyId, issuerId, key };
 }
 
 // The .env is a shell file release-ios.sh sources; only its two plain assignments are read here.
@@ -213,6 +239,8 @@ function client(baseUrl: string, creds: Creds, now: () => number): Api {
   };
   async function call(method: string, where: string, body?: unknown): Promise<any> {
     const url = where.startsWith('/') ? `${baseUrl}${where}` : where;
+    // The token goes to the store's own address only, whatever a next link names.
+    if (!url.startsWith(`${baseUrl}/`)) stop('the store pointed at another address; not followed');
     const name = `${method} ${new URL(url).pathname}`;
     let res: Response;
     let text: string;
@@ -225,10 +253,19 @@ function client(baseUrl: string, creds: Creds, now: () => number): Api {
       });
       text = await res.text();
     } catch {
+      if (method === 'GET') stop(`no answer to ${name}`);
       throw new Lost(name);
     }
+    // A server error may come after the write was applied: like no answer, the look decides.
+    if (res.status >= 500 && method !== 'GET') throw new Lost(name);
     if (!res.ok) stop(`${name}: ${appleError(res.status, text)}`);
-    return text ? JSON.parse(text) : null;
+    if (!text) return null;
+    try {
+      return JSON.parse(text);
+    } catch {
+      // A parse error quotes what it read, so it is not passed on.
+      return stop(`${name}: the answer is not JSON`);
+    }
   }
   return {
     get: (where) => call('GET', where),
@@ -236,7 +273,8 @@ function client(baseUrl: string, creds: Creds, now: () => number): Api {
       const data: Resource[] = [];
       const included: Resource[] = [];
       let next: string | undefined = where;
-      while (next) {
+      for (let i = 0; next; i++) {
+        if (i === MAX_PAGES) stop(`more than ${MAX_PAGES} pages at ${where.split('?')[0]}`);
         const doc = await call('GET', next);
         data.push(...doc.data);
         included.push(...(doc.included ?? []));
@@ -277,23 +315,39 @@ const yes = (seen: boolean): true | undefined => (seen ? true : undefined);
 
 // -- inputs ---------------------------------------------------------------------------------------
 
+// The file names every territory, so one the store adds later is a difference to look at, not a
+// default nobody chose.
 function readCountries(file: string): Map<string, boolean> {
+  let text: string;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    stop("can't read the countries file");
+  }
   const rows = new Map<string, boolean>();
-  for (const raw of readFileSync(file, 'utf8').split('\n')) {
+  for (const [i, raw] of text.split('\n').entries()) {
     const line = raw.trim();
     if (!line || line.startsWith('#')) continue;
-    const [territory, on] = line.split(/\s+/);
-    rows.set(territory, on === 'true');
+    const m = /^([A-Z]{3})\s+(true|false)$/.exec(line);
+    if (!m) stop(`line ${i + 1} is not "<territory> <true|false>"`);
+    if (rows.has(m[1])) stop(`${m[1]} is twice in the file`);
+    rows.set(m[1], m[2] === 'true');
   }
+  if (!rows.size) stop('the file names no territory');
   return rows;
 }
 
-function visible(dir: string): string[] {
-  return readdirSync(dir).filter((name) => !name.startsWith('.')).sort();
+function visible(dir: string, what: string): string[] {
+  try {
+    return readdirSync(dir).filter((name) => !name.startsWith('.')).sort();
+  } catch {
+    return stop(`can't read ${what}`);
+  }
 }
 
 // A text file's last newline is not part of its text.
 function readTexts(dir: string): { texts: Partial<Record<TextKey, string>>; notes?: string } {
+  if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) stop("can't read the texts folder");
   const texts: Partial<Record<TextKey, string>> = {};
   for (const [key, file] of Object.entries(TEXT_FILES)) {
     const p = path.join(dir, file);
@@ -312,15 +366,21 @@ function pngSize(b: Buffer): { width: number; height: number } | null {
 // any upload.
 function readPictures(dir: string): Map<string, Picture[]> {
   const sets = new Map<string, Picture[]>();
-  for (const type of visible(dir)) {
+  for (const type of visible(dir, 'the pictures folder')) {
+    if (!Object.hasOwn(SIZES, type)) stop(`${type} is not a display type: ${Object.keys(SIZES).join(' or ')}`);
     const [width, height] = SIZES[type];
-    sets.set(type, visible(path.join(dir, type)).map((name) => {
+    const names = visible(path.join(dir, type), type);
+    if (!names.length) stop(`${type} holds no picture`);
+    if (names.length > MAX_PICTURES) stop(`${type} holds ${names.length} pictures; it takes at most ${MAX_PICTURES}`);
+    sets.set(type, names.map((name) => {
       const bytes = readFileSync(path.join(dir, type, name));
-      const size = pngSize(bytes);
-      if (size?.width !== width || size?.height !== height) stop(`${type}/${name} is ${size?.width} x ${size?.height}; ${type} takes ${width} x ${height}`);
+      const size = /\.png$/i.test(name) ? pngSize(bytes) : null;
+      if (!size) stop(`${type}/${name} is not a PNG`);
+      if (size.width !== width || size.height !== height) stop(`${type}/${name} is ${size.width} x ${size.height}; ${type} takes ${width} x ${height}`);
       return { name, bytes, md5: createHash('md5').update(bytes).digest('hex'), width, height };
     }));
   }
+  if (!sets.size) stop('the pictures folder holds no display type folder');
   return sets;
 }
 
@@ -431,6 +491,7 @@ async function buildStep(ctx: Ctx, appId: string, version: string, number: strin
   };
   const mine = res.data.filter((b) => versionOf(b) === version);
   if (!mine.length) stop(res.data.length ? `build ${number} is ${res.data.map(versionOf).join(', ')}'s, not ${version}'s` : `no build ${number} of ${version}`);
+  if (mine.length > 1) stop(`${mine.length} builds ${number} of ${version}; which one goes is not for this script to pick`);
   const state = mine[0].attributes.processingState;
   if (state !== 'VALID') stop(`build ${number} is ${state}, not VALID`);
   ctx.log(`2 build: ${number} of ${version}, VALID`);
@@ -443,6 +504,7 @@ async function inFlightStep(ctx: Ctx, appId: string, version: string): Promise<{
   const busy = versions.find((v) => IN_FLIGHT.has(stateOf(v)));
   if (busy) stop(`${busy.attributes.versionString} is ${stateOf(busy)}; nothing here cancels or releases it`);
   const named = versions.find((v) => v.attributes.versionString === version);
+  if (named && !EDITABLE.has(stateOf(named))) stop(`${version} is ${stateOf(named)}; a version is filled in only while it is being prepared`);
   const record = named ?? versions.find((v) => EDITABLE.has(stateOf(v)));
   const live = versions.find((v) => stateOf(v) === ON_SALE);
   // An open submission may hold only this run's record (an earlier run made it). One that holds
@@ -469,8 +531,9 @@ function utcStamp(ms: number): string {
 // pictures were never shown, and have no file to save.
 async function saveStep(ctx: Ctx, from: Resource | undefined, home: string, version: string, now: () => number): Promise<void> {
   ctx.at.step = '4 save';
+  // Only its owner reads what is saved: the texts may not be public yet.
   const dir = path.join(home, '.appstoreconnect', 'saved', `${version}-${utcStamp(now())}`);
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const loc = await localization(ctx, from?.id);
   const pictures: Record<string, string[]> = {};
   for (const set of loc ? await setsOf(ctx, loc.id) : []) {
@@ -481,10 +544,9 @@ async function saveStep(ctx: Ctx, from: Resource | undefined, home: string, vers
       if (!asset) continue;
       const name = `${type}/${String(saved.length + 1).padStart(2, '0')}-${path.basename(shot.attributes.fileName)}`;
       const url = String(asset.templateUrl).replace('{w}', asset.width).replace('{h}', asset.height).replace('{f}', 'png');
-      // The picture's address is the store's file server: it gets no token.
-      const res = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-      mkdirSync(path.join(dir, type), { recursive: true });
-      writeFileSync(path.join(dir, name), Buffer.from(await res.arrayBuffer()));
+      const bytes = await fileServer(`fetching ${name}`, url);
+      mkdirSync(path.join(dir, type), { recursive: true, mode: 0o700 });
+      writeFileSync(path.join(dir, name), bytes, { mode: 0o600 });
       saved.push(name);
     }
     pictures[type] = saved;
@@ -498,7 +560,7 @@ async function saveStep(ctx: Ctx, from: Resource | undefined, home: string, vers
     pictures,
     notes: 'not saved: the notes can hold sign-in details',
   };
-  writeFileSync(path.join(dir, 'state.json'), `${JSON.stringify(state, null, 2)}\n`);
+  writeFileSync(path.join(dir, 'state.json'), `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
   ctx.log(`4 saved: ${dir}`);
 }
 
@@ -577,14 +639,15 @@ async function textsStep(ctx: Ctx, versionId: string | undefined, texts: Partial
   const keys = Object.keys(texts) as TextKey[];
   if (!keys.length) return ctx.log('8 texts: none given');
   const loc = await localization(ctx, versionId);
-  const stands = (k: TextKey): string => loc?.attributes?.[k] ?? '';
+  if (!loc) stop(`the record has no ${LOCALE} texts`);
+  const stands = (k: TextKey): string => loc.attributes[k] ?? '';
   const differ = keys.filter((k) => stands(k) !== texts[k]);
   for (const k of keys) {
     if (!differ.includes(k)) ctx.log(`8 texts: ${k} as given`);
     else ctx.log(`8 texts: ${k}\n    stands:   ${JSON.stringify(stands(k))}\n    ${ctx.dry ? 'would be' : 'becomes'}: ${JSON.stringify(texts[k])}`);
   }
   if (!differ.length || ctx.dry) return;
-  const id = (loc as Resource).id;
+  const id = loc.id;
   await change(ctx, `the texts ${differ.join(', ')}`, () => ctx.api.write('PATCH', `/v1/appStoreVersionLocalizations/${id}`, {
     data: { type: 'appStoreVersionLocalizations', id, attributes: Object.fromEntries(differ.map((k) => [k, texts[k]])) },
   }), async () => {
@@ -602,6 +665,8 @@ type SetPlan = { type: string; files: Picture[]; setId?: string; ids: (string | 
 async function picturesStep(ctx: Ctx, versionId: string | undefined, wanted: Map<string, Picture[]> | undefined): Promise<string> {
   ctx.at.step = '9 pictures';
   const loc = await localization(ctx, versionId);
+  // The sets hang off the en-US texts.
+  if (wanted && !loc) stop(`the record has no ${LOCALE} texts`);
   const standing: { type: string; id: string; shots: Resource[] }[] = [];
   for (const set of loc ? await setsOf(ctx, loc.id) : []) {
     standing.push({ type: set.attributes.screenshotDisplayType, id: set.id, shots: await picturesIn(ctx, set.id) });
@@ -666,22 +731,40 @@ async function picturesStep(ctx: Ctx, versionId: string | undefined, wanted: Map
   return summary;
 }
 
+// The store's file server gives and takes the pictures' bytes: it gets the headers it asked for, never
+// the token.
+async function fileServer(what: string, url: string, init: RequestInit = {}): Promise<Buffer> {
+  let res: Response;
+  let body: ArrayBuffer;
+  try {
+    res = await fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    body = await res.arrayBuffer();
+  } catch {
+    return stop(`no answer ${what}`);
+  }
+  if (!res.ok) stop(`${what}: status ${res.status}`);
+  return Buffer.from(body);
+}
+
 async function upload(ctx: Ctx, setId: string, type: string, file: Picture): Promise<string> {
   const name = `${type}/${file.name}`;
-  const made: Resource = (await ctx.api.write('POST', '/v1/appScreenshots', {
-    data: {
-      type: 'appScreenshots', attributes: { fileName: file.name, fileSize: file.bytes.length },
-      relationships: { appScreenshotSet: { data: { type: 'appScreenshotSets', id: setId } } },
-    },
-  }))?.data;
+  let made: Resource;
+  try {
+    made = (await ctx.api.write('POST', '/v1/appScreenshots', {
+      data: {
+        type: 'appScreenshots', attributes: { fileName: file.name, fileSize: file.bytes.length },
+        relationships: { appScreenshotSet: { data: { type: 'appScreenshotSets', id: setId } } },
+      },
+    }))?.data;
+  } catch (e) {
+    // Where to upload comes only in the lost answer. A picture reserved and never finished is not
+    // COMPLETE, so the next run takes it for an old one and removes it.
+    if (e instanceof Lost) stop(`no answer while reserving ${name}; run again`);
+    throw e;
+  }
   for (const op of made.attributes.uploadOperations ?? []) {
-    // The upload address is the store's file server: it gets the bytes and the headers it asked
-    // for, never the token.
     const headers = Object.fromEntries((op.requestHeaders ?? []).map((h: { name: string; value: string }) => [h.name, h.value]));
-    await fetch(op.url, {
-      method: op.method, headers, body: file.bytes.subarray(op.offset, op.offset + op.length),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+    await fileServer(`uploading ${name}`, op.url, { method: op.method, headers, body: file.bytes.subarray(op.offset, op.offset + op.length) });
   }
   await change(ctx, `${name} COMPLETE`, () => ctx.api.write('PATCH', `/v1/appScreenshots/${made.id}`, {
     data: { type: 'appScreenshots', id: made.id, attributes: { uploaded: true, sourceFileChecksum: file.md5 } },
@@ -745,5 +828,7 @@ async function submitStep(ctx: Ctx, appId: string, versionId: string | undefined
 }
 
 if (import.meta.main) {
-  process.exitCode = await run(process.argv.slice(2), { baseUrl: STORE, home: homedir(), log: (line) => console.log(line), now: Date.now });
+  process.exitCode = await run(process.argv.slice(2), {
+    baseUrl: STORE, home: homedir(), env: process.env, log: (line) => console.log(line), now: Date.now,
+  });
 }
