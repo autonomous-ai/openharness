@@ -132,7 +132,7 @@ export function screenReading(value: unknown): value is ScreenReading {
       && (typeof value.turn.drawn === 'boolean' || value.turn.drawn === null) && (value.turn.again === undefined || (value.turn.again === true && value.turn.drawn === true))
       && (value.turn.list === undefined || value.turn.list === true)
       && (value.turn.agents === undefined || (value.turn.agents === true && value.turn.drawn === false))
-      && (value.turn.empty === undefined || (value.turn.empty === true && value.turn.agents === true))))
+      && (value.turn.empty === undefined || (value.turn.empty === true && value.turn.drawn === false))))
     // The queued question's opened view waits on no one: never a stopping question beside it (#5520).
     && !(value.question && (value.queued as QueuedReading | undefined)?.view)
 }

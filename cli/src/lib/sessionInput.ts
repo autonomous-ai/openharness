@@ -35,9 +35,10 @@ function keyRefused(result: boolean | TerminalActionResult): boolean {
 }
 
 /** A declared Stop's screen with its turn going on, or asking what its key ends. By the turn itself where the reader tells it:
- *  `busy` counts sub-agents and commands left running too, and can miss a turn under words in the box (#6216). */
+ *  `busy` counts sub-agents and commands left running too, and can miss a turn under words in the box (#6216). One the
+ *  screen can't tell (null) is not known to: the record says ([stopKey]). */
 function stopGoesOn(stop: StopPolicy, screen: ScreenReading): boolean {
-  return (screen.turn?.drawn ?? screen.busy) || (!!screen.messageHold && stop.over.includes(screen.messageHold))
+  return (screen.turn ? screen.turn.drawn === true : screen.busy) || (!!screen.messageHold && stop.over.includes(screen.messageHold))
 }
 /** A list open over the box, which takes the Stop's key for itself. */
 function stopListed(stop: StopPolicy, screen: ScreenReading): boolean {
@@ -2013,7 +2014,7 @@ export class SessionInputController {
       await this.pause(STOP_REDRAW_MS)
       screen = await read()
     }
-    if (untold()) return { key: stop.key, before: screen, keys: STOP_KEYS }
+    if (untold()) return { key: stop.key, before: screen, keys }
     if (!goesOn(screen)) {
       if (stop.agents && screen.turn?.agents) {
         if (!stop.agents.key || !screen.turn.empty) throw new StopUnsure(stop.agents.text)
@@ -2022,9 +2023,9 @@ export class SessionInputController {
       // One that waits on its commands in the background alone has no turn to end: no failure, and nothing to settle.
       if (state.turnOpen && screen.waits) return null
       // Open by this record all that time, its turn may be drawn out of the screen read (a long draft under it): pressing
-      // nothing would leave it running, unsaid. Where the reader tells the turn, with nothing in the box or asked that could
-      // hide it, it is over, and its end is told.
-      const shownOver = screen.turn?.drawn === false && !screen.pane.draft && !screen.messageHold && !screen.question && !screen.dialog
+      // nothing would leave it running, unsaid. Where the reader says it is over, with nothing at work, in the box
+      // or asked that could hide it, its end is told.
+      const shownOver = screen.turn?.drawn === false && screen.turn.empty && !screen.busy && !screen.messageHold && !screen.question && !screen.dialog
       if (state.turnOpen && !shownOver) throw new StopUnsure()
       return { key: null, before: screen, keys }
     }
@@ -2098,7 +2099,8 @@ export class SessionInputController {
       const again = await this.stopRead(session, this.now() + STOP_REDRAW_MS)
       if (again && shownOver(again)) return { after: again }
       // A message that waits for the turn's next step would be sent by it, where another key puts it back.
-      if (!again || (again.waiting && stop.waitingKey) || stopLosesWords(stop, again)) return fail()
+      // Nor is another pressed at a turn the screen can't tell.
+      if (!again || again.turn?.drawn === null || (again.waiting && stop.waitingKey) || stopLosesWords(stop, again)) return fail()
       // Refused as the turn ended meanwhile, or by the pane.
       if (!await pressed()) return told() ?? fail()
     }

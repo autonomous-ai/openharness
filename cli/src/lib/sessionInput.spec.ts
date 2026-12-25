@@ -3760,7 +3760,6 @@ describe('optional lamp delivery preserves legacy behavior', () => {
 
     it.each([
       ['claude', 'words in the box', claude('stop-draft'), claude('stop-draft-ended')],
-      ['claude', 'its view scrolled up', claude('stop-scrolled'), claude('stop-scrolled-ended')],
       ['agy', 'words in the box', agy('working-draft-80x24'), agy('stopped-draft-80x24')],
       ['agy', 'a command at work', agy('working-tool-110x32'), agy('idle-after-cancel-110x32')],
       ['agy', 'a permission asked', agy('permission-80x30'), agy('idle-after-skip-110x52')],
@@ -3900,8 +3899,30 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(t.onError).not.toHaveBeenCalled()
     })
 
-    // Scrolled up with words in the box, a turn at work looks as one that is over: only its record tells them apart.
-    describe('with Claude Code\'s view scrolled up over words in the box', () => {
+    // Scrolled up with no hint in its footer, a turn at work looks as one that is over: only its record tells them apart.
+    describe('with Claude Code\'s view scrolled up and no hint in its footer', () => {
+      // Made from the captures: in vim's insert mode, which the first Esc leaves, and the hint is back.
+      it('goes on by the turn once its screen shows it', async () => {
+        const insert = claude('stop-scrolled').replace(/^.*⏸.*$/m, '  -- INSERT -- ⏸ manual mode on'), over = claude('stop-scrolled-ended')
+        const t = stopping('claude', insert, (pane, _key, controller) => {
+          pane.screen = pane.screen === insert ? claude('stop-scrolled') : over
+          if (pane.screen === over) controller.onTurnEnded('s1', false, true)
+        })
+        t.controller.setTurnOpen('s1', true)
+        expect(await t.stop()).toBe(true)
+        expect(t.keys).toEqual(['Escape', 'Escape'])
+        expect(t.ended).toHaveBeenCalledExactlyOnceWith({ read: true })
+        expect(t.onError).not.toHaveBeenCalled()
+      })
+
+      // Made from the capture: an answer's own row that reads as a spinner.
+      it('presses nothing where its record holds none open, whatever the conversation says', async () => {
+        const t = stopping('claude', claude('stop-scrolled-draft-idle').replace(/^.*Done\.(?![^]*Done\.).*$/m, '  · Working…'))
+        expect(await t.stop()).toBe(true)
+        expect(t.keys).toEqual([])
+        expect(t.onError).not.toHaveBeenCalled()
+      })
+
       it('presses Esc once for a turn its record holds open, over once the record says so', async () => {
         const t = stopping('claude', claude('stop-scrolled-draft'), (pane, _key, controller) => {
           pane.screen = claude('stop-scrolled-draft-ended')
@@ -4108,7 +4129,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
 
     // Its end lost or late in the record, the agent stood as working on a screen that says otherwise, each Stop refused.
     it.each([
-      ['claude', claude('stop-permission-esc')], ['claude', claude('stop-scrolled-ended')], ['agy', agy('idle-first-110x32')],
+      ['claude', claude('stop-permission-esc')], ['agy', agy('idle-first-110x32')],
     ] as const)('ends a turn that only the record of %s holds open, its box empty, once it had its time to show', async (engine, screen) => {
       const t = stopping(engine, screen)
       t.controller.setTurnOpen('s1', true)
@@ -4125,6 +4146,10 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     // Words in the box may hide the turn, and a dialog no Stop's key is known for may hold it.
     it.each([
       ['with words in the box', claude('stop-draft-ended')],
+      // Made from the capture: an ending offered for them is dim, as its placeholder is.
+      ['with words that end dim', claude('stop-permission-esc').replace(/^.*❯(?![^]*❯).*$/m, '❯\u00a0half a made-up sentence\u001b[2m and more\u001b[0m')],
+      ['with something still at work', claude('stop-subagents-ended')],
+      ['with a wait it doesn\'t know', claude('stop-subagents').replace(/Waiting for .*$/m, 'Waiting for 1 dynamic workflow to finish')],
       ['with a dialog in the box\'s place', shot('claude', 'cross-session-held-2.1.351-80x24.txt')],
     ])('says it did not reach, and ends nothing, where only the record holds a turn open %s', async (_what, screen) => {
       const t = stopping('claude', screen)

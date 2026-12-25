@@ -75,9 +75,10 @@ export function readAgyPane(capture: string): { pane: PaneInspection; composer: 
   const draft = box.shell || box.text !== ''
   const background = leftRunning(lines, box)
   // Under an open list its `esc to cancel` closes the list, in a turn or not.
+  const idle = HINT.test(box.footer) && !draft
   const drawn = (WORKING_ROW.test(box.footer) && !box.list && !box.shell) || spins(lines, box)
   return {
-    pane: { idle: HINT.test(box.footer) && !draft, plan: false, dialog: false, draft },
+    pane: { idle, plan: false, dialog: false, draft },
     // Shell mode's box is no composer: a message typed there would run as a command.
     composer: box.list ? 'popup' : box.shell ? 'absent' : 'ready',
     activity: box.tray.length ? { label: 'background task', indicator: box.tray.join(' ') } : null,
@@ -85,7 +86,7 @@ export function readAgyPane(capture: string): { pane: PaneInspection; composer: 
     ...(background > 0 && { background }),
     // One being sent too: until the agent reads it, a Stop puts it back in the box.
     ...(drawn && over(lines, box).some((row) => QUEUED.test(row)) && { waiting: true as const }),
-    turn: { drawn, ...(!drawn && box.tray.some((row) => row.startsWith('● Agent(')) && { agents: true as const }) },
+    turn: { drawn, ...(!drawn && (box.tray.some((row) => row.startsWith('● Agent(')) ? { agents: true as const } : idle && { empty: true as const })) },
   }
 }
 

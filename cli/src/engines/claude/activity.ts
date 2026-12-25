@@ -43,17 +43,24 @@ const AT_EDGE = /^[⏺●•❯✢✳✶✻✽·*∷]/u
 const STILL_SPINNER = /^(?:\u001b\[[\d;]*m)*?(\u001b\[(?:38;[\d;]+|3[0-7]|9[0-7])m)(?:\u001b\[[\d;]*m)*●(?:\u001b\[[\d;]*m)* \1/u
 /** What else a spinner's row says at work, on older versions: `...` for `…`, or the key that ends the turn. */
 const WORKING = /\.{3}|\besc to interrupt\b/
-const AGENTS = /^\S Waiting for [1-9]\d* background agents?\b/u
+/** Its turn over, with nothing but sub-agents of it at work: that row whole, as a step can be named like its start. */
+const AGENTS = /^\S Waiting for [1-9]\d* background agents? to finish$/u
 /** The row picked in a list over the box, as 2.1.358 draws the `/` list; indented, as no message of the person's is. */
 const PICKED = /^ +❯ \S/
 /** Drawn over the last row above the box, in its middle, while its view is scrolled up (`Jump to bottom (ctrl+end) ↓`). */
 const SCROLLED = / (?:Jump to bottom|\d+ new messages?) \([^)]+\) ↓(?: |$)/
 
+/** Under a dialog drawn over words in the box, which keeps them. */
+const OVER_WORDS = /\bctrl\+s to stash\b/
+/** The columns ` · es` takes, the least of the hint that shows: with that much room left after it, a footer is whole. */
+const HINT_ROOM = 5
+
 /**
  * Claude Code's own turn as a Stop reads it (ScreenReading.turn, #6216): its spinner is the last row at the edge over its box,
- * or its footer has the hint, which leaves it once the box holds a word. Its view scrolled up shows the hint alone, and with
- * words in the box neither: null then. Not by [activity], which misses a name with a path in it and a row that wraps.
- * None where its box isn't found, a dialog in its place.
+ * or its footer has the hint, which words in the box, vim's insert mode or sub-agents may take from it. Its view scrolled up
+ * shows the hint alone, and a list may cover the spinner: null then, without it. Over is said only where the last row at the
+ * edge is known for something else and the footer is whole. Not by [activity], which misses a name with a path in it and a row
+ * that wraps. None where that isn't so, or its box isn't found, a dialog in its place.
  */
 export function ownTurn(capture: string): ScreenReading['turn'] {
   const { lines, raw } = screenLines(capture)
@@ -61,21 +68,25 @@ export function ownTurn(capture: string): ScreenReading['turn'] {
   const box = claudeBox(raw), bottom = claudeBoxBottom(lines)
   if (!box || bottom < 0) return undefined
   const { top } = box
-  const over = lines.slice(0, top)
+  const over = lines.slice(0, top), near = over.findLast((line) => line) ?? ''
   const list = /^[/@]/.test(typedToken(lines.slice(top + 1, bottom).join(' ').trim()))
     && over.slice(over.lastIndexOf('') + 1).some((line) => PICKED.test(line))
-  const last = Math.max(over.findLastIndex((line) => AT_EDGE.test(line)), 0)
+  const last = over.findLastIndex((line) => AT_EDGE.test(line))
   // With the rows a narrow pane wraps it onto, and none of what is drawn under it. Its `…` is looked for in all of them: a
   // step's name can wrap onto a row that starts as those do, or read as a finished turn's, which has none.
-  const rows = [over[last] ?? '', ...over.slice(last + 1)], blank = rows.findIndex((line, index) => index > 0 && !line)
+  const rows = last < 0 ? [] : over.slice(last), blank = rows.indexOf('')
   const whole = blank < 0 ? rows : rows.slice(0, blank), under = whole.findIndex((line) => /^ +[⎿◻◼✔☐☒]/u.test(line))
   const said = whole.slice(0, under < 0 ? whole.length : under).join(' ').replace(/ {2,}/g, ' ')
-  const hint = lines.slice(bottom + 1).findLast((line) => FOOTER.test(line))?.trim().split(' · ').some((part) => INTERRUPT.test(part))
-  if (!hint && box.typed && SCROLLED.test(over.findLast((line) => line) ?? '')) return { drawn: null, ...(list && { list }) }
-  const spins = SPINNER.test(said) || STILL_SPINNER.test(raw[last] ?? '')
-  const drawn = hint === true || (spins && (whole.join('').includes('…') || (!DONE.test(said) && WORKING.test(said))))
-  const agents = !drawn && spins && AGENTS.test(said)
-  return { drawn, ...(list && { list }), ...(agents && { agents }), ...(agents && !box.typed && { empty: true as const }) }
+  const footer = lines.slice(bottom + 1).findLast((line) => FOOTER.test(line))
+  const spins = SPINNER.test(said) || STILL_SPINNER.test(raw[last] ?? ''), agents = spins && AGENTS.test(said)
+  if (footer?.trim().split(' · ').some((part) => INTERRUPT.test(part))
+    || (spins && !agents && (whole.join('').includes('…') || (!DONE.test(said) && WORKING.test(said))))) return { drawn: true, ...(list && { list }) }
+  if (list || SCROLLED.test(near)) return { drawn: null, ...(list && { list }) }
+  const empty = !box.typed && { empty: true as const }
+  if (agents) return { drawn: false, agents, ...empty }
+  if (last < 0 || (spins && !DONE.test(said)) || OVER_WORDS.test(near)) return undefined
+  if (!footer || footer.endsWith('…') || footer.length + HINT_ROOM > lines[bottom]!.length - 2) return undefined
+  return { drawn: false, ...empty }
 }
 
 /** Native live indicator, read only from the current footer. */

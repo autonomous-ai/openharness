@@ -193,10 +193,10 @@ it('takes a reading with messages waiting, and refuses any other value there', (
 
 // A Stop presses its key on this alone (#6216).
 it('takes what a reader tells a Stop of the turn, and refuses any other shape of it', () => {
-  for (const turn of [{ drawn: true }, { drawn: null }, { drawn: true, again: true }, { drawn: false, list: true }, { drawn: false, agents: true }, { drawn: false, agents: true, empty: true }]) {
+  for (const turn of [{ drawn: true }, { drawn: null }, { drawn: true, again: true }, { drawn: false, list: true }, { drawn: false, agents: true }, { drawn: false, agents: true, empty: true }, { drawn: false, empty: true }]) {
     expect(screenReading({ ...answer, turn }), JSON.stringify(turn)).toBe(true)
   }
-  for (const turn of [null, true, {}, { drawn: 'yes' }, { drawn: true, agents: true }, { drawn: false, empty: true }, { drawn: false, list: false },
+  for (const turn of [null, true, {}, { drawn: 'yes' }, { drawn: true, agents: true }, { drawn: true, empty: true }, { drawn: null, empty: true }, { drawn: false, list: false },
     { drawn: false, agents: true, empty: 1 }, { drawn: false, again: true }, { drawn: null, again: true }, { drawn: null, agents: true }, { drawn: true, more: 1 }]) expect(screenReading({ ...answer, turn }), JSON.stringify(turn)).toBe(false)
 })
 
