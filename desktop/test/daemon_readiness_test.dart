@@ -1,13 +1,22 @@
 import 'dart:async';
 
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/api/api_client.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/auth/cli_login.dart';
+import 'package:harness/bootstrap/environment_provisioner.dart';
 import 'package:harness/core/config.dart';
+import 'package:harness/core/local_key_value_store.dart';
 import 'package:harness/core/models.dart';
+import 'package:harness/logging/app_log.dart';
+import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/pane_layout_store.dart';
+import 'package:harness/state/profile_cache.dart';
 import 'package:harness/state/swarm_catalog.dart';
+import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
 
@@ -20,7 +29,6 @@ class _ScriptedDiscovery extends LocalCliDiscovery {
   final List<LocalCliProbe> answers;
   int ensureCalls = 0;
   int superviseCalls = 0;
-  void Function(LocalCliEndpoint endpoint)? onReady;
   void Function(LocalCliEndpoint endpoint)? onSnapshot;
   void Function(bool online)? onBackendOnline;
 
@@ -44,13 +52,11 @@ class _ScriptedDiscovery extends LocalCliDiscovery {
     bool Function(DateTime now)? spawnAllowedAt,
     Future<bool> Function()? stillSignedIn,
     void Function()? onSignedOut,
-    void Function(LocalCliEndpoint endpoint)? onReady,
     void Function(LocalCliEndpoint endpoint)? onSnapshot,
     void Function(bool online)? onBackendOnline,
     Future<void> Function(int pid)? checkOwner,
   }) {
     superviseCalls++;
-    this.onReady = onReady;
     this.onSnapshot = onSnapshot;
     this.onBackendOnline = onBackendOnline;
     return Timer(const Duration(days: 1), () {});
@@ -160,7 +166,282 @@ final _endpoint = LocalCliEndpoint(
   terminalProtocolVersion: 3,
 );
 
+/// The same daemon while it has no route to the backend.
+final _offlineEndpoint = LocalCliEndpoint(
+  computerId: _endpoint.computerId,
+  wsUri: _endpoint.wsUri,
+  protocolVersion: 1,
+  terminalProtocolVersion: 3,
+  backendOnline: false,
+);
+
+const _notStarted =
+    'Harness is still starting on this computer. '
+    'If this stays for a minute, run `harness start` in a terminal.';
+
+/// While the daemon is held down on purpose, where starting it by hand would undo that.
+const _heldDown = 'Harness is not running on this computer right now.';
+
+/// A gate failure by the words a person reads: the line on screen is the error printed.
+Matcher _failsWith(Object? line) =>
+    throwsA(isA<Object>().having((error) => '$error', 'line', line));
+
+/// The real `ensureRunning` and the real supervisor over a daemon whose answer the test sets, on
+/// the test's clock. Always in the spawn slot, which production reads off the wall clock.
+class _LateDaemon extends LocalCliDiscovery {
+  _LateDaemon(
+    Duration Function() clock, {
+    bool Function()? flashing,
+    bool Function()? uninstalling,
+    bool Function()? otherCopyOpen,
+  }) : this._(
+         clock,
+         <String>[],
+         flashing ?? () => false,
+         uninstalling ?? () => false,
+         otherCopyOpen ?? () => false,
+       );
+
+  _LateDaemon._(
+    this.clock,
+    this.spawns,
+    bool Function() flashing,
+    bool Function() uninstalling,
+    bool Function() otherCopyOpen,
+  ) : super(
+        config: AppConfig.dev,
+        spawnCommand: () async => spawns.add('harness start'),
+        monotonicClock: clock,
+        flashing: flashing,
+        uninstalling: uninstalling,
+        otherCopyOpen: otherCopyOpen,
+      );
+
+  final Duration Function() clock;
+  final List<String> spawns;
+
+  /// Answered once, before [answer].
+  LocalCliProbe? blip;
+  LocalCliProbe answer = const LocalCliProbe.down('connection refused');
+
+  @override
+  Future<String?> computerId() async => _endpoint.computerId;
+
+  @override
+  Future<LocalCliProbe> probe({String? expectedComputerId}) async {
+    final once = blip;
+    blip = null;
+    return once ?? answer;
+  }
+
+  @override
+  Timer startSupervising({
+    Duration checkInterval = const Duration(seconds: 5),
+    Duration graceStep = const Duration(milliseconds: 500),
+    Duration graceWindow = const Duration(seconds: 5),
+    Duration initialBackoff = const Duration(seconds: 2),
+    Duration maxBackoff = const Duration(seconds: 30),
+    int spawnAfter = 2,
+    bool Function(DateTime now)? spawnAllowedAt,
+    Future<bool> Function()? stillSignedIn,
+    void Function()? onSignedOut,
+    void Function(LocalCliEndpoint endpoint)? onSnapshot,
+    void Function(bool online)? onBackendOnline,
+    Future<void> Function(int pid)? checkOwner,
+  }) => super.startSupervising(
+    spawnAllowedAt: (_) => true,
+    stillSignedIn: stillSignedIn,
+    onSignedOut: onSignedOut,
+    onSnapshot: onSnapshot,
+    onBackendOnline: onBackendOnline,
+    checkOwner: checkOwner,
+  );
+}
+
+class _ReadyTools extends EnvironmentProvisioner {
+  @override
+  Future<EnvironmentReadiness> ensureReady({
+    required void Function(EnvironmentReadiness value) onProgress,
+    EnvironmentReadiness? resumeFrom,
+    bool install = true,
+    EnvironmentSetupMode? mode,
+  }) async {
+    final ready = EnvironmentReadiness(
+      steps: {
+        for (final step in EnvironmentStep.values)
+          step: EnvironmentStepStatus.ready,
+      },
+      phase: EnvironmentSetupPhase.ready,
+    );
+    onProgress(ready);
+    return ready;
+  }
+}
+
+class _OneMachineApi extends ApiClient {
+  _OneMachineApi() : super(config: AppConfig.dev, session: AuthSession());
+
+  int lists = 0, profiles = 0;
+  bool fails = false;
+
+  @override
+  Future<List<Machine>> machines() async {
+    lists++;
+    if (fails) throw StateError('no list');
+    return [
+      Machine(
+        machineId: 'm-local',
+        computerId: _endpoint.computerId,
+        authMode: MachineAuthMode.remote,
+        status: 'online',
+      ),
+    ];
+  }
+
+  @override
+  Future<Map<String, dynamic>?> me() async {
+    profiles++;
+    return null;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> desk() async => null;
+  @override
+  Future<Map<String, dynamic>?> daemonDevices() async => null;
+}
+
+/// `harness auth status` as the test sets it: null fails, as with no answer from the CLI.
+class _ScriptedCli extends CliLogin {
+  List<bool?> answers = [true];
+  String? machineId;
+
+  @override
+  Future<CliAuthStatus> checkStatus() async {
+    final loggedIn = answers.length > 1 ? answers.removeAt(0) : answers.single;
+    if (loggedIn == null) throw CliNotAvailableException('no answer');
+    return CliAuthStatus(loggedIn: loggedIn, machineId: machineId);
+  }
+}
+
+/// `harness auth status` that answers only once the test lets it, while [held] is set.
+class _HeldCli extends _ScriptedCli {
+  Completer<void>? held;
+
+  @override
+  Future<CliAuthStatus> checkStatus() async {
+    await held?.future;
+    return super.checkStatus();
+  }
+}
+
+/// Saved tabs that take as long to read as the test says.
+class _SlowTabs implements LocalKeyValueStore {
+  final answered = Completer<void>();
+
+  @override
+  Future<String?> read(String key) async {
+    await answered.future;
+    return null;
+  }
+
+  @override
+  Future<void> write(String key, String value) async {}
+  @override
+  Future<void> delete(String key) async {}
+}
+
+class _Storage implements LocalKeyValueStore {
+  final values = <String, String>{};
+
+  @override
+  Future<String?> read(String key) async => values[key];
+  @override
+  Future<void> write(String key, String value) async => values[key] = value;
+  @override
+  Future<void> delete(String key) async => values.remove(key);
+}
+
+/// This computer's socket, serving one agent and the terminal it runs in.
+class _AgentConnection extends _QuietConnection {
+  final opened = <Object?>[];
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async => type == 'terminal_capabilities'
+      ? {
+          'protocolVersion': TerminalSession.protocolVersion,
+          'backend': 'tmux',
+          'available': true,
+        }
+      : const {
+          'agents': [
+            {
+              'id': 'agent-1',
+              'name': 'Agent one',
+              'terminal': {'available': true},
+            },
+          ],
+        };
+
+  @override
+  Future<bool> sendTerminalFrame(
+    String type,
+    Map<String, dynamic> payload,
+  ) async {
+    if (type == 'terminal_open') opened.add(payload['agentId']);
+    return true;
+  }
+}
+
+/// The app log's `daemon` lines about a late start.
+class _LateStarts implements AppLog {
+  final lines = <String>[];
+
+  @override
+  void record(
+    AppLogLevel level,
+    String category,
+    String message, {
+    Object? error,
+    StackTrace? stackTrace,
+  }) {
+    if (category == 'daemon' && message.contains('late start')) {
+      lines.add(message);
+    }
+  }
+}
+
+class _NoContext extends Fake implements BuildContext {}
+
+/// The real window: only the daemon, the CLI, the backend and the sockets are fakes.
+AppNotifier _window(
+  _LateDaemon discovery, {
+  _ScriptedCli? cli,
+  LocalKeyValueStore? tabs,
+  _OneMachineApi? api,
+  WsConn? connection,
+}) =>
+    AppNotifier(
+        config: AppConfig.dev,
+        authSession: AuthSession(),
+        localCliDiscovery: discovery,
+        cliLogin: cli ?? _ScriptedCli(),
+        environmentProvisioner: _ReadyTools(),
+        paneLayoutStore: tabs == null ? null : PaneLayoutStore(storage: tabs),
+        connectionForTest: (_) => connection ?? _QuietConnection(),
+      )
+      ..api = (api ?? _OneMachineApi())
+      ..redialClock = discovery.clock;
+
+void _lateDaemonTest(String name, void Function(FakeAsync async) body) =>
+    test(name, () => fakeAsync(body));
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test('local folder snapshots refresh projects without leaking to peers or changing membership', () async {
     final discovery = _ScriptedDiscovery([LocalCliProbe.ready(_endpoint)]);
     final notifier = _Notifier(discovery);
@@ -249,15 +530,9 @@ void main() {
 
     await expectLater(
       notifier.ensureCliDaemonReady(),
-      throwsA(
-        isA<StateError>().having(
-          (e) => e.message,
-          'message',
-          allOf(
-            contains('Harness is running (v9.9.9)'),
-            contains('still scanning for agents'),
-          ),
-        ),
+      _failsWith(
+        'Harness is running (v9.9.9) but is not ready yet — still scanning for agents. '
+        'It usually finishes on its own; retry in a moment.',
       ),
     );
     // Not "did not start" — that sends people to run `harness start` against a daemon that is up.
@@ -301,25 +576,469 @@ void main() {
     },
   );
 
-  test('a daemon nobody answers for is still "did not start"', () async {
-    final discovery = _ScriptedDiscovery([
-      const LocalCliProbe.down('connection refused'),
-    ]);
-    final notifier = _Notifier(discovery);
-    addTearDown(notifier.dispose);
+  test(
+    'a daemon nobody answers for has not started, and is supervised',
+    () async {
+      final discovery = _ScriptedDiscovery([
+        const LocalCliProbe.down('connection refused'),
+      ]);
+      final notifier = _Notifier(discovery);
+      addTearDown(notifier.dispose);
 
-    await expectLater(
-      notifier.ensureCliDaemonReady(),
-      throwsA(
-        isA<StateError>().having(
-          (e) => e.message,
-          'message',
-          contains('did not start'),
-        ),
-      ),
+      await expectLater(
+        notifier.ensureCliDaemonReady(),
+        _failsWith(_notStarted),
+      );
+      expect(discovery.superviseCalls, 1);
+    },
+  );
+
+  _lateDaemonTest(
+    'a daemon up only after the window gave up on it: the line goes and the machines load',
+    (async) {
+      final daemon = _LateDaemon(() => async.elapsed);
+      final api = _OneMachineApi();
+      final app = _window(daemon, api: api);
+      app.bootstrap();
+      async.elapse(const Duration(seconds: 16));
+      expect(app.status, AppStatus.authenticated);
+      expect(app.lastError, _notStarted);
+      expect(app.lastErrorRetryable, isTrue);
+      expect(app.machines, isEmpty);
+
+      daemon.answer = LocalCliProbe.ready(_endpoint);
+      async.elapse(const Duration(seconds: 10));
+      expect(app.lastError, isNull);
+      expect(app.machines.map((m) => m.machineId), ['m-local']);
+
+      // Once: a daemon that goes on answering is no reason to read again.
+      expect(api.lists, 1);
+      async.elapse(const Duration(minutes: 1));
+      expect(api.lists, 1);
+      app.dispose();
+    },
+  );
+
+  _lateDaemonTest(
+    'the sign-in check giving no answer does not stop a late daemon from being found',
+    (async) {
+      final daemon = _LateDaemon(() => async.elapsed);
+      final app = _window(daemon, cli: _ScriptedCli()..answers = [true, null]);
+      app.bootstrap();
+      async.elapse(const Duration(seconds: 16));
+      expect(app.lastError, _notStarted);
+
+      daemon.answer = LocalCliProbe.ready(_endpoint);
+      async.elapse(const Duration(seconds: 10));
+      expect(app.lastError, isNull);
+      expect(app.machines, hasLength(1));
+      app.dispose();
+    },
+  );
+
+  for (final (state, first, wait) in [
+    ('down', const LocalCliProbe.down('connection refused'), 16),
+    ('not ready', const LocalCliProbe.notReady('still scanning'), 46),
+  ]) {
+    _lateDaemonTest(
+      'a daemon found $state, then ready while the saved tabs are still read: no line',
+      (async) {
+        final daemon = _LateDaemon(() => async.elapsed)..answer = first;
+        final tabs = _SlowTabs();
+        final app = _window(daemon, tabs: tabs);
+        final lines = <String>{};
+        app.addListener(() => lines.addAll([?app.lastError]));
+        app.bootstrap();
+        async.elapse(Duration(seconds: wait));
+        daemon.answer = LocalCliProbe.ready(_endpoint);
+        async.elapse(const Duration(seconds: 10));
+        expect(app.status, AppStatus.bootstrapping);
+
+        tabs.answered.complete();
+        async.elapse(const Duration(seconds: 1));
+        expect(app.status, AppStatus.authenticated);
+        expect(app.machines, hasLength(1));
+        async.elapse(const Duration(seconds: 20));
+        expect(lines, isEmpty);
+        app.dispose();
+      },
     );
-    expect(discovery.superviseCalls, 0);
+  }
+
+  _lateDaemonTest(
+    'a retry that looked just before the daemon came up does not keep the line',
+    (async) {
+      final daemon = _LateDaemon(() => async.elapsed);
+      final cli = _HeldCli();
+      final app = _window(daemon, cli: cli);
+      app.bootstrap();
+      async.elapse(const Duration(seconds: 16));
+      expect(app.lastError, _notStarted);
+
+      // The person's retry has found nobody and waits on the sign-in check when the daemon answers.
+      cli.held = Completer<void>();
+      app.retryMachines();
+      async.elapse(const Duration(seconds: 16));
+      daemon.answer = LocalCliProbe.ready(_endpoint);
+      async.elapse(const Duration(seconds: 10));
+      cli.held!.complete();
+      async.elapse(const Duration(seconds: 10));
+      expect(app.lastError, isNull);
+      expect(app.machines, hasLength(1));
+      app.dispose();
+    },
+  );
+
+  _lateDaemonTest(
+    'a window that becomes a guest with the daemon down loads once it is up',
+    (async) {
+      final daemon = _LateDaemon(() => async.elapsed)
+        ..answer = LocalCliProbe.ready(_endpoint);
+      final app = _window(daemon);
+      app.bootstrap();
+      async.elapse(const Duration(seconds: 1));
+      expect(app.machines, hasLength(1));
+
+      daemon.answer = const LocalCliProbe.down('connection refused');
+      app.handleAuthFailureForTest('Signed out.');
+      async.elapse(const Duration(seconds: 16));
+      expect(app.isGuest, isTrue);
+      expect(app.lastError, _notStarted);
+
+      daemon.answer = LocalCliProbe.ready(_endpoint);
+      async.elapse(const Duration(seconds: 10));
+      expect(app.lastError, isNull);
+      expect(app.machines, hasLength(1));
+      app.dispose();
+    },
+  );
+
+  _lateDaemonTest(
+    'a launch that finds the daemon down and the account gone opens as a guest, and loads once it is up',
+    (async) {
+      final daemon = _LateDaemon(() => async.elapsed);
+      final app = _window(daemon, cli: _ScriptedCli()..answers = [true, false]);
+      app.bootstrap();
+      async.elapse(const Duration(seconds: 32));
+      expect(app.isGuest, isTrue);
+      expect(app.status, AppStatus.authenticated);
+      expect(app.lastError, _notStarted);
+
+      daemon.answer = LocalCliProbe.ready(_endpoint);
+      async.elapse(const Duration(seconds: 10));
+      expect(app.lastError, isNull);
+      expect(app.machines, hasLength(1));
+      app.dispose();
+    },
+  );
+
+  _lateDaemonTest('another error stays when a late daemon comes up', (async) {
+    final daemon = _LateDaemon(() => async.elapsed);
+    final app = _window(daemon);
+    app.bootstrap();
+    async.elapse(const Duration(seconds: 16));
+    app.manageMachines(_NoContext());
+    const other = 'Connect a machine before opening Machine Monitor.';
+    expect(app.lastError, other);
+
+    daemon.answer = LocalCliProbe.ready(_endpoint);
+    async.elapse(const Duration(seconds: 10));
+    expect(app.machines, hasLength(1));
+    expect(app.lastError, other);
+    app.dispose();
   });
+
+  for (final guest in [false, true]) {
+    final who = guest ? 'a guest' : 'signed in';
+    _lateDaemonTest(
+      '$who: another error stays when the late daemon is gone again, or its machine list fails',
+      (async) {
+        final daemon = _LateDaemon(() => async.elapsed);
+        final api = _OneMachineApi()..fails = true;
+        final app = _window(daemon, api: api);
+        app.bootstrap();
+        async.elapse(const Duration(seconds: 16));
+        if (guest) {
+          app.handleAuthFailureForTest('Signed out.');
+          async.elapse(const Duration(seconds: 16));
+        }
+        expect(app.isGuest, guest);
+        expect(app.lastError, _notStarted);
+        app.manageMachines(_NoContext());
+        const other = 'Connect a machine before opening Machine Monitor.';
+        expect(app.lastError, other);
+
+        // Ready for the supervisor's look, gone for the recovery's own.
+        final spawned = daemon.spawns.length;
+        daemon.blip = LocalCliProbe.ready(_endpoint);
+        async.elapse(const Duration(seconds: 25));
+        expect(daemon.spawns.length, greaterThan(spawned));
+        expect(api.lists, 0);
+        expect(app.lastError, other);
+
+        daemon.answer = LocalCliProbe.ready(_endpoint);
+        async.elapse(const Duration(seconds: 25));
+        expect(api.lists, greaterThan(0));
+        expect(app.lastError, other);
+        app.dispose();
+      },
+    );
+
+    _lateDaemonTest(
+      '$who: a machine list that fails once the late daemon is up takes the place of its line',
+      (async) {
+        final daemon = _LateDaemon(() => async.elapsed);
+        final app = _window(daemon, api: _OneMachineApi()..fails = true);
+        app.bootstrap();
+        async.elapse(const Duration(seconds: 16));
+        if (guest) {
+          app.handleAuthFailureForTest('Signed out.');
+          async.elapse(const Duration(seconds: 16));
+        }
+        daemon.answer = LocalCliProbe.ready(_endpoint);
+        async.elapse(const Duration(seconds: 25));
+        expect(app.lastError, startsWith('Could not load machines'));
+        app.dispose();
+      },
+    );
+  }
+
+  for (final (proven, offlineFirst) in [
+    (true, false),
+    (false, false),
+    (true, true),
+  ]) {
+    _lateDaemonTest(
+      'a late daemon${offlineFirst ? ' whose backend comes back' : ''} asks nothing of the account before the kept sign-in is ${proven ? 'proven' : 'found signed out'}, then loads',
+      (async) {
+        final daemon = _LateDaemon(() => async.elapsed);
+        final cli = _HeldCli()
+          ..answers = [true, proven]
+          ..machineId = 'm-local';
+        final api = _OneMachineApi();
+        final storage = _Storage();
+        ProfileCache(storage).write(
+          'm-local',
+          const CurrentUserProfile(id: 'ada', email: 'ada@example.invalid'),
+        );
+        final app = _window(daemon, cli: cli, tabs: storage, api: api)
+          ..cliSessionOnDisk = () => true;
+        // Only the launch's own check is held; the gate's is answered.
+        final check = cli.held = Completer<void>();
+        app.bootstrap();
+        async.elapse(const Duration(seconds: 1));
+        cli.held = null;
+        async.elapse(const Duration(seconds: 15));
+        expect(app.status, AppStatus.authenticated);
+        expect(app.lastError, _notStarted);
+
+        if (offlineFirst) {
+          daemon.answer = LocalCliProbe.ready(_offlineEndpoint);
+          async.elapse(const Duration(seconds: 10));
+          expect(app.backendOnline, isFalse);
+        }
+        daemon.answer = LocalCliProbe.ready(_endpoint);
+        async.elapse(const Duration(seconds: 20));
+        expect(app.backendOnline, isTrue);
+        expect(
+          (lists: api.lists, profiles: api.profiles),
+          (lists: 0, profiles: 0),
+        );
+
+        check.complete();
+        async.elapse(const Duration(seconds: 10));
+        expect(app.isGuest, !proven);
+        expect(app.lastError, proven ? isNull : isNot(_notStarted));
+        expect(app.machines, hasLength(1));
+        app.dispose();
+      },
+    );
+  }
+
+  const savedTab =
+      '{"version":1,"activeId":"tab-1","swarms":[{"id":"tab-1","name":"Work",'
+      '"panes":[{"machineId":"m-local","agentId":"agent-1"}]}]}';
+
+  _lateDaemonTest(
+    'a saved tab attaches to its agent once a late daemon is up',
+    (async) {
+      final daemon = _LateDaemon(() => async.elapsed);
+      final connection = _AgentConnection();
+      final app = _window(
+        daemon,
+        tabs: _Storage()..values['swarm_layout_v1'] = savedTab,
+        connection: connection,
+      );
+      app.bootstrap();
+      async.elapse(const Duration(seconds: 16));
+      expect(app.lastError, _notStarted);
+      expect(app.allPanes.single.agentId, 'agent-1');
+      expect(app.allPanes.single.session, isNull);
+
+      daemon.answer = LocalCliProbe.ready(_endpoint);
+      async.elapse(const Duration(seconds: 10));
+      expect(app.machineStates['m-local']!.agents.map((a) => a.id), [
+        'agent-1',
+      ]);
+      expect(app.allPanes.single.session, isNotNull);
+      expect(connection.opened, ['agent-1']);
+      app.dispose();
+    },
+  );
+
+  testWidgets(
+    'the window shows the line, and drops it with no tap once a late daemon is up',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 800);
+      addTearDown(tester.view.reset);
+      final start = tester.binding.clock.now();
+      final daemon = _LateDaemon(
+        () => tester.binding.clock.now().difference(start),
+      );
+      final app = _window(daemon);
+      final projects = SwarmProjectStore();
+      app.bootstrap();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SwarmScreen(
+            notifier: app,
+            nativeTabs: false,
+            projectStore: projects,
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 16));
+      await tester.pump();
+      expect(find.text(_notStarted), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+
+      daemon.answer = LocalCliProbe.ready(_endpoint);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pump();
+      expect(find.text(_notStarted), findsNothing);
+      expect(find.text('Retry'), findsNothing);
+      expect(app.machines, hasLength(1));
+
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+      projects.dispose();
+      await tester.pump(const Duration(seconds: 20));
+    },
+  );
+
+  /// Boots a window and returns its late-start lines; [act] is given the clock at 16 s, when a gate
+  /// that found nobody has failed.
+  List<String> lateStarts(
+    FakeAsync async,
+    _LateDaemon daemon,
+    void Function(AppNotifier app) act, {
+    _SlowTabs? tabs,
+  }) {
+    final before = appLog;
+    final log = _LateStarts();
+    appLog = log;
+    try {
+      final app = _window(daemon, tabs: tabs);
+      app.bootstrap();
+      async.elapse(const Duration(seconds: 16));
+      act(app);
+      async.elapse(const Duration(minutes: 1));
+      app.dispose();
+    } finally {
+      appLog = before;
+    }
+    return log.lines;
+  }
+
+  String answeredAfter(String seconds) =>
+      'answered ${seconds}s after the first look (late start)';
+
+  _lateDaemonTest('a late start is logged once, with how long it took', (
+    async,
+  ) {
+    final daemon = _LateDaemon(() => async.elapsed);
+    final lines = lateStarts(
+      async,
+      daemon,
+      (_) => daemon.answer = LocalCliProbe.ready(_endpoint),
+    );
+    // The gate gave up at 15 s and the supervisor looks every 5.
+    expect(lines, [answeredAfter('20.0')]);
+  });
+
+  _lateDaemonTest('a late start the boot’s second look finds is logged once', (
+    async,
+  ) {
+    final daemon = _LateDaemon(() => async.elapsed);
+    final tabs = _SlowTabs();
+    final lines = lateStarts(async, daemon, (_) {
+      daemon.answer = LocalCliProbe.ready(_endpoint);
+      async.elapse(const Duration(milliseconds: 7400));
+      tabs.answered.complete();
+    }, tabs: tabs);
+    expect(lines, [answeredAfter('23.4')]);
+  });
+
+  _lateDaemonTest('a late start the person’s retry finds is logged once', (
+    async,
+  ) {
+    final daemon = _LateDaemon(() => async.elapsed);
+    final lines = lateStarts(async, daemon, (app) {
+      daemon.answer = LocalCliProbe.ready(_endpoint);
+      app.retryMachines();
+    });
+    expect(lines, [answeredAfter('16.0')]);
+  });
+
+  _lateDaemonTest('a sign-out starts the late-start time again', (async) {
+    final daemon = _LateDaemon(() => async.elapsed);
+    final lines = lateStarts(async, daemon, (app) {
+      app.handleAuthFailureForTest('Signed out.');
+      async.elapse(const Duration(seconds: 16));
+      daemon.answer = LocalCliProbe.ready(_endpoint);
+    });
+    expect(lines, [answeredAfter('20.0')]);
+  });
+
+  _lateDaemonTest('a normal start logs no late start', (async) {
+    final daemon = _LateDaemon(() => async.elapsed)
+      ..answer = LocalCliProbe.ready(_endpoint);
+    expect(lateStarts(async, daemon, (_) {}), isEmpty);
+  });
+
+  for (final hold in ['a flash', 'an uninstall', 'another copy of the app']) {
+    _lateDaemonTest(
+      '$hold holding the daemon down: found down, never started',
+      (async) {
+        var held = true;
+        final daemon = _LateDaemon(
+          () => async.elapsed,
+          flashing: () => held && hold == 'a flash',
+          uninstalling: () => held && hold == 'an uninstall',
+          otherCopyOpen: () => held && hold == 'another copy of the app',
+        );
+        final app = _window(daemon)..status = AppStatus.authenticated;
+        app.retryMachines();
+        async.elapse(const Duration(minutes: 2));
+        expect(app.lastError, _heldDown);
+        expect(daemon.spawns, isEmpty);
+
+        held = false;
+        async.elapse(const Duration(seconds: 11));
+        expect(daemon.spawns, hasLength(1));
+
+        // The next look says what is true by then.
+        app.retryMachines();
+        async.elapse(const Duration(seconds: 16));
+        expect(app.lastError, _notStarted);
+        daemon.answer = LocalCliProbe.ready(_endpoint);
+        async.elapse(const Duration(seconds: 10));
+        expect(app.lastError, isNull);
+        app.dispose();
+      },
+    );
+  }
 
   // `harness uninstall` holds its marker while it removes the CLI: a `harness auth status` run then starts a CLI out
   // of the files being removed, and on Windows holds them so the removal fails.
@@ -332,19 +1051,10 @@ void main() {
     final notifier = _Notifier(discovery, cli: cli);
     addTearDown(notifier.dispose);
 
-    await expectLater(
-      notifier.ensureCliDaemonReady(),
-      throwsA(
-        isA<StateError>().having(
-          (e) => e.message,
-          'message',
-          'The local Harness daemon did not start. Try running `harness start` yourself, then reopen the app.',
-        ),
-      ),
-    );
+    await expectLater(notifier.ensureCliDaemonReady(), _failsWith(_heldDown));
     expect(cli.checks, 0);
     held = false;
-    await expectLater(notifier.ensureCliDaemonReady(), throwsStateError);
+    await expectLater(notifier.ensureCliDaemonReady(), _failsWith(_notStarted));
     expect(cli.checks, 1);
   });
 
@@ -357,7 +1067,7 @@ void main() {
     final notifier = _Notifier(discovery, cli: cli);
     addTearDown(notifier.dispose);
 
-    await expectLater(notifier.ensureCliDaemonReady(), throwsStateError);
+    await expectLater(notifier.ensureCliDaemonReady(), _failsWith(_heldDown));
     expect(cli.checks, 1);
   });
 
@@ -412,11 +1122,11 @@ void main() {
     expect(notifier.lastError, contains('still scanning for agents'));
     expect(notifier.lastErrorRetryable, isTrue);
     expect(notifier.refreshes, 0);
-    expect(discovery.onReady, isNotNull);
+    expect(discovery.onSnapshot, isNotNull);
 
     // …and the daemon finishes its handshake. The callback fires the retry
     // without awaiting it; `retryMachines` hands back that same in-flight run.
-    discovery.onReady!(_endpoint);
+    discovery.onSnapshot!(_endpoint);
     await notifier.retryMachines();
 
     expect(notifier.lastError, isNull);

@@ -14,6 +14,9 @@ import 'package:harness_mobile/terminal/terminal_theme_store.dart';
 /// edges, no cards, no shadows, no icons as decoration, reverse video for what is selected. The
 /// agent's terminal is the product; around it, the phone draws what tmux and fzf would.
 ///
+/// The engine's mark at the left of an agent's row in a list is no decoration: it tells which
+/// engine the agent is, which nothing else on the row says (`FindRow.mark`).
+///
 /// Colours come from the terminal's resolved theme ([terminalThemeFor]), so the chrome changes with
 /// the terminal when its colours do. On a terminal's page ([TerminalLook]) that theme is resolved on
 /// the terminal's palette, which stays dark in a light app; everywhere else on the app's.

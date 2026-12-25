@@ -29,8 +29,9 @@ another file. Below, "the main session" is a builder's own session and "the main
 - Builders and testers opened with permissions that never ask: Claude Code `--dangerously-skip-permissions`, Codex
   `--dangerously-bypass-approvals-and-sandbox`. The person answers a dialog, or the leader by `harness keys` within its
   rules (The watcher in leader.md). No harness presses keys in the PM's tab.
-- Builders and testers on the main session's model: Claude Code `--model opus --effort high`; Codex the newest GPT model
-  the account offers, `-c model_reasoning_effort=high`. Only the person changes a running harness's model.
+- Builders and testers on Opus or Sol, effort high: Claude Code `--model opus --effort high`; Codex the newest Sol model
+  (`gpt-6.2-sol` now), `-m gpt-6.2-sol -c model_reasoning_effort=high`. Only the person changes a running harness's
+  model.
 - The superpowers skills in every builder and tester (Claude Code: the superpowers plugin; Codex: Superpowers from
   `/plugins`), and Codex with multi-agent on. No other skill: the roles are sections of [roles.md](joining/roles.md).
 - `gh` signed in to this repository's GitHub on every machine.

@@ -3,12 +3,15 @@ import 'dart:async';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_transcript.dart';
+import 'package:harness_mobile/chat/chat_view.dart';
+import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/sharing/shared_window.dart';
 import 'package:harness_mobile/state/terminal_pane.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
 import 'sharing/fake_shared_dial.dart' as shared;
+import 'sharing/shared_tab_fixture.dart' show SharedTabPhone, frames;
 import 'viewer_app_fixture.dart';
 import 'voice_fakes.dart' show MemoryKeyValueStore;
 
@@ -662,5 +665,41 @@ void main() {
         rig.app.dispose();
       });
     });
+  });
+
+  // One's own chat reads its newest page again for a tool whose end it was not told (#6163). A guest's copy has each
+  // end there is.
+  testWidgets("a guest's chat never reads by itself", (tester) async {
+    chatViewStore.storageForTest = MemoryKeyValueStore();
+    await chatViewStore.setShowsChat('om', 'x', true);
+    addTearDown(() => chatViewStore.setShowsChat('om', 'x', false));
+    final phone = SharedTabPhone();
+    await phone.launch(tester);
+    await phone.openShared(tester, 'Fix login');
+    await phone.ownerAnswers(tester);
+    await tester.pump();
+    final window = phone.windows.single;
+    asked(window, 'observer_chat_read').single.answer.complete({
+      'requestId': 'r1',
+      'events': page,
+      'more': false,
+    });
+    await tester.pump();
+
+    unawaited(
+      window.event('observer_chat_events', {
+        'agentId': 'x',
+        'events': [
+          event('turn_started'),
+          event('tool_start', {'id': 't', 'tool': 'Bash', 'input': 'npm test'}),
+          event('turn_ended'),
+        ],
+      }),
+    );
+    await frames(tester);
+    expect(find.byType(ChatTranscriptView), findsOneWidget);
+    expect(find.text('npm test'), findsOneWidget);
+    expect(asked(window, 'observer_chat_read'), hasLength(1));
+    await phone.shutDown(tester);
   });
 }

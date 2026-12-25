@@ -1333,7 +1333,6 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // connection that opened it (core/browserStreams.ts).
   const browserStreams = createBrowserStreams({
     port: () => ports.agentBrowser, frame: frameParts.read,
-    asker: (connId) => backend.askerFor(connId),
     send: (connId, type, payload) => backend.sendTerminalTo(connId, type, payload),
     sendBinary: (connId, frame) => backend.sendTerminalLocalFrameTo(connId, frame),
   })

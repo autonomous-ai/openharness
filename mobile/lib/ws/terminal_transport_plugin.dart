@@ -55,7 +55,9 @@ abstract interface class TerminalTransportPlugin {
 
   /// A decoded WebSocket frame, AFTER it was dispatched to the app. Awaited on the
   /// inbound FIFO, so anything the plugin dispatches from here lands in order.
-  Future<void> observeWsFrame(Map<String, dynamic> plain);
+  ///
+  /// [sealed]: the frame's pairwise seal number, when it came sealed to this session.
+  Future<void> observeWsFrame(Map<String, dynamic> plain, {int? sealed});
 
   /// A decoded WebSocket binary frame (HTRL), BEFORE it is delivered to the app.
   Future<void> observeWsBinary(Uint8List localFrame);
@@ -89,3 +91,14 @@ typedef TerminalTransportPluginFactory = TerminalTransportPlugin Function(
   TerminalTransportHost host,
   String machineId,
 );
+
+/// A wire frame's pairwise seal number: the machine seals every JSON frame to this session in one
+/// sequence, whichever wire carries it, and the number is authenticated with it. Null for a frame
+/// sealed to the group, or not sealed.
+int? sealNumber(Map<String, dynamic> wireFrame) {
+  final payload = wireFrame['payload'];
+  final env = payload is Map ? payload['__e2e'] : null;
+  return env is Map && env['k'] == 'p' && env['n'] is int
+      ? env['n'] as int
+      : null;
+}

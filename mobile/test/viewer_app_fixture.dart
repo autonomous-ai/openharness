@@ -20,6 +20,7 @@ import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/desk_sync.dart';
 import 'package:harness_mobile/state/kept_screens.dart';
 import 'package:harness_mobile/state/pane_layout_store.dart';
+import 'package:harness_mobile/state/waiting_messages_store.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:harness_mobile/viewer/device_ack.dart';
@@ -549,8 +550,9 @@ class ViewerRig {
 ///
 /// [storage] is what the app keeps across launches — the layout, the last
 /// agent open — held in memory. Given one, the app also keeps its machine
-/// cache (in memory unless [machineCache] says otherwise) and would reach the
-/// OS notification centre, which is silenced here.
+/// cache and the messages that wait (in memory unless [machineCache] and
+/// [waitingMessages] say otherwise) and would reach the OS notification
+/// centre, which is silenced here.
 ///
 /// [sharedWindowDial] stands in for the connections another account's harness rides on
 /// (`sharing/shared_window.dart`); [keptScreenStore] for the screens the app keeps.
@@ -562,6 +564,7 @@ ViewerRig viewerApp({
   ProductMeasurement? productMeasurement,
   SharedWindowDial? sharedWindowDial,
   KeptScreenStore? keptScreenStore,
+  WaitingMessagesStore? waitingMessages,
   SystemNotices? systemNotices,
 }) {
   final session = AuthSession(storage: MemoryKeyValueStore());
@@ -583,6 +586,9 @@ ViewerRig viewerApp({
         machineCache ??
         (storage == null ? null : MachineCache(store: MemorySnapshotStore())),
     keptScreenStore: keptScreenStore,
+    waitingMessages:
+        waitingMessages ??
+        (storage == null ? null : WaitingMessagesStore(MemorySnapshotStore())),
     turnActivityTimeout: turnActivityTimeout,
     productMeasurement: productMeasurement,
     sharedWindowDialForTest: sharedWindowDial,
