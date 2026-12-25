@@ -91,3 +91,14 @@ typedef TerminalTransportPluginFactory = TerminalTransportPlugin Function(
   TerminalTransportHost host,
   String machineId,
 );
+
+/// A wire frame's pairwise seal number: the machine seals every JSON frame to this session in one
+/// sequence, whichever wire carries it, and the number is authenticated with it. Null for a frame
+/// sealed to the group, or not sealed.
+int? sealNumber(Map<String, dynamic> wireFrame) {
+  final payload = wireFrame['payload'];
+  final env = payload is Map ? payload['__e2e'] : null;
+  return env is Map && env['k'] == 'p' && env['n'] is int
+      ? env['n'] as int
+      : null;
+}
