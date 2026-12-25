@@ -27,9 +27,19 @@ enum ClipboardReader {
     }
   }
 
-  /// A stuck owner holds one thread for each read of it, so no more than this many wait at once.
-  private static let maxReadsOut = 4
-  private(set) static var readsOut = 0
+  /// A copy that is being read. Its reads go one after another on a thread of their own: Apple calls the Pasteboard
+  /// Manager not thread safe, and a stuck owner then holds one thread, however often it is pasted from.
+  private final class Copy {
+    let board: NSPasteboard.Name
+    let changeCount: Int
+    let queue = DispatchQueue(label: "harness.clipboard.read", qos: .userInitiated)
+    var reads = 0
+    init(_ board: NSPasteboard.Name, _ changeCount: Int) { (self.board, self.changeCount) = (board, changeCount) }
+  }
+
+  private static var copies: [Copy] = []
+  /// No more than this many reads wait for one copy, and no more than this many copies are waited for.
+  private static let most = 4
 
   /// Whether [pasteboard] says it holds text. It asks for the type and never for the text, which could wait.
   static func hasText(_ pasteboard: NSPasteboard) -> Bool {
@@ -37,7 +47,8 @@ enum ClipboardReader {
   }
 
   /// Runs [body] with what [pasteboard] holds on a background thread, and calls [done] once, on main: with its value,
-  /// or timed out after [limit] seconds, or at once when too many reads wait already.
+  /// or timed out after [limit] seconds, or at once when too many reads wait already. Runs [body] again when something
+  /// else was copied meanwhile: it may have seen a part of each.
   ///
   /// A read given up on goes on: once the owner has answered, the pasteboard keeps the answer for the next read.
   static func read<Value>(
@@ -46,26 +57,42 @@ enum ClipboardReader {
     body: @escaping ([Item]) -> Value,
     done: @escaping (Answer<Value>) -> Void
   ) {
-    guard readsOut < maxReadsOut else {
-      DispatchQueue.main.async { done(.timedOut) }
-      return
-    }
-    readsOut += 1
     var answered = false
     let answer = { (answer: Answer<Value>) in
       if answered { return }
       answered = true
       done(answer)
     }
-    let name = pasteboard.name
-    DispatchQueue.main.asyncAfter(deadline: .now() + limit) { answer(.timedOut) }
-    DispatchQueue.global(qos: .userInitiated).async {
-      let value = autoreleasepool { body(items(name)) }
-      DispatchQueue.main.async {
-        readsOut -= 1
-        answer(.value(value))
+    func start() {
+      guard let copy = take(pasteboard) else {
+        DispatchQueue.main.async { answer(.timedOut) }
+        return
+      }
+      copy.queue.async {
+        let value = autoreleasepool { body(items(copy.board)) }
+        DispatchQueue.main.async {
+          copy.reads -= 1
+          if copy.reads == 0 { copies.removeAll { $0 === copy } }
+          if !answered, pasteboard.changeCount != copy.changeCount { return start() }
+          answer(.value(value))
+        }
       }
     }
+    start()
+    DispatchQueue.main.asyncAfter(deadline: .now() + limit) { answer(.timedOut) }
+  }
+
+  /// The copy [pasteboard] holds, with one more read of it, or nil when too many wait already.
+  private static func take(_ pasteboard: NSPasteboard) -> Copy? {
+    let (board, changeCount) = (pasteboard.name, pasteboard.changeCount)
+    var copy = copies.first { $0.board == board && $0.changeCount == changeCount }
+    if copy == nil, copies.count < most {
+      copy = Copy(board, changeCount)
+      copies.append(copy!)
+    }
+    guard let copy, copy.reads < most else { return nil }
+    copy.reads += 1
+    return copy
   }
 
   /// The text of [items] as NSPasteboard's `string(forType: .string)` gives it: one line for each item that has text.

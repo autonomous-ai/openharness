@@ -204,7 +204,10 @@ private func text(_ answer: ClipboardReader.Answer<String?>) -> String? {
     ("text not in UTF-8", [item(utf8, Data([0x61, 0xff]))], nil, []),
     ("UTF-16", [item("public.utf16-plain-text", "x\u{e9}".data(using: .utf16)!)], "x\u{e9}", []),
     ("rich text", [item("public.rtf", Data(#"{\rtf1 hi}"#.utf8))], "hi", []),
-    ("rich text beside text", [item("public.rtf", Data(#"{\rtf1 hi}"#.utf8)), item(utf8, Data("two".utf8))], "hi\ntwo", []),
+    (
+      "rich text beside text", [item("public.rtf", Data(#"{\rtf1 hi}"#.utf8)), item(utf8, Data("two".utf8))],
+      "hi\ntwo", []
+    ),
     ("web page source", [item("public.html", Data("<b>hi</b>".utf8))], nil, []),
     ("every line end", ["a\r\nb\rc\nd\n" as NSString], "a\r\nb\rc\nd\n", []),
     ("a password", [password], "secret", []),
@@ -305,7 +308,8 @@ private func text(_ answer: ClipboardReader.Answer<String?>) -> String? {
             pasteboard.writeObjects(["new" as NSString, "copy" as NSString])
           }
         }
-        return ([first] + items.dropFirst().map { $0.data(.string) }).map { $0.map { String(decoding: $0, as: UTF8.self) } }
+        let texts = [first] + items.dropFirst().map { $0.data(.string) }
+        return texts.map { $0.map { String(decoding: $0, as: UTF8.self) } }
       },
       done: { given.resume(returning: $0) })
   }
