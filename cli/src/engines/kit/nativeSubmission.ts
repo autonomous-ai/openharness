@@ -112,14 +112,27 @@ function readWords(engine: AgentEngine, shown: string, prompt: string): Submissi
   return typed.includes(shown) ? 'maybe' : 'other'
 }
 
-/** Whether [held], every space out, has the marks of [prompt] somewhere and its words, or Codex's label for them, right behind. */
-function holdsPictures(engine: AgentEngine, held: string, prompt: string): boolean {
+/** Where in [held], every space out, the marks of [prompt] with its words, or Codex's label for them, right behind end. */
+function picturesEnd(engine: AgentEngine, held: string, prompt: string): number[] {
   const { marks, words } = ofPictures(engine, held, prompt)
-  if (!marks.length) return false
+  if (!marks.length) return []
   const run = marks.map((mark) => mark === ANY_PICTURE ? '\\[Image#\\d+\\]' : `\\[Image#${/\d+/.exec(mark)![0]}\\]`).join('')
   const behind = [bare(words), ...(engine === 'codex' ? [codexLabel(words)] : [])]
-  return Array.from(held.matchAll(new RegExp(`(?=(${run}))`, 'g')))
-    .some((match) => behind.some((text) => held.startsWith(text, match.index + match[1]!.length)))
+  return Array.from(held.matchAll(new RegExp(`(?=(${run}))`, 'g')), (match) => match.index + match[1]!.length)
+    .flatMap((at) => behind.filter((text) => held.startsWith(text, at)).map((text) => at + text.length))
+}
+
+/**
+ * Whether [held], every space out, has [prompt] in it, whatever stands before it. `followed`: one that begins with pictures has
+ * another behind it, not of its own words, which its Enter would send too (#6162).
+ */
+function holdsPrompt(engine: AgentEngine, held: string, prompt: string): 'held' | 'followed' | null {
+  const typed = bare(prompt)
+  const whole = typed ? [typed, ...(engine === 'codex' ? [codexLabel(prompt)] : [])].filter((text) => held.includes(text)) : []
+  if (!splitPictures(prompt).marks.length) return whole.length ? 'held' : null
+  const ends = [...whole.map((text) => held.lastIndexOf(text) + text.length), ...picturesEnd(engine, held, prompt)]
+  if (!ends.length) return null
+  return held.slice(Math.max(...ends)).search(MARK) < 0 ? 'held' : 'followed'
 }
 
 /**
@@ -135,19 +148,18 @@ interface Box { rows: string[]; under: string[]; cut?: boolean; cursor?: number 
  * last prompt marker down, Codex's footer counted, and it shows the thread's title, which in a new thread is the prompt itself
  * (Codex 0.175+, the Dell's 0.177.4), so an empty box held a message Codex had taken, which got Enters and was told refused
  * (#6110). Rows that are the prompt's end alone may be the rest of it in a box capped above them (Claude Code 2.1.339): no
- * draft, so no Enter on them, nor `clear` on the Device's route, which read none there before. With none found, the pane is
- * read as before.
+ * draft, so no Enter on them, nor `clear` on the Device's route, which read none there before. Nor is a prompt with another
+ * picture behind its own ([holdsPrompt]). With none found, the pane is read as before.
  */
 export function nativeSubmission(engine: AgentEngine, composerRows: (capture: string) => Box | null) {
   return (capture: string, prompt: string): SubmissionReading => {
     const found = composerRows(capture), box = readBox(engine, capture, found, prompt), composer = composerShown(capture)
     if (!found) return { draft: composerHolds(capture, prompt), composer, nativeDraft: nativeDraft(capture, prompt), box, pictures: null }
     const shown = bare(found.rows.join('')), typed = bare(prompt), held = bare([...found.rows, ...found.under].join(''))
-    const holds = !!typed && box !== 'empty'
-      && (held.includes(typed) || (engine === 'codex' && held.includes(codexLabel(prompt))) || holdsPictures(engine, held, prompt))
+    const there = box === 'empty' ? null : holdsPrompt(engine, held, prompt), holds = there === 'held'
     // Of a message with pictures, the end of its words behind the marks in sight; marks alone are its end only where the box is cut.
     const last = ofPictures(engine, shown, prompt).marks.length ? marksFirst(shown, found.cut).behind : shown
-    const end = !holds && box === 'maybe' && (last ? typed.endsWith(last) : !!found.cut)
-    return { draft: holds, composer, nativeDraft: holds ? 'pending' : end ? 'unreadable' : 'clear', box, pictures: boxPictures(engine, box, found) }
+    const end = box === 'maybe' && (last ? typed.endsWith(last) : !!found.cut)
+    return { draft: holds, composer, nativeDraft: holds ? 'pending' : there || end ? 'unreadable' : 'clear', box, pictures: boxPictures(engine, box, found) }
   }
 }

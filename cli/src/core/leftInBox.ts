@@ -135,7 +135,7 @@ export class LeftInBox {
     for (const held of [texts.slice(-1), texts]) {
       const reading = await box.read(held.join('\n'))
       if (reading?.box === 'own') return held
-      none &&= reading?.box === 'empty' || (reading?.box === 'other' && !reading.draft)
+      none &&= reading?.box === 'empty' || (reading?.box === 'other' && reading.nativeDraft === 'clear')
     }
     // The others alone read as a part of them all.
     return none || (await box.read(texts.slice(0, -1).join('\n')))?.box === 'own' ? [] : null

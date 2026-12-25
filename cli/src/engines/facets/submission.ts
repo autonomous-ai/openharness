@@ -81,12 +81,14 @@ export interface BoxPictures {
 /** What a pane shows of a prompt core typed. Facts only: core decides whether Enter is pressed again. */
 export interface SubmissionReading {
   /** The prompt's text is still in the composer: the box's rows hold it, unsent, where the engine's reader finds
-   *  them; else the rows from the last prompt marker down (the whole pane when none is drawn). */
+   *  them; else the rows from the last prompt marker down (the whole pane when none is drawn). Not with another picture
+   *  behind a prompt that begins with pictures: its Enter would send that too. */
   draft: boolean
   /** A row starts with a prompt marker: a composer is on screen. */
   composer: boolean
   /** The Device's stricter reading of the same: only the engine's own prompt rows count, and a pane
-   *  with none drawn is unreadable rather than read whole. */
+   *  with none drawn is unreadable rather than read whole. So is a box that shows what may be the prompt's end alone, and,
+   *  its `box` then `other`, one with the prompt and another picture behind it: no draft, and not gone. */
   nativeDraft: 'pending' | 'clear' | 'unreadable'
   /** What the engine's input box holds, against the prompt: `own`, exactly it; `maybe`, what it would look like folded into
    *  the engine's label or shown in part, which a person's text could too; `empty`; `other`, text that is not the prompt;

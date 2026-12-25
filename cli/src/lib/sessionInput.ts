@@ -2878,6 +2878,15 @@ export class SessionInputController {
           this.failAmbiguousSubmission(sessionId, state)
           return
         }
+        // It is there, another picture behind it: an Enter would send that too, and nothing took it. Looked at again, as that
+        // one may be taken out, then told to wait there (#6162).
+        if ('box' in reading && reading.box === 'other' && reading.nativeDraft === 'unreadable') {
+          if (state.observes < SUBMIT_MAX_OBSERVES) {
+            state.observes++
+            this.armSubmitCheck(sessionId, session, state)
+          } else this.notAccepted(sessionId, session, state, 'another picture behind its own', true)
+          return
+        }
         if (!reading.draft) {
           this.leftComposer(sessionId, session, state, reading.composer)
           return
