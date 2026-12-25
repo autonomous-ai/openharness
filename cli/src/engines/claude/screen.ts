@@ -469,7 +469,7 @@ const FOREGROUND: Ground = { own: '38', off: '39', plain: /^(?:3[0-7]|9[0-7])$/ 
  */
 const OVER_DRAFT = 'Send or clear your message to answer · ctrl+s to stash'
 /** As a narrow pane cuts it, never shorter than this says it. */
-const OVER_DRAFT_CUT = /^(Send or clear your message.*)…$/
+const OVER_DRAFT_CUT = /^(Send or clear.*)…$/
 function overDraft(raw: string[], top: number): boolean {
   const line = (index: number) => stripAnsi(raw[index]!).replace(/\u00a0/g, ' ')
   const footer: number[] = []
