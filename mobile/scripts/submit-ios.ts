@@ -1,0 +1,749 @@
+// Submits an iPhone version to the App Store: `node mobile/scripts/submit-ios.ts --help`.
+//
+// Each step reads the store, writes only what differs and reads it back before the next, so a run
+// can be repeated; the first refusal stops the run and names its step. Design:
+// docs/plans/2026-12-25-ios-submit-script-design.md; how to run it: mobile/RELEASE.md, "Submitting".
+//
+// Plain Node 24 runs this file and strips its types, so it holds only erasable TypeScript, and it has
+// no dependency: fetch, and node:crypto signs the ES256 token.
+import { createHash, createPrivateKey, sign } from 'node:crypto';
+import type { KeyObject } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+
+// The one address the token is ever sent to. No flag or variable changes it: the cases hand run()
+// their stand-in's address instead.
+const STORE = 'https://api.appstoreconnect.apple.com';
+const BUNDLE_ID = 'ai.autonomous.harness.ios';
+const LOCALE = 'en-US';
+// Apple takes tokens of up to 20 minutes; a new one is made a minute before this one runs out.
+const TOKEN_LIFE_S = 15 * 60;
+const REQUEST_TIMEOUT_MS = 120_000;
+const WAIT = { intervalMs: 2_000, limitMs: 300_000 };
+
+const SIZES: Record<string, [number, number]> = { APP_IPHONE_67: [1290, 2796], APP_IPHONE_61: [1179, 2556] };
+const TEXT_FILES = { description: 'description.txt', keywords: 'keywords.txt', promotionalText: 'promotional.txt', whatsNew: 'whats-new.txt' };
+type TextKey = keyof typeof TEXT_FILES;
+
+// A version in one of these is with Apple, or approved and not yet on sale: the run stops, and never
+// cancels or releases it.
+const IN_FLIGHT = new Set([
+  'READY_FOR_REVIEW', 'WAITING_FOR_REVIEW', 'IN_REVIEW', 'WAITING_FOR_EXPORT_COMPLIANCE', 'ACCEPTED',
+  'PENDING_APPLE_RELEASE', 'PENDING_DEVELOPER_RELEASE', 'PROCESSING_FOR_DISTRIBUTION',
+]);
+// The states in which a version can still be filled in: "being prepared".
+const EDITABLE = new Set(['PREPARE_FOR_SUBMISSION', 'DEVELOPER_REJECTED', 'REJECTED', 'METADATA_REJECTED', 'INVALID_BINARY']);
+const ON_SALE = 'READY_FOR_DISTRIBUTION';
+const OPEN_SUBMISSION = ['READY_FOR_REVIEW', 'WAITING_FOR_REVIEW', 'IN_REVIEW', 'UNRESOLVED_ISSUES', 'CANCELING', 'COMPLETING'];
+
+const USAGE = `Submits an iPhone version to the App Store, step by step, each step read back.
+
+node mobile/scripts/submit-ios.ts --version 1.0.16 --build 106 --countries <file> --key <.p8> \\
+  [--texts <folder>] [--pictures <folder>] [--release-when-approved] [--submit] [--dry-run]
+
+  --countries   rows of "<territory> <true|false>", every territory; blank and # lines skipped
+  --key         the API key's .p8, mode 600; ASC_KEY_ID and ASC_ISSUER_ID come from
+                ~/.appstoreconnect/harness-release.env
+  --texts       description.txt keywords.txt promotional.txt whats-new.txt notes.txt; a missing
+                file leaves that text; notes.txt goes whole, as it is
+  --pictures    one folder per display type (APP_IPHONE_67, APP_IPHONE_61), pictures in name
+                order; it takes the place of every set on the version
+  --release-when-approved   AFTER_APPROVAL for this version; MANUAL without it
+  --submit      after the last line, send the version for review; without it the run stops there
+  --dry-run     read only, and say what each step would do
+
+The demo sign-in is only read: set it on the version's App Review Information yourself.`;
+
+export type Options = {
+  baseUrl: string;
+  home: string;
+  log?: (line: string) => void;
+  now?: () => number;
+  wait?: { intervalMs: number; limitMs: number };
+};
+
+type Args = {
+  version: string;
+  build: string;
+  countries: string;
+  key: string;
+  texts?: string;
+  pictures?: string;
+  releaseWhenApproved: boolean;
+  submit: boolean;
+  dryRun: boolean;
+};
+
+// JSON:API resources as the store sends them; only the fields read here are relied on.
+type Resource = { type: string; id: string; attributes?: any; relationships?: any };
+type Picture = { name: string; bytes: Buffer; md5: string; width: number; height: number };
+type Creds = { keyId: string; issuerId: string; key: KeyObject };
+
+type Api = {
+  get(where: string): Promise<{ data: any; included?: Resource[] }>;
+  all(where: string): Promise<{ data: Resource[]; included: Resource[] }>;
+  write(method: string, where: string, body?: unknown): Promise<{ data: any } | null>;
+};
+
+type Ctx = {
+  api: Api;
+  log: (line: string) => void;
+  at: { step: string };
+  dry: boolean;
+  wait: { intervalMs: number; limitMs: number };
+};
+
+// A refusal. Its message is printed as it stands, so it is built only from what may be printed:
+// never the key, its ids, the token, the notes or the demo sign-in.
+class Stop extends Error {}
+// A wrong command line: the usage follows it.
+class Usage extends Error {}
+// A write that got no answer: the store may or may not have applied it.
+class Lost extends Error {}
+
+function stop(why: string): never {
+  throw new Stop(why);
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export async function run(argv: string[], opts: Options): Promise<number> {
+  const log = opts.log ?? ((line: string) => console.log(line));
+  const at = { step: 'start' };
+  try {
+    let args: Args | 'help';
+    try {
+      args = parse(argv);
+    } catch (e) {
+      if (e instanceof Usage || String((e as { code?: string }).code).startsWith('ERR_PARSE_ARGS')) {
+        log(`${(e as Error).message}\n\n${USAGE}`);
+        return 2;
+      }
+      throw e;
+    }
+    if (args === 'help') {
+      log(USAGE);
+      return 0;
+    }
+    at.step = 'key';
+    const creds = credentials(args.key, opts.home);
+    const ctx: Ctx = { api: client(opts.baseUrl, creds, opts.now ?? Date.now), log, at, dry: args.dryRun, wait: opts.wait ?? WAIT };
+    await submitVersion(ctx, args, opts.home, opts.now ?? Date.now);
+    return 0;
+  } catch (e) {
+    if (!(e instanceof Stop)) throw e;
+    log(`stopped at ${at.step}: ${e.message}`);
+    return 1;
+  }
+}
+
+function parse(argv: string[]): Args | 'help' {
+  const { values } = parseArgs({
+    args: argv,
+    strict: true,
+    allowPositionals: false,
+    options: {
+      version: { type: 'string' }, build: { type: 'string' }, countries: { type: 'string' }, key: { type: 'string' },
+      texts: { type: 'string' }, pictures: { type: 'string' }, 'release-when-approved': { type: 'boolean' },
+      submit: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean' },
+    },
+  });
+  if (values.help) return 'help';
+  if (!values.key) throw new Usage("--key is required: the path to the API key's .p8");
+  return {
+    version: values.version as string, build: values.build as string, countries: values.countries as string, key: values.key,
+    texts: values.texts, pictures: values.pictures, releaseWhenApproved: values['release-when-approved'] === true,
+    submit: values.submit === true, dryRun: values['dry-run'] === true,
+  };
+}
+
+// The key as release-ios.sh finds it: the ids from the release .env, the .p8 from the path given.
+// The path is never printed: it usually carries the key's id (AuthKey_<id>.p8).
+function credentials(keyPath: string, home: string): Creds {
+  let mode: number;
+  try {
+    mode = statSync(keyPath).mode;
+  } catch {
+    stop('no key file at the path --key gives');
+  }
+  if (mode & 0o077) stop('the key file is open to group or others: chmod 600 it');
+  const vars = envFile(readFileSync(path.join(home, '.appstoreconnect', 'harness-release.env'), 'utf8'));
+  return { keyId: vars.ASC_KEY_ID, issuerId: vars.ASC_ISSUER_ID, key: createPrivateKey(readFileSync(keyPath)) };
+}
+
+// The .env is a shell file release-ios.sh sources; only its two plain assignments are read here.
+function envFile(text: string): Record<string, string> {
+  const vars: Record<string, string> = {};
+  for (const line of text.split('\n')) {
+    const m = /^\s*(?:export\s+)?(ASC_KEY_ID|ASC_ISSUER_ID)=(["']?)([^"'\s]*)\2\s*$/.exec(line);
+    if (m) vars[m[1]] = m[3];
+  }
+  return vars;
+}
+
+function jwt(c: Creds, iat: number, exp: number): string {
+  const part = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const signed = `${part({ alg: 'ES256', kid: c.keyId, typ: 'JWT' })}.${part({ iss: c.issuerId, iat, exp, aud: 'appstoreconnect-v1' })}`;
+  return `${signed}.${sign('sha256', Buffer.from(signed), { key: c.key, dsaEncoding: 'ieee-p1363' }).toString('base64url')}`;
+}
+
+// Apple's error answers are printed as status, code and title only: a detail can quote what was sent.
+function appleError(status: number, text: string): string {
+  let errors: { code?: unknown; title?: unknown }[] = [];
+  try {
+    errors = JSON.parse(text).errors ?? [];
+  } catch {
+    // Not JSON: the status says enough.
+  }
+  return [`status ${status}`, ...errors.slice(0, 3).map((e) => `code ${String(e.code)}, title ${String(e.title)}`)].join('; ');
+}
+
+function client(baseUrl: string, creds: Creds, now: () => number): Api {
+  let token = '';
+  let exp = 0;
+  const bearer = () => {
+    const t = Math.floor(now() / 1000);
+    if (t >= exp - 60) {
+      exp = t + TOKEN_LIFE_S;
+      token = jwt(creds, t, exp);
+    }
+    return token;
+  };
+  async function call(method: string, where: string, body?: unknown): Promise<any> {
+    const url = where.startsWith('/') ? `${baseUrl}${where}` : where;
+    const name = `${method} ${new URL(url).pathname}`;
+    let res: Response;
+    let text: string;
+    try {
+      res = await fetch(url, {
+        method,
+        headers: { authorization: `Bearer ${bearer()}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      text = await res.text();
+    } catch {
+      throw new Lost(name);
+    }
+    if (!res.ok) stop(`${name}: ${appleError(res.status, text)}`);
+    return text ? JSON.parse(text) : null;
+  }
+  return {
+    get: (where) => call('GET', where),
+    async all(where) {
+      const data: Resource[] = [];
+      const included: Resource[] = [];
+      let next: string | undefined = where;
+      while (next) {
+        const doc = await call('GET', next);
+        data.push(...doc.data);
+        included.push(...(doc.included ?? []));
+        next = doc.links?.next;
+      }
+      return { data, included };
+    },
+    write: (method, where, body) => call(method, where, body),
+  };
+}
+
+// A bounded wait with a name: looks until the store shows what was written, and says what it waited
+// for when it gives up. The store can take a while to show its own writes.
+async function waitFor<V>(ctx: Ctx, what: string, look: () => Promise<V | undefined>): Promise<V> {
+  const { intervalMs, limitMs } = ctx.wait;
+  const looks = Math.max(1, Math.ceil(limitMs / intervalMs));
+  for (let i = 0; i < looks; i++) {
+    if (i) await sleep(intervalMs);
+    const seen = await look();
+    if (seen !== undefined) return seen;
+  }
+  return stop(`waited ${limitMs / 1000} s for ${what}; the store doesn't show it`);
+}
+
+// One write, then the wait until the store shows it. A write with no answer is not a failure: the
+// store may have applied it, so the same look decides, and nothing is sent twice.
+async function change<V>(ctx: Ctx, what: string, write: () => Promise<unknown>, look: () => Promise<V | undefined>): Promise<V> {
+  try {
+    await write();
+  } catch (e) {
+    if (!(e instanceof Lost)) throw e;
+    ctx.log(`  no answer to ${e.message}; looking for ${what} before anything else`);
+  }
+  return waitFor(ctx, what, look);
+}
+
+const yes = (seen: boolean): true | undefined => (seen ? true : undefined);
+
+// -- inputs ---------------------------------------------------------------------------------------
+
+function readCountries(file: string): Map<string, boolean> {
+  const rows = new Map<string, boolean>();
+  for (const raw of readFileSync(file, 'utf8').split('\n')) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const [territory, on] = line.split(/\s+/);
+    rows.set(territory, on === 'true');
+  }
+  return rows;
+}
+
+function visible(dir: string): string[] {
+  return readdirSync(dir).filter((name) => !name.startsWith('.')).sort();
+}
+
+// A text file's last newline is not part of its text.
+function readTexts(dir: string): { texts: Partial<Record<TextKey, string>>; notes?: string } {
+  const texts: Partial<Record<TextKey, string>> = {};
+  for (const [key, file] of Object.entries(TEXT_FILES)) {
+    const p = path.join(dir, file);
+    if (existsSync(p)) texts[key as TextKey] = readFileSync(p, 'utf8').trimEnd();
+  }
+  const notes = path.join(dir, 'notes.txt');
+  return { texts, notes: existsSync(notes) ? readFileSync(notes, 'utf8').trimEnd() : undefined };
+}
+
+function pngSize(b: Buffer): { width: number; height: number } | null {
+  const isPng = b.length >= 24 && b.readUInt32BE(0) === 0x89504e47 && b.toString('latin1', 12, 16) === 'IHDR';
+  return isPng ? { width: b.readUInt32BE(16), height: b.readUInt32BE(20) } : null;
+}
+
+// Every picture is checked here, before the store is asked anything: a wrong size is refused before
+// any upload.
+function readPictures(dir: string): Map<string, Picture[]> {
+  const sets = new Map<string, Picture[]>();
+  for (const type of visible(dir)) {
+    const [width, height] = SIZES[type];
+    sets.set(type, visible(path.join(dir, type)).map((name) => {
+      const bytes = readFileSync(path.join(dir, type, name));
+      const size = pngSize(bytes);
+      if (size?.width !== width || size?.height !== height) stop(`${type}/${name} is ${size?.width} x ${size?.height}; ${type} takes ${width} x ${height}`);
+      return { name, bytes, md5: createHash('md5').update(bytes).digest('hex'), width, height };
+    }));
+  }
+  return sets;
+}
+
+// -- reads ----------------------------------------------------------------------------------------
+
+const stateOf = (v: Resource): string => v.attributes.appVersionState;
+
+async function versionsOf(ctx: Ctx, appId: string): Promise<Resource[]> {
+  return (await ctx.api.all(`/v1/apps/${appId}/appStoreVersions?filter[platform]=IOS&limit=200`)).data;
+}
+
+async function localization(ctx: Ctx, versionId: string | undefined): Promise<Resource | undefined> {
+  if (!versionId) return undefined;
+  const all = (await ctx.api.all(`/v1/appStoreVersions/${versionId}/appStoreVersionLocalizations?limit=200`)).data;
+  return all.find((l) => l.attributes.locale === LOCALE);
+}
+
+async function setsOf(ctx: Ctx, localizationId: string): Promise<Resource[]> {
+  return (await ctx.api.all(`/v1/appStoreVersionLocalizations/${localizationId}/appScreenshotSets?limit=200`)).data;
+}
+
+// A set's pictures, in the order the store shows them.
+async function picturesIn(ctx: Ctx, setId: string): Promise<Resource[]> {
+  return (await ctx.api.all(`/v1/appScreenshotSets/${setId}/appScreenshots?limit=200`)).data;
+}
+
+async function reviewDetail(ctx: Ctx, versionId: string | undefined): Promise<Resource | null> {
+  return versionId ? (await ctx.api.get(`/v1/appStoreVersions/${versionId}/appStoreReviewDetail`)).data : null;
+}
+
+async function openSubmissions(ctx: Ctx, appId: string): Promise<Resource[]> {
+  const states = OPEN_SUBMISSION.join(',');
+  return (await ctx.api.all(`/v1/reviewSubmissions?filter[app]=${appId}&filter[platform]=IOS&filter[state]=${states}&limit=200`)).data;
+}
+
+async function itemsOf(ctx: Ctx, submissionId: string): Promise<Resource[]> {
+  return (await ctx.api.all(`/v1/reviewSubmissions/${submissionId}/items?include=appStoreVersion&limit=200`)).data;
+}
+
+// -- the steps ------------------------------------------------------------------------------------
+
+async function submitVersion(ctx: Ctx, a: Args, home: string, now: () => number): Promise<void> {
+  const { api, log } = ctx;
+  // The inputs first: a bad file is refused before the store is asked anything.
+  ctx.at.step = '1 countries';
+  const countries = readCountries(a.countries);
+  ctx.at.step = '8 texts';
+  const { texts, notes } = a.texts ? readTexts(a.texts) : { texts: {}, notes: undefined };
+  ctx.at.step = '9 pictures';
+  const pictures = a.pictures ? readPictures(a.pictures) : undefined;
+
+  ctx.at.step = 'app';
+  const app: Resource | undefined = (await api.get(`/v1/apps?filter[bundleId]=${BUNDLE_ID}`)).data[0];
+  if (!app) stop(`no app ${BUNDLE_ID}`);
+
+  const territories = await countriesStep(ctx, app.id, countries);
+  const buildId = await buildStep(ctx, app.id, a.version, a.build);
+  const { record, live, submission } = await inFlightStep(ctx, app.id, a.version);
+
+  if (!ctx.dry) await saveStep(ctx, record ?? live, home, a.version, now);
+  const releaseType = a.releaseWhenApproved ? 'AFTER_APPROVAL' : 'MANUAL';
+  const recordId = await recordStep(ctx, app.id, a.version, record, releaseType);
+  if (recordId) await demoSignInStep(ctx, recordId, a.version);
+  else log('5 record: its demo sign-in is read once it is made');
+  // A dry run with no record yet reads the live version: a new record starts as its copy.
+  const readId = recordId ?? live?.id;
+  await releaseStep(ctx, readId, releaseType);
+  await buildOnRecordStep(ctx, readId, buildId, a.build);
+  await textsStep(ctx, readId, texts);
+  const pictureCount = await picturesStep(ctx, readId, pictures);
+  await notesStep(ctx, readId, notes);
+
+  ctx.at.step = 'last line';
+  log(`${ctx.dry ? 'would be ready' : 'ready'}: ${a.version}, build ${a.build}, release ${releaseType}, countries ${territories.on} of ${territories.total} on, ${pictureCount}`);
+  if (!a.submit) {
+    log('not submitted: --submit sends it for review');
+    return;
+  }
+  await submitStep(ctx, app.id, readId, a.version, submission);
+}
+
+async function countriesStep(ctx: Ctx, appId: string, file: Map<string, boolean>): Promise<{ on: number; total: number }> {
+  ctx.at.step = '1 countries';
+  const availability: Resource = (await ctx.api.get(`/v1/apps/${appId}/appAvailabilityV2`)).data;
+  ctx.log(`1 countries: later countries stay on: ${availability.attributes.availableInNewTerritories ? 'yes' : 'no'}`);
+  const rows = await ctx.api.all(`/v2/appAvailabilities/${availability.id}/territoryAvailabilities?include=territory&limit=50`);
+  const store = new Map<string, boolean>(rows.data.map((r) => [r.relationships.territory.data.id, r.attributes.available === true]));
+  const onOff = (on: boolean | undefined) => (on ? 'on' : 'off');
+  const differ: string[] = [];
+  for (const [territory, on] of file) {
+    if (!store.has(territory)) differ.push(`${territory} is not in the store`);
+    else if (store.get(territory) !== on) differ.push(`${territory} is ${onOff(store.get(territory))} in the store, ${onOff(on)} in the file`);
+  }
+  for (const territory of store.keys()) if (!file.has(territory)) differ.push(`${territory} is not in the file`);
+  if (differ.length) stop(`${differ.length} differ from the file: ${differ.slice(0, 10).join('; ')}${differ.length > 10 ? '; and more' : ''}`);
+  const on = [...file.values()].filter(Boolean).length;
+  ctx.log(`1 countries: as the file says, ${on} of ${file.size} on`);
+  return { on, total: file.size };
+}
+
+// Exactly the build asked for, never "the newest": another number or version is a refusal.
+async function buildStep(ctx: Ctx, appId: string, version: string, number: string): Promise<string> {
+  ctx.at.step = '2 build';
+  const res = await ctx.api.all(`/v1/builds?filter[app]=${appId}&filter[version]=${number}&include=preReleaseVersion&limit=200`);
+  const versionOf = (b: Resource): string | undefined => {
+    const id = b.relationships?.preReleaseVersion?.data?.id;
+    return res.included.find((i) => i.type === 'preReleaseVersions' && i.id === id)?.attributes?.version;
+  };
+  const mine = res.data.filter((b) => versionOf(b) === version);
+  if (!mine.length) stop(res.data.length ? `build ${number} is ${res.data.map(versionOf).join(', ')}'s, not ${version}'s` : `no build ${number} of ${version}`);
+  const state = mine[0].attributes.processingState;
+  if (state !== 'VALID') stop(`build ${number} is ${state}, not VALID`);
+  ctx.log(`2 build: ${number} of ${version}, VALID`);
+  return mine[0].id;
+}
+
+async function inFlightStep(ctx: Ctx, appId: string, version: string): Promise<{ record?: Resource; live?: Resource; submission?: Resource }> {
+  ctx.at.step = '3 in flight';
+  const versions = await versionsOf(ctx, appId);
+  const busy = versions.find((v) => IN_FLIGHT.has(stateOf(v)));
+  if (busy) stop(`${busy.attributes.versionString} is ${stateOf(busy)}; nothing here cancels or releases it`);
+  const named = versions.find((v) => v.attributes.versionString === version);
+  const record = named ?? versions.find((v) => EDITABLE.has(stateOf(v)));
+  const live = versions.find((v) => stateOf(v) === ON_SALE);
+  // An open submission may hold only this run's record (an earlier run made it). One that holds
+  // anything else is someone else's, and is left as it is.
+  let submission: Resource | undefined;
+  for (const s of await openSubmissions(ctx, appId)) {
+    const other = (await itemsOf(ctx, s.id)).find((i) => !record || i.relationships?.appStoreVersion?.data?.id !== record.id);
+    if (other) {
+      const held = versions.find((v) => v.id === other.relationships?.appStoreVersion?.data?.id);
+      stop(`an open review submission (${s.attributes.state}) holds ${held ? held.attributes.versionString : 'something else'}; it is left as it is`);
+    }
+    submission = s;
+  }
+  ctx.log('3 in flight: nothing');
+  return { record, live, submission };
+}
+
+function utcStamp(ms: number): string {
+  return new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+}
+
+// What this run may overwrite is saved first, to put back by hand: the texts, the release choice and
+// the pictures with their order. The notes are not: they can hold sign-in details. Unfinished
+// pictures were never shown, and have no file to save.
+async function saveStep(ctx: Ctx, from: Resource | undefined, home: string, version: string, now: () => number): Promise<void> {
+  ctx.at.step = '4 save';
+  const dir = path.join(home, '.appstoreconnect', 'saved', `${version}-${utcStamp(now())}`);
+  mkdirSync(dir, { recursive: true });
+  const loc = await localization(ctx, from?.id);
+  const pictures: Record<string, string[]> = {};
+  for (const set of loc ? await setsOf(ctx, loc.id) : []) {
+    const type: string = set.attributes.screenshotDisplayType;
+    const saved: string[] = [];
+    for (const shot of await picturesIn(ctx, set.id)) {
+      const asset = shot.attributes.imageAsset;
+      if (!asset) continue;
+      const name = `${type}/${String(saved.length + 1).padStart(2, '0')}-${path.basename(shot.attributes.fileName)}`;
+      const url = String(asset.templateUrl).replace('{w}', asset.width).replace('{h}', asset.height).replace('{f}', 'png');
+      // The picture's address is the store's file server: it gets no token.
+      const res = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+      mkdirSync(path.join(dir, type), { recursive: true });
+      writeFileSync(path.join(dir, name), Buffer.from(await res.arrayBuffer()));
+      saved.push(name);
+    }
+    pictures[type] = saved;
+  }
+  const texts = loc ? Object.fromEntries(Object.keys(TEXT_FILES).map((k) => [k, loc.attributes[k] ?? null])) : null;
+  const state = {
+    version: from?.attributes.versionString ?? null,
+    appVersionState: from ? stateOf(from) : null,
+    releaseType: from?.attributes.releaseType ?? null,
+    texts,
+    pictures,
+    notes: 'not saved: the notes can hold sign-in details',
+  };
+  writeFileSync(path.join(dir, 'state.json'), `${JSON.stringify(state, null, 2)}\n`);
+  ctx.log(`4 saved: ${dir}`);
+}
+
+// The record named --version if it is being prepared, else the one being prepared renamed to it,
+// else a new one.
+async function recordStep(ctx: Ctx, appId: string, version: string, record: Resource | undefined, releaseType: string): Promise<string | undefined> {
+  ctx.at.step = '5 record';
+  const lookFor = async () => (await versionsOf(ctx, appId)).find((v) => v.attributes.versionString === version)?.id;
+  if (record?.attributes.versionString === version) {
+    ctx.log(`5 record: ${version}, being prepared`);
+    return record.id;
+  }
+  if (record) {
+    const was = record.attributes.versionString;
+    if (ctx.dry) {
+      ctx.log(`5 record: would rename ${was} to ${version}`);
+      return record.id;
+    }
+    const id = await change(ctx, `the record renamed ${version}`, () => ctx.api.write('PATCH', `/v1/appStoreVersions/${record.id}`, {
+      data: { type: 'appStoreVersions', id: record.id, attributes: { versionString: version } },
+    }), lookFor);
+    ctx.log(`5 record: ${was} renamed ${version}`);
+    return id;
+  }
+  if (ctx.dry) {
+    ctx.log(`5 record: would make ${version}`);
+    return undefined;
+  }
+  const id = await change(ctx, `a new record ${version}`, () => ctx.api.write('POST', '/v1/appStoreVersions', {
+    data: {
+      type: 'appStoreVersions', attributes: { platform: 'IOS', versionString: version, releaseType },
+      relationships: { app: { data: { type: 'apps', id: appId } } },
+    },
+  }), lookFor);
+  ctx.log(`5 record: made ${version}`);
+  return id;
+}
+
+// The demo sign-in is only read, on the record: this script never writes or prints it. A record
+// without it (a new one may not bring it along) can't go to review, so the run stops before anything
+// more is written to it.
+async function demoSignInStep(ctx: Ctx, versionId: string, version: string): Promise<void> {
+  const d = await reviewDetail(ctx, versionId);
+  const name = Boolean(d?.attributes?.demoAccountName);
+  const password = Boolean(d?.attributes?.demoAccountPassword);
+  const said = `name: ${name ? 'set' : 'not set'}, password: ${password ? 'set' : 'not set'}`;
+  if (!name || !password) stop(`the demo sign-in on ${version} is not complete (${said}); set it in App Review Information, then run again`);
+  ctx.log(`5 record: demo sign-in ${said}`);
+}
+
+async function releaseStep(ctx: Ctx, versionId: string | undefined, wanted: string): Promise<void> {
+  ctx.at.step = '6 release';
+  const read = async () => (versionId ? (await ctx.api.get(`/v1/appStoreVersions/${versionId}`)).data.attributes.releaseType : undefined);
+  const stands = await read();
+  if (stands === wanted) return ctx.log(`6 release: ${wanted}`);
+  if (ctx.dry) return ctx.log(`6 release: would be ${wanted} (stands: ${stands ?? 'none'})`);
+  await change(ctx, `the release choice ${wanted}`, () => ctx.api.write('PATCH', `/v1/appStoreVersions/${versionId}`, {
+    data: { type: 'appStoreVersions', id: versionId, attributes: { releaseType: wanted } },
+  }), async () => yes((await read()) === wanted));
+  ctx.log(`6 release: ${wanted}, read back`);
+}
+
+async function buildOnRecordStep(ctx: Ctx, versionId: string | undefined, buildId: string, number: string): Promise<void> {
+  ctx.at.step = '7 build on the record';
+  const read = async () => (versionId ? (await ctx.api.get(`/v1/appStoreVersions/${versionId}/build`)).data?.id : undefined);
+  if ((await read()) === buildId) return ctx.log(`7 build on the record: ${number}`);
+  if (ctx.dry) return ctx.log(`7 build on the record: would be ${number}`);
+  await change(ctx, `build ${number} on the record`, () => ctx.api.write('PATCH', `/v1/appStoreVersions/${versionId}/relationships/build`, {
+    data: { type: 'builds', id: buildId },
+  }), async () => yes((await read()) === buildId));
+  ctx.log(`7 build on the record: ${number}, read back`);
+}
+
+async function textsStep(ctx: Ctx, versionId: string | undefined, texts: Partial<Record<TextKey, string>>): Promise<void> {
+  ctx.at.step = '8 texts';
+  const keys = Object.keys(texts) as TextKey[];
+  if (!keys.length) return ctx.log('8 texts: none given');
+  const loc = await localization(ctx, versionId);
+  const stands = (k: TextKey): string => loc?.attributes?.[k] ?? '';
+  const differ = keys.filter((k) => stands(k) !== texts[k]);
+  for (const k of keys) {
+    if (!differ.includes(k)) ctx.log(`8 texts: ${k} as given`);
+    else ctx.log(`8 texts: ${k}\n    stands:   ${JSON.stringify(stands(k))}\n    ${ctx.dry ? 'would be' : 'becomes'}: ${JSON.stringify(texts[k])}`);
+  }
+  if (!differ.length || ctx.dry) return;
+  const id = (loc as Resource).id;
+  await change(ctx, `the texts ${differ.join(', ')}`, () => ctx.api.write('PATCH', `/v1/appStoreVersionLocalizations/${id}`, {
+    data: { type: 'appStoreVersionLocalizations', id, attributes: Object.fromEntries(differ.map((k) => [k, texts[k]])) },
+  }), async () => {
+    const l = await localization(ctx, versionId);
+    return yes(differ.every((k) => l?.attributes?.[k] === texts[k]));
+  });
+  ctx.log(`8 texts: ${differ.join(', ')} written, read back`);
+}
+
+type SetPlan = { type: string; files: Picture[]; setId?: string; ids: (string | undefined)[]; old: Resource[] };
+
+// The folder takes the place of every set on the version. In a set that stays, the new pictures go
+// in and read COMPLETE before the old ones go, and the sets the folder doesn't hold go only after
+// every new picture is COMPLETE: a set is never empty, and an upload that fails leaves the old ones.
+async function picturesStep(ctx: Ctx, versionId: string | undefined, wanted: Map<string, Picture[]> | undefined): Promise<string> {
+  ctx.at.step = '9 pictures';
+  const loc = await localization(ctx, versionId);
+  const standing: { type: string; id: string; shots: Resource[] }[] = [];
+  for (const set of loc ? await setsOf(ctx, loc.id) : []) {
+    standing.push({ type: set.attributes.screenshotDisplayType, id: set.id, shots: await picturesIn(ctx, set.id) });
+  }
+  if (!wanted) {
+    const n = standing.reduce((sum, s) => sum + s.shots.length, 0);
+    ctx.log(`9 pictures: none given; ${n} stand`);
+    return `pictures ${n}`;
+  }
+  // A picture already there (the same file, finished) stays where it is wanted; any other goes.
+  const plans: SetPlan[] = [...wanted].map(([type, files]) => {
+    const here = standing.find((s) => s.type === type);
+    const free = (here?.shots ?? []).filter((s) => s.attributes.assetDeliveryState?.state === 'COMPLETE');
+    const ids = files.map((f) => {
+      const i = free.findIndex((s) => s.attributes.sourceFileChecksum === f.md5);
+      return i < 0 ? undefined : free.splice(i, 1)[0].id;
+    });
+    return { type, files, setId: here?.id, ids, old: (here?.shots ?? []).filter((s) => !ids.includes(s.id)) };
+  });
+  const dropped = standing.filter((s) => !wanted.has(s.type));
+  const would = ctx.dry ? 'would ' : '';
+  for (const p of plans) {
+    ctx.log(`9 pictures: ${p.type}: ${p.files.length} in the folder; ${would}upload ${p.ids.filter((id) => !id).length}, ${would}remove ${p.old.length}`);
+  }
+  for (const d of dropped) ctx.log(`9 pictures: ${d.type}: not in the folder; the set ${would}goes with its ${d.shots.length}`);
+  const total = plans.reduce((sum, p) => sum + p.files.length, 0);
+  const summary = `pictures ${total} (${plans.map((p) => `${p.type} ${p.files.length}`).join(', ')})`;
+  if (ctx.dry) return summary;
+  const locId = (loc as Resource).id;
+
+  for (const p of plans) {
+    if (p.ids.every(Boolean)) continue;
+    p.setId ??= await change(ctx, `the ${p.type} set`, () => ctx.api.write('POST', '/v1/appScreenshotSets', {
+      data: {
+        type: 'appScreenshotSets', attributes: { screenshotDisplayType: p.type },
+        relationships: { appStoreVersionLocalization: { data: { type: 'appStoreVersionLocalizations', id: locId } } },
+      },
+    }), async () => (await setsOf(ctx, locId)).find((s) => s.attributes.screenshotDisplayType === p.type)?.id);
+    for (const [i, file] of p.files.entries()) {
+      if (!p.ids[i]) p.ids[i] = await upload(ctx, p.setId, p.type, file);
+    }
+  }
+  for (const p of plans) {
+    const setId = p.setId as string;
+    for (const shot of p.old) {
+      await change(ctx, `${p.type}/${shot.attributes.fileName} removed`, () => ctx.api.write('DELETE', `/v1/appScreenshots/${shot.id}`),
+        async () => yes(!(await picturesIn(ctx, setId)).some((s) => s.id === shot.id)));
+    }
+    const order = p.ids.join();
+    if ((await picturesIn(ctx, setId)).map((s) => s.id).join() !== order) {
+      await change(ctx, `${p.type} in the folder's order`, () => ctx.api.write('PATCH', `/v1/appScreenshotSets/${setId}/relationships/appScreenshots`, {
+        data: p.ids.map((id) => ({ type: 'appScreenshots', id })),
+      }), async () => yes((await picturesIn(ctx, setId)).map((s) => s.id).join() === order));
+    }
+    ctx.log(`9 pictures: ${p.type}: ${p.files.length} in the folder's order, read back`);
+  }
+  for (const d of dropped) {
+    await change(ctx, `the ${d.type} set removed`, () => ctx.api.write('DELETE', `/v1/appScreenshotSets/${d.id}`),
+      async () => yes(!(await setsOf(ctx, locId)).some((s) => s.id === d.id)));
+    ctx.log(`9 pictures: ${d.type}: removed`);
+  }
+  return summary;
+}
+
+async function upload(ctx: Ctx, setId: string, type: string, file: Picture): Promise<string> {
+  const name = `${type}/${file.name}`;
+  const made: Resource = (await ctx.api.write('POST', '/v1/appScreenshots', {
+    data: {
+      type: 'appScreenshots', attributes: { fileName: file.name, fileSize: file.bytes.length },
+      relationships: { appScreenshotSet: { data: { type: 'appScreenshotSets', id: setId } } },
+    },
+  }))?.data;
+  for (const op of made.attributes.uploadOperations ?? []) {
+    // The upload address is the store's file server: it gets the bytes and the headers it asked
+    // for, never the token.
+    const headers = Object.fromEntries((op.requestHeaders ?? []).map((h: { name: string; value: string }) => [h.name, h.value]));
+    await fetch(op.url, {
+      method: op.method, headers, body: file.bytes.subarray(op.offset, op.offset + op.length),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  }
+  await change(ctx, `${name} COMPLETE`, () => ctx.api.write('PATCH', `/v1/appScreenshots/${made.id}`, {
+    data: { type: 'appScreenshots', id: made.id, attributes: { uploaded: true, sourceFileChecksum: file.md5 } },
+  }), async () => {
+    const a = (await ctx.api.get(`/v1/appScreenshots/${made.id}`)).data.attributes;
+    const state = a.assetDeliveryState?.state;
+    if (state === 'FAILED') {
+      const codes = (a.assetDeliveryState.errors ?? []).map((e: { code?: string }) => e.code).join(', ');
+      stop(`${name} ended FAILED${codes ? ` (${codes})` : ''}; the old pictures stay`);
+    }
+    if (state !== 'COMPLETE') return undefined;
+    // Read back at its size: the store's image is the file's.
+    if (a.imageAsset?.width !== file.width || a.imageAsset?.height !== file.height) {
+      stop(`${name} reads back at ${a.imageAsset?.width} x ${a.imageAsset?.height}, not ${file.width} x ${file.height}`);
+    }
+    return true;
+  });
+  ctx.log(`9 pictures: ${name} COMPLETE at ${file.width} x ${file.height}`);
+  return made.id;
+}
+
+// notes.txt goes whole, as it is, and is read back; only its length is ever printed.
+async function notesStep(ctx: Ctx, versionId: string | undefined, notes: string | undefined): Promise<void> {
+  ctx.at.step = '10 review details';
+  if (notes === undefined) return ctx.log('10 review details: no notes.txt; the notes stay as they stand');
+  const line = `10 review details: notes: ${notes.length} characters`;
+  const stands = await reviewDetail(ctx, versionId);
+  if (stands?.attributes?.notes === notes) return ctx.log(`${line}, as given`);
+  if (ctx.dry) return ctx.log(`${line}, would be written`);
+  // The demo sign-in step found these review details on the record.
+  const id = (stands as Resource).id;
+  await change(ctx, 'the notes', () => ctx.api.write('PATCH', `/v1/appStoreReviewDetails/${id}`, {
+    data: { type: 'appStoreReviewDetails', id, attributes: { notes } },
+  }), async () => yes((await reviewDetail(ctx, versionId))?.attributes?.notes === notes));
+  ctx.log(`${line}, written, read back`);
+}
+
+async function submitStep(ctx: Ctx, appId: string, versionId: string | undefined, version: string, submission: Resource | undefined): Promise<void> {
+  ctx.at.step = '11 submission';
+  if (ctx.dry) return ctx.log('11 submission: would submit for review');
+  // Step 3 left no open submission but this run's, so one that shows up after a lost answer is ours.
+  const submissionId = submission?.id ?? await change(ctx, 'a review submission', () => ctx.api.write('POST', '/v1/reviewSubmissions', {
+    data: { type: 'reviewSubmissions', attributes: { platform: 'IOS' }, relationships: { app: { data: { type: 'apps', id: appId } } } },
+  }), async () => (await openSubmissions(ctx, appId)).find((s) => s.attributes.state === 'READY_FOR_REVIEW')?.id);
+  const holds = async () => yes((await itemsOf(ctx, submissionId)).some((i) => i.relationships?.appStoreVersion?.data?.id === versionId));
+  if (!(await holds())) {
+    await change(ctx, `${version} in the submission`, () => ctx.api.write('POST', '/v1/reviewSubmissionItems', {
+      data: {
+        type: 'reviewSubmissionItems',
+        relationships: {
+          reviewSubmission: { data: { type: 'reviewSubmissions', id: submissionId } },
+          appStoreVersion: { data: { type: 'appStoreVersions', id: versionId } },
+        },
+      },
+    }), holds);
+  }
+  await change(ctx, `${version} WAITING_FOR_REVIEW`, () => ctx.api.write('PATCH', `/v1/reviewSubmissions/${submissionId}`, {
+    data: { type: 'reviewSubmissions', id: submissionId, attributes: { submitted: true } },
+  }), async () => yes(stateOf((await ctx.api.get(`/v1/appStoreVersions/${versionId}`)).data) === 'WAITING_FOR_REVIEW'));
+  ctx.log(`11 submission: ${version} is WAITING_FOR_REVIEW`);
+}
+
+if (import.meta.main) {
+  process.exitCode = await run(process.argv.slice(2), { baseUrl: STORE, home: homedir(), log: (line) => console.log(line), now: Date.now });
+}
