@@ -275,6 +275,66 @@ void main() {
       });
     });
 
+    for (final (name, leaves) in <(String, Future<void> Function(_Phone))>[
+      (
+        'to a computer that left the account',
+        (phone) {
+          phone.rig.api.onMachines = () async => const [];
+          return phone.app.refreshMachines();
+        },
+      ),
+      ('of a phone that signed out', (phone) => phone.app.logout()),
+    ]) {
+      test('$name under the question is not dialled anew, and an answer '
+          'proves nothing', () {
+        onPhone((phone) {
+          phone
+            ..unanswered('terminal_capabilities')
+            ..awayAndBack();
+          unawaited(leaves(phone));
+          phone.async.elapse(const Duration(seconds: 3));
+          expect(phone.app.stateOf('m'), isNull);
+          expect(phone.line().redials, 0);
+        });
+        onPhone((phone) {
+          final asked = phone.holds('terminal_capabilities');
+          phone.awayAndBack();
+          unawaited(leaves(phone));
+          phone.async.elapse(const Duration(seconds: 1));
+          expect(phone.app.stateOf('m'), isNull);
+
+          var told = 0;
+          phone.app.addListener(() => told++);
+          asked.single.complete(capabilities());
+          phone.async.flushMicrotasks();
+          expect(told, 0);
+        });
+      });
+    }
+
+    test('to a computer that is off is asked and dialled anew as any, and the '
+        'computer stays off', () {
+      onPhone((phone) {
+        phone.rig.api.onMachines = () async => [
+          remoteMachine('m', status: 'offline'),
+        ];
+        phone
+          ..says('node_status', {'online': false})
+          ..unanswered('terminal_capabilities');
+        phone.line().requests.clear();
+        phone.awayAndBack();
+        phone.async.elapse(const Duration(seconds: 3));
+        expect(phone.line().asked, ['terminal_capabilities']);
+        expect(phone.line().redials, 1);
+        expect(phone.app.stateOf('m')!.nodeOnline, isFalse);
+
+        phone.status(ConnectionStatus.connecting);
+        phone.async.elapse(const Duration(seconds: 10));
+        expect(phone.line().redials, 1);
+        expect(phone.app.stateOf('m')!.nodeOnline, isFalse);
+      });
+    });
+
     test('in the middle of a dial is left to it, and proved as it '
         'connects', () {
       onPhone((phone) {
@@ -478,6 +538,39 @@ void main() {
         phone.async.flushMicrotasks();
         expect(phone.app.workKnown('m'), isTrue);
         expect(phone.app.agentIsProcessing('m', 'a'), isTrue);
+      });
+    });
+
+    test('by the one list of a load that waited for the line to come up', () {
+      onPhone((phone) {
+        phone.status(ConnectionStatus.reconnecting);
+        final up = phone.line().comingUp = Completer<void>();
+        final lists = phone.holds('agents_list');
+        unawaited(phone.app.reloadMachineData('m'));
+        phone.async.flushMicrotasks();
+        expect(lists, isEmpty);
+
+        phone.status(ConnectionStatus.connected);
+        up.complete();
+        phone.async.flushMicrotasks();
+        lists.single.complete(_agents('idle'));
+        phone.async.flushMicrotasks();
+        expect(phone.app.workKnown('m'), isTrue);
+        expect(lists, hasLength(1));
+      });
+    });
+
+    test('of nobody on a computer that went off under its list, which is not '
+        'asked again', () {
+      onPhone((phone) {
+        final lists = phone.holds('agents_list');
+        unawaited(phone.app.reloadMachineData('m'));
+        phone.async.flushMicrotasks();
+        phone.says('node_status', {'online': false});
+        lists.single.complete(_agents('idle'));
+        phone.async.flushMicrotasks();
+        expect(phone.app.workKnown('m'), isFalse);
+        expect(lists, hasLength(1));
       });
     });
 
@@ -783,8 +876,15 @@ class _Line extends ScriptedConn {
   /// What a dial does to the requests still waiting.
   void Function()? onRedial;
 
+  /// Done as the line is up, for a load that waits for it.
+  Completer<void>? comingUp;
+
   @override
   DateTime? get lastHeardFromMachineAt => heard;
+
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) =>
+      comingUp?.future ?? super.waitUntilReady(timeout: timeout);
 
   @override
   bool get canForceReconnect => true;
