@@ -11472,19 +11472,21 @@ class AppNotifier extends ChangeNotifier {
     String machineId,
     AttachIntent intent,
   ) {
-    // A person's take is the one open a chat that only watches may take on ([chatWatches]).
-    if (intent == AttachIntent.takeControl) terminal.watchOnly = false;
+    // Decided at each open: a person's take is the one open a chat that only watches may take on, and a chat that may no
+    // longer watch ([chatWatches]: its computer stopped saying so, its agent shows as its terminal) opens as before.
+    // Left raised, such an open still asked to watch, and a message went from it onto a computer that types a message
+    // into a half-typed prompt (#6210).
+    final watches =
+        intent != AttachIntent.takeControl &&
+        chatWatches(machineId, terminal.agentId);
+    terminal.watchOnly = watches;
     // Another account's agent: an arrival, and the app, only watch, as the Desktop's shared pane
     // (`takeover: false`). Only a person's take takes ([_openSharedPaneFor]).
     if (terminal.guest) {
       terminal.takeover = intent == AttachIntent.takeControl;
       return;
     }
-    if (intent != AttachIntent.takeControl &&
-        chatWatches(machineId, terminal.agentId)) {
-      terminal.watchOnly = true;
-      return;
-    }
+    if (watches) return;
     switch (intent) {
       case AttachIntent.automatic:
         terminal.takeover = false;
