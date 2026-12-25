@@ -156,16 +156,23 @@ describe("harness.log's line for a removal", () => {
     ['win32', 'C:\\tools\\node.exe C:\\work\\build.mjs all', 'C:\\tools\\node.exe C:\\work\\build.mjs'],
     ['win32', 'cmd.exe /c harness logout', 'cmd.exe'],
     ['win32', 'tool.exe "/fig:plum pear"', 'tool.exe'],
+    ['linux', 'tmux: server', 'tmux: server'],
     ['win32', '', 'unknown'],
-  ] as const)('on %s, names a process by its program and its first word: %s', (platform, command, expected) => {
+  ] as const)('on %s, names a process by its program and its first word (%#)', (platform, command, expected) => {
     expect(said(platform, command)).toBe(expected)
   })
 
   it.each([
     'FIG=plum', '--fig', '"--fig plum"', '"plum pear"', '"plum', '"plum"pear', "'plum", '{"fig":"plum"}', 'fig:plum', 'https://h.invalid/plum', 'h.invalid?plum',
-    'plum'.repeat(8), 'plum/'.repeat(7), `/srv/${'plum'.repeat(8)}/run.py`,
+    'me@h.invalid', '20261225', 'plum'.repeat(8), 'plum/'.repeat(7), `/srv/${'plum'.repeat(8)}/run.py`, `/srv/${'plum+'.repeat(7)}`,
   ])('leaves out a first word that is no plain name (%#)', (word) => {
     for (const platform of ['darwin', 'linux', 'win32'] as const) expect(said(platform, `tool ${word} pear`)).toBe('tool')
+  })
+
+  it.each([
+    'FIG=plum', 'FIG=plum tool', '/srv/fig=plum/tool pear', 'https://h.invalid/plum pear', 'h.invalid?plum pear', '"plum pear', '"C:\\pear\nplum.exe" pear', 'pear\u001bplum pear',
+  ])('leaves out a program that is no plain name (%#)', (command) => {
+    for (const platform of ['darwin', 'linux', 'win32'] as const) expect(said(platform, command)).toBe('unknown')
   })
 
   it('takes nothing in a command line for its end', () => {
