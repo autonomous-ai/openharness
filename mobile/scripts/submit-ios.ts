@@ -59,7 +59,7 @@ node mobile/scripts/submit-ios.ts --version 1.0.16 --build 106 --countries <file
   --texts       description.txt keywords.txt promotional.txt whats-new.txt notes.txt, UTF-8; a
                 missing file leaves that text, an empty one is refused; notes.txt goes whole
   --pictures    one folder per display type (APP_IPHONE_67, APP_IPHONE_61), pictures in name
-                order; it takes the place of every set on the version
+                order, 2 before 10; it takes the place of every set on the version
   --release-when-approved   AFTER_APPROVAL for this version; MANUAL without it
   --submit      after the last line, send the version for review; without it the run stops there
   --dry-run     read only, and say what each step would do
@@ -365,9 +365,10 @@ function readCountries(file: string): Map<string, boolean> {
   return rows;
 }
 
+// In the order a person sees in a folder: 2 before 10.
 function visible(dir: string, what: string): string[] {
   try {
-    return readdirSync(dir).filter((name) => !name.startsWith('.')).sort();
+    return readdirSync(dir).filter((name) => !name.startsWith('.')).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
   } catch {
     return stop(`can't read ${what}`);
   }
@@ -797,6 +798,7 @@ async function picturesStep(ctx: Ctx, versionId: string | undefined, wanted: Map
   const would = ctx.dry ? 'would ' : '';
   for (const p of plans) {
     ctx.log(`9 pictures: ${p.type}: ${p.files.length} in the folder; ${would}upload ${p.ids.filter((id) => !id).length}, ${would}remove ${p.old.length}`);
+    ctx.log(`9 pictures: ${p.type} in this order: ${p.files.map((f) => f.name).join(', ')}`);
   }
   for (const d of dropped) ctx.log(`9 pictures: ${d.type}: not in the folder; the set ${would}goes with its ${d.shots.length}`);
   const total = plans.reduce((sum, p) => sum + p.files.length, 0);
