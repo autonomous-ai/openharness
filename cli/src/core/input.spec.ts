@@ -27,8 +27,9 @@ import { LeftInBox } from './leftInBox.js'
 import { screenFor } from '../engines/screens.js'
 import { readerEngine } from '../engines/worker/protocol.js'
 import { agentStarting } from '../lib/agentFrame.js'
-import { messageBehindText, messageStillWaitsText, NOT_DELIVERED, pictureFailedText } from '../lib/messageHolds.js'
-import { picturesProved } from '../lib/osClipboard.js'
+import { clipboardTurn } from '../lib/clipboardTurn.js'
+import { messageBehindText, messageChangedText, messageStillWaitsText, NOT_DELIVERED, pictureFailedText } from '../lib/messageHolds.js'
+import { picturesProved, writeImageToOsClipboard, type OsClipboardImageResult } from '../lib/osClipboard.js'
 import { keepFile, keepPicture, sweepPasteDrops } from '../lib/pasteDropFiles.js'
 import { withPictures } from '../engines/kit/submission.js'
 import { RegistryPersistenceUnavailable } from '../lib/registryPersistence.js'
@@ -1417,6 +1418,15 @@ describe('a message that names files put down here (#6162)', () => {
     expect(submit.mock.calls).toEqual([['cx', `read it\n${file}`, undefined, expect.any(Function)]])
   })
 
+  it('a message that names none is typed as today, and what became of it is told and counted as today', () => {
+    const { send, into, heard, usage } = phone(), submit = into()
+    send('/loop read it', { agentId: 'cx' })
+    expect(submit.mock.calls).toEqual([['cx', 'read it', undefined, expect.any(Function), undefined]])
+    submit.mock.calls[0]![3]!('started')
+    expect(heard()).toEqual([outcome('sent')])
+    expect(usage.mock.calls).toEqual([['started']])
+  })
+
   it.each<[string, { agentId?: string; ownersPhone?: boolean; proved?: boolean; over?: Partial<InputDeps> }]>([
     ['anyone but the owner\'s phone: a guest\'s, a window here, another agent (backendSocket.spec.ts)', { ownersPhone: false }],
     ['a guest\'s agent', { over: { resolve: () => ({ ...agents.get('a1')!, guest: 'dana@example.com' }) } }],
@@ -1515,6 +1525,477 @@ describe('a message that names files put down here (#6162)', () => {
       expect(heard()).toEqual([{ type: 'error', message: copied.words }])
       if (count) expect(count.mock.calls).toEqual([['paste_failed', copied.words]])
     }
+  })
+})
+
+type PictureEngine = 'claude' | 'codex'
+const pictureScreen = (engine: PictureEngine, name: string) => readFileSync(new URL(`../engines/${engine}/__fixtures__/pictures-${name}.txt`, import.meta.url), 'utf8')
+/** Each engine's screen as recorded: its empty box, one that holds what it [shows], and its permission, `over` a box that holds
+ *  something where the engine draws it there. */
+const PICTURE_SCREENS = {
+  claude: { empty: pictureScreen('claude', 'box-empty-2.1.358-80x24'), box: pictureScreen('claude', 'two-2.1.358-80x24'),
+    shows: '[Image #1] [Image #2]', asks: CLAUDE_PERMISSION, over: pictureScreen('claude', 'permission-over-two-2.1.358-80x24') },
+  codex: { empty: pictureScreen('codex', 'box-empty-0.180.0-80x24'), box: pictureScreen('codex', 'two-words-0.180.0-80x24'),
+    shows: '[Image #1][Image #2]\u001b[38;5;255mcompare these made-up pictures', asks: pictureScreen('codex', 'approval-over-one-0.180.0-80x24'), over: null },
+}
+const PASTE_TAKES_MS = 100
+
+/** An agent's box and its screen, doing with pictures, words and keys what the real ones were recorded doing; a person at its
+ *  terminal; and what is on the computer's clipboard. */
+class PictureAgent {
+  cells: { text: string; mark?: number }[] = []
+  /** It asks for permission. */
+  asks = false
+  /** What its screen shows in place of its box, and how many of its captures fail, or throw. */
+  screen: string | null = null
+  unread = 0
+  throws = 0
+  /** The step the pane refuses once, as with no lease on it, and how many Enters the agent doesn't hear. */
+  refuses: 'C-v' | 'Enter' | 'paste' | null = null
+  deaf = 0
+  /** Meanwhile: each time it is asked whose the clipboard is, and once words are pasted. */
+  whileProving = (_time: number): void => {}
+  whilePasting = (): void => {}
+  onEnter = (_sent: string): void => {}
+  clipboard = ''
+  readonly log: string[] = []
+  readonly sent: string[] = []
+  /** Keys that went to what the person has to answer. */
+  readonly answered: string[] = []
+  private marks = 0
+  private proofs = 0
+
+  constructor(readonly engine: PictureEngine) {}
+
+  get did(): string[] { return this.log.filter((step) => step !== 'look') }
+  get text(): string { return this.cells.map(({ text }) => text).join('') }
+  private get dialogHasKeys(): boolean { return this.asks && (this.engine === 'codex' || !this.cells.length) }
+
+  /** What a person's hand, or anything else, made of its box. */
+  holds(...cells: (number | string)[]): void {
+    this.cells = []
+    for (const cell of cells) this.add(typeof cell === 'number' ? { text: `[Image #${cell}]`, mark: cell } : { text: cell })
+  }
+  private add(cell: { text: string; mark?: number }): void {
+    if (this.engine === 'claude' && this.cells.at(-1)?.mark) this.cells.push({ text: ' ' })
+    this.cells.push(cell)
+  }
+
+  look(): string | null {
+    this.log.push('look')
+    if (this.throws-- > 0) throw new Error('capture failed')
+    if (this.unread-- > 0) return null
+    const { empty, box, shows, asks, over } = PICTURE_SCREENS[this.engine]
+    if (this.screen !== null) return this.screen
+    if (this.dialogHasKeys) return asks
+    return this.cells.length ? (this.asks ? over! : box).replace(shows, () => this.text.replaceAll('\n', '\n  ')) : empty
+  }
+
+  paste(text: string): void {
+    this.log.push(`paste ${text}`)
+    // Claude Code draws more than two lines as a label.
+    const lines = text.split('\n').length - 1
+    this.add({ text: this.engine === 'claude' && lines > 2 ? `[Pasted text #${++this.marks} +${lines} lines]` : text })
+  }
+
+  key(key: string): TerminalActionResult {
+    this.log.push(key)
+    if (this.dialogHasKeys) this.answered.push(key)
+    else if (key === 'C-v') setTimeout(() => { const mark = ++this.marks; this.add({ text: `[Image #${mark}]`, mark }) }, 45)
+    else if (key === 'BSpace') this.cells.pop()
+    else if (this.deaf-- <= 0 && this.cells.length) { this.sent.push(this.text); this.cells = []; this.onEnter(this.sent.at(-1)!) }
+    return ok
+  }
+
+  async copy(path: string): Promise<OsClipboardImageResult> {
+    this.log.push(`copy ${path}`)
+    this.clipboard = path
+    return { state: 'written', stillOurs: async () => { this.whileProving(++this.proofs); return this.clipboard === path }, done: () => {} }
+  }
+
+  readonly terminal: InputDeps['terminal'] = {
+    captureTerminal: async () => this.look(),
+    validateTerminal: async () => true,
+    terminalGone: async () => false,
+    terminalShell: async () => 'unknown',
+    pinTerminalControl: () => () => {},
+    keyTerminalAction: async (_id, key, allowed) => allowed?.() === false ? terminalActionNotStarted('terminal control revoked')
+      : this.leaseRefused(key) ? terminalActionNotStarted(TERMINAL_LEASE_REFUSED) : this.key(key),
+    submitTerminalAction: async (_id, text, options = {}) => {
+      if (this.leaseRefused('paste')) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
+      if (options.allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
+      options.at?.('pasting')
+      this.paste(text)
+      this.whilePasting()
+      await new Promise((settle) => setTimeout(settle, PASTE_TAKES_MS))
+      options.at?.('pasted')
+      const why = await options.beforeEnter?.()
+      if (why) return terminalEnterWithheld(why)
+      options.at?.('entering')
+      return this.key('Enter')
+    },
+  }
+  private leaseRefused(step: string): boolean {
+    if (this.refuses !== step) return false
+    this.refuses = null
+    this.log.push(`${step} refused`)
+    return true
+  }
+}
+
+/** The pictures of a message, then its words, into the agent's box (core/messagePictures.ts), and its one Enter. */
+describe('a message with pictures going into its agent (#6162)', () => {
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+  const SCREENLESS = '● Reading a file'
+  let first: string, second: string, logs: string[], boxes: PictureAgent[]
+  beforeEach(async () => {
+    first = await keepPicture(new Uint8Array([1]))
+    second = await keepPicture(new Uint8Array([2]))
+    logs = []
+    boxes = []
+    for (const level of ['log', 'warn'] as const) vi.spyOn(console, level).mockImplementation((line) => { logs.push(String(line)) })
+    vi.mocked(picturesProved).mockReturnValue(true)
+    vi.useFakeTimers()
+  })
+  afterEach(async () => {
+    await pass(20_000) // longer than any turn at the clipboard: the next test stands in the same line
+    vi.useRealTimers()
+    vi.mocked(picturesProved).mockReturnValue(false)
+    vi.restoreAllMocks()
+    expect(boxes.flatMap(({ answered }) => answered)).toEqual([])
+    // Not of a file, a picture or a word.
+    expect(logs.filter((line) => /paste-drops|picture-|file-|\.png|Compare|\[Image/.test(line))).toEqual([])
+  })
+
+  const stand = (engine: PictureEngine, over: Partial<InputDeps> = {}) => {
+    const agent = new PictureAgent(engine), count = vi.fn(), id = engine === 'claude' ? 'a1' : 'cx'
+    boxes.push(agent)
+    vi.mocked(writeImageToOsClipboard).mockImplementation((path) => agent.copy(path))
+    /** Every count, by its end, and that the engine is the agent's own. */
+    const counted = () => count.mock.calls.map(([metric]) => { expect(metric).toContain(`message_pictures_${engine}_`); return metric.replace(`message_pictures_${engine}_`, '') })
+    return { agent, id, counted, run: deps({ count, terminal: agent.terminal, ...over }), pictureLogs: () => logs.filter((line) => line.includes(' pictures · ')) }
+  }
+  /** From the phone on, through the controller: what the app hears of its message. Each message sent begins a turn. */
+  const phone = (engine: PictureEngine = 'claude', over: Partial<InputDeps> = {}) => {
+    const { run, ...stood } = stand(engine, over), inputs = createInput(run.deps), { agent, id } = stood
+    agent.onEnter = (sent) => { setTimeout(() => inputs.input.onTurnStarted(id, sent), 50) }
+    const send = (content: string, messageId = 'c1a7e23e-9af1-4c3e-8d0a-0d8f1c2b3a45') => inputs.messageRequest({ agentId: id, content, messageId }, undefined, true)
+    const frames = () => vi.mocked(run.deps.clients.send).mock.calls.map(([frame]) => frame)
+    const heard = () => frames().filter(({ type }) => type === 'message_outcome').map(({ payload: { messageId: _id, ...said } }) => said)
+    const errors = () => frames().filter(({ type }) => type === 'error').map(({ payload }) => payload.message)
+    return { ...stood, inputs, send, heard, errors, last: () => heard().at(-1) }
+  }
+  /** The writer alone: what it answers, how far it said it was, and what it said the box holds. */
+  const writer = (engine: PictureEngine = 'claude', over: Partial<InputDeps> = {}) => {
+    const { run, ...stood } = stand(engine, over), left = new LeftInBox({ ...run.deps, mark: () => {} })
+    const steps: string[] = [], shown: string[] = [], going = { on: true }
+    const write = async (files: string[], words: string, id = stood.id): Promise<TerminalActionResult> => {
+      let answer: TerminalActionResult | undefined
+      const written = messageWriter(run.deps, left)(id, withPictures(files.length, words), undefined, undefined,
+        { goes: () => going.on, at: (step) => { steps.push(step) }, pictures: { files, words }, shows: (content) => { shown.push(content) } })
+      void written.then((result) => { answer = result })
+      for (let waited = 0; !answer && waited < 100_000; waited += 50) await pass(50)
+      return written
+    }
+    return { ...stood, left, steps, shown, going, write }
+  }
+
+  it.each(['claude', 'codex'] as const)('%s: both pictures, the words, one Enter, each behind a look of its own', async (engine) => {
+    const { agent, send, heard, counted, pictureLogs, errors } = phone(engine)
+    send(`Compare them\n${first}\n${second}`)
+    await pass(5_000)
+    expect(agent.did).toEqual([`copy ${first}`, 'C-v', `copy ${second}`, 'C-v', 'paste Compare them', 'Enter'])
+    for (const [i, step] of agent.log.entries()) if (/^(?:C-v|paste|Enter)/.test(step)) expect(agent.log[i - 1]).toBe('look')
+    expect(agent.sent).toEqual([engine === 'claude' ? '[Image #1] [Image #2] Compare them' : '[Image #1][Image #2]Compare them'])
+    expect(heard()).toEqual([{ state: 'waiting' }, { state: 'sent' }])
+    expect(errors()).toEqual([])
+    expect([first, second].map(existsSync)).toEqual([false, false])
+    expect(counted()).toEqual(['taken'])
+    expect(pictureLogs()).toEqual([expect.stringMatching(new RegExp(`^\\[inject\\] ${engine === 'claude' ? 'a1' : 'cx'} pictures · taken · 2 · \\d+ ms$`))])
+  })
+
+  it.each(['claude', 'codex'] as const)('%s: a picture alone, and Enter by its key', async (engine) => {
+    const { agent, send, heard, counted } = phone(engine)
+    send(first)
+    await pass(5_000)
+    expect(agent.did).toEqual([`copy ${first}`, 'C-v', 'Enter'])
+    expect(agent.sent).toEqual(['[Image #1]'])
+    expect(heard()).toEqual([{ state: 'waiting' }, { state: 'sent' }])
+    expect(counted()).toEqual(['taken'])
+  })
+
+  it('says each step as it takes it, and what the box holds as soon as all are in', async () => {
+    const { agent, write, steps, shown } = writer()
+    agent.holds('see ', 7)
+    agent.whilePasting = () => { expect(shown).toEqual(['[Image #1][Image #2]look at [Image #9]']) }
+    expect(await write([first, second], 'look at [Image #9]')).toMatchObject({ state: 'succeeded', over: expect.stringContaining('see [Image #7]') })
+    expect(steps).toEqual(['waiting', 'pictures', 'pasting', 'pasted', 'entering'])
+    const alone = writer()
+    expect(await alone.write([first], '')).toBe(ok)
+    expect(alone.steps).toEqual(['waiting', 'pictures', 'pasted', 'entering'])
+    expect(alone.shown).toEqual(['[Image #1]'])
+  })
+
+  it('one after another failed look says nothing: the words still go in', async () => {
+    const { agent, write } = writer()
+    agent.whileProving = (time) => { if (time === 1) { agent.throws = 1; agent.unread = 2; agent.screen = SCREENLESS; setTimeout(() => { agent.screen = null }, 1_000) } }
+    expect(await write([first], 'Compare them')).toBe(ok)
+    expect(agent.sent).toEqual(['[Image #1] Compare them'])
+  })
+
+  describe('between the last picture and the words', () => {
+    it.each<[PictureEngine, boolean, string[]]>([
+      // Its row over the box says that the keys are the box's; the last mark gone, the dialog takes its place and has them.
+      ['claude', false, ['BSpace', 'BSpace', 'BSpace']],
+      ['codex', true, []],
+    ])('%s asks something: no word is typed, and what the dialog leaves to us is taken out', async (engine, left, out) => {
+      const { agent, write, counted, pictureLogs, shown } = writer(engine)
+      agent.whileProving = (time) => { agent.asks = time === 2 }
+      expect(await write([first, second], 'Compare them')).toMatchObject({ state: 'failed', pictures: { end: 'question_open', left, hold: 'permission_open' } })
+      expect(agent.did).toEqual([`copy ${first}`, 'C-v', `copy ${second}`, 'C-v', ...out])
+      expect(shown).toHaveLength(1)
+      expect(counted()).toEqual(['question_open', ...left ? ['left_in_box'] : []])
+      expect(pictureLogs()).toEqual([expect.stringMatching(/ pictures · question_open · 2 · \d+ ms$/)])
+    })
+
+    it.each<[string, (it: ReturnType<typeof writer>) => void]>([
+      ['a Stop', ({ left, id }) => left.stop(id)],
+      ['the end of the daemon', ({ going }) => { going.on = false }],
+    ])('%s: nothing more is typed or taken out', async (_what, stops) => {
+      const it = writer()
+      it.agent.whileProving = (time) => { if (time === 2) stops(it) }
+      expect(await it.write([first, second], 'Compare them')).toMatchObject({ state: 'failed', pictures: { end: 'stopped', left: true } })
+      expect(it.agent.did.at(-1)).toBe('C-v')
+      expect(it.counted()).toEqual(['stopped', 'left_in_box'])
+    })
+
+    it('the 60 seconds are over: too_long, never told as a Stop', async () => {
+      const { agent, write, counted } = writer(), began = performance.now()
+      agent.whileProving = () => { agent.screen = SCREENLESS }
+      expect(await write([first], 'Compare them')).toMatchObject({ state: 'failed', pictures: { end: 'too_long', left: true } })
+      expect(performance.now() - began).toBeGreaterThanOrEqual(60_000)
+      expect(performance.now() - began).toBeLessThan(63_000)
+      expect(agent.did).toEqual([`copy ${first}`, 'C-v'])
+      expect(counted()).toEqual(['too_long', 'left_in_box'])
+    })
+
+    it.each<[string, number[]]>([['one is gone', [2]], ['one more is there', [1, 2, 3]], ['one is another', [1, 3]], ['they changed places', [2, 1]]])(
+      '%s: no word is typed, and nothing nobody can name is taken out', async (_what, marks) => {
+        const { agent, write, counted } = writer()
+        agent.whileProving = (time) => { if (time === 2) agent.holds(...marks) }
+        expect(await write([first, second], 'Compare them')).toMatchObject({ state: 'failed', pictures: { end: 'unknown_mark', left: true } })
+        expect(agent.did.at(-1)).toBe('C-v')
+        expect(counted()).toEqual(['unknown_mark', 'left_in_box'])
+      })
+  })
+
+  it.each<[string, (string | number)[]]>([
+    ['one gone', [2, 'Compare them']], ['one more', [1, 2, 3, 'Compare them']], ['one more behind the words', [1, 2, 'Compare them', 3]],
+    ['one changed for another', [1, 3, 'Compare them']], ['their places changed', [2, 1, 'Compare them']], ['all gone, and the words', []],
+    // The words alone may be the rest of it (engines/kit/nativeSubmission.ts): they wait for the person's own Enter.
+    ['all gone', ['Compare them']],
+  ])('before Enter exactly the marks that were seen stand there: %s, and none is pressed', async (what, cells) => {
+    const { agent, send, last, counted } = phone()
+    agent.whilePasting = () => { agent.holds(...cells) }
+    send(`Compare them\n${first}\n${second}`)
+    await pass(10_000)
+    expect(agent.did.at(-1)).toBe('paste Compare them')
+    expect(last()).toEqual(what === 'all gone' ? { state: 'waiting', message: messageStillWaitsText('claude') }
+      : cells.length ? { state: 'in_prompt', message: messageChangedText('claude') } : { state: 'unknown' })
+    expect(counted()).toEqual(['taken'])
+  })
+
+  it.each<[string, boolean]>([['caught between two frames', true], ['its engine\'s reader did not answer for', false]])(
+    'a box %s before Enter is looked at again', async (_what, caught) => {
+      const read = vi.fn(inlineSubmission.read), { agent, write } = writer('claude', { submission: { ...inlineSubmission, read } })
+      agent.whilePasting = () => {
+        if (!caught) { read.mockResolvedValueOnce(null); return }
+        agent.screen = PICTURE_SCREENS.claude.empty
+        setTimeout(() => { agent.screen = null }, 500)
+      }
+      expect(await write([first], 'Compare them')).toBe(ok)
+      expect(agent.sent).toEqual(['[Image #1] Compare them'])
+    })
+
+  it('a box cut short by long words cannot show its marks, which were all seen right before: Enter goes in', async () => {
+    const { agent, write } = writer()
+    agent.whilePasting = () => { agent.screen = pictureScreen('claude', 'two-tall-2.1.358-40x24') }
+    expect(await write([first, second], 'a made-up line of fifty letters, one after another. '.repeat(20))).toBe(ok)
+    expect(agent.did.at(-1)).toBe('Enter')
+  })
+
+  const paragraphs = 'Compare them\nin size\nin colour\nin shape'
+  it.each<[string, string, (string | number)[] | null, boolean, string]>([
+    ['the marks and the words', 'Compare them', null, true, ''],
+    ['one mark more', 'Compare them', [1, 2, 'Compare them', 3], false, ''],
+    ['the words as a paste\'s label, in a box that was empty before', paragraphs, null, true, ''],
+    ['the same label over a draft', paragraphs, null, false, 'my draft '],
+  ])('Claude Code asks for permission over the box before Enter: over %s', async (_what, words, cells, enters, draft) => {
+    const { agent, write } = writer()
+    if (draft) agent.holds(draft)
+    agent.whilePasting = () => { if (cells) agent.holds(...cells); agent.asks = true }
+    expect(await write([first, second], words)).toEqual(enters ? ok : terminalEnterWithheld('draft_open'))
+    expect(agent.did.at(-1)).toBe(enters ? 'Enter' : `paste ${words}`)
+  })
+
+  it('that label over a draft the person began while another agent had the clipboard: Enter is held back', async () => {
+    const { agent, write } = writer()
+    void clipboardTurn(() => new Promise((settle) => { setTimeout(settle, 500) }), { until: Infinity })
+    setTimeout(() => agent.holds('my draft '), 200)
+    agent.whilePasting = () => { agent.asks = true }
+    expect(await write([first], paragraphs)).toEqual(terminalEnterWithheld('draft_open'))
+    expect(agent.text).toMatch(/^my draft \[Image #1\] \[Pasted text/)
+  })
+
+  it('a picture named under Files alone becomes a mark by itself, and Enter goes in; under words one more is not ours', async () => {
+    const logo = await keepFile('logo.png', new Uint8Array([3])), alone = phone()
+    alone.agent.whilePasting = () => { alone.agent.holds(1, 2) }
+    alone.send(`${first}\n${logo}`)
+    await pass(5_000)
+    expect(alone.agent.sent).toEqual(['[Image #1] [Image #2]'])
+    expect(alone.last()).toEqual({ state: 'sent' })
+    const under = phone()
+    under.agent.whilePasting = () => { under.agent.holds(1, `Compare them\n${logo}`, 2) }
+    under.send(`Compare them\n${second}\n${logo}`)
+    await pass(10_000)
+    expect(under.agent.sent).toEqual([])
+    expect(under.last()).toMatchObject({ state: 'in_prompt' })
+  })
+
+  it('a mark the person wrote in the words is theirs, drawn or not', async () => {
+    const { agent, write } = writer()
+    expect(await write([first], 'as in [Image #9] above')).toBe(ok)
+    expect(agent.sent).toEqual(['[Image #1] as in [Image #9] above'])
+  })
+
+  it.each<[string, (string | number)[] | null, number]>([['the same', null, 2], ['one changed for another', [3, 'Compare them'], 1]])(
+    'an Enter the agent did not hear is pressed again only over the very marks that went in: %s', async (_what, cells, enters) => {
+      const { agent, send } = phone()
+      agent.deaf = 1
+      send(`Compare them\n${first}`)
+      await pass(600)
+      expect(agent.did.at(-1)).toBe('Enter')
+      if (cells) agent.holds(...cells)
+      await pass(20_000)
+      expect(agent.did.filter((step) => step === 'Enter')).toHaveLength(enters)
+      expect(agent.sent).toHaveLength(enters - 1)
+    })
+
+  it.each<[string, PictureEngine, (string | number)[] | null, boolean]>([
+    ['the same marks', 'codex', null, true], ['another picture alone', 'codex', [9], false],
+    ['the same marks, under a permission by then', 'claude', null, true], ['another mark, under a permission by then', 'claude', [9, 'Compare them'], false],
+  ])('its Enter held back, it is kept with the numbers that were seen: once it can be read, %s', async (_what, engine, cells, enters) => {
+    const { agent, send, heard, last } = phone(engine)
+    agent.whilePasting = () => { if (engine === 'codex') agent.asks = true; else agent.screen = SCREENLESS }
+    send(`Compare them\n${first}`)
+    await pass(8_000)
+    expect(agent.did.at(-1)).toBe('paste Compare them')
+    expect(heard()).toHaveLength(2)
+    expect(last()).toMatchObject({ state: 'waiting', message: expect.any(String) })
+    if (cells) agent.holds(...cells)
+    agent.asks = engine === 'claude'
+    agent.screen = null
+    await pass(30_000)
+    expect(agent.sent).toHaveLength(enters ? 1 : 0)
+    expect(agent.did.at(-1)).toBe(enters ? 'Enter' : 'paste Compare them')
+    if (enters) expect(last()).toEqual({ state: 'sent' })
+  })
+
+  it('a question while they go in ends them: they are out again, and its answer has the pane within 5 s', async () => {
+    const { agent, inputs, send, last, counted } = phone()
+    agent.whileProving = () => { agent.asks = true }
+    send(`Compare them\n${first}\n${second}`)
+    await pass(200)
+    expect(agent.did).toContain('C-v')
+    let release: (() => void) | null = null, waited = 0
+    for (; !release && waited < 5_000; waited += 100) { await pass(100); release = inputs.acquireTerminalControl('a1', { forAnswer: true }) }
+    expect(release).not.toBeNull()
+    expect(agent.cells).toEqual([])
+    release!()
+    await pass(5_000)
+    expect(last()).toEqual({ state: 'refused', message: expect.stringContaining('asking for permission'), question: {} })
+    expect(agent.sent).toEqual([])
+    expect(counted()).toEqual(['question_open'])
+  })
+
+  it('its words refused by the pane, the pictures are taken out, and it is never put in twice', async () => {
+    const { agent, send, heard, counted } = phone()
+    agent.refuses = 'paste'
+    send(`Compare them\n${first}\n${second}`)
+    await pass(20_000)
+    expect(agent.did).toEqual([`copy ${first}`, 'C-v', `copy ${second}`, 'C-v', 'paste refused', 'BSpace', 'BSpace', 'BSpace'])
+    expect(agent.cells).toEqual([])
+    expect(heard()).toEqual([{ state: 'waiting' }, { state: 'refused', message: NOT_DELIVERED }])
+    expect(counted()).toEqual(['words_failed'])
+    expect([first, second].map(existsSync)).toEqual([false, false])
+  })
+
+  it('its words refused, and the person pasted a picture meanwhile: nothing is taken out', async () => {
+    const { agent, write, counted } = writer(), { submitTerminalAction } = agent.terminal
+    agent.refuses = 'paste'
+    agent.terminal.submitTerminalAction = (id, text, options) => { agent.holds(1, 2); return submitTerminalAction(id, text, options) }
+    expect(await write([first], 'Compare them')).toMatchObject({ state: 'failed', pictures: { end: 'words_failed', left: true } })
+    expect(agent.did.at(-1)).toBe('paste refused')
+    expect(counted()).toEqual(['words_failed', 'left_in_box'])
+  })
+
+  it('its words not pasted as a Stop came: stopped, and not that they failed', async () => {
+    const { agent, going, write } = writer(), { submitTerminalAction } = agent.terminal
+    agent.terminal.submitTerminalAction = (id, text, options) => { going.on = false; return submitTerminalAction(id, text, options) }
+    expect(await write([first], 'Compare them')).toMatchObject({ state: 'failed', pictures: { end: 'stopped', left: true } })
+  })
+
+  it('no words, and the Enter not pressed: it waits in the prompt as one with words does', async () => {
+    const refused = writer()
+    refused.agent.refuses = 'Enter'
+    expect(await refused.write([first], '')).toEqual(terminalEnterWithheld(TERMINAL_LEASE_REFUSED))
+    expect(refused.left.has('a1')).toBe(true)
+    const changed = writer(), { captureTerminal } = changed.agent.terminal
+    changed.agent.terminal.captureTerminal = async (id) => { if (changed.steps.at(-1) === 'pasted') changed.agent.holds(4); return captureTerminal(id) }
+    expect(await changed.write([second], '')).toEqual(terminalEnterWithheld('screen_unreadable'))
+    expect(changed.agent.did.at(-1)).toBe('C-v')
+    expect(changed.counted()).toEqual(['taken'])
+  })
+
+  // Every picture alone is `[Image #]` until its number is known, so the next one would pass for the first one sent again.
+  it('a picture alone behind another still in the box is typed, not taken for it', async () => {
+    const { agent, left, write } = writer()
+    agent.holds(1)
+    left.typed(agents.get('a1')!, '[Image #1]', { entered: true })
+    expect(await write([second], '')).toEqual(terminalActionNotStarted('left_in_box'))
+    expect(agent.sent).toEqual(['[Image #1]'])
+    expect(await write([second], '')).toBe(ok)
+    expect(agent.did).toEqual(['Enter', `copy ${second}`, 'C-v', 'Enter'])
+  })
+
+  it('refused before its first key it is asked for again, as today, and counted once', async () => {
+    const { agent, send, heard, counted } = phone()
+    agent.refuses = 'C-v'
+    send(`Compare them\n${first}`)
+    await pass(10_000)
+    expect(agent.did).toEqual([`copy ${first}`, 'C-v refused', `copy ${first}`, 'C-v', 'paste Compare them', 'Enter'])
+    expect(heard()).toEqual([{ state: 'waiting' }, { state: 'sent' }])
+    expect(counted()).toEqual(['taken'])
+  })
+
+  it('something else copied meanwhile: its app alone hears it', async () => {
+    const { agent, send, heard, errors, counted } = phone()
+    agent.whileProving = () => { agent.clipboard = 'words the person copied' }
+    send(`Compare them\n${first}`)
+    await pass(10_000)
+    expect(heard()).toEqual([{ state: 'waiting' }, { state: 'refused', picture: 'copied', message: expect.any(String) }])
+    expect(errors()).toEqual([])
+    expect(agent.cells).toEqual([])
+    expect(counted()).toEqual(['not_ours'])
+  })
+
+  it('an agent that is another engine by then gets nothing of it, its marks no text', async () => {
+    const { agent, write, steps, counted } = writer()
+    agent.screen = '⌘ ready'
+    expect(await write([first], 'Compare them', 'cc')).toMatchObject({ state: 'failed', pictures: { end: 'not_taken', left: false } })
+    expect(agent.did).toEqual([])
+    expect(steps).toEqual(['waiting'])
+    expect(counted()).toEqual([])
   })
 })
 
