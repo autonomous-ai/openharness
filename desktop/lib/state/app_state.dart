@@ -2412,9 +2412,9 @@ class AppNotifier extends ChangeNotifier {
   /// inventory merge and [_attachSession] make it; a pane whose machine this
   /// window does not know yet, that a roster lists under another account,
   /// asks for the machine list once.
-  void _bindShared(TerminalPane pane) {
+  bool _bindShared(TerminalPane pane) {
     final agentId = pane.agentId;
-    if (agentId == null) return;
+    if (agentId == null) return false;
     final machine = machineStates[pane.machineId];
     if (machine == null) {
       if (_foreignRosterEntry(pane.machineId, agentId) != null &&
@@ -2422,15 +2422,18 @@ class AppNotifier extends ChangeNotifier {
         api.sharesChanged();
         unawaited(_rereadMachinesInBackground(pushed: true));
       }
-      return;
+      return false;
     }
-    if (!machine.machine.isShared) return;
+    if (!machine.machine.isShared) return false;
+    final previous = pane.sharedHarness;
+    final owner = pane.sharedOwnerName;
     pane.sharedHarness =
         machine.machine.sharedHarnesses
             .where((g) => g.agentId == agentId)
             .firstOrNull ??
         pane.sharedHarness;
     pane.sharedOwnerName = machine.machine.ownerName;
+    return pane.sharedHarness != previous || pane.sharedOwnerName != owner;
   }
 
   /// Another account's harness in a shared tab started or stopped working
@@ -19504,21 +19507,21 @@ class AppNotifier extends ChangeNotifier {
   /// pane from the desk first finds the child already in a tab and leaves it.
   /// Placing it in the daemon instead would need the desk's layout rules
   /// there, and a signed-out computer has no desk at all.
-  void _openStartedChild(
+  bool _openStartedChild(
     MachineState machine,
     Agent child, {
     required bool arrived,
   }) {
-    if (child.parentAgentId == null || machine.machine.isShared) return;
+    if (child.parentAgentId == null || machine.machine.isShared) return false;
     final machineId = machine.machine.machineId;
     final key = (machineId, child.id);
-    if (_decidedStartedChildren.contains(key)) return;
-    if (arrived && !startedChildLive(child)) return;
+    if (_decidedStartedChildren.contains(key)) return false;
+    if (arrived && !startedChildLive(child)) return false;
     _decidedStartedChildren.add(key);
     if (_decidedStartedChildren.length > 4096) {
       _decidedStartedChildren.remove(_decidedStartedChildren.first);
     }
-    if (!arrived || hasOpenedHarness(machineId, child.id)) return;
+    if (!arrived || hasOpenedHarness(machineId, child.id)) return false;
     final place = startedChildPlacement(
       tabs: swarms,
       machineId: machineId,
@@ -19526,13 +19529,13 @@ class AppNotifier extends ChangeNotifier {
       now: DateTime.now(),
       room: harnessRoom,
     );
-    if (place == null) return;
+    if (place == null) return false;
     if (harnessRoom(place.tab) == 0) {
       // It stays in ⌘O; the person is told why it did not open here.
       _lastError = _tabFullText;
       _lastErrorRetryable = false;
       notifyListeners();
-      return;
+      return true;
     }
     unawaited(
       assignAgentToPane(
@@ -19546,6 +19549,7 @@ class AppNotifier extends ChangeNotifier {
         intent: AttachIntent.automatic,
       ),
     );
+    return true;
   }
 
   /// Every tile on the machine, not just the focused one: the machine is what
@@ -23036,16 +23040,17 @@ class AppNotifier extends ChangeNotifier {
   /// and the machine's terminal protocol has been negotiated — become true at
   /// different moments, and a machine that goes away and returns has to be able
   /// to re-arrive at them.
-  void _attachPendingPanes(
+  bool _attachPendingPanes(
     MachineState machine, {
     bool retryExisting = true,
     required AttachIntent intent,
   }) {
     final machineId = machine.machine.machineId;
+    var changed = false;
     for (final pane in allPanes.toList()) {
       if (pane.machineId != machineId) continue;
       // A shared machine's pane is drawn from its grant, never attached (seam 2).
-      _bindShared(pane);
+      if (_bindShared(pane)) changed = true;
       if (!panes.contains(pane) && pane.session == null) continue;
       // Navigation may mount a new view; it must never retry a retained stream
       // or discard its output while the machine is unavailable.
@@ -23086,9 +23091,11 @@ class AppNotifier extends ChangeNotifier {
       // recovery ran off pendingOfflineAgentId, which is a single slot, so it
       // could only ever promise restoration to one of them.
       unawaited(_reattachPane(pane, intent: paneIntent));
+      changed = true;
     }
     // A load is also when a pane that could not be attached before (agents not listed yet) can be.
     _schedulePaneRetries();
+    return changed;
   }
 
   /// Every session change repaints, and may mean a pane's stream just died.
@@ -24213,15 +24220,19 @@ class AppNotifier extends ChangeNotifier {
         if (raw is Map && raw['terminal'] is Map) {
           try {
             final agent = Agent.fromJson(Map<String, dynamic>.from(raw));
-            _upsertAgent(machine, agent);
-            _openStartedChild(
+            final changed = _upsertAgent(machine, agent);
+            final placed = _openStartedChild(
               machine,
               agent,
               arrived: machine.agentsListedOnce,
             );
             // Same reattach as `agent_synced` above — a pane can be waiting on this exact agent
             // (e.g. one this window's own New Agent dialog just opened) with no session yet.
-            _attachPendingPanes(machine, intent: AttachIntent.automatic);
+            final attached = _attachPendingPanes(
+              machine,
+              intent: AttachIntent.automatic,
+            );
+            if (!changed && !placed && !attached) return;
           } catch (_) {
             unawaited(_loadMachineData(machine, force: true));
           }
