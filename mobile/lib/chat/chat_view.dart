@@ -233,12 +233,10 @@ class ChatTranscriptViewState extends State<ChatTranscriptView>
     }
   }
 
-  /// Counts from the moment the app is in front of somebody with this chat, and not again for a moment on the app
-  /// switcher.
+  /// Counts from the moment somebody can see the app with this chat: under a system sheet and beside another app too.
   void _countOut() {
     final looked = switch (WidgetsBinding.instance.lifecycleState) {
-      AppLifecycleState.resumed || null => true,
-      AppLifecycleState.inactive => _count != null,
+      AppLifecycleState.resumed || AppLifecycleState.inactive || null => true,
       _ => false,
     };
     if (_behind && looked && _front!.value.enabled) {
