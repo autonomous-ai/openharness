@@ -39,8 +39,11 @@ const MESSAGE_MS = 60_000
 const PICTURE_MS = 15_000
 /** How long a key's mark is waited for in the turn, and before a next key; how often an agent that waits for its turn is looked at. */
 const TRY_MS = 1_000
-/** How long after the last key one more mark is waited for: where a picture had two keys, and before anything is taken out. */
+/** For an agent that may drop a key, how long after the last one more mark is waited for: where a picture had two keys, and
+ *  before anything is taken out. */
 const LATE_MS = 2_000
+/** For one that drops none, how long after its key it keeps the clipboard for its mark, and a failure waits for that. */
+const SLOW_MS = 5_000
 /** How long a Backspace may take to show. */
 const SHOW_MS = 1_000
 const LOOK_MS = 50
@@ -135,6 +138,15 @@ export async function putPictures(files: readonly string[], policy: PicturePolic
 
   const putIn = async (file: string): Promise<'in' | PictureEnd | Untouched> => {
     let ours: (() => Promise<boolean>) | null = null, tries = 0
+    /** Looks for a mark that is late, until [at]. A question or a Stop ends it at once. */
+    const lateMark = async (at: number): Promise<Came | PictureEnd> => {
+      while (goes() && performance.now() < at) {
+        const now = await ready(ours)
+        if (now && now !== 'again') return now
+        await sleep(LOOK_MS)
+      }
+      return 'again'
+    }
     const attempt = async (mine: () => boolean): Promise<Came | PictureEnd | Untouched> => {
       const early = await ready(ours)
       if (early) return early
@@ -162,21 +174,24 @@ export async function putPictures(files: readonly string[], policy: PicturePolic
       if (!goes()) return 'again'
       if (!await stillOurs()) return 'not_ours'
       if (open(seen)) return 'question_open'
-      return seen.box ? came(before, seen.box) : 'again'
+      const shown = seen.box ? came(before, seen.box) : 'again'
+      // An agent that drops no key is only slow. It keeps the clipboard a little longer: with another agent's copy on it, nobody
+      // could say whose picture came.
+      return shown === 'again' && !policy.dropsKeys ? lateMark(pressedAt + SLOW_MS) : shown
     }
 
     await pause(pressedAt + policy.apartMs)
     for (const began = performance.now(); ;) {
       if (!goes()) return over()
-      // An agent that drops no key has ours: its mark is only late, and a second key would show the picture twice. That wait is
-      // outside the turn, as other agents have pictures too.
+      // No second key into an agent that drops none: it would show the picture twice. The rest of the wait is outside the turn,
+      // as other agents have pictures too.
       const late = tries > 0 && !policy.dropsKeys
       const tryAt = performance.now(), since = late ? pressedAt : began
       if (tryAt - since >= PICTURE_MS) return keys ? 'not_taken' : { end: 'untouched', reason: seen.hold ?? 'screen_unreadable' }
-      const tried = late ? await ready(ours).catch((): PictureEnd => 'clipboard_failed') ?? 'again' : await inTurn(attempt)
+      const tried = await (late ? lateMark(pressedAt + PICTURE_MS).catch((): PictureEnd => 'clipboard_failed') : inTurn(attempt))
       if (tried === 'in') break
       if (tried !== 'again') return tried
-      await pause(tryAt + (late ? LOOK_MS : TRY_MS))
+      await pause(tryAt + TRY_MS)
     }
     let box = seen.box!
     if (tries > 1) {
@@ -199,9 +214,12 @@ export async function putPictures(files: readonly string[], policy: PicturePolic
     // nobody can name.
     if (left && (end === 'question_open' ? seen.hold === 'draft_open' : end !== 'unknown_mark')) {
       const marks = (): number => (seen.box ?? before).marks.length - first.marks.length
-      if (marks() < keys) await watch(seen.box ?? before, pressedAt + LATE_MS)
+      if (marks() < keys) await watch(seen.box ?? before, pressedAt + (policy.dropsKeys ? LATE_MS : SLOW_MS))
+      // Still to come from an agent that drops no key, and by now it may be a stranger's picture: told that nothing is left, the
+      // person would send it with their next message.
+      const owed = !policy.dropsKeys && marks() < keys && performance.now() < pressedAt + PICTURE_MS
       // Past a Stop or the 60 seconds nobody waited for a mark that may still come.
-      if (goes()) {
+      if (goes() && !owed) {
         const asItWas = seen.box !== null && came(first, seen.box) === 'again'
         // More marks than keys of ours: one is the person's own.
         left = !asItWas && !(marks() <= keys && await takeOut(isEmpty(first), { ...hands, goes, look }))
