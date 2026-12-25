@@ -3,8 +3,11 @@
  * command or of edits is read the same at every width.
  */
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { AskQuestionController } from '../../lib/questionController.js'
+import type { RegisteredSession } from '../../lib/registry.js'
 import type { QuestionView } from '../facets/screen.js'
+import { cells } from '../kit/questionPane.js'
 import { screenFor } from '../screens.js'
 
 const fixture = (name: string) => readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), 'utf8')
@@ -24,6 +27,8 @@ const notWhole = (panes: Array<[string, string]>, question: string, choices: str
 
 const YES = 'Yes, proceed (y)', NO = 'No, and tell Codex what to do differently (esc)'
 const always = (command: string) => `Yes, and don't ask again for commands that start with \`${command}\` (p)`
+/** Whether no choice of [view] but its No is free; under a command of more rows than one its words may be cut, as before. */
+const onlyNoFree = (view: QuestionView) => free(view).every((label) => label === NO || label === 'No, and tell Codex what to do\u2026')
 
 const WIDTHS = Array.from({ length: 85 }, (_, i) => i + 36)
 /** [text] over rows of [width] cells: broken [between] its words, and a word longer than a row wherever that is full. */
@@ -32,8 +37,8 @@ function wrap(text: string, width: number, first: string, rest: string, between 
   let row = first, empty = true
   const next = () => { rows.push(row.trimEnd()); row = rest; empty = true }
   for (let word of text.split(between)) {
-    if (!empty && row.length + word.trimEnd().length > width) next()
-    while (row.length + word.trimEnd().length > width) {
+    if (!empty && cells(row + word.trimEnd()) > width) next()
+    while (cells(row + word.trimEnd()) > width) {
       const room = width - row.length
       row += word.slice(0, room)
       word = word.slice(room)
@@ -92,19 +97,122 @@ describe('Codex\'s own rows over two lines are read whole (#6253)', () => {
   })
 })
 
-describe('a card that isn\'t sure says so, and offers only No', () => {
-  const onlyNo = (view: QuestionView) => view.whole !== true && free(view).every((label) => label === NO)
+describe('a command over two rows is read where its two rows settle every break (#6253)', () => {
+  /** The card of [command] put on one row: Yes and No free, the choice that names it there, answered on the computer. */
+  const onOneRow = (view: QuestionView, command: string, what: string) => {
+    expect(view, what).toMatchObject({ question: `Approve Shell command: ${command}`, command, whole: true })
+    expect(view.rows.map((row) => [row.label, row.onComputer === true]), what).toEqual([[YES, false], [always(command), true], [NO, false]])
+  }
+  /** Whether [shown] is [command] with its pane's breaks left in, as a card that was whole before shows it. */
+  const withBreaks = (shown: string, command: string) => {
+    const rows = shown.split('\n').map((row) => row.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    return rows.length > 1 && new RegExp(`^${rows.join(' *')}$`).test(command)
+  }
 
-  // The choice that names the command's start is joined over its rows only where the command shows that start on one: elsewhere
-  // it may be cut, as before.
+  it.each([['python', PYTHON, [38, 39, 40, 41, 42, 43, 44, 45]], ['cp', CP, [36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 53, 54, 55, 58, 59, 60, 61]]] as const)(
+    'real screens: %s', (name, command, widths) => {
+      const panes = Object.fromEntries(sweep(name))
+      for (const width of widths) onOneRow(read(panes[width]), command, String(width))
+    })
+
+  // With and without a line break of its own: its choice then names the first line only, and settles nothing.
+  it('real screens at 42 and 48 columns: exactly the command, or not whole', () => {
+    const screens = JSON.parse(fixture('approval-two-rows-0.180.0-42and48x40.json')) as Record<string, Record<string, string>>
+    let settled = 0
+    for (const [command, panes] of Object.entries(screens)) {
+      for (const [width, pane] of Object.entries(panes)) {
+        const view = read(pane)
+        if (view.whole) { onOneRow(view, command, `${width} ${command}`); settled++ }
+        else expect(free(view).length === 1 && onlyNoFree(view), `${width} ${command}`).toBe(true)
+        if (command.includes('\n')) expect(view.whole, `${width} ${command}`).toBe(false)
+      }
+    }
+    expect(settled).toBeGreaterThan(0)
+  })
+
+  // Recorded from the reader before #6253: what it read whole is read the same, the breaks its pane made included.
+  it('every width that was whole before is as it was, real screens', () => {
+    const start = 'cp docs/plans/garden-beds.md', edits = "Yes, and don't ask again for these files (a)"
+    const BEFORE: Array<[string, Array<[number, number]>, string, string]> = [
+      ['touch', [[51, 200]], TOUCH, always(TOUCH)], ['python', [[50, 66], [72, 75], [89, 200]], PYTHON, always(PYTHON)],
+      ['cp', [[50, 50], [62, 63]], `${start}\ndocs/plans/garden-beds-old.md`, always(CP)],
+      ['cp', [[51, 52]], `${start}\ndocs/plans/garden-beds-old.md`, always(`${start} docs/ plans/garden-beds-old.md`)],
+      ['cp', [[56, 57]], `${start}\ndocs/plans/garden-beds-old.md`, always(`${start} docs/plans/ garden-beds-old.md`)],
+      ['cp', [[64, 67], [92, 93], [119, 200]], CP, always(CP)], ['edits', [[52, 200]], '/tmp/garden/notes.txt', edits],
+    ]
+    for (const [name, widths, command, second] of BEFORE) {
+      const panes = sweep(name).filter(([width]) => widths.some(([from, to]) => Number(width) >= from && Number(width) <= to))
+      expect(notWhole(panes, `Approve ${name === 'edits' ? 'edits' : 'Shell command'}: ${command}`, [YES, second, NO]), name).toEqual([])
+    }
+  })
+
+  it.each([42, 48])('at %i columns an answer goes in at Yes and is refused at the choice that names it', async (width) => {
+    const command = 'npm run build -- --mode production --out dist/site', pane = drawn(width, command)
+    onOneRow(read(pane), command, String(width))
+    const answer = async (label: string) => {
+      const apply = vi.fn(async () => { shown = ''; return true })
+      let shown = pane
+      const controller = new AskQuestionController({ getSession: () => ({ agentId: 'agent', sessionId: 'session', engine: 'codex', active: true }) as RegisteredSession,
+        capture: async () => shown, acquireControl: () => () => {}, wait: async () => {}, readQuestion: async (_session, text) => screenFor('codex').inspect(text).question,
+        sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true), questionControlFor: () => ({ apply }) })
+      return { result: await controller.answer({ sessionId: 'session', answers: { [read(pane).question]: label } }), typed: apply.mock.calls.length }
+    }
+    for (const label of [always(command), `${always(command)} (answer on the computer)`]) {
+      expect(await answer(label)).toMatchObject({ result: { ok: false }, typed: 0 })
+    }
+    expect(await answer(YES)).toEqual({ result: { ok: true }, typed: 1 })
+  })
+
+  it.each([
+    ['three rows', 'git commit -m "Add the garden beds page to the site" --no-verify --signoff --quiet', [42, 48]],
+    ['a path broken after a `/` and a `-`', 'cat docs/plans/2026/december/garden-beds-and-paths.md docs/notes/garden-beds.md', [42]],
+    ['letters two cells wide', 'echo "\u5e8a\u306e\u8a08\u753b \u5e8a\u306e\u4e00\u89a7 \u5e8a\u306e\u5730\u56f3" --out docs/beds.txt --all', [42, 48]],
+    ['two blanks in it', 'echo "the garden  beds and the paths" --out docs/beds.txt', []],
+    ['two blanks where a row breaks', 'echo "the garden beds and paths"  --out docs/beds.txt', []],
+    ['a line break in its quotes', 'echo "the garden beds and paths\nand more"', []],
+    ['a line break between two commands', 'echo "the garden beds and paths" --out\necho done', []],
+  ] as Array<[string, string, number[]]>)('drawn, exactly the command or not whole: %s', (what, command, sure) => {
+    const choices = what === 'a line break in its quotes' ? [YES, NO] : [YES, always(command.split('\n')[0]), NO]
+    for (const width of WIDTHS) {
+      const view = read(drawn(width, command, { choices }))
+      if (view.whole) expect(view.command === command || (width >= 50 && withBreaks(view.command!, command)), `${width} ${view.command}`).toBe(true)
+      else expect(free(view).length === 1 && onlyNoFree(view), String(width)).toBe(true)
+    }
+    for (const width of sure) onOneRow(read(drawn(width, command)), command, String(width))
+  })
+
+  it.each([
+    ['only its start', 'npm run build'], ['other words', 'npm run build -- --mode production --out dist/size'], ['a blank less', 'npm runbuild -- --mode production --out dist/site'],
+  ])('a choice that names %s settles nothing', (_what, start) => {
+    for (let width = 36; width < 50; width++) {
+      const view = read(drawn(width, 'npm run build -- --mode production --out dist/site', { choices: [YES, always(start), NO] }))
+      expect(view.whole !== true && free(view).length === 1 && onlyNoFree(view), String(width)).toBe(true)
+    }
+  })
+
+  it('a quote left open settles nothing', () => {
+    for (const width of [42, 48, 60]) expect(free(read(drawn(width, 'echo "the garden beds and paths --out docs/beds.txt --all --quiet'))).length, String(width)).toBe(1)
+  })
+
+  it('a choice with a row out of its column settles nothing', () => {
+    const pane = Object.fromEntries(sweep('python'))[42], moved = pane.replace(/\n {5}(?=\S*[^\n]*` \(p\))/, '\n      ')
+    expect(moved).not.toBe(pane)
+    expect(free(read(moved))).toEqual([NO])
+  })
+})
+
+describe('a card that isn\'t sure says so, and offers only No', () => {
+  const onlyNo = (view: QuestionView) => view.whole !== true && onlyNoFree(view)
+
+  // Codex says the command twice, and only where both break at one place does nothing say what stands there.
   it('a command its pane breaks over two rows, real screens', () => {
     const unsure = (name: string) => sweep(name).filter(([, pane]) => read(pane).whole !== true)
     for (const [, pane] of [...unsure('python'), ...unsure('cp')]) {
       expect(read(pane).question).toMatch(/^Not the whole command: /)
-      expect(free(read(pane))).toEqual([NO])
+      expect(free(read(pane)).length === 1 && onlyNoFree(read(pane))).toBe(true)
     }
-    expect(unsure('python').map(([width]) => Number(width))).toEqual([38, 39, 40, 41, 42, 43, 44, 45])
-    expect(unsure('cp').map(([width]) => Number(width))).toEqual([36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61])
+    expect(unsure('python').map(([width]) => Number(width))).toEqual([36, 37])
+    expect(unsure('cp').map(([width]) => Number(width))).toEqual([47, 48, 49])
   })
 
   // Joined with a blank after a `/` or a `-`, it would name another command than Codex's row does.
@@ -155,7 +263,6 @@ describe('the same words that aren\'t Codex\'s own', () => {
       expect(read(panes['100']).whole, name).toBe(true)
     }
   })
-  const onlyNoFree = (view: QuestionView) => free(view).every((label) => label === NO)
 
   const two = (words: string) => { const at = words.lastIndexOf(' ', 30); return [words.slice(0, at), words.slice(at + 1)] }
   it.each([['its title', TITLE], ['the edits\' title', EDITS], ['a host\'s title', HOST]])('%s in a command or over the dialog, on one row and over two: never whole', (_what, words) => {

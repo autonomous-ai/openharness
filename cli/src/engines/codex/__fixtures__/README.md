@@ -304,6 +304,7 @@ for the command; each closed with Esc, never answered. With SGR, as tmux's `capt
 | approval-sweep-edits-0.180.0-36to200x40.json | the same | edits of `/tmp/garden/notes.txt`, with its `Description:` row |
 | approval-own-words-0.180.0-42to100x40.json | 42, 48 and 100 × 40 | commands that print Codex's title (`head`) or its No row (`no`): `1` with `\n` in the command, `2` over two rows of it |
 | approval-asked-twice-{first,second}-0.180.0-48x40.txt | 48 × 40 | `touch notes.txt` asked twice in one turn: the first dialog, and the second once the first was answered |
+| approval-two-rows-0.180.0-42and48x40.json | 42 and 48 × 40 | commands over two rows, by command and width, a dialog each, from its title to its footer: a path that breaks after a letter, a `/` or a `-`, with nothing, blanks or a line break there. After a line break the `don't ask again` row names the first line only |
 
 Real captures of Codex 0.180.0 against a stand-in model, in a made-up folder; the sweeps are one dialog each, its pane
 resized, each screen taken once five looks 120 ms apart matched. The JSON files have their colours off.

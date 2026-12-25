@@ -95,7 +95,10 @@ describe('an approval the reader doesn\'t know offers only its No from afar', ()
       'its title over three rows': ['  Would you like', '  to run the', '  following command?'],
       'its title over two rows twice': ['  Would you like to run the', '  following command?', '', '  Would you like to run the', '  following command?'],
       'its title over two rows, then on one': ['  Would you like to run the', '  following command?', '', '  Would you like to run the following command?'],
-    }).map(([what, title]): [string, Engine, string] => [`Codex: ${what}`, 'codex', codex({ command: ['ls', 'touch REAL'], title })]),
+    }).map(([what, title]): [string, Engine, string] => [`Codex: ${what}`, 'codex', codex({ command: ['touch REAL'], title })]),
+    // Over a command of more rows than one, nothing says what stands where they break.
+    ['Codex: its title over two rows, and its command', 'codex',
+      codex({ command: ['ls', 'touch REAL'], title: ['  Would you like to run the', '  following command?'] })],
     ['Codex: a command holding a row and the footer\'s words', 'codex',
       codex({ command: ['touch REAL', '1. a', 'Press enter to confirm or esc to cancel', 'ls'] })],
     ['Codex: its title out of the pane', 'codex', codex({ command: ['ls', 'touch REAL', 'a', 'b'] }).split('\n').slice(5).join('\n')],
@@ -109,8 +112,8 @@ describe('an approval the reader doesn\'t know offers only its No from afar', ()
 describe('the dialogs it knows keep their yes from afar', () => {
   // A phone narrows the pane, and Codex's own title then stands over two rows: no other words, so it is read (#6253).
   it('Codex: its own title over two rows', () => {
-    const view = read('codex', codex({ command: ['ls', 'touch REAL'], title: ['  Would you like to run the', '  following command?'] }))
-    expect(view).toMatchObject({ command: 'ls\ntouch REAL', whole: true })
+    const view = read('codex', codex({ command: ['touch REAL'], title: ['  Would you like to run the', '  following command?'] }))
+    expect(view).toMatchObject({ command: 'touch REAL', whole: true })
     expect(free(view)).toEqual(['1. Yes, proceed (y)', '2. No, and tell Codex what to do differently (esc)'])
   })
 
