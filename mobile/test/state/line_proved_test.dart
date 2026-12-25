@@ -124,6 +124,44 @@ void main() {
       });
     });
 
+    test('that talks though it does not answer is asked again, and dialled '
+        'anew once it is silent for a whole question', () {
+      onPhone((phone) {
+        phone.unanswered('terminal_capabilities');
+        phone.awayAndBack();
+        for (var beat = 0; beat < 4; beat++) {
+          phone.async.elapse(const Duration(milliseconds: 900));
+          phone.beats();
+        }
+        expect(phone.line().redials, 0);
+        expect(phone.app.lineProved('m'), isFalse);
+
+        // Asked for the third and last time at 6 s; the last beat was at 3.6.
+        phone.async.elapse(const Duration(milliseconds: 5399));
+        expect(phone.line().redials, 0);
+        phone.async.elapse(const Duration(milliseconds: 1));
+        expect(phone.line().redials, 1);
+        phone.async.elapse(const Duration(seconds: 10));
+        expect(phone.line().redials, 1);
+      });
+    });
+
+    test('that talks is proved by the answer to the question asked '
+        'again', () {
+      onPhone((phone) {
+        phone.unanswered('terminal_capabilities');
+        phone.awayAndBack();
+        phone.beats();
+        phone.line().answers['terminal_capabilities'] = (_) => capabilities();
+        phone.async.elapse(const Duration(milliseconds: 2999));
+        expect(phone.app.lineProved('m'), isFalse);
+
+        phone.async.elapse(const Duration(milliseconds: 1));
+        expect(phone.app.lineProved('m'), isTrue);
+        expect(phone.line().redials, 0);
+      });
+    });
+
     test('in the middle of a dial is left to it, and proved as it '
         'connects', () {
       onPhone((phone) {
@@ -642,6 +680,14 @@ class _Phone {
   void says(String type, [Map<String, dynamic> payload = const {}]) {
     unawaited(push(rig, 'm', type, {'agentId': 'a', ...payload}));
     async.flushMicrotasks();
+  }
+
+  /// A beat of a turn, which the relay carries as any frame of the computer's.
+  void beats() {
+    line()
+      ..heard = DateTime.now()
+      ..heardOverRelay = DateTime.now();
+    says('turn_heartbeat');
   }
 
   void asks(String requestId) => says('commander_question', {
