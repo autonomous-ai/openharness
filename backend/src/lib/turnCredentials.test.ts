@@ -84,28 +84,30 @@ describe('Cloudflare TURN credentials', () => {
     expect(turnCredentials({ now, fetchImpl })!.expiresInMs).toBe(TTL_MS * 0.6)
   })
 
-  it('a server nobody reads from renews while an eighth of the life is left', async () => {
-    vi.useFakeTimers()
-    try {
-      const fetchImpl = vi.fn<typeof fetch>(async () => iceResponse('u1', 'c1'))
-      startTurnCredentialRefresh({ now, fetchImpl })
-      await vi.advanceTimersByTimeAsync(0)
-      expect(fetchImpl).toHaveBeenCalledTimes(1)
+  it.each([['no failed try', 0], ['one failed try', 1], ['two failed tries', 2]])(
+    'a server nobody reads from renews on its own before the credential ends, after %s', async (_name, failures) => {
+      vi.useFakeTimers()
+      try {
+        const fetchImpl = vi.fn<typeof fetch>(async () => iceResponse('u1', 'c1'))
+        startTurnCredentialRefresh({ now, fetchImpl })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(fetchImpl).toHaveBeenCalledTimes(1)
 
-      fetchImpl.mockImplementation(async () => iceResponse('u2', 'c2'))
-      for (let eighth = 1; eighth <= 7; eighth++) {
-        clock += TTL_MS / 8
-        await vi.advanceTimersByTimeAsync(TTL_MS / 8)
+        fetchImpl.mockImplementation(async () => iceResponse('u2', 'c2'))
+        for (let failed = 0; failed < failures; failed++) fetchImpl.mockImplementationOnce(async () => new Response('busy', { status: 503 }))
+        // Fifteen sixteenths through, with no read but the timer's own.
+        for (let step = 1; step <= 60; step++) {
+          clock += TTL_MS / 64
+          await vi.advanceTimersByTimeAsync(TTL_MS / 64)
+        }
+        const creds = turnCredentials({ now, fetchImpl })!
+        expect(creds.credential).toBe('c2')
+        expect(creds.expiresInMs).toBeGreaterThan(TTL_MS * 3 / 4)
+        expect(fetchImpl).toHaveBeenCalledTimes(2 + failures)
+      } finally {
+        vi.useRealTimers()
       }
-      // Seven eighths through, with no read but the timer's own: the new one is there already.
-      expect(fetchImpl).toHaveBeenCalledTimes(2)
-      const creds = turnCredentials({ now, fetchImpl })!
-      expect(creds.credential).toBe('c2')
-      expect(creds.expiresInMs).toBe(TTL_MS)
-    } finally {
-      vi.useRealTimers()
-    }
-  })
+    })
 
   it('keeps the stun-only entry out of the credential', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => iceResponse())
