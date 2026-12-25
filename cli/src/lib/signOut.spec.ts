@@ -201,6 +201,8 @@ describe("harness.log's line for a removal", () => {
     ['win32', 'C:\\Users\\Some One', '"C:\\Users\\Some One\\x\\node.exe" "C:\\Users\\Some One\\x\\cli.js" logout', '"~\\x\\node.exe" "~\\x\\cli.js"'],
     ['darwin', '/Users/Some One', 'node /Users/Some One/x/cli.js logout', 'node ~/x/cli.js'],
     ['linux', '/home/some', '/home/some/x/tool run', '~/x/tool run'],
+    ['linux', '/home/some', 'tool /home/some', 'tool ~'],
+    ['win32', 'C:\\Users\\Some One', 'tool.exe "C:\\Users\\Some One"', 'tool.exe "~"'],
     ['linux', '/home/some', '/home/someone/x/tool run', '/home/someone/x/tool run'],
   ] as const)('on %s, says a path in the home folder from the home (%#)', (platform, home, command, expected) => {
     vi.stubEnv('HOME', home)

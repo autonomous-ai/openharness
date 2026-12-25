@@ -442,9 +442,12 @@ describe('the sign-out lines of earlier versions', () => {
       .toBe(`${HEAD} · pid=4 (~\\AppData\\Local\\programs\\nodejs\\node.exe cli.js)\n`)
   })
 
-  it('copies a new line as before: blanked, and nothing else', () => {
-    const line = `${HEAD} · pid=4 (node /srv/me@h.invalid/cli.js) · parent=3 (tool /Users/somebody) · above=2 (/Users/somebody/bin/tool)\n`
-    const blanked = `${HEAD} · pid=4 (node /srv/<email>/cli.js) · parent=3 (tool ~) · above=2 (~/bin/tool)\n`
+  // 0.7.98 wrote the home out in its lines: that alone makes none of them an earlier one.
+  it('copies a new line as before, and the lines after it: blanked, and nothing else', () => {
+    vi.stubEnv('HOME', '/Users/somebody')
+    vi.stubEnv('USERPROFILE', '/Users/somebody')
+    const line = `${HEAD} · pid=4 (node /srv/me@h.invalid/cli.js) · parent=3 (tool /Users/somebody) · above=2 (/Users/somebody/bin/tool)\n    at a line with no time\n`
+    const blanked = `${HEAD} · pid=4 (node /srv/<email>/cli.js) · parent=3 (tool ~) · above=2 (~/bin/tool)\n    at a line with no time\n`
     for (const name of ['harness.log', REMOVALS_FILE]) expect(exported(line, { name, home: '/Users/somebody' })).toBe(blanked)
   })
 
