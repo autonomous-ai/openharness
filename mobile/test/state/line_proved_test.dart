@@ -727,14 +727,12 @@ void main() {
       });
     });
 
-    test('lets go at once of what an agent asks, and of the turn of one the '
-        'phone could not name yet', () {
+    test('lets go at once of the turn of an agent the phone could not name '
+        'yet', () {
       onPhone((phone) {
         phone
-          ..asks('q1')
           ..says('turn_started', {'agentId': null, 'sessionId': 's-b'})
           ..status(ConnectionStatus.reconnecting);
-        expect(phone.question, isNull);
 
         // Said before the line was lost, and opened only now.
         phone.says('agent_synced', {
@@ -1170,17 +1168,58 @@ void main() {
       });
     });
 
-    test('that was answered elsewhere, on a new line', () {
-      onPhone((phone) {
-        phone
-          ..asks('q1')
-          ..dialledAnew();
-        expect(phone.question, 'q1', reason: 'the computer has yet to say');
+    for (final (name, ends) in <(String, void Function(_Phone))>[
+      (
+        'whose socket closed',
+        (phone) => phone.status(ConnectionStatus.reconnecting),
+      ),
+      (
+        'that was given back',
+        (phone) => phone.status(ConnectionStatus.disconnected),
+      ),
+      (
+        'that the app dials anew',
+        (phone) => phone.status(ConnectionStatus.connecting),
+      ),
+    ]) {
+      test('stands over a line $name, until the next one says that it was '
+          'answered elsewhere', () {
+        onPhone((phone) {
+          phone.asks('q1');
+          ends(phone);
+          expect(phone.question, 'q1');
+          phone.status(ConnectionStatus.connected);
+          expect(phone.question, 'q1', reason: 'the computer has yet to say');
 
-        phone.stillOpen([]);
-        expect(phone.question, isNull);
+          phone.stillOpen([]);
+          expect(phone.question, isNull);
+        });
       });
-    });
+    }
+
+    for (final (name, leaves) in <(String, Future<void> Function(_Phone))>[
+      (
+        'of a computer that leaves the account',
+        (phone) {
+          phone.rig.api.onMachines = () async => const [];
+          return phone.app.refreshMachines();
+        },
+      ),
+      ('of a phone that signs out', (phone) => phone.app.logout()),
+    ]) {
+      test('$name goes at once, and its turn with it', () {
+        onPhone((phone) {
+          phone
+            ..says('turn_started')
+            ..asks('q1');
+          final machine = phone.app.stateOf('m')!;
+          unawaited(leaves(phone));
+          phone.async.flushMicrotasks();
+          expect(machine.blockedAgents, isEmpty);
+          expect(machine.processingAgentIds, isEmpty);
+        });
+      });
+    }
 
     test('that took the place of one answered elsewhere, on a new line', () {
       onPhone((phone) {
