@@ -37,4 +37,5 @@ it('takes a turn end that failed as a flag only, beside aborted or alone', () =>
     expect(liveEvent({ type: 'turn_ended', payload }), JSON.stringify(payload)).toBe(true)
   }
   for (const error of ['API error', false, 1, null]) expect(liveEvent({ type: 'turn_ended', payload: { error } })).toBe(false)
+  for (const aborted of [false, 'yes']) expect(liveEvent({ type: 'turn_ended', payload: { aborted, error: true } })).toBe(false)
 })

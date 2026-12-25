@@ -219,7 +219,8 @@ function childResults(value: unknown): Map<string, ChildResult> {
 /** Whether the error a turn ended in ([codexTaskError]'s [message]) is its account's limit, as accounts/stops.ts reads
  *  the same end: Codex's kind, or the words of a quota stop. */
 export function codexTaskLimited(rawLine: string, message: string): boolean {
-  const error = object(payload(parse(rawLine) ?? {})?.error)
+  // Asked only of a line codexTaskError read an error from: it parses.
+  const error = object(payload(parse(rawLine)!)?.error)
   return error?.codex_error_info === 'usage_limit_exceeded' || quotaStop(message, Date.now()) !== null
 }
 

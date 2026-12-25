@@ -354,6 +354,16 @@ describe('turn hooks', () => {
         expect(run.deps.announceTurnAborted).toHaveBeenCalledWith('s1', engine, expect.stringContaining('ended the turn early'))
         expect(run.deps.emit).toHaveBeenCalledWith('s1', FAILED)
       })
+
+      it(`${engine}: marks only the end failed, not what closes before it`, async () => {
+        const run = setup(engine)
+        const normalizer = engineState()
+        normalizer.abortTurn.mockImplementation(() => { normalizer.turnOpen = false; return [...TEXT, ...ABORT] })
+        put(run, normalizer)
+        run.hooks.onTurnStop({ sessionId: 's1', status: 'error' })
+        await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+        expect(run.deps.emit).toHaveBeenCalledWith('s1', [...TEXT, ...FAILED])
+      })
     }
 
     it('agy: a Stop that says it still waits arms the watch agy declares and closes nothing; any other clears it', async () => {
