@@ -4,7 +4,7 @@
 
 **Goal** — A first launch held by the native guard starts again in its own pane, with its original task delivered once.
 
-**Architecture** — The owning core reserves a private version 1 receipt at the bare create or fork entry point. The existing guard and restore path use the row's ID. The existing startup and minute scan removes private receipts once recovery is impossible or complete.
+**Architecture** — The owning core reserves a private version 1 receipt at the bare create or fork entry point. The existing guard and restore path use the row's ID. The existing startup and minute scan removes private receipts when they are over a day old, the registry is nonempty and no row names them.
 
 **Tech stack** — TypeScript, Node, Vitest, isolated daemons, tmux and Windows PTY.
 
@@ -23,7 +23,7 @@
 - A crash after reservation but before the pane leaves no startup work (tasks 1 and 3).
 - A lost remote reply gives a toast and one child on the owning computer (task 2).
 - A held handoff cannot reconstruct a composed prompt (task 2).
-- A damaged registry, an unreadable archive or an unfinished publication prevents premature cleanup (task 3).
+- An empty registry or a named receipt prevents premature cleanup (task 3).
 
 ## Task 1 — Record a private first launch
 
@@ -55,29 +55,25 @@
 - [ ] In `twodaemons.e2e.ts` parameterize the **whichever installed the hooks last** case. Give each create a fresh app ID in one variant and keep the bare variant. In both, assert every conversation binds once and only its owning daemon hears its hooks, including `dev-later`.
 - [ ] Repeat the focused commands. Expect both reply shapes and all recovery cases green. Run both two-daemon variants with `E2E_BUNDLE=1 npm run test:e2e -- e2e/twodaemons.e2e.ts -t 'whichever installed the hooks last'`.
 
-## Task 3 — Release private receipts safely
+## Task 3 — Sweep private receipts
 
 **Effort** `xhigh` · **Dependencies** tasks 1 and 2
 
-**Files** `cli/src/lib/agentCreationReceipt.ts`, `cli/src/lib/agentCreationReceipt.spec.ts`, `cli/src/lib/registry.ts`, `cli/src/lib/registry.firstLaunch.spec.ts`, `cli/src/lib/registry.quarantine.spec.ts`, `cli/src/core/main.ts`, `cli/src/core/agents/pendingLaunches.spec.ts`, `cli/src/core/agents/heldLaunches.spec.ts`.
+**Files** `cli/src/lib/agentCreationReceipt.ts`, `cli/src/lib/agentCreationReceipt.spec.ts`, `cli/src/core/main.ts`, `cli/src/core/agents/heldLaunches.spec.ts`.
 
-**Interface** — Supply the receipt store with a conservative reference check at the existing scan. The check takes the receipt ID and any known agent ID. Only a proven absence authorizes removal.
+[Core decision](https://github.com/autonomous-ai/openharness/issues/6212#issuecomment-8059005783) supersedes the earlier cleanup design.
 
-- [ ] Add **a sweep keeps every possible recovery**. Pause `runFirst` before the row exists, then exercise starting, held and archived rows. Keep each receipt, including an archived row with only a pending reservation on disk after a crash. Block registry writes, quarantine malformed bytes and reopen the registry. Keep all receipts while evidence is unsafe. An unreadable stopped record must also retain its receipt. Assert an interrupted save cannot erase a still-referenced task.
-- [ ] Add **a sweep returns the folder to its original contents**. Use 1 and 1,000 confirmed private launches, one deleted agent and one final failure. Compare exact names and bytes with the original folder. Reopen after a crash between reservation and pane creation, assert zero launches and remove the orphan. Keep caller IDs, scrubbed outcomes and cancellation records. Check an ordinary pending intent still runs once.
-- [ ] Extend the existing fake-clock cases in `heldLaunches.spec.ts`. At 9 repeated holds the row can recover. At 10, or after 15 minutes held for native evidence, assert one final failure, no further dispatch and the existing Start failed pane. Check `NATIVE_GUARD_REPEATED` or `NATIVE_EVIDENCE_UNSETTLED` without paths. Assert the final row releases its reference.
-- [ ] Run `npx vitest run src/lib/agentCreationReceipt.spec.ts src/lib/registry.{firstLaunch,quarantine}.spec.ts src/core/agents/{heldLaunches,pendingLaunches}.spec.ts`. Expect private records to remain after the sweep and failed rows to retain their IDs.
-- [ ] Release the row's ID on final failure. In `pendingIntents()` remove only marked receipts with no in-flight or live reference, no archived reference and trustworthy registry evidence. Check `stoppedAgents.get` by key and retain on read failure. Account for quarantined evidence after restart and uncertain outcomes. Keep the existing cursor and its 64-entry, 20 ms pass budget. Clear any corresponding unsaved outcome on removal.
-- [ ] Repeat the focused command. Expect every guard, bound, replay and folder comparison to pass.
+- [ ] Add a receipt scan test using file times. Check a fresh receipt, exactly one day, an older named receipt, an empty registry, an old caller receipt and a missing file during a scan. The old held row must still recover its prompt. Subsequent entries are still visited.
+- [ ] Check the folder's names and bytes after one and 1,000 confirmed launches, a closed failure, a deletion and an orphan left before dispatch. Advance the age past a day and complete one scan with a nonempty registry. Assert no new launches and no residue.
+- [ ] Run the receipt spec. Expect the old unreferenced private records to remain before the fix.
+- [ ] Apply the four conditions to the existing minute scan. Remove only a computer-made receipt older than a day when the registry holds at least one row and none names the ID. Keep the cursor's existing budget. Use the current registry, no archive lookup, new ID shape, registry changes or additional timer.
+- [ ] Run `npx vitest run src/lib/agentCreationReceipt.spec.ts src/core/agents/heldLaunches.spec.ts`. Check the existing fake-clock limits of ten repeated holds and fifteen minutes of unsettled evidence. The failed row and its retry remain available, with a path-free cause.
 
 ## Known limits
 
 - Wi-Fi Store agent creation is out of scope because of a separate create query collision.
 - A handoff fork's composed prompt cannot be recovered. Caller receipts retain their current lifetime.
-
-## Open question for the leader
-
-1. A crash can leave only a pending receipt, while the archive is keyed by agent ID. May the core preallocate the agent ID and combine it with a fresh UUID in the private receipt ID? This gives the sweep a keyed archive check after a crash using the existing record. Keep the private ID out of all replies.
+- A stopped agent without a conversation may lose its receipt after one day. A subsequent resume held by the guard can still say Start failed.
 
 ## Verification
 
