@@ -13,6 +13,8 @@ import { execFileSync } from 'child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readlinkSync } from 'fs'
 import { dirname, join } from 'path'
 import { env } from '../config/env.js'
+import { accountHome } from './accountHome.js'
+import { blankHome } from './blankHome.js'
 import { redactSecretsInText } from './redactSecrets.js'
 import { clearAuthSession } from './authSession.js'
 import { SecretNotDeleted } from './deleteSecretFile.js'
@@ -118,9 +120,11 @@ const KEY = /[\w+-]{32}/
  * What harness.log says of a command line: its program, and its first word when that is a plain name or path and no
  * option. That names who signed the computer out. The rest is left out, and in doubt these are too: the processes above
  * are anybody's programs, and no list knows which of their words are private. `ps` gives no quotes, so of a program's
- * path with spaces its first two words are said at most.
+ * path with spaces its first two words are said at most. The home is written `~` first: cut at a space in its name, a path
+ * would say the start of that name and no program.
  */
-function programAndWord(command: string): string {
+function programAndWord(commandLine: string): string {
+  const command = blankHome(commandLine, accountHome())
   const found = PROGRAM.exec(command)
   if (!found) return 'unknown'
   const [start, program] = found

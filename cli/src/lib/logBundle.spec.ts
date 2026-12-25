@@ -30,7 +30,7 @@ vi.mock('node:fs', async (importOriginal) => {
     },
   }
 })
-afterEach(() => { race.afterList = () => {}; race.afterCheck = () => {}; race.ids = {} })
+afterEach(() => { race.afterList = () => {}; race.afterCheck = () => {}; race.ids = {}; vi.unstubAllEnvs() })
 
 describe('zipWriter', () => {
   it('round-trips deflated and stored entries', () => {
@@ -437,6 +437,8 @@ describe('the sign-out lines of earlier versions', () => {
 
   it('blanks a home folder with a space in its name before a command is cut to its program', () => {
     const home = 'C:\\Users\\Some One'
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
     expect(exported(`${HEAD} · pid=4 (${home}\\AppData\\Local\\programs\\nodejs\\node.exe cli.js logout)\n`, { home }))
       .toBe(`${HEAD} · pid=4 (~\\AppData\\Local\\programs\\nodejs\\node.exe cli.js)\n`)
   })
