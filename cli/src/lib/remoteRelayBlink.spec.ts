@@ -26,6 +26,7 @@ async function world() {
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   let off = false
+  let busy = false
   let going = 0
   let dials = 0
   const sockets = new Set<WebSocket>()
@@ -51,7 +52,9 @@ async function world() {
       if (isBinary) return
       const frame = JSON.parse(raw.toString()) as { type: string }
       if (frame.type === 'machine_select') {
-        ws.send(JSON.stringify(off
+        ws.send(JSON.stringify(busy
+          ? { type: 'machine_select_error', payload: { machineId, error: 'RATE_LIMITED', retryAfterMs: 30_000 } }
+          : off
           ? { type: 'machine_select_error', payload: { machineId, error: 'MACHINE_OFFLINE', retryAfterMs: 30_000 } }
           : { type: 'connected', payload: { machineId, p2p: null } }))
       } else if (frame.type === 'e2e_hello') manager.handleFrame(connId, frame)
@@ -84,6 +87,8 @@ async function world() {
     back() { off = false },
     /** The next [n] dials meet the server itself going (a deploy), not the machine's word. */
     serverGoing(n: number) { going = n },
+    /** Selects are refused for another reason than offline, with the backend's word to wait 30 s. */
+    busy(on: boolean) { busy = on },
   }
 }
 
@@ -184,6 +189,18 @@ describe('a computer gone for a few seconds (#6196)', () => {
     await held
     expect(Date.now() - at).toBeLessThan(150)
     other.detach()
+  })
+
+  it('a refusal for another reason than offline is answered from memory, as before: six selects, one dial', async () => {
+    const w = await world()
+    const first = await w.window()
+    await w.goAway()
+    first.detach()
+    w.busy(true)
+    const before = w.dials()
+    await expect(w.window()).rejects.toBeTruthy()
+    for (let i = 0; i < 5; i++) { w.advance(2_000); await expect(w.window()).rejects.toBeTruthy() }
+    expect(w.dials() - before).toBe(1)
   })
 
   it('a computer not seen in the last minute is refused at once, as before', async () => {
