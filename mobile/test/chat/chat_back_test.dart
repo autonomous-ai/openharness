@@ -1318,6 +1318,62 @@ void main() {
     });
   });
 
+  group('at work, with a line that died while the app was away, Stop', () {
+    /// The turn heard begin, and the app back on a new line whose list of agents takes two seconds. Gives whether Stop
+    /// was there in each frame since the app left, and what lets the list end.
+    Future<(_Phone, List<bool>, Completer<void>)> back(
+      WidgetTester tester,
+      String state,
+    ) async {
+      final phone = await open(tester);
+      await phone.starts();
+      phone
+        ..lists(state)
+        ..leavesAndLineDies();
+      final stops = <bool>[], list = Completer<void>();
+      phone.line.slow['agents_list'] = list;
+      void look(Duration _) {
+        stops.add(stopButton.evaluate().isNotEmpty);
+        tester.binding.addPostFrameCallback(look);
+      }
+
+      tester.binding.addPostFrameCallback(look);
+      await phone.comesBackOnNewLine();
+      await tester.pump(const Duration(seconds: 2));
+      expect(phone.line.dials, 1);
+      expect(stops, isNotEmpty);
+      expect(stops, isNot(contains(false)));
+      return (phone, stops, list);
+    }
+
+    testWidgets('stands in every frame, and goes on standing', (tester) async {
+      final (phone, stops, list) = await back(tester, 'working');
+      list.complete();
+      await frames(tester);
+      expect(stops, isNot(contains(false)));
+      phone.works(timed: false);
+      await phone.close();
+    });
+
+    testWidgets('goes as the list says that the turn ended meanwhile', (
+      tester,
+    ) async {
+      final (phone, _, list) = await back(tester, 'idle');
+      list.complete();
+      await frames(tester);
+      phone.rests();
+      await phone.close();
+    });
+
+    testWidgets('goes as the computer refuses its list', (tester) async {
+      final (phone, _, list) = await back(tester, 'working');
+      list.completeError(refusal('UNAVAILABLE'));
+      await frames(tester);
+      phone.rests();
+      await phone.close();
+    });
+  });
+
   group("the chat's foot, until the chat is up to date,", () {
     testWidgets('holds the work it said, as it stood, then keeps its room '
         'under the line', (tester) async {
