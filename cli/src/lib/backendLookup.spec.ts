@@ -193,6 +193,16 @@ it.each(['fetch', 'ws'] as const)('%s: with the line away, a last known address 
   expect(lines).toEqual([USING])
 })
 
+it('gives the address that worked before one that did not: a dead one ahead of it would take 2 of the 3 seconds', async () => {
+  const { lookup, backend, lose } = await started({ known: false })
+  // The server listens on the other alone: this one is refused.
+  const refuses: LookupAddress = { address: '::1', family: 6 }
+  lookup.names.set(BACKEND, [refuses, LOOPBACK])
+  expect(await reach(backend.port, 'ws')).toBe('connected')
+  lose()
+  expect(await ask(BACKEND, { all: true })).toEqual([null, [LOOPBACK, refuses]])
+})
+
 it('a connection refused at once is not one that does not answer: the next is made', async () => {
   const { backend, lose } = await started()
   lose()
