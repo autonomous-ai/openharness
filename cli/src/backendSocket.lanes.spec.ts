@@ -400,12 +400,26 @@ describe('the client that asked', () => {
     expect(on.closed).toHaveBeenCalledExactlyOnceWith('c1', expect.any(String), false)
   })
 
-  it('a terminal it asked for in line is not opened for the next', async () => {
+  const leaves: Array<[string, (on: ReturnType<typeof asker>) => unknown]> = [
+    ['another client', (on) => on.becomes(OTHER)],
+    ['disconnected', (on) => on.socket.fromGateway.disconnected('c1')],
+    ['the link down', (on) => { on.socket.fromGateway.client('c1', null); on.socket.fromGateway.linkDown() }],
+  ]
+  it.each(leaves)('a terminal asked for in line is not opened once it has gone: %s', async (_how, leave) => {
     const on = asker()
     const asked = [on.asked('agents_list'), on.asked('terminal_open')]
-    on.becomes(OTHER)
+    await leave(on)
     on.release()
     await Promise.all(asked)
     expect(on.opened).not.toHaveBeenCalled()
+  })
+
+  it('the same app\'s new session gets its terminal', async () => {
+    const on = asker()
+    const asked = [on.asked('agents_list'), on.asked('terminal_open')]
+    on.becomes({ ...ASKER })
+    on.release()
+    await Promise.all(asked)
+    expect(on.opened).toHaveBeenCalledExactlyOnceWith('c1', 'terminal_open', expect.anything())
   })
 })

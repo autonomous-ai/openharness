@@ -180,6 +180,23 @@ describe('TerminalStreamManager', () => {
     expect(sent.find((frame) => frame.type === 'terminal_ready')).toMatchObject({ connId: 'web-2', payload: { readOnly: false } })
   })
 
+  it('leaves the terminal with the window using it when one whose turn is still to come has gone', async () => {
+    const open = { protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30 }
+    let attached!: () => void
+    const attaching = new Promise<void>((resolve) => { attached = resolve })
+    const attach = vi.spyOn(terminals, 'openStream').mockImplementation(async () => { await attaching; return { state: 'succeeded', value: stream } as never })
+    const used = manager.handleFrame('local:desk', 'terminal_open', { ...open, requestId: 'used' })
+    const late = manager.handleFrame('web-1', 'terminal_open', { ...open, requestId: 'late' })
+    await vi.advanceTimersByTimeAsync(0)
+    await manager.closeConnection('web-1')
+    attached()
+    await Promise.all([used, late])
+    expect(attach).toHaveBeenCalledOnce()
+    // The other's opening is its own: it opens, and nobody takes it over.
+    expect(sent.map((frame) => [frame.connId, frame.type])).toEqual([['local:desk', 'terminal_ready']])
+    expect(stream.closed).toBe(false)
+  })
+
   it('streams an agent on the PTY host as one on tmux', async () => {
     agents.set('agent-pty', {
       ...session('codex', 'agent-pty'),
