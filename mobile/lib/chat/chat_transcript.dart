@@ -467,8 +467,14 @@ class ChatConversation extends ChangeNotifier {
       }
       List<int?> placed({bool reached = true}) =>
           _placesOf(rows, before, since, own, lately: lately, reached: reached);
+      // The row right before the hole has to be there too: two in the words of older ones, said since, would hide what is
+      // between them. An answer told in pieces may have grown, and isn't looked for.
+      int? joined(List<int?> places) =>
+          !again || back && words == null && !places.contains(end - 1)
+          ? null
+          : _joinsAt(places, end);
       var places = placed();
-      var joins = again ? _joinsAt(places, end) : null;
+      var joins = joined(places);
       for (
         var pages = 1;
         back &&
@@ -482,7 +488,7 @@ class ChatConversation extends ChangeNotifier {
         if (_disposed || generation != _generation) return true;
         rows.insertAll(0, _parsedOlder(page));
         places = placed();
-        joins = _joinsAt(places, end);
+        joins = joined(places);
       }
       // The rows from before the hole are further back still: the same words here are others.
       if (back && joins == null && page.hasMore) {
