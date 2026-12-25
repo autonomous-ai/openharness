@@ -176,10 +176,10 @@ export function startTurnCredentialRefresh(deps: TurnCredentialDeps = {}): void 
   const resolved = resolveDeps(deps)
   void refresh(resolved)
   if (timer) clearInterval(timer)
-  // An eighth of the ttl: a tick lands inside the refresh window (the last quarter) with an eighth of the life
-  // still left, and one more after a failed try. At a quarter, the tick at three quarters found exactly a quarter
-  // left, which is not yet the window, so a server nobody read from renewed only once its credential had ended.
-  const period = Math.max(60_000, (env.TERMINAL_P2P_TURN_TTL_SECONDS * 1000) / 8)
+  // A sixteenth of the ttl: three ticks land inside the refresh window (the last quarter), so a failed try has two more
+  // before the credential ends. At a quarter, the tick at three quarters found exactly a quarter left, which is not yet
+  // the window, so a server nobody read from renewed only once its credential had ended.
+  const period = Math.max(60_000, (env.TERMINAL_P2P_TURN_TTL_SECONDS * 1000) / 16)
   timer = setInterval(() => { void turnCredentials(deps) }, period)
   timer.unref?.()
 }
