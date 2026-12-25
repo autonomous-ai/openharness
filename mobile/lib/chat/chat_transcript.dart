@@ -439,7 +439,7 @@ class ChatConversation extends ChangeNotifier {
   int _fell = 0;
   int _caught = 0;
 
-  /// The most reads that fail for each time the chat fell behind, and the time from one to the next.
+  /// The most reads that fail for each time the chat fell behind or was opened again, and the time from one to the next.
   static const maxTries = 3;
   static const tryAgainAfter = Duration(seconds: 2);
   int _tries = 0;
@@ -1118,6 +1118,9 @@ class ChatConversation extends ChangeNotifier {
     _endWait();
     _changed();
   }
+
+  /// Somebody opened the chat again: its tries begin anew. It tells nobody, as whoever opens it asks [owesRead] next.
+  void tryAnew() => _tries = 0;
 
   /// Among the events of [_held], where the line was lost.
   static const _lineLost = 'line_lost';

@@ -1146,6 +1146,9 @@ class _TerminalPageState extends State<TerminalPage>
   /// On while this page is the one in front: off beside that one (`AgentSwipeHost`), and under another page.
   ValueListenable<TickerModeData>? _tickerMode;
 
+  /// [_ownChat] while this page is the one in front, as [_readOwed] saw it last.
+  ChatConversation? _chatInFront;
+
   void _watchOwed(ChatConversation? chat) {
     if (!identical(chat, _ownChat)) {
       _ownChat?.removeListener(_readOwed);
@@ -1157,12 +1160,15 @@ class _TerminalPageState extends State<TerminalPage>
   /// Reads what [_ownChat] owes ([ChatConversation.owesRead]), if somebody can see it, under a system sheet and beside
   /// another app too, and its computer answers. Asked as any of that changes: its computer in reach again comes with a
   /// build ([_PageFacts]). Not once its computer is [PhoneMachineStatus.ready]: that waits for the list of agents too,
-  /// and this page has its agent.
+  /// and this page has its agent. A chat that comes to the front has its tries again, once.
   void _readOwed() {
-    if (!(_ownChat?.owesRead ?? false) ||
+    final chat = (_tickerMode?.value.enabled ?? true) ? _ownChat : null;
+    if (!identical(chat, _chatInFront)) {
+      _chatInFront = chat?..tryAnew();
+    }
+    if (!(chat?.owesRead ?? false) ||
         (_lifecycle != AppLifecycleState.resumed &&
-            _lifecycle != AppLifecycleState.inactive) ||
-        !(_tickerMode?.value.enabled ?? true)) {
+            _lifecycle != AppLifecycleState.inactive)) {
       return;
     }
     final machine = widget.notifier.stateOf(widget.machineId);
