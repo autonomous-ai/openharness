@@ -230,6 +230,20 @@ describe('Claude Code\'s permission or question over a draft', () => {
     })
   })
 
+  // Its top out of sight, it is known by its mark or by the rule under its command: with neither, nothing says it is a dialog.
+  it('reads a dialog taller than the pane by its mark, or by a rule of its own', () => {
+    const tall = draft('permission-tall-2.1.358-80x24').split('\n')
+    const mark = tall.findIndex((row) => plain(row).trim() === '↑ 35 more lines'), dashed = tall.findLastIndex((row) => /^╌{6,}/.test(plain(row)))
+    expect(dashed).toBeGreaterThan(0)
+    expect(mark).toBeGreaterThan(dashed)
+    const read = (rows: string[]) => screen.inspect(rows.join('\n')).dialog
+    expect(read(tall.slice(dashed + 1))).toBe('draft')
+    expect(read(tall.toSpliced(mark, 1))).toBe('draft')
+    expect(read(tall.toSpliced(mark, 1).slice(dashed + 1))).not.toBe('draft')
+    // As a reply could write it, in by two columns.
+    expect(read(tall.with(mark, ` ${tall[mark]}`).slice(dashed + 1))).not.toBe('draft')
+  })
+
   it.each(['typed-both-2.1.358-80x24', 'typed-rows-2.1.358-80x24'])('reads the same words typed into an idle box as a draft: %s', (name) => {
     expect(screen.inspect(draft(name))).toMatchObject({ dialog: null, messageHold: null, pane: { draft: true } })
   })
