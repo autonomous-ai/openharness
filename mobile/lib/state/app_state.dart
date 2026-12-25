@@ -10699,11 +10699,9 @@ class AppNotifier extends ChangeNotifier {
     if (isNewLine || !online) {
       chatConversations.outOfHearing(machineId);
       machine._work = _LineWork();
-    }
-    // A turn may have ended while no line was up, and nothing says so again: the new line's first
-    // list says who works ([_readWork]). What an agent asks stays, for the machine does say that
-    // again (`commander_questions_open`).
-    if (isNewLine) {
+      // A turn may have ended while no line was up, or the machine was off, and nothing says so
+      // again: the first list from here on says who works ([_readWork]). What an agent asks stays,
+      // for the machine does say that again (`commander_questions_open`).
       for (final agentId in machine.processingAgentIds.toList()) {
         _endWork(machineId, agentId);
       }
