@@ -1241,8 +1241,9 @@ test('a countries file with a row that is not "<territory> <true|false>", a terr
   assert.equal(gone.reqs.length, 0);
 });
 
-test('a pictures folder of no display type, a file that is no PNG or has an alpha channel, an empty set, more than ten pictures or a folder that is not there is refused before the store is asked', async (t) => {
+test('a pictures folder of no display type, a file that is no PNG or has transparency, an empty set, more than ten pictures or a folder that is not there is refused before the store is asked', async (t) => {
   const r = await rig(t);
+  const trns = png(1290, 2796, 'with tRNS', 3);
   const eleven = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`APP_IPHONE_67/${String(i).padStart(2, '0')}.png`, png(1290, 2796, `eleven ${i}`)]));
   const folders: [Record<string, Buffer>, RegExp][] = [
     [{ 'APP_IPHONE_58/01.png': png(1125, 2436, 'old phone') }, /APP_IPHONE_58 is not a display type/],
@@ -1250,7 +1251,9 @@ test('a pictures folder of no display type, a file that is no PNG or has an alph
     [{ 'APP_IPHONE_67/01.png': Buffer.from('words, not a picture') }, /APP_IPHONE_67\/01\.png is not a PNG/],
     // "Images can't include alpha channels or transparencies" (App Store Connect Help, screenshot
     // specifications).
-    [{ 'APP_IPHONE_67/01.png': png(1290, 2796, 'with alpha', 6) }, /APP_IPHONE_67\/01\.png has an alpha channel/],
+    [{ 'APP_IPHONE_67/01.png': png(1290, 2796, 'with alpha', 6) }, /APP_IPHONE_67\/01\.png has transparency/],
+    // A palette (colour type 3) with a tRNS chunk: transparency with no alpha channel.
+    [{ 'APP_IPHONE_67/01.png': Buffer.concat([trns.subarray(0, 33), Buffer.from('0000000174524e530000000000', 'hex'), trns.subarray(33)]) }, /APP_IPHONE_67\/01\.png has transparency/],
     [{ 'APP_IPHONE_67/.keep': Buffer.from('') }, /APP_IPHONE_67 holds no picture/],
     [{ '.keep': Buffer.from('') }, /holds no display type folder/],
     [eleven, /APP_IPHONE_67 holds 11 pictures/],
