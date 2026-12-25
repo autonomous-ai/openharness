@@ -22,10 +22,9 @@
 ///  - its session, device keys and counters in memory ([SampleMemoryStore]);
 ///  - a microphone that records nothing ([SampleVoiceRecorder]);
 ///  - the New form's draft, which is a global, put back as it was when the sample is left;
-///  - Settings ▸ Chat UI and Show chat, held unsaved and put back as they were however it goes.
+///  - Settings ▸ Chat UI and Show chat, a store of its own in memory ([SampleSession.chatView]):
+///    the real app's pages stay mounted under the sample and read the real one.
 library;
-
-import 'dart:async';
 
 import 'package:flutter/material.dart';
 
@@ -35,6 +34,7 @@ import 'package:harness_mobile/phone/phone_shell.dart';
 import 'package:harness_mobile/phone/voice_input_scope.dart';
 import 'package:harness_mobile/state/app_state.dart';
 
+import 'sample_notifier.dart' show SampleMemoryStore;
 import 'sample_runtime.dart';
 
 export 'sample_runtime.dart' show SampleConnection, SampleRuntime;
@@ -74,6 +74,11 @@ abstract interface class SampleSession {
   /// Whether the end card ("That's Harness") has been shown this visit — it comes once.
   bool get endCardSeen;
   set endCardSeen(bool value);
+
+  /// Settings ▸ Chat UI and Show chat in the sample, starting from the real app's default: its own,
+  /// never saved, so a choice there neither turns the real pages under it to chat nor reaches the
+  /// state file. Read through [SampleMode.chatViewOf].
+  ChatViewStore get chatView;
 }
 
 /// Marks everything under it as sample mode — see [maybeOf].
@@ -93,6 +98,11 @@ class SampleMode extends InheritedWidget {
   static SampleSession? ofNotifier(AppNotifier notifier) => _open[notifier];
 
   static final Expando<SampleSession> _open = Expando('sample mode');
+
+  /// The Chat UI choices a page in [context], showing [notifier], reads and sets: the sample's own
+  /// ([SampleSession.chatView]) in the sample, else the app's [chatViewStore].
+  static ChatViewStore chatViewOf(BuildContext context, AppNotifier notifier) =>
+      (maybeOf(context) ?? ofNotifier(notifier))?.chatView ?? chatViewStore;
 
   @override
   bool updateShouldNotify(SampleMode oldWidget) => oldWidget.session != session;
@@ -117,9 +127,11 @@ class _SampleModeScreenState extends State<SampleModeScreen>
   /// open on it nor leave its own behind.
   NewAgentDraft? _realDraft;
 
-  /// Puts back the real app's Settings ▸ Chat UI and Show chat choices: the sample's last only while
-  /// it is open, and are never saved.
-  late final VoidCallback _releaseChatView;
+  @override
+  final ChatViewStore chatView = ChatViewStore(
+    storage: SampleMemoryStore(),
+    chatByDefault: chatViewStore.chatByDefault,
+  );
 
   bool _leaving = false;
 
@@ -134,7 +146,6 @@ class _SampleModeScreenState extends State<SampleModeScreen>
     super.initState();
     _realDraft = newAgentDraft;
     newAgentDraft = null;
-    _releaseChatView = chatViewStore.holdUnsaved();
     SampleMode._open[_runtime.notifier] = this;
   }
 
@@ -156,9 +167,7 @@ class _SampleModeScreenState extends State<SampleModeScreen>
     SampleMode._open[_runtime.notifier] = null;
     _runtime.dispose();
     newAgentDraft = _realDraft;
-    // After this frame's unmount: the release tells its listeners, and a widget marked to rebuild
-    // while the tree is locked throws. Nothing is built before it runs.
-    scheduleMicrotask(_releaseChatView);
+    chatView.dispose();
     super.dispose();
   }
 

@@ -209,7 +209,9 @@ class _Body extends StatelessWidget {
       ),
       // How every agent opens: its terminal, or its conversation as chat — see `chat/chat_view.dart`.
       const SettingsCaption('Chat UI'),
-      SettingsGroup(children: [_ChatUiRow()]),
+      SettingsGroup(
+        children: [_ChatUiRow(SampleMode.chatViewOf(context, notifier))],
+      ),
       // ⚠️ **Its own section, not a row under Terminal.** The rows above answer
       // what the pane LOOKS like — face, size, colours. This one answers what the mic HEARS, which is
       // the other half of the terminal and the one people go looking for when
@@ -603,14 +605,18 @@ class _Avatar extends StatelessWidget {
 /// Settings ▸ Chat UI: every agent opens as chat, or as its terminal. Turning it either way also
 /// clears the agents switched one at a time from their header ([ChatViewStore.setChatByDefault]).
 class _ChatUiRow extends StatelessWidget {
+  const _ChatUiRow(this.store);
+
+  /// The sample's own in the sample ([SampleMode.chatViewOf]).
+  final ChatViewStore store;
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: chatViewStore,
+    listenable: store,
     builder: (context, _) {
       AppTheme.watch(context);
-      final on = chatViewStore.chatByDefault;
-      void toggle(bool value) =>
-          unawaited(chatViewStore.setChatByDefault(value));
+      final on = store.chatByDefault;
+      void toggle(bool value) => unawaited(store.setChatByDefault(value));
       return MergeSemantics(
         child: SettingsRow(
           title: 'Open agents in Chat UI',
