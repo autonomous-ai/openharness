@@ -516,11 +516,19 @@ void main() {
                   answers.last.bottom > fold + .01 &&
                   answers.first.top < fold) {
                 cuts++;
-                expect(
-                  answers.where((a) => a.top + 4 < fold && a.bottom - 4 > fold),
-                  isNotEmpty,
-                  reason: '$words words, $long: the fold at $fold, $answers',
+                final reason =
+                    '$words words, $long: the fold at $fold, $answers';
+                final cut = answers.indexWhere(
+                  (a) => a.top + 4 < fold && a.bottom - 4 > fold,
                 );
+                expect(cut, isNonNegative, reason: reason);
+                // The one above it is clear of the fade: its first tap answers.
+                if (cut > 0) {
+                  final sent = phone.answers.length;
+                  await tester.tapAt(answers[cut - 1].center);
+                  await frames(tester);
+                  expect(phone.answers, hasLength(sent + 1), reason: reason);
+                }
               }
               await phone.gone('q$words');
             }
@@ -541,45 +549,75 @@ void main() {
         await frames(tester);
       }
       await phone.asks(_permission('npm test'));
-      // The lowest answer in sight above the fade, which the card's move takes furthest.
+      // The lowest answer in sight, clear of the fade where one is, which the card's move takes furthest.
       final view = _cardView(tester);
       final fade = _fade.evaluate().isEmpty
           ? view.bottom
           : tester.getRect(_fade.first).top;
-      final clear = view.intersect(
-        Rect.fromLTRB(view.left, view.top, view.right, fade),
-      );
-      final target =
-          [
-            '1. Yes',
-            "2. Yes, and don't ask again for rm commands",
-            '3. No',
-          ].lastWhere(
-            (answer) =>
-                tester
-                    .getRect(find.widgetWithText(OutlinedButton, answer))
-                    .intersect(clear)
-                    .height >=
-                12,
-          );
+      final clear = Rect.fromLTRB(view.left, view.top, view.right, fade);
+      const labels = [
+        '1. Yes',
+        "2. Yes, and don't ask again for rm commands",
+        '3. No',
+      ];
+      Rect seen(String answer, Rect within) => tester
+          .getRect(find.widgetWithText(OutlinedButton, answer))
+          .intersect(within);
+      final whole = labels.where((answer) => seen(answer, clear).height >= 12);
+      final target = whole.isNotEmpty
+          ? whole.last
+          : labels.lastWhere((answer) => seen(answer, view).height >= 12);
       final button = find.widgetWithText(OutlinedButton, target);
       final before = tester.getRect(button);
-      final finger = await tester.startGesture(before.intersect(clear).center);
+      final finger = await tester.startGesture(
+        seen(target, whole.isNotEmpty ? clear : view).center,
+      );
       await tester.pump();
       raise ? raiseKeyboard(tester) : lowerKeyboard(tester);
       await frames(tester);
       expect(tester.getRect(button).top, isNot(before.top), reason: 'it moved');
       await finger.up();
       await frames(tester);
-      expect(
-        [for (final a in phone.answers) a['answers']],
-        anyOf(isEmpty, [
-          {'Approve Bash': target.substring(3)},
-        ]),
-      );
+      // Growing, the card keeps an answer that was clear of the fade in sight: it answers. Else it may answer, or
+      // only scroll the card on.
+      final answered = [
+        {'Approve Bash': target.substring(3)},
+      ];
+      expect([
+        for (final a in phone.answers) a['answers'],
+      ], !raise && whole.isNotEmpty ? answered : anyOf(isEmpty, answered));
       await phone.close();
     });
   }
+
+  testWidgets('a card shows at the height it keeps from its first frame, and '
+      'as the keyboard moves', (tester) async {
+    for (final (size, words) in [
+      (_phone61, 40),
+      (smallestPhone, 1),
+      (smallestPhone, 40),
+    ]) {
+      final phone = await open(tester, phone: size);
+      await phone.app.handleMachineEventForTest('m', {
+        'type': 'commander_question',
+        'agentId': 'a',
+        'dbSessionId': 'session-a',
+        'payload': _asking(words, id: 'q', long: 20),
+      });
+      await tester.pump();
+      final first = _card(tester).height;
+      await frames(tester);
+      expect(_card(tester).height, first, reason: '$words words on $size');
+      for (final move in [raiseKeyboard, lowerKeyboard]) {
+        move(tester);
+        await tester.pump();
+        final now = _card(tester).height;
+        await frames(tester);
+        expect(_card(tester).height, now, reason: '$words words on $size');
+      }
+      await phone.close();
+    }
+  });
 
   for (final (name, size, scale) in [
     ('larger text', _phone61, 2.0),
