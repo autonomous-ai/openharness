@@ -884,6 +884,32 @@ A card stands over a lost line until the next one says which questions are open
 (#6179); an answer pressed meanwhile isn't kept, and the card says
 `Not sent. Try again.`
 
+**Phone chat's pictures** (`mobile/lib/chat/chat_attached.dart`, #6162): what `+`
+adds stands in the message box at once, over the words: one row for pictures and
+files, in the order added, 8 points apart, that scrolls sideways. A picture is 56
+points square with the control radius. A file is a card as high, on the recess
+ground: a paper clip, and the name on at most two lines of the caption size, cut
+in its middle so that its ending shows. The box grows by that row and one line
+under it, never more; the newest is in view, and one that fails comes into view,
+but not while a finger scrolls the row. On its way, one is dimmed with a spinner
+in its middle, a file's in the clip's place. There, it has no words: it goes with
+this message. That it surely never went is said by `Not sent` under it in the
+danger color and the try-again arrow where the spinner stood; a tap sends it
+again. Where nobody can say, it is dimmed without an arrow, and under the row
+stands `The picture may still be in the agent's prompt. Check before adding it
+again.` (or `The file …`). These two alone have a cross, a round button of 20
+points on the top right corner with the look of ↓, which takes one out of the
+box and nothing else. Its touch area of 44 points reaches outward and keeps a
+place of its own in the row, so it lies over nothing and the next one stands 32
+points off. A screen reader hears `Try again` and `Remove`. A tap on a picture
+that isn't `Not sent` opens it large; a file has no page. Send pressed while one
+is on its way turns until that is there, then the words go; where it fails they
+stay, and Send pressed again sends them alone. The words stand in the box itself,
+with no frame or ground of the field's own, their left edge under the pictures'.
+The phone's elements are not in the gallery above:
+`mobile/test/chat/chat_attached_shots_test.dart` draws each of these states, light
+and dark, on the smallest phone with its keyboard up and at the largest text.
+
 **Phone chat's keyboard** (`mobile/lib/phone/terminal_page.dart`, #6101): opens
 only at a tap on the message box, never for a question, a first task, words that
 came back, a sheet that closes or the return from another app. It closes at a
