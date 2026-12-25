@@ -217,6 +217,7 @@ class Swarm {
             agentId: p.agentId!,
             composerVisible: p.composerVisible,
             pinnedSlot: pinnedSlots[p.id],
+            agentName: p.sharedHarness == null ? p.lastAgentName : null,
           ).toJson(),
       ],
     };

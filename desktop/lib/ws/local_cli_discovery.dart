@@ -410,9 +410,8 @@ class LocalCliDiscovery {
   /// timer to stop supervising — this never touches the daemon process itself (it self-daemonizes and
   /// must keep running after the app quits, see `harness_daemon_keep_alive` plan).
   ///
-  /// [onReady] fires on every transition INTO ready — the daemon coming back after an update, or
-  /// after a spawn — so the app can pick up where it left off without a click.
-  /// [onSnapshot] receives each ready probe, including changing local working folders.
+  /// [onSnapshot] receives each ready probe: the daemon coming back after an update or a spawn, so the
+  /// app can pick up where it left off without a click, and changing local working folders.
   Timer startSupervising({
     Duration checkInterval = const Duration(seconds: 5),
     Duration graceStep = const Duration(milliseconds: 500),
@@ -423,7 +422,6 @@ class LocalCliDiscovery {
     bool Function(DateTime now)? spawnAllowedAt,
     Future<bool> Function()? stillSignedIn,
     void Function()? onSignedOut,
-    void Function(LocalCliEndpoint endpoint)? onReady,
     void Function(LocalCliEndpoint endpoint)? onSnapshot,
     void Function(bool online)? onBackendOnline,
     Future<void> Function(int pid)? checkOwner,
@@ -433,11 +431,11 @@ class LocalCliDiscovery {
     int? ownerCheckedPid;
     var nextSpawnAllowedAt = _clock();
     var quietTicks = 0;
-    var wasReady = false;
     // The daemon's backend link as last observed. Reported on every CHANGE, including the first
     // ready probe, so the app learns "offline" at boot and "back" the moment the daemon reconnects —
-    // this tick is the only poll of `/api/status` there is, and it is the right cadence for it.
-    bool? backendOnline;
+    // this tick is the poll of `/api/status`, and it is the right cadence for it. [readBackendLink]
+    // reads it once more between ticks, and keeps this up to date.
+    _reportedBackendOnline = null;
     // A spawn+grace-window cycle can outlast `checkInterval` — without this, an overlapping tick
     // would race a second `harness start` before the first cycle's backoff state even lands (the same
     // "port already in use" failure mode a second concurrent spawn hits today).
@@ -453,16 +451,13 @@ class LocalCliDiscovery {
         backoff = initialBackoff;
         quietTicks = 0;
         onSnapshot?.call(seen.endpoint!);
-        if (!wasReady) onReady?.call(seen.endpoint!);
-        wasReady = true;
         final online = seen.endpoint!.backendOnline;
-        if (online != backendOnline) {
-          backendOnline = online;
+        if (online != _reportedBackendOnline) {
+          _reportedBackendOnline = online;
           onBackendOnline?.call(online);
         }
         return;
       }
-      wasReady = false;
       if (seen.alive) quietTicks = 0;
     }
 
@@ -549,6 +544,18 @@ class LocalCliDiscovery {
       }());
     });
     return timer;
+  }
+
+  /// The backend link [startSupervising] last reported, or [readBackendLink] read since.
+  bool? _reportedBackendOnline;
+
+  /// The daemon's backend link now, read once from `/api/status` (a local probe: nothing reaches
+  /// the backend); null when no ready daemon answers. The supervisor counts it as seen, so its next
+  /// tick reports only a change from this.
+  Future<bool?> readBackendLink() async {
+    final online = (await discover())?.backendOnline;
+    if (online != null) _reportedBackendOnline = online;
+    return online;
   }
 
   /// The ready endpoint, or null. Kept for the callers that only ever wanted
