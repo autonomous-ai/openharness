@@ -261,11 +261,10 @@ void main() {
       );
       _expectOnCorner(tester, phone.item(unknown));
 
-      // A message or the picture's own frames; a resize is the keyboard's.
+      // Every frame but a resize, which is the keyboard's.
       List<String> told() => [
         for (final (type, _) in phone.conn.frames)
-          if (type == 'message' || type.startsWith('terminal_chunked_upload'))
-            type,
+          if (type != 'terminal_resize') type,
       ];
       final sent = told();
       await tester.tap(phone.remove);
