@@ -89,8 +89,8 @@ void main() {
       ),
     );
     await tester.pump();
-      await tester.tapAt(tester.getCenter(find.byType(TerminalPanel)));
-      await tester.pump(kDoubleTapTimeout);
+    await tester.tapAt(tester.getCenter(find.byType(TerminalPanel)));
+    await tester.pump(kDoubleTapTimeout);
     await _menu(tester, 'paste');
     await tester.pump();
     expect(controls, contains('terminal_chunked_upload_begin'));
