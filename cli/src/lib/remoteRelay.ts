@@ -19,7 +19,7 @@ import type { Frame, LocalClientSink } from '../backendSocket.js'
 import type { AuthSessionManager } from './authRefresh.js'
 import { b64d, type Identity } from './e2ee/core.js'
 import { codeOrLength, errorKind, sid } from './log.js'
-import { DAEMON_LOCAL_ONLY_TYPES, RelayConnectError } from './relayFrames.js'
+import { DAEMON_LOCAL_ONLY_TYPES, logSafeType, RelayConnectError } from './relayFrames.js'
 import { knownCode } from './knownLine.js'
 
 export { DAEMON_LOCAL_ONLY_TYPES, RelayConnectError }
@@ -122,6 +122,10 @@ const P2P_RETRY_HOURLY_CAP = 10
 // How long a stream may sit in p2pMigrating before the sweep (piggybacked on the liveness tick) gives up
 // on it and lets the ordinary demote-on-mismatch rule apply again.
 const P2P_MIGRATION_TTL_MS = 30_000
+// How long after a move confirmed by a frame with no number (a JSON frame) a relay frame is still taken for a late one,
+// until a numbered one sets the line (`lateOnRelay`): the relay's own lag behind the channel, with room to spare. The
+// phone's (`_lateRelayGrace`).
+const P2P_LATE_RELAY_GRACE_MS = 2_000
 // A machine reached only through TURN last time is negotiated TURN-first next time (relay candidates
 // only), so ICE does not spend ~8s timing out direct pairs before settling on the relay pair it always
 // ends on (2026-10-16: every negotiation to a shared machine took 8–10s, one failed outright). The
@@ -204,6 +208,7 @@ function bindAttached(entry: Entry): void {
 }
 
 interface Entry {
+  machineId: string
   viewers?: RemoteViewerProxy
   ws: WebSocket
   crypto: RelaySessionCrypto
@@ -234,6 +239,16 @@ interface Entry {
   streams: Set<string>
   /** streamId -> when its migration to p2p started, so a stuck one can be swept off the heartbeat. */
   p2pMigrating: Map<string, number>
+  /** streamId -> the number of the first frame the channel brought for it: a relay frame numbered below it was already
+   *  on its way when the machine moved the stream (`lateOnRelay`). */
+  p2pFloor: Map<string, number>
+  /** streamId -> the seal number of the first JSON frame the channel brought for it: the same line for the machine's JSON
+   *  answers, which are sealed in their own sequence (`lateOnRelay`). */
+  p2pJsonFloor: Map<string, number>
+  /** streamId -> when the channel's first frame confirmed its move: the grace a frame with no line yet goes by. */
+  p2pConfirmedAt: Map<string, number>
+  /** Streams whose late relay frame has been said once since the line was set. */
+  lateNoted: Set<string>
   /** Timestamps (ms epoch) of retry attempts within the trailing P2P_RETRY_WINDOW_MS — see
    *  scheduleP2pRetry(). A rolling window, not a lifetime counter: old attempts age out on their own. */
   p2pRetryTimestamps: number[]
@@ -299,6 +314,15 @@ function p2pPolicy(value: unknown): TerminalP2pPolicy | null {
     openWaitMs,
     ...(turn ? { turn } : {}),
   }
+}
+
+/** A frame's pairwise seal number: the machine seals every JSON frame to this session in one sequence, whichever wire
+ *  carries it, and the number is authenticated with it (relayClient.ts unwrapIncoming). Null for any other frame. */
+function sealNumber(frame: Frame): number | null {
+  const payload = frame.payload
+  if (!isWrapped(payload)) return null
+  const env = payload.__e2e
+  return env?.k === 'p' && typeof env.n === 'number' ? env.n : null
 }
 
 function framePayload(frame: Frame): Record<string, unknown> {
@@ -688,6 +712,7 @@ export class RemoteRelayPool {
     if (!groupSeen) { groupSeen = new Map(); this.groupSeen.set(machineId, groupSeen) }
     const crypto = new RelaySessionCrypto({ machineId, selfIdentity: this.selfIdentity, peerPub: b64d(peer.pub), groupSeen })
     const entry: Entry = {
+      machineId,
       ws,
       crypto,
       attached: new Set(),
@@ -702,6 +727,10 @@ export class RemoteRelayPool {
       p2pStreams: new Set(),
       streams: new Set(),
       p2pMigrating: new Map(),
+      p2pFloor: new Map(),
+      p2pJsonFloor: new Map(),
+      p2pConfirmedAt: new Map(),
+      lateNoted: new Set(),
       p2pRetryTimestamps: [],
       p2pRetryTimer: null,
       upgradeAttempts: 0,
@@ -838,7 +867,8 @@ export class RemoteRelayPool {
           } else if (entry.p2pStreams.has(clear.streamId) && !entry.p2pMigrating.has(clear.streamId)) {
             // Suppressed while p2pMigrating holds this streamId: during phase 2 the responder may still
             // legitimately emit relay-routed output for it until ITS OWN flip lands, and that must not be
-            // read as p2p having broken.
+            // read as p2p having broken. Nor after it, for what the relay was already carrying (lateOnRelay).
+            if (this.lateOnRelay(entry, clear.streamId, clear)) return
             this.demoteP2p(machineId, entry, 'relay_binary_received')
           }
           const local = encodeTerminalLocal(clear)
@@ -886,6 +916,7 @@ export class RemoteRelayPool {
         if (typeof frame.type === 'string' && isPairFrameType(frame.type) && !admitRelayedPairFrame(frame)) return
         const plain = crypto.unwrapIncoming(frame)
         if (!plain) return
+        const sealed = sealNumber(frame)
         const type = typeof plain.type === 'string' ? plain.type : ''
         if (TERMINAL_P2P_SIGNAL_TYPES.has(type)) {
           // p2p_promote/p2p_promote_ack belong to the upgrade orchestration below, not to
@@ -908,8 +939,9 @@ export class RemoteRelayPool {
           }
           return
         }
+        // Frames held for a window not yet attached come before any channel: no seal number is needed for them.
         if (entry.early) entry.early.push(plain)
-        else this.forward(entry, plain)
+        else this.forward(entry, plain, sealed)
       })
       ws.once('close', (code) => {
         if (!settled) {
@@ -987,7 +1019,7 @@ export class RemoteRelayPool {
   }
 
   /** One opened frame from the machine, over the relay, to the clients attached. */
-  private forward(entry: Entry, plain: Frame): void {
+  private forward(entry: Entry, plain: Frame, sealed: number | null = null): void {
     // Forward the real frame FIRST: for `terminal_ready`, the Desktop app's TerminalSession learns
     // its streamId from THIS frame — noteTerminalResponse's own terminal_link_mode frame (sent
     // synchronously inside it) must arrive after, or the app-side stream-id match silently drops it
@@ -995,7 +1027,7 @@ export class RemoteRelayPool {
     // not been delivered yet).
     if (entry.sink && entry.viewers?.receive(plain)) return
     entry.sink?.sendFrame(plain)
-    this.noteTerminalResponse(entry, plain, 'relay')
+    this.noteTerminalResponse(entry, plain, 'relay', sealed)
     this.noteBrowserResponse(entry, plain)
   }
 
@@ -1030,6 +1062,7 @@ export class RemoteRelayPool {
             entry.p2pStreams.delete(closingStreamId)
             entry.streams.delete(closingStreamId)
             entry.p2pMigrating.delete(closingStreamId)
+            this.forgetFloor(entry, closingStreamId)
           }
           return
         }
@@ -1038,6 +1071,7 @@ export class RemoteRelayPool {
         if (closingStreamId) {
           entry.streams.delete(closingStreamId)
           entry.p2pMigrating.delete(closingStreamId)
+          this.forgetFloor(entry, closingStreamId)
         }
       },
       sendBinary: async (clear) => {
@@ -1155,10 +1189,12 @@ export class RemoteRelayPool {
       }
       if (clear.kind !== TerminalBinaryKind.output && clear.kind !== TerminalBinaryKind.keyframe
         && clear.kind !== TerminalBinaryKind.sync) return
+      // The first numbered frame the channel brings for this stream: the line below which a relay frame is a late one.
+      if (!entry.p2pFloor.has(clear.streamId)) entry.p2pFloor.set(clear.streamId, clear.seq)
       // Phase 2 of a live migration confirmed: the responder has committed its own flip and this
       // stream's bytes are now genuinely arriving over p2p — safe to re-arm the ordinary
       // demote-on-mismatch rule for it (see the guard in the ws binary handler above).
-      entry.p2pMigrating.delete(clear.streamId)
+      if (entry.p2pMigrating.delete(clear.streamId)) entry.p2pConfirmedAt.set(clear.streamId, Date.now())
       // Drain-barrier confirmation for a TURN-to-direct upgrade in flight (promoteToDirect() phase 1):
       // this keyframe is the OLD (still-primary) connection's answer to the resync it sent to itself
       // over p2p, proving everything before that point has been accounted for.
@@ -1175,7 +1211,7 @@ export class RemoteRelayPool {
     const plain = entry.crypto.unwrapIncoming(wrapped)
     if (!plain) return
     entry.sink?.sendFrame(plain) // real frame before the derived terminal_link_mode — see comment above
-    this.noteTerminalResponse(entry, plain, 'p2p')
+    this.noteTerminalResponse(entry, plain, 'p2p', sealNumber(wrapped))
     this.noteBrowserResponse(entry, plain)
   }
 
@@ -1265,13 +1301,15 @@ export class RemoteRelayPool {
     return entry.p2p?.transport === 'relay' ? 'turn' : 'p2p'
   }
 
-  private noteTerminalResponse(entry: Entry, frame: Frame, transport: 'p2p' | 'relay'): void {
+  /** [sealed]: the frame's pairwise seal number, when it had one (`sealNumber`). */
+  private noteTerminalResponse(entry: Entry, frame: Frame, transport: 'p2p' | 'relay', sealed: number | null = null): void {
     const payload = framePayload(frame)
     const streamId = typeof payload.streamId === 'string' ? payload.streamId : ''
     const requestId = typeof payload.requestId === 'string' ? payload.requestId : ''
+    if (transport === 'p2p' && streamId && sealed !== null && !entry.p2pJsonFloor.has(streamId)) entry.p2pJsonFloor.set(streamId, sealed)
     // Any p2p-delivered frame for a stream still being migrated is itself proof the responder has
     // committed its flip — re-arm the ordinary demote-on-mismatch rule below for it.
-    if (transport === 'p2p' && streamId) entry.p2pMigrating.delete(streamId)
+    if (transport === 'p2p' && streamId && entry.p2pMigrating.delete(streamId)) entry.p2pConfirmedAt.set(streamId, Date.now())
     if (frame.type === 'terminal_ready' && requestId && streamId) {
       entry.streams.add(streamId) // the full "open, any transport" registry promoteOpenStreams() walks
       if (entry.p2pPendingOpens.delete(requestId) && transport === 'p2p') entry.p2pStreams.add(streamId)
@@ -1286,14 +1324,61 @@ export class RemoteRelayPool {
       entry.p2pStreams.delete(streamId)
       entry.streams.delete(streamId)
       entry.p2pMigrating.delete(streamId)
+      this.forgetFloor(entry, streamId)
     }
     // A non-terminal_ready frame for a stream still marked p2p but physically delivered over relay: a
     // quieter, single-stream demotion than demoteP2p() (which also tears down the whole p2p connection)
     // — still worth telling the local app about, since its badge would otherwise go stale. Suppressed
     // while p2pMigrating holds this streamId — see the ws binary handler's matching guard.
+    // Not one that was already on the relay when the stream moved (lateOnRelay): handed on above, it changes no route.
+    if (transport === 'relay' && streamId && entry.p2pStreams.has(streamId) && !entry.p2pMigrating.has(streamId)
+      && this.lateOnRelay(entry, streamId, { json: typeof frame.type === 'string' ? frame.type : '', sealed })) return
     if (transport === 'relay' && streamId && !entry.p2pMigrating.has(streamId) && entry.p2pStreams.delete(streamId)) {
+      this.forgetFloor(entry, streamId)
       entry.sink?.sendFrame({ type: 'terminal_link_mode', payload: { streamId, mode: 'relay' } })
     }
+  }
+
+  /**
+   * Whether [clear], delivered over the relay for a stream on the channel, is a late one: sent before the machine moved
+   * the stream, and only now arriving. The phone's rule (mobile/lib/p2p/terminal_p2p_plugin.dart `_lateOnRelay`).
+   *
+   * The relay is the slower wire: what the machine put on it before its flip routinely lands after the channel's first
+   * frame for the stream. Taken for the channel breaking, it gave the whole channel up, every terminal on it, 0.4 to 1.1 s
+   * after it came up (#6187). Late is told by number: everything the machine sent before its flip is numbered below the
+   * channel's first frame for the stream (`p2pFloor`). A relay frame at or above it means the machine really is back on
+   * the relay, and demotes as before. Until a numbered frame has come (the move confirmed by a JSON frame), a short grace
+   * after the confirmation stands in.
+   *
+   * A late terminal frame is dropped, not handed on: the window has had the channel's first frame, numbered past it, and
+   * so has already asked for a resync at that gap (or holds a keyframe that drew past it); handed on after it, the window
+   * would take it for a gap of its own and ask again.
+   *
+   * The machine's JSON answers for the stream are sealed in a sequence of their own, so they have their own line: the
+   * seal number of the first JSON frame the channel brought for the stream (`p2pJsonFloor`), else the same grace. A late
+   * one is handed on as any answer is; it only does not take the stream off the channel, as one from the machine
+   * really back on the relay does (noteTerminalResponse).
+   */
+  private lateOnRelay(entry: Entry, streamId: string, frame: { seq: number } | { json: string; sealed: number | null }): boolean {
+    const json = 'json' in frame
+    const floor = (json ? entry.p2pJsonFloor : entry.p2pFloor).get(streamId)
+    const number = json ? frame.sealed : frame.seq
+    const confirmedAt = entry.p2pConfirmedAt.get(streamId)
+    const late = floor !== undefined ? number !== null && number < floor
+      : confirmedAt !== undefined && Date.now() - confirmedAt < P2P_LATE_RELAY_GRACE_MS
+    if (late && !entry.lateNoted.has(streamId)) {
+      entry.lateNoted.add(streamId)
+      console.log(`[p2p] late relay frame · machine=${sid(entry.machineId)} stream=${sid(streamId)} `
+        + `${json ? `${logSafeType(frame.json)} n=${number}` : `seq=${number}`}${floor === undefined ? '' : ` < ${floor}`} · kept on p2p`)
+    }
+    return late
+  }
+
+  private forgetFloor(entry: Entry, streamId: string): void {
+    entry.p2pFloor.delete(streamId)
+    entry.p2pJsonFloor.delete(streamId)
+    entry.p2pConfirmedAt.delete(streamId)
+    entry.lateNoted.delete(streamId)
   }
 
   private demoteP2p(machineId: string, entry: Entry, reason: string): void {
@@ -1318,6 +1403,11 @@ export class RemoteRelayPool {
     const streamIds = [...entry.p2pStreams]
     entry.p2pStreams.clear()
     entry.p2pPendingOpens.clear()
+    // A line set on this channel says nothing of the next one.
+    entry.p2pFloor.clear()
+    entry.p2pJsonFloor.clear()
+    entry.p2pConfirmedAt.clear()
+    entry.lateNoted.clear()
     for (const streamId of streamIds) {
       entry.p2pMigrating.delete(streamId)
       const resync = entry.crypto.wrapOutgoing({ type: 'terminal_resync', payload: { streamId } })

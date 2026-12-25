@@ -422,12 +422,15 @@ const contentNamed = (name: string, hand: Hand): string | undefined =>
 /**
  * The functions whose value carries no words, each by the module that holds it (from cli/src): a kind, a code or a
  * length, a hash, a file's hash and whether it is outside the home, a short id, a serial port's name (the one function
- * that passes it), and which backend a URL names and which program a path names, in fixed words. Trusted by its name, any function so named would be: a local `sid` that slices a path.
+ * that passes it), and which backend a URL names and which program a path names, in fixed words, and why a sign-in was not
+ * renewed: `errorKind`'s kind or `HTTP_503`, the two an `UNAVAILABLE` failure is made with (lib/authRefresh.ts). Trusted
+ * by its name, any function so named would be: a local `sid` that slices a path.
  */
 const SAFE_HELPERS: ReadonlyMap<string, string> = new Map([
   ['errorKind', 'lib/log'], ['codeOrLength', 'lib/log'], ['hashOf', 'lib/log'], ['fileTag', 'lib/log'],
   ['outsideHome', 'lib/log'], ['sid', 'lib/log'],
   ['serialPortName', 'cable/serial'], ['backendName', 'config/env'], ['knownCommand', 'lib/patientExec'],
+  ['renewalReason', 'lib/authRefresh'],
 ])
 
 /** Whether [name], called, is its safe helper: imported from the helper's module as itself, or that module's own. */

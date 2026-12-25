@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 import 'dart:convert';
 
+import 'package:clock/clock.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:flutter/material.dart';
@@ -30,6 +31,7 @@ import 'package:xterm/xterm.dart' show TerminalStyle;
 import 'package:harness/widgets/grid_model_picker.dart';
 import 'package:harness/widgets/workspace_bar_control.dart';
 import 'package:harness/widgets/pane_header_text_button.dart';
+import 'package:harness/widgets/pane_list.dart' show paneListClock;
 import 'package:harness/widgets/terminal_panel.dart';
 import 'package:harness/widgets/agent_drag.dart';
 import 'package:harness/widgets/status_line.dart';
@@ -118,6 +120,161 @@ class _WindowNameConnection extends _PRConnection {
     asked.add([...(payload['agentIds'] as List).cast<String>()]);
     if (replies.isEmpty) return {'name': null};
     return replies.length == 1 ? replies.first : replies.removeAt(0);
+  }
+}
+
+/// An account of this computer with 61% of its session used, read and starting over so many minutes from now.
+Map<String, dynamic> _usedAccount(
+  String id, {
+  required int at,
+  required int resetsAt,
+  int? limitedUntil,
+}) {
+  int time(int minutes) =>
+      clock.now().add(Duration(minutes: minutes)).millisecondsSinceEpoch;
+  return {
+    'id': id,
+    'name': id,
+    'key': id,
+    'state': 'in',
+    'limitedUntil': limitedUntil == null ? null : time(limitedUntil),
+    'usage': [
+      {
+        'window': 'five_hour',
+        'usedPercent': 61,
+        'resetsAt': time(resetsAt),
+        'at': time(at),
+      },
+    ],
+  };
+}
+
+/// This computer with the Codex accounts [accounts], the first in use and the last the one its agents run on.
+class _AccountsConnection extends _PRConnection {
+  _AccountsConnection(this.accounts);
+  final List<Map<String, dynamic>> accounts;
+  @override
+  bool get isReady => true;
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) async {}
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    if (type != 'accounts_list') return {};
+    if (payload.containsKey('agentId')) {
+      return {'agentId': payload['agentId'], 'account': accounts.last['id']};
+    }
+    return {
+      'engines': [
+        {
+          'engine': 'codex',
+          'newAgents': accounts.first['id'],
+          'accounts': [
+            for (final each in accounts)
+              {...each, 'inUse': each == accounts.first},
+          ],
+        },
+      ],
+    };
+  }
+}
+
+/// The workspace over an agent's pane, opened a second into a minute, with what was read of its accounts in the footer.
+class _AgingFooter {
+  _AgingFooter._(this.tester, this.app, this.native);
+  final WidgetTester tester;
+  final AppNotifier app;
+  final bool native;
+  final _updates = <Map>[];
+
+  static Future<_AgingFooter> show(
+    WidgetTester tester,
+    List<Map<String, dynamic>> Function() accounts, {
+    required bool native,
+  }) async {
+    const minute = Duration.millisecondsPerMinute;
+    final into = clock.now().millisecondsSinceEpoch % minute;
+    await tester.pump(Duration(milliseconds: minute - into + 1000));
+    final connection = _AccountsConnection(accounts());
+    final app = createApp(
+      connected: true,
+      connectionForTest: (_) => connection,
+    );
+    app.machineStates['m']!.localOnly = true;
+    app.adoptSessionForTest(terminal('a0', []));
+    final footer = _AgingFooter._(tester, app, native);
+    const channel = MethodChannel('harness/swarm_tabs');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'update') footer._updates.add(call.arguments as Map);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await mount(tester, app, nativeTabs: native);
+    await app.accounts.refreshAll();
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    return footer;
+  }
+
+  /// How many times the workspace is redrawn in each of the next [count] minutes.
+  Future<List<int>> minutes(int count) async {
+    final builds = <int>[];
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is SwarmScreen) builds.last++;
+    };
+    try {
+      for (var minute = 0; minute < count; minute++) {
+        builds.add(0);
+        await tester.pump(const Duration(minutes: 1));
+      }
+    } finally {
+      debugOnRebuildDirtyWidget = null;
+    }
+    return builds;
+  }
+
+  Map get _nativeStrip =>
+      (_updates.last['subscriptionUsage']['fields'] as List).single as Map;
+  WorkspaceSubscriptionStrip get _strip =>
+      tester.widget(find.byType(WorkspaceSubscriptionStrip));
+
+  /// What the footer says is used of the account in use.
+  String get strip => native
+      ? _nativeStrip['text'] as String
+      : _strip.usage.accounts.single.figures;
+
+  /// The colour it says it in.
+  int get stripInk => native
+      ? (_nativeStrip['segments'] as List).first['foreground'] as int
+      : _strip.usage.accounts.single
+            .paint(_strip.foreground, _strip.surface)
+            .first
+            .foreground
+            .toARGB32();
+
+  /// What it says of the focused pane's account.
+  String get pane => native
+      ? ((_updates.last['focusedContext'] as Map)['fields'] as List)
+                .singleWhere((field) => field['field'] == 'account')['text']
+            as String
+      : [
+          for (final text in tester.widgetList<RichText>(
+            find.descendant(
+              of: find.byKey(const ValueKey('workspace-context-account')),
+              matching: find.byType(RichText),
+            ),
+          ))
+            text.text.toPlainText(),
+        ].join();
+
+  Future<void> close() async {
+    await tester.pumpWidget(const SizedBox());
+    app.dispose();
   }
 }
 
@@ -740,6 +897,133 @@ void main() {
         await tester.pumpWidget(const SizedBox());
       },
     );
+  }
+
+  for (final native in [false, true]) {
+    testWidgets(
+      'a minute that moves nothing in the footer redraws nothing (native=$native)',
+      (tester) async {
+        const channel = MethodChannel('harness/swarm_tabs');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (_) async => true);
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final subscriptions = _FooterSubscriptions()
+          ..values = [subscription('codex', 'bbbbbb', 68)];
+        final app = createApp();
+        app.adoptSessionForTest(terminal('a0', []));
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: grid.buildAppTheme(brightness: Brightness.dark),
+            home: SwarmScreen(
+              notifier: app,
+              nativeTabs: native,
+              modelsMenu: subscriptions,
+            ),
+          ),
+        );
+        // The window's first minute, which the search render tests count.
+        await tester.pump(const Duration(minutes: 1));
+        var minutes = 0, builds = 0;
+        void turned() => minutes++;
+        paneListClock.addListener(turned);
+        debugOnRebuildDirtyWidget = (element, _) {
+          if (element.widget is SwarmScreen) builds++;
+        };
+        try {
+          subscriptions.update([subscription('codex', 'bbbbbb', 27)]);
+          await tester.pump();
+          expect(builds, 1, reason: 'What was read is drawn');
+          for (var minute = 1; minute <= 3; minute++) {
+            await tester.pump(const Duration(minutes: 1));
+            expect(minutes, minute);
+            expect(builds, 1, reason: 'Nothing moved in minute $minute');
+          }
+        } finally {
+          debugOnRebuildDirtyWidget = null;
+          paneListClock.removeListener(turned);
+        }
+        await tester.pumpWidget(const SizedBox());
+        app.dispose();
+        subscriptions.dispose();
+      },
+    );
+
+    testWidgets(
+      'a figure ages, and goes at its reset, at its own minute (native=$native)',
+      (tester) async {
+        final footer = await _AgingFooter.show(
+          tester,
+          () => [_usedAccount('default', at: -58, resetsAt: 6)],
+          native: native,
+        );
+        expect(footer.strip, '61%');
+        expect(await footer.minutes(7), [0, 0, 1, 0, 0, 0, 1]);
+        expect(footer.strip, '—');
+        await footer.close();
+      },
+    );
+
+    testWidgets(
+      'the focused pane\'s account ages at its own minute (native=$native)',
+      (tester) async {
+        final footer = await _AgingFooter.show(
+          tester,
+          () => [
+            _usedAccount('default', at: 0, resetsAt: 90),
+            _usedAccount('work', at: -58, resetsAt: 90),
+          ],
+          native: native,
+        );
+        expect(footer.pane, 'work 61%');
+        expect(await footer.minutes(4), [0, 0, 1, 0]);
+        expect(footer.pane, 'work 61% · 1h');
+        await footer.close();
+      },
+    );
+
+    testWidgets(
+      'a limit that lifts takes its colour off at its own minute (native=$native)',
+      (tester) async {
+        final footer = await _AgingFooter.show(
+          tester,
+          () => [_usedAccount('default', at: 0, resetsAt: 90, limitedUntil: 3)],
+          native: native,
+        );
+        final limited = footer.stripInk;
+        expect(await footer.minutes(5), [0, 0, 0, 1, 0]);
+        expect(footer.strip, '61%');
+        expect(footer.stripInk, isNot(limited));
+        await footer.close();
+      },
+    );
+
+    // The strip draws four accounts: a fifth is drawn as the pane's alone.
+    for (final (whose, limited, count) in [
+      ('another account', 1, 3),
+      ('the focused pane\'s account', 4, 5),
+    ]) {
+      testWidgets(
+        'a limit of $whose lifts at its own minute (native=$native)',
+        (tester) async {
+          final footer = await _AgingFooter.show(
+            tester,
+            () => [
+              for (var i = 0; i < count; i++)
+                _usedAccount(
+                  'account $i',
+                  at: 0,
+                  resetsAt: 90,
+                  limitedUntil: i == limited ? 3 : null,
+                ),
+            ],
+            native: native,
+          );
+          expect(footer.pane, 'account ${count - 1} 61%');
+          expect(await footer.minutes(5), [0, 0, 0, 1, 0]);
+          await footer.close();
+        },
+      );
+    }
   }
 
   testWidgets('visible close belongs to its pane without moving the title', (

@@ -24,7 +24,7 @@ import { errorKind, sid } from '../../lib/log.js'
 import { matchesLaunchReceipt, type registry, type RegisteredSession, type RegistryAuthority, type LaunchPublication } from '../../lib/registry.js'
 import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
 import { resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
-import { engineEnded } from '../../lib/restartAgent.js'
+import { comingNow, comingOver, engineEnded } from '../../lib/restartAgent.js'
 import { checkPidRuntime } from '../../lib/deleteAgentFallback.js'
 import type { SessionInputController } from '../../lib/sessionInput.js'
 import { OPENCLAW_STARTING_MS } from '../../lib/agentFrame.js'
@@ -263,6 +263,8 @@ export function createDiscoveryHandlers({
     const gridMoved = observed.grid !== undefined
       && !sameGridAssignment(current.grid ?? null, observed.grid)
     const wasLaunching = unready(current)
+    // A restart's engine it waited for, shown starting till now (agentFrame.ts `shownLaunch`): told once it is there (#6186).
+    const wasAwaited = !!current.awaitsEngine && !current.processIdentity && !!comingNow(current.agentId)
     const boundAs = bindingOf(current)
     // Not typed in: the engine of the harness this pane belonged to never stopped. It comes back under its own id
     // and name, and the terminal tile moves to it; nothing is restarted.
@@ -353,6 +355,10 @@ export function createDiscoveryHandlers({
     // wait: a hook of the resumed process that names another conversation binds it as a rotation
     // (`registry.register`), whatever is written here.
     const soon = await bindObservedAgent(observed)
+    if (wasAwaited && !wasDormant && !wasLaunching && !adopted) {
+      const taken = registry.byAgent(current.agentId)
+      if (taken?.processIdentity) { comingOver(current.agentId); announceSession(taken) }
+    }
     if (wasDormant || wasLaunching || adopted) {
       const active = registry.byAgent(current.agentId)
       if (!active) return soon
