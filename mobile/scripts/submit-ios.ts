@@ -62,7 +62,8 @@ node mobile/scripts/submit-ios.ts --version 1.0.16 --build 106 --countries <file
                 order, 2 before 10; it takes the place of every set on the version
   --release-when-approved   AFTER_APPROVAL for this version; MANUAL without it
   --submit      after the last line, send the version for review; without it the run stops there
-  --dry-run     read only, and say what each step would do
+  --dry-run     read the store only, and say what each step would do; the store's state is
+                saved on this computer as in a run
 
 The demo sign-in is only read: set it on the version's App Review Information yourself.`;
 
@@ -509,7 +510,9 @@ async function submitVersion(ctx: Ctx, a: Args, home: string, now: () => number)
   const { record, live, submission } = await inFlightStep(ctx, app.id, a.version);
   await liveSignIn(ctx, live);
 
-  if (!ctx.dry) await saveStep(ctx, record ?? live, home, a.version, now);
+  // A dry run saves too: it only reads the store, and so fetching the live pictures is proven before
+  // the run that writes.
+  await saveStep(ctx, record ?? live, home, a.version, now);
   const releaseType = a.releaseWhenApproved ? 'AFTER_APPROVAL' : 'MANUAL';
   const recordId = await recordStep(ctx, app.id, a.version, record, releaseType);
   if (recordId) await demoSignInStep(ctx, recordId, a.version);
@@ -657,7 +660,7 @@ async function saveStep(ctx: Ctx, from: Resource | undefined, home: string, vers
     notes: 'not saved: the notes can hold sign-in details',
   };
   writeFileSync(path.join(dir, 'state.json'), `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-  ctx.log(`4 saved: ${dir}`);
+  ctx.log(`4 saved${ctx.dry ? ', a copy on this computer only; the store is unchanged' : ''}: ${dir}`);
 }
 
 // The record named --version if it is being prepared, else the one being prepared renamed to it,
