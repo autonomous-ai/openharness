@@ -1,6 +1,6 @@
 import { stoppedGoal } from './stoppedGoal.js'
-import { activity } from './activity.js'
-import type { EngineScreen, PaneTakeover, PaneView } from '../facets/screen.js'
+import { activity, backgroundCommands, commandRunning, messagesWaiting } from './activity.js'
+import type { EngineScreen, PaneTakeover, PaneView, ScreenReading } from '../facets/screen.js'
 import { inspectPane, paneModal as readModal, stripAnsi } from '../kit/pane.js'
 import { locateQuestionPane } from '../kit/questionPane.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
@@ -10,13 +10,14 @@ import { isQueuedView, readQueued, withCodexLabels } from './asyncQuestions.js'
 import { policy } from './submissionPolicy.js'
 
 // Codex shows a call's questions one a screen, so two that mask alike cannot be told apart by comparing them: each
-// gains its place from the `Question 1/2` line Codex paints over it (lib/paneQuestionMask.ts).
+// gains its place from the `Question 1/2` line Codex paints over it (lib/paneQuestionMask.ts). Its id rests on that place
+// too (#6153).
 // The view a queued question opens (#5520) ends in the same `enter submit` footer, but it waits on no one: the turn goes
 // on under it, and it is read as the queued question it is.
 // Codex's usage upsell ends in a footer the kit reads as a question's, but its rows buy credits or upgrade, never a
 // dial's to pick: it is no question, and a message is still held under it (#5653).
 export function questionPane(capture: string): PaneView {
-  const found = locateQuestionPane(capture)
+  const found = locateQuestionPane(capture, 'codex')
   if (!found || isQueuedView(capture) || composerState(capture.split('\n').slice(found.at + 1).join('\n')) !== 'absent') return null
   if (isUpsell(paneLines(capture))) return null
   const view = withCodexLabels(found.view)
@@ -27,6 +28,11 @@ export function inspectRuntimePane(capture: string) {
   return pane.idle && startingUp(paneLines(capture)) ? { ...pane, idle: false } : pane
 }
 export const paneModal = (capture: string) => readModal('codex', capture, takeover)
+// What a Stop reads of the commands left running (#6069).
+function background(capture: string): Pick<ScreenReading, 'background' | 'commandRunning'> {
+  const count = backgroundCommands(capture)
+  return { ...(count > 0 && { background: count }), ...(commandRunning(capture) && { commandRunning: true as const }) }
+}
 export const screen: EngineScreen = {
   inspect(capture) {
     const pane = inspectRuntimePane(capture)
@@ -41,6 +47,8 @@ export const screen: EngineScreen = {
       ...assembleScreen('codex', capture, pane, personDialogOf(modal) ? null : questionPane(capture), modal,
         composerState(capture), activity(capture), stoppedGoal(capture, pane), policy.typesWhileBusy),
       ...(queued && { queued }),
+      ...(messagesWaiting(capture) && { waiting: true as const }),
+      ...background(capture),
     }
   },
 }

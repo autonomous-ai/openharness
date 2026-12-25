@@ -6,9 +6,9 @@ import type { TerminalActionResult } from '../lib/terminalTypes.js'
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import type { SendOutcome } from './cableSession.js'
-import { PANE_QUEUED_MS, PANE_TOLD_MAX, PANE_TOLD_MS, PANE_WAIT_MS, PaneDelivery, paneAgent } from './paneDelivery.js'
+import { PANE_QUEUED_MS, PANE_TOLD_MAX, PANE_TOLD_MS, PANE_WAIT_MS, PaneDelivery, paneAgent, SETTLE_WITHIN_MS } from './paneDelivery.js'
 import type { DeviceTell } from './outsideHolds.js'
-import type { ToastLine } from './toastLine.js'
+import { toastText, type ToastLine } from './toastLine.js'
 
 const REACHED: SendOutcome = { ok: true }
 /** Held by the core, which types it once it can: ok, so the card goes, and said queued. */
@@ -191,7 +191,7 @@ describe('PaneDelivery', () => {
     ...['menu_open', 'rewind_picker_open', 'transcript_open', 'search_open', 'trust_open', 'update_prompt_open',
       'model_prompt_open', 'sign_in_open', 'popup_open', 'prompt_hidden', 'bypass_open', 'api_key_open',
       'org_settings_open', 'held_message_open', 'mcp_input_open', 'resume_open', 'credits_open', 'auto_mode_open',
-      'renderer_open', 'daemon_open', 'sandbox_open', 'verify_open', 'safety_open']
+      'renderer_open', 'scrolled_open', 'daemon_open', 'sandbox_open', 'verify_open', 'safety_open']
       .map((hold): [string, string] => [hold, 'Not sent. Finish on the computer.']),
   ])('rejected for a screen open in its pane (%s) says what waits there', async (reason, message) => {
     const r = rig()
@@ -422,6 +422,179 @@ describe('PaneDelivery.sendTold', () => {
       uuid: () => 'u', after: () => () => {}, log: () => {} })
     expect(() => pane.sendTold('h', 'hello', 'docs', t.tell)).toThrow('core gone')
     expect(t.lines).toStrictEqual([])
+  })
+})
+
+// `harness stop` signals the devices beside the core, which answers what waits before it goes (#6058). Ended at once, the
+// dial's words were all `unknown`, which it does not show; so the devices wait for those answers, and only for them.
+describe('PaneDelivery.settle', () => {
+  const told = () => {
+    const lines: ToastLine[] = []
+    return { lines, tell: { device: 'dial-1', say: (line: ToastLine) => { lines.push(line) } } satisfies DeviceTell }
+  }
+  /** The devices in a process of their own, their link to the core up. */
+  const linked = () => {
+    const r = rig()
+    r.pane.coreLinked(true)
+    return r
+  }
+  /** Whether [settling] is over by the time what is already due has run. */
+  const over = async (settling: Promise<void>): Promise<boolean> => {
+    let done = false
+    void settling.then(() => { done = true })
+    // Two turns of the loop: settle takes one of its own after the last answer.
+    for (let turn = 0; turn < 2; turn++) await new Promise((resolve) => setImmediate(resolve))
+    return done
+  }
+
+  it('settle: over at once, with no timer, when no words are unanswered', async () => {
+    const r = linked()
+    r.pane.sendTold('h', 'hello', 'docs', undefined)
+    r.tell(r.id(1), 'delivered')
+    const turned = vi.fn()
+    setImmediate(turned)
+    await r.pane.settle()
+    expect(r.timers.size).toBe(0)
+    expect(turned).not.toHaveBeenCalled()
+  })
+
+  it('settle: waits for the core\'s answer to each, then is over', async () => {
+    const r = linked()
+    const t = told()
+    const card = r.pane.send('h', 'yes', 'docs')
+    r.pane.sendTold('h', 'hello', 'docs', t.tell)
+    const settling = r.pane.settle()
+    r.tell(r.id(1), 'rejected', 'restarting')
+    expect(await over(settling)).toBe(false)
+    r.tell(r.id(2), 'delivered')
+    expect(await over(settling)).toBe(true)
+    expect(await answered(card)).toStrictEqual(NOT_SENT)
+    expect(t.lines).toStrictEqual([])
+    expect(r.timers.size).toBe(0)
+  })
+
+  it('settle: over only once a card\'s answer has gone through the promises to its dial\'s session', async () => {
+    const r = linked()
+    let reached = false
+    let answer: Promise<unknown> = r.pane.send('h', 'yes', 'docs')
+    for (let hop = 0; hop < 20; hop++) answer = answer.then((outcome) => outcome)
+    void answer.then(() => { reached = true })
+    const settling = r.pane.settle()
+    r.tell(r.id(1), 'rejected', 'restarting')
+    await settling
+    expect(reached).toBe(true)
+  })
+
+  it('settle: over after SETTLE_WITHIN_MS, and stop then ends the rest as unknown, telling nothing', async () => {
+    const r = linked()
+    const t = told()
+    r.pane.sendTold('h', 'hello', 'docs', t.tell)
+    r.queue(r.id(1))
+    const settling = r.pane.settle()
+    r.to(SETTLE_WITHIN_MS - 1)
+    expect(await over(settling)).toBe(false)
+    r.to(SETTLE_WITHIN_MS)
+    expect(await over(settling)).toBe(true)
+    r.pane.stop()
+    expect(t.lines).toStrictEqual([])
+    expect(r.logs).toStrictEqual(['[device] pane words · unknown'])
+    expect(r.timers.size).toBe(0)
+  })
+
+  // The core says `queued` at once and nothing more until the Enter, so words being pasted look the same as words that
+  // wait: "Not sent" for one it then sends would have the person say it twice.
+  it('words queued, then delivered while it settles, are never "Not sent"', async () => {
+    const r = linked()
+    const t = told()
+    r.pane.sendTold('h', 'hello', 'docs', t.tell)
+    r.queue(r.id(1))
+    const settling = r.pane.settle()
+    r.to(SETTLE_WITHIN_MS - 1)
+    r.tell(r.id(1), 'delivered')
+    expect(await over(settling)).toBe(true)
+    r.pane.stop()
+    expect(t.lines).toEqual([])
+    expect(r.logs).toStrictEqual(['[device] pane words · reached'])
+  })
+
+  // No answer comes over a link that is down (#6058): the wait is only for a core that is there to give one.
+  it('settle: over at once, with no timer, when the link to the core is down', async () => {
+    const r = linked()
+    const t = told()
+    r.pane.sendTold('h', 'hello', 'docs', t.tell)
+    r.queue(r.id(1))
+    const before = r.timers.size
+    r.pane.coreLinked(false)
+    const turned = vi.fn()
+    setImmediate(turned)
+    await r.pane.settle()
+    expect(r.timers.size).toBe(before)
+    expect(turned).not.toHaveBeenCalled()
+    r.pane.stop()
+    expect(t.lines).toStrictEqual([])
+    expect(r.logs).toStrictEqual(['[device] pane words · unknown'])
+  })
+
+  // Devices inside the core's process have no link, and its shutdown does not await their stop: what they save must not wait.
+  it('settle: over at once, with no timer, when no link to the core was ever up', async () => {
+    const r = rig()
+    r.pane.sendTold('h', 'hello', 'docs', undefined)
+    r.queue(r.id(1))
+    const before = r.timers.size
+    const settling = r.pane.settle()
+    expect(r.timers.size).toBe(before)
+    await settling
+  })
+
+  it('settle: over when the link to the core drops while it settles', async () => {
+    const r = linked()
+    const t = told()
+    r.pane.sendTold('h', 'hello', 'docs', t.tell)
+    r.queue(r.id(1))
+    const before = r.timers.size
+    const settling = r.pane.settle()
+    expect(await over(settling)).toBe(false)
+    r.pane.coreLinked(false)
+    expect(await over(settling)).toBe(true)
+    expect(r.timers.size).toBe(before)
+    r.pane.stop()
+    expect(t.lines).toStrictEqual([])
+  })
+
+  it('words refused, and then the link drops, are told "Not sent"', async () => {
+    const r = linked()
+    const t = told()
+    r.pane.sendTold('h', 'hello', 'docs', t.tell)
+    r.pane.sendTold('h', 'and this', 'docs', t.tell)
+    const settling = r.pane.settle()
+    r.tell(r.id(1), 'rejected', 'restarting')
+    r.pane.coreLinked(false)
+    expect(await over(settling)).toBe(true)
+    r.pane.stop()
+    expect(t.lines.map(toastText)).toStrictEqual([expect.stringMatching(/^Not sent/)])
+  })
+
+  it('settle: waits again once the link to the core is back', async () => {
+    const r = linked()
+    r.pane.sendTold('h', 'hello', 'docs', undefined)
+    r.pane.coreLinked(false)
+    r.pane.coreLinked(true)
+    const settling = r.pane.settle()
+    expect(await over(settling)).toBe(false)
+    r.tell(r.id(1), 'delivered')
+    expect(await over(settling)).toBe(true)
+  })
+
+  it('words rejected as restarting are told "Not sent"', async () => {
+    const r = linked()
+    const t = told()
+    r.pane.sendTold('h', 'hello', 'docs', t.tell)
+    r.queue(r.id(1))
+    const settling = r.pane.settle()
+    r.tell(r.id(1), 'rejected', 'restarting')
+    expect(await over(settling)).toBe(true)
+    expect(t.lines).toHaveLength(1)
+    expect(toastText(t.lines[0])).toMatch(/^Not sent/)
   })
 })
 

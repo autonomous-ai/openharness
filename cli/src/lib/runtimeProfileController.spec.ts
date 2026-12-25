@@ -1092,3 +1092,98 @@ describe('RuntimeProfileController', () => {
     expect(sendKey).not.toHaveBeenCalled()
   })
 })
+
+describe('a model change and its engine worker\'s link (#6061)', () => {
+  const target = encodeRuntimeProfile({ sessionId: 'h1', engine: 'claude', model: 'opus', effort: 'high' })
+  function setup(opts: { lost?: number; ready?: () => Promise<boolean>; apply?: () => Promise<void> } = {}) {
+    const row = { value: session('claude') as RegisteredSession | undefined }, manager = new RuntimeProfileManager()
+    manager.hydrate(row.value!, [])
+    manager.ingestPane(row.value!, 'Sonnet 5 with low effort\n❯ ', true)
+    const link = { lost: opts.lost ?? 0 }
+    const engineLinks = { lost: vi.fn(() => link.lost), ready: vi.fn(opts.ready ?? (async () => true)) }
+    const apply = vi.fn(opts.apply ?? (async () => {})), release = vi.fn(), acquireInput = vi.fn(() => release)
+    const modelControlFor = vi.fn(() => ({ validate: async () => {}, apply }))
+    const cancelled = vi.spyOn(manager, 'cancelControl')
+    const controller = new RuntimeProfileController({
+      manager, engineLinks, modelControlFor, acquireInput, getSession: () => row.value, validateRuntime: async () => true,
+      capture: async () => CLAUDE_PROMPT, sendText: vi.fn(async () => true), sendLiteral: vi.fn(async () => true), sendKey: vi.fn(async () => true),
+    })
+    return { row, manager, link, engineLinks, apply, release, acquireInput, modelControlFor, cancelled, controller }
+  }
+  afterEach(() => vi.restoreAllMocks())
+
+  it('waits for a worker that is restarting before it binds anything, then makes the change', async () => {
+    let back!: (linked: boolean) => void
+    const s = setup({ lost: 1, ready: () => new Promise(resolve => { back = resolve }) })
+    const change = s.controller.setProfile('h1', target)
+    await Promise.resolve()
+    expect(s.engineLinks.ready).toHaveBeenCalledExactlyOnceWith('claude', 10_000)
+    expect(s.modelControlFor).not.toHaveBeenCalled()
+    back(true)
+    await change
+    expect(s.apply).toHaveBeenCalledOnce()
+  })
+
+  it('refuses with ENGINE_RESTARTING, nothing typed, when the worker is not back in time', async () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const s = setup({ lost: 1, ready: async () => false })
+    await expect(s.controller.setProfile('h1', target)).rejects.toMatchObject({ code: 'ENGINE_RESTARTING' })
+    expect(s.modelControlFor).not.toHaveBeenCalled()
+    expect(s.acquireInput).not.toHaveBeenCalled()
+    expect(warned.mock.calls.flat().join('\n')).toContain('ENGINE_RESTARTING (not back)')
+  })
+
+  it('does not wait for a worker that never lost its link: its first start is on demand', async () => {
+    const s = setup({ ready: () => new Promise(() => {}) })
+    await s.controller.setProfile('h1', target)
+    expect(s.engineLinks.ready).not.toHaveBeenCalled()
+    expect(s.apply).toHaveBeenCalledOnce()
+  })
+
+  it('answers for an agent that is not here, or left during the wait', async () => {
+    const s = setup({ lost: 1, ready: async () => { s.row.value = undefined; return true } })
+    await expect(s.controller.setProfile('h1', target)).rejects.toMatchObject({ code: 'AGENT_NOT_FOUND' })
+    expect(s.engineLinks.ready).toHaveBeenCalledOnce()
+    await expect(s.controller.setProfile('h1', target)).rejects.toMatchObject({ code: 'AGENT_NOT_FOUND' })
+    expect(s.engineLinks.ready).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['its refusal', new RuntimeProfileControlError('BUSY'), 'BUSY'],
+    ['any other error', new Error('private words'), 'TMUX_FAILED'],
+  ])('answers ENGINE_RESTARTING for a change whose link was lost while it ran, whatever came out: %s', async (_name, error, logged) => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const s = setup({ apply: async () => { s.link.lost++; throw error } })
+    await expect(s.controller.setProfile('h1', target)).rejects.toMatchObject({ code: 'ENGINE_RESTARTING' })
+    // Never made again by itself, and nothing of it left behind.
+    expect(s.apply).toHaveBeenCalledOnce()
+    expect(s.cancelled).toHaveBeenCalledExactlyOnceWith('s1')
+    expect(s.release).toHaveBeenCalledOnce()
+    const lines = warned.mock.calls.flat().join('\n')
+    expect(lines).toContain(`failed: ${logged}`)
+    expect(lines).toContain('ENGINE_RESTARTING (link lost)')
+    expect(lines).not.toContain('private words')
+  })
+
+  it('answers ENGINE_RESTARTING for a link lost under a read, before the pane is taken', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const s = setup()
+    vi.spyOn(s.manager, 'modelsForSession').mockImplementation(async () => { s.link.lost++; throw new Error('ENGINE_UNAVAILABLE') })
+    await expect(s.controller.setProfile('h1', target)).rejects.toMatchObject({ code: 'ENGINE_RESTARTING' })
+    expect(s.acquireInput).not.toHaveBeenCalled()
+  })
+
+  it('keeps the change\'s own reason while the link holds, a real BUSY too', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    for (const code of ['BUSY', 'CONFIRM_TIMEOUT'] as const) {
+      const s = setup({ lost: 1, apply: async () => { throw new RuntimeProfileControlError(code) } })
+      await expect(s.controller.setProfile('h1', target)).rejects.toMatchObject({ code })
+    }
+  })
+
+  it('is a success when the change completed before the link went', async () => {
+    const s = setup({ apply: async () => { s.link.lost++ } })
+    await s.controller.setProfile('h1', target)
+    expect(s.cancelled).not.toHaveBeenCalled()
+  })
+})

@@ -469,15 +469,21 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     // Where each session's entry is, so a row keeps its own element when the ranking moves it.
     final rowAt = <String, int>{};
     var index = 0;
-    void row(PhoneDestination row) {
+    void row(PhoneDestination row, {bool headed = false}) {
       final selected = index++ == selectedAt;
       rowAt[row.id] = items.length;
-      items.add(() => _session(row, terms, now, tty, selected: selected));
+      items.add(
+        () =>
+            _session(row, terms, now, tty, selected: selected, headed: headed),
+      );
     }
 
     if (needsYou.isNotEmpty) {
-      items.add(() => FindHeader('needs you', color: tty.yellow));
-      needsYou.forEach(row);
+      items.add(() => FindHeader('needs you', color: tty.needsYou));
+      // The heading over them says their state: once is enough (#6169).
+      for (final each in needsYou) {
+        row(each, headed: true);
+      }
       items.add(() => const FindHeader('recent'));
     }
     // A tab's clone tiles (#5664), each before the harness at its place.
@@ -594,10 +600,11 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     DateTime now,
     Tty tty, {
     required bool selected,
+    bool headed = false,
   }) {
     return KeyedSubtree(
       key: ValueKey(row.id),
-      child: _findRow(row, terms, now, tty, selected: selected),
+      child: _findRow(row, terms, now, tty, selected: selected, headed: headed),
     );
   }
 
@@ -608,6 +615,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     DateTime now,
     Tty tty, {
     required bool selected,
+    bool headed = false,
   }) {
     final entry = row.entry;
     final openable = widget.controller.canSubmit(row);
@@ -699,8 +707,9 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
       detailColor: asking || question != null && entry.isWaiting
           ? tty.text
           : null,
-      state: state.word,
+      state: headed ? null : state.word,
       stateColor: state.color,
+      stateYields: state.word == _background,
       // `idle · 2m` on line 1, where a long folder and branch on line 2 cannot cut the age off.
       stateTail: asking
           ? null
@@ -749,11 +758,15 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     };
   }
 
+  /// The word of a harness whose turn is over while its commands run ([phoneActivityOf]): in idle's
+  /// colour, and the one word that gives way to a name short of room ([FindRow.stateYields]).
+  static const _background = 'background';
+
   /// The word at a harness row's right edge, or null for an idle one.
   ///
   /// ⚠️ **Idle says nothing (owner, 2026-09-30).** It is what a harness is when none of the words
   /// above apply — most of the list, most of the time — so `idle` stood on nearly every row and
-  /// said nothing any of them needed saying, while the words that DO ask for something (`asking`,
+  /// said nothing any of them needed saying, while the words that DO ask for something (`needs you`,
   /// `done`, `exited`) were lost among them. The row keeps its age (`1h`) in that place.
   ({String? word, Color color}) _stateOf(
     AgentEntry entry,
@@ -762,17 +775,25 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     required bool resuming,
   }) {
     if (resuming) return (word: 'resuming', color: tty.faint);
-    if (entry.isWaiting) return (word: 'asking', color: tty.yellow);
-    if (entry.agent.isStopped) {
-      return (word: openable ? 'paused' : 'stopped', color: tty.faint);
-    }
+    if (entry.isWaiting) return (word: 'needs you', color: tty.needsYou);
+    // One word, resumable or not: the tap says which (#6169).
+    if (entry.agent.isStopped) return (word: 'stopped', color: tty.faint);
     if (!openable) return (word: 'exited', color: tty.red);
-    if (entry.isWorking) return (word: 'working', color: tty.green);
+    final activity = phoneActivityOf(entry.machine, entry.agent);
+    if (activity == PhoneActivity.working) {
+      return (word: 'working', color: tty.green);
+    }
+    if (entry.machine.failedTurnAgents.contains(entry.agent.id)) {
+      return (word: 'failed', color: tty.red);
+    }
     final unread = widget.notifier.agentNotices.unread.kindFor((
       machineId: entry.machineId,
       agentId: entry.agent.id,
     ));
     if (unread == NoticeKind.done) return (word: 'done', color: tty.faint);
+    if (activity == PhoneActivity.background) {
+      return (word: _background, color: tty.faint);
+    }
     return (word: null, color: tty.faint);
   }
 

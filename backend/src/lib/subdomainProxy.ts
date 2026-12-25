@@ -8,7 +8,8 @@ import { prisma } from './prisma.js'
 import { getCachedAppAgent, setCachedAppAgent } from './appTargetCache.js'
 import { getAppInstance, getMeshEndpoint, setMeshEndpoint } from './bus.js'
 import { INSTANCE_ID, MESH_PORT, MESH_ENDPOINT } from './instance.js'
-import { tunnelHttp, tunnelWs } from './appTunnel.js'
+import { onResponseClose, tunnelHttp, tunnelWs } from './appTunnel.js'
+import { keepErrorListener } from './wsServer.js'
 import { logger } from '../utils/logger.js'
 import { ensureMachineReady, MachineWakeError } from './machineLifecycle.js'
 
@@ -50,8 +51,17 @@ export async function agentForSubdomain(subdomain: string): Promise<string | und
 const meshProxy = httpProxy.createProxyServer({ ws: true, xfwd: true })
 meshProxy.on('error', (err: Error, _req: IncomingMessage, res: ServerResponse | Socket) => {
   logger.warn('mesh forward error', { error: err.message })
-  if (res instanceof http.ServerResponse) { if (!res.headersSent) res.writeHead(502); res.end('mesh unreachable') }
+  if (res instanceof http.ServerResponse) { if (res.headersSent) res.destroy(); else { res.writeHead(502); res.end('mesh unreachable') } }
   else { try { res.destroy() } catch { /* ignore */ } }
+})
+// The onward connection lives as long as its client's, and a page the peer cut is cut here too.
+meshProxy.on('proxyReq', (onward, req, res) => onResponseClose(req, res, () => onward.destroy()))
+meshProxy.on('proxyRes', (answer, _req, res) => { answer.once('close', () => { if (!answer.complete) res.destroy() }) })
+meshProxy.on('proxyReqWs', (onward, _req, socket) => {
+  // Before the answer, a client that ended its side has left; after it, http-proxy passes that end on.
+  socket.once('end', () => { if (!onward.destroyed) socket.destroy() })
+  // Once upgraded, a request is spent and only its socket is left to end.
+  socket.once('close', () => { onward.destroy(); onward.socket?.destroy() })
 })
 
 function denyHttp(res: ServerResponse, status: number, code: string, message: string): void {
@@ -103,9 +113,13 @@ function handleAppRequest(req: IncomingMessage, res: ServerResponse, allowForwar
       const timeout = err instanceof MachineWakeError && err.code === 'MACHINE_START_TIMEOUT'
       return denyHttp(res, timeout ? 504 : 503, timeout ? 'MACHINE_START_TIMEOUT' : 'MACHINE_START_FAILED', timeout ? 'Machine start timed out' : 'Machine could not be started')
     }
-    if (allowForward) {
-      const peer = await peerMeshFor(machineId)
-      if (peer) { meshProxy.web(req, res, { target: `http://${peer}` }); return }
+    const peer = allowForward ? await peerMeshFor(machineId) : undefined
+    // A stream is opened only for a client still there.
+    if (req.socket.destroyed) return
+    if (peer) {
+      delete req.headers.expect // answered here by Node, so it is not forwarded
+      meshProxy.web(req, res, { target: `http://${peer}` })
+      return
     }
     await tunnelHttp(req, res, machineId, sub)
   })().catch((err) => {
@@ -116,6 +130,7 @@ function handleAppRequest(req: IncomingMessage, res: ServerResponse, allowForwar
 }
 
 function handleAppUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, allowForward: boolean): void {
+  keepErrorListener(socket)
   const sub = hostToSubdomain(req.headers.host)
   if (!sub) { socket.destroy(); return }
   void (async () => {
@@ -128,10 +143,10 @@ function handleAppUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, al
       denyWs(socket, timeout ? 504 : 503, timeout ? 'Gateway Timeout' : 'Service Unavailable')
       return
     }
-    if (allowForward) {
-      const peer = await peerMeshFor(machineId)
-      if (peer) { meshProxy.ws(req, socket as Socket, head, { target: `http://${peer}` }); return }
-    }
+    const peer = allowForward ? await peerMeshFor(machineId) : undefined
+    // A stream is opened only for a client still there: neither closed nor ended.
+    if (!socket.readable) { socket.destroy(); return }
+    if (peer) { meshProxy.ws(req, socket as Socket, head, { target: `http://${peer}` }); return }
     await tunnelWs(req, socket, head, machineId, sub)
   })().catch((err) => {
     logger.error('app-proxy upgrade failed', err)

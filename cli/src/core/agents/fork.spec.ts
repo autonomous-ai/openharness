@@ -6,7 +6,7 @@ import { installedDsh } from '../../dsh/installed.js'
 import { createAndRegisterPane } from '../../lib/createAgentPane.js'
 import { WindowsBatchLaunchRefused } from '../../lib/windows/launch.js'
 import { enginePathOverride } from '../../lib/engineBin.js'
-import { windowsAfterExit } from '../../lib/windows/engineStart.js'
+import { isWindowsHeldPane, windowsAfterExit } from '../../lib/windows/engineStart.js'
 import { buildEngineLaunchArgv, engineLaunchEnv, launchAttempts, refusePermissionFlagIfUnsupported, supportsNamedAgent } from '../../lib/engineLaunch.js'
 import { planFork } from '../../lib/forkAgent.js'
 import { prepareInstructionWrites } from '../../scm/launch.js'
@@ -194,7 +194,7 @@ describe('forking an agent', () => {
     })
     const { inspectNativeLaunch } = await import('../../engines/nativeLaunch.js')
     const prepareNative = (native: NativeLaunch, current: () => boolean, environment?: Readonly<Record<string, string>>, clear?: readonly string[]) => native.prepareHooks(0, current, environment, clear)
-    const helpers = createLaunchHelpers({ authority: () => () => true, prepareApiTools: vi.fn(), setGridLaunch: vi.fn(), prepareResume: async () => ({ repairedItems: 0 }),
+    const helpers = createLaunchHelpers({ authority: () => () => true, prepareApiTools: vi.fn(), setGridLaunch: vi.fn(), prepareResume: async () => ({ repairedItems: 0 }), readRunning: async () => null, runningHosted: () => false,
       launchOverridesDeps: { native: (engine, source) => inspectNativeLaunch(engine, source), prepareNative,
         machine: () => ({ hermesSystemManaged: false }), gridLaunch: vi.fn(), writeGridConfigDir: vi.fn(),
         capabilities: async () => ({ sessionEnv: true }), installCodexHooks: async () => true,
@@ -245,6 +245,38 @@ describe('forking an agent', () => {
       { id: 'harness-claude-fixture', label: 'harness-claude-fixture', current: () => true, hold: vi.fn() })
     expect(prepared.ok && await prepared.dispatch()).toMatchObject({ ok: true })
     expect(vi.mocked(createAndRegisterPane).mock.calls[0]![0].creationId).toBe('fork-0123456789abcdef')
+  })
+
+  // As a create's (create.spec.ts): refused once its receipt was claimed, a fork never started (#6146).
+  it.each([
+    ['its guard to hold it', 'darwin', {}, true],
+    ['a held pane on Windows', 'win32', {}, true],
+    ['no receipt to start it again from', 'darwin', { creationId: undefined }, false],
+    ['no session to fork again', 'darwin', { sessionId: '' }, false],
+    ['no executable for a guard to compare', 'darwin', { executable: null }, false],
+    ['its source changed', 'darwin', { gone: true }, false],
+  ] as const)('a fork whose files changed as it is dispatched, with %s', async (_what, os, over, opens) => {
+    const { creationId, sessionId, executable, gone } = { creationId: 'fork-0123456789abcdef', sessionId: 's1', executable: {}, gone: false, ...over }
+    let changed = false
+    const native = { token: 'tok-1', executable, proofs: [], environment: { HOME: root }, opencodeMajor: 1, current: () => !changed } as unknown as NativeLaunch
+    const run = setup(source({ sessionId }), { native: async () => ({ ok: true, launch: native }), authority: () => () => !(changed && gone),
+      relaunchOverrides: async () => ({ ok: true, overrides: { native, env: {}, extraArgs: [], clearEnv: [] } }) })
+    const prepared = await run.fork.prepare({ agentId: 'a1', name: null, prompt: null, creationId },
+      { id: 'harness-claude-fixture', label: 'harness-claude-fixture', current: () => true, hold: vi.fn() })
+    changed = true
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    try {
+      vi.mocked(buildEngineLaunchArgv).mockImplementation(() => { throw new WindowsBatchLaunchRefused('claude', 'C:\\tools\\claude.cmd') })
+      Object.defineProperty(process, 'platform', { ...platform, value: os })
+      expect(prepared.ok && await prepared.dispatch()).toMatchObject(opens ? { ok: true } : { ok: false, error: 'AGENT_CHANGED' })
+    } finally { Object.defineProperty(process, 'platform', platform); vi.mocked(buildEngineLaunchArgv).mockReset().mockReturnValue(['zsh', '-lc', 'claude']) }
+    const panes = vi.mocked(createAndRegisterPane).mock.calls.map(([pane]) => pane)
+    expect(panes).toHaveLength(opens ? 1 : 0)
+    for (const pane of panes) {
+      expect(pane).toMatchObject({ creationId, nativeToken: 'tok-1', forkedFrom: { agentId: 'a1', sessionId: 's1', transcriptPath: '/t/s1.jsonl' } })
+      expect(pane.current?.()).toBe(true)
+      if (os === 'win32') expect([isWindowsHeldPane(pane.argv(1)), pane.argv(1).at(-1), pane.paneLaunch?.afterExit]).toEqual([true, 'tok-1', undefined])
+    }
   })
 
   it('records none for a fork asked without one', async () => {

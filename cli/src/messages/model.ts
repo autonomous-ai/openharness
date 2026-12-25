@@ -4,9 +4,10 @@
  * No schema library: the service runs in a process of its own, and what it imports is what that costs
  * (services/AGENTS.md).
  */
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { engineLabel } from '../lib/agentNames.js'
 import { shownText } from '../lib/cleanText.js'
+import { neutralizePasteControls } from '../lib/pasteText.js'
 import { codeOf, type Fill, KnownLine, lineOf } from '../lib/knownLine.js'
 import { codeOfKind, type DeliveryCode, deliveryKindOfCode, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { cleanFileName } from './fileName.js'
@@ -42,8 +43,9 @@ export interface Message {
   at: number
   /**
    * News no one has to act on now (`harness send --fyi`): never typed into an idle agent, so it starts no turn; it
-   * arrives at the agent's next tool call, or when it reads its messages. A lead's six quiet-window notices in 45
-   * minutes each woke an idle teammate for a turn that only said "noted" (2026-10-12).
+   * arrives at the agent's next tool call, where its engine has the messages hook, or when it reads its messages. A
+   * lead's six quiet-window notices in 45 minutes each woke an idle teammate for a turn that only said "noted"
+   * (2026-10-12).
    */
   fyi?: true
   /** A key command's entry (`harness keys`), kept in the tab's history beside its messages and counted in its 2,000:
@@ -308,6 +310,16 @@ export function header(message: Message, ownAccountId?: string, fromTab?: FromTa
   const tabName = fromTab?.named ? shown(fromTab.name) : ''
   const tab = fromTab ? (tabName ? ` · from tab "${tabName}"` : ' · from another tab') : ''
   return `[${message.id} from ${shown(from.name)}${account ? ` · ${account}'s account` : ''} · ${engineName(shown(from.engine))} · ${shown(from.machine)}${tab}${message.fyi ? ' · FYI' : ''}]`
+}
+
+/**
+ * The hash a message typed into an agent is known by in its chat (#6168), of its text as the engines keep a pasted prompt:
+ * its line ends and control characters as the daemon pastes them (`neutralizePasteControls`), a tab as four spaces (Claude
+ * Code 2.1.358, Pi 1.11.0) and no whitespace at either end (Codex 0.180.0). The phone hashes a row the same way, once it
+ * took off a paste envelope that is the whole row (`messages/__fixtures__/typed-rows.json`, recorded).
+ */
+export function typedHash(text: string): string {
+  return createHash('sha256').update(neutralizePasteControls(text).replace(/\t/g, '    ').trim()).digest('hex')
 }
 
 /** A message as its recipient reads it, ending with where its file is here (`filePath`) when it has one. */

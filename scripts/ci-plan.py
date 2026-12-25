@@ -184,7 +184,7 @@ WINDOWS_SPECS = (
 WINDOWS_E2E_HARNESS_PATHS = (
     "cli/vitest.setup.ts",
     *(f"cli/e2e/harness/{name}.ts" for name in ("artifacts", "artifactsSetup", "bundle", "client", "daemon", "desk",
-                                                 "dialUsageDays", "fakeBackend", "fakeDial", "reaper")),
+                                                 "dialUsageDays", "fakeBackend", "fakeDial", "plainTerminal", "reaper")),
     *(f"cli/src/testing/{name}.ts" for name in ("claudeAppFixture", "codexAppFixture", "daemonEnvironment",
                                                  "daemonStubs", "dialCarousel", "executableFixture", "ghStub",
                                                  "isolatedTmux", "placeNode", "realProfile", "removeRoot", "rootProcesses",
@@ -213,6 +213,10 @@ WINDOWS_E2E_DRIVES = {
                                             "cli/src/agentClient/accounts.ts", "cli/src/agentClient/switch.ts",
                                             "cli/src/agentClient/accountEvents.ts",
                                             "cli/src/agentClient/agentAccounts.ts"),
+    # A person's message typed into PowerShell, with one Enter; the pty host it goes through is Windows-only code already.
+    "cli/e2e/terminalMessageWindows.e2e.ts": ("cli/src/core/input.ts", "cli/src/core/terminals/control.ts"),
+    # A Codex agent's turns, written into a rollout its process holds open: the core's Watcher tells them (#6110).
+    "cli/e2e/codexTurnsWindows.e2e.ts": ("cli/src/watcher/watcher.ts",),
 }
 # windows-e2e: the inbox follower's entry and command, which no spec windows.yml runs tests: check-install.ps1 runs the
 # inbox.mjs they build through harness.exe, the follower's one real run (inbox.ts has its spec in WINDOWS_SPECS).
@@ -434,8 +438,11 @@ DIAL_HOST_FILES = ("cli/e2e/dialHost*.e2e.ts", "cli/e2e/deviceHerdr.e2e.ts")
 DIAL_HOST_PATHS = (
     "cli/e2e/harness/dialHosts.ts", "cli/vitest.e2e.dialHosts.config.ts", "cli/src/cable/hosts/",
     "cli/src/testing/dialCarousel.ts",
-    *(f"cli/src/cable/{name}.ts" for name in ("cableFrame", "dialClock", "dialogLines", "noticeRules", "portAccess",
-                                              "quotaStop", "roundGlyphs")),
+    # The stand-in dial finds its console user as the real one does (fakeDial.ts imports usbConsoleUser.ts, #6122), and
+    # with it the serial code that runs on the computer.
+    *(f"cli/src/cable/{name}.ts" for name in ("cableFrame", "devWatch", "dialClock", "dialogLines", "noticeRules",
+                                              "portAccess", "portStream", "quotaStop", "roundGlyphs", "serial",
+                                              "usbConsoleUser", "windowsSerial")),
     "cli/src/cable/__fixtures__/heardClip.ts",
     *(f"cli/e2e/harness/{name}.ts" for name in ("desk", "fakeBackend", "fakeDial", "fakeOrca", "herdrServer", "inOrca",
                                                  "kittyWindow", "modInbox", "orcaHost", "outsideAgent", "runLog", "swayDesk",
@@ -706,11 +713,15 @@ PR_READS = {
     # agents, branding and hands-on list) and docs/images/ (the Store's example images store_discover_test.dart opens);
     # the scan skips a path outside every component. Its tools also import the web release scripts.
     "desktop": ("backend/src/lib/communityContract.ts", "backend/src/lib/hubMetricsContract.ts", "cli/src/engines/",
+                # account_lines_test.dart holds an agent at work's line to the dial's (#6005).
+                "cli/src/accounts/__fixtures__/lines.json",
                 # The agent browser's fix commands, shared with the CLI (#5080).
                 "cli/src/agentClient/__fixtures__/browser-fix-vectors.json",
                 # personal_variables_drift_test.dart holds the test home's lists to the CLI's path variables (#5923).
                 "cli/src/config/localPath.ts",
                 "cli/src/lib/__fixtures__/github-repository-vectors.json",
+                # state_words_test.dart holds an agent's state words to the one list the phone reads too (#6169).
+                "cli/src/lib/__fixtures__/state-words.json",
                 # The Desktop's dialog tests read the kinds and lines the daemon sends (#5479, #5694).
                 "cli/src/lib/dialogLines.ts", "cli/src/lib/e2ee/applicationFrames.ts",
                 "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineInstall.ts", "cli/src/lib/engineLaunch.ts",
@@ -747,8 +758,11 @@ PR_READS = {
     # desk_write_bound_test.dart reads the desk write route's bounds and Desktop's copy of them.
     "mobile": ("backend/src/lib/desk.ts", "backend/src/routes/desk.ts", "backend/src/types/productHealthContract.ts",
                "backend/src/types/productUsage.ts", "cli/src/core/api.ts", "cli/src/engines/",
-               # The phone's dialog tests read the lines the daemon sends (#5694).
-               "cli/src/lib/dialogLines.ts",
+               # account_lines_test.dart holds an agent at work's line to the dial's (#6005).
+               "cli/src/accounts/__fixtures__/lines.json",
+               # The phone's dialog tests read the lines the daemon sends (#5694), and question_pane_whole_test.dart the
+               # captures the computer's reader reads: cli/src/engines/'s above, and these.
+               "cli/src/lib/dialogLines.ts", "cli/src/lib/__fixtures__/",
                "cli/src/lib/e2ee/applicationFrames.ts", "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineLaunch.ts",
                # sign_in_copies_test.dart holds the phone's sign-in page check and catcher to the Desktop's, and
                # sign_in_page_test.dart the check to the daemon's pins (#5897).
@@ -761,6 +775,8 @@ PR_READS = {
                "daemons/banner.json", "daemons/frames.json", "daemons/plates.json", "daemons/roster.json",
                # #5910: the phone's log mask is held to the Desktop's.
                "desktop/lib/logging/redact.dart",
+               # first_task_test.dart holds the first session's task and its folder's name to the Desktop's (#6137).
+               "desktop/lib/core/project_folder.dart", "desktop/lib/state/first_arrival.dart",
                "desktop/lib/state/desk_sync.dart", "desktop/lib/widgets/engine_identity.dart",
                "docs/performance/"),
     # pty-checks also runs the CLI's ptyhost contract, which imports CLI code.

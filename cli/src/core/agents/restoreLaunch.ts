@@ -6,6 +6,8 @@ import type { AgentCreationReceipts } from '../../lib/agentCreationReceipt.js'
 import { typedFirstPrompt } from '../../lib/engineLaunch.js'
 import { heldFirstLaunch, type RegisteredSession } from '../../lib/registry.js'
 import type { LaunchOverrides, LaunchOverridesResult } from '../../lib/launchOverrides.js'
+import type { RunningLaunch } from './launch.js'
+import { keptArgs, type RestartAnswer } from '../../engines/worker/restartProtocol.js'
 import { DID_NOT_START, firstLaunchRebuildable, type RestoreAgentsDeps, type RestoreLaunch } from '../../lib/restoreAgents.js'
 import { windowsLaunchRefusal } from '../../lib/windows/launch.js'
 import { FOLDER_HELD, WORKSPACE_GONE } from '../../lib/workspaceCheck.js'
@@ -17,6 +19,8 @@ interface RestoreLaunchDeps {
   relaunchOverrides(entry: RegisteredSession, source: RegisteredSession, current: () => boolean): Promise<LaunchOverridesResult>
   downgradedPermission(entry: RegisteredSession, native?: LaunchOverrides['native']): Promise<{ permissionMode?: string | null; bypassPermission?: boolean; nativeHold?: string }>
   prepareSessionResume(entry: RegisteredSession, current: () => boolean): Promise<unknown>
+  /** What the conversation ran, read from its own file once it is prepared (core/agents/launch.ts). */
+  askRunning(entry: RegisteredSession, launch: RunningLaunch): Promise<RestartAnswer | null>
   refreshGridWebSearch(agentId: string, overrides: LaunchOverrides): void
   launch(entry: RegisteredSession, opts: { resumeSessionId?: string; agentId: string; firstPrompt?: string; forkSessionId?: string },
     overrides: LaunchOverrides, permission: { permissionMode?: string | null; bypassPermission?: boolean }): RestoreLaunch
@@ -85,6 +89,8 @@ export function createRestoreLaunch(deps: RestoreLaunchDeps): RestoreAgentsDeps[
       if (opts.resumeSessionId) await deps.prepareSessionResume(entry, () => current() && waiting?.() !== false)
       if (current()) deps.refreshGridWebSearch(entry.agentId, built.overrides)
     }
+    // What the conversation ran (#6038). A move's launch, built while its engine still writes the file, asks nothing.
+    let kept: RestartAnswer | null = null
     // These writes belong to the core. Neither a stopped conversation's transcript/tail nor a replacement binding's
     // grid may be changed by an old Store answer: the history is replaced only while this restore holds, and the grid
     // is written in the same turn as the check after it.
@@ -94,6 +100,10 @@ export function createRestoreLaunch(deps: RestoreLaunchDeps): RestoreAgentsDeps[
           return { error: 'RESUME_PREPARATION_FAILED', detail: error instanceof Error ? error.message : String(error) }
         }
         if (!current()) return { cancelled: true }
+        // The restore after a reboot is a restart (#6038): it passes what the conversation ran, whatever its account saves.
+        // The ask is bounded by RESTART_WAIT_MS, and each row restores in a flight of its own (heldLaunches.ts).
+        kept = await deps.askRunning(entry, built.overrides)
+        if (!current()) return { cancelled: true }
       }
       deps.refreshGridWebSearch(entry.agentId, built.overrides)
     }
@@ -102,7 +112,8 @@ export function createRestoreLaunch(deps: RestoreLaunchDeps): RestoreAgentsDeps[
     let launched: RestoreLaunch
     // The row's id goes with the launch: an engine whose sessions Harness names reopens the agent's own when it resumes
     // none (engineLaunch.ts `agentId`).
-    try { launched = await deps.launch(entry, { ...opts, agentId: entry.agentId, ...first }, built.overrides, permission) } catch (error) {
+    const overrides = { ...built.overrides, extraArgs: keptArgs(entry.engine, built.overrides.extraArgs, kept) }
+    try { launched = await deps.launch(entry, { ...opts, agentId: entry.agentId, ...first }, overrides, permission) } catch (error) {
       const { error: code, detail } = windowsLaunchRefusal(error)
       return { error: code, detail }
     }

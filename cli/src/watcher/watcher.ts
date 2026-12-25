@@ -7,7 +7,7 @@ import type { BigIntStats } from 'fs'
 import type { FileHandle } from 'fs/promises'
 import { basename, dirname } from 'path'
 import type { LiveStamp } from '../engines/worker/liveProtocol.js'
-import { openTranscript, TranscriptRefused, transcriptStat } from '../engines/kit/transcriptOpen.js'
+import { openTranscript, TranscriptRefused, transcriptRealpath, transcriptStat } from '../engines/kit/transcriptOpen.js'
 import type { AgentEngine } from '../engines/types.js'
 import { errorKind } from '../lib/log.js'
 import { guardTranscripts, pathToWatch } from '../lib/pathToWatch.js'
@@ -84,6 +84,49 @@ export const HISTORY_MAX_BYTES = 32 * 1024 * 1024
  *  (`TailHold.expired`) and must keep the normalizer delivery went back to. */
 export const HOLD_TIMEOUT_MS = 30_000
 
+/** The most one real-path look may take: a drive that does not answer (a mapped network drive, a stale NFS mount) names no
+ *  file past it, and the two spellings are then another file each, as two texts were before #6088. */
+export const SAME_TRANSCRIPT_MS = 2_000
+
+/** Whether [a] and [b] name one transcript: the same text, with no look at the disk; else the same real path, both looked
+ *  up now (a link, a junction, `/private`, a Windows short name, other letters). Codex names a resumed rollout by its real
+ *  path, through an account's `sessions` link, while its restart follows the account's spelling (#6088). Asked only as a
+ *  tail starts or an attach comes, never per line. One that cannot be resolved (missing, refused, past the bound) is no
+ *  other file's: two different files are never taken for one. Such a look is said once, to [warn], by its error's kind or
+ *  as a timeout: never a path. */
+export async function sameTranscript(a: string, b: string, warn: (line: string) => void): Promise<boolean> {
+  if (a === b) return true
+  let failed: string | undefined
+  const real = (path: string): Promise<string | null> => new Promise((resolve) => {
+    const timer = setTimeout(() => { failed ??= 'timeout'; resolve(null) }, SAME_TRANSCRIPT_MS)
+    timer.unref()
+    void transcriptRealpath(path).then(resolve, (error: unknown) => { failed ??= errorKind(error); resolve(null) }).finally(() => clearTimeout(timer))
+  })
+  const [first, second] = await Promise.all([real(a), real(b)])
+  if (failed !== undefined) warn(`named another way · could not look it up: ${failed}`)
+  return first !== null && first === second
+}
+
+/** Where a tail's look says what it found: after what each puts first, the session's 8 letters, never a path. */
+export interface LookLines { info(line: string): void; warn(line: string): void }
+
+/** Whether [path] names, another way, the file a session's tail reads at [at]: one look (`sameTranscript`), and the tail
+ *  still the session's once it has ([still]). Said once a spelling, as the tail is taken over, or as the look failed. Both
+ *  tailers ask it: the local watcher and the engine worker's (core/engines/liveSessions.ts). */
+export async function namedAnotherWay(at: string, path: string, still: () => boolean, say: LookLines): Promise<boolean> {
+  if (!await sameTranscript(at, path, say.warn) || !still()) return false
+  say.info('named another way · took over its tail')
+  return true
+}
+/** Following by size (Windows, see `Watcher`'s constructor): a tick at most this often. */
+export const FOLLOW_TICK_MS = 250
+/** A transcript that changed this recently is looked at every tick: a turn is being written. */
+export const FOLLOW_HOT_MS = 10_000
+/** Any other is looked at this often. */
+export const FOLLOW_QUIET_MS = 1_000
+/** The most transcripts one tick looks at, those due longest first. With more due, the intervals stretch. */
+export const FOLLOW_BATCH = 64
+
 interface FileState extends WatchedSession {
   /** Given the ids of a bigint stat: a Number one rounds NTFS's file ids above 2^53. */
   stamp?: (device: bigint, inode: bigint, first: Buffer, last: Buffer) => LiveStamp
@@ -114,6 +157,18 @@ interface FileState extends WatchedSession {
   /** A read of it was refused: what watched it may have ended with that (lib/pathToWatch.ts). A Cursor tail is gone by then
    *  (engines/others/streams.ts). */
   unwatched: boolean
+  /** The spelling its session's last attach named it by, which may be another than the one it is read by (#6088): known
+   *  with no look again, and what it tells names it so, as the session's row does. */
+  named: string
+  /** Following by size: the file as it was last looked at (or read whole, for Cursor), when it is next due a look, and
+   *  when it last changed, on the monotonic clock: a wall clock moved back would hold every look up for as long. */
+  seen: BigIntStats | undefined
+  due: number
+  changedAt: number
+  /** Its look is out: it is not asked again until that one answers. */
+  looking: boolean
+  /** A change the follow saw, or a read that failed, is not read yet: the next look while hot reads it, changed or not. */
+  unread: boolean
 }
 
 const DEBOUNCE_MS = 40
@@ -128,13 +183,30 @@ export class Watcher extends EventEmitter {
   private readonly readChunkBytes: number
   private readonly historyMaxBytes: number
   private readonly openFile: (filePath: string) => Promise<FileHandle>
+  private readonly followBySize: boolean
+  private readonly statFile: (filePath: string) => Promise<BigIntStats>
+  private followTimer: NodeJS.Timeout | null = null
+  /** When the armed tick comes, and when the last one came: two ticks are FOLLOW_TICK_MS apart at the closest. */
+  private followAt = 0
+  private tickedAt = -Infinity
 
-  /** `openFile` is how a transcript is opened for reading: swapped in tests for one cut short as it is read. */
-  constructor(options: { readChunkBytes?: number; historyMaxBytes?: number; openFile?: (filePath: string) => Promise<FileHandle> } = {}) {
+  /** `openFile` is how a transcript is opened for reading: swapped in tests for one cut short as it is read. `statFile`
+   *  is how one is looked at, swapped in tests as `openFile` is.
+   *
+   *  `followBySize`: Windows' watch hears no write to a file another process holds open (docs/windows-rules.md: fs.watch
+   *  saw none of 5 writes, fs.watchFile all 5, VM, 2026-11-20), and Codex holds its rollout open from its creation, so
+   *  every turn of a new conversation went unheard until the 5-minute reconcile (#6110). On Windows, then, every tailed
+   *  transcript is also followed by its size: one timer for all, at most FOLLOW_BATCH looks a tick, none while nothing
+   *  is followed. It is polling, which push replaces everywhere else, so it is on only there; tests turn it on. */
+  constructor(options: { readChunkBytes?: number; historyMaxBytes?: number; openFile?: (filePath: string) => Promise<FileHandle>
+    followBySize?: boolean; statFile?: (filePath: string) => Promise<BigIntStats> } = {}) {
     super()
     this.readChunkBytes = options.readChunkBytes ?? READ_CHUNK_BYTES
     this.historyMaxBytes = options.historyMaxBytes ?? HISTORY_MAX_BYTES
     this.openFile = options.openFile ?? openTranscript
+    this.followBySize = options.followBySize ?? process.platform === 'win32'
+    // Exact ids: a Number one rounds NTFS's file ids above 2^53, and a new file at the path is a change.
+    this.statFile = options.statFile ?? ((filePath) => transcriptStat(filePath, process.platform, { bigint: true }))
   }
 
   start(): void {
@@ -152,6 +224,7 @@ export class Watcher extends EventEmitter {
       })
       .on('error', (err: unknown) => console.error('[watcher] error:', errorKind(err)))
     for (const state of this.files.values()) this.watch(state)
+    this.follow()
   }
 
   /** Attach one trusted transcript. Runtime hydration is handled by cli.ts; the tail starts at EOF, or at
@@ -159,15 +232,19 @@ export class Watcher extends EventEmitter {
    *  rather than lost between the two. False when what is there is not a regular file, which is said as at a read: a
    *  tail started there would deliver as new all it holds once it is one, so none is. */
   async addSession(session: WatchedSession, opts: { fromStart?: boolean; fromOffset?: number; cursorLines?: readonly string[]; stamp?: FileState['stamp']; validate?: () => Promise<void>; current?: () => boolean; deliveryAllowed?: (size?: number) => boolean } = {}): Promise<void | false> {
-    const oldPath = this.bySession.get(session.sessionId)
-    if (oldPath && oldPath !== session.transcriptPath) await this.removeSession(session.sessionId)
+    const oldPath = this.bySession.get(session.sessionId), old = oldPath === undefined ? undefined : this.files.get(oldPath)
+    // The session's own file under another spelling keeps its tail, taken over below as for the same text (#6088). After an
+    // attach's read (`fromOffset`) only as its hold proved it (`named`): the tail starts where that read stopped otherwise.
+    const kept = oldPath !== undefined && old !== undefined && (oldPath === session.transcriptPath || old.named === session.transcriptPath
+      || (opts.fromOffset === undefined && await this.tailNamed(session.sessionId, oldPath, old, session.transcriptPath)))
+    if (oldPath && !kept) await this.removeSession(session.sessionId)
 
     let offset = 0
     let cursorLines: string[] = []
     let size = 0
     let refused = false
-    let present = false
-    try { size = (await transcriptStat(session.transcriptPath)).size; present = true } catch (err) { refused = err instanceof TranscriptRefused }
+    let seen: BigIntStats | undefined
+    try { seen = await this.statFile(session.transcriptPath); size = Number(seen.size) } catch (err) { refused = err instanceof TranscriptRefused }
     if (!opts.fromStart && !refused) {
       // A file that shrank since is a rewrite; its tail starts at the new end, as without an offset.
       offset = opts.fromOffset !== undefined && opts.fromOffset <= size ? opts.fromOffset : size
@@ -182,12 +259,14 @@ export class Watcher extends EventEmitter {
       this.emit('refused', { sessionId: session.sessionId, engine: session.engine, transcriptPath: session.transcriptPath } satisfies RefusedEvent)
       return false
     }
-    const existing = this.files.get(session.transcriptPath)
+    const tailedAs = kept && this.files.get(oldPath) === old ? oldPath : session.transcriptPath
+    const existing = this.files.get(tailedAs)
     if (existing) {
       this.rewatch(existing)
       existing.engine = session.engine
       existing.sessionId = session.sessionId
-      this.bySession.set(session.sessionId, session.transcriptPath)
+      existing.named = session.transcriptPath
+      this.bySession.set(session.sessionId, tailedAs)
       return
     }
     // Two rounds of "the CLI accepted it but the adapter never saw the line" were spent guessing whether
@@ -216,6 +295,12 @@ export class Watcher extends EventEmitter {
       cursorLines,
       watchedAs,
       unwatched: false,
+      named: session.transcriptPath,
+      seen,
+      due: performance.now() + FOLLOW_QUIET_MS,
+      changedAt: -Infinity,
+      looking: false,
+      unread: false,
     }
     this.files.set(session.transcriptPath, state)
     this.bySession.set(session.sessionId, session.transcriptPath)
@@ -223,9 +308,10 @@ export class Watcher extends EventEmitter {
       this.watched.set(watchedAs, session.transcriptPath)
       // One not there yet is waited for (lib/transcriptWaits.ts): chokidar, handed only regular files, would not tell
       // when it appears.
-      if (present) this.watch(state)
+      if (seen) this.watch(state)
       else this.waitFor(state)
     }
+    this.follow()
     if (opts.fromStart || offset < size) this.schedule(session.transcriptPath)
   }
 
@@ -240,10 +326,19 @@ export class Watcher extends EventEmitter {
    * normalizer being replaced nor read twice. Every hold must be released. One held past `timeoutMs`
    * lets go on its own and says so (`expired`), so a stream is never frozen for good; the attach that
    * held it must then keep the normalizer delivery resumed into, which has seen every line since.
+   *
+   * The tailed file named another way is held too (#6088): a hook that spells it otherwise than the restart did would
+   * otherwise fold, as history, a turn the tail had not delivered yet. An [attach]'s hold (core/transcripts/attach.ts)
+   * names the tail as its row does now (`named`); a hold that is not one, the Codex resume repair's by the path it
+   * located, names nothing. An attach makes one hold, so it looks at the disk once at most: two looks could answer
+   * otherwise, and a tail kept by the second at its own position would deliver again what the attach read after the
+   * first found none.
    */
-  async hold(sessionId: string, transcriptPath: string, timeoutMs = HOLD_TIMEOUT_MS): Promise<TailHold | null> {
-    const state = this.bySession.get(sessionId) === transcriptPath ? this.files.get(transcriptPath) : undefined
-    if (!state) return null
+  async hold(sessionId: string, transcriptPath: string, timeoutMs = HOLD_TIMEOUT_MS, attach = false): Promise<TailHold | null> {
+    const at = this.bySession.get(sessionId), state = at === undefined ? undefined : this.files.get(at)
+    if (at === undefined || !state || (at !== transcriptPath && state.named !== transcriptPath
+      && !await this.tailNamed(sessionId, at, state, transcriptPath))) return null
+    if (attach) state.named = transcriptPath
     if (!state.holds.size) state.unheld = new Promise((resolve) => { state.settleUnheld = resolve })
     if (state.debounce) { clearTimeout(state.debounce); state.debounce = null }
     const moves = state.moves
@@ -264,7 +359,7 @@ export class Watcher extends EventEmitter {
       state.settleUnheld?.()
       state.unheld = null
       state.settleUnheld = null
-      if (this.files.get(transcriptPath) === state) this.schedule(transcriptPath)
+      if (this.files.get(at) === state) this.schedule(at)
     }
     // Counted from the request: an attach that never lets go is hung however long its read took.
     const timer = setTimeout(() => {
@@ -284,9 +379,18 @@ export class Watcher extends EventEmitter {
     return hold
   }
 
-  /** Whether `transcriptPath` is the file being tailed for the session. */
+  /** Whether `transcriptPath` is the file being tailed for the session: by its own spelling, or the one its last attach
+   *  proved. No look at the disk. */
   tails(sessionId: string, transcriptPath: string): boolean {
-    return this.bySession.get(sessionId) === transcriptPath && this.files.has(transcriptPath)
+    const at = this.bySession.get(sessionId), state = at === undefined ? undefined : this.files.get(at)
+    return !!state && (at === transcriptPath || state.named === transcriptPath)
+  }
+
+  /** Whether [path] names the file the session's tail [state] reads at [at] (`namedAnotherWay`). */
+  private tailNamed(sessionId: string, at: string, state: FileState, path: string): Promise<boolean> {
+    const who = `[watcher] ${state.engine} ${sessionId.slice(0, 8)}`
+    return namedAnotherWay(at, path, () => this.bySession.get(sessionId) === at && this.files.get(at) === state,
+      { info: (line) => console.log(`${who} ${line}`), warn: (line) => console.warn(`${who} ${line}`) })
   }
 
   /** Move a byte-tailed session's read cursor to a known length after the file was rewritten in place
@@ -318,6 +422,7 @@ export class Watcher extends EventEmitter {
     // Nothing is left to drain: a drain waiting for a hold here is done.
     state?.settleUnheld?.()
     this.files.delete(filePath)
+    if (!this.files.size) this.unfollow()
     transcriptWaits.cancel(filePath)
     if (state?.watchedAs === undefined) return
     this.watched.delete(state.watchedAs)
@@ -325,6 +430,7 @@ export class Watcher extends EventEmitter {
   }
 
   async stop(): Promise<void> {
+    this.unfollow()
     for (const [filePath, state] of this.files) {
       if (state.debounce) clearTimeout(state.debounce)
       state.settleUnheld?.()
@@ -406,7 +512,7 @@ export class Watcher extends EventEmitter {
       return
     }
     let size: number
-    try { size = (await transcriptStat(filePath)).size } catch (err) { this.refused(filePath, state, err); return }
+    try { size = (await transcriptStat(filePath)).size } catch (err) { state.unread = true; this.refused(filePath, state, err); return }
     if (this.files.get(filePath) !== state || state.deliveryAllowed?.() === false) return
     if (state.unwatched) this.rewatch(state)
     if (size < state.offset) {
@@ -417,7 +523,7 @@ export class Watcher extends EventEmitter {
         // attached again, which reads what it needs from that end (lib/attachTranscript.ts).
         state.offset = size
         state.historicalUntil = 0
-        this.emit('rewritten', { sessionId: state.sessionId, engine: state.engine, transcriptPath: filePath } satisfies RewrittenEvent)
+        this.emit('rewritten', { sessionId: state.sessionId, engine: state.engine, transcriptPath: state.named } satisfies RewrittenEvent)
         return
       }
       // The file shrank: rewritten in place (or recreated). Whatever it holds now is read from byte 0,
@@ -450,6 +556,7 @@ export class Watcher extends EventEmitter {
         await fh.close()
       }
     } catch (err) {
+      state.unread = true
       if (!this.refused(filePath, state, err)) console.error(`[watcher] read failed · ${errorKind(err)}`)
     }
     if (history.length && this.files.get(filePath) === state && state.deliveryAllowed?.() !== false) this.flushHistory(state, history)
@@ -500,7 +607,7 @@ export class Watcher extends EventEmitter {
     if (!(err instanceof TranscriptRefused)) return false
     state.unwatched = true
     if (this.files.get(filePath) === state && state.deliveryAllowed?.() !== false) {
-      this.emit('refused', { sessionId: state.sessionId, engine: state.engine, transcriptPath: filePath } satisfies RefusedEvent)
+      this.emit('refused', { sessionId: state.sessionId, engine: state.engine, transcriptPath: state.named } satisfies RefusedEvent)
     }
     return true
   }
@@ -536,6 +643,81 @@ export class Watcher extends EventEmitter {
     })
   }
 
+  /** Arms the follow's tick for the earliest look due, FOLLOW_TICK_MS after the last tick at the soonest: while every
+   *  transcript is quiet it wakes once a quiet interval, not at each tick only to find none due (idle daemon work). None
+   *  before the start, with nothing followed, or while every look is out: the first to answer arms it. */
+  private follow(): void {
+    if (!this.followBySize || !this.watcher) return
+    let next = Infinity
+    for (const state of this.files.values()) if (!state.looking && state.due < next) next = state.due
+    if (next === Infinity) { this.unfollow(); return }
+    const at = Math.max(next, this.tickedAt + FOLLOW_TICK_MS)
+    if (this.followTimer && this.followAt <= at) return
+    this.unfollow()
+    this.followAt = at
+    this.followTimer = setTimeout(() => this.followTick(), at - performance.now())
+    this.followTimer.unref()
+  }
+
+  private unfollow(): void {
+    if (this.followTimer) clearTimeout(this.followTimer)
+    this.followTimer = null
+  }
+
+  /** Looks at the transcripts due before the next tick could come, and none whose last look is still out: a slow disk or a
+   *  network folder holds up its own transcripts alone, each asked once until it answers. One due a moment later is not
+   *  left to a wakeup of its own, nor is every one when Node, counting whole milliseconds, brings the tick a moment early
+   *  (macOS bench, 2026-12-24: 146 wakeups a minute for 20 quiet files, and 69 for one). Past FOLLOW_BATCH, only those
+   *  due by the time the tick was armed for, longest first: one looked at early would take a due one's place and be
+   *  looked at more often (200 quiet files, each every 860 ms, not every second). */
+  private followTick(): void {
+    this.followTimer = null
+    const now = this.tickedAt = performance.now()
+    let due: FileState[] = []
+    for (const state of this.files.values()) if (!state.looking && state.due < now + FOLLOW_TICK_MS) due.push(state)
+    if (due.length > FOLLOW_BATCH) {
+      const by = Math.max(now, this.followAt)
+      due = due.filter((state) => state.due <= by).sort((a, b) => a.due - b.due).slice(0, FOLLOW_BATCH)
+    }
+    for (const state of due) void this.lookAt(state)
+    this.follow()
+  }
+
+  /** One look: a size, time or file id other than the last look's is a change, read by the same `readNew` chokidar's
+   *  events lead to, so holds, delivery off, shrinks and rewrites keep their one path. A size alone is enough: chokidar's
+   *  own filter also asks for a later mtime (chokidar/handler.js), which a file held open may not get. A quiet file is
+   *  never opened. One missing or refused is skipped in silence: the waiter, chokidar's unlink and the reconcile own
+   *  those, and it is looked at again. */
+  private async lookAt(state: FileState): Promise<void> {
+    const filePath = state.transcriptPath
+    // Its next look is due an interval after this one was asked, not after it answered: a moment later, it would be due
+    // after the next tick, and past FOLLOW_BATCH that tick would leave it to the one after.
+    const asked = performance.now()
+    let look: BigIntStats | undefined
+    state.looking = true
+    try { look = await this.statFile(filePath) } catch { /* looked at again when due */ }
+    state.looking = false
+    // Gone while it looked: removed, moved, or the watcher stopped.
+    if (this.files.get(filePath) !== state) return
+    const now = performance.now()
+    if (look && !sameLook(look, state.seen)) {
+      state.seen = look
+      state.changedAt = now
+      state.unread = true
+    }
+    const hot = now - state.changedAt < FOLLOW_HOT_MS
+    // A read that failed is tried again through its change's hot spell, then waits for the next change or the reconcile:
+    // a quiet file is not opened, and a read that keeps failing is not said once a second.
+    if (look && state.unread && hot) {
+      state.unread = false
+      // A read chokidar asked for comes within DEBOUNCE_MS and reads the same change; one that fails marks it unread.
+      if (!state.debounce) void this.readNew(filePath)
+    }
+    state.due = asked + (hot ? FOLLOW_TICK_MS : FOLLOW_QUIET_MS)
+    // The tick armed while it looked may come later than it is due now, or none is armed: every look was out.
+    if (!this.followTimer || state.due < this.followAt) this.follow()
+  }
+
   private flushHistory(state: FileState, lines: LineEvent[]): void {
     this.emit('history', { sessionId: state.sessionId, engine: state.engine, lines: lines.splice(0) } satisfies HistoryEvent)
   }
@@ -563,7 +745,7 @@ export class Watcher extends EventEmitter {
         }
         bytes = bytes.subarray(0, offset); content = bytes.toString('utf8')
       } finally { await handle.close() }
-    } catch (err) { this.refused(filePath, state, err); return }
+    } catch (err) { state.unread = true; this.refused(filePath, state, err); return }
     const records: Array<{ text: string; next: number }> = []
     let offset = 0
     const lines = content.split('\n')
@@ -578,6 +760,9 @@ export class Watcher extends EventEmitter {
     let common = 0
     while (common < state.cursorLines.length && common < next.length && state.cursorLines[common] === next[common]) common++
     state.cursorLines = next
+    // What it read whole is what the follow (Windows) compares its next look with, so a change read here is not read whole
+    // again. A tail's second read costs only a stat.
+    state.seen = info
     state.offset = offset
     state.partial = []
     state.partialBytes = 0
@@ -596,6 +781,10 @@ export class Watcher extends EventEmitter {
       } satisfies LineEvent)
     }
   }
+}
+
+function sameLook(look: BigIntStats, seen: BigIntStats | undefined): boolean {
+  return seen !== undefined && look.size === seen.size && look.mtimeNs === seen.mtimeNs && look.ino === seen.ino && look.dev === seen.dev
 }
 
 function completeLines(content: string): string[] {

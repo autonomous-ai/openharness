@@ -1,9 +1,20 @@
+import { stripVTControlCharacters } from 'node:util'
 import type { AgentEngine } from '../types.js'
 import type { PaneInspection, PaneTakeover } from '../facets/screen.js'
 
 type Takeover = (capture: string, currentUi: string) => PaneTakeover | null
 export function stripAnsi(value: string): string {
   return value.replace(/\u001b\[[0-9;:]*[A-Za-z]/g, '')
+}
+
+/**
+ * A screen's last [count] rows, up to its last row with words. Codex and Claude Code draw from the pane's top, so a short
+ * conversation in a tall window has blank rows under its footer: counted from the pane's bottom row, they took the place
+ * of the working line, and a fresh Codex's turn read as over (#6069).
+ */
+export function lastDrawn(rows: readonly string[], count: number): string[] {
+  const end = rows.findLastIndex((row) => stripVTControlCharacters(row).trim() !== '') + 1
+  return rows.slice(Math.max(0, end - count), end)
 }
 
 /**
@@ -164,6 +175,30 @@ function sgrMutedForeground(params: readonly string[]): boolean | null {
     }
   }
   return null
+}
+
+/** Whether the visible character at [at] of [row], counted as stripVTControlCharacters counts, is drawn muted: dim, or in
+ *  a grey foreground ([sgrMutedForeground]), as agents draw their own status and hints and never an answer's words. */
+export function mutedAt(row: string, at: number): boolean {
+  // Past the row's end nothing is drawn, so nothing muted.
+  let dim = false, grey = false, seen = 0, muted = false
+  for (const [whole, params] of row.matchAll(/\u001b\[([0-9;:]*)m|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b\[[0-?]*[ -/]*[@-~]|[\s\S]/g)) {
+    if (params !== undefined) {
+      const codes = params.split(/[;:]/), fg = sgrMutedForeground(codes)
+      for (const code of sgrAttributes(codes)) {
+        if (code === '' || code === '0' || code === '22') dim = false
+        else if (code === '2') dim = true
+      }
+      if (fg !== null) grey = fg
+    } else if (!whole.startsWith('\u001b')) {
+      if (seen === at) {
+        muted = dim || grey
+        break
+      }
+      seen++
+    }
+  }
+  return muted
 }
 
 /**
@@ -352,10 +387,30 @@ export function paneModal(engine: AgentEngine, capture: string, readTakeover: Ta
  * are cleaned: cleaning each made a reading slower (claudeCappedRule).
  */
 export function claudeBoxBottom(rawLines: string[]): number {
+  const top = Math.max(claudePromptRow(rawLines), claudeCappedRule(rawLines))
+  return top < 0 ? claudeTallDraftBottom(rawLines) : rawLines.findIndex((line, index) => index > top && ruled(line))
+}
+
+/** Claude Code's prompt box: its top rule, and whether it holds words typed there (its placeholder and an IDE's chips are
+ *  none, a draft it caps is); null with no box drawn by its `❯` row or capped. Only the box's own rows are cleaned. */
+export function claudeBox(rawLines: string[]): { top: number; typed: boolean } | null {
+  const prompt = claudePromptRow(rawLines)
+  if (prompt >= 1) {
+    const row = rawLines[prompt]!, tail = row.slice(row.search(/[❯>]/) + 1)
+    const first = hasPlaceholderSgr(tail) ? '' : stripAnsi(tail).replace(/\u00a0/g, ' ').trim()
+    const bottom = rawLines.findIndex((line, index) => index > prompt && ruled(line))
+    const more = bottom > prompt && rawLines.slice(prompt + 1, bottom).some((line) => stripAnsi(line).trim())
+    return { top: prompt - 1, typed: (first.length > 0 && !IDE_CONTEXT_CHIPS.test(first)) || more }
+  }
+  const capped = claudeCappedRule(rawLines)
+  return capped >= 0 ? { top: capped, typed: true } : null
+}
+
+/** The first row of Claude Code's prompt box, its `❯` (`>` on Windows) under the box's top rule, or -1. */
+export function claudePromptRow(rawLines: string[]): number {
   const boxed = rawLines.findLastIndex((line, index) => index > 0 && line.includes('❯')
     && /^❯(?:\s|$)/.test(stripAnsi(line)) && COMPOSER_RULE.test(stripAnsi(rawLines[index - 1])))
-  const top = Math.max(boxed, claudeWindowsComposer(rawLines), claudeCappedRule(rawLines))
-  return top < 0 ? claudeTallDraftBottom(rawLines) : rawLines.findIndex((line, index) => index > top && ruled(line))
+  return Math.max(boxed, claudeWindowsComposer(rawLines))
 }
 
 /**

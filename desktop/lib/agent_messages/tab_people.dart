@@ -6,6 +6,7 @@ import '../core/models.dart' show Agent, ConnectionStatus;
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/widgets/skeleton.dart';
 import '../state/app_state.dart';
+import '../state/harness_activity.dart';
 import '../widgets/desktop_chrome.dart';
 import 'shared_tab_dialogs.dart';
 import 'shared_tab_people.dart' show PeopleRow;
@@ -26,7 +27,7 @@ class TabPeople extends StatelessWidget {
   Widget build(BuildContext context) {
     grid.AppTheme.watch(context);
     return ListenableBuilder(
-      listenable: app,
+      listenable: Listenable.merge([app, app.agentUnread]),
       builder: (context, _) => _content(context),
     );
   }
@@ -99,7 +100,7 @@ class TabPeople extends StatelessWidget {
     final name = shortSharedText(agent?.displayName ?? '', 40);
     final engine = shortSharedText(agent?.engine ?? '', 24);
     final machine = shortSharedText(state.machine.displayName, 24);
-    final working = state.processingAgentIds.contains(agentId);
+    final activity = tabMemberActivity(app, machineId, agentId);
     // Idle only when the machine is known and connected; otherwise no claim.
     final known =
         !state.isOffline &&
@@ -108,7 +109,7 @@ class TabPeople extends StatelessWidget {
     final details = [
       if (engine.isNotEmpty) engine,
       if (machine.isNotEmpty) machine,
-      if (working) 'working' else if (known) 'idle',
+      if (activity != HarnessActivity.idle || known) activity.name,
     ].join(' · ');
     return PeopleRow(
       key: ValueKey('people-harness:$machineId/$agentId'),

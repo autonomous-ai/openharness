@@ -216,11 +216,12 @@ Agent edgeAgent(
   String project = 'web',
   String? branch = 'main',
   int minutesAgo = 5,
+  bool conversation = true,
 }) => Agent(
   id: id,
   name: name ?? id,
   engine: engine,
-  sessionId: 'session-$id',
+  sessionId: conversation ? 'session-$id' : null,
   status: 'active',
   project: AgentProject(name: project, cwd: '/code/$project', branch: branch),
   updatedAt: DateTime.now().subtract(Duration(minutes: minutesAgo)),

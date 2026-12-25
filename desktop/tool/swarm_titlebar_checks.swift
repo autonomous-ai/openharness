@@ -96,8 +96,8 @@ private extension SwarmTabStrip {
     func payload(_ mark: String, _ label: String, working: Bool = false) -> [String: Any] {
       ["mark": mark, "label": label, "working": working, "color": Int64(0xff64d2ff)]
     }
-    let states: [(String, String)] = [("⠋", "Working"), ("?", "Needs your input"),
-      ("✗", "Failed"), ("✓", "Finished · unread"), ("", "Idle"),
+    let states: [(String, String)] = [("⠋", "Working"), ("?", "Needs you"),
+      ("✗", "Failed"), ("✓", "Done · unread"), ("", "Idle"),
       ("◌", "Starting"), ("■", "Stopped"), ("⊘", "Offline")]
     update(["enabled": true, "activeId": "activity", "tabs": [
       ["id": "activity", "name": "desktop", "label": "1:desktop", "activity": payload("⠋", "Working", working: true)]
@@ -682,9 +682,9 @@ private extension SwarmTabButton {
       "Hovered, a tab shows its name, status and ×, and nothing else")
     mouseExited(with: hover)
 
-    activity = HarnessNativeActivity(["mark": "?", "label": "Needs your input", "color": Int64(0xffe5e510)])
+    activity = HarnessNativeActivity(["mark": "?", "label": "Needs you", "color": Int64(0xffe5e510)])
     layoutSubtreeIfNeeded()
-    try checkTitlebar(selectButton.accessibilityHelp() == "Needs your input",
+    try checkTitlebar(selectButton.accessibilityHelp() == "Needs you",
       "The status slot keeps the tab's own status")
     activity = nil
     let show = rows[3]
@@ -2133,7 +2133,7 @@ private extension SwarmTabStrip {
     }
     tab.mouseExited(with: hover)
     tab.attention = true
-    try checkTitlebar(buttons[0].accessibilityHelp()?.contains("Needs your input") == true,
+    try checkTitlebar(buttons[0].accessibilityHelp()?.contains("Needs you") == true,
       "The attention dot has an accessible description")
     tab.attention = false
     try checkTitlebar(buttons[0].accessibilityHelp() == nil, "Resolved attention clears its accessible description")

@@ -41,12 +41,14 @@ import type { LaunchOverrides } from './launchOverrides.js'
 import { guardHeld, heldFirstLaunch, matchesLaunchReceipt, pendingHome, RegistryOwnershipChanged, type AgentLaunch, type LaunchPublication, type ProcessIdentity, type RegisteredSession, type RegistryAuthority, type registry } from './registry.js'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import type { TerminalDispatchControl, TerminalRuntimeRef } from './terminalTypes.js'
-import type { WindowsPaneLaunch } from './windows/engineStart.js'
+import { windowsHeldPaneArgv, type WindowsPaneLaunch } from './windows/engineStart.js'
+import type { NativeLaunch } from '../engines/nativeLaunch.js'
 import { processAmong, sameProcessIdentity, sameTerminalPlacement, terminalInstanceId, terminalRouteKey } from './terminalRuntime.js'
 import { resumesConversation } from './resumeCapability.js'
 import { holdsLaunch } from './resumeStoppedAgent.js'
 import { codeOrLength, errorKind, sid } from './log.js'
 import { publishEngine } from './paneEngineProcess.js'
+import { engineEnded } from './restartAgent.js'
 import { STARTING_AGAIN, supportsNativeFork } from './engineLaunch.js'
 import { externalResumePending } from './externalResume.js'
 
@@ -100,6 +102,16 @@ export function firstLaunchRebuildable<T extends Pick<RegisteredSession, 'creati
   const fork = row.forkedFrom
   // A handoff fork's first prompt was composed from its source at fork time and kept nowhere.
   return !!row.creationId && (!fork || (supportsNativeFork(row.engine) && !!fork.sessionId))
+}
+
+/** What a first launch's pane is opened with, and whether its dispatch asks only whose it is ([guarded]): the guard in the
+ *  pane compares the same evidence right before the engine, and a launch it holds starts again from its request, where a
+ *  dispatch refused once its receipt was claimed never did (#6146). Windows has no guard in the pane: a launch whose
+ *  evidence changed since [argv] was built opens the held pane, and nothing is built here, which could be refused. */
+export function firstDispatch(row: Pick<RegisteredSession, 'creationId' | 'forkedFrom' | 'engine'>, native: Pick<NativeLaunch, 'executable' | 'current' | 'token'> | undefined, argv: string[]): { argv: string[]; guarded: boolean } {
+  if (!native?.executable) return { argv, guarded: false }
+  const held = process.platform === 'win32' && !native.current()
+  return { argv: held ? windowsHeldPaneArgv(STARTING_AGAIN, native.token) : argv, guarded: firstLaunchRebuildable(row) && (process.platform !== 'win32' || held) }
 }
 
 /** The folders the start's one look asks (Windows): not of a row the restore leaves (a guest's, a failed one) or holds
@@ -158,6 +170,7 @@ export interface RestoreAgentsDeps {
     byAgent(agentId: string): RegisteredSession | undefined
     transaction<T>(apply: () => T | Promise<T>): Promise<T>
     clearProcessIdentity(agentId: string): boolean
+    setActive(agentId: string, active: boolean): boolean
     updateRuntimes(agentId: string, runtimes: readonly TerminalRuntimeRef[], primaryRuntimeKey?: string): boolean
     setLaunch(agentId: string, launch: AgentLaunch): RegisteredSession | null
     beginExternalDispatch?(agentId: string, firstTask?: string, authority?: { current?: () => boolean }): Promise<RegisteredSession | null>
@@ -350,13 +363,6 @@ function defaultSleep(ms: number): Promise<void> {
   })
 }
 
-/** Whether tmux reported the pane's engine gone: the pane dead or forgotten, or its engine exited. A
- *  pane tmux could not read is not. */
-function engineGone(state: Awaited<ReturnType<RestoreAgentsDeps['paneState']>>): boolean {
-  if (state === 'unknown') return false
-  return state === 'gone' || state.dead || state.engineExit != null
-}
-
 /** Watch a pane whose engine just appeared: 'settled' once it has stayed up for `settleMs`, 'gone' the
  *  moment tmux reports it dead or forgotten. A read that could not answer is no news: the relaunch it
  *  used to set off killed a resumed engine that was working, and started its conversation over. */
@@ -365,7 +371,7 @@ async function waitForSettle(deps: RestoreAgentsDeps, runtime: TerminalRuntimeRe
   const until = Date.now() + settleMs
   while (Date.now() < until) {
     await sleep(Math.min(SETTLE_POLL_MS, until - Date.now()))
-    if (engineGone(await deps.paneState(runtime))) return 'gone'
+    if (engineEnded(await deps.paneState(runtime))) return 'gone'
   }
   return 'settled'
 }
@@ -571,6 +577,8 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
     // process to look for at all.
     const paneAlive = deps.livePane ? await surveyed(deps, patience, () => deps.livePane!(runtime)) : false
     if (!current()) continue
+    // Of a restart the last core did not finish: discovery finds its engine, or its exit, as of any active row.
+    if (paneAlive && entry.awaitsEngine) { deps.registry.setActive(entry.agentId, true); continue }
     if (paneAlive) {
       const engineLive = isTerminalEngine(entry.engine) ? null : await surveyed(deps, patience, () => deps.liveProcess(entry, runtime))
       if (!current()) continue
@@ -1145,7 +1153,7 @@ async function watchRestoredPane(
         return
       }
       // A pane tmux could not read is asked again, like one still starting.
-      if (engineGone(state)) {
+      if (engineEnded(state)) {
         if (!await relaunchFresh()) return
         delayMs = 50
         continue

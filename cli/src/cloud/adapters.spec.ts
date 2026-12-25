@@ -94,17 +94,24 @@ describe('the bridge', () => {
     expect(refusal('Devin Cloud', 409)).toMatchObject({ code: 'BUSY', message: 'Devin Cloud is still working. Send it again once it stops.' })
     expect(refusal('Devin Cloud', 429)).toMatchObject({ code: 'RATE_LIMITED', message: 'Devin Cloud is busy. Try again in a minute.' })
     expect(refusal('Devin Cloud', 400)).toMatchObject({ code: 'CLOUD_FAILED', message: 'Devin Cloud answered 400.' })
-    expect(refusal('Devin Cloud', 500)).toMatchObject({ code: 'CLOUD_FAILED', message: 'Devin Cloud answered 500.' })
+    for (const status of [500, 502, 504]) expect(refusal('Devin Cloud', status)).toMatchObject({ code: 'UNREACHABLE', message: `Devin Cloud answered ${status}.` })
+  })
+
+  it('a send its maker, or the bridge to it, failed on may have arrived; one it turned down did not (#6057)', async () => {
+    for (const [status, code] of [[502, 'UNREACHABLE'], [422, 'CLOUD_FAILED']] as const) {
+      await expect(devinAdapter(apiBridge([{ json: { org_id: 'o' } }, { status, json: {} }]).bridge, async () => 'd').send({ id: 's' }, 'words')).rejects.toMatchObject({ code })
+      await expect(cursorAdapter(apiBridge([{ status, json: {} }]).bridge, async () => 'c').send({ id: 's' }, 'words')).rejects.toMatchObject({ code })
+    }
   })
 
   it('a maker\'s words never reach the launch: Cursor and Devin say the status alone (#5352)', async () => {
     const start = { task: 't', repository: null, options: {} }
     for (const json of [{ detail: OUTSIDE }, { message: OUTSIDE }, { error: OUTSIDE }]) {
       const cursor = cursorAdapter(apiBridge([{ status: 500, json }]).bridge, async () => 'c').start(start)
-      await expect(cursor).rejects.toMatchObject({ code: 'CLOUD_FAILED', message: 'Cursor Cloud answered 500.' })
+      await expect(cursor).rejects.toMatchObject({ code: 'UNREACHABLE', message: 'Cursor Cloud answered 500.' })
     }
     const devin = devinAdapter(apiBridge([{ status: 500, json: { error: { message: OUTSIDE } } }]).bridge, async () => 'd').start(start)
-    await expect(devin).rejects.toMatchObject({ code: 'CLOUD_FAILED', message: 'Devin Cloud answered 500.' })
+    await expect(devin).rejects.toMatchObject({ code: 'UNREACHABLE', message: 'Devin Cloud answered 500.' })
     const later = devinAdapter(apiBridge([{ json: { org_id: 'o' } }, { status: 400, json: { detail: OUTSIDE } }]).bridge, async () => 'd').start(start)
     await expect(later).rejects.toMatchObject({ code: 'CLOUD_FAILED', message: 'Devin Cloud answered 400.' })
   })
@@ -417,11 +424,12 @@ describe('the MCP client', () => {
     expect(await client.call('ask_fo', {})).toEqual({ reply: 'hi' })
     // The server's words are read only to tell busy apart: never shown, never logged (#5352).
     const logged = [vi.spyOn(console, 'log'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error')]
-    for (const given of ['tool', 'error', 'stray']) {
+    // An error is its answer; with no answer to this call, it may have been taken (#6057).
+    for (const [given, code] of [['tool', 'CLOUD_FAILED'], ['error', 'CLOUD_FAILED'], ['stray', 'UNREACHABLE']] as const) {
       mode = given
       const failed = await client.call('ask_fo', {}).then(() => null, (error: unknown) => error)
       expect(failed).toBeInstanceOf(CloudError)
-      expect(failed).toMatchObject({ code: 'CLOUD_FAILED', message: 'Fo did not answer. Try again.' })
+      expect(failed).toMatchObject({ code, message: 'Fo did not answer. Try again.' })
       expect(`${(failed as Error).stack} ${JSON.stringify(failed)}`).not.toContain('PROVIDER-WORDS-5352')
     }
     for (const spy of logged) {
@@ -429,7 +437,7 @@ describe('the MCP client', () => {
       spy.mockRestore()
     }
     mode = 'broken'
-    await expect(client.call('ask_fo', {})).rejects.toThrow('Fo answered 500.')
+    await expect(client.call('ask_fo', {})).rejects.toMatchObject({ code: 'UNREACHABLE', message: 'Fo answered 500.' })
     for (const [given, said] of [['refused', 'connected again'], ['missing', 'not connected']]) {
       mode = given
       await expect(new McpClient(base, 'Fo').tools()).rejects.toThrow(said)

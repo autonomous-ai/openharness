@@ -27,6 +27,7 @@ import '../core/relative_time.dart';
 
 import 'account_devices.dart' show AccountDevice;
 import 'app_state.dart';
+import 'harness_activity.dart';
 import '../core/first_task.dart';
 import 'harness_placement.dart';
 import 'pane_arrangement.dart';
@@ -1962,8 +1963,13 @@ class SwarmSearchController extends ChangeNotifier {
           return SwarmDestination(
             id: session.id,
             title: session.agent.displayName,
-            // A dialog's wait reads its line, never its empty prompt (#5694).
-            detail: '${session.status} · ${session.question!.line}',
+            // A dialog's wait reads its line, never its empty prompt (#5694). One with no words of its own has the
+            // state's for its line, which is said once (#6169).
+            detail: [
+              session.status,
+              if (session.question!.line != session.status)
+                session.question!.line,
+            ].join(' · '),
             machineLabel: session.machine.machine.displayName,
             terminalDetail:
                 '${session.status} · ${session.machine.machine.displayName}',
@@ -2469,7 +2475,11 @@ class SwarmSearchController extends ChangeNotifier {
                     machine: machine,
                     agent: agent,
                     open: destination.hasView,
-                    working: machine.processingAgentIds.contains(agent.id),
+                    activity: harnessActivity(
+                      app,
+                      machine.machine.machineId,
+                      agent.id,
+                    ),
                     question: machine.blockedAgents[agent.id],
                   ),
       ];

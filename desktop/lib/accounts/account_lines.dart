@@ -73,18 +73,19 @@ String elsewhereTitle(AccountElsewhere account) =>
 String accountName(EngineAccount account) =>
     account.isDefault ? kSystemDefault : _name(account.name, account.number);
 
-/// The account an agent of [engine] runs on, by its folder [home], as a row about the agent names it. Null
-/// where [accounts], that computer's of [engine], are fewer than two: nobody needs one named then. No folder, or one that
-/// is no listed account's (it was removed), is System default's: where such an agent goes back to (#5895).
+/// The added account an agent of [engine] runs on, by its folder [home], as a row about the agent names it. [accounts] are
+/// its computer's of [engine]. Null on System default, which no row of an agent names (#6156): its id is no folder's
+/// ([accountId]). Null also for a folder that is no listed account's: the account was removed, and its agent goes back to
+/// System default (#5895), or the list isn't read yet.
 String? agentAccountLabel(
   List<EngineAccount> accounts,
   AccountEngine engine,
   String? home,
 ) {
-  if (accounts.length < 2) return null;
-  final id = home == null ? null : _folderId(engine, home);
+  if (home == null) return null;
+  final id = _folderId(engine, home);
   final account = accounts.where((each) => each.id == id).firstOrNull;
-  return account == null ? kSystemDefault : accountName(account);
+  return account == null ? null : accountName(account);
 }
 
 /// Each folder's account id, hashed once: a catalog of thousands of agents has a few folders among them, and a hash for
@@ -250,7 +251,7 @@ String stayedWhy(
   SwitchWhy.commands => 'Background commands',
   SwitchWhy.otherCopy => 'Another copy is there',
   SwitchWhy.twoPanes => 'Open in two places',
-  SwitchWhy.signedOut => '$to is signed out',
+  SwitchWhy.signedOut || SwitchWhy.loginExpired => '$to is signed out',
   SwitchWhy.busy || SwitchWhy.waited => 'Still working',
   SwitchWhy.asks => 'Asking you',
   SwitchWhy.disk => 'Not enough disk space',
@@ -378,7 +379,8 @@ String heldLine(
               : null,
         );
   return switch (held['why']) {
-    'working' => "$agent is working. Try when it's done.",
+    // `working`: an older Harness's name for it.
+    'busy' || 'working' => busyLine(agent),
     'asks' => _asksYou(agent),
     'signed_out' => 'System default is signed out.',
     'commands' => '$agent has $commands background ${_noun(commands)} running.',
@@ -421,6 +423,13 @@ String? _computerError(Map<String, dynamic> answer, String computer) =>
 /// Leaves a limit as it is: with Claude Code's own menu open in the pane, which then goes on by itself at the reset, and
 /// anywhere else. The second also takes a line away that is about none.
 const kWait = 'Wait', kNotNow = 'Not now';
+
+/// What the agent at work is told to do, by the switch and by Remove alike: one line for one state (#6005). Another try
+/// at once would only be refused again.
+String busyLine(String agent) => "$agent is still working. Try when it's done.";
+
+/// Restarts the agent, as its pane does: offered where only a restart tells which account it is on (#6005).
+const kRestart = 'Restart';
 const kUseCodex = 'Use Codex';
 const kCancelSwitch = 'Cancel';
 
@@ -539,8 +548,9 @@ String? switchWhyLine(
       '$first already has another copy of this conversation',
     SwitchWhy.twoPanes =>
       'This conversation is open somewhere else. Close it first.',
-    SwitchWhy.signedOut => _signInTo(name, computer),
-    SwitchWhy.busy => 'The agent is still working. Try again.',
+    // A login that no longer works there is as one signed out (#6030).
+    SwitchWhy.signedOut || SwitchWhy.loginExpired => _signInTo(name, computer),
+    SwitchWhy.busy => busyLine('The agent'),
     SwitchWhy.asks => _asksYou('The agent'),
     SwitchWhy.waited => "Its turn didn't end in 30 minutes. Try again.",
     SwitchWhy.disk => 'Not enough disk space to switch',

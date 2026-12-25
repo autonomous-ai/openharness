@@ -6,7 +6,7 @@ import { createModelControls } from './engines/modelControls.js'
 import { masterRunsEngineModelControl } from '../harnessd/services.js'
 import { createScreens } from './engines/screens.js'
 import { createScreenTransport } from './engines/screenTransport.js'
-import { inProcessScreen, preloadEngine } from '../engines/inProcess.js'
+import { inProcessScreen, inProcessSubmission, preloadEngine } from '../engines/inProcess.js'
 import { opencodeMajorVersion } from '../engines/launchControl.js'
 import { inspectNativeLaunch, type NativeLaunch } from '../engines/nativeLaunch.js'
 import { nativeHookLocations } from '../engines/kit/nativeLocations.js'
@@ -26,6 +26,9 @@ import { createBackgroundJobs } from './engines/backgroundJobs.js'
 import { masterRunsEngineProviderMove } from '../harnessd/services.js'
 import { createProviderMoves } from './engines/providerMoves.js'
 import { createResumeRepairs } from './engines/resumeRepairs.js'
+import { createSnapshotTransport } from './engines/snapshotTransport.js'
+import { restartAnswer, RESTART_CAPABILITIES, RESTART_IN_FLIGHT, RESTART_QUEUED, RESTART_READ, RESTART_REPLY_BYTES,
+  RESTART_VERSION, RESTART_WAIT_MS } from '../engines/worker/restartProtocol.js'
 import { masterRunsEngineResumeRepair } from '../harnessd/services.js'
 import { submissionPolicy } from '../engines/submissionPolicies.js'
 import { createSubmissionTransport } from './engines/submissionTransport.js'
@@ -122,6 +125,8 @@ import type { AgentDshContext } from '../lib/agentFrame.js'
 import type { AgentGridTarget, GridAnnotation } from '../lib/gridAnnotation.js'
 import { confirmHomes, sessionCodexHome } from '../lib/engineHomes.js'
 import { sessionStoreContracts } from '../engines/sessionStoreContracts.js'
+import { paneServers } from '../lib/paneServers.js'
+import type { TerminalRuntimeRef } from '../lib/terminalTypes.js'
 import { argvTokens, processRows } from '../lib/processTable.js'
 import { defaultTerminalBackends } from '../config/terminalConfig.js'
 import { prepareTerminalBackends, TerminalBackendCoordinator } from '../lib/terminalBackendCoordinator.js'
@@ -148,7 +153,7 @@ import { writeBrowserShim } from '../lib/browserShim.js'
 import { backgroundCommands } from '../lib/backgroundCommands.js'
 import { createAgentEvents } from './agents/events.js'
 import { createSessionNormalizers } from './transcripts/normalizers.js'
-import { createInput, createKeyRequest } from './input.js'
+import { createCloudMessage, createInput, createKeyRequest } from './input.js'
 import { createQuestionResponse, createQuestions } from './questions.js'
 import { createCloudAgents, type CloudAgents } from './agents/cloud.js'
 import { createCloudLink } from './cloudLink.js'
@@ -166,7 +171,7 @@ import { createUpdateHandoff, handOverOnceReleased, probeStagedMaster, type Tear
 import { needsUpdaterBeside, startUpdaterBeside } from './updaterBeside.js'
 import { createHeartbeats } from './turns/heartbeats.js'
 import { createEventFunnel } from './turns/funnel.js'
-import { createAgyBackstop } from './turns/agyBackstop.js'
+import { createWaitBackstop } from './turns/waitBackstop.js'
 import { createIngest } from './transcripts/ingest.js'
 import { createTurnHooks, type TurnHooks } from './turns/turnHooks.js'
 import { createAttach } from './transcripts/attach.js'
@@ -687,7 +692,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const terminals = new TerminalBackendCoordinator(
     terminalBackends,
     terminalConfig.backends,
-    { onWrite: () => discoveryActivity() },
+    { onWrite: () => discoveryActivity(), look: (): Promise<unknown> => agentReconciler.look() },
   )
   const recoverBackend = createTerminalBackendRecovery({
     backend: configuredTmux,
@@ -790,12 +795,16 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     call: (service, type, payload, waitMs) => serviceLinksRef?.call(service, type, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
   })
   const screens = createScreens({ handles: isolatedScreen, transport: screenTransport, resolve: id => registry.resolve(id),
-    inline: (engine, capture) => readerEngine(engine) ? capture === null ? undefined : inline?.screenFor(engine).inspect(capture) : inProcessScreen(engine, capture) })
+    inline: (engine, capture, waiting) => readerEngine(engine) ? capture === null ? undefined : inline?.screenFor(engine).inspect(capture) : inProcessScreen(engine, capture, waiting),
+    waiting: async (session) => {
+      const runtime = primaryRuntime(session)
+      return otherStreams.waiting(session.sessionId, (await terminals.backendFor(runtime)?.paneInfo(runtime))?.rows ?? null)
+    } })
   const submissionTransport = createSubmissionTransport({
     call: (service, type, payload, waitMs) => serviceLinksRef?.call(service, type, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
   })
   const submissions = createSubmissions({ policy: submissionPolicy, handles: isolatedSubmission, transport: submissionTransport, resolve: id => registry.resolve(id),
-    inline: engine => inline?.submissionFor(engine) })
+    inline: engine => readerEngine(engine) ? inline?.submissionFor(engine) : inProcessSubmission(engine) })
   // Codex's shared app-server, spoken to from its worker: core identifies the conversation and decides.
   const nativeControls = createNativeControls({
     call: (service, type, payload, waitMs) => serviceLinksRef?.call(service, type, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
@@ -819,6 +828,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     hold: (sessionId, file, timeoutMs) => watcher.hold(sessionId, file, timeoutMs),
     setTail: (sessionId, offset) => watcher.setTail(sessionId, offset),
   })
+  // A restart asks the engine's worker what the conversation runs now, once its old engine has stopped (#6038).
+  const restartReads = createSnapshotTransport({
+    call: (service, type, payload, waitMs) => serviceLinksRef?.call(service, type, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
+  }, { version: RESTART_VERSION, capabilities: RESTART_CAPABILITIES, capability: 'restart', inFlight: RESTART_IN_FLIGHT,
+    queued: RESTART_QUEUED, waitMs: RESTART_WAIT_MS, replyBytes: RESTART_REPLY_BYTES })
   // Which engine workers are linked now: a close's read refused by a restart waits here for the new link.
   const engineLinks = createEngineLinks()
   const runtimeProfiles = createRuntimeProfiles({
@@ -1266,6 +1280,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   backend.browserProvider = { open: browser.open, callback: browser.callback }
   // The script every pane's BROWSER names asks this daemon first; rewritten as it starts (the CLI may have moved).
   writeBrowserShim(daemonCommand())
+  // What the person types into a terminal ends the late Stop of its agent's input (lib/sessionInput.ts), made further down.
+  let personTyped: ((agentId: string) => void) | undefined
   const terminalStreams = new TerminalStreamManager({
     terminals,
     resolveAgent: (agentId) => registry.resolve(agentId),
@@ -1293,6 +1309,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       // What the person typed restarts the agent's quiet period: one in use is not moved to another host.
       if (typed) hostQuiet.noteInput(agentId)
       if (typed) browser.typed(agentId, from)
+      if (typed) personTyped?.(agentId)
       const grid = registry.resolve(agentId)?.grid
       if (grid) ports.models?.prewarm(grid)
       // The person typing into a harness another agent started makes it theirs (services/agentCleanup.ts).
@@ -1302,6 +1319,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     moveGate,
   })
   backend.setTerminalStreamManager(terminalStreams)
+  /** An agent's open windows, opened again on [runtime] or ended. */
+  const retargetWindows = async (agentId: string, runtime: TerminalRuntimeRef): Promise<void> => {
+    await Promise.all([terminalStreams.retarget(agentId, runtime), terminalWatch.retarget(agentId, runtime)])
+  }
+  paneServers.onMoved = (agentId, runtime) => { void retargetWindows(agentId, runtime) }
   // An agent browser's screen, to the panels open on it, on the terminals' transport. The stream is the agent browser's
   // (services/agentBrowser/streams.ts): the core passes its frames on, decides who may open one, and holds each to the
   // connection that opened it (core/browserStreams.ts).
@@ -1353,8 +1375,10 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   })
   // What the engines' hooks say of each session's turn (core/turns/turnHooks.ts), built further down.
   let turnHooksRef: TurnHooks | undefined
+  // The wait watch, made below: a Stop that said the engine still waits is work going on (core/turns/waitBackstop.ts).
+  let waitBackstopRef: { waits: (sessionId: string) => boolean } | undefined
   // Each session's engine state, in one table (core/transcripts/normalizers.ts).
-  const normalizers = createSessionNormalizers(otherStreams, { held: id => turnHooksRef?.held(id) ?? false,
+  const normalizers = createSessionNormalizers(otherStreams, { open: id => turnHooksRef?.open(id) ?? false,
     closed: id => turnHooksRef?.closed(id), forget: id => turnHooksRef?.forget(id) })
   const sessionTurnState = normalizers.sessionTurnState
   const sessionTurnOpen = normalizers.sessionTurnOpen
@@ -1377,7 +1401,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     drain: (sessionId) => watcher.pollSession(sessionId),
     nativeActivity: (session) => nativeControls.activity(session),
     withheld: (sessionId) => turnHooksRef?.withheld(sessionId) ?? false,
-    atWork: (sessionId) => turnHooksRef?.atWork(sessionId) ?? false,
+    atWork: (sessionId) => (turnHooksRef?.atWork(sessionId) ?? false) || (waitBackstopRef?.waits(sessionId) ?? false),
     // Declared further down: read when a claim starts, never now.
     claimed: (sessionId) => turnBeats.watchClaim(sessionId),
   })
@@ -1487,8 +1511,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     bySession: (sessionId) => registry.bySession(sessionId),
     storeOf,
   })
-  // Everything the core writes into a pane, and the device's pane lock (core/input.ts).
+  // Everything the core writes into a pane, and the device's pane lock (core/input.ts). Its late Stop goes as the person's
+  // (core/turns/cancel.ts), made further down.
+  let cancelLate: ((id: string) => Promise<boolean>) | undefined
   const inputs = createInput({
+    restop: (sessionId) => { void cancelLate?.(sessionId) },
     shortTurns,
     readScreen: screens.read,
     submission: submissions,
@@ -1501,6 +1528,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       canWrite: (deliveryId) => ports.messages?.canWrite(deliveryId) ?? false,
     },
     device: () => wifiCore.feed,
+    // Declared further down: read when a message is refused, never now.
+    openRequestId: (agentId) => asking.openRequestId(agentId),
     clients: backend,
     // Declared further down: read when an error is reported, never now.
     agentIdFor: (sessionId) => agentIdFor(sessionId),
@@ -1528,10 +1557,12 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       retype: (agentId) => registry.afterTransaction(() => registry.takeFirstTask(agentId)),
       taken: (agentId) => registry.firstTaskTaken(agentId),
     },
+    markWordsInBox: (agentId, mark) => registry.setWordsInBox(agentId, mark),
     // Claude Code's and Codex's readers start on demand in a process of their own: a message waits for its engine's (26 s at load 40).
     engineStarting: (engine) => isolatedScreen(engine) ? serviceLinksRef?.whenStarting(READER_SERVICES[engine as ReaderEngine]) ?? null : null,
   })
   const input = inputs.input
+  personTyped = (agentId) => input.personTyped(agentId)
   // A window that connects while a message waits for its engine reads it off the agent's frame, pushed or listed. A message is
   // sent by an agent's id, or by its session's.
   waitingForRef = (s) => input.waitingFor(s.agentId) ?? input.waitingFor(s.sessionId)
@@ -1540,16 +1571,19 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   backend.startingProvider = startingRef
   const deviceInput = inputs.deviceInput
 
-  // agy's turn closed from its pane when its final Stop never comes (core/turns/agyBackstop.ts).
-  const agyBackstop = createAgyBackstop({
+  // A turn whose engine said it still waits, closed from its pane when its final Stop never comes (core/turns/waitBackstop.ts).
+  const waitBackstop = createWaitBackstop({
     streams: otherStreams,
     bySession: (sessionId) => registry.bySession(sessionId),
     captureTerminal,
     drain: (sessionId) => watcher.pollSession(sessionId),
     emit: (sessionId, events) => emitSessionEvents(sessionId, events),
+    // Made further down; read only once a wait is asked about.
+    asks: (sessionId) => asking.openQuestions.has(sessionId),
   })
-  const clearAgyIdleWatch = agyBackstop.clearAgyIdleWatch
-  const armAgyIdleWatch = agyBackstop.armAgyIdleWatch
+  waitBackstopRef = waitBackstop
+  const clearWaitWatch = waitBackstop.clearWaitWatch
+  const armWaitWatch = waitBackstop.armWaitWatch
 
   const acquireTerminalControl = inputs.acquireTerminalControl
   // Questions an agent asks the person: shown on the dial and the window, answered from anywhere
@@ -1564,6 +1598,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     // Declared further down: read when a question is shown, never now.
     agentIdFor: (sessionId) => agentIdFor(sessionId),
     sessionTurnOpen,
+    liveTurn: (sessionId) => normalizers.liveParsers.get(sessionId),
     someoneCanAnswer,
     followedByTool: (agentId) => backend.followedByTool(agentId),
     deviceInput,
@@ -1789,6 +1824,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       backgroundJobs.connected(service)
       providerMoves.connected(service)
       resumeRepairs.connected(service)
+      restartReads.connected(service)
       engineLinks.connected(service)
       modelControls.connected(service)
       questionControls.connected(service)
@@ -1818,6 +1854,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       backgroundJobs.disconnected(service)
       providerMoves.disconnected(service)
       resumeRepairs.disconnected(service)
+      restartReads.disconnected(service)
       engineLinks.disconnected(service)
       modelControls.disconnected(service)
       questionControls.disconnected(service)
@@ -1910,6 +1947,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   if (!outOfProcess.has('homeBridge')) serviceHost.serve('homeBridge', inline!.startHomeBridgeInCore, coreApi, [])
   // The person's Claude Code and Codex accounts (services/accounts.ts): here, or in the edge host.
   if (!outOfProcess.has('accounts')) serviceHost.serve('accounts', inline!.startAccounts, frameParts.scope('accounts', coreApi), ACCOUNTS_REQUESTS)
+  if (!outOfProcess.has('background')) serviceHost.serve('background', inline!.startBackground, frameParts.scope('background', coreApi), [])
   if (!outOfProcess.has('memory')) serviceHost.serve('memory', inline!.startMemory, coreApi, MEMORY_REQUESTS)
   if (!outOfProcess.has('router')) serviceHost.serve('router', inline!.startRouter, coreApi, ROUTER_REQUESTS)
   if (!outOfProcess.has('handoff')) serviceHost.serve('handoff', (core) => inline!.startHandoff(core), coreApi, HANDOFF_REQUESTS)
@@ -1948,6 +1986,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const runtimeController = new RuntimeProfileController({
     modelControlFor: modelControls.forSession,
     readScreen: screens.read,
+    engineLinks,
     manager: runtimeProfiles,
     getSession: (id) => registry.resolve(id),
     validateRuntime: validateTerminal,
@@ -2048,7 +2087,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     prompts: turnPrompts,
     neverFoldedHistory,
     replayedFirstTurn,
-    clearAgyIdleWatch,
+    clearWaitWatch,
     cursorDiscovery,
     runtimeProfiles,
     watcher,
@@ -2313,12 +2352,13 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     emit: (sessionId, events, opts) => emitSessionEvents(sessionId, events, opts),
     drain: (sessionId) => watcher.pollSession(sessionId),
     announceTurnAborted,
-    armAgyIdleWatch,
-    clearAgyIdleWatch,
+    armWaitWatch,
+    clearWaitWatch,
     mirror,
     turnActivity,
     tell: turnBeats.tell,
     awaitDialog: (sessionId) => questionWatcher.awaitDialog(sessionId),
+    startHeartbeat,
   })
   turnHooksRef = turnHooks
   // Which agent a hook belongs to, and what a SessionEnd means (core/engines/hooks.ts).
@@ -2622,6 +2662,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     launchOverridesDeps,
     setGridLaunch: (agentId, launch) => registry.setGridLaunch(agentId, launch),
     prepareResume: resumeRepairs.prepare,
+    readRunning: (engine, ask) => restartReads.read(engine, RESTART_READ, waitMs => ({ ...ask, waitMs }), answer => restartAnswer(engine, answer)),
+    runningHosted: isolatedLive,
   })
   const relaunchOverrides = launchHelpers.relaunchOverrides
   const refreshGridWebSearch = launchHelpers.refreshGridWebSearch
@@ -2676,7 +2718,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // task from them, a purge scrubs a deleted harness's request.
   const receipts = new AgentCreationReceipts(join(env.ADAPTER_DATA_DIR, 'agent-creations'))
   const restoreLaunch = createRestoreLaunch({
-    checkFolder, relaunchOverrides, prepareSessionResume, refreshGridWebSearch, receipts,
+    checkFolder, relaunchOverrides, prepareSessionResume, refreshGridWebSearch, receipts, askRunning: launchHelpers.askRunning,
     downgradedPermission: (entry, native) => downgradedPermission(entry, entry.bypassPermission === true, 'restore', native),
     launch: (entry, opts, overrides, permission) => {
       const { env: launchEnv, extraArgs, ownerArgs, clearEnv } = overrides
@@ -2891,6 +2933,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     turnStartedAt,
     tell: turnBeats.tell,
   })
+  cancelLate = cancelAgent
   backend.onCancel = id => { void cancelAgent(id) }
   backend.cancelProvider = createCancelRequest((id) => { void cancelAgent(id) })
 
@@ -2991,6 +3034,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     keepAbandonedConversation,
     stopNative: (session, current) => nativeControls.stop(session, current),
     relaunchMarks,
+    askRunning: launchHelpers.askRunning,
+    serverOf: (backend) => agentReconciler.serverOf(backend),
   })
   // A message sent while an engine is being replaced waits for the new one instead of being refused.
   terminals.whileChanging(runtimeChanging)
@@ -3055,7 +3100,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     pinnedControls,
     retainExitedSession,
     announceSession,
-    relaunchOverrides,
+    relaunchOverrides: launchHelpers.relaunchStopped,
     prepareSessionResume,
     stopBackgroundJob: backgroundJobs.stop,
     refreshGridWebSearch,
@@ -3098,6 +3143,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     stoppedAgents,
     backgroundCommands: (s) => backgroundCommands(s),
     inputUnderWay,
+    waits: waitBackstop.waits,
   })
   backend.closeAgentService = closing.closeAgentService
   backend.closeAgentService.start()
@@ -3159,7 +3205,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       registry, terminals, createBackend: () => createBackend,
       restore: restoreOn, buildLaunch: restoreLaunch, paneSwapDeps,
       // Every stream open to the agent follows it: the windows' and phones', and Share viewers'.
-      retarget: async (agentId, runtime) => { await Promise.all([terminalStreams.retarget(agentId, runtime), terminalWatch.retarget(agentId, runtime)]) },
+      retarget: retargetWindows,
       gate: moveGate,
       // What the mover picked the agent for, asked again up to the old engine's stop: still idle, quiet, unwatched.
       eligible: (agentId) => {
@@ -3282,11 +3328,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     if (!sent) { submitAgent(id, content, deliveryId); return }
     if (deliveryId) void sent.then((result) => deliveries.settled({ deliveryId, sessionId: id, state: result.ok ? 'delivered' : 'rejected', ...(result.ok ? {} : { reason: result.error }) }))
   }
-  backend.messageProvider = (payload, receipt) => {
-    const agentId = typeof payload.agentId === 'string' ? payload.agentId : typeof payload.sessionId === 'string' ? payload.sessionId : ''
-    if (cloud.owns(agentId)) { void cloud.deliver(agentId, typeof payload.content === 'string' ? payload.content : ''); return }
-    inputs.messageRequest(payload, receipt)
-  }
+  const cloudMessage = createCloudMessage({ owns: cloud.owns, deliver: cloud.deliver, take: (id, receipt) => input.take(id, receipt), told: inputs.told })
+  backend.messageProvider = (payload, receipt) => { if (!cloudMessage(payload)) inputs.messageRequest(payload, receipt) }
   backend.onCancelOrchestratorMessage = id => input.cancelDelivery(id)
   backend.inputAckProvider = deliveries.acknowledged
   backend.keysProvider = createKeyRequest({ resolve: (id) => registry.byAgent(id), held: (id) => input.controlHeld(id), moveGate,
@@ -3318,6 +3361,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // A straight-line assignment, never a wait: if the body never reaches this line the handler stays
   // `bootHandoff`, and the fix still lands.
   const updateTeardown = (): TeardownStep[] => { heldLaunches.close(); installedHooks?.close(); externalResumes?.stop(); launches.stop(); return [
+    // First, while every connection is open: whoever sent a message that still waits hears what became of it (#6058).
+    ['the messages waiting', () => inputs.answerWaiting()],
     ['the updater', () => daemonBoot.updaterBeside?.()],
     ['the reconciler', () => agentReconciler.stop()],
     // The connection alone: the host and its panes stay up for the successor to reattach.
@@ -3377,7 +3422,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       try { if (readPid() === process.pid) rmSync(PID_FILE, { force: true }) } catch { /* ignore */ }
       process.exit(0)
     }
-    // Release the serial port first. It is exclusive, and a daemon that exits still holding it makes
+    // As in the update's teardown: before anything the answers go through is closed.
+    deadline.at('the messages waiting')
+    try { await inputs.answerWaiting() }
+    catch (error) { console.error(`[inject] the messages waiting were not all answered · ${errorKind(error)}`) }
+    // Then the serial port, before the rest. It is exclusive, and a daemon that exits still holding it makes
     // esptool fail in a way that reads exactly like dead hardware.
     void ports.devices?.stop()
     daemonBoot.updaterBeside?.()

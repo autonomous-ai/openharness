@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import '../core/models.dart';
 import '../phone/accounts_page.dart';
 import '../phone/phone_navigation.dart';
+import '../phone/terminal_title.dart' show TerminalTitle;
 import '../phone/tty.dart';
 import '../phone/tty_controls.dart';
 import '../state/app_state.dart';
@@ -22,6 +23,7 @@ class AccountChoiceCard extends StatefulWidget {
     required this.machineId,
     required this.agentId,
     required this.onUseCodex,
+    required this.onRestart,
   });
 
   final AppNotifier notifier;
@@ -29,6 +31,9 @@ class AccountChoiceCard extends StatefulWidget {
 
   /// Moves the conversation to Codex: the page's own Change agent.
   final void Function(Agent agent) onUseCodex;
+
+  /// Restarts the agent: the page's own restart, which tells which account it is on (#6005).
+  final void Function(Agent agent) onRestart;
 
   /// How tall it is with two lines of words, which the terminal's last lines stay clear of.
   static double height(BuildContext context) =>
@@ -86,7 +91,7 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
       onPointerCancel: (_) => _pressed = null,
       child: ColoredBox(
         key: const ValueKey('account-choice'),
-        color: tty.ground,
+        color: TerminalTitle.groundOf(context, tty),
         child: ConstrainedBox(
           // At the largest text on the smallest phone it scrolls, rather than take the page.
           constraints: BoxConstraints(
@@ -198,6 +203,18 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
         : choice.isNaming
         ? null
         : tap(switchToLabel(choice.to), SwitchTap.go, isMain: true);
+    // The line goes as Not now's does.
+    final restart = (
+      label: kRestart,
+      isMain: true,
+      act: () {
+        tap(
+          kRestart,
+          state.stop == null ? SwitchTap.cancel : SwitchTap.dismiss,
+        ).act();
+        widget.onRestart(agent);
+      },
+    );
     return switch (state.show) {
       AgentAccountShow.choice => [?go, leave],
       AgentAccountShow.none => [
@@ -220,8 +237,8 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
         SwitchWhy.otherCopy ||
         SwitchWhy.historyApart ||
         SwitchWhy.paused ||
-        SwitchWhy.homeUnknown ||
         SwitchWhy.unsure => [leave],
+        SwitchWhy.homeUnknown => [restart, leave],
         _ => [?go, leave],
       },
     };

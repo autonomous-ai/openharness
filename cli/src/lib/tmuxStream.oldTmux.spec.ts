@@ -47,14 +47,14 @@ function controlClient(version: TmuxVersion, meta = '$1|@1|1|80|24|80|24|0|0|0|1
         callback()
         lines.forEach((line: string, index: number) => {
           if (line.startsWith('detach-client')) { child.kill(); return }
-          const body = line.startsWith('display-message') ? `${meta}\n` : ''
+          const body = line.includes('#{start_time}') ? '10:1\n' : line.startsWith('display-message') ? `${meta}\n` : ''
           child.stdout.emit('data', Buffer.from(`%begin 1 ${numbers[index]} 0\n${body}%end 1 ${numbers[index]} 0\n`))
         })
       })
     },
   })
   vi.mocked(execFile).mockImplementation(((...args: unknown[]) => {
-    (args.at(-1) as (error: null, stdout: Buffer) => void)(null, Buffer.from(`${meta}\n`))
+    (args.at(-1) as (error: null, stdout: Buffer) => void)(null, Buffer.from(`${meta}|10:1\n`))
     return child
   }) as typeof execFile)
   vi.mocked(spawn).mockImplementation(() => {
@@ -68,7 +68,7 @@ function controlClient(version: TmuxVersion, meta = '$1|@1|1|80|24|80|24|0|0|0|1
 }
 
 async function open(size = { cols: 80, rows: 24 }, readOnly = false) {
-  const opened = await TmuxControlStream.open('%1', size, { onData: () => {}, onClose: () => {} }, readOnly)
+  const opened = await TmuxControlStream.open('%1', '10:1', size, { onData: () => {}, onClose: () => {} }, readOnly)
   expect(opened.state).toBe('succeeded')
   if (opened.state !== 'succeeded') throw new Error('stream did not open')
   return opened.value
@@ -190,19 +190,19 @@ describe('a terminal on a tmux that crashes when one attaches as another goes (t
       setImmediate(() => child.emit('error', new Error('spawn tmux ENOENT')))
       return child
     }) as unknown as typeof spawn)
-    const opened = await TmuxControlStream.open('%1', { cols: 80, rows: 24 }, { onData: () => {}, onClose: () => {} })
+    const opened = await TmuxControlStream.open('%1', '10:1', { cols: 80, rows: 24 }, { onData: () => {}, onClose: () => {} })
     expect(opened).toEqual({ state: 'failed', reason: 'tmux control client could not start' })
     expect(tmuxControlGate.state).toEqual(empty)
   })
 
   it('keeps the others waiting no longer than its first command may take, when tmux never answers its attach', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
     controlClient({ major: 3, minor: 4 }, undefined, false)
-    const watching = await open(undefined, true)
-    expect(tmuxControlGate.state).toEqual({ room: 'attach', inside: 1, waiting: 0 })
-    vi.advanceTimersByTime(3_000)
-    expect(tmuxControlGate.state).toEqual(empty)
-    await watching.close()
-    expect(tmuxControlGate.state).toEqual(empty)
+    const watching = TmuxControlStream.open('%1', '10:1', { cols: 80, rows: 24 }, { onData: () => {}, onClose: () => {} }, true)
+    await vi.waitFor(() => expect(tmuxControlGate.state).toEqual({ room: 'attach', inside: 1, waiting: 0 }))
+    for (let second = 0; second < 3; second++) await vi.advanceTimersByTimeAsync(1_000)
+    // Nor is its own open kept waiting: which server it reached was never said.
+    expect(await watching).toEqual({ state: 'failed', reason: 'TERMINAL_RUNTIME_UNAVAILABLE' })
+    await vi.waitFor(() => expect(tmuxControlGate.state).toEqual(empty))
   })
 })

@@ -52,15 +52,6 @@ const asked: Record<string, { engine: Engine; capture: string; question: string;
     question: 'Which colour goes with [secret]?',
     option: 'Red [secret]',
   },
-  'a Claude Code permission': {
-    engine: 'claude',
-    capture: edit(fixture('permission-claude'), [
-      ['   curl -s https://api.coingecko.com/api/v3/simple/price?ids=bitcoin', `   curl -s https://api.example.com/v1?key=${KEY}`],
-      ['\u001b[38;5;153mYes\u001b[39m', `\u001b[38;5;153mYes, with ${KEY}\u001b[39m`],
-    ]),
-    question: 'Approve Bash command: curl -s https://api.example.com/v1?key=[secret]',
-    option: 'Yes, with [secret]',
-  },
 }
 const alike: Record<string, { engine: Engine; capture: string; options: string[] }> = {
   'Claude Code': {
@@ -91,12 +82,35 @@ function answering(engine: Engine, panes: string[], held?: (sessionId: string, v
   const controller = new AskQuestionController({
     getSession: () => current, capture: async () => panes[pane] ?? '', sendKey, sendText, wait: async () => {},
     readQuestion: (_session, capture) => screenFor(engine).inspect(capture).question,
-    questionControlFor: () => ({ apply }), heldRequestId: held,
+    questionControlFor: () => ({ apply }), heldRequestId: held, asking: () => '1|a',
   })
   return { controller, apply, sendKey, sendText, current }
 }
 
 afterEach(() => { vi.useRealTimers() })
+
+// A card with a key in what it approves is not whole: its yes is the computer's, its No answered from afar (#6063).
+describe('a Claude Code permission with a key in it', () => {
+  const capture = edit(readFileSync(new URL('./claude/__fixtures__/permission-edit-2.1.357-100x30.txt', import.meta.url), 'utf8'), [
+    [' \u001b[38;5;248mnotes.txt\n', ` \u001b[38;5;248mnotes-${KEY}.txt\n`],
+  ])
+
+  it('is read masked, not whole, its No alone free', () => {
+    const view = read('claude', capture)
+    expect(view.question).toBe('Not the whole command: Approve Edit file: notes-[secret].txt')
+    // `dialog` stays as painted (maskPaneView), apart from this item.
+    expect(leaks(JSON.stringify({ ...view, dialog: undefined }), KEY)).toBe(false)
+    expect(view.rows.filter((row) => !row.onComputer).map((row) => row.label)).toEqual(['No'])
+  })
+
+  it('takes its No from afar by its row, never typing it', async () => {
+    const view = read('claude', capture)
+    const { controller, apply, sendText } = answering('claude', [capture])
+    expect(await controller.answer({ agentId: 'agent', answers: { [view.question]: 'No' } })).toEqual({ ok: true })
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'select', row: view.rows[2] }))
+    expect(sendText).not.toHaveBeenCalled()
+  })
+})
 
 describe('a pane question with a key in it', () => {
   it.each(Object.entries(asked))('%s: is read masked', (_name, { engine, capture, question, option }) => {
@@ -257,10 +271,11 @@ describe('two tabbed questions that mask to the same words', () => {
 
   it('are both answerable from a device, each in its own place', async () => {
     vi.useFakeTimers()
-    const { controller, apply, sendText, current } = answering('claude', [tabbed(1, KEY), tabbed(2, OTHER_KEY)])
+    const { controller, apply, sendText, current } = answering('claude', [tabbed(1, KEY), tabbed(2, OTHER_KEY), fixture('question-review')],
+      (sessionId, view) => watcher.heldRequestId(sessionId, view))
     const announced: Array<{ requestId: string; shaped: ShapedQuestion }> = []
     let pane = () => tabbed(1, KEY)
-    const watcher = new QuestionWatcher({ getSession: () => current, capture: async () => pane(), hasDevice: () => true,
+    const watcher = new QuestionWatcher({ getSession: () => current, capture: async () => pane(), hasDevice: () => true, asking: () => '1|a',
       readPane: (_session, capture) => screenFor('claude').inspect(capture),
       onQuestion: (_session, requestId, shaped) => { announced.push({ requestId, shaped: shaped[0] }) } })
     watcher.start(current.sessionId)
@@ -273,14 +288,15 @@ describe('two tabbed questions that mask to the same words', () => {
     // The dialog moved on to the second tab: a question of its own, announced under an id of its own.
     pane = () => tabbed(2, OTHER_KEY)
     await vi.advanceTimersByTimeAsync(1_500)
-    watcher.stopAll()
     expect(announced.map(({ shaped }) => shaped.q)).toEqual(['(1) Use [secret] for this step?', '(2) Use [secret] for this step?'])
     expect(announced[1].requestId).not.toBe(announced[0].requestId)
     expect(await controller.answer({ agentId: 'agent', requestId: announced[1].requestId,
       answers: { [announced[1].shaped.key]: 'Green' } })).toEqual({ ok: true })
-    expect(apply).toHaveBeenCalledTimes(2)
-    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '2', label: 'Green' }) }))
+    expect(apply).toHaveBeenCalledTimes(3)
+    expect(apply).toHaveBeenNthCalledWith(2, expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '2', label: 'Green' }) }))
+    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'review' }))
     expect(sendText).not.toHaveBeenCalled()
+    watcher.stopAll()
   })
 })
 
@@ -312,7 +328,7 @@ describe('two Codex questions that mask to the same words', () => {
     const { controller, apply, sendText, current } = answering('codex', [first, second], (s, v) => watcher?.heldRequestId(s, v))
     const announced: Array<{ requestId: string; shaped: ShapedQuestion }> = []
     let pane = first
-    watcher = new QuestionWatcher({ getSession: () => current, capture: async () => pane, hasDevice: () => true,
+    watcher = new QuestionWatcher({ getSession: () => current, capture: async () => pane, hasDevice: () => true, asking: () => '1|a',
       readPane: (_session, capture) => screenFor('codex').inspect(capture),
       onQuestion: (_session, requestId, shaped) => { announced.push({ requestId, shaped: shaped[0] }) } })
     watcher.start(current.sessionId)

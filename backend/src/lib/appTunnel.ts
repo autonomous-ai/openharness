@@ -64,7 +64,10 @@ function acquireSubdomainSlot(subdomain: string): (() => void) | null {
   const n = activeBySubdomain.get(subdomain) ?? 0
   if (n >= MAX_STREAMS_PER_SUBDOMAIN) return null
   activeBySubdomain.set(subdomain, n + 1)
+  let held = true
   return () => {
+    if (!held) return
+    held = false
     const cur = activeBySubdomain.get(subdomain) ?? 0
     if (cur <= 1) activeBySubdomain.delete(subdomain)
     else activeBySubdomain.set(subdomain, cur - 1)
@@ -129,7 +132,21 @@ function openChannel(machineId: string, streamId: string, onUp: (f: UpFrame) => 
   }))
 }
 
-/** Tunnel one public HTTP request to the agent's app over the manager socket. */
+/** Calls `done` once, when a response or its connection closes. */
+export function onResponseClose(req: IncomingMessage, res: ServerResponse, done: () => void): void {
+  const { socket } = req
+  const closed = (): void => {
+    res.off('close', closed)
+    socket.off('close', closed)
+    done()
+  }
+  if (socket.destroyed) { done(); return }
+  socket.setMaxListeners(0) // one for each response on it
+  res.on('close', closed)
+  socket.on('close', closed)
+}
+
+/** Tunnel one public HTTP request to the agent's app over the manager socket. The caller has seen its connection open. */
 export async function tunnelHttp(
   req: IncomingMessage,
   res: ServerResponse,
@@ -145,8 +162,17 @@ export async function tunnelHttp(
     return
   }
   const release = releaseSlot
+  // Settled: the app's part is over. What is left of the answer still goes to the client.
   let settled = false
-  let headWritten = false
+  // The place is given back when the response closes, however it ends; if its turn on the connection has not come, when the
+  // app's part is over (cleanup).
+  onResponseClose(req, res, () => {
+    release()
+    if (settled) return
+    abortApp('client closed')
+    cleanup('client_closed')
+  })
+  let channel: Awaited<ReturnType<typeof openChannel>> | null = null
   let requestBytes = 0
   let responseBytes = 0
   let bodyChain: Promise<void> = Promise.resolve()
@@ -157,29 +183,32 @@ export async function tunnelHttp(
   }, RESPONSE_TIMEOUT_MS)
   let idleTimer: NodeJS.Timeout | null = null
   const refreshIdle = (): void => {
+    if (settled) return
     if (idleTimer) clearTimeout(idleTimer)
     idleTimer = setTimeout(() => fail(504, 'App stream timed out', 'idle_timeout'), IDLE_TIMEOUT_MS)
   }
+  // From the start of an answer until its response closes, a connection that is idle for the idle timeout is closed.
+  const boundDelivery = (): void => { req.socket.setTimeout(IDLE_TIMEOUT_MS) }
 
   logger.info('app-tunnel http open', { machineId, subdomain, streamId, method: req.method, url: req.url })
 
   const writeBody = (buf: Buffer): Promise<void> => new Promise((resolve) => {
-    if (settled || res.destroyed) { resolve(); return }
+    if (res.destroyed || res.writableEnded) { resolve(); return }
     try {
       if (res.write(buf)) { resolve(); return }
-      res.once('drain', resolve)
+      res.once('drain', () => { refreshIdle(); resolve() })
     } catch {
       resolve()
     }
   })
 
   const onUp = (f: UpFrame): void => {
-    if (f.streamId !== streamId) return
+    if (f.streamId !== streamId || settled) return
     refreshIdle()
     switch (f.t) {
       case 'app_res':
-        headWritten = true
         clearTimeout(responseTimer)
+        boundDelivery()
         try { res.writeHead(f.status, f.headers as Record<string, string | string[]>) } catch { /* ignore */ }
         break
       case 'app_res_body':
@@ -195,54 +224,55 @@ export async function tunnelHttp(
           writeChain = writeChain.then(() => writeBody(buf))
         }
         if (f.end) {
-          void writeChain.finally(() => {
-            if (!settled) { try { res.end() } catch { /* ignore */ }; cleanup('complete') }
-          })
+          boundDelivery()
+          void writeChain.then(() => { try { res.end() } catch { /* ignore */ } })
+          cleanup('complete')
         }
         break
       case 'app_abort':
-        fail(headWritten ? 502 : 502, 'App error', f.reason ?? 'app_abort')
+        fail(502, 'App error', f.reason ?? 'app_abort')
         break
       default:
         break
     }
   }
 
-  let channel: Awaited<ReturnType<typeof openChannel>>
-  try {
-    channel = await openChannel(machineId, streamId, onUp)
-  } catch (err) {
-    clearTimeout(responseTimer)
-    if (idleTimer) clearTimeout(idleTimer)
-    release()
-    logger.warn('app-tunnel http channel open failed', { machineId, subdomain, streamId, error: err instanceof Error ? err.message : String(err) })
-    if (!res.headersSent) {
-      try { res.writeHead(502, { 'content-type': 'text/plain' }); res.end('App unavailable') } catch { /* ignore */ }
-    }
-    return
+  function abortApp(reason: string): void {
+    void channel?.sendDown({ t: 'app_abort', streamId, reason }).catch(() => { /* ignore */ })
   }
-  const { sendDown, teardown } = channel
 
   function cleanup(reason: string): void {
     if (settled) return
     settled = true
     clearTimeout(responseTimer)
     if (idleTimer) clearTimeout(idleTimer)
-    teardown()
-    release()
+    channel?.teardown()
+    if (!res.socket) release() // its turn has not come
     logger.info('app-tunnel http close', { machineId, subdomain, streamId, reason, requestBytes, responseBytes })
   }
 
   function fail(status: number, message: string, reason: string): void {
     if (settled) return
-    void sendDown({ t: 'app_abort', streamId, reason }).catch(() => { /* ignore */ })
+    abortApp(reason)
     if (!res.headersSent) {
+      boundDelivery()
       try { res.writeHead(status, { 'content-type': 'text/plain' }); res.end(message) } catch { /* ignore */ }
     } else {
-      try { res.end() } catch { /* ignore */ }
+      res.destroy() // an answer cut short never looks whole
     }
     cleanup(reason)
   }
+
+  try {
+    const opened = await openChannel(machineId, streamId, onUp)
+    if (settled) { opened.teardown(); return }
+    channel = opened
+  } catch (err) {
+    logger.warn('app-tunnel http channel open failed', { machineId, subdomain, streamId, error: err instanceof Error ? err.message : String(err) })
+    fail(502, 'App unavailable', 'channel_failed')
+    return
+  }
+  const { sendDown } = channel
 
   // Open the stream, then pipe the request body as chunked frames.
   try {
@@ -278,16 +308,9 @@ export async function tunnelHttp(
         fail(502, 'App unavailable', 'send_failed')
       })
   })
-  const abort = (): void => {
-    if (!settled) sendDown({ t: 'app_abort', streamId, reason: 'client closed' })
-      .catch(() => { /* ignore */ })
-      .finally(() => cleanup('client_closed'))
-  }
-  req.on('error', abort)
-  res.on('close', () => { if (!settled) abort() })
 }
 
-/** Tunnel one public WebSocket upgrade to the agent's app over the manager socket. */
+/** Tunnel one public WebSocket upgrade to the agent's app over the manager socket. The caller has seen its socket open. */
 export async function tunnelWs(
   req: IncomingMessage,
   socket: Duplex,
@@ -296,40 +319,49 @@ export async function tunnelWs(
   subdomain: string,
 ): Promise<void> {
   const streamId = randomUUID()
-  const releaseSlot = acquireSubdomainSlot(subdomain)
-  if (!releaseSlot) {
+  const release = acquireSubdomainSlot(subdomain)
+  if (!release) {
     try { socket.write('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\nContent-Length: 0\r\n\r\n') } catch { /* ignore */ }
     socket.destroy()
     logger.warn('app-tunnel ws rejected: concurrency limit', { machineId, subdomain })
     return
   }
-  const release = releaseSlot
-  const ws = await new Promise<WebSocket>((resolve) => {
-    wss.handleUpgrade(req, socket, head, (client) => resolve(client))
+  // The place is given back when the client's socket closes, however it ends.
+  socket.once('close', release)
+  const ws = await new Promise<WebSocket | null>((resolve) => {
+    wss.handleUpgrade(req, socket, head, resolve)
+    resolve(null) // no callback by now: `ws` refused the handshake, answered it and closes the socket
   })
+  if (!ws) return
 
   let closed = false
   let inBytes = 0
   let outBytes = 0
   let idleTimer: NodeJS.Timeout | null = null
   const refreshIdle = (): void => {
+    if (closed) return
     if (idleTimer) clearTimeout(idleTimer)
     idleTimer = setTimeout(() => close(1001), IDLE_TIMEOUT_MS)
   }
-  const close = (code?: number): void => {
-    if (closed) return
+  /** Ends the client's socket and the stream; false when it had ended. */
+  const end = (code?: number): boolean => {
+    if (closed) return false
     closed = true
     if (idleTimer) clearTimeout(idleTimer)
-    try { ws.close(code) } catch { /* ignore */ }
+    // 1005 (no code given) and 1006 (no close frame) only describe an end, and `ws` refuses to send them.
+    try { ws.close(code === 1005 ? undefined : code) } catch { ws.terminate() }
+    teardown()
+    return true
+  }
+  const close = (code?: number): void => {
+    if (!end(code)) return
     void sendDown({ t: 'app_ws_close', streamId, code })
       .catch(() => { /* ignore */ })
-    teardown()
-    release()
     logger.info('app-tunnel ws close', { machineId, subdomain, streamId, code, inBytes, outBytes })
   }
 
   const onUp = (f: UpFrame): void => {
-    if (f.streamId !== streamId) return
+    if (f.streamId !== streamId || closed) return
     refreshIdle()
     if (f.t === 'app_ws_msg') {
       // Data that is not base64 text drops this message; the socket goes on with the next.
@@ -339,18 +371,10 @@ export async function tunnelWs(
       if (MAX_WS_FRAME_BYTES > 0 && data.length > MAX_WS_FRAME_BYTES) { close(1009); return }
       try { ws.send(data, { binary: f.binary }) } catch { /* ignore */ }
     } else if (f.t === 'app_ws_close') {
-      closed = true
-      if (idleTimer) clearTimeout(idleTimer)
-      try { ws.close(f.code) } catch { /* ignore */ }
-      teardown()
-      release()
+      end(f.code)
       logger.info('app-tunnel ws close', { machineId, subdomain, streamId, code: f.code, inBytes, outBytes })
     } else if (f.t === 'app_abort') {
-      closed = true
-      if (idleTimer) clearTimeout(idleTimer)
-      try { ws.close(1011) } catch { /* ignore */ }
-      teardown()
-      release()
+      end(1011)
       logger.warn('app-tunnel ws abort', { machineId, subdomain, streamId, reason: f.reason, inBytes, outBytes })
     }
   }
@@ -359,14 +383,14 @@ export async function tunnelWs(
   try {
     channel = await openChannel(machineId, streamId, onUp)
   } catch (err) {
-    closed = true
-    if (idleTimer) clearTimeout(idleTimer)
-    release()
     logger.warn('app-tunnel ws channel open failed', { machineId, subdomain, streamId, error: err instanceof Error ? err.message : String(err) })
     try { ws.close(1011) } catch { /* ignore */ }
     return
   }
   const { sendDown, teardown } = channel
+  if (ws.readyState !== WebSocket.OPEN) { teardown(); return } // its client left while the channel was opening
+  ws.on('close', (code: number) => close(code))
+  ws.on('error', (err: Error) => { logger.warn('app-tunnel client ws error', { subdomain, error: err.message }); close(1011) })
 
   logger.info('app-tunnel ws open', { machineId, subdomain, streamId, url: req.url })
   try {
@@ -389,6 +413,4 @@ export async function tunnelWs(
         close(1011)
       })
   })
-  ws.on('close', (code: number) => close(code))
-  ws.on('error', (err: Error) => { logger.warn('app-tunnel client ws error', { subdomain, error: err.message }); close(1011) })
 }

@@ -52,12 +52,18 @@ export function machineListCachePath(dataDir = env.ADAPTER_DATA_DIR): string {
   return join(dataDir, 'machines.json')
 }
 
-function stateOf(status: string): FleetMachine['state'] {
+function stateOf(status: unknown): FleetMachine['state'] {
   // `toOwner.status` is resolved live for computer-backed machines (`applyRemoteStatus`), so it is a real
   // presence signal for exactly the machines where presence is a question.
   if (status === 'running') return 'ready'
   if (status === 'stopped' || status === 'offline') return 'offline'
   return 'unknown'
+}
+
+/** The rows of a `GET /api/machines` body, null when it has none. */
+function rowsOf(body: Record<string, unknown>): OwnerMachine[] | null {
+  const raw = body?.machines ?? (body?.data as Record<string, unknown> | undefined)?.machines
+  return Array.isArray(raw) ? raw as OwnerMachine[] : null
 }
 
 export { withStaleMarker } from '../lib/machineListReply.js'
@@ -78,7 +84,7 @@ export class MachineListCache {
   private lastWrittenAt = 0
   private readonly listeners = new Set<(body: Record<string, unknown> | null) => void>()
   private readonly dialListeners = new Set<() => void>()
-  private readonly onlineListeners = new Set<(machineId: string) => void>()
+  private readonly onlineListeners = new Set<(machineId: string, was: FleetMachine['state']) => void>()
   /** The rows with `dial`, as last told: a list that says the same again tells nobody. */
   private dialSet = ''
   /** The read in flight, which every refresh meanwhile shares. */
@@ -122,9 +128,10 @@ export class MachineListCache {
     return () => { this.dialListeners.delete(listener) }
   }
 
-  /** Be told of a machine the live list shows come up (any state but `ready`, then `ready`). A read never tells it:
-   *  a REST snapshot is no edge. Returns the unsubscribe. */
-  onOnline(listener: (machineId: string) => void): () => void {
+  /** Be told of a machine the live list shows come up (any state but `ready`, then `ready`), and the state it had:
+   *  `offline` too when none was known (a start, a failed read) and the last list read says so. A read never tells it: a
+   *  REST snapshot is no edge. Returns the unsubscribe. */
+  onOnline(listener: (machineId: string, was: FleetMachine['state']) => void): () => void {
     this.onlineListeners.add(listener)
     return () => { this.onlineListeners.delete(listener) }
   }
@@ -179,15 +186,15 @@ export class MachineListCache {
    */
   async refresh(options: { maxAgeMs?: number } = {}): Promise<{ status: number; body: Record<string, unknown> } | null> {
     const asked = Date.now()
-    if (this.source === 'backend' && this.lastBody && this.bodyOwner === this.owner() && asked - this.fetchedAt < (options.maxAgeMs ?? 0)) {
+    const age = asked - this.fetchedAt
+    // Under 0, the clock was set back since: read again.
+    if (this.source === 'backend' && this.lastBody && this.bodyOwner === this.owner() && age >= 0 && age < (options.maxAgeMs ?? 0)) {
       return { status: 200, body: this.lastBody }
     }
     // A read that must be fresh (no maxAgeMs: after a rename or `machines_changed`) never takes one that began before it was
     // asked for, which may hold the old list (final review); it waits for that one and reads again.
-    if (this.reading && !options.maxAgeMs && this.readingSince < asked) {
-      await this.reading.catch(() => null)
-      if (this.reading && this.readingSince >= asked) return this.reading
-    }
+    // Not `<`: the clock may have been set back meanwhile. One that began this very millisecond is shared.
+    if (this.reading && !options.maxAgeMs && this.readingSince !== asked) await this.reading.catch(() => null)
     if (!this.reading) {
       this.readingSince = Date.now()
       this.reading = this.read().finally(() => { this.reading = null })
@@ -225,11 +232,11 @@ export class MachineListCache {
    * (a real read that came back wrong) or simply not its business.
    */
   adopt(body: Record<string, unknown>): boolean {
-    const raw = (body?.machines ?? (body?.data as Record<string, unknown> | undefined)?.machines) as unknown
-    if (!Array.isArray(raw)) return false
+    const rows = rowsOf(body)
+    if (!rows) return false
 
     const mine = this.localComputerId()
-    this.machines = raw.map((r) => this.toListed(r as OwnerMachine, mine)).filter((m) => m.machineId)
+    this.machines = rows.map((r) => this.toListed(r, mine)).filter((m) => m.machineId)
     this.source = 'backend'
     this.lastBody = body
     this.bodyOwner = this.owner()
@@ -238,6 +245,12 @@ export class MachineListCache {
     this.tell(body)
     this.tellDial()
     return true
+  }
+
+  /** Whether the last list read shows [machineId] offline. Its owner is not checked, unlike in `lastResponse`: nothing
+   *  of it is shown, it only decides on one more read, for a machine this session's own lane has just named. */
+  private readOffline(machineId: string): boolean {
+    return !!this.lastBody && !!rowsOf(this.lastBody)?.some((r) => r.machineId === machineId && stateOf(r.status) === 'offline')
   }
 
   private toListed(r: OwnerMachine, mine: string): ListedMachine {
@@ -249,7 +262,7 @@ export class MachineListCache {
     return {
       machineId,
       name,
-      state: stateOf(typeof r.status === 'string' ? r.status : ''),
+      state: stateOf(r.status),
       authMode,
       // Derived, never declared — the same rule the desktop app follows.
       local: sameComputer(typeof r.computerId === 'string' ? r.computerId : '', mine),
@@ -273,7 +286,7 @@ export class MachineListCache {
   applyLive(rows: Array<{ machineId?: unknown; online?: unknown; dial?: unknown }>): boolean {
     let changed = false
     let unknown = false
-    const cameOnline: string[] = []
+    const cameOnline: Array<[string, FleetMachine['state']]> = []
     for (const r of rows) {
       const id = typeof r.machineId === 'string' ? r.machineId : ''
       if (!id) continue
@@ -281,9 +294,9 @@ export class MachineListCache {
       if (!row) { unknown = true; continue }
       const next = r.online === true ? 'ready' : 'offline'
       if (row.state !== next) {
+        if (next === 'ready') cameOnline.push([id, row.state === 'unknown' && this.readOffline(id) ? 'offline' : row.state])
         row.state = next
         changed = true
-        if (next === 'ready') cameOnline.push(id)
       }
       // A read in flight may have begun before that dial came, and would undo it: read again after it (#5597). Whatever the
       // row says: it may never have heard that the dial was out.
@@ -292,9 +305,9 @@ export class MachineListCache {
       else if (r.dial === false) delete row.dial
     }
     this.tellDial()
-    for (const id of cameOnline) {
+    for (const [id, was] of cameOnline) {
       for (const listener of this.onlineListeners) {
-        try { listener(id) } catch { /* a listener's failure is its own */ }
+        try { listener(id, was) } catch { /* a listener's failure is its own */ }
       }
     }
     // A machine nobody has heard of means the account gained one since the last read. Go and find out

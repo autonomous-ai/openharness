@@ -197,8 +197,23 @@ describe('MachineListCache.refresh', () => {
     } finally { vi.useRealTimers() }
   })
 
+  it('reads again a list from before the clock was set back, whatever maxAgeMs', async () => {
+    vi.useFakeTimers({ now: 3_600_000 })
+    try {
+      const fetch = vi.fn(ok([row()]))
+      const cache = new MachineListCache(fetch, () => 'z', () => {}, DIR(), () => OWNER)
+      await cache.refresh()
+      vi.setSystemTime(1_000_000)
+      await cache.refresh()
+      expect(fetch).toHaveBeenCalledTimes(2)
+      vi.setSystemTime(500_000)
+      await cache.refresh({ maxAgeMs: 30_000 })
+      expect(fetch).toHaveBeenCalledTimes(3)
+    } finally { vi.useRealTimers() }
+  })
+
   // Final review: a read that began before a rename answers with the old name; asked for after it, read again.
-  it('a read that must be fresh does not take one that began before it was asked for', async () => {
+  it.each([['', 10], [', nor when the clock was set back meanwhile', -10_000]])('a read that must be fresh does not take one that began before it was asked for%s', async (_, clock) => {
     vi.useFakeTimers({ now: 1_000_000 })
     try {
       let release!: () => void
@@ -207,7 +222,7 @@ describe('MachineListCache.refresh', () => {
       const fetch = vi.fn(() => answers.shift()!())
       const cache = new MachineListCache(fetch, () => 'z', () => {}, DIR(), () => OWNER)
       const earlier = cache.refresh()
-      vi.advanceTimersByTime(10)
+      vi.setSystemTime(1_000_000 + clock)
       const fresh = cache.refresh({ maxAgeMs: 0 })
       release()
       await earlier
@@ -507,6 +522,42 @@ describe('MachineListCache dial', () => {
     cache.applyLive([{ machineId: 'a', online: false }])
     cache.applyLive([{ machineId: 'a', online: true }])
     expect(online).toEqual(['a'])
+  })
+
+  it('tells what the list had of a machine that comes online: offline, or not known', async () => {
+    const cache = new MachineListCache(async () => ({ status: 200, body: { machines: [row({ machineId: 'a', status: 'stopped' }), row({ machineId: 'b', status: '' })] } }),
+      () => 'zzzz', () => {}, DIR())
+    await cache.refresh()
+    const online: string[][] = []
+    cache.onOnline((id, was) => online.push([id, was]))
+    cache.applyLive([{ machineId: 'a', online: true }, { machineId: 'b', online: true }])
+    expect(online).toEqual([['a', 'offline'], ['b', 'unknown']])
+  })
+
+  // #6094: both computers restart, and the lane's first list already says the late one is online.
+  it('tells offline of a machine whose live state is not known, when the last list read, here from the file, says so', async () => {
+    const dir = DIR()
+    const machines = [row({ machineId: 'a', status: 'stopped' }), row({ machineId: 'b' })]
+    await new MachineListCache(ok(machines), () => 'zzzz', () => {}, dir, () => OWNER).refresh()
+    // The devices' copy, which knows no owner and writes no file.
+    const copy = new MachineListCache(ok([]), () => 'zzzz', () => {}, dir, () => null, false)
+    const heard: string[][] = []
+    copy.onOnline((id, was) => heard.push([id, was]))
+    copy.applyLive([{ machineId: 'a', online: true }, { machineId: 'b', online: true }])
+    expect(heard).toEqual([['a', 'offline'], ['b', 'unknown']])
+  })
+
+  it('tells the same after a failed read, which leaves no live state known', async () => {
+    let status = 200
+    const cache = new MachineListCache(async () => ({ status, body: { machines: [row({ machineId: 'a', status: 'stopped' }), row({ machineId: 'b' })] } }),
+      () => 'zzzz', () => {}, DIR(), () => OWNER)
+    await cache.refresh()
+    status = 500
+    await cache.refresh()
+    const heard: string[][] = []
+    cache.onOnline((id, was) => heard.push([id, was]))
+    cache.applyLive([{ machineId: 'a', online: true }, { machineId: 'b', online: true }])
+    expect(heard).toEqual([['a', 'offline'], ['b', 'unknown']])
   })
 
   it('reads rows with no dial, from an old backend, as no dial', () => {

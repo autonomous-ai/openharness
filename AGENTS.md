@@ -67,7 +67,8 @@ The core is the one process every agent depends on (`cli/src/core/`). Protect it
 10. **Every platform.** The pull request names the platforms it affects and it is tested where it runs. Windows looks
     and works as on a Mac ([Windows rules](docs/windows-rules.md)). Every computer too: see 14.
 11. **Readable.** Names and copy follow the [Naming System](docs/naming-system.md). Comments say why.
-12. **One task, one pull request**, with its evidence: the red-then-green test, numbers, screenshots, platforms.
+12. **One task, one change of its own**, with its evidence: the red-then-green test, numbers, screenshots, platforms;
+    finished ones go to `main` in a [batch pull request](docs/joining.md#batch-pull-requests).
 13. **Code over prompts.** A rule a program can check is code.
 14. **One Harness, every computer.** A person's computers are one Harness to them. What they have, set, are told and can
     do is the same whichever computer they sit at and whichever computer it lives on: an agent, a tab, a setting, an

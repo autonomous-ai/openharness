@@ -1,7 +1,8 @@
 /**
- * Cancelling a turn: the person interrupted it (C-c from the app, or a stop that must not wait). The
- * turn is marked closed in whichever engine holds it, input is told, the heartbeat and the question
- * watcher stop, the device's tile closes without a recap, and every window reads the agent as idle.
+ * Cancelling a turn: the person interrupted it (the app's Stop, or a stop that must not wait). The
+ * turn is marked closed in whichever engine holds it, input is told, the heartbeat stops, a question
+ * asked goes once its dialog does, the device's tile closes without a recap, and every window reads the
+ * agent as idle.
  *
  * Moved verbatim out of `runForeground` (the core boundary, step 10: docs/design/2026-10-03-harnessd.md).
  */
@@ -17,11 +18,11 @@ export interface CancelDeps {
   resolve: (id: string) => RegisteredSession | undefined
   beforeCancel?: (session: RegisteredSession) => void
   normalizers: Pick<SessionNormalizers, 'closeTurns'>
-  input: Pick<SessionInputController, 'cancel' | 'cancelConfirmed'>
+  input: Pick<SessionInputController, 'cancel' | 'cancelConfirmed' | 'stopReadsScreen'>
   /** The Wi-Fi device's service, wherever it runs (core/wifi.ts). */
   device: () => Pick<WifiFeed, 'turnEnded'> | undefined
   stopHeartbeat: (sessionId: string) => void
-  questionWatcher: Pick<QuestionWatcher, 'stop'>
+  questionWatcher: Pick<QuestionWatcher, 'stop' | 'linger'>
   mirror: Pick<TurnRecaps, 'cancel'>
   turnActivity: Pick<TurnActivity, 'observe'>
   /** When each open turn started (the heartbeats'): the WiFi device reads an agent as running by it. */
@@ -40,21 +41,35 @@ export function createCancel({
   const cancelAgent = (id: string, confirmed = false): Promise<boolean> => {
     const record = resolve(id)
     const sessionId = record?.sessionId ?? id
+    const target = record?.agentId ?? sessionId
     if (record) beforeCancel?.(record)
+    // What the turn's end closes, once the key is on its way. [read]: the key read nothing of the screen, so a question
+    // asked may still be open (#6141): it is read as at a turn's end, and goes only once its dialog is gone.
+    const close = (read = true): void => {
+      device()?.turnEnded(target, true)
+      stopHeartbeat(sessionId)
+      if (read) questionWatcher.stop(sessionId)
+      else questionWatcher.linger(sessionId, 'turn')
+      mirror.cancel(sessionId) // close the device's "Working…" tile (bare done, no recap) — a cancel emits no turn_ended
+      // ...but the turn IS over, and every window — not only the one that cancelled — reads it so at once,
+      // rather than as working until the 30-second lease runs out and as unknown after (found end to end).
+      // An engine that ignores the interrupt says so with its next output, which reads as working again; one whose turns
+      // end by hook reads idle until its next turn starts (core/turns/turnHooks.ts).
+      turnStartedAt.delete(sessionId)
+      turnActivity.observe(sessionId, 'turn_ended')
+      tell(sessionId)
+    }
+    // A Stop that reads its screen says whether the turn ended (#6069): until it does, and when it did not, the turn is
+    // not over, and every window still reads it going on.
+    if (input.stopReadsScreen(target)) {
+      const ended = (): void => { normalizers.closeTurns(sessionId); close() }
+      if (!confirmed) return input.cancel(target).then((stopped) => { if (stopped) ended(); return stopped })
+      return input.cancelConfirmed(target).then((pressed) => { ended(); return pressed }, () => false)
+    }
     // Cursor's sub-agents end with its turn's cancel, in its worker (engines/others/streams.ts).
     normalizers.closeTurns(sessionId)
-    const cancelled = confirmed ? input.cancelConfirmed(record?.agentId ?? sessionId) : (input.cancel(record?.agentId ?? sessionId), Promise.resolve(true))
-    device()?.turnEnded(record?.agentId ?? sessionId, true)
-    stopHeartbeat(sessionId)
-    questionWatcher.stop(sessionId)
-    mirror.cancel(sessionId) // close the device's "Working…" tile (bare done, no recap) — a cancel emits no turn_ended
-    // ...but the turn IS over, and every window — not only the one that cancelled — reads it so at once,
-    // rather than as working until the 30-second lease runs out and as unknown after (found end to end).
-    // An engine that ignores the interrupt says so with its next output, which reads as working again; one whose turns
-    // end by hook reads idle until its next turn starts (core/turns/turnHooks.ts).
-    turnStartedAt.delete(sessionId)
-    turnActivity.observe(sessionId, 'turn_ended')
-    tell(sessionId)
+    const cancelled = confirmed ? input.cancelConfirmed(target) : (void input.cancel(target), Promise.resolve(true))
+    close(false)
     return cancelled
   }
   return cancelAgent

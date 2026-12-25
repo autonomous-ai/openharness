@@ -95,7 +95,7 @@ void main() {
       await app.handleMachineEventForTest('m', announce);
       await tester.pump();
       expect(paneListLineInks(tester, p[1]).first, (
-        'Needs your input',
+        'Needs you',
         paneListActivityInk(HarnessActivity.needsInput),
       ));
       expect(_alert(p[1]), findsOneWidget);
@@ -114,7 +114,7 @@ void main() {
       await tester.pump();
       expect(find.byKey(ValueKey('pane-frame:${p[1].id}')), findsOneWidget);
       expect(app.paneListSelected, p[1]);
-      expect(paneListLineInks(tester, p[1]).first.$1, 'Needs your input');
+      expect(paneListLineInks(tester, p[1]).first.$1, 'Needs you');
       expect(_alert(p[1]), findsOneWidget);
 
       // 3. The same frame again (a reconnect's re-announce) is the same wait:
@@ -209,10 +209,11 @@ void main() {
           resourceSearch(tester).rows
               .singleWhere((row) => row.agentId == of.agentId)
               .detail;
-      expect(detailOf(pane), 'Needs input · Trust this folder?');
-      expect(detailOf(older), 'Needs input · Needs you');
+      expect(detailOf(pane), 'Needs you · Trust this folder?');
+      // A wait with no words of its own is the state alone, said once (#6169).
+      expect(detailOf(older), 'Needs you');
       // A question keeps its words after its state.
-      expect(detailOf(asking), 'Needs input · Which folder?');
+      expect(detailOf(asking), 'Needs you · Which folder?');
 
       // Its line finds it, as a question's words find the question.
       await tester.enterText(resourceField, 'trust folder');

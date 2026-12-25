@@ -101,9 +101,11 @@ export const SERVICE_HOSTS: Readonly<Record<string, ServiceHostSpec>> = {
   // for an agent at its limit or, every 5 minutes, an account being added, and the engines' own status commands, one at a time of each engine, only for a list or such
   // an agent.
   // Here they cost the edge host about 1 MiB at idle, and no CPU that shows (e2e/footprint.e2e.ts, 2026-12-19).
+  // The look at what agents still run (services/background.ts) holds a number for each live agent, and one timer while
+  // one of them is in Background, or its turn ended within 2 s.
   // A harness stopped while the host is down still closes the harnesses it started: held for the cleanup.
-  edge: { services: ['workspaces', 'usage', 'monitor', 'projects', 'handoff', 'recaps', 'windowNames', 'shell', 'connectors', 'sharedMachines', 'agentCleanup', 'messages', 'osDevice', 'engineProbe', 'homeBridge', 'accounts'], heapLimitMiB: 384, rssLimitMiB: 768,
-    hears: { agentCleanup: ['stopped'] }, frameParts: { workspaces: { fields: ['project', 'gitContext'] }, accounts: { fields: ['accountState'] } } },
+  edge: { services: ['workspaces', 'usage', 'monitor', 'projects', 'handoff', 'recaps', 'windowNames', 'shell', 'connectors', 'sharedMachines', 'agentCleanup', 'messages', 'osDevice', 'engineProbe', 'homeBridge', 'accounts', 'background'], heapLimitMiB: 384, rssLimitMiB: 768,
+    hears: { agentCleanup: ['stopped'] }, frameParts: { workspaces: { fields: ['project', 'gitContext'] }, accounts: { fields: ['accountState'] }, background: { fields: ['background'] } } },
   // The orchestrator (services/orchestratorProcess.ts), an experiment: started only once it is on, for a
   // saved project or a request (core/api.ts `EXPERIMENTS`). Its projects' files and the frames of their
   // Directors; the agents it runs are the core's.

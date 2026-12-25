@@ -1,7 +1,8 @@
-import { activity } from './activity.js'
-import type { EngineScreen, FoundDialog, PaneTakeover, PaneView } from '../facets/screen.js'
-import { claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
-import { locateQuestionPane, parseRow } from '../kit/questionPane.js'
+import { activity, backgroundCommands } from './activity.js'
+import type { EngineScreen, FoundDialog, PaneTakeover, PaneView, QuestionView } from '../facets/screen.js'
+import { claudeBox, claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
+import { askBar, cells, claudeTop, isApprovalDialog, locateQuestionPane, offersApproval, parseRow, SCROLLED_RE } from '../kit/questionPane.js'
+import { requestMark } from '../kit/requestMark.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
 import { maskPaneView } from '../../lib/paneQuestionMask.js'
@@ -9,11 +10,84 @@ import { SgrCarry } from '../../lib/sgrCarry.js'
 import { composerState } from './composer.js'
 import { policy } from './submissionPolicy.js'
 
-export function questionPane(capture: string): PaneView {
+/** Every heading recorded over a permission its lead asks, 2.1.209 to 2.1.358 (__fixtures__/). What a tool, a server, a file
+ *  or a host is called stands on the rows under it. Never `Network request outside of sandbox`: 2.1.209 names no agent there,
+ *  and one call can ask for a host more than once.
+ *  It rests on Claude Code drawing no row of a command or a text at the pane's first column (2.1.209 to 2.1.358). */
+const LEAD_HEADINGS: ReadonlySet<string> = new Set(['Bash command', 'PowerShell command', 'Edit file', 'Create file', 'Overwrite file',
+  'Edit notebook', 'Read file', 'Fetch', 'Tool use', 'Exit plan mode?', 'Ready to code?', 'Run a dynamic workflow?'])
+/** A name after the heading, should a pane wrap it onto the next row. */
+const NAMES_AGENT_RE = /^\s*(?:· |from the )/
+
+/** [capture]'s rows as they read: no colour, a no-break space as a plain one. */
+const plainRows = (capture: string): string[] => stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
+
+/** The frame of the dialog whose first row is at [start], its heading on the next row, or -1. One cut by its pane, a scroll
+ *  mark under its rows, shows neither: the frame over it is an earlier dialog's. */
+const ownTop = (lines: string[], start: number): number =>
+  lines.slice(start).some((line) => SCROLLED_RE.test(line)) ? -1 : claudeTop(lines, start)
+
+/** How wide the permission whose first row is at [start] is drawn, or 0 where it isn't known for the lead's own. Claude Code
+ *  writes a subagent's name into its heading (`Bash command · from the worker agent`), so the row under its frame is, whole, a
+ *  heading of the lead's. */
+function leadsWidth(capture: string, start: number): number {
+  const lines = plainRows(capture), top = ownTop(lines, start)
+  return top >= 0 && LEAD_HEADINGS.has(lines[top + 1].trim()) && !NAMES_AGENT_RE.test(lines[top + 2])
+    ? cells(lines[top].trimEnd()) : 0
+}
+
+/** The first row of a heading its pane has no room for (2.1.358 at 43 cells, __fixtures__/permission-subagent-*): in two
+ *  columns, `Bash        · from the general-purpose` over `command     agent`, or its kind whole and only the agent's name
+ *  broken, `Edit file · from the general-purpose` over `agent` in the `·`'s column. */
+const BROKEN_RE = /^( \S.*\S +)(· from the(?: \S+)?)$/
+
+/**
+ * [drawn] with the heading over the row at [start] on one row, as a wider pane draws it, and the row under it blank; null
+ * where it isn't broken so. Only a kind of heading known from the lead and an agent's whole name are joined: one broken
+ * inside a word, or over a third row, stays as drawn, and its yes on the computer (#6172).
+ */
+function oneRowHeading(drawn: string, start: number): string | null {
+  const lines = plainRows(drawn), top = ownTop(lines, start)
+  const broken = top < 0 ? null : BROKEN_RE.exec(lines[top + 1].trimEnd())
+  if (!broken) return null
+  const at = broken[1].length, next = lines[top + 2].trimEnd(), first = broken[1].trim(), rest = next.slice(0, at).trim()
+  const kind = `${first} ${rest}`.trim(), whose = `${broken[2]} ${next.slice(at)}`
+  // Two blanks or more before the `·` are a column's, with the rest of the kind under it.
+  if (broken[1].endsWith('  ') !== (rest !== '') || !next.slice(0, at).endsWith(' ') || !LEAD_HEADINGS.has(kind)
+    || !/^· from the \S+ agent$/.test(whose) || /^ {2,}[^ ]/.test(lines[top + 3])) return null
+  return drawn.split('\n').with(top + 1, ` ${kind} ${whose}`).with(top + 2, '').join('\n')
+}
+
+/** A heading with the count of the requests that wait at its end: `Bash command`, blanks, `1 of 2` (2.1.358,
+ *  __fixtures__/permission-count-*). */
+const COUNTED_RE = /^( \S.*?) {2,}([1-9]\d?) of ([1-9]\d?)$/
+
+/**
+ * The count Claude Code writes at the end of the heading over the row at [start], a cell short of its frame, while more than
+ * one request waits, and [drawn] without it; null where it draws none. It comes to a dialog already open, so it is no word
+ * of what is asked (#6172).
+ */
+function requestCount(drawn: string, start: number): { capture: string; nth: number; waiting: number } | null {
+  const lines = plainRows(drawn), top = ownTop(lines, start)
+  const heading = top < 0 ? '' : lines[top + 1].trimEnd()
+  const count = COUNTED_RE.exec(heading)
+  if (!count || cells(heading) !== cells(lines[top].trimEnd()) - 1) return null
+  const nth = Number(count[2]), waiting = Number(count[3]), rows = drawn.split('\n')
+  return waiting < 2 || nth > waiting ? null
+    : { capture: rows.with(top + 1, stripAnsi(rows[top + 1]).slice(0, count[1].length)).join('\n'), nth, waiting }
+}
+
+/** The words of [view] a mask may hide one of. */
+const shownWords = (view: QuestionView): string => JSON.stringify([view.question, view.command, view.rows.map((row) => row.label)])
+
+export function questionPane(drawn: string): PaneView {
   // Claude Code's walked screens first, by their own rows: the shared parser reads numbered rows only, and read auto
   // mode's setup review, cut at its top, as a question with no rows (2.1.351, #5640).
-  const walked = walkedChoice(capture)
-  const found = walked ?? goalProposal(capture, locateQuestionPane(capture))
+  const walked = walkedChoice(drawn)
+  const first = walked ?? locateQuestionPane(drawn, 'claude')
+  const count = first?.start === undefined ? null : requestCount(drawn, first.start)
+  const capture = count?.capture ?? (first?.start === undefined ? null : oneRowHeading(drawn, first.start)) ?? drawn
+  const found = walked ?? goalProposal(capture, capture === drawn ? first : locateQuestionPane(capture, 'claude'))
   if (!found) return null
   // Claude Code draws a live dialog in its prompt box's place, nothing ruled under it. A footer over a box is an answered
   // dialog's, left in the scrollback; one inside the box, between its `❯` row and its bottom rule, is a draft quoting a
@@ -27,7 +101,49 @@ export function questionPane(capture: string): PaneView {
   // A walked screen's title and rows are fixed, none of the pane's words, so there is nothing to mask. Masked, a pane
   // whose widest line was a row, its title and rule pushed out by computer use's apps, cut that row as a broken key
   // (`Deny, and tell Claude what to do…`, 2.1.351, #5640).
-  return walked ? view : maskPaneView(view, capture, questionTab(capture, found.at))
+  if (walked) return view
+  // As drawn: a key is broken at the pane's edge, which a heading put on one row may reach past.
+  const read = maskPaneView(view, drawn, questionTab(capture, found.at), found.spaced)
+  if (read?.kind === 'review') return unansweredTab(capture, found.at) ? { ...read, unanswered: true } : read
+  if (read?.kind !== 'question') return read
+  // Two that read alike, one after the other, differ in the count's first number alone, so from the second on the mark
+  // holds it; the first is drawn with no count until another waits.
+  const masked = !count ? read
+    : { ...read, waiting: count.waiting, ...(count.nth > 1 && { mark: requestMark(JSON.stringify([read.mark, count.nth])) }) }
+  // The model's own question has a place, or null, by now.
+  if (masked.place === undefined && (isApprovalDialog(masked) || offersApproval(masked.rows))) {
+    const width = found.start === undefined ? 0 : leadsWidth(capture, found.start)
+    if (!width) return { ...masked, place: null }
+    // Nor one the mask changed: its card doesn't show all of it, so at another width it is told anew.
+    const hidden = view?.kind !== 'question' || shownWords(view) !== shownWords(read)
+    return hidden || found.drawn === undefined || (count && count.nth > 1) ? masked : { ...masked, drawn: { width, rows: found.drawn } }
+  }
+  return masked.multi && onSubmitRow(capture, found.at) ? { ...masked, atSubmit: true } : masked
+}
+
+// A question with boxes to tick, asked alone, draws its Submit as an unnumbered row under its choices, and with the cursor
+// on it the footer asks for Enter (2.1.339 on, __fixtures__/ticks-*): the answer is sent there (#6158).
+const SUBMIT_ROW_RE = /^\s*❯\s+Submit\s*$/ // the cursor as 2.1.339 on draws it, dark and light
+const CONFIRM_FOOTER_RE = /\benter to confirm\b/i // `Enter to confirm` on 2.1.339
+
+/** Whether the tab bar over the review at [at] draws a question unanswered: no ` ✔` on its tab from 2.1.339 (askBar), a `☐`
+ *  until 2.1.337 (__fixtures__/gap-*). A header's own `☐` only keeps the form from going in. */
+function unansweredTab(capture: string, at: number): boolean {
+  const bar = askBar(capture.split('\n'), at)
+  if (bar) return bar.answered.includes(false)
+  const lines = stripAnsi(capture).split('\n')
+  for (let i = Math.min(at, lines.length - 1); i >= 0 && !ruled(lines[i]); i--) {
+    if (/^\s*←.*→\s*$/.test(lines[i])) return lines[i].includes('☐')
+  }
+  return false
+}
+
+/** Whether the cursor stands on that Submit row: the row right over the dialog's footer at [at]. */
+function onSubmitRow(capture: string, at: number): boolean {
+  const lines = stripAnsi(capture).split('\n')
+  if (!CONFIRM_FOOTER_RE.test(lines[at] ?? '')) return false
+  const above = lines.slice(0, at).findLast((line) => line.trim())
+  return above !== undefined && SUBMIT_ROW_RE.test(above)
 }
 
 /** A Claude Code question whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640). */
@@ -119,9 +235,6 @@ const SHOWN_CHOICES: readonly ShownChoice[] = [
     footer: /^\s*enter to confirm · esc to cancel\s*$/, rows: ['Turn on', 'Turn off computer use in all projects', 'Not now'] },
 ]
 
-/** The mark Claude Code draws over a dialog's footer when a short pane hides part of it: `↑ 2 more lines`. */
-const SCROLLED = /^\s*[↑↓] \d+ more lines?\s*$/
-
 /**
  * Claude Code's questions whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640): the teammate
  * setup, auto mode's setup review in its two steps, its offer to become the default, computer use's approval, the
@@ -196,7 +309,7 @@ function walkedRows(lines: string[], choice: WalkedChoice): FoundDialog | null {
   const footer = lines.findLastIndex(line => line.trim())
   if (footer < from || !choice.footer.test(lines[footer])) return null
   let last = footer - 1
-  while (last >= from && (!lines[last].trim() || SCROLLED.test(lines[last]))) last--
+  while (last >= from && (!lines[last].trim() || SCROLLED_RE.test(lines[last]))) last--
   const first = last - choice.rows.length + 1
   if (first < from || lines[first - 1]?.trim()) return null
   const drawn = choice.rows.map((row, index) => row.drawn.exec(lines[first + index]))
@@ -247,17 +360,28 @@ const TAB_BAR = /^←\s.*\s→$/
 /** How far above the line its dialog is anchored on a tab bar can be: the dialog's rows (40 lines) and its question
  *  (12), as kit/questionPane.ts reads them. */
 const TAB_BAR_REACH = 52
+/** The key to the other questions in the footer of a dialog with that bar (to 2.1.337). A dialog's only question names just
+ *  the keys up and down its rows. 2.1.339 draws the `Ask` line over a footer that still writes `Esc`: of its keys a narrow
+ *  pane drops those of the rows first, then the switch, so the first without the second is one question. The later ones write
+ *  `esc`, and are told by their line alone. */
+const TABS_KEY = /Tab\/Arrow keys/, ROW_KEYS = /↑\/↓ to navigate/, SWITCH_KEYS = /←\/→/, OLDER = /Esc to cancel/
 
 /**
- * The place, from 1, of the question on screen among its dialog's questions: null when its tab bar holds fewer than
- * two, or paints none as the current one. Claude Code paints the current tab on a background, as it paints a lone
- * question's (`ESC[48;5;153m ☐ Drink ESC[49m`, lib/__fixtures__/question-single.txt); the glyphs cannot tell it, since a
- * person may go back to an answered tab. A capture's SGR is a diff (lib/sgrCarry.ts), so the rows above the bar are
- * read for the state it starts in.
+ * The place, from 1, of the question on screen among its dialog's questions, 0 for its only one, null when the screen
+ * doesn't say. The line over it says it since 2.1.339 (kit/questionPane.ts `askBar`). An older dialog's tab bar may be cut by
+ * the pane, but its footer, always on screen, names no key to another question where there is none. It paints the current
+ * tab on a background, as it paints a lone question's (`ESC[48;5;153m ☐ Drink ESC[49m`,
+ * lib/__fixtures__/question-single.txt); the glyphs cannot tell it, since a person may go back to an answered tab. A
+ * capture's SGR is a diff (lib/sgrCarry.ts), so the rows above the bar are read for the state it starts in.
  */
 function questionTab(capture: string, at: number): number | null {
   const rows = capture.split('\n')
+  const ask = askBar(rows, at)
+  if (ask) return ask.open === 'submit' ? null : ask.open
   const plain = (row: string) => stripAnsi(row).replace(/\u00a0/g, ' ')
+  const footer = plain(rows.slice(at).join(' ')).replace(/\s+/g, ' ')
+  // Only this footer stands under such a bar: over any other, one is a message's words or an earlier dialog's.
+  if (!TABS_KEY.test(footer)) return OLDER.test(footer) && ROW_KEYS.test(footer) && !SWITCH_KEYS.test(footer) ? 0 : null
   let bar = -1
   for (let i = at; i >= 0 && at - i <= TAB_BAR_REACH; i--) {
     if (TAB_BAR.test(plain(rows[i]).trim())) { bar = i; break }
@@ -286,12 +410,93 @@ export const screen: EngineScreen = {
     // A dialog that waits on the person is never a question to offer a dial, a window or the phone, however its rows are
     // drawn: the account dialog's rows name the person's accounts (#5479), and numbered over a select footer, the shared
     // parser read the fullscreen offer's last bullet as a question (2.1.351, #5622).
-    return assembleScreen('claude', capture, inspectRuntimePane(capture), personDialogOf(modal) ? null : questionPane(capture),
+    const reading = assembleScreen('claude', capture, inspectRuntimePane(capture), personDialogOf(modal) ? null : questionPane(capture),
       modal, composerState(capture), activity(capture), false, policy.typesWhileBusy)
+    // Busy, a turn or a sub-agent is at work, and what runs beside it is not all that goes on (#6127).
+    const background = reading.busy ? 0 : backgroundCommands(capture)
+    return { ...reading, ...(background > 0 && { background }) }
   },
 }
 
+/**
+ * Claude Code's view scrolled up over its permission or question (2.1.358, #6144), the dialog below the edge: its last row
+ * says it waits, in its own colours on its own background, drawn over that row's middle. `(click) ↓` once it has seen the
+ * mouse, else the key that scrolls (`fn+↓` on a Mac). By a background in effect at the words and the last row only: the
+ * agent's words carry no escape and draw on none. Over one of the person's own message rows the notice takes that row's
+ * background, set before its words, with no escape of its own (Builder04). Any colour of 256 or of true colour: a light
+ * theme and Windows draw others. The row's codes are walked as a terminal does, a colour's numbers skipped: a black
+ * foreground (`38;5;0`, `38;2;0;0;0`) is no reset, and a reset with more after it (`0;1`) is one (Builder07).
+ */
+const SCROLLED_AWAY = / Waiting for your answer (?:\(click\) ↓|· \S{1,12} to scroll) /
+function scrolledAway(capture: string): boolean {
+  const row = capture.replace(/\n+$/, '').split('\n').at(-1) ?? ''
+  const words = SCROLLED_AWAY.exec(row)
+  return words !== null && backgroundAt(row.slice(0, words.index))
+}
+
+/** Whether the SGR codes of [drawn] leave a background set at its end. */
+const backgroundAt = (drawn: string): boolean => colourAt(drawn, BACKGROUND)
+
+/** Whether the SGR codes of [drawn] leave a colour of [ground] set at its end. */
+function colourAt(drawn: string, ground: Ground): boolean {
+  let set = false
+  for (const [, codes] of drawn.matchAll(/\u001b\[([0-9;]*)m/g)) {
+    const params = codes!.split(';')
+    for (let index = 0; index < params.length; index += 1) {
+      const code = params[index]!
+      if (code === '38' || code === '48' || code === '58') {
+        if (code === ground.own) set = true
+        const kind = params[index + 1]
+        index += kind === '5' ? 2 : kind === '2' ? 4 : 1
+      } else if (code === '' || code === '0' || code === ground.off) set = false
+      else if (ground.plain.test(code)) set = true
+    }
+  }
+  return set
+}
+interface Ground { own: string; off: string; plain: RegExp }
+const BACKGROUND: Ground = { own: '48', off: '49', plain: /^(?:4[0-7]|10[0-7])$/ }
+const FOREGROUND: Ground = { own: '38', off: '39', plain: /^(?:3[0-7]|9[0-7])$/ }
+
+/**
+ * Claude Code's permission or question over a draft in its box (2.1.358, #6173): no row of the dialog is marked, keys go
+ * into the box, and in its footer's place it says so, then a blank row and the box (two rows at 40 columns), capped or
+ * not. By its words alone on those rows, each word in a colour of Claude Code's own, over a box with words in it: the
+ * transcript also keeps a blank row over the box, and the agent's words there draw in none (it drops their escapes); the
+ * person's are in the box. A pane drawn with no colours (NO_COLOR) reads as before. The agent's code span is drawn in a
+ * colour, and can say it while words stand in the box: then the dialog is told to answer on the computer, which no answer
+ * from afar goes into, rings only on a wait its hook said (lib/questionController.ts), and holds the next message as that
+ * draft holds it; Harness's own words there take their Enter (core/input.ts).
+ */
+const OVER_DRAFT = 'Send or clear your message to answer · ctrl+s to stash'
+function overDraft(capture: string): boolean {
+  const raw = capture.split('\n'), box = claudeBox(raw)
+  if (!box?.typed) return false
+  const line = (index: number) => stripAnsi(raw[index]!).replace(/\u00a0/g, ' ')
+  const blank = box.top - 1
+  if (blank < 1 || line(blank).trim()) return false
+  const footer: number[] = []
+  for (let index = blank - 1; index >= 0 && footer.length < 3; index -= 1) {
+    if (!/^ {2}\S/.test(line(index))) return false
+    footer.unshift(index)
+    if (footer.map((row) => line(row).trim()).join(' ') === OVER_DRAFT) return footer.every((row) => inColour(raw[row]!))
+  }
+  return false
+}
+
+/** Whether every letter of [row] is drawn in a foreground colour. */
+function inColour(row: string): boolean {
+  let at = 0
+  for (const match of row.matchAll(/\u001b\[[0-9;]*m/g)) {
+    if (/\S/.test(row.slice(at, match.index)) && !colourAt(row.slice(0, at), FOREGROUND)) return false
+    at = match.index + match[0].length
+  }
+  return !/\S/.test(row.slice(at)) || colourAt(row, FOREGROUND)
+}
+
 function takeover(capture: string): PaneTakeover | null {
+  if (scrolledAway(capture)) return 'scrolled'
+  if (overDraft(capture)) return 'draft'
   const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
   const bottom = lines.filter(line => line.trim()).slice(-3)
   // Below the prompt box's bottom rule, as kit/pane.ts reads Claude Code's other dialogs: with the box not found, under a
@@ -384,12 +589,13 @@ const HELD_MESSAGE_LINES = [
   row('Deny — drop it and tell the sender it was declined'),
   /^\s*ctrl\+x a to always deliver\b/,
 ]
-/** An MCP server's form, or a URL it wants opened, by the server's name in either quotes and the footers of each. A bare
- *  `esc to cancel` never counts: the fake engine's numbered `!elicit` is a question (e2e/hookStatus.e2e.ts). */
+/** An MCP server's form, a URL it wants opened and its wait for the server after that, by the server's name in either
+ *  quotes, the buttons wherever the caret is, and the footers of each. A bare `esc to cancel` never counts: the fake
+ *  engine's numbered `!elicit` is a question (e2e/hookStatus.e2e.ts). */
 const MCP_INPUT_LINES = [
-  /^\s*MCP server [“"].*[”"] (?:requests your input|wants to open a URL)/,
-  row('Accept {2,}Decline'),
-  /^\s*↑\/↓ to navigate · backspace to unset\b/,
+  /^\s*MCP server [“"].*[”"] (?:requests your input|wants to open a URL|— waiting for\b)/,
+  row('(?:Accept {2,}(?:❯ )?Decline|Reopen URL {2,}Skip confirmation)'),
+  /^\s*↑\/↓ to navigate · (?:backspace to unset\b|esc to cancel\s*$)/,
   /^\s*←\/→ to switch · esc to cancel\b/,
 ]
 /** Auto mode unable to reach its safety check. */

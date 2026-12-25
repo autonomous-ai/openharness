@@ -3,6 +3,7 @@ import type { Env } from '../../config/env.js'
 import type { LiveEvent } from '../kit/events.js'
 import type { LiveTurn } from './live.js'
 import type { HookRunner } from '../kit/notifyHooks.js'
+import type { RunningList } from '../kit/runningSubagents.js'
 
 /** Only the session facts a hook needs; transport authentication and process binding stay in core. */
 export interface HookSession {
@@ -16,6 +17,8 @@ export interface HookStop {
   /** A StopFailure's kind, as its engine's hook names it: Claude Code's `error`. */
   reason?: string
   firedAt?: number
+  /** The subagents and workflows that run as it stops; absent from a version that does not say. */
+  running?: RunningList
 }
 
 /** Core supplies immutable observations and owns the event funnel. The kit's Stop rule decides what a Stop means. */
@@ -40,7 +43,8 @@ export interface HookTurnContext {
   announceTurnAborted(sessionId: string, message: string): void
   /** Subagents of the session run: a Stop leaves its turn open. */
   subagentsRun(sessionId: string): boolean
-  /** The held end was read before an earlier hook of its turn: what the lead wrote since lands after this Stop. */
+  /** The held end was read before an earlier hook of its turn: what the lead wrote since lands after this Stop. Or a
+   *  subagent ended that the lead is yet to be told of: the prompt that wakes it does. */
   heldBeforeHook: boolean
 }
 
@@ -195,6 +199,10 @@ export interface HookChildRule {
   reason: string
 }
 
+/** Where an engine's subagents write, under the folder named for their session's transcript: `<folder>/<prefix><id>.jsonl`,
+ *  and a workflow's agents in `<folder>/<runs>/<run>/`. */
+export interface SubagentFiles { folder: string; runs: string; prefix: string }
+
 /** An engine's hooks, declared. Core evaluates every part of it in line: hooks bind sessions and close turns. */
 export interface HookContract {
   settings: HookSettings
@@ -204,6 +212,8 @@ export interface HookContract {
   sessionFile?: { suffix: string }
   /** The engine's Stop and StopFailure hooks close its turns (kit/stopHook.ts). */
   stopClosesTurns?: boolean
+  /** Its subagent hooks name subagents with transcripts of their own (kit/runningSubagents.ts). */
+  subagentFiles?: SubagentFiles
   /**
    * The hook, and its `source`, the engine sends for a conversation that starts with no history. A rebind on it replays
    * the new transcript's first turn live (lib/firstTurnReplay.ts); any other rebind (a resume, a fork) carries history.
@@ -218,4 +228,6 @@ export interface EngineHooks {
   transcriptFor?(body: HookSession, agent: HookSession | undefined): string | undefined
   admit?(body: HookSession): HookAdmission
   onStop?(context: HookTurnContext, body: HookStop): void | Promise<void>
+  /** When any of these subagents of the session last wrote to its transcript. */
+  subagentsWroteAt?(transcriptPath: string, ids: string[]): Promise<number | undefined>
 }

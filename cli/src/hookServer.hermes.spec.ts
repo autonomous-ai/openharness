@@ -101,7 +101,8 @@ async function fixture(options: { waitOnResolution?: number; sharedGateway?: boo
       if (++resolutions === options.waitOnResolution) { onWait?.(); await new Promise<void>(resolve => { resume = resolve }) }
       return registry.byAgent(agent.agentId) ?? null
     } } : {}),
-  })
+    // Who is calling answers at once: the real lookup is lsof, which on a busy Mac passes its limit (#6138).
+  }, { peerAccount: async () => true })
   server = started.server
   let firedAt = Date.now()
   const hook = async (sessionId: string, status = 200, fired = ++firedAt) => {

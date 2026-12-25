@@ -172,7 +172,7 @@ Keep its New Tab tooltip and shortcut hint.
 
 Use hn's activity states in two existing places: after the tab name
 (`web ⠹`), and after the title in a pane header (`[engine] Session name ⠹`).
-Idle has no visible mark. Viewer headers show their owner's state. Shells, unknown agents, and
+Idle has no visible mark, and neither has Background. Viewer headers show their owner's state. Shells, unknown agents, and
 utility tabs have no harness activity mark. Keep the existing engine icon.
 The mark replaces the native tab's old orange attention indicator; it adds no
 new bar, counter, badge, or permanent legend. Hover and accessibility descriptions
@@ -193,7 +193,7 @@ rebuilds). A sender the rate limit stopped shows `→ rate limited` in warning i
 | `✓` | Finished and unread | Green |
 | `⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏` | Working, one frame per 100 ms | Cyan |
 | `◌` | Starting | Yellow |
-| None | Idle | — |
+| None | Idle, Background | — |
 | `\|\|` | Paused | Muted foreground |
 | `⊘` | Offline | Muted foreground |
 

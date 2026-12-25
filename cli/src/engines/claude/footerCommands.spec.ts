@@ -1,0 +1,166 @@
+/**
+ * How many commands Claude Code's own footer says still run once its turn is over (#6127), read where the process table
+ * can't tell: on Windows. On real screens of 2.1.357 (`__fixtures__/background-*`); a screen made from one says so.
+ */
+import { readFileSync } from 'node:fs'
+import { stripVTControlCharacters } from 'node:util'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { screenLines } from '../kit/composer.js'
+import { backgroundCommands } from './activity.js'
+import { screen } from './screen.js'
+
+vi.mock('../kit/composer.js', async (original) => {
+  const kit = await original<typeof import('../kit/composer.js')>()
+  return { ...kit, screenLines: vi.fn(kit.screenLines) }
+})
+
+const fixture = (name: string) => readFileSync(new URL(`./__fixtures__/background-${name}.txt`, import.meta.url), 'utf8')
+const SHELL = fixture('shell-2.1.357-130x40'), NONE = fixture('none-2.1.357-130x40')
+const plain = (row: string) => stripVTControlCharacters(row).trimEnd()
+/** [capture] with [change] made to its rows; `at` is the last row that matches. */
+const redrawn = (capture: string, change: (rows: string[], at: (row: RegExp) => number) => void): string => {
+  const rows = capture.split('\n')
+  change(rows, (row) => {
+    const found = rows.findLastIndex((line) => row.test(plain(line)))
+    expect(found, String(row)).toBeGreaterThanOrEqual(0)
+    return found
+  })
+  return rows.join('\n')
+}
+const FOOTER = /^ {2}[⏵⏸]/, BOX = /^❯$/
+const withFooter = (row: string, capture = SHELL) => redrawn(capture, (rows, at) => { rows[at(FOOTER)] = row })
+/** [rows] at the end of the answer, over the box. */
+const saying = (capture: string, ...rows: string[]) => redrawn(capture, (lines, at) => { lines.splice(at(/^● Done\.$/) + 1, 0, ...rows) })
+
+describe('the commands Claude Code\'s footer says still run', () => {
+  it.each([
+    ['shell-2.1.357-130x40', 1], ['shell-2.1.357-42x24', 1],
+    // Its sub-agent ended its own turn to wait for a shell; the list under the footer says so too, and is not counted.
+    ['subagent-waiting-2.1.357-130x40', 1],
+    ['shell-monitor-2.1.357-130x40', 2], ['shell-monitor-2.1.357-42x24', 2],
+  ])('%s: %i', (name, count) => {
+    expect(screen.inspect(fixture(name))).toMatchObject({ background: count, busy: false })
+  })
+
+  // A shell beside a sub-agent at work is `2 background tasks`, cut to `2 backgroun` at 34 columns.
+  it.each([
+    'none-2.1.357-130x40', 'subagent-2.1.357-130x40', 'shell-subagent-2.1.357-130x40', 'shell-subagent-2.1.357-34x24',
+  ])('%s: says none', (name) => {
+    expect('background' in screen.inspect(fixture(name))).toBe(false)
+  })
+
+  it.each([
+    ['  ⏵⏵ auto mode on · 2 shells · ← for agents · ↓ to manage', 2],
+    ['  ⏵⏵ auto mode on · 1 monitor · ↓ to manage', 1],
+    ['  ⏵⏵ auto mode on · 2 shells, 3 monitors · ↓ to manage', 5],
+    ['  ⏵⏵ auto mode on · 100 shells · ↓ to manage', 100],
+    ['  ⏵⏵ auto mode on · 100 shells, 1 monitor', 101],
+    ['  ⏸ manual mode on · 1 shell', 1],
+    ['  ? for shortcuts · 1 shell', 1],
+  ])('%s', (row, count) => {
+    expect(screen.inspect(withFooter(row)).background).toBe(count)
+  })
+
+  it.each([
+    ['a word it doesn\'t know', '  ⏵⏵ auto mode on · 1 worker · ← for agents'],
+    ['a count cut at the pane\'s edge', '  ⏵⏵ bypass permissions on · 1 sh…'],
+    ['its second count cut there', '  ⏵⏵ bypass permissions on · 1 shell, 1 mon…'],
+    ['a shell beside a word it doesn\'t know', '  ⏵⏵ auto mode on · 1 shell, 1 worker · ↓ to manage'],
+    ['a shell and a sub-agent at work', '  ⏵⏵ auto mode on · 2 background tasks · ↓ to manage'],
+    ['words that only hold a count', '  ⏵⏵ auto mode on · 1 shell command · ↓ to manage'],
+    ['a row that is not its footer', '  1 shell · 2 monitors'],
+  ])('says none from %s', (_what, row) => {
+    expect(screen.inspect(withFooter(row)).background).toBeUndefined()
+  })
+
+  // Every look at an idle Claude Code comes here, and most have nothing left running.
+  it('takes no screen apart that names no shell and no monitor', () => {
+    vi.mocked(screenLines).mockClear()
+    expect(backgroundCommands(NONE)).toBe(0)
+    expect(screenLines).not.toHaveBeenCalled()
+    expect(backgroundCommands(SHELL)).toBe(1)
+    expect(screenLines).toHaveBeenCalled()
+  })
+
+  // Made from the capture with no command left.
+  it('counts nothing outside its own footer', () => {
+    const row = '  ⏵⏵ auto mode on · 1 shell · ↓ to manage', rule = '─'.repeat(130)
+    const count = (capture: string) => screen.inspect(capture).background
+    expect(count(saying(NONE, row))).toBeUndefined()
+    // Its whole box quoted, as an answer draws it.
+    expect(count(saying(NONE, ...[rule, '❯ ', rule, row].map((line) => `  ${line}`)))).toBeUndefined()
+    expect(count(redrawn(NONE, (rows, at) => { rows.splice(at(BOX), 1, '❯ why does it say', row) }))).toBeUndefined()
+    // The person's own status line, over Claude Code's row, even one drawn like it.
+    for (const own of ['  main · 1 shell', '  ⏵⏵ mine · 1 shell']) {
+      expect(count(redrawn(NONE, (rows, at) => { rows.splice(at(FOOTER), 0, own) }))).toBeUndefined()
+    }
+    // Its list of what runs, open in the box's place; and the row with no box over it.
+    expect(count(redrawn(SHELL, (rows, at) => { rows.splice(at(BOX), 3, '  w', '  shell', '', '  Status:   running') }))).toBeUndefined()
+    expect(count(redrawn(SHELL, (rows, at) => { rows.splice(at(BOX) - 1, 3) }))).toBeUndefined()
+  })
+
+  it('counts under a status line of the person\'s, and with a draft in the box', () => {
+    expect(screen.inspect(redrawn(SHELL, (rows, at) => { rows.splice(at(FOOTER), 0, '  main · 3 shells') })).background).toBe(1)
+    expect(screen.inspect(redrawn(SHELL, (rows, at) => { rows[at(BOX)] = '❯ half a thought' })).background).toBe(1)
+  })
+
+  // Made from the capture: an answer's row starts with its `●`, or two columns in.
+  it.each([
+    ['says that it waits', redrawn(SHELL, (rows, at) => { rows[at(/^✻ /)] = '● Waiting for 1 background agent to finish' })],
+    ['ends in a list with a spinner\'s words', saying(SHELL, '  * Building the app…')],
+  ])('counts under an answer that %s', (_what, capture) => {
+    expect(screen.inspect(capture)).toMatchObject({ background: 1, busy: false })
+  })
+
+  it.each(['✻ Cooked for 4s', '✻ Sautéed for 1m 9s · done 3:48 AM', '✻ Baked for 1h 0m 2s ·'])('counts once its turn is over: %s', (row) => {
+    expect(screen.inspect(redrawn(SHELL, (rows, at) => { rows[at(/^✻ /)] = row })).background).toBe(1)
+  })
+
+  // Made from the capture, with the spinner of Claude Code 2.1.351 (`teammate-network-host-*`): no capture shows a turn at
+  // work beside a shell of an earlier one. The blank rows between the conversation and the box at the pane's bottom stay.
+  describe('while a turn is at work', () => {
+    const SPINNER = '✻ Pondering… (12s · ↓ 15 tokens)'
+    const working = (capture: string, spinner: string, ...under: string[]) => redrawn(capture, (rows, at) => { rows.splice(at(/^✻ /), 1, spinner, ...under) })
+
+    it('the captures have what each case replaces', () => {
+      expect(screen.inspect(SHELL).busy).toBe(false)
+      expect(screen.inspect(working(SHELL, SPINNER)).background).toBeUndefined()
+    })
+
+    it.each([
+      ['with a draft in the box', redrawn(working(SHELL, SPINNER), (rows, at) => { rows[at(BOX)] = '❯ half a thought' })],
+      ['in a tall window', working(SHELL, SPINNER) + '\n'.repeat(60)],
+      ['its sub-agents listed under the footer', redrawn(working(SHELL, SPINNER), (rows, at) => {
+        rows.splice(at(FOOTER) + 1, 0, '', '  ● main', ...Array.from({ length: 14 }, (_, n) => `  ◯ general-purpose  h${n}`))
+      })],
+      ['its spinner pushed off by a long list, a draft in the box', withFooter('  ⏵⏵ auto mode on · 1 shell · esc to interrupt',
+        redrawn(working(SHELL, SPINNER, ...Array.from({ length: 20 }, (_, n) => `  ◻ step ${n}`)), (rows, at) => { rows[at(BOX)] = '❯ half a thought' }))],
+      ['a spinner it doesn\'t know, by its `esc to interrupt`', redrawn(SHELL, (rows, at) => { rows.splice(at(BOX) - 1, 0, '  Compacting · esc to interrupt') })],
+      ['a sub-agent still at work', working(SHELL, '✻ Waiting for 1 background agent to finish')],
+      ['a name with a path in it', working(SHELL, '✻ Fixing lib/foo.ts… (12s · ↓ 15 tokens)')],
+      ['its spinner wrapped in a narrow pane', working(SHELL, '✻ Pondering… (12s · ↓ 15', '  tokens)')],
+      ['a quote in the answer over it', working(SHELL, '  > run it again', '', '✻ Pondering… (12s · esc to interrupt)')],
+      ['a sub-agent at work, the row wrapped', working(SHELL, '✻ Waiting for 1 background agent', '  to finish')],
+      ['sub-agents at work, the row going on', working(SHELL, '✻ Waiting for 2 background agents to finish · 12s')],
+      ['a spinner it doesn\'t know, its hint cut', withFooter('  ⏵⏵ auto mode on · 1 shell · esc to inter…')],
+      ['a spinner it doesn\'t know, its hint cut short', withFooter('  ⏵⏵ auto mode on · 1 shell · esc t')],
+      ['a spinner it doesn\'t know, its hint cut to two letters', withFooter('  ⏵⏵ auto mode on · 1 shell · es')],
+      ['a spinner it doesn\'t know, its hint cut to one', withFooter('  ⏵⏵ auto mode on · 1 shell · e…')],
+    ])('says none %s', (_what, capture) => {
+      expect(screen.inspect(capture).background).toBeUndefined()
+    })
+  })
+
+  describe('on Windows, where its box is drawn with `>`', () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    afterEach(() => { Object.defineProperty(process, 'platform', platform) })
+
+    it('reads the same footer', () => {
+      Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+      const windows = (capture: string) => redrawn(capture, (rows, at) => { const box = at(BOX); rows[box] = rows[box].replace('❯', '>') })
+      expect(screen.inspect(windows(SHELL)).background).toBe(1)
+      expect(screen.inspect(windows(fixture('shell-2.1.357-42x24'))).background).toBe(1)
+      expect(screen.inspect(windows(NONE)).background).toBeUndefined()
+    })
+  })
+})

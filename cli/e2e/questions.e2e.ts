@@ -5,7 +5,7 @@
  * is a question too: Yes in the window runs the command, No leaves it unrun. A message a person sends
  * meanwhile is not typed into either: the prompt drops a paste and takes its Enter as the focused row.
  */
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, payloadOf, type Frame } from './harness/client.js'
@@ -44,6 +44,14 @@ async function answer(client: LocalClient, agentId: string, requestId: string, a
   const reply = client.next((frame) => frame.type === 'question_response_result' && frame.payload?.requestId === requestId, 45_000, 'question_response_result')
   client.send('question_response', { requestId, agentId, answers })
   return (await reply).payload as Record<string, any>
+}
+/** Starts the subagent scout, which works on past its lead's answer to the test's end, and asks to run `printf hi` each time
+ *  the test writes `scout.ask` (fakeEngine.mjs `!spawn`). Harness keeps the lead's turn
+ *  open while it does, so the wait is for the answer, not the turn's end. */
+async function spawnScout(client: LocalClient, agentId: string): Promise<void> {
+  const answered = client.next((frame) => isTurn('text_delta', agentId)(frame) && String(frame.payload?.content).includes('started scout'), 45_000, 'the lead\'s answer')
+  client.send('message', { agentId, content: '!spawn scout asks printf hi' })
+  await answered
 }
 
 describe('an agent asks a question', () => {
@@ -109,7 +117,7 @@ describe('an agent asks a question', () => {
       const question = await asked
       const shaped = question.payload?.questions?.[0]
       expect(shaped?.q).toContain('printf hi')
-      expect(payloadOf(question).permission).toEqual({ dialog: expect.stringContaining('printf hi'), resolution: 'desktop' })
+      expect(payloadOf(question).permission).toEqual({ dialog: expect.stringContaining('printf hi'), resolution: 'desktop', command: 'printf hi', whole: true })
       expect(shaped?.options).toHaveLength(3)
       const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
       const result = await answer(client, agent.id, payloadOf(question).requestId, { [shaped.q]: shaped.options[choice] })
@@ -120,7 +128,179 @@ describe('an agent asks a question', () => {
     client.close()
   })
 
-  it.each(engines)('%s: a permission whose command holds a key reaches the window masked, and Yes runs the command as asked', async (engine) => {
+  // The Stop on a permission (#6141): Claude Code's stays open at Ctrl-C, so its Stop reads the screen and presses Esc, as
+  // Codex's does; the dialog closes and the turn ends with nothing run. The question goes from the screens with the
+  // dialog, not before, and the next message is the agent's next turn.
+  it.each(engines)('%s: a Stop while a permission is asked closes it with Esc, ends the turn, closes the question, and the next message goes', async (engine) => {
+    const d = await fresh()
+    const client = await LocalClient.connect(d)
+    const agent = await create(d, client, engine, `permit-stop-${engine}`)
+    const asked = client.next((frame) => frame.type === 'commander_question' && frame.agentId === agent.id, 30_000, 'commander_question')
+    client.send('message', { agentId: agent.id, content: '!permit printf hi' })
+    const requestId = payloadOf(await asked).requestId
+    const closed = client.next((frame) => frame.type === 'commander_question_close' && frame.payload?.requestId === requestId, 30_000, 'commander_question_close')
+    client.send('cancel', { agentId: agent.id })
+    await closed
+    const pane = await d.capture(agent.tmuxPane)
+    expect(pane).toContain('did not run printf hi')
+    expect(pane).not.toContain('Do you want to proceed?')
+    const keys = readFileSync(join(d.root, `question-keys-${engine}`), 'utf8').split('\n').filter(Boolean)
+    expect(keys).toEqual(['Escape'])
+    await turn(client, agent.id, 'after the stopped permission')
+    client.close()
+  })
+
+  // Harness updates itself while an agent waits (#6147): a client told twice under two ids alerted twice.
+  it.each(engines)('%s: a permission still open after a restart is the same request, and the same command asked again while it was down is another', async (engine) => {
+    const d = await fresh()
+    let client = await LocalClient.connect(d)
+    const agent = await create(d, client, engine, `permit-restart-${engine}`)
+    const isAsked = (frame: Frame) => frame.type === 'commander_question' && frame.agentId === agent.id
+    const back = async () => {
+      client = await LocalClient.connect(d)
+      return payloadOf(await client.waitFor(isAsked, 60_000, 'the permission after the restart'))
+    }
+    const ask = async () => {
+      const asked = client.next(isAsked, 30_000, 'commander_question')
+      client.send('message', { agentId: agent.id, content: '!permit printf hi' })
+      return payloadOf(await asked)
+    }
+    const yes = (asked: Record<string, any>) => ({ [asked.questions[0].q]: asked.questions[0].options[0] })
+
+    const first = await ask()
+    client.close()
+    await d.restart()
+    const again = await back()
+    expect(again.requestId).toBe(first.requestId)
+    // The answer to what was told before the restart goes into it.
+    const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
+    expect((await answer(client, agent.id, first.requestId, yes(first))).error).toBeUndefined()
+    await ended
+    expect(client.frames.filter(isAsked).map((frame) => frame.payload?.requestId).filter((id) => id !== first.requestId)).toEqual([])
+
+    const second = await ask()
+    expect(second.requestId).not.toBe(first.requestId)
+    client.close()
+    await d.stop()
+    // Answered in the terminal while nobody watches, and asked again in the same words.
+    const ran = async () => (await d.tmux.run('capture-pane', '-p', '-J', '-S', '-200', '-t', agent.tmuxPane)).split('ran printf hi').length - 1
+    const before = await ran()
+    await d.tmux.run('send-keys', '-t', agent.tmuxPane, 'Enter')
+    await until('the command to run', async () => (await ran()) > before || null, 15_000, 100)
+    await d.tmux.run('send-keys', '-t', agent.tmuxPane, '-l', '!permit printf hi')
+    await d.tmux.run('send-keys', '-t', agent.tmuxPane, 'Enter')
+    await until('the command to be asked again', async () => /esc to cancel/i.test(await d.capture(agent.tmuxPane)) || null, 15_000, 100)
+    await d.start()
+    const third = await back()
+    expect(third.questions[0].q).toBe(second.questions[0].q)
+    expect([first.requestId, second.requestId]).not.toContain(third.requestId)
+    // An answer to the one before types nothing into it, and its own goes in.
+    const done = await ran()
+    expect((await answer(client, agent.id, second.requestId, yes(second))).error).toBe('STALE_QUESTION')
+    expect(await ran()).toBe(done)
+    const over = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
+    expect((await answer(client, agent.id, third.requestId, yes(third))).error).toBeUndefined()
+    await over
+    client.close()
+  })
+
+  // Who asks is read off the dialog (#6153), so a subagent at work puts nothing its lead asks in doubt.
+  it('claude: a permission of the lead\'s is the same request after a restart while a subagent works', async () => {
+    const d = await fresh()
+    let client = await LocalClient.connect(d)
+    const agent = await create(d, client, 'claude', 'permit-restart-lead')
+    const isAsked = (frame: Frame) => frame.type === 'commander_question' && frame.agentId === agent.id
+    await spawnScout(client, agent.id)
+    const asked = client.next(isAsked, 30_000, 'commander_question')
+    client.send('message', { agentId: agent.id, content: '!permit printf hi' })
+    const first = payloadOf(await asked)
+    client.close()
+    await d.restart()
+    client = await LocalClient.connect(d)
+    const again = payloadOf(await client.waitFor(isAsked, 60_000, 'the permission after the restart'))
+    expect(again.requestId).toBe(first.requestId)
+    // The answer to what was told before the restart goes into it, and nothing was told under another id.
+    expect((await answer(client, agent.id, first.requestId, { [first.questions[0].q]: first.questions[0].options[0] })).error).toBeUndefined()
+    await until('the command to run', async () => (await d.capture(agent.tmuxPane)).includes('ran printf hi') || null, 15_000, 100)
+    expect(new Set(client.frames.filter(isAsked).map((frame) => frame.payload?.requestId))).toEqual(new Set([first.requestId]))
+    client.close()
+  })
+
+  // A subagent's dialog stands in its lead's pane and settles in a transcript of its own, so the lead's says the same
+  // however often it asked: with one id for two askings, a Yes to the first would be taken for the second's.
+  it('claude: a subagent\'s permission is told again after a restart, and the same command asked again is another request', async () => {
+    const d = await fresh()
+    let client = await LocalClient.connect(d)
+    const agent = await create(d, client, 'claude', 'permit-restart-subagent')
+    const isAsked = (frame: Frame) => frame.type === 'commander_question' && frame.agentId === agent.id
+    const ask = async () => {
+      const asked = client.next(isAsked, 30_000, 'commander_question')
+      writeFileSync(join(d.root, 'scout.ask'), '')
+      return payloadOf(await asked)
+    }
+    const yes = (asked: Record<string, any>) => ({ [asked.questions[0].q]: asked.questions[0].options[0] })
+    const keys = () => readFileSync(join(d.root, 'question-keys-claude'), 'utf8')
+
+    await spawnScout(client, agent.id)
+    // The lead's next turn stays open throughout.
+    const started = client.next(isTurn('turn_started', agent.id), 45_000, 'turn_started')
+    client.send('message', { agentId: agent.id, content: '!hold' })
+    await started
+    const first = await ask()
+    expect(first.questions[0].q).toContain('printf hi')
+    client.close()
+    await d.restart()
+    client = await LocalClient.connect(d)
+    const second = payloadOf(await client.waitFor(isAsked, 60_000, 'the permission after the restart'))
+    expect((await answer(client, agent.id, second.requestId, yes(second))).error).toBeUndefined()
+    const third = await ask()
+    expect(third.questions).toEqual(first.questions)
+    expect(new Set([first, second, third].map((asked) => asked.requestId)).size).toBe(3)
+    const typed = keys()
+    expect((await answer(client, agent.id, first.requestId, yes(first))).error).toBe('STALE_QUESTION')
+    expect(keys()).toBe(typed)
+    expect((await answer(client, agent.id, third.requestId, yes(third))).error).toBeUndefined()
+    client.close()
+  })
+
+  // A prompt typed in the terminal waits out the lead's turn, and its own starts under the dialog and makes no call (#6172).
+  // With no window open meanwhile no poll tells the dialog first, so that start finds it untold every time.
+  it('claude: a subagent\'s permission drawn as its lead\'s next turn starts is told once, and Yes there runs it', async () => {
+    const d = await fresh()
+    let client = await LocalClient.connect(d)
+    const agent = await create(d, client, 'claude', 'permit-subagent-next-turn')
+    const isAsked = (frame: Frame) => frame.type === 'commander_question' && frame.agentId === agent.id
+    const starts = () => d.log().split(' started · engine=claude').length
+    const projects = d.env.CLAUDE_PROJECTS_DIR!
+    const ran = () => readdirSync(projects, { recursive: true, encoding: 'utf8' }).some((file) =>
+      /subagents[\\/]agent-.*\.jsonl$/.test(file) && readFileSync(join(projects, file), 'utf8').includes('"ran printf hi"'))
+
+    await spawnScout(client, agent.id)
+    const started = client.next(isTurn('turn_started', agent.id), 45_000, 'turn_started')
+    client.send('message', { agentId: agent.id, content: '!until lead' })
+    await started
+    await d.tmux.run('send-keys', '-t', agent.tmuxPane, '-l', 'go on')
+    await d.tmux.run('send-keys', '-t', agent.tmuxPane, 'Enter')
+    client.close()
+    await until('the reads to pause', () => d.log().includes('watcher paused · no device'), 30_000, 50)
+    writeFileSync(join(d.root, 'scout.ask'), '')
+    await until('the subagent to ask', async () => /esc to cancel/i.test(await d.capture(agent.tmuxPane)), 15_000, 50)
+    const before = starts()
+    writeFileSync(join(d.root, 'lead.release'), '')
+    await until('the lead\'s next turn to start', () => starts() > before, 30_000, 50)
+
+    client = await LocalClient.connect(d)
+    const asked = payloadOf(await client.waitFor(isAsked, 30_000, 'the subagent\'s permission'))
+    expect(asked.questions[0].q).toContain('printf hi')
+    expect(ran()).toBe(false)
+    expect((await answer(client, agent.id, asked.requestId, { [asked.questions[0].q]: asked.questions[0].options[0] })).error).toBeUndefined()
+    await until('the command to run', ran, 15_000, 50)
+    expect(client.frames.filter(isAsked)).toHaveLength(1)
+    client.close()
+  })
+
+  // What a mask hides is not seen, so such a command is not whole (#6063): its Yes is the computer's, its No is free.
+  it.each(engines)('%s: a permission whose command holds a key reaches the window masked and not whole: Yes is refused, No goes through, nothing runs', async (engine) => {
     const d = await fresh()
     const client = await LocalClient.connect(d)
     const agent = await create(d, client, engine, `permit-key-${engine}`)
@@ -129,13 +309,22 @@ describe('an agent asks a question', () => {
     client.send('message', { agentId: agent.id, content: `!permit ${command}` })
     const question = await asked
     const shaped = question.payload?.questions?.[0]
-    expect(leaks(JSON.stringify(question.payload?.questions), KEY)).toBe(false)
+    // Masked in what a client shows: the question, its rows and the command. The painted dialog beside them stays as
+    // drawn, as before #6063 (paneQuestionMask.ts: an approval's id rests on it).
+    expect(leaks(JSON.stringify([question.payload?.questions, payloadOf(question).permission?.command]), KEY)).toBe(false)
     expect(shaped?.q).toContain('[secret]')
+    expect(shaped?.q.startsWith('Not the whole command: ')).toBe(true)
+    expect(payloadOf(question).permission).toMatchObject({ whole: false })
+    const yes = await answer(client, agent.id, payloadOf(question).requestId, { [shaped.q]: shaped.options[0] })
+    expect(yes, JSON.stringify(yes)).toMatchObject({ error: 'ANSWER_FAILED', detail: expect.stringContaining('on the computer') })
     const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
-    const result = await answer(client, agent.id, payloadOf(question).requestId, { [shaped.q]: shaped.options[0] })
+    const no = shaped.options.find((label: string) => /^No\b/.test(label))
+    const result = await answer(client, agent.id, payloadOf(question).requestId, { [shaped.q]: no })
     expect(result.error, JSON.stringify(result)).toBeUndefined()
     await ended
-    expect(await d.tmux.run('capture-pane', '-p', '-J', '-t', agent.tmuxPane)).toContain(`ran ${command}`)
+    const pane = await d.tmux.run('capture-pane', '-p', '-J', '-t', agent.tmuxPane)
+    expect(pane).toContain('did not run')
+    expect(pane).not.toContain(`ran ${command}`)
     client.close()
   })
 
@@ -174,9 +363,7 @@ describe('an agent asks a question', () => {
       const refused = client.frames.slice(from).find((frame) => frame.type === 'error' && frame.agentId === agent.id)
       return refused ? String(refused.payload?.message) : null
     }, 20_000, 250)
-    expect(outcome).toBe(engine === 'claude'
-      ? 'Claude Code is asking for permission. Answer it first, in the app or in its terminal, then send the message again.'
-      : 'Codex is asking for approval. Answer it first, in the app or in its terminal, then send the message again.')
+    expect(outcome).toBe(`${engine === 'claude' ? 'Claude Code' : 'Codex'} is asking for permission. Answer it first, in the app or in its terminal, then send the message again.`)
     // Still asking: the answer goes through its own path, and No leaves the command unrun.
     const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
     expect((await answer(client, agent.id, String(question.payload?.requestId), { [shaped.q]: shaped.options[2] })).error).toBeUndefined()

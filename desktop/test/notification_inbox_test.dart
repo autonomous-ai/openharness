@@ -218,7 +218,7 @@ void main() {
         },
       });
       expect(app.agentUnread.kindFor('m', 'a0'), AlertKind.done);
-      expect(notificationInbox(app).single.label, 'Finished');
+      expect(notificationInbox(app).single.label, 'Done');
       app.stateOf('m')!.blockedAgents['a1'] = waitingQuestion('a1');
       app.agentUnread.mark('m', 'a1', AlertKind.needsYou);
       app.markAgentSeen('m', 'a0');
@@ -420,6 +420,71 @@ void main() {
       expect(app.focusedPane?.agentId, 'a9');
       // Looking is not answering.
       expect(app.questionFor('m', 'a9'), isNotNull);
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    });
+
+    // #6147: a dropped line, or the daemon's restart, says it again.
+    testWidgets('clicked through: marked read, a request stays read over a '
+        'dropped line and a restart', (tester) async {
+      final app = createApp(connected: true);
+      app.adoptSessionForTest(terminal('a0', []));
+      final alerted = <String?>{};
+      app.agentUnread.addListener(() {
+        if (app.agentUnread.readTokenFor('m', 'a9') case final token?) {
+          alerted.add(token);
+        }
+      });
+      await mount(tester, app);
+
+      /// The line drops; back, the daemon has read [open] of its questions, and
+      /// the request is on the agent's screen as before.
+      Future<void> lineDrops({required List<String> open}) async {
+        app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+        await tester.pumpAndSettle();
+        app.stateOf('m')!
+          ..nodeOnline = true
+          ..connectionStatus = ConnectionStatus.connected;
+        await app.handleMachineEventForTest('m', {
+          'type': 'commander_questions_open',
+          'payload': {'requestIds': open},
+        });
+        await ask(app, 'a9', words: 'Which port should the server use?');
+        await tester.pumpAndSettle();
+      }
+
+      int waiting() => tester.widget<WorkspaceNotificationsButton>(bell).count;
+
+      await ask(app, 'a9', words: 'Which port should the server use?');
+      await tester.pumpAndSettle();
+      expect(waiting(), 1);
+      await lineDrops(open: ['q']);
+      expect(waiting(), 1);
+      expect(alerted, hasLength(1));
+
+      await tester.tap(bell);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Mark read'));
+      await tester.pumpAndSettle();
+      expect(row('a9'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      for (final open in [
+        ['q'],
+        <String>[],
+      ]) {
+        await lineDrops(open: open);
+        expect(waiting(), 0);
+        expect(alerted, hasLength(1));
+      }
+      expect(app.questionFor('m', 'a9'), isNotNull);
+
+      // Answered, and asked again in the same words: that one is news.
+      await close(app, 'a9');
+      await ask(app, 'a9', words: 'Which port should the server use?');
+      await tester.pumpAndSettle();
+      expect(waiting(), 1);
+      expect(alerted, hasLength(2));
       await tester.pumpWidget(const SizedBox());
       app.dispose();
     });
@@ -722,7 +787,7 @@ void main() {
 
         // Read once, and whole.
         expect(
-          find.bySemanticsLabel('Agent 0, Needs input, $long · Test host'),
+          find.bySemanticsLabel('Agent 0, Needs you, $long · Test host'),
           findsOneWidget,
         );
         expect(
@@ -1089,7 +1154,7 @@ void main() {
     );
     expect(find.byTooltip('Close notifications'), findsOneWidget);
     expect(tester.getSize(inbox).width, 440);
-    expect(find.byTooltip('Needs input'), findsWidgets);
+    expect(find.byTooltip('Needs you'), findsWidgets);
     expect(find.byTooltip('Failed'), findsWidgets);
     expect(
       entryWords(tester, row('a8')),

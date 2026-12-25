@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -129,10 +129,10 @@ describe('what a switch comes to', () => {
     ['the lab refused, with a label a shell would run', stays('LAB_REFUSED', { from: '$(x) "`' }), 'Claude Code can\'t continue this conversation on Work. Go back: harness switch reviewer --account "\\$(x) \\"\\`"', 1],
     ['the lab refused, and it is back where it was', stays('LAB_REFUSED', { back: true }), "Claude Code can't continue this conversation on Work. reviewer is still on Personal, same conversation.", 1],
     ['the lab refused, and nobody can tell where it was', { error: 'LAB_REFUSED', account: 'Work' }, "Claude Code can't continue this conversation on Work. Go back: harness switch reviewer --account <label>", 1],
-    ['still working', stays('BUSY'), 'reviewer did not switch: still working. Try again.', 1],
+    ['still working', stays('BUSY'), 'reviewer did not switch: still working. Try when it\'s done.', 1],
     // Never told to answer it itself: a limit's menu can hold a paid choice (#6023).
     ['it asks the person', stays('ASKS'), 'reviewer did not switch: it waits on a choice in its terminal. Ask the person to answer it.', 1],
-    ['nobody could look in time', { error: 'BUSY' }, 'reviewer did not switch: still working. Try again.', 1],
+    ['nobody could look in time', { error: 'BUSY' }, 'reviewer did not switch: still working. Try when it\'s done.', 1],
     ['its turn did not end in 30 minutes', stays('WAITED'), "reviewer did not switch: its turn didn't end in 30 minutes. Try again.", 1],
     ['no disk space', stays('DISK'), 'reviewer did not switch: not enough disk space to switch.', 1],
     ['another copy there', stays('OTHER_COPY'), 'reviewer did not switch: Work already has another copy of this conversation.', 1],
@@ -140,6 +140,7 @@ describe('what a switch comes to', () => {
     ['its history not linked yet, or nothing read just now', stays('NOT_READY'), 'reviewer did not switch just now. Try again.', 1],
     ['on an account no one lists', { error: 'HOME_UNKNOWN', account: 'Work' }, "reviewer did not switch: Harness can't tell which account it is on. Ask the person to restart it.", 1],
     ['cancelled', stays('CANCELLED'), 'reviewer did not switch: it was cancelled.', 1],
+    ['its login there no longer works', stays('LOGIN_EXPIRED'), 'Work has to be signed in to again on Mac Studio. Ask the person: Settings ▸ Agents ▸ Accounts.', 1],
     ['nobody knows where it is', stays('UNSURE'), "Couldn't switch reviewer to Work. Check the agent.", 1],
     ['its engine ended', stays('STOPPED'), 'reviewer stopped during the switch to Work. Its conversation is kept; the person can resume it.', 1],
     ['it runs no more', { error: 'NOT_FOUND' }, 'reviewer is no longer running: it was closed or stopped. Start a new harness with the whole task.', 5, 'NOT_RUNNING'],
@@ -149,6 +150,16 @@ describe('what a switch comes to', () => {
     expect([text.code, text.out, text.err]).toEqual([exit, '', line])
     expect([json.code, json.err, json.json()]).toEqual([exit, '', { agent: 'reviewer', result, from: answer.from ?? null, account: answer.account ?? null, code, detail: line }])
     expect(REFUSED_CODES.has(code)).toBe(exit === EXIT.refused)
+  })
+
+  // One line for one state (#6005): an agent at work is told what the dial tells it, and the Desktop and the phone
+  // hold their own to the same fixture.
+  it("says an agent at work in the dial's words", async () => {
+    const { cases } = JSON.parse(readFileSync(new URL('../accounts/__fixtures__/lines.json', import.meta.url), 'utf8')) as
+      { cases: { parts: { why?: string }; line: string }[] }
+    const dial = cases.find(({ parts }) => parts.why === 'busy')!.line
+    expect((await run(other, stays('BUSY'))).err)
+      .toBe(`reviewer did not switch: ${dial.replace('The agent is ', '').replace(' · ', '. ')}.`)
   })
 
   it("names the agent's own engine, and the reset by a 24-hour clock where the computer has one", async () => {
@@ -192,8 +203,8 @@ describe('--now: its turn is stopped for the switch', () => {
     const stopped = await run(NOW_ARGV, { state: 'done', ...BOTH, stoppedTurn: true }, { frames })
     expect(stopped.out).toBe(['reviewer Next: rm: stopped its turn, now on Work · same conversation', WAITS].join('\n'))
     const busy = await run(NOW_ARGV, { error: 'BUSY' }, { frames })
-    expect(busy.err).toBe('reviewer Next: rm did not switch: still working. Try again.')
-    expect((await run([...NOW_ARGV, '--json'], { error: 'BUSY' }, { frames })).json()).toMatchObject({ agent: name, detail: `${name} did not switch: still working. Try again.` })
+    expect(busy.err).toBe("reviewer Next: rm did not switch: still working. Try when it's done.")
+    expect((await run([...NOW_ARGV, '--json'], { error: 'BUSY' }, { frames })).json()).toMatchObject({ agent: name, detail: `${name} did not switch: still working. Try when it's done.` })
   })
 
   it('of one at rest by then, it is moved as any switch is', async () => {
@@ -242,6 +253,7 @@ describe('a machine with an older Harness', () => {
     const rows = vi.fn(async () => [])
     const service = startAccounts(fakeCore({ dataDir: dir }), {
       home: join(dir, 'home'), now: () => NOW, env: async () => ({ PATH: '' }), rows, machines: async () => [],
+      codexUpdate: { skipped: async () => {}, resumed: async () => {} },
       door: { restart, look } as unknown as AccountsDeps['door'], local: async () => { throw new Error('no line') },
     } as Partial<AccountsDeps>)
     await vi.waitFor(() => expect(rows).toHaveBeenCalled())

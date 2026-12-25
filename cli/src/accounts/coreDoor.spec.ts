@@ -130,6 +130,18 @@ describe("the sign-ins into an account's folder, ended", () => {
   })
 })
 
+// #6146: one that waits for its engine can't be switched off an account that is removed.
+describe('an agent closed now', () => {
+  it.each([[{ closed: true }, true], [{ closed: true, withoutConversation: true }, true], [{ error: 'AGENT_CHANGED' }, false], [{ error: 'STOP_UNCONFIRMED' }, false]])(
+    'by its row and its conversation: %j is %s', async (reply, closed) => {
+      const { core, request, close } = door(reply)
+      expect(await core.close(ROW)).toBe(closed)
+      expect(request.mock.calls).toEqual([['agent_close', {
+        agentId: ROW.agentId, sessionId: ROW.sessionId, createdAt: new Date(ROW.registeredAt).toISOString(), mode: 'now' }, 60_000]])
+      expect(close).toHaveBeenCalledTimes(1)
+    })
+})
+
 // An account taken off takes its stopped agents to System default (#5895).
 describe("a stopped agent's record, onto System default", () => {
   it('asks for that record alone, and says it was done', async () => {
@@ -223,6 +235,10 @@ describe('a look at an agent', () => {
   it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
     ['idle', { activity: 'idle', backgroundCommands: 2 }, { state: 'idle', dialog: null, commands: 2 }],
     ['idle, its commands not known', { activity: 'idle', backgroundCommands: null }, { state: 'idle', dialog: null, commands: 0 }],
+    // Its screen says how many, and the process table can't: `background` is there beside a count that is null.
+    ['idle, a Codex\'s', { activity: 'idle', backgroundCommands: null, background: { count: 2 } }, { state: 'idle', dialog: null, commands: 2 }],
+    ['idle, none of a Codex\'s', { activity: 'idle', backgroundCommands: null, background: { count: 0 } }, { state: 'idle', dialog: null, commands: 0 }],
+    ['working, its turn held open by its commands', { activity: 'working', background: { count: 2, waits: true } }, { state: 'working', dialog: null, commands: 0 }],
     ['idle, a message on its way to it', { activity: 'idle', backgroundCommands: 0, inputUnderWay: true }, { state: 'idle', dialog: null, commands: 0, coming: true }],
     ['working', { activity: 'working' }, { state: 'working', dialog: null, commands: 0 }],
     ['at a dialog', { activity: 'needs_input', dialog: 'account' }, { state: 'asks', dialog: 'account', commands: 0 }],
@@ -325,6 +341,14 @@ describe('an agent followed until it no longer works', () => {
       lines[0].push('agent_activity')
       expect(await rested).toMatchObject({ state: rest })
     }
+  })
+
+  // The automatic switch, and one that was told Now, look this way: neither asks the person about a count the restart doesn't.
+  it('says the commands that the restart goes by, and those a screen alone counts only where they are asked for', async () => {
+    const { core } = daemon((type) => type === 'agents_watch' ? { ok: true } : { activity: 'idle', backgroundCommands: null, background: { count: 2 } })
+    const without = [await core.settled(ROW, never()), await core.rested(ROW, never()), await core.look(ROW, false)]
+    expect(without).toEqual(Array(3).fill({ state: 'idle', dialog: null, commands: 0 }))
+    expect(await core.settled(ROW, never(), true)).toEqual({ state: 'idle', dialog: null, commands: 2 })
   })
 
   it('does not look for a change of another agent', async () => {

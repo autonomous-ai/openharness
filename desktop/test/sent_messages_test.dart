@@ -1,0 +1,1344 @@
+import 'dart:async';
+
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/state/sent_message_words.dart';
+import 'package:harness/state/sent_messages.dart';
+
+// Kept in step with the phone's (mobile/test/sent_messages_test.dart), which also says what was attached.
+
+const _words =
+    'The agent has a permission open. Answer it, then send this again.';
+final _start = DateTime(2026, 12, 23, 9);
+
+/// The app and what its computers say, on a clock the test moves.
+class _App {
+  _App(this._time);
+
+  final FakeAsync _time;
+  bool answers = true, asking = false;
+  final reads = <String>[], needsBox = <String>[];
+  final _pending = <Completer<ConversationEnd?>>[];
+
+  late final sent = SentMessages(
+    answers: (_) => answers,
+    asking: (machineId, agentId) => asking && '$machineId/$agentId' == 'm/a',
+    readEnd: (machineId, agentId) {
+      reads.add('$machineId/$agentId');
+      final read = Completer<ConversationEnd?>();
+      _pending.add(read);
+      return read.future;
+    },
+    onNeedsBox: (machineId, agentId) => needsBox.add('$machineId/$agentId'),
+    now: () => now,
+  );
+
+  DateTime get now => _start.add(_time.elapsed);
+
+  /// A message that leaves from anywhere but the box: the mic, a first task.
+  String send(String text, {String agent = 'a', bool attached = false}) =>
+      sent.begin('m', agent, text, attached: attached);
+
+  void hear(String id, String state, [String? words]) =>
+      sent.outcome('m', {'messageId': id, 'state': state, 'message': ?words});
+
+  /// Answers the oldest read still out.
+  void read(ConversationEnd? end) {
+    _pending.removeAt(0).complete(end);
+    _time.flushMicrotasks();
+  }
+
+  ({String ask, DateTime at, bool dated}) asked(
+    String text, [
+    Duration ago = Duration.zero,
+  ]) => (ask: text, at: now.subtract(ago), dated: true);
+
+  SentLine? get line => sent.line('m', 'a');
+  void after(int milliseconds) =>
+      _time.elapse(Duration(milliseconds: milliseconds));
+}
+
+/// A message box: what the person types in it, and its send.
+class _Box {
+  _Box(this._app, [this._agent = 'a', String text = ''])
+    : field = TextEditingController(text: text) {
+    follow(_agent);
+  }
+
+  final _App _app;
+  String _agent;
+  final TextEditingController field;
+  late final _box = SentBox(_app.sent, field);
+
+  String get text => field.text;
+  int get caret => field.selection.baseOffset;
+  set caret(int at) => field.selection = TextSelection.collapsed(offset: at);
+
+  void follow(String agent) {
+    _agent = agent;
+    _box.follow('m', agent);
+  }
+
+  void type(String text) {
+    final at = caret < 0 ? this.text.length : caret;
+    field.value = TextEditingValue(
+      text: this.text.replaceRange(at, at, text),
+      selection: TextSelection.collapsed(offset: at + text.length),
+    );
+  }
+
+  void replace(String text) => field.value = TextEditingValue(
+    text: text,
+    selection: TextSelection.collapsed(offset: text.length),
+  );
+
+  /// Enter.
+  String send([String? text]) {
+    if (text != null) replace(text);
+    return _app.sent.begin('m', _agent, this.text.trimRight());
+  }
+
+  void close() {
+    _box.dispose();
+    field.dispose();
+  }
+}
+
+void _run(String name, void Function(_App app) body) =>
+    test(name, () => fakeAsync((time) => body(_App(time))));
+
+void main() {
+  _run('it waits, then it is sent', (app) {
+    final box = _Box(app);
+    final id = box.send('also update the changelog');
+    expect(
+      id,
+      matches(
+        RegExp(
+          r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+        ),
+      ),
+    );
+    expect(box.text, '');
+    app.after(1900);
+    expect(app.line, isNull);
+    app.after(200);
+    expect(app.line, (text: kWaitingToSend, error: false));
+    app.hear(id, 'sent');
+    expect(app.line, isNull);
+    expect(box.text, '');
+    expect(app.sent.needsBox('m', 'a'), isFalse);
+    expect(app._time.pendingTimers, isEmpty);
+
+    // One answered at once never shows it.
+    app.hear(box.send('and the readme'), 'sent');
+    expect(app._time.pendingTimers, isEmpty);
+    expect(app.line, isNull);
+  });
+
+  _run('waiting words replace each other, and more than one is counted', (app) {
+    final first = app.send('one');
+    app.hear(first, 'waiting', 'It waits for the turn to end.');
+    app.after(1900);
+    expect(app.line, isNull);
+    app.after(200);
+    expect(app.line, (text: 'It waits for the turn to end.', error: false));
+    app.hear(first, 'waiting', 'It waits behind a message in the prompt.');
+    expect(app.line?.text, 'It waits behind a message in the prompt.');
+
+    final second = app.send('two');
+    app.after(1000);
+    final third = app.send('three');
+    app.after(900);
+    expect(app.line?.text, 'It waits behind a message in the prompt.');
+    app.after(200);
+    expect(app.line, (text: '2 messages waiting', error: false));
+    app.after(1000);
+    expect(app.line, (text: '3 messages waiting', error: false));
+
+    app.hear(second, 'sent');
+    app.hear(third, 'sent');
+    expect(app.line?.text, 'It waits behind a message in the prompt.');
+  });
+
+  _run(
+    "a slash command never reads Waiting to send, but Harness's words show",
+    (app) {
+      final id = app.send('/clear');
+      app.after(20000);
+      expect(app.line, isNull);
+      app.send('one');
+      app.after(2100);
+      expect(app.line?.text, kWaitingToSend);
+      app.hear(id, 'waiting', 'It waits for the turn to end.');
+      expect(app.line?.text, '2 messages waiting');
+    },
+  );
+
+  for (final (state, words, line, back) in [
+    ('sent', null, null, null),
+    ('refused', _words, _words, 'one'),
+    ('refused', null, kMayNotHaveBeenSent, 'one'),
+    ('in_prompt', _words, _words, null),
+    ('in_prompt', null, kMayNotHaveBeenSent, null),
+    ('cancelled', null, null, null),
+    ('unknown', _words, _words, 'one'),
+    ('unknown', null, kMayNotHaveBeenSent, 'one'),
+  ]) {
+    _run(
+      'an ending ends the waiting: $state, ${words == null ? 'no words' : 'words'}',
+      (app) {
+        final id = app.send('one');
+        app.after(2100);
+        expect(app.line?.text, kWaitingToSend);
+        app.hear(id, state, words);
+        if (state == 'unknown') {
+          // Being looked for: neither waiting nor given back yet.
+          expect(app.line, isNull);
+          expect(app.sent.returned('m', 'a'), isNull);
+          app.read([]);
+        }
+        expect(app.line, line == null ? isNull : (text: line, error: true));
+        expect(app.sent.returned('m', 'a'), back);
+        // Only the first ending counts, and no waiting comes after it.
+        app.hear(id, 'waiting', 'It waits for the turn to end.');
+        app.hear(id, 'refused', 'Another ending.');
+        expect(app.line?.text, line);
+        expect(app.sent.box('m', 'a'), back ?? '');
+        expect(app._time.pendingTimers, isEmpty);
+      },
+    );
+  }
+
+  _run('a state, an id or a computer it does not know changes nothing', (app) {
+    final id = app.send('one');
+    app.hear(id, 'postponed', _words);
+    app.hear('00000000-0000-4000-8000-000000000000', 'refused', _words);
+    app.sent.outcome('m', {'state': 'refused', 'message': _words});
+    app.sent.outcome('n', {'messageId': id, 'state': 'refused'});
+    app.hear(id, 'waiting');
+    app.after(2100);
+    expect(app.line, (text: kWaitingToSend, error: false));
+    expect(app.sent.returned('m', 'a'), isNull);
+  });
+
+  _run('an outcome heard before the send returns leaves its text once', (app) {
+    final box = _Box(app)..type('also update the changelog\n');
+    final id = box.send();
+    app.hear(id, 'refused', _words);
+    expect(box.text, 'also update the changelog');
+    expect(app.sent.returned('m', 'a'), 'also update the changelog');
+    expect(app.line, (text: _words, error: true));
+
+    // Sent while it was under way, with more typed meanwhile: that stays.
+    final again = box.send();
+    box.type(' now');
+    app.hear(again, 'refused', _words);
+    expect(box.text, 'also update the changelog\n\n now');
+    expect(box.caret, box.text.length);
+
+    // And `sent` before it returns leaves nothing.
+    box.replace('yes');
+    app.hear(box.send(), 'sent');
+    expect(box.text, '');
+  });
+
+  _run('text comes back above what is typed, in send order, the caret kept', (
+    app,
+  ) {
+    final box = _Box(app);
+    final [first, second, third] = [
+      for (final text in ['one', 'two', 'three']) box.send(text),
+    ];
+    box.type('next');
+    box.caret = 2;
+    app.hear(third, 'refused', 'The third.');
+    expect(box.text, 'three\n\nnext');
+    expect(box.caret, box.text.length - 2);
+    app.hear(first, 'refused', 'The first.');
+    expect(box.text, 'one\n\nthree\n\nnext');
+    app.hear(second, 'refused', 'The second.');
+    expect(box.text, 'one\n\ntwo\n\nthree\n\nnext');
+    expect(box.caret, box.text.length - 2);
+    expect(app.sent.returned('m', 'a'), 'one\n\ntwo\n\nthree');
+    // The newest one's words.
+    expect(app.line?.text, 'The second.');
+
+    // Typed at the very start stays under what comes back; a selection and an unfinished word move with it.
+    box.replace('');
+    final fourth = box.send('four');
+    box.field.value = const TextEditingValue(
+      text: 'next',
+      selection: TextSelection(baseOffset: 0, extentOffset: 4),
+      composing: TextRange(start: 0, end: 4),
+    );
+    app.hear(fourth, 'refused');
+    expect(box.text, 'four\n\nnext');
+    expect(box.field.selection.textInside(box.text), 'next');
+    expect(box.field.value.composing.textInside(box.text), 'next');
+  });
+
+  _run('what came back and was changed no longer keeps the order', (app) {
+    final box = _Box(app);
+    final first = box.send('one'), second = box.send('two');
+    app.hear(first, 'refused');
+    box.replace('one more');
+    app.hear(second, 'refused');
+    expect(box.text, 'two\n\none more');
+    expect(app.sent.returned('m', 'a'), 'two');
+  });
+
+  _run('sent takes back out only what stands unedited', (app) {
+    final box = _Box(app);
+    final [first, second, third] = [
+      for (final text in ['one', 'two', 'three']) box.send(text),
+    ];
+    box.type('next');
+    app.sent.reconnected('m', app.now);
+    app.read([]);
+    expect(box.text, 'one\n\ntwo\n\nthree\n\nnext');
+    expect(app.line, (text: kMayNotHaveBeenSent, error: true));
+
+    app.hear(second, 'sent');
+    expect(box.text, 'one\n\nthree\n\nnext');
+    expect(box.caret, box.text.length);
+    // Changed by the person: theirs now. The one under it still stands.
+    box.replace('one more\n\nthree\n\nnext');
+    app.hear(first, 'sent');
+    expect(box.text, 'one more\n\nthree\n\nnext');
+    expect(app.line?.text, kMayNotHaveBeenSent);
+    app.hear(third, 'sent');
+    expect(box.text, 'one more\n\nnext');
+    expect(app.line, isNull);
+  });
+
+  _run('an outcome heard after its text came back wins', (app) {
+    final box = _Box(app);
+    String lost(String text) {
+      box.replace('');
+      final id = box.send(text);
+      app.sent.reconnected('m', app.now);
+      app.read([]);
+      expect(box.text, text);
+      return id;
+    }
+
+    // Left in the agent's prompt: here too it would be sent twice.
+    app.hear(lost('one'), 'in_prompt', _words);
+    expect(box.text, '');
+    expect(app.line, (text: _words, error: true));
+    app.hear(lost('two'), 'cancelled');
+    expect(box.text, '');
+    expect(app.line, isNull);
+    app.hear(lost('three'), 'refused', _words);
+    expect(box.text, 'three');
+    expect(app.line, (text: _words, error: true));
+    app.hear(lost('four'), 'unknown', _words);
+    app.read([app.asked('four')]);
+    expect(box.text, '');
+    expect(app.line, isNull);
+  });
+
+  _run(
+    'one line of the conversation answers one message, and only one sent before it',
+    (app) {
+      final box = _Box(app);
+      // One line for two of the same words: the first has it.
+      box.send('yes');
+      app.after(1000);
+      box.send('yes');
+      app.after(1000);
+      app.sent.reconnected('m', app.now);
+      app.read([app.asked('yes')]);
+      expect(box.text, 'yes');
+      box.replace('');
+
+      // The line of one already heard as sent, typed after the second was sent.
+      final sent = box.send('go on');
+      app.after(1000);
+      final second = box.send('go on');
+      app.after(1000);
+      app.hear(sent, 'sent');
+      app.hear(second, 'unknown');
+      app.read([
+        app.asked('yes', const Duration(minutes: 1)),
+        app.asked('go on'),
+      ]);
+      expect(box.text, 'go on');
+      box.replace('');
+
+      // Nor the line of one still waited for.
+      final waiting = box.send('ok');
+      app.hear(box.send('ok'), 'unknown');
+      app.after(1000);
+      app.read([app.asked('yes', const Duration(minutes: 1)), app.asked('ok')]);
+      expect(box.text, 'ok');
+      app.hear(waiting, 'sent');
+      box.replace('');
+
+      // Heard as sent long ago, its line above what was read: the one line is the second's.
+      app.hear(box.send('continue'), 'sent');
+      app.after(600000);
+      app.hear(box.send('continue'), 'unknown');
+      app.after(1000);
+      app.read([
+        app.asked('', const Duration(minutes: 5)),
+        app.asked('continue'),
+      ]);
+      expect(box.text, '');
+
+      // A line from before the send is not its line.
+      app.hear(box.send('stop'), 'unknown');
+      app.read([app.asked('stop', const Duration(seconds: 1))]);
+      expect(box.text, 'stop');
+      box.replace('');
+
+      // White space does not count.
+      app.hear(box.send('fix  it\n\n  please'), 'unknown');
+      app.read([app.asked('fix it\nplease ')]);
+      expect(box.text, '');
+    },
+  );
+
+  _run('a message longer than the computer keeps is found by its start', (app) {
+    final long = 'word ' * 2000;
+    app.hear(app.send('${long}end'), 'unknown');
+    app.read([app.asked(long.substring(0, 8000))]);
+    expect(app.sent.returned('m', 'a'), isNull);
+    app.hear(app.send('${long}end'), 'unknown');
+    app.read([app.asked(long.substring(0, 7000))]);
+    expect(app.sent.returned('m', 'a'), '${long}end');
+  });
+
+  test("the conversation's end is told by this device's clock", () {
+    final heardAt = DateTime(2026, 12, 23, 9, 0, 0, 250);
+    for (final apart in const [Duration(minutes: 10), Duration(minutes: -10)]) {
+      final theirs = heardAt.add(apart);
+      int ago(int seconds) =>
+          theirs.subtract(Duration(seconds: seconds)).millisecondsSinceEpoch;
+      expect(
+        conversationEnd({
+          'now': theirs.millisecondsSinceEpoch,
+          'hasMore': true,
+          'rows': [
+            {'turn': 4, 'at': ago(9), 'ask': 'fix it', 'answer': 'Done.'},
+            {'turn': 5, 'at': null, 'ask': 'when?'},
+            {'turn': 6, 'at': ago(2), 'ask': ''},
+          ],
+          'lastAsk': {'turn': 4, 'at': ago(9), 'ask': 'fix it'},
+        }, heardAt),
+        [
+          (
+            ask: 'fix it',
+            at: heardAt.subtract(const Duration(seconds: 9)),
+            dated: true,
+          ),
+          (
+            ask: '',
+            at: heardAt.subtract(const Duration(seconds: 2)),
+            dated: true,
+          ),
+        ],
+      );
+      // A long turn leaves its ask above the rows.
+      expect(
+        conversationEnd({
+          'now': theirs.millisecondsSinceEpoch,
+          'hasMore': true,
+          'rows': [
+            {'turn': 6, 'at': ago(2), 'ask': ''},
+          ],
+          'lastAsk': {'turn': 4, 'at': ago(9), 'ask': 'fix it'},
+        }, heardAt)!.first,
+        (
+          ask: 'fix it',
+          at: heardAt.subtract(const Duration(seconds: 9)),
+          dated: true,
+        ),
+      );
+    }
+    expect(conversationEnd(null, heardAt), isNull);
+    expect(conversationEnd({'error': 'NOT_INDEXED'}, heardAt), isNull);
+    // Without the computer's clock a line can't be placed.
+    expect(conversationEnd({'rows': <Object>[]}, heardAt), isNull);
+  });
+
+  _run("a conversation read whole has the first one's line in it", (app) {
+    final first = app.send('hello');
+    app.after(1000);
+    final second = app.send('hello');
+    app.after(1000);
+    app.hear(first, 'sent');
+    app.hear(second, 'unknown');
+    app.read(
+      conversationEnd({
+        'now': app.now.millisecondsSinceEpoch,
+        'hasMore': false,
+        'rows': [
+          {'turn': 0, 'at': app.now.millisecondsSinceEpoch, 'ask': 'hello'},
+        ],
+      }, app.now),
+    );
+    expect(app.sent.returned('m', 'a'), 'hello');
+  });
+
+  _run('an outcome heard while the conversation is read wins', (app) {
+    final box = _Box(app);
+    final [sent, refused, waiting, unknown] = [
+      for (final text in ['one', 'two', 'three', 'four']) box.send(text),
+    ];
+    app.sent.reconnected('m', app.now);
+    app.hear(sent, 'sent');
+    app.hear(refused, 'refused', _words);
+    app.hear(waiting, 'waiting', 'It waits for the turn to end.');
+    // Its line may be younger than the read under way: that one does not answer for it.
+    app.hear(unknown, 'unknown');
+    app.read([]);
+    expect(box.text, 'two');
+    expect(app.line, (text: _words, error: true));
+    app.read([app.asked('four')]);
+    expect(app.reads, ['m/a', 'm/a']);
+    expect(box.text, 'two');
+    app.hear(waiting, 'refused', _words);
+    expect(box.text, 'two\n\nthree');
+  });
+
+  _run("a refusal wins over a line that was another app's", (app) {
+    final id = app.send('yes');
+    app.sent.reconnected('m', app.now);
+    app.read([app.asked('yes')]);
+    expect(app.sent.returned('m', 'a'), isNull);
+    app.hear(id, 'refused', _words);
+    expect(app.sent.returned('m', 'a'), 'yes');
+    expect(app.line?.text, _words);
+  });
+
+  _run('one read per agent after a lost connection', (app) {
+    app.sent.reconnected('m', app.now);
+    expect(app.reads, isEmpty);
+    app.send('one');
+    app.send('two');
+    app.send('three', agent: 'b');
+    app.sent.begin('n', 'c', 'four');
+    app.hear(app.send('five', agent: 'd'), 'sent');
+    app.sent.reconnected('m', app.now);
+    expect(app.reads, ['m/a', 'm/b']);
+    app.read([app.asked('one')]);
+    app.read([]);
+    expect(app.sent.returned('m', 'a'), 'two');
+    expect(app.sent.returned('m', 'b'), 'three');
+    app.after(60000);
+    expect(app.reads, hasLength(2));
+  });
+
+  _run('a failed read gives it back', (app) {
+    final box = _Box(app)..send('one');
+    app.sent.reconnected('m', app.now);
+    app.read(null);
+    expect(box.text, 'one');
+    expect(app.line, (text: kMayNotHaveBeenSent, error: true));
+
+    // Nobody answered for it yet: the next connection's read may find it.
+    app.sent.reconnected('m', app.now);
+    app.read([]);
+    expect(box.text, 'one');
+    app.sent.reconnected('m', app.now);
+    app.read([app.asked('one')]);
+    expect(box.text, '');
+    expect(app.line, isNull);
+
+    app.hear(box.send('two'), 'unknown');
+    app._pending.removeAt(0).completeError(StateError('closed'));
+    app._time.flushMicrotasks();
+    expect(box.text, 'two');
+  });
+
+  _run('an id is used again only for unedited text nobody answered', (app) {
+    final box = _Box(app);
+    String lost(String text) {
+      box.replace('');
+      final id = box.send(text);
+      app.sent.reconnected('m', app.now);
+      app.read([]);
+      expect(box.text, text);
+      return id;
+    }
+
+    final id = lost('one');
+    app.after(5000);
+    expect(box.send(), id);
+    expect(box.text, '');
+    // It waits anew, and its first copy's line is its line too.
+    app.after(1900);
+    expect(app.line, isNull);
+    app.sent.reconnected('m', app.now);
+    app.read([app.asked('one', const Duration(seconds: 6))]);
+    expect(box.text, '');
+
+    String sentAgain() {
+      final again = box.send();
+      app.hear(again, 'sent');
+      return again;
+    }
+
+    final edited = lost('two');
+    box.type(' more');
+    expect(sentAgain(), isNot(edited));
+    final joined = lost('three');
+    box.type('\n\nand this');
+    expect(sentAgain(), isNot(joined));
+    final heard = lost('four');
+    app.hear(heard, 'refused', _words);
+    expect(sentAgain(), isNot(heard));
+    final refused = box.send('five');
+    app.hear(refused, 'refused', _words);
+    expect(sentAgain(), isNot(refused));
+  });
+
+  _run("another agent's box and line stay empty", (app) {
+    final box = _Box(app);
+    final other = _Box(app, 'b');
+    app.hear(box.send('one'), 'refused', _words);
+    expect(other.text, '');
+    expect(app.sent.line('m', 'b'), isNull);
+    expect(app.sent.returned('m', 'b'), isNull);
+    expect(app.sent.needsBox('m', 'b'), isFalse);
+    expect(app.sent.line('n', 'a'), isNull);
+
+    // The box turns to another agent and back: what came back is there, with what was typed under it.
+    other.close();
+    box.type('\n\nnext');
+    box.follow('b');
+    expect(box.text, '');
+    box.type('for b');
+    box.follow('a');
+    expect(box.text, 'one\n\nnext');
+    box.follow('b');
+    expect(box.text, '');
+  });
+
+  _run('a box turned away or closed while its send is under way', (app) {
+    final box = _Box(app);
+    // One that came back and is sent again: its copy leaves with it.
+    app.hear(box.send('one'), 'refused', _words);
+    final id = box.send();
+    box.follow('b');
+    expect(app.sent.box('m', 'a'), '');
+    app.hear(id, 'refused', _words);
+    expect(app.sent.box('m', 'a'), 'one');
+    expect(box.text, '');
+
+    // The send failed: the text is not lost with the box.
+    box.follow('a');
+    final failed = box.send();
+    box.close();
+    expect(app.sent.box('m', 'a'), '');
+    app.sent.notSent(failed);
+    expect(app.sent.returned('m', 'a'), 'one');
+  });
+
+  _run('a box that goes lets go what was typed, not what came back', (app) {
+    _Box(app)
+      ..type('half a thought')
+      ..close();
+    expect(app.sent.box('m', 'a'), '');
+
+    // A box is made with its first text; what came back goes before it.
+    expect(_Box(app, 'a', 'a first task').text, 'a first task');
+    expect(app.sent.box('m', 'a'), 'a first task');
+    app.hear(app.send('one', agent: 'b'), 'refused', _words);
+    final box = _Box(app, 'b', 'a first task');
+    expect(box.text, 'one');
+    // Changed, it is still what the person would lose.
+    box.replace('one more');
+    box.close();
+    expect(_Box(app, 'b').text, 'one more');
+  });
+
+  _run('two boxes on one agent hold the same', (app) {
+    final box = _Box(app), twin = _Box(app);
+    box.type('one');
+    expect(twin.text, 'one');
+    app.hear(twin.send(), 'refused', _words);
+    expect(box.text, 'one');
+    expect(twin.text, 'one');
+    twin
+      ..type('\n\nnext')
+      ..close();
+    expect(box.text, 'one\n\nnext');
+  });
+
+  _run('a send that fails leaves the text once', (app) {
+    final box = _Box(app)..type('one');
+    app.sent.notSent(box.send());
+    expect(box.text, 'one');
+    app.after(3000);
+    expect(app.line, isNull);
+
+    // From the mic: who sent it keeps it.
+    app.sent.notSent(app.send('spoken'));
+    expect(box.text, 'one');
+    expect(app._time.pendingTimers, isEmpty);
+
+    // Sent again after no answer, it keeps its id through a send that fails.
+    box.replace('');
+    final id = box.send('two');
+    app.sent.reconnected('m', app.now);
+    app.read([]);
+    app.sent.notSent(box.send());
+    expect(box.text, 'two');
+    expect(box.send(), id);
+    expect(box.text, '');
+  });
+
+  _run('with no box on screen, what came back is sent from where it is', (app) {
+    app.hear(app.send('spoken'), 'refused', _words);
+    expect(app.sent.returned('m', 'a'), 'spoken');
+    // Again, and refused again: it is there once.
+    final again = app.send('spoken');
+    expect(app.sent.returned('m', 'a'), isNull);
+    expect(app.line, isNull);
+    app.hear(again, 'refused', _words);
+    expect(app.sent.box('m', 'a'), 'spoken');
+    app.sent.notSent(app.send('spoken'));
+    expect(app.sent.box('m', 'a'), 'spoken');
+    app.hear(app.send('spoken'), 'sent');
+    expect(app.sent.box('m', 'a'), '');
+    expect(app.sent.needsBox('m', 'a'), isFalse);
+  });
+
+  _run('an error line goes with the next send, its text, or the next turn', (
+    app,
+  ) {
+    final box = _Box(app);
+    // It gave text back: until the box is empty.
+    app.hear(box.send('one'), 'refused', _words);
+    app.sent.turnStarted('m', 'a');
+    box.type(' more');
+    expect(app.line?.text, _words);
+    box.replace('');
+    expect(app.line, isNull);
+
+    // It gave nothing back: until the next turn.
+    app.hear(box.send('two'), 'in_prompt', _words);
+    box.type('next');
+    box.replace('');
+    app.sent.turnStarted('m', 'b');
+    expect(app.line?.text, _words);
+    app.sent.turnStarted('m', 'a');
+    expect(app.line, isNull);
+
+    app.hear(box.send('three'), 'in_prompt', _words);
+    app.send('four');
+    expect(app.line, isNull);
+  });
+
+  _run("Enter in the agent's terminal takes the line of what was left there", (
+    app,
+  ) {
+    final box = _Box(app);
+    final first = box.send('one'), second = box.send('two');
+    app.hear(first, 'in_prompt', _words);
+    app.hear(second, 'in_prompt', _words);
+    app.sent.entered('m', 'b');
+    expect(app.line, (text: _words, error: true));
+    // It answers the open question.
+    app.asking = true;
+    app.sent.entered('m', 'a');
+    expect(app.line, (text: _words, error: true));
+    app.asking = false;
+    app.sent.entered('m', 'a');
+    expect(app.line, isNull);
+    expect(box.text, '');
+
+    // What was refused is in the box, changed by the person or not.
+    app.hear(box.send('three'), 'refused', _words);
+    app.sent.entered('m', 'a');
+    expect(app.line, (text: _words, error: true));
+    box.type(' more');
+    app.sent.entered('m', 'a');
+    expect(app.line, (text: _words, error: true));
+    expect(box.text, 'three more');
+    expect(app.reads, isEmpty);
+  });
+
+  _run("a turn's end looks for what was left in the agent's prompt", (app) {
+    final box = _Box(app);
+    void ends(ConversationEnd? end, {bool replay = false}) {
+      app.after(1000);
+      app.reads.clear();
+      app.sent.turnEnded('m', 'a', replay: replay);
+      expect(app.reads, ['m/a']);
+      app.read(end);
+      expect(app.reads, ['m/a'], reason: 'once');
+    }
+
+    final first = box.send('one'), second = box.send('two');
+    app.hear(first, 'in_prompt', _words);
+    app.hear(second, 'in_prompt', 'The second.');
+    ends(null);
+    // One read again from the agent's history does too.
+    ends(null, replay: true);
+    expect(app.line, (text: 'The second.', error: true));
+    ends([app.asked('one', const Duration(minutes: 1)), app.asked('other')]);
+    expect(app.line, (text: 'The second.', error: true));
+    ends([app.asked('two')]);
+    expect(app.line, (text: _words, error: true));
+    expect(box.text, '');
+    ends([(ask: 'one', at: app.now, dated: false)]);
+    expect(app.line, isNull);
+    expect(box.text, '');
+  });
+
+  _run("a turn's end reads nothing where nothing was left in the prompt", (
+    app,
+  ) {
+    final box = _Box(app);
+    app.sent.turnEnded('m', 'a');
+    box.send('one');
+    app.sent.turnEnded('m', 'a');
+    app.hear(box.send('two'), 'refused', _words);
+    app.sent.turnEnded('m', 'a');
+    box.type(' more');
+    app.sent.turnEnded('m', 'a');
+    expect(app.line, (text: _words, error: true));
+    app.hear(app.send('three', agent: 'b'), 'in_prompt', _words);
+    app.sent.turnEnded('m', 'a');
+    expect(app.reads, isEmpty);
+  });
+
+  _run("the line of the same words sent before is not what was left's", (app) {
+    final box = _Box(app);
+    void ends(ConversationEnd end) {
+      app.after(1000);
+      app.sent.turnEnded('m', 'a');
+      app.read(end);
+    }
+
+    // One with no time of its own.
+    app.hear(box.send('yes'), 'sent');
+    app.after(1000);
+    app.hear(box.send('yes'), 'in_prompt', _words);
+    ends([(ask: 'yes', at: app.now, dated: false)]);
+    expect(app.line, (text: _words, error: true));
+    app.sent.turnStarted('m', 'a');
+
+    // One typed after the second was sent.
+    final first = box.send('go on'), second = box.send('go on');
+    app.hear(first, 'sent');
+    app.hear(second, 'in_prompt', _words);
+    ends([app.asked('go on')]);
+    expect(app.line, (text: _words, error: true));
+    ends([app.asked('go on'), app.asked('go on')]);
+    expect(app.line, isNull);
+  });
+
+  _run('what one computer has open says nothing of another', (app) {
+    final box = _Box(app);
+    app.sent.outcome('m', {
+      'messageId': box.send('one'),
+      'state': 'refused',
+      'message': _words,
+      'question': {'id': 'q'},
+    });
+    app.sent.questionsOpen('n', {});
+    app.sent.questionAsked('n', 'a', 'other');
+    app.sent.questionAsked('m', 'b', 'other');
+    app.sent.questionClosed('n', 'a', 'q');
+    app.sent.questionClosed('m', 'b', 'q');
+    app.sent.turnEnded('m', 'b');
+    expect(app.line?.text, _words);
+
+    // Changed by the person, the text stays too.
+    box.type(' more');
+    app.sent.questionsOpen('m', {});
+    expect(app.line, isNull);
+    expect(box.text, 'one more');
+  });
+
+  _run('a gone agent takes its messages and its text', (app) {
+    final box = _Box(app);
+    app.hear(box.send('one'), 'refused', _words);
+    final id = box.send('two');
+    app.hear(app.send('three', agent: 'b'), 'refused', _words);
+    app.sent.reconnected('m', app.now);
+    app.sent.agentGone('m', 'a');
+    expect(box.text, '');
+    expect(app.line, isNull);
+    expect(app._time.pendingTimers, isEmpty);
+    app.read([]);
+    app.hear(id, 'refused', _words);
+    expect(app.sent.box('m', 'a'), '');
+    expect(app.sent.returned('m', 'b'), 'three');
+  });
+
+  _run('signed out, nothing is left', (app) {
+    final box = _Box(app);
+    app.hear(box.send('one'), 'refused', _words);
+    app.send('two', agent: 'b');
+    var told = 0;
+    app.sent.addListener(() => told++);
+    app.sent.clear();
+    expect(told, 1);
+    expect(box.text, '');
+    expect(app.line, isNull);
+    expect(app.sent.needsBox('m', 'a'), isFalse);
+    expect(app._time.pendingTimers, isEmpty);
+    // The box goes on with the next account's agents.
+    app.hear(box.send('three'), 'refused', _words);
+    expect(box.text, 'three');
+  });
+
+  _run('an answer that comes after the app let it go does nothing', (app) {
+    final box = _Box(app)..send('one');
+    app.sent.reconnected('m', app.now);
+    app.sent.dispose();
+    app.read([]);
+    expect(app._time.pendingTimers, isEmpty);
+    box.close();
+  });
+
+  _run('the 21st lets the oldest go', (app) {
+    final ids = [
+      for (var i = 0; i <= SentMessages.maxPerAgent; i++) app.send('$i'),
+    ];
+    app.after(2100);
+    expect(app.line?.text, '20 messages waiting');
+    app.hear(ids.first, 'refused', _words);
+    expect(app.sent.returned('m', 'a'), isNull);
+    app.hear(ids[1], 'refused', _words);
+    expect(app.sent.returned('m', 'a'), '1');
+
+    // One already sent goes before one that waits.
+    app.hear(ids.last, 'sent');
+    app.send('one more');
+    app.hear(ids[2], 'refused', _words);
+    expect(app.sent.returned('m', 'a'), '1\n\n2');
+  });
+
+  _run('a computer that says no outcomes keeps nothing', (app) {
+    app.answers = false;
+    final box = _Box(app)..type('one');
+    box.send();
+    expect(box.text, '');
+    app.sent.reconnected('m', app.now);
+    app.after(3000);
+    expect(app.reads, isEmpty);
+    expect(app.line, isNull);
+    expect(app._time.pendingTimers, isEmpty);
+
+    // What came back before the computer lost them still leaves the box as it is sent.
+    app.answers = true;
+    app.hear(box.send('two'), 'refused', _words);
+    app.answers = false;
+    box.send();
+    expect(box.text, '');
+  });
+
+  _run(
+    'the box asked for once text is back or an error stands, never for one that waits',
+    (app) {
+      final id = app.send('one');
+      app.hear(id, 'waiting', 'It waits for the turn to end.');
+      app.after(3000);
+      expect(app.sent.needsBox('m', 'a'), isFalse);
+      app.hear(id, 'sent');
+      app.hear(app.send('two'), 'cancelled');
+      expect(app.needsBox, isEmpty);
+
+      app.hear(app.send('three', agent: 'b'), 'refused', _words);
+      expect(app.needsBox, ['m/b']);
+      expect(app.sent.needsBox('m', 'b'), isTrue);
+      app.hear(app.send('four'), 'in_prompt', _words);
+      expect(app.needsBox, ['m/b', 'm/a']);
+      expect(app.sent.needsBox('m', 'a'), isTrue);
+      app.sent.turnStarted('m', 'a');
+      expect(app.sent.needsBox('m', 'a'), isFalse);
+    },
+  );
+
+  _run(
+    'a row dated in whole seconds, or not at all, still answers its message',
+    (app) {
+      int at(Duration elapsed) => _start.add(elapsed).millisecondsSinceEpoch;
+      void reply(
+        List<Map<String, Object?>> rows, {
+        Map<String, Object?>? lastAsk,
+        int? lastAt,
+      }) => app.read(
+        conversationEnd({
+          'now': app.now.millisecondsSinceEpoch,
+          'hasMore': true,
+          'rows': rows,
+          'lastAsk': lastAsk,
+          'lastAt': lastAt,
+        }, app.now),
+      );
+
+      app.after(400);
+      app.hear(app.send('one'), 'unknown');
+      app.after(1600);
+      reply([
+        {'turn': 1, 'at': at(Duration.zero), 'ask': 'one'},
+      ]);
+      expect(app.sent.returned('m', 'a'), isNull);
+
+      // The second before the send is over by then.
+      app.after(400);
+      app.hear(app.send('two'), 'unknown');
+      reply([
+        {'turn': 2, 'at': at(const Duration(seconds: 1)), 'ask': 'two'},
+      ]);
+      expect(app.sent.returned('m', 'a'), 'two');
+
+      // No row has a time: the last ask is as old as the conversation's last word.
+      const last = {'turn': 4, 'at': null, 'ask': 'four'};
+      const above = {'turn': 5, 'at': null, 'ask': 'five'};
+      for (final (ask, rows) in [
+        (
+          last,
+          [
+            {'turn': 3, 'at': null, 'ask': 'three'},
+            last,
+          ],
+        ),
+        // A long turn leaves its ask above the rows.
+        (
+          above,
+          [
+            {'turn': 6, 'at': null, 'ask': ''},
+          ],
+        ),
+      ]) {
+        app.hear(app.send(ask['ask']! as String), 'unknown');
+        app.after(1000);
+        reply(rows, lastAsk: ask, lastAt: app.now.millisecondsSinceEpoch - 100);
+        expect(app.sent.returned('m', 'a'), 'two');
+      }
+      // An ask before the last can't be placed.
+      app.hear(app.send('three'), 'unknown');
+      reply(
+        [
+          {'turn': 3, 'at': null, 'ask': 'three'},
+          last,
+        ],
+        lastAsk: last,
+        lastAt: app.now.millisecondsSinceEpoch,
+      );
+      expect(app.sent.returned('m', 'a'), 'two\n\nthree');
+    },
+  );
+
+  _run('sent again while the next is typed under it, it leaves the box', (app) {
+    final box = _Box(app);
+    app.hear(box.send('one'), 'refused', _words);
+    box.type('\n\nnext');
+    final again = app.send('one');
+    expect(box.text, 'next');
+    expect(app.line, isNull);
+    app.hear(again, 'refused', _words);
+    expect(box.text, 'one\n\nnext');
+    app.hear(app.send('one'), 'sent');
+    expect(box.text, 'next');
+  });
+
+  _run('what is sent leaves the box at once, and is back if it cannot go', (
+    app,
+  ) {
+    final box = _Box(app)..type('one');
+    final id = box.send();
+    expect(box.text, '');
+    box.type('next');
+    app.sent.notSent(id);
+    expect(box.text, 'one\n\nnext');
+    // What became of it is heard first: it is there once, or not at all.
+    box.replace('two');
+    final sent = box.send();
+    app.hear(sent, 'sent');
+    app.sent.notSent(sent);
+    expect(box.text, '');
+    box.replace('three');
+    final refused = box.send();
+    app.hear(refused, 'refused', _words);
+    app.sent.notSent(refused);
+    expect(box.text, 'three');
+  });
+
+  _run('all of a box that is off the screen is sent from where it is', (app) {
+    final box = _Box(app);
+    app.hear(box.send('one'), 'refused', _words);
+    box
+      ..type('\n\nnext')
+      ..close();
+    final id = app.send('one\n\nnext');
+    expect(app.sent.box('m', 'a'), '');
+    expect(app.line, isNull);
+    app.sent.notSent(id);
+    expect(app.sent.box('m', 'a'), 'one\n\nnext');
+    expect(app.line, (text: _words, error: true));
+  });
+
+  _run('an error line stays with the text that is still back', (app) {
+    app.hear(app.send('one'), 'refused', _words);
+    final other = app.send('two');
+    expect(app.sent.returned('m', 'a'), 'one');
+    expect(app.line, (text: _words, error: true));
+    app.hear(other, 'sent');
+    expect(app.line, (text: _words, error: true));
+
+    // Sent again, the line goes with the text, and is back with it if it can't go.
+    final again = app.send('one');
+    expect(app.line, isNull);
+    app.sent.notSent(again);
+    expect(app.sent.returned('m', 'a'), 'one');
+    expect(app.line, (text: _words, error: true));
+  });
+
+  _run('a line whose text was changed goes with the next turn', (app) {
+    final box = _Box(app);
+    app.hear(box.send('one'), 'refused', _words);
+    box.type(' more');
+    expect(app.line, (text: _words, error: true));
+    app.sent.turnStarted('m', 'a');
+    expect(app.line, isNull);
+    expect(box.text, 'one more');
+  });
+
+  _run('words that it waits take what was given back out again', (app) {
+    const waits = 'It waits for the turn to end.';
+    final box = _Box(app);
+    final first = box.send('one'), second = box.send('two');
+    app.sent.reconnected('m', app.now);
+    app.read([]);
+    box.type('\n\nnext');
+    expect(box.text, 'one\n\ntwo\n\nnext');
+    app.after(3000);
+
+    // Harness has it: here too it would be sent twice.
+    app.hear(second, 'waiting', waits);
+    app.after(1);
+    expect(box.text, 'one\n\nnext');
+    app.hear(first, 'waiting', waits);
+    app.after(1);
+    expect(box.text, 'next');
+    expect(app.line, (text: '2 messages waiting', error: false));
+    app.hear(second, 'sent');
+    expect(app.line, (text: waits, error: false));
+    app.hear(first, 'refused', _words);
+    expect(box.text, 'one\n\nnext');
+    expect(app.line, (text: _words, error: true));
+
+    // What the person changed is theirs, and stays.
+    box.replace('');
+    final changed = box.send('three');
+    app.sent.reconnected('m', app.now);
+    app.read([]);
+    box.type(' more');
+    app.hear(changed, 'waiting', waits);
+    app.after(3000);
+    expect(box.text, 'three more');
+    expect(app.line, (text: waits, error: false));
+    app.hear(changed, 'refused', _words);
+    expect(box.text, 'three more');
+    expect(app.line, (text: _words, error: true));
+  });
+
+  _run('sent wins over a refusal, and what has gone is not read for again', (
+    app,
+  ) {
+    final box = _Box(app);
+    final refused = box.send('one');
+    app.hear(refused, 'refused', _words);
+    expect(box.text, 'one');
+    app.hear(refused, 'sent');
+    expect(box.text, '');
+    expect(app.line, isNull);
+
+    final found = box.send('two');
+    app.sent.reconnected('m', app.now);
+    app.read([app.asked('two')]);
+    app.sent.reconnected('m', app.now);
+    app.hear(found, 'unknown', _words);
+    expect(app.reads, hasLength(1));
+    expect(box.text, '');
+    expect(app.line, isNull);
+  });
+
+  _run('changed while it is looked for, and found: its line goes', (app) {
+    final box = _Box(app);
+    final id = box.send('one');
+    app.sent.reconnected('m', app.now);
+    app.read([]);
+    app.hear(id, 'unknown', _words);
+    box.type(' more');
+    expect(app.line, (text: _words, error: true));
+    app.read([app.asked('one')]);
+    expect(app.line, isNull);
+    expect(box.text, 'one more');
+  });
+
+  _run("left in the agent's prompt is said, though its text was deleted", (
+    app,
+  ) {
+    final box = _Box(app);
+    String deleted(String text) {
+      final id = box.send(text);
+      app.sent.reconnected('m', app.now);
+      app.read([]);
+      expect(box.text, text);
+      box.replace('');
+      expect(app.line, isNull);
+      return id;
+    }
+
+    app.hear(deleted('one'), 'in_prompt', _words);
+    expect(app.line, (text: _words, error: true));
+    expect(box.text, '');
+    // A refusal is about text they are done with.
+    app.sent.turnStarted('m', 'a');
+    app.hear(deleted('two'), 'refused', _words);
+    expect(app.line, isNull);
+    expect(box.text, '');
+  });
+
+  _run('the line of one heard as sent is its own, whichever was sent first', (
+    app,
+  ) {
+    final box = _Box(app);
+    final first = box.send('go on'), second = box.send('go on');
+    app.after(1000);
+    app.hear(second, 'sent');
+    app.hear(first, 'unknown');
+    app.read([app.asked('go on')]);
+    expect(box.text, 'go on');
+  });
+
+  _run('the same words before and after a /clear', (app) {
+    final box = _Box(app);
+    app.hear(box.send('continue'), 'sent');
+    // Harness is sure of it late.
+    box.send('/clear');
+    app.after(1000);
+    app.hear(box.send('continue'), 'unknown');
+    app.after(1000);
+    app.read(
+      conversationEnd({
+        'now': app.now.millisecondsSinceEpoch,
+        'hasMore': false,
+        'rows': [
+          {'turn': 0, 'at': app.now.millisecondsSinceEpoch, 'ask': 'continue'},
+        ],
+      }, app.now),
+    );
+    expect(box.text, '');
+    expect(app.line, isNull);
+  });
+
+  _run(
+    "a send that fails leaves the text, the person's own on an older computer",
+    (app) {
+      app.answers = false;
+      final box = _Box(app)..type('one');
+      final id = box.send();
+      expect(box.text, '');
+      app.sent.notSent(id);
+      expect(box.text, 'one');
+      expect(app.sent.returned('m', 'a'), isNull);
+      expect(app.line, isNull);
+    },
+  );
+
+  _run('a message with a picture is found by its text', (app) {
+    void look(String text, String ask, {bool attached = true}) {
+      app.hear(app.send(text, attached: attached), 'unknown');
+      app.read([app.asked(ask)]);
+    }
+
+    look('this row', '[Image #1] this row');
+    look('this row', '/tmp/notes.md\n this  row');
+    final long = 'word ' * 2000;
+    look(long, '[Image #1] $long'.substring(0, 8000));
+    expect(app.sent.returned('m', 'a'), isNull);
+
+    // Another message that ends the same is not it, nor is one with nothing attached.
+    look('row', '[Image #1] this arrow');
+    expect(app.sent.returned('m', 'a'), 'row');
+    look('this row', '[Image #1] this row', attached: false);
+    expect(app.sent.returned('m', 'a'), 'row\n\nthis row');
+  });
+
+  _run(
+    'an ask with no time is that of the last that went, not of the same words sent since',
+    (app) {
+      void reply(String ask) => app.read(
+        conversationEnd({
+          'now': app.now.millisecondsSinceEpoch,
+          'rows': [
+            {'turn': 1, 'at': null, 'ask': ask},
+          ],
+          'lastAsk': {'turn': 1, 'at': null, 'ask': ask},
+          'lastAt': app.now.millisecondsSinceEpoch,
+        }, app.now),
+      );
+
+      // The turn of the first ends after the second was sent, which the agent never took.
+      app.hear(app.send('continue'), 'sent');
+      app.after(60000);
+      app.hear(app.send('continue'), 'unknown', _words);
+      app.after(1000);
+      reply('continue');
+      expect(app.sent.returned('m', 'a'), 'continue');
+      expect(app.line, (text: _words, error: true));
+      app.hear(app.send('continue'), 'sent');
+      expect(app.sent.returned('m', 'a'), isNull);
+
+      // Nor one that was found, its outcome never heard.
+      app.send('go on');
+      app.sent.reconnected('m', app.now);
+      reply('go on');
+      expect(app.sent.returned('m', 'a'), isNull);
+      app.after(60000);
+      app.send('go on');
+      app.sent.reconnected('m', app.now);
+      reply('go on');
+      expect(app.sent.returned('m', 'a'), 'go on');
+      app.hear(app.send('go on'), 'sent');
+
+      // It stays its own: Harness has it after all, and nobody hears it go.
+      final found = app.send('ok');
+      app.sent.reconnected('m', app.now);
+      reply('ok');
+      app.hear(found, 'waiting');
+      app.sent.reconnected('m', app.now);
+      reply('ok');
+      expect(app.sent.returned('m', 'a'), isNull);
+    },
+  );
+
+  _run('one that went gives way to the next, heard or not, before one back', (
+    app,
+  ) {
+    app.hear(app.send('one'), 'refused', _words);
+    for (var i = 0; i < SentMessages.maxPerAgent; i++) {
+      app.send('$i');
+      app.sent.reconnected('m', app.now);
+      app.read([app.asked('$i')]);
+    }
+    expect(app.sent.returned('m', 'a'), 'one');
+    expect(app.line, (text: _words, error: true));
+  });
+
+  _run('typing rebuilds nothing', (app) {
+    final box = _Box(app);
+    app.hear(box.send('one'), 'refused', _words);
+    var told = 0;
+    app.sent.addListener(() => told++);
+    box
+      ..type('\n\nn')
+      ..type('ext');
+    expect(told, 0);
+    box.replace('one more');
+    expect(told, 1);
+  });
+}

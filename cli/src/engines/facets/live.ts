@@ -11,6 +11,13 @@ export interface LiveTurn {
   /** When the engine wrote the record that opened this turn (its own timestamp), epoch ms: a Stop hook it ran
    *  before then is about an earlier turn (kit/stopHook.ts). Absent when the record or the engine does not say. */
   readonly openedAt?: number
+  /** Which asking an approval or a question drawn now is, the same in a reader started again (kit/turnAsking.ts).
+   *  Absent when the engine's records do not tell. */
+  readonly asking?: string
+  /** The one call open in that asking, by its id. Absent with none open, or no asking told. */
+  readonly call?: string
+  /** That call is a question of the model's own to the person. Only Claude Code's reader says it. */
+  readonly question?: true
 }
 
 export interface LiveRead {
@@ -20,7 +27,8 @@ export interface LiveRead {
   /** When the engine wrote this record (its own `timestamp`), epoch ms. Absent when it says none. */
   at?: number
   /** This record is the engine's own word that its turn is over, and no Stop follows it: Claude Code's `turn_duration`,
-   *  and every Codex end, whose Stop runs before the end is written. */
+   *  its interrupt with no turn open here (it has no events), and every Codex end, whose Stop runs before the end is
+   *  written. */
   over?: true
 }
 

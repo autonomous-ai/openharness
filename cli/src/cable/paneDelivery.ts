@@ -25,6 +25,10 @@ export const PANE_WAIT_MS = 65_000
 export const PANE_TOLD_MS = 30 * 60_000
 /** At most this many plain words listened for at once: one more and the oldest goes, telling nothing. */
 export const PANE_TOLD_MAX = 32
+/** How long the devices, as they stop, wait for what the core makes of words still unanswered: the 1 s it gives a paste
+ *  under way at its own stop, and a little. With the cable's last write (cableSession.ts `LAST_WRITE_MS`) it fits the
+ *  1.5 s a service has to stop. */
+export const SETTLE_WITHIN_MS = 1_100
 /** `unknown` for words typed into a running turn of an engine that takes typing mid-turn: that turn's follow-up, taken
  *  (lib/sessionInput.ts `TYPED_MID_TURN`, #4850). Its value here: that module is the core's input, which this process
  *  never loads. */
@@ -107,6 +111,11 @@ export class PaneDelivery {
   /** Each press not yet answered, by its delivery id. */
   private readonly presses = new Map<string, Press>()
   private readonly unhear: () => void
+  /** Ends `settle`'s wait, told as the last press is answered. */
+  private settled: (() => void) | undefined
+  /** No link to the core is up (`coreLinked`): always so inside the core's process, whose shutdown does not await the devices'
+   *  stop, so what they save there must not wait behind an answer. */
+  private linkDown = true
 
   constructor(private readonly deps: PaneDeliveryDeps) {
     // One listener for every press: inside the core's process (`HARNESSD_SERVICES=none`, Harness OS) it hears every
@@ -156,6 +165,27 @@ export class PaneDelivery {
     }
   }
 
+  /** The devices stop, on `harness stop` beside the core, which says what became of each press before it goes (#6058): over
+   *  once it has, or after SETTLE_WITHIN_MS. A press it said `queued` of may be being typed, so none is called "Not sent"
+   *  here. With none unanswered, or no link for an answer to come over, over at once. */
+  async settle(): Promise<void> {
+    // A new core already up reads as the one that held them, and is waited for to the end: nothing here tells the two apart.
+    if (this.presses.size === 0 || this.linkDown) return
+    await new Promise<void>((resolve) => {
+      const cancel = this.deps.after(SETTLE_WITHIN_MS, resolve)
+      this.settled = () => { cancel(); resolve() }
+    })
+    // A card's answer reaches its dial's session through promises: one turn of the loop lets the last one there.
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
+  }
+
+  /** The link to the core came up or dropped. No press ends by it: the same core may be back, and tells then what became of
+   *  each meanwhile (core/main.ts `untilDelivered`). Only a stop's wait does. */
+  coreLinked(up: boolean): void {
+    this.linkDown = !up
+    if (!up) this.settled?.()
+  }
+
   /** The devices stop: nothing more is heard, and each press waiting is answered that its agent did not answer. */
   stop(): void {
     this.unhear()
@@ -183,5 +213,6 @@ export class PaneDelivery {
   private forget(id: string, press: Press): void {
     this.presses.delete(id)
     for (const cancel of press.timers) cancel()
+    if (this.presses.size === 0) this.settled?.()
   }
 }

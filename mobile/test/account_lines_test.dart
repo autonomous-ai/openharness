@@ -218,7 +218,7 @@ void main() {
       expect(line(AgentAccountShow.moving, asks: true), 'Switching to Work…');
       expect(
         line(AgentAccountShow.refused, why: SwitchWhy.busy, asks: true),
-        'The agent is still working. Try again.',
+        "The agent is still working. Try when it's done.",
       );
     },
   );
@@ -276,7 +276,7 @@ void main() {
         SwitchWhy.twoPanes:
             'This conversation is open somewhere else. Close it first.',
         SwitchWhy.signedOut: 'Sign in to Work on Mac Studio',
-        SwitchWhy.busy: 'The agent is still working. Try again.',
+        SwitchWhy.busy: "The agent is still working. Try when it's done.",
         SwitchWhy.asks: 'The agent is asking you something. Answer it first.',
         SwitchWhy.waited: "Its turn didn't end in 30 minutes. Try again.",
         SwitchWhy.disk: 'Not enough disk space to switch',
@@ -296,6 +296,8 @@ void main() {
             "Can't tell which account it's on. Restart the agent.",
         SwitchWhy.newer: "Couldn't switch. Try again.",
         SwitchWhy.paused: 'Work is paused',
+        // Its login there no longer works (#6030): as one signed out.
+        SwitchWhy.loginExpired: 'Sign in to Work on Mac Studio',
       },
     );
     expect(
@@ -415,7 +417,7 @@ void main() {
       remove({
         'error': 'AGENT_STAYS',
         'agents': [
-          {'agentId': 'a1', 'why': 'working'},
+          {'agentId': 'a1', 'why': 'busy'},
           {'agentId': 'a2', 'why': 'draft'},
         ],
       }),
@@ -472,9 +474,14 @@ void main() {
       now: now,
       h24: true,
     );
+    // At work: the switch's own line, by its name (#6005), and by an older Harness's name for it.
+    expect(
+      held({'agentId': 'a1', 'why': 'busy'}),
+      "Fix login is still working. Try when it's done.",
+    );
     expect(
       held({'agentId': 'a1', 'why': 'working'}),
-      "Fix login is working. Try when it's done.",
+      "Fix login is still working. Try when it's done.",
     );
     expect(
       held({'agentId': 'a1', 'why': 'asks'}),
@@ -663,5 +670,66 @@ void main() {
       why(SwitchWhy.labRefused, engine: AccountEngine.codex, back: 'Personal'),
       "Codex can't continue this conversation on Work. Still on Personal.",
     );
+  });
+
+  // One line for one state (#6005): an agent at work is told what the dial tells it (cli/src/accounts/__fixtures__/lines.json).
+  test("an agent at work, in the dial's words", () {
+    final cases =
+        (jsonDecode(
+              File('../cli/src/accounts/__fixtures__/lines.json')
+                  .readAsStringSync(),
+            ) as Map<String, dynamic>)['cases']
+            as List<dynamic>;
+    final dial =
+        cases.firstWhere((each) => each['parts']['why'] == 'busy')['line']
+            as String;
+    expect(busyLine('The agent'), '${dial.replaceFirst(' · ', '. ')}.');
+    expect(
+      switchWhyLine(
+        SwitchWhy.busy,
+        engine: AccountEngine.claude,
+        computer: 'Mac Studio',
+      ),
+      busyLine('The agent'),
+    );
+  });
+
+  // The same table as the Desktop's rows (#6156).
+  group('a row of an agent names its account:', () {
+    final rows =
+        (jsonDecode(
+              File('../cli/src/accounts/__fixtures__/lines.json')
+                  .readAsStringSync(),
+            ) as Map<String, dynamic>)['rows']
+            as List<dynamic>;
+    for (final row in rows.cast<Map<String, dynamic>>()) {
+      test(row['name'], () {
+        final engine = AccountEngine.of(row['engine'] as String)!;
+        final accounts = EngineAccounts.listFrom({
+          'engines': [
+            {
+              'engine': engine.name,
+              'accounts': [
+                for (final each in row['accounts'] as List<dynamic>)
+                  {
+                    'id': accountId(
+                      engine.name,
+                      each['default'] == true
+                          ? 'default'
+                          : each['home'] as String,
+                    ),
+                    'number': each['number'],
+                    'name': each['name'],
+                  },
+              ],
+            },
+          ],
+        }, now)!.single.accounts;
+        expect(
+          agentAccountLabel(accounts, engine, row['home'] as String?),
+          row['label'],
+        );
+      });
+    }
   });
 }

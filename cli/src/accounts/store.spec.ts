@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { createHash } from 'node:crypto'
 import {
-  copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync,
+  chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync,
   unlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -12,9 +12,9 @@ import { LINKED_FILE as CLAUDE_LINKED, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
-import { LOOK_MS } from './answered.js'
+import { answeredAt, LOOK_MS } from './answered.js'
 import { NAME_MAX, SHARED_MAX } from './shared.js'
-import { createAccountStore, readAccountFolder, readAccountKeys, type AccountStore, type NewEvent } from './store.js'
+import { createAccountStore, readAccountFolder, readAccountKeys, readFormerCodexHomes, type AccountStore, type NewEvent } from './store.js'
 import type { AccountEngine, Batch, Cooldown, Heard, SharedAccount, Stop, SwitchRecord, UsageWindow } from './types.js'
 
 /** A folder on a volume that does not answer: a look at it ends when [answer] is called. */
@@ -350,10 +350,16 @@ describe('the folders', () => {
       silent.answer()
       return asked
     }
-    /** The time a disk is waited for goes by before it answers. */
+    /** The time a disk is waited for goes by before it answers. It is over once the folder is given up on, not after a
+     *  fixed time: with the process's file threads busy it is waited for longer, and an answer then still counts (#6062). */
     async function late(folder: string, ask: () => Promise<unknown>): Promise<void> {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-      await asIts(folder, ask, () => vi.advanceTimersByTimeAsync(LOOK_MS))
+      await asIts(folder, ask, async () => {
+        let givenUp = false
+        // One more question about it has its turn after this one, and is refused as this one is given up on.
+        answeredAt(realpathSync(folder), async () => {}).catch(() => { givenUp = true })
+        while (!givenUp) await vi.advanceTimersByTimeAsync(LOOK_MS)
+      })
     }
 
     it('as its folder goes just then: it is still being added', async () => {
@@ -848,6 +854,17 @@ describe('a removed folder', () => {
     expect(readFileSync(file(), 'utf8').match(/removedFolder/g)).toHaveLength(1)
   })
 
+  it("says plainly that the person's own Remove took it off, and keeps it: marked again by a start, and in every later write", async () => {
+    const store = await started('a', 'b'), [a, b] = [id(store, 'a'), id(store, 'b')]
+    await store.remove(a, true, true)
+    await store.remove(a)
+    await store.remove(b)
+    const again = opened()
+    await again.setKey(defaultId(), X)
+    const kept = (JSON.parse(readFileSync(file(), 'utf8')) as { folders: Record<string, unknown>[] }).folders
+    expect([a, b].map((each) => kept.find((one) => one.id === each)?.removedByPerson)).toEqual([true, undefined])
+  })
+
   // A new folder is never made at one (folders.ts): a record a removal cut short left there would be given to it.
   it('homes names the path of every folder record, in every state, as it was linked and as it really is', async () => {
     const way = join(home, 'way')
@@ -1201,7 +1218,7 @@ describe('what happened to the agents', () => {
     expect([store.events(now), store.seq(), store.limits(now), store.pickedAt('agent-1')]).toEqual([[], 0, [cooldown(W)], NOW])
     await store.happened([happened()])
     // An older version finds all it had as it was, and leaves out what it doesn't know with its next change.
-    expect(JSON.parse(readFileSync(file(STATE), 'utf8'))).toEqual({ ...before, moves: [], events: [{ seq: 1, ...happened() }], seq: 1 })
+    expect(JSON.parse(readFileSync(file(STATE), 'utf8'))).toEqual({ ...before, moves: [], events: [{ seq: 1, ...happened() }], seq: 1, signIns: [] })
     write(before)
     expect([opened().events(now), opened().seq()]).toEqual([[], 0])
   })
@@ -1377,6 +1394,91 @@ describe('what the switch keeps', () => {
   it.each([true, -1, 'two', undefined])('a switch in the file whose count of commands that may end is %s ends none', async (mayEnd) => {
     writeFileSync(file('accounts-state.json'), JSON.stringify({ switches: [{ ...switching(), mayEnd }] }), { mode: 0o600 })
     expect((await started()).switches(now)).toEqual([switching({ mayEnd: 0 })])
+  })
+})
+
+describe('the accounts whose login no longer works here (#6030)', () => {
+  // Accounts, not logins: two accounts may share one login, each with its own renewal (#5899).
+  const K = 'account-k', L = 'account-l'
+  const DAY = 24 * HOUR
+  const switching = (over: Partial<SwitchRecord> = {}): SwitchRecord => ({
+    agentId: 'agent-1', engine: 'claude', stop: 'stop-1', from: 'from', to: 'to', by: 'auto', named: false, self: false,
+    mayEnd: 0, step: 'waiting', said: false, creationId: 'creation', inputId: 'input', at: NOW, ...over,
+  })
+  const kept = () => JSON.parse(readFileSync(file('accounts-state.json'), 'utf8'))
+
+  it('are marked by engine and account, over a restart too, until a sign-in there', async () => {
+    const store = await started()
+    await store.loginExpired('claude', K, 'agent-1', null)
+    for (const each of [store, opened()]) expect([[...each.needsSignIn('claude')], [...each.needsSignIn('codex')]]).toEqual([[K], []])
+    expect(kept().signIns).toEqual([{ engine: 'claude', id: K, at: NOW }])
+    expect(await store.signedIn('claude', K)).toBe(true)
+    expect(await store.signedIn('claude', K)).toBe(false)
+    for (const each of [store, opened()]) expect([...each.needsSignIn('claude')]).toEqual([])
+  })
+
+  it('in one write with the switch the agent goes on with, which takes the place of the one it had', async () => {
+    const store = await started()
+    await store.saveSwitch(switching({ step: 'saying', said: true }))
+    await store.saveSwitch(switching({ agentId: 'agent-2' }))
+    const before = written('accounts-state.json')
+    const next = switching({ from: 'to', to: 'to', tried: ['from', 'to'], creationId: 'next' })
+    await store.loginExpired('claude', K, 'agent-1', next)
+    const after = kept()
+    expect(written('accounts-state.json')).not.toBe(before)
+    expect([after.signIns.map((each: { id: string }) => each.id), after.switches]).toEqual([[K], [switching({ agentId: 'agent-2' }), next]])
+    expect(opened().switches(now)).toEqual([switching({ agentId: 'agent-2' }), next])
+    // None to go on with: the agent's switch is over.
+    await store.loginExpired('claude', L, 'agent-2', null)
+    expect(opened().switches(now)).toEqual([next])
+  })
+
+  it('a write that fails keeps neither', async () => {
+    const store = await started()
+    await store.saveSwitch(switching())
+    const back = unreadable(file('accounts-state.json'))
+    await expect(store.loginExpired('claude', K, 'agent-1', switching({ tried: ['from'] }))).rejects.toThrow()
+    back()
+    for (const each of [store, opened()]) expect([[...each.needsSignIn('claude')], each.switches(now)]).toEqual([[], [switching()]])
+  })
+
+  it('32 at most, the newest; one marked again is newer', async () => {
+    const store = await started()
+    const account = (i: number): string => `account-${i}`
+    for (let i = 0; i < 33; i++) {
+      now = NOW + i
+      await store.loginExpired('claude', account(i), 'agent-1', null)
+    }
+    now = NOW + 40
+    await store.loginExpired('claude', account(1), 'agent-1', null)
+    expect([...opened().needsSignIn('claude')]).toEqual([...Array.from({ length: 31 }, (_, i) => account(i + 2)), account(1)])
+    expect(kept().signIns).toHaveLength(32)
+  })
+
+  it('none older than 30 days, as the file is read', async () => {
+    const store = await started()
+    await store.loginExpired('claude', K, 'agent-1', null)
+    now = NOW + 10 * DAY
+    await store.loginExpired('codex', L, 'agent-1', null)
+    now = NOW + 30 * DAY
+    for (const each of [store, opened()]) expect([[...each.needsSignIn('claude')], [...each.needsSignIn('codex')]]).toEqual([[], [L]])
+  })
+
+  it.each<[string, object]>([
+    ['another engine', { engine: 'gemini' }], ['an account that is none', { id: '' }], ['a login key in place of its account', { id: undefined, key: K }], ['no time', { at: 'noon' }],
+    ['a time far ahead', { at: NOW + 40 * DAY }],
+  ])('a mark in the file with %s is dropped, its neighbors stay', async (_, over) => {
+    const mark = { engine: 'claude', id: K, at: NOW }
+    writeFileSync(file('accounts-state.json'), JSON.stringify({ signIns: [{ ...mark, ...over }, { ...mark, id: L }, 'nonsense'] }), { mode: 0o600 })
+    expect([...(await started()).needsSignIn('claude')]).toEqual([L])
+  })
+
+  it('the accounts a switch has been on, over a restart too; one that is none is dropped', async () => {
+    const store = await started()
+    await store.saveSwitch(switching({ tried: ['from', 'to'] }))
+    expect(opened().switches(now)).toEqual([switching({ tried: ['from', 'to'] })])
+    writeFileSync(file('accounts-state.json'), JSON.stringify({ switches: [{ ...switching(), tried: ['from', 7, ''] }, { ...switching({ agentId: 'agent-2' }), tried: 'from' }] }), { mode: 0o600 })
+    expect((await started()).switches(now)).toEqual([switching({ tried: ['from'] }), switching({ agentId: 'agent-2' })])
   })
 })
 
@@ -1936,5 +2038,74 @@ describe("an account's folder, read from the files for its sign-in", () => {
     silent.folder = ''
     silent.answer()
     await vi.waitFor(async () => expect(await read(a)).toEqual({ engine: 'claude', home: join(home, 'a') }))
+  })
+})
+
+describe('the Codex folders the person linked by hand that a start took off the list', () => {
+  const LEFT = 1_789_000_000_000
+  const at = (name: string): string => join(home, name)
+  const left = (path: string, over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id: profileId('codex', path), engine: 'codex', home: path, real: path, made: false, key: null, keySince: LEFT, account: W,
+    linked: false, there: true, removed: true, ...over,
+  })
+  const keep = (folders: unknown[], more: Record<string, unknown> = {}): void =>
+    writeFileSync(file(), JSON.stringify({ folders, accounts: [record(W, { engine: 'codex' })], aside: [], heard: [], ...more }), { mode: 0o600 })
+  const read = (): string[] => readFormerCodexHomes(data)
+
+  // As 0.7.85 left the record: it says only that the folder was removed, and its path was on the list still.
+  it('are those of an earlier release, each by its real path, whatever its record says of which folder it was', () => {
+    keep([
+      { id: defaultId('codex'), engine: 'codex', home: null, real: '', made: false, key: X, linked: true, there: true },
+      left(at('a'), { linked: true }), left(at('way'), { real: at('b') }),
+      ...['12:34', null, ''].map((removedFolder, i) => left(at(`c${i}`), { removedFolder })),
+    ])
+    expect(read()).toEqual([at('a'), at('b'), at('c0'), at('c1'), at('c2')])
+  })
+
+  it("are none the person removed, none Harness made, none still an account, none of Claude Code's and not System default", () => {
+    keep([
+      left(at('a'), { removedByPerson: true }), left(at('b'), { made: true }), left(at('c'), { removed: undefined, linked: true }),
+      left(at('d'), { engine: 'claude' }), left(at('e'), { home: null }), left(at('f')),
+    ])
+    expect(read()).toEqual([at('f')])
+  })
+
+  it('one the person removed is one of them once an earlier release has written its record again, without that word', () => {
+    const { removedByPerson: _, ...older } = left(at('a'), { removedFolder: '12:34', removedByPerson: true })
+    keep([older])
+    expect(read()).toEqual([at('a')])
+  })
+
+  it('are only absolute paths of at most 4096 characters with no control character, the first 256', () => {
+    const longest = at('x').padEnd(4096, 'x')
+    keep(['relative/a', at('b\nc'), `${longest}x`, longest].map((real) => left(at('a'), { real })))
+    expect(read()).toEqual([longest])
+    const many = Array.from({ length: 300 }, (_, i) => at(`h${i}`))
+    keep(many.map((path) => left(path)))
+    expect(read()).toEqual(many.slice(0, 256))
+  })
+
+  it('are none of a file that is not there, over 1 MiB, or no JSON, which stays where it is', () => {
+    expect(read()).toEqual([])
+    keep([left(at('a'))], { more: 'x'.repeat(1024 * 1024) })
+    expect(read()).toEqual([])
+    writeFileSync(file(), '{"half', { mode: 0o600 })
+    expect(read()).toEqual([])
+    expect([readFileSync(file(), 'utf8'), existsSync(`${file()}.unreadable`)]).toEqual(['{"half', false])
+  })
+
+  // Windows has no mode bits, and a link to a file needs a privilege there.
+  it.skipIf(process.platform === 'win32')('are none of a file others can write, whose mode stays, nor of a link in its place', () => {
+    keep([left(at('a'))])
+    for (const mode of [0o660, 0o606]) {
+      chmodSync(file(), mode)
+      expect(read()).toEqual([])
+      expect(statSync(file()).mode & 0o777).toBe(mode)
+    }
+    chmodSync(file(), 0o640)
+    expect(read()).toEqual([at('a')])
+    renameSync(file(), at('elsewhere.json'))
+    symlinkSync(at('elsewhere.json'), file())
+    expect(read()).toEqual([])
   })
 })

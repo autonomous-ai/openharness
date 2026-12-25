@@ -120,8 +120,9 @@ export interface Folders {
    *  running one: a folder an agent runs in, one with agents to move `later`, and one of the person's that any agent
    *  stays on are left as they are for the next start. Never rejects. */
   finishRemovals(rows: () => Promise<readonly AgentView[]>, leave: Leave<{ engine: AccountEngine; home: string }, never>): Promise<void>
-  /** Once a start: each account Harness made whose history is not linked yet gets the person's setup and history, as
-   *  before a switch, so an agent moved before that has its history again (#5832, #5900). Never rejects. */
+  /** Once the core takes requests at a start, and again after each reconnection (services/accounts.ts, #6140): each
+   *  account Harness made whose history is not linked yet gets the person's setup and history, as before a switch, so an
+   *  agent moved before that has its history again (#5832, #5900). Never rejects. */
   setUpAll(): Promise<void>
 }
 
@@ -140,8 +141,9 @@ const VARIABLE = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME' } as const
 const LOGOUT = { claude: ['auth', 'logout'], codex: ['logout'] }
 
 type Added = Account & { home: string }
-/** A folder an account was in: one on the lists, or one whose record is marked removed (store.ts `removedFolders`). */
-type Place = Pick<Account, 'id' | 'engine' | 'made'> & { home: string }
+/** A folder an account was in: one on the lists, or one whose record is marked removed (store.ts `removedFolders`).
+ *  [byPerson]: it goes by the person's own Remove, which its record then says. */
+type Place = Pick<Account, 'id' | 'engine' | 'made'> & { home: string; byPerson?: boolean }
 /** What takes the agents on an account's folder off it, before anything of the folder goes: a refusal [L] stops there. */
 type Leave<P, L> = (account: P, on: AgentView[]) => Promise<L | { stays: Stays[] }>
 /** Where a folder Harness made is now. [real]: its own folder, to delete; null while [there] is another folder in its place,
@@ -375,10 +377,11 @@ export function createFolders({
     const { stays } = off
     if (account.made) return await removeMade(account, stays) ?? { ok: true, stays }
     if (atStart && staysAtStart(account, stays)) return { error: 'FOLDER_NOT_REMOVED' }
+    const place = { ...account, byPerson: !atStart }
     try {
-      await lastly(account, stays, async () => {
+      await lastly(place, stays, async () => {
         if (atStart && !wasListed(account)) return
-        await leaveLists(account)
+        await leaveLists(place)
         log(`[accounts] ${account.engine} folder of the person's · off the list`)
       })
       return { ok: true, stays }
@@ -447,9 +450,9 @@ export function createFolders({
 
   /** The last step of a Remove, in turn with the makes, the walks and the links by hand. Looked at again there: such a link
    *  may have put the folder on a list by another text since. */
-  const lastly = (account: Added, stays: readonly Stays[], finish: () => Promise<void>): Promise<void | null> => inTurn(async () => {
+  const lastly = (place: Place, stays: readonly Stays[], finish: () => Promise<void>): Promise<void | null> => inTurn(async () => {
     await store.look()
-    return unlessLater(account, stays, finish)
+    return unlessLater(place, stays, finish)
   })
 
   /** [finish]es the removal of [place]'s folder, unless one of [stays] is to move `later` (stoppedToDefault.ts): then its
@@ -457,7 +460,7 @@ export function createFolders({
   async function unlessLater<T>(place: Place, stays: readonly Stays[], finish: () => Promise<T>): Promise<T | null> {
     const later = stays.filter(({ why }) => why === 'later').length
     if (!later) return finish()
-    await store.remove(place.id)
+    await store.remove(place.id, true, place.byPerson)
     await forgetSetup(place)
     log(`[accounts] ${place.engine} folder left for the next start · agents to move ${later}`)
     return null
@@ -484,7 +487,7 @@ export function createFolders({
    *  cut short at any step after is one the next start finishes ([finishRemovals]). [listed]: store.ts `listedAs`, read before
    *  anything of the folder went, as a link to a folder that is gone leads nowhere. One text left would list it still. */
   async function offTheList(place: Place, there: boolean, listed: readonly string[]): Promise<void> {
-    await store.remove(place.id, there)
+    await store.remove(place.id, there, place.byPerson)
     for (const path of new Set([place.home, ...listed])) await lists.unlink(place.engine, path)
     if (!there) await store.forget(place.id)
     await forgetSetup(place)

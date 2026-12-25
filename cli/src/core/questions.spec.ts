@@ -1,6 +1,8 @@
-import { parseEngineQuestionPane } from '../engines/screens.js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { questionRequestId, type QuestionView } from '../lib/questionController.js'
+import { readFileSync } from 'node:fs'
+import { stripAnsi } from '../engines/kit/questionPane.js'
+import { parseEngineQuestionPane, screenFor } from '../engines/screens.js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LAUNCH_READ_MS, questionRequestId, type QuestionView } from '../lib/questionController.js'
 import type { PaneAsk, PersonDialog } from '../engines/facets/screen.js'
 import { DIALOG_LINES } from '../lib/dialogLines.js'
 import type { RegisteredSession } from '../lib/registry.js'
@@ -29,6 +31,7 @@ function setup(over: Partial<QuestionDeps> = {}) {
     followedByTool: () => false,
     deviceInput: { setUserAction: vi.fn() },
     waitOver: vi.fn(),
+    liveTurn: () => undefined,
     ...over,
   }
   return { deps, asking: createQuestions(deps) }
@@ -183,6 +186,13 @@ describe('questions', () => {
     expect(asking.openQuestions.get('s1')).toBe(frame)
   })
 
+  it('a command\'s card carries its command and whether it is whole, beside the dialog (#6063)', () => {
+    const { deps, asking } = setup()
+    given(asking.questionWatcher).onQuestion('s1', 'r1', [], { permission: true, dialog: 'Bash command', command: 'ls out', whole: false })
+    const frame = vi.mocked(deps.clients.sendCommander).mock.calls[1][0]
+    expect(frame.payload.permission).toEqual({ dialog: 'Bash command', resolution: 'desktop', command: 'ls out', whole: false })
+  })
+
   // A question the agent asks while its turn goes on (#5520): every client shows it as a question with its own options,
   // but the agent waits on no answer to go on, so no message of the person's is held behind it.
   it('shows a queued question as a question with its own options, flagged queued, holding no message behind it (#5520)', async () => {
@@ -243,6 +253,22 @@ describe('questions', () => {
     expect(deps.clients.sendRemote).toHaveBeenCalledWith(closed)
     expect(asking.openQuestions.has('s1')).toBe(false)
     expect(log.mock.calls[0][0]).toContain('answered elsewhere · closing on every client · req=r1')
+  })
+
+  // Moved to another conversation (/clear) while it was asked, the old session no longer names the agent: its close names
+  // the agent it was asked of, which every client finds the question by (#6141).
+  it('closes a question under the agent it was asked of, though its session no longer names that agent', () => {
+    const { deps, asking } = setup()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const session = agents.get('s1')!
+    given(asking.questionWatcher).onQuestion('s1', 'r1', [{ q: REGION, options: ['us-east-1'] }])
+    agents.delete('s1')
+    try {
+      given(asking.questionWatcher).onQuestionGone('s1', 'r1')
+      const closed = { type: 'commander_question_close', agentId: 'a1', dbSessionId: 's1', payload: { requestId: 'r1' } }
+      for (const send of [deps.clients.sendCommander, deps.clients.sendLocal, deps.clients.sendRemote]) expect(send).toHaveBeenLastCalledWith(closed)
+      expect(deps.deviceInput.setUserAction).toHaveBeenLastCalledWith('a1', false)
+    } finally { agents.set('s1', session) }
   })
 
   // A dialog the engine waits on the person to answer in its terminal (#5479): said as needs-you with its kind, a code;
@@ -318,6 +344,12 @@ describe('questions', () => {
     expect(readQuestion.mock.calls).toEqual([[row, 'pane'], [row, 'pane']])
   })
 
+  // Claude Code's view scrolled up over its dialog (#6144): the drive is told so, and types nothing there.
+  it('tells the drive the view is scrolled up over its question', async () => {
+    const { asking } = setup({ readQuestion: async () => ({ question: null, dialog: 'scrolled' as const }) })
+    expect(await given(asking.questions).readQuestion(agents.get('s1')!, 'pane')).toBe('scrolled')
+  })
+
   // A hook said the agent waits on the person (core/turns/turnHooks.ts): the watcher says when it no longer does.
   it('tells the turn hooks when a question closes and when the pane reads clear', async () => {
     vi.useFakeTimers()
@@ -378,6 +410,9 @@ describe('questions', () => {
     const held = vi.spyOn(asking.questionWatcher, 'heldRequestId').mockReturnValue('r1')
     expect(given(asking.questions).heldRequestId('s1', view)).toBe('r1')
     expect(held).toHaveBeenCalledWith('s1', view)
+    const words = vi.spyOn(asking.questionWatcher, 'heldQuestion').mockReturnValue('Which drink, then?')
+    expect(given(asking.questions).heldQuestion('s1', 'r1', view)).toBe('Which drink, then?')
+    expect(words).toHaveBeenCalledWith('s1', 'r1', view)
   })
 
   // A Claude Code dialog taller than its pane has lost its question off the top (#4874): the words its
@@ -394,17 +429,139 @@ describe('questions', () => {
   })
 
   // What lets a turn's end, or a window's, close a dialog answered here but still drawn (QuestionWatcher.noteAnswered).
-  it('tells the watcher of an answer that went in, under its session and request id', async () => {
+  it('tells the watcher of an answer\'s key and that it went in, under its session and request id', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const question: QuestionView = { kind: 'question', question: 'Drink?', multi: false, typeRow: null,
       rows: [option('1', 'Tea'), option('2', 'Coffee')] }
     const readQuestion = vi.fn(async (): Promise<PaneAsk> => ({ question: null, dialog: null }))
       .mockResolvedValueOnce({ question, dialog: null })
     const { asking } = setup({ readQuestion, questionControlFor: () => ({ apply: async () => true }) })
-    const noteAnswered = vi.spyOn(asking.questionWatcher, 'noteAnswered')
+    const noteKeyed = vi.spyOn(asking.questionWatcher, 'noteKeyed'), noteAnswered = vi.spyOn(asking.questionWatcher, 'noteAnswered')
     const requestId = questionRequestId('s1', question)
     expect(await asking.answer({ requestId, sessionId: 's1', answers: { 'Drink?': 'Tea' } })).toEqual({ ok: true })
     expect(noteAnswered).toHaveBeenCalledExactlyOnceWith('s1', requestId)
+    expect(noteKeyed).toHaveBeenCalledWith('s1', requestId)
+    expect(noteKeyed.mock.invocationCallOrder[0]).toBeLessThan(noteAnswered.mock.invocationCallOrder[0])
+  })
+
+  // What an approval's id rests on (#6147): the watcher names it by this and an answer is checked by the same.
+  it('says which asking an agent\'s turn is at by its live reader, in doubt when it can\'t, and nothing before the transcript is attached', () => {
+    const row = (over: object) => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: 1, ...over }) as RegisteredSession
+    const read = (turn: object, engine = 'claude') => ({ engine, snapshot: () => ({ identity: 't', turnOpen: true, continued: false, ...turn }) })
+    const asked = (session: RegisteredSession | undefined, live: ReturnType<typeof read> | undefined) => {
+      const { asking } = setup({ resolve: () => session, liveTurn: (sessionId) => sessionId === 's1' ? live : undefined })
+      const said = given(asking.questionWatcher).asking('a1')
+      expect(given(asking.questions).asking('a1')).toBe(said)
+      return said
+    }
+    expect(asked(row({}), read({ asking: '7|c1' }))).toBe('7|c1')
+    expect(asked(row({ engine: 'codex' }), read({ asking: '7|c1' }, 'codex'))).toBe('7|c1')
+    expect(asked(row({}), read({}))).toBeNull()
+    expect(asked(row({}), read({ asking: '7|c1', turnOpen: false }))).toBeNull()
+    expect(asked(row({ boundAt: null }), read({ asking: '7|c1' }))).toBeNull()
+    expect(asked(row({ engine: 'opencode' }), undefined)).toBeNull()
+    expect(asked(undefined, undefined)).toBeNull()
+    expect(asked(row({}), undefined)).toBeUndefined()
+    expect(asked(row({ engine: 'codex' }), read({ asking: '7|c1' }))).toBeUndefined()
+  })
+
+  // A subagent's own dialog says so on the screen, so what the lead asks is told by the lead's records alone (#6153).
+  it('says which asking it is, and its call, while a subagent runs', () => {
+    const live = { engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, asking: '7|c1', call: 'c2' }) } as const
+    const { asking } = setup({ resolve: () => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: 1 }) as RegisteredSession,
+      liveTurn: () => live })
+    expect(given(asking.questionWatcher).asking('a1')).toBe('7|c1')
+    expect(given(asking.questions).openCall('a1')).toBe('c2')
+  })
+
+  // What tells this turn's own dialog from one left drawn, and an answer taken from another call's end beside it (#6153).
+  it('says the call open in an asking it knows, and none in doubt', () => {
+    const call = (turn: object, bound = true) => {
+      const { asking } = setup({ resolve: () => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: bound ? 1 : null }) as RegisteredSession,
+        liveTurn: () => ({ engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, call: 'c2', ...turn }) }) })
+      const said = given(asking.questionWatcher).openCall('a1')
+      expect(given(asking.questions).openCall('a1')).toBe(said)
+      return said
+    }
+    expect(call({ asking: '7|c1' })).toBe('c2')
+    expect(call({ asking: '7|c1', call: undefined })).toBeUndefined()
+    expect(call({})).toBeUndefined()
+    expect(call({ asking: '7|c1', turnOpen: false })).toBeUndefined()
+    expect(call({ asking: '7|c1' }, false)).toBeUndefined()
+  })
+
+  it('says whether that call is a question of the model\'s own', () => {
+    const open = (turn: object) => {
+      const { asking } = setup({ resolve: () => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: 1 }) as RegisteredSession,
+        liveTurn: () => ({ engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, call: 'c2', ...turn }) }) })
+      const said = given(asking.questionWatcher).questionOpen('a1')
+      expect(given(asking.questions).questionOpen('a1')).toBe(said)
+      return said
+    }
+    expect(open({ asking: '7|c1', question: true })).toBe(true)
+    expect(open({ asking: '7|c1' })).toBe(false)
+    expect(open({ asking: '7|c1', question: true, turnOpen: false })).toBe(false)
+  })
+
+  // A permission's rows as they are drawn (facets/screen.ts `drawn`) are not masked: they tell one request at two widths, in
+  // this process alone. A plan's words are in no other field, so any sent or logged would have come from there (#6172).
+  it('sends, logs and keeps in a file nothing of a permission\'s rows as drawn: over a draft, told, at a new width, told again, answered, closed', async () => {
+    vi.useFakeTimers()
+    const own = (name: string) => readFileSync(new URL(`../engines/claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
+    const key = ['sk-', 'F4keKey1'.repeat(4)].join('')
+    const plan = (width: number) => stripAnsi(own('permission-ready-plan-2.1.358-100x40')).replace('1. Make a file', () => `1. Use ${key}`)
+      .replace(/([\u2594\u254c\u2500])\1{90,}/g, (rule, one: string) => one.repeat(rule.length - 100 + width))
+    const drawn = [100, 60].map((width) => (screenFor('claude').inspect(plan(width)).question as QuestionView).drawn!)
+    expect(drawn.map(({ width }) => width)).toEqual([100, 60])
+    for (const { rows } of drawn) expect(rows).toContain(key)
+
+    const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) => vi.spyOn(console, level).mockImplementation(() => {}))
+    let pane = own('draft-permission-2.1.358-100x30')
+    const heard = vi.fn(), apply = vi.fn(async () => false)
+    const { deps, asking } = setup({
+      terminal: { captureTerminal: async () => pane, submitTerminal: vi.fn(async () => true), keyTerminal: vi.fn(async () => true) },
+      resolve: () => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: 1 }) as RegisteredSession,
+      liveTurn: () => ({ engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, asking: '7|c1', call: 'c2' }) }),
+      readQuestion: (_session, capture) => { const { question, dialog } = screenFor('claude').inspect(capture); return { question, dialog } },
+      questionControlFor: () => ({ apply }),
+    })
+    asking.hearQuestions(heard)
+    const polls = (count: number) => vi.advanceTimersByTimeAsync(1_500 * count)
+    const sent = () => [deps.clients.sendCommander, deps.clients.sendLocal, deps.clients.sendRemote].flatMap((send) => vi.mocked(send).mock.calls)
+    const told = () => sent().map(([frame]) => frame as { type: string; payload: { requestId?: string; questions?: Array<{ q: string; options: string[] }> } })
+      .filter((frame) => frame.type === 'commander_question')
+    const answered: unknown[] = []
+    const answer = async (): Promise<void> => {
+      const { payload } = told().at(-1)!, [question] = payload.questions ?? []
+      const result = asking.answer({ sessionId: 's1', requestId: payload.requestId!, answers: { [question?.q ?? 'any']: question?.options.at(-1) ?? 'No' } })
+      await polls(8)
+      answered.push(await result)
+    }
+    asking.questionWatcher.start('s1')
+    await polls(2)
+    await answer()
+    for (const width of [100, 60]) { pane = plan(width); await polls(2) }
+    await answer()
+    asking.questionWatcher.reset()
+    await polls(2)
+    asking.reannounceRemote('app')
+    const open = asking.openQuestionFrames()
+    pane = ''
+    await polls(3)
+    // The draft's card, its words on its id, and the same at the new width: told on one id throughout.
+    expect(new Set(told().map(({ payload }) => payload.requestId)).size).toBe(1)
+    expect(open).toHaveLength(1)
+    expect(answered).toEqual([{ ok: false, error: 'ANSWER_FAILED', detail: DIALOG_LINES.draft }, expect.objectContaining({ ok: false })])
+    expect(sent().map(([frame]) => (frame as { type: string }).type)).toContain('commander_question_close')
+    asking.questionWatcher.stopAll()
+    const out = JSON.stringify([sent(), open, answered, heard.mock.calls, vi.mocked(deps.deviceInput.setUserAction).mock.calls,
+      vi.mocked(deps.waitOver).mock.calls, logs.flatMap((log) => log.mock.calls)])
+    expect(out).toContain('Would you like to proceed?')
+    expect(out).not.toContain(key)
+    expect(out).not.toContain('"drawn"')
+    // Neither the watcher nor this module writes a file: a file is kept of the frames alone.
+    for (const file of ['./questions.ts', '../lib/questionController.ts']) expect(readFileSync(new URL(file, import.meta.url), 'utf8')).not.toMatch(/['"](?:node:)?fs(?:\/promises)?['"]/)
+    vi.useRealTimers()
   })
 
   it('answers from the hook questions the watcher keeps', () => {
@@ -460,6 +617,134 @@ describe('questions', () => {
     expect(came).not.toHaveBeenCalled()
     asking.windowAttached(1)
     expect(came).toHaveBeenCalledOnce()
+  })
+
+  // A window of reads with no client to tell ends unread (questionController.ts NO_CLIENT_MS), and the next client that
+  // comes has it read: a device's join and a window's attach do that, and an app away from this desk is a client too.
+  describe('an app that connects after 10 minutes with nobody here', () => {
+    const SHIP: QuestionView = { kind: 'question', question: 'Ship it?', multi: false, typeRow: null, rows: [option('1', 'Yes'), option('2', 'No')] }
+    const TEN_MINUTES = 10 * 60_000
+    const POLL = 1_500
+    beforeEach(() => { vi.useFakeTimers(); vi.spyOn(console, 'log').mockImplementation(() => {}) })
+    afterEach(() => { vi.useRealTimers() })
+
+    /** An agent whose pane shows a question, until `question` is null; `someone` is whether any client is here to be told. */
+    const drawn = (someone: boolean) => {
+      const here = { someone, question: SHIP as QuestionView | null }
+      // Its transcript attached, as an agent's is by then: a question that offers a yes is told by its asking (#6147).
+      const live = { engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, asking: '7|c1' }) } as const
+      const { deps, asking } = setup({ readQuestion: async () => ({ question: here.question, dialog: null }), someoneCanAnswer: () => here.someone, liveTurn: () => live })
+      const remote = vi.mocked(deps.clients.sendRemote)
+      const questionsSent = () => remote.mock.calls.filter(([frame]) => frame.type === 'commander_question').map(([frame]) => frame.agentId)
+      return { deps, asking, here, remote, questionsSent }
+    }
+
+    it('is told a question drawn meanwhile, once', async () => {
+      const { asking, here, questionsSent } = drawn(false)
+      asking.questionWatcher.linger('s1', 'attach')
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES + POLL)
+      expect(questionsSent()).toEqual([])
+      here.someone = true
+      asking.reannounceRemote('joined')
+      await vi.advanceTimersByTimeAsync(60_000)
+      asking.questionWatcher.stopAll()
+      expect(questionsSent()).toEqual(['a1'])
+    })
+
+    it('is told a question asked before they left once, and nobody who has it is told it again', async () => {
+      const { deps, asking, here, remote, questionsSent } = drawn(true)
+      asking.questionWatcher.linger('s1', 'attach')
+      await vi.advanceTimersByTimeAsync(POLL)
+      expect(questionsSent()).toEqual(['a1'])
+      asking.questionWatcher.linger('s1', 'turn')
+      here.someone = false
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES + POLL)
+      remote.mockClear()
+      const others = [vi.mocked(deps.clients.sendCommander), vi.mocked(deps.clients.sendLocal)]
+      for (const send of others) send.mockClear()
+      here.someone = true
+      asking.reannounceRemote('joined')
+      await vi.advanceTimersByTimeAsync(60_000)
+      asking.questionWatcher.stopAll()
+      expect(remote.mock.calls.map(([frame, connId]) => [frame.type, connId])).toEqual([['commander_question', 'joined'], ['commander_questions_open', 'joined']])
+      // The devices and the windows here.
+      expect(others.flatMap((send) => send.mock.calls)).toEqual([])
+    })
+
+    it('hears a question answered in the terminal meanwhile close, and the next app never hears of it', async () => {
+      const { asking, here, remote } = drawn(true)
+      asking.questionWatcher.linger('s1', 'attach')
+      await vi.advanceTimersByTimeAsync(POLL)
+      here.someone = false
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES + POLL)
+      here.question = null
+      here.someone = true
+      remote.mockClear()
+      asking.reannounceRemote('joined')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(remote.mock.calls.map(([frame]) => frame.type)).toEqual(['commander_question', 'commander_questions_open', 'commander_question_close'])
+      remote.mockClear()
+      asking.reannounceRemote('next')
+      await vi.advanceTimersByTimeAsync(60_000)
+      asking.questionWatcher.stopAll()
+      expect(remote.mock.calls).toEqual([[{ type: 'commander_questions_open', payload: { requestIds: [] } }, 'next']])
+    })
+
+    // A linked machine joins as an app does: every 10 minutes, for its trust group's sync, its session held 3 minutes.
+    it('costs one window of reads in all when it is a linked machine that comes again and again', async () => {
+      const { deps, asking, here } = drawn(false)
+      here.question = null
+      const reads = vi.mocked(deps.terminal.captureTerminal)
+      asking.questionWatcher.linger('s1', 'attach')
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES + POLL)
+      const each: number[] = []
+      for (let sync = 0; sync < 6; sync++) {
+        reads.mockClear()
+        here.someone = true
+        asking.reannounceRemote(`sync-${sync}`)
+        await vi.advanceTimersByTimeAsync(3 * 60_000)
+        here.someone = false
+        await vi.advanceTimersByTimeAsync(7 * 60_000)
+        each.push(reads.mock.calls.length)
+      }
+      asking.questionWatcher.stopAll()
+      expect(each).toEqual([7, 0, 0, 0, 0, 0])
+    })
+
+    it('costs no read when a window is here: nothing went unread', async () => {
+      const { deps, asking, here } = drawn(true)
+      here.question = null
+      asking.questionWatcher.linger('s1', 'attach')
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES)
+      const reads = vi.mocked(deps.terminal.captureTerminal)
+      reads.mockClear()
+      for (const app of ['phone', 'machine', 'phone-again']) {
+        asking.reannounceRemote(app)
+        await vi.advanceTimersByTimeAsync(TEN_MINUTES)
+      }
+      asking.questionWatcher.stopAll()
+      expect(reads).not.toHaveBeenCalled()
+    })
+  })
+
+  // With a window here nothing goes unread for want of a client, but a launch screen held past its cap is read on no clock,
+  // only once as a client comes (questionController.ts `readPastCap`), an app away from this desk as any other.
+  it('has a launch screen skipped in the terminal, past its cap, close for an app that connects while a window is here', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const row = { agentId: 'a5', sessionId: '', boundAt: null, engine: 'codex', active: true, registeredAt: 1, primaryRuntimeKey: 'tmux:%1' } as RegisteredSession
+    let dialog: PersonDialog | null = 'update'
+    const { deps, asking } = setup({ resolve: () => row, readQuestion: async () => ({ question: null, dialog }) })
+    asking.questionWatcher.readLaunch(row)
+    await vi.advanceTimersByTimeAsync(LAUNCH_READ_MS + 60_000)
+    dialog = null
+    const remote = vi.mocked(deps.clients.sendRemote)
+    remote.mockClear()
+    asking.reannounceRemote('joined')
+    await vi.advanceTimersByTimeAsync(60_000)
+    asking.questionWatcher.stopAll()
+    vi.useRealTimers()
+    expect(remote.mock.calls.map(([frame]) => frame.type)).toEqual(['commander_question', 'commander_questions_open', 'commander_question_close'])
   })
 
   it('closes it once when the watcher still held it, and the watcher lets go of the session', () => {

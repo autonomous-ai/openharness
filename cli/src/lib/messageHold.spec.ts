@@ -349,7 +349,7 @@ describe('what the person is told', () => {
     expect(messageHoldText('codex', 'transcript_open')).toBe('Codex is showing its transcript (ctrl+t), where a message is not typed. Close it with q in its terminal, then send the message again.')
     expect(messageHoldText('codex', 'search_open')).toBe('Codex has a search open, where a message would become what it searches for. Close it with Esc in its terminal, then send the message again.')
     expect(messageHoldText('codex', 'update_prompt_open')).toBe('Codex is asking whether to update. Answer it in its terminal, then send the message again.')
-    expect(messageHoldText('codex', 'permission_open')).toBe('Codex is asking for approval. Answer it first, in the app or in its terminal, then send the message again.')
+    expect(messageHoldText('codex', 'permission_open')).toBe('Codex is asking for permission. Answer it first, in the app or in its terminal, then send the message again.')
     expect(messageHoldText('codex', 'rewind_picker_open')).toBe('Codex is browsing its transcript, where Enter would rewind the conversation. Close it with Esc in its terminal, then send the message again.')
     expect(messageHoldText('commandcode', 'permission_open')).toBe('Command Code is asking for permission. Answer it first, in the app or in its terminal, then send the message again.')
   })
@@ -370,6 +370,10 @@ describe('what the person is told', () => {
       ['credits_open', 'Claude Code is asking whether to use usage credits. Answer it in its terminal, then send the message again.'],
       ['auto_mode_open', 'Claude Code is asking whether to stay in auto mode. Answer it in its terminal, then send the message again.'],
       ['renderer_open', 'Claude Code is asking whether to try its fullscreen renderer. Answer it in its terminal, then send the message again.'],
+      // Its view scrolled up over its permission or question (#6144).
+      ['scrolled_open', 'Claude Code is waiting for your answer below its scrolled view. Scroll down in its terminal and answer it, then send the message again.'],
+      // Its permission or question over a draft in its box (#6173).
+      ['draft_open', 'Claude Code is waiting for your answer, with your message in its box. Send or clear it in its terminal and answer, then send the message again.'],
     ]
     for (const [hold, text] of texts) {
       expect(isMessageHold(hold), hold).toBe(true)
@@ -413,10 +417,10 @@ describe('what the person is told', () => {
 })
 
 describe('what the person is told when their message was typed and its Enter withheld', () => {
-  it('says what opened, that the message waits unsent in the prompt, and what sends or clears it', () => {
-    expect(messageWithheldText('codex', 'question_open')).toBe('Codex asked you a question just as your message was typed, so it was not sent; it waits in Codex\'s prompt. Answer the question in the app or in its terminal, then press Enter in its terminal to send the message, or clear it there.')
-    expect(messageWithheldText('claude', 'prompt_hidden')).toBe('Claude Code\'s screen could not be read as your message was typed, so it was not sent; it waits in Claude Code\'s prompt. Press Enter in its terminal to send the message, or clear it there.')
-    expect(messageWithheldText('gemini', 'menu_open')).toContain('opened another screen just as your message was typed, so it was not sent')
+  it('says what opened first, that the message is not sent, and what sends or clears it', () => {
+    expect(messageWithheldText('codex', 'question_open')).toBe('Not sent: Codex asked you a question first. Answer it, then press Enter in its terminal to send your message, or clear it there.')
+    expect(messageWithheldText('claude', 'prompt_hidden')).toBe('Not sent: Claude Code\'s screen could not be read. Press Enter in its terminal to send your message, or clear it there.')
+    expect(messageWithheldText('codex', 'menu_open')).toBe('Not sent: Codex opened another screen first. Finish it in its terminal, then press Enter there to send your message, or clear it.')
   })
 
   it('says what a message Harness will send itself waits for, and never that a screen opened when none was read (#5716)', () => {
@@ -427,6 +431,9 @@ describe('what the person is told when their message was typed and its Enter wit
     expect(messageWaitsText('codex', 'transcript_open')).toBe('Codex opened another screen just as your message was typed. Finish it in its terminal, and your message is sent.')
     expect(messageStillWaitsText('codex')).toBe('Your message still waits in Codex\'s prompt. Press Enter in its terminal to send it, or clear it there.')
     expect(messageBehindText('codex')).toBe('Your message waits: Codex\'s prompt still holds an earlier one. Press Enter in its terminal to send that one, or clear it there.')
+    // Over an open dialog, an Enter would answer it.
+    expect(messageStillWaitsText('codex', true)).toBe('Your message still waits in Codex\'s prompt. Finish what\'s on its screen in its terminal, then press Enter there to send it, or clear it.')
+    expect(messageBehindText('codex', true)).toBe('Your message waits: Codex\'s prompt still holds an earlier one. Finish what\'s on its screen in its terminal, then press Enter there to send that one, or clear it.')
     expect(messageChangedText('claude')).toBe('Your message was changed in Claude Code\'s prompt, so it was not sent. Press Enter in its terminal to send it.')
   })
 })

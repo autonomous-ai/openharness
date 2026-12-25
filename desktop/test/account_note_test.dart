@@ -71,6 +71,9 @@ class _Computer extends WsConn {
 
   /// Every question about accounts.
   final asked = <(String, _Json)>[];
+
+  /// Every other request, by its type: a restart's among them.
+  final others = <String>[];
   _Json answer = const {'ok': true};
   bool codex = false;
   String name = 'Work';
@@ -101,7 +104,10 @@ class _Computer extends WsConn {
     _Json payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
-    if (!type.startsWith('accounts_')) return const {};
+    if (!type.startsWith('accounts_')) {
+      others.add(type);
+      return const {};
+    }
     asked.add((type, payload));
     if (type != 'accounts_switch') await reading?.future;
     return switch (type) {
@@ -762,9 +768,9 @@ void main() {
     );
   });
 
-  // Refused for no work, it says what to do: try again, or restart the agent (#5993).
+  // Refused for no work, it says what to do: try again, or restart the agent (#5993), which Restart does (#6005).
   testWidgets(
-    'a switch refused for no work says what to do, and Switch tries again',
+    'a switch refused for no work says what to do, Switch tries again, and Restart restarts the agent',
     (tester) async {
       final pane = _Pane(tester);
       await pane.open(_choice());
@@ -779,12 +785,25 @@ void main() {
       await pane.frame(_refused('home_unknown', stop: 'stop-1'));
       expect(
         pane.shown,
-        "Can't tell which account it's on. Restart the agent. | Not now",
+        "Can't tell which account it's on. Restart the agent. | Restart | Not now",
       );
-      await pane.tap('Not now');
+      // The pane's own restart, and the line goes as Not now's does.
+      await pane.tap('Restart');
+      expect(pane.computer.others, contains('agent_restart'));
       expect(pane.computer.switches.last['action'], 'dismiss');
     },
   );
+
+  // Refused at no limit, a tap's own switch: Restart cancels it as Not now does (#6005).
+  testWidgets('Restart at no limit restarts the agent and cancels its switch', (
+    tester,
+  ) async {
+    final pane = _Pane(tester);
+    await pane.open(_refused('home_unknown'));
+    await pane.tap('Restart');
+    expect(pane.computer.others, contains('agent_restart'));
+    expect(pane.computer.switches.single['action'], 'cancel');
+  });
 
   testWidgets('one that waits for the turn can be cancelled', (tester) async {
     final pane = _Pane(tester);
@@ -913,7 +932,7 @@ void main() {
       ),
       (
         _refused('busy'),
-        'The agent is still working. Try again.',
+        "The agent is still working. Try when it's done.",
         ['Switch to Work', 'Not now'],
       ),
       (
@@ -925,7 +944,7 @@ void main() {
       (
         _refused('home_unknown'),
         "Can't tell which account it's on. Restart the agent.",
-        ['Not now'],
+        ['Restart', 'Not now'],
       ),
       (
         _refused('disk'),
@@ -961,6 +980,12 @@ void main() {
       ),
       (
         _refused('signed_out', stop: 'stop-1'),
+        'Sign in to Work on Mac Studio',
+        ['Sign in', 'Not now'],
+      ),
+      // Its login there no longer works (#6030): as one signed out.
+      (
+        _refused('login_expired', stop: 'stop-1'),
         'Sign in to Work on Mac Studio',
         ['Sign in', 'Not now'],
       ),
@@ -1020,6 +1045,22 @@ void main() {
       expect(pane.buttons, ['Sign in', 'Not now']);
       await pane.tap('Sign in');
       expect(opened, ['book']);
+    },
+  );
+
+  // Its first turn there was refused as that login could not be renewed (#6030): the daemon lists the account signed out.
+  testWidgets(
+    'one whose login there no longer works opens its computer\'s accounts to sign in',
+    (tester) async {
+      final pane = _Pane(tester, on: 'book');
+      final opened = <String>[];
+      pane.app.openAccounts = (computer, {signInTo}) => opened.add(computer);
+      await pane.open(_refused('login_expired', stop: 'stop-1'));
+      expect(pane.line, 'Sign in to Work on Ada’s MacBook');
+      expect(pane.buttons, ['Sign in', 'Not now']);
+      await pane.tap('Sign in');
+      expect(opened, ['book']);
+      expect(pane.computer.switches, isEmpty);
     },
   );
 

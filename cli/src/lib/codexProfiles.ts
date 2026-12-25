@@ -9,7 +9,7 @@
  * anything for a remote machine) to this machine's own state directory.
  */
 
-import { realpath, realpathSync } from 'fs'
+import { lstatSync, realpath, realpathSync } from 'fs'
 import { stat } from 'fs/promises'
 import { join, resolve, sep } from 'path'
 import { promisify } from 'util'
@@ -84,6 +84,16 @@ function realOrNull(path: string): string | null {
   } catch {
     return null
   }
+}
+
+/** Whether [file] is a plain file of this user's that no other can write, of at most LIST_MAX_BYTES: what `readLinkedCodexHomes`
+ *  asks of its list, for the accounts' own record of the folders (accounts/store.ts). */
+export function isOwnRecord(file: string): boolean {
+  try {
+    const st = lstatSync(file), uid = process.getuid?.()
+    return st.isFile() && (uid === undefined || st.uid === uid) && st.size <= LIST_MAX_BYTES
+      && (process.platform === 'win32' || (st.mode & 0o022) === 0)
+  } catch { return false }
 }
 
 /**

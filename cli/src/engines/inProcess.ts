@@ -14,6 +14,7 @@
  * never come here.
  */
 import type { ScreenReading } from './facets/screen.js'
+import type { EngineSubmission } from './facets/submission.js'
 import { terminalScreen } from './kit/screen.js'
 import { errorKind } from '../lib/log.js'
 import { isOtherEngine, type OtherEngine } from './otherEngines.js'
@@ -122,8 +123,20 @@ export function engineNow<Name extends OtherEngine>(name: Name, why: string): In
  * `inline`): the terminal's with the kit alone, the other engines' with their readers. `undefined`, which the
  * core reads as an unreadable screen, when their readers could not load, and for any engine not theirs.
  */
-export async function inProcessScreen(engine: AgentEngine, capture: string | null): Promise<ScreenReading | undefined> {
+export async function inProcessScreen(engine: AgentEngine, capture: string | null,
+  waiting?: readonly string[] | null): Promise<ScreenReading | undefined> {
   if (isTerminalEngine(engine)) return terminalScreen(capture)
   if (!isOtherEngine(engine)) return undefined
-  return (await loadEngine('screens'))?.legacyScreen(engine, capture)
+  return (await loadEngine('screens'))?.legacyScreen(engine, capture, waiting)
+}
+
+/**
+ * What reads the messages typed into an engine whose submissions no worker reads, for the core's process
+ * (core/engines/submissions.ts `inline`): its own code's. `undefined`, which the core reads as no reading, for an engine
+ * whose code has none or could not load, and for any engine not theirs. In line, as its code began to load when the
+ * session entered the registry (`preloadEngine`).
+ */
+export function inProcessSubmission(engine: AgentEngine): EngineSubmission | undefined {
+  const code = isOtherEngine(engine) ? engineNow(engine, 'a message was typed') : null
+  return code && 'submission' in code ? code.submission : undefined
 }

@@ -30,8 +30,11 @@
 /// first of the New Harness first-task ideas. It goes after Send or a spoken message; no cycling and
 /// no other additions were approved.
 /// Owner, 2026-10-23: that session (OpenCode, Claude Code, Codex) opens with the keyboard up over the
-/// task typed into the prompt — Claude Code's and Codex's typed by the phone — and its mic pretends:
-/// no microphone and no permission prompt, a second tap sends the prompt as it stands.
+/// task typed into the prompt — Claude Code's and Codex's typed by the phone.
+/// Owner, 2026-12-24: its mic listens, in the terminal as in its chat. The phone's microphone question
+/// comes at the first tap, never by itself, and what is said or typed replaces the task. The task is
+/// Desktop's starter also in the folder Desktop's setup made, while that is empty; the first idea
+/// anywhere else, and where the phone can't tell.
 abstract final class OnboardingCopy {
   /// ① The welcome's headline: everything lit, the promise.
   static const welcome =

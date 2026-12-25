@@ -15,12 +15,15 @@ import { readFileSync } from 'node:fs'
 import { createServer, type Socket } from 'node:net'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { TestRunner } from 'vitest'
 import { CableDecoder, CableType, encodeCableFrame } from '../../src/cable/cableFrame.js'
+import { isUsbConsoleUser } from '../../src/cable/usbConsoleUser.js'
 import { CAROUSEL_REFRESH_MS, DialCarousel, type DialMessage } from '../../src/testing/dialCarousel.js'
 
 export type { DialMessage }
 
 const here = dirname(fileURLToPath(import.meta.url))
+const SCREEN_IS_ANOTHERS = "this computer's screen belongs to another user, and the daemon leaves a dial to them"
 
 /**
  * The firmware version it greets with: the round firmware in this repo, so the daemon treats it as a dial of today, whose
@@ -83,6 +86,8 @@ export class FakeDial {
   /** When the daemon last said anything, and whether it has welcomed this dial since it last went quiet. */
   private heardAt = 0
   private welcomed = false
+  /** While on, nothing it says reaches the cable: see `hush`. */
+  private hushed = false
   private cadence: ReturnType<typeof setInterval> | null = null
   private readonly model = new DialCarousel()
   private readonly refreshing: ReturnType<typeof setInterval>
@@ -126,7 +131,14 @@ export class FakeDial {
     this.send({ t: 'settings.state', ok: true, settings: { ...settings } })
   }
 
+  /** Skips the test it is called from where the daemon would never open the dial (usbConsoleUser.ts), before it starts
+   *  anything: the test would wait for it in vain. A `beforeAll` has no test to skip, so there it throws. In CI it
+   *  always throws: skipping there would leave CI green with no dial tested. */
   static async open(options: FakeDialOptions = {}): Promise<FakeDial> {
+    if (!isUsbConsoleUser()) {
+      if (!process.env.CI) TestRunner.getCurrentTest()?.context.skip(SCREEN_IS_ANOTHERS)
+      throw new Error(SCREEN_IS_ANOTHERS)
+    }
     const bridge = spawn('python3', [join(here, 'ptyBridge.py')], { stdio: ['pipe', 'pipe', 'pipe'] })
     const path = await new Promise<string>((resolve, reject) => {
       let said = ''
@@ -190,13 +202,28 @@ export class FakeDial {
     return { t: 'hello', product: 'harness', proto: 3, mac: this.mac, fw: FAKE_DIAL_FW, hw: 'e2e', ...this.capabilities, ...(this.settings ? { settings: this.settings } : {}) }
   }
 
+  /**
+   * While [on], the dial hears and records what the daemon sends but writes nothing back: no pong, no greeting of its
+   * cadence, nothing `send` or `greet` is asked for. A ring the dial never answers (a pulled cable) and a greeting held
+   * while the daemon restarts both need it. What it would have said is dropped, not kept for later, as on a cable that
+   * carried nothing; off again, it speaks as before and its cadence greets on its own rule.
+   */
+  hush(on: boolean): void {
+    this.hushed = on
+  }
+
+  /** Every byte the dial says goes through here, so `hush` holds back all of it. */
+  private write(bytes: Uint8Array): void {
+    if (!this.hushed) this.cable.write(bytes)
+  }
+
   send(message: DialMessage): void {
-    this.cable.write(encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify(message), 'utf8')))
+    this.write(encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify(message), 'utf8')))
   }
 
   /** One chunk of what its microphone heard, between a `voice.begin` and its `voice.end`, as the firmware sends it. */
   audio(pcm: Buffer): void {
-    this.cable.write(encodeCableFrame(CableType.Pcm, pcm))
+    this.write(encodeCableFrame(CableType.Pcm, pcm))
   }
 
   /** What the glass shows: the tiles in order, the agent on the face (`null` is "Choose a pane"), the agents refused. */
@@ -280,7 +307,7 @@ export class FakeDial {
 
   /** Bytes that are no frames, straight onto the port: what a broken or hostile board sends. */
   flood(bytes: Buffer): void {
-    this.cable.write(bytes)
+    this.write(bytes)
   }
 
   /** The first welcome after `since`, waiting up to `ms`: a daemon that started again behind the port. */

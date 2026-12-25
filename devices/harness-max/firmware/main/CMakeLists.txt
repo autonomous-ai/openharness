@@ -112,6 +112,9 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE "CABLE_BOARD=\"max\"" CABLE_
 
 # As the Pro: snprintf() truncates safely, and -O2's format-truncation analysis errors on same-size copies.
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-format-truncation)
+# As the Pro: IDF's two panic entry points pass through last_words.c first, which records the panic's start in RTC memory
+# and restarts at once after a fault in the USB-Serial-JTAG block (#4851, #6131).
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=panicHandler" "-Wl,--wrap=xt_unhandled_exception")
 
 # Text atlases are baked at build time by the Pro's generator from the Pro's fonts (never committed). The text font is
 # fixed to the bundled Liberation Sans, so every machine bakes the same atlases; the pets draw with its faces.

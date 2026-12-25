@@ -323,22 +323,22 @@ void main() {
             edgeAgent('c', name: 'docs'),
           ],
         );
-        expect(find.textContaining('asking'), findsNothing);
+        expect(find.textContaining('needs you'), findsNothing);
 
         await focus.question('b');
         await frames(tester);
-        expect(find.text('api-fix asking'), findsOneWidget);
+        expect(find.text('api-fix needs you'), findsOneWidget);
 
         // Two asking are counted, not named.
         await focus.question('c');
         await frames(tester);
-        expect(find.text('2 asking'), findsOneWidget);
+        expect(find.text('2 need you'), findsOneWidget);
 
         // Answered elsewhere: the word goes.
         await focus.answered('b');
         await focus.answered('c');
         await frames(tester);
-        expect(find.textContaining('asking'), findsNothing);
+        expect(find.textContaining('need'), findsNothing);
         await focus.close();
       },
     );
@@ -353,7 +353,7 @@ void main() {
       );
       await focus.question('b');
       await frames(tester);
-      await tester.tap(find.text('api-fix asking'));
+      await tester.tap(find.text('api-fix needs you'));
       await frames(tester);
       expect(find.byType(TerminalSearchOverlay), findsOneWidget);
       await focus.close();
@@ -620,16 +620,28 @@ void main() {
       await focus.close();
     });
 
-    testWidgets('Interrupt pressed twice on a terminal the phone holds sends '
-        'esc twice, as before', (tester) async {
+    testWidgets('Interrupt again on a terminal the phone holds sends a second '
+        'esc only a second after the first', (tester) async {
       final focus = await openMenu(tester, working: true);
+      var now = DateTime(2026);
+      focus.app.syncClock = () => now;
+      Future<void> interruptAfter(Duration wait) async {
+        now = now.add(wait);
+        await tester.tap(find.byKey(const ValueKey('terminal-title')));
+        await frames(tester);
+        await tester.tap(find.text('Interrupt'));
+        await frames(tester);
+      }
+
       await tester.tap(find.text('Interrupt'));
       await frames(tester);
-      await tester.tap(find.byKey(const ValueKey('terminal-title')));
-      await frames(tester);
-      await tester.tap(find.text('Interrupt'));
-      await frames(tester);
+      await interruptAfter(const Duration(milliseconds: 900));
+      expect(focus.typed.where((key) => key == '\x1b'), hasLength(1));
+      await interruptAfter(const Duration(milliseconds: 100));
       expect(focus.typed.where((key) => key == '\x1b'), hasLength(2));
+      // A clock set back doesn't hold it.
+      await interruptAfter(const Duration(hours: -1));
+      expect(focus.typed.where((key) => key == '\x1b'), hasLength(3));
       await focus.close();
     });
 

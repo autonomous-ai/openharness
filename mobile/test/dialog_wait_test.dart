@@ -76,7 +76,7 @@ void main() {
       );
       expect(
         phoneAgentSummary(app.stateOf('m')!, entry.agent).label,
-        'Waiting for you',
+        'Needs you',
       );
       expect(app.agentNotices.unread.kindFor(b), NoticeKind.question);
     });
@@ -206,6 +206,46 @@ void main() {
     await app.handleEventForTest('m', frame('turn_ended', {}));
     expect(app.questionFor('m', 'b'), isNull);
   });
+
+  // An agent that moved conversation (a /clear) under a question a cancel left: the computer closes it by the
+  // conversation it was asked in, which names no agent any more (cli/src/core/questions.ts).
+  test(
+    'a question closes by its request once its agent left the conversation it '
+    'was asked in',
+    () async {
+      final app = await rig(_Recording());
+      Future<void> closed(String requestId) => app.handleEventForTest('m', {
+        'type': 'commander_question_close',
+        'agentId': 'session-before',
+        'dbSessionId': 'session-before',
+        'payload': {'requestId': requestId},
+      });
+
+      await app.handleEventForTest('m', frame('turn_started', {}));
+      await app.handleEventForTest(
+        'm',
+        frame('commander_question', {
+          'requestId': 'q1',
+          'questions': [
+            {'q': 'Which database?'},
+          ],
+        }),
+      );
+      await app.handleEventForTest(
+        'm',
+        frame('agent_activity', {
+          'activity': {'state': 'idle'},
+        }),
+      );
+      await closed('q0');
+      expect(app.questionFor('m', 'b')?.requestId, 'q1');
+      expect(app.agentNotices.unread.kindFor(b), NoticeKind.question);
+
+      await closed('q1');
+      expect(app.questionFor('m', 'b'), isNull);
+      expect(app.agentNotices.unread.contains(b), isFalse);
+    },
+  );
 }
 
 class _Recording extends SilentSystemNotices {

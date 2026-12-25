@@ -1,10 +1,14 @@
 /// Every line of the accounts screen, word for word (#5661, the plan's "Copy, exact").
 library;
 
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/accounts/account_lines.dart';
 import 'package:harness/accounts/accounts_controller.dart';
 import 'package:harness/accounts/accounts_models.dart';
+import 'package:harness/usage/usage_account_key.dart';
 
 final _now = DateTime.fromMillisecondsSinceEpoch(1790000000000);
 
@@ -292,7 +296,7 @@ void main() {
         await line({
           'error': 'AGENT_STAYS',
           'agents': [
-            {'agentId': 'a1', 'why': 'working'},
+            {'agentId': 'a1', 'why': 'busy'},
             {'agentId': 'a3', 'why': 'later'},
             {'agentId': 'a2', 'why': 'signed_out'},
           ],
@@ -307,7 +311,7 @@ void main() {
         [
           [
             'a1',
-            {'agentId': 'a1', 'why': 'working'},
+            {'agentId': 'a1', 'why': 'busy'},
             true,
           ],
           [
@@ -325,7 +329,7 @@ void main() {
       );
       // One shape alone: anything else is no answer this window reads.
       expect(
-        await line({'error': 'AGENT_STAYS', 'agentId': 'a1', 'why': 'working'}),
+        await line({'error': 'AGENT_STAYS', 'agentId': 'a1', 'why': 'busy'}),
         "Couldn't remove Work. Try again.",
       );
       // The next try starts afresh.
@@ -377,7 +381,12 @@ void main() {
       );
       String of(String why, [Map<String, dynamic> more = const {}]) =>
           said({'agentId': 'a1', 'why': why, ...more});
-      expect(of('working'), "Fix the login is working. Try when it's done.");
+      // At work: the switch's own line, by its name (#6005), and by an older Harness's name for it.
+      expect(of('busy'), "Fix the login is still working. Try when it's done.");
+      expect(
+        of('working'),
+        "Fix the login is still working. Try when it's done.",
+      );
       expect(
         of('asks'),
         'Fix the login is asking you something. Answer it first.',
@@ -651,7 +660,7 @@ void main() {
         expect(line(AgentAccountShow.moving, asks: true), 'Switching to Work…');
         expect(
           line(AgentAccountShow.refused, why: SwitchWhy.busy, asks: true),
-          'The agent is still working. Try again.',
+          "The agent is still working. Try when it's done.",
         );
       },
     );
@@ -712,7 +721,7 @@ void main() {
           SwitchWhy.twoPanes:
               'This conversation is open somewhere else. Close it first.',
           SwitchWhy.signedOut: 'Sign in to Work on Mac Studio',
-          SwitchWhy.busy: 'The agent is still working. Try again.',
+          SwitchWhy.busy: "The agent is still working. Try when it's done.",
           SwitchWhy.asks: 'The agent is asking you something. Answer it first.',
           SwitchWhy.waited: "Its turn didn't end in 30 minutes. Try again.",
           SwitchWhy.disk: 'Not enough disk space to switch',
@@ -732,6 +741,8 @@ void main() {
               "Can't tell which account it's on. Restart the agent.",
           SwitchWhy.newer: "Couldn't switch. Try again.",
           SwitchWhy.paused: 'Work is paused',
+          // Its login there no longer works (#6030): as one signed out.
+          SwitchWhy.loginExpired: 'Sign in to Work on Mac Studio',
         },
       );
       expect(
@@ -849,4 +860,65 @@ void main() {
       "Codex can't continue this conversation on Work. Still on Personal.",
     );
   });
+
+  // One line for one state (#6005): an agent at work is told what the dial tells it (cli/src/accounts/__fixtures__/lines.json).
+  test("an agent at work, in the dial's words", () {
+    final cases =
+        (jsonDecode(
+              File('../cli/src/accounts/__fixtures__/lines.json')
+                  .readAsStringSync(),
+            ) as Map<String, dynamic>)['cases']
+            as List<dynamic>;
+    final dial =
+        cases.firstWhere((each) => each['parts']['why'] == 'busy')['line']
+            as String;
+    expect(busyLine('The agent'), '${dial.replaceFirst(' · ', '. ')}.');
+    expect(
+      switchWhyLine(
+        SwitchWhy.busy,
+        engine: AccountEngine.claude,
+        computer: 'Mac Studio',
+      ),
+      busyLine('The agent'),
+    );
+  });
+
+  // Both apps say the same of the same agent (#6156): the phone's test reads these rows too.
+  test(
+    'a row about an agent names its account only when it is an added one',
+    () {
+      final rows =
+          (jsonDecode(
+                File('../cli/src/accounts/__fixtures__/lines.json')
+                    .readAsStringSync(),
+              ) as Map<String, dynamic>)['rows']
+              as List<dynamic>;
+      expect(rows, isNotEmpty);
+      for (final row in rows) {
+        final engine = AccountEngine.values.byName(row['engine'] as String);
+        expect(
+          agentAccountLabel(
+            [
+              for (final each in row['accounts'] as List<dynamic>)
+                EngineAccount(
+                  id: accountId(
+                    engine.name,
+                    each['home'] as String? ?? 'default',
+                  ),
+                  engine: engine,
+                  isDefault: each['default'] == true,
+                  number: each['number'] as int?,
+                  name: each['name'] as String?,
+                  state: AccountState.signedIn,
+                ),
+            ],
+            engine,
+            row['home'] as String?,
+          ),
+          row['label'],
+          reason: row['name'] as String,
+        );
+      }
+    },
+  );
 }

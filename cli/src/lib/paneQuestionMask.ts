@@ -4,8 +4,9 @@
  * where the pane is read, before the core shapes the question (spec Decision 6). The core answers by those words and
  * keys the row by its number, so an answer goes in by keystroke, never by typing the masked words.
  */
-import type { PaneView, QuestionRow } from '../engines/facets/screen.js'
-import { parseRow, stripAnsi } from '../engines/kit/questionPane.js'
+import type { PaneView, QuestionRow, QuestionView } from '../engines/facets/screen.js'
+import { offersApproval, parseRow, recardCommand, stripAnsi } from '../engines/kit/questionPane.js'
+import { requestMark } from '../engines/kit/requestMark.js'
 import { maskSecrets } from './secretMask.js'
 import { maskCut } from './secretMaskCut.js'
 
@@ -124,6 +125,33 @@ function cutAtBreak(own: string[], width: number): string | null {
   return null
 }
 
+/** A row of Claude Code's question behind its gutter (engines/kit/questionPane.ts `gutteredQuestion`). */
+const QUESTION_GUTTER = /^ {2}\u2502 /
+
+/**
+ * [question] as its reader joined it from rows behind Claude Code's `│ ` gutter, cut before a row's last run that the
+ * next row's first completes as one the mask hides, as a command's rows are (#6166): joined at a space, the mask would
+ * see neither half. Its reader's own cut (`…`, at a row full to the wrap) is such a question too, and only the breaks
+ * before it are its words'. Null where it has no such rows, or no such run.
+ */
+function gutterCut(lines: string[], question: string): string | null {
+  for (let end = lines.length - 1; end > 0; end--) {
+    if (!QUESTION_GUTTER.test(lines[end])) continue
+    let start = end
+    while (start > 0 && QUESTION_GUTTER.test(lines[start - 1])) start--
+    const rows = lines.slice(start, end + 1).map((line) => line.trimEnd().replace(QUESTION_GUTTER, ''))
+    const shown = question.endsWith('\u2026') ? question.slice(0, -1) : question
+    if (rows.length < 2 || (rows.join(' ') !== question && !(shown !== question && rows.join(' ').startsWith(shown)))) { end = start; continue }
+    for (let k = 0, at = rows[0].length; k + 1 < rows.length && at <= shown.length; at += 1 + rows[++k].length) {
+      if (maskSecrets(`${lastRun(rows[k])}${/^\S*/.exec(rows[k + 1])![0]}`).count === 0) continue
+      const words = rows.slice(0, k + 1).join(' ')
+      return `${words.slice(0, Math.max(0, words.lastIndexOf(' ')))}\u2026`
+    }
+    return null
+  }
+  return null
+}
+
 /** [text] masked, with the run at each end the pane broke ([head], [tail]) dropped for `…`, unless it ends in a mask. */
 function maskBroken(text: string, head: boolean, tail: boolean): string {
   if (!head && !tail) return maskSecrets(text).text
@@ -132,7 +160,7 @@ function maskBroken(text: string, head: boolean, tail: boolean): string {
 
 /**
  * The place, from 1, of [view]'s question among its call's questions, from the `Question n/m` counter on the question's
- * own line or the lines right above it: null with no counter there, or a counter of fewer than two questions.
+ * own line or the lines right above it: 0 for its call's only one, null with no counter there.
  */
 export function questionCounter(capture: string, view: PaneView): number | null {
   if (view?.kind !== 'question' || !view.question) return null
@@ -140,7 +168,7 @@ export function questionCounter(capture: string, view: PaneView): number | null 
   const at = lines.findLastIndex((line) => line.endsWith(view.question))
   for (let i = at; i >= 0 && at - i <= COUNTER_REACH && lines[i]; i--) {
     const counter = COUNTER.exec(lines[i])
-    if (counter) return Number(counter[2]) >= 2 ? Number(counter[1]) : null
+    if (counter) return Number(counter[2]) >= 2 ? Number(counter[1]) : 0
   }
   return null
 }
@@ -153,10 +181,17 @@ export function questionCounter(capture: string, view: PaneView): number | null 
  * row's number (`(2) Use [secret]`), or the second would select the first. The number goes first: the dial keeps a
  * label to 80 bytes and answers by its start. A question the mask changed gains [place], its place among its dialog's
  * questions (Claude Code's tab, or `questionCounter`): the core keys an answer to a question by its words, and the
- * reading sees one question at a time, so two masked alike would read as one.
+ * reading sees one question at a time, so two masked alike would read as one. 0, a call's only question, gains none. One
+ * named by its asking carries [place] besides, masked or not (#6153).
  */
-export function maskPaneView(view: PaneView, capture: string, place: number | null): PaneView {
+export function maskPaneView(view: PaneView, capture: string, place: number | null, spaced: ReadonlySet<string> = new Set()): PaneView {
   if (view?.kind !== 'question') return view
+  const shown = { ...maskQuestion(view, capture, place, spaced), ...(view.place === undefined ? {} : { place }) }
+  if (!view.permission && !offersApproval(view.rows)) return shown
+  return { ...shown, mark: requestMark(JSON.stringify([view.question, view.command, view.rows.map((row) => row.label), view.mark])) }
+}
+
+function maskQuestion(view: QuestionView, capture: string, place: number | null, spaced: ReadonlySet<string>): QuestionView {
   const lines = screenLines(capture)
   const width = lines.reduce((widest, line) => Math.max(widest, line.length), 0)
   // The line a text ends on, as the reading took it: an option's row, a question's line, a title's argument.
@@ -167,8 +202,10 @@ export function maskPaneView(view: PaneView, capture: string, place: number | nu
     && brokenAtEnd(lines[lines.findLastIndex((line) => line.trim() === text) - 1], width)
   // A label starts after its number on its own line, so only its end can be broken. One the reading joined over lines
   // the pane wrapped ends, as one screen line did, at the first of its own lines the pane may have broken a key at: past
-  // it is the rest of a run, which no shape matches apart.
+  // it is the rest of a run, which no shape matches apart. A row its reader proved broke at spaces alone ([spaced]) is
+  // its words as they are: no run of it is cut (#6166).
   const masked = view.rows.map((row) => {
+    if (spaced.has(row.number)) return maskBroken(row.label, false, false)
     const own = wrappedLines(lines, row)
     const cut = own && cutAtBreak(own, width)
     return cut === null ? maskBroken(row.label, false, endsBroken(row.label)) : maskBroken(cut, false, true)
@@ -176,10 +213,27 @@ export function maskPaneView(view: PaneView, capture: string, place: number | nu
   const read = masked.map(norm)
   const raw = view.rows.map((row) => norm(row.label))
   const cut = view.permission && view.question.length === TITLE_CUT && view.question.endsWith('\u2026')
-  const question = maskBroken(view.question, startsBroken(view.question), cut || endsBroken(view.question))
+  const guttered = gutterCut(lines, view.question)
+  const question = guttered !== null ? maskSecrets(guttered).text
+    : maskBroken(view.question, startsBroken(view.question), cut || endsBroken(view.question))
+  if (view.command !== undefined) {
+    // A command card's words are its command's: masked a row at a time, a key the pane broke at a row's end (or over two
+    // rows) dropped for `…`, and then not whole, as the reader can't be sure of that row. Claude Code wraps a long row at
+    // a space it carries to the next row, so a row that goes on with one was not broken at its end.
+    const rows = view.command.split('\n')
+    const broken = rows.map((row, k) => k + 1 < rows.length && row !== '' && ((endsBroken(row) && !/^\s/.test(rows[k + 1]))
+      || maskSecrets(`${lastRun(row)}${/\S*/.exec(rows[k + 1].trimStart())![0]}`).count > 0))
+    const command = rows.map((row, k) => maskBroken(row, k > 0 && broken[k - 1], broken[k])).join('\n')
+    // What a mask hides is not seen, and may be more than a key (`rm -rf basic ~/Documents/x` shows `rm -rf basic
+    // [secret]`): a card whose command or rows lost anything to it, a row at a time or as one text as the dial masks it,
+    // is not whole (#6063). A row answered on the computer gives nothing from afar, whatever it lost (#6166).
+    const hid = command !== view.command || maskSecrets(view.command).count > 0
+      || view.rows.some((row, i) => !row.onComputer && (masked[i] !== row.label || maskSecrets(row.label).count > 0))
+    return recardCommand({ ...view, command: view.command, rows: view.rows.map((row, i) => ({ ...row, label: masked[i] })) }, command, view.whole === true && !broken.includes(true) && !hid)
+  }
   return {
     ...view,
-    question: question !== view.question && place !== null ? `(${place}) ${question}` : question,
+    question: question !== view.question && place ? `(${place}) ${question}` : question,
     rows: view.rows.map((row, i) => ({
       ...row,
       label: read.some((other, j) => alike(other, read[i]) && !alike(raw[j], raw[i])) ? `(${rowPlace(row)}) ${masked[i]}` : masked[i],

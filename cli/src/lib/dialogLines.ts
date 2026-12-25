@@ -22,6 +22,12 @@ export const DIALOG_LINES: KnownLines<PersonDialog> = {
   credits: 'Use usage credits?',
   auto_mode: 'Stay in auto mode?',
   renderer: 'Try fullscreen?',
+  // Its view scrolled up over its permission or question (#6144).
+  scrolled: 'Scroll down to answer',
+  // Its permission or question over a draft in its box (#6173).
+  draft: 'Clear your message to answer',
+  // A question cut at its top by a short pane (#6154).
+  cut: 'Answer on the computer',
   // Codex's own screens that wait on the person (#5623).
   daemon: "Fix Codex's server?",
   sandbox: 'Set up the sandbox?',

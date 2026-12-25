@@ -1,0 +1,23 @@
+  [38;5;75m>_ [1m[39mOpenAI Codex[0;2m (v0.175.0)[0m
+     [2m~/work[0m
+[2m  permissions: [0;1m[38;5;5mYOLO mode[0m
+
+[38;5;255m[48;5;238m
+[1;2m› [0m[38;5;255m[48;5;238mDO:request_user_input {"questions":
+  [{"id":"shape","header":"Shape","question":"Which shape?","options":
+  [{"label":"Round","description":"a circle"},
+  {"label":"Square","description":"four sides"}]}]}
+
+[39m[49m
+
+
+
+  [2mQuestion 1/1 (1 unanswered)[0m
+  [38;5;75mWhich shape?[39m
+
+  [1;7m› 1. Round              [0;7ma circle[1m                                            [0m
+    2. Square             [2mfour sides[0m
+    3. None of the above  [2mOptionally, add details in notes (tab)[0m
+
+  [1mtab[0m to add notes[2m | [0;1menter[0m to submit answer[2m | [0;1mesc[0m to interrupt
+

@@ -30,7 +30,7 @@ export interface ChoiceMenu { resets?: number }
 /** [times]: those the line and the labels say. */
 export interface ChoiceWords { line: string; opts: { key: 'stop' | 'wait'; label: string }[]; times: SaidTime[] }
 /** A switch would only be refused again, may have been made, or goes to one the person keeps out of every next. */
-const NO_SWITCH: ReadonlySet<SwitchWhy> = new Set(['signed_out', 'no_room', 'other_copy', 'unsure', 'paused', 'home_unknown'])
+const NO_SWITCH: ReadonlySet<SwitchWhy> = new Set(['signed_out', 'no_room', 'other_copy', 'unsure', 'paused', 'home_unknown', 'login_expired'])
 type Clock = Parameters<typeof resetWhen>[2]
 
 /** Null: nothing to ask. A switch under way needs nobody, and a stopped agent has a row of its own. */
@@ -51,7 +51,7 @@ export function choiceWords(parts: ChoiceParts, now: number, clock: Clock, menu?
     other_copy: (_, to) => `${to || 'The other account'} already has another copy of this conversation`,
     two_panes: () => 'This conversation is open somewhere else · Close it first',
     signed_out: (_, to) => signIn(to),
-    busy: () => 'The agent is still working · Try again',
+    busy: () => "The agent is still working · Try when it's done",
     asks: () => 'The agent is asking you something · Answer it first',
     waited: () => "Its turn didn't end in 30 minutes · Try again",
     disk: () => 'Not enough disk space to switch',
@@ -63,6 +63,8 @@ export function choiceWords(parts: ChoiceParts, now: number, clock: Clock, menu?
     not_ready: () => "Couldn't switch just now · Try again",
     home_unknown: () => "Can't tell which account it's on · Restart the agent",
     paused: (_, to) => `${to || 'The other account'} is paused`,
+    // Its login no longer works here (#6030): the same as one signed out.
+    login_expired: (_, to) => signIn(to),
   }
   const line = show === 'refused' ? refused[why ?? 'unsure']
     : show === 'none' && parts.paused ? (from: string) => `${limit(from)} · Others are paused`

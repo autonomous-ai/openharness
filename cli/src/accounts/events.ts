@@ -16,7 +16,7 @@
 import type { AgentView } from '../core/api.js'
 import { codexTaskBoundary } from '../engines/codex/normalizer.js'
 import { errorKind } from '../lib/log.js'
-import { accountOf, homeOf } from './choices.js'
+import { accountOf, homeHeard, homeOf } from './choices.js'
 import { labelOf } from './labels.js'
 import { nextAccount, type Candidate } from './rules.js'
 import { askedSince, whichStop, type FoundStop } from './stops.js'
@@ -77,8 +77,9 @@ const ON_NONE: Home = { key: '', id: null }
 /** It has no conversation yet, and no home of its own. */
 const NOT_TOLD: Home = { key: '' }
 
-/** The stop that an agent's last turn ended at, and the account it was on then. `at`: the same in each copy of the conversation. */
-interface Stand { found: FoundStop; at: number; sessionId: string; on: Home }
+/** The stop that an agent's last turn ended at, and the account it was on then. `at`: the same in each copy of the conversation.
+ *  `early`: its agent's home was not heard yet, so `on` may be another's. */
+interface Stand { found: FoundStop; at: number; sessionId: string; on: Home; early: boolean }
 /** [begun]: the number of the switch that a turn began after. */
 interface Its { row: AgentView; runs: boolean; home?: Home; stand?: Stand; begun?: number }
 /** A stop that is being worked. `since`: the last number before that. */
@@ -143,7 +144,7 @@ export function createEvents({ store, switcher, identity, candidates, lookNow, n
     // Read by an earlier process. One of over a day ago was never kept, but a switch since may be.
     const id = kept.find((each) => each.kind === 'limit' && each.at === at)?.account
       ?? (kept.find((each) => each.kind === 'switched' && each.at > at) as End | undefined)?.from
-    return its.stand = { found, at, sessionId, on: id ? { key: '', id } : homeNow(its) }
+    return its.stand = { found, at, sessionId, on: id ? { key: '', id } : homeNow(its), early: !id && !homeHeard(row) }
   }
 
   const label = (id: string | null): string => {
@@ -251,7 +252,8 @@ export function createEvents({ store, switcher, identity, candidates, lookNow, n
       const { agentId } = row, its: Its = { ...agents.get(agentId), row, runs: true }
       if (row.guest) return void agents.delete(agentId)
       agents.set(agentId, its)
-      homeNow(its)
+      const on = homeNow(its), { stand } = its
+      if (stand?.early && stand.sessionId === row.sessionId && homeHeard(row)) Object.assign(stand, { on, early: false })
     },
     gone(agentId) {
       const its = agents.get(agentId)

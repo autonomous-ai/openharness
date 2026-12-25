@@ -13,8 +13,8 @@ about the agent changed.
 
 Claude Code and Codex, whose boxes Harness reads. The other engines keep today's behavior.
 
-**Remember.** `core/input.ts` keeps, per agent, the words it typed without their Enter. One entry per agent, in memory
-only, gone with the agent. Every writer passes there: the person's messages, Agent Messages, the dial.
+**Remember.** `core/input.ts` keeps, per agent, the words it typed without their Enter. One entry per agent, its words in
+memory only. Every writer passes there: the person's messages, Agent Messages, the dial.
 
 **Look.** Under the pane's write lock, the screen is read, then the box:
 
@@ -55,12 +55,29 @@ Another message's turn lets nothing go: it may have been queued before. While th
 
 **What waits.** Messages sent meanwhile wait behind it in order, within today's limits (8 messages, 24 KB; one more is
 refused, and said so). The person is told when a message is held, with what lets it through, and once more after 3 minutes.
+While something is open over the box they are told to finish that first, then press Enter: that Enter would answer it.
 
 **Stop.** A held message is cancelled, as a typed one is today: Harness never presses its Enter, whether the Stop came while
 it waited, while its box was being looked at, or while it was still being typed. Every Enter of a message, the first, a late
 one or a second try, asks about a Stop last, once the pane is this write's. The core keeps each agent's last Stop for it, so
 the app's route and the dial's follow one rule. Its words may still be in
 the box, so what is sent next waits until they are gone, and the person is told to clear them.
+A message sent before the Stop and typed nowhere yet (in its checks, waiting for the pane, behind another) is never typed,
+whether or not the Stop's key goes in: the person's goes back to the app's box, a teammate's to its mailbox (#6050).
+
+**A teammate's words at a Stop** (#6050). Typed into a running turn, they may still be in the engine's queue, which a Stop
+puts back in the box (Antigravity, and Codex, which is pressed Ctrl-C while messages wait). Nobody took them back, so they
+are kept too. What becomes of one whose Enter the Stop held back is each engine's own (Antigravity puts its queue in its
+place, Claude Code and Codex leave it there), so the box is read once the Stop's key is in, for about a second, three while
+it does not say: not there, it was never sent and goes back to its mailbox; still there, or the box not read, it is kept.
+Nothing is sent until a message comes, whoever it is from: they go first, on their own, and it after them. While a dialog is
+open or the screen cannot be read, that message is refused with the reason, as with nothing kept, and they stay. Another
+teammate's message never waits behind words that only the person can send or clear: it goes back to its mailbox. The
+person's own words, a program's `harness reply` included, stay stopped.
+
+A Stop may stop nothing: on Codex with nothing going on, with messages waiting and words in the box, or with its screen not
+read (#6069), and on any engine whose terminal refuses its key. Nothing moved then, so what the engine queued stays there,
+for a later Stop to find, and a teammate's words alone in the box are kept in the same way, to go first.
 
 **Dropping one.** Clear the box in the terminal, or Stop. Once typed, a message is not taken back with Cancel, on the dial's
 route as on the app's: its words are in the box already.
@@ -69,8 +86,9 @@ route as on the app's: its words are in the box already.
 the same way. If the box still holds exactly its words when the next message comes, its Enter is pressed first. If the next
 message is the same text sent again, that one Enter sends it, and it is not typed twice.
 
-**Not covered.** A core that restarts forgets what it left: the text is then the person's draft, as today. Covering it
-would write message text to disk.
+**After a restart** (#6058). The words are forgotten, as keeping them would write message text to disk, but the agent's row
+still says that some may be there, a teammate's put back by a Stop included: nothing is sent on them, and the next message
+waits until the box is empty ([design](2026-12-23-waiting-message-restart-design.md)).
 
 **One way for each box.** This memory is for an Enter Harness did not press, on the engines whose box it can compare with its
 own words. OpenClaw's refused message is another case and keeps its own handling (`clearRefused` in `lib/sessionInput.ts`):

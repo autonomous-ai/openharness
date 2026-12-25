@@ -5,7 +5,10 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
+import 'package:harness_mobile/phone/voice_mic_action.dart';
+import 'package:harness_mobile/phone/voice_mic_face.dart';
 import 'package:harness_mobile/phone/voice_notice.dart';
+import 'package:harness_mobile/terminal/terminal_session.dart';
 
 import 'voice_fakes.dart';
 
@@ -546,6 +549,69 @@ void main() {
     });
   });
 
+  group('a message that came back', () {
+    test('is what the tap sends and the swipe down deletes, after a take kept '
+        'or being recorded', () {
+      fakeAsync((async) {
+        final session =
+            TerminalSession(
+                machineId: 'm',
+                agentId: 'a',
+                agentName: 'a',
+                engineId: 'claude',
+                send: (_, _) async => true,
+                sendBinary: (_) async => true,
+              )
+              ..status = TerminalSessionStatus.controlling
+              ..streamId = 's';
+        addTearDown(session.dispose);
+        final said = <String>[];
+        VoiceMicAction mic() =>
+            voiceMicAction(voice, session, resend: () => said.add('again'));
+        void swipe() =>
+            voiceSwipeDown(voice, drop: () => said.add('deleted'))?.call();
+
+        expect(mic().face, VoiceMicFace.retry);
+        mic().onPressed!();
+        swipe();
+        expect(said, ['again', 'deleted']);
+
+        // The take first: its own tap and swipe.
+        start(async);
+        expect(mic().face, VoiceMicFace.listening);
+        speak(async, 500);
+        batch.error = offline;
+        backend.socket.drop();
+        unawaited(voice.submit(deliver));
+        async.flushMicrotasks();
+        expect(voice.kept, isNotNull);
+        swipe();
+        expect(voice.kept, isNull);
+        expect(said, ['again', 'deleted']);
+
+        // Nor under a mic still opening.
+        final permission = recorder.pendingPermission = Completer<bool>();
+        start(async);
+        expect(mic().face, VoiceMicFace.starting);
+        swipe();
+        expect(said, ['again', 'deleted']);
+        unawaited(voice.stopListening());
+        permission.complete(true);
+        async.flushMicrotasks();
+        voice.clear();
+
+        // Not into a terminal that takes no input.
+        session.status = TerminalSessionStatus.takenOver;
+        expect(mic().face, VoiceMicFace.retry);
+        expect(mic().onPressed, isNull);
+
+        // Chat's mic: there the text is in the box.
+        expect(voiceMicAction(voice, session).face, VoiceMicFace.talk);
+        expect(voiceSwipeDown(voice), isNull);
+      });
+    });
+  });
+
   group('ended from outside', () {
     void expectKeptAfterOutsideEnd() {
       expect(voice.status, VoiceInputStatus.idle);
@@ -593,17 +659,6 @@ void main() {
         async.elapse(VoiceInputController.stallAfter);
         async.flushMicrotasks();
         expectKeptAfterOutsideEnd();
-      });
-    });
-
-    test('a pretend take is only dropped', () {
-      fakeAsync((async) {
-        unawaited(voice.startListening(pretend: () => 'fix it'));
-        async.elapse(const Duration(seconds: 1));
-        voice.didChangeAppLifecycleState(AppLifecycleState.paused);
-        expect(voice.status, VoiceInputStatus.idle);
-        expect(voice.kept, isNull);
-        expect(delivered, isEmpty);
       });
     });
   });

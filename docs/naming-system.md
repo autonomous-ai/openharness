@@ -67,6 +67,7 @@ and **Browser**. Technical documentation may still call the terminal interface a
 | **Terminal** | A shell for entering commands. | New terminal. |
 | **Project** | The files and working context for the work, on a particular computer. | Choose the website project. |
 | **Task** | The work requested. | Add a search field. |
+| **Background** | An agent whose turn is over while commands it started still run. It is not at work and waits for no answer. | `Background · 4m`. |
 | **Browser** | The optional browser for web content and visual review. | Open the browser. |
 | **An agent's Browser** | That agent's own sandboxed Chrome, which it drives and its person can use too. A web pane shows one address. | Sign in to Gmail in Faye's Browser. |
 | **Connections** | Service accounts available to agents running as the same local user on a Harness computer. | Open Connections; connect GitHub. |
@@ -97,6 +98,36 @@ A project belongs to a computer; identical paths on different computers do not
 identify the same project. Use the actual project or computer name when that
 context matters. A plain terminal opens directly without an agent, project, or
 task form.
+
+## An agent's state
+
+An agent's state has one word on every platform (#6169). The Desktop writes it with a capital, the phone in small
+letters; the phone says nothing for an idle agent. A line beside the word that says what is asked, or which limit,
+stays as it is.
+
+| Word | It stands when | Desktop | Phone |
+| --- | --- | --- | --- |
+| **Done** | The last turn finished and the person has not seen it in that app yet. | Done (a tab's hint: `Done · unread`) | done |
+| **Needs you** | A question, a permission or an engine's own dialog, a sign-in among them, waits for the person; or the agent stopped at its usage limit, and no switch of account is planned or runs. | Needs you | needs you |
+| **Working** | A turn is open, and not only waiting for its commands. | Working | working |
+| **Background** | The turn is over and commands the agent started still run. | Background | background |
+| **Idle** | None of the others: a finished turn once it is seen. | Idle | no word |
+| **Failed** | The start failed, or the last turn ended in an error, until the next turn. A turn the person stopped did not fail. | Failed | failed (a turn's error) |
+| **Stopped** | The agent is stopped. | Stopped | stopped |
+| **Offline** | Its computer is offline or not connected. | Offline | the computer's word |
+
+Done becomes Idle by being seen, never by time: the agent's pane comes on screen, or its banner or its row in the inbox
+is read. Each app keeps what it has seen by itself.
+
+The words are one list, `cli/src/lib/__fixtures__/state-words.json`, which the Desktop's and the phone's tests read: a
+word changes there first. Values in the CLI's JSON, events and measures keep their names, and so does Android's
+channel id.
+
+`harness watch` keeps its own printed words, `needs person` among them: its reader is often another agent, which
+would read `needs you` as meaning itself.
+
+The dials keep their own words until a firmware says otherwise: `Done` on Harness Max and Pro, `Needs you` and
+`Resting` on the Max, `Needs your answer` on the round dial.
 
 ## Action names
 

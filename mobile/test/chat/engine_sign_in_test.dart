@@ -9,11 +9,15 @@ import 'package:harness_mobile/accounts/sign_in_sheet.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/chat/engine_sign_in.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/shared/theme/appearance_prefs_store.dart';
+import 'package:harness_mobile/shared/theme/color_palette.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/terminal/terminal_look.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
 import '../phone_edge/edge_fixture.dart';
 import '../voice_fakes.dart';
+import 'chat_fixture.dart';
 
 const _client = '9d1c250a-e61b-44d9-88ed-5944d1962f5e';
 
@@ -191,6 +195,44 @@ void main() {
       await rig.end(tester);
     },
   );
+
+  testWidgets("in a light app its button that waits is a light palette's", (
+    tester,
+  ) async {
+    Future<Color?> waiting(AppearancePrefs prefs) async {
+      final rig = _Rig();
+      setPhone(tester, largePhone);
+      await tester.pumpWidget(
+        lookApp(
+          lookStore(prefs),
+          TerminalLook(
+            child: TerminalPage(
+              notifier: rig.app,
+              machineId: 'm',
+              agentId: 'a',
+              voice: edgeVoice().voice,
+            ),
+          ),
+        ),
+      );
+      await frames(tester);
+      await _tap(tester, find.text('Sign in'));
+      final words = tester.widget<RichText>(
+        find.descendant(
+          of: find.text('Signing in…'),
+          matching: find.byType(RichText),
+        ),
+      );
+      await _tap(tester, find.text('Cancel'));
+      await rig.end(tester);
+      return words.text.style?.color;
+    }
+
+    expect(
+      await waiting(themeLight),
+      await waiting(const AppearancePrefs(palette: HarnessPalette.paper)),
+    );
+  });
 
   testWidgets("a page that is not Claude's is not opened", (tester) async {
     final rig = _Rig()

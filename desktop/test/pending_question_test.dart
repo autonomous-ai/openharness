@@ -183,7 +183,7 @@ void main() {
     // heard of without a release of its own.
     test('each kind shows the line its daemon sent (#5694)', () {
       final lines = cliDialogLines();
-      expect(lines, hasLength(20));
+      expect(lines, hasLength(23));
       lines.forEach((kind, line) {
         final dialog = dialogOf({
           'requestId': 'd_$kind',
@@ -606,7 +606,7 @@ void main() {
             },
           });
           await Future<void>.delayed(Duration.zero);
-          expect(app.agentAlerts.alerts.single.sentence, 'Waiting on you');
+          expect(app.agentAlerts.alerts.single.sentence, 'Needs you');
           expect(app.agentUnread.kindFor('m1', 'a1'), AlertKind.needsYou);
           expect(played, [AlertKind.needsYou.sound]);
 

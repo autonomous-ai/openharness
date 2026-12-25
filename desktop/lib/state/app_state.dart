@@ -154,6 +154,7 @@ import 'pane_list.dart';
 import 'pane_list_widths.dart';
 import 'pending_question.dart';
 import 'search_when.dart';
+import 'sent_messages.dart';
 import 'session_content_search.dart';
 import 'session_preview.dart';
 import 'session_tail.dart';
@@ -595,6 +596,9 @@ class MachineState {
   /// agent started opens beside its starter only when it appears after
   /// (`AppNotifier._openStartedChild`), never on a restore.
   bool agentsListedOnce = false;
+
+  /// When it came back; null once its list of agents was read since ([AppNotifier._lookForSentMessages]).
+  DateTime? _backAt;
   AgentLoadStatus agentLoadStatus = AgentLoadStatus.idle;
   bool agentsRefreshing = false;
   String? agentsLoadError;
@@ -627,6 +631,9 @@ class MachineState {
   // Only consulted for a REMOTE pane; a local one pastes its own path directly and never needs this.
   bool terminalPasteFileAvailable = false;
   bool mediaPreviewAvailable = false;
+  // Whether this machine's CLI daemon answers a `messageId` with a `message_outcome` (#6057). False
+  // for any CLI published before this existed; its messages carry no id and say nothing here.
+  bool messageOutcomeAvailable = false;
   // Which engines this machine actually has, as this machine answered it. Kept
   // on MachineState rather than globally because that is the whole point: two
   // machines on one account hold different engines, and the Docker rig holds
@@ -859,6 +866,15 @@ List<String> _keptReasons(Object? kept) => kept is List
 /// `WINDOW_FAILED` arrives before the Desktop gives up.
 const _agentBrowserWindowTimeout = Duration(seconds: 30);
 
+/// The daemon gate's failure. Printed as its line alone, as the window shows it.
+class _DaemonNotReady implements Exception {
+  const _DaemonNotReady(this.line);
+  final String line;
+
+  @override
+  String toString() => line;
+}
+
 class AppNotifier extends ChangeNotifier {
   final AuthSession session;
 
@@ -879,10 +895,25 @@ class AppNotifier extends ChangeNotifier {
   // Delivery deduplication only. The daemon owns notification eligibility for
   // both desktop and device; a raw turn_ended is not a completed result.
   final Set<String> _deliveredNotifications = {};
-  // Read receipts suppress a restored question's notification, never the
-  // question itself. A matching close or replacement gives the next one a
-  // fresh identity; reconnecting the same question keeps it read.
-  final Map<String, String> _readQuestionNotifications = {};
+  // The last question told of each agent, by machine and agent, and whether it
+  // was read. It suppresses a restored question's notification, never the
+  // question itself. A dropped line takes none away. A matching close or
+  // replacement gives the next one a fresh identity, and so does not being said
+  // again within [_questionReturns] of `missingSince`, when its line came back
+  // or its computer's open questions left it out.
+  final _toldQuestions =
+      <
+        (String, String),
+        ({String requestId, bool isRead, DateTime? missingSince})
+      >{};
+
+  /// A daemon that has just started lists no question until it has read its panes, seconds later; one missing for longer
+  /// was answered, and the next with its id (made of its words, or of its dialog's kind) is news.
+  static const _questionReturns = Duration(minutes: 1);
+
+  /// The clock [_questionReturns] is counted by. Injected so a test can move it.
+  @visibleForTesting
+  DateTime Function() questionClock = DateTime.now;
 
   AppConfig config;
   late ApiClient api;
@@ -1067,7 +1098,7 @@ class AppNotifier extends ChangeNotifier {
 
   /// ONE discovery for the whole notifier. It used to be built fresh at each of
   /// three call sites, which was harmless while it was stateless and is not
-  /// now that the supervisor's ready-transition callback lives on it.
+  /// now that it keeps its socket clients and the clock its waits run on.
   ///
   /// `late`, so it reads `config` on first use — which is [ensureCliDaemonReady]
   /// during bootstrap, AFTER the persisted config has been loaded over the
@@ -1289,7 +1320,8 @@ class AppNotifier extends ChangeNotifier {
   /// Machines whose socket a forced redial has taken down and not yet brought back, with when it began.
   final Map<String, Duration> _forcedRedials = {};
 
-  /// Monotonic, so a wall-clock change can neither hold redials off nor let a burst through.
+  /// Monotonic, so a wall-clock change can neither hold redials off nor let a burst through, nor
+  /// skew how long a late daemon took ([_daemonGateBegan]).
   @visibleForTesting
   Duration Function() redialClock = _monotonicClock();
 
@@ -1321,9 +1353,10 @@ class AppNotifier extends ChangeNotifier {
   /// How often a machine with a held harness is read again ([_watchHeldLaunches]).
   @visibleForTesting
   Duration heldLaunchSyncInterval = const Duration(seconds: 3);
-  // Keeps the local `harness` daemon alive for the whole app run — started once after the first
-  // successful bootstrap (see `ensureCliDaemonReady`), cancelled on dispose. Cancelling only stops this
-  // Dart-side loop; the daemon itself self-daemonizes and must keep running after the app quits.
+  // Keeps the local `harness` daemon alive for the whole app run — started once the first look at the
+  // daemon is over, whatever it found (see `ensureCliDaemonReady`), cancelled on dispose. Cancelling
+  // only stops this Dart-side loop; the daemon itself self-daemonizes and must keep running after the
+  // app quits.
   Timer? _daemonSupervisionTimer;
   // Backend REST can fail while the daemon and its WebSocket remain ready. Recover that list
   // independently, with capped backoff and the same in-flight request as a manual retry.
@@ -1352,9 +1385,35 @@ class AppNotifier extends ChangeNotifier {
   int _machineRecoveryAttempts = 0;
   String? _machineLoadError;
 
-  /// The last [ensureCliDaemonReady] did not reach a ready daemon — the one
-  /// error the supervisor's ready transition is allowed to retry away.
-  bool _daemonGateFailed = false;
+  /// What the last [ensureCliDaemonReady] said when it did not reach a ready daemon, null once one
+  /// was — the one error a daemon that comes up later is allowed to retry away.
+  String? _daemonGateError;
+
+  /// When the first look of a gate that failed began, on [redialClock]: a late start is timed from it.
+  Duration? _daemonGateBegan;
+
+  /// The daemon gate's new state. Its own line, when that is the one on screen, follows it; any other
+  /// error sharing [_lastError] stays.
+  void _noteDaemonGate(String? error) {
+    if (_lastError != null && _lastError == _daemonGateError) {
+      _lastError = error;
+    }
+    _daemonGateError = error;
+    if (error == null) _daemonGateBegan = null;
+  }
+
+  /// Shows the daemon gate's or the machine list's failure. Nobody asked for one met while a late
+  /// daemon is loaded ([_recoverFromDaemonGate]), so there it takes the place of those two only.
+  void _showLoadError(String line) {
+    if (_recovering &&
+        _lastError != null &&
+        _lastError != _daemonGateError &&
+        _lastError != _machineLoadError) {
+      return;
+    }
+    _lastError = line;
+    _lastErrorRetryable = true;
+  }
 
   /// The daemon's backend link as it last reported it (`/api/status.connected`), fed by the boot
   /// probe and then by the supervisor's 5s tick. Null until a daemon has answered at all. False is
@@ -5116,11 +5175,69 @@ class AppNotifier extends ChangeNotifier {
   void toggleComposer(int paneId) {
     for (final pane in panes) {
       if (pane.id != paneId) continue;
-      pane.composerVisible = !pane.composerVisible;
+      pane
+        ..composerVisible = !pane.composerVisible
+        ..composerOpenedItself = false;
       _persistLayout();
       notifyListeners();
       return;
     }
+  }
+
+  /// What the person sent from here and what became of it, per agent (#6057).
+  late final sentMessages = SentMessages(
+    answers: (machineId) =>
+        machineStates[machineId]?.messageOutcomeAvailable == true,
+    asking: (machineId, agentId) => questionFor(machineId, agentId) != null,
+    readEnd: _readConversationEnd,
+    onNeedsBox: _openMessageBoxes,
+    now: () => clock.now(),
+  );
+
+  Future<ConversationEnd?> _readConversationEnd(
+    String machineId,
+    String agentId,
+  ) async {
+    final sessionId = machineStates[machineId]?.agents
+        .where((agent) => agent.id == agentId)
+        .firstOrNull
+        ?.sessionId;
+    if (sessionId == null) return null;
+    final reply = await readSessionTailReply(
+      machineId,
+      sessionId,
+      // A long turn would leave no room for the line looked for.
+      maxChars: 64000,
+    );
+    return conversationEnd(reply, clock.now());
+  }
+
+  /// [machine]'s agents were just listed. Before that a new agent has no conversation here, and what it was sent would
+  /// read as never sent.
+  void _lookForSentMessages(MachineState machine) {
+    final backAt = machine._backAt;
+    if (backAt == null || machine.nodeOnline != true) return;
+    machine._backAt = null;
+    sentMessages.reconnected(machine.machine.machineId, backAt);
+  }
+
+  void _openMessageBoxes(String machineId, String agentId) {
+    final hidden = allPanes
+        .where(
+          (pane) =>
+              pane.machineId == machineId &&
+              pane.agentId == agentId &&
+              !pane.composerVisible,
+        )
+        .toList();
+    if (hidden.isEmpty) return;
+    for (final pane in hidden) {
+      pane
+        ..composerVisible = true
+        ..composerOpenedItself = true;
+    }
+    _persistLayout();
+    notifyListeners();
   }
 
   void focusPane(int paneId, {bool reveal = false}) {
@@ -5240,6 +5357,8 @@ class AppNotifier extends ChangeNotifier {
     machine._selectedConnection =
         connectionForTest?.call(machineId) ?? _pool?[machineId];
     _rereadDevicesAfterDaemonReconnect(machineId);
+    // What is still open there is said next, but a relay that outlived this window's line says nothing.
+    _noteQuestionsOpen(machineId, const {});
     // The daemon may have restarted: read the shared tabs again now, not in 60 s.
     if (viewer == null && machine.isLocalMachine) sharedTabs.changed();
     // A viewer build keeps its own trust group (a CLI build's daemon keeps one for it): any session
@@ -5299,6 +5418,7 @@ class AppNotifier extends ChangeNotifier {
         readUsage: false,
       ),
     );
+    machine._backAt = clock.now();
     unawaited(_loadMachineData(machine, force: true));
     // An install this socket was carrying when it dropped went on without it
     // (the daemon never heard the socket go); its outcome is in the list, so
@@ -6494,6 +6614,9 @@ class AppNotifier extends ChangeNotifier {
   ({int revision, Completer<void> settled})? _launchProof;
   bool _layoutSaveHeld = false;
 
+  /// This sign-in is still the kept one, unproven: no account work until its check settles.
+  bool get _signInUnproven => _launchProof?.revision == _authRevision;
+
   /// The signed-in check behind a window [_openFromKeptSignIn] opened. The same machine: proven, as
   /// [_useKeptProfile] would have proven it. Signed out: the sign-in page, as when a sign-out elsewhere is noticed.
   /// Another account, or no answer: the launch starts again from the CLI's answer, as one with nothing kept does.
@@ -6818,13 +6941,21 @@ class AppNotifier extends ChangeNotifier {
       return;
     }
     await daemon;
+    if (daemonFailed && _authWorkCurrent(revision)) {
+      // The tabs can take longer to restore than the daemon to come up: look once more before
+      // opening on its error.
+      final endpoint = await _discovery.discover();
+      if (endpoint != null && _authWorkCurrent(revision)) {
+        _daemonReady(endpoint);
+        daemonFailed = false;
+      }
+    }
     if (daemonFailed) {
       final error = daemonFailure;
       _bootStatusMessage = null;
       if (!_authWorkCurrent(revision)) return;
       status = AppStatus.authenticated;
-      _lastError = '$error';
-      _lastErrorRetryable = true;
+      _showLoadError('$error');
       notifyListeners();
       return;
     }
@@ -7010,8 +7141,10 @@ class AppNotifier extends ChangeNotifier {
       await ensureCliDaemonReady();
     } catch (error) {
       if (!_authWorkCurrent(revision)) return;
-      _lastError = '$error';
-      _lastErrorRetryable = true;
+      // A guest ends on the desk here too: a launch that lost its account at this gate would
+      // otherwise stay on the opening screen, where nobody sees the line.
+      status = AppStatus.authenticated;
+      _showLoadError('$error');
       notifyListeners();
       return;
     }
@@ -7288,6 +7421,7 @@ class AppNotifier extends ChangeNotifier {
     if (viewer != null) return;
     final revision = _authRevision;
     final discovery = _discovery;
+    final began = redialClock();
     var probe = await discovery.ensureRunning();
     if (!_authWorkCurrent(revision)) return;
     final daemonPid = probe.pid;
@@ -7295,44 +7429,75 @@ class AppNotifier extends ChangeNotifier {
         daemonPid != null &&
         await (_daemonOwner?.check(daemonPid) ?? Future.value(false))) {
       probe = await discovery.ensureRunning();
-      if (!_authWorkCurrent(revision)) return;
     }
+    if (!_authWorkCurrent(revision)) return;
     _logDaemonProbe(probe);
     switch (probe.state) {
       case LocalCliProbeState.ready:
-        _cliEndpoint = probe.endpoint;
-        _daemonGateFailed = false;
-        _noteBackendOnline(probe.endpoint!.backendOnline);
+        _daemonReady(probe.endpoint!);
       case LocalCliProbeState.notReady:
-        _daemonGateFailed = true;
         // Running, not ready — most often a daemon fresh from a self-update still shaking hands
         // with the backend. Not "did not start": that sentence sends people to run `harness start`
         // against a daemon that is up, and the CLI's own lock will just tell them so. It keeps
         // retrying by itself; the supervisor below picks the app up the moment it gets there.
-        _startDaemonSupervision(discovery);
-        throw StateError(
+        _failDaemonGate(
           'Harness is running${probe.version == null ? '' : ' (v${probe.version})'} but is not '
           'ready yet — ${probe.reason}. It usually finishes on its own; retry in a moment.',
+          began,
         );
       case LocalCliProbeState.down:
-        _daemonGateFailed = true;
         // A daemon missing because its session ended is not an environment problem — and no longer a
         // reason to stop, either: it starts WITHOUT a session and serves this computer. So the window
         // is told it has become a guest (a banner, and the sheet on the next reach for another
         // machine) and the supervisor goes on bringing the daemon back.
         // Not while `harness uninstall` holds its marker: the CLI it would run is being removed (see [_checkAuthStatus]).
         if (!discovery.uninstallHeld()) {
-          final authStatus = await cliLogin.checkStatus();
+          var loggedIn = true;
+          try {
+            loggedIn = (await cliLogin.checkStatus()).loggedIn;
+          } catch (error) {
+            // No answer is not a sign-out, and the daemon still has to be waited for.
+            appLog.warn('daemon', 'signed-in check failed', error: error);
+          }
           if (!_authWorkCurrent(revision)) return;
-          if (!authStatus.loggedIn && signedIn) {
+          if (!loggedIn && signedIn) {
             _signedOutAtRuntime(_signedOutMessage);
+            // The window is becoming a guest, and that comes back through here by itself.
+            if (!_authWorkCurrent(revision)) return;
           }
         }
-        throw StateError(
-          'The local Harness daemon did not start. Try running `harness start` yourself, then reopen the app.',
+        _failDaemonGate(
+          // Held down on purpose, a start by hand would kill a flash or undo an uninstall.
+          discovery.spawnHeld()
+              ? 'Harness is not running on this computer right now.'
+              : 'Harness is still starting on this computer. '
+                    'If this stays for a minute, run `harness start` in a terminal.',
+          began,
         );
     }
-    _startDaemonSupervision(discovery);
+  }
+
+  void _daemonReady(LocalCliEndpoint endpoint) {
+    if (_daemonGateBegan case final began?) {
+      final seconds = (redialClock() - began).inMilliseconds / 1000;
+      appLog.info(
+        'daemon',
+        'answered ${seconds.toStringAsFixed(1)}s after the first look (late start)',
+      );
+    }
+    _cliEndpoint = endpoint;
+    _noteDaemonGate(null);
+    _noteBackendOnline(endpoint.backendOnline);
+    _startDaemonSupervision(_discovery);
+  }
+
+  /// Ends [ensureCliDaemonReady] without a daemon: [line] is what the window shows, and the
+  /// supervisor goes on looking for the daemon. [began] is when this look did.
+  Never _failDaemonGate(String line, Duration began) {
+    _daemonGateBegan ??= began;
+    _noteDaemonGate(line);
+    _startDaemonSupervision(_discovery);
+    throw _DaemonNotReady(line);
   }
 
   /// Settings › Devices could not see the local network. Without a paired
@@ -7373,12 +7538,18 @@ class AppNotifier extends ChangeNotifier {
   ///
   /// [refetch] is false when the caller IS a machine refresh that just observed the flip through
   /// its own probe — it is already fetching, and a second run beside it would race the same state.
+  ///
+  /// Nothing is fetched while [_signInUnproven]: once proven, the launch does it, or
+  /// [_recoverFromDaemonGate] when the launch gave up on the daemon.
   void _noteBackendOnline(bool online, {bool refetch = true}) {
     if (_backendOnline == online) return;
     final wasOffline = _backendOnline == false;
     _backendOnline = online;
     appLog.info('daemon', 'backend ${online ? 'online' : 'offline'}');
-    if (online && wasOffline && status == AppStatus.authenticated) {
+    if (online &&
+        wasOffline &&
+        status == AppStatus.authenticated &&
+        !_signInUnproven) {
       if (refetch && !machinesRefreshing) unawaited(retryMachines());
       if (!_profileConfirmed) unawaited(_loadProfile());
       _deskEnsure(_authRevision);
@@ -7391,10 +7562,10 @@ class AppNotifier extends ChangeNotifier {
   @visibleForTesting
   void noteBackendOnlineForTest(bool online) => _noteBackendOnline(online);
 
-  /// Supervision starts once the daemon is at least ANSWERING — ready or still connecting. It used to
-  /// wait for ready, out of fear of a concurrent `harness start` from both places; the supervisor
-  /// no longer spawns while anything answers on the port, so that race is gone, and starting it on
-  /// a not-ready daemon is what lets a boot that landed mid-update recover without a click.
+  /// Supervision starts whatever the gate found — ready, still connecting or nobody there (a computer
+  /// that just restarted, #6193): it is the only thing that looks again, so without it a daemon that
+  /// comes up late is never noticed. It never spawns while anything answers on the port, nor while
+  /// the daemon is held down on purpose ([LocalCliDiscovery.spawnHeld]).
   void _startDaemonSupervision(LocalCliDiscovery discovery) {
     _daemonSupervisionTimer ??= discovery.startSupervising(
       spawnAllowedAt: inSpawnSlot,
@@ -7404,24 +7575,29 @@ class AppNotifier extends ChangeNotifier {
       onSignedOut: () {
         if (signedIn) _signedOutAtRuntime(_signedOutMessage);
       },
-      onSnapshot: _updateLocalProjectSnapshot,
+      onSnapshot: (endpoint) {
+        _updateLocalProjectSnapshot(endpoint);
+        _recoverFromDaemonGate();
+      },
       onBackendOnline: _noteBackendOnline,
       checkOwner: _daemonOwner == null
           ? null
           : (daemonPid) => _daemonOwner.check(daemonPid),
-      onReady: (endpoint) {
-        // Back (or here for the first time). If the app is sitting on the error strip from a boot
-        // or reload that found the daemon not ready, this is the moment it was waiting for.
-        //
-        // Gated on OUR failure, not on `_lastError`: that strip is shared with errors this cannot
-        // fix (an agent that failed to launch, say), and the supervisor's first tick after every
-        // boot would otherwise clear one of those five seconds after it appeared.
-        if (_cliEndpoint == null || _daemonGateFailed) {
-          _cliEndpoint ??= endpoint;
-          unawaited(retryMachines());
-        }
-      },
     );
+  }
+
+  /// The daemon answers ready: a window sitting on the gate's line loads now. Asked at every ready
+  /// probe and not only at the first, as a gate that looked just before the daemon came up can fail
+  /// after it. Not during a launch, which looks once more by itself before it opens, nor while
+  /// [_signInUnproven]: this is account work.
+  void _recoverFromDaemonGate() {
+    if (_daemonGateError == null ||
+        status != AppStatus.authenticated ||
+        _signInUnproven ||
+        _retryInFlight != null) {
+      return;
+    }
+    _recovery = _retryMachines(automatic: false);
   }
 
   void _updateLocalProjectSnapshot(LocalCliEndpoint endpoint) {
@@ -7647,6 +7823,7 @@ class AppNotifier extends ChangeNotifier {
   /// In particular, multiple emptied tabs must not prevent the next restore.
   void _clearAccountWorkspace({bool notices = true}) {
     if (notices) _clearDeviceNoticeState();
+    _toldQuestions.clear();
     experimentalFeatures.bind(null);
     agentMessages.reset();
     sharedTabs.reset();
@@ -7673,7 +7850,7 @@ class AppNotifier extends ChangeNotifier {
     _groupSyncedAt.clear();
     _sharingDiscoveryBusy = false;
     _sharingDiscoveryAgain = false;
-    _daemonGateFailed = false;
+    _noteDaemonGate(null);
     _bootStatusMessage = null;
     _clearAllTurnActivity();
     // Start all terminal detachments while their original transports exist.
@@ -7685,6 +7862,7 @@ class AppNotifier extends ChangeNotifier {
     machines = [];
     machinesAreStale = false;
     machineStates.clear();
+    sentMessages.clear();
     sessionPreviews.clear();
     sessionTails.clear();
     shareStatus.clear();
@@ -9781,8 +9959,7 @@ class AppNotifier extends ChangeNotifier {
     final message = 'Could not load machines: ${describeApiError(error)}';
     // A recovery must not replace a later agent error or redisplay a dismissed strip.
     if (!automatic || (_lastError != null && _lastError == _machineLoadError)) {
-      _lastError = message;
-      _lastErrorRetryable = true;
+      _showLoadError(message);
     }
     _machineLoadError = message;
   }
@@ -9993,6 +10170,9 @@ class AppNotifier extends ChangeNotifier {
       }
     }
     machineStates.removeWhere((id, _) => !visible.contains(id));
+    if (!machinesAreStale) {
+      _toldQuestions.removeWhere((agent, _) => !visible.contains(agent.$1));
+    }
     // A retired id the fresh list no longer carries has been re-keyed or removed — its 4403 verdict
     // is over with it. One the list STILL carries keeps the verdict: on the loopback the daemon is
     // the authority for which id it serves, and re-dialing on every 15s refresh would be a 4403
@@ -10676,6 +10856,7 @@ class AppNotifier extends ChangeNotifier {
         for (final agent in agents) {
           _agentAccountRead(machine, agent);
         }
+        _lookForSentMessages(machine);
         return;
       }
       _replaceAgents(machine, agents);
@@ -10703,6 +10884,7 @@ class AppNotifier extends ChangeNotifier {
           prev.title != agent.title ||
           prev.sessionId != agent.sessionId ||
           prev.activity != agent.activity ||
+          prev.background != agent.background ||
           prev.engine != agent.engine ||
           prev.engineDisplayName != agent.engineDisplayName ||
           prev.engineIconHint != agent.engineIconHint ||
@@ -11887,6 +12069,11 @@ class AppNotifier extends ChangeNotifier {
   /// the error strip's own retry.
   Future<void>? _retryInFlight;
 
+  /// The run [_recoverFromDaemonGate] last started.
+  Future<void>? _recovery;
+  bool get _recovering =>
+      _recovery != null && identical(_recovery, _retryInFlight);
+
   Future<void> retryMachines() {
     _deafMachineListWatch.reset();
     return _retryMachines(automatic: false);
@@ -11924,8 +12111,7 @@ class AppNotifier extends ChangeNotifier {
       if (automatic) {
         _scheduleMachineRecovery(revision);
       } else {
-        _lastError = '$error';
-        _lastErrorRetryable = true;
+        _showLoadError('$error');
       }
       notifyListeners();
       return;
@@ -11944,7 +12130,7 @@ class AppNotifier extends ChangeNotifier {
     }
     try {
       if (!await refreshMachines() || !_authWorkCurrent(revision)) return;
-      if (!automatic) _lastError = null;
+      if (!automatic && !_recovering) _lastError = null;
       if (!_localSeatFollowed) await _followLocalMachineIdThenDesk(revision);
       if (signedIn) _deskEnsure(revision);
     } catch (error) {
@@ -12484,6 +12670,10 @@ class AppNotifier extends ChangeNotifier {
         _AccountStop(isOpen: true, isRead: false, :final id) => id,
         _ => null,
       };
+
+  /// Whether this agent stopped at a limit and its person has still to say what it does, looked at or not.
+  bool asksAtLimit(String machineId, String agentId) =>
+      machineStates[machineId]?._accountStops[agentId]?.isOpen ?? false;
 
   /// The open question that says what this agent needs. Null where it has none, or where its unread stop at a limit says
   /// it: the question is about that limit, or was read already.
@@ -13090,6 +13280,7 @@ class AppNotifier extends ChangeNotifier {
     machine.terminalImagePasteAvailable = false;
     machine.terminalPasteFileAvailable = false;
     machine.mediaPreviewAvailable = false;
+    machine.messageOutcomeAvailable = false;
   }
 
   /// Whether the app has already opened a terminal on its own.
@@ -13449,6 +13640,8 @@ class AppNotifier extends ChangeNotifier {
           features is Map && features['pasteFile'] == true;
       machine.mediaPreviewAvailable =
           features is Map && features['mediaPreview'] == true;
+      machine.messageOutcomeAvailable =
+          features is Map && features['messageOutcome'] == true;
       machine.terminalNoTakeoverAvailable =
           features is Map && features['noTakeover'] == true;
     } catch (_) {
@@ -13462,6 +13655,7 @@ class AppNotifier extends ChangeNotifier {
       machine.terminalImagePasteAvailable = false;
       machine.terminalPasteFileAvailable = false;
       machine.mediaPreviewAvailable = false;
+      machine.messageOutcomeAvailable = false;
     }
     if (!_machineDiscoveryCurrent(machine, revision, discoveryRevision)) return;
     if (machine.agentLoadStatus != AgentLoadStatus.loading &&
@@ -13521,6 +13715,12 @@ class AppNotifier extends ChangeNotifier {
     );
   }
 
+  void _syncAgentEngine(MachineState machine, Agent agent) {
+    for (final pane in panesFor(machine.machine.machineId)) {
+      if (pane.agentId == agent.id) pane.session?.setEngineId(agent.engine);
+    }
+  }
+
   void _syncAgentName(MachineState machine, Agent agent) {
     for (final pane in panesFor(machine.machine.machineId)) {
       if (pane.agentId == agent.id) {
@@ -13565,6 +13765,7 @@ class AppNotifier extends ChangeNotifier {
     )) {
       _agentRenames.remove((machine.machine.machineId, old.id));
       sessionPreviews.removeAgent(machine.machine.machineId, old.id);
+      sentMessages.agentGone(machine.machine.machineId, old.id);
       _agentAccountGone(machine, old.id);
     }
     for (final agent in agents) {
@@ -13578,6 +13779,7 @@ class AppNotifier extends ChangeNotifier {
       _cancelTurnActivity(machine.machine.machineId, agentId);
     }
     machine.agents = agents;
+    _lookForSentMessages(machine);
     _watchHeldLaunches(machine);
     for (final agent in agents) {
       _agentAccountRead(machine, agent);
@@ -13586,6 +13788,7 @@ class AppNotifier extends ChangeNotifier {
         _recordAgentName(machine, agent);
       }
       _syncAgentName(machine, agent);
+      _syncAgentEngine(machine, agent);
     }
     final pending = machine.pendingOfflineAgentId;
     if (pending != null && !nextIds.contains(pending)) {
@@ -13706,9 +13909,7 @@ class AppNotifier extends ChangeNotifier {
     // attached to it keep their stream and change their face. The dial's
     // tile list changes with it — a terminal is not on it, its engine is.
     if (previous != null && previous.engine != agent.engine) {
-      for (final pane in panesFor(machine.machine.machineId)) {
-        if (pane.agentId == agent.id) pane.session?.setEngineId(agent.engine);
-      }
+      _syncAgentEngine(machine, agent);
       _announceOpenPanesToDial();
     }
     if (agent.launchState == 'failed' && previous?.launchState != 'failed') {
@@ -14345,7 +14546,7 @@ class AppNotifier extends ChangeNotifier {
     if (agentUnread.kindFor(machineId, agentId) == null) return;
     final readToken = agentUnread.readTokenFor(machineId, agentId);
     agentUnread.clear(machineId, agentId);
-    // Notification Center would otherwise keep saying "Finished" about an agent
+    // Notification Center would otherwise keep saying "Done" about an agent
     // the person has already gone and looked at.
     systemNotifications.withdraw(machineId, agentId);
     agentAlerts.dismiss(
@@ -14372,8 +14573,15 @@ class AppNotifier extends ChangeNotifier {
       return;
     }
     final stop = machineStates[machineId]?._accountStops[agentId];
+    final readsLimit = unreadAccountStop(machineId, agentId) != null;
     stop?.isRead = true;
     final asked = _readQuestion(machineId, agentId) || stop != null;
+    // With the line down its question is not here, and its mark is what was read, unless that said a limit.
+    if (_toldQuestions[(machineId, agentId)] case final told?
+        when !readsLimit &&
+            agentUnread.kindFor(machineId, agentId) == AlertKind.needsYou) {
+      _noteQuestionTold(machineId, agentId, told.requestId, isRead: true);
+    }
     _forgetUnread(machineId, agentId);
     if (asked) notifyListeners();
   }
@@ -14382,21 +14590,79 @@ class AppNotifier extends ChangeNotifier {
   bool _readQuestion(String machineId, String agentId) {
     final question = questionFor(machineId, agentId);
     if (question == null) return false;
-    final key = AgentUnread.keyFor(machineId, agentId);
-    _readQuestionNotifications
-      ..remove(key)
-      ..[key] = question.requestId;
-    while (_readQuestionNotifications.length > AgentUnread.capacity) {
-      _readQuestionNotifications.remove(_readQuestionNotifications.keys.first);
-    }
+    _noteQuestionTold(machineId, agentId, question.requestId, isRead: true);
     return true;
+  }
+
+  void _noteQuestionTold(
+    String machineId,
+    String agentId,
+    String requestId, {
+    required bool isRead,
+  }) {
+    final key = (machineId, agentId);
+    final before = _toldQuestions.remove(key);
+    _toldQuestions[key] = (
+      requestId: requestId,
+      isRead: isRead,
+      missingSince: before?.requestId == requestId
+          ? before?.missingSince
+          : null,
+    );
+    while (_toldQuestions.length > AgentUnread.capacity) {
+      _toldQuestions.remove(_toldQuestions.keys.first);
+    }
+  }
+
+  /// [machineId] said which of its questions are open, or is back and has said none yet.
+  void _noteQuestionsOpen(String machineId, Set<String> requestIds) {
+    final now = questionClock();
+    _toldQuestions.updateAll(
+      (agent, told) => agent.$1 != machineId
+          ? told
+          : (
+              requestId: told.requestId,
+              isRead: told.isRead,
+              missingSince: requestIds.contains(told.requestId)
+                  ? null
+                  : told.missingSince ?? now,
+            ),
+    );
+  }
+
+  /// [requestId] is asked, told before or not: one back after it was missing goes on, or is forgotten and so is new.
+  void _noteQuestionBack(
+    MachineState machine,
+    String agentId,
+    String requestId,
+  ) {
+    final key = (machine.machine.machineId, agentId);
+    final told = _toldQuestions[key];
+    final missingSince = told?.missingSince;
+    if (told == null || missingSince == null || told.requestId != requestId) {
+      return;
+    }
+    final missing = questionClock().difference(missingSince);
+    // A clock set back by more says nothing: in doubt it is new.
+    if (missing.abs() > _questionReturns) {
+      _toldQuestions.remove(key);
+      machine.blockedAgents.remove(agentId);
+    } else {
+      _toldQuestions[key] = (
+        requestId: requestId,
+        isRead: told.isRead,
+        missingSince: null,
+      );
+    }
   }
 
   bool questionNotificationRead(String machineId, String agentId) {
     final question = questionFor(machineId, agentId);
+    final told = _toldQuestions[(machineId, agentId)];
     return question != null &&
-        _readQuestionNotifications[AgentUnread.keyFor(machineId, agentId)] ==
-            question.requestId;
+        told != null &&
+        told.requestId == question.requestId &&
+        told.isRead;
   }
 
   /// Tell the daemon this harness has been looked at, so the dial drops its
@@ -16907,6 +17173,7 @@ class AppNotifier extends ChangeNotifier {
         _stopAgentSyncTimer(machineId);
         _usageMachineGone(machineId, removed: true);
         machineStates.remove(machineId);
+        _toldQuestions.removeWhere((agent, _) => agent.$1 == machineId);
         machines.removeWhere((machine) => machine.machineId == machineId);
         _confirmedMachineEdits[machineId] = (++_machineEditRevision, null);
         if (selectedMachineId == machineId) selectedMachineId = null;
@@ -19059,6 +19326,8 @@ class AppNotifier extends ChangeNotifier {
       _stopOfflineRetry(machineId);
       if (!machine.isLocalMachine) _connectionOf(machineId)?.wake('online');
       if (wasOnline == false) {
+        // A connection stays up through its computer's restart, and the list can say it is back before `node_status`.
+        machine._backAt = clock.now();
         _markSessionsUnreachable(
           machine,
           'Harness reconnected; restoring terminal…',
@@ -20209,7 +20478,12 @@ class AppNotifier extends ChangeNotifier {
     // follows what they type. Keyed on the taker alone, so the owner's app
     // never asks who the harness is shared with (#5035).
     terminal.keepWatchingAfterTakeover = (by) => by?.kind == 'guest';
+    terminal.sent = sentMessages;
     pane.session = terminal;
+    // What came back while no pane showed this agent.
+    if (sentMessages.needsBox(pane.machineId, agent.id)) {
+      pane.composerVisible = true;
+    }
     terminal.addListener(_onSessionChanged);
     notifyListeners();
     // Only a person at this window may take the terminal from whoever holds
@@ -23030,6 +23304,10 @@ class AppNotifier extends ChangeNotifier {
       }
       return;
     }
+    if (type == 'message_outcome') {
+      sentMessages.outcome(machineId, payload);
+      return;
+    }
     if (type == 'messages_changed') {
       // Before the activity check below: this payload is traffic between
       // harnesses, never a turn of the pane's own.
@@ -23555,9 +23833,7 @@ class AppNotifier extends ChangeNotifier {
         final goneId = _eventAgentId(machine, event, payload);
         if (goneId != null) {
           agentUnread.forget(machineId, goneId);
-          _readQuestionNotifications.remove(
-            AgentUnread.keyFor(machineId, goneId),
-          );
+          _toldQuestions.remove((machineId, goneId));
         }
         final agentId = _eventAgentId(machine, event, payload);
         final successor = payload['successor'];
@@ -23565,6 +23841,10 @@ class AppNotifier extends ChangeNotifier {
           await _handOverViews(machine, agentId, successor);
         }
         if (agentId != null) {
+          // A paused one keeps what came back: its row stays, and it can be resumed.
+          if (payload['retained'] != true) {
+            sentMessages.agentGone(machineId, agentId);
+          }
           await _removeAgent(machine, agentId);
         }
         // Only a daemon that retained this stop asks us to refresh history.
@@ -23595,6 +23875,8 @@ class AppNotifier extends ChangeNotifier {
             now: DateTime.now(),
           );
           if (asked != null) {
+            sentMessages.questionAsked(machineId, agentId, asked.requestId);
+            _noteQuestionBack(machine, agentId, asked.requestId);
             // The daemon re-announces an open question after a reconnect, and
             // on attaching to a turn that was already mid-dialog. Keep the
             // original clock in that case: this is the same wait continuing,
@@ -23608,9 +23890,19 @@ class AppNotifier extends ChangeNotifier {
             // reconnect and when attaching to a turn that was already mid-dialog, and a window
             // that beeped at those would sound an alarm every time the network hiccuped.
             if (!repeat && !questionNotificationRead(machineId, agentId)) {
-              _readQuestionNotifications.remove(
-                AgentUnread.keyFor(machineId, agentId),
-              );
+              // With its mark gone, as a limit's answer takes it, nothing would show it.
+              final isTold =
+                  _toldQuestions[(machineId, agentId)]?.requestId ==
+                      asked.requestId &&
+                  agentUnread.kindFor(machineId, agentId) != null;
+              if (!isTold) {
+                _noteQuestionTold(
+                  machineId,
+                  agentId,
+                  asked.requestId,
+                  isRead: false,
+                );
+              }
               final stop = machine._accountStops[agentId];
               if (stop != null &&
                   stop.isOpen &&
@@ -23618,6 +23910,9 @@ class AppNotifier extends ChangeNotifier {
                 // That limit has alerted already.
                 stop.questionId = asked.requestId;
                 if (stop.isRead) _readQuestion(machineId, agentId);
+              } else if (isTold) {
+                // The dial was told its mark as the line came back, before its words.
+                _announceUnreadToDial();
               } else if (stop == null ||
                   stop.isPast ||
                   stop.questionId != asked.requestId) {
@@ -23636,12 +23931,14 @@ class AppNotifier extends ChangeNotifier {
         final agentId = _eventAgentId(machine, event, payload);
         final requestId = payload['requestId'];
         if (agentId != null) {
+          sentMessages.questionClosed(machineId, agentId, requestId);
+          // Told before the line dropped, it can close before it is said again.
+          if (_toldQuestions[(machineId, agentId)]?.requestId == requestId) {
+            _toldQuestions.remove((machineId, agentId));
+          }
           final open = machine.blockedAgents[agentId];
           if (open != null && open.requestId == requestId) {
             machine.blockedAgents.remove(agentId);
-            _readQuestionNotifications.remove(
-              AgentUnread.keyFor(machineId, agentId),
-            );
             // An old question close cannot erase a newer completed result.
             if (agentUnread.kindFor(machineId, agentId) == AlertKind.needsYou &&
                 unreadAccountStop(machineId, agentId) == null) {
@@ -23650,6 +23947,14 @@ class AppNotifier extends ChangeNotifier {
           }
         }
         break;
+      // Said as the app connects: every question still open there.
+      case 'commander_questions_open':
+        if (payload['requestIds'] case final List<dynamic> open) {
+          final requestIds = open.whereType<String>().toSet();
+          _noteQuestionsOpen(machineId, requestIds);
+          sentMessages.questionsOpen(machineId, requestIds);
+        }
+        return;
       case 'turn_started':
       case 'turn_heartbeat':
         var changed = false;
@@ -23658,6 +23963,7 @@ class AppNotifier extends ChangeNotifier {
           if (type == 'turn_started' && event['replay'] != true) {
             machine.liveTurnAgents.add(agentId);
             machine._accountStops[agentId]?.turnStarted();
+            sentMessages.turnStarted(machineId, agentId);
             productMeasurement.milestone(ProductHealthMeasure.funnelFirstWork);
             productMeasurement.firstRunWork(machineId, agentId);
             _measurementResumes
@@ -23739,6 +24045,11 @@ class AppNotifier extends ChangeNotifier {
         _modelsMenu?.turnEnded(machineId);
         final agentId = _eventAgentId(machine, event, payload);
         if (agentId != null) {
+          sentMessages.turnEnded(
+            machineId,
+            agentId,
+            replay: event['replay'] == true,
+          );
           final live = machine.liveTurnAgents.remove(agentId);
           // A SUB-AGENT'S turn end is not news — an Orchestrator specialist, or
           // its Director while specialists are still out. The dial has always
@@ -23768,7 +24079,8 @@ class AppNotifier extends ChangeNotifier {
             // Activity belongs to the harness, even if its pane is currently
             // detached. The zoo counters below still count only our own work.
             if (agent != null && !isTerminalEngine(agent.engine)) {
-              if (failed) {
+              // A turn the person stopped did not fail (#6170).
+              if (failed && payload['aborted'] != true) {
                 machine.failedTurnAgents.add(agentId);
               } else {
                 machine.failedTurnAgents.remove(agentId);
@@ -23858,6 +24170,7 @@ class AppNotifier extends ChangeNotifier {
       machineId: session.machineId,
       agentId: session.agentId,
     )..session = session;
+    session.sent = sentMessages;
     panes.add(pane);
     focusedPaneId = pane.id;
     session.addListener(_onSessionChanged);
@@ -23959,6 +24272,7 @@ class AppNotifier extends ChangeNotifier {
     windowNames.dispose();
     _localGitProjects.dispose();
     sessionPreviews.dispose();
+    sentMessages.dispose();
     agentPulse.dispose();
     sessionTails.dispose();
     gridPictures.dispose();

@@ -53,9 +53,6 @@ export type SqliteReadResult =
   /** `missing`: no way to read SQLite on this machine. `transient`: locked, mid-write, unreadable — retry. */
   | { ok: false; reason: 'missing' | 'transient'; error?: Error }
 
-/** The engines that keep a conversation in a store; here, not beside the binding, for the handoff. */
-export { STORE_ENGINES as SQLITE_BACKED_ENGINES } from '../engines/otherEngines.js'
-
 const DEFAULT_BUSY_TIMEOUT_MS = 250
 const DEFAULT_TIMEOUT_MS = 5_000
 const DEFAULT_MAX_BUFFER = 32 * 1024 * 1024

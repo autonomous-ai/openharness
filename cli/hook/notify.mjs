@@ -115,6 +115,20 @@ function refusedPath(value, platform = process.platform) {
   return /^[\\/][\\/]/.test(path) || /^[\\/]\?\?[\\/]/.test(path) || /^[^\\/]:(?![\\/])/.test(path)
 }
 
+/**
+ * A `\\?\X:\…` path in its plain form, `X:\…`, when every part is a name Windows keeps as written; any other value as
+ * it came. src/config/localPath.ts plainPath, which the daemon applies too: real Codex 0.177.4 names a resumed rollout
+ * `\\?\C:\…`, and the admission refused it (#6111). The hook is a file of its own, so it carries a copy;
+ * localPath.hook.spec.ts holds it equal on __fixtures__/plain-path-vectors.json.
+ */
+function plainPath(value, platform = process.platform) {
+  if (platform !== 'win32' || typeof value !== 'string' || !/^\\\\\?\\[A-Za-z]:\\/.test(value)) return value
+  // With the prefix Windows does not clean a path: a part the cleaning would touch names another file, or a device.
+  const same = (part) => part !== '' && !/[. ]$/.test(part) && !/[\u0000-\u001f/:*?"<>|]/.test(part)
+    && !/^(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³]|CONIN\$|CONOUT\$) *(?:\.|$)/i.test(part)
+  return value.slice(7).split('\\').every(same) ? value.slice(4) : value
+}
+
 /** The flags and settings the hook reads as folders or programs. One off this computer and the hook does nothing, as
  *  for a payload it cannot read: it never opens it. A program named bare is looked up on PATH, below. */
 const PATH_FLAGS = ['--data-dir', '--claude-projects-dir', '--codex-home', '--grok-home', '--cursor-home', '--hermes-home',
@@ -271,9 +285,10 @@ function agyTranscriptPath(p, conversationId) {
   return join(p.agyBrainDir, conversationId, '.system_generated', 'logs', 'transcript_full.jsonl')
 }
 
-/** True when the path is a real file on disk right now (undefined/missing → false). */
+/** True when the path is a real file on disk right now (undefined/missing → false). A path the rule refuses reads as not
+ *  there, before any file call. */
 function existsPath(file) {
-  if (typeof file !== 'string' || !file) return false
+  if (typeof file !== 'string' || !file || refusedPath(file)) return false
   try { return statSync(file).isFile() } catch { return false }
 }
 
@@ -780,7 +795,8 @@ function ownCodexHome() {
  */
 function ownCodexRollout(path) {
   const home = ownCodexHome()
-  if (!home || typeof path !== 'string' || !isAbsolute(path)) return path
+  // The path is checked first: one the rule refuses is never resolved, and stays as it came.
+  if (!home || typeof path !== 'string' || !isAbsolute(path) || refusedPath(path)) return path
   for (const top of ['sessions', 'archived_sessions']) {
     const folder = join(home, top)
     if (isWithin(folder, path)) return path
@@ -835,6 +851,41 @@ function waitsOnPerson(engine, event, input) {
  */
 function countsSubagent(event, input) {
   return event !== 'SubagentStop' || !!input.agent_type
+}
+
+/** As the daemon takes them (src/engines/kit/runningSubagents.ts): a subagent's id names a file of its own. */
+const SUBAGENT_ID = /^[\w.@-]{1,64}$/
+const SUBAGENTS_MAX = 64
+const isSubagentId = (value) => typeof value === 'string' && SUBAGENT_ID.test(value)
+
+/** The background tasks a Stop's list names whole. A workflow's agents, a teammate and a type not known here run with no
+ *  entry of their own (2.1.357). */
+const NAMED_TASKS = ['subagent', 'shell', 'monitor', 'MCP task']
+
+/**
+ * Which of a Claude Code session's subagents this event is about: a subagent event's own, or, of a Stop's
+ * `background_tasks`, the subagents and workflows that run, and whether there is work the list does not name. Ids alone:
+ * a task's description, command and name never leave the hook. Nothing for a version that sends no list.
+ */
+function subagentFacts(event, input) {
+  if (event !== 'Stop') return isSubagentId(input.agent_id) ? { subagentId: input.agent_id } : {}
+  if (!Array.isArray(input.background_tasks)) return {}
+  const running = { ids: [] }
+  for (const task of input.background_tasks) {
+    if (!NAMED_TASKS.includes(task?.type)) running.unnamed = true
+    if ((task?.type !== 'subagent' && task?.type !== 'workflow') || task.status !== 'running') continue
+    if (isSubagentId(task.id) && running.ids.length < SUBAGENTS_MAX) running.ids.push(task.id)
+    // One left out is work not named.
+    else running.unnamed = true
+  }
+  return { running }
+}
+
+/** Those facts for a pane's hook, as headers (post): JSON of plain ids, at most 64 of 64 characters. */
+function subagentHeaders(event, input) {
+  const { subagentId, running } = subagentFacts(event, input)
+  return { ...(subagentId ? { 'X-Harness-Hook-Subagent': subagentId } : {}),
+    ...(running ? { 'X-Harness-Hook-Running': JSON.stringify(running) } : {}) }
 }
 
 /** A paneless hook's event in the devices' words (core/observedHook.ts); null for one that says none of them. */
@@ -1098,6 +1149,11 @@ async function observedBody(engine, event, input) {
   if (relayedPrompt(engine, event, input)) body.relayed = true
   const title = kind === 'session-start' || kind === 'turn-start' ? observedTitle(input.session_title) : undefined
   if (title) body.title = title
+  if (engine === 'claude' && (kind === 'turn-stop' || kind === 'subagent-start' || kind === 'subagent-stop')) {
+    const facts = subagentFacts(event, input)
+    // With when the engine ran this hook, which puts them in order.
+    if (facts.subagentId || facts.running) Object.assign(body, facts, { firedAt: FIRED_AT })
+  }
   // The account it runs under, null for the default: an added account's conversations are System default's by a link, so a
   // rollout's path names none (cable/hosts/observed.ts queueHome, #5900).
   if (engine === 'codex') body.codexHome = ownCodexHome() ?? null
@@ -1105,6 +1161,8 @@ async function observedBody(engine, event, input) {
   if (!fits()) delete body.transcriptPath
   if (!fits()) delete body.cwd
   if (!fits()) delete body.codexHome
+  // The Stop itself is worth more than its list.
+  if (!fits()) { delete body.running; delete body.firedAt }
   return body
 }
 
@@ -1955,18 +2013,19 @@ function isWithin(root, file) {
 
 /** [filePath] is a transcript of this account's under [folder]: the sessions folder [engine]'s command names unless given. */
 function validTranscriptPath(engine, filePath, p, folder) {
+  const sessions = folder ? folder
+    : engine === 'codex' ? p.codexSessionsDir
+    : engine === 'grok' ? p.grokSessionsDir
+    : engine === 'agy' ? p.agyBrainDir
+    : engine === 'copilot' ? p.copilotSessionsDir
+    : engine === 'cursor' ? p.cursorProjectsDir
+    : engine === 'commandcode' ? p.commandcodeProjectsDir
+    : p.claudeProjectsDir
+  // The path is checked first: a file or folder the rule refuses is never resolved, and holds no transcript.
+  if (refusedPath(filePath) || refusedPath(sessions)) return false
   try {
     const actual = realpathSync(filePath)
-    const root = realpathSync(
-      folder ? folder
-        : engine === 'codex' ? p.codexSessionsDir
-        : engine === 'grok' ? p.grokSessionsDir
-        : engine === 'agy' ? p.agyBrainDir
-        : engine === 'copilot' ? p.copilotSessionsDir
-        : engine === 'cursor' ? p.cursorProjectsDir
-        : engine === 'commandcode' ? p.commandcodeProjectsDir
-        : p.claudeProjectsDir,
-    )
+    const root = realpathSync(sessions)
     const st = statSync(actual)
     if (!st.isFile() || !isWithin(root, actual)) return false
     if (engine === 'cursor') {
@@ -2011,6 +2070,8 @@ function adoptedHomes(engine, p) {
 /** Whether the sessions folder [root] holds [path], as it is written or through a link to its home. The home is compared,
  *  not the sessions in it, which two homes can share. */
 function holdsPath(root, path) {
+  // The path is checked first: a folder or file the rule refuses is never resolved, and holds nothing.
+  if (refusedPath(root) || refusedPath(path)) return false
   if (isWithin(root, path)) return true
   const real = (folder) => { try { return realpathSync.native(folder) } catch { return null } }
   const home = real(dirname(root))
@@ -2055,7 +2116,8 @@ function homeAnnounced(engine, row, pending, sessionId, transcriptPath, p) {
   // Claude Code's homes may share one project, whose files are then in either; a Codex home's are its own.
   const roots = !codex ? [...named.map(sessionsIn), ...defaults] : home === null ? defaults : [sessionsIn(home)]
   const known = (home === pending.home ? pending.transcriptPath : row.transcriptPath) || ''
-  const unwritten = !codex && !existsSync(transcriptPath) && row.sessionId === sessionId && basename(known) === `${sessionId}.jsonl`
+  // The path is checked first: one the rule refuses reads as not there.
+  const unwritten = !codex && (refusedPath(transcriptPath) || !existsSync(transcriptPath)) && row.sessionId === sessionId && basename(known) === `${sessionId}.jsonl`
   const file = unwritten ? known : transcriptPath
   return roots.some((root) => validTranscriptPath(engine, file, p, root)) ? { home, transcriptPath: file } : undefined
 }
@@ -2853,6 +2915,8 @@ async function main() {
     return
   }
 
+  // Codex on Windows names a resumed rollout \\?\C:\… (#6111): every check below, and what is stored, reads it plain.
+  if (input && typeof input === 'object') for (const key of ['transcript_path', 'transcriptPath']) if (typeof input[key] === 'string') input[key] = plainPath(input[key])
   if (engine === 'codex' && input && typeof input === 'object') input.transcript_path = ownCodexRollout(input.transcript_path)
   const event = input.hook_event_name || input.hookEventName
   const tmuxPane = process.env.TMUX_PANE
@@ -3128,7 +3192,9 @@ async function main() {
     // (facts-codex §2).
     if (engine === 'claude' && (event === 'SubagentStart' || event === 'SubagentStop')) {
       // A subagent's events carry its lead's session_id (facts-claude §2).
-      if (countsSubagent(event, input)) await post(port, '/api/hook/subagent', { sessionId, hookEvent: event, ...mutationFields })
+      if (countsSubagent(event, input)) {
+        await post(port, '/api/hook/subagent', { sessionId, hookEvent: event, ...mutationFields }, undefined, subagentHeaders(event, input))
+      }
       return
     }
     if (engine === 'codex' && (event === 'Stop' || event === 'Interrupt')) {
@@ -3176,7 +3242,7 @@ async function main() {
       status: event === 'StopFailure' ? 'error' : undefined,
       reason: failed ? (CLAUDE_STOP_FAILURE_KINDS.includes(input.error) ? input.error : 'unknown') : undefined,
       ...mutationFields,
-    })
+    }, undefined, engine === 'claude' && event === 'Stop' ? subagentHeaders(event, input) : {})
     return
   }
 

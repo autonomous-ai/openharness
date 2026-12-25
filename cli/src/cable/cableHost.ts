@@ -15,6 +15,7 @@
 // port across the service link. It keeps a router of its own for this computer alone, and uses it
 // whenever the fleet cannot answer — off, or its call failed — as the dial did before the fleet was a
 // service. Its tests give it a bare fleet to route over by itself.
+import { coreAnswer, coreReviewed, dialCommandCard } from './dialCommand.js'
 import { join } from 'node:path'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
 
@@ -41,6 +42,7 @@ import type { VisitCommand, VisitResult } from './windowVisit.js'
 import type { FormCommand, FormResult } from './windowForm.js'
 import type { VoiceEnd } from './dialUsage.js'
 import type { MenuKey } from './limitMenu.js'
+import type { DialRang } from './dialRangFile.js'
 import type { NeedRow } from './needs.js'
 import { hour24, localOffsetMin } from './dialClock.js'
 import type { PinAnswer, ReplyPin } from './notices.js'
@@ -174,6 +176,8 @@ export interface CableHostWiring {
   noticeRows?: () => UnreadNotification[]
   /** The Needs you rows of the dials that say `needs`, oldest first. */
   needRows?: () => NeedRow[]
+  /** Which Harness pane request rang on which dial (dial-rang.json, CableHost.rang). */
+  rang?: DialRang
   /** ✕ on a Needs you row (CableHost.needsIgnore). */
   needsIgnore?: (id: string, kind: NeedRow['kind']) => boolean
   /** Send on a usage-limit menu's row (CableHost.needsPick, #5326). */
@@ -1113,6 +1117,10 @@ export class DaemonCableHost implements CableHost {
     return [...asked, ...this.unread.filter((row) => !agents.has(row.agentId) && (row.question || !kept || kept(row.agentId)))]
   }
 
+  get rang(): DialRang | undefined {
+    return this.wiring.rang
+  }
+
   needRows(): NeedRow[] {
     return this.wiring.needRows?.() ?? []
   }
@@ -1633,7 +1641,9 @@ export class DaemonCableHost implements CableHost {
     return !this.outside(agentId) && this.viaFleet((r) => r.canSpeakQuestion(agentId))
   }
 
-  answerReviewed(answer: ReviewedAnswer): Promise<AnswerReceipt> {
+  answerReviewed(reviewed: ReviewedAnswer): Promise<AnswerReceipt> {
+    // In the words the core asked, which it checks the answer against: a command's card reached the dial in its own (#6063).
+    const answer = coreReviewed(reviewed)
     if (this.outside(answer.agentId)) return Promise.resolve({ ok: false, error: 'Use the terminal to answer this question.' })
     // Told once at most: a fleet's router that told it and then failed is asked again here as this host's own, which
     // tells it again for the same answer (#5598 review).
@@ -1646,8 +1656,9 @@ export class DaemonCableHost implements CableHost {
   }
 
   /** False when refused, and true for an agent outside Harness, as `stopTurn`. */
-  answer(agentId: string, requestId: string, answers: Record<string, string>): boolean | Promise<boolean> {
+  answer(agentId: string, requestId: string, given: Record<string, string>): boolean | Promise<boolean> {
     if (this.outside(agentId)) return true
+    const answers = coreAnswer(agentId, requestId, given)
     return when(this.viaFleet((r) => r.answer(agentId, requestId, answers)), (sent) => {
       if (sent) this.answered(agentId, requestId)
       return sent
@@ -2096,7 +2107,7 @@ function serverParts(header: string | null): string {
 /** The voice service's error codes this daemon reads; any other is `unknown`, so no other text reaches the log. */
 const STT_CODES: ReadonlySet<string> = new Set([
   'AUTONOMOUS_ENV_MISMATCH', 'AUTONOMOUS_ENV_NOT_ALLOWED', 'UNAUTHORIZED',
-  'AUTH_SERVICE_UNAVAILABLE', 'STT_FAILED', 'BAD_REQUEST',
+  'AUTH_SERVICE_UNAVAILABLE', 'STT_FAILED', 'BAD_REQUEST', 'DAILY_VOICE_LIMIT_REACHED',
 ])
 /** The voice service's codes that mean this computer's sign-in no longer works for voice. */
 const SIGN_IN_STT_CODES: ReadonlySet<string> = new Set(['UNAUTHORIZED', 'AUTONOMOUS_ENV_MISMATCH', 'AUTONOMOUS_ENV_NOT_ALLOWED'])
@@ -2123,7 +2134,7 @@ async function transcriptionFailure(res: Response): Promise<{ line: DeviceLine; 
   const line = res.status === 401 || code === 'AUTONOMOUS_ENV_MISMATCH' || code === 'AUTONOMOUS_ENV_NOT_ALLOWED'
     ? new DeviceLine('sign_in')
     : res.status === 403 ? new DeviceLine('upload_refused')
-    : res.status === 429 ? new DeviceLine('quota')
+    : res.status === 429 ? new DeviceLine(code === 'DAILY_VOICE_LIMIT_REACHED' ? 'voice_limit' : 'quota')
     : res.status >= 500 ? new DeviceLine('voice_unavailable')
     : new DeviceLine('stt_http', res.status)
   return { line, code, kind, request }
@@ -2225,7 +2236,7 @@ export function cableEventFor(
  * question screen was complete, wired and unreachable: nothing on this side ever produced the message.
  */
 export function cableQuestionFor(
-  frame: { type?: string; agentId?: string; payload?: { requestId?: string; questions?: unknown; dialog?: unknown; queued?: unknown } },
+  frame: { type?: string; agentId?: string; payload?: { requestId?: string; questions?: unknown; dialog?: unknown; queued?: unknown; permission?: unknown } },
 ): { agentId: string; requestId: string; questions: unknown; dialog?: PersonDialog; queued?: true } | null {
   if (frame.type !== 'commander_question' || !frame.agentId) return null
   const requestId = frame.payload?.requestId
@@ -2235,7 +2246,8 @@ export function cableQuestionFor(
   // with none to ask, so it is dropped whole rather than shown as an empty one.
   const dialog = frame.payload?.dialog
   // A question an agent queued while it works (#5520): the devices keep its agent's one ring through the next one.
-  if (dialog === undefined) return { agentId: frame.agentId, requestId, questions, ...(frame.payload?.queued === true && { queued: true as const }) }
+  if (dialog === undefined) return { agentId: frame.agentId, requestId, questions: dialCommandCard(frame.agentId, requestId, questions, frame.payload?.permission),
+    ...(frame.payload?.queued === true && { queued: true as const }) }
   return isPersonDialog(dialog) && dialTakes(dialog) ? { agentId: frame.agentId, requestId, questions, dialog } : null
 }
 

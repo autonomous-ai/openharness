@@ -1,7 +1,8 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { lineOf } from '../lib/knownLine.js'
 import { MESSAGE_LINES } from './messageLines.js'
-import { accountList, chunkCount, chunkLength, deliveryLine, expiredReason, fileSizeText, header, LIMITS, LIST_MAX, moreLine, note, parseMessage, rendered, RULES, shownReason, type Teammate } from './model.js'
+import { accountList, chunkCount, chunkLength, deliveryLine, expiredReason, fileSizeText, header, LIMITS, LIST_MAX, moreLine, note, parseMessage, rendered, RULES, shownReason, typedHash, type Teammate } from './model.js'
 
 /* The note an agent reads (docs/design/2026-10-10-agent-messages.md, "The agent's side"), and the section a tab shared
  * with other accounts adds (docs/superpowers/specs/2026-10-15-agent-messages-across-accounts-design.md, "The tab's note"). */
@@ -295,6 +296,15 @@ describe('a reason a receiving computer writes, by its code (#5463)', () => {
     }
   })
 
+  it('an engine with no messages hook has codes of its own, whose words name no tool call (#6050)', () => {
+    expect(shownReason({ state: 'queued', code: 'AGENT_IN_TURN' })).toBe('working: arrives when its turn ends')
+    expect(shownReason({ state: 'queued', code: 'PROMPT_UNREAD' })).toBe("idle, but its prompt can't be read: arrives when it reads its messages")
+    expect(shownReason({ state: 'queued', code: 'NEWS_UNTIL_READ' })).toBe('news: arrives when it reads its messages; it starts no turn')
+    // Neither first clause says why it waited, as with the hook's own two.
+    for (const waited of ['working: arrives when its turn ends', 'news: arrives when it reads its messages; it starts no turn']) expect(expiredReason(waited)).toBe('Not delivered in 7 days.')
+    expect(expiredReason(shownReason({ state: 'queued', code: 'PROMPT_UNREAD' }))).toBe("Not delivered in 7 days: idle, but its prompt can't be read.")
+  })
+
   it('a code it does not know reads as refused when failed and as nothing otherwise, never as the code; none reads nothing', () => {
     for (const code of ['NO_SUCH_CODE', 'TELL_OFF', 'MESSAGES_OFF']) {
       expect(shownReason({ state: 'failed', code })).toBe(lineOf(MESSAGE_LINES, 'REFUSED'))
@@ -303,5 +313,21 @@ describe('a reason a receiving computer writes, by its code (#5463)', () => {
     }
     // An older computer's status: its words alone, never shown, whichever they are.
     for (const state of ['queued', 'delivered', 'failed'] as const) expect(shownReason({ state, reason: TODAY.PANE_DIALOG })).toBeUndefined()
+  })
+})
+
+// #6168: the rows a typed message became in real transcripts, as the daemon's readers give them to the phone: Claude Code
+// 2.1.358 wraps a pasted prompt and writes a tab as four spaces, Codex 0.180.0 trims its ends, Pi 1.11.0 writes a tab as
+// four spaces. The phone unwraps a row that is one paste envelope, then hashes it as `typedHash` does.
+describe('typedHash, against what the engines keep of a typed message', () => {
+  const recorded = JSON.parse(readFileSync(new URL('./__fixtures__/typed-rows.json', import.meta.url), 'utf8')) as
+    { typed: string; rows: Record<string, { version: string; content: string }> }
+  const unwrapped = (row: string) => /^\s*<pasted_content id="([a-f0-9]+)">\n([\s\S]*)\n<\/pasted_content id="\1">\s*$/.exec(row)?.[2] ?? row
+  for (const [engine, { version, content }] of Object.entries(recorded.rows)) {
+    it(`matches ${engine} ${version}'s row`, () => expect(typedHash(unwrapped(content))).toBe(typedHash(recorded.typed)))
+  }
+  it('tells other words apart, and takes control characters as the daemon pastes them', () => {
+    expect(typedHash(`${recorded.typed} more`)).not.toBe(typedHash(recorded.typed))
+    expect(typedHash('a\x1bb\r\nc')).toBe(typedHash('a^[b\nc'))
   })
 })

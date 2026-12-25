@@ -665,10 +665,11 @@ export function compactEventFromRaw(raw: Record<string, unknown>): SessionEvent[
 /** Convert a whole session's raw JSONL lines to replay events (same render path as streaming). */
 /**
  * A message the person typed while Claude Code was working. Claude Code delivers it into the running
- * turn as a `queued_command` attachment, not a prompt record. The live view leaves it out on purpose
- * (it opens no turn there), but the history must show it: without it a reopened conversation answered a
- * question it never showed (found by daemon QA with Claude Code 2.1.290). Sub-agent hand-backs and
- * Claude's own continuations arrive the same way, and they are not the person's words.
+ * turn as a `queued_command` attachment, not a prompt record. The history shows it: without it a reopened
+ * conversation answered a question it never showed (found by daemon QA with Claude Code 2.1.290). The live
+ * view says it as it is read, and opens no turn for it: that is how an app knows a message sent into a
+ * running turn has been read (#6149). Sub-agent hand-backs and Claude's own continuations arrive the same
+ * way, and they are not the person's words.
  */
 function queuedHumanPrompt(raw: Record<string, unknown>): string | null {
   if (raw.type !== 'attachment') return null
@@ -821,10 +822,15 @@ export interface TurnState {
   opened?: number
   /** When Claude Code wrote the last record read (its own `timestamp`), epoch ms; absent when it says none. */
   at?: number
-  /** The last record read was Claude Code's own end of a continued pass (`turn_duration`), which no Stop follows. */
+  /** The last record read was Claude Code's own end of a continued pass (`turn_duration`), or an interrupt with no turn
+   *  open: no Stop follows either. */
   over?: boolean
   /** A task's notice read while no turn was open, by its summary: Claude Code's answer to it starts a turn. */
   notice?: string
+  /** The last turn an interrupt or a failure stopped, or its hook closed, by its count in `opened`. */
+  stopped?: number
+  /** The last record read is not whole: what it said is not known. */
+  cut?: boolean
 }
 
 /**
@@ -873,11 +879,12 @@ export function newTurnState(): TurnState {
 const TERMINAL_STOP_REASONS = new Set(['end_turn', 'stop_sequence', 'max_tokens', 'refusal'])
 
 /** Claude Code's sub-agent tool: `Agent`, `Task` in older Claude Code (lib/commander.ts reads both). */
-const SUBAGENT_TOOLS = new Set(['Agent', 'Task'])
+export const SUBAGENT_TOOLS: ReadonlySet<string> = new Set(['Agent', 'Task'])
 
 /**
  * Convert ONE appended JSONL line into live events. Derives turn_started/turn_ended from content:
  *  - a real user prompt  → (turn_ended if one was open) + turn_started{userMessage}
+ *  - a message taken in mid-turn → user_message; the turn goes on
  *  - assistant blocks    → thinking/text/tool_start (tool ids tracked as pending)
  *  - user tool_results   → tool_end (resolves pending ids)
  *  - assistant stop_reason in TERMINAL_STOP_REASONS with no pending tools → turn_ended
@@ -885,13 +892,14 @@ const SUBAGENT_TOOLS = new Set(['Agent', 'Task'])
 export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
   state.at = undefined
   state.over = false
+  state.cut = false
   if (!rawLine.trim()) return []
   let raw: Record<string, unknown>
-  try { raw = JSON.parse(rawLine) as Record<string, unknown> } catch { return [] }
+  try { raw = JSON.parse(rawLine) as Record<string, unknown> } catch { state.cut = true; return [] }
   // A valid-JSON but non-object line (the literal `null`, a number, a bare string) would make the
   // property access in compactEventFromRaw / transformLine throw — and on the unguarded watcher path
   // that kills the daemon. Any non-object line has nothing to emit.
-  if (!raw || typeof raw !== 'object') return []
+  if (!raw || typeof raw !== 'object') { state.cut = true; return [] }
   const at = typeof raw.timestamp === 'string' ? Date.parse(raw.timestamp) : NaN
   if (Number.isSafeInteger(at)) state.at = at
   // Compaction: emit the boundary indicator; suppress the injected summary/meta lines. The turn state
@@ -899,14 +907,17 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
   // continuation after the boundary just streams under it) instead of the summary opening a fake turn.
   const compact = compactEventFromRaw(raw)
   if (compact) return compact
+  const queued = queuedHumanPrompt(raw)
+  if (queued) return [{ type: 'user_message', payload: { content: queued } }]
   // A sub-agent or a background command finished. In a turn it is that turn's. A background command's, while the agent rests,
   // Claude Code answers with a turn of its own (real 2.1.353), prompt and Stop hooks too: that turn starts with the answer,
   // below. One it never answers (an older Claude Code, or one stopped first) is no turn, or the agent would be at work until
   // its next one. A sub-agent's is its lead's: the lead's turn stays open while its sub-agents run, to the Stop after its
-  // wrap-up (engines/kit/stopHook.ts), so the answer is that wrap-up, not a turn.
+  // wrap-up (engines/kit/stopHook.ts), so the answer is that wrap-up, not a turn. But an interrupt or a failure ended that
+  // turn: the answer to one that ran on past it is a turn (#6121).
   const finished = taskNotificationEvent(raw)
   if (finished) {
-    const subagent = SUBAGENT_TOOLS.has(state.toolIdToName.get(finished.payload.id) ?? '')
+    const subagent = state.stopped !== (state.opened ?? 0) && SUBAGENT_TOOLS.has(state.toolIdToName.get(finished.payload.id) ?? '')
     if (!state.turnOpen && raw.type === 'user' && !subagent) state.notice = finished.payload.summary ?? ''
     return [finished]
   }
@@ -940,7 +951,10 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
     // Interrupt: close the open turn and start NOTHING. This is also the only signal for an ESC pressed
     // straight in the terminal — no cancel frame reaches the adapter there — so the turn has to end here.
     if (isInterruptLine(msg)) {
-      if (!state.turnOpen) return []
+      state.stopped = state.opened ?? 0
+      // With none open here the lead may have worked on after its end, woken by a sub-agent's: that turn is the core's to
+      // end (core/turns/turnHooks.ts).
+      if (!state.turnOpen) { state.over = true; return [] }
       state.turnOpen = false
       state.pendingTools.clear()
       return [{ type: 'turn_ended', payload: { aborted: true } }]
@@ -960,7 +974,8 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
     // tool_result echoes: resolve pending tools.
     const ends = toolResultEvents(msg, state.toolIdToName)
     for (const e of ends) {
-      if (e.type === 'tool_end') state.pendingTools.delete(e.payload.id)
+      if (e.type !== 'tool_end') continue
+      state.pendingTools.delete(e.payload.id)
     }
     events.push(...ends)
     return events
@@ -975,11 +990,14 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
     events.push({ type: 'turn_started', payload: { userMessage: state.notice } })
   }
   state.notice = undefined
+  // The API refused the turn's request: Claude Code's own words end it.
+  if (raw.isApiErrorMessage === true) state.stopped = state.opened ?? 0
   const before = events.length
   events.push(...assistantEvents(msg, state.toolIdToName, state.thinkingPrefix ?? 'thinking-live-', state.thinkingCounter))
   state.thinkingCounter += events.slice(before).filter((e) => e.type === 'thinking_delta').length
   for (const e of events) {
-    if (e.type === 'tool_start') state.pendingTools.add(e.payload.id)
+    if (e.type !== 'tool_start') continue
+    state.pendingTools.add(e.payload.id)
   }
 
   const stop = msg.stopReason

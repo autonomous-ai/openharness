@@ -27,7 +27,7 @@ export interface RetainExitedSessionDeps {
   publishStoppedAgent(saved: RegisteredSession, stoppedIn?: string): Promise<void>
   /** The core's own turn record holds the session's turn open (core/main.ts `turnStartedAt`). */
   turnOpen(sessionId: string): boolean
-  /** The turn's end is read and held for its Stop (core/turns/turnHooks.ts `held`, R7). */
+  /** The turn's end is read and held for its Stop, and its lead has not worked on since (core/turns/turnHooks.ts `held`). */
   turnHeld(sessionId: string): boolean
   /** The conversation's turn record ends, and what its hooks said of that turn, as core/agents/forget.ts ends them. */
   endTurn(sessionId: string): void

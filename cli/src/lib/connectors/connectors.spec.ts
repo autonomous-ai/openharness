@@ -26,6 +26,10 @@ import { ConnectorError, readPrivate, Store, writePrivate, type Token } from './
 import { CONNECTOR_LINES } from './connectorLines.js'
 import { ICONS } from './generated/icons.js'
 
+// Who is calling answers at once, asked where the bridge asks it by default: the real lookup is lsof, which on a busy Mac passes
+// its limit, and the answer is then a 503 to try again (#6138). lib/peerAccount.spec.ts tests the lookup.
+vi.mock('../peerAccount.js', async (original) => ({ ...await original<typeof import('../peerAccount.js')>(), peerIsThisAccount: async () => true }))
+
 let home: string
 let env: NodeJS.ProcessEnv
 let vault: Store

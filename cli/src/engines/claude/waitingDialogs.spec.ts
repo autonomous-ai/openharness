@@ -25,6 +25,20 @@ const FROM_SOURCE: Array<[file: string, dialog: PersonDialog, hold: MessageHold,
   ['auto-mode-billing-notice-2.1.351-from-source.txt', 'credits', 'credits_open', /^\s*Auto mode switched to its built-in safety check\b/],
 ]
 
+const FORM = /^\s*MCP server “[^”]*” requests your\b/
+const ELICITATION: Array<[name: string, title: RegExp, sizes: string[]]> = [
+  ['form-text', FORM, ['80x24', '40x24']],
+  ['form-text-typed', FORM, ['80x24']],
+  ['form-text-required', FORM, ['80x24']],
+  ['form-text-on-accept', FORM, ['80x24']],
+  ['form-text-on-decline', FORM, ['80x24']],
+  ['form-choice', FORM, ['80x24', '40x24']],
+  ['form-choice-expanded', FORM, ['80x24', '40x24']],
+  ['form-choice-picked', FORM, ['80x24']],
+  ['url', /^\s*MCP server “[^”]*” wants to open a\b/, ['80x24', '40x24']],
+  ['url-waiting', /^\s*MCP server “[^”]*” — waiting for\b/, ['80x24', '40x24']],
+]
+
 const SCREENS: Array<[file: string, dialog: PersonDialog, hold: MessageHold, title: RegExp]> = [
   ...sizes('bypass-warning', 'bypass', 'bypass_open', /^\s*WARNING: Claude Code running in Bypass Permissions mode/),
   ...sizes('apikey-approve', 'api_key', 'api_key_open', /^\s*Detected a custom API key in your environment/),
@@ -35,6 +49,10 @@ const SCREENS: Array<[file: string, dialog: PersonDialog, hold: MessageHold, tit
   ...sizes('cross-session-held', 'held_message', 'held_message_open', /^\s*Held message from another session/),
   ...sizes('mcp-elicitation-form', 'mcp_input', 'mcp_input_open', /^\s*MCP server “[^”]*” requests your input/),
   ...sizes('mcp-elicitation-url', 'mcp_input', 'mcp_input_open', /^\s*MCP server “[^”]*” wants to open a URL/),
+  // 2.1.358's, at 80 and 40 columns, where the title wraps: each step of a form, and the URL's wait for the server after
+  // its Accept (#6154). The caret on Decline and that wait were told to nobody.
+  ...ELICITATION.flatMap(([name, title, sizes]) =>
+    sizes.map(size => [`mcp-elicitation-${name}-2.1.358-${size}.txt`, 'mcp_input', 'mcp_input_open', title] as [string, PersonDialog, MessageHold, RegExp])),
   // Auto mode's safety check unreachable, as through a gateway that does not pass it: captured at 100x30 only.
   ['auto-mode-cant-check-2.1.351-100x30.txt', 'auto_mode', 'auto_mode_open', /^\s*Auto mode can't check actions in this session/],
   ...FROM_SOURCE,
@@ -50,6 +68,162 @@ const expectWaiting = (capture: string, dialog: PersonDialog, hold: MessageHold)
     dialog, messageHold: hold, teamHold: 'team_waiting_user', question: null, pane: { dialog: true, idle: false },
   })
 }
+
+// Claude Code's permission or question over a draft in its box (2.1.358, #6173): no row marked, keys go into the box, and
+// over the box's top rule, in the dialog's footer's place, `Send or clear your message to answer · ctrl+s to stash`. Read
+// as a dialog of its own, it rings Needs you and holds every message; the box cleared, the dialog is read again as itself.
+// Nothing of the box leaves the reader: its kind alone.
+describe('Claude Code\'s permission or question over a draft', () => {
+  const DRAFT = ['permission-2.1.358-160x50', 'permission-2.1.358-100x30', 'permission-2.1.358-80x24', 'permission-2.1.358-40x24',
+    'question-2.1.358-160x50', 'question-2.1.358-80x24', 'question-2.1.358-40x24']
+  const draft = (name: string) => own(`draft-${name}.txt`)
+
+  it.each(DRAFT)('reads draft-%s as the dialog over a draft, held, and no question', (name) => {
+    expectWaiting(draft(name), 'draft', 'draft_open')
+    expect(JSON.stringify(screen.inspect(draft(name)))).not.toContain('made-up sentence')
+  })
+
+  it.each([
+    ['permission-cleared-2.1.358-80x24', 'permission_open'], ['question-cleared-2.1.358-80x24', 'question_open'],
+  ] as const)('reads draft-%s, the box cleared, as its own %s', (name, hold) => {
+    expect(screen.inspect(draft(name))).toMatchObject({ dialog: null, messageHold: hold })
+  })
+
+  // It is read by the rows at the box alone, so what the dialog's heading holds changes nothing: a count of what waits, or
+  // an agent's name in two columns on a narrow pane (#6172). The box cleared, the heading says both again.
+  it.each([
+    ['a count', 'permission-2.1.358-80x24', [`${' Bash command'.padEnd(73)}1 of 2`]],
+    ['a count, narrow', 'permission-2.1.358-40x24', [`${' Bash command'.padEnd(33)}1 of 2`]],
+    ['a name in two columns', 'permission-2.1.358-40x24', [' Bash        · from the worker', ' command     agent']],
+  ])('reads it over a draft with %s on its heading as it does without', (_what, name, heading) => {
+    const headed = (screen: string) => {
+      const rows = draft(screen).split('\n'), at = rows.findLastIndex((row) => plain(row).trimEnd() === ' Bash command')
+      expect(at).toBeGreaterThan(0)
+      return rows.toSpliced(at, heading.length, ...heading).join('\n')
+    }
+    expect(screen.inspect(headed(name))).toEqual(screen.inspect(draft(name)))
+    if (name.endsWith('80x24')) expect(screen.inspect(headed('permission-cleared-2.1.358-80x24'))).toMatchObject({ messageHold: 'permission_open', question: { waiting: 2 } })
+  })
+
+  // Only Claude Code's own rows say it, in its colours, one blank row over the box's top rule: the same words the agent
+  // wrote, or the person typed, are not it.
+  const rows = draft('permission-2.1.358-80x24').split('\n')
+  const footer = rows.findIndex((row) => plain(row).includes('Send or clear your message to answer'))
+  const rule = footer + 2
+  const WORDS = '  Send or clear your message to answer · ctrl+s to stash'
+  it('finds the footer, a blank row, then the box', () => {
+    expect([plain(rows[footer + 1]!).trim(), /^─{3,}\s*$/.test(plain(rows[rule]!)), /^❯/.test(plain(rows[rule + 1]!))]).toEqual(['', true, true])
+  })
+  it.each([
+    // The agent's reply quoting it: its words drawn in no colour of Claude Code's.
+    ['in the agent\'s reply over the box', [...rows.slice(0, footer), '● It says:', WORDS, ...rows.slice(footer + 1)]],
+    ['without its colours', [...rows.slice(0, footer), plain(rows[footer]!), ...rows.slice(footer + 1)]],
+    // The person's own draft saying it, in the box under its `❯` row.
+    ['in the draft', [...rows.slice(0, footer), '', ...rows.slice(footer + 1, rule + 2), WORDS, ...rows.slice(rule + 2)]],
+    ['two blank rows over the rule', [...rows.slice(0, footer + 1), '', ...rows.slice(footer + 1)]],
+    ['with other words after it', [...rows.slice(0, footer), `${rows[footer]}\u001b[39m \u001b[38;5;248mall`, ...rows.slice(footer + 1)]],
+    ['drawn at the edge', [...rows.slice(0, footer), rows[footer]!.replace('\u001b[39m  ', '\u001b[39m'), ...rows.slice(footer + 1)]],
+  ])('reads the words %s as no dialog over a draft', (_how, changed) => {
+    expect(changed.join('\n')).not.toBe(rows.join('\n'))
+    expect(screen.inspect(changed.join('\n')).dialog).not.toBe('draft')
+  })
+
+  // The footer stands over a box with text in it: the agent's words in a colour of their own, a code span, over an empty
+  // box are no dialog, and hold no message.
+  it('reads the footer\'s words in a code span over an empty box as no dialog, holding nothing', () => {
+    const empty = [...rows.slice(0, footer), '● It says:', `  \u001b[38;5;153m${WORDS.trim()}\u001b[39m`, '', rows[rule]!,
+      '\u001b[38;5;248m❯\u00a0\u001b[39m\u001b[7m \u001b[0m', ...rows.slice(rule + 2)]
+    const read = screen.inspect(empty.join('\n'))
+    expect(read.dialog).not.toBe('draft')
+    expect(read.messageHold).not.toBe('draft_open')
+  })
+
+  // A draft taller than the box, capped (`─── ↑ N more ───`, no `❯` row): a real capped box under the real footer.
+  it('reads a dialog over a capped draft as over a draft', () => {
+    const capped = own('capped-draft-2.1.339-100x27.txt').split('\n')
+    const top = capped.findIndex((row) => /^─{3,} ↑ \d+ more ─{3,}/.test(plain(row).trimEnd()))
+    expect(top).toBeGreaterThan(0)
+    expectWaiting([...rows.slice(0, rule), ...capped.slice(top)].join('\n'), 'draft', 'draft_open')
+  })
+})
+
+// Claude Code's own view scrolled up over its permission or question (2.1.358, #6144): the dialog is below the edge, and its
+// last row says it waits, in Claude Code's own colours over that row's middle. A wheel in the pane, the dial's stroke, the
+// phone's or the Desktop's scroll do it. Read as a dialog of its own, it rings Needs you and holds every message; back at the
+// bottom, the permission or question is read again as itself.
+describe('Claude Code\'s view scrolled up over its dialog', () => {
+  const SCROLLED = ['permission-up-2.1.358-80x24', 'permission-up-2.1.358-100x30', 'permission-up-2.1.358-43x40',
+    'permission-pageup-2.1.358-100x30', 'permission-pageup-2.1.358-43x40', 'permission-pageup-first-2.1.358-80x24',
+    'question-up-2.1.358-80x24', 'question-up-2.1.358-100x30', 'question-pageup-2.1.358-80x24',
+    'permission-up-light-2.1.358-80x24', 'permission-up-truecolor-2.1.358-80x24', 'permission-up-light-truecolor-2.1.358-80x24',
+    // Drawn over one of the person's own message rows, on that row's background, with no escape of its own (Builder04).
+    'permission-up-own-message-2.1.358-80x24']
+  const scrolled = (name: string) => own(`scrolled-${name}.txt`)
+
+  it.each(SCROLLED)('reads scrolled-%s as the scrolled dialog, held, and no question', (name) => {
+    expectWaiting(scrolled(name), 'scrolled', 'scrolled_open')
+  })
+
+  // Another theme or terminal draws other colours (Builder07): a light one's 256, Windows's true colour, in one code or two.
+  it.each([
+    ['a light theme\'s', '\u001b[38;5;16m\u001b[48;5;254m'],
+    ['true colour', '\u001b[38;2;255;255;255m\u001b[48;2;55;55;55m'],
+    ['true colour in one code', '\u001b[38;2;255;255;255;48;2;55;55;55m'],
+    ['a background alone', '\u001b[48;2;55;55;55m'],
+    // A black foreground after the background is no reset (Builder07): a light true-colour theme over an own message row.
+    ['a light true colour theme\'s black', '\u001b[48;2;240;240;240m\u001b[38;2;0;0;0m'],
+    ['a light theme\'s 256 black', '\u001b[48;5;255m\u001b[38;5;0m'],
+    ['one code\'s reset, then its', '\u001b[0;48;5;236;38;5;231m'],
+  ])('reads the line in %s colours as the scrolled dialog', (_how, colours) => {
+    const capture = scrolled('permission-up-2.1.358-80x24').replaceAll('\u001b[38;5;231m\u001b[48;5;236m', colours)
+    expect(capture).not.toBe(scrolled('permission-up-2.1.358-80x24'))
+    expectWaiting(capture, 'scrolled', 'scrolled_open')
+  })
+
+  // The same permission redrawn after a scroll, its rows padded with spaces to the pane's width: the same mark, so one id.
+  it('marks a permission redrawn with its rows padded as the one first drawn', () => {
+    const first = screen.inspect(own('permission-first-drawn-2.1.358-80x24.txt')).question
+    const redrawn = screen.inspect(own('permission-redrawn-2.1.358-80x24.txt')).question
+    expect(first?.kind === 'question' && first.mark).toBeTruthy()
+    expect(redrawn).toEqual(first)
+  })
+
+  // A teammate's message waits there as at any dialog, and says so: no one types in that pane (Builder04's tries).
+  it.each(SCROLLED)('holds a teammate\'s message at scrolled-%s as at a dialog', (name) => {
+    expect(screen.inspect(scrolled(name)).teamHold).toBe('team_waiting_user')
+  })
+
+  it.each([
+    ['permission-bottom-2.1.358-80x24', 'permission_open'], ['permission-bottom-2.1.358-100x30', 'permission_open'],
+    ['question-bottom-2.1.358-80x24', 'question_open'], ['question-bottom-2.1.358-100x30', 'question_open'],
+  ] as const)('reads scrolled-%s, back at the bottom, as its own %s', (name, hold) => {
+    expect(screen.inspect(scrolled(name))).toMatchObject({ dialog: null, messageHold: hold })
+  })
+
+  // Only Claude Code's own row says it: the same words the agent wrote, without its colours or not on the last row, are
+  // the conversation's.
+  it.each([
+    ['without its colours', (rows: string[]) => rows.map(plain)],
+    ['above the last row', (rows: string[]) => [...rows.filter(Boolean), '  and a row of the conversation under them']],
+    // The model's words with the colour codes in them: Claude Code drops the escape and draws the rest as letters (Builder09).
+    ['with its colour codes drawn as letters', (rows: string[]) => {
+      const kept = rows.filter(Boolean)
+      return [...kept.slice(0, -1), '  [38;5;231m[48;5;236m Waiting for your answer (click) ↓ ']
+    }],
+    // A background set earlier on the row, then reset: the words draw on none.
+    ['after a reset with more after it', (rows: string[]) => {
+      const kept = rows.filter(Boolean)
+      return [...kept.slice(0, -1), '\u001b[48;5;236m a row \u001b[0;1m Waiting for your answer (click) ↓ ']
+    }],
+    ['after a background is reset', (rows: string[]) => {
+      const kept = rows.filter(Boolean)
+      return [...kept.slice(0, -1), '\u001b[48;5;236m a row \u001b[49m Waiting for your answer (click) ↓ ']
+    }],
+  ])('reads the words %s as no dialog', (_how, change) => {
+    const rows = change(scrolled('permission-up-2.1.358-80x24').split('\n'))
+    expect(screen.inspect(rows.join('\n'))).toMatchObject({ dialog: null, messageHold: 'prompt_hidden' })
+  })
+})
 
 describe('the screens Claude Code waits on the person at', () => {
   it('reads every capture of these screens here', () => {

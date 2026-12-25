@@ -33,3 +33,42 @@ export function composerHolds(capture: string, content: string): boolean {
 export function composerShown(capture: string): boolean {
   return /^\s*[›❯→]/mu.test(visibleTerminal(capture))
 }
+
+/** Pictures in the box, as Claude Code and Codex record them. */
+const PICTURES = /^(?:\[Image #\d+\]\s*)+$/
+/** Claude Code's marks around a paste, which a message typed by Harness is (engines/claude/submission.ts). */
+const PASTE_MARKS = /<\/?pasted_content id="[a-f0-9]+">/g
+/** Fewer letters may end a prompt of the person's own: "does this look ok". */
+const PROOF_LETTERS = 12
+
+const plain = (text: string): string => text.replace(PASTE_MARKS, ' ').replace(/\r\n/g, '\n').trim()
+
+/** What a turn's [prompt] holds before the message [sent], which it ends with; null when it does not. */
+export function heldBefore(prompt: string, sent: string): string | null {
+  const all = plain(prompt), message = plain(sent)
+  return all.endsWith(message) ? all.slice(0, all.length - message.length) : null
+}
+
+/**
+ * Whether a turn's [prompt] is the message [sent] with what its box already held before it: pictures, or a draft. A short one
+ * behind a draft is not said to be: taken for sent when it was not, its words would be lost unseen.
+ */
+export function sentBehind(prompt: string, sent: string): boolean {
+  const before = heldBefore(prompt, sent)
+  return before !== null && (PICTURES.test(before) || (plain(sent).length >= PROOF_LETTERS && /\s$/.test(before)))
+}
+
+/** A row at the pane's edge that begins an input box, by any engine's marker, or a prompt sent before. */
+const MARKED_ROW = /^[›»❯>](?:\s|$)/
+
+/**
+ * Whether [capture] shows [draft] word for word from the last marked row on, spaces aside: beside an engine's reading that its
+ * box holds exactly that, which a label counting as many characters is taken for too. Not where nothing is drawn over that
+ * row: a draft as tall as the pane may begin out of sight.
+ */
+export function draftShown(capture: string, draft: string): boolean {
+  const bare = (text: string): string => text.replace(/\s+/g, '')
+  const rows = visibleTerminal(capture).split('\n')
+  const first = rows.findLastIndex((row) => MARKED_ROW.test(row))
+  return rows.slice(0, Math.max(0, first)).some((row) => /[\p{L}\p{N}]/u.test(row)) && bare(rows.slice(first).join('')).slice(1).startsWith(bare(draft))
+}

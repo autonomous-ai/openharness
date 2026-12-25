@@ -70,7 +70,7 @@ const ISOLATED_DIAL_COOLDOWN_MS = 30_000
 const REFUSED_BACKOFF_MAX_MS = 30_000
 // A machine refused as offline, which no list says is offline (LISTED_RECHECK_MS), is asked again after 30 s, then 1, 2,
 // 4 minutes, and at most every 5: a machine that is off is usually off for long, and every ask is a socket and a sign-in.
-// A list that shows it online lifts this at once.
+// A list that shows it online after one that had it offline lifts this at once.
 const OFFLINE_BACKOFF_FIRST_MS = 30_000
 const OFFLINE_BACKOFF_MAX_MS = 5 * 60_000
 // A retry-after longer than this is read as this: a wrong answer must not shut a machine out for long.
@@ -80,13 +80,13 @@ const RETRY_AFTER_MAX_MS = 5 * 60_000
 // CLI 0.5.33, each signed in, refused MACHINE_OFFLINE and closed in ~120 ms. The backoff above is per machine and capped
 // at 30 s, so a person with many offline machines kept the loop going, and every open cost the backend a session
 // sign-in. While selects are held the list is asked again at most this often: one read for every machine, served from
-// the cache when anything else read it since.
+// the cache when anything else read it since. The select that asks waits for it, and dials if it shows the machine back.
 const LISTED_RECHECK_MS = 5 * 60_000
-// An explicit redial (a person pressing Retry) of a held machine asks the list again at once, served from the cache when
-// it is younger than this, and dials if the list now shows the machine back. No online event reaches the CLI (review of
-// #2891: the backend pushes a list change only on create, rename, delete or share), so without it a machine back for a
-// minute stayed unreachable until the 5-minute recheck. One list read for every machine, never a socket per machine.
-const REDIAL_RECHECK_MS = 30_000
+// The same for a machine held less than LISTED_RECHECK_MS, and for an explicit redial (a person pressing Retry), which
+// asks at once. Two computers that update together each read the list while the other is away, and were kept apart for
+// 5 minutes though both were back in 13 s (#6094). While the account has a dial, the devices' lane hears a machine come
+// back and has the list read (services/fleet.ts); with none nothing says it, and this is what finds it.
+const LISTED_RECHECK_FIRST_MS = 30_000
 // A list read longer ago than this holds nothing: the backoff decides again, so a list nothing can re-read (the
 // backend unreachable over REST) cannot shut a machine out.
 const LISTED_TRUST_MS = 15 * 60_000
@@ -219,6 +219,9 @@ interface Entry {
    *  cannot arrive on the next, whose clients must not read it. */
   replies: ReplyRoutes<AttachedClient>
   sink: LocalClientSink | null
+  /** What the machine sent right behind its welcome, read before the clients that waited on the dial are attached
+   *  (`acquire`): the rest of that one read of the socket. Null once every one is. */
+  early: Frame[] | null
   onClosed: ((code: number, reason: string) => void) | null
   lingerTimer: ReturnType<typeof setTimeout> | null
   heartbeat: LivenessWatch | null
@@ -339,13 +342,17 @@ export interface RemoteRelayPoolOptions {
   replyCounts?: HourlyCounts<ReplyCount>
 }
 
-/** The machines the account's machine list last showed offline, when it was read, and when a held select last asked
- *  for it again. `at` 0: no list the backend answered, which holds nothing. */
-export interface ListedOffline { ids: Set<string>; at: number; asked: number }
+/** The machines the account's machine list last showed offline, each with when a list first did, when it was read, and
+ *  when a held select last asked for it again. `at` 0: no list the backend answered, which holds nothing. */
+export interface ListedOffline { ids: Map<string, number>; at: number; asked: number }
 
 /** A machine whose last dials failed `count` times in a row: selects of it before `until` get `error` back.
  *  `askedUntil`: the end of the backend's own retry-after, which even an explicit redial waits out. */
 interface Refusal { until: number; error: unknown; count: number; askedUntil: number }
+
+/** An explicit redial: the app saw its session die, or a person asked again. */
+const isRedial = (selectFrame: Frame): boolean =>
+  (selectFrame.payload as { forceReconnect?: unknown } | undefined)?.forceReconnect === true
 
 const DENIED_TRIES = 3
 const DENIED_WINDOW_MS = 60_000
@@ -353,6 +360,8 @@ const DENIED_WINDOW_MS = 60_000
 export class RemoteRelayPool {
   private entries = new Map<string, Entry>()
   private pending = new Map<string, Promise<Entry>>()
+  /** How many clients wait on each dial: what came behind its welcome goes on once the last of them is attached. */
+  private readonly waiting = new WeakMap<Promise<Entry>, number>()
   /** Last failed dial per machine, for the cooldown. Cleared by the next successful dial. */
   private readonly lastDialFailure: Map<string, { at: number; error: unknown }>
   private readonly p2pEnabled: boolean
@@ -392,7 +401,7 @@ export class RemoteRelayPool {
     this.denials = opts.denials ?? new Map()
     this.refusals = opts.refusals ?? new Map()
     this.now = opts.now ?? Date.now
-    this.listedOffline = opts.listedOffline ?? { ids: new Set(), at: 0, asked: 0 }
+    this.listedOffline = opts.listedOffline ?? { ids: new Map(), at: 0, asked: 0 }
     this.recheckList = opts.recheckList ?? null
     this.replyCounts = opts.replyCounts ?? new HourlyCounts('[relay] replies hour', REPLY_COUNTS, this.now)
   }
@@ -401,8 +410,9 @@ export class RemoteRelayPool {
    *  (a sign-out, or no read yet), which holds nothing. A machine it no longer shows offline is dialled at its next
    *  select, whatever backoff its last refusal left: the list is what says it came back. */
   listed(offline: string[] | null): void {
-    const next = new Set(offline ?? [])
-    for (const machineId of this.listedOffline.ids) {
+    const held = this.listedOffline.ids
+    const next = new Map((offline ?? []).map(machineId => [machineId, held.get(machineId) ?? this.now()]))
+    for (const machineId of held.keys()) {
       if (next.has(machineId)) continue
       this.refusals.delete(machineId)
       this.lastDialFailure.delete(machineId)
@@ -414,12 +424,27 @@ export class RemoteRelayPool {
   /** Whether the machine list says `machineId` is offline, recently enough to answer its select without a dial. */
   private heldByList(machineId: string): boolean {
     const listed = this.listedOffline
-    if (!listed.at || !listed.ids.has(machineId) || this.now() - listed.at >= LISTED_TRUST_MS) return false
-    if (this.now() - listed.asked >= LISTED_RECHECK_MS) {
-      listed.asked = this.now()
-      void this.recheckList?.(LISTED_RECHECK_MS).catch(() => { /* the next held select asks again */ })
+    return listed.at > 0 && listed.ids.has(machineId) && this.now() - listed.at < LISTED_TRUST_MS
+  }
+
+  /** A select of a machine held by the list: an explicit redial, or the first once the list is due again, asks for the
+   *  list and goes on if it shows the machine back. Any other is refused at once, and so is one still held. */
+  private async askList(machineId: string, redial: boolean): Promise<void> {
+    const listed = this.listedOffline
+    const now = this.now()
+    // A time ahead of now is from before the clock was set back, and is not recent: the list is asked again.
+    const recent = (at: number, ms: number): boolean => at <= now && now - at < ms
+    const first = recent(listed.ids.get(machineId)!, LISTED_RECHECK_MS)
+    const step = redial || first ? LISTED_RECHECK_FIRST_MS : LISTED_RECHECK_MS
+    // The cache counts a list's age from its answer, later than `asked`: 30 s after `asked` alone, it would give the same
+    // list again, and the first steps would be 60 s.
+    if (redial || !(recent(listed.asked, step) || (first && recent(listed.at, step)))) {
+      // The cache answers a redial of a list younger than 30 s, unless a read failed since: it puts off no other ask.
+      if (!redial || !recent(listed.at, step)) listed.asked = now
+      await this.recheckList?.(step).catch(() => { /* answered from the list it has */ })
+      if (!this.heldByList(machineId)) return
     }
-    return true
+    throw new RelayConnectError('MACHINE_OFFLINE', 1013)
   }
 
   /** `machineId` denied this machine's key. Drop the pin — unless the device key log says it should
@@ -549,6 +574,9 @@ export class RemoteRelayPool {
     onClosed: (code: number, reason: string) => void,
   ): Promise<RelaySession> {
     const client: AttachedClient = { sink, onClosed }
+    // Before the lookups below, so a select that waited for the list joins a dial begun meanwhile. Not even a redial is
+    // dialled while held: the backend, whose list this is, would refuse it.
+    if (!this.entries.has(machineId) && !this.pending.has(machineId) && this.heldByList(machineId)) await this.askList(machineId, isRedial(selectFrame))
     const existing = this.entries.get(machineId)
     if (existing) {
       if (existing.lingerTimer) { clearTimeout(existing.lingerTimer); existing.lingerTimer = null }
@@ -557,29 +585,28 @@ export class RemoteRelayPool {
       sink.sendFrame({ type: 'connected', payload: { machineId, e2ee: false } })
       return this.sessionFor(machineId, existing, client)
     }
-    const inFlight = this.pending.get(machineId)
-    const entry = await (inFlight ?? this.connect(machineId, autonomousEnv, selectFrame))
+    const dial = this.pending.get(machineId) ?? this.connect(machineId, autonomousEnv, selectFrame)
+    this.waiting.set(dial, (this.waiting.get(dial) ?? 0) + 1)
+    const entry = await dial
     entry.attached.add(client)
     bindAttached(entry)
     // The real backend `connected{machineId}` ack that resolved the connect above was consumed
     // internally by dial()'s handshake logic, not forwarded — this local client (whether it triggered
     // the dial or joined one already in flight) still needs its own ack to know the select succeeded.
     sink.sendFrame({ type: 'connected', payload: { machineId, e2ee: false } })
+    const waiting = this.waiting.get(dial)! - 1
+    this.waiting.set(dial, waiting)
+    if (waiting === 0) {
+      const early = entry.early ?? []
+      entry.early = null
+      for (const frame of early) this.forward(entry, frame)
+    }
     return this.sessionFor(machineId, entry, client)
   }
 
   private connect(machineId: string, autonomousEnv: string, selectFrame: Frame): Promise<Entry> {
-    // An explicit redial (`forceReconnect`: the app saw its session die, or a person asked again) is not made to
-    // wait out the backoff, only what the backend itself asked for.
-    const redial = (selectFrame.payload as { forceReconnect?: unknown } | undefined)?.forceReconnect === true
-    // Not even an explicit redial: the backend, whose list this is, would refuse it. A redial asks the list first.
-    if (this.heldByList(machineId)) {
-      if (!redial || !this.recheckList) return Promise.reject(new RelayConnectError('MACHINE_OFFLINE', 1013))
-      return this.recheckList(REDIAL_RECHECK_MS).catch(() => { /* answered from the list it has */ }).then(() => {
-        if (this.heldByList(machineId)) throw new RelayConnectError('MACHINE_OFFLINE', 1013)
-        return this.connect(machineId, autonomousEnv, selectFrame)
-      })
-    }
+    // An explicit redial is not made to wait out the backoff, only what the backend itself asked for.
+    const redial = isRedial(selectFrame)
     const refused = this.refusals.get(machineId)
     if (refused && this.now() < (redial ? refused.askedUntil : refused.until)) return Promise.reject(refused.error)
     const failed = this.lastDialFailure.get(machineId)
@@ -665,6 +692,7 @@ export class RemoteRelayPool {
       crypto,
       attached: new Set(),
       sink: null,
+      early: [],
       onClosed: null,
       lingerTimer: null,
       heartbeat: null,
@@ -852,6 +880,8 @@ export class RemoteRelayPool {
         // agent browser's stream: those are sealed to this session alone.
         if (typeof frame.type === 'string' && (VIEWER_UP_TYPES.has(frame.type) || AGENT_BROWSER_UP_TYPES.has(frame.type) || AGENT_BROWSER_DOWN_TYPES.has(frame.type))
           && (!isWrapped(frame.payload) || frame.payload.__e2e?.k !== 'p')) return
+        // Nor what became of a message: the app is handed relayed frames opened, and could not tell one made up here.
+        if (frame.type === 'message_outcome' && !isWrapped(frame.payload)) return
         // Nor a question, a recap or an answer's result for the pair brain (applicationFrames.ts).
         if (typeof frame.type === 'string' && isPairFrameType(frame.type) && !admitRelayedPairFrame(frame)) return
         const plain = crypto.unwrapIncoming(frame)
@@ -878,15 +908,8 @@ export class RemoteRelayPool {
           }
           return
         }
-        // Forward the real frame FIRST: for `terminal_ready`, the Desktop app's TerminalSession learns
-        // its streamId from THIS frame — noteTerminalResponse's own terminal_link_mode frame (sent
-        // synchronously inside it) must arrive after, or the app-side stream-id match silently drops it
-        // (streamId is still null at that point, since terminal_ready — the thing that sets it — has
-        // not been delivered yet).
-        if (entry.sink && entry.viewers?.receive(plain)) return
-        entry.sink?.sendFrame(plain)
-        this.noteTerminalResponse(entry, plain, 'relay')
-        this.noteBrowserResponse(entry, plain)
+        if (entry.early) entry.early.push(plain)
+        else this.forward(entry, plain)
       })
       ws.once('close', (code) => {
         if (!settled) {
@@ -961,6 +984,19 @@ export class RemoteRelayPool {
     })
     this.entries.set(machineId, entry)
     return entry
+  }
+
+  /** One opened frame from the machine, over the relay, to the clients attached. */
+  private forward(entry: Entry, plain: Frame): void {
+    // Forward the real frame FIRST: for `terminal_ready`, the Desktop app's TerminalSession learns
+    // its streamId from THIS frame — noteTerminalResponse's own terminal_link_mode frame (sent
+    // synchronously inside it) must arrive after, or the app-side stream-id match silently drops it
+    // (streamId is still null at that point, since terminal_ready — the thing that sets it — has
+    // not been delivered yet).
+    if (entry.sink && entry.viewers?.receive(plain)) return
+    entry.sink?.sendFrame(plain)
+    this.noteTerminalResponse(entry, plain, 'relay')
+    this.noteBrowserResponse(entry, plain)
   }
 
   private sessionFor(machineId: string, entry: Entry, client: AttachedClient | null = null): RelaySession {

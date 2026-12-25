@@ -42,6 +42,7 @@ import { isMenuKey, MENU_LINES, type MenuKey, type MenuOpt, picksPastLimitMenu }
 import { NeedsDial, needsFrames, questionRowId, QUOTA_ROW_ID, type NeedRow, type QuotaNew } from './needs.js'
 import { CLOCK_EVERY_MS, clockFrame } from './dialClock.js'
 import type { ReplyPin } from './notices.js'
+import type { DialRang } from './dialRangFile.js'
 import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
 import { NOTICE_CARD_ID } from '../lib/dialNotice.js'
 import type { RowKind } from './noticeFrames.js'
@@ -167,6 +168,8 @@ const ATTACH_READS_MS = 500
  *  welcome, where the count restarts (a Pro's keepalive hello comes every 15 s), and bounded all the same: an attach's
  *  restores alone are every agent's history. A gap older than this many summaries is past repair, as it was before. */
 const SUMMARY_SEQS = 256
+/** The rings one pong says the dial heard: more than one frame's worth of rows, as rings can follow one another before it. */
+const RINGS_HEARD = 64
 /** A resync's `lost`: the lowest and highest seq the Pro or Max saw its gaps skip since its last resync. Anything but two
  *  whole seqs, first to last, is read as none, the answer an older firmware gets, which sends no `lost`. */
 function lostRange(value: unknown): [number, number] | undefined {
@@ -236,6 +239,12 @@ const VOICE_WAIT_MS = 65_000
 /** How long after Done the retry of an empty transcript may run until: the words it finds still have to reach their
  *  agent within the dial's wait. */
 const VOICE_RETRY_BY_MS = VOICE_WAIT_MS - 10_000
+
+/** How long a stop waits, in all, for what is being written before the port closes: a dial that takes nothing must not hold
+ *  it. At the 238 KB/s measured while a firmware image was sent (devices/harness-device/firmware/main/audio_capture.h:11) the
+ *  largest frame, 8 KB, takes about 35 ms. After the wait for the core's answers (paneDelivery.ts `SETTLE_WITHIN_MS`) it
+ *  leaves about 300 ms of the 1.5 s a service has to stop. */
+const LAST_WRITE_MS = 100
 
 /** A voice turn longer than this is a stuck dial, not a person talking. Both dials stop at 600 s on a tick after the
  *  600 s have passed, so a recording run to that stop passes 600 s by up to a tick; 15 s leaves room for it and still
@@ -490,6 +499,7 @@ import { withSelectedPassage, type SelectionCommand, type SelectionResult } from
 import type { VisitCommand, VisitResult } from './windowVisit.js'
 import type { FormCommand, FormResult } from './windowForm.js'
 import { deriveLongRecap, extendShortRecap } from '../lib/deviceRecap.js'
+import { answersYesInApp, coreWords, dialForm, saysYesInApp } from './dialCommand.js'
 import { maskFullText, maskRecapText } from '../lib/recapMask.js'
 import type { TurnStatsFields } from './turnStats.js'
 import type { Tier } from '../lib/notifyTier.js'
@@ -720,6 +730,9 @@ export interface CableHost {
   failedRows?(opts?: { needs?: boolean }): Array<{ agentId: string; text: string }>
   /** The Needs you rows, oldest first, read for a dial that says `needs` alone. Absent: no dial is sent any. */
   needRows?(): NeedRow[]
+  /** Which Harness pane request rang on which dial, kept over a restart of the devices (dial-rang.json, #6157). Absent:
+   *  nothing is kept, and a restart rings again. */
+  readonly rang?: DialRang
   /** The person cleared that row from a dial (docs/plans/2026-12-11-pro-needs-ignore-design.md): a card goes as
    *  `ignored`, and a wait or a pane question is hidden from every dial until its prompt is over. Nothing reaches its
    *  agent. True when this press cleared it, false when it was gone or cleared already. Absent: no dial is offered it. */
@@ -960,6 +973,8 @@ const NO_BURSTS = { bursts: 0, largest: 0, burst: 0, wroteAt: -Infinity }
 
 export class CableSession {
   private link: CablePort | null = null
+  /** The write last asked of the port, while it is under way: the port takes them in order, so its end is all of theirs. */
+  private writing: Promise<void> | null = null
   private decoder = new CableDecoder()
   /** This port's traffic since it opened, logged once a minute and when it closes (see logLink). */
   private traffic = { at: 0, tx: 0, txFrames: 0, rx: 0, rxFrames: 0, corrupt: 0, discarded: 0, run: 0, noise: 0, ...NO_BURSTS }
@@ -971,6 +986,16 @@ export class CableSession {
   private get plain(): DialPlainText { return this.plainText ??= new DialPlainText(this.dialLog.dir) }
   private timer: NodeJS.Timeout | null = null
   private greetedMac: string | null = null
+  /** The requests a ringing frame was written whole for, waiting for the dial's pong to the ping sent after it (#6157):
+   *  a hello or a closed link in between says the dial lost it (a reboot, a pulled cable), and it is not kept. */
+  private ringsHeard: string[] = []
+  /** The Needs you row ids (questionRowId) of the requests dial-rang.json kept as told on this dial: each is told to
+   *  NeedsDial as rung and left at the next frame, so it neither rings nor takes the screen (#6157). Emptied at each
+   *  greeting and when the link closes. */
+  private rangRows = new Set<string>()
+  /** The link has said that a question waits for its first greeting: the core asks every open one again as the devices
+   *  start, and a line each would say the same thing many times. */
+  private heldSaid = false
   /** This session has spoken with a real dial at least once. Never reset: a port that has been a dial
    *  can go quiet (a hung firmware, a reboot) without ever becoming somebody else's. */
   private everGreeted = false
@@ -1020,6 +1045,10 @@ export class CableSession {
    *  was told and no longer holds goes back on it that way, since a ring at every change of the window's list was a beep
    *  for nothing new (2026-11-18); a round dial that does not say it would beep, so it is sent nothing (giveQuestion). */
   private questionTier = false
+  /** `questionLong: 'v1'` (the round dial, #6066): it keeps 1,000 bytes of a question's words and scrolls them, its
+   *  answers after their end, so a command's card reaches it whole up to there (dialForm). Any other dial's is cut at
+   *  the 255 bytes its screen keeps, and says yes in the app past them (#6063). */
+  private questionLong = false
   /** `appCards: 'v1'` (the Harness Pro, docs/plans/2026-11-20-pro-app-data-daemon-design.md): `working` on each `apps`
    *  row, and a change of it alone pushes `apps`. Any other device gets today's `apps` frame byte for byte. */
   private appCards = false
@@ -1124,14 +1153,14 @@ export class CableSession {
 
   /** For the greeting's log line: which capabilities this hello named, or nothing. */
   private capabilitiesNamed(): string {
-    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards', this.needs && 'needs', this.clockOn && 'clock', this.wakeOn && 'wake', this.glassOn && 'glass']
+    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.questionLong && 'questionLong', this.appCards && 'appCards', this.needs && 'needs', this.clockOn && 'clock', this.wakeOn && 'wake', this.glassOn && 'glass']
       .filter(Boolean)
     return named.length ? ` caps ${named.join(',')}` : ''
   }
 
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
-    this.questionTier = this.appCards = this.needs = this.picks = this.ages = this.rows20 = this.clockOn = this.wakeOn = this.glassOn = false
+    this.questionTier = this.questionLong = this.appCards = this.needs = this.picks = this.ages = this.rows20 = this.clockOn = this.wakeOn = this.glassOn = false
     this.asksOn = false
     this.clockAt = -Infinity
     this.seqOn = false
@@ -1427,8 +1456,24 @@ export class CableSession {
     // Now, not when the link says it closed: the serial link says so only once its stream has.
     this.endRest()
     this.endIgnores()
+    if (this.writing) await this.lastWrites()
     await this.link?.close('daemon stopping')
     this.link = null
+  }
+
+  /** Nothing is being written any more, or LAST_WRITE_MS passed: the serial link drops what is not written yet as it closes
+   *  (serial.ts), and what the core said of the dial's last words may be in it (#6058). */
+  private async lastWrites(): Promise<void> {
+    let late = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const bound = new Promise<void>((resolve) => { timer = setTimeout(() => { late = true; resolve() }, LAST_WRITE_MS) })
+    while (this.writing && !late) {
+      // Its failure is its sender's (`send`).
+      await Promise.race([this.writing.catch(() => {}), bound])
+      // A card's answer is written after its rows: one turn of the loop lets the frame that follows begin.
+      await new Promise<void>((resolve) => { setImmediate(resolve) })
+    }
+    clearTimeout(timer)
   }
 
   /** One tick, its failure this dial's: a rejection left unhandled would end the whole devices process. */
@@ -1638,6 +1683,8 @@ export class CableSession {
     this.decoder.reset()
     this.greetedMac = null
     this.greetedFw = null
+    this.ringsHeard = []
+    this.heldSaid = false
     this.appFocusGeneration += 1
     this.drivingAppFocus = false
     this.expectedAppFocusEcho = ''
@@ -1695,6 +1742,8 @@ export class CableSession {
     this.link = null
     this.greetedMac = null
     this.greetedFw = null
+    this.ringsHeard = []
+    this.rangRows.clear()
     this.appFocusGeneration += 1
     // The generation above ends a follow in flight before its focus, and nothing else would clear its mark: kept, the next
     // attach would read a follow still in flight and land nothing, leaving the dial on "Choose a pane" (syncAgentsNow).
@@ -1812,7 +1861,10 @@ export class CableSession {
   /** One frame to the dial, counted. */
   private async put(link: CablePort, bytes: Uint8Array): Promise<void> {
     const at = Date.now()
-    await link.write(bytes)
+    const writing = link.write(bytes)
+    this.writing = writing
+    try { await writing }
+    finally { if (this.writing === writing) this.writing = null }
     const t = this.traffic
     t.tx += bytes.length
     t.txFrames++
@@ -1897,6 +1949,7 @@ export class CableSession {
       const said = str(key)
       return said === undefined ? 'no reason given' : codeOrLength(said)
     }
+    this.heard(msg.t)
 
     switch (msg.t) {
       case 'hello': {
@@ -1928,6 +1981,7 @@ export class CableSession {
         this.playerCapable = str('player') === 'library-v1'
         this.appFilter = str('appFilter') === 'v1'
         this.questionTier = str('questionTier') === 'v1'
+        this.questionLong = str('questionLong') === 'v1'
         this.appCards = str('appCards') === 'v1'
         this.needs = str('needs') === NEEDS_V1 && this.host.needRows !== undefined
         this.picks = this.needs && str('needsPick') === 'v1' && this.host.needsPick !== undefined
@@ -2034,6 +2088,10 @@ export class CableSession {
           this.greeting = true
           this.greetWaits = true
           this.questionInbox.forget()
+          this.rangRows.clear()
+          let told = 0
+          for (const { agentId, id } of this.questionInbox.open()) if (this.toldBefore(agentId, id)) told++
+          if (told > 0) this.log(`cable: told before the restart · ${told}`)
           this.needsDial.greeted(performance.now())
           // Before the push, which leaves the frame in line ahead of the lists.
           await this.replayGlass()
@@ -2513,6 +2571,10 @@ export class CableSession {
             // Unsent, so the person may still pick its first or second row.
             answer => picksPastLimitMenu(answer.questions, answer.answers)
               ? Promise.resolve({ ok: false, error: MENU_LINES.upgrade, unsent: true })
+              // A command too long for this dial: its yes, picked or spoken, is the app's, which shows it whole (#6063).
+              : saysYesInApp(answer)
+              ? (this.log('cable: answer refused · command past the dial'),
+                Promise.resolve({ ok: false, error: `Allow it in ${this.hostName(agentId)}.`, unsent: true }))
               : this.host.answerReviewed?.(answer) ?? Promise.resolve({ ok: false,
                 error: 'Update Harness to answer this question.' }), msg.drafts)
         if (this.link === link) await this.send({ t: 'answer.receipt', agentId, token, requestId, ...receipt })
@@ -2540,6 +2602,11 @@ export class CableSession {
           if (requestId.startsWith(SHOWN_ONLY_PREFIX)) return
           const questions = this.questionInbox.asked(agentId, requestId), asked = asAsked(questions, flat)
           if (!asked || picksPastLimitMenu(questions, asked)) { await this.toast({ kind: 'answer_here' }); return }
+          // A command too long for this dial is said yes to in the app, which shows it whole (#6063).
+          if (answersYesInApp(questions, asked)) {
+            this.log('cable: answer refused · command past the dial')
+            await this.toast({ kind: 'answer_in_app', app: this.hostId(agentId) }); return
+          }
           if (!await this.host.answer(agentId, requestId, asked)) await this.notAnswered(agentId)
         }
         return
@@ -4205,11 +4272,26 @@ export class CableSession {
     // The greeting's own push is a kind of its own: joined to a send that waits out the greeting, its rows would go unsaid.
     await this.listQueued(greets ? 'greeting needs' : 'needs', always, async (forced) => {
       if (!this.wantsNeeds || (this.greeting && !greets)) return
-      const frame = this.needsDial.frame(this.host.needRows!(), (id) => this.whoIs(id), performance.now(), Date.now(), forced,
+      const rows = this.host.needRows!()
+      if (this.rangRows.size > 0) {
+        for (const row of rows) if (row.newAt !== undefined && this.rangRows.delete(row.id)) this.needsDial.rangBefore(row.id, row.newAt)
+      }
+      const frame = this.needsDial.frame(rows, (id) => this.whoIs(id), performance.now(), Date.now(), forced,
         this.picks, this.ages, this.rows20)
       if (!frame) return
       this.needsList = this.needsList % 999 + 1
-      for (const part of needsFrames(frame, this.needsList)) await this.send(part)
+      let whole = true
+      for (const part of needsFrames(frame, this.needsList)) whole = await this.send(part) && whole
+      if (!whole) return
+      // A pane request's row that rang is kept by its request's id, as its question frame is: no other row is.
+      const requests = new Map(this.questionInbox.open().map(({ id }) => [questionRowId(id), id]))
+      // NeedsDial.frame's items, each with its id and, when it rings, `ring`.
+      const rang: string[] = []
+      for (const item of frame.items as ReadonlyArray<{ id: string; ring?: true }>) {
+        const request = item.ring ? requests.get(item.id) : undefined
+        if (request !== undefined) rang.push(request)
+      }
+      await this.ringsWritten(rang)
     })
   }
 
@@ -4218,7 +4300,7 @@ export class CableSession {
   private async resendQuestions(): Promise<void> {
     this.greeting = false
     for (const { agentId, id, questions } of this.questionInbox.open()) {
-      if (this.owed(agentId, id)) await this.giveQuestion(agentId, id, questions[0].q)
+      if (this.owed(agentId, id)) await this.giveQuestion(agentId, id, coreWords(agentId, id, questions[0].q))
     }
   }
 
@@ -4238,6 +4320,9 @@ export class CableSession {
    * are the same at each send, so a Pro's mute by id and words holds. The dial reads the whole of it by question.read.
    */
   private async giveQuestion(agentId: string, id: string, words: string): Promise<void> {
+    // Not before the link's first greeting: the dial is known only by its hello.mac, so nothing says yet whether it was
+    // told this one before a restart, and the greeting's walk gives every open question (#6157).
+    if (this.greetedMac === null) return
     // The dial drops a frame of an id it cannot keep: a question never on it is neither asked nor told.
     if (!this.dialKeeps(agentId, id)) return
     const inbox = this.questionInbox
@@ -4245,14 +4330,57 @@ export class CableSession {
     const send = async (tier: Record<string, unknown>) => {
       if (this.isRow(id)) return
       const { name, machine } = this.whoIs(agentId)
-      await this.send({ t: 'question', agentId, name, machine, id, ...tier,
+      const sent = await this.send({ t: 'question', agentId, name, machine, id, ...tier,
         questions: [{ key: '', q: noticeSummary(words), options: [] }] })
+      if (sent && tier.tier !== 'list') await this.ringsWritten([id])
     }
     if (!inbox.told(agentId, id)) {
       if (inbox.ask(agentId, id)) await send({})
     } else if ((this.questionTier || (this.seqOn && !inbox.held(agentId, id))) && inbox.refile(agentId, id)) {
       await send(this.questionTier ? { tier: 'list' } : {})
     }
+  }
+
+  /** Whether that open question rang on this dial before the devices restarted: if so it is told, so giveQuestion gives it
+   *  back with no ring, and its Needs you row is told as rung and left. */
+  private toldBefore(agentId: string, id: string): boolean {
+    // An older round dial (no `questionTier`, no P4 board) files no silent row and mutes nothing by id: told, the question
+    // would give it no frame at all, and its card would be gone. In doubt it rings, as before.
+    if (!this.questionTier && !this.seqOn) return false
+    if (this.greetedMac === null || !this.host.rang?.knows(this.greetedMac, id)) return false
+    this.questionInbox.rang(agentId, id)
+    this.rangRows.add(questionRowId(id))
+    return true
+  }
+
+  /** A ringing frame for requests [ids] was written whole: each is kept once the dial pongs the ping sent right after it
+   *  (heard). The dial answers in order, so that pong says it read the frame; a round dial's or a Pro's keepalive hello,
+   *  which says it lost what rang, comes every 15 s, and the cadence's ping alone (5 s) could meet it first. One ping a
+   *  ringing frame, and none with no file to keep it in. */
+  private async ringsWritten(ids: readonly string[]): Promise<void> {
+    if (ids.length === 0 || !this.host.rang) return
+    // Not by the dial's `muted` or `quiet`: the first is its Sound setting (the card still pins and the glass wakes), the
+    // second stills its companion's artwork alone, so either way the person had it.
+    for (const id of ids) {
+      if (this.ringsHeard.includes(id)) continue
+      this.ringsHeard.push(id)
+      if (this.ringsHeard.length > RINGS_HEARD) this.ringsHeard.shift()
+    }
+    this.lastPing = Date.now()
+    await this.send({ t: 'ping' })
+  }
+
+  /** The dial sent a frame of type [t]: a pong says what rang before it was heard, a hello that the dial lost it. Any other
+   *  says neither: what the dial sends on its own (a change on its glass, a finger on it) can cross the ring on the wire. */
+  private heard(t: unknown): void {
+    if (this.ringsHeard.length === 0 || (t !== 'pong' && t !== 'hello')) return
+    const heard = this.ringsHeard
+    this.ringsHeard = []
+    if (t === 'hello' || this.greetedMac === null) return
+    // Only a request still open: the file was told of a close (or of a new id in its place) at once, and an entry written
+    // after it would outlive its request.
+    const open = new Set(this.questionInbox.open().map(({ id }) => id))
+    for (const id of heard) if (open.has(id)) this.host.rang?.rang(this.greetedMac, id)
   }
 
   /** Whether a question is a Needs you row of this dial, in place of its frame and its drawer row: a card or a wait, on one
@@ -4974,14 +5102,22 @@ export class CableSession {
   async question(agentId: string, id: string, questions: unknown): Promise<void> {
     // Nobody could close it: it would stay on the dial for good.
     if (!agentId || !id) return
-    this.questionInbox.set(agentId, id, questions)
+    this.questionInbox.set(agentId, id, dialForm(agentId, id, questions, this.questionLong))
+    // During a greeting too: the core asks its open questions again while the dial greets, after its marking ran. Not one
+    // this dial was told since it greeted: telling its row as rung again would drop what NeedsDial keeps of it, and a row
+    // the person set aside would come back opening by itself.
+    if (this.greetedMac !== null && !this.questionInbox.told(agentId, id)) this.toldBefore(agentId, id)
     this.liveTurns.set(agentId, 'question')
     // The dial beeps at each ask, and the devices and the core ask again what a dial should hold as it arrives or they
     // reconnect: it goes by giveQuestion's rule, rung once and never again after the dial was told it, and during a
     // greeting it waits for the walk. One the inbox cannot hold whole is kept as its summary, and rung in its words.
     const open = this.questionInbox.read(agentId)
     if (!open.ok || this.greeting) return
-    await this.giveQuestion(agentId, id, open.questions[0].q)
+    if (this.greetedMac === null && !this.heldSaid) {
+      this.heldSaid = true
+      this.log('cable: question · held for the greeting')
+    }
+    await this.giveQuestion(agentId, id, coreWords(agentId, id, open.questions[0].q))
   }
   /** A question the dial reads when its row is opened and is never asked: a notice restored after the devices process
    *  restarted rang before it (cable/notices.ts), or the next of an agent's queued questions in the same turn (#5520).
@@ -4992,7 +5128,7 @@ export class CableSession {
     // card's close is dropped from here on: an older round dial kept its screen up. A pane question's only when the next
     // replaces it, as every dial kept the first's frame and words: a card held over a stale one closes nothing.
     const closed = open.ok && open.id !== id && (replaces || open.id.startsWith(SHOWN_ONLY_PREFIX)) && this.shows(agentId, open.id)
-    this.questionInbox.set(agentId, id, questions, true)
+    this.questionInbox.set(agentId, id, dialForm(agentId, id, questions, this.questionLong), true)
     if (closed) await this.sendClose(agentId, open.id)
   }
   /** Whether the dial has that open question as a frame or a drawer row. `refile` says whether one it was told is off it,

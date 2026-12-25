@@ -18,11 +18,15 @@ import 'package:harness_mobile/phone/agents_page.dart';
 import 'package:harness_mobile/phone/phone_search_controller.dart';
 import 'package:harness_mobile/phone/phone_search_results.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/shared/theme/color_palette.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/terminal/terminal_look.dart';
+import 'package:harness_mobile/terminal/terminal_theme_store.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
 import 'account_fixture.dart';
 import 'accounts_list_fixture.dart' show accountJson, windowJson;
+import 'chat/chat_fixture.dart' show lookApp, lookStore, themeLight;
 import 'phone_edge/edge_fixture.dart';
 import 'voice_fakes.dart';
 
@@ -558,6 +562,59 @@ void main() {
     final page = _Page(tester);
     await page.open({...choiceState, 'show': 'refused', 'why': 'paused'});
     expect(page.shown, 'Work is paused | Not now');
+    await page.close();
+  });
+
+  // Its first turn there was refused as that login could not be renewed (#6030): the daemon lists the account signed out.
+  testWidgets(
+    "a switch whose login there no longer works says to sign in, and Sign in opens that computer's accounts",
+    (tester) async {
+      final page = _Page(tester);
+      await page.open({
+        ...choiceState,
+        'show': 'refused',
+        'why': 'login_expired',
+      });
+      expect(page.shown, 'Sign in to Work on studio | Sign in | Not now');
+      await page.tap('Sign in');
+      await frames(tester);
+      expect(find.byType(AccountsPage), findsOneWidget);
+      expect(page.sent, isEmpty);
+      await page.close();
+    },
+  );
+
+  // "Restart the agent" is offered: the page's own restart, and the line goes as Not now's does (#6005).
+  testWidgets(
+    "one that can't tell its account offers Restart, which restarts it",
+    (tester) async {
+      final page = _Page(tester);
+      await page.open({
+        ...choiceState,
+        'show': 'refused',
+        'why': 'home_unknown',
+      });
+      expect(
+        page.shown,
+        "Can't tell which account it's on. Restart the agent. | Restart | Not now",
+      );
+      await page.tap('Restart');
+      expect(page.conn.payloads['agent_restart'], hasLength(1));
+      expect(page.sent.single['action'], 'dismiss');
+      await page.close();
+    },
+  );
+
+  // At no limit, a tap's own switch: Restart cancels it as Not now does.
+  testWidgets('Restart at no limit cancels its switch', (tester) async {
+    final page = _Page(tester);
+    await page.open(
+      {...choiceState, 'show': 'refused', 'why': 'home_unknown'}
+        ..remove('stop'),
+    );
+    await page.tap('Restart');
+    expect(page.conn.payloads['agent_restart'], hasLength(1));
+    expect(page.sent.single['action'], 'cancel');
     await page.close();
   });
 
@@ -1201,6 +1258,37 @@ void main() {
     await chatViewStore.setShowsChat('m', 'b', false);
   });
 
+  testWidgets("in a light app it is on the chat's ground over a chat, on the "
+      "terminal's over the terminal, whatever scheme that has", (tester) async {
+    // A white ground, which no palette of the app has.
+    terminalThemeStore.value = TerminalThemeChoice.light;
+    addTearDown(() => terminalThemeStore.value = TerminalThemeChoice.fallback);
+    final page = _Page(tester);
+    await page.open(choiceState);
+    await tester.pumpWidget(
+      lookApp(
+        lookStore(themeLight),
+        TerminalLook(
+          child: TerminalPage(
+            notifier: page.app,
+            machineId: 'm',
+            agentId: 'b',
+            voice: edgeVoice().voice,
+          ),
+        ),
+      ),
+    );
+    for (final chat in [true, false]) {
+      await chatViewStore.setShowsChat('m', 'b', chat);
+      await frames(tester);
+      expect(
+        tester.widget<ColoredBox>(find.byKey(_card)).color,
+        (chat ? HarnessPalette.paper : HarnessPalette.graphite).background,
+      );
+    }
+    await page.close();
+  });
+
   testWidgets("the agent's rows say the line, until it was answered", (
     tester,
   ) async {
@@ -1229,14 +1317,17 @@ void main() {
       find.textContaining('Personal hit its limit', findRichText: true),
       findsOneWidget,
     );
-    expect(find.textContaining('asking', findRichText: true), findsOneWidget);
+    expect(
+      find.textContaining('needs you', findRichText: true),
+      findsOneWidget,
+    );
     await page.app.questionClosed('menu');
     await page.frame(null);
     expect(
       find.textContaining('hit its limit', findRichText: true),
       findsNothing,
     );
-    expect(find.textContaining('asking', findRichText: true), findsNothing);
+    expect(find.textContaining('needs you', findRichText: true), findsNothing);
     await page.close();
   });
 

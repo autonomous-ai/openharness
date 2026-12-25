@@ -29,7 +29,13 @@
  *    is written into EVERY conversation near its start — see the branch below. Only a higher counter
  *    is treated as a compaction, and even then it must not touch turn state.
  *
- * The real close is agy's `Stop` hook, handled in `cli.ts` (drain → grace → drain → force-close).
+ * The real close is agy's `Stop` hook with `fullyIdle: true` (engines/otherEngines.ts STOP_RULES: drain, grace, drain,
+ * close). Measured on 1.6.3 (#6051), three more steps bear on the turn, as the core has no other word of them:
+ *
+ *  - A wake (`SYSTEM_MESSAGE` with no `USER_INPUT`: a timer, a background command, a sub-agent reporting) opens a turn
+ *    when none is open; inside the turn that set it waiting it is part of that turn.
+ *  - A message typed while agy waits joins the open turn rather than ending it.
+ *  - A step the person stopped (Esc, a refused permission) ends the turn, as agy sends no Stop for it.
  */
 
 import type { EngineNormalizer } from '../types.js'
@@ -91,6 +97,8 @@ export interface AgyStep {
   type: string
   status: string
   content: string
+  /** What agy says went wrong in this step, as `context canceled by user` for an Esc while the model answers. */
+  error: string
   thinking: string
   toolCalls: Array<{ name: string; args: JsonObject }>
   exitCode: number | null
@@ -116,6 +124,7 @@ export function agyStep(line: string): AgyStep | null {
     type,
     status: str(raw.status),
     content: str(raw.content),
+    error: str(raw.error),
     thinking: str(raw.thinking),
     toolCalls: calls,
     exitCode: typeof raw.exit_code === 'number' ? raw.exit_code : null,
@@ -128,7 +137,7 @@ export function agyStep(line: string): AgyStep | null {
  * CONVERSATION_HISTORY is agy's own context-priming record (always empty content). SYSTEM_MESSAGE is
  * how a sub-agent reports back to its parent and is handled separately.
  */
-const NON_RESULT_TYPES = new Set(['USER_INPUT', 'PLANNER_RESPONSE', 'CHECKPOINT', 'CONVERSATION_HISTORY', 'SYSTEM_MESSAGE'])
+export const NON_RESULT_TYPES = new Set(['USER_INPUT', 'PLANNER_RESPONSE', 'CHECKPOINT', 'CONVERSATION_HISTORY', 'SYSTEM_MESSAGE'])
 
 /** `<USER_REQUEST>…</USER_REQUEST>` plus the metadata block agy appends to every prompt. */
 export function agyUserText(content: string): string {
@@ -183,12 +192,18 @@ interface AgyTurnState {
    * already closed; the row is finished when the LAST child has reported.
    */
   subagentRows: Map<string, Set<string>>
+  /**
+   * This turn set work going that outlives the model's reply: a result agy wrote `RUNNING` (a timer, a background
+   * command) or a sub-agent. agy then waits, wakes itself and takes a message typed meanwhile into the same work, so
+   * that message joins the turn (#6051): its finish is told once, at the Stop that says agy is fully idle.
+   */
+  waits: boolean
   /** Child conversation id -> its row, so a report-back can find the row it belongs to. */
   subagentOwner: Map<string, string>
 }
 
 export function newAgyTurnState(): AgyTurnState {
-  return { open: false, seq: 0, pending: [], openRows: new Map(), subagentRows: new Map(), subagentOwner: new Map() }
+  return { open: false, seq: 0, pending: [], openRows: new Map(), subagentRows: new Map(), subagentOwner: new Map(), waits: false }
 }
 
 function closeRows(state: AgyTurnState, events: LiveEvent[], status: string): void {
@@ -224,19 +239,51 @@ function systemMessageSender(content: string): { sender: string; text: string } 
   return { sender: sender[1], text: (text ? text[1] : '').trim() }
 }
 
+function openTurn(state: AgyTurnState, events: LiveEvent[], userMessage: string): void {
+  state.open = true
+  state.pending = []
+  state.waits = false
+  events.push({ type: 'turn_started', payload: { userMessage } })
+}
+
+function endTurn(state: AgyTurnState, events: LiveEvent[], rows: string, payload: { aborted?: true }): void {
+  closeRows(state, events, rows)
+  state.open = false
+  state.waits = false
+  state.subagentRows.clear()
+  state.subagentOwner.clear()
+  events.push({ type: 'turn_ended', payload })
+}
+
+/**
+ * The person stopped the turn in the pane, for which agy sends no Stop (measured on 1.6.3, #6051): Esc while the model
+ * answers writes its reply `ERROR` with `context canceled by user`; Esc at a permission prompt or during a command writes
+ * the step `CANCELED`; a refused permission writes its result `ERROR` with `user denied permission`, and agy calls its
+ * model no more. Any other failed step (a tool's own error) leaves the turn to go on.
+ */
+function stopsTheTurn(step: AgyStep): boolean {
+  if (step.status === 'CANCELED') return true
+  if (step.status !== 'ERROR') return false
+  return /\bcontext canceled by user\b/i.test(step.error) || /\buser denied permission\b/i.test(step.content)
+}
+
 export function agyStepToEvents(step: AgyStep, state: AgyTurnState, mode: 'live' | 'replay'): LiveEvent[] {
+  const events = stepEvents(step, state, mode)
+  if (mode === 'live' && state.open && stopsTheTurn(step)) endTurn(state, events, 'interrupted', { aborted: true })
+  return events
+}
+
+function stepEvents(step: AgyStep, state: AgyTurnState, mode: 'live' | 'replay'): LiveEvent[] {
   const events: LiveEvent[] = []
 
   if (step.type === 'USER_INPUT') {
     const userMessage = agyUserText(step.content)
-    if (mode === 'live') {
+    if (mode === 'live' && !(state.open && state.waits)) {
       if (state.open) {
         closeRows(state, events, 'interrupted')
         events.push({ type: 'turn_ended', payload: {} })
       }
-      state.open = true
-      state.pending = []
-      events.push({ type: 'turn_started', payload: { userMessage } })
+      openTurn(state, events, userMessage)
     }
     events.push({ type: 'user_message', payload: { content: userMessage } })
     return events
@@ -267,6 +314,10 @@ export function agyStepToEvents(step: AgyStep, state: AgyTurnState, mode: 'live'
   if (step.type === 'CONVERSATION_HISTORY') return events
 
   if (step.type === 'SYSTEM_MESSAGE') {
+    // A wake: agy's timer, a background command or a sub-agent reporting, written with no USER_INPUT before it, and the
+    // model's next call right after (measured on 1.6.3, #6051). While the turn that set it waiting is open the wake is part
+    // of it; after that turn closed (its time limit, a restart) the wake is work of its own, so it opens a turn.
+    if (mode === 'live' && !state.open) openTurn(state, events, '')
     const message = systemMessageSender(step.content)
     const row = message ? state.subagentOwner.get(message.sender) : undefined
     if (message && row) {
@@ -302,12 +353,14 @@ export function agyStepToEvents(step: AgyStep, state: AgyTurnState, mode: 'live'
   const call = state.pending.shift()
   if (!call) return events
   state.openRows.delete(call.id)
+  if (step.status === 'RUNNING') state.waits = true
   const isError = step.type === 'ERROR_MESSAGE' || (step.exitCode !== null && step.exitCode !== 0)
   const output = agyToolOutput(step)
   let cardOutput = output
   if (call.rawName === 'invoke_subagent') {
     const children = subagentIds(step.content)
     if (children.length) {
+      state.waits = true
       state.subagentRows.set(call.id, new Set(children))
       for (const child of children) state.subagentOwner.set(child, call.id)
       cardOutput = subagentSummary(step.content, children)
@@ -333,11 +386,7 @@ export class AgyNormalizer implements EngineNormalizer {
     if (!this.state.open) return []
     this.revision++
     const events: LiveEvent[] = []
-    closeRows(this.state, events, 'completed')
-    this.state.open = false
-    this.state.subagentRows.clear()
-    this.state.subagentOwner.clear()
-    events.push({ type: 'turn_ended', payload: {} })
+    endTurn(this.state, events, 'completed', {})
     return events
   }
 
@@ -345,11 +394,7 @@ export class AgyNormalizer implements EngineNormalizer {
     if (!this.state.open) return []
     this.revision++
     const events: LiveEvent[] = []
-    closeRows(this.state, events, 'failed')
-    this.state.open = false
-    this.state.subagentRows.clear()
-    this.state.subagentOwner.clear()
-    events.push({ type: 'turn_ended', payload: { aborted: true } })
+    endTurn(this.state, events, 'failed', { aborted: true })
     return events
   }
 

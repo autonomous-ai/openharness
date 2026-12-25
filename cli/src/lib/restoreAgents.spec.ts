@@ -233,6 +233,7 @@ function harness(rows: RegisteredSession[], opts: { livePanes?: string[]; aliveP
         try { return await apply() } finally { h.transactionDepth-- }
       },
       clearProcessIdentity: (id) => { note(`clearIdentity:${id}`); const r = h.rows.get(id); if (r) r.processIdentity = null; return !!r },
+      setActive: (id, active) => { const r = h.rows.get(id); if (r) r.active = active; return !!r },
       updateRuntimes: (id, runtimes: readonly TerminalRuntimeRef[], key) => {
         note(`updateRuntimes:${id}:${(runtimes[0] as TmuxRuntimeRef).paneId}`)
         const r = h.rows.get(id); if (!r) return false
@@ -349,7 +350,7 @@ describe('restore ownership across asynchronous work', () => {
     h.deps.probeProcess = () => probe.promise
     await restoreAgents(h.deps)
     const swap = createPaneSwap({ restartJobs, byAgent: h.deps.registry.byAgent,
-      prepareSessionResume: async () => {}, keepAbandonedConversation: () => {}, stopNative: async () => {} })
+      prepareSessionResume: async () => {}, keepAbandonedConversation: () => {}, stopNative: async () => {}, askRunning: async () => null, serverOf: async () => true })
     expect(swap.restartJobs).toBe(restartJobs)
     probe.resolve(identity(8))
     await settled(h, 1, 1)
@@ -877,7 +878,7 @@ describe('restoreAgents — which agents get a pane back', () => {
       checkFolder: async () => 'folder',
       relaunchOverrides: async () => ({ ok: true, overrides: { env: {}, extraArgs: [], clearEnv: [] } }),
       downgradedPermission: async () => ({ bypassPermission: false }),
-      prepareSessionResume: async () => {}, refreshGridWebSearch: () => {},
+      prepareSessionResume: async () => {}, refreshGridWebSearch: () => {}, askRunning: async () => null,
       receipts: { firstLaunchTask: () => null },
       launch: (entry) => {
         if (entry.agentId === 'agent-a') throw new WindowsBatchLaunchRefused('claude', 'C:\\tools\\claude.cmd')
@@ -898,7 +899,7 @@ describe('restoreAgents — which agents get a pane back', () => {
       checkFolder: async (path): Promise<FolderAnswer> => path === SHARE ? 'not-answering' : 'folder',
       relaunchOverrides: async () => ({ ok: true, overrides: { env: {}, extraArgs: [], clearEnv: [] } }),
       downgradedPermission: async () => ({ bypassPermission: false }),
-      prepareSessionResume: async () => {}, refreshGridWebSearch: () => {},
+      prepareSessionResume: async () => {}, refreshGridWebSearch: () => {}, askRunning: async () => null,
       receipts: { firstLaunchTask: () => null },
       launch: (entry) => ({ argv: [entry.engine, '--resume', entry.sessionId] }),
     })
@@ -2211,7 +2212,7 @@ describe('the guard\'s hold: a launch it held starts again, first launch or conv
       checkFolder: async () => 'folder',
       relaunchOverrides: async () => ({ ok: true, overrides: { env: {}, extraArgs: [], clearEnv: [] } }),
       downgradedPermission: async () => ({ bypassPermission: false }),
-      prepareSessionResume: async () => {}, refreshGridWebSearch: () => {},
+      prepareSessionResume: async () => {}, refreshGridWebSearch: () => {}, askRunning: async () => null,
       receipts: { firstLaunchTask: () => null },
       launch: (e, o) => ({ argv: [e.engine, ...(o.resumeSessionId ? ['--resume', o.resumeSessionId] : [])] }),
     })

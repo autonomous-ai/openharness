@@ -116,7 +116,7 @@ const REFUSALS: Record<Uppercase<SwitchWhy> | keyof typeof LABEL_REFUSALS | 'TOO
   WENT_BACK: ({ name, to, from }) => to && `${to} did not start. ${name} is still on ${from ?? 'the account it was on'}, same conversation.`,
   LAB_REFUSED: ({ name, engine, to, from, back, answer }) => to && `${engine} can't continue this conversation on ${to}. ${answer.back === true
     ? `${name} is still on ${from ?? 'the account it was on'}, same conversation.` : `Go back: ${back}`}`,
-  BUSY: ({ name }) => notSwitched(name, 'still working. Try again.'),
+  BUSY: ({ name }) => notSwitched(name, "still working. Try when it's done."),
   // The person, never the agent that reads this: a limit's menu can hold a paid choice.
   ASKS: ({ name }) => notSwitched(name, 'it waits on a choice in its terminal. Ask the person to answer it.'),
   WAITED: ({ name }) => notSwitched(name, "its turn didn't end in 30 minutes. Try again."),
@@ -125,6 +125,8 @@ const REFUSALS: Record<Uppercase<SwitchWhy> | keyof typeof LABEL_REFUSALS | 'TOO
   HISTORY_APART: ({ name, to }) => to && notSwitched(name, `${to} keeps its history on another disk.`),
   NOT_READY: ({ name }) => `${name} did not switch just now. Try again.`,
   HOME_UNKNOWN: ({ name }) => notSwitched(name, "Harness can't tell which account it is on. Ask the person to restart it."),
+  // Its first turn there was refused as that login could not be renewed (#6030).
+  LOGIN_EXPIRED: ({ to, machine }) => to && `${to} has to be signed in to again on ${machine}. Ask the person: ${people}.`,
   CANCELLED: ({ name }) => notSwitched(name, 'it was cancelled.'),
   // It may be on either.
   UNSURE: ({ name, to }) => to && `Couldn't switch ${name} to ${to}. Check the agent.`,

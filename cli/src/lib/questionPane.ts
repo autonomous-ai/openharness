@@ -8,7 +8,7 @@ import { locateKiloQuestion, parseKiloQuestionPane } from '../engines/kilo/askQu
 import { parseCursorPermissionPane } from '../engines/cursor/askQuestion.js'
 import { locateDevinPermission, locateDevinQuestion } from '../engines/devin/askQuestion.js'
 import { parseGrokQuestionPane } from '../engines/grok/askQuestion.js'
-import { locateAgyQuestion } from '../engines/agy/askQuestion.js'
+import { parseAgyQuestionPane } from '../engines/agy/askQuestion.js'
 import { withCopilotSubject } from '../engines/copilot/askQuestion.js'
 function permissionView(view: PaneView): PaneView {
   return view?.kind === 'question' ? { ...view, permission: true } : view
@@ -37,8 +37,10 @@ function lowest(...found: Array<FoundDialog | null>): PaneView {
  *
  * Claude and Command Code share one shape (see parseQuestionPane); devin draws a different one and gets
  * its own parser rather than more branches in here.
+ *
+ * [waiting]: the commands the engine's own record says wait for the person, once it was asked.
  */
-export function parseEngineQuestionPane(engine: AgentEngine, capture: string): PaneView {
+export function parseEngineQuestionPane(engine: AgentEngine, capture: string, waiting?: readonly string[] | null): PaneView {
   if (engine === 'claude' || engine === 'codex') throw new Error('Native screen reader must be injected')
   // Devin's two dialogs are told apart by one word in the footer (`↵ select` vs `↵ confirm`), so they can
   // never both match the same dialog; but an answered one of either kind can sit above the live one.
@@ -59,10 +61,8 @@ export function parseEngineQuestionPane(engine: AgentEngine, capture: string): P
   if (engine === 'kilo') return permissionView(parseKiloQuestionPane(capture))
   // Grok tells its approval from its questionnaire itself, by the live dialog's own footer.
   if (engine === 'grok') return parseGrokQuestionPane(capture)
-  // agy's ask-the-user dialog anchors on `Question N/M:` under an `↑/↓ Navigate` footer, which the
-  // shared parser cannot see. Its PERMISSION prompt is numbered rows under `Do you want to proceed?`
-  // and the shared parser reads that one exactly, so it is read by both and the lower wins.
-  if (engine === 'agy') return lowest(locateAgyQuestion(capture), locateQuestionPane(capture))
+  // agy reads all its dialogs itself: the shared parser takes one row of a command and offers a plain yes to it (#6060).
+  if (engine === 'agy') return parseAgyQuestionPane(capture, waiting)
   // Hermes, OpenCode and Copilot paint the dialog inside a box; peel the border and the shared parser
   // fits. Measured on Copilot: framed it returns null, unframed it reads the question, the three
   // options AND spots `4. Other (type your answer)` as the free-text row rather than an option.

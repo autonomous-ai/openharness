@@ -447,16 +447,16 @@ static void page_two_buttons(void)
     CHECK(F.hits[0].action == POD_A_NEED_OPEN && F.hits[1].action == POD_A_NEED_OPEN);
     CHECK(F.hits[2].action == POD_A_NEED_REPLY && F.hits[3].action == POD_A_NEED_CLARIFY && F.hits[4].action == POD_A_NEED_IGNORE);
     for (int i = 0; i < 5; i++) CHECK(!strcmp(F.hits[i].id, "n1") && F.hits[i].arg == 0);
-    CHECK(hit_is(hit_of(POD_A_NEED_REPLY), 60, 604, 290, 84) && hit_is(hit_of(POD_A_NEED_CLARIFY), 370, 604, 290, 84));
+    CHECK(hit_is(hit_of(POD_A_NEED_CLARIFY), 60, 604, 290, 84) && hit_is(hit_of(POD_A_NEED_REPLY), 370, 604, 290, 84));
     CHECK(x_is("n1", 0));
     CHECK(hit_is(&F.hits[0], 40, 100, 640, 1 * 46 + 56) || hit_is(&F.hits[1], 40, 100, 640, 1 * 46 + 56));   // the letter, one line
     CHECK(hit_is(&F.hits[0], 40, 24, 484, 56) || hit_is(&F.hits[1], 40, 24, 484, 56));   // the name row, to 16 px of Dismiss
-    // the buttons: Reply's 3 px green rim over #1D3320, Clarify's 2 px #47413C rim over #2C2826
-    CHECK(rect_at(K_RECT_AA, 60, 604, 290, 84, 0x3EE05B) && rect_at(K_RECT_AA, 63, 607, 284, 78, 0x1D3320));
-    CHECK(rect_at(K_RECT_AA, 370, 604, 290, 84, 0x47413C) && rect_at(K_RECT_AA, 372, 606, 286, 80, 0x2C2826));
+    // the buttons, Clarify left and Reply right (#6092): Clarify's 2 px #47413C rim over #2C2826, Reply's 3 px green rim over #1D3320
+    CHECK(rect_at(K_RECT_AA, 60, 604, 290, 84, 0x47413C) && rect_at(K_RECT_AA, 62, 606, 286, 80, 0x2C2826));
+    CHECK(rect_at(K_RECT_AA, 370, 604, 290, 84, 0x3EE05B) && rect_at(K_RECT_AA, 373, 607, 284, 78, 0x1D3320));
     const ht_run_t *reply = text_run("Reply"), *clar = text_run("Clarify");
-    CHECK(reply && reply->pro_font == &ph_sb_32 && reply->fg == ht_rgb(0x3EE05B) && abs(reply->x + reply->w / 2 - 205) <= 2);
-    CHECK(clar && clar->pro_font == &ph_sb_32 && clar->fg == ht_rgb(0xEFE7DE) && abs(clar->x + clar->w / 2 - 515) <= 2);
+    CHECK(reply && reply->pro_font == &ph_sb_32 && reply->fg == ht_rgb(0x3EE05B) && abs(reply->x + reply->w / 2 - 515) <= 2);
+    CHECK(clar && clar->pro_font == &ph_sb_32 && clar->fg == ht_rgb(0xEFE7DE) && abs(clar->x + clar->w / 2 - 205) <= 2);
     CHECK(reply->y + reply->pro_height / 2 > 604 && reply->y + reply->pro_height / 2 < 688);
     // Dismiss in the ✕'s place (#5603): a raised pill with Clarify's colours and the word, no cross
     CHECK(dismiss_drawn());
@@ -756,10 +756,10 @@ static void page_offline(void)
     pod_model_link(&M, false);
     draw_page();
     CHECK(paper()->fg == ht_rgb(PH_LETTER_OFF));
-    CHECK(rect_at(K_RECT_AA, 60, 604, 290, 84, ph_mix(0x3EE05B, PH_AGENT_BG, 40)));
-    CHECK(rect_at(K_RECT_AA, 63, 607, 284, 78, ph_mix(0x1D3320, PH_AGENT_BG, 40)));
-    CHECK(rect_at(K_RECT_AA, 370, 604, 290, 84, ph_mix(0x47413C, PH_AGENT_BG, 40)));
-    CHECK(rect_at(K_RECT_AA, 372, 606, 286, 80, ph_mix(0x2C2826, PH_AGENT_BG, 40)));
+    CHECK(rect_at(K_RECT_AA, 370, 604, 290, 84, ph_mix(0x3EE05B, PH_AGENT_BG, 40)));
+    CHECK(rect_at(K_RECT_AA, 373, 607, 284, 78, ph_mix(0x1D3320, PH_AGENT_BG, 40)));
+    CHECK(rect_at(K_RECT_AA, 60, 604, 290, 84, ph_mix(0x47413C, PH_AGENT_BG, 40)));
+    CHECK(rect_at(K_RECT_AA, 62, 606, 286, 80, ph_mix(0x2C2826, PH_AGENT_BG, 40)));
     CHECK(text_run("Reply")->fg == ht_rgb(ph_mix(0x3EE05B, PH_AGENT_BG, 40)));
     CHECK(text_run("Clarify")->fg == ht_rgb(ph_mix(0xEFE7DE, PH_AGENT_BG, 40)));
     CHECK(!hit_of(POD_A_NEED_REPLY) && !hit_of(POD_A_NEED_CLARIFY) && x_is("n1", 0) && hit_of(POD_A_NEED_OPEN));
@@ -1012,7 +1012,7 @@ static void page_age(void)
     rows(5, 0);
     draw_page();
     CHECK(age_under_letter("4m") && paper()->pro_height == 46 + 56);   // a short letter: the age right under it
-    CHECK(hit_is(hit_of(POD_A_NEED_REPLY), 60, 604, 290, 84) && hit_is(hit_of(POD_A_NEED_CLARIFY), 370, 604, 290, 84));
+    CHECK(hit_is(hit_of(POD_A_NEED_CLARIFY), 60, 604, 290, 84) && hit_is(hit_of(POD_A_NEED_REPLY), 370, 604, 290, 84));
     // The longest ask: its whole text, the most the slot holds, at every px of its scroll.
     static char longest[HT_NEEDS_TEXT_BYTES];
     while (strlen(longest) + 12 < sizeof longest) strcat(longest, "Which ones? ");

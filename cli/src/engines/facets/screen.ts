@@ -43,9 +43,39 @@ export interface QuestionView {
    * dialog is STILL OPEN — the watcher must not close it — and not enough to announce as a question.
    */
   partial?: boolean
+  /** An approval of Claude Code or Codex the reader doesn't know (kit/questionPane.ts `placeApproval`): its yes is the
+   *  computer's, and the core counts it by engine so we see what people lose (#6063). */
+  unplaced?: true
+  /**
+   * A command's permission card (#6063): the command as the reader has it, never the model's description, and whether
+   * the reader is sure that is all of it (both ends of its box on the screen, or the hook's whole command). The question
+   * is then `permissionCard`'s line; the dial shows `command` alone.
+   */
+  command?: string
+  whole?: boolean
+  /**
+   * An approval's mark of its exact words and rows, before any masking (kit/requestMark.ts, lib/paneQuestionMask.ts). Two can
+   * read alike masked, or in what `dialog` keeps, and an answer to one must not go into the other: its id rests on this too.
+   * A question of an engine whose records say which asking it is carries one of its words, and is named as an approval is (#6153).
+   */
+  mark?: string
+  /** That question's place among its call's, from 1: 0 for its call's only one, null where the screen doesn't say. On an
+   *  approval, null where the screen doesn't say it is the lead's own (Claude Code, #6153), and never a number. */
+  place?: number | null
+  /** How many requests wait, where the screen counts them on the dialog's heading (Claude Code 2.1.358's `1 of 2`, #6172). It
+   *  moves while the dialog stays, so it is in none of its words or its mark. */
+  waiting?: number
+  /** A permission known for the lead's own as it is drawn (Claude Code): how many cells wide its frame is, and every row from
+   *  that frame to its last choice, but for what the pane draws of its own accord (kit/questionPane.ts `exactRows`): the same
+   *  request breaks its words elsewhere at another width (#6172). Absent on the second of several that wait, which only its
+   *  count tells from the first, and on one the mask hides a word of. */
+  drawn?: { width: number; rows: string }
   /** The footer says a digit only highlights and Enter commits (`enter to submit answer` — Codex's
    *  request_user_input). Absent where one digit selects and submits, which is every other dialog. */
   enterSubmits?: boolean
+  /** A question with boxes to tick, asked alone, its cursor on its own unnumbered Submit row: Enter there sends the boxes
+   *  as they stand (Claude Code 2.1.339 on, #6158). */
+  atSubmit?: true
   question: string
   rows: QuestionRow[]
   multi: boolean
@@ -63,6 +93,8 @@ export interface QuestionView {
 export interface ReviewView {
   kind: 'review'
   submitRow: string
+  /** Its tab bar draws a question not answered: pressed, the form would go in with a gap (#6158). */
+  unanswered?: true
 }
 
 export type PaneView = QuestionView | ReviewView | null
@@ -78,6 +110,10 @@ export interface PaneInspection {
 export type ComposerState = 'ready' | 'popup' | 'absent'
 export type PaneTakeover = 'rewind' | 'transcript' | 'search' | 'trust' | 'update' | 'model' | 'sign_in' | 'account'
   | 'bypass' | 'api_key' | 'org_settings' | 'held_message' | 'mcp_input' | 'resume' | 'credits' | 'auto_mode' | 'renderer'
+  // Claude Code's own view scrolled up over its permission or question (#6144).
+  | 'scrolled'
+  // Its permission or question over a draft in its box, which keys go into (#6173).
+  | 'draft'
   // Codex's own screens that wait on the person (#5623).
   | 'daemon' | 'sandbox' | 'verify'
   // Codex's safety stops (#5653).
@@ -88,6 +124,13 @@ export type PaneTakeover = 'rewind' | 'transcript' | 'search' | 'trust' | 'updat
  *  never its words. */
 export type PersonDialog = 'account' | 'trust' | 'sign_in' | 'update' | 'model'
   | 'bypass' | 'api_key' | 'org_settings' | 'held_message' | 'mcp_input' | 'resume' | 'credits' | 'auto_mode' | 'renderer'
+  // Claude Code's own view scrolled up over its permission or question (#6144).
+  | 'scrolled'
+  // Its permission or question over a draft in its box, which keys go into (#6173).
+  | 'draft'
+  // A question cut at its top by a short pane, its words known to nobody (#6154). No screen reads as it: the watcher
+  // tells it (lib/questionController.ts).
+  | 'cut'
   // Codex's own screens that wait on the person (#5623).
   | 'daemon' | 'sandbox' | 'verify'
   // Codex's safety stops (#5653).
@@ -99,7 +142,7 @@ export type MessageHold = 'permission_open' | 'question_open' | 'menu_open' | 'r
   | 'search_open' | 'trust_open' | 'update_prompt_open' | 'model_prompt_open' | 'sign_in_open' | 'popup_open'
   | 'prompt_hidden' | 'screen_unreadable' | 'account_open'
   | 'bypass_open' | 'api_key_open' | 'org_settings_open' | 'held_message_open' | 'mcp_input_open' | 'resume_open' | 'credits_open'
-  | 'auto_mode_open' | 'renderer_open'
+  | 'auto_mode_open' | 'renderer_open' | 'scrolled_open' | 'draft_open'
   // Codex's own screens that wait on the person (#5623).
   | 'daemon_open' | 'sandbox_open' | 'verify_open'
   // Codex's safety stops (#5653).
@@ -121,7 +164,10 @@ export interface QueuedReading {
    *  the newest as the core takes: what tells an answer that went in at once from one that went nowhere. */
   sent: string[]
 }
-export interface FoundDialog { view: QuestionView | ReviewView; at: number }
+/** `at`: the line it is anchored on, its footer mostly; `start`: its first row's, where the reader has one. `spaced`: the
+ *  rows whose every wrap its reader proved was at a space, so none broke a word, a key's neither (lib/paneQuestionMask.ts,
+ *  #6166). `drawn`: an approval's rows, to compare with those of a pane of another width (QuestionView `drawn`). */
+export interface FoundDialog { view: QuestionView | ReviewView; at: number; start?: number; spaced?: ReadonlySet<string>; drawn?: string }
 export interface ScreenReading {
   activity: { label: string; indicator: string } | null
   busy: boolean
@@ -140,6 +186,19 @@ export interface ScreenReading {
   refusesConversation?: boolean
   /** A queued question's part of the pane; absent when none of it shows, and for an engine that queues none (#5520). */
   queued?: QueuedReading
+  /** Present, and `true`, while messages wait under the working line for the turn's next step (Codex's `Messages to be
+   *  submitted after next tool call`): a Stop presses its [StopPolicy.waitingKey] then (#6069). Absent otherwise. */
+  waiting?: true
+  /** How many commands the engine runs in the background, as it counts them, the command the turn waits on among them
+   *  (Codex's `1 background terminal running`): what a Stop leaves running (#6069). Claude Code's and Antigravity's is
+   *  what a turn left running, never given while a turn or a sub-agent is at work (#6127). Absent when it shows none. */
+  background?: number
+  /** Present, and `true`, only where the pane is [busy] because commands run in the background and nothing else is at
+   *  work (Antigravity's tray): with it, [background] is what the ended turn left running (#6127). Absent otherwise. */
+  waits?: true
+  /** Present, and `true`, while the turn waits on a command it runs, drawn as the engine draws a command's cell: with
+   *  [background] 1, the one a Stop leaves running is this turn's (#6069). Absent otherwise. */
+  commandRunning?: true
 }
 /** What the question watcher reads of a pane: a question to answer, a dialog the person answers in the terminal, or
  *  a question queued while the turn goes on (#5520). */

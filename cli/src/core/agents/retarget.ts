@@ -12,6 +12,7 @@
  * Moved verbatim out of `runForeground` (the core boundary, step 11: docs/design/2026-10-03-harnessd.md).
  */
 import type { BackendSocket } from '../../backendSocket.js'
+import { namingEnded, namingNone } from './restart.js'
 import * as opencodeLaunch from '../../engines/launchControl.js'
 import { binaryOnPath } from '../../lib/binaryOnPath.js'
 import { builtinSqlite } from '../../lib/sqliteBuiltin.js'
@@ -111,8 +112,9 @@ export function createAgentRetargeter({
     const { backend, runtime: pane } = place
     // The swap kills a process it has validated by pid + start marker. Without one there is nothing to
     // validate, and respawning over a pane whose occupant we cannot identify is how you replace
-    // something that was not ours.
-    if (!session.processIdentity) return { ok: false, error: 'NO_ACTIVE_PROCESS' }
+    // something that was not ours. A row that names none since its own last restart has only that launch in its pane, and
+    // the swap looks there first (swap.ts `terminate`).
+    if (!session.processIdentity && !session.awaitsEngine) return { ok: false, error: 'NO_ACTIVE_PROCESS' }
     // Nor while its pane is one that ended with its server, until the core's second look (core/agents/discovery.ts): a
     // new server numbers its panes from %0 again, so one of its id is someone else's (#5708).
     if (agentReconciler.endedWithServer?.(session)) return { ok: false, error: 'NO_ACTIVE_PROCESS' }
@@ -306,12 +308,14 @@ export function createAgentRetargeter({
       // own login it goes on in a fork, its whole history with it; grid to grid is one provider and resumes.
       const movesProvider = !!launchContract(session.engine)?.providerBoundConversations
         && !!session.sessionId && onGrid !== !!grid
+      const swap = paneSwapDeps(session, place, !grid && !backend.clearEnv ? { ...built.overrides, clearPaneEnv: gridEnvVarNames(session.engine) } : built.overrides,
+        retargetPermission.permissionMode ?? null, dispatchCurrent)
       const outcome = await restartAgent(
         { engine: session.engine, sessionId: session.sessionId, ...(session.resumeOnly ? { resumeOnly: true as const } : {}),
           ...(movesProvider ? { continueInFork: true as const } : {}) },
         retargetPermission.bypassPermission === true,
-        { ...paneSwapDeps(session, place, !grid && !backend.clearEnv ? { ...built.overrides, clearPaneEnv: gridEnvVarNames(session.engine) } : built.overrides,
-          retargetPermission.permissionMode ?? null, dispatchCurrent), isCurrent: dispatchCurrent,
+        { ...swap, isCurrent: dispatchCurrent, isOwned: () => current(),
+          respawn: namingNone(registry, session.agentId, swap, () => current(), () => { current = captureAuthority() }),
           ...(movesProvider && moveConversation ? { prepareFork: () => {
             const env: NodeJS.ProcessEnv = { ...process.env, CODEX_HOME: sessionCodexHome(session), ...built.overrides.env, ...built.overrides.native?.environment }
             if (!grid) for (const name of gridEnvVarNames(session.engine)) delete env[name]
@@ -325,8 +329,9 @@ export function createAgentRetargeter({
       replacementStarted = outcome.ok
       if (!current()) return changed()
       if (!outcome.ok) {
+        if (outcome.held) namingEnded(registry, session.agentId, session.processIdentity)
         console.warn(`[grid] retarget ${sid(session.agentId)} failed · ${codeOrLength(outcome.error ?? outcome.detail)}`)
-        return failed('RESPAWN_FAILED', outcome.detail)
+        return outcome.error === 'AGENT_CHANGED' ? changed() : failed('RESPAWN_FAILED', outcome.detail)
       }
       const changedReason = 'the retargeted process changed before publication'
       const publication = await publishEngine(outcome.processIdentity, () => resolvePaneEngineProcess(backend, pane, session.engine),
@@ -335,14 +340,13 @@ export function createAgentRetargeter({
           return registry.confirmLaunch(session.agentId, { processIdentity: identity,
             grid: grid ? { baseUrl: grid.baseUrl, model: grid.model ?? null } : null,
             gridLaunchRecord: built.overrides.gridLaunchRecord ?? null, ...(grid && remembered ? { subscriptionModel: remembered } : {}),
-          }, { current: dispatchCurrent, refresh, expires })
+          }, { current, refresh, expires })
         })
       const refreshed = publication.state === 'confirmed' ? publication.entry : null
       if (!refreshed) return changed()
       const committed = () => restartJobs.revision(session.agentId) === revision
         && terminals.backendFor(pane) === backend
         && matchesLaunchReceipt(registry.byAgent(session.agentId), refreshed)
-        && native?.current() !== false && built.overrides.native?.current() !== false
       if (!committed()) return changed()
       await backend.releaseHold(pane, committed)
       if (!committed()) return changed()

@@ -8,7 +8,7 @@ import { HOUR_MS, HourlyCounts } from '../lib/hourlyCounts.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { PaneInbox } from './inbox.js'
 import { deliveryKey, HOOKLESS_MS, MAX_BACKOFF_MS, PUMP_MS, TURN_FRESH_MS } from './mailbox.js'
-import { deliveryLine, header, LIMITS, LONG_TEXT, longAdvice, MessageError, parseMessage, RULES, SEND_TIMEOUT_MS, type Message } from './model.js'
+import { deliveryLine, header, LIMITS, LONG_TEXT, longAdvice, MessageError, parseMessage, RULES, SEND_TIMEOUT_MS, typedHash, type Message } from './model.js'
 import { RefusedError, type Rpc } from './rpc.js'
 import { HELD_OUTSIDE_MS, SEND_ANSWER_MS, SETTING_FRESH_MS, startAgentMessages, SWEEP_AFTER_MS, TICK_MS, WHO_MS } from './service.js'
 import { REMOTE_SAFETY_MS, REMOTE_STATUS_MS } from './statusAsks.js'
@@ -2525,6 +2525,41 @@ describe('a reason this computer writes on a status it sends back, by its code (
     t.service.stop()
   })
 
+  it.each([
+    ['agy', 'PANE_WRITE_WAITING', 'waiting to be written'],
+    ['copilot', 'AGENT_IN_TURN', 'working: arrives when its turn ends'],
+  ] as const)('%s, an engine with no messages hook: words that name no tool call, by codes of their own (#6050)', async (engine, code, words) => {
+    vi.useFakeTimers()
+    const t = setup()
+    t.agents[1] = session('api', '%2', engine)
+    t.service.start()
+    await deliver(t, handed('m00000c1'))
+    t.deliveryEvent({ deliveryId: t.delivered.at(-1)![2], sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
+    await vi.advanceTimersByTimeAsync(0)
+    await roundTrip(t, await told(t, 'm00000c1'), 'queued', code, words)
+    await roundTrip(t, await deliver(t, handed('m00000c2', 'api', true)), 'queued', 'NEWS_UNTIL_READ',
+      'news: arrives when it reads its messages; it starts no turn')
+    // A sender whose release does not know a code says the state alone: no words, and never the code as words.
+    expect(await heard(t, { state: 'queued', reason: 'words of a newer release', code: 'A_NEWER_CODE' }))
+      .toEqual({ state: 'queued', reason: undefined, code: 'A_NEWER_CODE' })
+    t.service.stop()
+  })
+
+  it('an idle engine with no messages hook: arrives when it reads its messages, and says why once expired (#6050)', async () => {
+    vi.useFakeTimers()
+    const t = setup({ activity: { api: 'idle' } })
+    t.agents[1] = session('api', '%2', 'agy')
+    t.service.start()
+    await deliver(t, handed('m00000d1'))
+    t.deliveryEvent({ deliveryId: t.delivered.at(-1)![2], sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
+    await vi.advanceTimersByTimeAsync(0)
+    await roundTrip(t, await told(t, 'm00000d1'), 'queued', 'PROMPT_UNREAD', "idle, but its prompt can't be read: arrives when it reads its messages")
+    t.tick(LIMITS.expiry)
+    await vi.advanceTimersByTimeAsync(PUMP_MS)
+    expect(await told(t, 'm00000d1')).toMatchObject({ state: 'failed', code: 'EXPIRED', reason: "Not delivered in 7 days: idle, but its prompt can't be read." })
+    t.service.stop()
+  })
+
   it('the tabs\' reasons: no tab, Agent Messages off, held and ended, each with its code, read by the sender in the same words', async () => {
     vi.useFakeTimers()
     const t = setup()
@@ -2718,5 +2753,45 @@ describe('the sender is told why its message waits (#5747)', () => {
     const pending = send(t, 'api,phone', 'quiet window', { fyi: true })
     expect(await answered(pending)).toBe(true)
     expect((await pending).recipients).toEqual([{ name: 'api-api', state: 'queued', reason: deliveryLine('NEWS_WAITS'), code: 'NEWS_WAITS' }, { name: 'phone-phon', state: 'queued' }])
+  })
+})
+
+// #6168: the owner's phone asks which rows of an agent's chat are messages this computer typed into it, by the ids in
+// their heads, and is told each one's head as it was drawn for that agent, its sender, and the hash of what was typed.
+describe('delivered', () => {
+  const PHONE: Asker = { local: false, owner: true }
+  it('names a message typed into this agent with its head, sender and typed text\'s hash, and nothing else', async () => {
+    const t = setup()
+    const sent = await t.ask({ action: 'send', pane: '%1', to: ['api'], text: 'Is the cleanup fix in?' })
+    const id = sent.id as string
+    const [, text, deliveryId] = t.delivered[0]
+    t.deliveryEvent({ deliveryId, sessionId: 'api', state: 'started' })
+    expect(await t.ask({ action: 'delivered', agentId: 'api', ids: [id, 'm0unknwn', 'not an id'] }, PHONE)).toEqual({ messages: [
+      { id, head: `[${id} from lead-lead · Codex · studio]`, from: 'lead-lead', fyi: false, typed: typedHash(text) },
+    ], others: [] })
+    // Another agent's chat: not its message, and said so, apart from one this computer doesn't know. The tab's log carries
+    // no hash.
+    expect(await t.ask({ action: 'delivered', agentId: 'web', ids: [id, 'm0unknwn'] }, PHONE)).toEqual({ messages: [], others: [id] })
+    const history = await t.ask({ action: 'history', tabId: 'app' })
+    expect(JSON.stringify(history)).not.toContain(typedHash(text))
+  })
+
+  it('names one still waiting nowhere, nor one asked by someone who is not the owner', async () => {
+    const t = setup()
+    const sent = await t.ask({ action: 'send', pane: '%1', to: ['api'], text: 'later' })
+    // Still on its way to it, it may be in its chat already: not called another agent's.
+    expect(await t.ask({ action: 'delivered', agentId: 'api', ids: [sent.id] }, PHONE)).toEqual({ messages: [], others: [] })
+    expect(await t.ask({ action: 'delivered', agentId: 'api', ids: [sent.id] }, { local: false, owner: false })).toMatchObject({ error: 'OWNER_REQUIRED' })
+  })
+
+  it('reads at most 50 ids an ask', async () => {
+    const t = setup()
+    const sent = await t.ask({ action: 'send', pane: '%1', to: ['api'], text: 'n' })
+    t.deliveryEvent({ deliveryId: t.delivered[0][2], sessionId: 'api', state: 'started' })
+    const others = (n: number) => Array.from({ length: n }, (_, i) => `m${String(i).padStart(7, '0')}`)
+    const named = async (ids: unknown[]) => (await t.ask({ action: 'delivered', agentId: 'api', ids }, PHONE) as { messages: unknown[] }).messages
+    expect(await named([...others(49), sent.id])).toHaveLength(1)
+    expect(await named([...others(50), sent.id])).toEqual([])
+    expect(await t.ask({ action: 'delivered', agentId: 'web', ids: [...others(50), sent.id] }, PHONE)).toEqual({ messages: [], others: [] })
   })
 })

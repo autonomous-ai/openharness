@@ -166,10 +166,13 @@ export async function startFleet(options: FleetOptions = {}): Promise<Fleet> {
     { machineId: 'b2'.repeat(16), computerId: 'e2e-computer-0000-0000-00000000000b', name: 'machine-b', token: 'e2e-token-machine-b', identity: newIdentity() },
   ]
   for (const spec of specs) backend.addMachine(spec)
-  const dial = options.dialOnA ? await FakeDial.open() : null
-  const secondDial = dial && options.secondDialOnA ? await FakeDial.open({ mac: 'e2:e0:00:00:00:02', ...options.secondDialOnA }) : null
+  let dial: FakeDial | null = null
+  let secondDial: FakeDial | null = null
   const created: IsolatedDaemon[] = []
   try {
+    // Opened here, so a dial that skips its test leaves no backend running.
+    if (options.dialOnA) dial = await FakeDial.open()
+    if (dial && options.secondDialOnA) secondDial = await FakeDial.open({ mac: 'e2:e0:00:00:00:02', ...options.secondDialOnA })
     const machines: FleetMachine[] = []
     for (const [index, spec] of specs.entries()) {
       const own: DaemonOptions['env'] = index === 0

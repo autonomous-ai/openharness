@@ -1,5 +1,7 @@
-import type { AgentEngine } from '../engines/types.js'
+import { isTerminalEngine, type AgentEngine } from '../engines/types.js'
 import { errorKind } from './log.js'
+import { paneServers } from './paneServers.js'
+import { patientDeadline } from './patientExec.js'
 import type { RegisteredSession } from './registry.js'
 import { TERMINAL_UNAVAILABLE_CODE, type TerminalBackend, type TerminalBackendPrepared } from './terminalBackend.js'
 import { processIdentityKey, terminalInstanceId, terminalPlacementKey, terminalRouteKey } from './terminalRuntime.js'
@@ -54,11 +56,15 @@ function runtimeGeneration(session: Pick<RegisteredSession, 'engine' | 'processI
   return `${process}\u0000${primaryPlacement(session)}\u0000${session.runtimes.map(terminalPlacementKey).sort().join('\u0001')}`
 }
 
+function leaseOf(session: RegisteredSession, runtime: TerminalRuntimeRef): TerminalControlLease {
+  return { agentId: session.agentId, runtime, placementKey: terminalPlacementKey(runtime), generation: runtimeGeneration(session) }
+}
+
 const LEGACY_KEYS: Record<string, TerminalLogicalKey> = {
   Enter: 'enter', Escape: 'escape', Tab: 'tab', BTab: 'backtab', Up: 'up', Down: 'down', Left: 'left', Right: 'right',
   'S-Left': 'shift-left', 'S-Right': 'shift-right',
   Home: 'home', End: 'end', BSpace: 'backspace', DC: 'delete', PPage: 'pageup', NPage: 'pagedown',
-  'C-c': 'ctrl-c', 'C-d': 'ctrl-d', 'C-u': 'ctrl-u', 'C-w': 'ctrl-w', Space: 'space',
+  'C-c': 'ctrl-c', 'C-d': 'ctrl-d', 'C-u': 'ctrl-u', 'C-w': 'ctrl-w', 'M-m': 'alt-m', Space: 'space',
   '0': '0', '1': '1', '2': '2', '3': '3', '4': '4', '5': '5', '6': '6', '7': '7', '8': '8', '9': '9',
 }
 
@@ -71,12 +77,17 @@ export function terminalLogicalKey(key: string): TerminalLogicalKey | null {
  *  all, the longest a held event loop is expected to keep a probe's answer unread (e2e/stall.e2e.ts). */
 export const UNKNOWN_RETRY_MS: readonly number[] = [250, 500, 1_000, 2_000, 4_000]
 
+/** The longest an open waits for a discovery pass to say which tmux server its pane is on. */
+const PANE_SERVER_WAIT_MS = 5_000
+
 export interface TerminalBackendCoordinatorOptions {
   unknownRetryMs?: readonly number[]
   sleep?: (ms: number) => Promise<void>
   /** Told just before a write (text, a key) goes to a backend: what Harness types can start or stop an engine, in a
    *  pane nobody views too, so discovery looks within 5 s (#5674). Never for a read. Must not throw. */
   onWrite?: () => void
+  /** A discovery pass now, and its end: an open needs the tmux server of a pane no pass has seen yet, or was refused. */
+  look?: () => Promise<unknown>
 }
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => {
@@ -93,6 +104,7 @@ export class TerminalBackendCoordinator {
   private readonly unknownRetryMs: readonly number[]
   private readonly sleep: (ms: number) => Promise<void>
   private readonly onWrite: () => void
+  private readonly look: () => Promise<unknown>
   private changing: (agentId: string) => boolean = () => false
 
   constructor(
@@ -103,6 +115,7 @@ export class TerminalBackendCoordinator {
     this.unknownRetryMs = options.unknownRetryMs ?? UNKNOWN_RETRY_MS
     this.sleep = options.sleep ?? defaultSleep
     this.onWrite = options.onWrite ?? (() => {})
+    this.look = async () => { try { await options.look?.() } catch { /* the pass says why itself, and the next one tries again */ } }
     this.replaceBackends(backends)
   }
 
@@ -209,19 +222,23 @@ export class TerminalBackendCoordinator {
     if (!session.active) return { state: 'failed', reason: 'terminal agent is dormant' }
     for (const runtime of this.orderedRuntimes(session)) {
       const validation = await this.validateRuntime(this.backendFor(runtime)!, runtime, session)
-      if (validation.state === 'alive') {
-        return {
-          state: 'succeeded',
-          value: {
-            agentId: session.agentId,
-            runtime,
-            placementKey: terminalPlacementKey(runtime),
-            generation: runtimeGeneration(session),
-          },
-        }
-      }
+      if (validation.state === 'alive') return { state: 'succeeded', value: leaseOf(session, runtime) }
     }
     return { state: 'failed', reason: 'no terminal runtime could be leased' }
+  }
+
+  /**
+   * The shell of a plain Terminal, leased for a person's message to it and nothing else (terminals/control.ts
+   * `terminalShell`): no engine runs there, so `validate`, and every write that asks for it, finds it gone. Never an
+   * agent's, nor a dormant row's, whose pane id may be another's by now. `ended` is known; `unknown`, a pane that could not
+   * be asked for, is no reason to write.
+   */
+  async leaseShell(session: RegisteredSession): Promise<TerminalControlLease | 'ended' | 'unknown'> {
+    const [runtime] = session.active && isTerminalEngine(session.engine) ? this.orderedRuntimes(session) : []
+    if (!runtime) return 'unknown'
+    const pane = await this.backendFor(runtime)!.paneState(runtime)
+    if (pane === 'unknown') return pane
+    return pane === 'gone' || pane.dead ? 'ended' : leaseOf(session, runtime)
   }
 
   leaseIsCurrent(lease: TerminalControlLease, session: RegisteredSession): boolean {
@@ -266,7 +283,8 @@ export class TerminalBackendCoordinator {
     return backend ? backend.capture(lease.runtime, options) : { state: 'failed', reason: 'leased terminal backend is disabled' }
   }
 
-  /** Open a byte stream on the first validated streaming-capable runtime. */
+  /** Open a byte stream on the first validated streaming-capable runtime. Every window's stream, first or reopened, opens
+   *  here: on tmux with the server the agent's pane is on, never one learned from the server being opened. */
   async openStream(
     session: RegisteredSession,
     size: TerminalStreamSize,
@@ -282,12 +300,22 @@ export class TerminalBackendCoordinator {
     for (const runtime of this.orderedRuntimes(session)) {
       const backend = this.backendFor(runtime)
       if (!backend?.openStream) continue
+      const tmux = runtime.backend === 'tmux'
+      if (tmux && !paneServers.of(session.agentId, runtime)) await new Promise<void>((resolve) => {
+        const due = patientDeadline(PANE_SERVER_WAIT_MS, resolve)
+        void this.look().then(() => { due(); resolve() })
+      })
+      const server = tmux ? paneServers.of(session.agentId, runtime) : undefined
+      if (tmux && !server) continue
       const result = await backend.openStream(runtime, {
         engine: session.engine,
         processIdentity: session.processIdentity ?? undefined,
+        ...(server ? { server } : {}),
       }, size, sink, readOnly)
       if (result.state === 'succeeded') return result as TerminalReadResult<TerminalStreamHandle>
       reason = result.reason
+      // Its pane is likely gone: the agent is saved as stopped now, not at the next pass that would have come.
+      if (tmux) void this.look()
     }
     return { state: 'failed', reason }
   }
@@ -342,6 +370,7 @@ export class TerminalBackendCoordinator {
       if (result.dispatch === 'possibly_executed') return result
       last = result
       if (result.dispatch !== 'not_started' && result.dispatch !== 'rejected') return result
+      options?.at?.('waiting')
     }
     return last
   }

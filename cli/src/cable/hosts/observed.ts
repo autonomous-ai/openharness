@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { basename, dirname, join, resolve } from 'node:path'
 // Types only: the devices process must not load core code.
 import type { ObservedAsked, ObservedEvent, ObservedHookEvent } from '../../core/observedHook.js'
+import { RunningSubagents, SUBAGENT_TIMEOUT_MS, SUBAGENTS_MAX } from '../../engines/kit/runningSubagents.js'
 import { windowsShape } from '../../engines/kit/transcriptOpen.js'
 import type { TrustedCodexHome } from '../../lib/codexProfiles.js'
 import { truncateUtf8 } from '../../lib/deviceRecentTrim.js'
@@ -63,10 +64,6 @@ export const REPORT_WAIT_MS = 6_000
  *  decision 12). */
 export const CONTINUE_QUIET_MS = 10_000
 export const CONTINUE_MAX_MS = 120_000
-/** A lead's subagents counted at most, as the core counts a pane's (SUBAGENTS_MAX, core/turns/turnHooks.ts). */
-const SUBAGENTS_MAX = 64
-/** A lead heard nothing of for this long lost a SubagentStop: none is counted, as the core does (SUBAGENT_TIMEOUT_MS). */
-const SUBAGENT_TIMEOUT_MS = 600_000
 /** A turn's hook runs before the engine marks the turn begun in its record: a turn younger than this may still read idle. */
 const TURN_SETTLE_MS = 2_000
 /** The tool call's line reaches the transcript just after its permission hook ran, and nobody answers a prompt sooner than
@@ -192,6 +189,9 @@ export interface ObservedDeps {
   lastAnswer(engine: AnswerEngine, path: string): Promise<string | undefined>
   /** A transcript's last change (externals/support.ts fileStamp): one that grew while its agent waited was answered. */
   fileStamp: typeof fileStamp
+  /** When any of these subagents of a Claude Code session last wrote to its transcript (engines/kit/runningSubagents.ts
+   *  newestWrite). Absent, one heard nothing of for 10 minutes runs no more. */
+  subagentsWroteAt?(transcriptPath: string, ids: string[]): Promise<number | undefined>
   /** Folders whose sessions are Harness's own (its data folder), as the external sessions are given them: never observed. */
   excluded: readonly string[]
   log(line: string): void
@@ -287,7 +287,8 @@ export interface ObservedActions {
   /** Codex's own queue (codexQueue.ts): a thread runs its words as its next turn, and no terminal is typed into. */
   codexQueue: Pick<CodexQueue, 'can' | 'send'>
   /** The Codex homes Harness trusts, asked at each look, deepest first (lib/codexProfiles.ts trustedCodexHomes): its own
-   *  (env.CODEX_HOME), the ones it adopted and the profiles the person linked. `codex queue` loads a home's config, so a
+   *  (env.CODEX_HOME), the ones it adopted and the profiles the person linked, those a start took off their list too
+   *  (accounts/store.ts readFormerCodexHomes). `codex queue` loads a home's config, so a
    *  hook's path never names one: it only picks among these. `orca` marks an Orca account's home, which Orca's own
    *  `orca account list` names (devices/orcaHomes.ts): queued under only where no pane types the session (queueHome). */
   codexHomes(): readonly (TrustedCodexHome & { orca?: boolean })[]
@@ -477,8 +478,8 @@ interface Entry {
   heldStop?: ReturnType<typeof setTimeout>
   /** What the plugin's Stop hook reported of its stops (stopReported), in memory only: it goes with the entry. */
   secondLook: SecondLook
-  /** How many of Claude Code's subagents run for it, the lead: its Stop while one runs does not end its turn. */
-  subagents: number
+  /** Which of Claude Code's subagents run for it, the lead: its Stop while one runs does not end its turn. */
+  subagents: RunningSubagents
   /** It sent a Stop in this run: its Finished comes from that, so its owner reading idle with none is a turn stopped. */
   sentStop?: boolean
   /** The dial's words that reached it, oldest first, each until a turn starts for it. */
@@ -2138,8 +2139,7 @@ export class ObservedSource implements HostSource {
         a.unseenDone = false
         // The last turn's answer is not this one's: cleared, the same answer at this turn's end is a change the dial hears.
         a.lastAnswer = undefined
-        // A SubagentStop that was lost keeps the count no longer, as the core's pane turns (core/turns/turnHooks.ts).
-        entry.subagents = 0
+        entry.subagents.prompt()
         this.clarifyTurns.over(a.id)
         source = this.promptSource(entry, e, now, heard)
         if (source !== 'relayed') this.wordsStarted(a.id)
@@ -2175,18 +2175,17 @@ export class ObservedSource implements HostSource {
         entry.sentStop = true
         entry.movedAt = now
         this.clarifyTurns.stopped(a.id)
+        if (e.running) entry.subagents.list(e.running, e.firedAt)
         this.stopHeard(entry, now)
         break
       case 'subagent-start':
         // One that starts after a stop says the turn goes on (finish).
         this.clarifyTurns.wentOn(a.id)
-        if (entry.subagents < SUBAGENTS_MAX) entry.subagents++
         // Fixed words: never the session.
-        else this.deps.log(`[observed] subagent not counted · ${SUBAGENTS_MAX} running`)
+        if (!entry.subagents.start(e.subagentId, e.firedAt)) this.deps.log(`[observed] subagent not counted · ${SUBAGENTS_MAX} running`)
         break
       case 'subagent-stop':
-        // One started before the devices did can stop now.
-        if (entry.subagents) entry.subagents--
+        entry.subagents.stop(e.subagentId, e.firedAt)
         break
     }
     this.emit()
@@ -2222,7 +2221,7 @@ export class ObservedSource implements HostSource {
     if (goesOn) {
       // A second yes moves neither the hold's start nor its last activity.
       if (look.continuing) return true
-      if (!held && (entry.agent.state !== 'working' || entry.subagents)) return false
+      if (!held && (entry.agent.state !== 'working' || entry.subagents.size)) return false
       this.dropStop(entry)
       this.holdOn(entry, { phase: held ? 'heard' : 'awaited', since: now, lastActive: now, counts: true })
       return true
@@ -2232,7 +2231,7 @@ export class ObservedSource implements HostSource {
       this.dropStop(entry)
       if (left > 0) this.holdStop(entry, left, () => { this.finish(entry) })
       else this.finish(entry)
-    } else if (!held && !entry.subagents) look.earlyReport = now
+    } else if (!held && !entry.subagents.size) look.earlyReport = now
     return true
   }
 
@@ -2264,7 +2263,7 @@ export class ObservedSource implements HostSource {
     this.dropStop(entry)
     // A lead whose subagents run has not finished, though they stop within the grace: its wrap-up after the last one
     // is still to come, and its own Stop ends the turn, as a pane's does (engines/kit/stopHook.ts).
-    if (entry.subagents) return
+    if (entry.subagents.size) return
     if (look.reported && (early === undefined || now - early >= REPORT_WAIT_MS)) {
       look.stopWait = { at: now }
       this.holdStop(entry, REPORT_WAIT_MS, () => { this.reportMissed(entry) })
@@ -2351,7 +2350,7 @@ export class ObservedSource implements HostSource {
     entry.heldStop = undefined
     entry.secondLook.stopWait = undefined
     entry.secondLook.continuing = undefined
-    if (entry.subagents) return
+    if (entry.subagents.size) return
     this.setState(entry, 'done', this.deps.now())
     entry.agent.unseenDone = true
     this.emit()
@@ -2518,7 +2517,7 @@ export class ObservedSource implements HostSource {
       prompts: 0,
       movedAt: 0,
       dialPrompts: [],
-      subagents: 0,
+      subagents: new RunningSubagents(this.deps.now),
       secondLook: {},
       ...(init.transcriptPath ? { transcriptPath: init.transcriptPath } : {}),
       ...(init.cwd ? { startedIn: init.cwd } : {}),
@@ -3070,15 +3069,21 @@ export class ObservedSource implements HostSource {
     }
     const at = this.deps.now()
     for (const e of all) {
-      if (!e.subagents || at - e.agent.lastActivityAt < SUBAGENT_TIMEOUT_MS) continue
-      e.subagents = 0
-      // Fixed words: never the session.
-      this.deps.log('[observed] subagent count reset · no event in 10 min')
+      const { transcriptPath: path, heard } = e, { lastActivityAt } = e.agent, wroteAt = this.deps.subagentsWroteAt
+      if (!e.subagents.size || at - lastActivityAt < SUBAGENT_TIMEOUT_MS) continue
+      e.subagents.atLimit(path && wroteAt ? (ids) => wroteAt(path, ids) : undefined, (wrote) => {
+        // Heard of during the read: what it found is older than that.
+        if (e.heard !== heard || e.agent.lastActivityAt !== lastActivityAt) return
+        if (wrote !== undefined) { e.agent.lastActivityAt = Math.max(lastActivityAt, wrote); return }
+        e.subagents.clear()
+        // Fixed words: never the session.
+        this.deps.log('[observed] subagent count reset · no event in 10 min')
+      })
     }
     // A queued question waits only within its turn, and a turn that fails runs no Stop: its owner reading idle ends it, and
     // the question with it, or its row stood until the next prompt and the failure never rang (#5621).
     const ownerEnds = (e: Entry): boolean => (e.agent.state === 'working' || e.askedTool === QUEUED_ASK)
-      && e.heldStop === undefined && !e.subagents
+      && e.heldStop === undefined && !e.subagents.size
     // Each with its latest start as the reads begin: a start heard while they run is the next turn's, left to it.
     const turns = all.filter((e) => (e.agent.engine === 'codex' || e.agent.engine === 'claude')
       && ownerEnds(e) && at - e.since >= TURN_SETTLE_MS).map((e) => ({ e, begun: e.begun }))

@@ -21,9 +21,10 @@
 //     docs/plans/2026-11-16-hook-driven-agent-status-plan.md say the real ones run them: both run Stop after a
 //     finished turn's answer (Codex before its task_complete) and none after an interrupt or an error; Codex runs
 //     Interrupt before a stopped turn's turn_aborted; a question runs PreToolUse (AskUserQuestion, request_user_input)
-//     before its dialog; a permission runs PermissionRequest, Codex's before its dialog, Claude Code's beside it (and
+//     before its dialog (Claude Code's call is in its transcript by then: see `askQuestion`); a permission runs PermissionRequest, Codex's before its dialog, Claude Code's beside it (and
 //     for AskUserQuestion's dialog too); Claude Code runs Elicitation before an MCP server's input dialog, Notification
-//     after a permission or input dialog waited 6 s, and SubagentStart and SubagentStop for its subagents. Codex runs no subagent hook: Harness installs none for it;
+//     after a permission or input dialog waited 6 s, and SubagentStart and SubagentStop for its subagents, with what still
+//     runs beside its lead in `background_tasks` on each Stop and SubagentStop (see `inBackground`). Codex runs no subagent hook: Harness installs none for it;
 //   - draws a composer, turns on bracketed paste, and treats Enter as submit; Codex shades its composer as 0.162 does on
 //     a dark pane, or not with `unshadedComposer` in its config, as in a pane that answers no background query;
 //   - writes its conversation to a transcript in the engine's real record shapes, so the daemon's
@@ -36,7 +37,8 @@
 // a dialog the person has left (a scenario's needs-input step), and once it is answered the turn goes on until its
 // release file, answering with its text, or as `!permit`'s when it holds none,
 // `!tool <command>` runs a tool call first, `!background <command>` (Claude Code) starts the command in the background as
-// its Bash tool's `run_in_background` does, as the engine's own direct child, and ends the turn while it runs, `!commentary <text>` (Codex) says what it is about to do in a message of its own first,
+// its Bash tool's `run_in_background` does, as the engine's own direct child, and ends the turn while it runs (Codex: a
+// command it goes on without, its child too, counted on its screen until it ends: see `leftRunning`), `!commentary <text>` (Codex) says what it is about to do in a message of its own first,
 // `!grow <MiB>` appends that much compaction history
 // before answering (the transcripts that crashed the daemon on 2026-10-03), `!hold` leaves the turn
 // open until the next prompt, `!holdtool <command>` leaves it open with that tool still running (an
@@ -76,7 +78,8 @@
 // [upgrade|credits|funds]` ends it at a usage limit in the engine's own record and words (fakeEngineLimits.mjs), with no
 // Stop: Claude Code then runs its StopFailure hooks (`rate_limit`) and draws its limit menu (see `limitMenu`) in the form
 // named last, `upgrade` by default, but after the 5-hour one it waits by itself under a ready prompt box and draws that menu
-// only for `/rate-limit-options`, as 2.1.351 does, `!elicit`
+// only for `/rate-limit-options`, as 2.1.351 does, `!latelimit [five_hour|weekly|model]` (Codex) is `!limit` with that
+// prompt's hooks, a first prompt's SessionStart too, read by the daemon only once the test writes `late-limit.release`, `!elicit`
 // (Claude Code) has an MCP tool's server ask for input in its own dialog, `!account` (Claude Code) asks which Claude
 // account the session goes on with (see `accountScreen`), `!bypass` (Claude Code) draws the bypass mode warning (see
 // `bypassWarning`), `!ratelimit` (Codex) ends its turn, then draws 0.178.0's rate-limit nudge (see `rateLimitNudge`),
@@ -84,13 +87,15 @@
 // `safetyRecourse`),
 // `!queued` (Codex) queues a question under its working line as
 // 0.175.0 does (`request_user_input_async`, #5520) and works on until the test writes `queued.release`, `!queued two` two
-// in one call (see `QUEUED`), `!spawn [name] [helper|resume]` (Claude Code) starts a background subagent that runs past its lead's Stop
-// until the test writes `<name>.release` (see the directive), and `!spawn [name]` (Codex) one that ends in its lead's turn;
+// in one call (see `QUEUED`), `!spawn [name,name] [helper|resume|workflow|handback|killed]` (Claude Code) starts background subagents that run past their
+// lead's Stop, each until the test writes its `<name>.release` (see the directive), `!spawn <name> asks <command>` (Claude Code)
+// one that asks in its lead's pane to run that command each time the test writes its `<name>.ask`, and `!spawn [name]` (Codex) one that ends in its lead's turn;
 // `model=<model>`, and in Codex `effort=<effort>`, after the name is what it is asked to run, `!exit` ends the process. A task `harness new` started it with is read for its directive below the line
 // it puts before the task (`[from …, the harness that started you. …]`), as an agent acts on its task, not on that line.
 // Everything else is echoed as the answer. Codex's `/model` is not a prompt: it opens 0.160's model
 // picker over the `models_cache.json` in its CODEX_HOME, and a choice in it is applied to the turns
-// that follow (see `openModelPicker`).
+// that follow, recorded once the thread has had a turn, and the reasoning screen's Enter saves it to
+// config.toml (see `openModelPicker`).
 //
 // Which release is installed is the config's business, so a test can update an engine in place by
 // rewriting its wrapper: `version` is what it reports and writes, `without` lists the flags and
@@ -101,7 +106,8 @@
 // first seconds in a clean macOS VM (2026-10-12): every read of its process was refused until then ("the native
 // control descriptor type is unavailable"). `helpDelayMs` is how long its help (`--help` or `-h`) takes to answer, as
 // a fresh Codex's first run held the launch script's help probe open for seconds. `holdsRollout: false` (Codex) keeps
-// no rollout open, so a test can prove the daemon learned its home from something else (enginehomes.e2e.ts).
+// no rollout open, writing each record by itself, so a test can prove the daemon learned its home from something else
+// (enginehomes.e2e.ts).
 // `firstHookDelayMs` is how long its first SessionStart takes to reach the daemon once the engine is up: the hook
 // command starting on a loaded machine, while the daemon has already found the engine and its conversation.
 // `firstHookGate` holds that hook back, a resume's too, until the test writes `<path>.release` (a minute at most), with the
@@ -119,7 +125,7 @@
 // notes so in its hook log, as Codex 0.169 warns and loads none. `root` is the
 // test's throwaway root, the only place whose hooks it will run, and `hookLog` where it notes every hook
 // it ran. `withoutHooks` lists the hook events this release does not have, which it never runs (Codex 0.144.0:
-// `['Interrupt']`).
+// `['Interrupt']`). `withoutTaskList` (Claude Code) is a release that sends no `background_tasks` with its hooks.
 // `trustPrompt` makes it ask whether to trust a folder its own config has no answer for. Codex
 // refuses to resume a conversation it archived, as the real one does.
 //
@@ -159,6 +165,12 @@
 // the first may be the one that stopped the turn): Claude Code runs SessionEnd (`prompt_input_exit`) first, as `!exit`
 // does; Codex runs none.
 //
+// What was sent while the stopped turn ran then goes on by itself, each a turn of its own, which neither real one does. With
+// `realStop` in the config it goes as theirs does (fakeEngineStop.mjs): Claude Code reads it all at once in one turn, as Codex
+// does at an Esc, and Codex puts it back in its box at a Ctrl-C. Codex then lists what waits under its working line too, which
+// Harness picks its key by. Each request's texts are noted in `read-prompts` under the test's root as its turn begins, a
+// JSON array a line: what the model was given, whoever sent it and however often.
+//
 // Codex runs as npm installs it: a Node wrapper, the command the pane starts, with the engine as its
 // child in the same process group and terminal (`codexWrapper`).
 import { execFileSync, spawn } from 'node:child_process'
@@ -170,7 +182,8 @@ import { createInterface } from 'node:readline'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { accountCommand, accountIn, answerClaudeUsage } from './fakeEngineAccounts.mjs'
 import { claudeLimit, codexLimit } from './fakeEngineLimits.mjs'
-import { definitionOf, keepSubagent, lastRun, runLines, settingsRun } from './fakeEngineModels.mjs'
+import { claudeDisplay, claudeModelId, claudeReplyModel, definitionOf, keepSubagent, lastRun, runLines, settingsRun, skillOf } from './fakeEngineModels.mjs'
+import { codexAtWork, messagesWaiting, STOPPED_LINE, unsentAtStop } from './fakeEngineStop.mjs'
 
 /**
  * The events each CLI fires that the daemon installs hooks for (engines/<engine>/hookContract.ts), or will: Claude
@@ -641,7 +654,11 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // A newer release out (`updateAvailable`): Codex 0.160 asks first, before its session starts
   // (update_prompt.rs, snapshot `update_prompt_modal`). It drops a paste; Enter takes the highlighted row,
   // `Update now`, runs the update and asks to be restarted; Esc, 2 or ctrl+c skip it.
-  if (engine === 'codex' && config.updateAvailable) {
+  // Only a launch with no task asks: given one on its command line, the real Codex 0.175-0.179 prints a one-line notice
+  // and runs it (#6109, seen offline in a container). A resume's or a fork's conversation id is no task.
+  const argvTask = firstPromptOf(args)
+  const anId = ['resume', 'fork'].some((verb) => args.includes(verb) && args[args.indexOf(verb) + 1] === argvTask)
+  if (engine === 'codex' && config.updateAvailable && (!argvTask || anId)) {
     process.stdout.write(`\r\n  \x1b[1mUpdate available\x1b[0m\x1b[2m · \x1b[0m${version} → ${config.updateAvailable}\r\n`
       + '  \x1b[2mRelease notes: \x1b[0mhttps://github.com/openai/codex/releases/latest\r\n\r\n'
       + '\x1b[36m› 1. Update now (runs `npm install -g @openai/codex`)\x1b[39m\r\n  2. Skip\r\n  3. Skip until next version\r\n\r\n'
@@ -899,25 +916,36 @@ export async function run(engine, config = {}, { native = false } = {}) {
   const codexRealRollout = (file) => {
     for (const top of ['sessions', 'archived_sessions']) {
       const folder = join(codexHome, top)
-      if (!file.startsWith(`${folder}/`)) continue
+      // By `within`, not a `/`: a Windows path is spelled with `\`.
+      if (!within(folder, file)) continue
       try { return lstatSync(folder).isSymbolicLink() ? join(realpathSync(folder), relative(folder, file)) : file } catch { return file }
     }
     return file
   }
   let transcript = resumed && !fork ? engine === 'codex' ? codexRealRollout(resumedFile) : resumedFile : conversationFile(sessionId)
   mkdirSync(dirname(transcript), { recursive: true })
+  // Codex creates its rollout, or opens the one it goes on in, for appending, holds that handle until it exits and writes
+  // every record through it: whoever needs to know which conversation this process is writing finds it open, as the
+  // daemon does when the conversation's start-up hook was lost. A write per open would not be Codex's on Windows, where a
+  // watch hears no write to a file another process holds open (docs/windows-rules.md, #6110). `holdsRollout: false`
+  // holds none and writes each record by itself.
+  const holdsRollout = engine === 'codex' && config.holdsRollout !== false
+  let held = null
+  const holdRollout = () => {
+    if (held !== null) closeSync(held)
+    held = openSync(transcript, 'a')
+  }
   // A fork's conversation is a new one: its transcript is new too.
   if (lateTranscript && (!resumed || fork)) holdTranscript()
+  else if (holdsRollout) holdRollout()
   else if (!existsSync(transcript)) writeFileSync(transcript, '')
   // The person's name for the conversation, a test's by its environment. Claude Code keeps it in the conversation's
   // transcript and says it from any process that goes on in it: herdr that starts again resumes its panes' conversations
   // itself (`resume_agents_on_restore`), in shells no test gave the name (dial eval I14).
   const savedTitle = engine === 'claude' && resumed ? customTitleIn(transcript) : undefined
   const sessionTitle = engine === 'claude' ? process.env.FAKE_CLAUDE_SESSION_TITLE || savedTitle : undefined
-  // What each CLI leaves for whoever needs to know which conversation this process is writing, as the
-  // daemon does when the conversation's start-up hook was lost. Codex holds its rollout open for the
-  // session; Claude Code keeps a record per process, `~/.claude/sessions/<pid>.json`.
-  let held = null
+  // What Claude Code leaves for whoever needs to know which conversation this process is writing: a record per process,
+  // `~/.claude/sessions/<pid>.json` (Codex holds its rollout, `holdRollout`).
   const procStart = (() => { try { return execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)]).toString().trim() } catch { return '' } })()
   const processRecord = join(dirname(projectsDir), 'sessions', `${process.pid}.json`)
   // Written first outside the records' folder, then renamed over: the daemon never reads half a record, and a test
@@ -932,11 +960,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // only with the first prompt there (`lazySessionStart`).
   const noteStart = () => { if (config.root) appendFileSync(join(config.root, 'engine-starts'), `${process.pid} ${sessionId}\n`) }
   const announceProcess = () => {
-    if (engine === 'codex') {
-      if (config.holdsRollout === false) return
-      if (held !== null) closeSync(held)
-      held = openSync(transcript, 'r')
-    } else if (procStart) {
+    if (engine === 'claude' && procStart) {
       // The person's name for the session, which Claude Code keeps in its record: the devices name a session the scan
       // found from there (cable/hosts/record.ts).
       writeProcessRecord({ pid: process.pid, sessionId, cwd: process.cwd(), procStart, status: 'idle',
@@ -960,7 +984,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
   let lagging = null
   const append = (text) => {
     if (unwritten) unwritten.kept.push(text)
-    else appendFileSync(transcript, text)
+    else appendFileSync(held ?? transcript, text)
   }
   const write = (record) => {
     const line = JSON.stringify(record) + '\n'
@@ -970,8 +994,12 @@ export async function run(engine, config = {}, { native = false } = {}) {
   let parent = null
   const claude = (record) => {
     const uuid = randomUUID()
+    // Each reply says the effort its turn ran at, as 2.1.357 writes it (#6038): the session's, or its turn's own.
+    const ran = record.type === 'assistant' && record.message?.model !== '<synthetic>' ? { effort: turnEffort ?? claudeEffort } : {}
+    // And the model its turn ran, which under a mode's setting is not the setting's name.
+    const reply = ran.effort ? { message: { ...record.message, model: claudeReplyModel(record.message.model) } } : {}
     // `entrypoint`: who drives it, `cli` from a terminal (lib/sessionSearch/externals/claude.ts reads it to list a session).
-    write({ parentUuid: parent, isSidechain: false, userType: 'external', entrypoint: 'cli', cwd, sessionId, version, timestamp: now(), uuid, ...record })
+    write({ parentUuid: parent, isSidechain: false, userType: 'external', entrypoint: 'cli', cwd, sessionId, version, timestamp: now(), uuid, ...ran, ...record, ...reply })
     parent = uuid
   }
   const codex = (type, payload) => write({ timestamp: now(), type, payload })
@@ -992,13 +1020,95 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // The model passed on either engine's command line outranks the fixture default, as in the real CLI.
   // Codex writes its model and effort in each turn's context; Claude writes its model in the transcript.
   const modelAt = args.findIndex((arg) => arg === '-m' || arg === '--model')
-  const before = keepsAccounts && resumed ? lastRun(engine, resumedFile) : {}
+  // Codex 0.172.0 and 0.180.0, on the stubs (#6038): a resume restores the thread's model and effort only when its launch
+  // names none of a model, a provider or an effort (merge_persisted_resume_metadata). Else each is the launch's, else the
+  // home's config.toml: Harness's `-c model_provider=…` alone has it run the home's.
+  const namesSettings = engine === 'codex' && args.some((arg, at) => arg === '-m' || arg === '--model'
+    || ['-c', '--config'].includes(args[at - 1]) && /^(model|model_provider|model_reasoning_effort)\s*=/.test(arg))
+  const before = keepsAccounts && resumed && !namesSettings ? lastRun(engine, resumedFile) : {}
   const settings = keepsAccounts ? settingsRun(engine, ownHome) : {}
   const model = (modelAt >= 0 && args[modelAt + 1]) || before.model || settings.model
-  const effort = (keepsAccounts && effortOf(args)) || before.effort || settings.effort || 'high'
+  // Claude Code 2.1.357, on the stubs (#6038): a start or a resume runs `--effort`, else the level the home saved for the model
+  // it runs, else `medium`, never what the conversation ran last. `--effort ultracode` runs ultracode at `xhigh`, and its next
+  // turn says so (`ultra_effort_enter`).
+  // Below 2.1.203 `ultracode` is no level: from 2.1.160 such a level is warned of and the start runs its default (spec note 6;
+  // the warning's words here are made up).
+  const claudeStart = keepsAccounts ? claudeModelId(model || config.claudeModel || 'claude-opus-5-5') : undefined
+  const asked = keepsAccounts && effortOf(args)
+  const taken = engine === 'claude' && asked === 'ultracode' && !versionAtLeast(version, [2, 1, 203]) ? undefined : asked
+  if (asked && !taken) process.stderr.write(`Warning: --effort ${asked} is not a level of this version; using the default.\n`)
+  const effort = engine === 'claude' && keepsAccounts
+    ? taken || settingsRun(engine, ownHome, claudeStart).effort || 'medium'
+    : (keepsAccounts && effortOf(args)) || before.effort || settings.effort || 'high'
   let current = { model: model || config.codexModel || 'gpt-6', effort }
-  let claudeModel = model || config.claudeModel || 'claude-opus-5-5'
-  let claudeEffort = effort
+  /** What a Codex turn's context calls its effort: `effort` from 0.172.0 (0.172.0 and 0.180.0 write no `reasoning_effort`, in
+   *  every rollout of the #6038 kit), `reasoning_effort` before. */
+  const CODEX_EFFORT_KEY = versionAtLeast(version, [0, 172, 0]) ? 'effort' : 'reasoning_effort'
+  let claudeModel = claudeStart ?? (model || config.claudeModel || 'claude-opus-5-5')
+  let ultracode = engine === 'claude' && effort === 'ultracode'
+  let claudeEffort = ultracode ? 'xhigh' : effort
+  /** The attachment the next turn opens with: ultracode's start, or its end once another `/effort` replaced it. */
+  let ultraNext = ultracode ? 'enter' : null
+  /** The effort of this turn alone, where it is not the session's: an `ultrathink` prompt's, or a skill's. */
+  let turnEffort = null
+  /** `settings.json` in Claude Code's own home, changed by [change] and written whole, its other keys kept. */
+  const saveClaudeSettings = (change) => {
+    const file = join(ownHome, 'settings.json')
+    const next = change(JSON.parse((existsSync(file) && settingsText(file)) || '{}'))
+    mkdirSync(ownHome, { recursive: true })
+    writeFileSync(`${file}.${process.pid}`, `${JSON.stringify(next, null, 2)}\n`)
+    renameSync(`${file}.${process.pid}`, file)
+  }
+  /** The level saved for the model the session runs, [level], or none. */
+  const saveLevel = (level) => saveClaudeSettings((saved) => {
+    const id = claudeModelId(claudeModel), { effortLevel: _, ...rest } = saved.modelSettings?.[id] ?? {}
+    const { [id]: __, ...others } = saved.modelSettings ?? {}
+    const own = level ? { ...rest, effortLevel: level } : rest
+    return { ...saved, modelSettings: { ...others, ...(Object.keys(own).length ? { [id]: own } : {}) } }
+  })
+  /** Another `/effort` ends ultracode: the next turn says so, if one said it began. */
+  const endUltracode = () => {
+    if (ultracode) ultraNext = ultraNext === 'enter' ? null : 'exit'
+    ultracode = false
+  }
+  /**
+   * What 2.1.357 does at `/effort <value>`, and the line it answers with (#6038, the kit's runs on the stubs): a level up to
+   * `xhigh` is saved for the model the session runs, `max` and `ultracode` are this session's alone, `auto` removes the saved
+   * level and runs `medium`, and any other word changes nothing. The lines for `low`, `medium` and `high` were not recorded:
+   * their text after the colon is made up.
+   */
+  const setEffort = (value) => {
+    if (['low', 'medium', 'high', 'xhigh'].includes(value)) {
+      endUltracode()
+      claudeEffort = value
+      saveLevel(value)
+      return `Set effort level to ${value} (saved as your default for new sessions): ${EFFORT_LINES[value]}`
+    }
+    if (value === 'max') {
+      endUltracode()
+      claudeEffort = value
+      return `Set effort level to max (this session only): ${EFFORT_LINES.max}`
+    }
+    if (value === 'ultracode') {
+      ultracode = true
+      ultraNext = 'enter'
+      claudeEffort = 'max'
+      return 'Ultracode on (this session only): dynamic workflows on every task. Effort stays max.'
+    }
+    if (value === 'auto') {
+      endUltracode()
+      claudeEffort = 'medium'
+      saveLevel(null)
+      return 'Effort level set to auto'
+    }
+    return `Unknown option: ${value}. Options: low, medium, high, xhigh, max, auto, ultracode [on|off]`
+  }
+  /** `/model <name>`: the model, saved as the home's `model` as it was typed, and the session's effort kept. */
+  const setModel = (value) => {
+    claudeModel = claudeModelId(value)
+    saveClaudeSettings((saved) => ({ ...saved, model: value }))
+    return `Set model to \`${claudeDisplay(value)}\` and saved as your default for new sessions`
+  }
   // Test-owned file gate, used to stop an engine worker after its command reached the live CLI.
   const modelGate = async command => {
     const log = join(config.root, 'model-control-commands')
@@ -1007,6 +1117,14 @@ export async function run(engine, config = {}, { native = false } = {}) {
       while (!existsSync(`${log}.release`)) await new Promise(resolve => setTimeout(resolve, 20))
     }
   }
+
+  /**
+   * What runs in the background, by id, in the shape Claude Code 2.1.357 lists it in `background_tasks` (measured
+   * 2026-12-23, #6054): on every Stop and SubagentStop, empty when nothing runs, and on no other event. A subagent is
+   * still in it at its own SubagentStop, and gone from the next Stop. A workflow is one entry, its agents are not named.
+   */
+  const inBackground = new Map()
+  const listsTasks = (event) => engine === 'claude' && !config.withoutTaskList && (event === 'Stop' || event === 'SubagentStop')
 
   /**
    * The JSON an event hands its hooks on stdin, in each CLI's own shape: what notify.mjs reads (session,
@@ -1022,6 +1140,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     ...(engine === 'codex' ? { model: current.model, permission_mode: permissionMode } : {}),
     // A Claude app session's Claude Code names the app's title for it, and any session the name the person gave it.
     ...(sessionTitle ? { session_title: sessionTitle } : {}),
+    ...(listsTasks(event) ? { background_tasks: [...inBackground.values()] } : {}),
     ...fields,
   })
   /**
@@ -1149,7 +1268,13 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // `queuedTurn` is the turn `!queued` runs in.
   let queuedAsk = null
   let queuedTurn = null
+  // The turn that runs, or null. Before the first drawing, which asks (`composerLines`).
+  let open = null
   const columns = () => Math.max(20, process.stdout.columns || 80)
+  // `!background` (Codex): the commands it left running. It counts them on its working line, and with no turn open on a dim
+  // row of its own over the box (0.180.0, engines/codex/__fixtures__/background-waiting-* and stop-working-command-*).
+  const leftRunning = new Set()
+  const leftCount = () => `${leftRunning.size} background terminal${leftRunning.size === 1 ? '' : 's'} running · /ps to view · /stop to close`
   // Cut to the pane's width, as Codex fits its status line to one row. It names the model and effort the
   // thread runs on, which `/model` changes.
   const statusLine = () => `  \x1b[2m${`${current.model} ${current.effort} · ${cwd}`.slice(0, columns() - 3)}\x1b[0m`
@@ -1270,8 +1395,12 @@ export async function run(engine, config = {}, { native = false } = {}) {
       return [rule, input, ...rest, rule, ...(popup ? popupRows(popup) : [bottom?.footer ?? (text ? '' : '  \x1b[2m? for shortcuts\x1b[0m')])]
     }
     // `!queued`: the working line and the queued block over the composer, or, with its view open, in the composer's place.
-    const block = queuedAsk ? queuedLines() : []
-    if (queuedAsk?.view) return block
+    // Any other turn open: its working line over the composer, as Codex draws one while its turn goes on (0.175.0 and
+    // 0.180.0, engines/codex/__fixtures__/stop-working-*), which the app's Stop reads before its key (#6069); under it, with
+    // `realStop`, the messages waiting.
+    const block = queuedAsk ? queuedLines() : open ? atWork(config.realStop ? waiting.listed() : [])
+      : leftRunning.size ? [`\x1b[2m${`  ${leftCount()}`.slice(0, columns())}\x1b[0m`] : []
+    if (queuedAsk?.view || hidden) return block
     const input = bottom?.dim ? '\x1b[2m› Ask Codex to do anything\x1b[0m'
       : text ? `\x1b[1m›\x1b[0m ${first}` : '\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m'
     const popup = suggestions(text)
@@ -1281,6 +1410,13 @@ export async function run(engine, config = {}, { native = false } = {}) {
     if (config.unshadedComposer || bottom?.dim) return [...block, ...(popup ? popupRows(popup) : ['']), input, ...rest, '', footer]
     const shaded = (row) => `${CODEX_SHADE}${row.replace(/\x1b\[0m/g, `\x1b[0m${CODEX_SHADE}`)}\x1b[K`
     return [...block, ...(popup ? popupRows(popup) : ['']), shaded(''), shaded(input), ...rest.map(shaded), shaded(''), `\x1b[0m${footer}`]
+  }
+  const atWork = (submitted) => {
+    const [working, ...under] = codexAtWork(submitted, (text) => wrapWords(text, columns() - 2))
+    if (!leftRunning.size) return [working, ...under]
+    // Cut with `…` at the pane's edge.
+    const room = columns() - working.replace(/\x1b\[[0-9;]*m/g, '').length, count = ` · ${leftCount()}`
+    return [`${working}\x1b[2m${count.length > room ? `${count.slice(0, Math.max(0, room - 1))}…` : count}\x1b[0m`, ...under]
   }
   /**
    * `!queued`'s rows as Codex 0.175.0 draws them (engines/codex/__fixtures__/async-question-*-0.175.0-*.txt): its working
@@ -1293,14 +1429,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
     const { questions, waiting, answered, view } = queuedAsk
     const mac = process.platform === 'darwin'
     const left = mac ? '⇧←' : 'shift+←', right = mac ? '⇧→' : 'shift+→', skip = mac ? '⌃]' : 'ctrl+]'
-    const lines = ['\x1b[2m•\x1b[0m \x1b[2mWorking\x1b[0m \x1b[2m(1s • \x1b[0;1mesc\x1b[0;2m to interrupt)\x1b[0m', '']
-    if (answered.length) {
-      // Wrapped two columns in where the pane is narrower than the header, as the 80-column capture shows it.
-      const [head, ...wrap] = wrapWords('Messages to be submitted after next tool call (press esc to interrupt and send immediately)', columns() - 2)
-      lines.push(`\x1b[2m•\x1b[0m ${head}`, ...wrap.map((part) => `  ${part}`))
-      for (const { title, answer } of answered) lines.push(`  ↳ > ${title}`, '', `    \x1b[2m${answer}\x1b[0m`)
-      lines.push('')
-    }
+    const lines = atWork(answered.map(({ title, answer }) => [`  ↳ > ${title}`, '', `    \x1b[2m${answer}\x1b[0m`]))
+    if (answered.length) lines.push('')
     if (!waiting.length) return lines
     lines.push('\x1b[2m•\x1b[0m Queued follow-up inputs')
     if (!view) {
@@ -1323,7 +1453,11 @@ export async function run(engine, config = {}, { native = false } = {}) {
     process.stdout.write(`${composerRows > 1 ? `\x1b[${composerRows - 1}A` : ''}\r\x1b[0J`)
     composerRows = 0
   }
+  // `composer.hide` in the test's root: the next paste goes in with the composer not drawn, as one caught between two frames, until
+  // a key that stops the turn, or a Ctrl-C. Harness holds its Enter back meanwhile. Codex's working line stays (`composerLines`).
+  let hidden = false
   const drawComposer = () => {
+    if (hidden && engine === 'claude') return
     if (bottom?.pager) { process.stdout.write(bottom.pager); composerRows = 0; return }
     // A dialog takes the composer's place, as the CLIs draw theirs, until it is answered; so does Codex's
     // model picker, until a choice or Esc closes it.
@@ -1337,6 +1471,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
    *  its history cells are. `text` ends at the start of a line. */
   const say = (text) => {
     if (picker) { erasePicker(); process.stdout.write(text); drawPicker(); return }
+    // A subagent's dialog stays under what its lead goes on to say (#6172).
+    if (dialog?.by) { eraseDialog(); process.stdout.write(text); drawDialog(); return }
     eraseComposer(); process.stdout.write(text); drawComposer()
   }
   // A resize redraws the whole frame, as the TUIs do: the composer measured at the old width cannot be
@@ -1357,7 +1493,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
   }
   process.stdout.write(`\x1b[?2004h${engine === 'claude' ? '✻ Welcome to Claude Code (fake)' : '>_ OpenAI Codex (fake)'}\r\n`)
   const running = keepsAccounts && resumed
-    ? runLines(engine, ownHome, resumedFile, engine === 'claude' ? { model: claudeModel, effort: claudeEffort } : current) : []
+    ? runLines(engine, ownHome, resumedFile, engine === 'claude' ? { model: claudeModel, effort: ultracode ? 'ultracode' : claudeEffort } : current) : []
   process.stdout.write(`${[`session ${sessionId}${resumed ? ' (resumed)' : ''}`, ...running].map((line) => `  ${line}\r\n`).join('')}\r\n`)
   drawComposer()
   // `lazySessionStart` (Codex): the source the next prompt's SessionStart names, until that prompt runs it.
@@ -1373,7 +1509,6 @@ export async function run(engine, config = {}, { native = false } = {}) {
   if (!lazySessionStart) await runHooks('SessionStart', { source: resumed ? 'resume' : 'startup' })
 
   let turn = 0
-  let open = null
   // The limit this conversation met last (`!limit`, Claude Code), for `/rate-limit-options`.
   let limited = null
   // The conversation came to this process by a resume: what `refuse-organization` and `refuse-history` refuse the turns of.
@@ -1413,7 +1548,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     sayStatus('idle')
     // Its queued questions go with the turn, unanswered (async-question-interrupted-0.175.0-100x30.txt).
     queuedAsk = null
-    say('(interrupted)\r\n')
+    say(`${config.realStop ? STOPPED_LINE[engine] : '(interrupted)'}\r\n`)
     interruptSlow?.()
   }
   /** Leaving, as `!exit` and Ctrl-C twice do: the CLI reads no more input, and says so to its hooks first (Claude Code's
@@ -1563,6 +1698,55 @@ export async function run(engine, config = {}, { native = false } = {}) {
     if (trigger.delayMs) setTimeout(fire, trigger.delayMs)
     else fire()
   }
+  /** [line] in rows of [width] cells at most, as Claude Code wraps a command in its box (2.1.357,
+   *  permission-long-2.1.357-80x24.txt): before the space a word no longer fits behind, the space starting the next row. A
+   *  word wider than a row is cut at the row's end. */
+  const boxRows = (line, width) => {
+    const rows = ['']
+    for (const word of line.split(/(?= )/)) {
+      if (rows.at(-1).length + word.length <= width) { rows[rows.length - 1] += word; continue }
+      let rest = word
+      if (rows.at(-1) === '') rows.pop()
+      for (; rest.length > width; rest = rest.slice(width)) rows.push(rest.slice(0, width))
+      rows.push(rest)
+    }
+    return rows
+  }
+  /**
+   * A Bash command's permission as Claude Code 2.1.357 draws it, at the pane's width
+   * (src/engines/claude/__fixtures__/permission-ordinary-2.1.357-80x24.txt, permission-long-, permission-rows-): its frame
+   * across the pane, the heading, the model's words, the command between two dashed rules (one row behind a space, or
+   * every row behind a `│ ` gutter when it has more than one, its text a cell short of the frame), the question and its
+   * rows. Not as a real one draws it, the reader offers no yes from afar (#6063). A subagent's, drawn in its lead's pane,
+   * says whose it is in its heading, and how to stop it in its footer (2.1.358, permission-subagent-long-2.1.358-100x40.txt).
+   */
+  const claudePermit = (command, cursor, agentType) => {
+    const wide = columns(), dashed = '╌'.repeat(wide)
+    const one = !command.includes('\n') && command.length + 1 <= wide - 1
+    const box = one ? [` ${command}`] : command.split('\n').flatMap((line) => boxRows(line, wide - 4)).map((row) => ` │ ${row}`)
+    return ['─'.repeat(wide), ` Bash command${agentType ? ` · from the ${agentType} agent` : ''}`, ' Run shell command', dashed, ...box, dashed, ' Do you want to proceed?',
+      ...['Yes', 'Yes, and switch to auto mode · auto mode handles these prompts for you', 'No']
+        .map((label, i) => `${cursor === i ? ' ❯ ' : '   '}${i + 1}. ${label}`),
+      '', ` tab to amend · ${agentType ? 'ctrl+x ctrl+k twice to stop background agents · ' : ''}esc to cancel`]
+  }
+  /**
+   * A command's approval as Codex 0.180.0 draws it, at the pane's width
+   * (src/engines/codex/__fixtures__/approval-command-ordinary-0.180.0-80x24.txt, approval-command-rows-, and 0.172.0's
+   * codex-0.172.0-approval-100x30.txt): its title, its environment, `$ ` and the command with its further rows two in,
+   * two blank rows, its three rows (one too wide wraps at a space, its wrap five in) and the footer. It names no reason:
+   * the model gives one, and this stand-in has none. Without its title the reader offers no yes from afar (#6063).
+   */
+  const codexPermit = (command, cursor) => {
+    const wide = columns()
+    const [first, ...more] = command.split('\n')
+    const rows = ['Yes, proceed (y)', `Yes, and don't ask again for commands that start with \`${command.split('\n')[0]}\` (p)`,
+      'No, and tell Codex what to do differently (esc)'].flatMap((label, i) => {
+      const [head, ...wrap] = boxRows(`${i + 1}. ${label}`, wide - 2).map((row) => row.replace(/^ /, ''))
+      return [`${cursor === i ? '›' : ' '} ${head}`, ...wrap.map((row) => `     ${row}`)]
+    })
+    return ['  Would you like to run the following command?', '', '  Environment: local', '',
+      `  $ ${first}`, ...more.map((line) => `  ${line}`), '', '', ...rows, '', '  Press enter to confirm or esc to cancel']
+  }
   const drawDialog = () => {
     const rule = '─'.repeat(60)
     const mark = (i, on) => (dialog.cursor === i ? on : ' ')
@@ -1583,12 +1767,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
     // A permission prompt, as the CLIs draw one (__fixtures__/permission-claude.txt, permission-codex.txt).
     const command = dialog.command
     const lines = dialog.kind === 'permit' ? (engine === 'claude'
-      ? [rule, ' Bash command', `   ${command}`, '   Run the command', ' This command requires approval', ' Do you want to proceed?',
-          ...['Yes', `Yes, and don’t ask again for: ${command} *`, 'No'].map((label, i) => `${dialog.cursor === i ? ' ❯ ' : '   '}${i + 1}. ${label}`),
-          ' Esc to cancel · Tab to amend · ctrl+e to explain']
-      : [`  $ ${command}`, '',
-          `${mark(0, '›')} 1. Yes, proceed (y)`, `${mark(1, '›')} 2. Yes, and don't ask again for commands that start with \`${command}\` (p)`,
-          `${mark(2, '›')} 3. No, and tell Codex what to do differently (esc)`, '', '  Press enter to confirm or esc to cancel'])
+      ? claudePermit(command, dialog.cursor, dialog.by?.agent_type)
+      : codexPermit(command, dialog.cursor))
       // `!elicit` (Claude Code): an MCP server's request for input. Not recorded from a real Claude Code: drawn in the
       // shape of its other dialogs, with rows the question watcher has no name for.
       : dialog.kind === 'account' ? accountScreen(ACCOUNT_EMAIL, ACCOUNT_EMAIL)
@@ -1863,9 +2043,13 @@ export async function run(engine, config = {}, { native = false } = {}) {
   }
   const closePicker = () => { erasePicker(); picker = null; drawComposer() }
   /** Applies a model and effort to the thread, as Codex does once a choice is accepted: the settings
-   *  update its app server answers with `thread_settings_applied` (protocol.rs `ThreadSettingsAppliedEvent`). */
-  const applyChoice = (model, effort) => {
+   *  update its app server answers with `thread_settings_applied` (protocol.rs `ThreadSettingsAppliedEvent`). A thread
+   *  with no turn yet has no rollout to write it in: its first turn runs the choice, and nothing says it before (0.180.0 on
+   *  the stubs, #6038). [saved]: the choice is Codex's default, saved to config.toml for new sessions too. */
+  const applyChoice = (model, effort, saved = false) => {
     current = { model, effort }
+    if (saved) saveCodexDefault(model, effort)
+    if (!existsSync(transcript) || !readFileSync(transcript, 'utf8').includes('"type":"turn_context"')) { closePicker(); return }
     codex('event_msg', {
       type: 'thread_settings_applied',
       thread_id: sessionId,
@@ -1875,6 +2059,20 @@ export async function run(engine, config = {}, { native = false } = {}) {
       },
     })
     closePicker()
+  }
+  /** The reasoning screen's Enter, `enter default`, as 0.180.0 saves it on the stubs (#6038): `model` and
+   *  `model_reasoning_effort` in config.toml, each in its own line's place (else above the first table), the rest kept. */
+  const saveCodexDefault = (model, effort) => {
+    const file = join(codexHome, 'config.toml'), text = existsSync(file) ? readFileSync(file, 'utf8') : ''
+    const tableAt = text.search(/^\[/m), rest = tableAt < 0 ? '' : text.slice(tableAt)
+    let top = tableAt < 0 ? text : text.slice(0, tableAt), missing = ''
+    for (const [key, value] of [['model', model], ['model_reasoning_effort', effort]]) {
+      const line = `${key} = ${JSON.stringify(value)}`, own = new RegExp(`^${key}\\s*=.*$`, 'm')
+      if (own.test(top)) top = top.replace(own, line)
+      else missing += `${line}\n`
+    }
+    writeFileSync(`${file}.${process.pid}`, `${missing}${top}${rest}`)
+    renameSync(`${file}.${process.pid}`, file)
   }
   const view = (id, header, items, selected = items.findIndex((item) => item.current)) =>
     ({ id, header, items, selected: Math.max(0, selected), top: 0 })
@@ -1892,7 +2090,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
     const describe = (effort) => preset.efforts.find((option) => option.effort === effort)?.description ?? ''
     const items = ordinary.map((effort) => ({
       name: `${effortLabel(effort)}${effort === defaultChoice ? ' (default)' : ''}`, description: describe(effort),
-      current: onModel && effort === highlight, accept: () => applyChoice(preset.model, effort),
+      // Enter is the default where `s` is offered beside it (the footer's `enter default · s session`).
+      current: onModel && effort === highlight, accept: () => applyChoice(preset.model, effort, preset.model !== LUNA_RESERVE_MODEL),
       secondary: preset.model === LUNA_RESERVE_MODEL ? null : () => applyChoice(preset.model, effort),
     }))
     if (advanced.length) {
@@ -2067,6 +2266,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
    */
   const subagentInput = (agentId, { type = 'general-purpose', stop = false } = {}) =>
     ({ agent_id: agentId, agent_type: type, ...(stop ? { stop_hook_active: false } : {}) })
+  /** A running subagent as `inBackground` lists it. */
+  const subagentTask = (id, description) => ({ id, type: 'subagent', status: 'running', description, agent_type: 'general-purpose' })
 
   // A permission asked for in a turn, answered: the command run (and written as the engine writes it)
   // or not. Returns what the turn says of it. `turnOf` is the turn that asked.
@@ -2100,11 +2301,12 @@ export async function run(engine, config = {}, { native = false } = {}) {
   const permitInput = (command) => engine === 'claude'
     ? { tool_name: 'Bash', tool_input: { command }, permission_suggestions: [] }
     : { turn_id: open, tool_name: 'exec_command', tool_input: { cmd: command } }
-  const permitDialog = (command, resolve, noticeMs) => {
-    noticeDialog({ kind: 'permit', command, resolve }, { message: 'Claude needs your permission to use Bash', notification_type: 'permission_prompt' }, noticeMs)
+  /** [by]: the subagent that asks (`subagentInput`), in its lead's pane; the lead itself when absent. */
+  const permitDialog = (command, resolve, noticeMs, by) => {
+    noticeDialog({ kind: 'permit', command, by, resolve }, { message: 'Claude needs your permission to use Bash', notification_type: 'permission_prompt' }, noticeMs)
     // Claude Code runs its PermissionRequest hooks beside the dialog it has just drawn, not before it, in the lead's
-    // own session (2.1.209 and 2.1.326, facts-claude §2).
-    if (engine === 'claude') void runHooks('PermissionRequest', permitInput(command))
+    // own session (2.1.209 and 2.1.326, facts-claude §2), a subagent's with its id and type.
+    if (engine === 'claude') void runHooks('PermissionRequest', { ...by, ...permitInput(command) })
   }
   /**
    * Asks permission to run [command]: Codex first runs its PermissionRequest hooks and waits for them (facts-codex §2),
@@ -2119,16 +2321,28 @@ export async function run(engine, config = {}, { native = false } = {}) {
    * A question asked through the engine's question tool, its dialog drawn from [state]: the tool's PreToolUse hooks
    * first, waited for, as both CLIs wait for them before the tool runs; Claude Code then also runs its
    * PermissionRequest hooks beside the dialog, a second wait on the same one (facts-claude §5). Resolves with the answer.
+   *
+   * Claude Code's call is in its transcript before the dialog is drawn (0.3 s before on 2.1.337 and 2.1.358, up to 0.1 s
+   * after on 2.1.209, #6153), its result once it is answered, or rejected at Esc.
    */
   const askQuestion = async (questions, state) => {
     const tool = { tool_name: engine === 'claude' ? 'AskUserQuestion' : 'request_user_input', tool_input: { questions } }
-    await runHooks('PreToolUse', { ...(engine === 'codex' ? { turn_id: open } : {}), ...tool, tool_use_id: engine === 'claude' ? `toolu_${turn}` : `call_${turn}_q` })
-    return new Promise((resolve) => {
+    const id = engine === 'claude' ? `toolu_${turn}` : `call_${turn}_q`
+    if (engine === 'claude') claude({ type: 'assistant', message: { id: `msg_${turn}_q`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: tool.tool_name, input: tool.tool_input }], stop_reason: 'tool_use' } })
+    await runHooks('PreToolUse', { ...(engine === 'codex' ? { turn_id: open } : {}), ...tool, tool_use_id: id })
+    const choice = await new Promise((resolve) => {
       eraseComposer()
       dialog = { cursor: 0, drawn: 0, ...state, resolve }
       drawDialog()
       if (engine === 'claude') void runHooks('PermissionRequest', { ...tool, permission_suggestions: [] })
     })
+    if (engine === 'claude') {
+      const [{ question }] = questions
+      const result = choice === null ? { content: 'The tool use was rejected.', is_error: true } : { content: `User has answered your questions: "${question}"="${choice}"` }
+      claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, ...result }] } })
+      if (choice !== null) say(`⏺ User answered Claude's questions:\r\n  ⎿  · ${question} → ${choice}\r\n`)
+    }
+    return choice
   }
   // `!permitnext`: the request waiting for the next paste.
   let armed = null
@@ -2142,7 +2356,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
   /** A Codex turn's first records: its start, what it runs and the person's prompt. */
   const codexAsked = (prompt) => {
     codex('event_msg', { type: 'task_started', turn_id: open })
-    codex('turn_context', { turn_id: open, model: current.model, reasoning_effort: current.effort, collaboration_mode: { mode: 'default' } })
+    codex('turn_context', { turn_id: open, model: current.model, [CODEX_EFFORT_KEY]: current.effort, collaboration_mode: { mode: 'default' } })
     codex('event_msg', { type: 'item_completed', turn_id: open, item: { type: 'UserMessage', id: open, content: [{ type: 'text', text: prompt, text_elements: [] }] } })
   }
   /**
@@ -2189,7 +2403,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
     if (limit && !limit.waits) await askLimit()
   }
 
-  const handle = async (raw) => {
+  /** One request: [raw] is what was sent, and [texts] its messages when a stop sent several together. */
+  const handle = async (raw, texts = [raw]) => {
     // A stopped Codex turn is written aborted before the next prompt is taken.
     await aborting
     const prompt = raw.trim()
@@ -2197,17 +2412,18 @@ export async function run(engine, config = {}, { native = false } = {}) {
     if (!prompt) return
     history.push(prompt)
     // The prompt the CLI took, in the conversation, where both CLIs show what was sent.
-    say(`> ${prompt.replace(/\n/g, '\r\n  ')}\r\n`)
+    for (const text of texts) say(`${config.realStop && engine === 'claude' ? '❯' : '>'} ${text.trim().replace(/\n/g, '\r\n  ')}\r\n`)
     if (prompt === '!exit') await quit()
     if (engine === 'claude' && /^\/(?:model|effort) \S+$/.test(prompt)) {
       await modelGate(prompt)
       const [, command, value] = /^\/(model|effort) (\S+)$/.exec(prompt)
-      if (command === 'model') claudeModel = value
-      else claudeEffort = value
-      // The same control confirmations used in runtimeProfileController.spec.ts and engineReaders.e2e.ts.
-      // This fake tests the process boundary; it is not real-model acceptance evidence.
-      const output = command === 'model' ? `Set model to ${value}` : `Set effort level to ${value}`
-      claude({ type: 'system', content: output })
+      const output = command === 'model' ? setModel(value) : setEffort(value)
+      // Written as 2.1.357 writes a local command (#6038): a caveat, the command and its output, linked by `parentUuid` and
+      // sharing one `promptId`. This fake tests the process boundary; it is not real-model acceptance evidence.
+      const promptId = randomUUID()
+      claude({ type: 'user', isMeta: true, promptId, message: { role: 'user', content: COMMAND_CAVEAT } })
+      claude({ type: 'user', promptId, message: { role: 'user', content: `<command-name>/${command}</command-name>\n            <command-message>${command}</command-message>\n            <command-args>${value}</command-args>` } })
+      claude({ type: 'user', promptId, message: { role: 'user', content: `<local-command-stdout>${output}</local-command-stdout>` } })
       say(`${output}\r\n`)
       return
     }
@@ -2251,7 +2467,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
       sessionId = other ?? randomUUID()
       transcript = conversationFile(sessionId)
       mkdirSync(dirname(transcript), { recursive: true })
-      if (!other) {
+      if (holdsRollout) holdRollout()
+      else if (!other) {
         if (lateTranscript) holdTranscript()
         else writeFileSync(transcript, '')
       }
@@ -2281,11 +2498,13 @@ export async function run(engine, config = {}, { native = false } = {}) {
     if (open) await finish('(interrupted by a new prompt)')
     const late = lateStop
     lateStop = null
-    const promptHeld = late ? hookHeld() : null
+    const lateLimit = engine === 'codex' && /^!latelimit\b/.test(prompt.replace(START_HEADER, '')) ? { file: join(config.root, 'late-limit.release') } : null
+    const promptHeld = late ? hookHeld() : lateLimit
     if (lazyStart) {
       const source = lazyStart
       lazyStart = null
-      await runHooks('SessionStart', { source })
+      const started = runHooks('SessionStart', { source }, lateLimit)
+      if (!lateLimit) await started
     }
     // Both CLIs run their UserPromptSubmit hooks on every prompt, before the prompt is taken: notify.mjs
     // sends it through the same door as SessionStart, the catch hook that re-registers a session whose
@@ -2294,7 +2513,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     const promptHooks = runHooks('UserPromptSubmit', engine === 'claude'
       ? { prompt_id: randomUUID(), permission_mode: permissionMode, prompt }
       : { turn_id: `turn-${turn + 1}`, prompt }, promptHeld)
-    if (!late) await promptHooks
+    if (!late && !lateLimit) await promptHooks
     // `!fail nudge` (Codex): the rate-limit nudge drawn before the turn is written, which waits for the test's
     // `nudge.release`: the daemon reads the dialog before it sees that turn's start, as it can under load (#5682).
     let nudged
@@ -2311,8 +2530,12 @@ export async function run(engine, config = {}, { native = false } = {}) {
     }
     turn++
     open = `turn-${turn}`
+    turnEffort = null
+    // Codex draws its working line as the turn starts: on screen by the time the test knows of the turn.
+    if (engine === 'codex') draw()
+    if (config.realStop) appendFileSync(join(config.root, 'read-prompts'), `${JSON.stringify(texts)}\n`)
     sayStatus('busy')
-    const limit = /^!limit(?:\s+(\S+))?(?:\s+(\S+))?$/.exec(prompt.replace(START_HEADER, ''))
+    const limit = /^!(?:late)?limit(?:\s+(\S+))?(?:\s+(\S+))?$/.exec(prompt.replace(START_HEADER, ''))
     if (limit || broughtHere && refusesTurns) {
       await refusedTurn(prompt, limit && (engine === 'claude' ? { ...claudeLimit(limit[1], claudeModel), menu: menuForm(limit[2]) }
         : codexLimit(limit[1], current.model)))
@@ -2320,7 +2543,22 @@ export async function run(engine, config = {}, { native = false } = {}) {
     }
     if (engine === 'claude') {
       if (/^!lagwrite(?:\s|$)/.test(prompt.replace(START_HEADER, ''))) lagging = []
-      claude({ type: 'user', message: { role: 'user', content: prompt } })
+      // `/<name>` of a skill in the home: its command and its text, and its turn runs at the effort its frontmatter names.
+      const skillName = /^\/([\w-]+)$/.exec(prompt.replace(START_HEADER, ''))?.[1]
+      const skill = skillName ? skillOf(ownHome, skillName) : null
+      if (skill) {
+        const promptId = randomUUID()
+        claude({ type: 'user', promptId, message: { role: 'user', content: `<command-message>${skillName}</command-message>\n<command-name>/${skillName}</command-name>` } })
+        claude({ type: 'user', isMeta: true, promptId, message: { role: 'user', content: [{ type: 'text', text: `Base directory for this skill: ${skill.dir}\n\n${skill.body}` }] } })
+        if (skill.effort) turnEffort = skill.effort
+      } else claude({ type: 'user', message: { role: 'user', content: texts.length > 1 ? texts.map((text) => ({ type: 'text', text })) : prompt } })
+      // An `ultrathink` prompt runs its own turn at `xhigh`, and leaves the session's level as it was.
+      if (/\bultrathink\b/i.test(prompt)) {
+        claude({ type: 'attachment', attachment: { type: 'ultrathink_effort' } })
+        turnEffort = 'xhigh'
+      }
+      if (ultraNext) claude({ type: 'attachment', attachment: ultraNext === 'enter' ? { type: 'ultra_effort_enter', reminderType: 'full' } : { type: 'ultra_effort_exit' } })
+      ultraNext = null
       claude({ type: 'assistant', message: { id: `msg_${turn}_t`, role: 'assistant', model: claudeModel, content: [{ type: 'thinking', thinking: `considering: ${prompt}` }], stop_reason: null } })
       if (late) {
         await released(join(config.root, 'late-stop.release'))
@@ -2382,6 +2620,22 @@ export async function run(engine, config = {}, { native = false } = {}) {
       await finish(`started in the background: ${command}`)
       return
     }
+    if (engine === 'codex' && directive?.[1] === 'background') {
+      // A command that outlasts the time Codex waits for one is answered with its session, and the turn goes on without it.
+      // Its end starts no turn: only the count on the screen says it (0.180.0).
+      const id = `call_${turn}`
+      codex('response_item', { type: 'function_call', call_id: id, name: 'exec_command', arguments: JSON.stringify({ cmd: directive[2] }) })
+      codex('response_item', { type: 'function_call_output', call_id: id, output: `Process running with session ID ${turn}` })
+      const command = spawn('/bin/sh', ['-c', directive[2]], { stdio: 'ignore' })
+      leftRunning.add(command)
+      command.once('exit', () => {
+        leftRunning.delete(command)
+        // What is drawn in the composer's place stays: the composer comes back with the count as it is then.
+        if (!dialog && !picker && !bottom?.pager) draw()
+      })
+      await finish(`left running: ${directive[2]}`)
+      return
+    }
     // Codex says what it is about to do in a message of its own, its commentary, ahead of the answer, and its transcript reader leaves
     // such a message out of what the turn said.
     if (engine === 'codex' && directive?.[1] === 'commentary') {
@@ -2395,12 +2649,14 @@ export async function run(engine, config = {}, { native = false } = {}) {
       const name = directive[2] || 'scout'
       const id = `toolu_${turn}_bg`
       claude({ type: 'assistant', message: { id: `msg_${turn}_bg`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'Agent', input: { description: `Count for ${name}`, prompt: `Count the files for ${name}.`, run_in_background: true } }], stop_reason: 'tool_use' } })
+      inBackground.set('a0f1e2d3c4b5a6978', subagentTask('a0f1e2d3c4b5a6978', `Count for ${name}`))
       await runHooks('SubagentStart', subagentInput('a0f1e2d3c4b5a6978'))
       claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'Async agent launched successfully.\nagentId: a0f1e2d3c4b5a6978' }] }, toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'a0f1e2d3c4b5a6978' } })
       const edit = `toolu_${turn}_ed`
       claude({ type: 'assistant', message: { id: `msg_${turn}_ed`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id: edit, name: 'Bash', input: { command: 'true' } }], stop_reason: 'tool_use' } })
       claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: edit, content: 'ran true' }] } })
       await runHooks('SubagentStop', subagentInput('a0f1e2d3c4b5a6978', { stop: true }))
+      inBackground.delete('a0f1e2d3c4b5a6978')
       const notification = `<task-notification>\n<task-id>a0f1e2d3c4b5a6978</task-id>\n<tool-use-id>${id}</tool-use-id>\n<output-file>${join(cwd, '.tasks', 'a0f1e2d3c4b5a6978.output')}</output-file>\n<status>completed</status>\n<summary>Agent "Count for ${name}" finished</summary>\n<result>${name} found 3 files</result>\n</task-notification>`
       claude({ type: 'attachment', attachment: { type: 'queued_command', prompt: notification, commandMode: 'task-notification', origin: { kind: 'task-notification', producer: 'session-task' } } })
     }
@@ -2422,7 +2678,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
       codex('event_msg', { type: 'item_completed', turn_id: open, item: { type: 'SubAgentActivity', id, kind: 'started', agent_thread_id: thread, agent_path: path } })
       codex('response_item', { type: 'function_call_output', call_id: id, output: JSON.stringify({ task_name: path }) })
       child('event_msg', { type: 'task_started', turn_id: `${thread}-1` })
-      if (keepsAccounts) child('turn_context', { turn_id: `${thread}-1`, model, reasoning_effort: effort, collaboration_mode: { mode: 'default' } })
+      if (keepsAccounts) child('turn_context', { turn_id: `${thread}-1`, model, [CODEX_EFFORT_KEY]: effort, collaboration_mode: { mode: 'default' } })
       child('response_item', { type: 'function_call', call_id: `${thread}-ls`, name: 'exec_command', arguments: JSON.stringify({ cmd: 'ls' }) })
       child('response_item', { type: 'function_call_output', call_id: `${thread}-ls`, output: 'one\ntwo\nthree' })
       child('event_msg', { type: 'task_complete', turn_id: `${thread}-1`, last_agent_message: `${name} found 3 files` })
@@ -2488,13 +2744,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
         await finish('(question cancelled)')
         return
       }
-      // The tool call is written once it is answered, as the real CLIs flush it.
-      if (engine === 'claude') {
-        const id = `toolu_${turn}`
-        claude({ type: 'assistant', message: { id: `msg_${turn}_q`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: { questions } }], stop_reason: 'tool_use' } })
-        claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `User has answered your questions: "${QUESTION}"="${choice}"` }] } })
-        say(`⏺ User answered Claude's questions:\r\n  ⎿  · ${QUESTION} → ${choice}\r\n`)
-      } else {
+      if (engine === 'codex') {
+        // Written once it is answered, with its output.
         const id = `call_${turn}_q`
         codex('response_item', { type: 'function_call', call_id: id, name: 'request_user_input', arguments: JSON.stringify({ questions }) })
         codex('response_item', { type: 'function_call_output', call_id: id, output: JSON.stringify({ answers: { [QUESTION]: choice } }) })
@@ -2515,10 +2766,6 @@ export async function run(engine, config = {}, { native = false } = {}) {
         await finish('(question cancelled)')
         return
       }
-      const id = `toolu_${turn}`
-      claude({ type: 'assistant', message: { id: `msg_${turn}_q`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: { questions } }], stop_reason: 'tool_use' } })
-      claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `User has answered your questions: "${REGION}"="${choice}"` }] } })
-      say(`⏺ User answered Claude's questions:\r\n  ⎿  · ${REGION} → ${choice}\r\n`)
       await finish(`you chose ${choice}`)
       return
     }
@@ -2531,10 +2778,6 @@ export async function run(engine, config = {}, { native = false } = {}) {
         await finish('(question cancelled)')
         return
       }
-      const id = `toolu_${turn}`
-      claude({ type: 'assistant', message: { id: `msg_${turn}_q`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: { questions } }], stop_reason: 'tool_use' } })
-      claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `User has answered your questions: "${MANY}"="${choice}"` }] } })
-      say(`⏺ User answered Claude's questions:\r\n  ⎿  · ${MANY} → ${choice}\r\n`)
       await finish(`you chose ${choice || 'nothing'}`)
       return
     }
@@ -2757,45 +3000,107 @@ export async function run(engine, config = {}, { native = false } = {}) {
       return
     }
     if (engine === 'claude' && directive?.[1] === 'spawn') {
-      // A background subagent that outlives its lead's turn (the Agent tool's `run_in_background`): its start, then the
-      // lead's answer and Stop while it runs. It ends once the test writes `<name>.release`: its SubagentStop, its
-      // `<task-notification>` handed to the idle lead as a user record (which opens no turn), and the lead's wrap-up
-      // and its Stop. The lead is idle meanwhile, as in Claude Code. A word after the name adds what else Claude Code
-      // sends while it runs (facts-claude §5): `helper`, one of its own forked agents ending, a SubagentStop with an
-      // empty agent_type and no start; `resume`, another subagent resumed and ending, a start with its own stop.
-      const { name, extra, model: askedModel } = spawnOf(directive[2])
+      // Background subagents that outlive their lead's turn (the Agent tool's `run_in_background`): each one's start, then
+      // the lead's answer and Stop while they run. Each ends once the test writes its `<name>.release`: its SubagentStop,
+      // its `<task-notification>` handed to the idle lead as a user record (which opens no turn), and the lead's wrap-up and its Stop. The lead is idle meanwhile, as in Claude Code.
+      // A word after the names adds what else Claude Code sends while they run (facts-claude §5): `helper`, one of its
+      // own forked agents ending, a SubagentStop with an empty agent_type and no start; `resume`, another subagent
+      // resumed and ending, a start with its own stop. `workflow` starts a workflow whose one agent this is: the list
+      // names the workflow alone, and it outlives its agent's stop. `handback` hands each
+      // report to the lead as 2.1.357 does: a prompt of its own (its UserPromptSubmit, and a record that opens a turn),
+      // answered, with the notice written after that turn's Stop. `killed` has the lead stop it with TaskStop, in the
+      // turn that started it, once the release is written: no SubagentStop comes, and its notice (`killed`) is handed
+      // over after that turn's Stop, once the test writes `<name>.notice`. `asks <command>` has it ask to run that command
+      // each time the test writes `<name>.ask`: the dialog stands in the lead's pane, while the call and its result are in
+      // the subagent's own transcript alone, so the lead's reads the same however often it asked (#6153).
+      // That one works until its release, or the engine's end, however long.
+      const { name: names, extra, command, model: askedModel, effort: askedEffort } = spawnOf(directive[2])
       const agentOf = () => randomUUID().replaceAll('-', '').slice(0, 17)
-      const agentId = agentOf()
       const lead = turn
-      const id = `toolu_${lead}_sp`
-      const description = `Count for ${name}`
-      if (keepsAccounts) {
-        const asks = { isSidechain: true, agentId, sessionId, cwd, version, timestamp: now() }
-        const definition = definitionOf(ownHome, name)
-        keepSubagent(transcript, agentId, [
-          { ...asks, type: 'user', uuid: randomUUID(), message: { role: 'user', content: `Count the files for ${name}.` } },
-          { ...asks, type: 'assistant', uuid: randomUUID(), message: { role: 'assistant', model: askedModel ?? definition?.model ?? claudeModel, content: [{ type: 'text', text: 'Counting.' }], stop_reason: 'end_turn' } },
-        ], { agentType: definition ? name : 'general-purpose', description, ...(askedModel ? { model: askedModel } : {}) })
+      const type = extra === 'workflow' ? 'workflow-subagent' : 'general-purpose'
+      const spawned = names.split(',').map((name, at) => {
+        const agentId = agentOf()
+        return { name, agentId, taskId: extra === 'workflow' ? agentOf() : agentId, key: `${lead}_sp${at || ''}`, description: `Count for ${name}` }
+      })
+      for (const { name, agentId, taskId, key, description } of spawned) {
+        const id = `toolu_${key}`
+        if (keepsAccounts) {
+          const asks = { isSidechain: true, agentId, sessionId, cwd, version, timestamp: now() }
+          const definition = definitionOf(ownHome, name)
+          keepSubagent(transcript, agentId, [
+            { ...asks, type: 'user', uuid: randomUUID(), message: { role: 'user', content: `Count the files for ${name}.` } },
+            { ...asks, type: 'assistant', uuid: randomUUID(), effort: askedEffort ?? definition?.effort ?? claudeEffort, message: { role: 'assistant', model: askedModel ?? definition?.model ?? claudeModel, content: [{ type: 'text', text: 'Counting.' }], stop_reason: 'end_turn' } },
+          ], { agentType: definition ? name : 'general-purpose', description, ...(askedModel ? { model: askedModel } : {}) })
+        }
+        const call = extra === 'workflow' ? { name: 'Workflow', input: { name } }
+          : { name: 'Agent', input: { description, prompt: `Count the files for ${name}.`, run_in_background: true } }
+        claude({ type: 'assistant', message: { id: `msg_${key}`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, ...call }], stop_reason: 'tool_use' } })
+        inBackground.set(taskId, extra === 'workflow' ? { id: taskId, type: 'workflow', status: 'running', description, name } : subagentTask(taskId, description))
+        await runHooks('SubagentStart', subagentInput(agentId, { type }))
+        if (extra === 'workflow') claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `Workflow launched in background. Task ID: ${taskId}` }] } })
+        else claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `Async agent launched successfully.\nagentId: ${agentId}` }] }, toolUseResult: { isAsync: true, status: 'async_launched', agentId } })
       }
-      claude({ type: 'assistant', message: { id: `msg_${lead}_sp`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'Agent', input: { description, prompt: `Count the files for ${name}.`, run_in_background: true } }], stop_reason: 'tool_use' } })
-      await runHooks('SubagentStart', subagentInput(agentId))
-      claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `Async agent launched successfully.\nagentId: ${agentId}` }] }, toolUseResult: { isAsync: true, status: 'async_launched', agentId } })
-      await finish(`started ${name} in the background`)
-      void (async () => {
+      const handOver = async ({ name, taskId, key, description }, wrapUp) => {
+        const killed = extra === 'killed'
+        const notice = `<task-notification>\n<task-id>${taskId}</task-id>\n<tool-use-id>toolu_${key}</tool-use-id>\n<status>${killed ? 'killed' : 'completed'}</status>\n<summary>Agent "${description}" ${killed ? 'was stopped by Claude' : 'finished'}</summary>${killed ? '' : `\n<result>${name} found 3 files</result>`}\n</task-notification>`
+        const report = extra === 'handback' ? `Another Claude session sent a message:\n<agent-message from="${taskId}">\n[Subagent hand-back] The report follows:\n  ${name} found 3 files\n</agent-message>` : notice
+        if (extra === 'handback' || killed) await runHooks('UserPromptSubmit', { prompt_id: randomUUID(), permission_mode: permissionMode, prompt: report })
+        claude({ type: 'user', ...(extra === 'handback' ? { isMeta: true, promptSource: 'system', origin: { kind: 'peer', from: taskId, handback: true } } : {}), message: { role: 'user', content: report } })
+        claude({ type: 'assistant', message: { id: `msg_${key}_end`, role: 'assistant', model: claudeModel, content: [{ type: 'text', text: wrapUp }], stop_reason: 'end_turn' } })
+        say(`\r\n${wrapUp}\r\n\r\n`)
+        await runHooks('Stop', { stop_hook_active: false })
+        if (extra === 'handback') claude({ type: 'user', promptSource: 'system', origin: { kind: 'task-notification' }, message: { role: 'user', content: notice } })
+      }
+      if (extra === 'killed') {
+        for (const { name, taskId, key } of spawned) {
+          await released(join(config.root, `${name}.release`))
+          const id = `toolu_${key}_kill`
+          claude({ type: 'assistant', message: { id: `msg_${key}_kill`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'TaskStop', input: { task_id: taskId } }], stop_reason: 'tool_use' } })
+          inBackground.delete(taskId)
+          claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `Successfully stopped task: ${taskId}` }] } })
+        }
+        await finish(`stopped ${names}`)
+        void (async () => {
+          for (const task of spawned) {
+            await released(join(config.root, `${task.name}.notice`))
+            await handOver(task, `${task.name} was stopped`)
+          }
+        })()
+        return
+      }
+      await finish(`started ${names} in the background`)
+      for (const task of spawned) void (async () => {
+        const { name, agentId, taskId, key, description } = task
         if (extra === 'helper') await runHooks('SubagentStop', subagentInput(agentOf(), { type: '', stop: true }))
         if (extra === 'resume') {
           const resumed = agentOf()
+          inBackground.set(resumed, subagentTask(resumed, description))
           await runHooks('SubagentStart', subagentInput(resumed))
           await runHooks('SubagentStop', subagentInput(resumed, { stop: true }))
+          inBackground.delete(resumed)
+        }
+        if (extra === 'asks') {
+          const records = []
+          const record = (message) => {
+            records.push({ isSidechain: true, agentId, sessionId, cwd, version, timestamp: now(), type: message.role, uuid: randomUUID(), message })
+            keepSubagent(transcript, agentId, records, { agentType: type, description })
+          }
+          record({ role: 'user', content: `Count the files for ${name}.` })
+          const ask = join(config.root, `${name}.ask`), release = join(config.root, `${name}.release`)
+          while (!existsSync(release)) {
+            await released(ask, release)
+            if (!existsSync(ask)) continue
+            rmSync(ask)
+            const id = `toolu_${key}_${records.length}`
+            record({ role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }], stop_reason: 'tool_use' })
+            const row = await new Promise((resolve) => permitDialog(command, resolve, undefined, subagentInput(agentId, { type })))
+            record({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `${row === 0 || row === 1 ? 'ran' : 'did not run'} ${command}` }] })
+          }
         }
         await released(join(config.root, `${name}.release`))
-        await runHooks('SubagentStop', subagentInput(agentId, { stop: true }))
-        const notification = `<task-notification>\n<task-id>${agentId}</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n<summary>Agent "Count for ${name}" finished</summary>\n<result>${name} found 3 files</result>\n</task-notification>`
-        claude({ type: 'user', message: { role: 'user', content: notification } })
-        const wrapUp = `${name} found 3 files`
-        claude({ type: 'assistant', message: { id: `msg_${lead}_sp2`, role: 'assistant', model: claudeModel, content: [{ type: 'text', text: wrapUp }], stop_reason: 'end_turn' } })
-        say(`\r\n${wrapUp}\r\n\r\n`)
-        await runHooks('Stop', { stop_hook_active: false })
+        await runHooks('SubagentStop', subagentInput(agentId, { type, stop: true }))
+        inBackground.delete(taskId)
+        await handOver(task, `${name} found 3 files`)
       })()
       return
     }
@@ -2893,6 +3198,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // Raw input: bracketed paste brackets the text, Enter (\r) submits, Ctrl-C interrupts, Ctrl+Z suspends.
   process.stdin.setEncoding('utf8')
   let queue = Promise.resolve()
+  const waiting = messagesWaiting()
   // Inside a bracketed paste a carriage return or newline is a newline in the prompt, as Ink and
   // ratatui read it; only one typed outside a paste submits. The paste's markers say which.
   let pasting = false
@@ -3039,6 +3345,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
       if (part === '\x1b[201~') {
         pasting = false
         buffer += placeholder(pasted)
+        const hide = config.root && join(config.root, 'composer.hide')
+        if (hide && existsSync(hide)) { rmSync(hide); hidden = true }
         draw()
         askOnPaste()
         // What follows the paste goes to the request, once it is up.
@@ -3053,6 +3361,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
         // Noted after the stop is in the transcript (Claude Code's interrupt line; Codex's `turn_aborted` when it runs no
         // Interrupt hook, which otherwise comes once they end): a test that kills the engine after the note kills a
         // stopped turn.
+        if (config.realStop) waiting.sendAll(engine)
+        hidden = false
         interrupt()
         noteInterrupt('Escape')
         continue
@@ -3085,14 +3395,21 @@ export async function run(engine, config = {}, { native = false } = {}) {
         continue
       }
       if (part === '\x03') {
-        // Ctrl-C ends a running turn, and empties the composer either way; a second within 1 s at an empty composer with no
-        // turn open quits.
+        // Ctrl-C ends a running turn, and empties the composer either way, but as `unsentAtStop` says with `realStop`; a second
+        // within 1 s at an empty composer with no turn open quits.
         const at = Date.now()
         const twice = !open && !buffer && at - lastCtrlC <= 1_000
         lastCtrlC = at
-        buffer = ''
+        const { box, stops } = open && config.realStop ? unsentAtStop(engine, buffer) : { box: '', stops: true }
+        buffer = box
+        hidden = false
         noteInterrupt('C-c')
         if (twice) { void quit(); return }
+        if (!stops) { draw(); continue }
+        if (open && config.realStop) {
+          if (engine === 'codex') buffer = waiting.giveBack()
+          else waiting.sendAll(engine)
+        }
         if (open) interrupt()
         else draw()
       } else if (part === '\r' || part === '\n') {
@@ -3111,9 +3428,15 @@ export async function run(engine, config = {}, { native = false } = {}) {
           })
           return
         }
+        const sent = waiting.add(line)
+        // Codex lists it under its working line, on screen by the time the test knows of the Enter.
+        if (config.realStop) draw()
         // What the test counts: every Enter that sent the composer's text, an empty one included.
         if (config.submissionGate) appendFileSync(join(config.root, 'submitted-prompts'), `${JSON.stringify(line)}\n`)
-        queue = queue.then(() => handle(line))
+        queue = queue.then(() => {
+          const texts = waiting.take(sent)
+          return texts && handle(texts.join('\n'), texts)
+        })
       } else if (part) {
         buffer += part
         draw()
@@ -3129,15 +3452,34 @@ export async function run(engine, config = {}, { native = false } = {}) {
   setInterval(() => {}, 60_000)
 }
 
+/** Whether [version] (`a.b.c`) is [least] or later. */
+const versionAtLeast = (version, least) => {
+  const parts = version.split('.').map(Number)
+  const at = least.findIndex((part, i) => (parts[i] ?? 0) !== part)
+  return at < 0 || (parts[at] ?? 0) > least[at]
+}
+
+/** What Claude Code 2.1.357 writes before a local command's own records. */
+const COMMAND_CAVEAT = '<local-command-caveat>The command below was run directly in Claude Code, not sent to you as a request, and its output goes straight to the user. It\'s recorded here as context for later messages.</local-command-caveat>'
+/** What `/effort` says of each level after its colon: `xhigh` and `max` as 2.1.357 said them, the others made up. */
+const EFFORT_LINES = {
+  low: 'Quick answers with light reasoning',
+  medium: 'Balanced reasoning for everyday tasks',
+  high: 'Thorough reasoning for complex tasks',
+  xhigh: 'Deeper reasoning than high, just below maximum (on supported models)',
+  max: 'Maximum capability with deepest reasoning. May use excessive tokens resulting in long response times or overthinking. Use sparingly for the hardest tasks.',
+}
+
 /** The line `harness new` puts before an agent's task (agentClient/commands.ts `startHeader`). */
 const START_HEADER = /^\[from [^\]\n]*, the harness that started you\. It reads your answer itself\.\]\n\n/
 
-/** What `!spawn` is asked for: the subagent's name, what it is to run where that is said, and the word after the name. */
+/** What `!spawn` is asked for: the subagent's name, what it is to run where that is said, the word after the name, and the
+ *  command after `asks`. */
 function spawnOf(asked) {
   const words = asked.split(/\s+/).filter(Boolean)
   const said = (key) => words.find((word) => word.startsWith(`${key}=`))?.slice(key.length + 1)
-  const [name = 'scout', extra] = words.filter((word) => !word.includes('='))
-  return { name, extra, model: said('model'), effort: said('effort') }
+  const [name = 'scout', extra, ...command] = words.filter((word) => !word.includes('='))
+  return { name, extra, command: command.join(' '), model: said('model'), effort: said('effort') }
 }
 
 /** The options both CLIs read a value after, and Codex's `resume <id>` and `fork <id>`: the word after one is not a

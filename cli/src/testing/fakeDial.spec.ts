@@ -1,11 +1,19 @@
+import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, beforeAll, expect, it, TestRunner, vi } from 'vitest'
 import { CableDecoder, CableType, encodeCableFrame } from '../cable/cableFrame.js'
 import { echoesCodeMoves } from '../cable/cableSession.js'
 import { shouldOffer } from '../cable/fwPush.js'
+
+const screen = vi.hoisted(() => ({ isOurs: true }))
+vi.mock('../cable/usbConsoleUser.js', () => ({ isUsbConsoleUser: () => screen.isOurs }))
+vi.mock('node:child_process', async (original) => {
+  const real = await original<typeof import('node:child_process')>()
+  return { ...real, spawn: vi.fn(real.spawn) }
+})
 
 const { FakeDial } = await import('../../e2e/harness/fakeDial.js' as string) as {
   FakeDial: {
@@ -13,6 +21,10 @@ const { FakeDial } = await import('../../e2e/harness/fakeDial.js' as string) as 
     listen(endpoint: string, options?: { settings?: Record<string, unknown>; keepsSettings?: boolean }): Promise<{
       readonly messages: unknown[]
       greet(ms?: number, since?: number): Promise<unknown>
+      next(test: (message: { t: string }) => boolean, ms?: number): Promise<unknown>
+      send(message: object): void
+      keepGreeting(): void
+      hush(on: boolean): void
       close(): Promise<void>
     }>
   }
@@ -20,7 +32,45 @@ const { FakeDial } = await import('../../e2e/harness/fakeDial.js' as string) as 
 
 const roundFw = readFileSync(join(process.cwd(), '../devices/harness-device/firmware/version.txt'), 'utf8').trim()
 const dirs: string[] = []
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
+afterEach(() => {
+  vi.unstubAllEnvs()
+  screen.isOurs = true
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+// The daemon leaves a dial on USB to the user at the screen (usbConsoleUser.ts), so a test that plugged one in under
+// another user waited a minute for it and failed.
+const ANOTHERS = "this computer's screen belongs to another user, and the daemon leaves a dial to them"
+it("skips the test it is called from, saying why and starting nothing, when the screen is another user's", async () => {
+  vi.stubEnv('CI', undefined)
+  screen.isOurs = false
+  const skipped = new Error('skipped')
+  const skip = vi.spyOn(TestRunner.getCurrentTest()!.context, 'skip').mockImplementation(() => { throw skipped })
+  vi.mocked(spawn).mockClear()
+  await expect(FakeDial.open()).rejects.toBe(skipped)
+  expect(skip).toHaveBeenCalledExactlyOnceWith(ANOTHERS)
+  expect(spawn).not.toHaveBeenCalled()
+})
+
+it("fails in CI when the screen is another user's, so a run that tested no dial is never green", async () => {
+  vi.stubEnv('CI', 'true')
+  screen.isOurs = false
+  const skip = vi.spyOn(TestRunner.getCurrentTest()!.context, 'skip').mockImplementation(() => { throw new Error('skipped') })
+  vi.mocked(spawn).mockClear()
+  await expect(FakeDial.open()).rejects.toEqual(new Error(ANOTHERS))
+  expect(skip).not.toHaveBeenCalled()
+  expect(spawn).not.toHaveBeenCalled()
+})
+
+let outsideTest: unknown
+beforeAll(async () => {
+  screen.isOurs = false
+  outsideTest = await FakeDial.open().catch((error: unknown) => error)
+  screen.isOurs = true
+})
+it("throws the same reason in a beforeAll, which has no test to skip", () => {
+  expect(outsideTest).toEqual(new Error(ANOTHERS))
+})
 
 // The fake stands in for a round dial on today's firmware: one that greets as older firmware would turn the daemon's
 // echo guard on for every e2e run and the dial eval, a path no current dial takes.
@@ -136,4 +186,52 @@ it.skipIf(process.platform === 'win32')('answers nothing on a pseudo-terminal it
     process.off('uncaughtException', onError)
   }
   expect(failed).toEqual([])
+})
+
+// The e2e of a ring the dial never answers (a pulled cable) and of a greeting held while the daemon restarts needs a
+// dial that hears everything and says nothing for a while. Nothing it says while hushed may reach the daemon: its
+// silence is proved by the pong after it, the first frame the daemon gets, as the socket keeps the dial's order.
+it('a hushed dial answers no ping and greets not; spoken again, it does', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fakedial-'))
+  dirs.push(dir)
+  const endpoint = process.platform === 'win32' ? `\\\\.\\pipe\\fakedial-hush-${process.pid}` : join(dir, 'dial.sock')
+  const dial = await FakeDial.listen(endpoint)
+  const daemon = connect(endpoint)
+  const heard: Record<string, unknown>[] = []
+  let first: (message: Record<string, unknown>) => void = () => {}
+  const firstHeard = new Promise<Record<string, unknown>>((resolve) => { first = resolve })
+  const send = (message: object): void => {
+    daemon.write(encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify(message), 'utf8')))
+  }
+  try {
+    await new Promise<void>((resolve, reject) => { daemon.once('connect', resolve); daemon.once('error', reject) })
+    const decoder = new CableDecoder()
+    daemon.on('data', (chunk: Buffer) => decoder.feed(chunk, (frame) => {
+      if (frame.type !== CableType.Json) return
+      const message = JSON.parse(Buffer.from(frame.payload).toString('utf8')) as Record<string, unknown>
+      heard.push(message)
+      first(message)
+    }))
+
+    dial.hush(true)
+    dial.keepGreeting()
+    send({ t: 'ping' })
+    // The daemon welcomes on its own, so `greet` ends though its hello never left.
+    send({ t: 'welcome' })
+    await dial.greet(10_000)
+    dial.send({ t: 'focus', agentId: 'a' })
+
+    dial.hush(false)
+    send({ t: 'ping' })
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([firstHeard, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('the spoken dial did not answer the ping')), 10_000)
+    })]).finally(() => clearTimeout(timer))
+  } finally {
+    daemon.destroy()
+    await dial.close()
+  }
+
+  expect(dial.messages).toEqual([{ t: 'ping' }, { t: 'welcome' }, { t: 'ping' }])
+  expect(heard).toEqual([{ t: 'pong' }])
 })

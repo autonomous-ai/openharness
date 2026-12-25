@@ -9,12 +9,17 @@
 // the other one owns (`isSubagentSession`, `alreadyOnScreen`, `deviceIsWatching`
 // in cli/src/cli.ts).
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/core/config.dart';
+import 'package:harness/core/models.dart';
+import 'package:harness/notify/agent_alerts.dart';
 import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/notification_inbox.dart';
+import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 import 'support/cli_dialog_lines.dart';
+import 'support/machine_api.dart';
 import 'swarm_state_test.dart' show createApp;
 
 /// Records the frames this window puts on a machine's socket.
@@ -47,6 +52,51 @@ class _Conn extends WsConn {
     sent.add((type: type, payload: payload));
     return true;
   }
+}
+
+/// A computer that is there, with one agent to list.
+class _Computer extends _Conn {
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) async {}
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async => const {
+    'agents': [
+      {
+        'id': 'a1',
+        'name': 'Agent 1',
+        'engine': 'codex',
+        'terminal': {'available': true},
+      },
+    ],
+  };
+}
+
+/// The account's list of computers as the backend gives it, or as it was kept ([stale]).
+class _Listing extends MachineApi {
+  _Listing(this.listed, {bool stale = false}) {
+    lastMachinesStale = stale;
+  }
+
+  final List<Machine> listed;
+
+  @override
+  Future<List<Machine>> machines() async => listed;
+}
+
+class _NoDiscovery extends LocalCliDiscovery {
+  _NoDiscovery() : super(config: AppConfig.dev);
+
+  @override
+  Future<String?> computerId() async => null;
+
+  @override
+  Future<LocalCliEndpoint?> discover({String? expectedComputerId}) async =>
+      null;
 }
 
 void main() {
@@ -82,20 +132,21 @@ void main() {
         },
       });
 
-  Future<void> question(String agentId) => app.handleEventForTest('m', {
-    'type': 'commander_question',
-    'agentId': agentId,
-    'payload': <String, dynamic>{
-      'requestId': 'req-$agentId',
-      'questions': [
-        {
-          'key': 'k',
-          'q': 'Which one?',
-          'options': ['a', 'b'],
+  Future<void> question(String agentId, {String? id}) =>
+      app.handleEventForTest('m', {
+        'type': 'commander_question',
+        'agentId': agentId,
+        'payload': <String, dynamic>{
+          'requestId': id ?? 'req-$agentId',
+          'questions': [
+            {
+              'key': 'k',
+              'q': 'Which one?',
+              'options': ['a', 'b'],
+            },
+          ],
         },
-      ],
-    },
-  });
+      });
 
   Future<void> answered(String agentId) => app.handleEventForTest('m', {
     'type': 'commander_question_close',
@@ -305,6 +356,308 @@ void main() {
     });
   });
 
+  // A dropped line, or the daemon's own restart, says every open question again
+  // (#6147). In doubt a request is news: a second alert costs a glance, a missed
+  // one an agent that waits for hours.
+  group('a request alerts once', () {
+    late Set<String> alerted;
+
+    setUp(() {
+      app.dispose();
+      final computer = _Computer();
+      app = createApp(
+        connectionForTest: (_) => computer,
+        localCliDiscovery: _NoDiscovery(),
+      )..watchedAgents = () => const [];
+      alerted = {};
+      app.agentUnread.addListener(() {
+        for (final mark in app.agentUnread.newestFirst) {
+          alerted.add(
+            app.agentUnread.readTokenFor(mark.machineId, mark.agentId)!,
+          );
+        }
+      });
+    });
+
+    void lineDrops() {
+      app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+      expect(app.questionFor('m', 'a1'), isNull);
+    }
+
+    void lineBack() =>
+        app.connectionStatusForTest('m', ConnectionStatus.connected);
+
+    /// What the daemon says last as the app connects: its open questions, none
+    /// of them read yet just after a restart.
+    Future<void> openThere(List<String> ids) => app.handleEventForTest('m', {
+      'type': 'commander_questions_open',
+      'payload': <String, dynamic>{'requestIds': ids},
+    });
+
+    test('over a dropped line and back', () async {
+      await question('a1');
+      for (var i = 0; i < 3; i++) {
+        lineDrops();
+        lineBack();
+        await question('a1');
+        await openThere(['req-a1']);
+      }
+      expect(alerted, hasLength(1));
+      expect(app.agentUnread.kindFor('m', 'a1'), AlertKind.needsYou);
+      expect(notificationInbox(app), hasLength(1), reason: 'still open');
+    });
+
+    test('over a restart, whose list of open questions is empty', () async {
+      await question('a1');
+      lineDrops();
+      lineBack();
+      await openThere([]);
+      await question('a1');
+      expect(alerted, hasLength(1));
+    });
+
+    // Its banner is still up, and is dismissed.
+    test('and read while the line is down, it stays read', () async {
+      await question('a1');
+      lineDrops();
+      app.readAgentNotification('m', 'a1');
+      lineBack();
+      await question('a1');
+      expect(app.questionNotificationRead('m', 'a1'), isTrue);
+      expect(notificationInbox(app), isEmpty);
+      expect(alerted, hasLength(1));
+    });
+
+    test('and a result read while the line is down reads no request', () async {
+      await question('a1');
+      await completed('a1');
+      expect(app.agentUnread.kindFor('m', 'a1'), AlertKind.done);
+      lineDrops();
+      app.readAgentNotification('m', 'a1');
+      lineBack();
+      await question('a1');
+      expect(notificationInbox(app), hasLength(1));
+    });
+
+    test('and one with another id is another request', () async {
+      await question('a1');
+      lineDrops();
+      await openThere([]);
+      await question('a1', id: 'again');
+      expect(alerted, hasLength(2));
+    });
+
+    test('until it closes: asked again, it alerts under the same id', () async {
+      await question('a1');
+      await answered('a1');
+      await question('a1');
+      expect(alerted, hasLength(2));
+      // Its close heard before the question itself was said again.
+      lineDrops();
+      await answered('a1');
+      await question('a1');
+      expect(alerted, hasLength(3));
+    });
+
+    // A dialog's id is its session and kind, a plain question's its words: one
+    // answered while the line was down and asked again days later has the same.
+    for (final (what, id, ask) in <(String, String, Future<void> Function())>[
+      ('a plain question', 'req-a1', () => question('a1')),
+      (
+        'a dialog',
+        'd_trust',
+        () => app.handleEventForTest('m', {
+          'type': 'commander_question',
+          'agentId': 'a1',
+          'payload': <String, dynamic>{
+            'requestId': 'd_trust',
+            'questions': <dynamic>[],
+            'dialog': 'trust',
+            'line': 'Trust this folder?',
+          },
+        }),
+      ),
+    ]) {
+      group('until a list of open questions leaves it out: $what', () {
+        late DateTime now;
+        setUp(() {
+          now = DateTime(2026, 12, 24, 9);
+          app.questionClock = () => now;
+        });
+        void passes(Duration time) => now = now.add(time);
+
+        for (final isRead in [false, true]) {
+          final read = isRead ? ', marked read' : '';
+
+          test('back in seconds, it is the same one$read', () async {
+            await ask();
+            if (isRead) app.readAgentNotification('m', 'a1');
+            // Days apart, each restart is one of its own.
+            for (var i = 0; i < 2; i++) {
+              lineDrops();
+              await openThere([]);
+              passes(const Duration(seconds: 5));
+              await ask();
+              expect(alerted, hasLength(1));
+              expect(app.questionNotificationRead('m', 'a1'), isRead);
+              passes(const Duration(days: 2));
+            }
+          });
+
+          test('back later, it alerts$read', () async {
+            await ask();
+            if (isRead) app.readAgentNotification('m', 'a1');
+            lineDrops();
+            await openThere([]);
+            passes(const Duration(minutes: 2));
+            await ask();
+            expect(alerted, hasLength(2));
+            expect(app.questionNotificationRead('m', 'a1'), isFalse);
+            expect(notificationInbox(app), hasLength(1));
+            // Told anew, it is kept as any other.
+            lineDrops();
+            await ask();
+            expect(alerted, hasLength(2));
+          });
+        }
+
+        test('the first of several such lists counts', () async {
+          await ask();
+          lineDrops();
+          for (var i = 0; i < 3; i++) {
+            await openThere(['another']);
+            passes(const Duration(seconds: 40));
+          }
+          await ask();
+          expect(alerted, hasLength(2));
+        });
+
+        test('a list that names it again keeps it', () async {
+          await ask();
+          lineDrops();
+          await openThere([]);
+          await openThere([id]);
+          passes(const Duration(minutes: 2));
+          await ask();
+          expect(alerted, hasLength(1));
+        });
+
+        // The relay to another computer can outlive this window's line to it:
+        // back on it, the window is told nothing again.
+        test('also where the line came back and no list was said', () async {
+          await ask();
+          lineDrops();
+          lineBack();
+          passes(const Duration(minutes: 2));
+          await ask();
+          expect(alerted, hasLength(2));
+        });
+
+        test('but not by a line that was down for hours', () async {
+          await ask();
+          lineDrops();
+          passes(const Duration(hours: 8));
+          lineBack();
+          await ask();
+          await openThere([id]);
+          expect(alerted, hasLength(1));
+        });
+
+        test('also where the clock was set back meanwhile', () async {
+          await ask();
+          lineDrops();
+          await openThere([]);
+          passes(const Duration(hours: -1));
+          await ask();
+          expect(alerted, hasLength(2));
+        });
+
+        // A computer that wakes sets its clock right as its lines come back.
+        test('but not where the clock was set right by seconds', () async {
+          await ask();
+          lineDrops();
+          lineBack();
+          passes(const Duration(seconds: -2));
+          await ask();
+          expect(alerted, hasLength(1));
+        });
+
+        test('also where this window\'s own line stayed up', () async {
+          await ask();
+          await openThere([]);
+          passes(const Duration(minutes: 2));
+          await ask();
+          expect(alerted, hasLength(2));
+          // Read once it was missing, it is missing all the same.
+          await openThere([]);
+          app.readAgentNotification('m', 'a1');
+          passes(const Duration(minutes: 2));
+          await ask();
+          expect(alerted, hasLength(3));
+        });
+      });
+    }
+
+    test('until its agent is deleted', () async {
+      await question('a1');
+      app.readAgentNotification('m', 'a1');
+      lineDrops();
+      await app.handleEventForTest('m', {
+        'type': 'agent_deleted',
+        'agentId': 'a1',
+        'payload': <String, dynamic>{},
+      });
+      await question('a1');
+      expect(alerted, hasLength(2));
+    });
+
+    test('until its computer leaves the account', () async {
+      final own = app.stateOf('m')!.machine;
+      Future<void> list(List<Machine> machines, {bool stale = false}) async {
+        app.api = _Listing(machines, stale: stale);
+        expect(await app.refreshMachines(), isTrue);
+      }
+
+      await question('a1');
+      // A list kept from before says nothing of the account now.
+      await list([], stale: true);
+      expect(app.stateOf('m'), isNull);
+      await list([own]);
+      await question('a1');
+      expect(alerted, hasLength(1));
+
+      await list([]);
+      await list([own]);
+      await question('a1');
+      expect(alerted, hasLength(2));
+    });
+
+    test('until its computer is deleted', () async {
+      final own = app.stateOf('m')!;
+      app.api = MachineApi();
+      await question('a1');
+      expect(await app.deleteMachine('m'), isNull);
+      app.machines = [own.machine];
+      app.machineStates['m'] = own;
+      await question('a1');
+      expect(alerted, hasLength(2));
+    });
+
+    test('and only so many are kept, the oldest forgotten first', () async {
+      const agents = AgentUnread.capacity + 1;
+      for (var i = 0; i < agents; i++) {
+        await question('a$i');
+        app.readAgentNotification('m', 'a$i');
+      }
+      expect(alerted, hasLength(agents));
+      lineDrops();
+      await question('a${agents - 1}');
+      expect(alerted, hasLength(agents));
+      await question('a0');
+      expect(alerted, hasLength(agents + 1));
+    });
+  });
+
   // The `foreground` flag on the roster is asserted where it is READ, in
   // cli/src/localWsServer.spec.ts: true, false and absent all have to mean
   // something, and the roster itself goes out through the pool rather than
@@ -398,6 +751,40 @@ void main() {
       });
       expect(mark['question'], isTrue);
       expect(mark['text'], 'Needs you');
+    });
+
+    // Its mark is told as the line comes back, before its words are.
+    test('carries its words again after a dropped line', () async {
+      final conn = _Computer();
+      final wired = createApp(
+        connectionForTest: (_) => conn,
+        connected: true,
+        localCliDiscovery: _NoDiscovery(),
+      )..watchedAgents = () => const [];
+      addTearDown(wired.dispose);
+      wired.adoptPoolConnectionForTest('m', conn);
+      Future<void> ask() => wired.handleEventForTest('m', {
+        'type': 'commander_question',
+        'agentId': 'a1',
+        'payload': <String, dynamic>{
+          'requestId': 'd_trust',
+          'questions': <dynamic>[],
+          'dialog': 'trust',
+          'line': 'Trust this folder?',
+        },
+      });
+      Object? words() =>
+          ((conn.sent.lastWhere((f) => f.type == 'app_unread').payload['items']
+                      as List)
+                  .single
+              as Map)['text'];
+      await ask();
+      expect(words(), 'Trust this folder?');
+      wired.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+      wired.connectionStatusForTest('m', ConnectionStatus.connected);
+      expect(words(), '');
+      await ask();
+      expect(words(), 'Trust this folder?');
     });
 
     test('a question\'s mark still carries its own words', () async {

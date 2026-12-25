@@ -2,7 +2,7 @@
  * A daemon on Windows whose person is signed in to both engines (accountsWindows.e2e.ts, accountSwitchWindows.e2e.ts): the
  * sealed one of windowsDaemon.ts, with the fake engines behind npm's own shim, and a client of it.
  */
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { WebSocket } from 'ws'
@@ -16,6 +16,16 @@ const ENGINES = ['claude', 'codex'] as const
 const SESSION = new URL('./windowsSession.mjs', import.meta.url).href
 /** Where npm puts each engine's script, beside its shim: the daemon knows an engine's process by it. */
 const SCRIPT = { claude: 'node_modules\\@anthropic-ai\\claude-code\\cli.js', codex: 'node_modules\\@openai\\codex\\bin\\codex.js' }
+
+/** [source] as npm installs an engine's [script] in [dir], behind its shim [name].cmd. */
+export function npmEngine(dir: string, name: string, script: string, source: string): void {
+  // The node beside a shim is the one it runs: the account's own folders stay off the daemon's search path.
+  if (!existsSync(join(dir, 'node.exe'))) copyFileSync(process.execPath, join(dir, 'node.exe'))
+  const shim = readFileSync(join(CLI_ROOT, 'src', 'lib', 'windows', 'fixtures', 'npm-codex.cmd'), 'utf8')
+  writeFileSync(join(dir, `${name}.cmd`), shim.replace(SCRIPT.codex, script))
+  mkdirSync(dirname(join(dir, script)), { recursive: true })
+  writeFileSync(join(dir, script), source)
+}
 
 export interface WindowsAccounts {
   d: WindowsDaemon
@@ -40,10 +50,6 @@ export async function startWindowsAccounts(signedIn: (engine: Engine) => unknown
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   }
   try {
-    // The node beside a shim is the one it runs: the account's own folders stay off the daemon's search path.
-    copyFileSync(process.execPath, join(dir, 'node.exe'))
-    const shim = readFileSync(join(CLI_ROOT, 'src', 'lib', 'windows', 'fixtures', 'npm-codex.cmd'), 'utf8')
-    for (const engine of ENGINES) writeFileSync(join(dir, `${engine}.cmd`), shim.replace(SCRIPT.codex, SCRIPT[engine]))
     d = await startWindowsDaemon({
       env: {
         CLAUDE_PATH: join(dir, 'claude.cmd'), CODEX_PATH: join(dir, 'codex.cmd'), PATH: `${dir};${sealedPath(process.env.SystemRoot!)}`,
@@ -53,9 +59,8 @@ export async function startWindowsAccounts(signedIn: (engine: Engine) => unknown
         profile = folders.profile
         const root = dirname(profile)
         for (const engine of ENGINES) {
-          mkdirSync(dirname(join(dir, SCRIPT[engine])), { recursive: true })
-          writeFileSync(join(dir, SCRIPT[engine]), fakeEngineShim(engine, {
-            port: 0, dataDir: root, claudeProjectsDir: join(profile, '.claude', 'projects'), codexHome: join(profile, '.codex'), root, hookLog: join(root, 'hooks.log'), accounts: {},
+          npmEngine(dir, engine, SCRIPT[engine], fakeEngineShim(engine, {
+            port: 0, dataDir: root, claudeProjectsDir: join(profile, '.claude', 'projects'), codexHome: join(profile, '.codex'), root, hookLog: join(root, 'hooks.log'), accounts: {}, submissionGate: true,
           }) + (agents ? `import(${JSON.stringify(SESSION)}).then((m) => m.tellSession(${JSON.stringify(engine)}, ${JSON.stringify(join(profile, `.${engine}`))}))\n` : ''))
           mkdirSync(join(profile, `.${engine}`), { recursive: true })
           // Hidden, as Claude Code's own sign-in is: an added account's setup brings the folder's other files (#5844).

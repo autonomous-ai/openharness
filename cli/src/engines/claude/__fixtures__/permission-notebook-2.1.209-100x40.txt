@@ -1,0 +1,40 @@
+ ▐▛███▜▌   Claude Code v2.1.209
+▝▜█████▛▘  Opus 4.8 (1M context) · API Usage Billing
+  ▘▘ ▝▝    /tmp/rec/own-notebook-100/project
+
+
+❯ DO:Read {"file_path":"/tmp/rec/own-notebook-100/project/book.ipynb"}
+  DO:NotebookEdit {"notebook_path":"/tmp/rec/own-notebook-100/project/book.ipynb","cell_id":"c1","n
+  ew_source":"print(2)","cell_type":"code","edit_mode":"replace"}
+
+  Read 1 file (ctrl+o to expand)
+
+● Edit Notebook(book.ipynb@c1)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Edit notebook
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ /tmp/rec/own-notebook-100/project/book.ipynb                                                     │
+│ Replace cell contents for cell c1 (code)                                                         │
+│                                                                                                  │
+│  1 -print(1)                                                                                     │
+│  1   No newline at end of file                                                                   │
+│  2 +print(2)                                                                                     │
+│  3   No newline at end of file                                                                   │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Do you want to make this edit to book.ipynb?
+ ❯ 1. Yes
+   2. Yes, allow all edits during this session (shift+tab)
+   3. No
+
+ Esc to cancel · Tab to amend
+
+
+
+
+
+
+
+
+
+

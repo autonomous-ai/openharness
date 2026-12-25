@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ResumePreparationError } from '../engines/facets/resumeRepair.js'
-import { AgentRestartCoordinator, bypassPermissionFor, restartAgent, type RestartAgentDeps } from './restartAgent.js'
+import { AgentRestartCoordinator, bypassPermissionFor, engineEnded, restartAgent, type RestartAgentDeps } from './restartAgent.js'
 import type { ProcessIdentity } from './registry.js'
 
 const IDENTITY: ProcessIdentity = { pid: 555, executable: 'claude', startMarker: 'Mon Aug  3 09:05:00 2026' }
@@ -14,6 +14,7 @@ interface Overrides {
   prepareResume?: RestartAgentDeps['prepareResume']
   stopConflictingJob?: RestartAgentDeps['stopConflictingJob']
   relaunching?: RestartAgentDeps['relaunching']
+  engineEnded?: RestartAgentDeps['engineEnded']
 }
 
 /** Every primitive records its own call, even when overridden — so `calls` always reflects the real
@@ -36,6 +37,7 @@ function deps(over: Overrides = {}): RestartAgentDeps & { calls: string[] } {
     waitForProcess: async () => { calls.push('waitForProcess'); return waitForProcessImpl() },
     buildArgv: (opts) => { calls.push('buildArgv'); return buildArgvImpl(opts) },
     log: () => {},
+    engineEnded: over.engineEnded ?? (async () => true),
     keepAbandoned: () => { calls.push('keepAbandoned') },
   }
 }
@@ -302,6 +304,25 @@ describe('restartAgent', () => {
     expect(d.calls).not.toContain('keepAbandoned')
   })
 
+  // #6146: a resume of a long conversation can take longer than the look, and its engine is writing in it.
+  it('starts nothing over a resumed engine that has not ended, which keeps its conversation', async () => {
+    const d = deps({ waitForProcess: async () => null, engineEnded: async () => false })
+    expect(await restartAgent({ engine: 'codex', sessionId: 's1' }, false, d)).toEqual({ ok: false, detail: 'codex did not come back up after restart' })
+    expect(d.calls.filter((call) => call === 'respawn')).toHaveLength(1)
+    expect(d.calls).not.toContain('keepAbandoned')
+  })
+
+  it('keeps the conversation a fresh engine left also when that one was not seen, and may come up yet', async () => {
+    const ended = [true, false]
+    const d = deps({ waitForProcess: async () => null, engineEnded: async () => ended.shift()! })
+    expect(await restartAgent({ engine: 'codex', sessionId: 's1' }, false, d)).toEqual({ ok: false, detail: 'codex did not come back up after restart' })
+    expect(d.calls.filter((call) => call === 'respawn')).toHaveLength(2)
+    expect(d.calls.at(-1)).toBe('keepAbandoned')
+  })
+
+  it.each([['gone', true], ['unknown', false], [{ dead: true }, true], [{ dead: false }, false], [{ dead: false, engineExit: null }, false], [{ dead: false, engineExit: 0 }, true]] as const)(
+    'a pane that says %j has an engine that ended: %s', (state, ended) => { expect(engineEnded(state)).toBe(ended) })
+
   it('fails outright when even the fresh fallback relaunch never comes up', async () => {
     const d = deps({ waitForProcess: async () => null })
     const outcome = await restartAgent({ engine: 'codex', sessionId: 'sess-1' }, false, d)
@@ -347,6 +368,45 @@ describe('restartAgent', () => {
       { ...d, isCurrent: () => evidence, isOwned: () => true, heldShell: async () => true })
     expect(outcome).toEqual({ ok: false, held: true, detail: 'codex did not come back up after restart' })
     expect(d.calls.filter((call) => call === 'respawn')).toHaveLength(1)
+  })
+
+  // Codex writes its own notes into config.toml as it starts: the restart had worked and answered "changed" (#6146).
+  it.each([[1, true], [2, false]] as const)('an engine that came up at launch %i is this swap\'s, though its evidence went stale once it was dispatched', async (launch, resumed) => {
+    let evidence = true, launches = 0
+    const d = deps({ respawn: async () => { evidence = ++launches < launch; return { ok: true } }, waitForProcess: async () => launches === launch ? IDENTITY : null })
+    expect(await restartAgent({ engine: 'codex', sessionId: 's1' }, false, { ...d, isCurrent: () => evidence, isOwned: () => true }))
+      .toEqual({ ok: true, processIdentity: IDENTITY, resumed })
+    expect(launches).toBe(launch)
+    expect(d.calls.filter((call) => call === 'keepAbandoned')).toHaveLength(resumed ? 0 : 1)
+  })
+
+  it.each(['respawn', 'wait'] as const)('an engine that came up is not this swap\'s once it changed owner at %s', async (phase) => {
+    let owned = true
+    const lose = (at: string) => { if (at === phase) owned = false }
+    const d = deps({ respawn: async () => { lose('respawn'); return { ok: true } }, waitForProcess: async () => { lose('wait'); return IDENTITY } })
+    expect(await restartAgent({ engine: 'codex', sessionId: 's1' }, false, { ...d, isCurrent: () => owned, isOwned: () => owned }))
+      .toEqual({ ok: false, detail: 'the harness changed or stopped during restart' })
+    expect(d.calls.filter((call) => call === 'respawn')).toHaveLength(1)
+  })
+
+  it.each([1, 2])('starts nothing more on evidence gone stale after launch %i when no engine came up', async (launch) => {
+    let evidence = true, launches = 0
+    const d = deps({ respawn: async () => { evidence = ++launches < launch; return { ok: true } }, waitForProcess: async () => null })
+    expect(await restartAgent({ engine: 'codex', sessionId: 's1' }, false, { ...d, isCurrent: () => evidence, isOwned: () => true, heldShell: async () => false }))
+      .toEqual({ ok: false, detail: 'codex did not come back up after restart' })
+    expect(launches).toBe(launch)
+    expect(d.calls).not.toContain('keepAbandoned')
+  })
+
+  it('starts nothing fresh on stale evidence: the conversation stays the agent\'s', async () => {
+    const logs: string[] = []
+    let evidence = true
+    const d = deps({ waitForProcess: async () => { evidence = false; return null } })
+    expect(await restartAgent({ engine: 'codex', sessionId: 's1' }, false, { ...d, isCurrent: () => evidence, isOwned: () => true, log: (line) => logs.push(line) }))
+      .toEqual({ ok: false, detail: 'codex did not come back up after restart' })
+    expect(d.calls.filter((call) => call === 'respawn')).toHaveLength(1)
+    expect(d.calls).not.toContain('keepAbandoned')
+    expect(logs).toEqual([])
   })
 
   it('a held shell is not its own once the swap changed owner: it answers changed', async () => {

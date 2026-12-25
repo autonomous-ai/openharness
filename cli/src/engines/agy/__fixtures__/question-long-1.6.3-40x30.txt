@@ -1,0 +1,30 @@
+[1m[34m  follow the theme the person
+  picked?","options":["Red, as the[0m[39m[49m
+[1m[34m  other buttons on that page have
+  today, whichever theme is[0m[39m[49m
+[1m[34m  picked","Green, but only while the
+  light theme is on, and the grey one
+  otherwise"]}]}
+
+[33m?[0m[39m[49m Which colour should the new button on
+the settings page have, and should it
+follow the theme the person picked?
+
+[1m[33mQuestion[0m[39m[49m
+[90m────────────────────────────────────────
+
+[1m[39mQuestion 1/1: Which colour should the[0m[39m[49m
+[1mnew button on the settings page have,[0m[39m[49m
+[1mand should it follow the theme the[0m[39m[49m
+[1mperson picked?[0m[39m[49m
+
+[94m> 1. Red, as the other buttons on that[39m
+[94mpage have today, whichever theme is
+picked[39m
+  2. Green, but only while the light
+theme is on, and the grey one
+otherwise
+  3. Write-in...
+
+  [1m[94m↑/↓[0m[90m[49m Navigate · [1m[94menter[0m[90m[49m Select · [1m[94mesc[0m[90m[49m Skip
+esc to can[39m  [33m⚑ 1 needs you[2m[39m · alt+[ agents

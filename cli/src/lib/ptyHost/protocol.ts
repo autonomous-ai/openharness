@@ -187,6 +187,8 @@ export interface PaneInfo {
   /** null once the pane's process has exited. */
   pid: number | null
   tty: string
+  /** Its height; a host of an older build doesn't say. */
+  rows?: number
 }
 
 /** `create`'s and `respawn`'s `afterExit` (pty/src/protocol.rs `AfterExit`): what the pane runs once its child exits by

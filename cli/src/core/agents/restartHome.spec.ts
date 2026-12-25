@@ -41,7 +41,9 @@ import { createConnectorsLink, SYNC_WAIT_MS } from '../connectorsLink.js'
 import { createEngineHooks } from '../engines/hooks.js'
 import { createServiceLinks } from '../serviceLinks.js'
 import type { CloseActivity } from '../../lib/closeAgentService.js'
-import { createLaunchHelpers } from './launch.js'
+import { EngineReadError } from '../../engines/worker/protocol.js'
+import { RESTART_WAIT_MS } from '../../engines/worker/restartProtocol.js'
+import { createLaunchHelpers, type LaunchHelperDeps } from './launch.js'
 import { createHomeRestart, HOME_RESTART_MS, homeRefusal, defaultHome as standardHome, inItsHome, parseHomeAsk, prepareHomeRestart, type HomeAsk, type HomeLaunchDeps, type HomeRestartDeps } from './restartHome.js'
 import { createPaneSwap } from './swap.js'
 
@@ -52,8 +54,9 @@ const fixture = vi.hoisted(() => ({ environment: {} as Record<string, string>, u
 /** The pane's engine and the computer's processes, as every probe reads them. [unreadable]: none can be read. */
 const computer = vi.hoisted(() => ({ engine: null as import('../../lib/registry.js').ProcessIdentity | null,
   processes: [] as import('../../lib/registry.js').ProcessIdentity[], unreadable: false }))
-/** Waited for by each registry write before its file is opened. */
-const disk = vi.hoisted(() => ({ wait: undefined as undefined | (() => Promise<void>) }))
+/** [wait]: waited for by each registry write before its file is opened. [flushing]: another program's write, as a
+ *  preparation waits on the disk. */
+const disk = vi.hoisted(() => ({ wait: undefined as undefined | (() => Promise<void>), flushing: undefined as undefined | (() => void) }))
 vi.mock('../../lib/paneEngineProcess.js', async (original) => ({
   ...await original<object>(),
   resolvePaneEngineProcess: async () => computer.unreadable ? null : computer.engine,
@@ -100,7 +103,7 @@ vi.mock('../../lib/folderCheck.js', async (original) => {
 vi.mock('../../engines/kit/nativeHookFiles.js', async (original) => {
   const actual = await original<typeof import('../../engines/kit/nativeHookFiles.js')>()
   return { ...actual, runHookPreparation: (...[files, work, options]: Parameters<typeof actual.runHookPreparation>) =>
-    actual.runHookPreparation(files, work, { ...options, timeoutMs: 30_000 }) }
+    actual.runHookPreparation(files, (attempt) => work({ ...attempt, flush: (fd) => { disk.flushing?.(); return attempt.flush(fd) } }), { ...options, timeoutMs: 30_000 }) }
 })
 
 const ID = '0199a213-81c0-7800-8aa1-bbab2a035a53'
@@ -177,10 +180,11 @@ async function offeredFrom(session: RegisteredSession, homes: string[]): Promise
 }
 
 /** The steps it asks, as core/main.ts gives them. [store]: the environment a harness from the Store launches with. */
-function world({ port = 19_473, store, sync = async () => [] }: { port?: number; store?: () => Record<string, string>
-  sync?: HomeLaunchDeps['syncProfileHome'] } = {}) {
+function world({ port = 19_473, store, sync = async () => [], read }: { port?: number; store?: () => Record<string, string>
+  sync?: HomeLaunchDeps['syncProfileHome']; /** The engine worker's restart read; with none, the engine has no worker of its own. */ read?: LaunchHelperDeps['readRunning'] } = {}) {
   const helpers = createLaunchHelpers({
     authority: () => () => true, prepareApiTools: () => {}, setGridLaunch: () => true, prepareResume: async () => ({ repairedItems: 0 }),
+    readRunning: read ?? (async () => null), runningHosted: () => !!read,
     launchOverridesDeps: {
       machine: () => ({ hermesSystemManaged: false, opencodeMajor: null }), capabilities: async () => ({ sessionEnv: true }) as never,
       gridLaunch: async () => { throw Error('unexpected grid') }, writeGridConfigDir: async () => { throw Error('unexpected grid') },
@@ -193,6 +197,7 @@ function world({ port = 19_473, store, sync = async () => [] }: { port?: number;
     native: vi.fn((engine, source) => inspectNativeLaunch(engine, source)) as unknown as HomeLaunchDeps['native'],
     relaunchOverrides: vi.fn(helpers.relaunchOverrides),
     downgradedPermission: vi.fn(helpers.downgradedPermission),
+    askRunning: helpers.askRunning,
     liveBypassPermission: vi.fn(async () => false),
     syncProfileHome: vi.fn<HomeLaunchDeps['syncProfileHome']>(async (engine, folder) => { calls.push(`${engine} ${folder} ${hooked(engine, folder)}`); return sync(engine, folder) }),
   }
@@ -872,8 +877,9 @@ const saved = (): RegisteredSession => JSON.parse(readFileSync(join(process.env.
 const until = async (met: () => boolean) => { while (!met()) await new Promise((resolve) => setImmediate(resolve)) }
 
 /** An agent of [engine] running in home A, the conversation it was copied with in home B, and the core around its restart. */
-async function running(engine: Engine, { starts = ['engine'] as Start[], resumeOnly = false, from = join(root, 'a'), unnamed = false, sync }: {
-  starts?: Start[]; resumeOnly?: boolean; from?: string | null; /** Its row doesn't say so, as of one started by hand. */ unnamed?: boolean; sync?: HomeLaunchDeps['syncProfileHome'] } = {}) {
+async function running(engine: Engine, { starts = ['engine'] as Start[], resumeOnly = false, from = join(root, 'a'), unnamed = false, sync, read }: {
+  starts?: Start[]; resumeOnly?: boolean; from?: string | null; /** Its row doesn't say so, as of one started by hand. */ unnamed?: boolean; sync?: HomeLaunchDeps['syncProfileHome']
+  read?: LaunchHelperDeps['readRunning'] } = {}) {
   // Codex's is read as its own by its first line.
   const text = engine === 'codex' ? `${JSON.stringify({ type: 'session_meta', payload: { id: ID, cwd: join(root, 'work'), source: 'cli' } })}\n` : TEXT
   const bytes = Buffer.byteLength(text)
@@ -890,7 +896,7 @@ async function running(engine: Engine, { starts = ['engine'] as Start[], resumeO
   Object.assign(computer, { engine: OLD, processes: [OLD], unreadable: false })
   const during: Partial<Record<Moment, () => unknown>> = {}
   const respawns: Array<{ env?: Record<string, string>; command: string }> = [], signals: number[] = [], delivered: unknown[] = [], refused: HoldRefusal[] = []
-  const world_ = world({ sync }), gate = new MoveGate(), notes = vi.fn()
+  const world_ = world({ sync, read }), gate = new MoveGate(), notes = vi.fn()
   let allowed = true, pane: TerminalPaneRead = ENDED
   setAgentSignaller((pid) => {
     if (!signals.length) calls.push('stop')
@@ -917,7 +923,7 @@ async function running(engine: Engine, { starts = ['engine'] as Start[], resumeO
     isHeld: async () => held, releaseHold: async () => { await during.release?.() }, rootProcess: async () => 7000, paneState: async () => { calls.push('pane'); return pane },
   }
   let held = false
-  const { paneSwapDeps } = createPaneSwap({ byAgent: (id) => registry.byAgent(id),
+  const { paneSwapDeps } = createPaneSwap({ byAgent: (id) => registry.byAgent(id), askRunning: world_.askRunning, serverOf: async () => true,
     prepareSessionResume: async (_row, current) => during.prepare?.call(current), keepAbandonedConversation: () => { throw Error('a conversation was left') },
     stopNative: async () => { await during.server?.() }, relaunchMarks: { note: notes } })
   const swaps = { paneSwapDeps: (...args: Parameters<typeof paneSwapDeps>): RestartAgentDeps =>
@@ -1193,7 +1199,7 @@ describe('the hold', () => {
         },
         paneSwapDeps: (_row, _place, _launch, _mode, _current, into) => ({
           holdOpen: async () => ({ ok: true }), terminate: () => terminate(into!),
-          respawn, waitForProcess: never, buildArgv: () => [], log: () => {},
+          respawn, waitForProcess: never, engineEnded: never, buildArgv: () => [], log: () => {},
         }),
         retainExitedSession: async () => {},
       })
@@ -1426,6 +1432,28 @@ describe('the hold', () => {
     })
   })
 
+  it.each([['claude', 'settings.json'], ['codex', 'config.toml']] as const)('goes on when another %s writes %s of the new home as it is prepared (#6146)', async (engine, name) => {
+    const agent = await running(engine), file = join(agent.b, name)
+    let written = false
+    disk.flushing = () => {
+      if (written || !hooked(engine, agent.b)) return
+      written = true
+      writeFileSync(`${file}.other`, `${existsSync(file) ? readFileSync(file, 'utf8') : ''}\n`); renameSync(`${file}.other`, file)
+    }
+    try { expect(await agent.run()).toMatchObject({ ok: true }) } finally { disk.flushing = undefined }
+    expect(written).toBe(true)
+    expect(calls.filter((call) => call.startsWith('respawn'))).toEqual([`respawn ${agent.b}`])
+    expect(agent.row()).toMatchObject({ agentId: agent.agentId, ...agent.inHome(agent.b) })
+    expect(vi.mocked(console.warn).mock.calls.flat().filter((line) => String(line).includes('prepared again'))).toEqual([expect.stringContaining(`${name} changed · try 2`)])
+  })
+
+  it.each(['claude', 'codex'] as const)('goes on when a new %s writes to its settings as it starts (#6146)', async (engine) => {
+    const agent = await running(engine)
+    agent.during.publish = () => appendFileSync(join(agent.b, HOOKS[engine]), ' ')
+    expect(await agent.run()).toMatchObject({ ok: true })
+    expect(agent.row()).toMatchObject({ agentId: agent.agentId, sessionId: ID, processIdentity: computer.engine, ...agent.inHome(agent.b) })
+  })
+
   it('refuses with one more background command than may end, and ends none', async () => {
     const agent = await running('claude')
     agent.idle.backgroundCommands.mockResolvedValue(3)
@@ -1495,6 +1523,32 @@ describe('the hold', () => {
     await vi.advanceTimersByTimeAsync(1)
     expect(await answer).toMatchObject({ ok: true })
     expect(cut).toBe(true)
+  })
+
+  it('a home restart whose prepareResume takes REPAIR_MS and RESTART_WAIT_MS still starts', async () => {
+    // A worker that answers at no time: the core's wait ends the read, as the restart-read transport does (#6038).
+    const read = vi.fn((_engine: string, _ask: unknown) => new Promise<never>((_resolve, reject) => {
+      setTimeout(() => reject(new EngineReadError('ENGINE_UNAVAILABLE')), RESTART_WAIT_MS)
+    }))
+    const agent = await running('codex', { read })
+    let repairing = false, repaired = false
+    agent.during.prepare = async function (this: () => boolean) { repairing = true; await until(() => !this()); repaired = true } as () => unknown
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    computer.processes = []
+    agent.during.server = () => { setImmediate(() => void vi.advanceTimersByTimeAsync(0)) }
+    const answer = agent.run()
+    await until(() => repairing)
+    await vi.advanceTimersByTimeAsync(4_000)
+    // The read comes after the repair, never beside it, and is of the copy the new home resumes.
+    await until(() => repaired)
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(read).toHaveBeenCalledExactlyOnceWith('codex', expect.objectContaining({ sessionId: ID, transcriptPath: join(agent.b, PLACE.codex) }))
+    await vi.advanceTimersByTimeAsync(RESTART_WAIT_MS - 1)
+    expect(agent.respawns).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await answer).toMatchObject({ ok: true })
+    expect(agent.respawns).toHaveLength(1)
+    expect(agent.row()).toMatchObject({ ...agent.inHome(agent.b), processIdentity: { startMarker: 'start 1' } })
   })
 
   it('still tries the old home when its record cannot be written', async () => {

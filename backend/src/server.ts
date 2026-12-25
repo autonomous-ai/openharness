@@ -32,6 +32,8 @@ import { useSharedSsoProfileStore } from './lib/ssoAuth.js'
 import { useSharedRateCounter } from './lib/rateLimit.js'
 import { createRouteRateLimit } from './middlewares/routeRateLimit.js'
 import { redisWindowCounter } from './lib/redisRateCounter.js'
+import { useSharedVoiceSlots } from './lib/voiceSlots.js'
+import { redisVoiceSlots } from './lib/redisVoiceSlots.js'
 import { selfProfileFromEnv } from './lib/selfProfile.js'
 import { registerReplyJsonTiming, startCpuStats } from './lib/cpuStats.js'
 import { startRelayUsageFlush } from './lib/productUsage.js'
@@ -40,7 +42,7 @@ import { startEngineCpu } from './lib/engineCpu.js'
 import { startRelayStats } from './lib/relayStats.js'
 import { startPodRoutes } from './lib/hub.js'
 import { registerRouteLatency, startRouteLatency } from './lib/routeLatency.js'
-import { drainAllSockets, openSocketCount, RELEASE_UPGRADE_SLOT, type SlotSocket } from './lib/wsServer.js'
+import { drainAllSockets, keepErrorListener, openSocketCount, RELEASE_UPGRADE_SLOT, type SlotSocket } from './lib/wsServer.js'
 import { endpointOf, refusedUpgrade, startWsCounterLog, watchUpgrade } from './lib/wsAttribution.js'
 
 // Node ≥ 15 turns an unhandled rejection into a process exit. On a cluster worker that holds thousands of
@@ -75,6 +77,7 @@ const app = Fastify({
       handler(req, res)
     })
     server.on('upgrade', (req, socket, head) => {
+      keepErrorListener(socket)
       // Interactive low-latency channels (terminal PTY bytes, voice frames, control chat) — disable
       // Nagle's algorithm so small writes aren't held back up to ~40ms waiting to coalesce with more
       // data. Nothing in this codebase called setNoDelay() before, so every socket here defaulted to
@@ -92,7 +95,7 @@ const app = Fastify({
       pendingUpgrades++
       // The slot covers only the PRE-auth handshake (the expensive, unauthenticated phase: an open socket
       // plus one outbound SSO call). It is released the instant that phase settles — on a successful
-      // upgrade (createWss fires RELEASE_UPGRADE_SLOT from the wss 'connection' event) or on the socket
+      // upgrade (createWss calls RELEASE_UPGRADE_SLOT as the handshake completes) or on the socket
       // dying (auth-fail destroy / ws.close) — NOT held for the connection's life or a fixed window, so a
       // burst of completed reconnects never starves new handshakes. The timer is only a backstop for a
       // handshake that neither completes nor closes (a hung peer mid-negotiation).
@@ -192,6 +195,8 @@ async function start(): Promise<void> {
   useSharedSsoProfileStore(redisSsoProfileStore)
   // Rate limits count across every process and pod (lib/rateLimit.ts), not once per process.
   useSharedRateCounter(redisWindowCounter(pub))
+  // So do an account's voice streams and uploads running at once (lib/voiceSlots.ts).
+  useSharedVoiceSlots(redisVoiceSlots(pub))
   // Each pod's socket counts once a minute: open, connects by client, short-lived, refused (WebSocket roadmap Phase 0).
   startWsCounterLog()
 

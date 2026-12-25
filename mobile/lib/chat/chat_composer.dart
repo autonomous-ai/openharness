@@ -8,9 +8,13 @@ import 'package:harness_mobile/core/agent_command.dart';
 import 'package:harness_mobile/shared/theme/app_space.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/app_type.dart';
+import 'package:harness_mobile/state/sent_messages.dart';
+
+/// Whose message box a composer is, among the [sent] messages.
+typedef ComposerAgent = ({SentMessages sent, String machineId, String agentId});
 
 /// Chat UI's input: one rounded card with the message on top and a row of controls under it —
-/// attach, the agent's model, the turn's spinner, the mic, and Send (Stop while the agent works and
+/// attach, the agent's model, the turn's spinner, the mic, and Send (Stop while the turn is open and
 /// nothing is typed).
 ///
 /// A message goes as the daemon's `message` (`TerminalSession.sendComposerText`), which types it into
@@ -22,23 +26,31 @@ class ChatComposer extends StatefulWidget {
     this.onStop,
     required this.working,
     this.enabled = true,
+    this.maxLines = 6,
     this.onAttach,
     this.model,
     this.onModel,
     this.mic,
     this.commands,
     this.sheetCommands = const {},
+    required this.agent,
+    this.focusNode,
+    this.onTyped,
   });
 
-  /// Sends the text; false when it did not go, and the text is kept.
+  /// Sends the text, and takes it out of [agent]'s box as it goes; false when it did not go, and the text is kept.
   final Future<bool> Function(String text) onSend;
 
-  /// Esc to the agent: what stops a turn in every agent's own terminal. Null leaves Stop out (a shared agent's
-  /// guest, who cannot key Esc into it), and Send stays in its place while the agent works.
+  /// Esc to the agent: what stops a turn in every agent's own terminal. Null leaves Stop out, and Send stays in
+  /// its place: no turn is open, or a shared agent's guest, who cannot key Esc into it.
   final VoidCallback? onStop;
 
+  /// Turns the spinner. Not Stop, which a turn held open for its commands alone still has.
   final bool working;
   final bool enabled;
+
+  /// How many lines of the text show; the rest scrolls.
+  final int maxLines;
 
   /// A picture or a file for the agent; null leaves the `+` out.
   final VoidCallback? onAttach;
@@ -60,6 +72,15 @@ class ChatComposer extends StatefulWidget {
   /// instead. The agent's picker would open in the terminal Chat UI hides, and wait there for a key nobody sees.
   final Set<String> sheetCommands;
 
+  /// The agent whose text this is: it is kept while no composer shows it, and what did not go comes back into it.
+  final ComposerAgent agent;
+
+  /// The text field's, for the page that puts the keyboard away.
+  final FocusNode? focusNode;
+
+  /// The person changed the text: not a send that took it, nor words that came back.
+  final VoidCallback? onTyped;
+
   @override
   State<ChatComposer> createState() => _ChatComposerState();
 }
@@ -69,6 +90,7 @@ final _typingCommand = RegExp(r'^/(\S*)$');
 
 class _ChatComposerState extends State<ChatComposer> {
   final _text = TextEditingController();
+  late final _box = SentBox(widget.agent.sent, _text);
   bool _sending = false;
   List<AgentCommand> _commands = const [];
   bool _askedCommands = false;
@@ -80,7 +102,16 @@ class _ChatComposerState extends State<ChatComposer> {
       if (_typingCommand.hasMatch(_text.text)) _askCommands();
       setState(() {});
     });
+    _follow();
   }
+
+  @override
+  void didUpdateWidget(ChatComposer old) {
+    super.didUpdateWidget(old);
+    _follow();
+  }
+
+  void _follow() => _box.follow(widget.agent.machineId, widget.agent.agentId);
 
   void _askCommands() {
     final ask = widget.commands;
@@ -114,6 +145,7 @@ class _ChatComposerState extends State<ChatComposer> {
 
   @override
   void dispose() {
+    _box.dispose();
     _text.dispose();
     super.dispose();
   }
@@ -128,10 +160,11 @@ class _ChatComposerState extends State<ChatComposer> {
       return;
     }
     setState(() => _sending = true);
-    final sent = await widget.onSend(text);
-    if (!mounted) return;
-    setState(() => _sending = false);
-    if (sent) _text.clear();
+    try {
+      await _box.send(widget.onSend);
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
   }
 
   @override
@@ -139,7 +172,7 @@ class _ChatComposerState extends State<ChatComposer> {
     AppTheme.watch(context);
     final typed = _text.text.trim().isNotEmpty;
     final canSend = widget.enabled && !_sending && typed;
-    final stops = widget.onStop != null && widget.working && !typed;
+    final stops = widget.onStop != null && !typed;
     final shown = _shown;
     return ColoredBox(
       color: AppPalette.windowBg,
@@ -187,9 +220,11 @@ class _ChatComposerState extends State<ChatComposer> {
         children: [
           TextField(
             controller: _text,
+            focusNode: widget.focusNode,
             enabled: widget.enabled,
             minLines: 1,
-            maxLines: 6,
+            maxLines: widget.maxLines,
+            onChanged: (_) => widget.onTyped?.call(),
             textCapitalization: TextCapitalization.sentences,
             style: AppType.body(color: AppPalette.textPrimary),
             decoration: InputDecoration(

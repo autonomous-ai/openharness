@@ -1,0 +1,24 @@
+
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:Agent {"description":"h","pr[39m
+  [38;5;231mompt":"DO:Bash [39m
+  [38;5;231m{\"command\":\"sleep [39m
+  [38;5;231m25\",\"description\":\"w\"}","s[39m
+  [38;5;231mubagent_type":"general-purpose"[39m
+  [38;5;231m,"run_in_background":true}[39m
+
+[38;5;114m[49m●[39m [1mAgent[0m(h)
+[38;5;248m  ⎿  [39mBackgrounded agent[38;5;248m (↓ t…[39m
+
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mWaiting for [1m1[0m[38;5;248m background agent [39m
+  [38;5;248mto finish[39m
+
+[38;5;244m──────────────────────────────────
+[39m❯ [7m [0m
+[38;5;244m──────────────────────────────────
+[39m  [38;5;248m⏸ manual mode on · [38;5;44m2 backgroun[39m
+
+  [1m● main
+[0m  [38;5;248m◯ general-purpose[39m [38;5;248m11s · ↓ 15 to…

@@ -45,14 +45,16 @@ export interface Daemon {
    * Follows [agentIds] by what the daemon pushes (`agents_watch`, core/toolWatches.ts): [heard] is told the harness each
    * state event is about. False from a daemon too old to push to tools, or one that refused the watch; the caller then
    * looks for itself. [lost] is told once when the line ends, unless the caller closed it: nothing more is pushed then.
-   * A line a test makes may have none.
+   * With `turnsOnly` the daemon looks for no question of theirs on this watch's account, which it does by reading their
+   * panes, and tells it of each prompt too, without its words; a daemon from before it looks as for any watch. A line a
+   * test makes may have none.
    */
-  watch?(agentIds: string[], heard: (agentId: string, event: PushedEvent) => void, lost?: (error: AgentClientError) => void): Promise<boolean>
+  watch?(agentIds: string[], heard: (agentId: string, event: PushedEvent) => void, lost?: (error: AgentClientError) => void, options?: { turnsOnly?: true }): Promise<boolean>
   close(): void
 }
 
 /** What the daemon pushes a watch (core/toolWatches.ts). */
-const PUSHED = new Set(['agent_activity', 'turn_ended', 'commander_question', 'commander_question_close', 'agent_synced', 'agent_deleted'])
+const PUSHED = new Set(['agent_activity', 'turn_ended', 'user_message', 'commander_question', 'commander_question_close', 'agent_synced', 'agent_deleted'])
 
 /** A pushed event as a listener hears it: its type and payload. */
 export interface PushedEvent { type: string; payload: Record<string, unknown> }
@@ -155,11 +157,11 @@ export async function openDaemon(where: Where, machineId: string = where.machine
           features: Array.isArray(features) ? features.filter((feature): feature is string => typeof feature === 'string') : [],
           close: () => { closed = true; socket.close() },
           request,
-          watch: async (agentIds, listener, ended) => {
+          watch: async (agentIds, listener, ended, options) => {
             // Listening before the daemon answers: a change pushed between its answer and the caller's next look is kept.
             heard = listener
             lost = ended
-            const reply = await request('agents_watch', { agentIds })
+            const reply = await request('agents_watch', { agentIds, ...options })
             if (reply.ok === true) return true
             heard = null
             lost = undefined

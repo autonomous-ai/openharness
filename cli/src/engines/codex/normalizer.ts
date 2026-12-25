@@ -1,5 +1,7 @@
 import type { EngineNormalizer } from '../types.js'
 import type { LastTurnText, LiveEvent, SessionEvent } from '../../lib/normalize.js'
+import { literalToolCall } from '../../lib/literalToolCall.js'
+import { TurnAsking } from '../kit/turnAsking.js'
 import {
   codexToolDescriptor,
   isCodexInternalToolCall,
@@ -301,6 +303,9 @@ export class CodexNormalizer implements EngineNormalizer {
   private compactJustEmitted = false
   /** Objective of the active `/goal`, so its re-injection each turn isn't read as a new submission. */
   private goalObjective: string | null = null
+  private readonly turnAsking = new TurnAsking()
+  /** A child was at work here. One can outlive its turn, whose end closes every card, so it is not taken for ended. */
+  private hadChildren = false
   /** When Codex wrote the last record read (its own `timestamp`), epoch ms; undefined when it says none. */
   at: number | undefined
 
@@ -311,13 +316,17 @@ export class CodexNormalizer implements EngineNormalizer {
 
   get turnOpen(): boolean { return this.open }
 
+  /** See `LiveTurn.asking` and `LiveTurn.call`. */
+  get asking(): string | undefined { return this.turnAsking.value }
+  get openCall(): string | undefined { return this.turnAsking.call }
+
   closeTurn(): void { this.open = false; this.pendingTask = false }
 
   ingest(line: string): LiveEvent[] {
     const raw = parse(line)
     const at = typeof raw?.timestamp === 'string' ? Date.parse(raw.timestamp) : NaN
     this.at = Number.isSafeInteger(at) ? at : undefined
-    if (!raw) return []
+    if (!raw) { if (line.trim()) this.turnAsking.doubt(); return [] }
     const topType = string(raw.type)
     const item = payload(raw)
     const type = string(item?.type)
@@ -357,7 +366,7 @@ export class CodexNormalizer implements EngineNormalizer {
       const events: LiveEvent[] = []
       if (this.open) events.push({ type: 'turn_ended', payload: {} })
       this.pendingTask = false
-      this.open = true
+      this.openTurn()
       events.push({ type: 'turn_started', payload: { userMessage: message } })
       return events
     }
@@ -403,9 +412,21 @@ export class CodexNormalizer implements EngineNormalizer {
     const events: LiveEvent[] = []
     if (this.open) events.push({ type: 'turn_ended', payload: {} })
     this.pendingTask = false
-    this.open = true
+    this.openTurn()
     events.push({ type: 'turn_started', payload: { userMessage } })
     return events
+  }
+
+  private openTurn(): void {
+    this.open = true
+    this.turnAsking.opened(this.at, this.hadChildren)
+  }
+
+  /** A call began, for `asking`. A script (code mode) runs its tools inside its one record: only one that is a single
+   *  call asks once. */
+  private asks(id: string, name: string, input: unknown): void {
+    this.turnAsking.started(id, name !== 'exec' || (typeof input === 'string' && literalToolCall(input) !== null))
+    if (ORCHESTRATION_TOOLS.has(name)) { this.hadChildren = true; this.turnAsking.doubt() }
   }
 
   private responseItem(type: string, item: JsonObject): LiveEvent[] {
@@ -434,6 +455,7 @@ export class CodexNormalizer implements EngineNormalizer {
     if (type === 'function_call' || type === 'custom_tool_call' || type === 'tool_search_call') {
       const id = string(item.call_id) || string(item.id)
       const name = string(item.name) || (type === 'tool_search_call' ? 'tool_search' : 'tool')
+      if (this.mode === 'live') this.asks(id, name, item.arguments ?? item.input)
       if (!id) return []
       if (isCodexInternalToolCall(name, item.arguments ?? item.input)) {
         this.hiddenToolCalls.add(id)
@@ -457,6 +479,7 @@ export class CodexNormalizer implements EngineNormalizer {
 
     if (type === 'function_call_output' || type === 'custom_tool_call_output' || type === 'tool_search_output') {
       const id = string(item.call_id) || string(item.id)
+      this.turnAsking.ended(id)
       if (!id) return []
       if (this.hiddenToolCalls.delete(id)) return []
       const rawName = this.rawToolNames.get(id) || ''

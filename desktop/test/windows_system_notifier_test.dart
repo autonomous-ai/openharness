@@ -32,7 +32,7 @@ void main() {
     final answer = await windows.show(
       id: 'harness-agent:m1/a1',
       title: 'Fix login',
-      body: 'Finished',
+      body: 'Done',
       machineId: 'm1',
       agentId: 'a1',
     );
@@ -41,7 +41,7 @@ void main() {
     expect(calls.single.arguments, {
       'id': 'harness-agent:m1/a1',
       'title': 'Fix login',
-      'body': 'Finished',
+      'body': 'Done',
       'machineId': 'm1',
       'agentId': 'a1',
       'tag': windowsToastTag('harness-agent:m1/a1'),
@@ -75,7 +75,7 @@ void main() {
     await windows.show(
       id: 'harness-agent:m1/a1',
       title: 'Fix login',
-      body: 'Finished',
+      body: 'Done',
       machineId: 'má/chine',
       agentId: 'a ?#%',
     );
@@ -88,7 +88,7 @@ void main() {
     await windows.show(
       id: 'long',
       title: 'Fix login',
-      body: 'Finished',
+      body: 'Done',
       machineId: 'm' * 240,
       agentId: 'a1',
     );
@@ -100,7 +100,7 @@ void main() {
     Future<NotificationPermission> show() => windows.show(
       id: 'id',
       title: 'Fix login',
-      body: 'Finished',
+      body: 'Done',
       machineId: 'm1',
       agentId: 'a1',
     );

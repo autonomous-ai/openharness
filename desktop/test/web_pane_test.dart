@@ -31,6 +31,7 @@ Map<String, dynamic> _frame(
   String? viewerError,
   String? viewerName,
   Map<String, dynamic>? verdict,
+  Object? background,
   String dsh = 'autonomous/autonomous-circuit',
 }) => {
   'id': id,
@@ -42,6 +43,7 @@ Map<String, dynamic> _frame(
   'viewerError': ?viewerError,
   'viewerName': ?viewerName,
   'verdict': ?verdict,
+  'background': ?background,
   'terminal': {
     'available': terminalAvailable,
     if (terminalAvailable)
@@ -59,6 +61,7 @@ Future<void> _synced(
   String? viewerError,
   String? viewerName,
   Map<String, dynamic>? verdict,
+  Object? background,
   String? dsh,
 }) => app.handleEventForTest('m', {
   'type': 'agent_synced',
@@ -70,6 +73,7 @@ Future<void> _synced(
       viewerError: viewerError,
       viewerName: viewerName,
       verdict: verdict,
+      background: background,
       dsh: dsh ?? 'autonomous/autonomous-circuit',
     ),
   },
@@ -521,9 +525,8 @@ void main() {
   testWidgets(
     'a working agent\'s viewer says Working, keeps the last check for its tooltip, and goes back when the turn ends',
     (tester) async {
-      final app = createApp();
+      final app = createApp(connected: true);
       addTearDown(app.dispose);
-      app.stateOf('m')!.nodeOnline = true;
       final input = <TerminalBinaryFrame>[];
       app.adoptSessionForTest(terminal('a0', input));
       await mount(tester, app);
@@ -564,6 +567,54 @@ void main() {
         ),
         findsOneWidget,
       );
+
+      // It asks something in the middle of the turn, which stays open (#6127).
+      await app.handleEventForTest('m', {
+        'type': 'commander_question',
+        'agentId': 'a0',
+        'payload': {
+          'requestId': 'd_x',
+          'questions': <dynamic>[],
+          'dialog': 'account',
+        },
+      });
+      await tester.pump();
+      expect(app.stateOf('m')!.blockedAgents, contains('a0'));
+      expect(
+        find.descendant(of: status, matching: find.text('Working')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: status, matching: find.text('Ready')),
+        findsNothing,
+      );
+      await app.handleEventForTest('m', {
+        'type': 'commander_question_close',
+        'agentId': 'a0',
+        'payload': {'requestId': 'd_x'},
+      });
+      await tester.pump();
+
+      // Its engine holds the turn open only to wait for its commands (#6127),
+      // then it works again, a command beside it.
+      for (final (background, label) in [
+        ({'count': 1, 'waits': true}, 'Ready'),
+        ({'count': 1}, 'Working'),
+      ]) {
+        await _synced(
+          app,
+          'a0',
+          viewerUrl: 'http://127.0.0.1:4179/',
+          verdict: {'ready': true, 'summary': 'deck.pdf · 5 slides'},
+          background: background,
+        );
+        await tester.pump();
+        expect(
+          find.descendant(of: status, matching: find.text(label)),
+          findsOneWidget,
+          reason: '$background',
+        );
+      }
 
       await turn('turn_ended');
       await tester.pump();
