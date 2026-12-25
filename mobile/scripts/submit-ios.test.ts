@@ -214,7 +214,7 @@ function startFromLive(s: Store, v: Version): void {
 // -- the stand-in ---------------------------------------------------------------------------------
 
 type Entry = { method: string; host: string; path: string; api: boolean; auth: string | null; body: any };
-type Reply = { status: number; body?: unknown; type?: string; unknown?: boolean };
+type Reply = { status: number; body?: unknown; type?: string; unknown?: boolean; location?: string };
 type StandIn = {
   url: string;
   store: Store;
@@ -303,7 +303,10 @@ async function serve(srv: StandIn, publicKey: KeyObject, clock: { t: number }, r
   if (srv.nextBase && next) (reply.body as Page).links.next = next.replace(srv.url, srv.nextBase);
   if (reply.unknown) srv.unknown.push(`${method} ${url.pathname}`);
   const body = reply.body === undefined ? undefined : Buffer.isBuffer(reply.body) ? reply.body : Buffer.from(JSON.stringify(reply.body));
-  res.writeHead(reply.status, body ? { 'content-type': reply.type ?? 'application/json' } : {});
+  res.writeHead(reply.status, {
+    ...(body ? { 'content-type': reply.type ?? 'application/json' } : {}),
+    ...(reply.location ? { location: reply.location } : {}),
+  });
   res.end(body);
   check(srv, entry);
   srv.afterRequest?.(entry);
@@ -1346,6 +1349,18 @@ test('a next link to another address is not followed: the token goes to the stor
   assert.equal(res.code, 1, res.out);
   assert.match(res.out, /stopped at 1 countries: .*another address/);
   assert.deepEqual(res.reqs.filter((q) => !q.host.startsWith('127.0.0.1:')).map((q) => q.host), []);
+});
+
+test('a redirect is not followed: what a write carries, the notes here, goes to the store only', async (t) => {
+  const r = await rig(t);
+  const elsewhere = r.srv.url.replace('127.0.0.1', 'localhost');
+  r.srv.failOn = (e) => (e.method === 'PATCH' && e.path.startsWith('/v1/appStoreReviewDetails/') && e.host.startsWith('127.0.0.1:')
+    ? { status: 307, location: `${elsewhere}${e.path}` }
+    : null);
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 10 review details: PATCH \/v1\/appStoreReviewDetails\/[^:]+: status 307/);
+  assert.deepEqual(res.reqs.filter((q) => !q.host.startsWith('127.0.0.1:')).map((q) => `${q.method} ${q.host}`), []);
 });
 
 test('a read with no answer stops the run, naming it', async (t) => {
