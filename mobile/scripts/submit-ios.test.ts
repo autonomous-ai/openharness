@@ -1,0 +1,1118 @@
+// Cases for submit-ios.ts: `node --test mobile/scripts/submit-ios.test.ts`.
+//
+// Each case runs the real script against a stand-in App Store Connect: a server on 127.0.0.1 that
+// holds a store in memory, answers in Apple's JSON:API shapes (data, attributes, relationships,
+// included, links.next) and checks each token's ES256 signature with a key pair made here. Nothing
+// reaches Apple; every id, code and sign-in below is made up. Each case's files go into a new
+// temporary folder.
+import assert from 'node:assert/strict';
+import { createHash, generateKeyPairSync, verify } from 'node:crypto';
+import type { KeyObject } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import type { TestContext } from 'node:test';
+import { run } from './submit-ios.ts';
+
+const KEY_ID = 'FAKEKEY123';
+const ISSUER_ID = 'fake-issuer-5c1d';
+const DEMO_NAME = 'reviewer@example.test';
+const DEMO_PASSWORD = 'fake-pass-Kq7';
+// The notes can hold sign-in details, so no part of them may be printed.
+const NOTES_PHRASE = 'Sign in with the demo account';
+const LIVE_NOTES = `${NOTES_PHRASE}. Enter the code 000419 when asked.`;
+const NOTES = `${NOTES_PHRASE} in the fields above.\nEnter the code 000419 when the app asks.`;
+const START = Date.UTC(2026, 11, 25, 8, 0, 0);
+
+type Texts = { description: string; keywords: string; promotionalText: string; whatsNew: string };
+const TEXT_KEYS = ['description', 'keywords', 'promotionalText', 'whatsNew'] as const;
+const OLD: Texts = { description: 'Your agents keep working.', keywords: 'terminal,agent', promotionalText: 'Old promo.', whatsNew: 'Old news.' };
+const NEW: Texts = { description: 'Check on your agents from anywhere.', keywords: 'terminal,agent,phone', promotionalText: 'New promo.', whatsNew: 'Accounts on the phone.' };
+const PREPARED: Texts = { description: 'Prepared description.', keywords: 'prepared', promotionalText: 'Prepared promo.', whatsNew: 'Prepared news.' };
+
+// Only what the script and the stand-in read of a PNG: its signature and the size in its IHDR
+// chunk. The tag makes each file's bytes, and so its checksum, its own.
+function png(width: number, height: number, tag: string): Buffer {
+  const head = Buffer.alloc(33);
+  Buffer.from('89504e470d0a1a0a', 'hex').copy(head);
+  head.writeUInt32BE(13, 8);
+  head.write('IHDR', 12, 'latin1');
+  head.writeUInt32BE(width, 16);
+  head.writeUInt32BE(height, 20);
+  head.writeUInt8(8, 24);
+  head.writeUInt8(2, 25);
+  return Buffer.concat([head, Buffer.from(tag.repeat(64))]);
+}
+
+const P67_HOME = png(1290, 2796, 'new 67 home');
+const P67_CHAT = png(1290, 2796, 'new 67 chat');
+const P61_HOME = png(1179, 2556, 'new 61 home');
+const FOLDER = { 'APP_IPHONE_67/01-home.png': P67_HOME, 'APP_IPHONE_67/02-chat.png': P67_CHAT, 'APP_IPHONE_61/01-home.png': P61_HOME };
+const OLD_67A = png(1290, 2796, 'old 67 a');
+const OLD_67B = png(1290, 2796, 'old 67 b');
+const OLD_65 = png(1242, 2688, 'old 65');
+const OLD_61 = png(1179, 2556, 'old 61');
+const PREPARED_67 = png(1290, 2796, 'prepared 67');
+const PREPARED_67B = png(1290, 2796, 'prepared 67 b');
+
+// -- the store ------------------------------------------------------------------------------------
+
+type Version = { id: string; versionString: string; state: string; releaseType: string; buildId: string | null };
+type Loc = Texts & { id: string; versionId: string; locale: string };
+type Detail = {
+  id: string;
+  versionId: string;
+  contactFirstName: string | null;
+  contactLastName: string | null;
+  contactPhone: string | null;
+  contactEmail: string | null;
+  demoAccountName: string | null;
+  demoAccountPassword: string | null;
+  demoAccountRequired: boolean;
+  notes: string | null;
+};
+type ShotSet = { id: string; localizationId: string; displayType: string; shotIds: string[] };
+type Shot = {
+  id: string;
+  fileName: string;
+  fileSize: number;
+  checksum: string | null;
+  state: string;
+  width: number | null;
+  height: number | null;
+  file: string | null;
+  parts: Record<string, string>;
+};
+type Build = { id: string; version: string; processingState: string; preReleaseVersionId: string };
+type Submission = { id: string; state: string };
+type Item = { id: string; submissionId: string; versionId: string };
+type Store = {
+  seq: number;
+  // Whether a new version brings the review details of the one on sale along: not known of the
+  // real store, so the cases try both.
+  carriesReviewDetails: boolean;
+  app: { id: string; bundleId: string };
+  availability: { id: string; availableInNewTerritories: boolean };
+  territories: { id: string; territory: string; available: boolean }[];
+  preReleaseVersions: { id: string; version: string }[];
+  builds: Build[];
+  versions: Version[];
+  localizations: Loc[];
+  reviewDetails: Detail[];
+  sets: ShotSet[];
+  shots: Record<string, Shot>;
+  submissions: Submission[];
+  items: Item[];
+};
+
+const EDITABLE = new Set(['PREPARE_FOR_SUBMISSION', 'DEVELOPER_REJECTED', 'REJECTED', 'METADATA_REJECTED', 'INVALID_BINARY']);
+const DETAIL_KEYS = ['contactFirstName', 'contactLastName', 'contactPhone', 'contactEmail', 'demoAccountName', 'demoAccountPassword', 'demoAccountRequired', 'notes'] as const;
+
+function md5(bytes: Buffer): string {
+  return createHash('md5').update(bytes).digest('hex');
+}
+
+function addSet(s: Store, localizationId: string, displayType: string): ShotSet {
+  const set: ShotSet = { id: `set-${++s.seq}`, localizationId, displayType, shotIds: [] };
+  s.sets.push(set);
+  return set;
+}
+
+function addShot(s: Store, set: ShotSet, fileName: string, bytes: Buffer): void {
+  const id = `shot-${++s.seq}`;
+  s.shots[id] = {
+    id, fileName, fileSize: bytes.length, checksum: md5(bytes), state: 'COMPLETE',
+    width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), file: bytes.toString('base64'), parts: {},
+  };
+  set.shotIds.push(id);
+}
+
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+// 120 made-up territories, more than two pages of 50; every seventh is off.
+const TERRITORIES = Array.from({ length: 120 }, (_, i) => `X${LETTERS[Math.floor(i / 26)]}${LETTERS[i % 26]}`);
+
+// The app with 1.0.15 on sale, its review details holding notes and the demo sign-in, and builds 106
+// and 107 of 1.0.16 uploaded; no 1.0.16 record yet.
+function world(): Store {
+  const s: Store = {
+    seq: 0,
+    carriesReviewDetails: true,
+    app: { id: 'app-1', bundleId: 'ai.autonomous.harness.ios' },
+    availability: { id: 'availability-1', availableInNewTerritories: true },
+    territories: TERRITORIES.map((t, i) => ({ id: `ta-${t}`, territory: t, available: i % 7 !== 0 })),
+    preReleaseVersions: [{ id: 'prv-1015', version: '1.0.15' }, { id: 'prv-1016', version: '1.0.16' }],
+    builds: [
+      { id: 'build-97', version: '97', processingState: 'VALID', preReleaseVersionId: 'prv-1015' },
+      { id: 'build-106', version: '106', processingState: 'VALID', preReleaseVersionId: 'prv-1016' },
+      { id: 'build-107', version: '107', processingState: 'VALID', preReleaseVersionId: 'prv-1016' },
+    ],
+    versions: [{ id: 'ver-live', versionString: '1.0.15', state: 'READY_FOR_DISTRIBUTION', releaseType: 'MANUAL', buildId: 'build-97' }],
+    localizations: [{ id: 'loc-live', versionId: 'ver-live', locale: 'en-US', ...OLD }],
+    reviewDetails: [{
+      id: 'rd-live', versionId: 'ver-live', contactFirstName: 'Fake', contactLastName: 'Person', contactPhone: '+10000000000',
+      contactEmail: 'contact@example.test', demoAccountName: DEMO_NAME, demoAccountPassword: DEMO_PASSWORD,
+      demoAccountRequired: true, notes: LIVE_NOTES,
+    }],
+    sets: [],
+    shots: {},
+    submissions: [],
+    items: [],
+  };
+  const set67 = addSet(s, 'loc-live', 'APP_IPHONE_67');
+  addShot(s, set67, 'old-67-a.png', OLD_67A);
+  addShot(s, set67, 'old-67-b.png', OLD_67B);
+  addShot(s, addSet(s, 'loc-live', 'APP_IPHONE_65'), 'old-65.png', OLD_65);
+  addShot(s, addSet(s, 'loc-live', 'APP_IPHONE_61'), 'old-61.png', OLD_61);
+  return s;
+}
+
+// A 1.0.16 record being prepared, as a person or an earlier run left it.
+function prepared(s: Store): Version {
+  const v: Version = { id: 'ver-1016', versionString: '1.0.16', state: 'PREPARE_FOR_SUBMISSION', releaseType: 'AFTER_APPROVAL', buildId: null };
+  s.versions.push(v);
+  s.localizations.push({ id: 'loc-1016', versionId: v.id, locale: 'en-US', ...PREPARED });
+  addShot(s, addSet(s, 'loc-1016', 'APP_IPHONE_67'), 'prepared-67.png', PREPARED_67);
+  s.reviewDetails.push({
+    id: 'rd-1016', versionId: v.id, contactFirstName: 'Fake', contactLastName: 'Person', contactPhone: '+10000000000',
+    contactEmail: 'contact@example.test', demoAccountName: DEMO_NAME, demoAccountPassword: DEMO_PASSWORD,
+    demoAccountRequired: true, notes: 'Prepared notes.',
+  });
+  return v;
+}
+
+// Apple starts a new version from the one on sale: its texts and its pictures, and here, when the
+// case says so, its review details without the notes.
+function startFromLive(s: Store, v: Version): void {
+  const live = s.versions.find((x) => x.state === 'READY_FOR_DISTRIBUTION');
+  const from = live && s.localizations.find((l) => l.versionId === live.id);
+  if (!from) return;
+  const detail = s.reviewDetails.find((d) => d.versionId === live.id);
+  if (s.carriesReviewDetails && detail) s.reviewDetails.push({ ...detail, id: `rd-${++s.seq}`, versionId: v.id, notes: null });
+  const lid = `loc-${++s.seq}`;
+  s.localizations.push({ ...from, id: lid, versionId: v.id, whatsNew: '' });
+  for (const x of s.sets.filter((y) => y.localizationId === from.id)) {
+    const copy = addSet(s, lid, x.displayType);
+    for (const sid of x.shotIds) {
+      const nid = `shot-${++s.seq}`;
+      s.shots[nid] = { ...s.shots[sid], id: nid, parts: {} };
+      copy.shotIds.push(nid);
+    }
+  }
+}
+
+// -- the stand-in ---------------------------------------------------------------------------------
+
+type Entry = { method: string; path: string; api: boolean; auth: string | null; body: any };
+type Reply = { status: number; body?: unknown; type?: string; unknown?: boolean };
+type StandIn = {
+  url: string;
+  store: Store;
+  requests: Entry[];
+  violations: string[];
+  unknown: string[];
+  tokens: Set<string>;
+  // Reads lag writes: after a write, this many reads still see the store as it was before it.
+  lagLooks: number;
+  lagLeft: number;
+  before: Store;
+  dropAnswer: ((e: Entry) => boolean) | null;
+  failOn: ((e: Entry) => Reply | null) | null;
+  failFiles: Set<string>;
+  misreportSize: boolean;
+  beforeWrite: ((e: Entry) => void) | null;
+  afterRequest: ((e: Entry) => void) | null;
+  hadFinished: Set<string>;
+};
+
+async function standIn(t: TestContext, store: Store, publicKey: KeyObject, clock: { t: number }): Promise<StandIn> {
+  const srv: StandIn = {
+    url: '', store, requests: [], violations: [], unknown: [], tokens: new Set(), lagLooks: 0, lagLeft: 0, before: store,
+    dropAnswer: null, failOn: null, failFiles: new Set(), misreportSize: false, beforeWrite: null, afterRequest: null,
+    hadFinished: new Set(),
+  };
+  const server = http.createServer((req, res) => {
+    serve(srv, publicKey, clock, req, res).catch((e: unknown) => {
+      srv.violations.push(`the stand-in failed: ${String(e)}`);
+      res.destroy();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  srv.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  t.after(() => new Promise<void>((resolve) => {
+    server.closeAllConnections();
+    server.close(() => resolve());
+  }));
+  check(srv, null);
+  return srv;
+}
+
+async function serve(srv: StandIn, publicKey: KeyObject, clock: { t: number }, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  const raw = Buffer.concat(chunks);
+  const url = new URL(req.url ?? '/', srv.url);
+  const method = req.method ?? 'GET';
+  const api = /^\/v[12]\//.test(url.pathname);
+  const entry: Entry = {
+    method, path: url.pathname, api, auth: req.headers.authorization ?? null,
+    body: api && raw.length ? JSON.parse(raw.toString('utf8')) : null,
+  };
+  srv.requests.push(entry);
+  let reply: Reply;
+  if (!api) {
+    reply = fileServer(srv, method, url, req, raw);
+  } else {
+    const refused = tokenProblem(srv, publicKey, clock, req.headers.authorization);
+    const failed = refused ? null : srv.failOn?.(entry) ?? null;
+    if (refused) {
+      reply = { status: 401, body: apiError('401', 'NOT_AUTHORIZED', refused) };
+    } else if (failed) {
+      reply = failed;
+    } else if (method === 'GET') {
+      const view = srv.lagLeft > 0 ? srv.before : srv.store;
+      if (srv.lagLeft > 0) srv.lagLeft--;
+      reply = route(srv, view, method, url, null);
+    } else {
+      srv.beforeWrite?.(entry);
+      srv.before = structuredClone(srv.store);
+      srv.lagLeft = srv.lagLooks;
+      reply = route(srv, srv.store, method, url, entry.body);
+      if (srv.dropAnswer?.(entry)) {
+        // The write is applied and its answer never sent, as when a connection drops mid-answer.
+        srv.dropAnswer = null;
+        check(srv, entry);
+        req.socket.destroy();
+        return;
+      }
+    }
+  }
+  if (reply.unknown) srv.unknown.push(`${method} ${url.pathname}`);
+  const body = reply.body === undefined ? undefined : Buffer.isBuffer(reply.body) ? reply.body : Buffer.from(JSON.stringify(reply.body));
+  res.writeHead(reply.status, body ? { 'content-type': reply.type ?? 'application/json' } : {});
+  res.end(body);
+  check(srv, entry);
+  srv.afterRequest?.(entry);
+}
+
+// After every request: a set that once held a finished picture still holds one.
+function check(srv: StandIn, e: Entry | null): void {
+  const s = srv.store;
+  for (const set of s.sets) {
+    if (set.shotIds.some((id) => s.shots[id]?.state === 'COMPLETE')) srv.hadFinished.add(set.id);
+    else if (srv.hadFinished.has(set.id)) srv.violations.push(`${set.displayType} (${set.id}) held no finished picture after ${e?.method} ${e?.path}`);
+  }
+}
+
+// A picture goes only when no new one is still on its way.
+function checkNoneUnfinished(srv: StandIn, what: string): void {
+  const unfinished = Object.values(srv.store.shots).filter((x) => x.state === 'AWAITING_UPLOAD' || x.state === 'UPLOAD_COMPLETE');
+  if (unfinished.length) srv.violations.push(`${what} went while ${unfinished.length} new pictures were unfinished`);
+}
+
+function tokenProblem(srv: StandIn, publicKey: KeyObject, clock: { t: number }, header: string | undefined): string | null {
+  const token = /^Bearer ([\w-]+\.[\w-]+\.[\w-]+)$/.exec(header ?? '')?.[1];
+  if (!token) return 'No bearer token.';
+  const [head, claims, signature] = token.split('.');
+  const h = JSON.parse(Buffer.from(head, 'base64url').toString('utf8'));
+  const c = JSON.parse(Buffer.from(claims, 'base64url').toString('utf8'));
+  if (h.alg !== 'ES256' || h.kid !== KEY_ID || h.typ !== 'JWT') return 'The token header is wrong.';
+  const signed = verify('sha256', Buffer.from(`${head}.${claims}`), { key: publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64url'));
+  if (!signed) return 'The token signature is wrong.';
+  if (c.iss !== ISSUER_ID || c.aud !== 'appstoreconnect-v1') return 'The token claims are wrong.';
+  const now = clock.t / 1000;
+  if (!(c.exp > now) || c.iat > now || c.exp - c.iat > 20 * 60) return 'The token has expired or lives too long.';
+  srv.tokens.add(token);
+  return null;
+}
+
+// Apple splits an upload into parts, each PUT to its own address with the headers it names.
+function operations(base: string, shot: Shot) {
+  const half = Math.ceil(shot.fileSize / 2);
+  return [{ offset: 0, length: half }, { offset: half, length: shot.fileSize - half }].map((part, i) => ({
+    method: 'PUT', url: `${base}/upload/${shot.id}/${i}`, length: part.length, offset: part.offset,
+    requestHeaders: [{ name: 'Content-Type', value: 'image/png' }],
+  }));
+}
+
+// The addresses the store answers with for a picture's bytes: no token is needed, nor taken.
+function fileServer(srv: StandIn, method: string, url: URL, req: IncomingMessage, raw: Buffer): Reply {
+  const text = (status: number, words: string, unknown = false): Reply => ({ status, body: Buffer.from(words), type: 'text/plain', unknown });
+  const upload = /^\/upload\/([^/]+)\/(\d)$/.exec(url.pathname);
+  if (method === 'PUT' && upload) {
+    const shot = srv.store.shots[upload[1]];
+    const op = shot && operations(srv.url, shot)[Number(upload[2])];
+    if (!op || raw.length !== op.length || req.headers['content-type'] !== 'image/png') return text(400, 'bad upload');
+    shot.parts[String(op.offset)] = raw.toString('base64');
+    return { status: 200 };
+  }
+  const image = /^\/image\/([^/]+)\/(\d+)x(\d+)bb\.png$/.exec(url.pathname);
+  if (method === 'GET' && image) {
+    const shot = srv.store.shots[image[1]];
+    if (!shot?.file || Number(image[2]) !== shot.width || Number(image[3]) !== shot.height) return text(404, 'no such image');
+    return { status: 200, body: Buffer.from(shot.file, 'base64'), type: 'image/png' };
+  }
+  return text(404, 'unknown', true);
+}
+
+// Processing ends at the first look after an upload is committed: COMPLETE at the file's size, or
+// FAILED for a file the case marks, or for bytes or a checksum that don't add up.
+function finish(srv: StandIn, id: string): void {
+  const x = srv.store.shots[id];
+  if (x?.state !== 'UPLOAD_COMPLETE') return;
+  const offsets = Object.keys(x.parts).map(Number).sort((a, b) => a - b);
+  const bytes = Buffer.concat(offsets.map((o) => Buffer.from(x.parts[String(o)], 'base64')));
+  if (bytes.length !== x.fileSize || md5(bytes) !== x.checksum || srv.failFiles.has(x.fileName)) {
+    x.state = 'FAILED';
+    return;
+  }
+  x.state = 'COMPLETE';
+  x.file = bytes.toString('base64');
+  x.width = bytes.readUInt32BE(16) + (srv.misreportSize ? 2 : 0);
+  x.height = bytes.readUInt32BE(20);
+}
+
+function apiError(status: string, code: string, title: string) {
+  return { errors: [{ id: `error-${status}`, status, code, title, detail: 'The stand-in refused this request.' }] };
+}
+
+type Page = { data: any[]; included?: unknown[]; links: { self: string; next?: string }; meta: { paging: { total: number; limit: number } } };
+
+function page(url: URL, all: unknown[], max: number): Page {
+  const limit = Math.min(Number(url.searchParams.get('limit') ?? max), max);
+  const from = Number(url.searchParams.get('cursor') ?? 0);
+  const links: Page['links'] = { self: url.href };
+  if (from + limit < all.length) {
+    const next = new URL(url);
+    next.searchParams.set('cursor', String(from + limit));
+    links.next = next.href;
+  }
+  return { data: all.slice(from, from + limit), links, meta: { paging: { total: all.length, limit } } };
+}
+
+function route(srv: StandIn, s: Store, method: string, url: URL, body: any): Reply {
+  const b = srv.url;
+  const p = url.pathname;
+  const q = url.searchParams;
+  const includes = (name: string) => (q.get('include') ?? '').split(',').includes(name);
+  const ok = (data: unknown, status = 200): Reply => ({ status, body: data });
+  const one = (data: unknown, status = 200): Reply => ok({ data, links: { self: url.href } }, status);
+  const conflict = (title: string): Reply => ({ status: 409, body: apiError('409', 'ENTITY_ERROR', title) });
+  const missing: Reply = { status: 404, body: apiError('404', 'NOT_FOUND', 'The specified resource does not exist.') };
+  const match = (re: RegExp): string | null => re.exec(p)?.[1] ?? null;
+  const rel = (name: string): string | undefined => body?.data?.relationships?.[name]?.data?.id;
+  const attrs = body?.data?.attributes ?? {};
+  const links = (type: string, id: string) => ({ self: `${b}/v1/${type}/${id}` });
+  const shaped = (type: string, id?: string) => body?.data?.type === type && (id === undefined || body.data.id === id);
+
+  const version = (v: Version) => ({
+    type: 'appStoreVersions', id: v.id,
+    attributes: {
+      platform: 'IOS', versionString: v.versionString, appStoreState: v.state, appVersionState: v.state,
+      releaseType: v.releaseType, earliestReleaseDate: null, downloadable: true, createdDate: '2026-12-01T00:00:00.000-08:00',
+    },
+    relationships: { build: { links: { self: `${b}/v1/appStoreVersions/${v.id}/relationships/build`, related: `${b}/v1/appStoreVersions/${v.id}/build` } } },
+    links: links('appStoreVersions', v.id),
+  });
+  const build = (x: Build, withVersion: boolean) => ({
+    type: 'builds', id: x.id,
+    attributes: {
+      version: x.version, uploadedDate: '2026-12-24T00:00:00.000-08:00', expirationDate: '2027-03-24T00:00:00.000-08:00',
+      expired: false, minOsVersion: '15.0', processingState: x.processingState, usesNonExemptEncryption: false,
+    },
+    relationships: {
+      preReleaseVersion: withVersion
+        ? { data: { type: 'preReleaseVersions', id: x.preReleaseVersionId } }
+        : { links: { related: `${b}/v1/builds/${x.id}/preReleaseVersion` } },
+    },
+    links: links('builds', x.id),
+  });
+  const loc = (l: Loc) => ({
+    type: 'appStoreVersionLocalizations', id: l.id,
+    attributes: {
+      locale: l.locale, description: l.description, keywords: l.keywords, marketingUrl: null,
+      promotionalText: l.promotionalText, supportUrl: null, whatsNew: l.whatsNew,
+    },
+    links: links('appStoreVersionLocalizations', l.id),
+  });
+  const detail = (d: Detail) => ({
+    type: 'appStoreReviewDetails', id: d.id,
+    attributes: Object.fromEntries(DETAIL_KEYS.map((k) => [k, d[k]])),
+    links: links('appStoreReviewDetails', d.id),
+  });
+  const set = (x: ShotSet) => ({
+    type: 'appScreenshotSets', id: x.id, attributes: { screenshotDisplayType: x.displayType },
+    relationships: { appScreenshots: { links: { self: `${b}/v1/appScreenshotSets/${x.id}/relationships/appScreenshots`, related: `${b}/v1/appScreenshotSets/${x.id}/appScreenshots` } } },
+    links: links('appScreenshotSets', x.id),
+  });
+  const shot = (x: Shot) => ({
+    type: 'appScreenshots', id: x.id,
+    attributes: {
+      fileSize: x.fileSize, fileName: x.fileName, sourceFileChecksum: x.checksum,
+      imageAsset: x.width === null ? null : { templateUrl: `${b}/image/${x.id}/{w}x{h}bb.{f}`, width: x.width, height: x.height },
+      assetToken: `asset-${x.id}`, assetType: 'SCREENSHOT',
+      uploadOperations: x.state === 'AWAITING_UPLOAD' ? operations(b, x) : null,
+      assetDeliveryState: {
+        errors: x.state === 'FAILED' ? [{ code: 'IMAGE_TOOL_FAILURE', description: 'The image could not be processed.' }] : [],
+        warnings: [], state: x.state,
+      },
+    },
+    links: links('appScreenshots', x.id),
+  });
+  const submission = (x: Submission) => ({
+    type: 'reviewSubmissions', id: x.id, attributes: { platform: 'IOS', submittedDate: null, state: x.state },
+    relationships: { items: { links: { related: `${b}/v1/reviewSubmissions/${x.id}/items` } } },
+    links: links('reviewSubmissions', x.id),
+  });
+  const item = (x: Item, withVersion: boolean) => ({
+    type: 'reviewSubmissionItems', id: x.id, attributes: { state: 'READY_FOR_REVIEW' },
+    relationships: {
+      appStoreVersion: withVersion
+        ? { data: { type: 'appStoreVersions', id: x.versionId } }
+        : { links: { related: `${b}/v1/reviewSubmissionItems/${x.id}/appStoreVersion` } },
+    },
+    links: links('reviewSubmissionItems', x.id),
+  });
+  let id: string | null;
+
+  if (method === 'GET') {
+    if (p === '/v1/apps') {
+      const apps = [s.app].filter((a) => a.bundleId === q.get('filter[bundleId]'));
+      return ok(page(url, apps.map((a) => ({ type: 'apps', id: a.id, attributes: { bundleId: a.bundleId, name: 'Tim', primaryLocale: 'en-US', sku: 'fake-sku' }, links: links('apps', a.id) })), 200));
+    }
+    if (match(/^\/v1\/apps\/([^/]+)\/appAvailabilityV2$/) === s.app.id) {
+      return one({
+        type: 'appAvailabilities', id: s.availability.id,
+        attributes: { availableInNewTerritories: s.availability.availableInNewTerritories },
+        relationships: { territoryAvailabilities: { links: { related: `${b}/v2/appAvailabilities/${s.availability.id}/territoryAvailabilities` } } },
+        links: { self: `${b}/v2/appAvailabilities/${s.availability.id}` },
+      });
+    }
+    if (match(/^\/v2\/appAvailabilities\/([^/]+)\/territoryAvailabilities$/) === s.availability.id) {
+      const withTerritory = includes('territory');
+      const out = page(url, s.territories.map((x) => ({
+        type: 'territoryAvailabilities', id: x.id,
+        attributes: { available: x.available, releaseDate: null, preOrderEnabled: false, contentStatuses: [x.available ? 'AVAILABLE' : 'CANNOT_SELL'] },
+        relationships: { territory: withTerritory ? { data: { type: 'territories', id: x.territory } } : { links: { related: `${b}/v1/territoryAvailabilities/${x.id}/territory` } } },
+      })), 50);
+      if (withTerritory) out.included = out.data.map((x) => ({ type: 'territories', id: x.relationships.territory.data.id, attributes: { currency: 'USD' } }));
+      return ok(out);
+    }
+    if (p === '/v1/builds') {
+      const list = s.builds.filter((x) => q.get('filter[app]') === s.app.id && (!q.has('filter[version]') || x.version === q.get('filter[version]')));
+      const withVersion = includes('preReleaseVersion');
+      const out = page(url, list.map((x) => build(x, withVersion)), 200);
+      if (withVersion) {
+        out.included = [...new Set(list.map((x) => x.preReleaseVersionId))].map((pid) => ({
+          type: 'preReleaseVersions', id: pid, attributes: { version: s.preReleaseVersions.find((v) => v.id === pid)?.version, platform: 'IOS' },
+        }));
+      }
+      return ok(out);
+    }
+    if (match(/^\/v1\/apps\/([^/]+)\/appStoreVersions$/) === s.app.id) {
+      return ok(page(url, s.versions.filter(() => (q.get('filter[platform]') ?? 'IOS') === 'IOS').map(version), 200));
+    }
+    if ((id = match(/^\/v1\/appStoreVersions\/([^/]+)$/))) {
+      const v = s.versions.find((x) => x.id === id);
+      return v ? one(version(v)) : missing;
+    }
+    if ((id = match(/^\/v1\/appStoreVersions\/([^/]+)\/build$/))) {
+      const v = s.versions.find((x) => x.id === id);
+      if (!v) return missing;
+      const x = s.builds.find((y) => y.id === v.buildId);
+      return one(x ? build(x, false) : null);
+    }
+    if ((id = match(/^\/v1\/appStoreVersions\/([^/]+)\/appStoreVersionLocalizations$/))) {
+      const vid = id;
+      return ok(page(url, s.localizations.filter((l) => l.versionId === vid).map(loc), 200));
+    }
+    if ((id = match(/^\/v1\/appStoreVersions\/([^/]+)\/appStoreReviewDetail$/))) {
+      const vid = id;
+      const d = s.reviewDetails.find((x) => x.versionId === vid);
+      return one(d ? detail(d) : null);
+    }
+    if ((id = match(/^\/v1\/appStoreVersionLocalizations\/([^/]+)\/appScreenshotSets$/))) {
+      const lid = id;
+      return ok(page(url, s.sets.filter((x) => x.localizationId === lid).map(set), 200));
+    }
+    if ((id = match(/^\/v1\/appScreenshotSets\/([^/]+)\/appScreenshots$/))) {
+      const x = s.sets.find((y) => y.id === id);
+      return x ? ok(page(url, x.shotIds.map((sid) => shot(s.shots[sid])), 200)) : missing;
+    }
+    if ((id = match(/^\/v1\/appScreenshots\/([^/]+)$/))) {
+      finish(srv, id);
+      const x = s.shots[id];
+      return x ? one(shot(x)) : missing;
+    }
+    if (p === '/v1/reviewSubmissions') {
+      const states = q.get('filter[state]')?.split(',');
+      const list = s.submissions.filter((x) => q.get('filter[app]') === s.app.id && (!states || states.includes(x.state)));
+      return ok(page(url, list.map(submission), 200));
+    }
+    if ((id = match(/^\/v1\/reviewSubmissions\/([^/]+)\/items$/))) {
+      const sid = id;
+      const withVersion = includes('appStoreVersion');
+      return ok(page(url, s.items.filter((x) => x.submissionId === sid).map((x) => item(x, withVersion)), 200));
+    }
+    return { ...missing, unknown: true };
+  }
+
+  if (method === 'POST' && p === '/v1/appStoreVersions') {
+    if (!shaped('appStoreVersions') || rel('app') !== s.app.id || attrs.platform !== 'IOS') return conflict('Not an app store version of this app.');
+    if (s.versions.some((v) => EDITABLE.has(v.state))) return conflict('A version is already being prepared.');
+    if (s.versions.some((v) => v.versionString === attrs.versionString)) return conflict('That version string is taken.');
+    const v: Version = { id: `ver-${++s.seq}`, versionString: attrs.versionString, state: 'PREPARE_FOR_SUBMISSION', releaseType: attrs.releaseType ?? 'AFTER_APPROVAL', buildId: null };
+    s.versions.push(v);
+    startFromLive(s, v);
+    return one(version(v), 201);
+  }
+  if (method === 'PATCH' && (id = match(/^\/v1\/appStoreVersions\/([^/]+)$/))) {
+    const v = s.versions.find((x) => x.id === id);
+    if (!v) return missing;
+    if (!shaped('appStoreVersions', id)) return conflict('The request names another resource.');
+    if (!EDITABLE.has(v.state)) return conflict('This version can no longer be edited.');
+    if ('versionString' in attrs) v.versionString = attrs.versionString;
+    if ('releaseType' in attrs) v.releaseType = attrs.releaseType;
+    return one(version(v));
+  }
+  if (method === 'PATCH' && (id = match(/^\/v1\/appStoreVersions\/([^/]+)\/relationships\/build$/))) {
+    const v = s.versions.find((x) => x.id === id);
+    const x = s.builds.find((y) => shaped('builds') && y.id === body.data.id);
+    if (!v || !x) return conflict('No such version or build.');
+    v.buildId = x.id;
+    return { status: 204 };
+  }
+  if (method === 'PATCH' && (id = match(/^\/v1\/appStoreVersionLocalizations\/([^/]+)$/))) {
+    const l = s.localizations.find((x) => x.id === id);
+    if (!l) return missing;
+    if (!shaped('appStoreVersionLocalizations', id)) return conflict('The request names another resource.');
+    for (const k of TEXT_KEYS) if (k in attrs) l[k] = attrs[k];
+    return one(loc(l));
+  }
+  if (method === 'PATCH' && (id = match(/^\/v1\/appStoreReviewDetails\/([^/]+)$/))) {
+    const d = s.reviewDetails.find((x) => x.id === id);
+    if (!d) return missing;
+    if (!shaped('appStoreReviewDetails', id)) return conflict('The request names another resource.');
+    if ('demoAccountName' in attrs || 'demoAccountPassword' in attrs) srv.violations.push('the demo sign-in was written');
+    for (const k of DETAIL_KEYS) if (k in attrs) (d as Record<string, unknown>)[k] = attrs[k];
+    return one(detail(d));
+  }
+  if (method === 'POST' && p === '/v1/appScreenshotSets') {
+    const lid = rel('appStoreVersionLocalization');
+    if (!shaped('appScreenshotSets') || !lid || !s.localizations.some((l) => l.id === lid)) return conflict('Not a set of a localization.');
+    if (s.sets.some((x) => x.localizationId === lid && x.displayType === attrs.screenshotDisplayType)) return conflict('That display type already has a set.');
+    return one(set(addSet(s, lid, attrs.screenshotDisplayType)), 201);
+  }
+  if (method === 'DELETE' && (id = match(/^\/v1\/appScreenshotSets\/([^/]+)$/))) {
+    const x = s.sets.find((y) => y.id === id);
+    if (!x) return missing;
+    checkNoneUnfinished(srv, `the ${x.displayType} set`);
+    for (const sid of x.shotIds) delete s.shots[sid];
+    s.sets.splice(s.sets.indexOf(x), 1);
+    return { status: 204 };
+  }
+  if (method === 'PATCH' && (id = match(/^\/v1\/appScreenshotSets\/([^/]+)\/relationships\/appScreenshots$/))) {
+    const x = s.sets.find((y) => y.id === id);
+    const ids: string[] = Array.isArray(body?.data) ? body.data.map((d: { id: string }) => d.id) : [];
+    if (!x || [...ids].sort().join() !== [...x.shotIds].sort().join()) return conflict('The order must name every picture of the set.');
+    x.shotIds = ids;
+    return { status: 204 };
+  }
+  if (method === 'POST' && p === '/v1/appScreenshots') {
+    const x = s.sets.find((y) => y.id === rel('appScreenshotSet'));
+    if (!shaped('appScreenshots') || !x || typeof attrs.fileName !== 'string' || !(attrs.fileSize > 0)) return conflict('Not a picture of a set.');
+    if (x.shotIds.length >= 10) return conflict('A set holds at most 10 pictures.');
+    const sid = `shot-${++s.seq}`;
+    s.shots[sid] = { id: sid, fileName: attrs.fileName, fileSize: attrs.fileSize, checksum: null, state: 'AWAITING_UPLOAD', width: null, height: null, file: null, parts: {} };
+    x.shotIds.push(sid);
+    return one(shot(s.shots[sid]), 201);
+  }
+  if (method === 'PATCH' && (id = match(/^\/v1\/appScreenshots\/([^/]+)$/))) {
+    const x = s.shots[id];
+    if (!x) return missing;
+    if (!shaped('appScreenshots', id)) return conflict('The request names another resource.');
+    if (attrs.uploaded === true && x.state === 'AWAITING_UPLOAD') {
+      x.checksum = attrs.sourceFileChecksum ?? null;
+      x.state = 'UPLOAD_COMPLETE';
+    }
+    return one(shot(x));
+  }
+  if (method === 'DELETE' && (id = match(/^\/v1\/appScreenshots\/([^/]+)$/))) {
+    const sid = id;
+    if (!s.shots[sid]) return missing;
+    checkNoneUnfinished(srv, `picture ${s.shots[sid].fileName}`);
+    for (const y of s.sets) y.shotIds = y.shotIds.filter((x) => x !== sid);
+    delete s.shots[sid];
+    return { status: 204 };
+  }
+  if (method === 'POST' && p === '/v1/reviewSubmissions') {
+    if (!shaped('reviewSubmissions') || attrs.platform !== 'IOS' || rel('app') !== s.app.id) return conflict('Not a submission of this app.');
+    if (s.submissions.some((x) => x.state === 'READY_FOR_REVIEW')) return conflict('A submission is already open.');
+    const x: Submission = { id: `sub-${++s.seq}`, state: 'READY_FOR_REVIEW' };
+    s.submissions.push(x);
+    return one(submission(x), 201);
+  }
+  if (method === 'POST' && p === '/v1/reviewSubmissionItems') {
+    const sub = s.submissions.find((x) => x.id === rel('reviewSubmission'));
+    const v = s.versions.find((x) => x.id === rel('appStoreVersion'));
+    if (!shaped('reviewSubmissionItems') || !sub || !v || sub.state !== 'READY_FOR_REVIEW') return conflict('Not an item of an open submission.');
+    if (s.items.some((x) => x.submissionId === sub.id && x.versionId === v.id)) return conflict('The version is already in the submission.');
+    const x: Item = { id: `item-${++s.seq}`, submissionId: sub.id, versionId: v.id };
+    s.items.push(x);
+    return one(item(x, false), 201);
+  }
+  if (method === 'PATCH' && (id = match(/^\/v1\/reviewSubmissions\/([^/]+)$/))) {
+    const sub = s.submissions.find((x) => x.id === id);
+    if (!sub) return missing;
+    if (!shaped('reviewSubmissions', id)) return conflict('The request names another resource.');
+    if (attrs.canceled) srv.violations.push('a review submission was cancelled');
+    if (attrs.submitted === true) {
+      const versions = s.items.filter((x) => x.submissionId === sub.id).map((x) => s.versions.find((v) => v.id === x.versionId));
+      if (!versions.length || versions.some((v) => !v?.buildId)) return conflict('The submission is not complete.');
+      sub.state = 'WAITING_FOR_REVIEW';
+      for (const v of versions) if (v) v.state = 'WAITING_FOR_REVIEW';
+    }
+    return one(submission(sub));
+  }
+  return { ...missing, unknown: true };
+}
+
+// -- running the script ---------------------------------------------------------------------------
+
+type Rig = { srv: StandIn; store: Store; work: string; home: string; keyPath: string; countries: string; texts: string; pictures: string; clock: { t: number } };
+
+function writeFolder(dir: string, files: Record<string, string | Buffer>): string {
+  mkdirSync(dir, { recursive: true });
+  for (const [name, content] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    writeFileSync(path.join(dir, name), content);
+  }
+  return dir;
+}
+
+async function rig(t: TestContext, edit: (s: Store) => unknown = () => {}): Promise<Rig> {
+  const work = mkdtempSync(path.join(tmpdir(), 'submit-ios-'));
+  const home = path.join(work, 'home');
+  writeFolder(path.join(home, '.appstoreconnect'), { 'harness-release.env': `ASC_KEY_ID=${KEY_ID}\nexport ASC_ISSUER_ID="${ISSUER_ID}"\n` });
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const keyPath = path.join(work, `AuthKey_${KEY_ID}.p8`);
+  writeFileSync(keyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }));
+  chmodSync(keyPath, 0o600);
+  const store = world();
+  edit(store);
+  const clock = { t: START };
+  const srv = await standIn(t, store, publicKey, clock);
+  const countries = path.join(work, 'countries.txt');
+  writeFileSync(countries, `# territory, on sale\n\n${store.territories.map((x) => `${x.territory} ${x.available}`).join('\n')}\n`);
+  const texts = writeFolder(path.join(work, 'texts'), {
+    'description.txt': `${NEW.description}\n`, 'keywords.txt': `${NEW.keywords}\n`, 'promotional.txt': `${NEW.promotionalText}\n`,
+    'whats-new.txt': `${NEW.whatsNew}\n`, 'notes.txt': `${NOTES}\n`,
+  });
+  const pictures = writeFolder(path.join(work, 'pictures'), FOLDER);
+  return { srv, store, work, home, keyPath, countries, texts, pictures, clock };
+}
+
+function args(r: Rig, ...extra: string[]): string[] {
+  return ['--version', '1.0.16', '--build', '106', '--countries', r.countries, '--key', r.keyPath, '--texts', r.texts, '--pictures', r.pictures, ...extra];
+}
+
+type Result = { code: number; out: string; reqs: Entry[]; writes: Entry[] };
+
+// Runs the script once and holds it to what every run owes, whatever it did: an exit code and no
+// throw; no secret in what it prints; the token sent to the store only; nothing asked of the store
+// that Apple doesn't have; and the stand-in's own checks (no set ever empty, nothing cancelled, the
+// demo sign-in never written) clean.
+async function go(r: Rig, argv: string[]): Promise<Result> {
+  const lines: string[] = [];
+  const from = r.srv.requests.length;
+  let code: number;
+  try {
+    code = await run(argv, {
+      baseUrl: r.srv.url, home: r.home, env: {}, log: (line: string) => { lines.push(line); }, now: () => r.clock.t,
+      wait: { intervalMs: 1, limitMs: 40 },
+    });
+  } catch (e) {
+    lines.push(String((e as Error)?.stack ?? e));
+    code = -1;
+  }
+  const out = lines.join('\n');
+  const reqs = r.srv.requests.slice(from);
+  assert.notEqual(code, -1, `run() threw:\n${out}`);
+  for (const secret of [DEMO_NAME, DEMO_PASSWORD, KEY_ID, ISSUER_ID, NOTES_PHRASE, ...r.srv.tokens]) {
+    assert.ok(!out.includes(secret), `the output holds a secret (${secret.slice(0, 12)}):\n${out}`);
+  }
+  assert.deepEqual(r.srv.unknown, [], 'asked the stand-in for something Apple does not have');
+  assert.deepEqual(reqs.filter((q) => !q.api && q.auth !== null).map((q) => q.path), [], 'the token went to a file address');
+  assert.deepEqual(r.srv.violations, []);
+  return { code, out, reqs, writes: reqs.filter((q) => q.method !== 'GET') };
+}
+
+function record(s: Store): Version | undefined {
+  return s.versions.find((v) => v.versionString === '1.0.16');
+}
+
+function textsOf(s: Store, v: Version): Texts {
+  const l = s.localizations.find((x) => x.versionId === v.id && x.locale === 'en-US');
+  assert.ok(l, 'no en-US texts');
+  return { description: l.description, keywords: l.keywords, promotionalText: l.promotionalText, whatsNew: l.whatsNew };
+}
+
+function picturesOf(s: Store, v: Version): Record<string, (string | null)[]> {
+  const l = s.localizations.find((x) => x.versionId === v.id && x.locale === 'en-US');
+  assert.ok(l, 'no en-US texts');
+  return Object.fromEntries(s.sets.filter((x) => x.localizationId === l.id).map((x) => [x.displayType, x.shotIds.map((id) => s.shots[id].checksum)]));
+}
+
+function count(res: Result, method: string, p: string | RegExp): number {
+  return res.reqs.filter((q) => q.method === method && (typeof p === 'string' ? q.path === p : p.test(q.path))).length;
+}
+
+// -- the cases ------------------------------------------------------------------------------------
+
+test('--help says how to run it and asks the store nothing', async (t) => {
+  const r = await rig(t);
+  const res = await go(r, ['--help']);
+  assert.equal(res.code, 0);
+  assert.match(res.out, /--release-when-approved/);
+  assert.equal(res.reqs.length, 0);
+});
+
+test('a dry run only reads, and shows each text beside the one that stands; of the notes only their length', async (t) => {
+  const r = await rig(t, prepared);
+  const res = await go(r, args(r, '--dry-run', '--submit'));
+  assert.equal(res.code, 0, res.out);
+  assert.ok(res.reqs.some((q) => q.api));
+  assert.deepEqual(res.reqs.filter((q) => q.method !== 'GET').map((q) => `${q.method} ${q.path}`), []);
+  for (const k of TEXT_KEYS) assert.ok(res.out.includes(PREPARED[k]) && res.out.includes(NEW[k]), `${k}:\n${res.out}`);
+  assert.ok(res.out.includes(`notes: ${NOTES.length} characters`), res.out);
+  assert.equal(existsSync(path.join(r.home, '.appstoreconnect', 'saved')), false);
+  assert.equal(record(r.store)?.releaseType, 'AFTER_APPROVAL');
+});
+
+test('countries that differ from the file stop the run before any write, saying whether later countries stay on', async (t) => {
+  const r = await rig(t);
+  // XEG, on the third page, goes off in the store after the file was written.
+  r.store.territories[110].available = false;
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 1 countries: .*XEG/);
+  assert.match(res.out, /later countries stay on: yes/);
+  assert.equal(res.writes.length, 0);
+});
+
+test('a build that is missing is refused, never the newest', async (t) => {
+  const r = await rig(t);
+  const res = await go(r, args(r).map((a) => (a === '106' ? '105' : a)));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 2 build: .*105/);
+  assert.equal(res.writes.length, 0);
+});
+
+test('a build that is not VALID is refused', async (t) => {
+  const r = await rig(t, (s) => { s.builds[1].processingState = 'PROCESSING'; });
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 2 build: .*PROCESSING/);
+  assert.equal(res.writes.length, 0);
+});
+
+test('a build of another version is refused', async (t) => {
+  const r = await rig(t, (s) => { s.builds[1].preReleaseVersionId = 'prv-1015'; });
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 2 build: .*1\.0\.15/);
+  assert.equal(res.writes.length, 0);
+});
+
+test('a version waiting for review, in review or waiting for its release stops the run; nothing is cancelled or released', async (t) => {
+  for (const state of ['WAITING_FOR_REVIEW', 'IN_REVIEW', 'PENDING_DEVELOPER_RELEASE']) {
+    const r = await rig(t, (s) => { prepared(s).state = state; });
+    const res = await go(r, args(r, '--submit'));
+    assert.equal(res.code, 1, `${state}:\n${res.out}`);
+    assert.match(res.out, new RegExp(`stopped at 3 in flight: .*${state}`));
+    assert.equal(res.writes.length, 0);
+    assert.equal(record(r.store)?.state, state);
+  }
+});
+
+test('an open review submission holding another version stops the run, and is left as it is', async (t) => {
+  const r = await rig(t, (s) => {
+    prepared(s);
+    s.submissions.push({ id: 'sub-other', state: 'READY_FOR_REVIEW' });
+    s.items.push({ id: 'item-other', submissionId: 'sub-other', versionId: 'ver-live' });
+  });
+  const res = await go(r, args(r, '--submit'));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 3 in flight/);
+  assert.equal(res.writes.length, 0);
+  assert.equal(r.store.submissions[0].state, 'READY_FOR_REVIEW');
+});
+
+test('what stands is saved before the first write: texts, release choice, pictures and their order; no notes, no secret', async (t) => {
+  const r = await rig(t, (s) => {
+    prepared(s);
+    const set = s.sets.find((x) => x.localizationId === 'loc-1016');
+    assert.ok(set);
+    addShot(s, set, 'prepared-67-b.png', PREPARED_67B);
+  });
+  const saved = path.join(r.home, '.appstoreconnect', 'saved');
+  let savedFirst: boolean | null = null;
+  r.srv.beforeWrite = () => {
+    savedFirst ??= existsSync(saved) && readdirSync(saved).some((d) => existsSync(path.join(saved, d, 'state.json')));
+  };
+  const res = await go(r, args(r));
+  assert.equal(res.code, 0, res.out);
+  assert.equal(savedFirst, true);
+  assert.deepEqual(readdirSync(saved), ['1.0.16-20261225T080000Z']);
+  const dir = path.join(saved, '1.0.16-20261225T080000Z');
+  const text = readFileSync(path.join(dir, 'state.json'), 'utf8');
+  const state = JSON.parse(text);
+  assert.deepEqual(state.texts, PREPARED);
+  assert.equal(state.releaseType, 'AFTER_APPROVAL');
+  assert.deepEqual(state.pictures, { APP_IPHONE_67: ['APP_IPHONE_67/01-prepared-67.png', 'APP_IPHONE_67/02-prepared-67-b.png'] });
+  assert.deepEqual(readFileSync(path.join(dir, 'APP_IPHONE_67', '01-prepared-67.png')), PREPARED_67);
+  assert.deepEqual(readFileSync(path.join(dir, 'APP_IPHONE_67', '02-prepared-67-b.png')), PREPARED_67B);
+  assert.match(state.notes, /not saved/);
+  for (const secret of [DEMO_NAME, DEMO_PASSWORD, KEY_ID, ISSUER_ID, NOTES_PHRASE, ...r.srv.tokens]) {
+    assert.ok(!text.includes(secret), `the saved state holds a secret (${secret.slice(0, 12)})`);
+  }
+});
+
+test('a new record is made with all the run asks for; a second run finds every step done and writes nothing', async (t) => {
+  const r = await rig(t);
+  const first = await go(r, args(r));
+  assert.equal(first.code, 0, first.out);
+  const v = record(r.store);
+  assert.ok(v);
+  assert.equal(v.state, 'PREPARE_FOR_SUBMISSION');
+  assert.equal(v.releaseType, 'MANUAL');
+  assert.equal(v.buildId, 'build-106');
+  assert.deepEqual(textsOf(r.store, v), NEW);
+  assert.deepEqual(picturesOf(r.store, v), { APP_IPHONE_67: [md5(P67_HOME), md5(P67_CHAT)], APP_IPHONE_61: [md5(P61_HOME)] });
+  // notes.txt goes whole, as it is; the demo sign-in the record brought along is left alone.
+  const sent = first.reqs.filter((q) => q.path.startsWith('/v1/appStoreReviewDetails'));
+  assert.deepEqual(sent.map((q) => `${q.method} ${JSON.stringify(q.body.data.attributes)}`), [`PATCH ${JSON.stringify({ notes: NOTES })}`]);
+  const d = r.store.reviewDetails.find((x) => x.versionId === v.id);
+  assert.deepEqual([d?.notes, d?.demoAccountName, d?.demoAccountPassword], [NOTES, DEMO_NAME, DEMO_PASSWORD]);
+  r.clock.t += 60_000;
+  const second = await go(r, args(r));
+  assert.equal(second.code, 0, second.out);
+  assert.deepEqual(second.writes.map((q) => `${q.method} ${q.path}`), []);
+});
+
+test('a record being prepared under another number is renamed to the version, not made anew', async (t) => {
+  const r = await rig(t, (s) => { prepared(s).versionString = '1.0.17'; });
+  const res = await go(r, args(r));
+  assert.equal(res.code, 0, res.out);
+  assert.equal(record(r.store)?.id, 'ver-1016');
+  assert.equal(count(res, 'POST', '/v1/appStoreVersions'), 0);
+});
+
+test('the release choice is MANUAL unless --release-when-approved is given in that run', async (t) => {
+  const r = await rig(t);
+  const approved = await go(r, args(r, '--release-when-approved'));
+  assert.equal(approved.code, 0, approved.out);
+  assert.equal(record(r.store)?.releaseType, 'AFTER_APPROVAL');
+  r.clock.t += 60_000;
+  const manual = await go(r, args(r));
+  assert.equal(manual.code, 0, manual.out);
+  assert.equal(record(r.store)?.releaseType, 'MANUAL');
+});
+
+test('a text whose file is missing stays as it stands; a given one is written and read back', async (t) => {
+  const r = await rig(t);
+  const texts = writeFolder(path.join(r.work, 'only-description'), { 'description.txt': 'Only this changes.\n' });
+  // The store shows each write two looks late: the read-back has to wait for it.
+  r.srv.lagLooks = 2;
+  const res = await go(r, ['--version', '1.0.16', '--build', '106', '--countries', r.countries, '--key', r.keyPath, '--texts', texts]);
+  assert.equal(res.code, 0, res.out);
+  const v = record(r.store);
+  assert.ok(v);
+  assert.deepEqual(textsOf(r.store, v), { ...OLD, description: 'Only this changes.', whatsNew: '' });
+  const sent = res.reqs.filter((q) => q.method === 'PATCH' && q.path.startsWith('/v1/appStoreVersionLocalizations/'));
+  assert.deepEqual(sent.map((q) => Object.keys(q.body.data.attributes)), [['description']]);
+});
+
+test('a picture of a size no display type takes is refused before any upload', async (t) => {
+  const r = await rig(t);
+  writeFileSync(path.join(r.pictures, 'APP_IPHONE_67', '03-odd.png'), png(1284, 2778, 'odd size'));
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 9 pictures: .*03-odd\.png/);
+  assert.equal(res.writes.length, 0);
+});
+
+test('pictures: the new go in and read COMPLETE before any old one goes, no set is ever empty, and the set the folder does not hold goes last', async (t) => {
+  const r = await rig(t);
+  const res = await go(r, args(r));
+  assert.equal(res.code, 0, res.out);
+  const v = record(r.store);
+  assert.ok(v);
+  assert.deepEqual(picturesOf(r.store, v), { APP_IPHONE_67: [md5(P67_HOME), md5(P67_CHAT)], APP_IPHONE_61: [md5(P61_HOME)] });
+  // The 61 set stays and is filled anew; it is never removed and made again.
+  assert.equal(count(res, 'POST', '/v1/appScreenshotSets'), 0);
+  const at = (pick: (q: Entry) => boolean) => res.reqs.flatMap((q, i) => (pick(q) ? [i] : []));
+  const commits = at((q) => q.method === 'PATCH' && /^\/v1\/appScreenshots\/[^/]+$/.test(q.path));
+  const removals = at((q) => q.method === 'DELETE');
+  assert.equal(commits.length, 3);
+  assert.equal(removals.length, 4);
+  assert.ok(Math.min(...removals) > Math.max(...commits), 'an old picture went before every new one was in');
+  assert.match(res.reqs[Math.max(...removals)].path, /^\/v1\/appScreenshotSets\//);
+});
+
+test('an upload that ends FAILED stops the run, and the old pictures stay', async (t) => {
+  const r = await rig(t);
+  r.srv.failFiles.add('02-chat.png');
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 9 pictures: .*02-chat\.png.*FAILED/);
+  const v = record(r.store);
+  assert.ok(v);
+  const now = picturesOf(r.store, v);
+  assert.ok(now.APP_IPHONE_67.includes(md5(OLD_67A)) && now.APP_IPHONE_67.includes(md5(OLD_67B)));
+  assert.ok(now.APP_IPHONE_61.includes(md5(OLD_61)));
+  assert.deepEqual(now.APP_IPHONE_65, [md5(OLD_65)]);
+  assert.equal(count(res, 'DELETE', /./), 0);
+});
+
+test('a picture the store reads back at another size stops the run before any old picture goes', async (t) => {
+  const r = await rig(t);
+  r.srv.misreportSize = true;
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 9 pictures: .*01-home\.png/);
+  assert.equal(count(res, 'DELETE', /./), 0);
+});
+
+test('a new record that did not bring the demo sign-in along stops the run before the notes, saying what is not set', async (t) => {
+  const r = await rig(t, (s) => { s.carriesReviewDetails = false; });
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 5 record: .*demo sign-in.*name: not set, password: not set/);
+  // Only the record was made: nothing after it was written, the notes least of all.
+  assert.deepEqual(res.writes.map((q) => `${q.method} ${q.path}`), ['POST /v1/appStoreVersions']);
+});
+
+test('a record whose demo password is empty stops the run before any write; nothing is copied from the live version', async (t) => {
+  const r = await rig(t, (s) => {
+    prepared(s);
+    const d = s.reviewDetails.find((x) => x.id === 'rd-1016');
+    assert.ok(d);
+    d.demoAccountPassword = '';
+  });
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 5 record: .*demo sign-in.*name: set, password: not set/);
+  assert.equal(res.writes.length, 0);
+});
+
+test('the key: no --key, or no file at its path, is refused before the store is asked', async (t) => {
+  const r = await rig(t);
+  const noFlag = await go(r, args(r).filter((a, i, all) => a !== '--key' && all[i - 1] !== '--key'));
+  assert.equal(noFlag.code, 2, noFlag.out);
+  const noFile = await go(r, args(r).map((a) => (a === r.keyPath ? path.join(r.work, `gone-AuthKey_${KEY_ID}.p8`) : a)));
+  assert.equal(noFile.code, 1, noFile.out);
+  assert.match(noFile.out, /stopped at key/);
+  assert.equal(noFlag.reqs.length + noFile.reqs.length, 0);
+});
+
+test('the key: a file open to group or others is refused before the store is asked', async (t) => {
+  const r = await rig(t);
+  chmodSync(r.keyPath, 0o640);
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at key/);
+  assert.equal(res.reqs.length, 0);
+});
+
+test('the token is made anew when it runs out during a run', async (t) => {
+  const r = await rig(t);
+  let seen = 0;
+  // 25 minutes pass after the tenth answer: longer than any token Apple takes.
+  r.srv.afterRequest = (e) => { if (e.api && ++seen === 10) r.clock.t += 25 * 60_000; };
+  const res = await go(r, args(r));
+  assert.equal(res.code, 0, res.out);
+  assert.ok(r.srv.tokens.size >= 2, `${r.srv.tokens.size} tokens`);
+});
+
+test('a write whose answer is lost is looked for first, never sent twice', async (t) => {
+  const r = await rig(t);
+  r.srv.dropAnswer = (e) => e.method === 'POST' && e.path === '/v1/appStoreVersions';
+  const res = await go(r, args(r));
+  assert.equal(res.code, 0, res.out);
+  assert.equal(count(res, 'POST', '/v1/appStoreVersions'), 1);
+  assert.equal(r.store.versions.filter((v) => v.versionString === '1.0.16').length, 1);
+});
+
+test('each read-back waits while the store lags behind its writes', async (t) => {
+  const r = await rig(t);
+  r.srv.lagLooks = 3;
+  const res = await go(r, args(r, '--submit'));
+  assert.equal(res.code, 0, res.out);
+  const v = record(r.store);
+  assert.ok(v);
+  assert.equal(v.state, 'WAITING_FOR_REVIEW');
+  assert.deepEqual(textsOf(r.store, v), NEW);
+});
+
+test('a read-back that never shows gives up within its limit, naming what it waited for', async (t) => {
+  const r = await rig(t, prepared);
+  r.srv.lagLooks = 1_000_000;
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 6 release: .*waited .* for the release choice MANUAL/);
+  assert.ok(res.reqs.length < 150, `${res.reqs.length} requests`);
+});
+
+test('without --submit the run ends on its last line and submits nothing', async (t) => {
+  const r = await rig(t);
+  const res = await go(r, args(r));
+  assert.equal(res.code, 0, res.out);
+  assert.match(res.out, /1\.0\.16, build 106, release MANUAL, countries 102 of 120 on, pictures 3\b/);
+  assert.equal(res.writes.filter((q) => q.path.startsWith('/v1/reviewSubmission')).length, 0);
+  assert.equal(record(r.store)?.state, 'PREPARE_FOR_SUBMISSION');
+});
+
+test('--submit makes a submission, puts the version in it and submits it; the version reads WAITING_FOR_REVIEW', async (t) => {
+  const r = await rig(t);
+  const res = await go(r, args(r, '--submit'));
+  assert.equal(res.code, 0, res.out);
+  assert.equal(record(r.store)?.state, 'WAITING_FOR_REVIEW');
+  assert.equal(count(res, 'POST', '/v1/reviewSubmissions'), 1);
+  assert.equal(count(res, 'POST', '/v1/reviewSubmissionItems'), 1);
+  const submits = res.reqs.filter((q) => q.method === 'PATCH' && q.path.startsWith('/v1/reviewSubmissions/'));
+  assert.deepEqual(submits.map((q) => q.body.data.attributes), [{ submitted: true }]);
+  assert.match(res.out, /WAITING_FOR_REVIEW/);
+});
+
+test('an open submission that already holds this version is used, not made again', async (t) => {
+  const r = await rig(t, (s) => {
+    prepared(s);
+    s.submissions.push({ id: 'sub-earlier', state: 'READY_FOR_REVIEW' });
+    s.items.push({ id: 'item-earlier', submissionId: 'sub-earlier', versionId: 'ver-1016' });
+  });
+  const res = await go(r, args(r, '--submit'));
+  assert.equal(res.code, 0, res.out);
+  assert.equal(count(res, 'POST', '/v1/reviewSubmissions'), 0);
+  assert.equal(count(res, 'POST', '/v1/reviewSubmissionItems'), 0);
+  assert.equal(count(res, 'PATCH', '/v1/reviewSubmissions/sub-earlier'), 1);
+  assert.equal(record(r.store)?.state, 'WAITING_FOR_REVIEW');
+});
+
+test("Apple's errors are printed as status, code and title only", async (t) => {
+  const r = await rig(t);
+  r.srv.failOn = (e) => (e.method === 'PATCH' && e.path.startsWith('/v1/appStoreVersionLocalizations/')
+    ? {
+      status: 409,
+      body: { errors: [{ id: 'e-1', status: '409', code: 'ENTITY_ERROR.ATTRIBUTE.INVALID', title: 'An attribute value is invalid.', detail: 'Rejected sk-live-7Hq2SECRETx9 for this account.', source: { pointer: '/data/attributes/description' } }] },
+    }
+    : null);
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 8 texts/);
+  for (const part of ['409', 'ENTITY_ERROR.ATTRIBUTE.INVALID', 'An attribute value is invalid.']) assert.ok(res.out.includes(part), `${part}:\n${res.out}`);
+  assert.ok(!res.out.includes('SECRET') && !res.out.includes('Rejected'), res.out);
+});
