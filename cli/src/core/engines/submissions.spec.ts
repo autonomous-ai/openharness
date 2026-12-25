@@ -19,6 +19,14 @@ function setup() {
 }
 
 describe('core submission evidence', () => {
+  // Each contract says it for its own engine; one with a Stop policy goes by its screen.
+  it.each([
+    ...(['opencode', 'kilo', 'hermes', 'devin', 'cursor', 'copilot', 'muse'] as const).map((engine) => [engine, true] as const),
+    ...(['pi', 'omp', 'grok', 'commandcode', 'openclaw', 'amp', 'claude', 'codex', 'agy', 'toString'] as const).map((engine) => [engine, false] as const),
+  ])('%s: its turns are surely seen: %s', (engine, seen) => {
+    expect(setup().submissions.seesTurns(engine as never)).toBe(seen)
+  })
+
   it('asks the bound worker, or the inline reader only in explicit inline mode, and keeps nothing', async () => {
     const t = setup()
     expect(t.submissions.policy('claude')).toEqual(submissionFor('claude')!.policy)

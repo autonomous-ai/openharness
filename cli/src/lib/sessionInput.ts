@@ -2039,7 +2039,7 @@ export class SessionInputController {
       if (screen && shownOver(screen)) return { after: screen }
       if (!screen && await this.by(released - STOP_HOLD_SPARE_MS, this.deps.terminalGone?.(session) ?? Promise.resolve(null))) return { after: null }
       if (this.now() < deadline) { await this.pause(STOP_REDRAW_MS); continue }
-      const fail = (): never => { throw new StopUnsure(this.now() < released && !agents ? stop.notStoppedText : undefined, this.now() >= released, true) }
+      const fail = (): never => { throw new StopUnsure(this.now() < released ? stop.notStoppedText : undefined, this.now() >= released, true) }
       await this.by(this.now() + STOP_REDRAW_MS, this.deps.drain?.(session.sessionId) ?? Promise.resolve())
       const told = () => state.ends === ends ? null : { after: null, ...(nextRuns() && { next: true as const }) }
       const over = told()

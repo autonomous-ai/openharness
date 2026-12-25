@@ -290,6 +290,14 @@ describe('terminal control', () => {
     }
   })
 
+  it('has a pane\'s own scroll mode left before a key only where asked to', async () => {
+    const { terminals } = backend()
+    const control = createTerminalControl({ resolve, terminals })
+    await control.keyTerminalAction('agent-1', 'Escape', undefined, true)
+    await control.keyTerminalAction('agent-1', 'Escape')
+    expect(vi.mocked(terminals.sendLegacyKeyLease).mock.calls.map(([, key, , ...scroll]) => [key, ...scroll])).toEqual([['Escape', true], ['Escape']])
+  })
+
   it('lets an unpinned pane go on after an action that did not go through', async () => {
     const { fake, terminals } = backend()
     const control = createTerminalControl({ resolve, terminals })

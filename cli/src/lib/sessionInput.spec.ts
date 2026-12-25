@@ -3748,6 +3748,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       ['a question', 'question-2opt-2.1.339-60x13.txt'],
       ['a permission under its scrolled view', 'scrolled-permission-up-2.1.358-80x24.txt'],
       ['a permission under its scrolled view, in a light theme', 'scrolled-permission-up-light-2.1.358-80x24.txt'],
+      // What a real one does then is not measured; the screen after the key is another capture's.
       ['a permission over words in the box', 'draft-permission-2.1.358-80x24.txt'],
     ])('presses Esc, once and at once, on Claude Code asking %s', async (_what, name) => {
       const t = stopping('claude', shot('claude', name), (pane) => { pane.screen = claude('stop-permission-esc') })
@@ -3842,6 +3843,14 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     })
 
     // Its first Esc only leaves insert mode, which nothing on the screen need say: the turn is still drawn a while after.
+    it('presses no second key where the turn ends right before it', async () => {
+      const t = stopping('claude', claude('stop-draft'), undefined, { drain: async () => { if (t.keys.length) t.pane.screen = claude('stop-draft-ended') } })
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
     it('presses Esc again on a Claude Code in Vim\'s insert mode, whose first one left the turn running', async () => {
       const t = stopping('claude', claude('stop-vim-insert'), (pane) => { pane.screen = claude(pane.screen === claude('stop-vim-insert') ? 'stop-vim-normal' : 'stop-vim-ended') })
       t.controller.setTurnOpen('s1', true)
@@ -3943,7 +3952,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         const t = stopping('claude', claude('stop-subagents'))
         expect(await t.stop(10_000)).toBe(false)
         expect(t.keys).toEqual(['C-c'])
-        expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', 'Stop did not reach this agent.')
+        expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', "Claude Code didn't stop. Stop it in its terminal.")
       })
 
       // Ctrl-C only empties the box there.
