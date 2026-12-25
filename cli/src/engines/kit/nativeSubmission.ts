@@ -31,6 +31,15 @@ const codexLabel = (prompt: string | number): string => `[PastedContent${typeof 
 /** Text compared without spaces: a row wraps inside a word too. */
 const bare = (text: string): string => visibleTerminal(text).replace(/\s+/g, '')
 
+/** What a connected IDE has open or selected, which Claude Code draws at the start of its box (kit/pane.ts `IDE_CONTEXT_CHIPS`):
+ *  nothing the box holds, and another as the person selects something else. */
+const IDE_CHIPS = /^(?:\[⧉[^\]]+\])+/
+/** What [rows] of a box hold, every space out: such a chip is a part of it only where the [prompt] begins with one too. */
+function heldIn(engine: AgentEngine, rows: string[], prompt: string): string {
+  const drawn = bare(rows.join(''))
+  return engine === 'claude' && !IDE_CHIPS.test(bare(prompt)) ? drawn.replace(IDE_CHIPS, '') : drawn
+}
+
 /** A picture's mark in a box, every space out: a row wraps inside one too. */
 const MARK = /\[Image#(\d{1,15})\]/g
 /** The end of a mark whose start is out of sight, over a box's first row. */
@@ -65,16 +74,12 @@ function ofPictures(engine: AgentEngine, held: string, prompt: string): { marks:
 /** Whether a prompt's [mark] is the box's: one with no number is any, one with a number itself alone. */
 const fits = (mark: string, drawn: string): boolean => mark === ANY_PICTURE || bare(mark) === drawn
 
-/** What a connected IDE has open or selected, which Claude Code draws at the start of its box (kit/pane.ts `IDE_CONTEXT_CHIPS`):
- *  nothing the box holds, and another as the person selects something else. */
-const IDE_CHIPS = /^(?:\[⧉[^\]]+\])+/
-
 /** A box's pictures, counted only where it shows all it holds. */
 function boxPictures(engine: AgentEngine, box: SubmissionReading['box'], found: Box): BoxPictures | null {
   if (found.cut || found.under.some((row) => row.trim())) return null
   const cursor = found.cursor ?? null
   if (box === 'empty') return { marks: [], rest: '', cursor }
-  const drawn = bare(found.rows.join('')), held = engine === 'claude' ? drawn.replace(IDE_CHIPS, '') : drawn
+  const held = heldIn(engine, found.rows, '')
   const marks = Array.from(held.matchAll(MARK), ([, number]) => Number(number)), rest = held.replace(MARK, '')
   if (marks.length > MOST_MARKS) return null
   return { marks, rest: rest && createHash('sha256').update(rest).digest('hex').slice(0, 16), cursor }
@@ -83,7 +88,7 @@ function boxPictures(engine: AgentEngine, box: SubmissionReading['box'], found: 
 /** What the box holds, against the prompt: its marks one by one, then its words as any message's. */
 function readBox(engine: AgentEngine, capture: string, found: Box | null, prompt: string): SubmissionReading['box'] {
   if (!found) return 'unreadable'
-  const { rows, cut } = found, shown = bare(rows.join(''))
+  const { rows, cut } = found, shown = heldIn(engine, rows, prompt)
   if (!shown || (rows.slice(1).every((row) => !row.trim()) && !inspectPane(engine, capture).draft)) return 'empty'
   const { marks, words } = ofPictures(engine, shown, prompt), { drawn, behind } = marksFirst(shown, cut)
   // A text of the person's own may begin with a mark they wrote: it stands there as typed, or a numbered one is folded into one
@@ -155,7 +160,7 @@ export function nativeSubmission(engine: AgentEngine, composerRows: (capture: st
   return (capture: string, prompt: string): SubmissionReading => {
     const found = composerRows(capture), box = readBox(engine, capture, found, prompt), composer = composerShown(capture)
     if (!found) return { draft: composerHolds(capture, prompt), composer, nativeDraft: nativeDraft(capture, prompt), box, pictures: null }
-    const shown = bare(found.rows.join('')), typed = bare(prompt), held = bare([...found.rows, ...found.under].join(''))
+    const shown = heldIn(engine, found.rows, prompt), typed = bare(prompt), held = heldIn(engine, [...found.rows, ...found.under], prompt)
     const there = box === 'empty' ? null : holdsPrompt(engine, held, prompt), holds = there === 'held'
     // Of a message with pictures, the end of its words behind the marks in sight; marks alone are its end only where the box is cut.
     const last = ofPictures(engine, shown, prompt).marks.length ? marksFirst(shown, found.cut).behind : shown

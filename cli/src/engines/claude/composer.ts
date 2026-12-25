@@ -11,8 +11,8 @@ import { claudeCappedRule, claudePopupOpen, claudeTallDraftBottom, claudeWindows
  * still worked (task #2428, 2026-11-03). So three at the start, and one at the end.
  */
 export const CLAUDE_RULE = /^─{3,}(?:.*─)?$/
-/** The bottom rule of a box that goes on below, as its top one says it of the rows above (`─── ↑ 12 more ───`, 2.1.339): by
- *  analogy, never recorded, and taken only to tell less of the box. */
+/** The bottom rule of a box that goes on below, the cursor moved up in it, as its top one says it of the rows above
+ *  (`─── ↑ 12 more ───`): 2.1.358. */
 const MORE_BELOW = / ↓ \d+ more /
 
 /** The prompt box as drawn: its rows, its `❯` off the first, the index of its bottom rule, and whether some of its rows are out
