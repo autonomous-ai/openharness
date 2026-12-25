@@ -330,6 +330,9 @@ const APPROVE_RE = /^(yes|allow|approve|accept|proceed|run|continue)\b/i
 // an ordinary numbered list beginning with "Tell" cannot become an approval.
 const REJECT_RE = /^(no|reject|deny|decline|cancel|skip|don'?t|stop)\b|^tell\b.*\bwhat to change\b/i
 
+/** Whether [label] is a row's that declines. */
+export const declines = (label: string): boolean => REJECT_RE.test(label)
+
 /** Rows shaped as an approval's: the first approves, another declines. */
 export function offersApproval(rows: readonly QuestionRow[]): boolean {
   return rows.length > 0 && APPROVE_RE.test(rows[0].label) && rows.some((row) => REJECT_RE.test(row.label))
@@ -409,6 +412,14 @@ export function recardCommand(view: QuestionView & { command: string }, command:
   const rows = view.rows
   return { ...view, ...permissionCard({ header, command, whole, rows,
     declineRow: rows.find((row) => DECLINE_RE.test(row.label))?.number ?? null }) }
+}
+
+/** [view]'s card while its pane is not drawn anew: not whole, each row but one that declines answered on the computer, and a
+ *  mark of its own, so the same dialog drawn is told anew (#6247). */
+export function undrawnCard(view: QuestionView): QuestionView {
+  const card = view.command === undefined ? view : recardCommand({ ...view, command: view.command }, view.command, false)
+  return { ...card, mark: requestMark(JSON.stringify([view.mark, 'undrawn'])),
+    rows: card.rows.map((row) => declines(row.label) ? row : { ...row, onComputer: true }) }
 }
 
 interface ReadCommand { header: string; command: string; whole: boolean }
@@ -578,7 +589,7 @@ const FILE_LINK_RE = /\u001b\]8;[^;\u001b\u0007]*;([^\u001b\u0007]*)\u001b\\([^\
 
 /** [row] with each well-formed link in it dropped, its drawn text kept, and the targets of those links. Any other escape
  *  stays in the row, a letter no card shows. */
-function fileLinks(row: string): { row: string, targets: string[] } {
+export function fileLinks(row: string): { row: string, targets: string[] } {
   const targets: string[] = []
   return { row: row.replace(FILE_LINK_RE, (_, target: string, text: string) => { targets.push(target); return text }), targets }
 }
@@ -980,7 +991,7 @@ function placeApproval(found: FoundDialog, lines: string[], engine: PlacedEngine
 const SAYS_YES_RE = /^(?:yes|allow|approve|trust|always)\b/i
 
 /** Whether [view] is an approval to Claude Code's or Codex's reader: one that says it is, or with a row that says yes. */
-function approves(view: QuestionView): boolean {
+export function approves(view: QuestionView): boolean {
   return isApprovalDialog(view) || offersApproval(view.rows) || view.rows.some((row) => SAYS_YES_RE.test(row.label))
 }
 

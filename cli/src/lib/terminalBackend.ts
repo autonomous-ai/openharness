@@ -6,6 +6,7 @@ import type {
   TerminalBackendCapabilities,
   TerminalBackendName,
   TerminalCaptureOptions,
+  TerminalCaptureResult,
   TerminalCreateRequest,
   TerminalCreateResult,
   TerminalInventoryResult,
@@ -41,7 +42,7 @@ export interface TerminalBackend<Ref extends TerminalRuntimeRef = TerminalRuntim
   kill(runtime: Ref, current?: () => boolean): Promise<TerminalActionResult>
   inventory(): Promise<TerminalInventoryResult>
   validate(runtime: Ref, expected: TerminalProcessExpectation): Promise<RuntimeValidation>
-  capture(runtime: Ref, options?: TerminalCaptureOptions): Promise<TerminalReadResult<string>>
+  capture(runtime: Ref, options?: TerminalCaptureOptions): Promise<TerminalCaptureResult>
   typeLiteral(runtime: Ref, text: string, allowed?: () => boolean): Promise<TerminalActionResult>
   submitText(runtime: Ref, text: string, options?: SubmitOptions): Promise<TerminalActionResult>
   sendKey(runtime: Ref, key: TerminalLogicalKey, allowed?: () => boolean): Promise<TerminalActionResult>

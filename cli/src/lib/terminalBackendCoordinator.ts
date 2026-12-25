@@ -12,6 +12,7 @@ import {
   type SubmitOptions,
   type TerminalActionResult,
   type TerminalCaptureOptions,
+  type TerminalCaptureResult,
   type TerminalLogicalKey,
   type TerminalReadResult,
   type TerminalRuntimeRef,
@@ -259,7 +260,7 @@ export class TerminalBackendCoordinator {
     return (await this.validateRuntime(backend, lease.runtime, session)).state === 'alive' && this.leaseIsCurrent(lease, session)
   }
 
-  async capture(session: RegisteredSession, options?: TerminalCaptureOptions): Promise<TerminalReadResult<string>> {
+  async capture(session: RegisteredSession, options?: TerminalCaptureOptions): Promise<TerminalCaptureResult> {
     if (!session.active) return { state: 'failed', reason: 'terminal agent is dormant' }
     return this.captureRetained(session, options)
   }
@@ -268,7 +269,7 @@ export class TerminalBackendCoordinator {
    * after a daemon restart). This is read-only: control leases and activity
    * reads keep their active-process guards. Close checks identity again before
    * stopping anything and still requires a successful durable checkpoint. */
-  async captureRetained(session: RegisteredSession, options?: TerminalCaptureOptions): Promise<TerminalReadResult<string>> {
+  async captureRetained(session: RegisteredSession, options?: TerminalCaptureOptions): Promise<TerminalCaptureResult> {
     let reason = 'no configured terminal runtime is available'
     for (const runtime of this.orderedRuntimes(session)) {
       const result = await this.backendFor(runtime)!.capture(runtime, options)
@@ -278,7 +279,7 @@ export class TerminalBackendCoordinator {
     return { state: 'failed', reason }
   }
 
-  async captureLease(lease: TerminalControlLease, options?: TerminalCaptureOptions): Promise<TerminalReadResult<string>> {
+  async captureLease(lease: TerminalControlLease, options?: TerminalCaptureOptions): Promise<TerminalCaptureResult> {
     const backend = this.backendFor(lease.runtime)
     return backend ? backend.capture(lease.runtime, options) : { state: 'failed', reason: 'leased terminal backend is disabled' }
   }

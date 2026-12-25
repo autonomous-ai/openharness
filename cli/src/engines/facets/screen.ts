@@ -70,6 +70,11 @@ export interface QuestionView {
    *  request breaks its words elsewhere at another width (#6172). Absent on the second of several that wait, which only its
    *  count tells from the first, and on one the mask hides a word of. */
   drawn?: { width: number; rows: string }
+  /** How wide a pane a permission is drawn for, by its frame (Claude Code, #6247). */
+  frame?: number
+  /** Its pane is not drawn anew for its width yet, by a sign of its engine's own (#6247). For the watcher and the answer
+   *  alone (lib/questionController.ts `isDrawn`): no client is sent it. */
+  undrawn?: true
   /** The footer says a digit only highlights and Enter commits (`enter to submit answer` — Codex's
    *  request_user_input). Absent where one digit selects and submits, which is every other dialog. */
   enterSubmits?: boolean
