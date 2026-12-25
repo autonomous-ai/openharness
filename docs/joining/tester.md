@@ -18,8 +18,9 @@ works only with its own tab's leader (Only your tab), and the leader stands in f
   - Your worktree: `git -C <clone> fetch origin <branch>`, then `git -C <clone> worktree add --detach <clone>-t/<group>
     <head SHA>`; the group's name is your isolation slot. Remove the worktree when you report.
   - When the job starts, post one line on the issue with the UTC time (`date -u +%H:%M`), its ping `--fyi`.
-  - A job run on GitHub uses the team's workflow turn (Shared things in leader.md), which the leader gives with the job;
-    your report gives it back.
+  - A job run on GitHub, or on a shared machine or device, starts once its turn is yours (Shared things in leader.md:
+    `python3 scripts/turn.py take <thing> --as <your name> --for '#<issue>'`, a background command) and gives it back
+    (`give`) when its run ends.
   - The report (the last paragraph of that section) is a signed comment on the issue, its ping plain, so the leader
     passes it on at once. A failure: what you saw, how to reproduce it and the likely cause; never a fix.
 - **With nothing running,** end the turn; the leader's ping starts the next (a Codex tester never ends its turn while a

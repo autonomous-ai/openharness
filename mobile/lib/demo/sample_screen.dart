@@ -139,6 +139,12 @@ abstract class SampleLook {
   List<String> entry(SampleEntry entry, int width);
   List<String> live(LiveState state, int width);
 
+  /// Where the cursor stands once [live] is drawn, from the end of its last line: rows up, and the
+  /// column (1-based) — on the prompt's caret, as both CLIs park the real cursor on their input
+  /// line, and the phone finds the box from it (isPromptTap, #6226). Null: left at the end, as a
+  /// dialog leaves it under its footer.
+  ({int up, int column})? caret(LiveState state, int width) => null;
+
   /// The transcript as lines: each entry, then the blank line both CLIs leave after one.
   List<String> transcript(Iterable<SampleEntry> entries, int width) => [
     for (final item in entries) ...[...entry(item, width), ''],
@@ -210,6 +216,13 @@ List<List<Span>> _promptRows(
     rows.add([caret]);
   }
   return rows.length <= maxRows ? rows : rows.sublist(rows.length - maxRows);
+}
+
+/// The columns before the caret on the last of [rows] ([_promptRows]).
+int _beforeCaret(List<List<Span>> rows) {
+  final last = rows.last;
+  final at = last.indexWhere((span) => span.style == '7');
+  return SampleText.widthOf(at < 0 ? last : last.sublist(0, at));
 }
 
 /// Claude Code, as its terminal UI draws.
@@ -382,6 +395,14 @@ class ClaudeLook extends SampleLook {
       ], width),
     );
     return [spinner, '', ...box, status];
+  }
+
+  @override
+  ({int up, int column})? caret(LiveState state, int width) {
+    if (state.mode == LiveMode.asking && state.ask != null) return null;
+    final rows = _promptRows(state.input, width - 6, placeholder: 'Try "test"');
+    // Under it: the box's lower border and the mode line. Before it: `│ > `.
+    return (up: 2, column: 5 + _beforeCaret(rows));
   }
 
   /// The permission dialog, as Claude Code draws it over its prompt box.
@@ -564,6 +585,18 @@ class CodexLook extends SampleLook {
       ], width),
     );
     return [working, '', ...composer, '', footer];
+  }
+
+  @override
+  ({int up, int column})? caret(LiveState state, int width) {
+    if (state.mode == LiveMode.asking && state.ask != null) return null;
+    final rows = _promptRows(
+      state.input,
+      width - 2,
+      placeholder: 'Ask Codex to do anything',
+    );
+    // Under it: the blank row and the footer. Before it: `› `.
+    return (up: 2, column: 3 + _beforeCaret(rows));
   }
 
   List<String> _approval(SampleAsk ask, int selected, int width) => [

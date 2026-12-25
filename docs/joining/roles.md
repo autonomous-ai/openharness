@@ -27,8 +27,8 @@ You write the implementation plan, or update it.
 3. Save the plan as `docs/plans/YYYY-MM-DD-<topic>-plan.md` in the main checkout. Never commit.
 
 Every task names: the files it may touch, tests included; the test that must fail before the change (a task that
-changes no behavior, such as docs or copy, has none and is one commit); the tasks it depends on; its effort, `medium`
-(mechanical, one file), `high` (usual) or `xhigh` (concurrency, security, data, migration). A Desktop feature's tasks
+changes no behavior, such as docs or copy, has none and is one commit); the tasks it depends on; its effort, `high`
+when it touches the daemon core, concurrency, security, data or migration, else `medium`. A Desktop feature's tasks
 include the Flutter test that clicks through it. No waves: name every file and every real dependency, and none that is
 not real. Split a long task when its parts can run apart.
 
@@ -78,15 +78,16 @@ mode.
 repository's rules: correctness, every case of the same cause, failures seen (timeouts, logs, named errors), security
 (secrets, outside input as data), data and migration (a Design section where data is stored, synced or exposed), the
 daemon core, hot-path cost, dead code, naming and copy, tests at the right layer, and the spec's line on how the
-feature works on and for the person's other computers, and what cannot, with why. Fix every finding on the
-feature branch: a behavior fix with a red test commit first, then the fix; a small fix (dead code, naming, copy) just
-fixed and committed. Run the tests of what you changed. Report each finding (file:line, what was wrong), its fix
-commit, which fixes touch logic, security or data (they go to the fix-reviewer), and anything left open.
+feature works on and for the person's other computers, and what cannot, with why. Fix every finding on the feature
+branch: a behavior fix with a red test commit first, then the fix; a small fix (dead code, naming, copy) just fixed
+and committed. Run the tests of what you changed. Report each finding (file:line, what was wrong), its fix commit,
+which fixes touch the daemon core, security, data, migration or concurrency (they go to the fix-reviewer), and
+anything left open.
 
-**Find-only** (your brief names one area of a large diff): review only that area's diff with the same checks, reading
-into other areas where its code calls them or they call it, so the seams are covered. Change and commit nothing.
-Report each finding: file:line, what is wrong, the fix you would make, whether it changes behavior (then it needs a red
-test), and whether it touches logic, security or data.
+**One area** (your brief names one area of a large diff, in your own worktree at the feature branch's head): review only
+that area's diff with the same checks, reading into other areas where its code calls them or they call it, so the seams
+are covered. Fix every finding inside your area as above and commit it in your worktree. Report as above; a finding that
+needs another area's files: report it, with the fix you would make, unfixed.
 
 ## Role: fix-reviewer
 
@@ -131,14 +132,18 @@ after your start (an older one never counts):
 `gh run list --workflow <workflow> --branch <branch> --event workflow_dispatch --json databaseId,headSha,createdAt`.
 None yet: look again after each local step; still none when your local checks are done, report the workflow and head
 SHA instead of looping. A brief naming a run not found earlier (workflow, head SHA, first start time): find that run
-and start none; none at all means the start never happened: start it once. Still none: a blocker. Wait with
-`gh run watch <id> --exit-status` as a background command; on a failure read `gh run view <id> --log-failed`. Never
+and start none; none at all means the start never happened: start it once. Still none: a blocker. As a subagent,
+report the run's id and do not wait on it (the builder waits); a tester of the tab waits with
+`gh run watch <id> --exit-status` as a background command. On a failure read `gh run view <id> --log-failed`. Never
 rerun a job to get it green. One run per check per head; at most one heavy workflow at a time. Never a workflow that
 releases, publishes, deploys or writes outside its own run.
 
-**Locally,** everything else: a check that can run longer than a few minutes runs as a background command, and you wait
-for its end; one cut off counts as not run, never passed or failed. A check no machine you reach can run: no
-substitute; report it.
+**Locally,** everything else. As a subagent, a check that can run longer than about 4 minutes you prepare but do not
+start: report it ready to run, with the exact command, its folder, its environment and a log file in your worktree; the
+builder runs it, and a fresh tester reads its log (phase 4 in phases.md). A brief that names such a log: read it and
+report on it as on a check you ran. Any other check, and every check of a tester of the tab, runs as a background
+command, and you wait for its end. One cut off counts as not run, never passed or failed. A check no machine you reach
+can run: no substitute; report it.
 
 **Isolation**, before anything runs, per [isolated end-to-end testing](../development.md#isolated-end-to-end-testing):
 - Never production. A dev CLI uses the production backend and the machine's identity unless configured otherwise:

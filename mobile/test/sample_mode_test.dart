@@ -11,6 +11,7 @@ import 'package:harness_mobile/phone/voice_mic_face.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart' as grid;
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/sent_messages.dart';
+import 'package:harness_mobile/terminal/terminal_prompt_zone.dart';
 
 import 'viewer_app_fixture.dart' show viewerApp;
 
@@ -172,6 +173,61 @@ void main() {
     }
     await closeDown(tester);
   });
+
+  /// Whether a tap on [agentId]'s prompt line raises the keyboard: the line its box starts the
+  /// prompt on (`> `, Claude Code) or its composer (`› `, Codex), the newest one on screen.
+  bool promptTapRaises(AppNotifier notifier, String machineId, String agentId) {
+    final buffer = notifier
+        .paneOfAgent(machineId, agentId)!
+        .session!
+        .terminal
+        .buffer;
+    final prompt = RegExp(r'^(?:│ > |› )');
+    for (var row = buffer.height - 1; row >= 0; row--) {
+      if (prompt.hasMatch(buffer.lines[row].toString())) {
+        return isPromptTap(buffer, row);
+      }
+    }
+    fail('$agentId shows no prompt line');
+  }
+
+  // A tap on the prompt box is how a phone raises the keyboard (#6226): the sample left its cursor
+  // two rows under the box, where the app looks for a real agent's, so only the row below it did.
+  testWidgets(
+    'a tap on every sample harness\'s prompt box raises the keyboard',
+    (tester) async {
+      final notifier = await openSample(tester);
+      for (final (machine, agent) in const [
+        (_studio, 'sample-fix-login'),
+        (_studio, 'sample-api-tests'),
+        ('sample-laptop', 'sample-docs-site'),
+        ('sample-laptop', 'sample-mobile-ui'),
+      ]) {
+        await open(tester, agent, machine);
+        expect(
+          promptTapRaises(notifier, machine, agent),
+          isTrue,
+          reason: agent,
+        );
+      }
+      // After an answer, and after a sent message.
+      await open(tester, 'sample-refactor-db');
+      tester.semantics.tap(find.semantics.byLabel(RegExp('^Answer 1 ')));
+      await settle(tester, const Duration(seconds: 12));
+      expect(promptTapRaises(notifier, _studio, 'sample-refactor-db'), isTrue);
+      await open(tester, 'sample-docs-site', 'sample-laptop');
+      final session = notifier
+          .paneOfAgent('sample-laptop', 'sample-docs-site')!
+          .session!;
+      expect(await session.sendComposerText('add a search box'), isTrue);
+      await settle(tester, const Duration(seconds: 8));
+      expect(
+        promptTapRaises(notifier, 'sample-laptop', 'sample-docs-site'),
+        isTrue,
+      );
+      await closeDown(tester);
+    },
+  );
 
   testWidgets('text sent to a harness gets a reply in its terminal', (
     tester,
