@@ -34,6 +34,7 @@ function fakeEntry(overrides: Partial<Record<string, unknown>> = {}) {
     streams: new Set<string>(),
     p2pMigrating: new Map<string, number>(),
     p2pFloor: new Map<string, number>(),
+    p2pJsonFloor: new Map<string, number>(),
     p2pConfirmedAt: new Map<string, number>(),
     lateNoted: new Set<string>(),
     p2pRetryTimestamps: [] as number[],
