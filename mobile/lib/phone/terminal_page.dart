@@ -4172,7 +4172,10 @@ class _TerminalPageState extends State<TerminalPage>
         : null;
     bool waitsOnFirstRun() =>
         firstRunSession != null &&
-        claudeFirstRunOnScreen(firstRunSession.terminal);
+        claudeFirstRunOnScreen(
+          firstRunSession.terminal,
+          folder: agent?.project?.cwd,
+        );
     bool signInNow() => agent != null && (signedOutNow() || waitsOnFirstRun());
     // Its engines read again as the page came, not answered yet: a report from before the engine was installed (the New
     // dialog's, on a new computer) says neither signed in nor out, and Continue showed for ten seconds before Sign in

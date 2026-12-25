@@ -44,6 +44,24 @@ const _firstRun = {
       ' ❯ No, exit\n   Yes, I trust this folder',
 };
 
+/// Claude Code 2.1.358's trust questions, as `claude_first_run_test.dart` has them (#6250).
+const _folderTrust =
+    ' Trust this folder?\n /somewhere\n'
+    ' Files here can run code without asking. Learn more\n'
+    ' ❯ No, exit\n   Yes, I trust this folder\n'
+    ' enter to confirm · esc to cancel';
+const _repositoryTrust =
+    ' Trust this repository?\n │ /somewhere\n'
+    ' Files here can run code without asking. Learn more\n'
+    ' ❯ No, exit\n   Yes, I trust this repository\n'
+    ' enter to confirm · esc to cancel';
+const _settingsTrust =
+    ' Trust this folder?\n /somewhere\n'
+    ' An earlier Yes doesn\'t cover it. Yes lets it pre-approve tools, add folders and run header commands.\n'
+    ' Files here can run code without asking. Learn more\n'
+    ' ❯ No, continue without its permissions\n   Yes, I trust this folder\n'
+    ' enter to confirm · esc to cancel';
+
 /// Its prompt, ready for words, as `claude_first_run_test.dart` has it.
 const _prompt = ' ╭──────╮\n │ > Try "fix lint errors" │\n ╰──────╯';
 
@@ -94,6 +112,8 @@ class _Phone {
     required String engine,
     required ({int cols, int rows}) at,
     required String screen,
+    String folder = '/home/me/harnesses/claude-1',
+    bool signedIn = false,
   }) {
     computer = WatchComputer(
       cols: at.cols,
@@ -101,15 +121,30 @@ class _Phone {
       screen: screen,
       answers: {
         'agents_list': {
-          'agents': [agentJson('a', engine: engine, sessionId: 'session-a')],
+          'agents': [
+            agentJson(
+              'a',
+              engine: engine,
+              sessionId: 'session-a',
+              extra: {
+                'project': {'name': 'claude-1', 'cwd': folder},
+              },
+            ),
+          ],
         },
+        if (signedIn)
+          'engines_probe': {
+            'engines': [
+              {'engine': engine, 'installed': true, 'signedIn': true},
+            ],
+          },
       },
       respond: (type, _) => type == 'session_get'
           ? {'events': const <Map<String, dynamic>>[], 'hasMore': false}
           : null,
     );
     app = edgeApp(
-      agents: [edgeAgent('a', engine: engine)],
+      agents: [edgeAgent('a', engine: engine, cwd: folder)],
       conn: computer,
     )..syncClock = tester.binding.clock.now;
     computer.app = app;
@@ -142,18 +177,25 @@ class _Phone {
     expect(computer.opened.single['watch'], isTrue);
   }
 
-  Future<void> asks(String question, List<String> options) async {
+  Future<void> asks(String question, List<String> options) => _told({
+    'questions': [
+      {'q': question, 'options': options},
+    ],
+  });
+
+  /// Claude Code asks whether to trust the folder: a dialog of its own, not a question with answers.
+  Future<void> asksTrust() => _told({
+    'questions': <Object?>[],
+    'dialog': 'trust',
+    'line': 'Trust this folder?',
+  });
+
+  Future<void> _told(Map<String, dynamic> asked) async {
     await app.handleMachineEventForTest('m', {
       'type': 'commander_question',
       'agentId': 'a',
       'dbSessionId': 'session-a',
-      'payload': {
-        'agentId': 'a',
-        'requestId': 'q-1',
-        'questions': [
-          {'q': question, 'options': options},
-        ],
-      },
+      'payload': {'agentId': 'a', 'requestId': 'q-1', ...asked},
     });
     await tester.pump();
     // The time the phone gives its own reader to find the question.
@@ -239,6 +281,49 @@ void main() {
 
           expect(find.byType(EngineSignInPanel), findsOneWidget);
           expect(find.text('Sign in'), findsOneWidget);
+          await phone.close();
+        },
+      );
+    }
+
+    // Continue where what the computer records answers the question, else the terminal alone: a
+    // Continue there brought the same page back, with no word why (build 106, #6250).
+    for (final (what, folder, asks, continues) in [
+      ('a folder Harness made', '/home/me/harnesses/shop', _folderTrust, true),
+      ('a folder elsewhere', '/home/me/code/shop', _folderTrust, false),
+      ('a repository', '/home/me/code/shop/lib', _repositoryTrust, false),
+      (
+        "a folder's own settings",
+        '/home/me/harnesses/shop',
+        _settingsTrust,
+        false,
+      ),
+    ]) {
+      testWidgets(
+        'trusting $what is ${continues ? 'Continue' : 'answered in the terminal'} at ${at.cols} columns',
+        (tester) async {
+          final phone = _Phone(
+            tester,
+            engine: 'claude',
+            at: at,
+            screen: _keyframe(['─' * at.cols, ...asks.split('\n')], at),
+            folder: folder,
+            signedIn: true,
+          );
+          await phone.open();
+          await phone.app.probeEngines('m', force: true);
+          await phone.asksTrust();
+
+          expect(
+            find.text('Continue'),
+            continues ? findsOneWidget : findsNothing,
+          );
+          final inTerminal = find.text('Answer in terminal');
+          expect(inTerminal, continues ? findsNothing : findsOneWidget);
+          if (!continues) {
+            expect(find.byType(EngineSignInPanel), findsNothing);
+            expect(find.text('Needs you'), findsOneWidget);
+          }
           await phone.close();
         },
       );

@@ -232,13 +232,18 @@ Agent edgeAgent(
   String? branch = 'main',
   int minutesAgo = 5,
   bool conversation = true,
+  String? cwd,
 }) => Agent(
   id: id,
   name: name ?? id,
   engine: engine,
   sessionId: conversation ? 'session-$id' : null,
   status: 'active',
-  project: AgentProject(name: project, cwd: '/code/$project', branch: branch),
+  project: AgentProject(
+    name: project,
+    cwd: cwd ?? '/code/$project',
+    branch: branch,
+  ),
   updatedAt: DateTime.now().subtract(Duration(minutes: minutesAgo)),
   terminalAvailable: true,
 );
