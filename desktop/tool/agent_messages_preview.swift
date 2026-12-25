@@ -75,8 +75,8 @@ private func mark(_ glyph: String, _ label: String, dark: Int64, light: Int64) -
 }
 // darkTerminalTheme and lightTerminalTheme (lib/terminal/terminal_theme.dart).
 private let working = mark("⠋", "Working", dark: 0xff11a8cd, light: 0xff1b7c83)
-private let needsInput = mark("?", "Needs your input", dark: 0xffe5e510, light: 0xff4d2d00)
-private let ready = mark("✓", "Finished · unread", dark: 0xff0dbc79, light: 0xff116329)
+private let needsInput = mark("?", "Needs you", dark: 0xffe5e510, light: 0xff4d2d00)
+private let ready = mark("✓", "Done · unread", dark: 0xff0dbc79, light: 0xff116329)
 
 private func previewWindow(width: CGFloat, palette: [String: Any], tabs: [PreviewTab],
                            active: String) -> (NSWindow, SwarmTitlebar) {

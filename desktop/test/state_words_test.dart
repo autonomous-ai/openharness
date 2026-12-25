@@ -92,6 +92,11 @@ void main() {
           .whereType<File>()
           .where((file) => file.path.endsWith('.dart')),
       File('macos/Runner/SwarmTitlebar.swift'),
+      // The native checks say the title bar's words back to it.
+      ...Directory('tool')
+          .listSync()
+          .whereType<File>()
+          .where((file) => file.path.endsWith('.swift')),
     ];
     for (final file in sources) {
       final path = file.path.replaceAll(r'\', '/');
