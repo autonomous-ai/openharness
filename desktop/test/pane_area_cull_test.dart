@@ -245,7 +245,13 @@ void main() {
         // Let any overdue timer run before the next window event arrives.
         await tester.pump(const Duration(milliseconds: 16));
       }
-      expect(panes.fold(0, (sum, pane) => sum + pane.layouts), expected);
+      int layouts() => panes.fold(0, (sum, pane) => sum + pane.layouts);
+      expect(layouts(), expected);
+      // The last gap was 16 ms. Hold through 149 ms, settle at 150.
+      await tester.pump(const Duration(milliseconds: 133));
+      expect(layouts(), expected);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(layouts(), expected + panes.where((p) => !_painted(p)).length);
     } finally {
       await _close(tester, tab.app);
     }
@@ -276,7 +282,7 @@ void main() {
           expect(tab.resizePayloads[p.id], isNull);
         }
 
-        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pump(const Duration(milliseconds: 150));
         await tester.pump(const Duration(milliseconds: 50));
         for (final p in tab.panes) {
           expect(p.lastViewSize, isNot(old[p.id]));
@@ -404,7 +410,7 @@ void main() {
       tab.app.selectSwarm(first);
       await tester.pump();
       expect(_rect(tester, tab.panes.first).size, tab.panes.first.lastViewSize);
-      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(milliseconds: 150));
       expect(
         far.lastViewSize!.width,
         closeTo(tab.panes[1].lastViewSize!.width, 0.001),
