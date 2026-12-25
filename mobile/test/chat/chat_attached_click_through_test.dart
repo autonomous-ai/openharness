@@ -295,6 +295,26 @@ void main() {
       await phone.close();
     });
 
+    testWidgets('that one was not sent, and what is said of one nobody can say '
+        'of, are told as they come, each once', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final phone = await open(tester);
+      void told(Finder what, {required bool asItComes}) => expect(
+        tester.getSemantics(what),
+        isSemantics(isLiveRegion: asItComes),
+      );
+      await phone.pickPicture();
+      told(phone.item(onItsWay), asItComes: false);
+      await phone.begins(1);
+      await phone.refuses();
+      told(phone.item(notSent), asItComes: true);
+      await phone.putUnknown();
+      told(find.text(pictureLeft), asItComes: true);
+      told(phone.item(unknown), asItComes: false);
+      semantics.dispose();
+      await phone.close();
+    });
+
     testWidgets('one whose copy the phone no longer has says so, and stays', (
       tester,
     ) async {
@@ -836,6 +856,20 @@ void main() {
       await phone.close();
     });
 
+    testWidgets('a screen reader hears that it waits', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final phone = await pressed(tester);
+      expect(find.semantics.byLabel('Send'), findsNothing);
+      expect(
+        find.semantics.byLabel('Waiting to send').evaluate().single,
+        isSemantics(isButton: true, isEnabled: false),
+      );
+      await phone.type('$_words, please');
+      expect(find.semantics.byLabel('Send'), findsOne);
+      semantics.dispose();
+      await phone.close();
+    });
+
     testWidgets('it waits for all that are on their way', (tester) async {
       final phone = await open(tester);
       await phone.pickPicture('one.png');
@@ -1021,7 +1055,7 @@ void main() {
       await tester.tap(find.byTooltip('Send'));
       await tester.tap(find.byTooltip('Send'), warnIfMissed: false);
       await tester.pump();
-      await tester.tap(find.byTooltip('Send'), warnIfMissed: false);
+      await tester.tap(phone.sendTurns, warnIfMissed: false);
       expect(phone.messages, isEmpty);
       await phone.accepts();
       await phone.pastes();

@@ -368,7 +368,7 @@ class AttachPhone {
 
   /// Send, while a press on it waits.
   Finder get sendTurns => find.descendant(
-    of: find.byTooltip('Send'),
+    of: find.byTooltip('Waiting to send'),
     matching: find.byType(CircularProgressIndicator),
   );
 
