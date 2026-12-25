@@ -942,6 +942,15 @@ nothing and moves nothing once the person has gone on in the chat. In the first
 session the chat's mic records, and what is said or typed replaces the task that
 stands ready in the agent's prompt; only the terminal's mic sends that task.
 
+**Phone chat's terminal** (`mobile/lib/phone/terminal_page.dart`, #6210): a chat
+reads, sends, answers and stops without taking the computer's terminal, whose
+tile stays as it is. A picture, a file, the permission mode, Clear prompt, a
+first session's ready task and an answer one tap can't give take it for that
+moment; the phone lets go once that is done, fails or the app goes away. Show
+terminal takes it for as long as the terminal shows. On a computer that doesn't
+say it may (`chatWatches`), the chat takes it as before. Nothing in the chat
+shows the difference.
+
 **Phone chat's look** (`mobile/lib/terminal/terminal_look.dart`, #6151): while
 an agent shows as chat its whole page has the app's look, light or dark: the
 conversation, the message box and its keyboard, the header with the shared bar,

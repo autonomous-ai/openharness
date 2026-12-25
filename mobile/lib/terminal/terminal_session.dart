@@ -8,8 +8,10 @@ import 'package:xterm/utils.dart' show traceText;
 import 'package:xterm/xterm.dart';
 
 import '../core/crash_log.dart';
+import '../logging/app_log.dart';
 import '../logging/typing_trace.dart';
 import '../state/sent_messages.dart';
+import '../ws/ws_conn.dart' show maxReconnectDelay, reconnectDelay;
 import 'control_chord.dart';
 import 'keyframe_write.dart';
 import 'screen_snapshot.dart';
@@ -331,6 +333,30 @@ class TerminalSession extends ChangeNotifier {
 
   bool _takeover;
 
+  /// A chat's session (`AppNotifier.chatWatches`, #6210): every open asks to watch (`watch: true`), so the computer
+  /// never hands this phone the terminal nor its size, whoever holds it, and whoever works there keeps both.
+  ///
+  /// Raised, it lowers [takeover] and an arrival ([armArrival]): neither may ride an open that watches. Only a person's
+  /// own take lowers it (`AppNotifier._armOpen`).
+  bool get watchOnly => _watchOnly;
+
+  set watchOnly(bool value) {
+    _watchOnly = value;
+    if (value) takeover = false;
+  }
+
+  bool _watchOnly = false;
+
+  /// The reopen of a watched stream another app took ([watchOnly], [_watchAgainLater]); null when none waits.
+  Timer? _watchAgain;
+
+  /// The watcher's reopens in a row, each after another app took the stream. Any other open starts the count over
+  /// ([reopen]), and so does a reopened watch that stands for [maxReconnectDelay] ([_watchStood]).
+  int _watchAttempt = 0;
+
+  /// Runs from a reopened watch's `terminal_ready`, and starts [_watchAttempt] over unless a takeover comes first.
+  Timer? _watchStood;
+
   /// What the open now in flight asked for — [takeover] as it was when that `terminal_open` was
   /// built. The two differ when a person lands on the page while its polite open is still out.
   bool _openAskedTakeover = true;
@@ -410,6 +436,10 @@ class TerminalSession extends ChangeNotifier {
   bool holderLeft = false;
   int cols = 80;
   int rows = 24;
+
+  /// The computer's own width, as its last keyframe came: [cols] is held to [minCols], so a pane narrower than that is
+  /// drawn on a wider screen here, and a row of it ends at this column, not at the screen's edge. Null before one came.
+  int? keyframeCols;
 
   /// Set while an image/file upload is in flight ([pasteImage]/[pasteFile]); `null` otherwise. The
   /// terminal panel's overlay shows a progress pill exactly when this is non-null.
@@ -650,6 +680,16 @@ class TerminalSession extends ChangeNotifier {
       // Nor does a read grant, even on a ready that says it controls. See [readOnly].
       !readOnly;
 
+  /// What a chat's stream takes ([watchOnly]): a message, which the computer types itself, where [acceptsInput] takes
+  /// keys too. A watched terminal refuses keys, and its computer still takes a message for it.
+  bool get acceptsMessages =>
+      acceptsInput ||
+      (watchOnly &&
+          watching &&
+          status == TerminalSessionStatus.controlling &&
+          streamId != null &&
+          !readOnly);
+
   /// Whether this session is the one driving the far terminal right now — the claim [takeover] is
   /// about, held rather than asked for. A session opening or resyncing is on its way to it and is
   /// counted, so an open in flight is not lowered to a polite one behind its own back.
@@ -707,6 +747,9 @@ class TerminalSession extends ChangeNotifier {
             status == TerminalSessionStatus.resyncing)) {
       return;
     }
+    // Any open but the watcher's own after a takeover ([_watchAgainLater]) ends the reopens in a row: a person's above
+    // all.
+    _watchAttempt = 0;
     await _open(
       initialCols: _measuredViewport?.cols ?? cols,
       initialRows: _measuredViewport?.rows ?? rows,
@@ -814,6 +857,7 @@ class TerminalSession extends ChangeNotifier {
       // understands — see [takeover]. A guest's say it either way ([guest]), and a read grant's
       // never ([readOnly]).
       if (!readOnly && (guest || !takeover)) 'takeover': takeover,
+      if (watchOnly) 'watch': true,
       if (client != null) 'client': client!.toJson(),
     };
     var sent = await send('terminal_open', openPayload);
@@ -1033,6 +1077,13 @@ class TerminalSession extends ChangeNotifier {
         _lastHeardOnStream = DateTime.now();
         _armHeartbeat();
         _armInitialKeyframeWatchdog();
+        if (watching && _watchAttempt > 0) {
+          _watchStood?.cancel();
+          _watchStood = Timer(maxReconnectDelay, () {
+            _watchStood = null;
+            _watchAttempt = 0;
+          });
+        }
         if (arrival) {
           // A guest's arrival watches whoever holds the owner's terminal: only a person's take takes
           // it ([guest]).
@@ -1149,7 +1200,11 @@ class TerminalSession extends ChangeNotifier {
         _endStream();
         _abortActiveUpload();
         notifyListeners();
-        if (takenOver &&
+        if (takenOver && watchOnly) {
+          // A chat that watches, closed by another app's open as every stream is: it watches again by itself, and
+          // its open closes nobody. Whoever took it, a guest or this phone itself.
+          _watchAgainLater();
+        } else if (takenOver &&
             (takenOverBy?.kind == 'guest' || (guest && !readOnly))) {
           // A guest of a write-shared harness took it: the owner keeps watching what the guest
           // does rather than a blank pane (#5035). And a guest keeps watching whoever took it
@@ -1609,6 +1664,7 @@ class TerminalSession extends ChangeNotifier {
     _drewScreen = true;
     cols = _clampCols(nextCols);
     rows = _clampRows(nextRows);
+    keyframeCols = nextCols;
     _utf8Tail = decoded.tail;
     _remoteCursorVisible = terminal.cursorVisibleMode;
     _cursorBlinkPhaseVisible = true;
@@ -1812,7 +1868,7 @@ class TerminalSession extends ChangeNotifier {
   /// [engine]: what [text] was meant for, from a caller that waited before this: the pane's may have ended meanwhile, and
   /// a terminal runs what it is sent. Empty where that isn't known; a terminal refuses a message that names none.
   Future<bool> sendComposerText(String text, {String? engine}) async {
-    if (!acceptsInput) return false;
+    if (!acceptsMessages) return false;
     final named = engine ?? engineId;
     final content = text.trimRight();
     if (content.trim().isEmpty) return false;
@@ -1847,6 +1903,13 @@ class TerminalSession extends ChangeNotifier {
       }
     }
     return left;
+  }
+
+  /// Ends the agent's turn by the computer's own `cancel`: it presses that engine's own key there, and nothing when no
+  /// turn runs. So a chat that only watches its terminal ([watchOnly]) stops a turn without a key of its own.
+  Future<bool> cancelTurn() async {
+    if (!acceptsMessages) return false;
+    return send('cancel', {'agentId': agentId});
   }
 
   /// First-task suggestions replace the prompt rather than appending to it.
@@ -2699,6 +2762,31 @@ class TerminalSession extends ChangeNotifier {
     return mine == null || theirs == null || mine == theirs;
   }
 
+  /// A chat's stream another app took ([watchOnly]): opened again as a watcher, so the chat never sits on a dead stream.
+  /// One reopen at a time, after [reconnectDelay] of the reopens in a row ([_watchAttempt]). A pending one goes with
+  /// any other open, a person's take included, and with [dispose] ([_cancelTimers]).
+  void _watchAgainLater() {
+    // One at a time without a guard: a close is taken only for the stream open now ([_matchesStream]), and none is
+    // open while a reopen waits or is still unanswered.
+    //
+    // ⚠️ **Never at once, the first one included.** Two apps that keep opening the terminal would otherwise have
+    // this phone asking for it again as fast as the line goes; it waits as a dropped connection does.
+    final delay = reconnectDelay(++_watchAttempt);
+    appLog.info('chat', 'terminal taken, watched again in ${delay.inSeconds}s');
+    _watchAgain = Timer(delay, () {
+      _watchAgain = null;
+      unawaited(
+        _open(
+          initialCols: _measuredViewport?.cols ?? cols,
+          initialRows: _measuredViewport?.rows ?? rows,
+          waitForViewportSize: false,
+          resetRecovery: true,
+          preserveTerminal: true,
+        ),
+      );
+    });
+  }
+
   /// Taken over by an open of this same device: open again, politely, once.
   ///
   /// ⚠️ **A takeover is a person's to answer — except one this phone did to itself (owner,
@@ -2803,6 +2891,10 @@ class TerminalSession extends ChangeNotifier {
     _resyncTimer = null;
     _scrollTimer?.cancel();
     _scrollTimer = null;
+    _watchAgain?.cancel();
+    _watchAgain = null;
+    _watchStood?.cancel();
+    _watchStood = null;
   }
 
   @override

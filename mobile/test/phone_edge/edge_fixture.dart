@@ -11,12 +11,14 @@ import 'package:harness_mobile/auth/cli_link.dart';
 import 'package:harness_mobile/auth/peer_link_client.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/core/config.dart';
+import 'package:harness_mobile/core/local_key_value_store.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/demo/sample_mode.dart';
 import 'package:harness_mobile/measurement/product_measurement.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart' as grid;
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/state/pane_layout_store.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:harness_mobile/viewer/viewer_key_store.dart';
 import 'package:harness_mobile/viewer/viewer_services.dart';
@@ -242,7 +244,7 @@ Agent edgeAgent(
 );
 
 /// An account with one machine, `m`, running [agents] — as a phone sees it when [online], or as it
-/// sees a machine that has gone away when not.
+/// sees a machine that has gone away when not. [storage] keeps its tiles for the next launch.
 ///
 /// ⚠️ **Every way out of the process is stubbed, not only the machine's socket.** A notifier left
 /// with its defaults reaches the local `harness` CLI's HTTP port through [ApiClient], and runs the
@@ -257,6 +259,7 @@ AppNotifier edgeApp({
   bool noMachines = false,
   EdgeLinks? links,
   ProductMeasurement? productMeasurement,
+  LocalKeyValueStore? storage,
 }) {
   final session = AuthSession();
   final app = AppNotifier(
@@ -264,6 +267,7 @@ AppNotifier edgeApp({
     authSession: session,
     configStore: null,
     productMeasurement: productMeasurement,
+    paneLayoutStore: storage == null ? null : PaneLayoutStore(storage: storage),
     connectionForTest: (_) => conn ?? EdgeConn(),
     peerLinks: links ?? EdgeLinks(),
     viewer: ViewerServices(

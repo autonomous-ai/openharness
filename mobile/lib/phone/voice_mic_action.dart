@@ -78,7 +78,8 @@ VoiceMicAction _tapAction(
   TerminalSession session,
   VoidCallback? resend,
 ) {
-  final canSend = session.acceptsInput;
+  // A message, which a chat that only watches its terminal sends too.
+  final canSend = session.acceptsMessages;
   void send() => unawaited(voice.submit(_deliver(voice, session)));
   void start() {
     beginWords(voice, session);
@@ -177,7 +178,8 @@ VoiceMicAction _holdAction(
       onHoldFinish: _release(voice, session),
     );
   }
-  final canSend = session.acceptsInput;
+  // A message, which a chat that only watches its terminal sends too.
+  final canSend = session.acceptsMessages;
   // Refused microphone included: holding asks for it again, the same recovery
   // the tap mode offers, reached with the gesture this mode uses for everything.
   // Its release goes through [_release] like every other, which is what makes a

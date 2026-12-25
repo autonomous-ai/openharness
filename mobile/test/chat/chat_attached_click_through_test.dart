@@ -261,12 +261,17 @@ void main() {
       );
       _expectOnCorner(tester, phone.item(unknown));
 
-      final sent = phone.conn.frames.length;
+      // Every frame but a resize, which is the keyboard's.
+      List<String> told() => [
+        for (final (type, _) in phone.conn.frames)
+          if (type != 'terminal_resize') type,
+      ];
+      final sent = told();
       await tester.tap(phone.remove);
       await tester.pump(const Duration(seconds: 2));
       expect(phone.shown, isEmpty);
       expect(find.text(pictureLeft), findsNothing);
-      expect(phone.conn.frames, hasLength(sent), reason: 'nobody is told');
+      expect(told(), sent, reason: 'nobody is told');
       await phone.close();
     });
 

@@ -52,6 +52,7 @@ class PendingQuestion {
     this.dialog,
     this.dialogLine,
     this.card,
+    this.single = false,
   });
 
   final String machineId;
@@ -92,6 +93,10 @@ class PendingQuestion {
   /// question, and from a computer before 0.7.91, which sends none.
   final CommandCard? card;
 
+  /// Whether the computer announced exactly one question: then one of its options is the whole answer to it. Of several
+  /// (Claude Code's tabs), the one taken here is only the first.
+  final bool single;
+
   /// What a row says: a question's words, or a dialog's line. A kind this phone
   /// has never heard of still shows its daemon's line, with no app release.
   String get line => dialog == null ? prompt : dialogLine ?? 'Needs you';
@@ -128,6 +133,7 @@ class PendingQuestion {
     dialog: dialog,
     dialogLine: dialogLine,
     card: card,
+    single: single,
   );
 
   /// Build from a `commander_question` payload, or null if it carries nothing
@@ -184,6 +190,7 @@ class PendingQuestion {
       multi: first['multi'] == true,
       since: now,
       card: CommandCard._from(payload['permission'], first),
+      single: questions.length == 1,
     );
   }
 
@@ -201,6 +208,21 @@ class PendingQuestion {
 
     return options.every(offered) &&
         (asks(card.question) || card.rows.last.label.startsWith('No, '));
+  }
+
+  /// Whether a tap on a row of [view], read off the screen, is a whole answer to this question by the computer: no
+  /// command's card, which is answered on its card; in this one's words ([asks]), an approval's too; and its answers,
+  /// as many, in the same order, each the same but for blanks and wraps, none told cut. Then [isOn] holds too. Words
+  /// read off the screen too: [asks] holds of none.
+  bool isAnsweredBy(QuestionPaneView view) {
+    String flat(String words) => words.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return card == null &&
+        flat(view.question).isNotEmpty &&
+        asks(view.question) &&
+        view.rows.length == options.length &&
+        view.rows.indexed.every(
+          (row) => !row.$2.cut && flat(row.$2.label) == flat(options[row.$1]),
+        );
   }
 
   /// Whether [question], read off the screen, is in this one's words: either may hold more of them.

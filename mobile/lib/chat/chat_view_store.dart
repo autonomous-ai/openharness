@@ -4,6 +4,12 @@ import 'package:flutter/foundation.dart';
 
 import 'package:harness_mobile/core/harness_file_store.dart';
 import 'package:harness_mobile/core/local_key_value_store.dart';
+import 'package:harness_mobile/core/models.dart' show Agent;
+
+/// Whether [agent] can show as Chat UI: a Terminal harness is a shell, with no conversation for a chat to show, so its
+/// menu offered "Show chat" and the tap left it on a blank terminal (Pixel 8 Pro, 2026-11-19).
+bool showsAsChat(Agent? agent) =>
+    agent != null && agent.engine != null && agent.engine != 'terminal';
 
 /// How an agent opens on this phone: its terminal, or its conversation as chat (`chat/chat_view.dart`).
 ///

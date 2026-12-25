@@ -23,20 +23,26 @@ Future<Uint8List?> pngToSend(
   return null;
 }
 
-/// Puts what stands at [path] into the prompt of [session], once its turn has come in the message box: it is read, and a
-/// picture made a PNG, only now, so that no more than one is held.
+/// Puts what stands at [path] into the prompt of the terminal [onTerminal] gives, once its turn has come in the message
+/// box: it is read, and a picture made a PNG, only now, so that no more than one is held. [onTerminal] runs the paste
+/// once it is ready to go, so that a chat that only watches its terminal takes it for the paste alone (#6210); null from
+/// it is a terminal that can't be had.
 Future<UploadEnd> pasteAttached(
   Attached what, {
   required String path,
   required String name,
-  required Future<TerminalSession?> Function() session,
+  required Future<UploadEnd?> Function(
+    Future<UploadEnd> Function(TerminalSession session) paste,
+  )
+  onTerminal,
   required void Function(String message) report,
 }) async {
   final file = XFile(path);
   if (what == Attached.file) {
     final bytes = await readFileToSend(file, report);
     if (bytes == null) return UploadEnd.notSent;
-    return await (await session())?.pasteFile(name, bytes) ?? UploadEnd.notSent;
+    return await onTerminal((session) => session.pasteFile(name, bytes)) ??
+        UploadEnd.notSent;
   }
   final Uint8List bytes;
   try {
@@ -47,5 +53,6 @@ Future<UploadEnd> pasteAttached(
   }
   final png = await pngToSend(bytes, report);
   if (png == null) return UploadEnd.notSent;
-  return await (await session())?.pasteImage(png) ?? UploadEnd.notSent;
+  return await onTerminal((session) => session.pasteImage(png)) ??
+      UploadEnd.notSent;
 }
