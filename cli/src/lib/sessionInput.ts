@@ -151,6 +151,9 @@ export const TYPED_MID_TURN = 'typed_mid_turn'
  */
 const GAVE_WAY = 'gave_way'
 const CURSOR_TURN_SETTLE_MS = 750
+/** How long the box is looked at for what a turn an answer ended put back there ([SessionInputController.lookBack]): the pane
+ *  is held meanwhile, and an answer to what is asked next waits for it (ANSWER_WAIT_MS). */
+const BACK_LOOK_MS = 1_500
 const SUBMIT_MAX_RETRIES = 2
 /** How long a paste the control lease refused, before a byte was written, waits for the lease, and how
  *  often it asks again. */
@@ -328,6 +331,12 @@ interface InputState {
   /** A message is being written, or its late Enter pressed ([finishTyped]), and nothing answered yet: one that waited for its
    *  pane is typed if the pane can send it, and a Stop's key waits for the turn that may begin ([stopKey]). */
   pasting: boolean
+  /** The check after a paste reads the pane and may press the message's Enter again ([armSubmitCheck]): an answer waits for
+   *  it, as its key would land among the answer's, and so does OpenClaw's clear, which only it presses. A flag of its own, as
+   *  a write may begin meanwhile (two messages alike). */
+  checking: boolean
+  /** What a turn an answer ended may have put back in the box, to be looked at once the pane is free ([lookBack]). */
+  backLook?: BackLook
   /** The declared Stop reading the screen and pressing its key now ([pressStop]): a second waits for it, and presses nothing. */
   stopping?: Promise<boolean | TerminalActionResult>
   /** A Stop that pressed nothing while a message's Enter had gone in: that message's turn, should it show by [until], is
@@ -335,6 +344,8 @@ interface InputState {
   lateStop?: { fingerprint: string, until: number }
   /** How many messages the person sent: one sent after a Stop began is their later work. */
   sends?: number
+  /** How often the person typed into the terminal: the box is theirs from then ([lookBack]). */
+  handTyped?: number
   /** Whether the declared Stop pressing now ([stopping]) tells the person when it stops nothing: the app's does, a
    *  device's waits for its answer. */
   stoppingTells?: boolean
@@ -575,6 +586,20 @@ function heldBehindFirstTask(state: InputState): boolean {
 function deliveryOnItsWay(state: InputState): boolean {
   return state.deliveryId !== undefined || state.dispatching === true
     || state.held.some(item => item.write && item.deliveryId !== undefined && !item.cancelled)
+}
+
+/** A message of ours typed into a turn that the answer to what the agent asked ended, and what is told of it ([lookBack]). */
+interface BackLook {
+  session: RegisteredSession
+  /** The person's message awaiting its turn; null, none. */
+  person: string | null
+  receipt?: MessageReceipt
+  typedIn?: ProcessIdentity | null
+  /** A teammate's words typed into the turn and not seen read. */
+  team: readonly string[]
+  handTyped?: number
+  /** No Stop since the turn ended ([LeftInBox.going]): words kept past one would lose its mark. */
+  going: () => boolean
 }
 
 /** Whether a delivery is a teammate's message: a program's reply for the person is typed for them, its words theirs. */
@@ -1015,6 +1040,11 @@ export class SessionInputController {
     const refused = (): TerminalActionResult => ({ state: 'failed', dispatch: 'not_started', reason: 'held' })
     if (held()) return refused()
     if (!current()) return { state: 'failed', dispatch: 'not_started', reason: TERMINAL_LEASE_REFUSED }
+    if (state.controlLocked || this.underStop(state)) {
+      if (!await this.paneFree(state, current)) return { state: 'failed', dispatch: 'not_started', reason: TERMINAL_LEASE_REFUSED }
+      if (held()) return refused()
+      deadline = now() + LEASE_WAIT_MS
+    }
     let delivery: boolean | TerminalActionResult
     state.pasting = true
     try { delivery = await attempt() } finally { state.pasting = false }
@@ -1047,6 +1077,13 @@ export class SessionInputController {
           return { state: 'failed', dispatch: 'not_started', reason: GAVE_WAY }
         }
         if (notReady && (state.controlLocked || state.awaitingFingerprint !== null)) continue
+        if (state.controlLocked || this.underStop(state)) {
+          // The wait for the pane is no part of the lease's.
+          const waiting = now()
+          if (!await this.paneFree(state, current)) break
+          deadline += now() - waiting
+          if (held()) return refused()
+        }
         state.pasting = true
         try { delivery = await attempt() } finally { state.pasting = false }
       }
@@ -1054,6 +1091,23 @@ export class SessionInputController {
       state.paneWait = false
     }
     return delivery
+  }
+
+  /** A Stop's key goes in, which a person's write waits for; a teammate's is refused then, and its mailbox tries it again. */
+  private underStop(state: InputState): boolean {
+    return state.cancelling > 0 && !state.deliveryId?.startsWith('team:')
+  }
+
+  /**
+   * Until no answer or other caller holds the pane and no Stop's key goes in, for a write about to type there (#6176): woken
+   * as either ends, the agent is forgotten or the daemon stops. Whether the write goes on.
+   */
+  private async paneFree(state: InputState, current: () => boolean): Promise<boolean> {
+    while ((state.controlLocked || this.underStop(state)) && current() && !this.stopping) {
+      await new Promise<void>((resolve) => { state.wake = resolve })
+      state.wake = undefined
+    }
+    return current() && !this.stopping
   }
 
   private state(sessionId: string): InputState {
@@ -1070,6 +1124,7 @@ export class SessionInputController {
         firstTask: false,
         paneWait: false,
         pasting: false,
+        checking: false,
         draftTold: false,
         adopted: false,
         cleared: false,
@@ -1350,16 +1405,22 @@ export class SessionInputController {
     this.dropExpired(sessionId, state)
     const turnBlocks = state.turnOpen && !opts?.forAnswer && !opts?.duringTurn
     const queued = !opts?.forAnswer && state.queue.length > 0 && !waitingUntyped(state) && !heldBehindFirstTask(state)
-    if (state.controlLocked || state.cancelling || turnBlocks || state.awaitingFingerprint || state.settling || queued) return null
+    // An answer waits only for what is in the pane now, never for a message typed that waits for a turn of its own: that
+    // turn may wait for the answer (#6176).
+    const typing = opts?.forAnswer ? state.pasting || state.checking : state.awaitingFingerprint !== null
+    if (state.controlLocked || state.cancelling || turnBlocks || typing || state.settling || queued) return null
     state.controlLocked = true
     let released = false
     return () => {
       if (released) return
       released = true
-      const current = this.states.get(sessionId)
-      if (current !== state) return
-      current.controlLocked = false
-      this.drainOne(sessionId, current)
+      state.controlLocked = false
+      this.lookBackWhenFree(sessionId, state)
+      // A write waiting for the pane looks again ([paneFree]), the daemon stopping meanwhile too: [drainOne] wakes it only
+      // while the agent is known.
+      state.wake?.()
+      if (this.states.get(sessionId) !== state) return
+      this.drainOne(sessionId, state)
     }
   }
 
@@ -1563,12 +1624,16 @@ export class SessionInputController {
     }
   }
 
-  /** [wentIn] as [settle] takes it: a turn's end alone shows nothing of what was typed since. */
-  onTurnEnded(sessionId: string, wentIn = false): void {
+  /** [wentIn] as [settle] takes it: a turn's end alone shows nothing of what was typed since. [aborted]: the turn was ended, by
+   *  a Stop, a No or an Esc. */
+  onTurnEnded(sessionId: string, wentIn = false, aborted = false): void {
     const state = this.state(sessionId)
     if (!state.dispatching) this.finishDelivery(sessionId, state, 'unknown', 'turn_ended_without_start')
-    // Typed while a turn ran, the engine holds it as that turn's follow-up; otherwise no turn was seen for it.
-    this.settle(state, state.turnOpen ? 'taken' : 'turn_ended', undefined, wentIn)
+    // Typed while a turn ran, the engine holds it as that turn's follow-up; otherwise no turn was seen for it. One an engine
+    // puts back in its box as the turn is ended is told so once it shows there ([lookBack]).
+    const back = aborted ? this.typedBack(sessionId, state) : undefined
+    if (back) { state.awaitingReceipt = undefined; state.awaitingOver = undefined }
+    else this.settle(state, state.turnOpen ? 'taken' : 'turn_ended', undefined, wentIn)
     state.turnOpen = false
     state.awaitingFingerprint = null
     state.awaitingContent = null
@@ -1578,6 +1643,11 @@ export class SessionInputController {
     state.ambiguousDispatch = false
     if (state.timer) clearTimeout(state.timer)
     state.timer = null
+    if (back) {
+      state.backLook = back
+      this.lookBackWhenFree(sessionId, state)
+      if (state.backLook) return
+    }
     const session = this.controlSession(sessionId)
     if (session?.engine === 'cursor') {
       // Cursor's stop hook can arrive just before its TUI has returned to the idle composer. A prompt
@@ -1592,6 +1662,75 @@ export class SessionInputController {
       return
     }
     this.drainOne(sessionId, state)
+  }
+
+  /** What [state]'s turn, ended by an answer, may have put back in the box: only on an engine whose policy says so, for a message
+   *  of ours typed into it and not seen as a turn of its own, and not while a Stop settles it or the next message is pasted. */
+  private typedBack(sessionId: string, state: InputState): BackLook | undefined {
+    const session = this.controlSession(sessionId)
+    if (!session || !state.turnOpen || state.cancelling || state.pasting || !this.deps.submission.policy(session.engine)?.abortGivesBack) return undefined
+    const person = state.awaitingContent !== null && !fromTeammate(state.deliveryId) ? state.awaitingContent : null
+    if (person === null && !state.teamUnread.length) return undefined
+    return { session, person, receipt: state.awaitingReceipt, typedIn: state.awaitingIn, team: [...state.teamUnread], handTyped: state.handTyped,
+      going: this.going(session.agentId) }
+  }
+
+  /** The look at what a turn put back ([lookBack]) starts once nothing holds the pane, an answer's write first: the pane is held
+   *  for it until it ends, as an answer holds it, so that nothing is typed behind those words meanwhile. */
+  private lookBackWhenFree(sessionId: string, state: InputState): void {
+    const back = state.backLook
+    if (!back || state.controlLocked || this.states.get(sessionId) !== state) return
+    state.backLook = undefined
+    if (this.stopping) { back.receipt?.('taken'); return }
+    state.controlLocked = true
+    void this.lookBack(sessionId, state, back).finally(() => {
+      state.controlLocked = false
+      state.wake?.()
+      if (this.states.get(sessionId) === state) this.drainOne(sessionId, state)
+    })
+  }
+
+  /**
+   * Codex puts what was typed into a turn that a No or an Esc ended back in its box, unsent (engines/codex/__fixtures__/
+   * aborted-message-back-*): read as [wordsBack] reads after a Stop, until the words show, for [BACK_LOOK_MS]. Pressed nothing.
+   * The person's, exactly so: they are told it waits there, and it is kept, so the next message sends it first, alone; a
+   * teammate's are kept as after a Stop ([LeftInBox.back]). Anything else, or a turn, a Stop or the person's own typing meanwhile:
+   * taken, as before; a message sent meanwhile waits for the look, which holds the pane. A dialog or a working line still drawn
+   * is read again: the engine may draw the turn's end after saying so.
+   */
+  private async lookBack(sessionId: string, state: InputState, back: BackLook): Promise<void> {
+    const { session } = back, end = this.now() + BACK_LOOK_MS
+    const over = () => this.states.get(sessionId) !== state || this.stopping || state.turnOpen || state.cancelling > 0
+      || state.handTyped !== back.handTyped || !back.going()
+    let kept = false
+    try {
+      for (;;) {
+        const capture = await this.by(end, this.deps.capture?.(session.agentId) ?? Promise.resolve(null))
+        const screen = capture === null || over() ? null : await this.by(end, this.deps.readScreen(this.readingSession(session), capture))
+        if (over()) return
+        if (screen && !screen.busy && !screen.messageHold && screen.pane.draft) {
+          if (back.person === null) {
+            const held = this.deps.left ? await this.by(end, this.deps.left.holds(session.agentId, back.team)) : null
+            if (held?.length && !over()) this.deps.left!.back(session, held)
+            return
+          }
+          // Words it may hold, not provably, are kept too: the next message then presses nothing on them, and waits.
+          const reading = await this.by(end, this.deps.submission.read(this.readingSession(session), capture!, back.person))
+          if ((reading?.box !== 'own' && reading?.box !== 'maybe') || over()) return
+          this.deps.left?.keep(session.agentId, back.person, back.typedIn)
+          // The app heard it sent already, its one ending: told as after a Stop ([pressStop]).
+          const words = messageStillWaitsText(session.engine)
+          back.receipt?.('withheld', words)
+          this.deps.onError(sessionId, words)
+          kept = true
+          return
+        }
+        if (this.now() + STOP_REDRAW_MS >= end) return
+        await this.pause(STOP_REDRAW_MS)
+      }
+    } finally {
+      if (!kept) back.receipt?.('taken')
+    }
   }
 
   /** The person's Stop. False when it is not known to have stopped anything that went on, which the person is told. */
@@ -1610,7 +1749,7 @@ export class SessionInputController {
     const sessionId = this.controlSession(agentId)?.sessionId
     for (const id of sessionId && sessionId !== agentId ? [agentId, sessionId] : [agentId]) {
       const state = this.states.get(id)
-      if (state) { state.lateStop = undefined; state.sends = (state.sends ?? 0) + 1 }
+      if (state) { state.lateStop = undefined; state.sends = (state.sends ?? 0) + 1; state.handTyped = (state.handTyped ?? 0) + 1 }
     }
   }
 
@@ -2015,6 +2154,8 @@ export class SessionInputController {
     if (state) {
       this.finishDelivery(sessionId, state, state.writing || state.awaitingFingerprint || state.deliveryFingerprint ? 'unknown' : 'rejected', 'agent_gone')
       this.settle(state, 'ambiguous')
+      state.backLook?.receipt?.('ambiguous')
+      state.backLook = undefined
       this.firstTaskEnded(sessionId, state)
       for (const item of state.queue) {
         this.delivery(sessionId, item.deliveryId, 'rejected', 'agent_gone')
@@ -2529,7 +2670,12 @@ export class SessionInputController {
     state.timer = setTimeout(() => {
       state.timer = null
       if (!state.awaitingFingerprint || state.turnOpen) return
-      const retry = this.retrySubmit(sessionId, session, state)
+      // Nothing is read or pressed while an answer holds the pane, a write is in it or another check reads it (the message
+      // typed after this one): looked at again after, uncounted.
+      if (state.controlLocked || state.pasting || state.checking) { this.armSubmitCheck(sessionId, session, state); return }
+      // Taken in the same tick: an answer waits for the check until it returns, as for a write ([acquireControl]).
+      state.checking = true
+      const retry = this.retrySubmit(sessionId, session, state).finally(() => { state.checking = false })
       const { deliveryId, awaitingReceipt, pastedAt } = state
       void retry.catch((error: unknown) => {
         if (this.stopping) return
@@ -2712,7 +2858,7 @@ export class SessionInputController {
     // the blind Enters every engine gets, and no more; none for a task an earlier daemon typed, which may not be in the box.
     if (screen ? inBox
       : !state.adopted && state.retries < SUBMIT_MAX_RETRIES && !state.ambiguousDispatch) {
-      await this.resubmit(sessionId, session, state)
+      await this.resubmit(sessionId, session, state, !screen)
       return
     }
     state.retries++
@@ -2882,9 +3028,8 @@ export class SessionInputController {
     this.deps.onError(sessionId, NOT_ACCEPTED)
   }
 
-  /** One retry of the message awaiting confirmation: its submit key, pressed again. */
-  private async resubmit(sessionId: string, session: RegisteredSession, state: InputState): Promise<void> {
-    state.retries++
+  /** One retry of the message awaiting confirmation: its submit key, pressed again. [unreadPresses]: on a screen not read too. */
+  private async resubmit(sessionId: string, session: RegisteredSession, state: InputState, unreadPresses = false): Promise<void> {
     const valid = await this.deps.validateRuntime(session)
     // Each wait may outlast the message: the agent forgotten, or its turn started, meanwhile. A key pressed then would
     // land in a pane no message of this agent awaits.
@@ -2899,13 +3044,36 @@ export class SessionInputController {
       this.deps.onError(sessionId, words)
       return
     }
+    // Read right before the key, every engine: a question asked there took the message, and the key would answer it, as any
+    // other screen of the engine's own there would take it. A screen not read, captured or not, gets no key: looked at again,
+    // bounded, then not confirmed; but OpenClaw's, whose own read chose the blind Enters on a pane it could not read
+    // ([retryOpenclaw]) (#6176).
+    const capture = await this.deps.capture?.(session.agentId)
+    if (!this.awaited(sessionId, state)) return
+    if (capture !== undefined) {
+      const screen = capture === null ? null : await this.deps.readScreen(this.readingSession(session), capture)
+      if (!this.awaited(sessionId, state)) return
+      if (!screen && !unreadPresses) {
+        if (!state.ambiguousDispatch && state.observes < SUBMIT_MAX_OBSERVES) {
+          state.observes++
+          this.armSubmitCheck(sessionId, session, state)
+        } else this.failAmbiguousSubmission(sessionId, state)
+        return
+      }
+      // Whatever it holds takes the box's place there, and the key would go to it: settled as over a composer, no key.
+      if (screen?.messageHold) {
+        await this.overComposer(sessionId, session, state, capture, screen.messageHold)
+        return
+      }
+    }
+    state.retries++
     // Said once the engine is known to be there: an engine that exited gets no Enter, and the log used
     // to claim one anyway.
     console.log(`[inject] ${sid(sessionId)} resubmit Enter · engine=${session.engine} · retry=${state.retries}/${SUBMIT_MAX_RETRIES}`)
     // Only the submit key is retried. The prompt body is never pasted twice.
     const { awaitingFingerprint } = state
     const delivery = await this.key(session.agentId, 'Enter', () => this.states.get(sessionId) === state
-      && state.awaitingFingerprint === awaitingFingerprint && !state.turnOpen && !state.cancelling)
+      && state.awaitingFingerprint === awaitingFingerprint && !state.turnOpen && !state.cancelling && !state.pasting)
     if (this.states.get(sessionId) !== state || !state.awaitingFingerprint || state.turnOpen) return
     state.ambiguousDispatch = typeof delivery === 'boolean'
       ? !delivery
@@ -2959,7 +3127,12 @@ export class SessionInputController {
     if (capture === undefined) return false
     const screen = await this.deps.readScreen(this.readingSession(session), capture)
     if (this.states.get(sessionId) !== state || state.turnOpen || !state.awaitingFingerprint) return true
-    const hold = screen ? screen.messageHold : 'screen_unreadable'
+    return this.overComposer(sessionId, session, state, capture, screen ? screen.messageHold : 'screen_unreadable')
+  }
+
+  /** [dialogOverComposer] for the [hold] read off [capture]. */
+  private async overComposer(sessionId: string, session: RegisteredSession, state: InputState, capture: string | null,
+    hold: MessageHold | null): Promise<boolean> {
     if (!hold) return false
     // A capture that failed says nothing yet: looked at again, bounded, with no Enter. Not so once a write may have gone through.
     if (capture === null && !state.ambiguousDispatch && state.observes < SUBMIT_MAX_OBSERVES) {

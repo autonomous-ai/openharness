@@ -177,7 +177,9 @@ it('changes no recorded question of any engine but the approval under Codex\'s h
     const before = JSON.stringify(parseEngineQuestionPane(engine, text.replaceAll('◦', '▫'))).replaceAll('▫', '◦')
     return JSON.stringify(parseEngineQuestionPane(engine, text)) !== before
   }))
-  expect(changed.map(({ id }) => id)).toEqual(['engines/codex/__fixtures__/approval-live-bullet-hollow-0.175.0-178x39.txt'])
+  // Both an approval under Codex's `◦ Running` line, as the rule is for.
+  expect(changed.map(({ id }) => id).sort()).toEqual(['engines/codex/__fixtures__/aborted-message-back-open-0.180.0-80x24.txt',
+    'engines/codex/__fixtures__/approval-live-bullet-hollow-0.175.0-178x39.txt'])
 })
 
 /** Claude Code's question dialogs since 2.1.339, real captures (engines/claude/__fixtures__/README.md). */
@@ -257,6 +259,8 @@ describe('the `Ask` line over a Claude Code question (#6158)', () => {
     ['a header its spaces hide', second.replace('Drink', 'Side    dish')],
     ['no tab open', second.replace(OPEN, ' With ')],
     ['two tabs open', second.replace(' Drink ✔ ', '\u001b[7m Drink ✔ \u001b[0m')],
+    // A wrapped bar can hold one open tab only, whichever of its rows that is on.
+    ['two tabs open, on two rows of a wrapped bar', ask('ask-four-third-2.1.357-43x24').replace(' Morning cups ✔ ', '\u001b[7m Morning cups ✔ \u001b[0m')],
     ['a reverse that is no tab\'s', second.replace(OPEN, ' W\u001b[7mith \u001b[0m')],
     ['no Submit', second.replace('\u001b[0m  Submit', '\u001b[0m')],
     ['an `Ask` that is not bold', second.replace('\u001b[1mAsk', 'Ask')],

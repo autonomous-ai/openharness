@@ -10,6 +10,7 @@ import 'package:harness/accounts/accounts_models.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/harness_activity.dart';
 import 'package:harness/state/notification_inbox.dart';
 import 'package:harness/widgets/notification_inbox.dart';
 import 'package:harness/ws/ws_conn.dart';
@@ -202,10 +203,7 @@ class _Window {
   }
 
   /// What its entry says under the agent's name, in the list, its tooltip and to a screen reader.
-  Future<String> said(
-    WidgetTester tester, {
-    String state = 'Needs input',
-  }) async {
+  Future<String> said(WidgetTester tester, {String state = 'Needs you'}) async {
     // What the window reads of an agent as a frame comes waits a moment.
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump();
@@ -245,7 +243,7 @@ void main() {
     await w.account(_choice);
     expect(w.inbox, _entry);
     expect(w.alerts, 1);
-    expect(notificationInbox(w.app).single.label, 'Needs input');
+    expect(notificationInbox(w.app).single.label, 'Needs you');
     await w.account(_choice);
     await w.account({..._choice, 'commands': 2});
     await w.account({..._choice, 'show': 'none'});
@@ -255,6 +253,41 @@ void main() {
     await w.account({..._choice, 'stop': 'stop-2', 'from': 'lab'});
     expect(w.inbox, _entry);
     expect(w.alerts, 2);
+  });
+
+  test("its agent's word is Needs you until it is answered, read or not, and "
+      'never while a switch is planned or runs (#6170)', () async {
+    final w = _Window(daemon: _Daemon());
+    HarnessActivity? word() => harnessActivity(w.app, 'm', 'a1');
+    expect(word(), HarnessActivity.idle);
+    for (final asks in <_Json>[
+      _choice,
+      {..._choice, 'show': 'none'},
+      {..._choice, 'show': 'refused', 'why': 'went_back'},
+    ]) {
+      await w.account(asks);
+      expect(word(), HarnessActivity.needsInput, reason: '$asks');
+    }
+    // Looked at, it still waits for its answer.
+    w.app.readAgentNotification('m', 'a1');
+    expect(w.inbox, isEmpty);
+    expect(word(), HarnessActivity.needsInput);
+    for (final answered in <_Json?>[
+      {..._choice, 'show': 'waiting'},
+      {..._choice, 'show': 'moving'},
+      {..._choice, 'show': 'moved'},
+      {..._choice, 'show': 'refused', 'why': 'stopped'},
+      null,
+    ]) {
+      await w.account(_choice);
+      expect(word(), HarnessActivity.needsInput);
+      await w.account(answered);
+      expect(word(), HarnessActivity.idle, reason: '$answered');
+    }
+    // A turn at work says so, whatever was asked before it.
+    await w.account(_choice);
+    await w.turnStarted();
+    expect(word(), HarnessActivity.working);
   });
 
   test('it is gone on every window once it was answered on one', () async {
@@ -645,7 +678,7 @@ void main() {
       expect(await w.said(tester), question);
       w.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
       // It can't be opened now, and says what it needs all the same.
-      expect(await w.said(tester, state: 'Needs input · Offline'), limit);
+      expect(await w.said(tester, state: 'Needs you · Offline'), limit);
       expect(tester.widget<InkWell>(_Window._row).onTap, isNull);
       w.app.machineStates['m']!
         ..nodeOnline = true
@@ -837,7 +870,7 @@ void main() {
       ('Codex', 'codex', _choice),
       ('Codex with one account', 'codex', alone),
     ]) {
-      test('is no Finished, and the next turn\'s is: $what', () async {
+      test('is no Done, and the next turn\'s is: $what', () async {
         for (final isRead in [false, true]) {
           final w = _Window();
           await w.turnStarted();
@@ -884,7 +917,7 @@ void main() {
       await w.account(_choice);
       expect(w.inbox, _entry);
       expect(w.alerts, 2);
-      // The same limit refuses the next one: no alert of its own takes that Finished away.
+      // The same limit refuses the next one: no alert of its own takes that Done away.
       await w.account(null);
       await w.works('refused again');
       await w.account({..._choice, 'stop': 'stop-2'});

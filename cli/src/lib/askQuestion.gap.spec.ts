@@ -13,6 +13,8 @@ import { screenReading } from '../engines/worker/screenProtocol.js'
 
 const screen = (name: string): string => readFileSync(join(__dirname, '..', 'engines', 'claude', '__fixtures__', `${name}.txt`), 'utf8')
 const ASKED = screen('gap-asked-2.1.357-80x24')
+/** The asking the question here is (#6153): with none known its id is another each time. */
+const ASKING = '1766538000000|toolu_1'
 
 function rig(captures: string[]) {
   const keys: string[] = []
@@ -22,7 +24,7 @@ function rig(captures: string[]) {
     capture: async () => captures[Math.min(i++, captures.length - 1)],
     sendText: async () => true,
     sendKey: async (_pane, key) => { keys.push(key); return true },
-    wait: async () => {},
+    wait: async () => {}, asking: () => ASKING,
   })
   return { keys, controller }
 }
@@ -44,7 +46,7 @@ describe('a Submit tab with a question unanswered (#6158)', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const r = rig([ASKED, screen('gap-at-submit-2.1.357-80x24')])
     const asked = parseEngineQuestionPane('claude', ASKED) as QuestionView
-    expect(await r.controller.answer({ requestId: questionRequestId('s1', asked), sessionId: 's1', answers: { [asked.question]: 'Tea' } }))
+    expect(await r.controller.answer({ requestId: questionRequestId('s1', asked, ASKING), sessionId: 's1', answers: { [asked.question]: 'Tea' } }))
       .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'A question is not answered, so nothing was sent.' })
     expect(r.keys).toEqual(['1'])
   })

@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /tmp/rec/twice-sub-yes/project
+
+
+❯ DO:Agent {"description":"Look at a
+  thing","subagent_type":"general-purpose","run_in_background":true,"prompt":"DO:Bash
+  {\"command\":\"curl -sS -m 25 http://example.com/; echo first; sleep 1; curl -sS -m 25
+  http://example.com/; echo second\",\"description\":\"Fetch a page twice\"}"}
+
+● Agent(Look at a thing)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+● Done.
+
+✻ Waiting for 1 background agent to finish
+
+● Agent "Look at a thing" finished · 1s
+
+● Done.
+
+✻ Baked for 1s · done 3:41 PM
+
+
+
+
+
+
+
+
+
+
+╭ Allow example.com in the sandbox?
+╰ ctrl+x y always · ctrl+x o this session · ctrl+x d deny · Learn more
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts

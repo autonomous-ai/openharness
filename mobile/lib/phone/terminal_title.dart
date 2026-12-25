@@ -19,7 +19,7 @@ import 'tty_controls.dart';
 ///
 /// ⚠️ **The whole title is one button: its menu** (rename, restart, paste…). Nothing else is drawn
 /// to tap — no `…`, no state words: the terminal says when it is loading. Holding it goes back to
-/// the last harness. Find is a swipe right, and `api-fix asking` — a harness elsewhere waiting on
+/// the last harness. Find is a swipe right, and `api-fix needs you` — a harness elsewhere waiting on
 /// you — is the one word that opens it from here. The paired daemon, when there is one, sits at the
 /// right end ([daemon]): a tap on it opens its own sheet, not the menu.
 ///
@@ -53,7 +53,7 @@ class TerminalTitle extends StatelessWidget {
 
   final String? branch;
 
-  /// Harnesses elsewhere asking — `api-fix asking`, or `2 asking` — in yellow; a tap opens Find.
+  /// Harnesses elsewhere asking — `api-fix needs you`, or `2 need you` — in yellow; a tap opens Find.
   final String? asking;
 
   /// A tap anywhere on the title: the harness's menu.
@@ -145,7 +145,7 @@ class TerminalTitle extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                if (asking != null) note(asking, tty.yellow),
+                if (asking != null) note(asking, tty.needsYou),
                 // The app's warning amber, not the terminal's red: a machine offline is something
                 // to know, not an error — and the 16 ANSI colours have no orange.
                 // On the terminal's palette, as the title is ([TerminalLook]).

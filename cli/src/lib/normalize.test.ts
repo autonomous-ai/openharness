@@ -406,11 +406,27 @@ describe('a message typed while Claude Code worked', () => {
       .toEqual(['run sleep 8, then say three', 'and then say four', 'blocks too'])
   })
 
-  it('still opens no live turn', () => {
+  it('is told live as the person\'s message, and opens no turn', () => {
     const state = newTurnState()
     lineToEvents(prompt, state)
-    expect(lineToEvents(queued('and then say four', 'human'), state)).toEqual([])
+    const { opened } = state
+    const told = [{ type: 'user_message', payload: { content: 'and then say four' } }]
+    expect(lineToEvents(queued('and then say four', 'human'), state)).toEqual(told)
+    // The same words typed twice are two messages.
+    expect(lineToEvents(queued('and then say four', 'human'), state)).toEqual(told)
     expect(state.turnOpen).toBe(true)
+    expect(state.opened).toBe(opened)
+  })
+
+  it('live too, it is only the person\'s own words', () => {
+    const state = newTurnState()
+    lineToEvents(prompt, state)
+    for (const other of [
+      queued('Goal set: ship it', 'auto-continuation'),
+      queued('a sub-agent hands back', 'task-notification', 'task-notification'),
+      queued('/model opus', 'human', 'bash'),
+      queued('   ', 'human'),
+    ]) expect(lineToEvents(other, state)).toEqual([])
   })
 })
 

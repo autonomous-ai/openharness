@@ -33,10 +33,12 @@ const asQuestion = (view: ReturnType<typeof parseQuestionPane>): QuestionView =>
   expect(view?.kind).toBe('question')
   return view as QuestionView
 }
-/** The asking every approval here is (#6147): with none known its id is another each time. */
+/** The asking every dialog here is (#6147): with none known its id is another each time. */
 const ASKING = '1766538000000|toolu_1'
 const idOf = (capture: string, engine: AgentEngine = 'claude'): string =>
   questionRequestId('s1', asQuestion(parseEngineQuestionPane(engine, capture)), ASKING)
+/** The id a watcher tells a Claude Code question under, its own (#6153). */
+const OWN_ID = expect.stringMatching(/^q_[0-9a-f]{8}$/)
 
 const CLOSED = '❯ \n  ⏸ plan mode on (shift+tab to cycle)'
 const FOOTER = 'Enter to select · ↑/↓ to navigate · Esc to cancel'
@@ -457,6 +459,7 @@ describe('AskQuestionController — refusing before anything is typed', () => {
     let n = 0
     const keys: string[] = []
     const controller = new AskQuestionController({
+      asking: () => ASKING,
       getSession: () => ({ sessionId: 's1', tmuxPane: '%1', engine: 'claude' } as unknown as RegisteredSession),
       capture: async () => { if (n++ === 0) { await gate; return DRINK } return CLOSED },
       sendText: async () => true,
@@ -532,16 +535,16 @@ describe('AskQuestionController — multi-select', () => {
 
   it('never toggles a box that is already ticked (that would untick it)', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
-    const r = rig([TOPPINGS, CLOSED])
+    const r = rig([TOPPINGS, fixture('review'), CLOSED])
     expect(await r.controller.answer(toppings('Cheese, Ham'))).toEqual({ ok: true })
-    expect(r.keys).toEqual(['2', 'Tab'])
+    expect(r.keys).toEqual(['2', 'Tab', '1'])
   })
 
   it('types an answer that ticks nothing into the free-text row', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
-    const r = rig([TOPPINGS, CLOSED])
+    const r = rig([TOPPINGS, fixture('review'), CLOSED])
     expect(await r.controller.answer(toppings('Pineapple'))).toEqual({ ok: true })
-    expect(r.keys).toEqual(['3', 'Enter', 'Tab'])
+    expect(r.keys).toEqual(['3', 'Enter', 'Tab', '1'])
     expect(r.texts).toEqual(['Pineapple'])
   })
 
@@ -635,6 +638,7 @@ describe('AskQuestionController — a dialog that will not settle', () => {
     let i = 0
     const captures = [DRINK, CLOSED]
     const controller = new AskQuestionController({
+      asking: () => ASKING,
       getSession: () => ({ sessionId: 's1', tmuxPane: '%1', engine: 'claude' } as unknown as RegisteredSession),
       capture: async () => captures[Math.min(i++, 1)],
       sendText: async () => true,
@@ -668,6 +672,7 @@ describe('QuestionWatcher — polling', () => {
     let current: RegisteredSession | undefined = session()
     const capture = vi.fn(async () => DRINK)
     const w = new QuestionWatcher({
+      asking: () => ASKING,
       getSession: () => current, capture, hasDevice: () => true,
       onQuestion: (_s, requestId) => { seen.push(requestId) }, onQuestionGone: (_s, requestId) => { gone.push(requestId) },
     })
@@ -683,9 +688,9 @@ describe('QuestionWatcher — polling', () => {
     w.start('s1')                                   // a second start is not a second poll
     await vi.advanceTimersByTimeAsync(1_500)
     expect(capture).toHaveBeenCalledTimes(1)
-    expect(seen).toEqual([idOf(DRINK)])
+    expect(seen).toEqual([OWN_ID])
     w.stop('s1')
-    expect(gone).toEqual([idOf(DRINK)])
+    expect(gone).toEqual(seen)
     await vi.advanceTimersByTimeAsync(10_000)
     expect(capture).toHaveBeenCalledTimes(1)
   })
@@ -704,13 +709,14 @@ describe('QuestionWatcher — polling', () => {
 
   it('stops itself — and takes back what it announced — when the session is gone', async () => {
     let current: RegisteredSession | undefined = session()
-    const gone: string[] = []
-    const w = new QuestionWatcher({ getSession: () => current, capture: async () => DRINK, hasDevice: () => true, onQuestion: () => {}, onQuestionGone: (_s, id) => { gone.push(id) } })
+    const seen: string[] = [], gone: string[] = []
+    const w = new QuestionWatcher({ asking: () => ASKING, getSession: () => current, capture: async () => DRINK, hasDevice: () => true, onQuestion: (_s, id) => { seen.push(id) }, onQuestionGone: (_s, id) => { gone.push(id) } })
     const tick = (): Promise<void> => (w as unknown as { tick: (s: string) => Promise<void> }).tick('s1')
     await tick()
     current = undefined
     await tick()
-    expect(gone).toEqual([idOf(DRINK)])
+    expect(gone).toEqual([OWN_ID])
+    expect(gone).toEqual(seen)
   })
 
   // A permission answered in a Harness pane closes its card as the dialog leaves (core/questions.ts onQuestionGone).
@@ -775,12 +781,13 @@ describe('QuestionWatcher — what it announces', () => {
     let i = 0
     const seen: Array<{ id: string; detail?: { permission: boolean; dialog: string } }> = []
     const engineless = new QuestionWatcher({
+      asking: () => ASKING,
       getSession: () => ({ sessionId: 's1' } as unknown as RegisteredSession),
       capture: async () => DRINK, hasDevice: () => true,
       onQuestion: (_s, id, _q, detail) => { seen.push({ id, detail }) },
     })
     await (engineless as unknown as { tick: (s: string) => Promise<void> }).tick('s1')
-    expect(seen[0].id).toBe(idOf(DRINK))
+    expect(seen[0].id).toEqual(OWN_ID)
     const grok = new QuestionWatcher({
       getSession: () => ({ sessionId: 's1', engine: 'grok' } as unknown as RegisteredSession),
       capture: async () => captures[i++] ?? null, hasDevice: () => true,
@@ -813,7 +820,7 @@ describe('QuestionWatcher.noteTurnStart — the edges', () => {
     const capture = vi.fn(async () => CLOSED)
     let current: RegisteredSession | undefined
     const seen: string[] = []
-    const w = new QuestionWatcher({ getSession: () => current, capture, hasDevice: () => true, onQuestion: (_s, id) => { seen.push(id) } })
+    const w = new QuestionWatcher({ asking: () => ASKING, getSession: () => current, capture, hasDevice: () => true, onQuestion: (_s, id) => { seen.push(id) } })
     w.noteTurnStart('s1')
     await settle()
     expect(capture).not.toHaveBeenCalled()
@@ -828,7 +835,7 @@ describe('QuestionWatcher.noteTurnStart — the edges', () => {
     // Nothing was recorded as pre-turn, so the next dialog announces.
     capture.mockImplementation(async () => DRINK)
     await (w as unknown as { tick: (s: string) => Promise<void> }).tick('s1')
-    expect(seen).toEqual([idOf(DRINK)])
+    expect(seen).toEqual([OWN_ID])
   })
 
   it('does not suppress a dialog that was already announced before its turn-start capture landed', async () => {
@@ -837,6 +844,7 @@ describe('QuestionWatcher.noteTurnStart — the edges', () => {
     let calls = 0
     const seen: string[] = []
     const w = new QuestionWatcher({
+      asking: () => ASKING,
       getSession: () => ({ sessionId: 's1', engine: 'claude' } as unknown as RegisteredSession),
       capture: async () => { if (calls++ === 0) await late; return DRINK },
       hasDevice: () => true,
@@ -849,7 +857,7 @@ describe('QuestionWatcher.noteTurnStart — the edges', () => {
     await settle()
     w.reset()                  // a device rejoins: the open question must be pushed again
     await tick()
-    expect(seen).toEqual([idOf(DRINK), idOf(DRINK)])
+    expect(seen).toEqual([OWN_ID, seen[0]])
   })
 })
 
@@ -860,6 +868,7 @@ describe('QuestionWatcher.notePrompt — the pane before a prompt the daemon typ
     const seen: string[] = []
     const read = vi.fn(async () => capture())
     const w = new QuestionWatcher({
+      asking: () => ASKING,
       getSession: () => session as RegisteredSession | undefined,
       capture: read, hasDevice: () => true,
       onQuestion: (_s, id) => { seen.push(id) },
@@ -882,7 +891,7 @@ describe('QuestionWatcher.notePrompt — the pane before a prompt the daemon typ
     await settle()
     expect(typed.read).not.toHaveBeenCalled()
     await typed.tick()
-    expect(typed.seen).toEqual([idOf(DRINK)])
+    expect(typed.seen).toEqual([OWN_ID])
   })
 
   it('still keeps a dialog that was on the pane as the prompt was typed from being announced as the new turn\'s', async () => {

@@ -1,10 +1,11 @@
 /**
  * What became of a message, told to the app that sent it (#6057), on the real daemon with the stand-in Claude Code: a
  * `message` with a `messageId` is answered by one `message_outcome`, refused with the reason while a permission is open,
- * waiting and then sent when the request opens as it is typed, and sealed on its way to a phone.
+ * waiting and then sent when the request opens as it is typed, and sealed on its way to a phone. One Claude Code takes in
+ * mid-turn is told live by its own line (#6149).
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, payloadOf, type Frame } from './harness/client.js'
@@ -104,6 +105,26 @@ describe('what became of a message, told to the app that sent it', () => {
     await c.turn(agent.id, 'and then')
     expect(outcomes(c, messageId).filter((payload) => payload?.state !== 'waiting')).toEqual([{ messageId, state: 'sent' }])
     expect(submitted()).toEqual(['!permitnext printf hi', content, 'and then'])
+  })
+
+  it('a message Claude Code takes in mid-turn is told live, once', async () => {
+    const { d, c } = await fresh()
+    const agent = await claude(d, c, 'outcome-mid-turn')
+    const started = c.next(of('turn_started', agent.id), 45_000, 'turn_started')
+    c.send('message', { agentId: agent.id, content: '!hold' })
+    await started
+    const { transcriptPath } = JSON.parse(readFileSync(join(d.dataDir, 'registry.json'), 'utf8')).find((row: any) => row.agentId === agent.id)
+    const write = (record: object) => appendFileSync(transcriptPath, `${JSON.stringify({ uuid: randomUUID(), timestamp: new Date().toISOString(), ...record })}\n`)
+    const content = 'and the footer too', from = c.frames.length
+    write({ type: 'attachment', attachment: { type: 'queued_command', prompt: content, commandMode: 'prompt', origin: { kind: 'human' } } })
+    // The agent's next words, read after it: whatever its line made is here by then.
+    write({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'The footer next.' }], stop_reason: null } })
+    await c.waitFor((frame) => of('text_delta', agent.id)(frame) && frame.payload?.content === 'The footer next.', 30_000, 'the words after it', from)
+    const live = c.frames.slice(from).filter((frame) => frame.agentId === agent.id)
+    const told = live.filter((frame) => frame.type === 'user_message')
+    expect(told.map((frame) => frame.payload?.content)).toEqual([content])
+    expect(told[0].payload?.replay).toBeUndefined()
+    expect(live.filter((frame) => frame.type === 'turn_started' || frame.type === 'turn_ended')).toEqual([])
   })
 
   it('to a phone over the relay it is sealed', async () => {

@@ -56,8 +56,20 @@ export interface QuestionView {
   /**
    * An approval's mark of its exact words and rows, before any masking (kit/requestMark.ts, lib/paneQuestionMask.ts). Two can
    * read alike masked, or in what `dialog` keeps, and an answer to one must not go into the other: its id rests on this too.
+   * A question of an engine whose records say which asking it is carries one of its words, and is named as an approval is (#6153).
    */
   mark?: string
+  /** That question's place among its call's, from 1: 0 for its call's only one, null where the screen doesn't say. On an
+   *  approval, null where the screen doesn't say it is the lead's own (Claude Code, #6153), and never a number. */
+  place?: number | null
+  /** How many requests wait, where the screen counts them on the dialog's heading (Claude Code 2.1.358's `1 of 2`, #6172). It
+   *  moves while the dialog stays, so it is in none of its words or its mark. */
+  waiting?: number
+  /** A permission known for the lead's own as it is drawn (Claude Code): how many cells wide its frame is, and every row from
+   *  that frame to its last choice, but for what the pane draws of its own accord (kit/questionPane.ts `exactRows`): the same
+   *  request breaks its words elsewhere at another width (#6172). Absent on the second of several that wait, which only its
+   *  count tells from the first, and on one the mask hides a word of. */
+  drawn?: { width: number; rows: string }
   /** The footer says a digit only highlights and Enter commits (`enter to submit answer` — Codex's
    *  request_user_input). Absent where one digit selects and submits, which is every other dialog. */
   enterSubmits?: boolean
@@ -100,6 +112,8 @@ export type PaneTakeover = 'rewind' | 'transcript' | 'search' | 'trust' | 'updat
   | 'bypass' | 'api_key' | 'org_settings' | 'held_message' | 'mcp_input' | 'resume' | 'credits' | 'auto_mode' | 'renderer'
   // Claude Code's own view scrolled up over its permission or question (#6144).
   | 'scrolled'
+  // Its permission or question over a draft in its box, which keys go into (#6173).
+  | 'draft'
   // Codex's own screens that wait on the person (#5623).
   | 'daemon' | 'sandbox' | 'verify'
   // Codex's safety stops (#5653).
@@ -112,6 +126,11 @@ export type PersonDialog = 'account' | 'trust' | 'sign_in' | 'update' | 'model'
   | 'bypass' | 'api_key' | 'org_settings' | 'held_message' | 'mcp_input' | 'resume' | 'credits' | 'auto_mode' | 'renderer'
   // Claude Code's own view scrolled up over its permission or question (#6144).
   | 'scrolled'
+  // Its permission or question over a draft in its box, which keys go into (#6173).
+  | 'draft'
+  // A question cut at its top by a short pane, its words known to nobody (#6154). No screen reads as it: the watcher
+  // tells it (lib/questionController.ts).
+  | 'cut'
   // Codex's own screens that wait on the person (#5623).
   | 'daemon' | 'sandbox' | 'verify'
   // Codex's safety stops (#5653).
@@ -123,7 +142,7 @@ export type MessageHold = 'permission_open' | 'question_open' | 'menu_open' | 'r
   | 'search_open' | 'trust_open' | 'update_prompt_open' | 'model_prompt_open' | 'sign_in_open' | 'popup_open'
   | 'prompt_hidden' | 'screen_unreadable' | 'account_open'
   | 'bypass_open' | 'api_key_open' | 'org_settings_open' | 'held_message_open' | 'mcp_input_open' | 'resume_open' | 'credits_open'
-  | 'auto_mode_open' | 'renderer_open' | 'scrolled_open'
+  | 'auto_mode_open' | 'renderer_open' | 'scrolled_open' | 'draft_open'
   // Codex's own screens that wait on the person (#5623).
   | 'daemon_open' | 'sandbox_open' | 'verify_open'
   // Codex's safety stops (#5653).
@@ -145,7 +164,10 @@ export interface QueuedReading {
    *  the newest as the core takes: what tells an answer that went in at once from one that went nowhere. */
   sent: string[]
 }
-export interface FoundDialog { view: QuestionView | ReviewView; at: number }
+/** `at`: the line it is anchored on, its footer mostly; `start`: its first row's, where the reader has one. `spaced`: the
+ *  rows whose every wrap its reader proved was at a space, so none broke a word, a key's neither (lib/paneQuestionMask.ts,
+ *  #6166). `drawn`: an approval's rows, to compare with those of a pane of another width (QuestionView `drawn`). */
+export interface FoundDialog { view: QuestionView | ReviewView; at: number; start?: number; spaced?: ReadonlySet<string>; drawn?: string }
 export interface ScreenReading {
   activity: { label: string; indicator: string } | null
   busy: boolean

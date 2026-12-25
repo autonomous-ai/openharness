@@ -161,8 +161,9 @@ export function createNativeControls(deps: NativeControlsDeps) {
       // returned to its shell, with no conversation ever bound. Its checkpoint is
       // saved, and an unrelated shared server is not a reason to keep that pane.
       // Missing/recycled process identity and previously bound conversations still
-      // need the normal verification below.
-      if (session.processIdentity && !rows.some(row => row.pid === session.processIdentity!.pid)
+      // need the normal verification below. But for a restart's engine that has not come up (#6146): the one before it
+      // was stopped first, and with the server of the person's own running, such a row could never be closed.
+      if ((session.awaitsEngine || session.processIdentity && !rows.some(row => row.pid === session.processIdentity!.pid))
         && !session.sessionId && !session.transcriptPath && session.boundAt == null && !session.resumeOnly) {
         guard()
         return

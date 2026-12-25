@@ -1,0 +1,44 @@
+[38;5;75m>_ [1m[39mOpenAI Codex[0;2m (v0.180.0)
+[0m     [2m<tmp>/projects/real
+[0m 
+[38;5;255m[48;5;236m                                                                                
+[1m›[0m[38;5;255m[48;5;236m [2mAsk Codex to do anything[0m[38;5;255m[48;5;236m                                                      
+                                                                                
+[39m[49m  [1m[38;5;255m?[0m[38;5;247m for shortcuts
+[39m 
+  [38;5;75m>_ [1m[39mOpenAI Codex[0;2m (v0.180.0)
+[0m     [2m<tmp>/projects/real
+[0m 
+[38;5;255m[48;5;236m                                                                                
+[1m›[0m[38;5;255m[48;5;236m [2mAsk Codex to do anything[0m[38;5;255m[48;5;236m                                                      
+                                                                                
+[39m[49m  [38;5;223mstub-model default[38;5;247m · [38;5;151m<tmp>/projects/real
+[39m  [1m[38;5;255m←[0m[38;5;247m for agents · [1m[38;5;255m?[0m[38;5;247m for shortcuts[39m                       [38;5;247m⚠ [38;5;179m1 warning[38;5;247m · [1m[38;5;255mf2[0m[38;5;247m to view
+
+
+[39m  [38;5;75m>_ [1m[39mOpenAI Codex[0;2m (v0.180.0)
+[0m     [2m<tmp>/projects/real
+
+[0m  [1m[38;5;211mTip:[0m Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra
+  performance at a lower cost.
+
+
+[1;2m[38;5;255m[48;5;237m› [0m[38;5;255m[48;5;237mWAIT4 DO:exec_command {"cmd":"date >>
+  ran.txt","yield_time_ms":1000,"sandbox_permissions":"require_escalated","just
+  ification":"May I write the date?"}
+
+
+[2m[39m[49m• [0mI look into it.
+
+[38;5;1m✗ [39mYou [1mcanceled[0m the request to run [2mdate >> ran.txt
+
+[0;1m[38;5;1m•[0m [1mRan[0m [38;2;137;180;250mdate[38;2;205;214;244m [38;2;148;226;213m>>[38;2;205;214;244m ran.txt
+[2m[39m  └ (no output)
+
+[0m[38;5;247m■ Conversation interrupted - use /feedback if something went wrong
+[39m 
+[38;5;255m[48;5;236m                                                                                
+[1m›[0m[38;5;255m[48;5;236m a made-up note sent meanwhile                                                 
+                                                                                
+[39m[49m  [38;5;223mstub-model default[38;5;247m · [38;5;151m<tmp>/projects/real[38;5;247m · [38;5;117mWAIT4 DO:exec_command …
+[39m                                                      [38;5;247m⚠ [38;5;179m2 warnings[38;5;247m · [1m[38;5;255mf2[0m[38;5;247m to view

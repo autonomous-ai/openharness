@@ -114,7 +114,7 @@ class HarnessSession {
       : agent.launchState == 'held'
       ? 'Waiting'
       : needsInput
-      ? 'Needs input'
+      ? 'Needs you'
       : agent.closePlanState == 'failed'
       ? 'Could not close'
       : agent.closePlanState == 'waiting'

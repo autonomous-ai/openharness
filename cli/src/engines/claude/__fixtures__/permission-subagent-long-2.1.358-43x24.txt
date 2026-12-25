@@ -1,0 +1,24 @@
+
+  ⎿  Backgrounded agent (↓ to manage…
+
+● Done.
+
+✻ Waiting for 1 background agent to finish
+
+───────────────────────────────────────────
+ Bash      · from the
+ command   a-kind-of-agent-with-a-… agent
+ Make a file
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ touch made.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and always allow access to
+      /tmp/rec/w43long/project from this
+      project
+   3. Yes, and switch to auto mode · auto
+      mode handles these prompts for you
+   4. No
+
+ tab to amend · ctrl+x ct… · esc to cancel

@@ -1,0 +1,19 @@
+{
+  "about": "An agent's state has one word on every platform (#6169, docs/naming-system.md). The Desktop's and the phone's tests read this list; neither app loads it.",
+  "states": [
+    { "state": "done", "desktop": "Done", "phone": "done" },
+    { "state": "needs_you", "desktop": "Needs you", "phone": "needs you" },
+    { "state": "working", "desktop": "Working", "phone": "working" },
+    { "state": "background", "desktop": "Background", "phone": "background" },
+    { "state": "idle", "desktop": "Idle", "phone": "" },
+    { "state": "failed", "desktop": "Failed", "phone": "failed" },
+    { "state": "stopped", "desktop": "Stopped", "phone": "stopped" },
+    { "state": "offline", "desktop": "Offline", "phone": null }
+  ],
+  "unread": "Done · unread",
+  "needsYouOnLight": "#875400",
+  "old": {
+    "desktop": ["Finished", "Finished · unread", "Needs your input", "Needs input", "Waiting on you", "Waiting for input", "Waiting for your answer"],
+    "phone": ["asking", "paused", "Paused", "Waiting for you", "Agent finished"]
+  }
+}

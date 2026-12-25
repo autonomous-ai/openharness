@@ -16,7 +16,7 @@ export const SCREEN_REPLY_BYTES = 1024 * 1024
 const HOLDS = ['permission_open', 'question_open', 'menu_open', 'rewind_picker_open', 'transcript_open',
   'search_open', 'trust_open', 'update_prompt_open', 'model_prompt_open', 'sign_in_open', 'popup_open',
   'prompt_hidden', 'screen_unreadable', 'account_open', 'bypass_open', 'api_key_open', 'org_settings_open',
-  'held_message_open', 'mcp_input_open', 'resume_open', 'credits_open', 'auto_mode_open', 'renderer_open', 'scrolled_open',
+  'held_message_open', 'mcp_input_open', 'resume_open', 'credits_open', 'auto_mode_open', 'renderer_open', 'scrolled_open', 'draft_open',
   // Codex's own screens that wait on the person (#5623).
   'daemon_open', 'sandbox_open', 'verify_open',
   // Codex's safety stops (#5653).
@@ -24,7 +24,7 @@ const HOLDS = ['permission_open', 'question_open', 'menu_open', 'rewind_picker_o
   // Codex's refusals of the conversation it was asked to open (#5900).
   'open_elsewhere_open', 'other_account_open']
 const DIALOGS = ['account', 'trust', 'sign_in', 'update', 'model', 'bypass', 'api_key', 'org_settings', 'held_message',
-  'mcp_input', 'resume', 'credits', 'auto_mode', 'renderer', 'scrolled',
+  'mcp_input', 'resume', 'credits', 'auto_mode', 'renderer', 'scrolled', 'draft',
   // Codex's own screens that wait on the person (#5623).
   'daemon', 'sandbox', 'verify',
   // Codex's safety stops (#5653).
@@ -57,10 +57,14 @@ function questionView(value: unknown): value is PaneView {
     && typeof value.submitRow === 'string' && /^(?:[1-9]\d?|Enter)$/.test(value.submitRow)
     && (value.unanswered === undefined || value.unanswered === true)
   // A command card carries its command and whether it is whole together, or neither (#6063).
-  return value.kind === 'question' && fields(value, ['kind', 'permission', 'partial', 'enterSubmits', 'question', 'rows', 'multi', 'typeRow', 'dialog', 'command', 'whole', 'mark', 'unplaced', 'atSubmit'])
+  return value.kind === 'question' && fields(value, ['kind', 'permission', 'partial', 'enterSubmits', 'question', 'rows', 'multi', 'typeRow', 'dialog', 'command', 'whole', 'mark', 'place', 'waiting', 'drawn', 'unplaced', 'atSubmit'])
     && flag(value.permission) && flag(value.partial) && flag(value.enterSubmits) && text(value.question)
     && (value.unplaced === undefined || value.unplaced === true) && (value.atSubmit === undefined || value.atSubmit === true)
     && (value.mark === undefined || (typeof value.mark === 'string' && /^[0-9a-f]{8}$/.test(value.mark)))
+    && (value.place === undefined || value.place === null || (Number.isInteger(value.place) && Number(value.place) >= 0 && Number(value.place) <= 99))
+    && (value.waiting === undefined || (Number.isInteger(value.waiting) && Number(value.waiting) >= 2 && Number(value.waiting) <= 99))
+    && (value.drawn === undefined || (record(value.drawn) && fields(value.drawn, ['width', 'rows']) && text(value.drawn.rows)
+      && Number.isInteger(value.drawn.width) && Number(value.drawn.width) >= 1 && Number(value.drawn.width) <= SCREEN_CAPTURE_BYTES))
     && (value.command === undefined ? value.whole === undefined : text(value.command) && typeof value.whole === 'boolean')
     && Array.isArray(value.rows) && value.rows.length <= 99 && value.rows.every(questionRow)
     && typeof value.multi === 'boolean' && (value.typeRow === null || questionRow(value.typeRow))

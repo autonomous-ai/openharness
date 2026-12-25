@@ -76,7 +76,7 @@ void main() {
     await show(tester);
     expect(find.byKey(const Key('agent-alert-banner')), findsOneWidget);
     expect(find.text('Respond to greeting'), findsOneWidget);
-    expect(find.text('Finished'), findsOneWidget);
+    expect(find.text('Done'), findsOneWidget);
     // A standing banner holds its sweep timer, and the binding checks for pending timers at the
     // END OF THE BODY — before any tearDown, registered or top-level. The other tests here leave
     // nothing standing because clicking and dismissing both empty the stack.
