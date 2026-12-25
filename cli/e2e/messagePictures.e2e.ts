@@ -8,7 +8,8 @@
  * take, draw and send pictures as Claude Code 2.1.358 and Codex 0.180.0 were recorded to (`pasteImage` in
  * harness/fakeEngine.mjs). Nothing waits for a time: a picture is held back by a file, until what the test wants has come.
  *
- * Linux alone, the one system whose clipboard is proved (lib/osClipboard.ts `picturesProved`).
+ * Linux alone, where the daemon calls `xclip`. On a Mac it would write the person's own clipboard: that one's proof is
+ * pictureClipboardMac.e2e.ts.
  */
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs'
