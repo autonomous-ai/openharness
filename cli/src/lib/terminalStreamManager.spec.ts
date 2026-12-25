@@ -818,12 +818,24 @@ describe('TerminalStreamManager', () => {
       expect(progress).toHaveLength(1)
       expect(progress[0].payload).toMatchObject({ streamId, bytesWritten: pngBytes.length, totalBytes: pngBytes.length })
 
-      expect(vi.mocked(writePasteImageFile)).toHaveBeenCalledWith(pngBytes)
+      expect(vi.mocked(writePasteImageFile)).toHaveBeenCalledWith(pngBytes, false)
       expect(vi.mocked(writeImageToOsClipboard).mock.calls).toEqual([['/fake/paste-images/fake.png']]) // the tool reads the file
       expect(stream.writes).toHaveLength(1)
       expect(Buffer.from(stream.writes[0])).toEqual(Buffer.from([0x16])) // literal Ctrl+V
       const result = sent.findLast((f) => f.type === 'terminal_paste_image_result')!
       expect(result.payload).toMatchObject({ streamId, outcome: 'clipboard' })
+    })
+
+    // Told apart in the folder, so that no guest's paste pushes the owner's files out of it (#6162).
+    it.each([['a guest\'s', 'guest@example.com', true], ['the owner\'s', undefined, false]])('says whose harness a paste is put down for: %s', async (_whose, guest, told) => {
+      agents.set('agent-1', { ...session(), ...(guest ? { guest } : {}) })
+      const streamId = await openStream()
+      await begin(streamId, { uploadKind: 'image', totalBytes: pngBytes.length })
+      await chunk(streamId, TerminalBinaryKind.imagePaste, 0, pngBytes)
+      await begin(streamId, { uploadKind: 'file', filename: 'report.pdf', totalBytes: fileContent.length })
+      await chunk(streamId, TerminalBinaryKind.pasteFile, 0, fileContent)
+      expect(vi.mocked(writePasteImageFile).mock.calls).toEqual([[pngBytes, told]])
+      expect(vi.mocked(writePasteDropFile).mock.calls).toEqual([['report.pdf', fileContent, told]])
     })
 
     // Real chunk boundaries, not arbitrary test-only slicing: every chunk but the last is exactly
@@ -842,7 +854,7 @@ describe('TerminalStreamManager', () => {
 
       const progress = sent.filter((f) => f.type === 'terminal_chunked_upload_progress')
       expect(progress.map((f) => f.payload.bytesWritten)).toEqual([CHUNK, CHUNK * 2, big.length])
-      expect(vi.mocked(writePasteImageFile)).toHaveBeenCalledWith(big)
+      expect(vi.mocked(writePasteImageFile)).toHaveBeenCalledWith(big, false)
     })
 
     it('tolerates chunks arriving out of order', async () => {
@@ -854,7 +866,7 @@ describe('TerminalStreamManager', () => {
       await chunk(streamId, TerminalBinaryKind.imagePaste, 0, big.subarray(0, CHUNK))
       await chunk(streamId, TerminalBinaryKind.imagePaste, 2, big.subarray(CHUNK * 2, big.length))
 
-      expect(vi.mocked(writePasteImageFile)).toHaveBeenCalledWith(big)
+      expect(vi.mocked(writePasteImageFile)).toHaveBeenCalledWith(big, false)
     })
 
     it('ignores a re-sent chunk (same seq) rather than double-counting its bytes', async () => {
@@ -873,7 +885,7 @@ describe('TerminalStreamManager', () => {
       await begin(streamId, { uploadKind: 'file', filename: 'report.pdf', totalBytes: fileContent.length })
       await chunk(streamId, TerminalBinaryKind.pasteFile, 0, fileContent)
 
-      expect(vi.mocked(writePasteDropFile)).toHaveBeenCalledWith('report.pdf', fileContent)
+      expect(vi.mocked(writePasteDropFile)).toHaveBeenCalledWith('report.pdf', fileContent, false)
       expect(vi.mocked(writeImageToOsClipboard)).not.toHaveBeenCalled()
       expect(stream.writes).toHaveLength(0) // no Ctrl+V replay for a file
       expect(stream.pastes).toEqual(['/fake/paste-drops/id-report.pdf'])

@@ -114,6 +114,24 @@ describe('when a file goes', () => {
     expect(files.filter(existsSync).map((path) => basename(path).slice(9))).toEqual(['3h.bin', '1h.bin', '2h.bin'])
   })
 
+  it('past 500 MB a guest\'s go before any of the owner\'s, however new, and after what is past its day', async () => {
+    const old = put('10000000-old.bin', 25, 100 * MB)
+    const mine = [put('20000000-mine.bin', 20, 200 * MB), put('file-30000000-mine.pdf', 19, 200 * MB)]
+    const guests = [3, 2, 1].map((hours) => put(`guest-${hours}0000000-${hours}h.bin`, hours, 60 * MB))
+    await drops.sweepPasteDrops()
+    expect([old, ...mine, ...guests].map(existsSync)).toEqual([false, true, true, false, false, true])
+    // The timer is the owner's oldest file's, though the guest's was looked at first.
+    await vi.advanceTimersByTimeAsync(4 * HOUR)
+    await gone(mine[0]!)
+  })
+
+  it('a guest\'s file is known by its name, and is none a message can name', async () => {
+    const image = await drops.writePasteImageFile(new Uint8Array([1]), true), file = await drops.writePasteDropFile('report.pdf', new Uint8Array([1]), true)
+    expect(basename(image)).toMatch(/^guest-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.png$/)
+    expect(basename(file)).toMatch(/^guest-[0-9a-f]{8}-report\.pdf$/)
+    for (const path of [image, file]) expect(drops.takeKept(`x\n${path}`)).toBeNull()
+  })
+
   it('a held file stays, whatever its age or the size, and goes at the next sweep once let go', async () => {
     const held = put('11111111-held.bin', 25, 600 * MB)
     const letGo = drops.holdDrops([held]), other = drops.holdDrops([held])
