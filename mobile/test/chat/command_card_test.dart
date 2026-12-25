@@ -558,7 +558,7 @@ void main() {
         await frames(tester);
       }
       await phone.asks(_permission('npm test'));
-      // The lowest answer in sight, clear of the fade where one is, which the card's move takes furthest.
+      // The lowest answer clear of the fade, which the card's move takes furthest.
       final view = _cardView(tester);
       final fade = _fade.evaluate().isEmpty
           ? view.bottom
@@ -574,28 +574,24 @@ void main() {
           .intersect(within);
       final whole = labels.where((answer) => seen(answer, clear).height >= 12);
       expect(whole, isNotEmpty, reason: 'an answer clear of the fade');
-      final target = whole.isNotEmpty
-          ? whole.last
-          : labels.lastWhere((answer) => seen(answer, view).height >= 12);
+      final target = whole.last;
       final button = find.widgetWithText(OutlinedButton, target);
       final before = tester.getRect(button);
-      final finger = await tester.startGesture(
-        seen(target, whole.isNotEmpty ? clear : view).center,
-      );
+      final finger = await tester.startGesture(seen(target, clear).center);
       await tester.pump();
       raise ? raiseKeyboard(tester) : lowerKeyboard(tester);
       await frames(tester);
       expect(tester.getRect(button).top, isNot(before.top), reason: 'it moved');
       await finger.up();
       await frames(tester);
-      // Growing, the card keeps an answer that was clear of the fade in sight: it answers. Else it may answer, or
-      // only scroll the card on.
+      // Growing, the card keeps the answer in sight: it answers. Shrinking, it may put it under the fade: then the tap
+      // only scrolls the card on.
       final answered = [
         {'Approve Bash': target.substring(3)},
       ];
       expect([
         for (final a in phone.answers) a['answers'],
-      ], !raise && whole.isNotEmpty ? answered : anyOf(isEmpty, answered));
+      ], raise ? anyOf(isEmpty, answered) : answered);
       await phone.close();
     });
   }
