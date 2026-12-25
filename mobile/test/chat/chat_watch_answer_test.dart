@@ -119,6 +119,10 @@ final _keepAsked = _asks('q_keep', [
   ),
 ]);
 
+/// Two rows of one answer at 42 columns, nothing under it (`ask-tworow-nodesc-2.1.358-42x39`): the phone can't say
+/// whether the second row is its words or its description.
+final _tomatoes = _capture('ask-tworow-nodesc-2.1.358-42x39');
+
 /// [name] of Codex's real captures (`test/fixtures/engine-widths`), drawn as a keyframe draws a screen.
 String _codexCapture(String name) =>
     '\x1b[H\x1b[2J${File('test/fixtures/engine-widths/$name').readAsStringSync().trimRight().replaceAll('\n', '\r\n')}';
@@ -690,6 +694,97 @@ void main() {
       phone.answeredOnce('q_keep', {
         'Should the session store keep its cache between runs?': 'Yes, keep it',
       });
+      await phone.close();
+    });
+
+    // As a computer that sends no card of a command announces it.
+    testWidgets('an approval in other words gets no tap by the computer', (
+      tester,
+    ) async {
+      final phone = _Phone(
+        tester,
+        _codexCapture('codex-G220-permission.txt'),
+        cols: 220,
+        rows: 37,
+        engine: 'codex',
+      );
+      await phone.open();
+      await phone.asks(
+        _asks('q_touch', [
+          (
+            'Approve Shell command: touch a-made-up-file-with-a-long-name.txt',
+            [
+              'Yes, proceed (y)',
+              "Yes, and don't ask again for commands that start with "
+                  '`touch a-made-up-file-with-a-long-name.txt` (p)',
+              'No, and tell Codex what to do differently (esc)',
+            ],
+          ),
+        ]),
+      );
+
+      await phone.tap('1. Yes, proceed (y)');
+      await phone.until(() => phone.computer.steps.length >= 4);
+      await frames(tester);
+
+      expect(
+        phone.computer.answered,
+        isEmpty,
+        reason: 'the question announced',
+      );
+      phone.tookForThePress('1');
+      await phone.close();
+    });
+
+    testWidgets('fewer answers announced than on the screen get no tap by the '
+        'computer', (tester) async {
+      final phone = _Phone(tester, _drink);
+      await phone.open();
+      await phone.asks(
+        _asks('q_drink', [
+          ('Tea or coffee?', ['Coffee']),
+        ]),
+      );
+
+      await phone.tap('2. Coffee');
+      await phone.until(() => phone.computer.steps.length >= 4);
+      await frames(tester);
+
+      expect(
+        phone.computer.answered,
+        isEmpty,
+        reason: 'the question announced',
+      );
+      phone.tookForThePress('2');
+      await phone.close();
+    });
+
+    testWidgets('an answer told cut goes by a take', (tester) async {
+      final phone = _Phone(tester, _tomatoes, cols: 42, rows: 39);
+      await phone.open();
+      await phone.asks(
+        _asks('q_beds', [
+          (
+            'Where should the tomatoes go this spring?',
+            [
+              'In the greenhouse',
+              'Plant the tomatoes along the',
+              'In pots by the door',
+            ],
+          ),
+        ]),
+      );
+
+      await phone.tap('2. Plant the tomatoes along the…');
+      await phone.until(() => phone.computer.steps.length >= 4);
+      await frames(tester);
+
+      expect(
+        phone.computer.answered,
+        isEmpty,
+        reason: 'the question announced',
+      );
+      phone.tookForThePress('2');
       await phone.close();
     });
 
