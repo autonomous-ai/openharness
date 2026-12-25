@@ -195,6 +195,21 @@ describe("harness.log's line for a removal", () => {
     for (const platform of ['darwin', 'linux', 'win32'] as const) expect(said(platform, command)).toBe('unknown')
   })
 
+  // Cut at a space in the home's name, a path would say the start of that name and no program.
+  it.each([
+    ['win32', 'C:\\Users\\Some One', 'C:\\Users\\Some One\\x\\node.exe C:\\Users\\Some One\\x\\cli.js logout', '~\\x\\node.exe ~\\x\\cli.js'],
+    ['win32', 'C:\\Users\\Some One', '"C:\\Users\\Some One\\x\\node.exe" "C:\\Users\\Some One\\x\\cli.js" logout', '"~\\x\\node.exe" "~\\x\\cli.js"'],
+    ['darwin', '/Users/Some One', 'node /Users/Some One/x/cli.js logout', 'node ~/x/cli.js'],
+    ['linux', '/home/some', '/home/some/x/tool run', '~/x/tool run'],
+    ['linux', '/home/some', '/home/someone/x/tool run', '/home/someone/x/tool run'],
+  ] as const)('on %s, says a path in the home folder from the home (%#)', (platform, home, command, expected) => {
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    try {
+      expect(said(platform, command)).toBe(expected)
+    } finally { vi.unstubAllEnvs() }
+  })
+
   it('takes nothing in a command line for its end', () => {
     const line = removalLine({
       reason: 'logout', asked: 'terminal', self: { pid: 3, command: 'node' },
