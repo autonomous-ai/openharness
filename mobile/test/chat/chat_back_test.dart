@@ -304,6 +304,27 @@ void main() {
     return phone;
   }
 
+  /// The chat with no page around it, in letters [letters] times as large.
+  Future<ChatConversation> alone(
+    WidgetTester tester, {
+    double letters = 1,
+  }) async {
+    final chat = ChatConversation(
+      read: (_) async => (events: had, hasMore: false, oldestCursor: null),
+    );
+    await chat.open();
+    await tester.pumpWidget(
+      phoneApp(
+        Scaffold(
+          body: ChatTranscriptView(conversation: chat, reconnects: true),
+        ),
+        textScale: letters,
+      ),
+    );
+    await tester.pump();
+    return chat;
+  }
+
   /// With agent `b` on the computer too.
   Future<_Phone> both(WidgetTester tester) async {
     final phone = _Phone(tester)..page = had;
@@ -603,7 +624,67 @@ void main() {
     });
   });
 
+  testWidgets('a chat shorter than the screen reads what it missed first, and '
+      'only then the pages before that', (tester) async {
+    final phone = _Phone(tester)
+      ..page = had
+      ..hasMore = true
+      ..older = [_says('Look at the header')];
+    await phone.open(isActive: false);
+    phone.leavesAndLineDies();
+    await phone.comesBack();
+    await phone.show();
+    List<Object?> pages() => [
+      for (final read in phone.conn.payloads['session_get']!) read['before'],
+    ];
+    expect(pages(), [null]);
+    await tester.pump(_answersWithin);
+    await phone.comesUp();
+    await frames(tester, count: 12);
+    expect(pages().take(2), [null, null]);
+    expect(pages().skip(2), isNotEmpty);
+    expect(pages().skip(2), isNot(contains(null)));
+    await phone.close();
+  });
+
   group('while the app was away', () {
+    testWidgets('/clear was run: the new conversation is there, and the line '
+        'goes by it from then on', (tester) async {
+      final phone = await open(tester);
+      phone
+        ..leavesAndLineDies()
+        ..pages = ((asked) => {
+          'events': asked['sessionId'] == 'session-new'
+              ? [_says('A new start'), answer('Yes.')]
+              : had,
+          'hasMore': false,
+        })
+        ..line.answers['agents_list'] = {
+          'agents': [
+            agentJson(
+              'a',
+              sessionId: 'session-new',
+              extra: ChatPhone.activity('idle'),
+            ),
+          ],
+        };
+      await phone.comesBackOnNewLine();
+      phone.shows(['A new start', 'Yes.']);
+      expect(_row(hadWords.first), findsNothing);
+      expect(phone.readsOf('new'), 1);
+      expect(_reconnecting, findsNothing);
+
+      phone.leaves();
+      final page = phone.line.slow['session_get'] = Completer();
+      await phone.comesBack();
+      await tester.pump(const Duration(milliseconds: 1100));
+      expect(_reconnecting, findsOneWidget);
+      page.complete();
+      await frames(tester);
+      expect(_reconnecting, findsNothing);
+      await phone.close();
+    });
+
     testWidgets('the turn ended: no Working… and no Stop', (tester) async {
       final phone = await open(tester);
       await phone.starts();
@@ -976,6 +1057,22 @@ void main() {
       await phone.close();
     });
 
+    testWidgets('counts its second anew where the app left again before the '
+        'line was proved', (tester) async {
+      final phone = await open(tester);
+      phone.leavesAndLineDies();
+      await phone.comesBack();
+      await tester.pump(const Duration(milliseconds: 900));
+      phone.leaves();
+      await tester.pump(const Duration(minutes: 1));
+      await phone.comesBack();
+      await tester.pump(const Duration(milliseconds: 900));
+      expect(_reconnecting, findsNothing);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(_reconnecting, findsOneWidget);
+      await phone.close();
+    });
+
     testWidgets('comes as well for a line lost under a system sheet, with the '
         'app in sight and not in front', (tester) async {
       final phone = await open(tester);
@@ -1051,6 +1148,42 @@ void main() {
       await phone.close();
     });
 
+    testWidgets('lets a finger that comes down on it move the chat', (
+      tester,
+    ) async {
+      final phone = await open(tester, chatRows(40));
+      phone.leavesAndLineDies();
+      await phone.comesBack();
+      await tester.pump(const Duration(milliseconds: 1100));
+      expect(phone.glass.offset, 0);
+      await tester.dragFrom(
+        tester.getCenter(_reconnecting),
+        const Offset(0, 300),
+      );
+      await tester.pump();
+      expect(phone.glass.offset, greaterThan(200));
+      await phone.close();
+    });
+
+    for (final letters in [19 / 14, 2.0]) {
+      testWidgets('is under the last row, which stays where it is, in letters '
+          '${letters.toStringAsFixed(1)} times as large', (tester) async {
+        final chat = await alone(tester, letters: letters);
+        final last = tester.getRect(_row(hadWords.last));
+        chat.fallBehind();
+        await tester.pump(const Duration(milliseconds: 1100));
+        expect(tester.getRect(_row(hadWords.last)), last);
+        expect(
+          tester.getRect(_reconnecting).top,
+          greaterThanOrEqualTo(last.bottom),
+        );
+        await chat.readAgain();
+        await tester.pump();
+        expect(_reconnecting, findsNothing);
+        expect(tester.getRect(_row(hadWords.last)), last);
+      });
+    }
+
     testWidgets('stands in place of the terminal\'s own, which is not there '
         'under a chat', (tester) async {
       final semantics = tester.ensureSemantics();
@@ -1090,6 +1223,44 @@ void main() {
       await tester.pump(_second);
       expect(_reconnecting, findsNothing);
       expect(find.byKey(const ValueKey('terminal-title-away')), findsOneWidget);
+      phone.shows(hadWords);
+      await phone.close();
+    });
+
+    testWidgets('stands for a computer that went off as long as the account '
+        'says that it runs, and then gives way to its own words', (
+      tester,
+    ) async {
+      final phone = await open(tester);
+      Future<void> listed(String status) {
+        phone.app.machines = [
+          Machine(
+            machineId: 'm',
+            authMode: MachineAuthMode.remote,
+            name: 'studio',
+            status: status,
+          ),
+        ];
+        return phone.app.refreshMachines();
+      }
+
+      final away = find.byKey(const ValueKey('terminal-title-away'));
+      await listed('running');
+      await phone.app.handleMachineEventForTest('m', {
+        'type': 'node_status',
+        'payload': {'online': false},
+      });
+      await tester.pump();
+      expect(_reconnecting, findsNothing);
+      await tester.pump(const Duration(milliseconds: 1100));
+      expect(_reconnecting, findsOneWidget);
+      expect(away, findsNothing);
+
+      await listed('offline');
+      await tester.pump();
+      await tester.pump(_second);
+      expect(_reconnecting, findsNothing);
+      expect(away, findsOneWidget);
       phone.shows(hadWords);
       await phone.close();
     });
@@ -1185,6 +1356,23 @@ void main() {
       expect(_reconnecting, findsNothing);
       phone.works(timed: false);
       await phone.close();
+    });
+
+    testWidgets('moves no more once the line stands: no frame is asked for', (
+      tester,
+    ) async {
+      final chat = await alone(tester);
+      chat.ingest('turn_started', const {});
+      await tester.pump();
+      expect(find.byType(TypingDots), findsOneWidget);
+      expect(tester.binding.hasScheduledFrame, isTrue);
+      chat.fallBehind();
+      await tester.pump(const Duration(milliseconds: 1100));
+      expect(_reconnecting, findsOneWidget);
+      await tester.pump();
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      await tester.pumpWidget(const SizedBox());
+      chat.dispose();
     });
 
     testWidgets('holds how long the turn before took, and nothing new comes '
