@@ -455,6 +455,9 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// Who held the watched terminal when the last frame was built, and whether
   /// they left: the band names them, and both change with no status change.
   (TerminalClientDescriptor?, bool)? _builtHolder;
+
+  /// Whether the header said Not sent when it was built (#6196).
+  bool _builtNotSent = false;
   bool _wasBlocked = false;
 
   @override
@@ -774,7 +777,8 @@ class _TerminalPanelState extends State<TerminalPanel>
         widget.session.status != TerminalSessionStatus.opening) {
       setState(() => _retakingControl = false);
     } else if (_builtStatus != widget.session.status ||
-        _builtHolder != (widget.session.heldBy, widget.session.holderLeft)) {
+        _builtHolder != (widget.session.heldBy, widget.session.holderLeft) ||
+        _builtNotSent != widget.session.inputNotSent) {
       setState(() {});
     }
     // The band promises ⏎, so the focused tile puts the keyboard in its
@@ -2816,6 +2820,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     _syncTerminal(session.terminal);
     _builtStatus = session.status;
     _builtHolder = (session.heldBy, session.holderLeft);
+    _builtNotSent = session.inputNotSent;
     _syncCursorLock(
       session.readOnly && WorkspaceChrome.of(context).labelsPaneStatus,
     );
@@ -3297,6 +3302,7 @@ class _TerminalPanelState extends State<TerminalPanel>
       session: session,
       name: session.agentName,
       status: session.status,
+      notSent: session.inputNotSent,
       notice: widget.notice,
       readOnly: widget.readOnly || session.readOnly,
       error: session.errorMessage ?? session.errorCode,
@@ -3586,6 +3592,7 @@ class _TerminalHeader extends StatelessWidget {
                       onPressed: statusAction,
                       showsIcon: false,
                       labelWhenInert: true,
+                      inertColor: session.inputNotSent ? statusColor : null,
                     ),
                   ),
                 )
@@ -3662,48 +3669,72 @@ class _TerminalHeader extends StatelessWidget {
         terminalThemeStore.value,
       ).foreground,
     );
-    final color = switch (session.status) {
-      TerminalSessionStatus.controlling => AppColors.success,
-      TerminalSessionStatus.opening ||
-      TerminalSessionStatus.resyncing => AppColors.warning,
-      TerminalSessionStatus.takenOver => AppColors.warning,
-      TerminalSessionStatus.error => AppColors.danger,
-      TerminalSessionStatus.closed => AppColors.mutedStrong,
-    };
+    // Not sent says what was lost, whichever way the terminal is coming back.
+    final color = session.inputNotSent
+        ? AppColors.danger
+        : switch (session.status) {
+            TerminalSessionStatus.controlling => AppColors.success,
+            TerminalSessionStatus.opening ||
+            TerminalSessionStatus.resyncing => AppColors.warning,
+            TerminalSessionStatus.takenOver => AppColors.warning,
+            TerminalSessionStatus.error => AppColors.danger,
+            TerminalSessionStatus.closed => AppColors.mutedStrong,
+          };
     final taker = session.takenOverBy?.label(
       (id) => notifier.stateOf(id)?.machine.displayName,
     );
+    final canReconnect =
+        notice == null &&
+        !readOnly &&
+        (session.status == TerminalSessionStatus.error ||
+            session.status == TerminalSessionStatus.closed ||
+            session.status == TerminalSessionStatus.takenOver);
+    final state = switch (session.status) {
+      TerminalSessionStatus.controlling => null,
+      TerminalSessionStatus.opening => terminalNotice(
+        label: 'Connecting',
+        icon: AppIcons.refreshCw,
+        detail: 'Connecting to this terminal. Retained output is read only.',
+      ),
+      TerminalSessionStatus.resyncing => terminalNotice(
+        label: 'Restoring',
+        icon: AppIcons.refreshCw,
+        detail: 'Restoring this terminal. Retained output is read only.',
+      ),
+      TerminalSessionStatus.takenOver => terminalNotice(
+        label: 'Take control',
+        icon: AppIcons.lock,
+        detail:
+            'Read only: ${taker ?? 'another app'} controls this terminal. Take control moves input ownership to this app.',
+      ),
+      TerminalSessionStatus.error ||
+      TerminalSessionStatus.closed => terminalNotice(
+        label: 'Reconnect',
+        icon: AppIcons.refreshCw,
+        detail:
+            session.errorMessage ??
+            session.errorCode ??
+            'This stream is closed. Retained output is read only.',
+      ),
+    };
+    // While it is away the pill keeps that state beside Not sent, so away and back never look the same and the next key
+    // isn't lost too; back, it is Not sent alone.
+    const notSentWords = "What you typed while the link was down wasn't sent.";
     final status =
         notice ??
-        switch (session.status) {
-          TerminalSessionStatus.controlling => null,
-          TerminalSessionStatus.opening => terminalNotice(
-            label: 'Connecting',
-            icon: AppIcons.refreshCw,
-            detail:
-                'Connecting to this terminal. Retained output is read only.',
-          ),
-          TerminalSessionStatus.resyncing => terminalNotice(
-            label: 'Restoring',
-            icon: AppIcons.refreshCw,
-            detail: 'Restoring this terminal. Retained output is read only.',
-          ),
-          TerminalSessionStatus.takenOver => terminalNotice(
-            label: 'Take control',
-            icon: AppIcons.lock,
-            detail:
-                'Read only: ${taker ?? 'another app'} controls this terminal. Take control moves input ownership to this app.',
-          ),
-          TerminalSessionStatus.error ||
-          TerminalSessionStatus.closed => terminalNotice(
-            label: 'Reconnect',
-            icon: AppIcons.refreshCw,
-            detail:
-                session.errorMessage ??
-                session.errorCode ??
-                'This stream is closed. Retained output is read only.',
-          ),
-        } ??
+        (session.inputNotSent
+            ? terminalNotice(
+                label: state == null
+                    ? 'Not sent'
+                    : 'Not sent · ${state.label.toLowerCase()}',
+                icon: AppIcons.circleAlert,
+                detail: state == null
+                    ? notSentWords
+                    : '$notSentWords ${state.detail}',
+                // Pressed, it does what the state's own pill did.
+                actionLabel: canReconnect ? state?.label : null,
+              )
+            : state) ??
         // Watched, not controlled: said in words where the host labels pane
         // states (the web), where it was only a greyed model name.
         (session.readOnly && WorkspaceChrome.of(context).labelsPaneStatus
@@ -3717,12 +3748,6 @@ class _TerminalHeader extends StatelessWidget {
     // needs linking asks for its password there. Otherwise the button is the
     // session's own reconnect, which a notice has always suppressed.
     final noticeAction = notice?.onAction;
-    final canReconnect =
-        notice == null &&
-        !readOnly &&
-        (session.status == TerminalSessionStatus.error ||
-            session.status == TerminalSessionStatus.closed ||
-            session.status == TerminalSessionStatus.takenOver);
     final statusAction = noticeAction ?? (canReconnect ? onReconnect : null);
     final starting = status == null ? this.starting : null;
     final machine = notifier.stateOf(session.machineId);
@@ -4031,6 +4056,9 @@ class _TerminalHeader extends StatelessWidget {
                                   status: status,
                                   color: color,
                                   onPressed: statusAction,
+                                  inertColor: session.inputNotSent
+                                      ? color
+                                      : null,
                                 ),
                               ),
                             )
@@ -4205,11 +4233,15 @@ class _PaneStatusChip extends StatelessWidget {
     required this.onPressed,
     this.showsIcon = true,
     this.labelWhenInert = false,
+    this.inertColor,
   });
 
   final TerminalNotice status;
   final Color color;
   final VoidCallback? onPressed;
+
+  /// The color with nothing to press, where the state is a warning still (Not sent): otherwise the soft text color.
+  final Color? inertColor;
 
   /// False on a phone, where the word is what the room is for.
   final bool showsIcon;
@@ -4249,9 +4281,9 @@ class _PaneStatusChip extends StatelessWidget {
           ? Padding(
               padding: _padding,
               child: IconTheme.merge(
-                data: IconThemeData(color: AppColors.textSoft),
+                data: IconThemeData(color: inertColor ?? AppColors.textSoft),
                 child: DefaultTextStyle.merge(
-                  style: TextStyle(color: AppColors.textSoft),
+                  style: TextStyle(color: inertColor ?? AppColors.textSoft),
                   child: content,
                 ),
               ),
@@ -4260,7 +4292,7 @@ class _PaneStatusChip extends StatelessWidget {
               onPressed: onPressed,
               style: TextButton.styleFrom(
                 foregroundColor: color,
-                disabledForegroundColor: AppColors.textSoft,
+                disabledForegroundColor: inertColor ?? AppColors.textSoft,
                 minimumSize: Size.zero,
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 padding: _padding,

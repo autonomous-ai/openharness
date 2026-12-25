@@ -189,6 +189,11 @@ export class FakeBackend {
   /** What `slowUp` holds, cleared at close so nothing it held fires after the backend is gone. */
   private readonly heldUp = new Set<NodeJS.Timeout>()
   /** What each web client sent towards its machine, as sent (sealed), by connection id. */
+  /** The terminal p2p policy a select is answered with, and an ask for it again (`p2p_policy`): what the real hub's
+   *  `terminalP2pPolicy` returns at that moment. Null: no peer links, and a hub from before the ask (#6191). */
+  p2p: (() => Record<string, unknown>) | null = null
+  /** How often a client asked for the policy again. */
+  policyAsks = 0
   readonly webSent = new Map<string, Frame[]>()
   /** What reached each web client from its machine, as relayed (sealed), by connection id. */
   readonly webReceived = new Map<string, Frame[]>()
@@ -871,8 +876,17 @@ export class FakeBackend {
       }
       client.machineId = machineId
       client.isolated = frame.payload?.relayIsolation === true
-      client.ws.send(json({ type: 'connected', payload: { machineId, p2p: null } }))
+      client.ws.send(json({ type: 'connected', payload: { machineId, p2p: this.p2p?.() ?? null } }))
       client.ws.send(json({ type: 'node_status', payload: { online: this.nodeUp(machineId) } }))
+      return
+    }
+    // The policy again, on the socket (the real hub's webWs.ts): answered by a backend that hands one out, refused
+    // as an unknown p2p type by one from before #6191. Never relayed to the machine.
+    if (type === 'p2p_policy') {
+      this.policyAsks++
+      client.ws.send(json(this.p2p && client.machineId
+        ? { type: 'p2p_policy', payload: { machineId: client.machineId, p2p: this.p2p() } }
+        : { type: 'p2p_transport_error', payload: { code: 'P2P_TYPE_REJECTED' } }))
       return
     }
     const machineId = client.machineId
