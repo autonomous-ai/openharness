@@ -63,7 +63,7 @@ the person signs out.
 
 ## What the person sees
 
-The PO's look, for Ken: one quiet line at the end of the chat, over the message box, nothing to press or pull.
+The look: one quiet line at the end of the chat, over the message box, nothing to press or pull.
 
 ```
 … the rows from before
@@ -138,7 +138,7 @@ as a person goes through it, and the pictures test.
   before the dial, and `_onConnectionStatus` at whatever is said after a line was up.
 - `_readOwed` waits for a proved line; the page's facts have `lineProved`.
 - `Reconnecting…` over the chat's lower edge. `startsAnew` moves the list to its end.
-- Pictures for the PO, light and dark: the line at the end of the chat, and with a reader further up.
+- Pictures, light and dark: the line at the end of the chat, and with a reader further up.
 
 **The issue's proofs, all through the page:** the line lost with messages written meanwhile; a frame in the first second
 away, then silence; a reader further up; a turn that ended meanwhile, and one that began; a failed first try. Then: more

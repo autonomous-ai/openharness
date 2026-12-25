@@ -729,7 +729,7 @@ void main() {
       return (body: body, row: row, top: top);
     }
 
-    // The PO: on iPhone the bar stands where the person knows it from every other text, and the line reads as part of
+    // On iPhone the bar stands where the person knows it from every other text, and the line reads as part of
     // it.
     testWidgets(
       'on iPhone the bar stands where the system\'s own does over the words, the line\'s foot 4 points over it; under them, the line stands where the bar would and the bar under it',
