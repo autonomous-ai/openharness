@@ -136,6 +136,9 @@ describe("harness.log's line for a removal", () => {
     } finally { Object.defineProperty(process, 'platform', real) }
   }
 
+  /** 40 hexadecimal characters: made up. */
+  const LONG = 'beef'.repeat(10)
+
   // `ps` gives a command line without its quotes: a path with spaces in it is cut after its second word.
   it.each([
     ['darwin', 'flutter test', 'flutter test'],
@@ -161,6 +164,16 @@ describe("harness.log's line for a removal", () => {
     ['linux', 'tmux: server', 'tmux: server'],
     ['linux', 'fig-token: plumpearplum', 'fig-token:'],
     ['win32', '', 'unknown'],
+    ['linux', 'a: run', 'a: run'],
+    ['win32', 'C:\\x\\node.exe run', 'C:\\x\\node.exe run'],
+    ['win32', 'C:/x/node.exe run', 'C:/x/node.exe run'],
+    ['win32', '"C:\\Program Files\\x\\node.exe" run', '"C:\\Program Files\\x\\node.exe" run'],
+    ['win32', '\\\\?\\C:\\x\\node.exe run', '\\\\?\\C:\\x\\node.exe run'],
+    ['win32', '\\\\srv\\share\\a.exe run', '\\\\srv\\share\\a.exe run'],
+    ['linux', `/x/${LONG}/node run`, `/x/${LONG}/node run`],
+    ['win32', `"C:\\${LONG}\\node.exe" run`, `"C:\\${LONG}\\node.exe" run`],
+    ['darwin', `${LONG.slice(9)} run`, `${LONG.slice(9)} run`],
+    ['win32', `"${LONG.slice(9)}" run`, `"${LONG.slice(9)}" run`],
   ] as const)('on %s, names a process by its program and its first word (%#)', (platform, command, expected) => {
     expect(said(platform, command)).toBe(expected)
   })
@@ -176,6 +189,8 @@ describe("harness.log's line for a removal", () => {
   it.each([
     'FIG=plum', 'FIG=plum tool', '/srv/fig=plum/tool pear', 'https://h.invalid/plum pear', 'h.invalid?plum pear', '"FIG=plum pear" tool', '"fig:plum pear" tool', '"h.invalid?plum pear" tool',
     '"plum pear', '"C:\\pear\nplum.exe" pear', '"C:\\pear\u2028plum.exe" pear', 'pear\u001bplum pear',
+    'a:plum', 'a:plum run', '"a:plum" run', '\\\\?\\a:plum run', '"\\\\?\\a:plum" run',
+    LONG, `${LONG} run`, `"${LONG}" run`, `"pear ${LONG}" run`, `${LONG}: run`, `${LONG}.sh run`, `${LONG.slice(8)} run`,
   ])('leaves out a program that is no plain name (%#)', (command) => {
     for (const platform of ['darwin', 'linux', 'win32'] as const) expect(said(platform, command)).toBe('unknown')
   })
@@ -233,7 +248,7 @@ describe('the removals kept apart from harness.log', () => {
     rmSync(kept, { force: true })
     writeFileSync(kept, `${EARLIER}\n`)
     chmodSync(kept, 0o644)
-    removeSignIn('logout', 'terminal', () => [{ pid: 2, command: 'x'.repeat(10_000) }])
+    removeSignIn('logout', 'terminal', () => [{ pid: 2, command: `/${'x'.repeat(10_000)}` }])
     const lines = readFileSync(kept, 'utf8').trimEnd().split('\n')
     expect(lines[0]).toBe(EARLIER)
     expect(Buffer.byteLength(lines[1]!)).toBeLessThanOrEqual(2_048)
@@ -305,6 +320,14 @@ describe('the removals kept apart from harness.log', () => {
         expect(second?.replace(/\)$/, ''), command).toBe(`${EARLIER} · pid=4 (node cli.js) · parent=3 (tool · above=2 (tool`)
       }
     }
+  })
+
+  it('says no program of one from before that is no plain name', () => {
+    const kept = join(env.ADAPTER_DATA_DIR, REMOVALS_FILE)
+    writeFileSync(kept, ['a:plum', 'beef'.repeat(10)].map((command) => `${EARLIER} · pid=4 (${command} run) · parent=3 (${command}) · above=2 (-zsh)\n`).join(''))
+    removeSignIn('logout', 'terminal', () => [])
+    const line = `${EARLIER} · pid=4 (unknown) · parent=3 (unknown) · above=2 (-zsh)`
+    expect(readFileSync(kept, 'utf8').split('\n').slice(0, 2)).toEqual([line, line])
   })
 
   it('says no more of one from before whose command line had several lines', () => {
