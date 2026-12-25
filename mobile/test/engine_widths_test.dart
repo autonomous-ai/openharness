@@ -82,9 +82,8 @@ void main() {
       ('claude-Fl220-login.txt', true),
       // The offer of auto mode after it: a question, not a sign-in.
       ('claude-Fl220-1.txt', false),
-      // Known miss, #6250: 2.1.358 asks "Trust this folder?" without "Quick safety check".
-      ('claude-Ft220-1.txt', false),
-      ('claude-Ft28-1.txt', false),
+      ('claude-Ft220-1.txt', true),
+      ('claude-Ft28-1.txt', true),
     ]) {
       test('${shown ? 'seen' : 'not seen'} on $name', () {
         expect(claudeFirstRunOnScreen(_screen(name).terminal), shown);
