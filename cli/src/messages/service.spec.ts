@@ -1053,6 +1053,14 @@ describe('a receiver whose last turn failed (#6228)', () => {
     expect(await answers(() => new Promise((done) => { setTimeout(() => done([failedRow('api')]), 900) }))).toEqual([{ name: 'api-api', state: 'queued', lastTurn: 'failed' }])
   })
 
+  it('is not written to once Agent Messages are turned off while it is looked up: nothing is sent', async () => {
+    const { agents } = teammates({})
+    const t = setup({ agents, tabs, ownAgents: async () => { t.setting(false); return [failedRow('api')] } })
+    expect(await t.ask({ ...say, to: 'api' })).toMatchObject({ error: 'MESSAGES_OFF' })
+    expect(t.delivered).toEqual([])
+    expect((await t.ask({ action: 'history', limit: 10 })).messages).toEqual([])
+  })
+
   it('asks once for messages sent at the same time, and nothing for one that goes only to another computer or to no one', async () => {
     const { agents } = teammates({})
     const ownAgents = vi.fn(async () => [failedRow('api')])
