@@ -8,11 +8,17 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
 import 'package:harness_mobile/chat/chat_mic_button.dart';
+import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/core/engine_availability.dart';
 import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/phone/agent_index.dart';
+import 'package:harness_mobile/phone/agent_swipe.dart';
+import 'package:harness_mobile/phone/agent_swipe_list.dart';
 import 'package:harness_mobile/phone/terminal_file_send.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/phone/voice_input_controller.dart';
+import 'package:harness_mobile/phone/voice_input_scope.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
@@ -21,6 +27,7 @@ import '../agent_pager_fixture.dart' show goLive;
 import '../phone_edge/edge_fixture.dart';
 import '../picture_loads.dart';
 import '../viewer_app_fixture.dart' show agentJson;
+import '../voice_fakes.dart' show FakeVoiceRecorder;
 import 'chat_fixture.dart' show answer, chatEvent;
 
 /// What a box shows, as it is read aloud.
@@ -165,19 +172,49 @@ class AttachPhone {
   }
 
   /// The page of [agentId], in place of the one that was there.
-  Future<void> show(String agentId, {bool isActive = true}) async {
-    final screen = phoneApp(
-      TerminalPage(
-        key: ValueKey(agentId),
+  Future<void> show(String agentId, {bool isActive = true}) => _showPage(
+    TerminalPage(
+      key: ValueKey(agentId),
+      notifier: app,
+      machineId: 'm',
+      agentId: agentId,
+      voice: _voice.voice,
+      isActive: isActive,
+    ),
+  );
+
+  /// The two agents side by side, as the phone's home shows them, `a` in front.
+  Future<void> showPager() => _showPage(
+    VoiceInputScope(
+      create: () => VoiceInputController(
+        transcriber: _voice.stt.call,
+        recorder: FakeVoiceRecorder(),
+        language: ValueNotifier('en'),
+      ),
+      child: AgentSwipeHost(
         notifier: app,
         machineId: 'm',
-        agentId: agentId,
-        voice: _voice.voice,
-        isActive: isActive,
+        agentId: 'a',
+        neighbours: AgentSwipeList([
+          for (final agent in app.stateOf('m')!.agents)
+            AgentEntry(machine: app.stateOf('m')!, agent: agent),
+        ]),
       ),
-      textScale: textScale,
-      brightness: brightness,
+    ),
+  );
+
+  /// To the agent beside this one, by a finger on the conversation.
+  Future<void> swipe({required bool back}) async {
+    await tester.fling(
+      find.byType(ChatTranscriptView),
+      Offset(back ? 250 : -250, 0),
+      1500,
     );
+    await frames(tester, count: 8);
+  }
+
+  Future<void> _showPage(Widget page) async {
+    final screen = phoneApp(page, textScale: textScale, brightness: brightness);
     await tester.pumpWidget(wrap?.call(screen) ?? screen);
     await frames(tester);
   }

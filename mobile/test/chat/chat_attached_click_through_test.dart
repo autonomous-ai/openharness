@@ -624,6 +624,30 @@ void main() {
       expectNotSentInSight(phone);
       await phone.close();
     });
+
+    testWidgets('and in one swiped back to, but not while one is on its way', (
+      tester,
+    ) async {
+      final phone = await newer(tester);
+      await phone.showPager();
+      double newest() => tester.getRect(phone.presses.last).left;
+      final atEnd = newest();
+      await phone.swipe(back: false);
+      expect(phone.shown, isEmpty, reason: "the other agent's box");
+      await phone.swipe(back: true);
+      expect(newest(), atEnd);
+
+      await phone.pastes();
+      await frames(tester);
+      expectNotSentInSight(phone);
+      await tester.drag(_row(phone), const Offset(-200, 0));
+      await frames(tester);
+      expect(newest(), atEnd);
+      await phone.swipe(back: false);
+      await phone.swipe(back: true);
+      expectNotSentInSight(phone);
+      await phone.close();
+    });
   });
 
   group('a finger', () {
