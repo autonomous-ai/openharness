@@ -144,13 +144,16 @@ final class MainThreadStallLog {
   }
 
   /// What tells a stall's kind: much computing is our own work, many pages is memory, neither is a wait. Both count
-  /// from the start of main and of the app, in milliseconds and in pages read from disk or decompressed.
+  /// from the start of main and of the app, in milliseconds and in pages read from disk or decompressed; a page the
+  /// compressor had swapped out counts once.
   private struct Usage {
     var cpuMs = 0
     var pages = 0
   }
 
-  /// The usage so far, by three kernel calls, 2 µs in all. Never called while main is suspended.
+  /// The usage so far, by three kernel calls: 3 µs in all, some ms when other threads map memory just then. Main makes
+  /// them only once a stall is over, and under the lock, which nothing but the watcher waits for. Never called while
+  /// main is suspended.
   private func usage() -> Usage {
     func read<Info>(_ info: inout Info, _ call: (task_info_t, inout mach_msg_type_number_t) -> kern_return_t) {
       var count = mach_msg_type_number_t(MemoryLayout<Info>.size / MemoryLayout<integer_t>.size)
@@ -171,10 +174,12 @@ final class MainThreadStallLog {
       pages: Int(events.pageins) + Int(memory.decompressions))
   }
 
-  /// A stall main was sampled in: the beat it began at, the usage at the sample, and where.
+  /// A stall main was sampled in: the beat it began at, the usage at the sample, the count of `frames`, and where,
+  /// once `locate` named it.
   private struct Stall {
     let from: UInt64
     var usage: Usage?
+    var count = 0
     var place = "other"
     var at = "?"
     var interimWritten = false
@@ -197,10 +202,14 @@ final class MainThreadStallLog {
       if !ended.isEmpty {
         for (from, ns, usage) in ended {
           // Not sampled when the watcher itself could not run, as when the computer pages: told without its place.
-          let sampled = stall?.from == from ? stall! : Stall(from: from)
+          var sampled = stall?.from == from ? stall! : Stall(from: from)
+          if !sampled.interimWritten { locate(&sampled) }
           let ms = Int(ns / 1_000_000)
-          // From the sample on: what the first 250 ms took is not in them.
-          let used = sampled.usage.map { " · cpu=\(usage.cpuMs - $0.cpuMs) ms · pages=\(usage.pages - $0.pages)" }
+          // From the sample on: what the first 250 ms took is not in them. Below 0 when main ended in the middle of
+          // the interim line's lookup.
+          let used = sampled.usage.map {
+            " · cpu=\(usage.cpuMs - $0.cpuMs) ms · pages=\(max(0, usage.pages - $0.pages))"
+          }
           write("\(ms) ms" + (used ?? ""), sampled, final: true)
           DispatchQueue.main.async { [onStall] in onStall(ms, sampled.place) }
         }
@@ -215,6 +224,9 @@ final class MainThreadStallLog {
       } else {
         if stall?.interimWritten == false && age >= interimNs {
           stall!.interimWritten = true
+          let before = self.usage().pages
+          locate(&stall!)
+          stall!.usage?.pages += self.usage().pages - before
           write("over \(interimNs / 1_000_000) ms so far", stall!, final: false)
         }
         sleep(lookNs)
@@ -234,10 +246,17 @@ final class MainThreadStallLog {
     os_unfair_lock_lock(lock)
     let ended = lastBeat != beat
     os_unfair_lock_unlock(lock)
-    if ended { return nil }
-    let sampled = symbolize(count)
+    return ended ? nil : Stall(from: beat, usage: usage, count: count)
+  }
+
+  /// Names where [stall] was sampled, from `frames`, which hold it until the next sample. As late as its line allows,
+  /// after main's own reading: the lookup brings pages back itself, hundreds on a computer short of memory, and a
+  /// wait would read as one.
+  private func locate(_ stall: inout Stall) {
+    let sampled = symbolize(stall.count)
+    stall.place = Self.place(of: sampled)
     let at = sampled.prefix(printedFrames).map(\.text).joined(separator: " < ")
-    return Stall(from: beat, usage: usage, place: Self.place(of: sampled), at: at.isEmpty ? "?" : at)
+    if !at.isEmpty { stall.at = at }
   }
 
   /// Suspends main, walks its stack into `frames` and resumes it; the count of frames. The first is where main is,
