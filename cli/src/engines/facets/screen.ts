@@ -166,8 +166,9 @@ export interface QueuedReading {
 }
 /** `at`: the line it is anchored on, its footer mostly; `start`: its first row's, where the reader has one. `spaced`: the
  *  rows its reader joined for certain, at a space or in a word, so no part of a key stands alone (lib/paneQuestionMask.ts,
- *  #6166, #6253).`drawn`: an approval's rows, to compare with those of a pane of another width (QuestionView `drawn`). */
-export interface FoundDialog { view: QuestionView | ReviewView; at: number; start?: number; spaced?: ReadonlySet<string>; drawn?: string }
+ *  #6166, #6253). `drawn`: an approval's rows, to compare with those of a pane of another width (QuestionView `drawn`).
+ *  `once`: the same dialog with its command on one row, where Codex's rows settle every break of it (#6253). */
+export interface FoundDialog { view: QuestionView | ReviewView; at: number; start?: number; spaced?: ReadonlySet<string>; drawn?: string; once?: FoundDialog }
 export interface ScreenReading {
   activity: { label: string; indicator: string } | null
   busy: boolean

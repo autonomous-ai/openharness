@@ -411,7 +411,9 @@ export function recardCommand(view: QuestionView & { command: string }, command:
     declineRow: rows.find((row) => DECLINE_RE.test(row.label))?.number ?? null }) }
 }
 
-interface ReadCommand { header: string; command: string; whole: boolean }
+/** [once]: Codex's, over rows it settles every break of: the command on one row, and the number of the row it says it in
+ *  (codexOnce). */
+interface ReadCommand { header: string; command: string; whole: boolean; once?: { command: string; row: string } | null }
 
 // The row that declines an approval: Codex's MCP tool says Cancel.
 const DECLINE_RE = /^(?:No|Cancel)\b/
@@ -836,20 +838,41 @@ function codexCommand(lines: string[], start: number, raw: string[]): ReadComman
   // Its `don't ask again` row names the command's start, its words quoted as Codex quotes them (`'…'` for `"…"`): one
   // whose words the command doesn't begin with is another's. The row wraps at a space, which its wrap's indent stands for;
   // broken after a `/` or a `-`, it is read only as `codexNamed` joins it, since its label would show a blank there (#6253).
-  const command = rows.join('\n')
+  // Over a command of more rows than one, Codex's own words count on one row alone: nothing there says what stands at its breaks.
+  const command = rows.join('\n'), many = rows.length > 1
   const named = lines.slice(start).join('\n').match(CODEX_NAMED_RE)?.[1]
   const begins = named === undefined || startsWithWords(command, codexNamed(lines, start, command)?.start ?? named.replace(/\n\s*/g, ' '))
-  return { header: CODEX_HEADER, command, whole: whole && rows.length > 0 && begins }
+  const plain = !many || (titled === 1 && lines.slice(start, start + 8).some((line) => CODEX_APPROVAL_ROW_RE.test(line)))
+  return { header: CODEX_HEADER, command, whole: whole && rows.length > 0 && begins && plain, once: whole && many ? codexOnce(raw, start, command) : null }
 }
 
 const CODEX_ALWAYS = "Yes, and don't ask again for commands that start with"
 const CODEX_ALWAYS_RE = new RegExp(`^[\u203a ] (\\d)\\. ${CODEX_ALWAYS} \`([^\`]*)\` \\(p\\)$`.replace(/ (?=[a-z\`\\])/g, '(?: |\\n {5})'), 'm')
 
+const codexAlways = (lines: string[], start: number) => CODEX_ALWAYS_RE.exec(lines.slice(start).map((line) => line.trimEnd()).join('\n'))
+
+/** [command] on one row, where Codex's `don't ask again` row says it too and the two settle every break: letter by letter
+ *  with the blanks before each, where one breaks the other says what stands there. Null where both break at one place, or
+ *  they differ. [row]: that row's number (#6253). */
+function codexOnce(lines: string[], start: number, command: string): { command: string; row: string } | null {
+  const [one, other] = [command, codexAlways(lines, start)?.[2] ?? ''].map((text) => [...text.matchAll(/(\s*)(\S)/gu)])
+  if (one.length !== other.length) return null
+  let text = ''
+  for (const [i, [, gap, letter]] of one.entries()) {
+    const [, beside, same] = other[i], blanks = gap.includes('\n') ? beside : gap
+    if (letter !== same || blanks.includes('\n') || (beside !== blanks && !beside.includes('\n'))) return null
+    text += blanks + letter
+  }
+  // Its words read as a shell reads them, as on one row.
+  const row = startsWithWords(text, text) ? codexNamed(lines, start, text) : null
+  return row && { command: text, row: row.number }
+}
+
 /** Codex's `don't ask again` row under line `start`, its number and the start of [command] it names, letter for letter,
  *  where [command] shows that start on one row; null for any other. A pane breaks the row at a blank, dropped there, or
  *  after a `/` or a `-`: [command] says which (#6253). */
 function codexNamed(lines: string[], start: number, command: string): { number: string; start: string } | null {
-  const row = CODEX_ALWAYS_RE.exec(lines.slice(start).map((line) => line.trimEnd()).join('\n'))
+  const row = codexAlways(lines, start)
   if (!row) return null
   const said = row[2].split(/\n {5}/).reduce((text, part) => `${text}${command[text.length] === ' ' ? ' ' : ''}${part}`)
   return `${command} `.startsWith(`${said} `) ? { number: row[1], start: said } : null
@@ -1161,8 +1184,10 @@ export function locateQuestionPane(capture: string, engine?: PlacedEngine): Foun
   const own = ownQuestion(found, lines, engine)
   const exact = exactRows(found, lines, raw, engine), words = exact?.words ?? own
   if (words === null || view.kind !== 'question') return { view, at, start: found.start, ...kept }
+  const mark = requestMark(words), once = found.once && looseRows(found.once, lines, found.start, engine)
   // Which of its call's questions it is, the engine's own reader reads (`place`).
-  return { view: { ...view, mark: requestMark(words), ...(own === null ? {} : { place: null }) }, at, start: found.start, ...kept, drawn: exact?.drawn }
+  return { view: { ...view, mark, ...(own === null ? {} : { place: null }) }, at, start: found.start, ...kept, drawn: exact?.drawn,
+    ...(once && { once: { ...once, view: { ...once.view as QuestionView, mark } } }) }
 }
 
 
@@ -1187,6 +1212,7 @@ function looseRows(found: FoundDialog, lines: string[], start: number | undefine
   // its own words around it. A wrap that reads as a row is the folder's.
   const scope = (i: number, first: string): void => {
     if (engine === 'codex' && row) {
+      if (view.command?.includes('\n')) return
       const label = always?.number === row.number ? `${CODEX_ALWAYS} \`${always.start}\` (p)` : CODEX_EDITS_ROWS.find((words) => ownRows(lines, i, words) > 0)
       if (label !== undefined) { scoped.set(row.number, label); text = label }
       return
@@ -1422,18 +1448,22 @@ function findDialog(lines: string[], raw: string[], engine: PlacedEngine | undef
     break
   }
 
-  return {
+  const command = engine === 'claude' ? claudeCommand(lines, start, raw, engine) : codexCommand(lines, start, raw)
+  const found = (read: ReadCommand | null, rows: QuestionRow[]): FoundDialog => ({
     view: {
       kind: 'question',
       ...(enterSubmits ? { enterSubmits } : {}),
-      ...commandCard(engine === 'claude' ? claudeCommand(lines, start, raw, engine) : codexCommand(lines, start, raw), answerable, question),
+      ...commandCard(read, rows, question),
       multi: checkbox,
       typeRow,
       dialog: dialogAbove(lines, start, footer, top),
     },
     at: footer,
     start,
-  }
+  })
+  const once = command?.once
+  return { ...found(command, answerable), ...(once && { once: found({ ...command, command: once.command, whole: true },
+    answerable.map((row) => row.number === once.row ? { ...row, onComputer: true } : row)) }) }
 }
 
 /** A row of Claude Code's question behind its gutter. */

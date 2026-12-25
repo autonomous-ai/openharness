@@ -1,6 +1,6 @@
 import { stoppedGoal } from './stoppedGoal.js'
 import { activity, backgroundCommands, commandRunning, messagesWaiting } from './activity.js'
-import type { EngineScreen, PaneTakeover, PaneView, ScreenReading } from '../facets/screen.js'
+import type { EngineScreen, FoundDialog, PaneTakeover, PaneView, ScreenReading } from '../facets/screen.js'
 import { inspectPane, paneModal as readModal, stripAnsi } from '../kit/pane.js'
 import { locateQuestionPane } from '../kit/questionPane.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
@@ -20,8 +20,13 @@ export function questionPane(capture: string): PaneView {
   const found = locateQuestionPane(capture, 'codex')
   if (!found || isQueuedView(capture) || composerState(capture.split('\n').slice(found.at + 1).join('\n')) !== 'absent') return null
   if (isUpsell(paneLines(capture))) return null
-  const view = withCodexLabels(found.view)
-  return maskPaneView(view, capture, questionCounter(capture, view), found.spaced)
+  const masked = ({ view: read, spaced }: FoundDialog): PaneView => {
+    const view = withCodexLabels(read)
+    return maskPaneView(view, capture, questionCounter(capture, view), spaced)
+  }
+  const view = masked(found)
+  // A card whole as it is drawn stays so; any other is read on one row, where its rows settle every break, and masked as one (#6253).
+  return found.once && view?.kind === 'question' && !view.whole ? masked(found.once) : view
 }
 export function inspectRuntimePane(capture: string) {
   const pane = inspectPane('codex', capture, takeover, /\bplan mode\b/i)
