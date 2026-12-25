@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart' show XFile;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show HitTestResult;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -254,19 +255,38 @@ class AttachPhone {
   ];
 
   /// Real time, a frame after each step, until [done]: a picked copy is read, and a picture made a PNG, outside the
-  /// test's clock.
-  Future<void> until(bool Function() done, String what) async {
+  /// test's clock, which goes on by [each] step.
+  Future<void> until(
+    bool Function() done,
+    String what, {
+    Duration? each,
+  }) async {
     for (var i = 0; i < 300 && !done(); i++) {
-      await _realTime();
+      await _realTime(each);
     }
     expect(done(), isTrue, reason: what);
   }
 
-  Future<void> _realTime() async {
+  Future<void> _realTime([Duration? each]) async {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 10)),
     );
-    await tester.pump();
+    await tester.pump(each);
+  }
+
+  /// The one whose turn it is was not sent, as its terminal is not back within 6 s: [was] is all shown before.
+  Future<void> waitsInVain(List<String> was) async {
+    expect(shown, was);
+    final since = tester.binding.clock.now();
+    await until(
+      () => !listEquals(shown, was),
+      'the one whose turn it is waited',
+      each: const Duration(milliseconds: 100),
+    );
+    expect(
+      tester.binding.clock.now().difference(since),
+      greaterThanOrEqualTo(const Duration(seconds: 6)),
+    );
   }
 
   /// The [count]th upload is asked for.

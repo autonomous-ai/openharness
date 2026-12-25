@@ -405,6 +405,53 @@ void main() {
       await phone.close();
     });
 
+    /// The line breaks with the first of three on its way.
+    Future<AttachPhone> broken(WidgetTester tester) async {
+      final phone = await open(tester);
+      await phone.pickPicture('one.png');
+      await phone.begins(1);
+      await phone.pickPicture('two.png');
+      await phone.pickPicture('three.png');
+      phone.session().transportLost('gone');
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(phone.shown, [notSent, onItsWay, onItsWay]);
+      return phone;
+    }
+
+    testWidgets('the one whose turn comes in a short break waits for the '
+        'terminal, and goes', (tester) async {
+      final phone = await broken(tester);
+      await phone.beginsNoMoreThan(1);
+      await tester.pump(const Duration(seconds: 5));
+      expect(phone.shown, [notSent, onItsWay, onItsWay]);
+
+      await goLive(phone.session());
+      phone.session().status = TerminalSessionStatus.controlling;
+      await tester.pump(const Duration(milliseconds: 200));
+      await phone.begins(2);
+      await phone.accepts();
+      await phone.pastes();
+      expect(phone.shown, [notSent, there, onItsWay]);
+      await phone.close();
+    });
+
+    testWidgets('it was not sent once the terminal is not back in 6 s, and a '
+        'terminal that another app has is not taken by its turn', (
+      tester,
+    ) async {
+      final phone = await broken(tester);
+      phone.session().status = TerminalSessionStatus.takenOver;
+      int opens() => [
+        for (final (type, _) in phone.conn.frames)
+          if (type == 'terminal_open') type,
+      ].length;
+      final before = opens();
+      await phone.waitsInVain([notSent, onItsWay, onItsWay]);
+      expect(phone.shown, [notSent, notSent, onItsWay]);
+      expect(opens(), before);
+      await phone.close();
+    });
+
     testWidgets('up to 10, the newest in sight', (tester) async {
       final phone = await open(tester);
       await phone.pickPicture('0.png');
@@ -1286,10 +1333,7 @@ void main() {
         await phone.app.closePane(phone.app.paneOfAgent('m', 'a')!.id);
         await tester.pump(const Duration(seconds: 1));
         await phone.show('a');
-        await phone.until(
-          () => !phone.shown.contains(onItsWay),
-          'the one that waited had its turn',
-        );
+        await phone.waitsInVain([label, onItsWay]);
         expect(phone.shown, [label, notSent]);
         expect(phone.uploads, hasLength(1));
         await phone.close();
