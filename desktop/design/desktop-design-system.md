@@ -610,7 +610,9 @@ is the cause nothing is said about the others.
   machine list, one read for every computer whose hold ends with it. Listed
   online, its socket is woken and the tile waits 5 s more for it, saying
   nothing; listed offline, or not back by then, it says `<computer> is
-  offline.` A hold still running when this computer's link comes back starts
+  offline.` A list that has not answered 5 s after the hold ends counts as
+  failed and the tile says so; a late one that lists it online still wakes its
+  socket, and the tile comes back when it connects. A hold still running when this computer's link comes back starts
   over from then. When this computer's link is back, the tiles it left
   unreached go on reading `This computer is offline. Reconnecting…` until their
   socket connects, and say `<computer> is offline.` only if it has not 5 s

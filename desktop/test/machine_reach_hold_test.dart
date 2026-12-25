@@ -533,6 +533,55 @@ void main() {
         run.dispose();
       });
     });
+
+    // A slow backend: the list is waited on for the hold's length at most, then the tile names the
+    // computer as when the list fails. The late list still wakes the socket, and the tile is back.
+    for (final (answer, back) in const [(20, 3), (40, 35)]) {
+      test(
+        'the list answering after $answer s: named by 10 s, back once the late list wakes the socket',
+        () {
+          fakeAsync((async) {
+            final run = _Blink(async, Duration.zero);
+            run.api.latency = Duration(seconds: answer);
+            run.drop(back: Duration(seconds: back));
+            Duration? named, cameBack;
+            for (var t = 0; t < 60 * 20 && cameBack == null; t++) {
+              async.elapse(const Duration(milliseconds: 50));
+              if (named == null && run.away != null) named = run.since;
+              if (named != null && run.away == null) cameBack = run.since;
+            }
+            expect(named, isNotNull);
+            expect(named!, lessThanOrEqualTo(const Duration(seconds: 10)));
+            expect(cameBack, isNotNull);
+            expect(
+              cameBack!,
+              greaterThanOrEqualTo(Duration(seconds: 5 + answer)),
+            );
+            expect(cameBack, lessThan(Duration(seconds: 6 + answer)));
+            expect(run.connected, isTrue);
+            expect(run.api.reads, 1, reason: 'one list read, shared');
+            run.dispose();
+          });
+        },
+      );
+    }
+  });
+
+  test('this computer\'s link down while the hold\'s list read is out: the tile says so once it has been down the hold', () {
+    fakeAsync((async) {
+      final rig = _Rig(async)..status(ConnectionStatus.reconnecting);
+      rig.api.latency = const Duration(seconds: 60);
+      rig.at(const Duration(seconds: 6));
+      expect(rig.api.reads, 1);
+      rig.discovery.linkUp = false;
+      rig.app.noteBackendOnlineForTest(false);
+      rig.at(const Duration(milliseconds: 10900));
+      expect(rig.reach, isNull);
+      rig.at(const Duration(milliseconds: 11100));
+      expect(rig.app.ownLinkDown, isTrue);
+      expect(rig.reach, MachineReach.thisComputerOffline);
+      rig.dispose();
+    });
   });
 }
 

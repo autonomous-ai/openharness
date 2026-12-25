@@ -7669,11 +7669,13 @@ class AppNotifier extends ChangeNotifier {
         status == AppStatus.authenticated) {
       bool? listed;
       try {
-        listed = (await _askMachineList())
-            .where((item) => item.machineId == machineId)
+        final list = await _askMachineListWithin(machineId, revision);
+        listed = list
+            ?.where((item) => item.machineId == machineId)
             .firstOrNull
             ?.reportedOnline;
-        asked = true;
+        // Not back in time, it is named as when it fails; it is still out, and the poll shares it.
+        asked = list != null;
       } catch (error) {
         debugPrint('reach hold: machine list failed: $machineId: $error');
       }
@@ -7695,6 +7697,35 @@ class AppNotifier extends ChangeNotifier {
     if (_offlinePollAttempts[machineId] != 0) return;
     _offlineRetryTimers.remove(machineId)?.cancel();
     _scheduleRemoteOfflinePoll(machineId, 1);
+  }
+
+  /// [_askMachineList], waited on for [reachHold] of awake time at most: null if it has not
+  /// answered by then, so a slow backend (two tries, each up to 15 s to connect and 30 s to
+  /// receive) never keeps a tile silent. A late answer listing [machineId] online still wakes its
+  /// socket; one listing it offline changes nothing more.
+  Future<List<Machine>?> _askMachineListWithin(String machineId, int revision) {
+    final answer = Completer<List<Machine>?>();
+    final bound = SleepAwareTimer(reachHold, () {
+      if (answer.isCompleted) return;
+      debugPrint('reach hold: machine list not back in time: $machineId');
+      answer.complete(null);
+    });
+    _askMachineList().then(
+      (list) {
+        bound.cancel();
+        if (!answer.isCompleted) return answer.complete(list);
+        if (!_authWorkCurrent(revision)) return;
+        final listed = list.where((item) => item.machineId == machineId);
+        if (listed.firstOrNull?.reportedOnline == true) {
+          _connectionOf(machineId)?.listed(online: true);
+        }
+      },
+      onError: (Object error, StackTrace stack) {
+        bound.cancel();
+        if (!answer.isCompleted) answer.completeError(error, stack);
+      },
+    );
+    return answer.future;
   }
 
   /// The account's machine list, one read for every caller while it is out: holds that end
