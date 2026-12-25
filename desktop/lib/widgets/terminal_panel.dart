@@ -3592,6 +3592,7 @@ class _TerminalHeader extends StatelessWidget {
                       onPressed: statusAction,
                       showsIcon: false,
                       labelWhenInert: true,
+                      inertColor: session.inputNotSent ? statusColor : null,
                     ),
                   ),
                 )
@@ -3688,46 +3689,52 @@ class _TerminalHeader extends StatelessWidget {
         (session.status == TerminalSessionStatus.error ||
             session.status == TerminalSessionStatus.closed ||
             session.status == TerminalSessionStatus.takenOver);
+    final state = switch (session.status) {
+      TerminalSessionStatus.controlling => null,
+      TerminalSessionStatus.opening => terminalNotice(
+        label: 'Connecting',
+        icon: AppIcons.refreshCw,
+        detail: 'Connecting to this terminal. Retained output is read only.',
+      ),
+      TerminalSessionStatus.resyncing => terminalNotice(
+        label: 'Restoring',
+        icon: AppIcons.refreshCw,
+        detail: 'Restoring this terminal. Retained output is read only.',
+      ),
+      TerminalSessionStatus.takenOver => terminalNotice(
+        label: 'Take control',
+        icon: AppIcons.lock,
+        detail:
+            'Read only: ${taker ?? 'another app'} controls this terminal. Take control moves input ownership to this app.',
+      ),
+      TerminalSessionStatus.error ||
+      TerminalSessionStatus.closed => terminalNotice(
+        label: 'Reconnect',
+        icon: AppIcons.refreshCw,
+        detail:
+            session.errorMessage ??
+            session.errorCode ??
+            'This stream is closed. Retained output is read only.',
+      ),
+    };
+    // While it is away the pill keeps that state beside Not sent, so away and back never look the same and the next key
+    // isn't lost too; back, it is Not sent alone.
+    const notSentWords = "What you typed while the link was down wasn't sent.";
     final status =
         notice ??
         (session.inputNotSent
             ? terminalNotice(
-                label: 'Not sent',
+                label: state == null
+                    ? 'Not sent'
+                    : 'Not sent · ${state.label.toLowerCase()}',
                 icon: AppIcons.circleAlert,
-                detail: 'Keys typed while the link was down were not sent.',
-                // Pressed, it still reconnects: the way out stays where it was.
-                actionLabel: canReconnect ? 'Reconnect' : null,
+                detail: state == null
+                    ? notSentWords
+                    : '$notSentWords ${state.detail}',
+                // Pressed, it does what the state's own pill did.
+                actionLabel: canReconnect ? state?.label : null,
               )
-            : null) ??
-        switch (session.status) {
-          TerminalSessionStatus.controlling => null,
-          TerminalSessionStatus.opening => terminalNotice(
-            label: 'Connecting',
-            icon: AppIcons.refreshCw,
-            detail:
-                'Connecting to this terminal. Retained output is read only.',
-          ),
-          TerminalSessionStatus.resyncing => terminalNotice(
-            label: 'Restoring',
-            icon: AppIcons.refreshCw,
-            detail: 'Restoring this terminal. Retained output is read only.',
-          ),
-          TerminalSessionStatus.takenOver => terminalNotice(
-            label: 'Take control',
-            icon: AppIcons.lock,
-            detail:
-                'Read only: ${taker ?? 'another app'} controls this terminal. Take control moves input ownership to this app.',
-          ),
-          TerminalSessionStatus.error ||
-          TerminalSessionStatus.closed => terminalNotice(
-            label: 'Reconnect',
-            icon: AppIcons.refreshCw,
-            detail:
-                session.errorMessage ??
-                session.errorCode ??
-                'This stream is closed. Retained output is read only.',
-          ),
-        } ??
+            : state) ??
         // Watched, not controlled: said in words where the host labels pane
         // states (the web), where it was only a greyed model name.
         (session.readOnly && WorkspaceChrome.of(context).labelsPaneStatus
@@ -4049,6 +4056,9 @@ class _TerminalHeader extends StatelessWidget {
                                   status: status,
                                   color: color,
                                   onPressed: statusAction,
+                                  inertColor: session.inputNotSent
+                                      ? color
+                                      : null,
                                 ),
                               ),
                             )
@@ -4223,11 +4233,15 @@ class _PaneStatusChip extends StatelessWidget {
     required this.onPressed,
     this.showsIcon = true,
     this.labelWhenInert = false,
+    this.inertColor,
   });
 
   final TerminalNotice status;
   final Color color;
   final VoidCallback? onPressed;
+
+  /// The color with nothing to press, where the state is a warning still (Not sent): otherwise the soft text color.
+  final Color? inertColor;
 
   /// False on a phone, where the word is what the room is for.
   final bool showsIcon;
@@ -4267,9 +4281,9 @@ class _PaneStatusChip extends StatelessWidget {
           ? Padding(
               padding: _padding,
               child: IconTheme.merge(
-                data: IconThemeData(color: AppColors.textSoft),
+                data: IconThemeData(color: inertColor ?? AppColors.textSoft),
                 child: DefaultTextStyle.merge(
-                  style: TextStyle(color: AppColors.textSoft),
+                  style: TextStyle(color: inertColor ?? AppColors.textSoft),
                   child: content,
                 ),
               ),
@@ -4278,7 +4292,7 @@ class _PaneStatusChip extends StatelessWidget {
               onPressed: onPressed,
               style: TextButton.styleFrom(
                 foregroundColor: color,
-                disabledForegroundColor: AppColors.textSoft,
+                disabledForegroundColor: inertColor ?? AppColors.textSoft,
                 minimumSize: Size.zero,
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 padding: _padding,

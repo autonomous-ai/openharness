@@ -1332,6 +1332,7 @@ class TerminalSession extends ChangeNotifier {
         if (messageId != null) sent?.notSent(messageId);
       }
     }
+    if (left) _endNotSent();
     return left;
   }
 
@@ -1407,6 +1408,7 @@ class TerminalSession extends ChangeNotifier {
       binaryKind: TerminalBinaryKind.imagePaste,
     );
     if (pasted) _attached = true;
+    if (pasted) _endNotSent();
     return pasted;
   }
 
@@ -1434,6 +1436,7 @@ class TerminalSession extends ChangeNotifier {
       binaryKind: TerminalBinaryKind.pasteFile,
     );
     if (pasted) _attached = true;
+    if (pasted) _endNotSent();
     return pasted;
   }
 
@@ -1681,7 +1684,12 @@ class TerminalSession extends ChangeNotifier {
       utf8.decode(bytes, allowMalformed: true);
 
   void _noteSent(String data) {
-    if (!_inputNotSent || !_isKey(data)) return;
+    if (_isKey(data)) _endNotSent();
+  }
+
+  /// Something of the person's went: a key, a paste, a message, a file. Not sent is over.
+  void _endNotSent() {
+    if (!_inputNotSent) return;
     _inputNotSent = false;
     notifyListeners();
   }
@@ -2209,6 +2217,9 @@ class TerminalSession extends ChangeNotifier {
     _typing.reset();
     _endStream();
     status = TerminalSessionStatus.closed;
+    // Closed by the person: its gap is over with nothing to say, and is no part of a later one.
+    _inputNotSent = false;
+    _notSentSince = null;
     _abortActiveUpload();
     notifyListeners();
     if (closingStream != null) {
