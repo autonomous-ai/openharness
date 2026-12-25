@@ -328,7 +328,7 @@ const APPROVE_RE = /^(yes|allow|approve|accept|proceed|run|continue)\b/i
 // Claude's plan review does not use a negative verb at all: its only refusal
 // row is "Tell Claude what to change". Keep `tell ... what to change` narrow so
 // an ordinary numbered list beginning with "Tell" cannot become an approval.
-const REJECT_RE = /^(no|reject|deny|decline|cancel|skip|don'?t|stop)\b|^tell\b.*\bwhat to change\b/i
+export const REJECT_RE = /^(no|reject|deny|decline|cancel|skip|don'?t|stop)\b|^tell\b.*\bwhat to change\b/i
 
 /** Rows shaped as an approval's: the first approves, another declines. */
 export function offersApproval(rows: readonly QuestionRow[]): boolean {
@@ -972,8 +972,13 @@ function placeApproval(found: FoundDialog, lines: string[], engine: PlacedEngine
   if (start !== undefined && engine === 'claude' && claudeKnown(lines, start)) return { view, at }
   const question = start !== undefined && engine === 'codex' ? codexKnown(lines, start, view.rows) : null
   if (question !== null) return { view: { ...view, question }, at }
-  const declineRow = view.rows.find((row) => DECLINE_RE.test(row.label))?.number
-  return { view: { ...view, unplaced: true, rows: view.rows.map((row) => row.number === declineRow ? row : { ...row, onComputer: true }) }, at }
+  return { view: approvalOnComputer(view, view.rows.find((row) => DECLINE_RE.test(row.label))?.number), at }
+}
+
+/** An approval whose reader can't place it, as every engine's card gives it (placeApproval, lib/questionPane.ts): each
+ *  row is answered on the computer but [declineRow], the one that declines, which stays free. */
+export function approvalOnComputer(view: QuestionView, declineRow: string | undefined): QuestionView {
+  return { ...view, unplaced: true, rows: view.rows.map((row) => row.number === declineRow ? row : { ...row, onComputer: true }) }
 }
 
 // A row that says yes to something, wherever it sits: Codex's hooks review offers `Trust all and continue` second.
