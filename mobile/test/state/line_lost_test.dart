@@ -87,6 +87,12 @@ void main() {
       },
     ),
     (
+      'a select was refused, which sets its status alone, and then its socket closed',
+      (phone) => phone
+        ..says('machine_select_error', {'error': 'NOT_FOUND'})
+        ..status(ConnectionStatus.reconnecting),
+    ),
+    (
       'another is up in its place, and nobody said that it ended',
       (phone) => phone.status(ConnectionStatus.connected),
     ),
