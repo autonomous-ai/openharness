@@ -183,6 +183,17 @@ class ChatTranscriptViewState extends State<ChatTranscriptView>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) => _countOut();
 
+  /// The keyboard is up, read through [View] as the terminal's page reads it: under the page's Scaffold MediaQuery's
+  /// inset is always zero. The question's card takes less of the room while it is.
+  late bool _keyboardUp = _readKeyboard();
+  bool _readKeyboard() => View.of(context).viewInsets.bottom > 0;
+
+  @override
+  void didChangeMetrics() {
+    final up = _readKeyboard();
+    if (up != _keyboardUp) setState(() => _keyboardUp = up);
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -339,11 +350,13 @@ class ChatTranscriptViewState extends State<ChatTranscriptView>
             if (widget.card != null ||
                 (question?.answerable ?? widget.needsYou))
               ConstrainedBox(
-                // Half of what is under the title: the conversation it asks about stays in sight.
+                // Two thirds of what is under the title, half over the keyboard: the conversation it asks about stays
+                // in sight, and a plain permission's answers all show.
                 constraints: BoxConstraints(
                   maxHeight: math.max(
                     0,
-                    (room.maxHeight - widget.topInset) / 2,
+                    (room.maxHeight - widget.topInset) *
+                        (_keyboardUp ? 1 / 2 : 2 / 3),
                   ),
                 ),
                 child: _QuestionCard(
@@ -1425,10 +1438,28 @@ class _QuestionCardState extends State<_QuestionCard> {
           side: BorderSide(color: AppPalette.divider),
         ),
         onPressed: press == null ? null : () => _press(answer, press),
-        child: Text(label),
+        // The room a line has in the button's height, above and below every line of it: an answer of two lines
+        // doesn't run to the edge.
+        child: Padding(
+          padding: EdgeInsets.symmetric(vertical: _lineRoom(answer)),
+          child: Text(label),
+        ),
       ),
     ),
   );
+
+  /// The room over and under a line of an answer's words in a button of the least height.
+  double _lineRoom(BuildContext context) {
+    final style = OutlinedButtonTheme.of(context).style?.textStyle?.resolve({});
+    final line = TextPainter(
+      text: TextSpan(text: ' ', style: style),
+      textScaler: MediaQuery.textScalerOf(context),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final room = math.max(0.0, (AppControl.heightScaled - line.height) / 2);
+    line.dispose();
+    return room;
+  }
 
   Widget get _inTerminal => TextButton(
     onPressed: widget.onAnswerInTerminal == null
