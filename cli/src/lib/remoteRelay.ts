@@ -77,8 +77,9 @@ const OFFLINE_BACKOFF_MAX_MS = 5 * 60_000
 // deploy, its own update, a blink of its network (#6196: back in 3 s, its terminals 27 s later). Its select waits while the
 // backend is asked again after about 1 s and then every 2 s, the backend's 30 s not followed meanwhile, so a machine back
 // is selected under 3 s from its return and the window never closes. Each step is spread by up to a fifth either way: the
-// account's computers do not all ask at the same moment after a deploy. No ask starts past BLINK_HOLD_MAX_MS, so the hold
-// ends before the Desktop's own 15 s wait for a select (ws_conn.dart firstConnectWindow). A machine really off costs the
+// account's computers do not all ask at the same moment after a deploy. No ask starts past BLINK_HOLD_MAX_MS, before the
+// Desktop's own 15 s wait for a select ends (ws_conn.dart firstConnectWindow); an ask the server does not answer runs its
+// CONNECT_TIMEOUT_MS as any dial does, so a hold can end up to that much later. A machine really off costs the
 // backend these six asks once; after them it is held as above, and the next hold needs a session first.
 const RECENT_SESSION_MS = 60_000
 const BLINK_STEPS_MS: readonly number[] = [1_000, 2_000, 2_000, 2_000, 2_000, 2_000]
@@ -89,6 +90,8 @@ export const BLINK_HOLD_MAX_MS = 13_000
  *  reset, closed before the session with a transport code (a 4xxx is the backend's own refusal), a 5xx before the
  *  upgrade, or no answer in time. A held select asks again after it, as after MACHINE_OFFLINE. */
 function serverGoing(error: unknown): boolean {
+  // Any other Error is the socket's own (refused, reset): a new kind thrown on the dial path must be weighed here, or it
+  // is asked again as the server going.
   if (!(error instanceof RelayConnectError)) return error instanceof Error
   if (error.message === 'relay closed before session ready') return error.closeCode === undefined || error.closeCode < 4000
   return error.message === 'relay connect timed out' || /^relay refused: HTTP 5\d\d$/.test(error.message)
@@ -786,6 +789,8 @@ export class RemoteRelayPool {
           }
           if (step === 0) console.log(`[relay] machine=${sid(machineId)} offline a moment after its session: asking again`)
           await this.waitOrWoken(machineId, wait)
+          // A pool closed meanwhile (close() wakes its holds) dials no more: its select is refused as it last was.
+          if (this.closed) throw error
         }
       }
     })()
