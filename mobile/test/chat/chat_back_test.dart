@@ -141,7 +141,7 @@ class _Line extends EdgeConn {
 
 /// A signed-in phone whose app goes into a pocket and comes back, with the chat of agent `a` open.
 class _Phone extends ChatPhone {
-  _Phone(super.tester) : super(line: _Line.new) {
+  _Phone(super.tester, {super.sessionId}) : super(line: _Line.new) {
     app.status = AppStatus.authenticated;
     line.onDial = () =>
         app.connectionStatusForTest('m', ConnectionStatus.connecting);
@@ -423,6 +423,23 @@ void main() {
       phone.page = [...had, ...missed];
       final list = phone.line.slow['agents_list'] = Completer();
       await phone.returns();
+      expect(phone.app.workKnown('m'), isFalse);
+      phone.shows([...hadWords, ...missedWords]);
+      list.complete();
+      await phone.close();
+    });
+
+    testWidgets('the line kept, and the computer slow to list its agents '
+        'since before', (tester) async {
+      final phone = await open(tester);
+      await phone.drops();
+      final list = phone.line.slow['agents_list'] = Completer();
+      await phone.returns();
+      phone
+        ..leaves()
+        ..page = [...had, ...missed];
+      await phone.comesBack();
+      await frames(tester);
       expect(phone.app.workKnown('m'), isFalse);
       phone.shows([...hadWords, ...missedWords]);
       list.complete();
@@ -975,6 +992,22 @@ void main() {
       expect(_reconnecting, findsOneWidget);
       await phone.returns();
       expect(_reconnecting, findsNothing);
+      await phone.close();
+    });
+
+    testWidgets('goes with the computer\'s answer where there is nothing to '
+        'read: nobody has talked to the agent yet', (tester) async {
+      final phone = _Phone(tester, sessionId: null);
+      await phone.open();
+      final gate = phone.line.slow['terminal_capabilities'] = Completer();
+      phone.leaves();
+      await phone.comesBack();
+      await tester.pump(const Duration(milliseconds: 1100));
+      expect(_reconnecting, findsOneWidget);
+      gate.complete();
+      await frames(tester);
+      expect(_reconnecting, findsNothing);
+      expect(phone.pagesRead, 0);
       await phone.close();
     });
 
