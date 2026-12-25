@@ -58,6 +58,7 @@ interface Pool {
   scheduleRenewal: (machineId: string, entry: Entry) => void
   quietLink: (machineId: string, entry: Entry, p2p: unknown, probedAt: number) => void
   watchLink: (entry: Entry) => void
+  promoteShadow: (machineId: string, entry: Entry, shadow: unknown, reason: 'direct' | 'renew') => Promise<void>
 }
 
 describe('RemoteRelayPool keeps a good TURN credential (#6191)', () => {
@@ -265,6 +266,105 @@ describe('RemoteRelayPool keeps a good TURN credential (#6191)', () => {
       pool.scheduleP2pRetry(M, entry)
       await vi.advanceTimersByTimeAsync(5_000 + 3_000)
       expect(built.at(-1)!.policy.turn).toBeUndefined()
+    })
+
+    it('a renewal that comes due after the end (the computer slept) tries nothing: the link is gone by then', async () => {
+      const entry = live(30 * 60_000)
+      vi.setSystemTime(START + 3 * HOUR)
+      await vi.advanceTimersByTimeAsync(24 * 60_000)
+      expect(asks(entry)).toBe(0)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    describe('the cutover', () => {
+      const life = (from: number, ms: number) => ({ handedAt: from, endsAt: from + ms })
+      async function cutOver(shadowLink: Partial<Record<string, unknown>>, ack = true) {
+        const entry = live(30 * 60_000)
+        const old = entry.p2p!
+        entry.p2pStreams.add('stream-1')
+        entry.browserStreams.set('browser-1', old)
+        await vi.advanceTimersByTimeAsync(24 * 60_000)
+        const shadow = fakeP2p({ sessionId: 'new-session', turnLife: life(Date.now(), 2 * HOUR), ...shadowLink })
+        entry.upgradeShadow = shadow
+        const done = pool.promoteShadow(M, entry, shadow, 'renew')
+        // The drain over the old link: the keyframe back is the proof (the relay's binary handler resolves this).
+        expect(entry.sent.filter((frame) => frame.type === 'terminal_resync')).toEqual([])
+        expect(old.send).toHaveBeenCalledTimes(1)
+        expect(entry.p2p).toBe(old)
+        entry.upgradeWaitResolve!()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(entry.p2p).toBe(shadow)
+        if (ack) entry.upgradeWaitResolve!()
+        else await vi.advanceTimersByTimeAsync(5_000)
+        await done
+        return { entry, old, shadow }
+      }
+
+      it('takes a second link through TURN, drains the terminals first, and arms the next renewal', async () => {
+        const { entry, old, shadow } = await cutOver({})
+        expect(old.stop).toHaveBeenCalledWith('renewed', false)
+        expect(entry.sent).toContainEqual({ type: 'p2p_promote', payload: { sessionId: 'new-session', protocolVersion: 1 } })
+        // The terminal stays on the peer link through it; the old link is no longer asked, the new one is.
+        expect(entry.p2pStreams.has('stream-1')).toBe(true)
+        expect(old.watch).toHaveBeenLastCalledWith(false)
+        expect(shadow.watch).toHaveBeenLastCalledWith(true)
+        // An agent browser's stream cannot be drained: it ends at the swap and its view opens it again.
+        expect(entry.sink.sendFrame).toHaveBeenCalledWith({ type: 'agent_browser_close', payload: { streamId: 'browser-1', reason: 'route' } })
+        // Still through TURN: the trials for a direct pair keep their count, and this credential is renewed in its turn.
+        expect(entry.upgradeDone).toBe(false)
+        expect(entry.renewTimer).not.toBeNull()
+        const before = asks(entry)
+        await vi.advanceTimersByTimeAsync(2 * HOUR - 10 * 60_000 - 1)
+        expect(asks(entry)).toBe(before)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(asks(entry)).toBe(before + 1)
+        expect(log).toHaveBeenCalledWith(expect.stringContaining('[p2p-renew] moved · machine=machine- via=turn'))
+      })
+
+      it('landing on a direct pair ends both the renewals and the trials', async () => {
+        const { entry } = await cutOver({ transport: 'direct' })
+        expect(entry.upgradeDone).toBe(true)
+        expect(entry.renewTimer).toBeNull()
+        expect(log).toHaveBeenCalledWith(expect.stringContaining('[p2p-renew] moved · machine=machine- via=direct'))
+      })
+
+      it('with no ack the old link is kept, one at a time: the one kept before it goes', async () => {
+        const earlier = fakeP2p({ sessionId: 'earlier' })
+        const entry0 = { upgradeOrphan: earlier }
+        const entry = live(30 * 60_000)
+        Object.assign(entry, entry0)
+        const old = entry.p2p!
+        const shadow = fakeP2p({ sessionId: 'new-session', turnLife: life(Date.now(), 2 * HOUR) })
+        entry.upgradeShadow = shadow
+        const done = pool.promoteShadow(M, entry, shadow, 'renew')
+        await vi.advanceTimersByTimeAsync(5_000)
+        await done
+        expect(entry.p2p).toBe(shadow)
+        expect(old.stop).not.toHaveBeenCalled()
+        expect(entry.upgradeOrphan).toBe(old)
+        expect(earlier.stop).toHaveBeenCalledWith('orphan_replaced', false)
+      })
+
+      it('a drain that does not come back leaves the live link as it was, and is tried again a minute later', async () => {
+        const entry = live(30 * 60_000)
+        const old = entry.p2p!
+        entry.p2pStreams.add('stream-1')
+        await vi.advanceTimersByTimeAsync(24 * 60_000)
+        answer(entry, wire('second', 2 * HOUR))
+        const shadow = fakeP2p({ sessionId: 'new-session' })
+        entry.upgradeShadow = shadow
+        const done = pool.promoteShadow(M, entry, shadow, 'renew')
+        await vi.advanceTimersByTimeAsync(5_000)
+        await done
+        expect(entry.p2p).toBe(old)
+        expect(shadow.stop).toHaveBeenCalledWith('upgrade_drain_timeout', true)
+        const before = built.length
+        await vi.advanceTimersByTimeAsync(60_000)
+        // The newer credential is in hand already: a second link is built with it, with no second ask.
+        expect(built.length).toBe(before + 1)
+        expect(built.at(-1)).toMatchObject({ upgrade: true, policy: { turn: turn('second') } })
+        expect(asks(entry)).toBe(1)
+      })
     })
 
     it('logs no credential and no user name', async () => {
