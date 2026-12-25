@@ -519,17 +519,21 @@ async function inFlightStep(ctx: Ctx, appId: string, version: string): Promise<{
   // An open submission may hold only this run's record (an earlier run made it). One that holds
   // anything else is someone else's, and is left as it is.
   let submission: Resource | undefined;
+  let holdsRecord = false;
   for (const s of await openSubmissions(ctx, appId)) {
-    const other = (await itemsOf(ctx, s.id)).find((i) => !record || i.relationships?.appStoreVersion?.data?.id !== record.id);
+    const items = await itemsOf(ctx, s.id);
+    const other = items.find((i) => !record || i.relationships?.appStoreVersion?.data?.id !== record.id);
     if (other) {
       const held = versions.find((v) => v.id === other.relationships?.appStoreVersion?.data?.id);
       stop(`an open review submission (${s.attributes.state}) holds ${held ? held.attributes.versionString : 'something else'}; it is left as it is`);
     }
     submission = s;
+    holdsRecord = items.length > 0;
   }
   // The record an earlier run put in its draft reads READY_FOR_REVIEW until it is submitted: that
-  // run goes on from there, so a refused submission can be run again.
-  const drafted = (v: Resource) => v === named && stateOf(v) === 'READY_FOR_REVIEW' && submission?.attributes.state === 'READY_FOR_REVIEW';
+  // run goes on from there, so a refused submission can be run again. Only that draft, holding it,
+  // lets it go on: READY_FOR_REVIEW beside an empty draft waits somewhere else.
+  const drafted = (v: Resource) => v === named && stateOf(v) === 'READY_FOR_REVIEW' && submission?.attributes.state === 'READY_FOR_REVIEW' && holdsRecord;
   const busy = versions.find((v) => IN_FLIGHT.has(stateOf(v)) && !drafted(v));
   if (busy) stop(`${busy.attributes.versionString} is ${stateOf(busy)}; nothing here cancels or releases it`);
   if (named && !EDITABLE.has(stateOf(named)) && !drafted(named)) stop(`${version} is ${stateOf(named)}; a version is filled in only while it is being prepared`);
