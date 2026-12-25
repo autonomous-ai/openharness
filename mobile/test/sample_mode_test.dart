@@ -35,7 +35,12 @@ void main() {
     }
   }
 
-  Future<AppNotifier> openSample(WidgetTester tester) async {
+  /// Opens the sample as Try a sample does; on [runtime] when one is given, so a test can read its
+  /// harnesses' scripts.
+  Future<AppNotifier> openSample(
+    WidgetTester tester, {
+    SampleRuntime? runtime,
+  }) async {
     tester.view.physicalSize = const Size(1170, 2532);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
@@ -46,7 +51,14 @@ void main() {
           builder: (context) => Scaffold(
             body: Center(
               child: TextButton(
-                onPressed: () => openSampleMode(context),
+                onPressed: () => runtime == null
+                    ? openSampleMode(context)
+                    : Navigator.of(context, rootNavigator: true).push(
+                        MaterialPageRoute<String>(
+                          fullscreenDialog: true,
+                          builder: (_) => SampleModeScreen(runtime: runtime),
+                        ),
+                      ),
                 child: const Text('Try a sample'),
               ),
             ),
@@ -85,6 +97,31 @@ void main() {
     PhoneShellScope.maybeOf(tester.element(find.byType(AgentHome)))!
         .onOpenAgent(machineId, agentId);
     await settle(tester, const Duration(seconds: 2));
+  }
+
+  /// [text] anywhere in the open chat.
+  Finder inChat(String text) => find.descendant(
+    of: find.byType(ChatTranscriptView),
+    matching: find.textContaining(text, findRichText: true),
+  );
+
+  /// [text] typed into the chat's message box and sent with its Send, as a person does.
+  Future<void> sendInChat(WidgetTester tester, String text) async {
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(ChatComposer),
+        matching: find.byType(TextField),
+      ),
+      text,
+    );
+    await tester.pump();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ChatComposer),
+        matching: find.byTooltip('Send'),
+      ),
+    );
+    await tester.pump();
   }
 
   /// Takes the app down. No clock is run out after it: taking the sample down cancels every
@@ -505,6 +542,114 @@ void main() {
         matching: find.byTooltip('Send'),
       ),
       findsOneWidget,
+    );
+    await closeDown(tester);
+  });
+
+  testWidgets(
+    'in chat, a message sent to each sample agent gets its reply there',
+    (tester) async {
+      chatViewStore.storageForTest = MemoryKeyValueStore();
+      await chatViewStore.setChatByDefault(true);
+      addTearDown(() => chatViewStore.setChatByDefault(false));
+      final notifier = await openSample(tester);
+      for (final (machine, agent) in const [
+        (_studio, 'sample-fix-login'),
+        (_studio, 'sample-api-tests'),
+        ('sample-laptop', 'sample-docs-site'),
+        ('sample-laptop', 'sample-mobile-ui'),
+      ]) {
+        await open(tester, agent, machine);
+        expect(find.byType(ChatTranscriptView), findsOneWidget, reason: agent);
+        await sendInChat(tester, 'show the diff');
+        await settle(tester, const Duration(seconds: 10));
+        expect(inChat('show the diff'), findsWidgets, reason: agent);
+        expect(inChat('Here is what changed.'), findsWidgets, reason: agent);
+        expect(inChat('That is the whole diff'), findsWidgets, reason: agent);
+        expect(
+          screenOf(notifier, agent, machine),
+          contains('That is the whole diff'),
+          reason: '$agent: its terminal tells the same reply',
+        );
+      }
+
+      // One's own, with a first task: its chat tells the task and its reply, as its terminal does.
+      await startOwn(tester);
+      await settle(tester, const Duration(seconds: 10));
+      final made = notifier
+          .stateOf(_studio)!
+          .agents
+          .where((agent) => agent.id.startsWith('sample-new-'))
+          .single;
+      expect(notifier.focusedPane?.agentId, made.id);
+      expect(find.byType(ChatTranscriptView), findsOneWidget);
+      expect(inChat('fix the flaky test'), findsWidgets);
+      expect(inChat('all 21 tests pass now'), findsWidgets);
+      expect(screenOf(notifier, made.id), contains('all 21 tests pass now'));
+      await closeDown(tester);
+    },
+  );
+
+  testWidgets("in chat, refactor-db's question is answered from its card", (
+    tester,
+  ) async {
+    chatViewStore.storageForTest = MemoryKeyValueStore();
+    await chatViewStore.setChatByDefault(true);
+    addTearDown(() => chatViewStore.setChatByDefault(false));
+    final notifier = await openSample(tester);
+    await open(tester, 'sample-refactor-db');
+    final yes = find.descendant(
+      of: find.byType(ChatTranscriptView),
+      matching: find.text('1. Yes'),
+    );
+    expect(yes, findsOneWidget, reason: 'the card offers its answers');
+
+    // Said while the question is up: the harness keeps it until the dialog goes, and answers it
+    // only then.
+    await sendInChat(tester, 'show the diff');
+    await settle(tester, const Duration(seconds: 3));
+    expect(inChat('Here is what changed.'), findsNothing);
+
+    // The card's answers stand under its words: scrolled to, as a person scrolls the card.
+    await tester.ensureVisible(yes);
+    await tester.pump();
+    await tester.tap(yes);
+    await settle(tester, const Duration(seconds: 15));
+    expect(notifier.questionFor(_studio, 'sample-refactor-db'), isNull);
+    expect(inChat('Migration applied'), findsWidgets);
+    expect(inChat('Split done'), findsWidgets, reason: 'that turn ended');
+    expect(inChat('show the diff'), findsWidgets);
+    expect(inChat('That is the whole diff'), findsWidgets);
+    await closeDown(tester);
+  });
+
+  testWidgets('chat and terminal tell the same turn', (tester) async {
+    chatViewStore.storageForTest = MemoryKeyValueStore();
+    await chatViewStore.setChatByDefault(true);
+    addTearDown(() => chatViewStore.setChatByDefault(false));
+    final runtime = SampleRuntime();
+    final notifier = await openSample(tester, runtime: runtime);
+    final harness = runtime.harnessOf(_studio, 'sample-fix-login')!;
+    expect(find.byType(ChatTranscriptView), findsOneWidget);
+
+    // What it says now came after its chat was read: told to it as it was said.
+    await settle(tester, const Duration(seconds: 6));
+    expect(harness.working, isTrue);
+    final newest = harness.transcript.whereType<SayEntry>().last.text;
+    // Its last words, after any code: the chat draws that as Markdown, and the terminal wraps it.
+    final plain = newest.split('`').last.trim().split(' ');
+    final words = plain.skip(plain.length - 4).join(' ');
+    expect(inChat(words), findsWidgets, reason: 'the chat has it');
+
+    await tester.tap(find.byKey(const ValueKey('terminal-title')).first);
+    await settle(tester, const Duration(milliseconds: 500));
+    await tester.tap(find.text('Show terminal'));
+    await settle(tester, const Duration(seconds: 1));
+    expect(find.byType(ChatTranscriptView), findsNothing);
+    expect(
+      screenOf(notifier, 'sample-fix-login'),
+      contains(words),
+      reason: 'the terminal has it too',
     );
     await closeDown(tester);
   });

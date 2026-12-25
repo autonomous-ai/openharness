@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/chat/chat_transcript.dart';
 import 'package:harness_mobile/demo/sample_runtime.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
@@ -47,6 +48,20 @@ Future<List<Map<String, dynamic>>> _readAll(
   }
   return [for (final page in pages) ...page];
 }
+
+/// [runtime]'s clock moved on by [total], a tenth of a second at a time.
+Future<void> _settle(WidgetTester tester, Duration total) async {
+  const step = Duration(milliseconds: 100);
+  for (var spent = Duration.zero; spent < total; spent += step) {
+    await tester.pump(step);
+  }
+}
+
+/// docs-site's chat, opened as the chat page opens it.
+ChatConversation _openDocsSite(SampleRuntime runtime) => runtime
+    .notifier
+    .chatConversations
+    .open('sample-laptop', 'sample-docs-site', 'session-sample-docs-site');
 
 void main() {
   test("session_get reads each harness's turns from its script", () async {
@@ -244,5 +259,70 @@ void main() {
         ),
       ),
     );
+  });
+
+  testWidgets('what a harness does is told to its open chat as it plays', (
+    tester,
+  ) async {
+    final runtime = SampleRuntime();
+    final chat = _openDocsSite(runtime);
+    for (var i = 0; i < 20 && chat.load != ChatLoad.loaded; i++) {
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    expect(chat.load, ChatLoad.loaded);
+
+    runtime
+        .harnessOf('sample-laptop', 'sample-docs-site')!
+        .submit('show the diff');
+    await _settle(tester, const Duration(seconds: 8));
+
+    final asked = chat.items.lastIndexWhere(
+      (item) => item.role == ChatRole.user && item.text == 'show the diff',
+    );
+    expect(asked, greaterThanOrEqualTo(0), reason: 'the ask is told');
+    final told = chat.items.skip(asked + 1).toList();
+    expect(told, hasLength(4));
+    expect(told[0].role, ChatRole.assistant);
+    expect(told[0].text, 'Here is what changed.');
+    expect(told[1].tool, 'Bash');
+    expect(told[1].text, contains('git diff --stat'));
+    expect(told[2].tool, 'Edit');
+    expect(told[3].role, ChatRole.assistant);
+    expect(told[3].text, startsWith('That is the whole diff'));
+
+    runtime.dispose();
+    await tester.pump();
+  });
+
+  // The page is read on a later microtask, so an entry appended before it is both in the page and
+  // told live: it shows once, and what is told after the page shows too.
+  testWidgets('an entry appended while the first page is read shows once', (
+    tester,
+  ) async {
+    final runtime = SampleRuntime();
+    final chat = _openDocsSite(runtime);
+    runtime
+        .harnessOf('sample-laptop', 'sample-docs-site')!
+        .submit('show the diff');
+    await _settle(tester, const Duration(seconds: 8));
+
+    expect(chat.load, ChatLoad.loaded);
+    expect(
+      chat.items.where(
+        (item) => item.role == ChatRole.user && item.text == 'show the diff',
+      ),
+      hasLength(1),
+    );
+    expect(
+      chat.items.where(
+        (item) =>
+            item.role == ChatRole.assistant &&
+            item.text.startsWith('That is the whole diff'),
+      ),
+      hasLength(1),
+    );
+
+    runtime.dispose();
+    await tester.pump();
   });
 }
