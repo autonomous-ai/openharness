@@ -53,9 +53,9 @@ SOURCE_INPUTS = {
                 "cli/e2e/signInPins/Containerfile", "cli/e2e/signInPins/run.sh"),
     # VM tests also read CLI protocol definitions, shared layout fixtures, daemon metadata and store catalog/artwork
     # (docs/images posters too); the Hub's publication rules that desktop/lib/community/hub_contract.dart mirrors and
-    # its usage counters that desktop/lib/measurement/hub_usage.dart sends (test/hub_usage_contract_test.dart); the
-    # phone's P2P/E2EE sources the web's copies are checked against (test/p2p/mobile_parity_test.dart); and the Device
-    # app's update key Desktop pins (test/tauri_signature_test.dart).
+    # its usage counters that desktop/lib/measurement/hub_usage.dart sends (test/hub_usage_contract_test.dart); and the
+    # Device app's update key Desktop pins (test/tauri_signature_test.dart). The phone's P2P/E2EE sources: no test reads
+    # them since the web's copies stopped being checked; they leave with ci.yml's sparse list, a workflow change.
     "desktop": (".github/", "scripts/", "desktop/", "cli/", "tests/", "daemons/", "store/", "docs/images/",
                 "mobile/pubspec.lock", "backend/src/lib/communityContract.ts", "backend/src/lib/hubMetricsContract.ts",
                 "mobile/lib/p2p/terminal_p2p_plugin.dart", "mobile/lib/p2p/terminal_p2p_link.dart", "mobile/lib/p2p/terminal_p2p_policy.dart",

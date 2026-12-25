@@ -1,7 +1,7 @@
 /// The phone's sign-in page check and redirect catcher are the Desktop's, copied (#5897): the phone is a package of its
 /// own, and these two decide which page opens and which redirect is taken, so a change to one is a change to both.
-/// A phone test, not a row in desktop/test/p2p/mobile_parity_test.dart: the Desktop's job checks out only the phone
-/// files its workflow lists, and this job checks out all of it.
+/// A phone test, not a Desktop one: the Desktop's job checks out only the phone files its workflow lists, and this
+/// job checks out all of it.
 library;
 
 import 'dart:io';
