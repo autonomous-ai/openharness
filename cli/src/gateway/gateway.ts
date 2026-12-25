@@ -240,6 +240,7 @@ export class RelayGateway implements GatewayPort {
           role, label: this.e2ee.sessionLabel(connId), identity, direct: this.directDeviceSinks.has(connId),
           accountOwner: isAccountOwner(role, peer),
           ...(peer?.kind === 'machine' && peer.machineId && !peer.shared ? { machineId: peer.machineId } : {}),
+          ...(peer?.kind === 'viewer' && !peer.shared ? { viewer: true as const } : {}),
           // Trusted only because this machine is shared: that account's guest, never the owner.
           ...(peer?.shared ? { guest: peer.sharedWith ?? '' } : {}),
         })

@@ -232,7 +232,7 @@ import { createRecapsLink } from './recapsLink.js'
 import { createAgentBrowserLink, wakeAgentBrowser } from './agentBrowserLink.js'
 import { createBrowserStreams, type BrowserStreams } from './browserStreams.js'
 import { createAgentCleanupLink } from './agentCleanupLink.js'
-import { agentView, AGENT_BROWSER_FALLBACKS, AGENT_BROWSER_REQUESTS, AGENT_CLEANUP_FALLBACKS, RECAPS_FALLBACKS, TERMINALS_OFF } from './api.js'
+import { agentView, AGENT_BROWSER_FALLBACKS, AGENT_BROWSER_REQUESTS, AGENT_CLEANUP_FALLBACKS, isOwnersPhone, RECAPS_FALLBACKS, TERMINALS_OFF } from './api.js'
 import { answerAgentQuery } from './agentQueries.js'
 import { createDeliveries } from './deliveries.js'
 import { createTerminalWatch } from './terminalWatch.js'
@@ -1302,6 +1302,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       if (!label || GENERIC_PAIR_LABELS.has(label)) return null
       return { kind: client.role === 'device' ? 'device' : 'web', name: label }
     },
+    mayKeepFiles: (connId) => isOwnersPhone(backend.remoteClient(connId)),
     streamingAvailable: terminalBackends.some((backend) => !!backend.openStream),
     diagnostic: (event, fields) => console.log(`[terminal-stream] ${event}`, fields),
     typingTrace: env.TYPING_TRACE ? (line) => console.log(`[typing] ${line}`) : undefined,

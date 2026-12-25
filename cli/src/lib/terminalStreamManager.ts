@@ -7,9 +7,9 @@ import { launchContract } from '../engines/launches.js'
 import { clipboardTurn } from './clipboardTurn.js'
 import { codeOrLength, errorKind, hashOf } from './log.js'
 import type { RegisteredSession } from './registry.js'
-import { writeImageToOsClipboard, type OsClipboardImageResult } from './osClipboard.js'
+import { picturesProved, writeImageToOsClipboard, type OsClipboardImageResult } from './osClipboard.js'
 import { sleptFor } from './sleepAware.js'
-import { writePasteDropFile, writePasteImageFile } from './pasteDropFiles.js'
+import { keepFile, keepPicture, writePasteDropFile, writePasteImageFile } from './pasteDropFiles.js'
 import type { TerminalBackendCoordinator } from './terminalBackendCoordinator.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import { terminalPlacementKey, terminalRouteKey } from './terminalRuntime.js'
@@ -61,6 +61,8 @@ interface PendingUpload {
   kind: TerminalBinaryKind.imagePaste | TerminalBinaryKind.pasteFile
   /** Only meaningful (and required) for a `pasteFile` upload. */
   filename?: string
+  /** Put down for a message still to come (`keepUpload`), not typed. */
+  keep: boolean
   totalBytes: number
   expectedChunks: number
   /** Indexed by chunk seq; sparse until every chunk has arrived. */
@@ -232,6 +234,9 @@ export interface TerminalStreamManagerDeps {
    * nothing better than "another app" is known.
    */
   describeClient?: (connId: string) => TerminalClientDescriptor | null
+  /** Whether this connection is the owner's own phone, whose message may name files it put down here
+   *  (core/api.ts `isOwnersPhone`). Absent: nobody's is (#6162). */
+  mayKeepFiles?: (connId: string) => boolean
   streamingAvailable: boolean
   now?: () => number
   diagnostic?: (event: string, fields: Record<string, unknown>) => void
@@ -498,9 +503,17 @@ export class TerminalStreamManager {
         watchOnly: !this.deps.readOnly,
         // A `message` with a `messageId` is answered by `message_outcome` (core/input.ts): without this a client waits for none.
         messageOutcome: !this.deps.readOnly,
+        // A chunked upload begun with `keep: true` is put down and its path answered, and a message may name it in its last
+        // lines. Without this a client sends its files as before: an older CLI ignores the key and types them.
+        keepFiles: this.keepsFiles(connId),
       },
       engines: terminalEngineCapabilities(this.deps.streamingAvailable),
     })
+  }
+
+  /** Whether [connId] may put files down for its message: asked at every begin too, not only where it is said. */
+  private keepsFiles(connId: string): boolean {
+    return !this.deps.readOnly && this.deps.mayKeepFiles?.(connId) === true && picturesProved()
   }
 
   private sendError(
@@ -1186,6 +1199,23 @@ export class TerminalStreamManager {
     this.deps.sendTarget(state.connId, 'terminal_paste_file_result', { streamId: state.streamId, path })
   }
 
+  /** A picture or a file put down for the message that will name it (`takeKept`): its path is the whole answer. Nothing goes
+   *  into the pane, so it waits for no move of the agent's and is no write under way. */
+  private async keepUpload(state: ActiveStream, pending: PendingUpload, bytes: Uint8Array): Promise<void> {
+    let path: string
+    try {
+      path = await (pending.kind === TerminalBinaryKind.imagePaste ? keepPicture(bytes) : keepFile(pending.filename!, bytes))
+    } catch (error) {
+      this.diagnostic(state, 'upload_not_kept', { kind: errorKind(error) })
+      // In words of our own: the disk's name the path.
+      this.sendError(state.connId, 'TERMINAL_PASTE_FILE_FAILED', { streamId: state.streamId, message: 'could not save the file' })
+      return
+    }
+    // Told to nobody, so named by no message: its day takes it.
+    if (state.closing) return
+    this.deps.sendTarget(state.connId, 'terminal_paste_file_result', { streamId: state.streamId, path })
+  }
+
   /**
    * Announces a new chunked image/file upload for this stream — see UPLOAD_CHUNK_BYTES's doc for
    * why this is chunked at all (a per-binary-message ceiling shared by the backend relay and the
@@ -1226,6 +1256,12 @@ export class TerminalStreamManager {
       reject('malformed upload request')
       return
     }
+    const keep = payload.keep === true
+    // Refused, never typed instead: its sender asked for no typing.
+    if (keep && !this.keepsFiles(connId)) {
+      reject('files cannot be kept on this computer')
+      return
+    }
     if (state.pendingUpload) {
       reject('an upload is already in progress on this pane')
       return
@@ -1241,12 +1277,13 @@ export class TerminalStreamManager {
     state.pendingUpload = {
       kind: uploadKind,
       filename,
+      keep,
       totalBytes,
       expectedChunks: Math.ceil(totalBytes / UPLOAD_CHUNK_BYTES),
       chunks: [],
       bytesReceived: 0,
     }
-    this.diagnostic(state, 'chunked_upload_begin', { uploadKind: payload.uploadKind, totalBytes, ...loggedExtension(filename) })
+    this.diagnostic(state, 'chunked_upload_begin', { uploadKind: payload.uploadKind, totalBytes, ...loggedExtension(filename), ...(keep ? { keep } : {}) })
     this.deps.sendTarget(connId, 'terminal_chunked_upload_begin_result', { streamId, accepted: true })
   }
 
@@ -1311,6 +1348,7 @@ export class TerminalStreamManager {
     // always was, and callers/tests comparing against a Uint8Array must not have to know this
     // path happens to assemble through Buffer internally.
     const assembled = new Uint8Array(Buffer.concat(pending.chunks.filter((chunk): chunk is Buffer => chunk !== undefined)))
+    if (pending.keep) { await this.keepUpload(state, pending, assembled); return }
     const deliver = (held: boolean): Promise<void> => kind === TerminalBinaryKind.imagePaste
       ? this.pasteImage(state, assembled, held)
       : this.pasteFile(state, pending.filename!, assembled, held)

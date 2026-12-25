@@ -1675,6 +1675,18 @@ export interface RemoteClient {
   direct: boolean
   /** The machine this session's identity was paired as, when it is one of the owner's machines (`kind: 'machine'`). */
   machineId?: string
+  /** Set when this session's identity was paired as one of the owner's apps, a phone or a browser (`kind: 'viewer'`). A key
+   *  paired with no kind has neither this nor a `machineId`: it may be an app or a computer. */
+  viewer?: true
+}
+
+/**
+ * Whether [client] is the owner's own phone or browser, the one client whose message may have this computer read files
+ * (#6162). `viewer`: paired as an app, so not another of the owner's computers, whose windows and agents come over one
+ * key, nor a key that never said what it is. `accountOwner`: not a device or a guest. Null, no remote client: no.
+ */
+export function isOwnersPhone(client: RemoteClient | null): boolean {
+  return client?.viewer === true && client.accountOwner === true
 }
 
 /** How a remote client's frame arrived: the backend's relay, or a paired client's own P2P channel. */

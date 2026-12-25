@@ -1,14 +1,16 @@
 /**
  * Where bytes from a client-side paste/drop land on disk on THIS machine, and how long they stick
- * around. Two callers share this one directory and one sweep:
+ * around. Three callers share this one directory and one sweep:
  *
  *  - `pasteImage()`'s no-native-clipboard fallback (osClipboard.ts returned 'unavailable') — needs
  *    the file only long enough for the OS to ingest it on a successful clipboard write, but on the
  *    fallback path the path itself is what gets pasted, so it has to keep resolving afterwards.
  *  - `pasteFile()` (a dropped non-image file) — ALWAYS just writes and pastes the path; there is no
  *    clipboard step to skip.
+ *  - an upload with `keep: true`: what the owner's phone puts down for the message it sends next, which names each by its
+ *    path (`takeKept`). Nothing is typed (#6162).
  *
- * Both need the same thing: a durable-enough file and a bound on how much accumulates over time: a day, and 500 MB, the
+ * All need the same thing: a durable-enough file and a bound on how much accumulates over time: a day, and 500 MB, the
  * oldest going first. It is kept at the daemon's start, after each file put down, and by one timer set to the end of the
  * oldest file's day: when only the next paste cleaned, the last files stayed for good (#6162).
  *
@@ -17,20 +19,31 @@
  * outside the folder is ever reached.
  */
 import { randomUUID } from 'node:crypto'
-import { constants, unlinkSync, type Stats } from 'node:fs'
+import { constants, lstatSync, realpathSync, unlinkSync, type Stats } from 'node:fs'
 import { lstat, mkdir, open, readdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { env } from '../config/env.js'
 import { errorKind } from './log.js'
 
 /** Where they land. */
-const PASTE_DROPS_DIR = join(env.ADAPTER_DATA_DIR, 'paste-drops')
+const FOLDER = 'paste-drops'
+const PASTE_DROPS_DIR = join(env.ADAPTER_DATA_DIR, FOLDER)
+/** How the path of a file directly in there begins. */
+const DIRECTLY_IN = PASTE_DROPS_DIR + sep
 const RETENTION_MS = 24 * 60 * 60 * 1000
 const MAX_BYTES = 500 * 1024 * 1024
 /** How long until what could not be cleaned is tried again. */
 const AGAIN_MS = 60 * 60 * 1000
-/** How every name given here begins: an image's id, or the short id before a dropped file's own name. */
-const OURS = /^[0-9a-f]{8}-/
+/** How every name given here begins: an image's id, or the short id before a dropped file's own name, and before either the
+ *  word of one kept for a message. */
+const OURS = /^(?:picture-|file-)?[0-9a-f]{8}-/
+/** The whole name of a picture kept for a message, and of another file, with its own name as `cleanName` left it. */
+const KEPT_PICTURE = /^picture-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.png$/
+const KEPT_FILE = /^file-[0-9a-f]{8}-(.+)$/
+/** What one message may name. */
+const MOST_KEPT = 10
+/** The longest a file's own name may be, in bytes: Linux takes 255 in a name, the ids before it included. */
+const NAME_MAX_BYTES = 200
 
 /** The paths each `holdDrops` still holds. */
 const holds = new Set<readonly string[]>()
@@ -135,12 +148,15 @@ async function closeToOthers(path: string, info: Stats, mode: number): Promise<v
 }
 
 /** Strips anything that could escape the drops directory or corrupt a path or the prompt it is typed into (separators,
- *  control characters, line breaks), caps length, and falls back to a generic name if nothing usable survives — this name
- *  is attacker/careless-client controlled (it travels over the wire as-is) and only ever used as ONE
- *  path segment, appended after a random prefix, never interpreted as a path itself. */
-function sanitizeFilename(name: string): string {
-  const stripped = name.trim().replaceAll(/[/\\\p{Cc}\p{Zl}\p{Zp}]/gu, '_').slice(-120)
-  return stripped.length > 0 ? stripped : 'file'
+ *  control characters, line breaks), caps length from the front, as the ending says what it is, and falls back to a generic
+ *  name if nothing usable survives — this name is attacker/careless-client controlled (it travels over the wire as-is) and
+ *  only ever used as ONE path segment, appended after a random prefix, never interpreted as a path itself. A name it has
+ *  cleaned it leaves as it is, by which `keptName` knows one. */
+function cleanName(name: string): string {
+  const bytes = Buffer.from(name.trim().replaceAll(/[/\\\p{Cc}\p{Zl}\p{Zp}]/gu, '_'))
+  let from = Math.max(0, bytes.length - NAME_MAX_BYTES)
+  while ((bytes[from] & 0xc0) === 0x80) from++ // never within a character
+  return bytes.subarray(from).toString().trimStart() || 'file'
 }
 
 async function putDown(name: string, bytes: Uint8Array): Promise<string> {
@@ -167,5 +183,80 @@ export function writePasteImageFile(bytes: Uint8Array): Promise<string> {
  *  random id to avoid collisions) so the path pasted into the pane stays recognizable — e.g.
  *  `.../a1b2c3d4-report.pdf` rather than an opaque id. Used by `pasteFile()` for a dropped file. */
 export function writePasteDropFile(originalFilename: string, bytes: Uint8Array): Promise<string> {
-  return putDown(`${randomUUID().slice(0, 8)}-${sanitizeFilename(originalFilename)}`, bytes)
+  return putDown(`${randomUUID().slice(0, 8)}-${cleanName(originalFilename)}`, bytes)
+}
+
+/** Writes a picture for the message that will name it, and returns its absolute path. Its name is of a kind no paste gives,
+ *  so what a message may make this computer read is known by its path alone, after a restart too. */
+export function keepPicture(bytes: Uint8Array): Promise<string> {
+  return putDown(`picture-${randomUUID()}.png`, bytes)
+}
+
+/** The same for any other file, under its own name as `writePasteDropFile` cleans it. */
+export function keepFile(name: string, bytes: Uint8Array): Promise<string> {
+  return putDown(`file-${randomUUID().slice(0, 8)}-${cleanName(name)}`, bytes)
+}
+
+/** A message whose last lines name files kept here. No sweep takes them until it has ended. */
+export interface KeptMessage {
+  /** The words, and under them the other files' paths. */
+  words: string
+  pictures: readonly string[]
+  /** The message is over: its pictures go, its other files are let go to their day. Twice is once. */
+  ended(): void
+}
+
+/** The name of the kept file whose path [line] is, letter for letter as it was given, else null. */
+function keptName(line: string): string | null {
+  if (!line.startsWith(DIRECTLY_IN)) return null
+  const name = line.slice(DIRECTLY_IN.length)
+  const own = KEPT_FILE.exec(name)?.[1]
+  return KEPT_PICTURE.test(name) || (own !== undefined && cleanName(own) === own) ? name : null
+}
+
+/** Whether a file is there by [name], put down in the folder itself. Its real path is asked for too: a Mac's disk finds
+ *  `Report.pdf` where `report.pdf` lies, whose hold no sweep would see, and a link may stand in the folder's place. */
+function isThere(name: string): boolean {
+  try {
+    const path = DIRECTLY_IN + name
+    return lstatSync(path).isFile() && realpathSync.native(path) === join(realpathSync.native(env.ADAPTER_DATA_DIR), FOLDER, name)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * What a message names of the files kept here, in its last lines, one path a line. Null: its last line is none, so all of it
+ * is text. 'gone': one of them is no file any more, or a link, or they are more than ten.
+ *
+ * Its caller asks for the owner's own phone alone: what comes back is read by this computer. Nothing is awaited, so two
+ * messages keep their order, and one without files costs a look at how its last line begins.
+ */
+export function takeKept(text: string): KeptMessage | 'gone' | null {
+  const names: string[] = []
+  let end = text.length
+  while (end >= 0 && names.length <= MOST_KEPT) {
+    const start = text.lastIndexOf('\n', end - 1) + 1
+    const name = keptName(text.slice(start, end))
+    if (name === null) break
+    names.unshift(name)
+    end = start - 1
+  }
+  if (names.length === 0) return null
+  if (names.length > MOST_KEPT || !names.every(isThere)) return 'gone'
+  const pathsOf = (pictures: boolean) => names.filter((name) => KEPT_PICTURE.test(name) === pictures).map((name) => DIRECTLY_IN + name)
+  const pictures = pathsOf(true), files = pathsOf(false)
+  const letGo = holdDrops([...pictures, ...files])
+  return {
+    words: [text.slice(0, Math.max(0, end)), ...files].filter((part) => part !== '').join('\n'),
+    pictures,
+    ended: () => {
+      letGo()
+      for (const picture of pictures) {
+        // The same message, come twice, may still be putting it in.
+        if (isHeld(picture)) continue
+        try { unlinkSync(picture) } catch { /* gone already, or its day takes it */ }
+      }
+    },
+  }
 }
