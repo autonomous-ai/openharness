@@ -467,7 +467,7 @@ class ChatConversation extends ChangeNotifier {
         ? _streamed!.told
         : newest!.text;
     final sent = before.indexWhere((row) => identical(row, _own?.row));
-    final own = sent < 0 ? before.length : sent;
+    final own = sent < 0 ? before.length : sent, lately = _own?.fell == fell;
     final hole = _beforeHole, since = min(hole, own);
     // The answer that these rows end on, as far as it was told: the page may have more of it.
     final answer = before.take(since).lastOrNull;
@@ -514,7 +514,8 @@ class ChatConversation extends ChangeNotifier {
         joins = joined(places);
       }
       // The rows from before the hole are further back still: the same words here are others.
-      if (back && joins == null && page.hasMore) {
+      final further = back && joins == null && page.hasMore;
+      if (further) {
         places = placed(reached: false);
       } else if (words != null && !places.contains(since - 1)) {
         // It grew: the row right after those that were before it is still its row, as somebody may be reading in it.
@@ -560,7 +561,10 @@ class ChatConversation extends ChangeNotifier {
       final known = places.lastIndexWhere((at) => at != null && at < told) + 1;
       _untold = _upTo(rows.length - known);
       _taken.clear();
-      if (own < before.length && !places.any((at) => at != null && at >= own)) {
+      // One heard before the chat fell behind again may be further back too.
+      if (own < before.length &&
+          !places.any((at) => at != null && at >= own) &&
+          (lately || !further)) {
         _endTools();
         items.add(before[own]);
         // All that is told from now on comes after it.
