@@ -113,6 +113,7 @@ elif [[ "$mode" == --clipboard-reader ]]; then
   cat "$desktop_dir/macos/Runner/ClipboardReader.swift" > "$check_dir/main.swift"
 else
   cat "$desktop_dir/macos/Runner/HarnessKeymap.swift" > "$check_dir/main.swift"
+  cat "$desktop_dir/macos/Runner/ClipboardReader.swift" >> "$check_dir/main.swift"
   # The title bar shares menu ordering with the window. Include that production
   # helper without booting the Flutter window or its account/runtime services.
   sed -n '/^enum HarnessAppMenu {/,$p' "$desktop_dir/macos/Runner/MainFlutterWindow.swift" >> "$check_dir/main.swift"

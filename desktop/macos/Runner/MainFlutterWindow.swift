@@ -82,7 +82,8 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     installViewMenuItems()
     installHelpMenuItems()
     takeOverAboutItem()
-    takeOverCopyItem()
+    takeOverEditItem("copy:", with: #selector(copyFromMenuBar(_:)))
+    takeOverEditItem("paste:", with: #selector(pasteFromMenuBar(_:)))
     HarnessAppMenu.arrange()
 
     super.awakeFromNib()
@@ -117,32 +118,44 @@ class MainFlutterWindow: NSWindow, InstantResizing {
   /// holds none of the pane's text, so the item was dimmed. Dart copies a
   /// focused pane's selection as its other ways to copy do and answers true;
   /// anywhere else, or with another window in front, copy: is passed on as
-  /// AppKit's menu sends it ([MenuBarCopy]), a text field's own.
+  /// AppKit's menu sends it ([MenuBarEdit]), a text field's own.
   ///
   /// Retargeted rather than replaced, as About is, so it keeps its place,
   /// title and localisation from the nib. It still has no key equivalent:
   /// ⌘C stays Flutter's.
-  private func takeOverCopyItem() {
+  private func takeOverEditItem(_ original: String, with action: Selector) {
     for menu in NSApp.mainMenu?.items ?? [] {
-      guard let copy = menu.submenu?.items.first(where: {
-        $0.action.map(NSStringFromSelector) == "copy:"
+      guard let item = menu.submenu?.items.first(where: {
+        $0.action.map(NSStringFromSelector) == original
       }) else { continue }
-      copy.target = self
-      copy.action = #selector(copyFromMenuBar(_:))
+      item.target = self
+      item.action = action
       return
     }
   }
 
   @objc private func copyFromMenuBar(_ sender: Any?) {
     guard NSApp.keyWindow === self, let channel = menuChannel else {
-      MenuBarCopy.send(from: sender)
+      MenuBarEdit.send(from: sender)
       return
     }
     channel.invokeMethod("copy", arguments: nil) { answer in
       if (answer as? Bool) != true {
-        MenuBarCopy.send(from: sender)
+        MenuBarEdit.send(from: sender)
       }
     }
+  }
+
+  /// Flutter's input view is an NSTextView. Its paste: reads the clipboard
+  /// on main, bypassing the pane and the Flutter field's clipboard reader.
+  @objc private func pasteFromMenuBar(_ sender: Any?) {
+    guard NSApp.keyWindow === self, let channel = menuChannel,
+          let responder = firstResponder,
+          Bundle(for: type(of: responder)) == Bundle(for: FlutterViewController.self) else {
+      MenuBarEdit.send(from: sender, action: "paste:")
+      return
+    }
+    channel.invokeMethod("paste", arguments: nil)
   }
 
   /// Puts Check for Updates… in the application menu; [HarnessAppMenu.arrange]
@@ -631,21 +644,18 @@ enum ClipboardPicture {
   }
 }
 
-/// Edit ▸ Copy passes copy: on as AppKit's own menu would send it (#6081): only
-/// to a target that says it can copy now. The item no longer has copy: as its
-/// action, so AppKit's validation never asks the field; a Flutter text field's
-/// input view with nothing chosen answers copy: anyway, by emptying the
-/// clipboard, where AppKit's menu would have dimmed the item.
-enum MenuBarCopy {
+/// Pass a retargeted Edit command on only when its original target can act.
+/// AppKit validates the menu's new action, so ask again about copy: or paste:.
+enum MenuBarEdit {
   /// `target` nil is the first responder's chain, as for `NSApp.sendAction`.
-  static func send(to target: Any? = nil, from sender: Any?) {
-    let copy = NSSelectorFromString("copy:")
-    guard let receiver = NSApp.target(forAction: copy, to: target, from: sender) as AnyObject? else { return }
-    // Asked about copy: itself, as AppKit asks: the menu's own item runs copyFromMenuBar:.
+  static func send(to target: Any? = nil, from sender: Any?, action: String = "copy:") {
+    let selector = NSSelectorFromString(action)
+    guard let receiver = NSApp.target(forAction: selector, to: target, from: sender) as AnyObject? else { return }
+    // Ask about the original action, as AppKit would before the item was retargeted.
     let item = (sender as? NSMenuItem)?.copy() as? NSMenuItem ?? NSMenuItem()
-    item.action = copy
+    item.action = selector
     // AppKit's order: validateMenuItem:, else validateUserInterfaceItem:, else able.
     let able = receiver.validateMenuItem?(item) ?? receiver.validateUserInterfaceItem?(item) ?? true
-    if able { NSApp.sendAction(copy, to: receiver, from: sender) }
+    if able { NSApp.sendAction(selector, to: receiver, from: sender) }
   }
 }

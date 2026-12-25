@@ -457,6 +457,22 @@ class _RootShellState extends ConsumerState<RootShell>
 
   Future<Object?> _onAppMenu(MethodCall call) async {
     if (call.method == 'copy') return _copyFromMenuBar();
+    if (call.method == 'paste') {
+      final focus = FocusManager.instance.primaryFocus;
+      final pane = TerminalEditActions.forFocus(focus);
+      if (pane != null) {
+        await pane.paste();
+        return null;
+      }
+      final context = focus?.context;
+      if (context != null && context.mounted) {
+        Actions.maybeInvoke(
+          context,
+          const PasteTextIntent(SelectionChangedCause.keyboard),
+        );
+      }
+      return null;
+    }
     await runAppMenuAction(call.method);
     return null;
   }

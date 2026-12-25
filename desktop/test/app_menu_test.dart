@@ -2,6 +2,7 @@ import 'swarm_interactions_test.dart' show chord;
 
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -88,8 +89,8 @@ void main() {
       ),
     );
     await tester.pump();
-    await tester.tapAt(tester.getCenter(find.byType(TerminalPanel)));
-    await tester.pump();
+      await tester.tapAt(tester.getCenter(find.byType(TerminalPanel)));
+      await tester.pump(kDoubleTapTimeout);
     await _menu(tester, 'paste');
     await tester.pump();
     expect(controls, contains('terminal_chunked_upload_begin'));
