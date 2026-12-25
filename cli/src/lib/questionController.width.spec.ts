@@ -12,10 +12,10 @@ import type { RegisteredSession } from './registry.js'
 const POLL_MS = 1_500, LOOK_MS = 301
 const screen = (engine: string, name: string) => readFileSync(new URL(`../engines/${engine}/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
 const read = (pane: string, engine: Engine = 'claude') => screenFor(engine).inspect(pane).question as QuestionView
-/** The command dialog of the captures at [cols], with [rows] in its box, drawn as Claude Code draws one row or more. */
+/** The command dialog of the captures at [cols], with [rows] in its box: behind a gutter where they are more than one, or over 80 cells. */
 const boxed = (cols: 100 | 60 | 43, ...rows: string[]) => {
   const pane = narrowed(screen('claude', `permission-width-2.1.358-${cols}x40`), cols)
-    .replace('\n touch made.txt\n', () => `\n${rows.map((line) => rows.length > 1 ? ` │ ${line}` : ` ${line}`).join('\n')}\n`)
+    .replace('\n touch made.txt\n', () => `\n${rows.map((line) => rows.length > 1 || line.length > 80 ? ` │ ${line}` : ` ${line}`).join('\n')}\n`)
   expect(read(pane)).toMatchObject({ command: rows.join('\n'), whole: true })
   return pane
 }
@@ -104,6 +104,18 @@ describe('a card waits until the pane is drawn anew', () => {
       expect(await t.answer('Yes')).toEqual({ ok: true })
       t.watcher.stopAll()
     }
+  })
+
+  it('the open card of a command over 80 cells, on one row at first, stays with its Yes at the new width', async () => {
+    const words = ['touch notes/spring/beds.txt', ' notes/spring/seeds.txt', ' notes/autumn/beds.txt', ' notes/autumn/seeds.txt']
+    const state: State = { pane: boxed(100, words.join('')), cols: 100 }, t = daemon(state)
+    await t.after(POLL_MS)
+    Object.assign(state, { pane: boxed(43, ...words), cols: 43 })
+    await t.after(POLL_MS * 4)
+    expect(t.onQuestion).toHaveBeenCalledOnce()
+    whole(t)
+    expect(await t.answer('Yes')).toEqual({ ok: true })
+    t.watcher.stopAll()
   })
 
   it('its captures are read as meant', () => {

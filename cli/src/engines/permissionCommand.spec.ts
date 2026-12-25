@@ -36,6 +36,14 @@ describe('a Claude Code command card reads the command, never the model\'s descr
     expect(view).toMatchObject({ question: 'Approve Bash command · from the worker agent: touch teammate-file.txt', command: 'touch teammate-file.txt', whole: true })
   })
 
+  it('120x30: one row over 80 cells, which stands behind a gutter as more rows do: the gutter left out', () => {
+    const line = `touch ${'0123456789'.repeat(7)}01234`, pane = fixture('claude', 'permission-one-row-2.1.358-120x30.txt')
+    expect(asked('claude', 'permission-one-row-2.1.358-120x30.txt')).toMatchObject({ question: `Approve Bash command: ${line}`, command: line, whole: true })
+    // One of 80 cells has none: the same mark there is the command's own.
+    const own = `│ ${line.slice(0, 78)}`
+    expect(claude.inspect(pane.replace(` │ ${line}`, ` ${own}`)).question).toMatchObject({ command: own, whole: true })
+  })
+
   // Under its box Claude Code says why it asks (`A variable in this command can't be checked before it runs`): the
   // command is whole on the card all the same (#6063).
   it.each(['100x30', '80x24'])('%s: six rows, each one, in order', (size) => {

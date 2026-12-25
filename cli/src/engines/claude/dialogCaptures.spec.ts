@@ -299,7 +299,7 @@ describe('whose permission it is', () => {
       'permission-long-2.1.357-80x24', 'permission-ordinary-2.1.357-100x30', 'permission-ordinary-2.1.357-80x24', 'permission-ordinary-2.1.209-100x40', 'permission-reason-braces-2.1.357-100x30',
       'permission-reason-quoted-2.1.357-100x30', 'permission-reason-variable-2.1.357-100x30', 'permission-redrawn-2.1.358-80x24', 'permission-rows-2.1.357-100x30',
       'permission-rows-2.1.357-80x24', 'scrolled-permission-bottom-2.1.358-100x30', 'scrolled-permission-bottom-2.1.358-80x24', 'stop-permission-2.1.358-80x24',
-      'permission-width-2.1.358-100x40', 'permission-width-2.1.358-60x40', 'permission-width-2.1.358-43x40', 'permission-redraw-row-2.1.358-120to43x40', 'permission-redraw-rows-2.1.358-100to43x40',
+      'permission-one-row-2.1.358-120x30', 'permission-width-2.1.358-100x40', 'permission-width-2.1.358-60x40', 'permission-width-2.1.358-43x40', 'permission-redraw-row-2.1.358-120to43x40', 'permission-redraw-rows-2.1.358-100to43x40',
       ...['alone-2.1.357-43x30', 'alone-2.1.357-80x30', 'cut-2.1.357-43x30', 'cut-2.1.357-60x30', 'cut-2.1.357-80x30', 'edge-2.1.357-60x30',
         'edge-2.1.357-80x30', 'edge-light-2.1.357-80x30', 'near-2.1.357-80x30'].map(name => `permission-access-${name}`),
       ...['in', 'ls'].map(name => `permission-long-folder-${name}-2.1.358-43x70`),
