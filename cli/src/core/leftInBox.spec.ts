@@ -2462,6 +2462,47 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.done()
     })
 
+    // The person's own from an app began the turn, and a Stop before its first word put that prompt back in the box: the next
+    // message goes in with it, as the queued ones a Stop put back do (Builder07's look at 071aa2ad76).
+    it('the app\'s own began the turn, a Stop before its first word: the next goes in with it', async () => {
+      const r = driven('claude', ways.claude)
+      await r.send('from the app', 'app')
+      await r.stop()
+      expect(r.t).toMatchObject({ box: 'from the app', sent: ['from the app'] })
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t.sent).toEqual(['from the app', 'from the appgo on'])
+      r.done()
+    })
+
+    it('the app\'s own began the turn, another into it, two Stops: the next goes in with the second', async () => {
+      const r = driven('claude', ways.claude)
+      await r.send('from the app', 'app')
+      await r.send('and this', 'app')
+      await r.stop()
+      await r.stop()
+      expect(r.t).toMatchObject({ box: 'and this', sent: ['from the app', 'and this'] })
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t.sent).toEqual(['from the app', 'and this', 'and thisgo on'])
+      r.done()
+    })
+
+    it.each<[string, (r: ReturnType<typeof driven>) => void]>([
+      ['a key on the computer', (r) => { r.input.personTyped('a1') }],
+      ['a letter more', (r) => { r.t.box += '!' }],
+    ])('the app\'s own began the turn, a Stop, then %s: the next waits for the box', async (_what, since) => {
+      const r = driven('claude', ways.claude)
+      await r.send('from the app', 'app')
+      await r.stop()
+      since(r)
+      const box = r.t.box
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box, sent: ['from the app'] })
+      r.done()
+    })
+
     // A teammate's words, which Claude Code ran as a turn of their own at the first Stop: the second puts that turn's prompt
     // back in the box. No Stop put them back from the queue, so nothing says they are Harness's as they stand: the app's
     // next message waits for the box, as for a draft (#6217), and nothing is typed onto them.
