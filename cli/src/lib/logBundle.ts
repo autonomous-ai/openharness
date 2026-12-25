@@ -1,6 +1,6 @@
 import { readdirSync, lstatSync, statSync, openSync, fstatSync, readSync, closeSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { REMOVAL, REMOVALS_FILE, shortRemoval } from './signOut.js'
+import { REMOVALS_FILE, shortRemoval } from './signOut.js'
 import { writeZip, type ZipEntry } from './zipWriter.js'
 import { blankHome } from './blankHome.js'
 import { accountHome } from './accountHome.js'
@@ -79,51 +79,25 @@ export function blankPersonal(text: string, home: string): string {
   return blankHome(blankEmails(text), home)
 }
 
-/** harness.log's own time, which starts each of its lines but the rest of one that had a line break. */
-const TIMED = /^\d{4}-\d\d-\d\d [\d:.]{12} /
-const TIME_LENGTH = '2026-11-12 04:58:09.000'.length
-/** What every removal's line holds after its time: looked for as plain text, since nearly every log has few or none. */
-const SIGN_IN = ' [auth] sign-in '
-
-/** Where the first line of [text] with a time starts, from the line that starts at [from]; the end when none has. */
-function nextTimed(text: string, from: number): number {
-  let at = from
-  while (at < text.length && !TIMED.test(text.slice(at, at + TIME_LENGTH + 1))) {
-    const lineEnd = text.indexOf('\n', at)
-    at = lineEnd < 0 ? text.length : lineEnd + 1
-  }
-  return at
-}
-
-/** Whether the last line with a time in [before], whole lines of a log, is a removal's: what follows is then its rest. */
-function endsInRemoval(before: string): boolean {
-  for (let end = before.length; end > 0;) {
-    const start = end > 1 ? before.lastIndexOf('\n', end - 2) + 1 : 0
-    if (TIMED.test(before.slice(start, start + TIME_LENGTH + 1))) return REMOVAL.test(before.slice(start, end))
-    end = start
-  }
-  return false
-}
+/** harness.log's own time, which starts each of its lines but the rest of one that had a line break; then its trim's line. */
+const TIMED = /^\d{4}-\d\d-\d\d [\d:.]{12} (\[log\] trimmed )?/
 
 /**
- * [text] with each sign-in removal as it is written now (`shortRemoval`): before 0.7.98 its line held whole command
- * lines, and one with a line break went on over the lines after it, which have no time and are left out. [startsInRest]:
- * the first lines without a time are such a rest. Every other line is copied as it is.
+ * [text] with each sign-in removal as it is written now (`shortRemoval`). Before 0.7.98 its line held whole command lines,
+ * and one with a line break went on over the lines after it, which have no time: these are left out. So are the first
+ * lines without a time after a cut, the export's ([cut]) or the log's own trim (log.ts), since what they belong to is
+ * gone with it. Every other line is copied as it is.
  */
-function shortRemovals(text: string, startsInRest: boolean): string {
-  let from = startsInRest ? nextTimed(text, 0) : 0, out = ''
-  for (let at = text.indexOf(SIGN_IN, from); at >= 0; at = text.indexOf(SIGN_IN, at)) {
-    const start = at - TIME_LENGTH
-    at += SIGN_IN.length
-    // Only at a line's start: a line may quote another.
-    if (start < from || (start > 0 && text[start - 1] !== '\n') || !REMOVAL.test(text.slice(start, at + 'not removed '.length))) continue
-    const lineEnd = text.indexOf('\n', start)
-    const next = lineEnd < 0 ? text.length : lineEnd + 1
-    const line = text.slice(start, next).replace(/\r?\n$/, '')
-    out += text.slice(from, start) + shortRemoval(line) + text.slice(start + line.length, next)
-    at = from = nextTimed(text, next)
+function shortRemovals(text: string, cut: boolean): string {
+  const lines: string[] = []
+  let rest = cut
+  for (const line of text.split('\n')) {
+    const timed = TIMED.exec(line), short = shortRemoval(line)
+    if (timed) rest = short !== line || timed[1] !== undefined
+    // An empty line says nothing, and the last one is the text's last line break.
+    if (timed || !rest || !line) lines.push(short)
   }
-  return out + text.slice(from)
+  return lines.join('\n')
 }
 
 function ymd(d: Date): string {
@@ -139,10 +113,9 @@ export function bundleFileName(now: Date): string {
  * A log, read only as a file of its own: a link could point at any file of the person's. The file opened must be the
  * one looked at, so a log swapped for a link in between is not followed either.
  * With `tailBytes`, at most its last that many, in whole lines (`cut`): the line the cut lands in is dropped, since a
- * token or the home cut short is no longer what the blanking knows it by. `before` is what the file holds before `data`,
- * read only with `andBefore`.
+ * token or the home cut short is no longer what the blanking knows it by.
  */
-function readLog(path: string, tailBytes = Infinity, andBefore = false): { data: Buffer; before: Buffer; mtime: Date; cut: boolean } {
+function readLog(path: string, tailBytes = Infinity): { data: Buffer; mtime: Date; cut: boolean } {
   // Bigint stats: NTFS ids above 2^53 round alike as Numbers, so two files would pass as one (#5007).
   const seen = lstatSync(path, { bigint: true })
   if (!seen.isFile()) throw new Error(`${path} is not a regular file`)
@@ -156,14 +129,10 @@ function readLog(path: string, tailBytes = Infinity, andBefore = false): { data:
     const out = Buffer.alloc(size - from)
     // A log trimmed meanwhile reads short: only what was read is kept, never the zeros after it.
     const data = out.subarray(0, readSync(fd, out, 0, out.length, from))
-    const none = Buffer.alloc(0)
-    if (size <= tailBytes) return { data, before: none, mtime, cut: false }
+    if (size <= tailBytes) return { data, mtime, cut: false }
     // No line break: all of it is the line the cut lands in.
     const lineEnd = data.indexOf(0x0a)
-    if (lineEnd < 0) return { data: none, before: none, mtime, cut: true }
-    const before = andBefore ? Buffer.alloc(from + lineEnd + 1) : none
-    readSync(fd, before, 0, before.length, 0)
-    return { data: data.subarray(lineEnd + 1), before, mtime, cut: true }
+    return { data: lineEnd < 0 ? Buffer.alloc(0) : data.subarray(lineEnd + 1), mtime, cut: true }
   } finally {
     closeSync(fd)
   }
@@ -250,17 +219,15 @@ export function buildLogBundle(opts: LogBundleOptions): { zip: Buffer; included:
   }
 
   try {
-    // The log's own cap (log.ts) bounds what stands before the tail. Read as latin1: only its times and words are looked at.
-    const { data, before, mtime } = readLog(join(opts.dataDir, 'harness.log'), opts.harnessLogTailBytes ?? 5 * 1024 * 1024, true)
-    const text = shortRemovals(data.toString('utf8'), endsInRemoval(before.toString('latin1')))
-    entries.push({ name: 'harness.log', data: Buffer.from(blank(text)), mtime })
+    const { data, mtime, cut } = readLog(join(opts.dataDir, 'harness.log'), opts.harnessLogTailBytes ?? 5 * 1024 * 1024)
+    entries.push({ name: 'harness.log', data: Buffer.from(blank(shortRemovals(data.toString('utf8'), cut))), mtime })
     included.push(`harness.log (last ${Math.round(data.length / 1024)} KB)`)
   } catch { /* no daemon log */ }
 
   // Kept apart because harness.log's trim can take its line (anh Dee's Mac, 2026-11-12): small and whole.
   try {
     const { data, mtime } = readLog(join(opts.dataDir, REMOVALS_FILE))
-    // It holds removals only, so a first line without a time is the rest of one.
+    // An earlier version kept the last 20 lines, whose first can be the rest of a removal.
     entries.push({ name: REMOVALS_FILE, data: Buffer.from(blank(shortRemovals(data.toString('utf8'), true))), mtime })
     included.push(REMOVALS_FILE)
   } catch { /* no removal yet */ }

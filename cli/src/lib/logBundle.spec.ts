@@ -73,16 +73,16 @@ describe('buildLogBundle', () => {
     writeFileSync(join(logs, 'app-20260908.log'), 'too old\n')
     writeFileSync(join(logs, 'cli-20260915.log'), 'Bearer abcdefghijklmnop\n')
     writeFileSync(join(logs, 'unrelated.txt'), 'no\n')
-    writeFileSync(join(data, 'harness.log'), 'x'.repeat(100) + '\nTHE END\n')
+    writeFileSync(join(data, 'harness.log'), 'x'.repeat(100) + '\n2026-09-15 10:29:00.000 THE END\n')
     const { zip, included } = buildLogBundle({
       logsDir: logs, dataDir: data, now, version: '0.2.21', home: '/Users/nobody', redact: redactSecretsInText,
-      harnessLogTailBytes: 8, notes: ['app: 1.1.22'],
+      harnessLogTailBytes: 32, notes: ['app: 1.1.22'],
     })
     const files = readZip(zip)
     expect([...files.keys()]).toEqual(['README.txt', 'logs/app-20260910.log', 'logs/cli-20260915.log', 'logs/dial-20260915.log', 'harness.log'])
     expect(files.get('logs/dial-20260915.log')?.toString()).toBe('I (1) touch: press\nsession_token: <redacted>\n')
     expect(files.get('logs/cli-20260915.log')?.toString()).toBe('Bearer <redacted>\n')
-    expect(files.get('harness.log')?.toString()).toBe('THE END\n')
+    expect(files.get('harness.log')?.toString()).toBe('2026-09-15 10:29:00.000 THE END\n')
     expect(files.get('README.txt')?.toString()).toContain('app: 1.1.22')
     expect(included).toContain('dial-20260915.log')
     expect(bundleFileName(now)).toBe('harness-logs-20260915-1030.zip')
@@ -147,14 +147,14 @@ describe('buildLogBundle', () => {
     const root = mkdtempSync(join(tmpdir(), 'bundle-'))
     const logs = join(root, 'logs'), data = join(root, 'data')
     mkdirSync(join(logs, 'usb-AA'), { recursive: true }); mkdirSync(data)
-    writeFileSync(join(data, 'harness.log'), 'Bearer abcdefghijklmnop\nthe daemon\n')
+    writeFileSync(join(data, 'harness.log'), 'Bearer abcdefghijklmnop\n2026-09-15 10:29:00.000 the daemon\n')
     writeFileSync(join(logs, 'usb-AA', 'dial-20260915.log'), 'in /Users/somebody/project\nthe dial\n')
     const { zip } = buildLogBundle({
       logsDir: logs, dataDir: data, now: new Date(2026, 8, 15, 10, 30), version: '0', home: '/Users/somebody', redact: redactSecretsInText,
-      harnessLogTailBytes: 'the daemon\n'.length + 8, deviceLogCapBytes: 'the dial\n'.length + 'mebody/project\n'.length,
+      harnessLogTailBytes: '2026-09-15 10:29:00.000 the daemon\n'.length + 8, deviceLogCapBytes: 'the dial\n'.length + 'mebody/project\n'.length,
     })
     const files = readZip(zip)
-    expect(files.get('harness.log')?.toString()).toBe('the daemon\n')
+    expect(files.get('harness.log')?.toString()).toBe('2026-09-15 10:29:00.000 the daemon\n')
     expect(files.get('logs/usb-AA/dial-20260915.log')?.toString()).toBe('the dial\n')
   })
 
@@ -416,7 +416,7 @@ describe('the sign-out lines of earlier versions', () => {
     const several = `${HEAD} · pid=4 (node cli.js logout) · parent=3 (tool --fig\nplum\n\n  pear [auth] sign-in \r\n${OLD.slice(24)}\npear) · above=2 (-zsh)`
     const first = `${HEAD} · pid=4 (node cli.js) · parent=3 (tool`
     for (const name of ['harness.log', REMOVALS_FILE]) {
-      expect(exported(`${several}\n${OLD}\n${several}\n${NEXT}    at a line with no time\n`, { name })).toBe(`${first}\n${SHORT}\n${first}\n${NEXT}    at a line with no time\n`)
+      expect(exported(`${several}\n${OLD}\n${several}\n${NEXT}    at a line with no time\n`, { name })).toBe(`${first}\n\n${SHORT}\n${first}\n\n${NEXT}    at a line with no time\n`)
       expect(exported(several, { name })).toBe(`${first}\n`)
     }
     // The kept file holds the last 20 lines, whose first can be the rest of one.

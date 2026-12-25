@@ -210,13 +210,13 @@ function keptLine(line: string): string {
 }
 
 /** How each removal's line starts. In the kept file a line that doesn't is the rest of a command line that had a line break. */
-export const REMOVAL = /^\d{4}-\d\d-\d\d [\d:.]{12} \[auth\] sign-in (?:not )?removed /
+const REMOVAL = /^\d{4}-\d\d-\d\d [\d:.]{12} \[auth\] sign-in (?:not )?removed /
 /** A command in a removal's line: from after its pid to the next process, or the end. */
 const COMMAND = /(?<=(?:pid|parent|above)=\d+ \()[^]*?(?=\)? · (?:(?:parent|above)=\d+ \(|parent=unknown$)|\)?$)/g
 
-/** A removal's line as it is written now: one from before #6214 held whole command lines. */
+/** A removal's line as it is written now: one from before #6214 held whole command lines. Any other line as it is. */
 export function shortRemoval(line: string): string {
-  return line.replace(COMMAND, (command) => programAndWord(command))
+  return REMOVAL.test(line) ? line.replace(COMMAND, (command) => programAndWord(command)) : line
 }
 
 /** [line] cut on a whole character to at most [max] bytes, its ellipsis counted. */
