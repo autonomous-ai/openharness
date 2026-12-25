@@ -12,8 +12,9 @@ A **small** item runs the phases with these changes:
   the code it touches and posts 3 to 5 lines for the leader: what, why, where, the test that must fail first (or "no
   behavior change"), and the effort (`medium` or `high`). The leader approves it or sends it back; its approval is the
   go. The design goes in the PR body (an item in a batch: on its issue).
-- Phase 3: one implementer (`P3 T1 <few words>`, the design's effort) whose brief carries the design instead of a
-  plan; test-first as always; no behavior change is one commit.
+- Phase 3: the builder writes it itself when it is a small change by [builder.md](builder.md#models-and-effort); else
+  one implementer (`P3 T1 <few words>`, the design's effort) whose brief carries the design instead of a plan.
+  Test-first either way; no behavior change is one commit.
 - Phase 4: one reviewer (small diff) with the design in its brief, when the change touches logic; docs, copy or config
   get no review. Testers only for the local gates of its area.
 

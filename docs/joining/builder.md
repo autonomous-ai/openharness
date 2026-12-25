@@ -67,8 +67,14 @@
 | Every subagent: plan, code, review, tester | Opus (`model: "opus"`) | the session's model (none set) |
 | Any other model (Sonnet, Haiku, Astra, Terra, Luna, mini models) | Never | Never |
 
-The PM and the leader run on the model the user opened them with. The main session writes no code, so its context
-stays small: every code change, a CI fix or a rebase too, goes to an implementer.
+The PM and the leader run on the model the user opened them with. The main session's context stays small, so an
+implementer writes the code, a CI fix or a rebase too. **A small change the builder writes itself**, when all hold:
+- under about 100 changed lines of code, tests not counted;
+- its cause is known;
+- it touches neither the daemon core, nor security, nor stored data.
+
+Its red test still comes first, and a reviewer who wrote none of it reads it. A finding's fix goes back to that same
+reviewer.
 
 Every dispatch passes an effort matched to its work, never below `medium`:
 
