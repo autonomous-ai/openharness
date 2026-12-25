@@ -72,16 +72,17 @@ describe('asking for the p2p policy again', () => {
   it('is answered for the selected machine with the credential of that moment, with no database read', async () => {
     const ws = await socket(true)
     const reads = m.machineFindUnique.mock.calls.length
+    const selected = ws.sent('connected').length
     m.turn.mockReturnValue(turn('second', 7_200_000))
     ws.frame({ type: 'p2p_policy' })
     await flush()
     expect(ws.sent('p2p_policy')).toEqual([{ type: 'p2p_policy',
       payload: { machineId: 'owner-mac', p2p: expect.objectContaining({ protocolVersion: 1, turn: turn('second', 7_200_000) }) } }])
     // The same policy as the select's own answer, but for the credential.
-    expect(ws.sent('p2p_policy')[0].payload.p2p).toEqual({ ...ws.sent('connected')[0].payload.p2p, turn: turn('second', 7_200_000) })
+    expect(ws.sent('p2p_policy')[0].payload.p2p).toEqual({ ...ws.sent('connected').at(-1).payload.p2p, turn: turn('second', 7_200_000) })
     expect(m.machineFindUnique).toHaveBeenCalledTimes(reads)
     expect(ws.sent('p2p_transport_error')).toEqual([])
-    expect(ws.sent('connected')).toHaveLength(1)
+    expect(ws.sent('connected')).toHaveLength(selected)
   })
 
   it('is refused with no machine selected', async () => {
@@ -94,8 +95,8 @@ describe('asking for the p2p policy again', () => {
 
   it('counts against the signaling limit', async () => {
     const ws = await socket(true)
-    for (let i = 0; i <= P2P_SIGNAL_MAX_FRAMES_PER_MINUTE; i++) ws.frame({ type: 'p2p_policy' })
-    await flush()
+    // Frames are taken one after another: each waits for the one before it.
+    for (let i = 0; i <= P2P_SIGNAL_MAX_FRAMES_PER_MINUTE; i++) { ws.frame({ type: 'p2p_policy' }); await flush() }
     expect(ws.sent('p2p_policy')).toHaveLength(P2P_SIGNAL_MAX_FRAMES_PER_MINUTE)
     expect(ws.sent('p2p_transport_error')).toEqual([{ type: 'p2p_transport_error', payload: { code: 'P2P_SIGNAL_REJECTED' } }])
   })
