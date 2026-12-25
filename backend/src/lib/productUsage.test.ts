@@ -216,6 +216,21 @@ it('keeps a report naming a Codex status run Harness ended (#5995)', async () =>
   expect(db.$runCommandRaw.mock.calls[0][0].updates.map((u: { q: { metric: string } }) => u.q.metric)).toEqual(names)
 })
 
+it('keeps a report naming the endings of a message with pictures, before any CLI sends one', async () => {
+  // docs/plans/2026-12-24-phone-chat-pictures-computer-plan.md, Task 4: one a message, by engine and by its end, and
+  // `left_in_box` beside it where something may still stand in the prompt. The backend deploys first: an older one drops
+  // these from a report.
+  const ends = ['taken', 'question_open', 'not_taken', 'shown_twice', 'unknown_mark', 'not_ours', 'too_long', 'left_in_box',
+    'clipboard_failed', 'stopped', 'words_failed']
+  const names = ['claude', 'codex'].flatMap(engine => ends.map(end => `message_pictures_${engine}_${end}`))
+  expect(names).toHaveLength(22)
+  expect(PRODUCT_USAGE_METRICS.filter(m => m.startsWith('message_pictures_'))).toEqual(names)
+  const counters = Object.fromEntries(names.map(name => [name, 1]))
+  expect(await ingestProductUsage('private-account', { ...report, counters }, now)).toEqual({ accepted: true })
+  await flushRelayUsage()
+  expect(db.$runCommandRaw.mock.calls[0][0].updates.map((u: { q: { metric: string } }) => u.q.metric)).toEqual(names)
+})
+
 it('names the browser-from-chat counters', () => {
   const metrics = new Set<string>(PRODUCT_USAGE_METRICS)
   expect(metrics.size).toBe(PRODUCT_USAGE_METRICS.length)
