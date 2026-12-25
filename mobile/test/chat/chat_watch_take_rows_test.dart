@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
 import 'package:harness_mobile/chat/chat_mic_button.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
+import 'package:harness_mobile/phone/terminal_file_send.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/phone/welcome/onboarding_copy.dart';
@@ -32,18 +34,19 @@ final _mic = find.byType(ChatMicButton);
 const _imagePicker = MethodChannel('plugins.flutter.io/image_picker');
 
 /// A [WatchComputer] whose terminal shows Claude Code's empty prompt, and that takes a picture as the CLI's
-/// terminalStreamManager.ts does: the upload's begin accepted, its bytes confirmed, then pasted. It records, among its
-/// opens and in order, the keys it is sent (`('input', …)`) and each picture's bytes (`('paste', …)`) in [frames].
+/// terminalStreamManager.ts does, and a file the same way: the upload's begin accepted, its bytes confirmed, then pasted.
+/// It records, among its opens and in order, the keys it is sent (`('input', …)`) and each upload's bytes
+/// (`('paste', …)`) in [frames].
 class _Computer extends WatchComputer {
   _Computer(
     Map<String, Map<String, dynamic>> answers,
     Map<String, dynamic>? Function(String, Map<String, dynamic>) respond,
   ) : super(screen: '❯ ', answers: answers, respond: respond);
 
-  /// Set, a picture's bytes don't go: the line drops them.
+  /// Set, an upload's bytes don't go: the line drops them.
   bool pasteFails = false;
 
-  /// Set, the picture's bytes arrive and the computer says nothing of them yet.
+  /// Set, an upload's bytes arrive and the computer says nothing of them yet.
   bool holdsPaste = false;
 
   int _total = 0;
@@ -98,22 +101,27 @@ class _Computer extends WatchComputer {
     switch (frame.kind) {
       case TerminalBinaryKind.input:
         this.frames.add(('input', {'text': utf8.decode(frame.bytes)}));
-      case TerminalBinaryKind.imagePaste:
+      case TerminalBinaryKind.imagePaste || TerminalBinaryKind.pasteFile:
         if (pasteFails) return false;
         this.frames.add(('paste', {'bytes': frame.bytes.length}));
-        if (!holdsPaste) unawaited(_pasted(frame.streamId));
+        if (!holdsPaste) unawaited(_pasted(frame.streamId, frame.kind));
       default:
     }
     return true;
   }
 
-  Future<void> _pasted(String stream) async {
+  Future<void> _pasted(String stream, TerminalBinaryKind kind) async {
     await _say('terminal_chunked_upload_progress', {
       'streamId': stream,
       'bytesWritten': _total,
       'totalBytes': _total,
     });
-    await _say('terminal_paste_image_result', {'streamId': stream});
+    await _say(
+      kind == TerminalBinaryKind.pasteFile
+          ? 'terminal_paste_file_result'
+          : 'terminal_paste_image_result',
+      {'streamId': stream},
+    );
   }
 
   Future<void> _say(String type, Map<String, dynamic> payload) async {
@@ -126,7 +134,7 @@ class _Computer extends WatchComputer {
 }
 
 /// Agent `a`'s chat, opened by the app itself on a computer that lets a chat only watch, with a microphone the test
-/// talks into and a photo library it answers for.
+/// talks into, and a photo library and a file picker it answers for.
 class _Phone {
   _Phone(this.tester, {bool firstTask = false})
     : chat = ChatPhone(
@@ -162,6 +170,10 @@ class _Phone {
   Completer<String?>? library;
   int picks = 0;
 
+  /// The file picker, open until the test answers it: the file picked, or null for a cancel.
+  Completer<XFile?>? files;
+  int filePicks = 0;
+
   Future<void> open() async {
     await chat.readsComputer();
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -177,6 +189,12 @@ class _Phone {
         null,
       ),
     );
+    final restore = pickTerminalFile;
+    addTearDown(() => pickTerminalFile = restore);
+    pickTerminalFile = () {
+      filePicks++;
+      return (files = Completer<XFile?>()).future;
+    };
     await tester.pumpWidget(
       phoneApp(
         TerminalPage(
@@ -222,6 +240,29 @@ class _Phone {
     await frames(tester);
     expect(picks, 1, reason: 'the library opened');
     expect(computer.steps, ['watch'], reason: 'nothing while it is up');
+  }
+
+  /// Chat UI's `+` ▸ Files: the picker opens, and nothing goes to the computer while it is up.
+  Future<void> openFiles() async {
+    await tester.tap(find.byTooltip('Attach'));
+    await frames(tester);
+    await tester.tap(find.text('Files'));
+    await frames(tester);
+    expect(filePicks, 1, reason: 'the picker opened');
+    expect(computer.steps, ['watch'], reason: 'nothing while it is up');
+  }
+
+  /// The file picker closes on a small log, or on nothing ([cancel]).
+  Future<void> picksFile({bool cancel = false}) async {
+    files!.complete(
+      cancel
+          ? null
+          : XFile.fromData(
+              Uint8List.fromList(utf8.encode('log line')),
+              path: '/picked/server.log',
+            ),
+    );
+    await frames(tester);
   }
 
   /// The library closes on [path] (a file of this package), read and turned to a PNG off the test's clock, until [done].
@@ -384,6 +425,89 @@ void main() {
 
     expect(phone.computer.steps, ['watch', 'take', 'paste', 'watch']);
     // The paste runs out in the pocket, and the phone comes back.
+    await tester.pump(const Duration(minutes: 3));
+    lifecycleTo(AppLifecycleState.resumed);
+    await tester.pump();
+    await frames(tester);
+
+    expect(phone.computer.steps.last, 'watch');
+    phone.watchedAgain();
+    expect(phone.session.watching, isTrue, reason: 'it only watches');
+    await phone.close();
+  });
+
+  testWidgets('a file takes after the picker and lets go', (tester) async {
+    final phone = _Phone(tester);
+    await phone.open();
+
+    await phone.openFiles();
+    await phone.picksFile();
+    await phone.until(() => phone.computer.steps.length >= 4);
+    await frames(tester);
+
+    expect(phone.computer.steps, ['watch', 'take', 'paste', 'watch']);
+    final begin = phone.computer.frames
+        .where((frame) => frame.$1 == 'terminal_chunked_upload_begin')
+        .single
+        .$2;
+    expect(begin['uploadKind'], 'file');
+    expect(begin['filename'], 'server.log');
+    // On the stream the take gave: the computer's second.
+    expect(begin['streamId'], '00000000-0000-4000-8000-000000000002');
+    phone.watchedAgain();
+    expect(find.byType(SnackBar), findsNothing);
+    await phone.close();
+  });
+
+  testWidgets('a file picker cancelled takes nothing', (tester) async {
+    final phone = _Phone(tester);
+    await phone.open();
+
+    await phone.openFiles();
+    await phone.picksFile(cancel: true);
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(phone.computer.steps, ['watch']);
+    phone.computer.expectLeftAlone();
+    expect(find.byType(SnackBar), findsNothing);
+    await phone.close();
+  });
+
+  testWidgets('a file whose upload fails lets go', (tester) async {
+    final phone = _Phone(tester);
+    await phone.open();
+    phone.computer.pasteFails = true;
+
+    await phone.openFiles();
+    await phone.picksFile();
+    await phone.until(
+      () => find.text('The file could not be sent.').evaluate().isNotEmpty,
+    );
+    await phone.until(() => phone.computer.steps.last == 'watch');
+
+    expect(find.text('The file could not be sent.'), findsOne);
+    expect(phone.computer.steps, ['watch', 'take', 'watch']);
+    phone.watchedAgain();
+    await phone.close();
+  });
+
+  testWidgets('the app going away during the upload lets go', (tester) async {
+    final phone = _Phone(tester);
+    await phone.open();
+    phone.computer.holdsPaste = true;
+    phone.app.status = AppStatus.authenticated;
+    final shell = ShellLifecycle(phone.app);
+    addTearDown(shell.dispose);
+
+    await phone.openFiles();
+    await phone.picksFile();
+    await phone.until(() => phone.computer.steps.contains('paste'));
+    expect(phone.computer.steps, ['watch', 'take', 'paste']);
+    lifecycleTo(AppLifecycleState.paused);
+    await tester.pump();
+
+    expect(phone.computer.steps, ['watch', 'take', 'paste', 'watch']);
+    // The upload runs out in the pocket, and the phone comes back.
     await tester.pump(const Duration(minutes: 3));
     lifecycleTo(AppLifecycleState.resumed);
     await tester.pump();
