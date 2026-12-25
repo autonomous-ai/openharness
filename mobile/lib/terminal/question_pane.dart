@@ -1269,8 +1269,8 @@ _elicitationAnswerLines(Terminal terminal, String Function(int i) text) {
 
 /// Whether the answer on line [at] may go on in the line under it: that line stands under its words, and its first word
 /// would not have fit beside them. Claude Code wraps an answer two columns short of the pane's [columns], and draws its
-/// description under it the same way, so where the word would have fit it is the description. It counts cells, as the
-/// terminal draws them: a Korean, Chinese or Japanese letter, or an emoji, takes two.
+/// description under it the same way, so where the word would have fit it is the description. It counts cells as Claude
+/// Code does ([_cells]): a Korean, Chinese or Japanese letter, or an emoji, takes two.
 bool _runsOn(List<String> lines, int at, int? columns) {
   if (columns == null || at + 1 >= lines.length) return false;
   final line = lines[at], next = lines[at + 1];
@@ -1287,11 +1287,23 @@ bool _runsOn(List<String> lines, int at, int? columns) {
   return _cells(line) + 1 + _cells(first) > columns - 2;
 }
 
-/// The terminal's cells [text] takes, by the table it draws with.
-int _cells(String text) => text.runes.fold(
-  0,
-  (cells, rune) => cells + math.max(0, unicodeV11.wcwidth(rune)),
-);
+/// The cells [text] takes as Claude Code counts them when it wraps: by the terminal's table, but an emoji made a picture
+/// by its selector (❤️) takes two, and one picture joined of several (👍🏽, a family) takes two in all.
+int _cells(String text) {
+  var cells = 0, last = 0, joined = false;
+  for (final rune in text.runes) {
+    if (rune == 0xFE0F) {
+      if (last == 1) cells++;
+      last = 2;
+    } else if (!joined && (rune < 0x1F3FB || rune > 0x1F3FF)) {
+      final width = math.max(0, unicodeV11.wcwidth(rune));
+      cells += width;
+      if (width > 0) last = width;
+    }
+    joined = rune == 0x200D;
+  }
+  return cells;
+}
 
 QuestionPaneRow? _parseRow(String line, QuestionEngine engine) {
   final m = _row.firstMatch(line);
