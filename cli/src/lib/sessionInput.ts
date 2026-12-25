@@ -1931,7 +1931,8 @@ export class SessionInputController {
       if (this.stopping && !keyWentIn(result)) throw new StopUnsure()
       if (keyWentIn(result)) {
         state.typedUnread = []
-        state.appBack = ownAhead && queued ? { words: queued, session: structuredClone(session), handTyped: state.handTyped } : undefined
+        // A second Stop with nothing queued since puts nothing back: what the first did stays known, read exactly as ever.
+        if (queued) state.appBack = ownAhead ? { words: queued, session: structuredClone(session), handTyped: state.handTyped } : undefined
       }
       return result
     }
