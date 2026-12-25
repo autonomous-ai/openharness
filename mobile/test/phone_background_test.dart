@@ -550,6 +550,49 @@ void main() {
       await close(tester, rig);
     });
 
+    testWidgets('says failed no more once a new line lists the agent at '
+        'another turn, which is then cancelled', (tester) async {
+      setPhone(tester, largePhone);
+      final rig = await signIn(tester);
+      await row(tester, rig);
+      await openFind(tester, rig);
+      await event(tester, rig, 'turn_started', {'agentId': 'a'});
+      await event(tester, rig, 'turn_ended', {'agentId': 'a', 'error': 'x'});
+      expect(ends('work-m', 'failed · 4m'), findsOneWidget);
+
+      rig.conn('m').answers['agents_list'] = (_) => {
+        'agents': [
+          agentJson(
+            'a',
+            name: 'work-m',
+            updatedAt: DateTime.now()
+                .subtract(const Duration(minutes: 4, seconds: 10))
+                .toUtc()
+                .toIso8601String(),
+            extra: {
+              'activity': {'state': 'working'},
+            },
+          ),
+        ],
+      };
+      await tester.runAsync(() async {
+        rig.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+        rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+        await settle();
+      });
+      await tester.pump();
+      expect(ends('work-m', 'working · 4m'), findsOneWidget);
+
+      // A cancel says no more than that the agent rests.
+      await event(tester, rig, 'agent_activity', {
+        'agentId': 'a',
+        'activity': {'state': 'idle'},
+      });
+      expect(ends('work-m', 'failed · 4m'), findsNothing);
+      expect(ends('work-m', '4m'), findsOneWidget);
+      await close(tester, rig);
+    });
+
     testWidgets('says failed after a turn that ended in an error, until the '
         'next turn; a turn the person stopped is not failed (#6170)', (
       tester,

@@ -998,6 +998,90 @@ void main() {
     });
   });
 
+  group('the word failed', () {
+    test('goes once the first list of a new line says that the agent is at '
+        'another turn', () {
+      onPhone((phone) {
+        phone.fails();
+        final lists = phone.holds('agents_list');
+        phone.dialledAnew();
+        expect(phone.failed, isTrue, reason: 'nobody told of another turn yet');
+
+        lists.single.complete(_agents('working'));
+        phone.async.flushMicrotasks();
+        expect(phone.failed, isFalse);
+        expect(phone.works, isTrue);
+      });
+    });
+
+    // An agent whose turn failed rests, and its computer lists it as any that rests
+    // (cli/src/lib/turnActivity.ts): only work says that another turn came.
+    for (final state in ['idle', 'unknown', null]) {
+      test('stands where that list says $state', () {
+        onPhone((phone) {
+          phone
+            ..fails()
+            ..lists(state)
+            ..dialledAnew();
+          expect(phone.app.workKnown('m'), isTrue);
+          expect(phone.failed, isTrue);
+        });
+      });
+    }
+
+    test('stands where the line told that the turn failed before its list, '
+        'which was read while the turn went on', () {
+      onPhone((phone) {
+        final lists = phone.holds('agents_list');
+        phone
+          ..dialledAnew()
+          ..fails();
+        lists.single.complete(_agents('working'));
+        phone.async.flushMicrotasks();
+        expect(phone.failed, isTrue);
+        expect(phone.works, isFalse);
+      });
+    });
+
+    test('goes by a beat, though the start of its turn was never told', () {
+      onPhone((phone) {
+        phone.fails();
+        final lists = phone.holds('agents_list');
+        phone
+          ..dialledAnew()
+          ..beats();
+        expect(phone.failed, isFalse);
+
+        lists.single.complete(_agents('idle'));
+        phone.async.flushMicrotasks();
+        expect(phone.failed, isFalse);
+        expect(phone.works, isTrue);
+      });
+    });
+
+    test('is never said of an agent at its next turn over a line that is '
+        'lost', () {
+      for (final said in ['turn_started', 'turn_heartbeat']) {
+        onPhone((phone) {
+          phone
+            ..fails()
+            ..says(said);
+          final failed = <bool>[];
+          phone.app.addListener(() => failed.add(phone.failed));
+          phone.status(ConnectionStatus.reconnecting);
+          // Past the 12 s its mark has with no beat.
+          phone.async.elapse(const Duration(seconds: 13));
+          expect(phone.works, isFalse);
+          phone
+            ..lists('working')
+            ..status(ConnectionStatus.connected);
+          expect(phone.works, isTrue);
+          expect(failed, isNot(contains(true)), reason: said);
+        });
+      }
+    });
+  });
+
   group('a computer that went off and came back on the same line', () {
     test('works no more at the turn from before, where its list says it '
         'rests', () {
@@ -1324,6 +1408,7 @@ class _Phone {
   _Line line([String id = 'm']) => rig.conns[id]! as _Line;
 
   bool get works => app.agentIsProcessing('m', 'a');
+  bool get failed => app.stateOf('m')!.failedTurnAgents.contains('a');
   String? get question => app.questionFor('m', 'a')?.requestId;
 
   void status(ConnectionStatus status, [String id = 'm']) {
@@ -1366,6 +1451,12 @@ class _Phone {
   void says(String type, [Map<String, dynamic> payload = const {}]) {
     unawaited(push(rig, 'm', type, {'agentId': 'a', ...payload}));
     async.flushMicrotasks();
+  }
+
+  /// A turn that ends in an error.
+  void fails() {
+    says('turn_started');
+    says('turn_ended', {'error': 'x'});
   }
 
   /// A beat of a turn, which the relay carries as any frame of the computer's.
