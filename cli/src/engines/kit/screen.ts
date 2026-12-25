@@ -131,7 +131,7 @@ export function teamHold(engine: AgentEngine, capture: string, pane: PaneInspect
     const index = Math.max(lines.findLastIndex(line => /^\s*[›❯→]/u.test(line)), engine === 'claude' ? claudeWindowsComposer(lines) : -1)
     if (index < 0) return 'team_waiting_idle'
     const labelled = engine === 'claude' ? pastLabels(lines, index) : null
-    if (labelled) return labelled.some(line => line.trim()) ? 'team_waiting_draft' : null
+    if (labelled) return labelled.slice(1).some(line => line.trim()) ? 'team_waiting_draft' : null
     // Codex shows its styled placeholder only when the whole composer is empty.
     // Its configurable model/cwd/task footer below that placeholder is not draft
     // text. The profile inspector has already proved this visible prompt text is

@@ -96,7 +96,7 @@ describe('what a connected IDE has open, drawn first in Claude Code\'s box', () 
     expect(claude.read(claudeBox('d-name.md] fix the login', 'bug'), 'fix the login bug').box).toBe('other')
     // A label takes two rows at most, so its end is on the first in sight, words behind it: these are the person's own.
     expect(claude.read(full('198,', '199,', ']'), 'fix the login bug').box).toBe('other')
-    expect(claude.read(full('199]'), 'fix the login bug').box).toBe('other')
+    expect(claude.read(full('199]').replace('● Done.', '❯ an earlier ask'), 'fix the login bug').box).toBe('other')
     expect(claude.read(full('my own words here', 'more of them] fix the login', 'bug'), 'fix the login bug').box).toBe('other')
   })
 

@@ -404,13 +404,10 @@ export function claudeBoxBottom(rawLines: string[]): number {
 export function claudeBox(rawLines: string[]): { top: number; typed: boolean } | null {
   const prompt = claudePromptRow(rawLines)
   if (prompt >= 1) {
-    const labelled = pastLabels(rawLines, prompt)
-    if (labelled) return { top: prompt - 1, typed: labelled.some((line) => line.trim()) }
     const row = rawLines[prompt]!, tail = row.slice(row.search(/[❯>]/) + 1)
-    const first = hasPlaceholderSgr(tail) ? '' : stripAnsi(tail).replace(/\u00a0/g, ' ').trim()
     const bottom = rawLines.findIndex((line, index) => index > prompt && ruled(line))
-    const more = bottom > prompt && rawLines.slice(prompt + 1, bottom).some((line) => stripAnsi(line).trim())
-    return { top: prompt - 1, typed: first.length > 0 || more }
+    const [first, ...more] = pastLabels(rawLines, prompt) ?? [tail, ...rawLines.slice(prompt + 1, Math.max(bottom, prompt + 1))].map(stripAnsi)
+    return { top: prompt - 1, typed: (!hasPlaceholderSgr(tail) && !!first!.trim()) || more.some((line) => line.trim()) }
   }
   const capped = claudeCappedRule(rawLines)
   return capped >= 0 ? { top: capped, typed: true } : null

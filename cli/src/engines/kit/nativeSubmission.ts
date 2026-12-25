@@ -35,8 +35,9 @@ function heldIn(engine: AgentEngine, rows: string[], prompt: string): string {
   const drawn = bare(rows.join('')), typed = bare(prompt)
   return engine === 'claude' && pastIdeLabels(typed) === typed ? pastIdeLabels(drawn) : drawn
 }
-/** The end of such a label, its first row out of sight in a capped box: a guess, so never the prompt's own for sure. */
-const LABEL_END = /^[^[\]]*\]/
+/** The end of such a label, its first row out of sight in a capped box: on the first row there, as it takes two at most, with
+ *  words behind it. A guess, so never the prompt's own for sure. */
+const LABEL_END = /^[^[\]]*\](?=.)/
 
 /**
  * The box's rows against the prompt, compared without spaces. Codex's label counts the characters, which is its own;
@@ -53,7 +54,8 @@ function readBox(engine: AgentEngine, capture: string, rows: string[] | null, pr
   if (label) return Number(label[1] ?? 0) === prompt.split('\n').length - 1 ? 'maybe' : 'other'
   const cut = engine === 'claude' ? CLAUDE_CUT.exec(shown) : null
   if (cut) return typed.startsWith(cut[1]) && typed.endsWith(cut[2]) ? 'maybe' : 'other'
-  const rest = engine === 'claude' && claudeCappedRule(capture.split('\n')) >= 0 ? shown.replace(LABEL_END, '') : shown
+  const cutLabel = engine === 'claude' && rows[0]!.includes(']') && claudeCappedRule(capture.split('\n')) >= 0
+  const rest = cutLabel ? shown.replace(LABEL_END, '') : shown
   return typed.includes(shown) || typed.includes(rest) ? 'maybe' : 'other'
 }
 
