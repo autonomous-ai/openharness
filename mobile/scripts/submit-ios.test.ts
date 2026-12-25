@@ -239,6 +239,8 @@ type StandIn = {
   lagLeft: number;
   before: Store;
   dropAnswer: ((e: Entry) => boolean) | null;
+  // dropAnswer drops one answer, or every one it picks when this is set.
+  keepDropping: boolean;
   failOn: ((e: Entry) => Reply | null) | null;
   // Another address for the same server, put in place of its own in every next link.
   nextBase: string | null;
@@ -252,7 +254,7 @@ type StandIn = {
 async function standIn(t: TestContext, store: Store, publicKey: KeyObject, clock: { t: number }): Promise<StandIn> {
   const srv: StandIn = {
     url: '', store, requests: [], violations: [], unknown: [], tokens: new Set(), lagLooks: 0, lagLeft: 0, before: store,
-    dropAnswer: null, failOn: null, nextBase: null, failFiles: new Set(), misreportSize: false, beforeWrite: null, afterRequest: null,
+    dropAnswer: null, keepDropping: false, failOn: null, nextBase: null, failFiles: new Set(), misreportSize: false, beforeWrite: null, afterRequest: null,
     hadFinished: new Set(),
   };
   const server = http.createServer((req, res) => {
@@ -306,7 +308,7 @@ async function serve(srv: StandIn, publicKey: KeyObject, clock: { t: number }, r
   }
   if (srv.dropAnswer?.(entry)) {
     // The request is served and its answer never sent, as when a connection drops mid-answer.
-    srv.dropAnswer = null;
+    if (!srv.keepDropping) srv.dropAnswer = null;
     check(srv, entry);
     req.socket.destroy();
     return;
@@ -1555,13 +1557,41 @@ test('a redirect is not followed: what a write carries, the notes here, goes to 
   assert.deepEqual(res.reqs.filter((q) => !q.host.startsWith('127.0.0.1:')).map((q) => `${q.method} ${q.host}`), []);
 });
 
-test('a read with no answer stops the run, naming it', async (t) => {
+test('a read that fails once, with no answer, 429 or a server error, is tried again, inside a wait too', async (t) => {
+  const busy = (status: number): Reply => ({ status, body: apiError(String(status), 'BUSY', 'Try again later.') });
+  const inWait = (e: Entry) => e.method === 'GET' && /^\/v1\/appScreenshots\/[^/]+$/.test(e.path);
+  for (const status of [0, 429, 503]) {
+    const r = await rig(t);
+    if (status) {
+      const left = new Set(['availability', 'wait']);
+      r.srv.failOn = (e) => {
+        const which = e.path.endsWith('/appAvailabilityV2') ? 'availability' : inWait(e) ? 'wait' : null;
+        return which && left.delete(which) ? busy(status) : null;
+      };
+    } else {
+      r.srv.dropAnswer = inWait;
+    }
+    const res = await go(r, args(r));
+    assert.equal(res.code, 0, `${status}:\n${res.out}`);
+    assertFilled(r.store, 'PREPARE_FOR_SUBMISSION');
+  }
+});
+
+test('a read that keeps failing stops the run after a bounded number of tries, naming it', async (t) => {
   const r = await rig(t);
   r.srv.dropAnswer = (e) => e.method === 'GET' && e.path.endsWith('/appAvailabilityV2');
+  r.srv.keepDropping = true;
   const res = await go(r, args(r));
   assert.equal(res.code, 1, res.out);
-  assert.match(res.out, /stopped at 1 countries: no answer to GET \/v1\/apps\/app-1\/appAvailabilityV2/);
-  assert.equal(res.writes.length, 0);
+  assert.match(res.out, /stopped at 1 countries: no answer to GET \/v1\/apps\/app-1\/appAvailabilityV2 in 3 tries/);
+  assert.equal(count(res, 'GET', /\/appAvailabilityV2$/), 3);
+  r.srv.dropAnswer = null;
+  r.srv.failOn = (e) => (e.path.endsWith('/appAvailabilityV2') ? { status: 503, body: apiError('503', 'BUSY', 'Try again later.') } : null);
+  const busy = await go(r, args(r));
+  assert.equal(busy.code, 1, busy.out);
+  assert.match(busy.out, /stopped at 1 countries: GET \/v1\/apps\/app-1\/appAvailabilityV2: status 503/);
+  assert.equal(count(busy, 'GET', /\/appAvailabilityV2$/), 3);
+  assert.equal(res.writes.length + busy.writes.length, 0);
 });
 
 test('a write answered with a server error is looked for, never sent again', async (t) => {
