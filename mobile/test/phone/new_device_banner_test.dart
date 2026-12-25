@@ -611,6 +611,19 @@ void main() {
   );
 
   testWidgets(
+    'one left in the count: its band says it as the plain band does',
+    (tester) async {
+      app.deviceRemovalsOver = 1;
+      await pump(tester);
+      expect(find.text('Device removed'), findsOneWidget);
+      expect(
+        find.text('1 more device was removed from your account.'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
     'a removal still shown counts the ones pushed out on its own band',
     (tester) async {
       app
