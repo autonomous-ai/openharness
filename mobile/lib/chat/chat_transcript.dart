@@ -192,11 +192,11 @@ class ChatConversation extends ChangeNotifier {
   }
 
   /// Asks the agent's computer which of the heads in its rows name messages Harness typed into it (#6168); none for a
-  /// chat nobody can ask that of, a guest's.
-  final Future<DeliveredAnswer> Function(List<String> ids)? delivered;
+  /// chat nobody can ask that of, a guest's. It gives null while the computer can't be asked.
+  final Future<DeliveredAnswer>? Function(List<String> ids)? delivered;
 
   /// Whether the computer says whose the rows are on this line: not once it couldn't, or didn't in time. Then its rows
-  /// stand as the person's from their first frame, and are not asked of.
+  /// stand as the person's from their first frame, and are asked of by [askWhoseAgain] alone.
   final bool Function()? whoseSaid;
 
   /// The heads' ids asked of [delivered], and what it said of them.
@@ -205,31 +205,28 @@ class ChatConversation extends ChangeNotifier {
   final Set<String> _others = {};
   bool _whoseAsking = false;
 
-  /// Ids whose ask is over, however it went: their rows wait for it no more.
+  /// Ids whose ask is over, or whose rows came while the computer couldn't say: these wait for it no more. A new line
+  /// alone moves none of them, only the computer's word does.
   final Set<String> _whoseDone = {};
 
   bool get _whoseSaid => whoseSaid?.call() ?? true;
 
-  /// Some row waited at the last settling: it is settled again once its computer can't say.
-  bool _awaiting = false;
-
-  /// Ids an ask got no answer for (a timeout, a lost line): asked again by [askWhoseAgain] alone.
+  /// Ids an ask got no answer for (a timeout): asked again by [askWhoseAgain] alone.
   final Set<String> _whoseUnanswered = {};
 
-  /// Asks again what got no answer: once the computer is in reach again, the chat is opened anew or its page read
-  /// again, never at each change.
+  /// Asks again what got no answer, and of the rows that came while the computer couldn't say: once it is in reach
+  /// again, the chat is opened anew or its page read again, never at each change.
   void askWhoseAgain() {
-    if (_whoseUnanswered.isEmpty) return;
     _whoseAsked.removeAll(_whoseUnanswered);
     _whoseUnanswered.clear();
-    _askWhose();
+    _askWhose(again: true);
   }
 
   /// Asks [delivered] of the heads' ids not asked yet, [deliveredIds] at most an ask and one ask at a time; its answer
   /// settles whose those rows are, and asks for the rest.
-  void _askWhose() {
+  void _askWhose({bool again = false}) {
     final ask = delivered;
-    if (ask == null || _whoseAsking || !_whoseSaid) return;
+    if (ask == null || _whoseAsking || !(again || _whoseSaid)) return;
     final ids = <String>{};
     for (final item in items) {
       final id = item.headId;
@@ -237,11 +234,14 @@ class ChatConversation extends ChangeNotifier {
       if (ids.length == deliveredIds) break;
     }
     if (ids.isEmpty) return;
+    final asked = ask(ids.toList());
+    if (asked == null) return;
     _whoseAsked.addAll(ids);
     _whoseAsking = true;
     unawaited(
-      ask(ids.toList())
+      asked
           .then((answer) {
+            if (answer.lost) return _whoseAsked.removeAll(ids);
             _named.addAll(answer.named);
             _others.addAll(answer.others);
             if (!answer.answered) _whoseUnanswered.addAll(ids);
@@ -250,7 +250,8 @@ class ChatConversation extends ChangeNotifier {
           .catchError((Object _) => _whoseUnanswered.addAll(ids))
           .whenComplete(() {
             _whoseAsking = false;
-            _whoseDone.addAll(ids);
+            // Not those whose ask was lost: they wait on.
+            _whoseDone.addAll(ids.intersection(_whoseAsked));
             _changed();
           }),
     );
@@ -260,9 +261,8 @@ class ChatConversation extends ChangeNotifier {
   /// changed, as a page read before it can bring one. One still to be answered waits where a teammate's stands
   /// ([ChatItem.awaitsWhose]), while the computer can say.
   void _settleWhose() {
-    final waits = delivered != null && _whoseSaid;
-    if (!waits && !_awaiting && _named.isEmpty && _others.isEmpty) return;
-    _awaiting = false;
+    if (delivered == null) return;
+    final waits = _whoseSaid;
     final answer = DeliveredAnswer(named: _named, others: _others);
     final seen = <String>{};
     var settled = false;
@@ -271,13 +271,9 @@ class ChatConversation extends ChangeNotifier {
       if (id == null) continue;
       final first = seen.add(id);
       final known = _named.containsKey(id) || _others.contains(id);
+      if (!waits) _whoseDone.add(id);
       final awaits =
-          waits &&
-          first &&
-          !known &&
-          !_whoseDone.contains(id) &&
-          item.presumed != null;
-      _awaiting |= awaits;
+          first && !known && !_whoseDone.contains(id) && item.presumed != null;
       if (item.awaitsWhose != awaits) {
         item.awaitsWhose = awaits;
         settled = true;
@@ -1333,8 +1329,9 @@ class ChatConversations {
   /// said anew. Null: it always is.
   final bool Function(String machineId)? isKnown;
 
-  /// Which heads in one's own agent's rows name messages Harness typed into it from a teammate (#6168).
-  final Future<DeliveredAnswer> Function(
+  /// Which heads in one's own agent's rows name messages Harness typed into it from a teammate (#6168); null while its
+  /// computer can't be asked.
+  final Future<DeliveredAnswer>? Function(
     String machineId,
     String agentId,
     List<String> ids,
@@ -1453,7 +1450,8 @@ class ChatConversations {
     }
   }
 
-  /// [machineId]'s line is up again: what its chats asked of it and got no answer for is asked again (#6168).
+  /// [machineId]'s line is a new one, or it is on again: its chats ask it again whose their rows are (#6168,
+  /// [ChatConversation.askWhoseAgain]).
   void inHearing(String machineId) {
     for (final MapEntry(:key, value: conversation) in _open.entries) {
       if (key.startsWith('$machineId\u0000')) conversation.askWhoseAgain();

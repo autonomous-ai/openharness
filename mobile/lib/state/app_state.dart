@@ -629,8 +629,10 @@ class AppNotifier extends ChangeNotifier {
         heard || agentIsProcessing(machineId, agentId),
     isBackground: _turnWaitsForCommands,
     isKnown: workKnown,
-    delivered: deliveredIn,
-    whoseSaid: (machineId) => !_whoseUnsaid.contains(machineId),
+    delivered: (machineId, agentId, ids) =>
+        _canAskWhose(machineId) ? deliveredIn(machineId, agentId, ids) : null,
+    whoseSaid: (machineId) =>
+        !_whoseUnsaid.contains(machineId) && !_whoseCant.contains(machineId),
     lookFirst: (machineId, agentId, {required anew}) =>
         sentMessages.lookFirst(machineId, agentId, anew: anew),
     reader: (machineId, sessionId) => (before) async {
@@ -9407,8 +9409,19 @@ class AppNotifier extends ChangeNotifier {
   static const _closeChildrenWait = Duration(seconds: 15);
 
   /// Computers that couldn't say whose the rows are on their line, or didn't in time ([deliveredWait]): asked no more
-  /// until a new line.
+  /// until a new line, or until they are on again after they were off.
   final Set<String> _whoseUnsaid = {};
+
+  /// Those that can't at all (older, not the owner's): no row waits for them on a new line either, until they have
+  /// answered one.
+  final Set<String> _whoseCant = {};
+
+  /// Whether [machineId] can be asked whose the rows are now: where its chats may be read too, and unless it couldn't
+  /// say on this line.
+  bool _canAskWhose(String machineId) =>
+      !_whoseUnsaid.contains(machineId) &&
+      lineProved(machineId) &&
+      machineStates[machineId]!.nodeOnline != false;
 
   /// Which of [ids], heads in the rows of [agentId]'s chat, name messages Harness typed into it from a teammate, as its
   /// computer [machineId] knows them (#6168): at most [deliveredIds] distinct ids an ask. A computer that can't say
@@ -9420,26 +9433,39 @@ class AppNotifier extends ChangeNotifier {
   ) async {
     final asked = ids.toSet().take(deliveredIds).toList();
     if (asked.isEmpty) return const DeliveredAnswer();
+    final work = machineStates[machineId]?._work;
     try {
       final reply = await _conn(machineId).request(
         'agent_messages',
         payload: {'action': 'delivered', 'agentId': agentId, 'ids': asked},
         timeout: deliveredWait,
       );
-      return DeliveredAnswer.fromJson(reply);
+      final answer = DeliveredAnswer.fromJson(reply);
+      _whoseCant.remove(machineId);
+      return answer;
     } catch (error) {
       final kind = switch (error) {
         WsRequestFailure(code: 'UNKNOWN_ACTION') => 'old',
         WsRequestFailure(code: 'OWNER_REQUIRED' || 'GUEST_NOT_ALLOWED') =>
           'not owner',
+        // The line went under it, or the computer; or the app was put away, and the clock went on without the line.
+        _
+            when !lineProved(machineId) ||
+                !identical(work, machineStates[machineId]?._work) =>
+          'line lost',
         WsRequestTimeout() => 'timeout',
         _ => 'error',
       };
       appLog.warn('messages', 'delivered ask: $kind');
+      if (kind == 'line lost') {
+        return const DeliveredAnswer(answered: false, lost: true);
+      }
       // Its rows stand as the person's from their first frame for as long as this line is up, and none moves.
       if (kind != 'error') _whoseUnsaid.add(machineId);
       // An older computer's no, or one not the owner's, is its answer; anything else is none, to be asked again.
-      return DeliveredAnswer(answered: kind == 'old' || kind == 'not owner');
+      final answered = kind == 'old' || kind == 'not owner';
+      if (answered) _whoseCant.add(machineId);
+      return DeliveredAnswer(answered: answered);
     }
   }
 
@@ -10747,10 +10773,6 @@ class AppNotifier extends ChangeNotifier {
       }
       machine.pendingProcessingSessions.clear();
     }
-    if (isNewLine && online) {
-      _whoseUnsaid.remove(machineId);
-      chatConversations.inHearing(machineId);
-    }
     // Asleep or awake decides how often a phone with nothing connected reads the list again; a
     // machine going to sleep starts the fast reads again, before its own poll below starts.
     if (!online && wasOnline != false) {
@@ -10775,6 +10797,8 @@ class AppNotifier extends ChangeNotifier {
       if (isNewLine || wasOnline == false && _connectionReady(machineId)) {
         _accounts?.machineConnected(machineId);
         machine._backAt = syncClock();
+        _whoseUnsaid.remove(machineId);
+        chatConversations.inHearing(machineId);
       }
       if (wasOnline == false) {
         for (final pane in panesFor(machineId)) {

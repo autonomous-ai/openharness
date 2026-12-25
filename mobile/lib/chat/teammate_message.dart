@@ -73,11 +73,16 @@ class DeliveredAnswer {
     this.named = const {},
     this.others = const {},
     this.answered = true,
+    this.lost = false,
   });
 
-  /// The computer answered, an older one's no included; false where it said nothing (a timeout, a lost line), its ids
-  /// to be asked again.
+  /// The computer answered, an older one's no included; false where it said nothing (a timeout), its ids to be asked
+  /// again.
   final bool answered;
+
+  /// The ask went with its line, the app put away or the computer off: no word on the computer, and the rows wait on
+  /// for the next ask.
+  final bool lost;
 
   final Map<String, Delivered> named;
   final Set<String> others;

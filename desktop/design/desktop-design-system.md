@@ -753,9 +753,12 @@ under that id into this agent. Until it has said, a row with a head stands where
 a teammate's does, its words without the head and its name's line empty at its
 height, unheard by a screen reader; the answer fills the name in and nothing
 moves. The same head typed by anybody goes to the right, head and all, once the
-computer says no. A computer that can't say (an older one), or doesn't within 5
-seconds, and a guest's view leave the row the person's, head and all, from its
-first frame for as long as that line stays up.
+computer says no. A guest's view, and a computer that can't say (an older one)
+or doesn't within 5 seconds, leave the row the person's, head and all, from its
+first frame. One that didn't in time is asked again on a new line, or once it is
+off and on again; until it says otherwise the row stays where it is. A line
+lost, the app put away or the computer off before the answer is no word: the row
+waits on the left, and is asked of once more when the computer is in reach.
 
 **Phone chat's code** (`mobile/lib/chat/chat_code.dart`, #6163): a code block in
 an answer has one ground, `AppSurface.wellFill`, at radius 8. Its head says the

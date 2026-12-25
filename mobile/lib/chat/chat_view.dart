@@ -1008,9 +1008,9 @@ class _TeammateBubble extends StatelessWidget {
 }
 
 extension on _TeammateBubble {
-  /// The name gives way, the account never (Builder09): a long name is cut at its end, and the account follows it on
-  /// the same line where it fits, else on a line of its own. Only an account too long for two lines is cut, at its own
-  /// end, its start in sight.
+  /// The name gives way, the account never: a long name is cut at its end, and the account follows it on the same line
+  /// where it fits, else on a line of its own. Only an account too long for two lines is cut, at its own end, its start
+  /// in sight.
   Widget _line() {
     final style = AppType.caption(color: AppPalette.textSecondary);
     final name = Text(
