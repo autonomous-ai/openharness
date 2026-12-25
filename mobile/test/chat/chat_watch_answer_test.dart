@@ -430,6 +430,26 @@ void main() {
     await phone.close();
   });
 
+  // The screen reads as one choice, and the computer says it takes several: one tap is not its whole answer, and the
+  // computer never gets it as one.
+  testWidgets('a question the computer announced as taking several answers is '
+      'pressed in a take of its own, never sent as one', (tester) async {
+    final phone = _Phone(tester, _drink);
+    await phone.open();
+    await phone.asks(
+      _asks('q_drink', [
+        ('Tea or coffee?', ['Tea', 'Coffee']),
+      ], multi: true),
+    );
+
+    await phone.tap('2. Coffee');
+    await phone.until(() => phone.computer.steps.length >= 4);
+    await frames(tester);
+
+    phone.tookForThePress('2');
+    await phone.close();
+  });
+
   testWidgets('an answer in words of one\'s own takes for the press, lets go, '
       'and its words go once the question has closed', (tester) async {
     final phone = _Phone(tester, _cache);
