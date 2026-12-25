@@ -1698,6 +1698,19 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.done()
     })
 
+    // The key would put what waits in place of them.
+    it('agy, the person\'s words behind it as the Stop comes: no key goes in, and they are told', async () => {
+      const r = atWork('agy')
+      await r.send(HELD.teammate)
+      r.whileTyping(() => { r.t.box += ' and mine'; r.input.cancel('a1') })
+      await r.send(LAST)
+      r.whileTyping()
+      await pass(3_000)
+      expect(r.t).toMatchObject({ box: `${LAST} and mine`, queue: [HELD.teammate], sent: [], keys: [] })
+      expect(r.said).toEqual([inlineSubmission.stop('agy')!.unsentText])
+      r.done()
+    })
+
     // The dial's own route waits behind no message of the app's: what it types meanwhile, or sends first, is not taken for the Stop's doing.
     it.each<[Engine, 'teammate' | null, string[]]>([
       ['agy', null, [LAST, 'from the dial']], ['agy', 'teammate', [HELD.teammate, 'from the dial', LAST]],

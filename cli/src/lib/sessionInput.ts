@@ -2029,9 +2029,21 @@ export class SessionInputController {
       if (state.turnOpen && !shownOver) throw new StopUnsure()
       return { key: null, before: screen, keys }
     }
-    if (stopLosesWords(stop, screen)) throw new StopUnsure(stop.unsentText)
+    if (stopLosesWords(stop, screen) && !await this.heldBackThere(session, stop, state, deadline)) throw new StopUnsure(stop.unsentText)
     if (!screen.waiting || !stop.waitingKey) return { key: stop.key, before: screen, keys }
     return { key: stop.waitingKey, before: screen, keys: STOP_KEYS }
+  }
+
+  /** Whether the words in the box are a teammate's message Harness typed there, its Enter held back, and no others: its sender has
+   *  it again once they are gone ([letGoAtStop]), so a key that puts others in their place loses none. */
+  private async heldBackThere(session: RegisteredSession, stop: StopPolicy, state: InputState, deadline: number): Promise<boolean> {
+    const { left } = this.deps, { underWay } = state
+    if (stop.waitingKey || !left || !fromTeammate(underWay?.deliveryId ?? state.deliveryId)) return false
+    // Its write not answered yet, this Stop holds its Enter back; answered, it is kept as one never entered.
+    const kept = left.has(session.agentId) && !left.entered(session.agentId)
+    const text = underWay ? (underWay.step === 'pasting' || underWay.step === 'pasted' ? underWay.content : undefined) : kept ? state.teamUnread.at(-1) : undefined
+    if (text === undefined) return false
+    return (await this.by(deadline, left.holds(session.agentId, [text])))?.length === 1
   }
 
   /** The screen as a declared Stop reads it by [deadline]; null when it can't be, captured or read, by then. */
@@ -2100,7 +2112,8 @@ export class SessionInputController {
       if (again && shownOver(again)) return { after: again }
       // A message that waits for the turn's next step would be sent by it, where another key puts it back.
       // Nor is another pressed at a turn the screen can't tell.
-      if (!again || again.turn?.drawn === null || (again.waiting && stop.waitingKey) || stopLosesWords(stop, again)) return fail()
+      if (!again || again.turn?.drawn === null || (again.waiting && stop.waitingKey)
+        || (stopLosesWords(stop, again) && !await this.heldBackThere(session, stop, state, this.now() + STOP_REDRAW_MS))) return fail()
       // Refused as the turn ended meanwhile, or by the pane.
       if (!await pressed()) return told() ?? fail()
     }
