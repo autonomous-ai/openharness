@@ -2,16 +2,19 @@
  * Asks a silent peer link whether it is still there (#6191).
  *
  * A link whose TURN allocation had gone was noticed only by ICE, about 30 s later, and every ask meanwhile went
- * into it. Silence alone says nothing: an idle terminal sends nothing and is asked nothing. So after
- * LINK_PROBE_AFTER_MS with no byte in, one small probe goes out for the peer to send straight back, and a link
- * that brings neither that nor anything else within LINK_PROBE_WAIT_MS is quiet: at most 9 s after its last byte.
+ * into it. Silence alone says nothing: an idle terminal sends nothing and is asked nothing. So one small probe goes
+ * out for the peer to send straight back: LINK_PROBE_ASK_MS after a key or an ask that has had nothing back, where a
+ * person is waiting, and otherwise after LINK_PROBE_AFTER_MS with no byte in. A link that brings neither the probe nor
+ * anything else within LINK_PROBE_WAIT_MS is quiet: 8 s after the key, 16 s after its last byte when nobody types.
  * Any byte in counts as life, so a link that carries bytes is sent none.
  *
- * One timer, armed again when it fires or a probe is answered: nothing here runs per byte but one clock read.
+ * One timer, armed again when it fires, a probe is answered or a key wants it sooner: nothing here runs per byte but
+ * one clock read.
  */
 import { sleptFor } from './sleepAware.js'
 
-export const LINK_PROBE_AFTER_MS = 3_000
+export const LINK_PROBE_ASK_MS = 2_000
+export const LINK_PROBE_AFTER_MS = 10_000
 export const LINK_PROBE_WAIT_MS = 6_000
 
 export interface LinkProbeDeps {
@@ -22,11 +25,11 @@ export interface LinkProbeDeps {
   /** The probe that went out at `probedAt` brought nothing back, and nothing else came in either. What is done
    *  about it is the owner's: this goes on asking for as long as it runs. */
   onQuiet: (probedAt: number) => void
-  /** The two waits, for a test that cannot wait seconds. */
+  /** The three waits, for a test that cannot wait seconds. */
   times?: LinkProbeTimes
 }
 
-export interface LinkProbeTimes { afterMs: number; waitMs: number }
+export interface LinkProbeTimes { askMs: number; afterMs: number; waitMs: number }
 
 export class LinkProbe {
   private watching = false
@@ -36,11 +39,15 @@ export class LinkProbe {
   private heardAt = 0
   /** When the probe not yet answered went out. */
   private probedAt: number | null = null
+  /** When the first key or ask with nothing back since went out. */
+  private askedAt: number | null = null
 
+  private readonly askMs: number
   private readonly afterMs: number
   private readonly waitMs: number
 
   constructor(private readonly deps: LinkProbeDeps) {
+    this.askMs = deps.times?.askMs ?? LINK_PROBE_ASK_MS
     this.afterMs = deps.times?.afterMs ?? LINK_PROBE_AFTER_MS
     this.waitMs = deps.times?.waitMs ?? LINK_PROBE_WAIT_MS
   }
@@ -53,6 +60,7 @@ export class LinkProbe {
     // The silence before anyone watched is not this link's.
     this.heardAt = Date.now()
     this.probedAt = null
+    this.askedAt = null
     this.arm(this.afterMs)
   }
 
@@ -61,13 +69,24 @@ export class LinkProbe {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     this.probedAt = null
+    this.askedAt = null
+  }
+
+  /** A key or an ask went out on the link: something should come back. */
+  asked(): void {
+    if (!this.watching || this.probedAt !== null || this.askedAt !== null) return
+    this.askedAt = Date.now()
+    if (this.armedAt + this.armedFor <= this.askedAt + this.askMs) return
+    if (this.timer) clearTimeout(this.timer)
+    this.arm(this.askMs)
   }
 
   /** A byte came in on the link. */
   heard(): void {
     this.heardAt = Date.now()
+    this.askedAt = null
     if (this.probedAt === null) return
-    // The probe is answered: the next one is due 3 s after this byte, not when the wait for it would have ended.
+    // The probe is answered: the next one is due a whole silence after this byte, not when the wait for it would have ended.
     this.probedAt = null
     if (this.timer) clearTimeout(this.timer)
     this.arm(this.afterMs)
@@ -94,13 +113,14 @@ export class LinkProbe {
       if (this.watching && this.timer === null) this.probe()
       return
     }
-    const silence = at - this.heardAt
-    if (silence >= this.afterMs) this.probe()
-    else this.arm(this.afterMs - silence)
+    const due = Math.min(this.heardAt + this.afterMs, this.askedAt === null ? Infinity : this.askedAt + this.askMs)
+    if (at >= due) this.probe()
+    else this.arm(due - at)
   }
 
   private probe(): void {
     this.probedAt = Date.now()
+    this.askedAt = null
     this.deps.onProbe?.()
     this.deps.send()
     this.arm(this.waitMs)

@@ -339,6 +339,9 @@ export class TerminalP2pInitiator {
     else this.probe.stop()
   }
 
+  /** A key or an ask went out on this link: with nothing back it is probed sooner (linkProbe.ts). */
+  asked(): void { this.probe.asked() }
+
   get probing(): boolean { return this.probe.running }
 
   /** The life of the TURN credential this link was negotiated with, when the backend said it. */

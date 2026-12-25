@@ -1120,6 +1120,8 @@ export class RemoteRelayPool {
           ? payload.streamId
           : null
         if (useP2p && entry.p2p?.send(JSON.stringify(wrapped))) {
+          // The window's own heartbeat has no answer to wait for.
+          if (frame.type !== 'terminal_alive' && frame.type !== 'terminal_ack') entry.p2p.asked()
           if (closingStreamId) {
             entry.p2pStreams.delete(closingStreamId)
             entry.streams.delete(closingStreamId)
@@ -1154,7 +1156,7 @@ export class RemoteRelayPool {
         if (waited) {
           console.log(`[p2p] backpressure · machine=${sid(machineId)} drained=${p2pSent ? 'yes' : 'no'} after=${Date.now() - startedAt}ms`)
         }
-        if (p2pSent) return
+        if (p2pSent) { entry.p2p?.asked(); return }
         const p2pFailed = wantsP2p
         try { entry.ws.send(sealed, { binary: true }) } catch { /* closed — onClosed will fire */ }
         if (p2pFailed) this.demoteP2p(machineId, entry, 'send_failed')
@@ -1240,7 +1242,8 @@ export class RemoteRelayPool {
           this.scheduleP2pRetry(machineId, entry)
         }
       },
-      onUnavailable: (reason) => this.demoteP2p(machineId, entry, reason),
+      // Only the live link's failure is a fall: one moved off and kept (upgradeOrphan) fails at its credential's end.
+      onUnavailable: (reason) => { if (entry.p2p === p2p) this.demoteP2p(machineId, entry, reason) },
       ...this.probeDeps(machineId, entry, () => p2p),
     })
     entry.p2p = p2p
@@ -1314,6 +1317,7 @@ export class RemoteRelayPool {
       entry.policyAsk?.done()
       return true
     }
+    // It names no frame, so one meant for another settles the ask too: accepted, the policy in hand is kept either way.
     if (frame.type !== 'p2p_transport_error' || !entry.policyAsk) return false
     if (framePayload(frame).code === 'P2P_TYPE_REJECTED') {
       entry.policyRefused = true
@@ -1456,7 +1460,7 @@ export class RemoteRelayPool {
     // A stream still bound to a channel that is gone was closed with it: what the page sends for it goes nowhere.
     if (channel !== entry.p2p) return
     entry.browserInputAt = Date.now()
-    if (await channel.sendWithBackpressureRetry(Buffer.from(sealed))) return
+    if (await channel.sendWithBackpressureRetry(Buffer.from(sealed))) { channel.asked(); return }
     if (entry.p2p === channel) this.demoteP2p(machineId, entry, 'send_failed')
   }
 
