@@ -161,6 +161,21 @@ describe('a computer gone for a few seconds (#6196)', () => {
     expect(w.dials() - before).toBe(2 + STEPS.length)
   })
 
+  it('a pool closed during a hold dials no more: the held select is refused', async () => {
+    const w = await world()
+    const first = await w.window()
+    await w.goAway()
+    first.detach()
+    const held = w.window()
+    held.catch(() => {})
+    await new Promise(done => setTimeout(done, 50))
+    w.back()
+    const before = w.dials()
+    w.pool.close()
+    await expect(held).rejects.toMatchObject({ message: 'MACHINE_OFFLINE' })
+    expect(w.dials()).toBe(before)
+  })
+
   it('ends at once when the account\'s machine list says it is back', async () => {
     const w = await world()
     const first = await w.window()
@@ -233,7 +248,7 @@ describe('a computer gone for a few seconds (#6196)', () => {
     expect(asks).toBe(STEPS.length + 8)
   })
 
-  it('the product\'s hold ends before the window\'s 15 s wait', () => {
+  it('the product\'s last ask starts before the window\'s 15 s wait', () => {
     expect(BLINK_HOLD_MAX_MS).toBeLessThan(15_000)
   })
 })
