@@ -173,7 +173,8 @@ PhoneActivity phoneActivityOf(MachineState machine, Agent agent) {
 
 /// What an agent is doing, as its row says it. Waiting on the person outranks a named state, which
 /// outranks working, which outranks everything else: those two are the ones somebody has to act on.
-/// Background is said last, where nothing but the engine's name is left to say.
+/// A last turn that failed is said over Background, as Find's rows have it; Background is said last,
+/// where nothing but the engine's name is left to say.
 ///
 /// [limitLine]: what a row says of an agent that waits at its usage limit ([AppNotifier.limitLine]).
 PhoneSummary phoneAgentSummary(
@@ -196,6 +197,9 @@ PhoneSummary phoneAgentSummary(
       label: agent.terminalUnavailableReason ?? 'No terminal',
       tone: PhoneTone.quiet,
     );
+  }
+  if (machine.failedTurnAgents.contains(agent.id)) {
+    return (label: 'Failed', tone: PhoneTone.bad);
   }
   if (activity == PhoneActivity.background) {
     return (label: 'Background', tone: PhoneTone.quiet);
