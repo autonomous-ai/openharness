@@ -202,6 +202,19 @@ void main() {
       });
     });
 
+    test("to the sample's computers, which nobody signed in to, stands", () {
+      fakeAsync((async) {
+        final app = viewerApp().app;
+        app.machineStates['m'] = MachineState(remoteMachine('m'))
+          ..connectionStatus = ConnectionStatus.connected;
+        app.handleAppPaused();
+        app.handleAppResumed();
+        expect(app.lineProved('m'), isTrue);
+        expect(app.workKnown('m'), isTrue);
+        app.dispose();
+      });
+    });
+
     test("is each computer's own: one that answers proves no other", () {
       onPhone(ids: ['m', 'n'], (phone) {
         phone.unanswered('terminal_capabilities', 'n');
@@ -280,9 +293,9 @@ void main() {
       ]) {
         onPhone((phone) {
           final lists = phone.holds('agents_list');
-          unawaited(phone.app.reloadMachineData('m'));
-          phone.async.flushMicrotasks();
-          phone.dialledAnew();
+          phone
+            ..dialledAnew()
+            ..dialledAnew();
           expect(lists, hasLength(1), reason: 'one list at a time');
 
           end(lists.first);
