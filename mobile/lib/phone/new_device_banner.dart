@@ -75,7 +75,8 @@ class NewDeviceBanner extends StatelessWidget {
       if (removal != null)
         _RemovalBand(
           notice: removal,
-          more: removed.length - 1,
+          // And those pushed out of what the phone keeps, unseen.
+          more: removed.length - 1 + notifier.deviceRemovalsOver,
           onGotIt: () => notifier.dismissDeviceRemoval(removal.pub),
           onReview: removal.red ? () => _reviewSigner(removal) : null,
         ),

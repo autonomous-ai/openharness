@@ -2901,6 +2901,7 @@ class AppNotifier extends ChangeNotifier {
     newDevices.clear();
     departedDevices.clear();
     deviceRemovals.clear();
+    deviceRemovalsOver = 0;
     _failedDismissals.clear();
     _deviceListFrozen = false;
     _deviceListTooMany = false;
@@ -4234,9 +4235,12 @@ class AppNotifier extends ChangeNotifier {
 
   bool newDeviceSuspended(String pub) => _suspendedNew.contains(pub);
 
-  /// Devices taken out of the account by another device, until dismissed. Not persisted: the device
-  /// history is the durable record.
+  /// Devices taken out of the account by another device, until their band is closed: the log's
+  /// persisted unseen removals ([DeviceLogListing.removed]), so a restart does not lose them.
   final List<DeviceRemovalNotice> deviceRemovals = [];
+
+  /// How many more removals than [deviceRemovals] holds were never seen: the band counts them too.
+  int deviceRemovalsOver = 0;
 
   /// Devices that joined and left the account before anyone here looked, until "Got it" (read from
   /// the log's persisted `departed`, so a restart does not lose them), oldest first.
@@ -4255,7 +4259,11 @@ class AppNotifier extends ChangeNotifier {
     _pendingSyncGen++;
     departedDevices.removeWhere((d) => d.pub == pub);
     // A "signed out" notice for the same key is the same ghost: the banner leaves it out while the
-    // departed mark is up, so this "Got it" is its dismissal too (it must not surface afterwards).
+    // departed mark is up, so this "Got it" is its dismissal too (it must not surface afterwards, nor
+    // after a restart).
+    if (deviceRemovals.any((r) => r.pub == pub && r.selfRemoved)) {
+      unawaited(_seeRemovalInLog(pub));
+    }
     deviceRemovals.removeWhere((r) => r.pub == pub && r.selfRemoved);
     unawaited(_dismissInLog(pubs: [pub]));
     devicesRevision++;
@@ -4488,17 +4496,34 @@ class AppNotifier extends ChangeNotifier {
   /// device nobody looked at is the alarming one; its band opens that signer, the rest open the list.
   void announceDeviceRemoval(DeviceRemovalNotice n) {
     if (deviceRemovals.any((r) => r.pub == n.pub)) return;
+    // A read of the log under way may predate it: the next one has it.
+    _pendingSyncGen++;
+    _failedDismissals.remove(n.pub);
     deviceRemovals.add(n);
     devicesRevision++;
     if (!_disposed) notifyListeners();
   }
 
+  /// Its band closed: seen, and saved so, so the band does not come back after a restart. Only the
+  /// removal. The same event may also be kept by the log as "left before you looked" (the departed
+  /// band, which has its own "Got it"): a removal closed here never clears it.
   void dismissDeviceRemoval(String pub) {
-    // Only the notice. The same event may also be kept by the log as "left before you looked" (the
-    // departed band, which has its own "Got it" and is a durable mark): a notice dismissed here —
-    // however benign it reads, e.g. a self sign-out — never clears it.
+    _pendingSyncGen++;
     deviceRemovals.removeWhere((r) => r.pub == pub);
+    if (deviceRemovals.isEmpty) deviceRemovalsOver = 0;
+    unawaited(_seeRemovalInLog(pub));
     notifyListeners();
+  }
+
+  Future<void> _seeRemovalInLog(String pub) async {
+    final log = _deviceLog;
+    if (log == null) return;
+    try {
+      await log.seeRemoval(pub);
+    } catch (error) {
+      debugPrint('devices: could not save the closed removal: $error');
+      _failedDismissals.add(pub);
+    }
   }
 
   /// Bumped by every read of `pending` and every local dismissal: a read that started before either
@@ -4554,13 +4579,27 @@ class AppNotifier extends ChangeNotifier {
       [for (final d in nextDeparted) d.pub],
       [for (final d in departedDevices) d.pub],
     );
-    if (same && sameDeparted && !frozenChanged) return;
+    final nextRemoved = [
+      for (final r in listing.removed)
+        if (!_failedDismissals.contains(r.pub)) r,
+    ];
+    final sameRemoved =
+        listEquals(
+          [for (final r in nextRemoved) (r.pub, r.red)],
+          [for (final r in deviceRemovals) (r.pub, r.red)],
+        ) &&
+        listing.removedOver == deviceRemovalsOver;
+    if (same && sameDeparted && sameRemoved && !frozenChanged) return;
     newDevices
       ..clear()
       ..addAll(next);
     departedDevices
       ..clear()
       ..addAll(nextDeparted);
+    deviceRemovals
+      ..clear()
+      ..addAll(nextRemoved);
+    deviceRemovalsOver = listing.removedOver;
     notifyListeners();
   }
 

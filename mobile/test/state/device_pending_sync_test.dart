@@ -1333,6 +1333,30 @@ void main() {
       expect(third.deviceRemovals, isEmpty);
     });
 
+    test('a close that could not be saved does not throw, and the next read does not bring the band back', () async {
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      await backend.add(box3, 'machine', _mid3, 'box3');
+      final app = await launch();
+      await backend.removeBy(b64e(box2.pub), box3);
+      await app.deviceLog!.refresh();
+      await settle();
+      expect(shown(app), [b64e(box2.pub)]);
+
+      disk.failDevLogWrites = true;
+      app.dismissDeviceRemoval(b64e(box2.pub));
+      await settle();
+      disk.failDevLogWrites = false;
+      expect(shown(app), isEmpty);
+      await backend.removeBy(b64e(box3.pub), box3);
+      await app.deviceLog!.refresh();
+      await settle();
+      expect(
+        (await app.deviceLog!.list()).removed.map((r) => r.pub),
+        contains(b64e(box2.pub)),
+      );
+      expect(shown(app), [b64e(box3.pub)]);
+    });
+
     test(
       'one this phone removed brings no band, also after a restart',
       () async {
@@ -1361,10 +1385,22 @@ void main() {
       }
       await first.deviceLog!.refresh();
       await settle();
+      // The band counts the one pushed out too.
+      expect(first.deviceRemovals, hasLength(32));
+      expect(first.deviceRemovalsOver, 1);
       final second = await restart(first);
       expect(second.deviceRemovals.map((r) => r.label), [
         for (var i = 2; i < 34; i++) 'phone $i',
       ]);
+      expect(second.deviceRemovalsOver, 1);
+      // Closed one by one, the last takes the count with it.
+      for (final r in [...second.deviceRemovals]) {
+        second.dismissDeviceRemoval(r.pub);
+      }
+      await settle();
+      final third = await restart(second);
+      expect(third.deviceRemovals, isEmpty);
+      expect(third.deviceRemovalsOver, 0);
     });
   });
 }
