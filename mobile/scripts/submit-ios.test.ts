@@ -815,7 +815,7 @@ test('a dry run only reads, and shows each text beside the one that stands; of t
   assert.ok(res.reqs.some((q) => q.api));
   assert.deepEqual(res.reqs.filter((q) => q.method !== 'GET').map((q) => `${q.method} ${q.path}`), []);
   for (const k of TEXT_KEYS) assert.ok(res.out.includes(PREPARED[k]) && res.out.includes(NEW[k]), `${k}:\n${res.out}`);
-  assert.ok(res.out.includes(`notes: ${NOTES.length} characters`), res.out);
+  assert.ok(res.out.includes(`notes: ${NOTES.length} of 4000 bytes`), res.out);
   assert.equal(existsSync(path.join(r.home, '.appstoreconnect', 'saved')), false);
   assert.equal(record(r.store)?.releaseType, 'AFTER_APPROVAL');
 });

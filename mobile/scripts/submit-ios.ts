@@ -29,6 +29,13 @@ const SIZES: Record<string, [number, number]> = { APP_IPHONE_67: [1290, 2796], A
 const MAX_PICTURES = 10; // Apple's limit for one display type
 const TEXT_FILES = { description: 'description.txt', keywords: 'keywords.txt', promotionalText: 'promotional.txt', whatsNew: 'whats-new.txt' };
 type TextKey = keyof typeof TEXT_FILES;
+const NOTES_FILE = 'notes.txt';
+// App Store Connect Help ("Platform version information", "App Review information"): keywords and
+// the review notes are counted in bytes, the other texts in characters.
+const LIMITS: Record<TextKey | 'notes', [number, 'characters' | 'bytes']> = {
+  description: [4000, 'characters'], keywords: [100, 'bytes'], promotionalText: [170, 'characters'],
+  whatsNew: [4000, 'characters'], notes: [4000, 'bytes'],
+};
 
 // A version in one of these is with Apple, or approved and not yet on sale: the run stops, and never
 // cancels or releases it.
@@ -49,8 +56,8 @@ node mobile/scripts/submit-ios.ts --version 1.0.16 --build 106 --countries <file
   --countries   rows of "<territory> <true|false>", every territory; blank and # lines skipped
   --key         the API key's .p8, mode 600; ASC_KEY_ID and ASC_ISSUER_ID come from the
                 environment or ~/.appstoreconnect/harness-release.env
-  --texts       description.txt keywords.txt promotional.txt whats-new.txt notes.txt; a missing
-                file leaves that text; notes.txt goes whole, as it is
+  --texts       description.txt keywords.txt promotional.txt whats-new.txt notes.txt, UTF-8; a
+                missing file leaves that text, an empty one is refused; notes.txt goes whole
   --pictures    one folder per display type (APP_IPHONE_67, APP_IPHONE_61), pictures in name
                 order; it takes the place of every set on the version
   --release-when-approved   AFTER_APPROVAL for this version; MANUAL without it
@@ -352,16 +359,40 @@ function visible(dir: string, what: string): string[] {
   }
 }
 
-// Blank space and newlines at a text file's end are not part of its text.
+// A text's length in the unit Apple counts it in.
+function lengthOf(k: TextKey | 'notes', text: string): number {
+  return LIMITS[k][1] === 'bytes' ? Buffer.byteLength(text) : [...text].length;
+}
+
+const measure = (k: TextKey | 'notes', text: string): string => `${lengthOf(k, text)} of ${LIMITS[k][0]} ${LIMITS[k][1]}`;
+
+// A text file is refused here, before the store is asked anything, when Apple would refuse it later
+// or it would wipe a text: empty, longer than Apple takes, or not UTF-8. A byte order mark is not
+// part of the text, CRLF goes as LF, and blank space and newlines at its end are dropped.
+function readText(dir: string, k: TextKey | 'notes', file: string): string | undefined {
+  const p = path.join(dir, file);
+  if (!existsSync(p)) return undefined;
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(p));
+  } catch {
+    stop(`${file} is not UTF-8`);
+  }
+  text = text.replace(/\r\n?/g, '\n').trimEnd();
+  if (!text) stop(`${file} is empty; leave the file out to keep the text as it stands`);
+  const [max, unit] = LIMITS[k];
+  if (lengthOf(k, text) > max) stop(`${file} is ${lengthOf(k, text)} ${unit}; Apple takes at most ${max}`);
+  return text;
+}
+
 function readTexts(dir: string): { texts: Partial<Record<TextKey, string>>; notes?: string } {
   if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) stop("can't read the texts folder");
   const texts: Partial<Record<TextKey, string>> = {};
   for (const [key, file] of Object.entries(TEXT_FILES)) {
-    const p = path.join(dir, file);
-    if (existsSync(p)) texts[key as TextKey] = readFileSync(p, 'utf8').trimEnd();
+    const text = readText(dir, key as TextKey, file);
+    if (text !== undefined) texts[key as TextKey] = text;
   }
-  const notes = path.join(dir, 'notes.txt');
-  return { texts, notes: existsSync(notes) ? readFileSync(notes, 'utf8').trimEnd() : undefined };
+  return { texts, notes: readText(dir, 'notes', NOTES_FILE) };
 }
 
 // The size from a PNG's IHDR chunk, and whether it has transparency: colour types 4 and 6 carry an
@@ -684,8 +715,9 @@ async function textsStep(ctx: Ctx, versionId: string | undefined, texts: Partial
   const stands = (k: TextKey): string => loc.attributes[k] ?? '';
   const differ = keys.filter((k) => stands(k) !== texts[k]);
   for (const k of keys) {
-    if (!differ.includes(k)) ctx.log(`8 texts: ${k} as given`);
-    else ctx.log(`8 texts: ${k}\n    stands:   ${JSON.stringify(stands(k))}\n    ${ctx.dry ? 'would be' : 'becomes'}: ${JSON.stringify(texts[k])}`);
+    const head = `8 texts: ${k}, ${measure(k, texts[k] as string)}`;
+    if (!differ.includes(k)) ctx.log(`${head}: as given`);
+    else ctx.log(`${head}\n    stands:   ${JSON.stringify(stands(k))}\n    ${ctx.dry ? 'would be' : 'becomes'}: ${JSON.stringify(texts[k])}`);
   }
   if (!differ.length || ctx.dry) return;
   const id = loc.id;
@@ -838,7 +870,7 @@ async function upload(ctx: Ctx, setId: string, type: string, file: Picture): Pro
 async function notesStep(ctx: Ctx, versionId: string | undefined, notes: string | undefined): Promise<void> {
   ctx.at.step = '10 review details';
   if (notes === undefined) return ctx.log('10 review details: no notes.txt; the notes stay as they stand');
-  const line = `10 review details: notes: ${notes.length} characters`;
+  const line = `10 review details: notes: ${measure('notes', notes)}`;
   const stands = await reviewDetail(ctx, versionId);
   if (stands?.attributes?.notes === notes) return ctx.log(`${line}, as given`);
   if (ctx.dry) return ctx.log(`${line}, would be written`);
