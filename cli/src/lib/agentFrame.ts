@@ -272,7 +272,7 @@ export async function lastActivityAt(s: RegisteredSession): Promise<number> {
 export function shownLaunch(row: Pick<RegisteredSession, 'agentId' | 'launch' | 'active' | 'awaitsEngine' | 'processIdentity'>): { launch: AgentLaunch | undefined; active: boolean } {
   const launch = row.launch
   // A restart's engine still coming, which the row waits for (#6146): starting, in the words every app has for it, for as
-  // long as the restart says so (lib/stillComing.ts, #6186).
+  // long as the restart says so (lib/restartAgent.ts `comingNow`, #6186).
   if (row.awaitsEngine && !row.processIdentity && (!launch || launch.state === 'ready') && comingNow(row.agentId)) return { launch: { state: 'starting' }, active: row.active }
   if ((launch?.state === 'starting' || launch?.state === 'ready') && launch.home) {
     const { home: _, ...shown } = launch
