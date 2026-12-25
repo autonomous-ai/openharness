@@ -905,16 +905,18 @@ may still be in the agent's prompt. Check before adding it again.` (or `The file
 corner with the look of ↓, which takes one out of the box and nothing else. Its
 touch area of 44 points keeps a place of its own in the row: it reaches 12
 points in over its own picture and lies over no other, so the next one stands 32
-points off. A tap on a picture that isn't `Not sent` opens it large; a file has
-no page. Send pressed while one is on its way turns until that is there, then
-the words go; where it fails they stay, and Send pressed again sends them alone.
-Typing, `+` or leaving the chat takes that press back. A screen reader hears
-`Try again`, `Remove` and `Waiting to send`, and what fails as it fails. The
-words stand in the box itself, with no frame or ground of the field's own, their
-left edge under the pictures'. The phone's elements are not in the gallery
-above: `mobile/test/chat/chat_attached_shots_test.dart` draws these states,
-light and dark, on the smallest phone with its keyboard up, and one not sent and
-the files at the largest text too.
+points off. One sent again keeps all of its room until that ends, so that
+nothing slides under a finger; and for half a second after a tap, one that moved
+or changed takes no other. A tap on a picture that isn't `Not sent` opens it
+large; a file has no page. Send pressed while one is on its way turns until that
+is there, then the words go; where it fails they stay, and Send pressed again
+sends them alone. Typing, `+` or leaving the chat takes that press back. A
+screen reader hears `Try again`, `Remove` and `Waiting to send`, and what fails
+as it fails. The words stand in the box itself, with no frame or ground of the
+field's own, their left edge under the pictures'. The phone's elements are not
+in the gallery above: `mobile/test/chat/chat_attached_shots_test.dart` draws
+these states, light and dark, on the smallest phone with its keyboard up, and
+one not sent and the files at the largest text too.
 
 **Phone chat's keyboard** (`mobile/lib/phone/terminal_page.dart`, #6101): opens
 only at a tap on the message box, never for a question, a first task, words that

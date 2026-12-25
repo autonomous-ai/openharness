@@ -113,11 +113,12 @@ class BoxAttachments {
     _changed();
   }
 
-  /// Takes one that failed off the box, which is all it does: one nobody can say of may be in the agent's prompt still.
+  /// Takes one that failed off the box, which is all it does: one nobody can say of may be in the agent's prompt still, and
+  /// a Send that waits goes on, as it waits for another.
   void remove(BoxAttachment item) {
-    if (!item._state.failed || !_items.contains(item)) return;
-    leave([item]);
+    if (!item._state.failed || !_items.remove(item)) return;
     if (item._state == AttachedState.unknown) _takenOff = item;
+    _changed();
   }
 
   void _next() {

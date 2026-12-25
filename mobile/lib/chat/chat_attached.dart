@@ -25,8 +25,14 @@ const _crossSize = 20.0, _iconSize = 18.0;
 /// The most a file's name is given of a line.
 const _nameWidth = 118.0;
 
-/// One of the row: as it is drawn, which is not as it is while a finger scrolls the row.
-typedef _Shown = ({BoxAttachment item, AttachedState state, GlobalKey key});
+/// One of the row: as it is drawn, which is not as it is while a finger scrolls the row. [again]: on its way once more, and
+/// it keeps the room of its cross and its words, or the next one's cross would slide under the finger that sent this one.
+typedef _Shown = ({
+  BoxAttachment item,
+  AttachedState state,
+  bool again,
+  GlobalKey key,
+});
 
 /// The pictures and files over the words of a message box, in one row that scrolls sideways, and under it what is said
 /// of those nobody can say of (#6162).
@@ -64,23 +70,31 @@ class _ChatAttachedState extends State<ChatAttached> {
 
   List<_Shown> _now(List<_Shown> before) => [
     for (final item in widget.items)
-      (
-        item: item,
-        state: item.state,
-        key:
-            before.where((one) => one.item == item).firstOrNull?.key ??
-            GlobalKey(),
-      ),
+      if (before.where((one) => one.item == item).firstOrNull case final was)
+        (
+          item: item,
+          state: item.state,
+          again:
+              item.state == AttachedState.onItsWay &&
+              was != null &&
+              (was.again || was.state.failed),
+          key: was?.key ?? GlobalKey(),
+        ),
   ];
 
   /// This chat is the one in front: those beside it are mounted too, and a page may open over it.
   bool _front = false;
 
+  /// One of them was opened to be looked at: back from it, the row is where it was.
+  bool _looking = false;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final front = TickerMode.valuesOf(context).enabled;
-    if (_shown.isEmpty || front && !_front) _follow(opened: true);
+    final back = front && !_front;
+    if (_shown.isEmpty || back && !_looking) _follow(opened: true);
+    if (back) _looking = false;
     _front = front;
   }
 
@@ -97,22 +111,28 @@ class _ChatAttachedState extends State<ChatAttached> {
     super.dispose();
   }
 
-  /// Where the last tap was, for as long as a second one makes it a double tap.
-  Offset? _tapped;
+  /// For half a second after a tap: how far along the row each one began before it, and whether it had its cross.
+  Map<BoxAttachment, (double, bool)>? _before;
   Timer? _doubleTap;
 
-  /// [act], unless the tap on [item], at [at], is the second half of a double tap. What stands in the place of the first
-  /// one is what that put there: the picture on its way again, or the next one, once a cross took one off.
-  void _onTap(BoxAttachment item, Offset at, VoidCallback act) {
-    final slot = _shown.firstWhere((one) => one.item == item).key;
-    final place = slot.currentContext!.findRenderObject()! as RenderBox;
-    final before = _tapped;
-    if (before != null && place.size.contains(place.globalToLocal(before))) {
-      return;
-    }
-    _tapped = at;
+  Map<BoxAttachment, (double, bool)> _places() => {
+    for (final one in _shown)
+      one.item: (
+        (one.key.currentContext!.findRenderObject()! as RenderBox)
+            .localToGlobal(Offset.zero)
+            .dx,
+        one.state.failed,
+      ),
+  };
+
+  /// [act], unless a tap just before moved [item] or made it another thing to press: then the finger was meant for what
+  /// stood there, as that of a double tap is.
+  void _onTap(BoxAttachment item, VoidCallback act) {
+    final now = _places();
+    if (_before case final before? when before[item] != now[item]) return;
+    _before = now;
     _doubleTap?.cancel();
-    _doubleTap = Timer(const Duration(milliseconds: 500), () => _tapped = null);
+    _doubleTap = Timer(const Duration(milliseconds: 500), () => _before = null);
     act();
   }
 
@@ -163,6 +183,8 @@ class _ChatAttachedState extends State<ChatAttached> {
 
   void _onUp(PointerEvent _) {
     _down = false;
+    // Its message went under the finger, and the row with it.
+    if (!mounted) return;
     // One that scrolled has let go once the row stands still ([_onScroll]).
     if (!_scroll.position.isScrollingNotifier.value) _letGo();
   }
@@ -260,7 +282,7 @@ class _ChatAttachedState extends State<ChatAttached> {
 
   /// A picture or a file with its cross and its words, and the room up to the next one.
   Widget _slot(BuildContext context, _Shown one) {
-    final _Shown(:item, :state, :key) = one;
+    final _Shown(:item, :state, :again, :key) = one;
     return Column(
       key: key,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -270,7 +292,9 @@ class _ChatAttachedState extends State<ChatAttached> {
             Padding(
               padding: EdgeInsets.only(
                 top: _corner,
-                right: state.failed ? minTouchTarget - _corner : AppSpace.s,
+                right: state.failed || again
+                    ? minTouchTarget - _corner
+                    : AppSpace.s,
               ),
               child: item.what == Attached.picture
                   ? _picture(context, item, state)
@@ -280,12 +304,15 @@ class _ChatAttachedState extends State<ChatAttached> {
           ],
         ),
         // Said by what it stands under too, so it is read aloud there alone.
-        if (state == AttachedState.notSent)
-          ExcludeSemantics(
-            child: Text(
-              'Not sent',
-              style: AppType.caption(
-                color: Theme.of(context).colorScheme.error,
+        if (state == AttachedState.notSent || again)
+          Visibility.maintain(
+            visible: !again,
+            child: ExcludeSemantics(
+              child: Text(
+                'Not sent',
+                style: AppType.caption(
+                  color: Theme.of(context).colorScheme.error,
+                ),
               ),
             ),
           ),
@@ -400,7 +427,10 @@ class _ChatAttachedState extends State<ChatAttached> {
 
   VoidCallback? _tapOn(BoxAttachment item) => switch (widget.onTap) {
     null => null,
-    final onTap => () => onTap(item),
+    final onTap => () {
+      _looking = item.state != AttachedState.notSent;
+      onTap(item);
+    },
   };
 
   /// [child] as [item] itself: what it is and where it is, read aloud in one.
@@ -430,9 +460,7 @@ class _ChatAttachedState extends State<ChatAttached> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         excludeFromSemantics: true,
-        onTapUp: onTap == null
-            ? null
-            : (tap) => _onTap(item, tap.globalPosition, onTap),
+        onTapUp: onTap == null ? null : (_) => _onTap(item, onTap),
         child: child,
       ),
     );
@@ -449,9 +477,7 @@ class _ChatAttachedState extends State<ChatAttached> {
       onTap: onTap,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTapUp: onTap == null
-            ? null
-            : (tap) => _onTap(item, tap.globalPosition, onTap),
+        onTapUp: onTap == null ? null : (_) => _onTap(item, onTap),
         child: SizedBox.square(
           dimension: minTouchTarget,
           child: Align(
