@@ -1111,6 +1111,7 @@ export class TerminalStreamManager {
     const went = await clipboardTurn(async ({ mine, hold }): Promise<PictureKey> => {
       // Asked again after the wait: what the person copied last stays theirs where no key can follow.
       if (this.deps.moveGate?.refused(state.agentId)) return { key: terminalActionNotStarted(HOLD_REFUSAL_TEXT.held) }
+      if (state.closing && !held) return { key: terminalActionNotStarted('terminal stream is closed') }
       const clipboard = await writeImageToOsClipboard(path)
       if (clipboard.state !== 'written') return { clipboard }
       if (!mine()) { clipboard.done?.(); return { noTurn: true } }
