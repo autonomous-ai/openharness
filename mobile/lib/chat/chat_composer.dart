@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -54,7 +55,7 @@ class ChatComposer extends StatefulWidget {
   final bool working;
   final bool enabled;
 
-  /// How many lines of the text show; the rest scrolls.
+  /// How many lines of the text show, where there is the room for them; the rest scrolls.
   final int maxLines;
 
   /// A picture or a file for the agent; null leaves the `+` out.
@@ -63,8 +64,8 @@ class ChatComposer extends StatefulWidget {
   /// A tap on one of the pictures and files in [agent]'s box, and on its cross.
   final ValueChanged<BoxAttachment>? onAttached, onRemoveAttached;
 
-  /// The height that they and the list of [commands] leave free over the box, of the height it is given
-  /// ([ChatAttached.clearAbove]).
+  /// The height that they, all lines of the text but one, and the list of [commands] leave free over the box, of the
+  /// height it is given ([ChatAttached.clearAbove]).
   final double clearAbove;
 
   /// The agent and the model it is running, as the chip says it (`Claude Opus 5.5 · Medium`);
@@ -160,13 +161,20 @@ class _ChatComposerState extends State<ChatComposer> {
         : AgentCommand.matching(_commands, typing.group(1)!);
   }
 
-  /// The height of [ChatComposer.maxLines] lines of the words, with the room over and under them.
-  double get _wordsHeight =>
-      widget.maxLines *
-          MediaQuery.textScalerOf(context)
-              .scale(AppType.bodySize * _lineHeight)
-              .ceilToDouble() +
-      _wordsPadding.vertical;
+  double get _line =>
+      MediaQuery.textScalerOf(context)
+          .scale(AppType.bodySize * _lineHeight)
+          .ceilToDouble();
+
+  /// The height of so many [lines] of the words, with the room over and under them.
+  double _wordsHeight(int lines) => lines * _line + _wordsPadding.vertical;
+
+  /// How many lines of the words show in [height]: to the nearest, as a few points of the box under the title's shade are
+  /// no reason for one less.
+  int _linesIn(double height) =>
+      ((height - widget.clearAbove - _wordsPadding.vertical) / _line)
+          .clamp(1, widget.maxLines)
+          .round();
 
   /// How high what shows of the words was last.
   double? _inSight;
@@ -284,135 +292,153 @@ class _ChatComposerState extends State<ChatComposer> {
         AppSpace.s,
         AppSpace.s,
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (_attached.items.isNotEmpty)
-            Flexible(
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: AppSpace.xs),
-                child: ChatAttached(
-                  items: _attached.items,
-                  onTap: widget.onAttached,
-                  onRemove: widget.onRemoveAttached,
-                  clearAbove: widget.clearAbove,
-                ),
-              ),
-            ),
-          // Not by the field's own limit: one of one line takes no line break, and runs on sideways.
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: widget.maxLines == 1 ? _wordsHeight : 0,
-              maxHeight: _wordsHeight,
-            ),
-            child: NotificationListener<ScrollMetricsNotification>(
-              onNotification: _onWordsMeasured,
-              child: TextField(
-                controller: _text,
-                focusNode: widget.focusNode,
-                enabled: widget.enabled,
-                minLines: 1,
-                maxLines: null,
-                onChanged: (_) => widget.onTyped?.call(),
-                textCapitalization: TextCapitalization.sentences,
-                style: AppType.body(
-                  color: AppPalette.textPrimary,
-                  height: _lineHeight,
-                ),
-                decoration: InputDecoration(
-                  // `/` lists commands only where there are any to list.
-                  hintText: widget.commands == null
-                      ? 'Ask anything'
-                      : 'Ask anything, / for commands',
-                  hintStyle: AppType.body(color: AppPalette.textFaint),
-                  hintMaxLines: widget.maxLines,
-                  // Of two lines at the largest text: once something is typed the list has that room.
-                  maintainHintSize: false,
-                  // The card is the box. Every state's border and the fill are named, or the app's theme draws its own
-                  // inside the card, and sets the words in from where the pictures begin.
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  errorBorder: InputBorder.none,
-                  focusedErrorBorder: InputBorder.none,
-                  disabledBorder: InputBorder.none,
-                  filled: false,
-                  isDense: true,
-                  contentPadding: widget.maxLines == 1
-                      ? _oneLinePadding
-                      : _wordsPadding,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: AppSpace.xs),
-          Row(
-            children: [
-              if (widget.onAttach != null)
-                _RoundButton(
-                  tooltip: 'Attach',
-                  icon: LucideIcons.plus,
-                  outlined: true,
-                  onPressed: widget.enabled ? widget.onAttach : null,
-                ),
-              // The chip takes every point the controls at the end leave it, so the
-              // model's whole name shows: only a name longer than that is cut.
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: widget.model == null
-                      ? const SizedBox.shrink()
-                      : Padding(
-                          padding: const EdgeInsets.only(
-                            left: AppSpace.s,
-                            right: AppSpace.xs,
-                          ),
-                          child: _ModelChip(
-                            label: widget.model!,
-                            onTap: widget.onModel,
-                          ),
-                        ),
-                ),
-              ),
-              if (widget.working)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: AppSpace.s),
-                  child: SizedBox.square(
-                    dimension: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: AppPalette.textSecondary,
-                    ),
+      child: LayoutBuilder(
+        builder: (context, room) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // They leave room for one line of the words, which have what they don't take.
+            if (_attached.items.isNotEmpty)
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: max(
+                    0,
+                    room.maxHeight -
+                        _wordsHeight(1) -
+                        AppSpace.xs -
+                        _controlSize,
                   ),
                 ),
-              ?widget.mic,
-              const SizedBox(width: AppSpace.xs),
-              if (stops)
-                _RoundButton(
-                  tooltip: 'Stop',
-                  icon: LucideIcons.square,
-                  filled: AppPalette.textPrimary,
-                  foreground: AppPalette.windowBg,
-                  onPressed: widget.enabled ? widget.onStop : null,
-                )
-              else
-                _RoundButton(
-                  tooltip: 'Send',
-                  icon: LucideIcons.arrowUp,
-                  filled: canSend ? AppPalette.accent : null,
-                  foreground: canSend ? Colors.white : AppPalette.textFaint,
-                  // Pressed, and waiting for a picture or a file on its way.
-                  turns: _sending && _attached.busy,
-                  onPressed: canSend ? () => unawaited(_send()) : null,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpace.xs),
+                  child: ChatAttached(
+                    items: _attached.items,
+                    onTap: widget.onAttached,
+                    onRemove: widget.onRemoveAttached,
+                    clearAbove: widget.clearAbove,
+                  ),
                 ),
-            ],
-          ),
-        ],
+              ),
+            Flexible(
+              child: LayoutBuilder(
+                builder: (context, left) => _words(_linesIn(left.maxHeight)),
+              ),
+            ),
+            const SizedBox(height: AppSpace.xs),
+            _controls(canSend: canSend, stops: stops),
+          ],
+        ),
       ),
     ),
   );
+
+  Widget _words(int lines) => ConstrainedBox(
+    // Not by the field's own limit: one of one line takes no line break, and runs on sideways.
+    constraints: BoxConstraints(
+      minHeight: lines == 1 ? _wordsHeight(1) : 0,
+      maxHeight: _wordsHeight(lines),
+    ),
+    child: NotificationListener<ScrollMetricsNotification>(
+      onNotification: _onWordsMeasured,
+      child: TextField(
+        controller: _text,
+        focusNode: widget.focusNode,
+        enabled: widget.enabled,
+        minLines: 1,
+        maxLines: null,
+        onChanged: (_) => widget.onTyped?.call(),
+        textCapitalization: TextCapitalization.sentences,
+        style: AppType.body(color: AppPalette.textPrimary, height: _lineHeight),
+        decoration: InputDecoration(
+          // `/` lists commands only where there are any to list.
+          hintText: widget.commands == null
+              ? 'Ask anything'
+              : 'Ask anything, / for commands',
+          hintStyle: AppType.body(color: AppPalette.textFaint),
+          hintMaxLines: lines,
+          // Of two lines at the largest text: once something is typed the list has that room.
+          maintainHintSize: false,
+          // The card is the box. Every state's border and the fill are named, or the app's theme draws its own inside
+          // the card, and sets the words in from where the pictures begin.
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+          errorBorder: InputBorder.none,
+          focusedErrorBorder: InputBorder.none,
+          disabledBorder: InputBorder.none,
+          filled: false,
+          isDense: true,
+          contentPadding: lines == 1 ? _oneLinePadding : _wordsPadding,
+        ),
+      ),
+    ),
+  );
+
+  Widget _controls({required bool canSend, required bool stops}) => Row(
+    children: [
+      if (widget.onAttach != null)
+        _RoundButton(
+          tooltip: 'Attach',
+          icon: LucideIcons.plus,
+          outlined: true,
+          onPressed: widget.enabled ? widget.onAttach : null,
+        ),
+      // The chip takes every point the controls at the end leave it, so the
+      // model's whole name shows: only a name longer than that is cut.
+      Expanded(
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: widget.model == null
+              ? const SizedBox.shrink()
+              : Padding(
+                  padding: const EdgeInsets.only(
+                    left: AppSpace.s,
+                    right: AppSpace.xs,
+                  ),
+                  child: _ModelChip(
+                    label: widget.model!,
+                    onTap: widget.onModel,
+                  ),
+                ),
+        ),
+      ),
+      if (widget.working)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpace.s),
+          child: SizedBox.square(
+            dimension: 18,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: AppPalette.textSecondary,
+            ),
+          ),
+        ),
+      ?widget.mic,
+      const SizedBox(width: AppSpace.xs),
+      if (stops)
+        _RoundButton(
+          tooltip: 'Stop',
+          icon: LucideIcons.square,
+          filled: AppPalette.textPrimary,
+          foreground: AppPalette.windowBg,
+          onPressed: widget.enabled ? widget.onStop : null,
+        )
+      else
+        _RoundButton(
+          tooltip: 'Send',
+          icon: LucideIcons.arrowUp,
+          filled: canSend ? AppPalette.accent : null,
+          foreground: canSend ? Colors.white : AppPalette.textFaint,
+          // Pressed, and waiting for a picture or a file on its way.
+          turns: _sending && _attached.busy,
+          onPressed: canSend ? () => unawaited(_send()) : null,
+        ),
+    ],
+  );
 }
+
+/// The height of the row under the words, and of each control in it.
+const _controlSize = 36.0;
 
 /// A 36pt round control: outlined (`+`), filled (Send, Stop) or on the card's own ground.
 class _RoundButton extends StatelessWidget {
@@ -447,8 +473,8 @@ class _RoundButton extends StatelessWidget {
         onTap: onPressed,
         radius: 22,
         child: Container(
-          width: 36,
-          height: 36,
+          width: _controlSize,
+          height: _controlSize,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: filled ?? AppSurface.recess,
@@ -486,7 +512,7 @@ class _ModelChip extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(18),
         child: Container(
-          height: 36,
+          height: _controlSize,
           padding: const EdgeInsets.symmetric(horizontal: AppSpace.m),
           // As wide as its words, from the left: a Container told an alignment fills the row, and centred them.
           child: Align(

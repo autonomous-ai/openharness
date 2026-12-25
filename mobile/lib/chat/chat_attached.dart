@@ -175,31 +175,43 @@ class _ChatAttachedState extends State<ChatAttached> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Listener(
-        onPointerDown: _onDown,
-        onPointerUp: _onUp,
-        onPointerCancel: _onUp,
-        child: NotificationListener<ScrollNotification>(
-          onNotification: _onScroll,
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, room) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // On a phone on its side there may be no room for all of its height: it scrolls from its foot, `Not sent`.
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: room.maxHeight),
           child: SingleChildScrollView(
-            controller: _scroll,
-            scrollDirection: Axis.horizontal,
-            // Opened at its end, where the one picked last is.
+            primary: false,
             reverse: true,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [for (final one in _shown) _slot(context, one)],
-            ),
+            child: _row(context),
           ),
         ),
+        if (_shown.any((one) => one.state == AttachedState.unknown))
+          Flexible(child: _left(context)),
+      ],
+    ),
+  );
+
+  Widget _row(BuildContext context) => Listener(
+    onPointerDown: _onDown,
+    onPointerUp: _onUp,
+    onPointerCancel: _onUp,
+    child: NotificationListener<ScrollNotification>(
+      onNotification: _onScroll,
+      child: SingleChildScrollView(
+        controller: _scroll,
+        scrollDirection: Axis.horizontal,
+        // Opened at its end, where the one picked last is.
+        reverse: true,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [for (final one in _shown) _slot(context, one)],
+        ),
       ),
-      if (_shown.any((one) => one.state == AttachedState.unknown))
-        Flexible(child: _left(context)),
-    ],
+    ),
   );
 
   /// What is said of those nobody can say of: a line of it at the least, and it scrolls where there is no more room.
