@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalStreamManager } from './lib/terminalStreamManager.js'
 import { TerminalBinaryKind, type TerminalBinaryClear } from './lib/terminalBinary.js'
 import { env } from './config/env.js'
-import { relaySocket } from './testing/relaySocket.js'
+import { announce, relaySocket } from './testing/relaySocket.js'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -32,6 +32,7 @@ function gate() {
 /** A socket whose terminal streams record what reached them, and hold whatever the test tells them to. */
 function streamsOn() {
   const socket = relaySocket('fixture')
+  announce(socket, 'phone-1', { role: 'web' })
   const seen: string[] = []
   const holds = new Map<string, Promise<void>>()
   const hold = (what: string) => { const g = gate(); holds.set(what, g.opened); return g.open }
