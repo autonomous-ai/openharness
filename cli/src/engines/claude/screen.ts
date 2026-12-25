@@ -571,11 +571,11 @@ const WRAPPED_REACH = 80
  *  agent's own question in the same words, its options' descriptions too, stays a question. The marker is `>` on Windows,
  *  and a narrow pane wraps a row. */
 const TRUST_ROWS = new RegExp([
-  /(?:^|\n)\s*(?:[❯>]\s*)?No, (?:exit|continue without|start without it|leave it out)\b[^\n]*(?:\n[^\n]*){0,3}/,
-  /\n\s*(?:[❯>]\s*)?Yes, (?:I\s+trust\s+this\s+(?:folder|repository)(?:\s+and\s+(?:its\s+repository|my\s+home\s+folder))?|trust\s+every\s+listed\s+worktree|add it)/,
-  /\s*(?:\n\s*enter\s+to\s+confirm\b[^\n]*(?:\n[^\n]*){0,2}|\n\s*press\s+\S+\s+again\b[^\n]*(?:\n[^\n]*)?)?$/,
+  /(?:^|\n)\s*(?:[❯>]\s*)?No, (?:exit|continue\s+without|start\s+without\s+it|leave\s+it\s+out)\b[^\n]*(?:\n[^\n]*){0,3}/,
+  /\n\s*(?:[❯>]\s*)?Yes, (?:I\s+trust\s+this\s+(?:folder|repository)(?:\s+and\s+(?:its\s+repository|my\s+home\s+folder))?|trust\s+every\s+listed\s+worktree|add\s+it)/,
+  /\s*(?:\n\s*enter\s+to\s+confirm\s+·\s+esc\s+to\s+\w+\s*|\n\s*press\s+\S+\s+again\b[^\n]*(?:\n[^\n]*)?)?$/,
 ].map(part => part.source).join(''), 'i')
-/** The most rows it takes: at 28 columns, four of No, three of Yes and three of the footer. */
+/** The most rows it takes: at 28 columns and less, four of No, three of Yes and three of the footer. */
 const TRUST_ROWS_REACH = 10
 /** The account dialog's title, by its start, and its three rows no other dialog draws, numbered or not (#5479). */
 const ACCOUNT_LINES = [

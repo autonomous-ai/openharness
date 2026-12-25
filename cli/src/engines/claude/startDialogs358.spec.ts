@@ -56,6 +56,18 @@ describe('Claude Code 2.1.358\'s start screens', () => {
     expect(screen.inspect(changed.join('\n'))).toMatchObject({ dialog: 'trust', messageHold: 'trust_open' })
   })
 
+  it('reads its rows wrapped at 20 columns', () => {
+    const narrow = ['─'.repeat(20), ' ❯ No, continue', '   without its', '   permissions', '   Yes, I trust', '   this folder', '', ' enter to confirm ·', ' esc to cancel']
+    expect(screen.inspect(narrow.join('\n'))).toMatchObject({ dialog: 'trust', messageHold: 'trust_open' })
+  })
+
+  it('reads the agent\'s question whose last row quotes the dialog to its footer as the question', () => {
+    const asked = own('ask-one-2.1.357-80x24').split('\n'), first = asked.findIndex(line => /❯ 1\. /.test(stripAnsi(line)))
+    const quote = ['      No, exit', '      Yes, I trust this folder', '      enter to confirm · esc to cancel']
+    const cut = [...asked.slice(0, first + 1), ...quote, '   2. Type something.', '', ' Enter to select · ↑/↓ to navigate · Esc to cancel']
+    expect(screen.inspect(cut.join('\n')).dialog).toBeNull()
+  })
+
   // From the binary's strings: forms no capture reached.
   it.each([
     ['No, exit', 'Yes, trust every listed worktree'], ['No, exit', 'Yes, I trust this folder and its repository'],
