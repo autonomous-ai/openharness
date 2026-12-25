@@ -557,7 +557,7 @@ void main() {
       await row(tester, rig);
       await openFind(tester, rig);
       await event(tester, rig, 'turn_started', {'agentId': 'a'});
-      await event(tester, rig, 'turn_ended', {'agentId': 'a', 'error': 'x'});
+      await event(tester, rig, 'turn_ended', {'agentId': 'a', 'error': true});
       expect(ends('work-m', 'failed · 4m'), findsOneWidget);
 
       rig.conn('m').answers['agents_list'] = (_) => {
@@ -593,16 +593,17 @@ void main() {
       await close(tester, rig);
     });
 
-    testWidgets('says failed after a turn that ended in an error, until the '
-        'next turn; a turn the person stopped is not failed (#6170)', (
-      tester,
-    ) async {
+    // #6170: as the computer sends them: a failed end says `error: true`, beside `aborted` for the engines whose
+    // failure is aborted too; a stopped one says `aborted` alone.
+    testWidgets('says failed after a turn that ended in an error, aborted or '
+        'not, until the next turn; a turn the person stopped is not failed '
+        '(#6170)', (tester) async {
       setPhone(tester, largePhone);
       final rig = await signIn(tester);
       await row(tester, rig);
       await openFind(tester, rig);
       await event(tester, rig, 'turn_started', {'agentId': 'a'});
-      await event(tester, rig, 'turn_ended', {'agentId': 'a', 'error': 'x'});
+      await event(tester, rig, 'turn_ended', {'agentId': 'a', 'error': true});
       expect(ends('work-m', 'failed · 4m'), findsOneWidget);
       // Over done: the turn's end did not go well, whatever it said.
       rig.app.agentNotices.unread.mark((
@@ -618,9 +619,62 @@ void main() {
       await event(tester, rig, 'turn_ended', {
         'agentId': 'a',
         'aborted': true,
-        'error': 'x',
+        'error': true,
       });
+      expect(ends('work-m', 'failed · 4m'), findsOneWidget);
+      await event(tester, rig, 'turn_started', {'agentId': 'a'});
+      await event(tester, rig, 'turn_ended', {'agentId': 'a', 'aborted': true});
       expect(ends('work-m', '4m'), findsOneWidget);
+      await close(tester, rig);
+    });
+
+    // #6170: a phone that was away reads the computer's list as one that was there read the turn's end; a list
+    // asked before a live turn's end does not undo it.
+    testWidgets('says failed from the list\'s last turn, no more without it, '
+        'and a live end since the list was asked wins (#6170)', (tester) async {
+      setPhone(tester, largePhone);
+      final rig = await signIn(tester);
+      await row(tester, rig);
+      Map<String, dynamic> listed({bool failed = false}) => {
+        'agents': [
+          agentJson(
+            'a',
+            name: 'work-m',
+            updatedAt: DateTime.now()
+                .subtract(const Duration(minutes: 4, seconds: 10))
+                .toUtc()
+                .toIso8601String(),
+            extra: {if (failed) 'lastTurn': 'failed'},
+          ),
+        ],
+      };
+      rig.conn('m').answers['agents_list'] = (_) => listed(failed: true);
+      await tester.runAsync(() => rig.app.syncAgentsForTest('m'));
+      await openFind(tester, rig);
+      expect(ends('work-m', 'failed · 4m'), findsOneWidget);
+      await close(tester, rig);
+
+      rig.conn('m').answers['agents_list'] = (_) => listed();
+      await tester.runAsync(() => rig.app.syncAgentsForTest('m'));
+      await openFind(tester, rig);
+      expect(ends('work-m', 'failed · 4m'), findsNothing);
+      await close(tester, rig);
+
+      // Asked, then the turn fails live before the answer: the answer is older.
+      final answer = Completer<void>();
+      rig.conn('m').answers['agents_list'] = (_) async {
+        await answer.future;
+        return listed();
+      };
+      await tester.runAsync(() async {
+        final reading = rig.app.syncAgentsForTest('m');
+        await push(rig, 'm', 'turn_started', {'agentId': 'a'});
+        await push(rig, 'm', 'turn_ended', {'agentId': 'a', 'error': true});
+        answer.complete();
+        await reading;
+      });
+      await openFind(tester, rig);
+      expect(ends('work-m', 'failed · 4m'), findsOneWidget);
       await close(tester, rig);
     });
 
