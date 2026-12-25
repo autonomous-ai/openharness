@@ -362,6 +362,9 @@ interface InputState {
   draftTold: boolean
   /** The person's message being written waits for a prompt half typed in the box to be sent or cleared (#6217). */
   boxWait?: boolean
+  /** Since when a person's messages have waited for a prompt half typed in the box: from the first refused for it, kept
+   *  for the ones behind it, and gone once one is typed or a turn begins (the person sent it). */
+  boxSince?: number
   /** The message awaiting confirmation is a first task an earlier daemon typed ([adoptTypedFirstTask]): this one never
    *  pasted it, and the box may hold the person's draft, so it gets an Enter only on a box read to hold it. */
   adopted: boolean
@@ -1030,7 +1033,7 @@ export class SessionInputController {
    * the pane's own is typed (`typeCommand`), which the message would run into in the box, nor while a first task an
    * earlier daemon typed awaits its turn ([adoptTypedFirstTask]), which it would go ahead of once that task's Enter empties
    * the box. A message typed once already and cleared ([clearRefused]) counts that wait from [firstPaste], a person's
-   * message from when it was sent ([waitSince]). While the
+   * message its wait for the box from what [forBox] says. While the
    * agent's first task goes first ([InputState.firstTaskAhead]), a message waiting for its pane gives way ([GAVE_WAY]): the
    * task's write is chained behind this one, so waiting here would hold it. So does a delivery waiting for a draft to leave
    * the box of an engine typed into [betweenTurns] only, once a turn begins: the person sent their draft, and the delivery
@@ -1044,8 +1047,7 @@ export class SessionInputController {
     firstPaste?: number,
     betweenTurns = false,
     behind?: (open: boolean) => void,
-    waitSince?: number,
-    forBox?: () => void,
+    forBox?: () => number,
   ): Promise<boolean | TerminalActionResult> {
     const now = this.deps.now ?? Date.now
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
@@ -1063,9 +1065,7 @@ export class SessionInputController {
     let delivery: boolean | TerminalActionResult
     state.pasting = true
     try { delivery = await attempt() } finally { state.pasting = false }
-    // A person's message counts its wait from when it was sent, behind other messages too (#6217): three over one draft end
-    // within the same three minutes, not one after the other.
-    let notReadySince = firstPaste ?? waitSince
+    let notReadySince = firstPaste
     const tell = onChange((open) => behind?.(open))
     try {
       for (;;) {
@@ -1081,8 +1081,9 @@ export class SessionInputController {
         }
         const notReady = paneNotReady(delivery) || boxNotEmpty(delivery)
         if (notReady) {
-          if (boxNotEmpty(delivery)) forBox?.()
-          notReadySince ??= now()
+          // A person's message counts its wait for the box from when the box began to hold them, never before it was sent
+          // nor through a turn it was queued behind (#6217): three over one draft end within three minutes of being sent.
+          notReadySince ??= (boxNotEmpty(delivery) ? forBox?.() : undefined) ?? now()
           if (!state.firstTask && now() - notReadySince >= PANE_WAIT_MAX_MS) break
           // Said from its first not-ready answer until it is typed or given up, each read of the pane included: the binding
           // pass reads it once a pass, and a read caught between two said it no more.
@@ -1499,6 +1500,8 @@ export class SessionInputController {
 
   onTurnStarted(sessionId: string, userMessage: string): void {
     const state = this.state(sessionId)
+    // The person sent what was in the box: a wait for it begins again.
+    state.boxSince = undefined
     // A turn of other words is the person's: the Stop's late key is for the message it found sent and not started.
     const late = state.lateStop
     state.lateStop = undefined
@@ -2085,11 +2088,14 @@ export class SessionInputController {
   private now(): number { return (this.deps.now ?? Date.now)() }
 
   /** A person's message waits for a prompt half typed in its box to be sent or cleared (#6217): logged once, and said once
-   *  to the app that sent it. */
-  private waitsForBox(sessionId: string, state: InputState, session: RegisteredSession, receipt?: MessageReceipt): void {
+   *  to the app that sent it. Returns since when it has waited for the box ([InputState.boxSince], not before [sentAt]). */
+  private waitsForBox(sessionId: string, state: InputState, session: RegisteredSession, receipt?: MessageReceipt, sentAt?: number): number {
     if (!state.boxWait) console.log(`[inject] ${sid(sessionId)} held · a prompt in its box · engine=${session.engine}`)
     state.boxWait = true
     this.toldWaiting(receipt)
+    const now = this.now()
+    state.boxSince ??= now
+    return Math.max(state.boxSince, sentAt ?? now)
   }
 
   /** Why a person's message waits, said once a message however often its write is tried ([boxTold]). */
@@ -2405,13 +2411,18 @@ export class SessionInputController {
     // A person's message from an app waits for a box read empty, as a delivery does (#6217); the agent's first task does not.
     const holds = writing.first ? undefined : 'person'
     // On an engine typed into between turns only, a turn begun meanwhile (its draft sent) takes it back to the queue.
-    const written = await this.injectWhenLeased(state, () => { state.observedStart = undefined; return going() ? this.deps.inject(session.agentId, content, holds, this.typingOf(writing)) : stoppedFirst() },
-      current, () => this.deps.moveGate?.refused(session.agentId) === true, firstPaste, holds === 'person' && !this.typesWhileBusy(session.engine),
-      (open) => {
-        receipt?.waits?.(messageBehindText(session.engine, open))
-        this.deps.onError(sessionId, messageBehindText(session.engine, open))
-      }, writing.sentAt, () => this.waitsForBox(sessionId, state, session, receipt))
-    state.boxWait = false
+    let written: boolean | TerminalActionResult
+    try {
+      written = await this.injectWhenLeased(state, () => { state.observedStart = undefined; return going() ? this.deps.inject(session.agentId, content, holds, this.typingOf(writing)) : stoppedFirst() },
+        current, () => this.deps.moveGate?.refused(session.agentId) === true, firstPaste, holds === 'person' && !this.typesWhileBusy(session.engine),
+        (open) => {
+          receipt?.waits?.(messageBehindText(session.engine, open))
+          this.deps.onError(sessionId, messageBehindText(session.engine, open))
+        }, () => this.waitsForBox(sessionId, state, session, receipt, writing.sentAt))
+    } finally {
+      state.boxWait = false
+    }
+    if (wasTyped(written)) state.boxSince = undefined
     if (this.stopping) return
     // A turn of the same words before its Enter goes in is another message's, queued before it say.
     const delivery = !enterWithheldReason(written) ? written : await this.finishTyped(sessionId, state, session, written, current, undefined, receipt,
