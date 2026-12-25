@@ -85,6 +85,9 @@ describe('Claude Code\'s permission or question over a draft', () => {
     'permission-notice-2.1.358-80x24', 'permission-notice-2.1.358-40x24', 'permission-tall-2.1.358-80x24',
     // Other dialogs: a notebook's cell, an edit whose foot is out of sight, a tool of a server, a question's tabs.
     'permission-notebook-2.1.358-80x24', 'permission-edit-2.1.358-80x13', 'permission-mcp-2.1.358-80x24', 'question-tabs-2.1.358-80x24',
+    // An MCP server's form or URL to open, whose sentence ends on one key more (#6222).
+    'form-2.1.358-80x24', 'form-effort-2.1.358-80x24', 'form-effort-2.1.358-64x24', 'form-effort-2.1.358-40x24', 'form-effort-2.1.358-28x24',
+    'url-effort-2.1.358-80x24', 'url-effort-2.1.358-40x24',
     // The draft says the same words itself.
     'typed-both-asked-2.1.358-80x24', 'typed-rows-asked-2.1.358-80x24']
   const draft = (name: string) => own(`draft-${name}.txt`)
@@ -98,6 +101,20 @@ describe('Claude Code\'s permission or question over a draft', () => {
     ['permission-cleared-2.1.358-80x24', 'permission_open'], ['question-cleared-2.1.358-80x24', 'question_open'],
   ] as const)('reads draft-%s, the box cleared, as its own %s', (name, hold) => {
     expect(screen.inspect(draft(name))).toMatchObject({ dialog: null, messageHold: hold })
+  })
+
+  it.each(['form', 'url'])('reads draft-%s, the box cleared, as the server\'s own', (name) => {
+    expectWaiting(draft(`${name}-cleared-2.1.358-80x24`), 'mcp_input', 'mcp_input_open')
+  })
+  // Its longer ending counts whole or cut, under a dialog alone.
+  it.each<[string, (rows: string[], at: number) => string[]]>([
+    ['another key at its end', (rows, at) => rows.with(at, rows[at]!.replace('esc to decline', 'esc to leave'))],
+    ['a word more', (rows, at) => rows.with(at, rows[at]!.replace('esc to decline', 'esc to decline now'))],
+    ['no dialog over it', (rows, at) => rows.map((row, index) => (index < at && /^─{6}/.test(plain(row)) ? '' : row))],
+  ])('does not read a form\'s sentence with %s', (_what, change) => {
+    const form = draft('form-effort-2.1.358-80x24').split('\n'), changed = change(form, form.findIndex((row) => plain(row).includes('esc to decline')))
+    expect(changed).not.toEqual(form)
+    expect(screen.inspect(changed.join('\n')).dialog).toBeNull()
   })
 
   // It is read by the rows at the box alone, so what the dialog's heading holds changes nothing: a count of what waits, or

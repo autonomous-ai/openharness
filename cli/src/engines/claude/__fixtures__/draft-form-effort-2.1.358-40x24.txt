@@ -1,0 +1,24 @@
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mAPI Usage Billing
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m~/work[39m              
+
+
+[38;5;248m[48;5;236m❯ [38;5;231mmake a made-up file[39m                   
+
+[38;5;248m[49m●[39m Calling made…
+
+────────────────────────────────────────
+  [1mMCP server “…” requests your input
+[0m[39m[49m  [38;5;248mWhich fruit?
+
+[39m  [38;5;248m❯[39m   fruit:
+        [2mType something…
+
+[0m[39m[49m  [38;5;114m [38;5;248m Accept  [38;5;211m [38;5;248m Decline
+
+
+[39m  [38;5;248mSend or clear your message to answer …
+[39m                    [38;5;248m◐ medium · /effort
+[38;5;244m────────────────────────────────────────
+[38;5;248m❯ [39mhalf a made-up sentence[7m 
+[0m[38;5;244m[49m────────────────────────────────────────
+[39m  [38;5;248m⏸ manual mode on[39m                    

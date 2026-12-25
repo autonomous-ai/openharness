@@ -605,6 +605,18 @@ its `●` alone at the edge, and Claude Code draws `✻ Baked for 1s` between a 
 | `draft-reply-{plain,spans,fence}-2.1.358-80x24.txt` | no permission: a reply that writes the whole dialog as text, each row a code span, or a code block |
 | `draft-reply-end-2.1.358-{80x24,40x24}.txt` | a reply that ends in the sentence and the effort line, each a code span |
 
+An MCP server's form or URL to open (#6222; the same container, a small stdio server of our own) is drawn over a draft too, and its
+sentence ends on one key more: `Send or clear your message to answer · ctrl+s to stash · esc to decline`, cut to one row with a notice
+and without. The box cleared, `You can answer in a moment` stands in its place, and within 1.2 s the form is drawn with no box.
+
+| File | Shows |
+|---|---|
+| `draft-form-2.1.358-80x24.txt` | a form with one text field over a draft, nothing on the notice row |
+| `draft-form-effort-2.1.358-{80x24,64x24,40x24,28x24}.txt` | the same, `◐ medium · /effort` on that row; cut from 64 columns down |
+| `draft-url-effort-2.1.358-{80x24,40x24}.txt` | a URL to open |
+| `draft-form-clearing-2.1.358-80x24.txt` | 0.3 s after Ctrl+U |
+| `draft-{form,url}-cleared-2.1.358-80x24.txt` | after it, the form or the URL itself |
+
 A plan to approve (`ExitPlanMode`) is not drawn at all over a draft (#6222; the same container): `Claude has a question for you. It
 shows once you send or clear what you're typing.` stands over the notice row, wrapped and never cut, each row from the pane's first
 column, in the grey the row above left on. No other dialog gives it: a permission of each kind, an AskUserQuestion and an MCP form

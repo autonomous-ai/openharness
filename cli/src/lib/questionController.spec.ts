@@ -1429,6 +1429,15 @@ describe('a dialog that waits on the person (#5479)', () => {
       t.watcher.stopAll()
     })
   })
+  it.each([['form'], ['url']])('an MCP server\'s %s over a draft keeps its hook\'s wait, told once as long as the draft stands', async (what) => {
+    const t = overDraft([ownScreen('multiline-draft-2.1.358-40x24')])
+    await t.ticks(1)
+    t.now.screen = ownScreen(`draft-${what}-effort-2.1.358-80x24`)
+    t.watcher.awaitDialog('s1')
+    await t.ticks(8)
+    expect(t.calls).toEqual([['dialog', expect.stringMatching(/^q_[0-9a-f]{8}$/), 'draft']])
+    t.watcher.stopAll()
+  })
   it('a permission over a draft whose call moved before the box was cleared: the first closes, the next is its own', async () => {
     const asked = { now: 'toolu_1' }
     const t = overDraft([ownScreen('multiline-draft-2.1.358-40x24')], { asking: () => asked.now })
@@ -1483,10 +1492,10 @@ describe('a dialog that waits on the person (#5479)', () => {
     expect(sendKey).not.toHaveBeenCalled()
     expect(sendText).not.toHaveBeenCalled()
   })
-  // Nothing to press for a plan behind a draft either: its rows are not drawn, and a key would go into the box (#6222).
-  it('an answer to a plan behind a draft types nothing, and says to clear the message', async () => {
+  // Nothing to press for a plan behind a draft, or a server's form over one: a key would go into the box (#6222).
+  it.each([['a plan behind', 'plan'], ['a form over', 'form'], ['a URL to open over', 'url-effort']])('an answer to %s a draft types nothing, and says to clear the message', async (_what, name) => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
-    const sendKey = vi.fn(async () => true), sendText = vi.fn(async () => true), read = screenFor('claude').inspect(ownScreen('draft-plan-2.1.358-80x24'))
+    const sendKey = vi.fn(async () => true), sendText = vi.fn(async () => true), read = screenFor('claude').inspect(ownScreen(`draft-${name}-2.1.358-80x24`))
     expect(read.question).toBeNull()
     const controller = new AskQuestionController({ getSession: () => ({ ...row(), sessionId: 's1' }) as RegisteredSession,
       capture: async () => 'pane', readQuestion: async () => (read.dialog === 'draft' ? read.dialog : null), sendKey, sendText, wait: async () => {},

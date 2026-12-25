@@ -257,6 +257,9 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
       'question-effort-2.1.358-80x24', 'question-effort-2.1.358-40x24', 'permission-ultracode-2.1.358-80x24', 'permission-ultracode-2.1.358-40x24',
       'permission-notice-2.1.358-80x24', 'permission-notice-2.1.358-40x24', 'permission-tall-2.1.358-80x24',
       'permission-notebook-2.1.358-80x24', 'permission-edit-2.1.358-80x13', 'permission-mcp-2.1.358-80x24', 'question-tabs-2.1.358-80x24',
+      // An MCP server's form or URL, whose sentence ends on `esc to decline` (#6222).
+      'form-2.1.358-80x24', 'form-effort-2.1.358-80x24', 'form-effort-2.1.358-64x24', 'form-effort-2.1.358-40x24', 'form-effort-2.1.358-28x24',
+      'url-effort-2.1.358-80x24', 'url-effort-2.1.358-40x24',
       // A plan it does not draw until the box is empty (#6222).
       'plan-2.1.358-80x24', 'plan-effort-2.1.358-160x50', 'plan-effort-2.1.358-80x24', 'plan-effort-2.1.358-40x24', 'plan-effort-2.1.358-28x24',
       'plan-effort-2.1.358-24x24', 'plan-two-rows-2.1.358-80x24', 'plan-queued-2.1.358-80x24', 'plan-long-2.1.358-80x24',
