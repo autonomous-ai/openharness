@@ -2,8 +2,8 @@
  * The person stops an agent while a message waits in its engine's own queue, typed into the turn that ran (#6050). What the
  * engine does with it is its own (harness/fakeEngineStop.mjs): Claude Code reads it at once, by itself, and Codex puts it back
  * in its box, unsent. One typed and not sent stays in the box. A teammate's is read once either way, never with the person's
- * next message; the person's own is theirs again, and Harness never sends it by itself. Codex is pressed Esc, or Ctrl-C while
- * messages wait, as its screen says, and nothing while they wait with words in its box: the person is told (#6069).
+ * next message; the person's own is theirs again, and Harness never sends it by itself. Each is pressed Esc, but Codex Ctrl-C
+ * while messages wait, as its screen says, and nothing while they wait with words in its box: the person is told (#6069).
  *
  * What the model read is the stand-in's own note (`read-prompts`), and what was pressed in it are two more: each Enter
  * (`submitted-prompts`) and each stop (`interrupts`). The turn stopped holds for ten minutes, so nothing but the stop ends it,
@@ -172,12 +172,12 @@ describe('a stop while a message waits in the engine\'s queue', () => {
     await t.ended(theirs.join('\n'))
     // The stop alone was pressed: no Enter, an empty one included.
     expect(t.sent()).toEqual([HOLD, ...theirs])
-    expect(t.pressed()).toEqual(['C-c'])
+    expect(t.pressed()).toEqual(['Escape'])
     t.say('the next ask')
     await t.ended('the next ask')
     expect(t.read()).toEqual([[HOLD], theirs, ['the next ask']])
     expect(t.sent()).toEqual([HOLD, ...theirs, 'the next ask'])
-    expect(t.pressed()).toEqual(['C-c'])
+    expect(t.pressed()).toEqual(['Escape'])
     expect(t.waits()).toBe(false)
     expect(t.told()).toEqual([])
   })
@@ -212,7 +212,7 @@ describe('a stop while a message waits in the engine\'s queue', () => {
     const second = expect.stringContaining('The cleanup leaves workers running.')
     expect(t.read()).toEqual([[HOLD], [first], [second], ['the next ask']])
     expect(t.sent()).toEqual([HOLD, first, second, 'the next ask'])
-    expect(t.pressed()).toEqual(['C-c'])
+    expect(t.pressed()).toEqual(['Escape'])
     expect(t.told()).toEqual([])
   })
 

@@ -12,6 +12,7 @@ import {
   isNoTmuxServerError,
   LOAD_BUFFER_TIMEOUT_MS,
   pasteRawIntoTmux,
+  sendKeyToTmux,
   sendLiteralToTmux,
   sendToTmux,
   tmuxCaptureArgs,
@@ -649,6 +650,15 @@ if [ "$1" = "paste-buffer" ] && [ "$TMUX_SUBMIT_FAIL" = "1" ]; then exit 2; fi
       writeFileSync(argsFile, '')
       expect(await sendToTmux('%7', 'clear to send', { beforeEnter: async () => null })).toBe(true)
       expect(commands().at(-1)).toBe('send-keys -t %7 Enter')
+
+      // The Stop's key leaves tmux's scroll mode, which would take it, in the same command (#6216). No other key does.
+      writeFileSync(argsFile, '')
+      expect(await sendKeyToTmux('%7', 'Escape', undefined, true)).toBe(true)
+      expect(await sendKeyToTmux('%7', 'Escape')).toBe(true)
+      expect(await sendKeyToTmux('%7', 'Escape', () => false, true)).toBe(false)
+      expect(commands()).toEqual([
+        'if-shell -F -t %7 #{pane_in_mode} send-keys -t %7 -X cancel ; send-keys -t %7 Escape', 'send-keys -t %7 Escape',
+      ])
 
       // A revoked engine operation must not paste after waiting for a tmux room or buffer load.
       writeFileSync(argsFile, '')

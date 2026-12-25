@@ -696,9 +696,9 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
     return terminalEnterWithheld(sent.withheld)
   }
 
-  async sendKey(runtime: TmuxRuntimeRef, key: TerminalLogicalKey, allowed?: () => boolean): Promise<TerminalActionResult> {
+  async sendKey(runtime: TmuxRuntimeRef, key: TerminalLogicalKey, allowed?: () => boolean, leaveScroll?: true): Promise<TerminalActionResult> {
     if (allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
-    return legacyActionResult(await sendKeyToTmux(runtime.paneId, TMUX_KEYS[key], allowed), 'tmux key input')
+    return legacyActionResult(await sendKeyToTmux(runtime.paneId, TMUX_KEYS[key], allowed, leaveScroll), 'tmux key input')
   }
 
   async setTitle(runtime: TmuxRuntimeRef, title: string): Promise<TerminalActionResult> {

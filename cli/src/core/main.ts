@@ -30,7 +30,7 @@ import { createSnapshotTransport } from './engines/snapshotTransport.js'
 import { restartAnswer, RESTART_CAPABILITIES, RESTART_IN_FLIGHT, RESTART_QUEUED, RESTART_READ, RESTART_REPLY_BYTES,
   RESTART_VERSION, RESTART_WAIT_MS } from '../engines/worker/restartProtocol.js'
 import { masterRunsEngineResumeRepair } from '../harnessd/services.js'
-import { submissionPolicy } from '../engines/submissionPolicies.js'
+import { seesTurns, submissionPolicy } from '../engines/submissionPolicies.js'
 import { createSubmissionTransport } from './engines/submissionTransport.js'
 import { masterRunsEngineSubmission } from '../harnessd/services.js'
 /**
@@ -803,7 +803,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const submissionTransport = createSubmissionTransport({
     call: (service, type, payload, waitMs) => serviceLinksRef?.call(service, type, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
   })
-  const submissions = createSubmissions({ policy: submissionPolicy, handles: isolatedSubmission, transport: submissionTransport, resolve: id => registry.resolve(id),
+  const submissions = createSubmissions({ policy: submissionPolicy, seesTurns, handles: isolatedSubmission, transport: submissionTransport, resolve: id => registry.resolve(id),
     inline: engine => readerEngine(engine) ? inline?.submissionFor(engine) : inProcessSubmission(engine) })
   // Codex's shared app-server, spoken to from its worker: core identifies the conversation and decides.
   const nativeControls = createNativeControls({
@@ -1515,6 +1515,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   let cancelLate: ((id: string) => Promise<boolean>) | undefined
   const inputs = createInput({
     restop: (sessionId) => { void cancelLate?.(sessionId) },
+    drain: (sessionId) => watcher.pollSession(sessionId),
     shortTurns,
     readScreen: screens.read,
     submission: submissions,

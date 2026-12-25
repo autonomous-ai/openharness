@@ -517,9 +517,12 @@ export function pasteRawIntoTmux(pane: string, text: string, allowed?: () => boo
   return tmuxPasteText(pane, text, true, allowed, undefined, paste).then((result) => result === 'pasted')
 }
 
-export function sendKeyToTmux(pane: string, key: string, allowed?: () => boolean): Promise<boolean> {
+/** [leaveScroll]: a pane in tmux's own scroll mode takes any key for itself, so it is left first, by tmux's command and in the
+ *  same one, where nothing comes between: the engine gets [key] alone. */
+export function sendKeyToTmux(pane: string, key: string, allowed?: () => boolean, leaveScroll?: true): Promise<boolean> {
   if (allowed?.() === false) return Promise.resolve(false)
+  const leave = leaveScroll ? ['if-shell', '-F', '-t', pane, '#{pane_in_mode}', `send-keys -t ${pane} -X cancel`, ';'] : []
   return new Promise((resolve) => {
-    run('tmux', ['send-keys', '-t', pane, key], { timeout: 2000 }, (err) => resolve(!err))
+    run('tmux', [...leave, 'send-keys', '-t', pane, key], { timeout: 2000 }, (err) => resolve(!err))
   })
 }

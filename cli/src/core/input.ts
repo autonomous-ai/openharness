@@ -45,6 +45,8 @@ export interface InputDeps {
   /** The app's own Stop of an agent, as the person's goes (core/turns/cancel.ts): for a turn that showed after a Stop
    *  pressed nothing (#6069). */
   restop?: (sessionId: string) => void
+  /** Read what an engine's record has that is not delivered yet (Watcher.pollSession). */
+  drain?: (sessionId: string) => Promise<void>
   /** An engine's own reading of a prompt typed into its pane, and the key it names after its Enter (core/engines/submissions.ts). */
   submission: SubmissionReader
   resolve: (id: string) => RegisteredSession | undefined
@@ -353,6 +355,7 @@ export function sessionInputDeps(
     readScreen: deps.readScreen,
     submission: deps.submission,
     restop: deps.restop,
+    drain: deps.drain,
     getSession: (id) => resolve(id),
     onDelivery: (event) => {
       // One listener's failure is its own: its throw kept a stop from answering every message behind this one (#6058).
@@ -393,7 +396,7 @@ export function sessionInputDeps(
         return behind && behind !== LEFT_IN_BOX ? terminalActionNotStarted('team_waiting_draft') : written
       })
     },
-    sendKey: (id, key, allowed) => deviceInput().legacyWrite(id, () => keyTerminalAction(id, key, allowed)),
+    sendKey: (id, key, allowed, ...scroll) => deviceInput().legacyWrite(id, () => keyTerminalAction(id, key, allowed, ...scroll)),
     left: {
       look: (agentId, enters) => deviceInput().legacyWrite(agentId, () => left.look(agentId, enters)),
       has: (agentId) => left.has(agentId),

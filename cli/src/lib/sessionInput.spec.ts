@@ -37,7 +37,22 @@ function session(engine: RegisteredSession['engine'] = 'codex'): RegisteredSessi
  */
 const claudeBox = (draft: string, above = '') => `${above}${'─'.repeat(40)}\n❯ ${draft}\n${'─'.repeat(40)}\n  ? for shortcuts`
 const codexComposer = (draft: string, footer = '  ? for shortcuts') => `\n\u001b[1m›\u001b[0m ${draft}\n\n${footer}`
-/** agy's own screens, captured. */
+/** [deps] of an engine whose turn is drawn, as a Stop must read it to press its key, until that key is in. */
+const untilStopped = <T extends Pick<SessionInputDeps, 'sendKey' | 'capture'>>(deps: T, box = claudeBox): T => {
+  let stopped = false
+  const sendKey: SessionInputDeps['sendKey'] = async (...pressed) => {
+    const done = await deps.sendKey(...pressed)
+    if (pressed[1] === 'Escape') stopped ||= typeof done !== 'object' || done.dispatch !== 'not_started'
+    return done
+  }
+  return { ...deps, sendKey, capture: async (id: string) => stopped ? await deps.capture?.(id) ?? box('') : box('', '✻ Working… (3s)\n\n') }
+}
+/** The same, its pane an idle one until [work]: for a message typed there first. */
+const workingLater = () => {
+  let idle = true
+  const deps = untilStopped<Pick<SessionInputDeps, 'sendKey' | 'capture'>>({ sendKey: async () => true })
+  return { deps: { ...deps, capture: async (id: string) => idle ? claudeBox('') : await deps.capture!(id) }, work: () => { idle = false } }
+}
 /** A box Harness left nothing in, which tells a message sent before a Stop from one sent after, as core/leftInBox.ts does. */
 const nothingLeft = (): NonNullable<SessionInputDeps['left']> => {
   let stops = 0
@@ -45,6 +60,7 @@ const nothingLeft = (): NonNullable<SessionInputDeps['left']> => {
     stopped: () => false, entered: () => false, forget: () => {}, stop: () => { stops++ }, going: () => { const before = stops; return () => stops === before } }
 }
 
+/** agy's own screens, captured. */
 const agyScreen = (name: string) => readFileSync(new URL(`../engines/agy/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
 const agyBox = (draft: string) => `${'─'.repeat(40)}\n> ${draft}\n${'─'.repeat(40)}${draft ? '' : '\n? for shortcuts'}`
 
@@ -2478,7 +2494,7 @@ describe('SessionInputController', () => {
         const resolve = () => current
         const screens = createScreens({ handles: () => false, transport: { read: vi.fn() }, resolve,
           inline: (name, capture) => capture === null ? undefined : screenFor(name).inspect(capture) })
-        const submission = createSubmissions({ policy: submissionPolicy, handles: () => false, transport: { read: vi.fn(), echo: vi.fn() },
+        const submission = createSubmissions({ policy: submissionPolicy, seesTurns: () => false, handles: () => false, transport: { read: vi.fn(), echo: vi.fn() },
           resolve, inline: name => submissionFor(name) })
         const controller = new SessionInputController({ readScreen: screens.read, submission, getSession: () => current,
           validateRuntime: async () => true, inject: async () => { current = after; return true }, sendKey,
@@ -3212,14 +3228,14 @@ describe('a delivery sent while the agent works', () => {
     t.controller.forget('s1')
   })
 
-  it('waits while a cancel presses Ctrl-C, and goes after it', async () => {
+  it('waits while a cancel presses its key, and goes after it', async () => {
     vi.useFakeTimers()
     let pressed!: (ok: boolean) => void
     const keys: string[] = []
-    const t = setup('claude', { sendKey: vi.fn((_target: string, key: string) => {
+    const t = setup('claude', untilStopped({ sendKey: vi.fn((_target: string, key: string) => {
       keys.push(key)
-      return key === 'C-c' ? new Promise<boolean>(resolve => { pressed = resolve }) : Promise.resolve(true)
-    }) })
+      return key === 'Escape' ? new Promise<boolean>(resolve => { pressed = resolve }) : Promise.resolve(true)
+    }) }))
     t.controller.setTurnOpen('s1', true)
     t.controller.cancel('s1')
     await vi.advanceTimersByTimeAsync(1)
@@ -3228,7 +3244,7 @@ describe('a delivery sent while the agent works', () => {
     expect(t.inject).not.toHaveBeenCalled()
     pressed(true)
     await vi.advanceTimersByTimeAsync(1_000)
-    expect(keys).toEqual(['C-c'])
+    expect(keys).toEqual(['Escape'])
     expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from a builder', undefined, expect.any(Object))
     t.controller.forget('s1')
   })
@@ -3702,49 +3718,355 @@ describe('optional lamp delivery preserves legacy behavior', () => {
 
   // Claude Code 2.1.358 keeps asking at Ctrl-C, and closes its permission or question at Esc, which ends the turn (#6141).
   // Only the engines measured so take Esc there: agy, not yet measured, keeps Ctrl-C.
-  describe('a Stop on an engine asking the person (#6141)', () => {
-    const claude = (name: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'engines', 'claude', '__fixtures__', name), 'utf8')
-    const agy = (name: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'engines', 'agy', '__fixtures__', name), 'utf8')
-    const stopping = (engine: 'claude' | 'agy', capture: () => Promise<string | null>) => {
-      const keys: string[] = [], onError = vi.fn()
+  // One way for every engine that declares its Stop (#6216), on real screens of Claude Code 2.1.358 and Antigravity 1.6.3 as a
+  // Stop came and a second after its key. Codex's own cases follow.
+  describe('a Stop on Claude Code and Antigravity', () => {
+    const shot = (engine: 'claude' | 'agy', name: string) =>
+      readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'engines', engine, '__fixtures__', name), 'utf8')
+    const claude = (name: string) => shot('claude', `${name}-2.1.358-80x24.txt`), agy = (name: string) => shot('agy', `${name.replace(/-(?=\d+x)/, '-1.6.3-')}.txt`)
+    afterEach(() => vi.useRealTimers())
+    type Pane = { screen: string | null }
+    /** An engine whose keys do what [key] says to its pane. */
+    const stopping = (engine: 'claude' | 'agy', screen: string | null, key: (pane: Pane, key: string, t: SessionInputController) => void = () => {}, over: Partial<SessionInputDeps> = {}) => {
+      vi.useFakeTimers()
+      const pane: Pane = { screen }, keys: string[] = [], onError = vi.fn(), at: number[] = [], begun = Date.now(), ended = vi.fn(async () => {})
       let reads = 0
-      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+      const controller: SessionInputController = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
         getSession: () => session(engine), validateRuntime: async () => true, inject: async () => true,
-        sendKey: async (_id, key) => { keys.push(key); return true }, capture: async () => { reads++; return capture() }, onError })
-      return { controller, keys, onError, reads: () => reads }
+        sendKey: async (_id, pressed, allowed) => {
+          if (allowed && !allowed()) return false
+          keys.push(pressed); at.push(Date.now() - begun); key(pane, pressed, controller); return true
+        }, capture: async () => { reads++; return pane.screen }, onError, ...over })
+      const stop = async (ms = 5_000) => { const stopped = controller.cancel('s1', ended); await vi.advanceTimersByTimeAsync(ms); return stopped }
+      return { controller, pane, keys, at, onError, ended, stop, reads: () => reads }
     }
 
+    // #6141, #6144: Ctrl-C leaves them open, and Esc closes them with the turn.
     it.each([
       ['a permission', 'stop-permission-2.1.358-80x24.txt'],
       ['a described permission', 'permission-described-2.1.357-80x24.txt'],
       ['a question', 'question-2opt-2.1.339-60x13.txt'],
-      // Its view scrolled up over the permission (#6144): Esc closes it there too, and the turn ends (2.1.358, Builder04).
       ['a permission under its scrolled view', 'scrolled-permission-up-2.1.358-80x24.txt'],
       ['a permission under its scrolled view, in a light theme', 'scrolled-permission-up-light-2.1.358-80x24.txt'],
-    ])('presses Esc, once, on Claude Code asking %s', async (_what, name) => {
-      const t = stopping('claude', async () => claude(name))
-      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
-      expect(t.keys).toEqual(['Escape'])
-      expect(t.reads()).toBe(1)
-    })
-
-    it.each([
-      ['at work', async () => claudeBox('', '✻ Working (esc to interrupt)\n\n')],
-      ['whose turn its Esc ended', async () => claude('stop-permission-esc-2.1.358-80x24.txt')],
-      ['whose screen can\'t be read', async () => null],
-      ['whose capture fails', async () => { throw new Error('no pane') }],
-    ])('presses Ctrl-C, as before, on Claude Code %s', async (_what, capture) => {
-      const t = stopping('claude', capture as () => Promise<string | null>)
-      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
-      expect(t.keys).toEqual(['C-c'])
+      ['a permission over words in the box', 'draft-permission-2.1.358-80x24.txt'],
+    ])('presses Esc, once and at once, on Claude Code asking %s', async (_what, name) => {
+      const t = stopping('claude', shot('claude', name), (pane) => { pane.screen = claude('stop-permission-esc') })
+      expect(await t.stop()).toBe(true)
+      expect([t.keys, t.at]).toEqual([['Escape'], [0]])
       expect(t.onError).not.toHaveBeenCalled()
     })
 
-    it('presses Ctrl-C on Antigravity asking a permission, and reads nothing first: what its Esc does there is not measured', async () => {
-      const t = stopping('agy', async () => agy('permission-1.6.3-80x30.txt'))
+    it.each([
+      ['claude', 'words in the box', claude('stop-draft'), claude('stop-draft-ended')],
+      ['claude', 'its view scrolled up', claude('stop-scrolled'), claude('stop-scrolled-ended')],
+      ['agy', 'words in the box', agy('working-draft-80x24'), agy('stopped-draft-80x24')],
+      ['agy', 'a command at work', agy('working-tool-110x32'), agy('idle-after-cancel-110x32')],
+      ['agy', 'a permission asked', agy('permission-80x30'), agy('idle-after-skip-110x52')],
+      ['agy', 'a question asked', agy('question-110x32'), agy('idle-after-skip-110x52')],
+    ] as const)('presses Esc once, and never Ctrl-C, on %s with a turn running and %s', async (engine, _what, before, after) => {
+      const t = stopping(engine, before, (pane) => { pane.screen = after })
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(true)
+      expect([t.keys, t.at]).toEqual([['Escape'], [0]])
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
+    // agy's Esc puts what waits in its queue back in the box, unsent, as Codex's Ctrl-C does: said the same (#6057), and no more
+    // keys are pressed on words that wait. A teammate's is said at the person's next message.
+    it.each([
+      ['the person\'s', [undefined], 1], ['a teammate\'s', ['team:1'], 0], ['nobody\'s of Harness\'s', [], 0],
+      ['the person\'s, a teammate\'s after it', [undefined, 'team:1'], 1], ['a teammate\'s, the person\'s after it', ['team:1', undefined], 1],
+    ] as const)('presses Esc once on Antigravity with a message waiting, and says it waits in the box: %s', async (_whose, from, told) => {
+      const back = vi.fn(), left = { ...nothingLeft(), back }
+      const t = stopping('agy', agy('working-queued-80x24'), (pane) => { pane.screen = agy('stopped-queued-80x24') },
+        { left, beforeTeamWrite: async () => null, injectTeam: async () => true })
+      t.controller.setTurnOpen('s1', true)
+      for (const [i, deliveryId] of from.entries()) {
+        t.controller.submit('s1', `later ${i + 1}`, deliveryId)
+        await vi.advanceTimersByTimeAsync(1_000)
+      }
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+      expect(t.onError.mock.calls.map(([, text]) => text)).toEqual(told ? [messageStillWaitsText('agy')] : [])
+      const team = from.flatMap((deliveryId, i) => deliveryId ? [`later ${i + 1}`] : [])
+      expect(back.mock.calls.map(([, texts]) => texts)).toEqual(team.length ? [team] : [])
+      t.controller.forget('s1')
+    })
+
+    // A command left running keeps agy's pane busy after its turn.
+    it('says the message waits in Antigravity\'s box with a command left running too', async () => {
+      const plain = (row: string) => row.replace(/\u001b\[[0-9;:]*m/g, '').trimEnd()
+      const after = agy('background-waiting-130x40').split('\n').map((row) => plain(row) === '>' ? '> later' : row).join('\n')
+      const t = stopping('agy', agy('working-queued-80x24'), (pane) => { pane.screen = after })
+      t.controller.setTurnOpen('s1', true)
+      t.controller.submit('s1', 'later')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(await t.stop()).toBe(true)
+      expect(await readInlineScreen(session('agy'), t.pane.screen!)).toMatchObject({ busy: true, pane: { draft: true }, turn: { drawn: false } })
+      expect(t.onError.mock.calls.map(([, text]) => text)).toEqual([messageStillWaitsText('agy')])
+      t.controller.forget('s1')
+    })
+
+    it.each([
+      ['claude', claude('stop-draft-ended')], ['claude', claude('stop-permission-esc')], ['claude', claude('stop-subagents-ended')],
+      ['claude', shot('claude', 'background-shell-2.1.357-130x40.txt')], ['agy', agy('idle-first-110x32')], ['agy', agy('stopped-draft-80x24')],
+      // A list a person opened with no turn running is theirs.
+      ['agy', agy('popup-slash-110x32')],
+    ] as const)('presses nothing on %s with no turn running, at one Stop or at ten', async (engine, screen) => {
+      const t = stopping(engine, screen)
+      for (let n = 0; n < 10; n++) await t.stop(100)
+      expect(t.keys).toEqual([])
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
+    // The list takes the first Esc and keeps its words. Claude Code draws it over the turn, so the record alone says one runs.
+    it.each([
+      ['claude', claude('stop-list'), claude('stop-list-closed'), claude('stop-draft-ended')],
+      ['agy', agy('working-list-80x24'), agy('working-list-closed-80x24'), agy('stopped-draft-80x24')],
+    ] as const)('closes a list open over %s\'s box, reads again, and ends the turn', async (engine, open, closed, ended) => {
+      const t = stopping(engine, open, (pane) => { pane.screen = pane.screen === open ? closed : ended })
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual(['Escape', 'Escape'])
+    })
+
+    // Two Esc on an idle empty box open the rewind list.
+    it('presses no second Esc when the turn ended as the list closed', async () => {
+      const t = stopping('claude', claude('stop-list'), (pane, _key, controller) => {
+        pane.screen = claude('stop-draft-ended')
+        controller.onTurnEnded('s1')
+      })
+      t.controller.setTurnOpen('s1', true)
+      await t.stop()
+      expect(t.keys).toEqual(['Escape'])
+    })
+
+    // Its first Esc only leaves insert mode, which nothing on the screen need say: the turn is still drawn a while after.
+    it('presses Esc again on a Claude Code in Vim\'s insert mode, whose first one left the turn running', async () => {
+      const t = stopping('claude', claude('stop-vim-insert'), (pane) => { pane.screen = claude(pane.screen === claude('stop-vim-insert') ? 'stop-vim-normal' : 'stop-vim-ended') })
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual(['Escape', 'Escape'])
+      expect(t.at[1]).toBeGreaterThanOrEqual(1_500)
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
+    it('presses three keys at most, the one for a list among them, then says it didn\'t stop', async () => {
+      const t = stopping('claude', claude('stop-list'), (pane) => { pane.screen = claude('stop-list-closed') })
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop(10_000)).toBe(false)
+      expect(t.keys).toEqual(['Escape', 'Escape', 'Escape'])
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', "Claude Code didn't stop. Stop it in its terminal.")
+      expect(t.ended).not.toHaveBeenCalled()
+    })
+
+    it('gives a slow end its time: one Esc where the turn is drawn for a second more', async () => {
+      const t = stopping('claude', claude('stop-draft'), (pane) => { setTimeout(() => { pane.screen = claude('stop-draft-ended') }, 1_300) })
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+    })
+
+    // Claude Code sends its queued message at once: that turn is the person's, not the one the Stop met.
+    it.each([['at once', 0], ['only once its record is read, before a second key', 60_000]] as const)(
+      'leaves the queued message\'s turn alone, the stopped turn\'s end told %s', async (_when, late) => {
+        const next = (controller: SessionInputController) => { controller.onTurnEnded('s1', false, true); controller.onTurnStarted('s1', 'the made-up note') }
+        let pressed = false
+        const t = stopping('claude', claude('stop-queued'), (pane, _key, controller) => {
+          pane.screen = claude('stop-queued-next'); pressed = true
+          if (!late) setTimeout(() => next(controller), 130)
+        }, { drain: async () => { if (late && pressed) { pressed = false; next(t.controller) } } })
+        t.controller.setTurnOpen('s1', true)
+        expect(await t.stop()).toBe(true)
+        expect(t.keys).toEqual(['Escape'])
+        expect(t.onError).not.toHaveBeenCalled()
+        expect(t.ended).toHaveBeenCalledExactlyOnceWith({ read: true, next: true })
+        // A Stop now is for that turn.
+        t.pane.screen = claude('stop-draft')
+        void t.stop(10)
+        await vi.advanceTimersByTimeAsync(10)
+        expect(t.keys).toEqual(['Escape', 'Escape'])
+        t.controller.forget('s1')
+      })
+
+    // Taken as pressed, the agent was told as ended while it worked on.
+    it('says it did not reach, and ends nothing, when its key was refused', async () => {
+      const t = stopping('claude', claude('stop-draft'), undefined, { sendKey: async () => terminalActionNotStarted(TERMINAL_LEASE_REFUSED) })
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(false)
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', 'Stop did not reach this agent.')
+      expect(t.ended).not.toHaveBeenCalled()
+    })
+
+    it('reads on after a key that may have gone in, and ends the turn once the screen says so', async () => {
+      const pane = { screen: claude('stop-draft') }
+      const t = stopping('claude', null, undefined, { capture: async () => pane.screen,
+        sendKey: async () => { pane.screen = claude('stop-draft-ended'); return { state: 'unknown', dispatch: 'possibly_executed', reason: 'tmux key input' } } })
+      t.controller.setTurnOpen('s1', true)
+      await t.stop()
+      expect(t.onError).not.toHaveBeenCalled()
+      expect(t.ended).toHaveBeenCalledExactlyOnceWith({ read: true })
+    })
+
+    it('says it didn\'t stop when its second key is refused, and not when that was as the turn ended', async () => {
+      for (const ended of [false, true]) {
+        let keys = 0
+        const t = stopping('claude', claude('stop-vim-insert'), undefined, { sendKey: async () => {
+          if (!keys++) { t.pane.screen = claude('stop-vim-normal'); return true }
+          if (ended) t.controller.onTurnEnded('s1', false, true)
+          return terminalActionNotStarted('terminal control revoked')
+        } })
+        t.controller.setTurnOpen('s1', true)
+        expect(await t.stop()).toBe(ended)
+        expect(keys).toBe(2)
+        expect(t.onError.mock.calls).toEqual(ended ? [] : [['s1', "Claude Code didn't stop. Stop it in its terminal."]])
+        expect(t.ended).toHaveBeenCalledTimes(ended ? 1 : 0)
+      }
+    })
+
+    describe('with its turn over and a sub-agent at work', () => {
+      // Esc does nothing to it, and one Ctrl-C ends it; a second at an idle box would quit Claude Code.
+      it('presses one Ctrl-C on Claude Code, whatever Stops come after, and tells its end', async () => {
+        const t = stopping('claude', claude('stop-subagents'), (pane) => { setTimeout(() => { pane.screen = claude('stop-subagents-ended') }, 300) })
+        // The core holds the turn open for its sub-agents.
+        t.controller.setTurnOpen('s1', true)
+        const both = [t.controller.cancel('s1', t.ended), t.controller.cancel('s1', t.ended)]
+        await vi.advanceTimersByTimeAsync(3_000)
+        await Promise.all(both)
+        await t.stop(); await t.stop()
+        expect(t.keys).toEqual(['C-c'])
+        expect(t.ended.mock.calls[0]).toEqual([{ read: true }])
+        expect(t.onError).not.toHaveBeenCalled()
+      })
+
+      it('presses one a Stop where it runs on, and says so', async () => {
+        const t = stopping('claude', claude('stop-subagents'))
+        expect(await t.stop(10_000)).toBe(false)
+        expect(t.keys).toEqual(['C-c'])
+        expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', 'Stop did not reach this agent.')
+      })
+
+      // Ctrl-C only empties the box there.
+      it('presses nothing with words in the box, and says where to go on', async () => {
+        const t = stopping('claude', claude('stop-subagents-draft'))
+        t.controller.setTurnOpen('s1', true)
+        expect(await t.stop()).toBe(false)
+        expect(t.keys).toEqual([])
+        expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', "Claude Code's sub-agents still run: its prompt has unsent text. Clear it in its terminal, then press Stop again.")
+      })
+
+      // Neither key ends one, and a second does harm.
+      it('presses nothing on Antigravity, and says where to go on', async () => {
+        const t = stopping('agy', agy('background-helper-working-130x40'))
+        t.controller.setTurnOpen('s1', true)
+        expect(await t.stop()).toBe(false)
+        expect(t.keys).toEqual([])
+        expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', "Antigravity's sub-agents can't be stopped from here. Stop them in its terminal.")
+      })
+    })
+
+    // Its turn is open by its record, as it waits on its command: nothing is at work that a key ends.
+    it('presses nothing and says nothing where only a command runs on in Antigravity\'s background', async () => {
+      const t = stopping('agy', agy('background-waiting-130x40'))
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(false)
+      expect(t.keys).toEqual([])
+      expect(t.onError).not.toHaveBeenCalled()
+      expect(t.ended).not.toHaveBeenCalled()
+    })
+
+    it('reads a screen it can\'t read a few times more, then says at once that it did not reach, and the next press is a fresh one', async () => {
+      const t = stopping('claude', null, (pane) => { pane.screen = claude('stop-draft-ended') })
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop(500)).toBe(false)
+      expect([t.keys, t.reads()]).toEqual([[], 5])
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', 'Stop did not reach this agent.')
+      t.pane.screen = claude('stop-draft')
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+    })
+
+    it('presses its key once the screen can be read again, and reads on over one frame it can\'t after it', async () => {
+      const t = stopping('claude', null, (pane) => { pane.screen = null; setTimeout(() => { pane.screen = claude('stop-draft-ended') }, 150) })
+      setTimeout(() => { t.pane.screen = claude('stop-draft') }, 250)
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
+    // Its end told, the turn's late end can't take what was sent meanwhile for its own.
+    it('types what was sent meanwhile only once the end is told', async () => {
+      const order: string[] = []
+      const t = stopping('claude', claude('stop-draft'), (pane) => { pane.screen = claude('stop-draft-ended') }, { inject: async (_id, text) => { order.push(text); return true } })
+      t.ended.mockImplementation(async () => { await new Promise((done) => setTimeout(done, 400)); order.push('told') })
+      t.controller.setTurnOpen('s1', true)
+      const stopped = t.controller.cancel('s1', t.ended)
+      await vi.advanceTimersByTimeAsync(100)
+      t.controller.submit('s1', 'after stop')
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(await stopped).toBe(true)
+      expect(order).toEqual(['told', 'after stop'])
+      t.controller.forget('s1')
+    })
+
+    // tmux's own scroll mode takes a key for itself: the Stop's leaves it first.
+    it('has its key leave the terminal\'s scroll mode', async () => {
+      const sendKey = vi.fn<SessionInputDeps['sendKey']>(async () => true)
+      const t = stopping('claude', claude('stop-draft'), undefined, { sendKey })
+      void t.stop(10)
+      await vi.advanceTimersByTimeAsync(10)
+      expect(sendKey).toHaveBeenCalledExactlyOnceWith('h1', 'Escape', expect.any(Function), true)
+      t.controller.forget('s1')
+    })
+  })
+
+  // No key but Ctrl-C is known for these, and a second at an idle one can quit it (#6216).
+  describe('a Stop on an engine with no policy', () => {
+    const stopping = (engine: string, over: Partial<SessionInputDeps> = {}, row: Partial<RegisteredSession> = {}) => {
+      const keys: string[] = [], onError = vi.fn()
+      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+        getSession: () => ({ ...session(engine as never), ...row }), validateRuntime: async () => true, inject: async () => true,
+        sendKey: async (_id, key) => { keys.push(key); return true }, capture: async () => null, onError, ...over })
+      return { controller, keys, onError }
+    }
+
+    it.each(['opencode', 'kilo', 'cursor', 'copilot', 'devin', 'hermes', 'muse'])('%s: one Ctrl-C a turn, and none with no turn open', async (engine) => {
+      const t = stopping(engine)
+      expect(await t.controller.cancelConfirmed('s1')).toBe(false)
+      expect(t.keys).toEqual([])
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(await t.controller.cancelConfirmed('s1')).toBe(false)
+      expect(t.keys).toEqual(['C-c'])
+    })
+
+    it('presses for a turn its record told only once it was read again', async () => {
+      const t = stopping('opencode', { drain: async () => { t.controller.onTurnStarted('s1', 'typed by hand') } })
       expect(await t.controller.cancelConfirmed('s1')).toBe(true)
       expect(t.keys).toEqual(['C-c'])
-      expect(t.reads()).toBe(0)
+      t.controller.forget('s1')
+    })
+
+    it('says it did not reach, and ends nothing, when its key was refused', async () => {
+      const t = stopping('opencode', { sendKey: async () => terminalActionNotStarted(TERMINAL_LEASE_REFUSED) }), over = vi.fn(async () => {})
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.controller.cancel('s1', over)).toBe(false)
+      expect(over).not.toHaveBeenCalled()
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', 'Stop did not reach this agent.')
+    })
+
+    // Their turns are told late, or not at all: with none known, one may run.
+    it.each(['pi', 'omp', 'amp', 'grok', 'commandcode', 'openclaw', 'terminal'])('%s: Ctrl-C at every Stop, as before', async (engine) => {
+      const t = stopping(engine)
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.keys).toEqual(['C-c', 'C-c'])
+    })
+
+    it('presses for an agent whose conversation is not known yet: no turn of it can be', async () => {
+      const t = stopping('opencode', {}, { sessionId: '' })
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.keys).toEqual(['C-c'])
     })
   })
 
@@ -3829,7 +4151,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         await vi.advanceTimersByTimeAsync(10_000)
         expect(await stopped).toBe(false)
         alive = false
-        expect(keys).toEqual(['Escape'])
+        expect(keys).toEqual(['Escape', 'Escape'])
         expect(onError).toHaveBeenCalledWith('s1', inlineSubmission.policy('codex')!.stop!.notStoppedText)
       } finally { vi.useRealTimers() }
     })
@@ -4140,12 +4462,12 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       await t.sent('hello')
       readable = false
       t.controller.cancel('s1')
-      await vi.advanceTimersByTimeAsync(1)
+      await vi.advanceTimersByTimeAsync(500)
       expect(t.onError).toHaveBeenCalledWith('s1', 'Stop did not reach this agent.')
       expect(t.keys).toEqual([])
       expect(t.controller.awaitingConfirmation('s1')).toBe(true)
       const confirmed = t.controller.cancelConfirmed('s1').catch((error: Error) => error.name)
-      expect(await settle(confirmed, 1)).toBe('StopUnsure')
+      expect(await settle(confirmed, 500)).toBe('StopUnsure')
       expect(t.controller.awaitingConfirmation('s1')).toBe(true)
       t.controller.forget('s1')
     })
@@ -4309,7 +4631,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       t.controller.setTurnOpen('s1', true)
       t.controller.cancel('s1')
       await vi.advanceTimersByTimeAsync(4_000)
-      expect(t.keys).toEqual(['Escape'])
+      expect(t.keys).toEqual(['Escape', 'Escape'])
       expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', "Codex didn't stop. Press Esc in its terminal.")
       expect(t.controller.awaitingConfirmation('s1')).toBe(true)
       t.controller.forget('s1')
@@ -4446,7 +4768,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       await vi.advanceTimersByTimeAsync(200)
       const second = t.controller.cancel('s1')
       expect(await settle(Promise.all([first, second]))).toEqual([false, false])
-      expect(t.keys).toEqual(['Escape'])
+      expect(t.keys).toEqual(['Escape', 'Escape'])
       expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', "Codex didn't stop. Press Esc in its terminal.")
       t.controller.forget('s1')
     })
@@ -4550,22 +4872,22 @@ describe('optional lamp delivery preserves legacy behavior', () => {
   })
 
   // Seen once in seven Codex Stop runs (2026-11-10), kept on Claude Code, whose Stop is still Ctrl-C whatever its screen shows
-  // (Codex's is Esc, read from its screen first: #6069): a message sent within a second of Stop was typed while the
-  // Ctrl-C was still on its way, then the cancel's bookkeeping, done after the key, settled it as cancelled and
+  // (Esc since, read from the screen first: #6069, #6216): a message sent within a second of Stop was typed while the
+  // key was still on its way, then the cancel's bookkeeping, done after the key, settled it as cancelled and
   // dropped its submit check, so it was received and never typed into a turn.
-  it.each(['cancel', 'cancelConfirmed'] as const)('types a message sent while %s is still pressing Ctrl-C after the key, and keeps it', async (how) => {
+  it.each(['cancel', 'cancelConfirmed'] as const)('types a message sent while %s is still pressing its key after it, and keeps it', async (how) => {
     vi.useFakeTimers()
     let pressed!: (ok: boolean) => void
     const keys: string[] = [], typed: string[] = [], said: string[] = []
-    const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+    const controller = new SessionInputController(untilStopped({ readScreen: readInlineScreen, submission: inlineSubmission,
       getSession: () => session('claude'), validateRuntime: async () => true,
       inject: async (_id, text) => { typed.push(text); return true },
-      sendKey: (_id, key) => { keys.push(key); return key === 'C-c' ? new Promise<boolean>(resolve => { pressed = resolve }) : Promise.resolve(true) },
-      capture: async () => codexComposer(''), onError: vi.fn() })
+      sendKey: (_id, key) => { keys.push(key); return key === 'Escape' ? new Promise<boolean>(resolve => { pressed = resolve }) : Promise.resolve(true) },
+      onError: vi.fn() }))
     controller.setTurnOpen('s1', true)
     const cancelled = how === 'cancel' ? (controller.cancel('s1'), Promise.resolve(true)) : controller.cancelConfirmed('s1')
     await vi.advanceTimersByTimeAsync(1)
-    expect(keys).toEqual(['C-c'])
+    expect(keys).toEqual(['Escape'])
     controller.submit('s1', 'after stop', undefined, (outcome) => { said.push(outcome) })
     await vi.advanceTimersByTimeAsync(1_000)
     expect(typed).toEqual([])
@@ -4579,15 +4901,15 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     controller.forget('s1')
   })
 
-  describe('while a cancel presses Ctrl-C', () => {
+  describe('while a cancel presses its key', () => {
     const pressing = (over: { validateRuntime?: () => Promise<boolean>; inject?: (text: string) => Promise<boolean>; key?: () => Promise<boolean> } = {}) => {
       let pressed!: (ok: boolean) => void
       const typed: string[] = [], said: Record<string, string[]> = {}, onError = vi.fn()
-      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+      const controller = new SessionInputController(untilStopped({ readScreen: readInlineScreen, submission: inlineSubmission,
         getSession: () => session('claude'), validateRuntime: over.validateRuntime ?? (async () => true),
         inject: async (_id, text) => { typed.push(text); return over.inject ? over.inject(text) : true },
-        sendKey: (_id, key) => key === 'C-c' ? over.key?.() ?? new Promise<boolean>(resolve => { pressed = resolve }) : Promise.resolve(true),
-        capture: async () => codexComposer(''), onError })
+        sendKey: (_id, key) => key === 'Escape' ? over.key?.() ?? new Promise<boolean>(resolve => { pressed = resolve }) : Promise.resolve(true),
+        onError }))
       const send = (text: string) => controller.submit('s1', text, undefined, (outcome) => { (said[text] ??= []).push(outcome) })
       return { controller, typed, said, onError, send, press: (ok = true) => pressed(ok) }
     }
@@ -4717,11 +5039,11 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     const checked = wait(), key = wait(), written = wait()
     const onDelivery = vi.fn(), onError = vi.fn(), keys: string[] = [], checks = [checked.done]
     const write = async () => { await written.done; return true }
-    const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+    const controller = new SessionInputController(untilStopped({ readScreen: readInlineScreen, submission: inlineSubmission,
       getSession: () => session('claude'), validateRuntime: async () => { await checks.shift(); return true },
       beforeTeamWrite: async () => null, injectTeam: write, inject: write,
-      sendKey: async (_id, pressed) => { keys.push(pressed); if (pressed === 'C-c') await key.done; return true },
-      capture: async () => claudeBox('a delivery'), onError, onDelivery })
+      sendKey: async (_id, pressed) => { keys.push(pressed); if (pressed === 'Escape') await key.done; return true },
+      capture: async () => claudeBox('a delivery'), onError, onDelivery }))
     controller.submit('s1', 'a delivery', id)
     if (when === 'as') checked.go()
     await vi.advanceTimersByTimeAsync(1)
@@ -4730,7 +5052,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     for (const step of [key, checked, written]) { step.go(); await vi.advanceTimersByTimeAsync(1) }
     expect(controller.awaitingConfirmation('s1')).toBe(false)
     await vi.advanceTimersByTimeAsync(60_000)
-    expect(keys).toEqual(['C-c'])
+    expect(keys).toEqual(['Escape'])
     expect(onDelivery.mock.calls.map(([event]) => event.state)).toEqual(['queued', 'unknown'])
     expect(onError).not.toHaveBeenCalled()
     controller.forget('s1')
@@ -4752,14 +5074,14 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       const t = { running: true, hold: null as string | null, asked: [] as string[], onError: vi.fn(), onDelivery: vi.fn() }
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       let checks = 0
-      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => session('claude'),
+      const controller = new SessionInputController(untilStopped({ readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => session('claude'),
         // The Stop checks the process too, and never waits here.
         validateRuntime: async () => { if (checks++) return true; await gates.get('process')?.done; return t.running },
         beforeTeamWrite: async () => { await gates.get('look')?.done; return t.hold },
         injectTeam: async (_id, text) => { t.asked.push(text); await gates.get('write')?.done; return (writes.length > 1 ? writes.shift() : writes[0]) ?? true },
         inject: async () => true, capture: async () => claudeBox(''), onError: t.onError, onDelivery: t.onDelivery,
         ...(read ? { left: nothingLeft() } : {}),
-        sendKey: async (_id, key) => { if (key === 'C-c') await gates.get('key')?.done; return true } })
+        sendKey: async (_id, key) => { if (key === 'Escape') await gates.get('key')?.done; return true } }))
       const tick = (ms = 1) => vi.advanceTimersByTimeAsync(ms)
       return { ...t, controller, tick,
         answer: (next: Partial<Pick<typeof t, 'running' | 'hold'>>) => { Object.assign(t, next) },
@@ -4924,10 +5246,11 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       const gate = new MoveGate(), typed: string[] = [], onError = vi.fn(), events: string[] = []
       const t = { screen: engine === 'claude' ? claudeBox('') : codexComposer('') as string | null, checked: async (): Promise<unknown> => null, write: async (): Promise<boolean | TerminalActionResult> => true, key: async (): Promise<boolean | TerminalActionResult> => true }
       const write = async (_id: string, text: string) => { const answer = await t.write(); if (answer === true && text !== 'another') typed.push(text); return answer }
-      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => session(engine), moveGate: gate,
+      const deps: SessionInputDeps = { readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => session(engine), moveGate: gate,
         validateRuntime: async () => { await t.checked(); return true }, beforeTeamWrite: async () => null, inject: write, injectTeam: write, capture: async () => t.screen, onError,
         onDelivery: ({ deliveryId, state, reason }) => { events.push([deliveryId, state, reason].filter(Boolean).join(' ')) },
-        sendKey: async (_id, key) => key === 'C-c' ? t.key() : true, left: nothingLeft() })
+        sendKey: async (_id, key) => key === 'Escape' ? t.key() : true, left: nothingLeft() }
+      const controller = new SessionInputController(engine === 'claude' ? untilStopped(deps) : deps)
       controller.setTurnOpen('s1', engine === 'claude')
       return { t, gate, typed, onError, events, controller, tick: (ms = 1) => vi.advanceTimersByTimeAsync(ms) }
     }
@@ -4962,7 +5285,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     const keys: Array<[string, () => Promise<TerminalActionResult | boolean>]> = [['in', async () => true], ['refused', async () => terminalActionNotStarted(TERMINAL_LEASE_REFUSED)]]
 
     it.each(places.flatMap(([where, stand]) => keys.flatMap(([how, key]) => [1, 3].map((count) => [where, how, count, stand, key] as const))))(
-      '%s, the Stop\'s key %s (%i of them): never typed, each told so once, in order, and one sent after is typed', async (where, _how, count, stand, key) => {
+      '%s, the Stop\'s key %s (%i of them): never typed, each told so once, in order, and one sent after is typed', async (where, how, count, stand, key) => {
         const r = setup(), told: unknown[][] = [], go = await stand(r)
         const mine = Array.from({ length: count }, (_, i) => `mine ${i}`)
         for (const text of mine) {
@@ -4978,7 +5301,8 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         await r.tick(3_000)
         expect(r.typed).toEqual(['after it'])
         expect(told).toEqual(mine.flatMap((text) => [[text, 'refused', STOPPED], [text, 'counted', 'cancelled']]))
-        expect(r.onError.mock.calls).toEqual(mine.map(() => ['s1', STOPPED]))
+        const refused = how === 'refused' && where !== 'held by an earlier Stop' ? ['Stop did not reach this agent.'] : []
+        expect(r.onError.mock.calls.map(([, text]) => text).sort()).toEqual([...mine.map(() => STOPPED), ...refused].sort())
         r.controller.forget('s1')
       })
 
@@ -5074,12 +5398,12 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         write: async (): Promise<boolean | TerminalActionResult> => true, key: async (): Promise<boolean | TerminalActionResult> => true, kept: false,
         look: async (): Promise<LeftEnd> => ({ end: 'waits', reason: LEFT_IN_BOX }) }
       let n = 0
-      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => session(engine), moveGate,
+      const controller = new SessionInputController(untilStopped({ readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => session(engine), moveGate,
         validateRuntime: async () => true, beforeTeamWrite: async () => null, inject: async (_id, text) => { typed.push(text); return true }, injectTeam: () => t.write(), onError: vi.fn(),
         onDelivery: ({ deliveryId, state, reason }) => { events.push([deliveryId, state, reason].filter(Boolean).join(' ')) },
         sendKey: async (_id, key) => { const done = await t.key(); told.push(key); return done },
         left: { look: () => t.look(), holds: (_id, texts) => { asked.push(Date.now()); return t.holds(texts) }, has: () => t.kept, keep: () => {}, stop: (id) => { box.stop(id); told.push('stop') }, going: box.going,
-          back: (_session, texts) => { told.push(texts) }, turnStarted: async () => {}, stopped: () => t.kept && told.includes('stop'), entered: () => false, forget: () => {} } })
+          back: (_session, texts) => { told.push(texts) }, turnStarted: async () => {}, stopped: () => t.kept && told.includes('stop'), entered: () => false, forget: () => {} } }))
       controller.setTurnOpen('s1', true)
       const tick = (ms = 300) => vi.advanceTimersByTimeAsync(ms)
       return { t, told, events, typed, asked, controller, tick,
@@ -5128,10 +5452,10 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       await before(r)
       expect(r.told).toEqual([])
       await r.stop()
-      expect(r.told).toEqual(['stop', 'C-c', texts])
-      // A second Stop before a message came says them again.
+      expect(r.told).toEqual(['stop', 'Escape', texts])
+      // A second Stop finds no turn: it presses nothing, and they stay as told.
       await r.stop()
-      expect(r.told).toEqual(['stop', 'C-c', texts, 'stop', 'C-c', texts])
+      expect(r.told).toEqual(['stop', 'Escape', texts, 'stop'])
       r.controller.forget('s1')
     })
 
@@ -5150,7 +5474,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       const r = running()
       await before(r)
       await r.stop()
-      expect(r.told).toEqual(['stop', 'C-c'])
+      expect(r.told).toEqual(['stop', 'Escape'])
       r.controller.forget('s1')
     })
 
@@ -5161,7 +5485,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       r.controller.onTurnStarted('s1', `<pasted_content id="04e3">\n${A}\n</pasted_content id="04e3">`)
       await r.tick()
       await r.stop()
-      expect(r.told).toEqual(['stop', 'C-c', [B]])
+      expect(r.told).toEqual(['stop', 'Escape', [B]])
       r.controller.forget('s1')
     })
 
@@ -5181,7 +5505,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       r.t.write = async () => { await new Promise<void>((resolve) => { done = resolve }); return true }
       await r.team(B)
       await r.stop()
-      expect(r.told).toEqual(['stop', 'C-c', [A]])
+      expect(r.told).toEqual(['stop', 'Escape', [A]])
       done()
       await r.tick()
       expect(r.told.slice(3)).toEqual([[A, B]])
@@ -5200,7 +5524,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       r.controller.forget('s1')
       done()
       await r.tick()
-      expect(r.told.slice(before.length)).toEqual(step === 'key' ? ['C-c'] : [])
+      expect(r.told.slice(before.length)).toEqual(step === 'key' ? ['Escape'] : [])
     })
 
     it('its key never went in: nothing is told', async () => {
@@ -5246,9 +5570,9 @@ describe('optional lamp delivery preserves legacy behavior', () => {
           expect(own).toEqual([`team:${queued.length + 1} rejected team_waiting_control`])
           expect(r.told.at(-1)).toEqual(queued)
           expect(warn.mock.calls.filter(([line]) => String(line).includes('a Stop came first'))).toHaveLength(1)
-          // A second Stop before a message came says them again, and no more of them go back.
+          // A second Stop finds no turn: they stay as told, and no more of them go back.
           await r.stop()
-          expect(r.told.at(-1)).toEqual(queued)
+          expect(r.told.slice(-2)).toEqual([queued, 'stop'])
           expect(r.events.filter((event) => event.includes('rejected'))).toHaveLength(1)
           r.controller.forget('s1')
         })
@@ -5294,7 +5618,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
           expect(r.events.at(-1)).toBe('team:2 unknown cancelled_after_paste')
           expect(r.told.at(-1)).toEqual(kept)
           await r.stop()
-          expect(r.told.at(-1)).toEqual(kept)
+          expect(r.told.slice(-2)).toEqual([kept, 'stop'])
           r.controller.forget('s1')
         })
 
@@ -5365,21 +5689,8 @@ describe('optional lamp delivery preserves legacy behavior', () => {
           r.controller.forget('s1')
         })
 
-        it('a second Stop meanwhile: it is looked for once that one\'s key is in, for as long', async () => {
-          let second = Infinity
-          const r = await stopped(() => Date.now() < second + 2_700 ? [A] : [])
-          await r.tick(500)
-          r.t.key = async () => { await wait(2_000); return true }
-          second = Date.now()
-          r.controller.cancel('s1')
-          await r.tick(5_000)
-          expect(r.asked.filter((at) => at > second && at < second + 2_000)).toEqual([])
-          expect(r.said()).toEqual(BACK)
-        })
-
-        it('a second Stop\'s key refused meanwhile takes nothing back of the first', async () => {
+        it('a second Stop meanwhile, which finds no turn, takes nothing back of the first', async () => {
           const r = await stopped((ms) => ms < 700 ? [A] : [])
-          r.t.key = async () => terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
           r.controller.cancel('s1')
           await r.tick(5_000)
           expect(r.said()).toEqual(BACK)
@@ -5640,7 +5951,7 @@ describe('what became of a person\'s message, for its measurement', () => {
   })
 
   it('cancelled by a Stop while it is written, which the next message knows nothing of', async () => {
-    const { controller, inject, onSubmitted, said, receipt } = setup()
+    const { controller, inject, onSubmitted, said, receipt } = setup(untilStopped({ sendKey: async () => true }))
     inject.mockImplementationOnce(async () => controller.cancelConfirmed('s1'))
     controller.submit('s1', 'hello', undefined, receipt)
     await vi.waitFor(() => expect(said).toEqual(['cancelled']))
@@ -5837,9 +6148,10 @@ describe('what became of a person\'s message, for its measurement', () => {
   })
 
   it('cancelled by the person, and ambiguous for a harness gone while it waited', async () => {
-    const { controller, onSubmitted, said, receipt } = setup()
+    const pane = workingLater(), { controller, onSubmitted, said, receipt } = setup(pane.deps)
     controller.submit('s1', 'one', undefined, receipt)
     await vi.waitFor(() => expect(onSubmitted).toHaveBeenCalledTimes(1))
+    pane.work()
     expect(await controller.cancelConfirmed('s1')).toBe(true)
     expect(said).toEqual(['cancelled'])
 
@@ -5892,18 +6204,20 @@ describe('a message the app gave an id', () => {
   function setup(engine: Parameters<typeof session>[0] = 'claude', over: Partial<SessionInputDeps> = {}) {
     vi.useFakeTimers()
     let there = true, land = () => {}
+    const pane = workingLater()
     const onError = vi.fn(), gate = new MoveGate(), inject = vi.fn<SessionInputDeps['inject']>(async () => true)
     const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
-      getSession: () => there ? session(engine) : undefined, validateRuntime: async () => true, inject, sendKey: async () => true,
-      capture: async () => claudeBox(''), onError, moveGate: gate, ...over })
+      getSession: () => there ? session(engine) : undefined, validateRuntime: async () => true, inject, ...pane.deps, onError, moveGate: gate, ...over })
     const first = message()
-    return { controller, inject, onError, gate, said: first.said,
+    return { controller, inject, onError, gate, said: first.said, work: pane.work,
       send: () => controller.submit('s1', 'hello', undefined, first.receipt),
       /** The next paste waits for `land`. */
       hang: () => { inject.mockImplementationOnce(() => new Promise<boolean>(resolve => { land = () => resolve(true) })) },
       land: () => land(), leave: () => { there = false } }
   }
   type Run = ReturnType<typeof setup>
+  /** A Stop of its turn, drawn from here on. */
+  const stop = (t: Run) => { t.work(); return t.controller.cancelConfirmed('s1') }
 
   it.each<[string, Parameters<typeof session>[0], (t: Run) => void, (t: Run) => unknown]>([
     ['queued behind a turn', 'cursor', t => t.controller.setTurnOpen('s1', true), t => t.controller.onTurnEnded('s1')],
@@ -5949,7 +6263,7 @@ describe('a message the app gave an id', () => {
     ['it left the composer', [['taken']], () => pass(120_000)],
     ['a running turn took it', [['sent']], () => {}],
     ['and that turn ended', [['sent'], ['taken']], t => t.controller.onTurnEnded('s1')],
-    ['and the person stopped that turn', [['sent'], ['cancelled']], t => t.controller.cancelConfirmed('s1')],
+    ['and the person stopped that turn', [['sent'], ['cancelled']], stop],
   ])('a copy of a message already sent is answered sent, and not typed: %s', async (_how, said, drive) => {
     const t = setup(), copies = [message(), message()]
     t.controller.setTurnOpen('s1', said[0]![0] === 'sent')
@@ -5979,7 +6293,7 @@ describe('a message the app gave an id', () => {
     ['it left the composer', 'taken', undefined, async t => { t.send(); await pass(120_000) }],
     ['another turn began', 'prompt_mismatch', undefined, async t => { t.send(); await pass(0); t.controller.onTurnStarted('s1', 'something else') }, 'commandcode'],
     ['a turn ended that none saw begin', 'turn_ended', undefined, async t => { t.send(); await pass(0); t.controller.onTurnEnded('s1') }],
-    ['the person stopped it', 'cancelled', undefined, async t => { t.send(); await pass(0); await t.controller.cancelConfirmed('s1') }],
+    ['the person stopped it', 'cancelled', undefined, async t => { t.send(); await pass(0); await stop(t) }],
     ['no such harness', 'agent_gone', GONE, t => { t.leave(); t.send() }],
     ['gone when its turn in the queue came', 'agent_gone', GONE, t => {
       t.controller.setTurnOpen('s1', true); t.send(); t.leave(); t.controller.onTurnEnded('s1') }, 'commandcode'],
@@ -6365,7 +6679,7 @@ describe('a message the app gave an id', () => {
       t.controller.setTurnOpen('s1', true)
       t.send()
       await pass(0)
-      await t.controller.cancelConfirmed('s1')
+      await stop(t)
       expect(t.said).toEqual([['sent'], ['cancelled']])
       t.controller.forget('s1')
     })
@@ -6443,14 +6757,15 @@ describe('a message the app gave an id', () => {
     })
 
     it.each([['an idle agent', false], ['its running turn', true]])('a Stop, as it is typed into %s: it is cancelled, as the one ahead is, and never sent', async (_where, open) => {
-      const sendKey = vi.fn(async () => true), t = setup('agy', { sendKey, capture: async () => agyBox('hello') })
+      const sendKey = vi.fn(async () => true)
+      const t = setup('agy', { sendKey, capture: async () => open && !sendKey.mock.calls.length ? agyScreen('working-draft-1.6.3-80x24') : agyBox('hello') })
       const ahead = await write(t, undefined, 'first', other)
       if (open) t.controller.onTurnStarted('s1', 'first')
       const app = await write(t, () => t.controller.cancelConfirmed('s1'))
       await pass(120_000)
       expect(ahead).toMatchObject(open ? { told: [['sent']], counted: ['started'] } : { told: [['cancelled']], counted: ['cancelled'] })
       expect(app).toMatchObject({ told: [['cancelled']], counted: ['cancelled'] })
-      expect(sendKey.mock.calls).toEqual([['h1', 'C-c', expect.any(Function)]])
+      expect(sendKey.mock.calls).toEqual(open ? [['h1', 'Escape', expect.any(Function), true]] : [])
       expect(t.onError).not.toHaveBeenCalled()
       t.controller.forget('s1')
     })
@@ -6577,7 +6892,7 @@ describe('a message the app gave an id', () => {
     it.each<[string, (t: Run) => unknown]>([
       ['a turn of theirs began', t => t.controller.onTurnStarted('s1', 'one')],
       ['a turn ended', t => t.controller.onTurnEnded('s1')],
-      ['the person stopped the agent', t => t.controller.cancelConfirmed('s1')],
+      ['the person stopped the agent', stop],
       // No turn may ever come to let them go: `/cost` starts none.
       ['5 minutes passed', () => pass(5 * 60_000)],
     ])('those taken are let go once %s: their words begun again say nothing of a later message', async (_when, drive) => {
@@ -6636,7 +6951,7 @@ describe('a message the app gave an id', () => {
     it.each<[string, (t: Run) => unknown]>([
       ['a turn of theirs began', t => t.controller.onTurnStarted('s1', 'one')],
       ['a turn ended', t => t.controller.onTurnEnded('s1')],
-      ['the person stopped the agent', t => t.controller.cancelConfirmed('s1')],
+      ['the person stopped the agent', stop],
     ])('those ahead are let go once %s: their words begun again say nothing of a later message', async (_when, drive) => {
       for (const prompt of ['one', 'two']) {
         const t = setup(), later = message('later')
@@ -6941,10 +7256,10 @@ describe('pending input belongs to its original agent state', () => {
     vi.useFakeTimers()
     const gate = new MoveGate(), typed: string[] = [], onDelivery = vi.fn(), person = vi.fn(), onError = vi.fn()
     let pressed!: (ok: boolean) => void
-    const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+    const controller = new SessionInputController(untilStopped({ readScreen: readInlineScreen, submission: inlineSubmission,
       getSession: () => session('claude'), validateRuntime: async () => true,
       inject: async (_id, text) => { typed.push(text); return true },
-      sendKey: () => new Promise<boolean>(resolve => { pressed = resolve }), onError, onDelivery, moveGate: gate })
+      sendKey: () => new Promise<boolean>(resolve => { pressed = resolve }), onError, onDelivery, moveGate: gate }))
     if (hold !== 'cancel') gate.hold('h1')
     else { controller.cancel('s1'); await vi.advanceTimersByTimeAsync(0) }
     controller.submit('s1', 'old service', 'feature:held')
@@ -7014,10 +7329,10 @@ describe('input on its way into an agent\'s pane', () => {
     let land!: () => void, press!: () => void
     const landed = new Promise<void>(resolve => { land = resolve }), pressed = new Promise<void>(resolve => { press = resolve })
     const typed: string[] = []
-    const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+    const controller = new SessionInputController(untilStopped({ readScreen: readInlineScreen, submission: inlineSubmission,
       getSession: id => ['s1', 'h1'].includes(id) ? session('claude') : undefined, validateRuntime: async () => true,
       inject: async (_id, text) => { await landed; typed.push(text); return true },
-      sendKey: async () => { await pressed; return true }, onError: vi.fn() })
+      sendKey: async () => { await pressed; return true }, onError: vi.fn() }))
     return { controller, land, press, typed }
   }
 

@@ -116,14 +116,14 @@ export function createTerminalControl({ resolve, terminals, refused }: TerminalC
     if (!succeeded && pinnedControls.has(session.agentId)) invalidateTerminalControl(session.agentId)
     return succeeded
   }
-  const keyTerminalAction = async (target: string, key: string, allowed?: () => boolean): Promise<TerminalActionResult> => {
+  const keyTerminalAction = async (target: string, key: string, allowed?: () => boolean, leaveScroll?: true): Promise<TerminalActionResult> => {
     const session = terminalSession(target)
     if (!session) return terminalActionNotStarted('terminal session is unavailable')
     const lease = await leasedTerminal(session)
     if (!lease) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
     const current = () => !refused?.(session.agentId) && allowed?.() !== false
     if (!current()) return terminalActionNotStarted('terminal control revoked')
-    const result = await terminals.sendLegacyKeyLease(lease.value, key, current)
+    const result = await (leaveScroll ? terminals.sendLegacyKeyLease(lease.value, key, current, leaveScroll) : terminals.sendLegacyKeyLease(lease.value, key, current))
     if (result.state !== 'succeeded' && pinnedControls.has(session.agentId)) invalidateTerminalControl(session.agentId)
     return result
   }

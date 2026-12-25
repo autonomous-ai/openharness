@@ -14,6 +14,8 @@ import type { SubmissionTransport } from './submissionTransport.js'
 export interface SubmissionDeps {
   /** The declared timing (engines/submissionPolicies.ts), passed in so the input path loads no engine. */
   policy(engine: string): SubmissionPolicy | undefined
+  /** Whether the core surely sees an engine's turns begin and end, declared there too. */
+  seesTurns(engine: string): boolean
   /** The engine's readings run in its supervised worker. */
   handles(engine: AgentEngine): boolean
   transport: Pick<SubmissionTransport, 'read' | 'echo'>
@@ -33,6 +35,7 @@ export function createSubmissions(deps: SubmissionDeps): SubmissionReader {
   }
   return {
     policy: engine => deps.policy(engine),
+    seesTurns: engine => deps.seesTurns(engine),
     read: (session, capture, prompt) => !submissionCapture(capture) || !submissionText(prompt) ? Promise.resolve(null)
       : fenced(session, engine => deps.handles(engine) ? deps.transport.read(engine, capture, prompt) : deps.inline(engine)?.read(capture, prompt)),
     echo: (session, recorded) => !submissionText(recorded) ? Promise.resolve(null)

@@ -183,7 +183,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { accountCommand, accountIn, answerClaudeUsage } from './fakeEngineAccounts.mjs'
 import { claudeLimit, codexLimit } from './fakeEngineLimits.mjs'
 import { claudeDisplay, claudeModelId, claudeReplyModel, definitionOf, keepSubagent, lastRun, runLines, settingsRun, skillOf } from './fakeEngineModels.mjs'
-import { codexAtWork, messagesWaiting, STOPPED_LINE, unsentAtStop } from './fakeEngineStop.mjs'
+import { CLAUDE_AT_WORK, codexAtWork, messagesWaiting, STOPPED_LINE, unsentAtStop } from './fakeEngineStop.mjs'
 
 /**
  * The events each CLI fires that the daemon installs hooks for (engines/<engine>/hookContract.ts), or will: Claude
@@ -1392,7 +1392,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
       const rule = `\x1b[38;5;244m${'─'.repeat(columns())}\x1b[39m`
       const input = text ? `\x1b[39m❯ ${first}` : '\x1b[39m❯ \x1b[2mTry "fix lint errors"\x1b[0m'
       const popup = suggestions(text)
-      return [rule, input, ...rest, rule, ...(popup ? popupRows(popup) : [bottom?.footer ?? (text ? '' : '  \x1b[2m? for shortcuts\x1b[0m')])]
+      // Its working row, a blank one over the box, gone under an open list, which the app's Stop reads before its key (#6216).
+      const working = open && !popup && !bottom ? CLAUDE_AT_WORK : []
+      if (hidden) return working
+      return [...working, rule, input, ...rest, rule, ...(popup ? popupRows(popup) : [bottom?.footer ?? (text ? '' : '  \x1b[2m? for shortcuts\x1b[0m')])]
     }
     // `!queued`: the working line and the queued block over the composer, or, with its view open, in the composer's place.
     // Any other turn open: its working line over the composer, as Codex draws one while its turn goes on (0.175.0 and
@@ -1454,10 +1457,9 @@ export async function run(engine, config = {}, { native = false } = {}) {
     composerRows = 0
   }
   // `composer.hide` in the test's root: the next paste goes in with the composer not drawn, as one caught between two frames, until
-  // a key that stops the turn, or a Ctrl-C. Harness holds its Enter back meanwhile. Codex's working line stays (`composerLines`).
+  // a key that stops the turn, or a Ctrl-C. Harness holds its Enter back meanwhile. The working line stays (`composerLines`).
   let hidden = false
   const drawComposer = () => {
-    if (hidden && engine === 'claude') return
     if (bottom?.pager) { process.stdout.write(bottom.pager); composerRows = 0; return }
     // A dialog takes the composer's place, as the CLIs draw theirs, until it is answered; so does Codex's
     // model picker, until a choice or Esc closes it.
@@ -2531,8 +2533,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
     turn++
     open = `turn-${turn}`
     turnEffort = null
-    // Codex draws its working line as the turn starts: on screen by the time the test knows of the turn.
-    if (engine === 'codex') draw()
+    // Each draws its working line as the turn starts: on screen by the time the test knows of the turn.
+    draw()
     if (config.realStop) appendFileSync(join(config.root, 'read-prompts'), `${JSON.stringify(texts)}\n`)
     sayStatus('busy')
     const limit = /^!(?:late)?limit(?:\s+(\S+))?(?:\s+(\S+))?$/.exec(prompt.replace(START_HEADER, ''))
@@ -2845,8 +2847,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
       claude({ type: 'system', subtype: 'informational', content: 'A hook blocked the stop again — pausing the goal.', level: 'notice' })
       claude({ type: 'system', subtype: 'informational', content: 'Goal paused · /goal to resume', level: 'notice' })
       claude({ type: 'system', subtype: 'turn_duration', durationMs: 5_000, messageCount: 6 })
-      say('Goal paused\r\n')
       open = null
+      say('Goal paused\r\n')
       sayStatus('idle')
       return
     }
