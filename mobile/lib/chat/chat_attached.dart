@@ -1,5 +1,6 @@
+import 'dart:async';
 import 'dart:io';
-import 'dart:math' show max;
+import 'dart:math' show max, min;
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -7,20 +8,35 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:harness_mobile/shared/theme/app_space.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/app_type.dart';
+import 'package:harness_mobile/shared/widgets/touch_target.dart';
 import 'package:harness_mobile/state/box_attachments.dart';
 import 'package:harness_mobile/state/sent_message_words.dart';
 
-/// A small picture's side, and the least a finger is given.
-const _side = 56.0, _target = 44.0;
+/// A small picture's side, and the height of a file's card.
+const _side = 56.0;
 
-/// The pictures and files over the words of a message box: pictures side by side, files by their name (#6162). No higher
-/// than a row of pictures and three files; the rest scrolls, and so does all of it where the box has less room.
-class ChatAttached extends StatelessWidget {
+/// How far a cross's touch area reaches in over the corner of its picture, which keeps [minTouchTarget] beside it. The
+/// rest of the area is outside, and the row leaves the room for it.
+const _corner = _side - minTouchTarget;
+
+/// The cross as it is drawn, and a clip or an arrow on a file's card.
+const _crossSize = 20.0, _iconSize = 18.0;
+
+/// The most a file's name is given of a line.
+const _nameWidth = 118.0;
+
+/// One of the row: as it is drawn, which is not as it is while a finger scrolls the row.
+typedef _Shown = ({BoxAttachment item, AttachedState state, GlobalKey key});
+
+/// The pictures and files over the words of a message box, in one row that scrolls sideways, and under it what is said
+/// of those nobody can say of (#6162).
+class ChatAttached extends StatefulWidget {
   const ChatAttached({
     super.key,
     required this.items,
     this.onTap,
     this.onRemove,
+    this.clearAbove = 0,
   });
 
   final List<BoxAttachment> items;
@@ -29,201 +45,327 @@ class ChatAttached extends StatelessWidget {
   final ValueChanged<BoxAttachment>? onTap;
   final ValueChanged<BoxAttachment>? onRemove;
 
+  /// The height that what is said leaves free, of the height there is: it scrolls in the rest.
+  final double clearAbove;
+
   @override
-  Widget build(BuildContext context) {
-    final pictures = _of(Attached.picture), files = _of(Attached.file);
-    final fileHeight = max(
-      _target,
-      MediaQuery.textScalerOf(context).scale(AppType.captionSize) * 2,
-    );
-    return SingleChildScrollView(
-      primary: false,
-      // Its end is in sight: the file picked last, and what is said under them.
-      reverse: true,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (pictures.isNotEmpty)
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              // The one picked last is in sight.
-              reverse: true,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final (i, item) in pictures.indexed)
-                    Padding(
-                      padding: EdgeInsets.only(left: i == 0 ? 0 : AppSpace.s),
-                      child: _picture(context, item),
-                    ),
-                ],
-              ),
-            ),
-          if (files.isNotEmpty)
-            ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: 3 * fileHeight),
-              child: SingleChildScrollView(
-                primary: false,
-                reverse: true,
-                child: Column(
-                  children: [
-                    for (final item in files)
-                      SizedBox(height: fileHeight, child: _file(context, item)),
-                  ],
+  State<ChatAttached> createState() => _ChatAttachedState();
+}
+
+class _ChatAttachedState extends State<ChatAttached> {
+  final _scroll = ScrollController();
+  late List<_Shown> _shown = _now(const []);
+
+  /// A finger scrolls the row, or it still runs on from that.
+  bool _finger = false;
+
+  List<_Shown> _now(List<_Shown> before) => [
+    for (final item in widget.items)
+      (
+        item: item,
+        state: item.state,
+        key:
+            before.where((one) => one.item == item).firstOrNull?.key ??
+            GlobalKey(),
+      ),
+  ];
+
+  @override
+  void didUpdateWidget(ChatAttached old) {
+    super.didUpdateWidget(old);
+    if (!_finger) _follow();
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Draws [ChatAttached.items] as they are, and brings the last one that came or failed into view.
+  void _follow() {
+    final before = _shown;
+    _shown = _now(before);
+    final news = _shown.where((one) {
+      final was = before.where((old) => old.item == one.item).firstOrNull;
+      return was == null || one.state.failed && one.state != was.state;
+    }).lastOrNull;
+    if (news != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(news.key));
+    }
+  }
+
+  void _reveal(GlobalKey key) {
+    final slot = key.currentContext?.findRenderObject();
+    if (!mounted || slot == null) return;
+    // At most one of them moves anything. The row's own position alone: the pages of agents scroll sideways too.
+    for (final policy in const [
+      ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+    ]) {
+      unawaited(
+        _scroll.position.ensureVisible(
+          slot,
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : AppMotion.fold,
+          curve: AppMotion.curve,
+          alignmentPolicy: policy,
+        ),
+      );
+    }
+  }
+
+  bool _onScroll(ScrollNotification scroll) {
+    if (scroll is ScrollStartNotification && scroll.dragDetails != null) {
+      _finger = true;
+    } else if (scroll is ScrollEndNotification && _finger) {
+      _finger = false;
+      // It may end in the middle of a layout.
+      scheduleMicrotask(() {
+        if (mounted) setState(_follow);
+      });
+    }
+    return true;
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      NotificationListener<ScrollNotification>(
+        onNotification: _onScroll,
+        child: SingleChildScrollView(
+          controller: _scroll,
+          scrollDirection: Axis.horizontal,
+          // Opened at its end, where the one picked last is.
+          reverse: true,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [for (final one in _shown) _slot(context, one)],
+          ),
+        ),
+      ),
+      if (_shown.any((one) => one.state == AttachedState.unknown))
+        Flexible(child: _left(context)),
+    ],
+  );
+
+  /// What is said of those nobody can say of: a line of it at the least, and it scrolls where there is no more room.
+  Widget _left(BuildContext context) {
+    final line =
+        AppSpace.xs +
+        MediaQuery.textScalerOf(context).scale(AppType.captionSize * 1.4);
+    return ConstraintsTransformBox(
+      constraintsTransform: (room) => room.copyWith(
+        maxHeight: min(
+          room.maxHeight,
+          max(line, room.maxHeight - widget.clearAbove),
+        ),
+      ),
+      child: SingleChildScrollView(
+        primary: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final what in Attached.values)
+              if (_shown.any(
+                (one) =>
+                    one.item.what == what && one.state == AttachedState.unknown,
+              ))
+                Padding(
+                  padding: const EdgeInsets.only(top: AppSpace.xs),
+                  child: Text(
+                    attachedLeft(what),
+                    style: AppType.caption(color: AppPalette.textSecondary),
+                  ),
                 ),
-              ),
-            ),
-          for (final what in Attached.values)
-            if (items.any(
-              (item) =>
-                  item.what == what && item.state == AttachedState.unknown,
-            ))
-              Padding(
-                padding: const EdgeInsets.only(top: AppSpace.xs),
-                child: Text(
-                  attachedLeft(what),
-                  style: AppType.caption(color: AppPalette.textSecondary),
-                ),
-              ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
-  List<BoxAttachment> _of(Attached what) => [
-    for (final item in items)
-      if (item.what == what) item,
-  ];
-
-  Widget _picture(BuildContext context, BoxAttachment item) {
-    final side = (2 * _side * MediaQuery.devicePixelRatioOf(context)).round();
+  /// A picture or a file with its cross and its words, and the room up to the next one.
+  Widget _slot(BuildContext context, _Shown one) {
+    final _Shown(:item, :state, :key) = one;
     return Column(
+      key: key,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
+        Stack(
           children: [
-            _tappable(
-              item,
-              name: 'Picture',
-              child: SizedBox.square(
-                dimension: _side,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Opacity(
-                      opacity: item.state == AttachedState.there ? 1 : 0.4,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(10),
-                        child: ColoredBox(
-                          color: AppSurface.recess,
-                          child: Image(
-                            // Small in memory too: the picker's own copy may be a whole photo.
-                            image: ResizeImage(
-                              FileImage(File(item.path)),
-                              width: side,
-                              height: side,
-                              policy: ResizeImagePolicy.fit,
-                            ),
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => Icon(
-                              LucideIcons.image300,
-                              size: 18,
-                              color: AppPalette.textFaint,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (item.state == AttachedState.onItsWay)
-                      Center(
-                        child: SmallSpinner(color: AppPalette.textPrimary),
-                      ),
-                  ],
-                ),
+            Padding(
+              padding: EdgeInsets.only(
+                top: _corner,
+                right: state.failed ? minTouchTarget - _corner : AppSpace.s,
               ),
+              child: item.what == Attached.picture
+                  ? _picture(context, item, state)
+                  : _file(item, state),
             ),
-            if (item.state == AttachedState.notSent) _cross(item, _side),
+            if (state.failed) Positioned(top: 0, right: 0, child: _cross(item)),
           ],
         ),
-        if (item.state == AttachedState.notSent) _notSentIn(context),
+        // Said by what it stands under too, so it is read aloud there alone.
+        if (state == AttachedState.notSent)
+          ExcludeSemantics(
+            child: Text(
+              'Not sent',
+              style: AppType.caption(
+                color: Theme.of(context).colorScheme.error,
+              ),
+            ),
+          ),
       ],
     );
   }
 
-  Widget _file(BuildContext context, BoxAttachment item) => Row(
-    children: [
-      Expanded(
-        child: _tappable(
-          item,
-          name: item.name,
-          child: Row(
-            children: [
-              Icon(
-                LucideIcons.paperclip300,
-                size: 14,
-                color: AppPalette.textFaint,
-              ),
-              const SizedBox(width: AppSpace.s),
-              Flexible(
-                child: Text(
-                  item.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppType.caption(
-                    color: item.state == AttachedState.there
-                        ? AppPalette.textPrimary
-                        : AppPalette.textSecondary,
+  Widget _picture(
+    BuildContext context,
+    BoxAttachment item,
+    AttachedState state,
+  ) {
+    final side = (2 * _side * MediaQuery.devicePixelRatioOf(context)).round();
+    return _tappable(
+      item,
+      state,
+      name: 'Picture',
+      child: SizedBox.square(
+        dimension: _side,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Opacity(
+              opacity: state == AttachedState.there ? 1 : 0.4,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(AppControl.radius),
+                child: ColoredBox(
+                  color: AppSurface.recess,
+                  child: Image(
+                    // Small in memory too: the picker's own copy may be a whole photo.
+                    image: ResizeImage(
+                      FileImage(File(item.path)),
+                      width: side,
+                      height: side,
+                      policy: ResizeImagePolicy.fit,
+                    ),
+                    fit: BoxFit.cover,
+                    excludeFromSemantics: true,
+                    errorBuilder: (_, _, _) => Icon(
+                      LucideIcons.image300,
+                      size: _iconSize,
+                      color: AppPalette.textFaint,
+                    ),
                   ),
                 ),
               ),
-              if (item.state == AttachedState.onItsWay) ...[
-                const SizedBox(width: AppSpace.s),
-                SmallSpinner(color: AppPalette.textSecondary),
-              ],
-              if (item.state == AttachedState.notSent) ...[
-                const SizedBox(width: AppSpace.s),
-                _notSentIn(context),
-              ],
-            ],
-          ),
+            ),
+            Center(child: _sign(item, state)),
+          ],
         ),
       ),
-      if (item.state == AttachedState.notSent) _cross(item, _target),
-    ],
+    );
+  }
+
+  Widget _file(BoxAttachment item, AttachedState state) => _tappable(
+    item,
+    state,
+    name: item.name,
+    child: Container(
+      height: _side,
+      constraints: const BoxConstraints(minWidth: _side),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpace.s),
+      decoration: BoxDecoration(
+        color: AppSurface.recess,
+        borderRadius: BorderRadius.circular(AppControl.radius),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox.square(
+            dimension: _iconSize,
+            child: Center(
+              child:
+                  _sign(item, state) ??
+                  Icon(
+                    LucideIcons.paperclip300,
+                    size: _iconSize,
+                    color: AppPalette.textSecondary,
+                  ),
+            ),
+          ),
+          const SizedBox(width: AppSpace.s),
+          ExcludeSemantics(
+            child: _FileName(
+              item.name,
+              color: state == AttachedState.there
+                  ? AppPalette.textPrimary
+                  : AppPalette.textSecondary,
+            ),
+          ),
+        ],
+      ),
+    ),
   );
+
+  /// The spinner of one on its way, and in its place the arrow of one that was not sent.
+  Widget? _sign(BoxAttachment item, AttachedState state) => switch (state) {
+    AttachedState.onItsWay => SmallSpinner(color: AppPalette.textPrimary),
+    AttachedState.notSent => Semantics(
+      container: true,
+      button: true,
+      label: 'Try again',
+      onTap: _tapOn(item),
+      child: Icon(
+        LucideIcons.rotateCcw,
+        size: _iconSize,
+        color: AppPalette.textPrimary,
+      ),
+    ),
+    AttachedState.there || AttachedState.unknown => null,
+  };
+
+  VoidCallback? _tapOn(BoxAttachment item) => switch (widget.onTap) {
+    null => null,
+    final onTap => () => onTap(item),
+  };
 
   /// [child] as [item] itself: what it is and where it is, read aloud in one.
   Widget _tappable(
-    BoxAttachment item, {
+    BoxAttachment item,
+    AttachedState state, {
     required String name,
     required Widget child,
   }) {
     // There is no page to show a file on.
     final taps =
-        item.what == Attached.picture || item.state == AttachedState.notSent;
-    final onTap = !taps || this.onTap == null ? null : () => this.onTap!(item);
+        item.what == Attached.picture || state == AttachedState.notSent;
+    final onTap = taps ? _tapOn(item) : null;
     return Semantics(
       container: true,
-      button: onTap != null,
-      label: switch (item.state) {
+      // Its arrow is the button of one that was not sent.
+      button: onTap != null && state != AttachedState.notSent,
+      label: switch (state) {
         AttachedState.onItsWay => '$name. On its way',
         AttachedState.there => name,
         AttachedState.notSent => '$name. Not sent, try again',
         AttachedState.unknown => "$name. May still be in the agent's prompt",
       },
-      excludeSemantics: true,
       onTap: onTap,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
         onTap: onTap,
         child: child,
       ),
     );
   }
 
-  /// Beside what it takes off, not on it: a near miss neither opens it nor tries again.
-  Widget _cross(BoxAttachment item, double height) {
-    final onTap = onRemove == null ? null : () => onRemove!(item);
+  /// On the corner, with its touch area reaching out from there. The face is that of the chat's ↓.
+  Widget _cross(BoxAttachment item) {
+    final onTap = widget.onRemove == null ? null : () => widget.onRemove!(item);
     return Semantics(
       container: true,
       button: true,
@@ -233,27 +375,107 @@ class ChatAttached extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: SizedBox(
-          width: _target,
-          height: height,
-          child: Icon(
-            LucideIcons.x300,
-            size: 14,
-            color: AppPalette.textSecondary,
+        child: SizedBox.square(
+          dimension: minTouchTarget,
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: Padding(
+              padding: const EdgeInsets.only(top: AppSpace.xs),
+              child: SizedBox.square(
+                dimension: _crossSize,
+                child: Material(
+                  color: AppPalette.cardBg,
+                  shape: CircleBorder(
+                    side: BorderSide(color: AppPalette.divider),
+                  ),
+                  child: Icon(
+                    LucideIcons.x,
+                    size: 12,
+                    color: AppPalette.textPrimary,
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ),
     );
   }
+}
 
-  /// Said by what it stands under too, so it is read aloud there alone.
-  Widget _notSentIn(BuildContext context) => ExcludeSemantics(
-    child: Text(
-      'Not sent',
-      maxLines: 1,
-      style: AppType.caption(color: Theme.of(context).colorScheme.error),
-    ),
-  );
+/// A file's [name] on up to two lines. One too long for them is cut in its middle, so that its ending shows.
+class _FileName extends StatefulWidget {
+  const _FileName(this.name, {required this.color});
+
+  final String name;
+  final Color color;
+
+  @override
+  State<_FileName> createState() => _FileNameState();
+}
+
+class _FileNameState extends State<_FileName> {
+  /// What the name was last measured for, and what came of it: the message box is built again at each letter typed.
+  (String, TextStyle, TextScaler)? _for;
+  late String _cut;
+  late int _lines;
+
+  @override
+  Widget build(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    var style = DefaultTextStyle.of(context).style.merge(AppType.caption());
+    if (MediaQuery.boldTextOf(context)) {
+      style = style.copyWith(fontWeight: FontWeight.bold);
+    }
+    final measured = (widget.name, style, scaler);
+    if (measured != _for) {
+      _for = measured;
+      _measure(style, scaler);
+    }
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: _nameWidth),
+      child: Text(
+        _cut,
+        maxLines: _lines,
+        overflow: TextOverflow.ellipsis,
+        textWidthBasis: TextWidthBasis.longestLine,
+        style: AppType.caption(color: widget.color),
+      ),
+    );
+  }
+
+  void _measure(TextStyle style, TextScaler scaler) {
+    final painter = TextPainter(
+      text: TextSpan(text: widget.name, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: scaler,
+    );
+    // At text larger than the app has, two lines are higher than the card.
+    _lines = painter.preferredLineHeight * 2 > _side ? 1 : 2;
+    painter.maxLines = _lines;
+    bool fits(String text) {
+      painter
+        ..text = TextSpan(text: text, style: style)
+        ..layout(maxWidth: _nameWidth);
+      return !painter.didExceedMaxLines;
+    }
+
+    // By whole letters, never through an emoji.
+    final letters = widget.name.characters;
+    String keep(int count) =>
+        '${letters.take(count ~/ 2)}…${letters.takeLast(count - count ~/ 2)}';
+    if (fits(widget.name)) {
+      _cut = widget.name;
+    } else {
+      var fit = 0, tooMany = letters.length;
+      while (tooMany - fit > 1) {
+        final count = (fit + tooMany) ~/ 2;
+        fits(keep(count)) ? fit = count : tooMany = count;
+      }
+      _cut = keep(fit);
+    }
+    painter.dispose();
+  }
 }
 
 /// The app's small spinner.
@@ -265,11 +487,6 @@ class SmallSpinner extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SizedBox.square(
     dimension: 14,
-    child: CircularProgressIndicator(
-      strokeWidth: 1.6,
-      // Else half of the stroke is outside, and cut off at the end of a file's row.
-      strokeAlign: CircularProgressIndicator.strokeAlignInside,
-      color: color,
-    ),
+    child: CircularProgressIndicator(strokeWidth: 1.6, color: color),
   );
 }

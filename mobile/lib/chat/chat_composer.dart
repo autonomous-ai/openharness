@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' show max;
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -64,7 +63,7 @@ class ChatComposer extends StatefulWidget {
   /// A tap on one of the pictures and files in [agent]'s box, and on its cross.
   final ValueChanged<BoxAttachment>? onAttached, onRemoveAttached;
 
-  /// The height they leave free over the box, of the height it is given.
+  /// The height they leave free over the box, of the height it is given ([ChatAttached.clearAbove]).
   final double clearAbove;
 
   /// The agent and the model it is running, as the chip says it (`Claude Opus 5.5 · Medium`);
@@ -99,6 +98,10 @@ class ChatComposer extends StatefulWidget {
 
 /// A command still being typed: `/` and its name, nothing after it.
 final _typingCommand = RegExp(r'^/(\S*)$');
+
+/// The height of a line of the words, by their size, and the room over and under them.
+const _lineHeight = 1.34;
+const _wordsPadding = EdgeInsets.symmetric(vertical: AppSpace.s + 2);
 
 class _ChatComposerState extends State<ChatComposer> {
   final _text = TextEditingController();
@@ -228,9 +231,10 @@ class _ChatComposerState extends State<ChatComposer> {
       border: Border.all(color: AppPalette.divider),
     ),
     child: Padding(
-      padding: const EdgeInsets.fromLTRB(
+      padding: EdgeInsets.fromLTRB(
         AppSpace.l,
-        AppSpace.s,
+        // The row of pictures has the room for its crosses at its top.
+        _attached.items.isEmpty ? AppSpace.s : 0,
         AppSpace.s,
         AppSpace.s,
       ),
@@ -240,39 +244,48 @@ class _ChatComposerState extends State<ChatComposer> {
         children: [
           if (_attached.items.isNotEmpty)
             Flexible(
-              child: ConstraintsTransformBox(
-                constraintsTransform: (room) => room.copyWith(
-                  maxHeight: max(0, room.maxHeight - widget.clearAbove),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: AppSpace.xs),
-                  child: ChatAttached(
-                    items: _attached.items,
-                    onTap: widget.onAttached,
-                    onRemove: widget.onRemoveAttached,
-                  ),
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: AppSpace.xs),
+                child: ChatAttached(
+                  items: _attached.items,
+                  onTap: widget.onAttached,
+                  onRemove: widget.onRemoveAttached,
+                  clearAbove: widget.clearAbove,
                 ),
               ),
             ),
-          TextField(
-            controller: _text,
-            focusNode: widget.focusNode,
-            enabled: widget.enabled,
-            minLines: 1,
-            maxLines: widget.maxLines,
-            onChanged: (_) => widget.onTyped?.call(),
-            textCapitalization: TextCapitalization.sentences,
-            style: AppType.body(color: AppPalette.textPrimary),
-            decoration: InputDecoration(
-              // `/` lists commands only where there are any to list.
-              hintText: widget.commands == null
-                  ? 'Ask anything'
-                  : 'Ask anything, / for commands',
-              hintStyle: AppType.body(color: AppPalette.textFaint),
-              border: InputBorder.none,
-              isDense: true,
-              contentPadding: const EdgeInsets.symmetric(
-                vertical: AppSpace.s + 2,
+          // Not by the field's own limit: one of one line takes no line break, and runs on sideways.
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight:
+                  widget.maxLines *
+                      MediaQuery.textScalerOf(context)
+                          .scale(AppType.bodySize * _lineHeight)
+                          .ceilToDouble() +
+                  _wordsPadding.vertical,
+            ),
+            child: TextField(
+              controller: _text,
+              focusNode: widget.focusNode,
+              enabled: widget.enabled,
+              minLines: 1,
+              maxLines: null,
+              onChanged: (_) => widget.onTyped?.call(),
+              textCapitalization: TextCapitalization.sentences,
+              style: AppType.body(
+                color: AppPalette.textPrimary,
+                height: _lineHeight,
+              ),
+              decoration: InputDecoration(
+                // `/` lists commands only where there are any to list.
+                hintText: widget.commands == null
+                    ? 'Ask anything'
+                    : 'Ask anything, / for commands',
+                hintStyle: AppType.body(color: AppPalette.textFaint),
+                hintMaxLines: widget.maxLines,
+                border: InputBorder.none,
+                isDense: true,
+                contentPadding: _wordsPadding,
               ),
             ),
           ),

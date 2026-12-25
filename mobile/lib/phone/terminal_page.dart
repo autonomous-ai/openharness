@@ -2381,6 +2381,10 @@ class _TerminalPageState extends State<TerminalPage>
   /// Where Chat begins, under the title, which floats over the page's top as it does over a terminal.
   static const _chatTop = 72.0;
 
+  /// Any phone lower than this, an iPhone SE among them, has no room at the largest text for two lines of the words over
+  /// its keyboard, under a picture and what is said of it.
+  static const _lowPhone = 700.0;
+
   /// Two lines of what is said over the message box ([ChatFlash]): the pictures in the box leave it that much.
   double get _saidRoom =>
       2 * AppSpace.s +
@@ -4480,13 +4484,20 @@ class _TerminalPageState extends State<TerminalPage>
                                     _takeSendBack();
                                   },
                                   enabled: !blocked,
-                                  // The words over it need the room ([_overSentLine]), and so do the pictures in it.
+                                  // The words over it need the room ([_overSentLine]), and so do the pictures in it: on
+                                  // a low phone all of it but a line, once something is said under them.
                                   maxLines:
-                                      _keyboardUp &&
-                                          (_attachments.items.isNotEmpty ||
-                                              said != null)
-                                      ? 2
-                                      : 6,
+                                      !_keyboardUp ||
+                                          _attachments.items.isEmpty &&
+                                              said == null
+                                      ? 6
+                                      : _attachments.items.any(
+                                              (item) => item.state.failed,
+                                            ) &&
+                                            MediaQuery.sizeOf(context).height <
+                                                _lowPhone
+                                      ? 1
+                                      : 2,
                                   clearAbove:
                                       _chatTop + (said == null ? 0 : _saidRoom),
                                   // A terminal another app holds is taken back by the send

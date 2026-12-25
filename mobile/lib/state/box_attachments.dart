@@ -11,7 +11,14 @@ final pictureMark = RegExp(r'\[Image #\d+\]');
 
 /// Where what was picked is: waiting its turn or being uploaded; put into the agent's prompt, as far as its computer
 /// says; surely nowhere but here; or nobody can say.
-enum AttachedState { onItsWay, there, notSent, unknown }
+enum AttachedState {
+  onItsWay,
+  there,
+  notSent,
+  unknown;
+
+  bool get failed => this == notSent || this == unknown;
+}
 
 /// One picture or file in an agent's message box.
 class BoxAttachment {
@@ -65,8 +72,13 @@ class BoxAttachments {
       _reading != null ||
       _items.any((item) => item._state == AttachedState.onItsWay);
 
+  /// The last one nobody can say of that the person took off the box. The agent's prompt may have it still, and what is
+  /// said of the next message says so.
+  BoxAttachment? _takenOff;
+
   /// Those the agent's own prompt has, or may have.
   List<BoxAttachment> get inPrompt => [
+    ?_takenOff,
     for (final item in _items)
       if (item._inPrompt) item,
   ];
@@ -92,7 +104,7 @@ class BoxAttachments {
 
   /// The person's second try of one that was not sent.
   void again(BoxAttachment item, Future<UploadEnd> Function() paste) {
-    if (!_isNotSent(item)) return;
+    if (item._state != AttachedState.notSent || !_items.contains(item)) return;
     item
       .._paste = paste
       .._state = AttachedState.onItsWay;
@@ -100,13 +112,12 @@ class BoxAttachments {
     _changed();
   }
 
-  /// Takes one that was not sent off the box: any other is in the agent's prompt, or may be.
+  /// Takes one that failed off the box, which is all it does: one nobody can say of may be in the agent's prompt still.
   void remove(BoxAttachment item) {
-    if (_isNotSent(item)) leave([item]);
+    if (!item._state.failed || !_items.contains(item)) return;
+    leave([item]);
+    if (item._state == AttachedState.unknown) _takenOff = item;
   }
-
-  bool _isNotSent(BoxAttachment item) =>
-      item._state == AttachedState.notSent && _items.contains(item);
 
   void _next() {
     if (_going != null || _reading != null) return;
@@ -168,8 +179,9 @@ class BoxAttachments {
     press?.there.complete(there);
   }
 
-  /// [gone] are no longer to be shown.
+  /// [gone] are no longer to be shown, nor in the agent's prompt.
   void leave(Iterable<BoxAttachment> gone) {
+    if (gone.contains(_takenOff)) _takenOff = null;
     final before = _items.length;
     gone.toList().forEach(_items.remove);
     if (_items.length != before) _changed();
@@ -198,7 +210,9 @@ class BoxAttachments {
     if (session == null || session == _session) return;
     final another = _session != null;
     _session = session;
-    if (!another || _items.isEmpty) return;
+    if (!another) return;
+    _takenOff = null;
+    if (_items.isEmpty) return;
     _items.clear();
     _endPress(false);
     _changed();
