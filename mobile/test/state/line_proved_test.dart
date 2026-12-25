@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/phone/phone_status.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
@@ -659,6 +660,141 @@ void main() {
         lists.last.complete(_agents('idle'));
         phone.async.flushMicrotasks();
         expect(phone.app.workKnown('m'), isTrue);
+      });
+    });
+  });
+
+  group('a line that is lost', () {
+    test('lets the turn the phone knew stand until the next one has listed, '
+        'and on where that says so', () {
+      for (final state in ['working', 'idle']) {
+        onPhone((phone) {
+          phone.says('turn_started');
+          phone.async.elapse(const Duration(seconds: 8));
+          final works = <bool>[];
+          phone.app.addListener(() => works.add(phone.works));
+          phone.status(ConnectionStatus.reconnecting);
+          phone.async.elapse(const Duration(seconds: 3));
+          phone.status(ConnectionStatus.reconnecting);
+
+          final lists = phone.holds('agents_list');
+          phone.status(ConnectionStatus.connected);
+          // Past the time it had left when the line came up.
+          phone.async.elapse(const Duration(seconds: 2));
+          expect(works, isNot(contains(false)));
+          expect(phone.works, isTrue);
+          expect(phone.app.workKnown('m'), isFalse);
+
+          lists.single.complete(_agents(state));
+          phone.async.flushMicrotasks();
+          expect(phone.works, state == 'working');
+        });
+      }
+    });
+
+    test('for good leaves nobody at work 12 s after the last beat', () {
+      for (final lost in [
+        ConnectionStatus.reconnecting,
+        ConnectionStatus.disconnected,
+      ]) {
+        onPhone((phone) {
+          phone.says('turn_started');
+          phone.async.elapse(const Duration(seconds: 8));
+          phone.status(lost);
+          phone.async.elapse(const Duration(milliseconds: 3999));
+          expect(phone.works, isTrue);
+          phone.async.elapse(const Duration(milliseconds: 1));
+          expect(phone.works, isFalse);
+        });
+      }
+    });
+
+    test('in a pocket lets the turn stand until the list on the way '
+        'back', () {
+      onPhone((phone) {
+        phone.says('turn_started');
+        phone.app.handleAppPaused();
+        phone.status(ConnectionStatus.reconnecting);
+        phone.async.elapse(const Duration(minutes: 10));
+        phone.app.handleAppResumed();
+        final lists = phone.holds('agents_list');
+        phone.status(ConnectionStatus.connected);
+        expect(phone.works, isTrue);
+
+        lists.single.complete(_agents('idle'));
+        phone.async.flushMicrotasks();
+        expect(phone.works, isFalse);
+      });
+    });
+
+    test('lets go at once of what an agent asks, and of the turn of one the '
+        'phone could not name yet', () {
+      onPhone((phone) {
+        phone
+          ..asks('q1')
+          ..says('turn_started', {'agentId': null, 'sessionId': 's-b'})
+          ..status(ConnectionStatus.reconnecting);
+        expect(phone.question, isNull);
+
+        // Said before the line was lost, and opened only now.
+        phone.says('agent_synced', {
+          'agentId': null,
+          'agent': agentJson('b', sessionId: 's-b'),
+        });
+        expect(phone.app.agentIsProcessing('m', 'b'), isFalse);
+      });
+    });
+
+    test('has a turn that goes on over it counted once', () {
+      onPhone((phone) {
+        var told = 0;
+        void count() => told++;
+        phone.app.stats.addListener(count);
+        phone
+          ..lists('working')
+          ..says('turn_started')
+          ..status(ConnectionStatus.reconnecting)
+          ..status(ConnectionStatus.connected);
+        unawaited(
+          phone.app.handleMachineEventForTest('m', {
+            'type': 'turn_started',
+            'replay': true,
+            'payload': {'agentId': 'a'},
+          }),
+        );
+        phone.async.flushMicrotasks();
+        expect(told, 1, reason: 'its start');
+
+        phone.says('turn_ended');
+        expect(told, 2);
+        phone.app.stats.removeListener(count);
+      });
+    });
+
+    test('says Background of a turn that only waits for its commands as long '
+        'as the turn stands', () {
+      onPhone((phone) {
+        PhoneActivity activity() {
+          final machine = phone.app.stateOf('m')!;
+          return phoneActivityOf(machine, machine.agents.single);
+        }
+
+        phone
+          ..says('agent_synced', {
+            'agent': agentJson(
+              'a',
+              extra: {
+                'background': {'count': 1, 'waits': true},
+              },
+            ),
+          })
+          ..says('turn_started')
+          ..status(ConnectionStatus.reconnecting);
+        phone.async.elapse(const Duration(seconds: 11));
+        expect(activity(), PhoneActivity.background);
+
+        phone.async.elapse(const Duration(seconds: 1));
+        expect(activity(), PhoneActivity.idle);
       });
     });
   });

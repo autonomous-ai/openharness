@@ -241,13 +241,13 @@ class ChatPhone {
     expect(app.agentIsProcessing('m', 'a'), isFalse, reason: 'the lists');
   }
 
-  /// The line is lost in the middle of a turn heard from its start: its look stays as it stood (#6179), and there is
-  /// nothing to stop.
-  void holds() {
+  /// The line is lost in the middle of a turn heard from its start: its look stays as it stood (#6179), and Stop with it
+  /// while the lists say so too ([listed]).
+  void holds({bool listed = true}) {
     expect(timedWork, findsOneWidget);
     expect(find.byType(TypingDots), findsOneWidget);
-    expect(stopButton, findsNothing);
-    expect(app.agentIsProcessing('m', 'a'), isFalse, reason: 'the lists');
+    expect(stopButton, listed ? findsOneWidget : findsNothing);
+    expect(app.agentIsProcessing('m', 'a'), listed, reason: 'the lists');
   }
 
   /// The turn held open for its commands alone: the look of [rests], and Stop.

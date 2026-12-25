@@ -140,7 +140,7 @@ void main() {
     phone.works(timed: true, listed: false);
 
     await phone.drops();
-    phone.holds();
+    phone.holds(listed: false);
     await phone.returns();
     phone.rests();
     await tester.pump(beat);

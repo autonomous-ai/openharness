@@ -1318,6 +1318,44 @@ void main() {
     });
   });
 
+  /// Whether Stop is there, in each frame from now on.
+  List<bool> stopInFrames(WidgetTester tester) {
+    final stops = <bool>[];
+    void look(Duration _) {
+      stops.add(stopButton.evaluate().isNotEmpty);
+      tester.binding.addPostFrameCallback(look);
+    }
+
+    tester.binding.addPostFrameCallback(look);
+    return stops;
+  }
+
+  testWidgets('at work, with a line whose socket closed by itself, Stop stands '
+      'in every frame, and goes once the computer is not heard of for 12 s', (
+    tester,
+  ) async {
+    final phone = await open(tester);
+    await phone.starts();
+    phone.lists('working');
+    final stops = stopInFrames(tester);
+    await phone.drops();
+    await tester.pump(_second);
+    final list = phone.line.slow['agents_list'] = Completer<void>();
+    await phone.returns();
+    await tester.pump(_second);
+    list.complete();
+    await frames(tester);
+    expect(stops, isNotEmpty);
+    expect(stops, isNot(contains(false)));
+    phone.works(timed: false);
+
+    await phone.drops();
+    await tester.pump(const Duration(seconds: 12));
+    expect(stopButton, findsNothing);
+    expect(phone.app.agentIsProcessing('m', 'a'), isFalse);
+    await phone.close();
+  });
+
   group('at work, with a line that died while the app was away, Stop', () {
     /// The turn heard begin, and the app back on a new line whose list of agents takes two seconds. Gives whether Stop
     /// was there in each frame since the app left, and what lets the list end.
@@ -1330,14 +1368,8 @@ void main() {
       phone
         ..lists(state)
         ..leavesAndLineDies();
-      final stops = <bool>[], list = Completer<void>();
-      phone.line.slow['agents_list'] = list;
-      void look(Duration _) {
-        stops.add(stopButton.evaluate().isNotEmpty);
-        tester.binding.addPostFrameCallback(look);
-      }
-
-      tester.binding.addPostFrameCallback(look);
+      final list = phone.line.slow['agents_list'] = Completer<void>();
+      final stops = stopInFrames(tester);
       await phone.comesBackOnNewLine();
       await tester.pump(const Duration(seconds: 2));
       expect(phone.line.dials, 1);
