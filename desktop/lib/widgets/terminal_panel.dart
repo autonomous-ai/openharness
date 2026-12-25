@@ -2337,7 +2337,10 @@ class _TerminalPanelState extends State<TerminalPanel>
                 (!machine.isLocalMachine || RuntimePlatform.isWsl || windows) &&
                 machine.terminalImagePasteAvailable));
     final messenger = ScaffoldMessenger.maybeOf(context);
-    void failed() {
+    bool stillAllowed() =>
+        !mounted || !identical(widget.session, target) || !widget.readOnly;
+    void failed([Object? error]) {
+      if (error != null && sayIfClipboardUnread(error)) return;
       if (messenger?.mounted == true) {
         messenger!.showSnackBar(
           const SnackBar(
@@ -2347,8 +2350,9 @@ class _TerminalPanelState extends State<TerminalPanel>
       }
     }
 
-    Future<Object?> capture() async {
-      if (acceptsPicture &&
+    Future<Object?> capture(bool allowPicture) async {
+      if (allowPicture &&
+          acceptsPicture &&
           !kIsWeb &&
           defaultTargetPlatform == TargetPlatform.macOS) {
         try {
@@ -2359,18 +2363,21 @@ class _TerminalPanelState extends State<TerminalPanel>
       }
       final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
       if (text != null && text.isNotEmpty) return text;
+      if (!allowPicture) throw PlatformException(code: 'CLIPBOARD_BUSY');
       if (acceptsPicture && stillOwnsPaste()) {
         return NativeClipboard.readImagePng();
       }
       return null;
     }
 
-    void deliver(Object? value) {
+    Future<void> deliver(Object? value) async {
       if (value is String && value.isNotEmpty) {
         if (!stillOwnsPaste()) return;
         _controller.clearSelection();
         if (guest || (machine?.terminalPasteRawAvailable ?? false)) {
           unawaited(target.pasteText(value));
+        } else if (acceptsPicture) {
+          await target.sendLegacyPaste(value);
         } else {
           target.terminal.paste(value);
         }
@@ -2379,8 +2386,9 @@ class _TerminalPanelState extends State<TerminalPanel>
       // Empty Ctrl-V in a shell would change its mode to quoted-insert.
       if (isTerminalEngine(target.engineId)) return;
       if (value is Uint8List && value.isNotEmpty) {
+        if (!stillAllowed()) return;
         if (value.length <= terminalLocalImagePasteMaxPayloadBytes) {
-          unawaited(_uploadPicture(target, value, messenger));
+          unawaited(_uploadPicture(target, value, messenger, stillAllowed));
           return;
         }
         if (guest && messenger?.mounted == true) {
@@ -2397,7 +2405,11 @@ class _TerminalPanelState extends State<TerminalPanel>
         }
       }
       if (!guest && stillOwnsPaste()) {
-        target.terminal.keyInput(TerminalKey.keyV, ctrl: true);
+        if (acceptsPicture) {
+          await target.sendLegacyPaste(null);
+        } else {
+          target.terminal.keyInput(TerminalKey.keyV, ctrl: true);
+        }
       }
     }
 
@@ -2405,7 +2417,7 @@ class _TerminalPanelState extends State<TerminalPanel>
       await target.orderPaste(capture, deliver, failed);
     } else {
       try {
-        deliver(await capture());
+        await deliver(await capture(true));
       } on PlatformException catch (error) {
         if (stillOwnsPaste() && !sayIfClipboardUnread(error)) failed();
       }
@@ -2416,8 +2428,9 @@ class _TerminalPanelState extends State<TerminalPanel>
     TerminalSession target,
     Uint8List bytes,
     ScaffoldMessengerState? messenger,
+    bool Function() stillAllowed,
   ) async {
-    final pasted = await target.pasteClipboardPicture(bytes);
+    final pasted = await target.pasteClipboardPicture(bytes, stillAllowed);
     final stalled = target.lastStalledUpload;
     if (!pasted && stalled != null && messenger?.mounted == true) {
       messenger!.showSnackBar(

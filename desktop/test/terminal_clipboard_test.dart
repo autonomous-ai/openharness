@@ -1147,8 +1147,9 @@ void main() {
       final conversion = Completer<Uint8List>();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(imageChannel, (_) => conversion.future);
-      await mount(tester, app, session, composerVisible: true);
+      await mount(tester, app, session);
       await key(tester, LogicalKeyboardKey.keyV, cmd: true);
+      await mount(tester, app, session, composerVisible: true);
       await tester.enterText(find.byType(TextField), 'first');
       await key(tester, LogicalKeyboardKey.enter);
       expect(controls, isNot(contains('message')));
@@ -1202,6 +1203,7 @@ void main() {
       value = Uint8List.fromList([2]);
       await key(tester, LogicalKeyboardKey.keyV, cmd: true);
       value = 'text';
+      clipboard = 'text';
       await key(tester, LogicalKeyboardKey.keyV, cmd: true);
       expect(utf8.decode(frames.single.bytes), 'text');
       for (final byte in [0, 1, 2]) {
