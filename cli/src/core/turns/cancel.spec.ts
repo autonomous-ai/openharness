@@ -194,6 +194,18 @@ describe('cancelling a turn', () => {
     expect(deps.turnStartedAt.has('s1')).toBe(false)
   })
 
+  it.each([
+    ['is still not known', { agentId: 'a1', sessionId: '' } as RegisteredSession],
+    ['went with its agent', undefined],
+  ])('tells no end of a turn whose conversation %s once the Stop is over', async (_what, after) => {
+    let now: RegisteredSession | undefined = { agentId: 'a1', sessionId: '' } as RegisteredSession
+    const { deps, run } = setup({ read: true }, { resolve: () => now })
+    deps.input.cancel.mockImplementationOnce(async (_id, over) => { now = after; await over?.({ read: true }); return true })
+    expect(await run()).toBe(true)
+    expect(deps.emit).not.toHaveBeenCalled()
+    expect(deps.turnStartedAt.has('s1')).toBe(true)
+  })
+
   it('cancels by the id it was given when no agent has it, with or without a device', async () => {
     const { deps, service, run } = setup()
     await run('s9')
