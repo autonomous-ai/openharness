@@ -77,6 +77,11 @@ class ChatItem extends ChatRow {
   /// left out, so that no row changes side or moves as the answer comes.
   bool awaitsWhose = false;
 
+  /// How [awaitsWhose] draws it, from its own head ([presumedTeammateOf]).
+  late final Teammate? presumed = headId == null
+      ? null
+      : presumedTeammateOf(text);
+
   /// A tool's end has arrived.
   bool toolDone = false;
   bool toolError = false;
@@ -190,6 +195,14 @@ class ChatConversation extends ChangeNotifier {
   final Set<String> _others = {};
   bool _whoseAsking = false;
 
+  /// Ids whose ask is over, however it went: their rows wait for it no more.
+  final Set<String> _whoseDone = {};
+
+  bool get _whoseSaid => whoseSaid?.call() ?? true;
+
+  /// Some row waited at the last settling: it is settled again once its computer can't say.
+  bool _awaiting = false;
+
   /// Ids an ask got no answer for (a timeout, a lost line): asked again by [askWhoseAgain] alone.
   final Set<String> _whoseUnanswered = {};
 
@@ -206,7 +219,7 @@ class ChatConversation extends ChangeNotifier {
   /// settles whose those rows are, and asks for the rest.
   void _askWhose() {
     final ask = delivered;
-    if (ask == null || _whoseAsking) return;
+    if (ask == null || _whoseAsking || !_whoseSaid) return;
     final ids = <String>{};
     for (final item in items) {
       final id = item.headId;
@@ -227,15 +240,19 @@ class ChatConversation extends ChangeNotifier {
           .catchError((Object _) => _whoseUnanswered.addAll(ids))
           .whenComplete(() {
             _whoseAsking = false;
+            _whoseDone.addAll(ids);
             _changed();
           }),
     );
   }
 
   /// Whose each row with a head the computer answered for is: settled again only where being the first with its id
-  /// changed, as a page read before it can bring one.
+  /// changed, as a page read before it can bring one. One still to be answered waits where a teammate's stands
+  /// ([ChatItem.awaitsWhose]), while the computer can say.
   void _settleWhose() {
-    if (_named.isEmpty && _others.isEmpty) return;
+    final waits = delivered != null && _whoseSaid;
+    if (!waits && !_awaiting && _named.isEmpty && _others.isEmpty) return;
+    _awaiting = false;
     final answer = DeliveredAnswer(named: _named, others: _others);
     final seen = <String>{};
     var settled = false;
@@ -243,7 +260,19 @@ class ChatConversation extends ChangeNotifier {
       final id = item.headId;
       if (id == null) continue;
       final first = seen.add(id);
-      if (!_named.containsKey(id) && !_others.contains(id)) continue;
+      final known = _named.containsKey(id) || _others.contains(id);
+      final awaits =
+          waits &&
+          first &&
+          !known &&
+          !_whoseDone.contains(id) &&
+          item.presumed != null;
+      _awaiting |= awaits;
+      if (item.awaitsWhose != awaits) {
+        item.awaitsWhose = awaits;
+        settled = true;
+      }
+      if (!known) continue;
       if (item._settledFirst == first) continue;
       item._settledFirst = first;
       item.teammate = teammateOf(item.text, firstWithId: first, answer: answer);

@@ -408,6 +408,21 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                             under: under,
                             onFold: () => fold(row),
                           ),
+                        // Where it will stay once its computer has said, its name not yet in sight (Leader01).
+                        ChatItem(
+                          role: ChatRole.user,
+                          awaitsWhose: true,
+                          presumed: final presumed?,
+                        ) =>
+                          _TeammateBubble(
+                            key: key,
+                            name: presumed.name,
+                            account: presumed.account,
+                            words: presumed.words,
+                            open: row.open,
+                            under: under,
+                            onFold: () => fold(row),
+                          ),
                         ChatItem(role: ChatRole.user) => _UserBubble(
                           key: key,
                           text: row.text,
@@ -754,7 +769,7 @@ class _TeammateBubble extends StatelessWidget {
     super.key,
     required this.name,
     this.account,
-    required this.about,
+    this.about,
     required this.words,
     required this.open,
     required this.under,
@@ -765,8 +780,9 @@ class _TeammateBubble extends StatelessWidget {
   final String name;
   final String? account;
 
-  /// Whose it is whole, for the line over its selection menu ([Teammate.about]).
-  final String about;
+  /// Whose it is whole, for the line over its selection menu ([Teammate.about]). Null while its computer is still to
+  /// say: then its name's line keeps its room unseen, and a screen reader hears nothing of it until it is settled.
+  final String? about;
   final String words;
 
   final bool open;
@@ -776,33 +792,44 @@ class _TeammateBubble extends StatelessWidget {
   final VoidCallback onFold;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.only(top: AppSpace.l, bottom: under, right: 48),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: EdgeInsets.only(
-            left: _bubblePadding.left,
-            bottom: AppSpace.xs,
+  Widget build(BuildContext context) => ExcludeSemantics(
+    excluding: about == null,
+    child: Padding(
+      padding: EdgeInsets.only(top: AppSpace.l, bottom: under, right: 48),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: EdgeInsets.only(
+              left: _bubblePadding.left,
+              bottom: AppSpace.xs,
+            ),
+            // Heard with the words, as one item ([_FoldingText.whose]).
+            child: ExcludeSemantics(
+              child: Visibility(
+                visible: about != null,
+                maintainSize: true,
+                maintainAnimation: true,
+                maintainState: true,
+                child: _line(),
+              ),
+            ),
           ),
-          // Heard with the words, as one item ([_FoldingText.whose]).
-          child: ExcludeSemantics(child: _line()),
-        ),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: AppSurface.recess,
-            borderRadius: _bubbleCorner,
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: AppSurface.recess,
+              borderRadius: _bubbleCorner,
+            ),
+            child: _FoldingText(
+              text: words,
+              whose: [name, ?account].join(' · '),
+              about: about,
+              open: open,
+              onFold: onFold,
+            ),
           ),
-          child: _FoldingText(
-            text: words,
-            whose: [name, ?account].join(' · '),
-            about: about,
-            open: open,
-            onFold: onFold,
-          ),
-        ),
-      ],
+        ],
+      ),
     ),
   );
 }

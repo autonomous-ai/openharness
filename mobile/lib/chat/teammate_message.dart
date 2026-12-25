@@ -160,6 +160,19 @@ Teammate? teammateOf(
   return _teammate(named, lines.skip(at + 1).join('\n'));
 }
 
+/// Whose [row] would be if its computer proves it, from its own first line in a head's form: what is drawn while the
+/// answer is still out, its name left out, so that the row stands where it will stay. Null where no words follow.
+Teammate? presumedTeammateOf(String row) {
+  final head = _head.firstMatch(_prompt(row));
+  if (head == null) return null;
+  final from = head.group(2)!.split(' · ').first;
+  final words = _prompt(row).substring(head.end);
+  return _teammate(
+    Delivered(head: head.group(0)!, from: from, fyi: false),
+    words.startsWith('\n') ? words.substring(1) : words,
+  );
+}
+
 Teammate? _teammate(Delivered named, String words) {
   final shown = words.trim();
   if (shown.isEmpty) return null;

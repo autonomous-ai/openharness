@@ -748,9 +748,13 @@ where they fit, else under them, never past the top, the keyboard or the sides.
 A screen reader hears the name line, then the words, as one item, `Show more` as
 a button of its own, and the menu's line as words before Copy.
 Only the computer's word makes a row one: the row's text must be what it typed
-under that id into this agent. The same head typed by anybody, a computer that
-can't say (an older one) and a guest's view leave the row the person's, head and
-all.
+under that id into this agent. Until it has said, a row with a head stands where
+a teammate's does, its words without the head and its name's line empty at its
+height, unheard by a screen reader; the answer fills the name in and nothing
+moves. The same head typed by anybody goes to the right, head and all, once the
+computer says no. A computer that can't say (an older one), or doesn't within 5
+seconds, and a guest's view leave the row the person's, head and all, from its
+first frame for as long as that line stays up.
 
 **Phone chat's code** (`mobile/lib/chat/chat_code.dart`, #6163): a code block in
 an answer has one ground, `AppSurface.wellFill`, at radius 8. Its head says the

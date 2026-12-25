@@ -610,6 +610,7 @@ class AppNotifier extends ChangeNotifier {
         heard || agentIsProcessing(machineId, agentId),
     isBackground: _turnWaitsForCommands,
     delivered: deliveredIn,
+    whoseSaid: (machineId) => !_whoseUnsaid.contains(machineId),
     lookFirst: (machineId, agentId, {required anew}) =>
         sentMessages.lookFirst(machineId, agentId, anew: anew),
     reader: (machineId, sessionId) => (before) async {
@@ -9299,6 +9300,10 @@ class AppNotifier extends ChangeNotifier {
   /// The computer answers within 12 s, having asked the others; past this the phone stops waiting.
   static const _closeChildrenWait = Duration(seconds: 15);
 
+  /// Computers that couldn't say whose the rows are on their line, or didn't in time ([deliveredWait]): asked no more
+  /// until a new line.
+  final Set<String> _whoseUnsaid = {};
+
   /// Which of [ids], heads in the rows of [agentId]'s chat, name messages Harness typed into it from a teammate, as its
   /// computer [machineId] knows them (#6168): at most [deliveredIds] distinct ids an ask. A computer that can't say
   /// (older, not the owner's, not answering) knows nothing: every row stays the person's, as before.
@@ -9313,6 +9318,7 @@ class AppNotifier extends ChangeNotifier {
       final reply = await _conn(machineId).request(
         'agent_messages',
         payload: {'action': 'delivered', 'agentId': agentId, 'ids': asked},
+        timeout: deliveredWait,
       );
       return DeliveredAnswer.fromJson(reply);
     } catch (error) {
@@ -9324,6 +9330,8 @@ class AppNotifier extends ChangeNotifier {
         _ => 'error',
       };
       appLog.warn('messages', 'delivered ask: $kind');
+      // Its rows stand as the person's from their first frame for as long as this line is up, and none moves.
+      if (kind != 'error') _whoseUnsaid.add(machineId);
       // An older computer's no, or one not the owner's, is its answer; anything else is none, to be asked again.
       return DeliveredAnswer(answered: kind == 'old' || kind == 'not owner');
     }
@@ -10621,7 +10629,10 @@ class AppNotifier extends ChangeNotifier {
     // A new line too, not only a lost one ([_clearMachineActivity]): a redial never says the old one was lost
     // ([WsConn.forceReconnect]).
     if (isNewLine || !online) chatConversations.outOfHearing(machineId);
-    if (isNewLine && online) chatConversations.inHearing(machineId);
+    if (isNewLine && online) {
+      _whoseUnsaid.remove(machineId);
+      chatConversations.inHearing(machineId);
+    }
     // Asleep or awake decides how often a phone with nothing connected reads the list again; a
     // machine going to sleep starts the fast reads again, before its own poll below starts.
     if (!online && wasOnline != false) {
