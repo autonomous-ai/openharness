@@ -207,8 +207,8 @@ export function messageWriter(deps: PictureDeps & Pick<InputDeps, 'promptTyped'>
         // alone, its Enter goes in as before, as with it drawn as its label or capped over a box its engine's code read empty
         // before the paste (a draft it caps reads as none on the screen); with anything else there it is a person's draft.
         if (before === 'draft_open' && capture !== null) {
-          const box = (await submission.read(read, capture, content))?.box
-          if (box === 'own' || (box === 'maybe' && (pictures ? pictures.clean : typedOver !== null && (await submission.read(session, typedOver, text))?.box === 'empty'))) return null
+          const reading = await submission.read(read, capture, content), box = reading?.box
+          if (box === 'own' || (box === 'maybe' && (pictures ? pictures.clean && !pictures.amiss(reading) : typedOver !== null && (await submission.read(session, typedOver, text))?.box === 'empty'))) return null
         }
         // In another conversation since, the agent's screen is never read as typed again: [left] looks at it next (#5757).
         const over = now?.agentId === read.agentId && now.sessionId !== read.sessionId

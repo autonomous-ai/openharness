@@ -1877,6 +1877,15 @@ describe('a message with pictures going into its agent (#6162)', () => {
     expect(errors()).toEqual([told])
   })
 
+  it('words alone, changed under Claude Code\'s permission, hear what they heard before there were pictures', async () => {
+    const { agent, send, heard } = phone()
+    agent.whilePasting = () => { agent.holds('Compare them all'); agent.asks = true }
+    send('Compare them')
+    await pass(10_000)
+    expect(agent.did).toEqual(['paste Compare them'])
+    expect(heard()).toEqual([{ state: 'waiting', message: messageWaitsText('claude', 'draft_open') }])
+  })
+
   // Its first rows out of sight, such a box looks the same with a draft above the marks and with none.
   it.each<[string, string, boolean]>([['it was empty before the first picture', '', true], ['the person began a draft while another agent had the clipboard', 'my draft ', false]])(
     'Claude Code asks for permission over a box that long words cut short: %s', async (_what, draft, enters) => {

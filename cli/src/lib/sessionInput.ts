@@ -968,7 +968,8 @@ export class SessionInputController {
       state.typedHeld = token
       this.delivery(sessionId, deliveryId, 'queued', 'enter_withheld')
       // One whose marks were changed hears it from the look below, once: its screen was read, and nothing promises it is sent.
-      if (withheld !== MARKS_CHANGED) waits(messageWaitsText(session.engine, withheld))
+      // Nor does a dialog over a box that is not proved to hold it and its pictures alone.
+      if (withheld !== MARKS_CHANGED && !(withheld === 'draft_open' && state.underWay!.pictures)) waits(messageWaitsText(session.engine, withheld))
     }
     const refused = (): boolean => this.deps.moveGate?.refused(session.agentId) === true
     const first: LeftEnd = { end: 'waits', reason: LEFT_IN_BOX }
