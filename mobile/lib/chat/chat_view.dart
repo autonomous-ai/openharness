@@ -1738,22 +1738,27 @@ class _QuestionCardState extends State<_QuestionCard> {
   }
 }
 
-/// What the card says of each of [view]'s answers. The computer's words, where [asked] is the same question: its
-/// answers the screen's, as many and in the same order, each beginning as the screen's, and one the screen holds whole
-/// the same. Otherwise the screen's, one that may go on ending in "…": pressed all the same, by its number. Null where
-/// two of those read alike: only the terminal tells them apart.
+/// What the card says of each of [view]'s answers. The computer's words, where [asked] is the same question
+/// ([PendingQuestion.isOn]) with the screen's answers, as many and in the same order: one the screen holds whole the
+/// same, one it cuts going on past its words. Otherwise the screen's, one that may go on ending in "…": pressed all the
+/// same, by its number. Null where two cut ones read alike: only the terminal tells them apart.
 List<String>? _shownAnswers(QuestionPaneView view, PendingQuestion? asked) {
   String flat(String words) => words.replaceAll(RegExp(r'\s+'), ' ').trim();
+  bool goesOn(String words, String label) =>
+      words.length > label.length && words.startsWith(label);
   final rows = view.rows, said = [...?asked?.options.map(flat)];
-  if (said.length == rows.length &&
+  final theirs =
+      asked != null &&
+      asked.isOn(view) &&
+      said.length == rows.length &&
       rows.indexed.every(
         (row) => row.$2.cut
-            ? said[row.$1].startsWith(flat(row.$2.label))
+            ? goesOn(said[row.$1], flat(row.$2.label))
             : said[row.$1] == flat(row.$2.label),
-      )) {
-    return said;
-  }
-  final shown = [for (final row in rows) row.cut ? '${row.label}…' : row.label];
+      );
+  final shown = theirs
+      ? said
+      : [for (final row in rows) row.cut ? '${row.label}…' : row.label];
   final cut = [
     for (final (i, row) in rows.indexed)
       if (row.cut) shown[i],

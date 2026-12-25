@@ -1,3 +1,5 @@
+import '../terminal/question_pane.dart';
+
 /// What a dialog kind may look like; anything else is no wait (#5479).
 final _dialogCode = RegExp(r'^[a-z_]{1,32}$');
 
@@ -183,6 +185,26 @@ class PendingQuestion {
       since: now,
       card: CommandCard._from(payload['permission'], first),
     );
+  }
+
+  /// Whether [card], read off the screen, is this question: by their answers and words, of which the computer may tell
+  /// fewer answers, and longer ones: it reads each to its end. Of an approval it tells words of its own, and the answers
+  /// alone say which it is.
+  bool isOn(QuestionPaneView card) {
+    final rows = card.rows.iterator;
+    bool offered(String answer) {
+      while (rows.moveNext()) {
+        if (answer.startsWith(rows.current.label)) return true;
+      }
+      return false;
+    }
+
+    String bare(String words) => words.replaceAll(RegExp(r'\s+'), '');
+    final said = bare(prompt), read = bare(card.question);
+    return options.every(offered) &&
+        (read.contains(said) ||
+            said.contains(read) ||
+            card.rows.last.label.startsWith('No, '));
   }
 }
 

@@ -190,7 +190,7 @@ final RegExp _typeRow = RegExp(
 /// those. Missing one means the dialog is never seen at all — the update prompt
 /// went unread, and a tap on `1. Update now` pressed nothing (2026-11-09).
 final RegExp _footer = RegExp(
-  r'enter to (select|confirm|submit)|enter(/esc)?\s+(submit|confirm|toggle|continue)|space to toggle',
+  r'enter to (select|confirm|submit)|enter(/esc)?\s+(submit|confirm|toggle|continue)|(?:^|·)\s*space to toggle\s*(?:·|$)',
   caseSensitive: false,
 );
 
