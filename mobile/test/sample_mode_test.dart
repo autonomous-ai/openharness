@@ -499,6 +499,73 @@ void main() {
     await closeDown(tester);
   });
 
+  // The card is the way from the sample to one's own computer, so it comes over a chat too: the
+  // same one rule as in the terminal, a message half typed in the box not holding it back.
+  testWidgets(
+    'in chat, the closing card comes once, and the keyboard goes down',
+    (tester) async {
+      chatViewStore.storageForTest = MemoryKeyValueStore();
+      await chatViewStore.setChatByDefault(true);
+      addTearDown(() => chatViewStore.setChatByDefault(false));
+      await openSample(tester);
+      // fix-login's chat takes startOwn's swipe as a text selection; mobile-ui's does not.
+      await open(tester, 'sample-mobile-ui', 'sample-laptop');
+      await startOwn(tester);
+      expect(find.byType(ChatTranscriptView), findsOneWidget);
+      final box = find.descendant(
+        of: find.byType(ChatComposer),
+        matching: find.byType(TextField),
+      );
+      await tester.tap(box);
+      await tester.enterText(box, 'and the');
+      await tester.pump();
+      expect(tester.testTextInput.isVisible, isTrue);
+
+      await settle(tester, const Duration(seconds: 10));
+
+      expect(find.text('That’s Harness.'), findsOneWidget);
+      expect(tester.testTextInput.isVisible, isFalse);
+      await tester.tap(find.text('Keep playing'));
+      await settle(tester, const Duration(seconds: 10));
+      expect(find.text('That’s Harness.'), findsNothing, reason: 'once');
+      await closeDown(tester);
+    },
+  );
+
+  // Its line above the mic is not drawn while the keyboard is up; the card does not wait for it.
+  testWidgets(
+    'the closing card comes when the keyboard is up as one\'s own starts',
+    (tester) async {
+      await openSample(tester);
+      // startOwn's walk, with the keyboard up from the task typed into New until the card's time.
+      await tester.dragFrom(
+        tester.getCenter(find.byType(TerminalPage).first) -
+            const Offset(120, 0),
+        const Offset(300, 0),
+      );
+      await settle(tester, const Duration(milliseconds: 600));
+      await tester.tap(find.byKey(const ValueKey('find-new-harness')));
+      await settle(tester, const Duration(seconds: 1));
+      await tester.tap(find.text('project'));
+      await settle(tester, const Duration(milliseconds: 500));
+      await tester.tap(
+        find.textContaining('studio:~/code/web', findRichText: true),
+      );
+      await settle(tester, const Duration(milliseconds: 500));
+      await tester.enterText(find.byType(TextField), 'fix the flaky test');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 900);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pump();
+      await tester.tap(find.text('Start'));
+      await settle(tester, const Duration(seconds: 3));
+
+      await settle(tester, const Duration(seconds: 10));
+
+      expect(find.text('That’s Harness.'), findsOneWidget);
+      await closeDown(tester);
+    },
+  );
+
   // Each sample harness's chat is told from the script its terminal plays (#6230): the same ask, the
   // same tools, folded as the chat folds them, and the same answer.
   testWidgets(
