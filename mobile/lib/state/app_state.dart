@@ -348,7 +348,7 @@ class _LineWork {
   /// Its asking for the agents ended ([AppNotifier.workKnown]).
   bool known = false;
 
-  /// The agents whose turns it told of before its first list, which may be older than that word;
+  /// The agents whose turn's end it told before its first list, which may be older than that word;
   /// null once that list came.
   Set<String>? turnsHeard = {};
 }
@@ -12980,7 +12980,6 @@ class AppNotifier extends ChangeNotifier {
         final agentId = _eventAgentId(machine, event, payload);
         if (agentId != null) {
           machine.agentActivityAt[agentId] = DateTime.now();
-          machine._work.turnsHeard?.add(agentId);
           changed = _markAgentProcessing(machine, agentId);
           // Only a START opens a stats turn, for the reason above: a heartbeat
           // is a turn already under way, and counting one would report an agent
