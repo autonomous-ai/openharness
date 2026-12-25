@@ -1478,9 +1478,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * Who a message from a pane here goes to: the harnesses its names find over all it reaches (`reach`), and the tab the
    * first one's message is logged under (`messageTab`). Asked by `send`, and by a file's `file_begin` before it, so that
    * a file is refused for what its message would be before any of it is spooled. `text`: `send`'s, checked where it
-   * always was, once the names are there; a file's first request has none yet.
+   * always was, once the names are there; a file's first request has none yet. `failed`: which of them, for a message,
+   * failed their last turn (`failedHere`).
    */
-  async function address(payload: Record<string, unknown>, text?: string): Promise<{ session: RegisteredSession; me: Member; myName: string; recipients: Recipient[]; tab: DirectoryTab }> {
+  async function address(payload: Record<string, unknown>, text?: string): Promise<{ session: RegisteredSession; me: Member; myName: string; recipients: Recipient[]; tab: DirectoryTab; failed: FailedTurn[] }> {
     const { session, me, peers } = await caller(payload)
     const names = recipientNames(payload)
     // Alone in the account's tabs, or in none: a name it gives can be no one's, and the person is the one who can change that.
@@ -1501,9 +1502,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       }
     }
     if (recipients.length > LIMITS.recipients) throw new MessageError('too_many_recipients', { count: LIMITS.recipients })
+    const failed = text === undefined ? [] : await failedHere(recipients)
     // The first recipient's tab names the message's log. The directory and the setting can change while other
-    // machines are asked for names: Agent Messages turned off, or the tab left, meanwhile leaves none, and nothing is
-    // sent.
+    // machines are asked for names, or this one for its agents: Agent Messages turned off, or the tab left, meanwhile
+    // leaves none, and nothing is sent.
     const tab = messageTab(me, recipients[0])
     if (!tab && !directory.on()) throw new MessageError('messages_off_not_sent')
     if (!tab) throw new MessageError('not_in_tab_not_sent', { name: shownPart(recipients[0].name) })
@@ -1512,7 +1514,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // a machine not heard from yet is away, so it waits as before (the spec's section 7).
     const older = recipients.find((r) => r.machineId !== self() && directory.ownMachine(r.machineId) && !directory.shared(me, r) && computerScope(r.machineId) === 'old')
     if (older) throw new MessageError('too_old_not_sent', { name: shownPart(machineName(older.machineId)) })
-    return { session, me, myName: called.get(key(me))!, recipients, tab }
+    return { session, me, myName: called.get(key(me))!, recipients, tab, failed }
   }
 
   /**
@@ -1637,9 +1639,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /** A message from a pane here, with its file when it has one (the spool's copy `id`): checked, recorded, delivered to
    *  this machine's recipients and handed to the others' machines. */
   async function sendMessage(id: string, payload: Record<string, unknown>, text: string, started: number, file?: FileHeader): Promise<Record<string, unknown>> {
-    const { session, me, myName, recipients, tab } = await address(payload, text)
-    // Before the limits: they are checked and counted with no wait between.
-    const failed = await failedHere(recipients)
+    const { session, me, myName, recipients, tab, failed } = await address(payload, text)
     const times = (sent.get(session.agentId) ?? []).filter((t) => now() - t < LIMITS.window)
     if (times.length >= LIMITS.perSender) {
       core.clients.windows({ type: 'messages_changed', payload: { limited: { machineId: self(), agentId: session.agentId } } })
