@@ -459,7 +459,11 @@ class _Phone {
           : 'terminal_paste_file_result',
       {'streamId': session.streamId},
     );
-    expect(await pasting, isTrue, reason: 'the attachment is in the prompt');
+    expect(
+      await pasting,
+      UploadEnd.pasted,
+      reason: 'the attachment is in the prompt',
+    );
     await tester.pump();
   }
 
