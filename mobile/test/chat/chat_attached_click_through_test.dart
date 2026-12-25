@@ -497,6 +497,92 @@ void main() {
       );
       await phone.close();
     });
+
+    /// Two not sent, and after them a file that is there and one on its way, which put those two out of sight.
+    Future<AttachPhone> newer(WidgetTester tester) async {
+      final phone = await open(tester, size: smallestPhone);
+      await phone.putNotSent();
+      await phone.putNotSent();
+      await phone.pickFile('a-long-name-of-the-one-before.md');
+      await phone.pickFile('a-long-name-of-the-newest.md');
+      await phone.begins(3);
+      await phone.accepts();
+      await phone.pastes();
+      await tester.pump(const Duration(seconds: 1));
+      await phone.begins(4);
+      await phone.accepts();
+      await frames(tester);
+      expect(phone.shown, [
+        notSent,
+        notSent,
+        'a-long-name-of-the-one-before.md',
+        'a-long-name-of-the-newest.md. On its way',
+      ]);
+      expect(
+        tester.getRect(phone.item(notSent).last).right,
+        lessThan(tester.getRect(_row(phone)).left),
+      );
+      return phone;
+    }
+
+    void expectNotSentInSight(AttachPhone phone) => expect(
+      phone.tester.getRect(phone.item(notSent).last).left,
+      phone.tester.getRect(_row(phone)).left,
+    );
+
+    testWidgets('the last one not sent comes back into view once nothing is on '
+        'its way any more, and that once', (tester) async {
+      final phone = await newer(tester);
+      await phone.pastes();
+      await frames(tester);
+      expectNotSentInSight(phone);
+
+      await tester.drag(_row(phone), const Offset(-200, 0));
+      await frames(tester);
+      final scrolled = tester.getRect(phone.presses.last);
+      await phone.type(_words);
+      await tester.pump(const Duration(seconds: 1));
+      await frames(tester);
+      expect(tester.getRect(phone.presses.last), scrolled);
+
+      await phone.tapSend();
+      expect(phone.sentTexts, [_words]);
+      expect(phone.shown, [notSent, notSent]);
+      await phone.close();
+    });
+
+    for (final (what, by) in [
+      ('rests on the row', Offset.zero),
+      ('scrolls it', const Offset(30, 0)),
+    ]) {
+      testWidgets('it waits for a finger that $what', (tester) async {
+        final phone = await newer(tester);
+        final finger = await tester.startGesture(tester.getCenter(_row(phone)));
+        await finger.moveBy(by);
+        await finger.moveBy(by);
+        await tester.pump();
+        final last = tester.getRect(phone.presses.last);
+        await phone.pastes();
+        await frames(tester);
+        expect(tester.getRect(phone.presses.last), last);
+
+        await finger.up();
+        await frames(tester, count: 8);
+        expectNotSentInSight(phone);
+        await phone.close();
+      });
+    }
+
+    testWidgets('it is in view as well in a chat opened again after that', (
+      tester,
+    ) async {
+      final phone = await newer(tester);
+      await phone.show('b');
+      await phone.pastes();
+      await phone.show('a');
+      expectNotSentInSight(phone);
+      await phone.close();
+    });
   });
 
   group('a finger', () {
