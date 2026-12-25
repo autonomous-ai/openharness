@@ -437,7 +437,8 @@ function commandCard(read: ReadCommand | null, rows: QuestionRow[], question: st
 
 // Claude Code draws a command's dialog as its frame, its heading on the next row, the model's words, a dashed rule, the
 // command, a dashed rule, its notes and `Do you want to proceed?`: the command a row behind one space, or every row of it
-// behind a `\u2502 ` gutter when it has more than one (2.1.357, engines/claude/__fixtures__/permission-*). A command card is
+// behind a `\u2502 ` gutter when it has more than one, or is over 80 cells (2.1.358, engines/claude/__fixtures__/permission-*):
+// the same mark on one shorter row is the command's own. A command card is
 // whole only where each of those rows is in its place: what can't be told row by row isn't (#6063).
 const DASHED_RULE_RE = /^\s*\u254c{6,}\s*$/
 const COMMAND_HEADER_RE = /^\S+ command\b/
@@ -453,9 +454,10 @@ const trimmedRows = (rows: string[]): string[] => {
 
 /** The command in a box's rows as Claude Code draws them, or null where a row isn't. */
 function claudeBox(rows: string[]): string | null {
-  if (rows.length === 1) return rows[0].startsWith(' ') ? rows[0].slice(1).trimEnd() : null
+  const words = rows.map((row) => row.replace(GUTTER_RE, '').trimEnd())
+  if (rows.length === 1 && !(GUTTER_RE.test(rows[0]) && cells(words[0]) > 80)) return rows[0].startsWith(' ') ? rows[0].slice(1).trimEnd() : null
   if (rows.length === 0 || !rows.every((row) => GUTTER_RE.test(row))) return null
-  return rows.map((row) => row.replace(GUTTER_RE, '').trimEnd()).join('\n')
+  return words.join('\n')
 }
 
 // Claude Code draws its own rows, the frame and the dashed rules, from the pane's first column, and every row of the
@@ -1273,11 +1275,11 @@ function exactRows({ view, at, start }: FoundDialog, lines: string[], raw: strin
   // A dialog of before 2.1.347 draws no dashed rule: its yes is the computer's, but for a plan's.
   const words = [rule < 0 ? asked.join('\n').replace(CLOCK_RE, '$1') : asked.join('\n'),
     noted.join(' ').replace(/\s+/g, ' ').trim().replace(CLOCK_RE, '$1'), choices.join(' ')].join('\n')
-  // A rule of its own reaches the frame's end, a plan's two cells short of it; its gutter stands before two rows or more.
+  // A rule of its own reaches the frame's end, a plan's two cells short of it; its gutter stands before two rows or more, or one over 80 cells.
   const edge = cells(lines[top].trimEnd()) - 2
   const barred = (row = '') => GUTTER_RE.test(row)
   const drawn = [...asked, noted.join('\n').replace(CLOCK_RE, '$1'), ...choices].join('\n').split('\n')
-    .map((row, i, rows) => barred(rows[i - 1]) || barred(rows[i + 1]) ? row.replace(GUTTER_RE, '')
+    .map((row, i, rows) => barred(rows[i - 1]) || barred(rows[i + 1]) || (barred(row) && cells(row.trimEnd()) > 83) ? row.replace(GUTTER_RE, '')
       : cells(row) >= edge ? row.replace(DRAWN_RULE_RE, '$1') : row).join('\n')
   return { words, drawn }
 }
