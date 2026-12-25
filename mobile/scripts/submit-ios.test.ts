@@ -34,9 +34,10 @@ const OLD: Texts = { description: 'Your agents keep working.', keywords: 'termin
 const NEW: Texts = { description: 'Check on your agents from anywhere.', keywords: 'terminal,agent,phone', promotionalText: 'New promo.', whatsNew: 'Accounts on the phone.' };
 const PREPARED: Texts = { description: 'Prepared description.', keywords: 'prepared', promotionalText: 'Prepared promo.', whatsNew: 'Prepared news.' };
 
-// Only what the script and the stand-in read of a PNG: its signature and the size in its IHDR
-// chunk. The tag makes each file's bytes, and so its checksum, its own.
-function png(width: number, height: number, tag: string): Buffer {
+// Only what the script and the stand-in read of a PNG: its signature and the size and colour type
+// (2 is RGB, 6 RGB with alpha) in its IHDR chunk. The tag makes each file's bytes, and so its
+// checksum, its own.
+function png(width: number, height: number, tag: string, colour = 2): Buffer {
   const head = Buffer.alloc(33);
   Buffer.from('89504e470d0a1a0a', 'hex').copy(head);
   head.writeUInt32BE(13, 8);
@@ -44,7 +45,7 @@ function png(width: number, height: number, tag: string): Buffer {
   head.writeUInt32BE(width, 16);
   head.writeUInt32BE(height, 20);
   head.writeUInt8(8, 24);
-  head.writeUInt8(2, 25);
+  head.writeUInt8(colour, 25);
   return Buffer.concat([head, Buffer.from(tag.repeat(64))]);
 }
 
@@ -1229,13 +1230,16 @@ test('a countries file with a row that is not "<territory> <true|false>", a terr
   assert.equal(gone.reqs.length, 0);
 });
 
-test('a pictures folder of no display type, a file that is no PNG, an empty set, more than ten pictures or a folder that is not there is refused before the store is asked', async (t) => {
+test('a pictures folder of no display type, a file that is no PNG or has an alpha channel, an empty set, more than ten pictures or a folder that is not there is refused before the store is asked', async (t) => {
   const r = await rig(t);
   const eleven = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`APP_IPHONE_67/${String(i).padStart(2, '0')}.png`, png(1290, 2796, `eleven ${i}`)]));
   const folders: [Record<string, Buffer>, RegExp][] = [
     [{ 'APP_IPHONE_58/01.png': png(1125, 2436, 'old phone') }, /APP_IPHONE_58 is not a display type/],
     [{ 'APP_IPHONE_67/01.jpg': P67_HOME }, /APP_IPHONE_67\/01\.jpg is not a PNG/],
     [{ 'APP_IPHONE_67/01.png': Buffer.from('words, not a picture') }, /APP_IPHONE_67\/01\.png is not a PNG/],
+    // "Images can't include alpha channels or transparencies" (App Store Connect Help, screenshot
+    // specifications).
+    [{ 'APP_IPHONE_67/01.png': png(1290, 2796, 'with alpha', 6) }, /APP_IPHONE_67\/01\.png has an alpha channel/],
     [{ 'APP_IPHONE_67/.keep': Buffer.from('') }, /APP_IPHONE_67 holds no picture/],
     [{ '.keep': Buffer.from('') }, /holds no display type folder/],
     [eleven, /APP_IPHONE_67 holds 11 pictures/],
