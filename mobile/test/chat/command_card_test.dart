@@ -3,6 +3,9 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:harness_mobile/chat/chat_composer.dart';
+import 'package:harness_mobile/chat/chat_view.dart' show ChatTranscriptView;
 import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/state/app_state.dart';
@@ -15,6 +18,7 @@ import '../phone_edge/edge_fixture.dart';
 import '../voice_fakes.dart';
 import '../viewer_app_fixture.dart' show agentJson;
 import 'chat_fixture.dart';
+import '../support/real_fonts.dart';
 
 /// Claude Code asking to run a command, as the computer sends it: its words, its rows, and whether it holds the whole
 /// command (#6150).
@@ -158,10 +162,122 @@ class _Phone {
 }
 
 final _inTerminal = find.text('Answer in terminal');
+
+/// iPhone 16 (6.1 inch) and iPhone 16 Pro Max (6.9 inch), the sizes #6249 is checked at.
+const Phone _phone61 = (
+  size: Size(393, 852),
+  top: 59,
+  bottom: 34,
+  keyboard: 336,
+);
+const Phone _phone69 = (
+  size: Size(440, 956),
+  top: 62,
+  bottom: 34,
+  keyboard: 346,
+);
+
+/// The plain permission's three answers, as the card numbers them.
+const _plainAnswers = [
+  '1. Yes',
+  "2. Yes, and don't ask again for npm test commands in /Users/ada/code/web",
+  '3. No',
+];
+
+/// Claude Code's plainest permission as the computer sends it: a one-line command, three answers.
+Map<String, dynamic> _plain() => {
+  'requestId': 'q_plain',
+  'questions': [
+    {
+      'key': 'Approve Bash command',
+      'q': 'Approve Bash command: psql "\$DATABASE_URL" -f db/migrations/0042_split_sessions.sql',
+      'options': [for (final a in _plainAnswers) a.substring(3)],
+      'multi': false,
+    },
+  ],
+  'notification': 'Approve Bash command',
+  'permission': {
+    'dialog': 'permission',
+    'resolution': 'desktop',
+    'command': 'npm test',
+    'whole': true,
+  },
+};
+
+/// What says that the card goes on under its edge.
+final _more = find.descendant(
+  of: find.byType(ChatTranscriptView),
+  matching: find.byIcon(LucideIcons.chevronDown),
+);
+
+/// The card as it is drawn, round its words and answers.
+final _cardBox = find
+    .ancestor(of: _inTerminal, matching: find.byType(Container))
+    .first;
+final _cardScroll = find.descendant(
+  of: _cardBox,
+  matching: find.byType(SingleChildScrollView),
+);
+
+/// The card's scroll, where its answers are cut.
+Rect _cardView(WidgetTester tester) => tester.getRect(_cardScroll);
+Rect _card(WidgetTester tester) => tester.getRect(_cardBox);
+
+/// The room under the title the card is a part of.
+double _room(WidgetTester tester) {
+  final chat = find.byType(ChatTranscriptView);
+  return tester.getRect(chat).height -
+      tester.widget<ChatTranscriptView>(chat).topInset;
+}
+
+/// The answers on the card, as they stand on the glass, top to foot.
+List<Rect> _answers(WidgetTester tester) {
+  final buttons = find.descendant(
+    of: _cardScroll,
+    matching: find.byType(OutlinedButton),
+  );
+  return [
+    for (var i = 0; i < buttons.evaluate().length; i++)
+      tester.getRect(buttons.at(i)),
+  ];
+}
+
+/// The message box's field.
+final _field = find.descendant(
+  of: find.byType(ChatComposer),
+  matching: find.byType(EditableText),
+);
+
+/// A phone on its side: the iPhone 16's screen, wide.
+const Phone _landscape = (
+  size: Size(852, 393),
+  top: 0,
+  bottom: 21,
+  keyboard: 200,
+);
+
+/// Claude Code asking to run [words] words of a command, with three answers of [long] letters or more.
+Map<String, dynamic> _asking(int words, {String id = 'q', int long = 0}) {
+  final command = [for (var i = 0; i < words; i++) 'step-$i'].join(' ');
+  final pad = long == 0 ? '' : ' ${'x' * long}';
+  return {
+    ..._permission(command, id: id),
+    'questions': [
+      {
+        'key': 'Approve Bash',
+        'q': 'Approve Bash: $command',
+        'options': ['Yes$pad', "Yes, and don't ask again$pad", 'No$pad'],
+        'multi': false,
+      },
+    ],
+  };
+}
+
 Finder _button(String label) =>
     find.widgetWithText(OutlinedButton, label).hitTestable();
 
 void main() {
+  setUpAll(loadRealFonts);
   setUp(() async {
     chatViewStore.storageForTest = MemoryKeyValueStore();
     await chatViewStore.setChatByDefault(true);
@@ -299,6 +415,158 @@ void main() {
       await tester.tap(_inTerminal);
       await frames(tester);
       expect(phone.answers, isEmpty);
+      await phone.close();
+    });
+  }
+
+  // #6249: Claude Code's plainest permission didn't fit its card on the largest iPhone, so No was under the fold and a
+  // tap on a Yes under the fade only scrolled it.
+  for (final (name, size) in [('6.1', _phone61), ('6.9', _phone69)]) {
+    testWidgets(
+      'a plain permission shows every answer at once at $name inches, '
+      'and one tap on Yes answers',
+      (tester) async {
+        final phone = await open(tester, phone: size);
+        await phone.asks(_plain());
+        final view = _cardView(tester);
+        expect(_more, findsNothing, reason: 'nothing under the fold');
+        for (final answer in _plainAnswers) {
+          expect(_button(answer), findsOneWidget, reason: answer);
+          expect(
+            tester.getRect(_button(answer)).bottom,
+            lessThanOrEqualTo(view.bottom),
+            reason: answer,
+          );
+        }
+        // The conversation's last lines stay in sight above it.
+        expect(view.top, greaterThan(size.top + titleRoom + 40));
+
+        await tester.tap(_button('1. Yes'));
+        await frames(tester);
+        expect(phone.answers.single['answers'], {
+          'Approve Bash command': 'Yes',
+        });
+        await phone.close();
+      },
+      variant: phoneSystems,
+    );
+  }
+
+  testWidgets('with the keyboard down the card takes up to two thirds of the '
+      'room under the title, with it up half', (tester) async {
+    final phone = await open(tester, phone: _phone61);
+    await phone.asks(_permission(_longCommand));
+    final down = _card(tester).height, roomDown = _room(tester);
+    expect(down, lessThanOrEqualTo(roomDown * 2 / 3 + .5));
+    expect(down, greaterThan(roomDown / 2 + 1));
+    // The conversation's last lines stay in sight above it.
+    expect(roomDown - down, greaterThan(100));
+
+    raiseKeyboard(tester);
+    await frames(tester);
+    final up = _card(tester).height, roomUp = _room(tester);
+    expect(up, lessThanOrEqualTo(roomUp / 2 + .5));
+    expect(up, greaterThan(roomUp / 2 - 40));
+
+    lowerKeyboard(tester);
+    await frames(tester);
+    expect(_card(tester).height, down);
+    await phone.close();
+  });
+
+  testWidgets('where they do not all fit, the fold cuts through an answer, '
+      'never between two, on the smallest phone', (tester) async {
+    final phone = await open(tester, phone: smallestPhone);
+    var cuts = 0;
+    for (final (scale, long) in [(1.0, 20), (1.0, 45), (1.5, 20)]) {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      for (var words = 1; words <= 60; words += 1) {
+        await phone.asks(_asking(words, id: 'q$words', long: long));
+        final fold = _cardView(tester).bottom;
+        final answers = _answers(tester);
+        if (answers.isNotEmpty &&
+            answers.last.bottom > fold + .01 &&
+            answers.first.top < fold) {
+          cuts++;
+          expect(
+            answers.where((a) => a.top < fold && a.bottom > fold),
+            isNotEmpty,
+            reason:
+                '$words words, $long, at $scale: the fold at $fold, $answers',
+          );
+        }
+        await phone.gone('q$words');
+      }
+    }
+    tester.platformDispatcher.clearTextScaleFactorTestValue();
+    expect(cuts, greaterThan(10));
+    await phone.close();
+  });
+
+  for (final (raise, name) in [(true, 'rises'), (false, 'goes')]) {
+    testWidgets('as the keyboard $name under a finger already down, the tap '
+        'answers what was there, or nothing', (tester) async {
+      final phone = await open(tester, phone: _phone61);
+      if (!raise) {
+        raiseKeyboard(tester);
+        await frames(tester);
+      }
+      await phone.asks(_permission('npm test'));
+      // The lowest answer in sight, whole or in part, which the card's move takes furthest.
+      final view = _cardView(tester);
+      final target =
+          [
+            '1. Yes',
+            "2. Yes, and don't ask again for rm commands",
+            '3. No',
+          ].lastWhere(
+            (answer) =>
+                tester
+                    .getRect(find.widgetWithText(OutlinedButton, answer))
+                    .intersect(view)
+                    .height >=
+                12,
+          );
+      final button = find.widgetWithText(OutlinedButton, target);
+      final at = tester.getRect(button).intersect(view).center;
+      final finger = await tester.startGesture(at);
+      await tester.pump();
+      raise ? raiseKeyboard(tester) : lowerKeyboard(tester);
+      await frames(tester);
+      expect(tester.getCenter(button), isNot(at), reason: 'it moved');
+      await finger.up();
+      await frames(tester);
+      expect(
+        [for (final a in phone.answers) a['answers']],
+        anyOf(isEmpty, [
+          {'Approve Bash': target.substring(3)},
+        ]),
+      );
+      await phone.close();
+    });
+  }
+
+  for (final (name, size, scale) in [
+    ('larger text', _phone61, 2.0),
+    ('a phone on its side', _landscape, 1.0),
+    ('a phone on its side with larger text', _landscape, 1.5),
+  ]) {
+    testWidgets('$name: nothing overflows and the message box stays whole', (
+      tester,
+    ) async {
+      final phone = await open(tester, phone: size, textScale: scale);
+      for (final keyboard in [false, true]) {
+        keyboard ? raiseKeyboard(tester) : lowerKeyboard(tester);
+        await frames(tester);
+        await phone.asks(_permission(_longCommand, id: 'q$keyboard'));
+        expect(tester.takeException(), isNull);
+        final box = tester.getRect(_field);
+        final glass =
+            size.size.height - (keyboard ? size.keyboard : size.bottom);
+        expect(box.bottom, lessThanOrEqualTo(glass + .5));
+        expect(box.top, greaterThanOrEqualTo(_card(tester).bottom - .5));
+        await phone.gone('q$keyboard');
+      }
       await phone.close();
     });
   }
