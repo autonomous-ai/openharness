@@ -230,17 +230,26 @@ class SweepReport(unittest.TestCase):
                             prs={17: [RuntimeError('GET pulls/17 failed')], 18: ['closed']})
         out = io.StringIO()
         with patch.object(pruner, 'Client', lambda repository: client), \
-                patch.object(sys, 'argv', ['prune', '--repo', 'owner/repo', '--sweep', '--apply']), \
+                patch.object(sys, 'argv', ['prune', '--repo', 'owner/repo', '--apply']), \
                 contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as stop:
             pruner.main()
         self.assertEqual(stop.exception.code, 1)
         self.assertEqual(json.loads(out.getvalue())['kept_on_error'][0]['ref'], 'refs/pull/17/merge')
         self.assertEqual(client.deleted, [102])
 
+    def test_a_run_without_apply_previews_the_sweep(self):
+        client = FakeClient([cache(101, 'refs/pull/17/merge')], prs={17: ['closed']})
+        out = io.StringIO()
+        with patch.object(pruner, 'Client', lambda repository: client), \
+                patch.object(sys, 'argv', ['prune', '--repo', 'owner/repo']), contextlib.redirect_stdout(out):
+            pruner.main()
+        self.assertEqual(json.loads(out.getvalue())['summary'], 'would remove 1 cache, 1.0 MB')
+        self.assertEqual(client.deleted, [])
+
     def test_the_old_modes_are_gone(self):
         def offline(repository):
             raise AssertionError('reached GitHub')
-        for argv in [['--pull-request', '17'], ['--deleted-branch', 'work'], []]:
+        for argv in [['--pull-request', '17'], ['--deleted-branch', 'work']]:
             with self.subTest(argv=argv):
                 with patch.object(pruner, 'Client', offline), \
                         patch.object(sys, 'argv', ['prune', '--repo', 'owner/repo', *argv]), \

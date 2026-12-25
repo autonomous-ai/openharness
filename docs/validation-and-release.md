@@ -442,8 +442,8 @@ reads each ref's state again just before deleting, and deletes only IDs the
 inventory returned for that exact ref. The default branch, tags, open PRs and
 existing branches are preserved; a ref whose state cannot be read is kept and
 fails the run. For a read-only preview, run
-`python3 scripts/prune-finished-caches.py --repo OWNER/REPO --sweep`; `--apply`
-performs the cleanup.
+`python3 scripts/prune-finished-caches.py --repo OWNER/REPO`; `--apply` performs
+the cleanup.
 
 ### Package Desktop while final checks run
 

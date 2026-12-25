@@ -172,7 +172,6 @@ def sweep(client, apply=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo', default=os.environ.get('GITHUB_REPOSITORY'))
-    parser.add_argument('--sweep', action='store_true', required=True)
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
     if not args.repo:
