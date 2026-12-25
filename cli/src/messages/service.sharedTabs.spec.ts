@@ -1496,7 +1496,8 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
   })
 
   it('fails the 121st message in 10 minutes from one shared tab RATE_LIMITED, and the 31st from one of its harnesses', async () => {
-    const t = memberOfTheirs({ bobs: 5 })
+    const ownAgents = vi.fn(async () => [])
+    const t = memberOfTheirs({ bobs: 5, ownAgents })
     t.service.start()
     await t.settle()
     const bob = await bobConnects(t)
@@ -1516,6 +1517,8 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     const kept = await historyOf(t)
     expect(kept).toHaveLength(120)
     expect(kept.map((m) => m.id)).not.toContain((over.message as { id: string }).id)
+    // Nor is a receiver's last turn looked up for one.
+    expect(ownAgents).toHaveBeenCalledTimes(120)
     t.service.stop()
   }, 60_000)
 
