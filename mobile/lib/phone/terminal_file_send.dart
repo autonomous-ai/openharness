@@ -27,19 +27,30 @@ const fileSendChangedMessage =
 /// nothing. A file that cannot go is said in the desktop's words for a dropped one: it could not
 /// be read, or it is larger than 20 MB.
 ///
+/// The paste runs on the terminal [onTerminal] gives once the picker has closed on a file that can go: the page's
+/// take, where its chat only watches the terminal (#6210), so a picker left open takes nothing from whoever works at
+/// the computer. Null from [onTerminal] is a terminal that can't be had.
+///
 /// ⚠️ **The file lands only in the stream it was picked for.** The picker can stay open for as long
 /// as the person likes, and in that time the page can have been swiped away or its stream taken
 /// over or reconnected. Nothing is sent unless [stillShowing] holds, the session still accepts
 /// input and its stream id is the one it had when the key was tapped — otherwise [report] hears
-/// [fileSendChangedMessage].
+/// [fileSendChangedMessage]. A stream that only watched at the tap takes no input to keep: the take for the paste gives
+/// it the stream the file goes to.
 Future<void> sendFileToTerminal({
   required TerminalSession session,
   required bool Function() stillShowing,
   required void Function(String message) report,
+  required Future<bool?> Function(
+    Future<bool?> Function(TerminalSession session) paste,
+  )
+  onTerminal,
 }) async {
-  final streamId = session.streamId;
-  bool stillOwnsSend() =>
-      stillShowing() && session.acceptsInput && session.streamId == streamId;
+  final pickedFor = session.acceptsInput ? session.streamId : null;
+  bool stillOwnsSend(TerminalSession taken) =>
+      stillShowing() &&
+      taken.acceptsInput &&
+      (pickedFor == null || taken.streamId == pickedFor);
 
   final XFile? picked;
   try {
@@ -78,11 +89,14 @@ Future<void> sendFileToTerminal({
     report('$name is empty.');
     return;
   }
-  if (!stillOwnsSend()) {
+  final sent = await onTerminal(
+    (taken) async => stillOwnsSend(taken)
+        ? taken.pasteFile(name.isEmpty ? 'file' : name, bytes)
+        : null,
+  );
+  if (sent == null) {
     report(fileSendChangedMessage);
-    return;
-  }
-  if (!await session.pasteFile(name.isEmpty ? 'file' : name, bytes)) {
+  } else if (!sent) {
     report('The file could not be sent.');
   }
 }

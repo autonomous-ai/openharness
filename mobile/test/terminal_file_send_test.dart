@@ -67,6 +67,7 @@ void main() {
       session: session,
       stillShowing: stillShowing ?? () => true,
       report: reports.add,
+      onTerminal: (paste) => paste(session),
     );
   }
 
@@ -101,6 +102,7 @@ void main() {
       session: session,
       stillShowing: () => true,
       report: reports.add,
+      onTerminal: (paste) => paste(session),
     );
 
     expect(reports, ['Could not open the picker.']);
@@ -161,6 +163,7 @@ void main() {
         session: session,
         stillShowing: () => true,
         report: reports.add,
+        onTerminal: (paste) => paste(session),
       );
 
       expect(reports, [fileSendChangedMessage]);
@@ -179,6 +182,7 @@ void main() {
       session: session,
       stillShowing: () => showing,
       report: reports.add,
+      onTerminal: (paste) => paste(session),
     );
 
     expect(reports, [fileSendChangedMessage]);
@@ -195,6 +199,7 @@ void main() {
       session: session,
       stillShowing: () => true,
       report: reports.add,
+      onTerminal: (paste) => paste(session),
     );
 
     expect(reports, [fileSendChangedMessage]);

@@ -3646,10 +3646,10 @@ class _TerminalPageState extends State<TerminalPage>
   /// nowhere silently. In a chat that only watches its terminal the take is made only now and lets go after
   /// ([_withTerminal]), so a picker left open costs whoever works at the computer nothing (#6210). Null where the
   /// terminal takes no input.
-  Future<bool?> _afterPicker(
+  Future<T?> _afterPicker<T>(
     String why,
     TerminalSession session,
-    Future<bool> Function(TerminalSession session) paste,
+    Future<T> Function(TerminalSession session) paste,
   ) async {
     if (widget.notifier.chatWatches(widget.machineId, widget.agentId)) {
       return _withTerminal(why, paste);
@@ -3661,7 +3661,7 @@ class _TerminalPageState extends State<TerminalPage>
   /// which pastes its path there — see [sendFileToTerminal]. One picker at a time, shared with the
   /// image picker ([_picking]): two system sheets stacked would be one too many.
   Future<void> _sendFile(TerminalSession session) async {
-    if (_picking || !session.acceptsInput) return;
+    if (_picking || !session.acceptsMessages) return;
     _picking = true;
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {
@@ -3681,6 +3681,7 @@ class _TerminalPageState extends State<TerminalPage>
             messenger?.showSnackBar(SnackBar(content: Text(message)));
           }
         },
+        onTerminal: (paste) => _afterPicker<bool?>('file', session, paste),
       );
     } finally {
       _picking = false;
