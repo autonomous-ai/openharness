@@ -1,0 +1,24 @@
+ [2m│[0m[39m[49m touch made-up-32.txt
+ [2m│[0m[39m[49m touch made-up-33.txt        
+ [2m│[0m[39m[49m touch made-up-34.txt                
+ [2m│[0m[39m[49m touch made-up-35.txt
+ [2m│[0m[39m[49m touch made-up-36.txt
+ [2m│[0m[39m[49m touch made-up-37.txt
+ [2m│[0m[39m[49m touch made-up-38.txt                                                         
+ [2m│[0m[39m[49m touch made-up-39.txt
+ [2m│[0m[39m[49m touch made-up-40.txt
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m Do you want to proceed?
+   [38;5;248m1. Yes[39m               
+   [38;5;248m2. Yes, and don't ask again for [1mtouch made-up-1.txt, touch made-up-2.txt, 
+[0m[39m[49m      [1m[38;5;248mtouch made-up-3.txt, touch made-up-4.txt[0m[38;5;248m[49m, and [1mtouch made-up-5.txt[0m[38;5;248m[49m 
+[39m      [38;5;248mcommands in [1m/tmp/h/work
+[0m[39m[49m   [38;5;248m3. Yes, and switch to auto mode · auto mode handles these prompts for you
+[39m   [38;5;248m4. No
+[38;5;220m ↑ 35 more lines 
+[39m  [38;5;248mSend or clear your message to answer · ctrl+s to stash
+[39m                                                            [38;5;248m◐ medium · /effort
+[38;5;244m────────────────────────────────────────────────────────────────────────────────
+[38;5;248m❯ [39mhalf a made-up sentence[7m 
+[0m[38;5;244m[49m────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;248m⏸ manual mode on[39m                                  
