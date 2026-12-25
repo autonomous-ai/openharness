@@ -324,6 +324,35 @@ void main() {
     await phone.close();
   });
 
+  testWidgets(
+    'two rows that overlap across a rebuilt page let go once, when the last ends',
+    (tester) async {
+      final phone = _Phone(tester);
+      await phone.open();
+      // The mode never shows: the permission change goes on pressing for 9 s.
+      phone.computer.redraw = _still;
+      await phone.openSheet();
+      await phone.tapRow('Accept edits');
+      await phone.until(() => phone.computer.steps.contains('keys'));
+
+      // The page is built again, as the pager does, and Clear prompt from it, which ends first.
+      await tester.pumpWidget(const SizedBox());
+      await phone.chat.show();
+      await phone.clearPrompt();
+      await phone.until(() => phone.computer.keys.contains(_ctrlK));
+      await tester.pump(const Duration(seconds: 2));
+      await frames(tester);
+      expect(phone.computer.steps, ['watch', 'take', 'keys'], reason: 'held');
+      expect(phone.app.paneOfAgent('m', 'a')!.session!.acceptsInput, isTrue);
+
+      await phone.until(() => phone.computer.steps.last == 'watch');
+      await frames(tester);
+      expect(phone.computer.steps, ['watch', 'take', 'keys', 'watch']);
+      phone.watchedAgain();
+      await phone.close();
+    },
+  );
+
   testWidgets('Clear prompt takes and lets go', (tester) async {
     final phone = _Phone(tester);
     await phone.open();

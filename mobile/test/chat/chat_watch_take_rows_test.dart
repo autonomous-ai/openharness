@@ -49,8 +49,16 @@ class _Computer extends WatchComputer {
   /// Set, an upload's bytes don't go: the line drops them.
   bool pasteFails = false;
 
-  /// Set, an upload's bytes arrive and the computer says nothing of them yet.
+  /// Set, an upload's bytes arrive and the computer says nothing of them yet, until [answersPaste].
   bool holdsPaste = false;
+  (String, TerminalBinaryKind)? _heldPaste;
+
+  /// Says the upload it held is pasted.
+  Future<void> answersPaste() async {
+    final (stream, kind) = _heldPaste!;
+    _heldPaste = null;
+    await _pasted(stream, kind);
+  }
 
   /// Set, an open that takes the terminal is held unanswered, as one still on its way over the line, until
   /// [answersTakes]. It is recorded in [frames] once it is answered.
@@ -126,7 +134,11 @@ class _Computer extends WatchComputer {
       case TerminalBinaryKind.imagePaste || TerminalBinaryKind.pasteFile:
         if (pasteFails) return false;
         this.frames.add(('paste', {'bytes': frame.bytes.length}));
-        if (!holdsPaste) unawaited(_pasted(frame.streamId, frame.kind));
+        if (holdsPaste) {
+          _heldPaste = (frame.streamId, frame.kind);
+        } else {
+          unawaited(_pasted(frame.streamId, frame.kind));
+        }
       default:
     }
     return true;
@@ -476,6 +488,40 @@ void main() {
     expect(phone.session.watching, isTrue, reason: 'it only watches');
     await phone.close();
   });
+
+  testWidgets(
+    "a person arriving on the agent during a picture's paste leaves it the take",
+    (tester) async {
+      final phone = _Phone(tester);
+      await phone.open();
+      phone.computer.holdsPaste = true;
+
+      await phone.openLibrary();
+      await phone.picked(
+        'assets/app_icon.png',
+        () => phone.computer.steps.contains('paste'),
+      );
+      // The person arrives on the agent again, as a swipe back or a tap on its tile does.
+      await phone.app.selectAgent('m', 'a');
+      await frames(tester);
+      expect(phone.computer.steps, [
+        'watch',
+        'take',
+        'paste',
+      ], reason: 'no watcher opened during the paste');
+
+      await phone.computer.answersPaste();
+      await phone.until(
+        () => phone.attached.single.state != AttachedState.onItsWay,
+      );
+      await phone.until(() => phone.computer.steps.last == 'watch');
+
+      expect(phone.attached.single.state, AttachedState.there);
+      expect(phone.computer.steps, ['watch', 'take', 'paste', 'watch']);
+      phone.watchedAgain();
+      await phone.close();
+    },
+  );
 
   testWidgets('a file takes after the picker and lets go', (tester) async {
     final phone = _Phone(tester);
