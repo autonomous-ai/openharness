@@ -3062,7 +3062,7 @@ class _PaneContent extends StatelessWidget {
           notifier: notifier,
           machineState: machine,
           reach: reach,
-          agentName: agentName ?? pane.lastAgentName ?? 'selected harness',
+          agentName: agentName ?? pane.lastAgentName,
         ),
       );
     }

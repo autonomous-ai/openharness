@@ -174,6 +174,7 @@ import '../viewer/device_log_sync.dart';
 import '../viewer/removed_machines.dart';
 import '../e2ee/bytes.dart' show b64e;
 import '../viewer/device_history.dart' show DeviceLogHistory;
+import 'machine_reach.dart' show computerOfflineLine;
 
 enum AppStatus {
   bootstrapping,
@@ -13318,7 +13319,7 @@ class AppNotifier extends ChangeNotifier {
         _agentsListTimedOut.remove(machine.machine.machineId);
         machine.agentsLoadError = machine.isLocalMachine
             ? 'Harness is offline — run harness login'
-            : 'Harness is offline — run harness start on that machine';
+            : computerOfflineLine(machine.machine.displayName);
         final why = '${error.type} timed out';
         if (machine.isLocalMachine) {
           if (machine.nodeOnline != false) {

@@ -102,7 +102,10 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('offline-mac · claude-session'), findsOneWidget);
+    // Under a heading that names the computer, its agent's name alone.
+    expect(find.text('claude-session'), findsOneWidget);
+    expect(find.text('offline-mac · claude-session'), findsNothing);
+    expect(find.text('To start Harness there:'), findsOneWidget);
     expect(find.text('harness start'), findsOneWidget);
     expect(find.text('harness login'), findsNothing);
     expect(find.text('harness status'), findsNothing);
@@ -110,4 +113,50 @@ void main() {
     expect(find.byKey(const Key('offline-retry-now')), findsOneWidget);
     notifier.dispose();
   });
+
+  for (final (reach, heading) in [
+    (MachineReach.computerOffline, 'offline-mac is offline'),
+    (MachineReach.thisComputerOffline, 'This computer is offline'),
+  ]) {
+    testWidgets(
+      '${reach.name}: the agent\'s name alone under the heading, none when it is not known',
+      (tester) async {
+        final notifier = AppNotifier(
+          config: AppConfig.dev,
+          authSession: AuthSession(),
+          configStore: null,
+        );
+        final state = stateFor(isLocal: false);
+        for (final name in ['claude-session', null]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: HarnessJoinGuideScreen(
+                  key: ValueKey(name),
+                  notifier: notifier,
+                  machineState: state,
+                  reach: reach,
+                  agentName: name,
+                ),
+              ),
+            ),
+          );
+          expect(find.text(heading), findsOneWidget);
+          expect(
+            find.text('claude-session'),
+            name == null ? findsNothing : findsOneWidget,
+          );
+          expect(find.textContaining('·'), findsNothing);
+          expect(find.text('offline-mac'), findsNothing);
+          expect(
+            find.text('To start Harness there:'),
+            reach == MachineReach.computerOffline
+                ? findsOneWidget
+                : findsNothing,
+          );
+        }
+        notifier.dispose();
+      },
+    );
+  }
 }

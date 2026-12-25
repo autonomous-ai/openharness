@@ -319,6 +319,8 @@ void main() {
       rig.at(const Duration(milliseconds: 5100));
       expect(rig.link.lists, 2);
       expect(rig.machine.nodeOnline, isFalse);
+      // Its words are the tile's (machine_reach.dart), not a cause it can't know.
+      expect(rig.machine.agentsLoadError, 'MacBook Pro is offline.');
       rig.dispose();
     });
   });

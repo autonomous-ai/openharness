@@ -588,16 +588,18 @@ is the cause nothing is said about the others.
   computers' tiles say the same: the cause is here.
 - **This computer's own link is down** (its daemon's `/api/status` says no
   link, for 5 s): the other computers' tiles read `This computer is offline.
-  Reconnecting…`. The large card is headed `This computer is offline`, with a
-  spinner and `Reconnecting…` only: no command, no Retry, no other computer's
-  name. This computer's own tiles go on as they are; its agents work without a
+  Reconnecting…`. The large card is headed `This computer is offline`, then
+  the agent's name, and a spinner with `Reconnecting…`: no command, no Retry,
+  no other computer's name. This computer's own tiles go on as they are; its agents work without a
   link. No other computer is asked about while it lasts.
 - **Another computer doesn't answer**: `<computer> is offline.` The large card
-  is headed `<computer> is offline`, then `<computer> · <agent>`, `It may be
-  asleep, have no internet, or not be running Harness. This tile comes back by
-  itself.`, the `harness start` row, and a spinner with `Checking…` beside
+  is headed `<computer> is offline`, then the agent's name, `It may be asleep,
+  have no internet, or not be running Harness. This tile comes back by
+  itself.`, `To start Harness there:` in the same quiet text over the
+  `harness start` row, and a spinner with `Checking…` beside
   Retry now. `Checking…` names no interval: it asks at 5, 10, 20 and then every
-  30 s. Retry now asks at once, also during a wait, and the waits go on from
+  30 s. A card whose tab knows no name for its agent has no line under its
+  heading. Retry now asks at once, also during a wait, and the waits go on from
   it; a second press while it asks starts nothing.
 - **The hold.** A drop of another computer's socket, of this computer's own
   link, and one agent list that times out each get 5 s

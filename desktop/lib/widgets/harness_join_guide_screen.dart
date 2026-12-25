@@ -17,7 +17,9 @@ class HarnessJoinGuideScreen extends StatefulWidget {
   final AppNotifier notifier;
   final MachineState machineState;
   final MachineReach reach;
-  final String agentName;
+
+  /// Null when the tab knows no name for it: the card then names none.
+  final String? agentName;
 
   const HarnessJoinGuideScreen({
     super.key,
@@ -45,6 +47,12 @@ class _HarnessJoinGuideScreenState extends State<HarnessJoinGuideScreen> {
     });
   }
 
+  String? _subtitle(String computer) {
+    final name = widget.agentName;
+    if (widget.reach != MachineReach.harnessNotRunningHere) return name;
+    return name == null ? computer : '$computer · $name';
+  }
+
   @override
   Widget build(BuildContext context) {
     final computer = widget.machineState.machine.displayName;
@@ -70,12 +78,12 @@ class _HarnessJoinGuideScreenState extends State<HarnessJoinGuideScreen> {
                 words.heading,
                 style: AppType.heading(color: AppColors.text),
               ),
-              // This computer's own link is the cause: nothing about the
-              // other one, not even its name.
-              if (widget.reach != MachineReach.thisComputerOffline) ...[
+              // Its agent's name alone under a heading that names the computer
+              // or this one; none when the tab knows no name.
+              if (_subtitle(computer) case final subtitle?) ...[
                 const SizedBox(height: 8),
                 Text(
-                  '$computer · ${widget.agentName}',
+                  subtitle,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: AppColors.mutedStrong),
@@ -90,6 +98,13 @@ class _HarnessJoinGuideScreenState extends State<HarnessJoinGuideScreen> {
               ],
               if (words.command) ...[
                 const SizedBox(height: 18),
+                if (widget.reach == MachineReach.computerOffline) ...[
+                  Text(
+                    'To start Harness there:',
+                    style: TextStyle(color: AppColors.mutedStrong),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 CommandRow(
                   key: const Key('harness-start-command'),
                   command: 'harness start',
