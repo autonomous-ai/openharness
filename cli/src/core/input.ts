@@ -22,7 +22,7 @@ import { ENGINES, isTerminalEngine, type AgentEngine } from '../engines/types.js
 import { engineName } from '../lib/agentNames.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { HOLD_REFUSAL_TEXT, type MoveGate } from '../lib/hostMove/gate.js'
-import { ANSWER_WITHIN_MS, behindLeft, BOX_NOT_EMPTY, entersOf, GONE, LEFT_IN_BOX, LEFT_UNREADABLE, NOT_CONFIRMED, OPENCLAW_NOT_READY, QUEUE_FULL, SessionInputController, STOPPED_FIRST, type MessageOutcome, type MessagePictures, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps, type Typing } from '../lib/sessionInput.js'
+import { ANSWER_WITHIN_MS, behindLeft, BOX_NOT_EMPTY, entersOf, GONE, LEFT_IN_BOX, LEFT_UNREADABLE, MARKS_CHANGED, NOT_CONFIRMED, OPENCLAW_NOT_READY, QUEUE_FULL, SessionInputController, STOPPED_FIRST, type MessageOutcome, type MessagePictures, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps, type Typing } from '../lib/sessionInput.js'
 import { isMessageHold, messageHoldText, messageStillWaitsText, messageWithheldText, NOT_DELIVERED, passingHold, type PictureWord } from '../lib/messageHolds.js'
 import { picturesProved, writeImageToOsClipboard } from '../lib/osClipboard.js'
 import { takeKept } from '../lib/pasteDropFiles.js'
@@ -196,12 +196,12 @@ export function messageWriter(deps: PictureDeps & Pick<InputDeps, 'promptTyped'>
         const capture = await captureTerminal(id)
         const now = resolve(id), read = launchBound(session, now)
         const next = await readScreen(read, capture)
-        let before = next ? next.messageHold : 'screen_unreadable'
+        let before: string | null = next ? next.messageHold : 'screen_unreadable'
         if (!before || before === 'popup_open') {
           // Its marks gone or changed, the person was there, or the screen was caught between two frames: looked at again as
           // one not read is, and then held.
-          if (!pictures || pictures.stand(await submission.read(read, capture!, content))) return null
-          before = 'screen_unreadable'
+          before = pictures ? pictures.amiss(await submission.read(read, capture!, content)) : null
+          if (!before) return null
         }
         // A dialog opened over the box as it was typed, which says keys go into the box (#6173): the box holding this message
         // alone, its Enter goes in as before, as with it drawn as its label or capped over a box its engine's code read empty
@@ -212,7 +212,7 @@ export function messageWriter(deps: PictureDeps & Pick<InputDeps, 'promptTyped'>
         }
         // In another conversation since, the agent's screen is never read as typed again: [left] looks at it next (#5757).
         const over = now?.agentId === read.agentId && now.sessionId !== read.sessionId
-        if (over || !passingHold(before) || tries >= ENTER_CHECK_TRIES) {
+        if (over || !(passingHold(before) || before === MARKS_CHANGED) || tries >= ENTER_CHECK_TRIES) {
           // The screen's size, never its rows: they hold the person's typed message and the transcript.
           const size = capture === null ? 'unread' : `${capture.split('\n').length} rows, ${capture.length} chars`
           console.warn(`[inject] ${sid(id)} Enter held · ${before} · screen ${size}`)
@@ -291,8 +291,8 @@ interface PicturesIn {
   words: string
   /** The box held nothing before the first. */
   clean: boolean
-  /** Whether the very marks seen stand in a box read against [content]. */
-  stand(reading: SubmissionReading | null): boolean
+  /** Null while the very marks seen stand in a box read against [content], else why Enter waits: not read, or [MARKS_CHANGED]. */
+  amiss(reading: SubmissionReading | null): string | null
   /** How the message [went]: null once it is typed, else its failure, the pictures out again where nothing else is touched. */
   ended(went: TerminalActionResult): Promise<TerminalActionResult | null>
 }
@@ -352,14 +352,15 @@ async function picturesFirst({ resolve, readScreen, submission, terminal: { capt
   }
   return {
     content, words, clean,
-    stand: (reading) => {
-      if (!reading || reading.box === 'empty' || reading.box === 'unreadable') return false
+    amiss: (reading) => {
+      if (!reading || reading.box === 'unreadable') return 'screen_unreadable'
+      if (reading.box === 'empty') return MARKS_CHANGED
       // Cut short by long words, the box can't show its marks: they were all seen right before the words.
-      if (!reading.pictures) return true
+      if (!reading.pictures) return null
       const first = reading.pictures.marks.slice(0, marks.length), behind = reading.pictures.marks.slice(marks.length)
       // The words' own: marks the person wrote in them, or files the agent makes a picture of by itself.
       const written = Array.from(words.replace(/\s+/g, '').matchAll(/\[Image#(\d{1,15})\]/g), ([, mark]) => Number(mark))
-      return first.join() === theirs && (behind.length <= mayBecomePictures(words) || behind.join() === written.join())
+      return first.join() === theirs && (behind.length <= mayBecomePictures(words) || behind.join() === written.join()) ? null : MARKS_CHANGED
     },
     ended: async (went) => {
       if (went.state !== 'failed') { over('taken'); return null }

@@ -133,6 +133,8 @@ export const LEFT_UNREAD = 'left_in_box_unread'
 /** Not typed: the person stopped the agent after the message was sent (core/leftInBox.ts `going`). */
 export const STOPPED_FIRST = 'stopped_first'
 export const LEFT_UNREADABLE = 'left_in_box_unreadable'
+/** Typed, its Enter not pressed: its pictures' marks in the box, which was read, are gone or others (core/input.ts, #6162). */
+export const MARKS_CHANGED = 'marks_changed'
 const LEFT_WAITS: ReadonlySet<string> = new Set([LEFT_IN_BOX, LEFT_UNSURE, LEFT_UNREAD])
 /** One look at words left in a box: `sent`, by an Enter just pressed; `gone`, the box is empty; `theirs`, the person changed
  *  them; `lost`, the process whose box it was is gone; `waits`, looked at again later; `unreadable`, kept, but not waited for any more. */
@@ -965,7 +967,8 @@ export class SessionInputController {
     if (!state.attempt?.stopped && !left.stopped(session.agentId)) {
       state.typedHeld = token
       this.delivery(sessionId, deliveryId, 'queued', 'enter_withheld')
-      waits(messageWaitsText(session.engine, withheld))
+      // One whose marks were changed hears it from the look below, once: its screen was read, and nothing promises it is sent.
+      if (withheld !== MARKS_CHANGED) waits(messageWaitsText(session.engine, withheld))
     }
     const refused = (): boolean => this.deps.moveGate?.refused(session.agentId) === true
     const first: LeftEnd = { end: 'waits', reason: LEFT_IN_BOX }
