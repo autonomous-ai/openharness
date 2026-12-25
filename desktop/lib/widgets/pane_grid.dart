@@ -348,6 +348,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
   late int _focusRequest;
   Size? _viewportSize;
   Timer? _resizeSettle;
+  bool _resizeFrame = false;
 
   /// Set by the first layout, which reads the viewport before either scroll
   /// view exists: the reveal waits for the inner one to attach (#4811).
@@ -748,11 +749,17 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
       builder: (context, constraints) {
         final app = widget.notifier;
         final viewportChanged = _viewportSize != constraints.biggest;
-        if (viewportChanged && _viewportSize != null) {
-          // A single window change has no drag-end event either.
+        if (viewportChanged && _viewportSize != null && !_resizeFrame) {
+          // A busy frame can outlast the quiet interval by itself. Keep the
+          // constraints now, but count quiet only once this frame is done.
+          _resizeFrame = true;
           _resizeSettle?.cancel();
-          _resizeSettle = Timer(const Duration(milliseconds: 50), () {
-            setState(() => _resizeSettle = null);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            _resizeFrame = false;
+            _resizeSettle = Timer(const Duration(milliseconds: 150), () {
+              setState(() => _resizeSettle = null);
+            });
           });
         }
         _viewportSize = constraints.biggest;
@@ -967,7 +974,8 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
                                       ),
                                       id: pane.id,
                                       inView: _inView,
-                                      holdSizeOf: _resizeSettle != null
+                                      holdSizeOf:
+                                          _resizeFrame || _resizeSettle != null
                                           ? pane
                                           : null,
                                       session: pane.session,
