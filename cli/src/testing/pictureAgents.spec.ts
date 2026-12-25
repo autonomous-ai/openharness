@@ -33,16 +33,20 @@ describe('the proof on a Mac\'s general clipboard', () => {
   afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals() })
 
   it.each([
-    ['darwin', undefined], ['darwin', ''], ['darwin', '1'], ['darwin', 'false'], ['linux', 'true'], ['win32', 'true'],
-  ])('refuses on %s with GITHUB_ACTIONS %j, and runs no program', async (platform, github) => {
+    ['darwin', undefined, 'github-hosted'], ['darwin', '', 'github-hosted'], ['darwin', '1', 'github-hosted'], ['darwin', 'false', 'github-hosted'],
+    ['linux', 'true', 'github-hosted'], ['win32', 'true', 'github-hosted'],
+    // A runner on somebody's own Mac runs GitHub's jobs too, and says so.
+    ['darwin', 'true', 'self-hosted'], ['darwin', 'true', undefined],
+  ])('refuses on %s with GITHUB_ACTIONS %j on a runner that is %j, and runs no program', async (platform, github, runner) => {
     vi.stubEnv('GITHUB_ACTIONS', github)
+    vi.stubEnv('RUNNER_ENVIRONMENT', runner)
     vi.stubGlobal('process', Object.create(process, { platform: { value: platform } }))
     for (const [way, take] of Object.entries(WAYS)) await expect(take(), way).rejects.toThrow('may be a person\'s')
     for (const name of RUN) expect(programs[name], name).not.toHaveBeenCalled()
   })
 
   it('runs on GitHub\'s Mac', () => {
-    expect(harness.nobodysMac('darwin', { GITHUB_ACTIONS: 'true' })).toBe(true)
+    expect(harness.nobodysMac('darwin', { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted' })).toBe(true)
   })
 
   it('knows no other way there', () => {
