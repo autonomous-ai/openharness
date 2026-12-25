@@ -1,5 +1,6 @@
 // What a machine accepts as a harness's first task (`prompt` on `agent_create`) — the desktop's
 // rule, kept to the same answer as `desktop/lib/core/first_task.dart`.
+import 'project_folder.dart';
 
 /// The first tasks offered by New Harness and the phone's first session.
 const firstTaskIdeas = [
@@ -7,6 +8,19 @@ const firstTaskIdeas = [
   'Find a bug and fix it',
   'Run the tests',
 ];
+
+/// The first task of the project folder Desktop's setup makes, in its words
+/// (`FirstArrival.starterTask`): offered there while the folder is empty, and nowhere else, as it is
+/// for a folder that holds nobody's files.
+const setupTask = "Make a small web page that shows today's date.";
+
+/// Whether [folder] is named as Desktop's setup names its own: after [setupTask], straight under
+/// `harnesses`, and numbered from `-2` where that name was taken.
+bool isSetupFolder(String folder) => _setupFolder.hasMatch(folder);
+
+final _setupFolder = RegExp(
+  '[/\\\\]harnesses[/\\\\]${taskProjectSlug(setupTask)}(-([2-9]|[1-9][0-9]+))?\$',
+);
 
 /// The engines that can be opened with a first message: the non-null entries of the CLI's
 /// `FIRST_PROMPT_ARGS` (cli/src/lib/engineLaunch.ts). A machine refuses a first message for any

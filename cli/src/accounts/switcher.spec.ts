@@ -20,6 +20,7 @@ import { moveStoppedToDefault } from './stoppedToDefault.js'
 import { createSavedHomeRequest } from '../core/agents/lifecycle.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { createSwitcher, LANDS_MS, type SwitchDeps } from './switcher.js'
+import { LAUNCH_READ_MS } from '../lib/questionController.js'
 import type { Account, AccountEngine, Identity, Stop, SwitchBy, SwitchRecord, UsageWindow } from './types.js'
 
 /** All that was done, in its order; and what happens before each of these, which can fail it. */
@@ -110,10 +111,16 @@ let saying: ((agentId: string) => Promise<'taken' | 'rejected' | 'unsure'>)[]
  *  stops, and the agent rests. */
 let pressed: string[]
 let escaping: ((agentId: string) => Promise<'taken' | 'rejected' | 'possibly'>)[]
+/** The waits for an update screen to be gone (#6109), by how long each may wait; and what each comes to. By default: once
+ *  the agent's screen shows it no more, as Skip tells it. */
+let screenWaits: number[]
+let screenGone: SwitchDeps['screenGone']
 /** The background commands each agent runs, and how many of them still run once it was restarted. Null: they can't be counted
  *  there, as on Windows. */
 let commands: Map<string, number | null>
 let surviving: number
+/** How many an idle agent's screen alone counts, as Codex's does: a look says them where it is asked for them. */
+let screens: Map<string, number>
 /** What each agent's commands are, as the reader names them. Unset: `job 1`, `job 2` and on. */
 let namedLines: Map<string, (string | null)[]>
 
@@ -221,12 +228,18 @@ async function restartAsTheCore({ row: { agentId }, sessionId, home: into, bytes
   return { ran: 'new', sessionId }
 }
 
-/** The first look of the agent that [is] so, as the door follows it. One that is gone is `unknown`. */
-async function follow({ agentId }: AgentView, signal: AbortSignal, is: (look: Look) => boolean): Promise<Look> {
+/** What a look says of an agent, [drawn] with what its screen alone counts. One that is gone is `unknown`. */
+function lookAt(agentId: string, drawn: boolean): Look {
+  const doing = agents.get(agentId)?.doing ?? { state: 'unknown', dialog: null, commands: 0 }
+  return drawn && doing.state === 'idle' ? { ...doing, commands: screens.get(agentId) ?? doing.commands } : doing
+}
+
+/** The first look of the agent that [is] so, as the door follows it. */
+async function follow({ agentId }: AgentView, signal: AbortSignal, is: (look: Look) => boolean, drawn = false): Promise<Look> {
   watching++
   try {
     for (;;) {
-      const doing = agents.get(agentId)?.doing ?? { state: 'unknown', dialog: null, commands: 0 }
+      const doing = lookAt(agentId, drawn)
       if (is(doing)) return doing
       // It may have ended as the last change was heard.
       signal.throwIfAborted()
@@ -254,17 +267,17 @@ async function stopsTurn(agentId: string): Promise<'taken'> {
 }
 
 const door: SwitchDeps['door'] = {
-  look: async ({ agentId }) => {
+  look: async ({ agentId }, drawn = true) => {
     // The last one before it is told to go on.
     const isLast = saved.at(-1)?.step === 'saying'
     if (isLast && held instanceof Error) throw held
     if (isLast && held) return held === 'begun' ? WORKING : { ...IDLE, coming: true }
     did.calls.push('look')
-    return agents.get(agentId)?.doing ?? { state: 'unknown', dialog: null, commands: 0 }
+    return lookAt(agentId, drawn)
   },
-  settled: async (row, signal) => {
+  settled: async (row, signal, drawn) => {
     did.calls.push('settled')
-    return follow(row, signal, ({ state }) => !['working', 'unreadable'].includes(state))
+    return follow(row, signal, ({ state }) => !['working', 'unreadable'].includes(state), drawn)
   },
   rested: (row, signal) => follow(row, signal, ({ state }) => state === 'idle' || state === 'draft'),
   closeLimitMenu: async () => { did.calls.push('closeLimitMenu'); return null },
@@ -330,6 +343,7 @@ async function open(): Promise<void> {
   await store.look().catch(() => {})
   const real = store
   const deps: SwitchDeps = {
+    screenGone: (agentId, ms, signal) => { screenWaits.push(ms); return screenGone(agentId, ms, signal) },
     store: { ...real, list: (engine) => real.list(engine).map((each) => adding.has(each.id) ? { ...each, adding: true } : each), saveSwitch: async (record) => {
       did.calls.push(`saved ${record.step}${record.said ? ' said' : ''}`)
       const fails = unsaved.get(record.said ? 'said' : record.step)
@@ -444,7 +458,15 @@ beforeEach(() => {
   Object.assign(did, { calls: [], copying: () => undefined, preparing: () => undefined, listing: () => undefined })
   signedIn = new Map(); usage = new Map(); readings = new Map(); adding = new Set(); told = []; changed = []; stands = []; ends = []; whys = []; automaticOn = false; remade = 0; wentBack = []; saved = []; unsaved = new Map()
   agents = new Map(); heard = new Set(); watching = 0; restarts = []; said = []; instead = []; saying = []; logged = []; held = false; broken = null; dying = async () => {}
-  pressed = []; escaping = []; menus = 0; commands = new Map(); surviving = 0; namedLines = new Map()
+  screenWaits = []
+  screenGone = (agentId, _, signal) => new Promise((resolve) => {
+    const stop = (gone: boolean | null): void => { heard.delete(wake); resolve(gone) }
+    const wake = (): void => { if (agents.get(agentId)?.doing.dialog !== 'update') stop(true) }
+    signal?.addEventListener('abort', () => { stop(null) }, { once: true })
+    heard.add(wake)
+    wake()
+  })
+  pressed = []; escaping = []; menus = 0; commands = new Map(); surviving = 0; namedLines = new Map(); screens = new Map()
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {})
   // The disk keeps its own time: no test waits for the clock.
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -1537,6 +1559,161 @@ describe('the copy and the restart', () => {
         expect(logged).toContain(`[accounts] codex switch · tap · went back · ${reason}`)
         expect([ends, wentBack]).toEqual([[['codex', 'tap', 'went_back']], [reason]])
       })
+
+    describe('at Codex\'s update screen after the resume (#6109)', () => {
+      const UPDATE: Look = { state: 'asks', dialog: 'update', commands: 0 }
+      const told = async (n: number): Promise<void> => { await vi.waitFor(() => { expect(said).toHaveLength(n) }) }
+      /** Until nothing is left under way: a read of the transcript holds its own timer meanwhile. */
+      const settledDown = async (): Promise<void> => {
+        for (let i = 0; i < 20 || vi.getTimerCount() && i < 2_000; i++) await new Promise((resolve) => { setImmediate(resolve) })
+      }
+      beforeEach(async () => {
+        await codex()
+        // As the core does: a message is refused while Codex shows its update screen.
+        saying = [async () => agents.get('agent-1')!.doing.dialog === 'update' ? 'rejected' : 'taken']
+      })
+
+      it('the move ends as moved at once, and its message goes once Skip has taken the screen away, within the launch window', async () => {
+        instead = [shows(UPDATE)]
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        expect([said, switcher.state('agent-1')]).toEqual([[], expect.objectContaining({ show: 'moved' })])
+        await vi.waitFor(() => { expect(screenWaits).toEqual([LAUNCH_READ_MS]) })
+        does(IDLE)
+        await told(1)
+        expect(said.map(({ text }) => text)).toEqual([MESSAGE])
+        expect(switcher.state('agent-1')).not.toMatchObject({ why: 'unsure' })
+      })
+
+      it('one whose screen is gone by the look after its move is told at once, and its wait ends', async () => {
+        instead = [shows(UPDATE)]
+        // Skip pressed between the move's last look and the wait.
+        let looks = 0
+        vi.spyOn(door, 'look').mockImplementation(async () => looks++ < 2 ? UPDATE : IDLE)
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        await told(1)
+        expect(screenWaits).toEqual([LAUNCH_READ_MS])
+      })
+
+      it('one whose screen goes while the look before its wait answers is told: the wait began before that look', async () => {
+        instead = [shows(UPDATE)]
+        // As Skip tells it: only a change from now on, never what was before.
+        screenGone = (agentId, _, signal) => new Promise((resolve) => {
+          const stop = (gone: boolean | null): void => { heard.delete(wake); resolve(gone) }
+          const wake = (): void => { if (agents.get(agentId)?.doing.dialog !== 'update') stop(true) }
+          signal?.addEventListener('abort', () => { stop(null) }, { once: true })
+          heard.add(wake)
+        })
+        let looks = 0
+        vi.spyOn(door, 'look').mockImplementation(async ({ agentId }) => {
+          // The move's two looks, then the one before the wait: Skip takes the screen away while it answers.
+          if (++looks === 3) { does(IDLE); return UPDATE }
+          return agents.get(agentId)!.doing
+        })
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        await told(1)
+      })
+
+      it('a wait whose time runs out after another switch of it ended leaves that one\'s row, and says nothing to it', async () => {
+        instead = [shows(UPDATE)]
+        let first!: (gone: boolean | null) => void
+        screenGone = () => new Promise((resolve) => { first = resolve })
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        await vi.waitFor(() => { expect(screenWaits).toHaveLength(1) })
+        // Another switch of it, which lands where no screen is, and is over.
+        does(IDLE)
+        writeFileSync(rowOf().transcriptPath!, codexTurn(now, 'usage_limit_exceeded'))
+        const second = stopIn('codex', 'agent-1', codexTurn(now, 'usage_limit_exceeded').split('\n'), null)!.stop!
+        expect(await switched({ stop: second, to: account('default', 'codex') })).toBe('done')
+        const theirs = switcher.state('agent-1'), told = said.length
+        first(false)
+        await settledDown()
+        expect([switcher.state('agent-1'), said.length]).toEqual([theirs, told])
+      })
+
+      it('a wait another switch took over ends silently: no line, and its row is not touched', async () => {
+        instead = [shows(UPDATE)]
+        screenGone = async () => null
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        await settledDown()
+        expect([said, switcher.state('agent-1')]).toEqual([[], expect.objectContaining({ show: 'moved' })])
+        expect(switcher.state('agent-1')).not.toMatchObject({ why: 'unsure' })
+        expect(logged).not.toContain('[accounts] codex agent not told · update screen')
+      })
+
+      it('the message is dropped when the person wrote first', async () => {
+        instead = [shows(UPDATE)]
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        await vi.waitFor(() => { expect(screenWaits).toHaveLength(1) })
+        // Their message, as Codex writes it once it has taken it.
+        write(codexTurn(now).split('\n').slice(0, 3).join('\n') + '\n')
+        does(IDLE)
+        await settledDown()
+        expect(said).toEqual([])
+        expect(switcher.state('agent-1')).not.toMatchObject({ why: 'unsure' })
+      })
+
+      it('a turn that began first drops it too', async () => {
+        instead = [shows(UPDATE)]
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        await vi.waitFor(() => { expect(screenWaits).toHaveLength(1) })
+        does(WORKING)
+        await settledDown()
+        expect(said).toEqual([])
+      })
+
+      it('when the time runs out it is not sent, its row says to check that it went on, and a line says why', async () => {
+        instead = [shows(UPDATE)]
+        screenGone = async () => false
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        await vi.waitFor(() => { expect(switcher.state('agent-1')).toMatchObject({ show: 'moved', why: 'unsure' }) })
+        expect(said).toEqual([])
+        expect(logged).toContain('[accounts] codex agent not told · update screen')
+      })
+
+      it('one the core does not take it from says to check that it went on', async () => {
+        instead = [shows(UPDATE)]
+        saying = [async () => 'rejected']
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        does(IDLE)
+        await told(1)
+        await vi.waitFor(() => { expect(switcher.state('agent-1')).toMatchObject({ show: 'moved', why: 'unsure' }) })
+      })
+
+      it('one that can\'t be looked at after its move is told nothing, and a line says why', async () => {
+        instead = [shows(UPDATE)]
+        let looks = 0
+        vi.spyOn(door, 'look').mockImplementation(async ({ agentId }) => {
+          if (looks++ === 2) throw failure('DAEMON_GONE')
+          return agents.get(agentId)!.doing
+        })
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        await vi.waitFor(() => { expect(logged).toContain('[accounts] codex agent not told · DAEMON_GONE') })
+        expect(said).toEqual([])
+      })
+
+      it('one moved again meanwhile is told nothing of the first move', async () => {
+        instead = [shows(UPDATE)]
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        agents.get('agent-1')!.row = { ...rowOf(), sessionId: idOf(7) }
+        does(IDLE)
+        await settledDown()
+        expect(said).toEqual([])
+      })
+
+      it('one that asked for itself and is back where it was is told that it stays once the screen is gone', async () => {
+        writeFileSync(rowOf().transcriptPath!, codexTurn(NOW - MINUTE))
+        const refuses: Look = { state: 'asks', dialog: 'other_account', commands: 0 }
+        instead = [shows(refuses), async (_, as) => { does(IDLE); const ran = await as(); does(UPDATE); return ran }]
+        const asking = ask({ to: account('b', 'codex'), named: true, stop: null, by: 'agent', self: true })
+        if ('error' in asking) throw new Error(asking.error)
+        switcher.turnEnded(rowOf(), false)
+        expect(await asking.ended).toBe('went_back')
+        expect(said).toEqual([])
+        does(IDLE)
+        await told(1)
+        expect(said.map(({ text }) => text)).toEqual(['Still on default: b lab_refused'])
+      })
+    })
 
     it('the other app holds it on the way back too, as Windows names no holder: it waits there, on its own account', async () => {
       await codex()
@@ -3627,6 +3804,137 @@ describe('an agent at work that was picked an account for', () => {
     expect(await switched(pick('b'))).toBe('done')
     expect(await switched(pick('default'))).toBe('refused')
     expect(switcher.state('agent-1')).toMatchObject({ why: 'no_room' })
+  })
+})
+
+// Codex says on its screen alone how many commands run, once its turn is over (#6127).
+describe('a Codex with two background commands', () => {
+  const picked = (over: Partial<Want> = {}): Partial<Want> => ({ to: account('b', 'codex'), named: true, stop: null, ...over })
+  beforeEach(async () => {
+    await codex()
+    screens.set('agent-1', 2)
+    commands.set('agent-1', null)
+  })
+  /** At work, and picked by name: the switch waits for its turn, and its row says that a Now stops its commands. */
+  const parked = async (over: Partial<Want> = {}): Promise<{ ended: Promise<string> }> => {
+    does(WORKING)
+    const { ended } = take(picked(over))
+    await until(() => switcher.state('agent-1')?.show === 'waiting' && switcher.waits('agent-1') === 'turn')
+    expect(switcher.state('agent-1')).toMatchObject({ uncounted: true })
+    return { ended }
+  }
+  /** Its turn ends, and that is heard before any look sees it at rest. */
+  const turnEnds = (): void => {
+    agents.get('agent-1')!.doing = IDLE
+    switcher.turnEnded(rowOf(), false)
+  }
+
+  it('picked by name at work, is held once its turn ends, and goes once two may end', async () => {
+    const { ended } = await parked()
+    turnEnds()
+    expect(await ended).toBe('refused')
+    expect([restarts, said]).toEqual([[], []])
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'commands', commands: 2 })
+    expect(await switched(picked({ mayEnd: 2 }))).toBe('done')
+    expect(restarts).toMatchObject([{ commandsMayEnd: 2 }])
+  })
+
+  it('tapped on a choice from before its screen said so, is held, and goes once two may end', async () => {
+    const stop = codexStop()
+    expect(await switched({ stop })).toBe('refused')
+    expect([restarts, said]).toEqual([[], []])
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'commands', commands: 2, stop: stop.id })
+    expect(await switched({ stop, mayEnd: 2 })).toBe('done')
+    expect(restarts).toMatchObject([{ commandsMayEnd: 2 }])
+  })
+
+  it('by the automatic switch goes without asking, and its restart is asked to end none', async () => {
+    expect(await switched({ by: 'auto', stop: codexStop() })).toBe('done')
+    expect(restarts).toMatchObject([{ commandsMayEnd: 0 }])
+    expect(said.map(({ text }) => text)).toEqual([MESSAGE])
+  })
+
+  // The person's yes to a number ended them, and Move all's words say that each agent is told to start them again.
+  describe('ended with the person\'s yes to their number', () => {
+    it('is told that they may have stopped, at no limit too', async () => {
+      write(codexTurn(NOW - SECOND))
+      expect(await switched(picked({ mayEnd: 2 }))).toBe('done')
+      expect(said.map(({ text }) => text)).toEqual([MAY_HAVE_STOPPED])
+    })
+
+    it('is told so with the message to go on, at its limit', async () => {
+      expect(await switched({ stop: codexStop(), mayEnd: 2 })).toBe('done')
+      expect(said.map(({ text }) => text)).toEqual([`${MESSAGE} ${MAY_HAVE_STOPPED}`])
+    })
+
+    it('is told nothing where none ran', async () => {
+      screens.set('agent-1', 0)
+      write(codexTurn(NOW - SECOND))
+      expect(await switched(picked())).toBe('done')
+      expect(said).toEqual([])
+    })
+  })
+
+  // The button said that it stops the commands, with no number: that is the consent, however often the agent is looked at after.
+  describe('told Now', () => {
+    it('goes, also where its conversation grew as it was copied and it is looked at again', async () => {
+      const { ended } = await parked()
+      did.copying = () => {
+        did.copying = () => undefined
+        write(line('system', 'written late', now))
+      }
+      await switcher.hurry('agent-1', 0)
+      expect(await ended).toBe('done')
+      expect([copies(), pressed, restarts.map(({ commandsMayEnd }) => commandsMayEnd)]).toEqual([2, ['agent-1'], [0]])
+    })
+
+    // The end of its turn is heard while its screen still draws the work, so the look then on its way counts what the screen
+    // draws. `harness switch --now` joins the switch that waits by the same Now.
+    it.each(['tap', 'agent'] as const)('goes where it came while its agent was looked at already, asked for by %s', async (by) => {
+      const { ended } = await parked({ by })
+      switcher.turnEnded(rowOf(), false)
+      await until(() => did.calls.at(-1) === 'settled' && watching === 1)
+      expect(switcher.meets('agent-1', { to: account('b', 'codex'), by: 'agent', named: true, now: true })).toBe('same')
+      expect(await switcher.hurry('agent-1', 0)).toBe('ok')
+      does(IDLE)
+      expect(await ended).toBe('done')
+      expect([pressed, restarts.map(({ commandsMayEnd }) => commandsMayEnd)]).toEqual([[], [0]])
+    })
+
+    it('stops the turn of one that is at work again by then', async () => {
+      const { ended } = await parked()
+      switcher.turnEnded(rowOf(), false)
+      await until(() => did.calls.at(-1) === 'settled' && watching === 1)
+      await switcher.hurry('agent-1', 0)
+      // At rest for that look alone.
+      const look = door.look
+      vi.spyOn(door, 'look').mockImplementationOnce(async (...asked) => { does(WORKING); return look(...asked) })
+      does(IDLE)
+      expect(await ended).toBe('done')
+      expect([pressed, restarts.length]).toEqual([['agent-1'], 1])
+    })
+
+    it('goes with a service that starts again after its Esc', async () => {
+      await parked()
+      escaping = [() => new Promise(() => {})]
+      void switcher.hurry('agent-1', 0)
+      await until(() => pressed.length === 1)
+      await open()
+      agents.get('agent-1')!.doing = IDLE
+      await switcher.resume([rowOf()])
+      await until(() => ['moved', 'refused'].includes(switcher.state('agent-1')?.show ?? ''))
+      expect(switcher.state('agent-1')).toMatchObject({ show: 'moved' })
+    })
+
+    it('goes at its turn\'s end where the pane did not take the Esc', async () => {
+      const { ended } = await parked()
+      escaping = [async () => 'rejected']
+      await switcher.hurry('agent-1', 0)
+      await until(() => pressed.length === 1 && switcher.waits('agent-1') === 'turn')
+      turnEnds()
+      expect(await ended).toBe('done')
+      expect(restarts).toMatchObject([{ commandsMayEnd: 0 }])
+    })
   })
 })
 

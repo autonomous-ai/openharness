@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { stripVTControlCharacters } from 'node:util'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AskQuestionController, QuestionWatcher, questionRequestId, type QuestionView } from '../../lib/askQuestion.js'
+import type { RegisteredSession } from '../../lib/registry.js'
 import { isApprovalDialog } from '../kit/questionPane.js'
 import { readCapture } from '../waitingScreens/readCapture.js'
 import { screen } from './screen.js'
@@ -226,4 +228,55 @@ describe('the plan prompt (#5653)', () => {
       [/^\s*3\. No, stay in Plan mode/, [`  2. ${no}${' '.repeat(24)}Continue planning with the model`]],
     ]), [yes, no])
   })
+})
+
+/** Codex draws the bullet of its live `Running <command>` line, right above the approval, as `•` or `◦`, whichever it is
+ *  at a redraw, as when the pane gets a row shorter (#6124): two real captures of one approval, which must stay one
+ *  question, under one id. */
+describe('an approval under a live line drawn with • or ◦ (#6124)', () => {
+  const FILLED = own('approval-live-bullet-0.175.0-178x39.txt')
+  const HOLLOW = own('approval-live-bullet-hollow-0.175.0-178x39.txt')
+  const asked = (capture: string) => screen.inspect(capture).question as QuestionView
+  const idOf = (capture: string) => questionRequestId('s1', asked(capture), '1|a')
+  const session = { sessionId: 's1', agentId: 'a1', engine: 'codex', active: true, tmuxPane: '%1' } as RegisteredSession
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+
+  it('is the same screen but for that bullet', () => {
+    expect(FILLED).toContain('\n• Running touch /etc/made.txt\n')
+    expect(HOLLOW).toBe(FILLED.replace('\n• Running', '\n◦ Running'))
+  })
+
+  it('reads the same question, under the same id', () => {
+    expect(isApprovalDialog(asked(FILLED))).toBe(true)
+    expect(asked(FILLED).dialog).toMatch(/^Would you like to run the following command\?/)
+    expect(asked(HOLLOW)).toEqual(asked(FILLED))
+    expect(idOf(HOLLOW)).toBe(idOf(FILLED))
+  })
+
+  it('is announced once while redraws change the bullet', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    let reads = 0
+    const onQuestion = vi.fn(), onQuestionGone = vi.fn()
+    const watcher = new QuestionWatcher({ getSession: () => session, capture: async () => reads++ % 2 ? HOLLOW : FILLED,
+      hasDevice: () => true, asking: () => '1|a', onQuestion, onQuestionGone })
+    watcher.start('s1')
+    await vi.advanceTimersByTimeAsync(9_000)
+    watcher.stopAll()
+    expect(reads).toBeGreaterThanOrEqual(4)
+    expect(onQuestion.mock.calls.map(([, id]) => id)).toEqual([idOf(FILLED)])
+    expect(onQuestionGone).not.toHaveBeenCalled()
+  })
+
+  it.each([['•', FILLED, '◦', HOLLOW], ['◦', HOLLOW, '•', FILLED]])(
+    'types the answer to the approval announced with %s while the pane shows another bullet', async (_told, told, _shown, shown) => {
+      const keys: string[] = []
+      const controller = new AskQuestionController({ getSession: () => session, wait: async () => {}, asking: () => '1|a',
+        capture: async () => keys.length ? own('codex-0.175.0-idle-100x30.txt') : shown,
+        sendText: async () => true, sendKey: async (_pane, key) => { keys.push(key); return true } })
+      const { question, rows } = asked(told)
+      expect(await controller.answer({ requestId: idOf(told), sessionId: 's1', answers: { [question]: rows[0].label } }))
+        .toEqual({ ok: true })
+      expect(keys).toEqual(['1'])
+    })
 })

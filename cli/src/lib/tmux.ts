@@ -11,7 +11,7 @@ import { submitContent, submitSettleMs } from './submitTiming.js'
 import { patientDeadline, patientExec } from './patientExec.js'
 import { inTmuxRoom } from './tmuxControlGate.js'
 import { tmuxFeatures, type TmuxFeatures } from './tmuxVersion.js'
-import type { TerminalPaneInfo, TerminalPaneRead, TerminalPaneState } from './terminalTypes.js'
+import type { SubmitOptions, TerminalPaneInfo, TerminalPaneRead, TerminalPaneState } from './terminalTypes.js'
 import { processRows, type ProcessRow } from './processTable.js'
 import { isKittyGraphicsCommand } from './terminalTitle.js'
 export { captureTmuxPane, tmuxCaptureArgs } from './tmuxCapture.js'
@@ -369,23 +369,23 @@ function readPaneState(pane: string, revived: boolean): Promise<TmuxPaneRead> {
 export type TmuxPaneInfo = TerminalPaneInfo
 
 /**
- * The foreground command, live working directory, pid and tty of a pane — tmux's
+ * The foreground command, live working directory, pid, tty and height of a pane — tmux's
  * `#{pane_current_command}` and `#{pane_current_path}`, which a terminal client (hn) shows and a
  * vim-tmux-navigator style check asks. Null when tmux does not know the pane.
  */
 export function tmuxPaneInfo(pane: string, socket?: string): Promise<TmuxPaneInfo | null> {
   return new Promise((resolve) => {
-    // A path can hold any character but a newline; the command, pid and tty cannot hold one either.
-    const format = '#{pane_current_command}\n#{pane_pid}\n#{pane_tty}\n#{pane_current_path}'
+    // A path can hold any character but a newline; the command, pid, tty and height cannot hold one either.
+    const format = '#{pane_current_command}\n#{pane_pid}\n#{pane_tty}\n#{pane_height}\n#{pane_current_path}'
     // `socket` names a server outright (tests pass their own); without it, the daemon's server.
     const args = [...(socket ? ['-S', socket] : []), 'display-message', '-p', '-t', pane, format]
     run('tmux', args, { timeout: 2_000 }, (err, stdout) => {
       if (err) { resolve(null); return }
-      const [command = '', pid = '', tty = '', ...path] = stdout.replace(/\n$/, '').split('\n')
+      const [command = '', pid = '', tty = '', rows = '', ...path] = stdout.replace(/\n$/, '').split('\n')
       const n = Number(pid)
       // tmux 3.5 answers a pane it does not know with empty fields rather than an error.
       if (pid === '' || !Number.isSafeInteger(n)) { resolve(null); return }
-      resolve({ command, path: path.join('\n'), pid: n, tty })
+      resolve({ command, path: path.join('\n'), pid: n, tty, rows: Number(rows) || null })
     })
   })
 }
@@ -420,11 +420,14 @@ function tmuxDeleteBuffer(name: string): Promise<void> {
  *  crashed the server while one was attaching: the paste waits for none to be (tmuxControlGate.ts). */
 type PasteResult = 'pasted' | 'not_pasted' | 'uncertain'
 
-function tmuxPasteText(pane: string, content: string, bracketed: boolean, allowed?: () => boolean): Promise<PasteResult> {
-  return inTmuxRoom('notify', () => pasteThroughBuffer(pane, content, bracketed, allowed))
+/** Runs the `paste-buffer` command [args]; false when it failed. */
+type RunPaste = (args: readonly string[]) => Promise<boolean>
+
+function tmuxPasteText(pane: string, content: string, bracketed: boolean, allowed?: () => boolean, at?: SubmitOptions['at'], paste?: RunPaste): Promise<PasteResult> {
+  return inTmuxRoom('notify', () => pasteThroughBuffer(pane, content, bracketed, allowed, at, paste))
 }
 
-async function pasteThroughBuffer(pane: string, content: string, bracketed: boolean, allowed?: () => boolean): Promise<PasteResult> {
+async function pasteThroughBuffer(pane: string, content: string, bracketed: boolean, allowed?: () => boolean, at?: SubmitOptions['at'], paste?: RunPaste): Promise<PasteResult> {
   let bufferName = ''
   for (let attempt = 0; attempt < 2; attempt++) {
     if (allowed && !allowed()) return 'not_pasted'
@@ -443,13 +446,15 @@ async function pasteThroughBuffer(pane: string, content: string, bracketed: bool
   const args = ['paste-buffer', '-t', pane, '-b', bufferName]
   if (bracketed) args.push('-p')
   args.push('-d')
-  const pasted = await new Promise<boolean>((resolve) => {
+  at?.('pasting')
+  const pasted = paste ? await paste(args) : await new Promise<boolean>((resolve) => {
     run('tmux', args, { timeout: 2_000 }, (err) => {
       if (err) console.error(`[tmux] paste-buffer to ${pane} failed:`, errorKind(err))
       resolve(!err)
     })
   })
-  if (!pasted) await tmuxDeleteBuffer(bufferName)
+  if (pasted) at?.('pasted')
+  else await tmuxDeleteBuffer(bufferName)
   return pasted ? 'pasted' : 'uncertain'
 }
 
@@ -467,17 +472,18 @@ async function pasteThroughBuffer(pane: string, content: string, bracketed: bool
  * from being pressed, and comes back as `{ withheld }`, the text left typed. An engine can open a dialog
  * in that gap, mid-turn, and the Enter would answer it.
  */
-export function sendToTmux(pane: string, text: string, beforeEnter?: () => Promise<string | null>, allowed?: () => boolean): Promise<boolean | { withheld: string } | { notPasted: string }> {
+export function sendToTmux(pane: string, text: string, { beforeEnter, allowed, at }: SubmitOptions = {}): Promise<boolean | { withheld: string } | { notPasted: string }> {
   const content = submitContent(text)
   return (async () => {
     const settle = submitSettleMs(content)
-    const pasted = await tmuxPasteText(pane, content, true, allowed)
+    const pasted = await tmuxPasteText(pane, content, true, allowed, at)
     if (pasted === 'not_pasted') return { notPasted: 'tmux buffer was not pasted' }
     if (pasted === 'uncertain') return false
     if (settle) await sleep(settle)
     const withheld = beforeEnter ? await beforeEnter() : null
     if (withheld) return { withheld }
     if (allowed && !allowed()) return { withheld: 'terminal control revoked' }
+    at?.('entering')
     return tmuxEnter(pane)
   })()
 }
@@ -503,9 +509,12 @@ export function sendLiteralToTmux(pane: string, text: string, allowed?: () => bo
  * `tmuxPasteText`'s stdin-loaded buffer has no such length limit, so it is the same single-shot
  * mechanism `sendToTmux` already uses for composer messages — just without the trailing Enter, since a
  * paste into a live terminal must not auto-submit.
+ *
+ * The stream runs the `paste-buffer` itself ([paste]), on its own client. A buffer loaded into another server is not
+ * there for it, and is deleted where it was loaded.
  */
-export function pasteRawIntoTmux(pane: string, text: string, allowed?: () => boolean): Promise<boolean> {
-  return tmuxPasteText(pane, text, true, allowed).then((result) => result === 'pasted')
+export function pasteRawIntoTmux(pane: string, text: string, allowed?: () => boolean, paste?: RunPaste): Promise<boolean> {
+  return tmuxPasteText(pane, text, true, allowed, undefined, paste).then((result) => result === 'pasted')
 }
 
 export function sendKeyToTmux(pane: string, key: string, allowed?: () => boolean): Promise<boolean> {

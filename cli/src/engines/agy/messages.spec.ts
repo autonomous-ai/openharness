@@ -50,7 +50,7 @@ function agy(screen: string, ...next: string[]) {
     // As on macOS and Linux: on Windows agy's own code names no key (submission.spec.ts).
     submission: createSubmissions({ policy: submissionPolicy, handles: () => false, transport: { read: vi.fn(), echo: vi.fn() }, resolve,
       inline: () => agySubmission({ platform: 'darwin' }) }),
-    resolve, byAgent: resolve,
+    resolve, byAgent: resolve, markWordsInBox: () => {},
     terminal: {
       captureTerminal: async () => t.screen,
       validateTerminal: async () => t.running,

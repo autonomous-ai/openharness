@@ -693,4 +693,43 @@ void main() {
       busyLine('The agent'),
     );
   });
+
+  // The same table as the Desktop's rows (#6156).
+  group('a row of an agent names its account:', () {
+    final rows =
+        (jsonDecode(
+              File('../cli/src/accounts/__fixtures__/lines.json')
+                  .readAsStringSync(),
+            ) as Map<String, dynamic>)['rows']
+            as List<dynamic>;
+    for (final row in rows.cast<Map<String, dynamic>>()) {
+      test(row['name'], () {
+        final engine = AccountEngine.of(row['engine'] as String)!;
+        final accounts = EngineAccounts.listFrom({
+          'engines': [
+            {
+              'engine': engine.name,
+              'accounts': [
+                for (final each in row['accounts'] as List<dynamic>)
+                  {
+                    'id': accountId(
+                      engine.name,
+                      each['default'] == true
+                          ? 'default'
+                          : each['home'] as String,
+                    ),
+                    'number': each['number'],
+                    'name': each['name'],
+                  },
+              ],
+            },
+          ],
+        }, now)!.single.accounts;
+        expect(
+          agentAccountLabel(accounts, engine, row['home'] as String?),
+          row['label'],
+        );
+      });
+    }
+  });
 }

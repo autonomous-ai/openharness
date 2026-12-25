@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AGAIN_MS } from '../accounts/adding.js'
+import { backgroundOf } from '../accounts/background.js'
 import { createCoreDoor, type CoreDoor, type Look } from '../accounts/coreDoor.js'
 import { stopIn } from '../accounts/stops.js'
 import type { ExchangeDeps } from '../accounts/exchange.js'
@@ -192,6 +193,8 @@ const link = async (name: string): Promise<void> => {
 
 /** The daemon's part in a switch, where a case doesn't say otherwise: an idle agent, and everything asked of it is done. */
 const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
+/** The update behind Skip, run by none of these tests. */
+const NO_UPDATE: AccountsDeps['codexUpdate'] = { skipped: async () => {}, resumed: async () => {} }
 /** A removal stopped by agents that can't go to System default now, the first of [them] named first (#5895). */
 const staying = (...them: Json[]): Json => ({ error: 'AGENT_STAYS', agents: them })
 const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say' | 'interrupt' | 'toDefault'> = {
@@ -300,6 +303,8 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
     guarded(mine, {
       // No background commands, unless a test runs some: no process is read here.
       background: async () => ({ count: 0, lines: [], left: async () => [] }),
+      // No installer is ever run here.
+      codexUpdate: NO_UPDATE,
       home, now: () => now, env: async () => ({ PATH: '' }), shellAnswers: async () => true, switchAccounts: async () => { settingAsks++; return switchOn },
       writeSwitchAccounts: async (on) => {
         if (writeRefusal) return writeRefusal
@@ -909,7 +914,7 @@ describe('its own parts', () => {
     writeFileSync(join(ofHome('shell'), 'settings.json'), '{"apiKeyHelper":"/made/up"}')
     writeFileSync(join(ofHome('codex'), 'config.toml'), 'model_provider = "made-up"')
     real.shell = { CLAUDE_CONFIG_DIR: join(home, 'shell'), CODEX_HOME: join(home, 'codex') }
-    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), {
+    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), { codexUpdate: NO_UPDATE,
       home, now: () => now,
     })
     const answer = await requests.accounts_list!({}, HERE) as Json
@@ -922,7 +927,7 @@ describe('its own parts', () => {
     codexEndedByHarness()
     real.shell = { CLAUDE_CONFIG_DIR: ofHome('claude'), CODEX_HOME: ofHome('codex') }
     const count = vi.fn()
-    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' }, count }), { home, now: () => now })
+    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' }, count }), { codexUpdate: NO_UPDATE, home, now: () => now })
     const answer = await requests.accounts_list!({}, HERE) as Json
     expect(rows(answer.engines[1], 'state')).toEqual([['out']])
     expect(count.mock.calls).toEqual([['account_status_codex_ended_by_harness']])
@@ -930,7 +935,7 @@ describe('its own parts', () => {
 
   it("write the automatic setting through this computer's daemon, and say why it was not", async () => {
     real.settingPorts = []
-    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), {
+    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), { codexUpdate: NO_UPDATE,
       home, now: () => now, identities: { read: async () => ({ state: 'out' }) },
     })
     expect(await requests.accounts_update!({ action: 'automatic', enabled: true }, HERE)).toEqual({ error: 'NOT_WRITTEN', message: 'not here' })
@@ -939,7 +944,7 @@ describe('its own parts', () => {
 
   it("ask this computer's daemon for the automatic setting at a limit, and not before", async () => {
     real.settingPorts = []
-    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), {
+    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), { codexUpdate: NO_UPDATE,
       home, now: () => now, identities: { read: async () => ({ state: 'out' }) },
     })
     await requests.accounts_list!({}, HERE)
@@ -953,7 +958,7 @@ describe('its own parts', () => {
   it("take System default's folder from the shell's environment: one linked too is listed once", async () => {
     await link('work'); await link('mine')
     real.shell = { CLAUDE_CONFIG_DIR: join(places(), 'work') }
-    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), { home, identities: { read: async () => ({ state: 'out' }) } })
+    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), { codexUpdate: NO_UPDATE, home, identities: { read: async () => ({ state: 'out' }) } })
     expect(rows(claude(await requests.accounts_list!({}, HERE) as Json), 'id')).toEqual([[idOf('claude default')], [idOf('mine')]])
   })
 
@@ -963,7 +968,7 @@ describe('its own parts', () => {
     real.shell = { CLAUDE_CONFIG_DIR: join(home, 'shell'), CODEX_HOME: join(home, 'codex') }
     real.status = 0
     mkdirSync(join(home, 'codex')); writeFileSync(join(home, 'codex', 'config.toml'), 'model_provider = "made-up"')
-    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), { home })
+    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), { codexUpdate: NO_UPDATE, home })
     expect(rows(claude(await requests.accounts_list!({}, HERE) as Json), 'state')).toEqual([['unknown'], ['unknown']])
     expect(real.status).toBe(0)
   })
@@ -1820,6 +1825,7 @@ describe('an account', () => {
   it("is in use by what the core lists, in the core's own process", async () => {
     await link('work')
     const core = fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' }, agents: { all: () => [agent('a3', { claudeHome: join(places(), 'work') })] } })
+    // The real update behind Skip: at its start it reads its record in this test's folder, and no Skip comes.
     const requests = startAccounts(core, { home, now: () => now, env: async () => ({}), machines: async () => [], identities: { read: async () => ({ state: 'out' }) },
       door: { ...CORE, usage: async () => null, endSignIn: async () => {}, signInStands: async () => 'none',
         toDefault: async () => 'running' } })
@@ -1963,6 +1969,45 @@ describe('an account whose login no longer works here (#6030)', () => {
     turns.end('two')
     await vi.waitFor(() => { expect([...kept().needsSignIn('claude')]).toEqual([]) })
     await vi.waitFor(() => { expect(closed).toBe(1) })
+  })
+
+  // #6109: the launch of a Codex it started is followed on a line of its own, and its update screen gets Skip at its question.
+  it('presses Skip at the update screen a Codex launch asks, on a line of its own that is tried again, and lets the launch go at its end', async () => {
+    const UPDATE: Look = { state: 'asks', dialog: 'update', commands: 0 }
+    const c1 = { agentId: 'c1', engine: 'codex', sessionId: '', registeredAt: 1, active: true, frameEpoch: 'core:1', launch: { state: 'starting' } } as AgentView
+    let look: Look = IDLE
+    const pressed: string[] = [], lines: { agentIds: readonly string[]; heard: (agentId: string, type: string) => void }[] = []
+    const logged = vi.spyOn(console, 'log').mockImplementation(() => {})
+    let updates = 0
+    const service = started({
+      codexUpdate: { skipped: async () => { updates++ }, resumed: async () => {} },
+      door: { ...CORE, look: async () => look, interrupt: async ({ agentId }) => { pressed.push(agentId); look = IDLE; return 'taken' },
+        usage: async () => null, endSignIn: async () => {}, signInStands: async () => 'none' },
+      local: async () => ({ machineId: 'here', request: vi.fn(), close: () => {}, watch: async (agentIds, heard) => {
+        lines.push({ agentIds, heard: (agentId, type) => { heard(agentId, { type, payload: {} }) } })
+        // The first line is refused: it says so, and is tried again a second later.
+        return lines.length > 1
+      } }),
+    })
+    service.tell({ kind: 'running', session: c1 })
+    await vi.waitFor(() => { expect(lines.map(({ agentIds }) => agentIds)).toEqual([['c1'], ['c1']]) }, { timeout: 5_000 })
+    expect(logged.mock.calls.flat()).toContain('[accounts] turns not followed · WATCH_REFUSED')
+    const line = lines.at(-1)!
+    look = UPDATE
+    line.heard('c1', 'commander_question')
+    await vi.waitFor(() => { expect(pressed).toEqual(['c1']) })
+    expect(logged.mock.calls.flat().filter((each) => String(each).startsWith('[codex-update]'))).toEqual([
+      // The one the core had running as the service started, counted at its first read: at its prompt then.
+      '[codex-update] at the start · 1 Codex · 0 at the screen · 0 unread · 0 working · 1 past', '[codex-update] skip · taken · 0 followed'])
+    // Its end, once the read after its key shows it past the screen.
+    await vi.waitFor(() => { expect(logged.mock.calls.flat()).toContain('[codex-update] start settled · 1 Codex · 1 skipped · 0 past · 0 left at the screen · 0 still unread · 0 ended') }, { timeout: 10_000 })
+    // The program behind it is to be updated (#6109, part 2).
+    expect(updates).toBe(1)
+    line.heard('c1', 'commander_question_close')
+    line.heard('c1', 'turn_ended')
+    service.tell({ kind: 'ended', agentId: 'c1' })
+    await settled()
+    expect(pressed).toEqual(['c1'])
   })
 
   // A mark can stand for 30 days, and every agent that runs meanwhile asks for a look: they are joined, one under way and one
@@ -2577,7 +2622,140 @@ function refused(at: number): string {
   }).join('')
 }
 
-const SESSION = '00000000-0000-4000-8000-000000000001'
+const SESSION = '00000000-0000-4000-8000-000000000001', OTHER_SESSION = '00000000-0000-4000-8000-000000000002'
+
+// Codex says on its screen alone how many commands run, once its turn is over (#6127): by the service's own door.
+describe('a Codex with two background commands', () => {
+  const CODEX = '01a20001-1111-7222-8333-444455556666', ROLLOUT = `sessions/2026/12/24/rollout-2026-12-24T10-00-00-${CODEX}.jsonl`
+  const soon = (check: () => unknown) => vi.waitFor(check, { timeout: 10_000 })
+  let agent: AgentView, spare: string, activity: string, service: Service
+  /** What each restart was asked, how often Esc was pressed, and how many commands its screen counts. */
+  let restarts: Json[], pressed: number, count: number
+  /** Runs as the core is asked for a look: one that throws is a look it can't give. */
+  let looking: () => void
+  beforeEach(async () => {
+    spare = join(harnessPath('codex-profiles', home), 'spare')
+    mkdirSync(spare, { recursive: true })
+    for (const part of CODEX_HISTORY_FOLDERS) {
+      mkdirSync(join(home, '.codex', part), { recursive: true })
+      symlinkSync(join(home, '.codex', part), join(spare, part), 'junction')
+    }
+    await linkCodexProfile(spare)
+    people = { 'codex default': signedIn(X), spare: signedIn(Y) }
+    restarts = []; pressed = 0; count = 2; activity = 'idle'; looking = () => {}
+    agent = { agentId: 'one', engine: 'codex', sessionId: CODEX, codexHome: null, claudeHome: null, model: null, transcriptPath: join(home, '.codex', ROLLOUT),
+      registeredAt: 1, active: true, frameEpoch: 'core:1' } as AgentView
+    mkdirSync(dirname(agent.transcriptPath!), { recursive: true })
+  })
+
+  /** What the daemon answers, as the core does. */
+  const answer = async (type: string, payload: Json): Promise<Json> => {
+    switch (type) {
+      case 'agent_close': looking(); return activity === 'idle' ? { activity, backgroundCommands: null, background: { count } } : { activity }
+      case 'agent_keys': pressed++; activity = 'idle'; return { ok: true }
+      case 'agent_restart':
+        restarts.push(payload)
+        service.tell({ kind: 'ended', agentId: 'one' })
+        agent = { ...agent, codexHome: payload.home, transcriptPath: join(payload.home ?? join(home, '.codex'), ROLLOUT) }
+        service.tell({ kind: 'running', session: agent })
+        return { state: 'created', agent: { sessionId: CODEX } }
+      case 'input_ack': return { state: 'taken' }
+      case 'usage_read': return { providers: [] }
+      default: throw new Error(`not asked here: ${type}`)
+    }
+  }
+  /** It runs on System default, and its last turn ended by itself, or at its five-hour limit. */
+  const runs = (limited = false): void => {
+    const spent = { primary: { used_percent: 100, window_minutes: 300, resets_at: Math.round((Date.now() + 3 * HOUR) / 1000) } }
+    writeFileSync(agent.transcriptPath!, [
+      { type: 'session_meta', payload: { id: CODEX, cwd: '/work/app' } },
+      { type: 'event_msg', payload: { type: 'task_started', turn_id: 't' } },
+      { type: 'event_msg', payload: { type: 'user_message', message: 'go on' } },
+      ...limited ? [{ type: 'event_msg', payload: { type: 'token_count', rate_limits: spent } }] : [],
+      { type: 'event_msg', payload: { type: 'task_complete', turn_id: 't',
+        ...limited ? { error: { message: "You've hit your usage limit.", codex_error_info: 'usage_limit_exceeded' } } : {} } },
+    ].map((line) => `${JSON.stringify({ timestamp: new Date().toISOString(), ...line })}\n`).join(''))
+    service = started({
+      now: Date.now, rows: async () => [agent], background: backgroundOf,
+      door: createCoreDoor(async () => ({ machineId: 'here', features: ['restart-home'], request: answer, watch: async () => true, close: () => {} })),
+    })
+    service.tell({ kind: 'running', session: agent })
+  }
+  const spareId = (): string => profileId('codex', spare)
+  const pick = (payload: Json): Promise<Json> => service.ask('accounts_switch', { agentId: 'one', ...payload })
+  const last = () => service.published.at(-1)?.[1].accountState
+
+  it('at its limit: the choice names them', async () => {
+    runs(true)
+    await soon(() => expect(last()).toMatchObject({ show: 'choice', to: spareId(), commands: 2 }))
+  })
+
+  it('at its limit, its choice made before the screen counted them: a tap is held, and goes once two may end', async () => {
+    count = 0
+    runs(true)
+    await soon(() => expect(last()).toMatchObject({ show: 'choice', to: spareId() }))
+    const { stop } = last()
+    count = 2
+    expect(await pick({ stop, action: 'switch', to: spareId() })).toEqual({ ok: true })
+    await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'commands', commands: 2, stop }))
+    expect(restarts).toEqual([])
+    expect(await pick({ stop, action: 'switch', to: spareId(), mayEnd: 2 })).toEqual({ ok: true })
+    await soon(() => expect(restarts).toEqual([expect.objectContaining({ home: spare, endBackground: 2 })]))
+  })
+
+  it('at work, picked by name: it is held once its turn ends', async () => {
+    activity = 'working'
+    runs()
+    await pick({ to: spareId() })
+    await soon(() => expect([last()?.show, turns.agentIds]).toEqual(['waiting', ['one']]))
+    activity = 'idle'
+    turns.end('one')
+    await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'commands', commands: 2 }))
+    expect(restarts).toEqual([])
+  })
+
+  it('picked by name, it is held, and goes once two may end', async () => {
+    runs()
+    expect(await pick({ to: spareId() })).toEqual({ error: 'REFUSED', why: 'commands', commands: 2 })
+    expect(restarts).toEqual([])
+    expect(await pick({ to: spareId(), mayEnd: 2 })).toEqual({ state: 'moving' })
+    await soon(() => expect(restarts).toEqual([expect.objectContaining({ home: spare, endBackground: 2 })]))
+  })
+
+  it('by its label, it is held too; and --now ends those that run', async () => {
+    runs()
+    await service.ask('accounts_update', { engine: 'codex', action: 'rename', id: spareId(), name: 'Work' })
+    const ask = (payload: Json = {}): Promise<Json> => service.ask('accounts_switch', { agentId: 'one', label: 'Work', by: 'tap', ...payload })
+    expect(await ask()).toMatchObject({ error: 'COMMANDS', commands: 2 })
+    expect(await ask({ now: true })).toMatchObject({ state: 'done', account: 'Work' })
+    expect(restarts).toEqual([expect.objectContaining({ home: spare, endBackground: 2 })])
+  })
+
+  // Nobody was told of a number, so --now is consent to none: the switch's own look, which works, finds two and holds it.
+  it('by its label with --now, where the core can\'t say how many run: it is held, with those the switch then finds (#6127)', async () => {
+    runs()
+    await service.ask('accounts_update', { engine: 'codex', action: 'rename', id: spareId(), name: 'Work' })
+    const looked: string[] = []
+    looking = () => {
+      looked.push(looked.length ? 'answered' : 'failed')
+      if (looked.length === 1) throw new Error('no answer')
+    }
+    expect(await service.ask('accounts_switch', { agentId: 'one', label: 'Work', by: 'tap', now: true }))
+      .toEqual({ error: 'COMMANDS', account: 'Work', from: 'System default', commands: 2 })
+    expect([looked, restarts]).toEqual([['failed', 'answered'], []])
+  })
+
+  // Its row says a Now stops its commands, with no number, and that is the consent: its screen counts them only after the turn.
+  it('at work, a Now stops its turn, and it goes with no other question', async () => {
+    activity = 'working'
+    runs()
+    await pick({ to: spareId() })
+    await soon(() => expect(last()).toMatchObject({ show: 'waiting', uncounted: true }))
+    expect(await pick({ action: 'now', mayEnd: 0 })).toEqual({ ok: true })
+    await soon(() => expect(last()).toMatchObject({ show: 'moved', stoppedTurn: true }))
+    expect([pressed, restarts.length]).toEqual([1, 1])
+  })
+})
 
 describe('an agent that stops at its limit', () => {
   let path = '', at = 0
@@ -4537,6 +4715,31 @@ describe('an agent that stops at its limit', () => {
         expect(logged.join('\n')).not.toContain('npm run watch')
       })
 
+      // The core reads an agent idle once its turn failed, though its subagents run (core/turns/turnHooks.ts, R5), so only the
+      // failure's kind says whether it is moved. Looked at one after another: the one at no limit has been, as the other moves.
+      it('with a subagent at work: it goes at a usage limit, and after no other failure', async () => {
+        const failed = (sessionId: string, change: Json = {}): string => refused(at).split('\n').filter(Boolean).flatMap((each) => {
+          const line = JSON.parse(each)
+          if (line.isApiErrorMessage !== true) return [each]
+          const by = (type: string, content: Json, more: Json = {}) => JSON.stringify({ type, sessionId, timestamp: line.timestamp, message: { role: type, content: [content] }, ...more })
+          return [
+            by('assistant', { type: 'tool_use', id: 'toolu_1', name: 'Agent', input: {} }),
+            by('user', { type: 'tool_result', tool_use_id: 'toolu_1', content: 'ok' }, { toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'a1' } }),
+            JSON.stringify({ ...line, ...change }),
+          ]
+        }).map((each) => `${each}\n`).join('')
+        const other = row({ agentId: 'other', sessionId: OTHER_SESSION, claudeHome: join(places(), 'spare'), transcriptPath: join(folder('spare/projects/p'), `${OTHER_SESSION}.jsonl`) })
+        begin({ rows: async () => [other, agent] })
+        at = Date.now()
+        writeFileSync(other.transcriptPath!, failed(OTHER_SESSION, { error: 'server_error', apiError: undefined, apiErrorParams: undefined, apiErrorStatus: 529,
+          message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: 'API Error: 529 Overloaded' }], stop_reason: 'stop_sequence' } }))
+        service.tell({ kind: 'running', session: other })
+        writeFileSync(path, failed(SESSION))
+        service.tell({ kind: 'running', session: agent })
+        await isMoved()
+        expect(restarts.map(({ row: { agentId }, home: to }) => [agentId, to])).toEqual([['one', join(places(), 'spare')]])
+      })
+
       it('with unsent text: the switch\'s own row says so, and nothing is ended or thrown away', async () => {
         doing = { ...IDLE, state: 'draft' }
         const id = await stopsThere()
@@ -5056,7 +5259,7 @@ describe('the list by label, for the tools of the person\'s agents', () => {
     const shown = fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' }, agents: {
       all: () => all, displayName: (row) => (row as { displayName?: string }).displayName ?? '',
     } })
-    const requests = startAccounts(shown, { home, now: () => now, env: async () => ({}), machines: async () => [], identities: { read: async () => ({ state: 'out' }) } })
+    const requests = startAccounts(shown, { codexUpdate: NO_UPDATE, home, now: () => now, env: async () => ({}), machines: async () => [], identities: { read: async () => ({ state: 'out' }) } })
     expect(claude(await inProcess(requests, { agentId: 'two' })).accounts[1]).toMatchObject({ agents: ['one', 'two'], moreAgents: 0, yours: true })
   })
 
@@ -5265,6 +5468,53 @@ describe('a Codex account an earlier release made, at a start (#5900)', () => {
     logged = []
     at(codex('a1', made, false))
     await vi.waitFor(() => { expect(history()).toBeDefined() })
+    expect(readFileSync(join(home, '.codex', ROLLOUT), 'utf8')).toBe('{"a":1}\n')
+  })
+
+  /** A service whose core says its agents only once it takes requests, as the accounts process's does (#6140). */
+  const early = (connected: Promise<void>, reconnected: AccountsDeps['reconnected'] = () => {}, ...agents: AgentView[]): Service => {
+    let up = false
+    void connected.then(() => { up = true })
+    return started({
+      connected, reconnected, env: async () => ({ PATH: '', CODEX_HOME: join(home, '.codex') }),
+      rows: async () => {
+        if (!up) throw Object.assign(new Error('the core did not say its agents'), { code: 'AGENTS_UNREAD' })
+        return agents
+      },
+    })
+  }
+  const histories = (): string[] => logged.filter((line) => line.includes('[accounts] codex history'))
+
+  it('a core that takes requests only later: the move is made then, once, and nothing is asked of it before (#6140)', async () => {
+    const made = await earlier()
+    let connect = (): void => {}
+    early(new Promise((resolve) => { connect = resolve }), () => {}, codex('a1', made, false))
+    await vi.waitFor(() => { expect(logged).toContain('[accounts] setups wait for the core') })
+    expect([histories(), logged.filter((line) => line.includes('AGENTS_UNREAD'))]).toEqual([[], []])
+    connect()
+    await vi.waitFor(() => { expect(histories()).toHaveLength(1) })
+    expect(histories()[0]).toContain('moved 1')
+    expect(readFileSync(join(home, '.codex', ROLLOUT), 'utf8')).toBe('{"a":1}\n')
+  })
+
+  it('a core that goes as the move asks for its agents, and comes back: made then, once (#6140)', async () => {
+    const made = await earlier()
+    const listeners: (() => void)[] = []
+    let back = false
+    started({
+      reconnected: (listener) => { listeners.push(listener) }, env: async () => ({ PATH: '', CODEX_HOME: join(home, '.codex') }),
+      rows: async () => {
+        if (!back) throw Object.assign(new Error('the core did not say its agents'), { code: 'AGENTS_UNREAD' })
+        return [codex('a1', made, false)]
+      },
+    })
+    // Codex's history is left where it is, for the reason (codexHistory.ts).
+    await vi.waitFor(() => { expect(histories()).toHaveLength(1) })
+    expect(histories()[0]).toContain('AGENTS_UNREAD')
+    back = true
+    for (const listener of listeners) listener()
+    await vi.waitFor(() => { expect(histories()).toHaveLength(2) })
+    expect(histories()[1]).toContain('moved 1')
     expect(readFileSync(join(home, '.codex', ROLLOUT), 'utf8')).toBe('{"a":1}\n')
   })
 })

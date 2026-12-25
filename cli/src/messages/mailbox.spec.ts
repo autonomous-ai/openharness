@@ -1171,9 +1171,10 @@ describe('a Stop while a message is on its way into the pane', () => {
     }
     const session = { agentId: 'api', sessionId: 's1', engine: 'claude' } as RegisteredSession
     const { input } = createInput({
-      readScreen: readInlineScreen, submission: inlineSubmission, resolve: () => session, byAgent: () => session,
+      readScreen: readInlineScreen, submission: inlineSubmission, resolve: () => session, byAgent: () => session, markWordsInBox: () => {},
       terminal: {
         validateTerminal: async () => { at('its process is checked', seen.checks++ === 0); await wait(10); return true },
+        terminalGone: async () => false,
         captureTerminal: async () => {
           const look = ++seen.looks
           at('its pane is looked at', look === 1); at('its write reads the pane', look === 2)

@@ -13,5 +13,14 @@ sent, at 110 the agent has read it.
 `-two` holds two messages, `-theirs` one the person queued, `-at` one typed with a space behind it. A text taller than the box, `-wide`
 (1,182 letters in one line) and `-many-lines` (31), shows its last rows under `↑ N more lines`, which counts rows as wrapped. What was typed for the rest is in `stopped-typed.json`.
 
+`background-*` (#6127) are a turn that is over with something left: `-waiting` a command, `-helper-waiting` a sub-agent that ended its own
+turn to wait for its command, `-helper-working` one at work, `-tasks-open` the `/tasks` list over the first, `-folded` 11 commands, of which the tray
+shows 4 at 130 × 40 and 2 at 42 × 24, over `↓ 7 more` and `↓ 9 more`. They ran in `/tmp/work` on a
+stand-in model, and nothing in them is written over.
+
 Paths, ids and the conversation's words were written over with neutral ones of the same length. Every escape sequence, rule,
 blank row and agy's own words are as captured.
+
+`subagent-*` is agy's main screen while a sub-agent waits for a permission (`permission*`), opened with Alt+J
+(`permission-opened`), with the main agent asking too (`main-question`), and after it was approved, denied or the sub-agent was killed. `subagent-quoted` is an answer that quotes
+that screen. Its key is made up.

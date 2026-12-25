@@ -189,11 +189,23 @@ describe('the devices in their own process', () => {
     expect(mac!.path).toBe(devicesListenerPath('/data', 'darwin'))
   })
 
-  it('stop their link, then the devices, serial ports first', async () => {
+  // The core's answer to the dial's last words comes over this link while the devices stop (#6058). It closed first once,
+  // and none could.
+  it('stopped: the link to the core outlives the devices\' own stop, and closes though that stop fails', async () => {
     const f = setup()
-    await f.service.stop()
-    expect(f.stop).toHaveBeenCalled()
-    expect(f.port.stop).toHaveBeenCalled()
+    let stopped!: () => void
+    f.port.stop.mockImplementationOnce(() => new Promise<void>((resolve) => { stopped = resolve }))
+    const stopping = f.service.stop()
+    expect(f.port.stop).toHaveBeenCalledOnce()
+    expect(f.stop).not.toHaveBeenCalled()
+    stopped()
+    await stopping
+    expect(f.stop).toHaveBeenCalledOnce()
+
+    const broken = setup()
+    broken.port.stop.mockRejectedValueOnce(new Error('the port'))
+    await expect(broken.service.stop()).rejects.toThrow('the port')
+    expect(broken.stop).toHaveBeenCalledOnce()
   })
 })
 

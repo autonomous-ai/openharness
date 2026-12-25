@@ -54,8 +54,9 @@ const fixture = vi.hoisted(() => ({ environment: {} as Record<string, string>, u
 /** The pane's engine and the computer's processes, as every probe reads them. [unreadable]: none can be read. */
 const computer = vi.hoisted(() => ({ engine: null as import('../../lib/registry.js').ProcessIdentity | null,
   processes: [] as import('../../lib/registry.js').ProcessIdentity[], unreadable: false }))
-/** Waited for by each registry write before its file is opened. */
-const disk = vi.hoisted(() => ({ wait: undefined as undefined | (() => Promise<void>) }))
+/** [wait]: waited for by each registry write before its file is opened. [flushing]: another program's write, as a
+ *  preparation waits on the disk. */
+const disk = vi.hoisted(() => ({ wait: undefined as undefined | (() => Promise<void>), flushing: undefined as undefined | (() => void) }))
 vi.mock('../../lib/paneEngineProcess.js', async (original) => ({
   ...await original<object>(),
   resolvePaneEngineProcess: async () => computer.unreadable ? null : computer.engine,
@@ -102,7 +103,7 @@ vi.mock('../../lib/folderCheck.js', async (original) => {
 vi.mock('../../engines/kit/nativeHookFiles.js', async (original) => {
   const actual = await original<typeof import('../../engines/kit/nativeHookFiles.js')>()
   return { ...actual, runHookPreparation: (...[files, work, options]: Parameters<typeof actual.runHookPreparation>) =>
-    actual.runHookPreparation(files, work, { ...options, timeoutMs: 30_000 }) }
+    actual.runHookPreparation(files, (attempt) => work({ ...attempt, flush: (fd) => { disk.flushing?.(); return attempt.flush(fd) } }), { ...options, timeoutMs: 30_000 }) }
 })
 
 const ID = '0199a213-81c0-7800-8aa1-bbab2a035a53'
@@ -1429,6 +1430,21 @@ describe('the hold', () => {
       expect(await agent.run()).toMatchObject({ error: 'NATIVE_LAUNCH_HELD' })
       expectUntouched(agent)
     })
+  })
+
+  it.each([['claude', 'settings.json'], ['codex', 'config.toml']] as const)('goes on when another %s writes %s of the new home as it is prepared (#6146)', async (engine, name) => {
+    const agent = await running(engine), file = join(agent.b, name)
+    let written = false
+    disk.flushing = () => {
+      if (written || !hooked(engine, agent.b)) return
+      written = true
+      writeFileSync(`${file}.other`, `${existsSync(file) ? readFileSync(file, 'utf8') : ''}\n`); renameSync(`${file}.other`, file)
+    }
+    try { expect(await agent.run()).toMatchObject({ ok: true }) } finally { disk.flushing = undefined }
+    expect(written).toBe(true)
+    expect(calls.filter((call) => call.startsWith('respawn'))).toEqual([`respawn ${agent.b}`])
+    expect(agent.row()).toMatchObject({ agentId: agent.agentId, ...agent.inHome(agent.b) })
+    expect(vi.mocked(console.warn).mock.calls.flat().filter((line) => String(line).includes('prepared again'))).toEqual([expect.stringContaining(`${name} changed · try 2`)])
   })
 
   it('refuses with one more background command than may end, and ends none', async () => {

@@ -8,6 +8,11 @@ export class HookPreparationHeld extends Error {
    * words, so a log line names a hold by them; architecture.hookHolds.spec.ts keeps every hold built from literals.
    */
   readonly hold: string
+  /**
+   * The settings file another program changed under the preparation, by its name and never its path: a new preparation,
+   * from a fresh read, may go ahead (hookSettings.ts). Unset for every other reason, which a new one would only meet again.
+   */
+  changed?: string
   constructor(detail: string) { super(`Hook preparation is waiting: ${detail}`); this.name = 'HookPreparationHeld'; this.hold = detail }
 }
 

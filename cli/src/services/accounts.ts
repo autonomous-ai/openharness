@@ -25,6 +25,9 @@ import { daemonFetch } from '../lib/localTransport.js'
 import { createAskByLabel, stillOn } from '../accounts/askByLabel.js'
 import { accountOf, createChoices, homeHeard, type Choice } from '../accounts/choices.js'
 import { accountMachines, isLinked } from '../accounts/computers.js'
+import { createCodexUpdate, type CodexUpdate } from '../accounts/codexUpdate.js'
+import { codexUpdateHost } from '../accounts/codexUpdateHost.js'
+import { createCodexUpdateSkip } from '../accounts/codexUpdateSkip.js'
 import { createCoreDoor, type CoreDoor, type UsageAsked } from '../accounts/coreDoor.js'
 import { createEvents } from '../accounts/events.js'
 import { createExchange, type ExchangeDeps } from '../accounts/exchange.js'
@@ -104,6 +107,8 @@ export interface AccountsDeps extends Pick<ExchangeDeps, 'machines' | 'linked' |
   switchAccounts(): Promise<boolean>
   /** Writes it to the account (accounts/setting.ts): null once written, else why not. */
   writeSwitchAccounts(enabled: boolean): Promise<string | null>
+  /** The update behind Skip (accounts/codexUpdate.ts): swapped in tests for one that runs no installer. */
+  codexUpdate: CodexUpdate
 }
 
 /** What is known of one account since the service started: who is signed in, and the last reading taken here of it. */
@@ -208,8 +213,15 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       countStop('all_limited', stop)
     },
   })
+  // A Codex Harness launched that stops on its update screen goes on by Skip (#6109); a switch's message waits for that.
+  // Behind Skip, the program itself (#6109, part 2): one installer at a time, and one a restart left is picked up.
+  const codexUpdate = deps.codexUpdate ?? createCodexUpdate(codexUpdateHost({ dataDir: core.dataDir, env }))
+  void codexUpdate.resumed()
+  const updateSkip = createCodexUpdateSkip({ door, follow: (agentIds) => { updateQuestions.follow(agentIds) }, log: (line) => { console.log(line) },
+    skipped: () => { void codexUpdate.skipped() } })
   const switcher = createSwitcher({
     store: events.store, door, rows, reading, cooled, home, env, now, dataDir: core.dataDir, leaving: folders.isLeaving,
+    screenGone: updateSkip.gone,
     identities: { read: readNow },
     offers: async ({ agentId, engine }, to) => {
       await choices.renewed(engine as AccountEngine)
@@ -300,6 +312,12 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     ended: (agentId) => { void turnEnded(agentId) },
     rests: (agentId) => { switcher.rests(agentId) },
     caughtUp: () => { void goOn() },
+  })
+  // Skip's launches' questions, on a line of their own.
+  const updateQuestions = createTurnWatch({
+    open: local, log: (line) => { console.log(line) },
+    ended: (agentId) => { updateSkip.ended(agentId) }, rests: updateSkip.rests, caughtUp: () => { updateSkip.caughtUp() },
+    asked: (agentId) => { updateSkip.asked(agentId) },
   })
   /** The ends of the turns of the agents the automatic setting waits for, on a line of their own. */
   let movesTurns: ReturnType<typeof createTurnWatch> | undefined
@@ -663,6 +681,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   }
 
   core.agents.follow?.((event) => {
+    updateSkip.heard(event)
     if (event.kind === 'running') events.row(event.session)
     if (event.kind === 'running' && isEngine(event.session.engine)) {
       if (!running.has(event.session.agentId)) choices.back(event.session.agentId)
@@ -1076,15 +1095,29 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   /** The switch that a tool asks for, and the start of a new agent, by an account's label. */
   const asks = createAskByLabel({
     store, switcher, door, home, env, now, identity: identityOf, readNow, canMove, rows: async () => eachOnce(await rows()),
-    commands: async (row) => (await background(row))?.count ?? 0,
+    // Where this process can't count them, as a Codex's, the core's look may. One that fails is made again by the switch's
+    // check, which says so.
+    commands: async (row) => (await background(row))?.count ?? await door.look(row).then(({ commands }) => commands, () => 0),
   })
 
+  // Whether the core takes requests yet: a setup's step asks it for the agents (#6140).
+  let up = false
+  void connected.then(() => { up = true })
+  // The setups an earlier release left to bring, once the core can say where the agents are, and again after each
+  // reconnection, for one a lost connection left (#6140). One run at a time; one asked meanwhile runs after it.
+  let bringing = false, bringAgain = false
+  async function bringSetups(): Promise<void> {
+    if (bringing) { bringAgain = true; return }
+    bringing = true
+    try { do { bringAgain = false; await folders.setUpAll() } while (bringAgain) } finally { bringing = false }
+  }
   void (async () => {
     await store.look()
     // The agents that ran before the marks were read.
     onMarked()
-    void folders.setUpAll()
+    if (!up) log('setups wait for the core')
     await connected
+    void bringSetups()
     // What an earlier release left, once the core says where the agents are: a folder they are on is theirs until they move.
     void folders.finishRemovals(async () => eachOnce(await rows()), stoppedToDefault)
     void adding.look()
@@ -1101,8 +1134,10 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     }
   }).catch((error) => log(`agents not looked at · ${errorKind(error)}`))
   reconnected(() => {
+    void bringSetups()
     turns.again()
     movesTurns?.again()
+    updateQuestions.again()
     void goOn()
   })
 

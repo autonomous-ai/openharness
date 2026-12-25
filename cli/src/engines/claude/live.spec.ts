@@ -42,3 +42,66 @@ describe('the Claude Code live parser', () => {
     expect(parser.snapshot().openedAt).toBeUndefined()
   })
 })
+
+// An approval's id rests on it (lib/questionController.ts), so it has to read the same after a restart (#6147).
+describe('which asking an approval of Claude Code is', () => {
+  const START = '2026-12-24T01:00:00.000Z'
+  const call = (id: string, name = 'Bash') => at({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input: { command: 'npm test' } }], stop_reason: 'tool_use' } }, START)
+  const result = (id: string, more: object = {}) => at({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] }, ...more }, START)
+  const finished = (id: string) => at({ type: 'user', message: { role: 'user', content: `<task-notification><tool-use-id>${id}</tool-use-id><status>completed</status></task-notification>` } }, START)
+  const go = (text = 'go', timestamp: string | undefined = START) => at(prompt(text), timestamp)
+  const asking = (...lines: string[]) => {
+    const parser = live.create({ engine: 'claude' })
+    for (const line of lines) parser.ingest(line)
+    return parser.snapshot().asking
+  }
+
+  it('is its turn and the last call settled in it: a call that settles, yes or no, and a new turn make another', () => {
+    const before = asking(go(), call('a'), result('a'))
+    expect(before).toEqual(expect.any(String))
+    expect(asking(go(), call('a'), result('a'), call('b'))).toBe(before)
+    const settled = asking(go(), call('a'), result('a'), call('b'), result('b'))
+    expect(settled).toEqual(expect.any(String))
+    const others = [settled, asking(go()), asking(go('go', '2026-12-24T02:00:00.000Z')), asking(go(), call('c'), result('c'))]
+    expect(new Set([before, ...others]).size).toBe(5)
+  })
+
+  it('is known in a turn read from its start with no call settled yet', () => {
+    expect(asking(go())).toEqual(expect.any(String))
+    expect(asking(go(), call('a'))).toBe(asking(go()))
+  })
+
+  it('is not told before a turn opens, nor in one whose opening record says no time', () => {
+    expect(asking()).toBeUndefined()
+    expect(asking(result('a'))).toBeUndefined()
+    expect(asking(at(prompt('go')))).toBeUndefined()
+  })
+
+  it('is not told once a record of the turn is cut, or a call or its result has no id or an endless one, until the next turn', () => {
+    for (const line of ['{"type":"user","mess', '42', result(''), call(''), result('x'.repeat(200))]) {
+      expect(asking(go(), line, call('a'), result('a')), line.slice(0, 20)).toBeUndefined()
+      expect(asking(go(), line, go('next')), line.slice(0, 20)).toEqual(expect.any(String))
+    }
+    expect(asking(go(), '')).toBe(asking(go()))
+  })
+
+  it('is not told while two calls are open: the first one answered settles nothing before the second asks', () => {
+    expect(asking(go(), call('a'), call('b'))).toBeUndefined()
+    expect(asking(go(), call('a'), call('b'), result('a'))).toEqual(expect.any(String))
+  })
+
+  it.each(['Agent', 'Task'])('is not told in a turn a subagent worked in (%s): its calls settle in a transcript of its own', (tool) => {
+    expect(asking(go(), call('s', tool))).toBeUndefined()
+    expect(asking(go(), call('s', tool), result('s', { toolUseResult: { status: 'completed', agentId: 'x' } }))).toBeUndefined()
+    expect(asking(go(), call('s', tool), result('s', { toolUseResult: { status: 'completed', agentId: 'x' } }), go('next'))).toEqual(expect.any(String))
+    // An error is told as text: it ended too.
+    expect(asking(go(), call('s', tool), result('s', { toolUseResult: 'Error: refused' }), go('next'))).toEqual(expect.any(String))
+  })
+
+  it.each(['async_launched', 'teammate_spawned'])('is not told in a later turn either while one runs on past its call (%s)', (status) => {
+    const launched = [go(), call('s', 'Agent'), result('s', { toolUseResult: { status, agentId: 'x' } })]
+    expect(asking(...launched, go('next'))).toBeUndefined()
+    expect(asking(...launched, go('next'), finished('s'))).toBeUndefined()
+    expect(asking(...launched, finished('s'), go('next'))).toEqual(expect.any(String))
+  })
+})

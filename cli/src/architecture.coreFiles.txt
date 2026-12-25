@@ -239,6 +239,7 @@ engines/kit/processFacts.ts
 engines/kit/processRecordEvidence.ts
 engines/kit/projectFolder.ts
 engines/kit/questionPane.ts
+engines/kit/requestMark.ts
 engines/kit/runningSubagents.ts
 engines/kit/runtime.ts
 engines/kit/screen.ts
@@ -423,6 +424,7 @@ lib/openclawStore.ts
 lib/osClipboard.ts
 lib/ownerCommands.ts
 lib/paneEngineProcess.ts
+lib/paneServers.ts
 lib/pasteDropFiles.ts
 lib/pasteOnScreen.ts
 lib/pasteText.ts

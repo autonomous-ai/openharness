@@ -250,6 +250,38 @@ describe('the 10-minute limit', () => {
     expect(read).toHaveBeenCalledTimes(2)
   })
 
+  // Measured on Claude Code 2.1.358: the one its lead waited on dies with the lead's turn, and sends no stop.
+  it('an Esc: those in the background run on, launched so or named by a Stop, and no other', () => {
+    const agents = new RunningSubagents(() => 100)
+    agents.start('launched', 1); agents.launched('launched')
+    agents.launched('late'); agents.start('late', 2)
+    agents.list({ ids: ['named', 'launched', 'late'] }, 3)
+    agents.start('launched', 4); agents.start('waited-on', 4); agents.start(undefined, undefined)
+    expect(agents.size).toBe(5)
+    agents.interrupted()
+    expect(agents.size).toBe(3)
+    for (const id of ['named', 'launched', 'late']) agents.stop(id, 5)
+    expect(agents.size).toBe(0)
+  })
+
+  it('an Esc at its own time: a start run before it and taken after is of one it ended, and one run after it stays', () => {
+    const agents = new RunningSubagents(() => 100)
+    agents.start('next', 6); agents.launched('launched')
+    agents.interrupted(5)
+    expect(agents.size).toBe(1)
+    agents.start('waited-on', 4); expect(agents.size).toBe(1)
+    agents.start('launched', 4); agents.start('later', 7); expect(agents.size).toBe(3)
+  })
+
+  it('keeps the last SUBAGENTS_MAX launches', () => {
+    const agents = new RunningSubagents()
+    for (let i = 0; i <= SUBAGENTS_MAX; i++) agents.launched(`a${i}`)
+    for (const id of ['a0', 'a1', `a${SUBAGENTS_MAX}`]) agents.start(id, 1)
+    agents.interrupted()
+    expect(agents.size).toBe(2)
+    agents.stop('a0', 2); expect(agents.size).toBe(2)
+  })
+
   it('over, none runs', () => {
     const agents = new RunningSubagents()
     agents.start('a', 1); agents.start(undefined, 1)

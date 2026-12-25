@@ -11,4 +11,6 @@ export const policy: SubmissionPolicy = {
   typesWhileBusy: true,
   verifyMs: 3_000,
   busyInput: { mode: 'native_queue' },
+  // Its permission and its question stay open at Ctrl-C, and close at Esc, which ends the turn (2.1.358, #6141).
+  askedKey: 'Escape',
 }

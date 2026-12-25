@@ -31,6 +31,7 @@ answered in the terminal; it is never offered as a question. A **question** or *
 | Stale reset (`Your usage limit has reset`) | not read in a pane: one line of its own, a status line answered by sending a prompt; outside a pane the hook rings it (`quota_auto_resume_stale`) | — | none |
 | Auto mode can't check | `auto_mode` | `Stay in auto mode?` | `auto-mode-cant-check-2.1.351-100x30.txt` |
 | Fullscreen renderer offer | `renderer` | `Try fullscreen?` | `fullscreen-offer-2.1.351-*` |
+| Its view scrolled up over its permission or question, the dialog below the edge (`Waiting for your answer` over the last row) | `scrolled` | `Scroll down to answer` | `scrolled-{permission,question}-{up,pageup,pageup-first}-2.1.358-*` |
 | Dangerous `rm` prompt, blocked by itself after 2:00 (#5599) | permission | — | `autoblock-2.1.347-*`, `autoblock-2.1.351-*`, `autoblock-ticked-*` |
 | Teammate prompt in the lead's pane | permission | — | `teammate-permission-2.1.351-*` |
 | MCP sign-in mid-call | question | — | `mcp-signin-midcall-2.1.351-*`; at 60 × 20 the question reads only its last line, and still rings (Found, not done) |
@@ -207,6 +208,47 @@ AskUserQuestion call. No account, no network. The stub's scenarios:
 line on screen over them (60 × 12, `real4`, Down pressed three times), so no capture shows a question over a list whose
 first option is cut. 2.1.339 names its free-text row `Type something else`; earlier versions `Type something.`
 
+## Question dialogs since 2.1.339 (#6158)
+
+Each `ask-*-2.1.357-*` file is the dialog as 2.1.357 draws it, and 2.1.358 the same. 2.1.339 draws it too, its footer in
+capitals (`Enter to select · Esc to cancel`). Right under the dialog's one rule stands a bold `Ask`: then ` · ` and the
+header where the call asks one question, or one tab for each question and `Submit`. The open tab is reversed, and nothing
+else tells it; an answered one ends in ` ✔`. The bar is never cut: a full line wraps, and `Submit` can stand alone on the
+last. One question that takes several answers has no tabs, only an unnumbered `Submit` row under its options. A narrow
+pane drops `↑/↓ to navigate` from the footer first (60 columns), then `←/→ to switch` (43).
+
+Source: the real Claude Code binary under a stand-in model and an isolated daemon in a Linux container (arm64), no
+network, by `tmux capture-pane -e -p -J` in 256 colours; `COLORTERM=truecolor` changed nothing inside tmux. Each file is
+cut to start at the dialog's rule.
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| ask-one-2.1.357-80x24.txt, ask-one-2.1.357-43x24.txt | 80 × 24, 43 × 24 | one question |
+| ask-many-2.1.357-80x24.txt, ask-many-2.1.357-43x24.txt | 80 × 24, 43 × 24 | one question that takes several answers |
+| ask-many-on-submit-2.1.357-80x24.txt, ask-many-on-submit-2.1.357-43x24.txt | 80 × 24, 43 × 24 | the same with one ticked, the cursor on its `Submit` row |
+| ask-first-2.1.357-80x24.txt, ask-first-2.1.339-80x24.txt, ask-first-2.1.339-43x24.txt | 80 × 24, 43 × 24 | two questions, the first open, nothing answered |
+| ask-second-2.1.357-80x24.txt, ask-second-2.1.357-60x24.txt, ask-second-light-2.1.357-80x24.txt | 80 × 24, 60 × 24 | the second open, the first answered; `light`: the light theme |
+| ask-first-again-2.1.357-80x24.txt | 80 × 24 | back on the first after its answer, its option drawn `1. Tea ✔` |
+| ask-submit-2.1.357-80x24.txt, ask-submit-2.1.357-60x24.txt, ask-submit-2.1.357-43x24.txt, ask-submit-light-2.1.357-80x24.txt, ask-submit-2.1.339-80x24.txt, ask-submit-2.1.339-43x24.txt | 80 × 24, 60 × 24, 43 × 24 | the Submit tab, both answered |
+| ask-three-second-2.1.357-80x24.txt | 80 × 24 | three questions, the second open |
+| ask-four-first-2.1.357-43x24.txt, ask-four-second-2.1.357-43x24.txt, ask-four-third-2.1.357-43x24.txt, ask-four-fourth-2.1.357-43x24.txt | 43 × 24 | four questions, each open in turn, the bar on two or three lines |
+| ask-four-submit-2.1.357-43x24.txt | 43 × 24 | their Submit tab, the bar on three lines |
+
+### Their Submit tab before 2.1.339
+
+The last step of a call with several questions, or with one that takes several answers, under the older bar
+`←  ☒ Drink  ☒ With  ✔ Submit  →`: the open tab filled, a bold `Review your answers`, each question with its answer, and
+two rows, with nothing under them. Up to 2.1.326 `Ready to submit your answers?` stands over the rows; 2.1.327 dropped it,
+and 2.1.337 draws the same. The same source and cut as above.
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| ask-submit-2.1.326-80x24.txt | 80 × 24 | two questions, both answered, with `Ready to submit your answers?` |
+| ask-submit-2.1.327-80x24.txt | 80 × 24 | the same without that line |
+| ask-submit-2.1.337-80x24.txt, ask-submit-2.1.337-60x24.txt, ask-submit-2.1.337-43x24.txt | 80 × 24, 60 × 24, 43 × 24 | the same |
+| ask-many-submit-2.1.337-80x24.txt, ask-many-submit-2.1.337-60x24.txt, ask-many-submit-2.1.337-43x24.txt | 80 × 24, 60 × 24, 43 × 24 | one question that takes several answers, one ticked |
+| ask-first-2.1.337-80x24.txt | 80 × 24 | two questions, the first open, nothing answered |
+
 ## Other captures
 
 | File | Claude Code | Columns × rows | Shows | From |
@@ -349,3 +391,131 @@ Real captures, taken in a throwaway tmux of a real account at its weekly limit, 
 answered. Plain text, no SGR. The banner's folder is written `/tmp/work` and the time zone `Europe/Oslo`. The
 `Switch to usage credits` form of #6018 has no capture: no account here drew it, and 2.1.357's binary holds that row
 in no string of its own, so its words come from the issue's pane and are pinned in `cli/src/cable/limitMenu.spec.ts`.
+
+## Claude Code 2.1.357 command dialogs (#6063)
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| permission-ordinary-2.1.357-{100x30,80x24}.txt | 100 × 30, 80 × 24 | `touch ordinary.txt`, no description: the command a row between two dashed rules |
+| permission-described-2.1.357-{100x30,80x24}.txt | the same | `touch described.txt` under its description, a row of its own above the box |
+| permission-teammate-2.1.357-{100x30,80x24}.txt | the same | a teammate's, headed `Bash command · from the worker agent` |
+| permission-rows-2.1.357-{100x30,80x24}.txt | the same | a command of six rows, each behind a `│ ` gutter, and a note under the box |
+| permission-long-2.1.357-{100x30,80x24}.txt | the same | one line of 459 letters wrapped by the pane, every row behind the gutter |
+| permission-{rows,long}-cut-2.1.357-{100x12,80x10}.txt | 100 × 12, 80 × 10 | the same two after the window shrank: the heading and the box's start out of the pane |
+| permission-breaks-2.1.357-100x30.txt | 100 × 30 | `touch real.txt` under a description of four rows, two of them dashed: words of many rows go behind the gutter too |
+| permission-{edit,create,notebook}-2.1.357-100x30.txt | 100 × 30 | the other dialogs a card knows: an edit to `notes.txt`, a new `new.txt`, a notebook cell |
+| permission-read-2.1.357-100x30.txt | the same | a read outside the folder, `Read file` |
+| permission-fetch-2.1.357-100x30.txt | the same | a web fetch of `example.invalid` |
+| permission-{search,mcp}-2.1.357-100x30.txt | the same | `Tool use`: a web search, and a stand-in MCP server's tool `fake — Publish Tool: (MCP)` |
+| permission-exit-plan-2.1.357-100x30.txt | the same | `Exit plan mode?` under its own `▔` frame |
+| permission-{edit,fetch}-2.1.357-60x20.txt, permission-read-2.1.357-80x24.txt | 60 × 20, 80 × 24 | the same in a smaller pane: the blank rows over the dashed rule gone |
+| permission-edit-long-2.1.357-80x24.txt | 80 × 24 | an edit to a file in two long folders: the file over two rows behind a `│ ` gutter |
+| permission-edit-path100-2.1.357-80x24.txt | 80 × 24 | an edit to a path of 100 letters: the file over two rows behind a `│ ` gutter |
+| permission-edit-path160-2.1.357-80x24.txt | 80 × 24 | the same with 159 letters, over three rows |
+| permission-edit-path160-2.1.357-100x30.txt | 100 × 30 | the same at 100 columns |
+| permission-edit-path-cut-2.1.357-80x24.txt | 80 × 24 | the same with 161 letters: Claude Code cuts its start, `[+1 chars] …` |
+| permission-read-path60-2.1.357-80x24.txt | 80 × 24 | a read of a path of 60 letters outside the folder: its "allow reading from" row wraps |
+| permission-read-path160-2.1.357-80x24.txt | 80 × 24 | the same with 160 letters: its call and its folder over several rows |
+| permission-read-path160-2.1.357-100x30.txt | 100 × 30 | the same at 100 columns |
+| permission-create-space-edge-2.1.357-80x24.txt | 80 × 24 | a new file whose path wraps at a space right at the edge: the space isn't drawn |
+| permission-create-space-2.1.357-80x24.txt | 80 × 24 | the same with the space two letters in from the edge: the row is broken there |
+| permission-powershell-2.1.357-win-{100x30,80x24,60x20}.txt | 100 × 30, 80 × 24, 60 × 20 | Windows: `PowerShell command` with no description (`Run PowerShell command`), the choice cursor `>`, its "always allow access to" folder wrapped. The home is written `D:\Space\test`, letter for letter as long as it was, so the wraps stay |
+| permission-powershell-described-2.1.357-win-{100x30,80x24,60x20}.txt | the same | the same with the model's description |
+| permission-powershell-rows-2.1.357-win-{100x30,80x24,60x20}.txt | the same | a command over six rows, and Claude Code's warning under the box (`A variable or command inside double quotes … can't be checked before it runs`) |
+| permission-reason-variable-2.1.357-100x30.txt | 100 × 30 | `git commit -m "$MSG"`: under the box, why it asks (`A variable in this command can't be checked before it runs`); three rows, no "don't ask again" |
+| permission-reason-braces-2.1.357-100x30.txt | 100 × 30 | `echo "${HOME}"`: `A variable in braces in this command can't be checked before it runs` |
+| permission-reason-quoted-2.1.357-100x30.txt | 100 × 30 | `echo "$(date)"`: `Quoted text in this command can't be checked before it runs` |
+| permission-fetch-long-2.1.357-80x24.txt | the same | a long address: on its own row under `url:` |
+| permission-mcp-long-2.1.357-60x20.txt | 60 × 20 | an MCP tool with a long server and tool name: Claude Code cuts the tool's name with `…` |
+
+Real captures of Claude Code 2.1.357 in a throwaway home, in a container with no network, against a stand-in model
+that asks for the command; each dialog closed with Esc, never answered. With SGR, as tmux's `capture-pane -e` gives.
+## A narrow pane (#6110)
+
+Real captures of Claude Code 2.1.358 (the installed binary) on macOS (arm64), in a private tmux server 40 columns by 24
+rows with `focus-events` on: a throwaway `HOME` and `CLAUDE_CONFIG_DIR`, its config marking onboarding done and the work
+folder trusted, `ANTHROPIC_BASE_URL` at a local stub of the Messages API that answers each message `Done.`, a fake
+`ANTHROPIC_AUTH_TOKEN`, no network but the machine's own, the fullscreen offer answered `Not now`. Format: `tmux
+capture-pane -p -e -J -S -100`, as Harness reads a pane (`lib/tmuxCapture.ts`). `-J` joins wrapped rows, so a narrow
+pane reaches the reader as Claude Code's own narrow layout, never rows cut from a wider one. Nothing was edited; the work
+folder is drawn `~/work`.
+
+| File | Shows | Reached by |
+|---|---|---|
+| `renamed-session-2.1.358-40x24.txt` | an empty box under the rule named `my-renamed-buddy`, `⏵⏵ auto mode on` under it | `hello` sent, then `/rename my-renamed-buddy` |
+| `multiline-draft-2.1.358-40x24.txt` | a draft of two lines in the box | the first line typed with a closing `\`, Enter, then the second |
+
+## Claude Code 2.1.358 Stop on a permission (#6141)
+
+Captured with `tmux capture-pane -e -p`, a plain Bash permission in an 80 × 24 pane. Ctrl-C leaves the dialog as it was,
+right after and 2 s later; Esc closes it and ends the turn, the same 2 s later.
+
+| File | Shows |
+|---|---|
+| stop-permission-2.1.358-80x24.txt | the permission as the Stop comes: `node scripts/check-links.mjs --write report.txt` |
+| stop-permission-esc-2.1.358-80x24.txt | right after Esc: `Did not run 1 call`, `Interrupted · What should Claude do instead?`, an idle box |
+
+## Claude Code 2.1.358 view scrolled up over its dialog (#6144)
+
+Captured by Builder04 with `tmux capture-pane -e -p -J -S -100`, made-up content. With its own view scrolled up, Claude Code
+draws ` Waiting for your answer (click) ↓ ` in white on grey (`38;5;231` on `48;5;236`) over the middle of the pane's last
+row, whatever that row holds: a blank, a rule, or the dialog's own first row. Before it has seen a mouse report it says
+` Waiting for your answer · fn+↓ to scroll ` instead. Enter there only brings the view back to the bottom; the next takes the
+dialog's focused row; Esc there closes the dialog, and the turn ends `Interrupted`. A light theme draws it `38;5;16` on
+`48;5;255`; with true colour (only with Claude Code's own `CLAUDE_CODE_TMUX_TRUECOLOR=1` inside tmux), `38;2;255;255;255`
+on `48;2;50;50;50` dark and `38;2;0;0;0` on `48;2;240;240;240` light.
+
+| File | Shows |
+|---|---|
+| scrolled-permission-up-2.1.358-{80x24,100x30,43x40}.txt | a permission below the edge, scrolled by the mouse wheel |
+| scrolled-permission-pageup-2.1.358-{100x30,43x40}.txt, scrolled-question-pageup-2.1.358-80x24.txt | scrolled by Page Up after a mouse report |
+| scrolled-permission-pageup-first-2.1.358-80x24.txt | scrolled by Page Up before any mouse report: the `fn+↓ to scroll` wording over the dialog's first row |
+| scrolled-question-up-2.1.358-{80x24,100x30}.txt | an AskUserQuestion below the edge |
+| scrolled-{permission,question}-bottom-2.1.358-{80x24,100x30}.txt | the same two, the view back at the bottom |
+| scrolled-permission-up-{light,truecolor,light-truecolor}-2.1.358-80x24.txt | a permission below the edge in a light theme, in true colour, and both |
+| scrolled-permission-up-own-message-2.1.358-80x24.txt | the notice over one of the person's own message rows: on that row's background, with no escape of its own |
+| permission-first-drawn-2.1.358-80x24.txt, permission-redrawn-2.1.358-80x24.txt | one permission as first drawn, and redrawn after a scroll with its rows padded to the pane's width: one mark |
+
+## Claude Code 2.1.357, its turn over (#6127)
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| background-shell-2.1.357-{130x40,42x24}.txt | 130 × 40, 42 × 24 | an ended turn whose background command still runs: `· 1 shell ·` in the footer, cut after it at 42 columns |
+| background-none-2.1.357-130x40.txt | 130 × 40 | the same turn once the command was killed in Claude Code's own list |
+| background-subagent-2.1.357-130x40.txt | 130 × 40 | a sub-agent at work with the lead's turn over |
+| background-subagent-waiting-2.1.357-130x40.txt | 130 × 40 | a sub-agent that ended its own turn to wait for its command |
+| background-shell-monitor-2.1.357-{130x40,42x24}.txt | 130 × 40, 42 × 24 | a shell and a monitor left: `· 1 shell, 1 monitor ·` in the footer, cut after it at 42 columns |
+| background-shell-subagent-2.1.357-{130x40,34x24}.txt | 130 × 40, 34 × 24 | a shell left beside a sub-agent at work: `· 2 background tasks ·` in the footer, cut to `2 backgroun` at 34 columns, where the `Waiting for 1 background agent` row wraps |
+
+Real captures (`tmux capture-pane -e`) of Claude Code in a container, in `/tmp/work` on a stand-in model, with no account. Only the
+monitor's task id is written over, with one of the same length.
+## A question with boxes to tick, asked alone (#6158)
+
+Real captures of Claude Code 2.1.339, 2.1.357 and 2.1.358 (the official Linux arm64 builds) in a Linux container with no network,
+beside a Harness daemon, with a stand-in Messages API that asks one `AskUserQuestion` with `multiSelect: true` (made-up
+choices Apple, Pear, Plum). tmux 3.4, `TERM=tmux-256color`, no `COLORTERM`; the pane resized before the ask. Format: `tmux
+capture-pane -e -p -J -S -100`. Nothing was edited; the work folder is a throwaway one under `/tmp`.
+
+| File | Shows | Reached by |
+|---|---|---|
+| `ticks-asked-2.1.357-80x24.txt` | the question, no tab bar (`Ask · Fruits`), its unnumbered `Submit` row under the choices | the ask |
+| `ticks-at-submit-2.1.357-80x24.txt` | Apple ticked, the cursor on `Submit`, `enter to confirm` | `1`, then Tab |
+| `ticks-at-submit-2.1.358-80x24.txt` | the same on 2.1.358 | `1`, then Tab |
+| `ticks-at-submit-2.1.339-80x24.txt` | the same on 2.1.339, its footer `Enter to confirm` | `1`, then Tab |
+| `ticks-at-submit-2.1.357-60x24.txt` | the same at 60 columns | `1`, then Tab |
+| `ticks-at-submit-light-2.1.357-80x24.txt` | the same in the light theme | `1`, then Tab |
+| `ticks-typed-at-submit-2.1.357-80x24.txt` | words of one's own in the free-text row's place, `4. [✔] Mango and kiwi`, the cursor on `Submit` | `4`, the words, Enter, then Tab |
+| `ticks-two-at-submit-2.1.357-80x24.txt` | Apple and Plum ticked, the cursor on `Submit` | `1`, `3`, then Tab |
+
+## A Submit tab with a question unanswered (#6158)
+
+Real captures of Claude Code 2.1.337, 2.1.339 and 2.1.357, taken as the captures above: two questions in one
+`AskUserQuestion` (made-up Drink and With), the Submit tab reached in the terminal with a question left unanswered.
+
+| File | Shows | Reached by |
+|---|---|---|
+| `gap-asked-2.1.357-80x24.txt` | the first question, its tab open | the ask |
+| `gap-at-submit-2.1.357-80x24.txt` | Submit open, `Drink ✔` and `With` with no ` ✔`, `With: Not answered` | Enter on `Tea`, then → |
+| `gap-none-at-submit-2.1.357-80x24.txt` | Submit open, both tabs with no ` ✔` | → twice |
+| `gap-at-submit-2.1.339-80x24.txt` | the first gap on 2.1.339 | Enter on `Tea`, then → |
+| `gap-at-submit-2.1.337-80x24.txt` | `☒ Drink  ☐ With`, `⚠ Some questions are unanswered` | Enter on `Tea`, then → |

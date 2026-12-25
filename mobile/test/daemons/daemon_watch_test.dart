@@ -88,6 +88,32 @@ void main() {
     });
   }
 
+  // Its row says background (#6127): the daemon does not call it working.
+  test('a turn that only waits for its commands is not work', () {
+    final app = pagerApp(PagerConn());
+    addTearDown(app.dispose);
+    final machine = app.stateOf('m')!;
+    final [waits, runsAlong, ...rest] = machine.agents;
+    Agent counted(Agent agent, AgentBackground background) => Agent(
+      id: agent.id,
+      name: agent.name,
+      engine: 'claude',
+      background: background,
+    );
+    machine
+      ..agentsListedAt = DateTime(2026)
+      ..agents = [
+        counted(waits, const AgentBackground(1, waits: true)),
+        counted(runsAlong, const AgentBackground(1)),
+        ...rest,
+      ]
+      ..processingAgentIds.addAll([waits.id, runsAlong.id]);
+
+    final seen = observeDaemon(app);
+    expect(seen.watch.working, {'m/${runsAlong.id}'});
+    expect(seen.facts.working, [runsAlong.name]);
+  });
+
   test('a harness open here that failed to start is a failure', () {
     final app = pagerApp(PagerConn());
     addTearDown(app.dispose);

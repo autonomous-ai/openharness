@@ -191,7 +191,7 @@ describe('service frame parts', () => {
     available = false
     scoped.agents.publishFrame!(view, { browser: { state: 'starting' } })
     expect(parts.read('a')).toEqual({})
-    expect(parts.services).toEqual(['viewers', 'workspaces', 'accounts', 'agentBrowser'])
+    expect(parts.services).toEqual(['viewers', 'workspaces', 'accounts', 'background', 'agentBrowser'])
   })
 
   it('revokes inline authority and drops only the disabled service', () => {

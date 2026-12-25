@@ -12,6 +12,8 @@ import type { AutonomousDeviceInput } from './deviceInput.js'
 import { sid } from '../lib/log.js'
 import { DIALOG_LINES } from '../lib/dialogLines.js'
 import type { RegisteredSession } from '../lib/registry.js'
+import type { LiveState } from '../engines/facets/live.js'
+import { readerEngine } from '../engines/worker/protocol.js'
 import type { TerminalControl } from './terminals/control.js'
 
 type Frame = { type: string; agentId?: string; dbSessionId?: string; payload: Record<string, unknown> }
@@ -29,6 +31,10 @@ export interface QuestionDeps {
   clients: { sendCommander(frame: Frame): void; sendLocal(frame: Frame): void; sendRemote(frame: Frame, connId?: string): void }
   agentIdFor: (sessionId: string) => string
   sessionTurnOpen: (sessionId: string) => boolean
+  /** The live reader of a session's transcript, once it is attached (core/transcripts/normalizers.ts). */
+  liveTurn: (sessionId: string) => Pick<LiveState, 'engine' | 'snapshot'> | undefined
+  /** Whether subagents of a session run now, by its hooks (core/turns/turnHooks.ts). */
+  subagentsRun: (sessionId: string) => boolean
   /** Whether anyone could answer right now: a device watching, a window on this computer, or an app away. */
   someoneCanAnswer: () => boolean
   /** Whether an agent's `harness wait` or `watch` follows [agentId] by what is pushed it (core/toolWatches.ts). */
@@ -40,20 +46,35 @@ export interface QuestionDeps {
 }
 
 export function createQuestions({
-  questionControlFor, readQuestion, resolve, terminal, acquireTerminalControl, clients, agentIdFor, sessionTurnOpen, someoneCanAnswer, followedByTool, deviceInput,
+  questionControlFor, readQuestion, resolve, terminal, acquireTerminalControl, clients, agentIdFor, sessionTurnOpen, liveTurn, subagentsRun, someoneCanAnswer, followedByTool, deviceInput,
   waitOver,
 }: QuestionDeps) {
   const { captureTerminal, submitTerminal, keyTerminal } = terminal
+  // Which asking an approval on [id]'s pane is, by its engine's own records (#6147): null when they can't tell, undefined
+  // while its transcript is not attached yet. Only the engines with a reader of their own say it, and not while a
+  // subagent runs: it asks in its lead's pane, and a reader that started after its launch doesn't know of it.
+  const askingOf = (id: string): string | null | undefined => {
+    const session = resolve(id)
+    if (!session || session.boundAt === null || !readerEngine(session.engine)) return null
+    const live = liveTurn(session.sessionId)
+    if (live?.engine !== session.engine) return undefined
+    const turn = live.snapshot()
+    return turn.turnOpen && !subagentsRun(session.sessionId) ? turn.asking ?? null : null
+  }
   // AskUserQuestion bridge: mirrors the question to the device's question screen, and keys the device's
   // answer back into the CLI's own terminal dialog.
   const questions = new AskQuestionController({
     questionControlFor,
     getSession: (id) => resolve(id),
     capture: captureTerminal,
-    readQuestion: async (session, capture) => (await readQuestion(session, capture)).question,
+    readQuestion: async (session, capture) => {
+      const read = await readQuestion(session, capture)
+      return read.dialog === 'scrolled' ? 'scrolled' : read.question
+    },
     sendText: submitTerminal,
     sendKey: keyTerminal,
     acquireControl: acquireTerminalControl,
+    asking: askingOf,
     // The watcher keeps a question's id while its words stay, so an answer is checked against that id too.
     // Read when an answer comes, by when the watcher exists.
     heldRequestId: (sessionId, view): string | undefined => questionWatcher.heldRequestId(sessionId, view),
@@ -118,6 +139,7 @@ export function createQuestions({
     // the question was never looked for, and `harness wait` read the screen itself every 3 s to find it.
     hasDevice: (sessionId) => someoneCanAnswer() || followedByTool(agentIdFor(sessionId)),
     isDriving: (sessionId) => questions.isDriving(sessionId),
+    asking: askingOf,
     onQuestion: (sessionId, requestId, shaped, detail) => {
       deviceInput.setUserAction(agentIdFor(sessionId), true)
       questions.remember(requestId, sessionId)
@@ -133,7 +155,9 @@ export function createQuestions({
         // recaps keep to hold back the turn's own "done").
         payload: { requestId, questions: shaped, notification: { id: requestId, kind: 'needsYou' },
           // Robot clients need to distinguish a permission notice from an answerable question.
-          ...(detail?.permission ? { permission: { dialog: detail.dialog, resolution: 'desktop' } } : {}),
+          ...(detail?.permission ? { permission: { dialog: detail.dialog, resolution: 'desktop',
+            // A command's card (#6063): the command, masked as the card is, and whether the card is sure it is whole.
+            ...(detail.command !== undefined ? { command: detail.command, whole: detail.whole === true } : {}) } } : {}),
           // Clients answer it as any question; the dial rings once for the agent's row, not for each next one (#5520).
           ...(detail?.queued ? { queued: true } : {}),
         },
@@ -200,10 +224,13 @@ export function createQuestions({
     heard?.('answered', sessionId, requestId)
     pending.delete(sessionId)
     waitOver(sessionId)
-    deviceInput.setUserAction(agentIdFor(sessionId), false)
+    // Under the agent it was asked of, which every client finds it by: moved to another conversation since (/clear), the
+    // old session names no agent (#6141).
+    const agentId = (openQuestions.get(sessionId)?.agentId as string | undefined) ?? agentIdFor(sessionId)
+    deviceInput.setUserAction(agentId, false)
     const closed = {
       type: 'commander_question_close',
-      agentId: agentIdFor(sessionId),
+      agentId,
       dbSessionId: sessionId,
       payload: { requestId },
     }
@@ -223,12 +250,17 @@ export function createQuestions({
    * this computer is when it attaches (localWsServer.ts). The apps already here were told each question as it
    * opened and closed; telling them again at every join cost every app a list each time any session opened
    * here, a machine's trust-group sync every 10 min among them (#5300).
+   *
+   * It is a client come, too (clientCame): what no client was there to be told is read again, and told as any question is
+   * once a read finds it. With a client here already nothing is unread, and a join reads only a launch screen held past
+   * its cap, once: one skipped in the terminal closes, where the app would show it until the bind.
    */
   const reannounceRemote = (connId: string): void => {
     forgetGone()
     for (const asked of askedRemotely.values()) clients.sendRemote(asked, connId)
     const requestIds = [...askedRemotely.values()].map((asked) => (asked.payload as { requestId: string }).requestId)
     clients.sendRemote({ type: 'commander_questions_open', payload: { requestIds } }, connId)
+    questionWatcher.clientCame()
   }
   /**
    * A question this module asked whose agent the registry no longer finds is never answered, and nothing

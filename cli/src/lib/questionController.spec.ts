@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseEngineQuestionPane, screenFor } from '../engines/screens.js'
 import { parsePermissionPane, stripAnsi } from '../engines/kit/questionPane.js'
-import type { PaneAsk, PaneView, QuestionView } from '../engines/facets/screen.js'
+import type { PaneAsk, PaneView, PersonDialog, QuestionView } from '../engines/facets/screen.js'
 import type { RegisteredSession } from './registry.js'
 import { AskQuestionController, QuestionWatcher, dialogRequestId, joinHookQuestion, partitionLabels, partitionTexts, questionRequestId, type AskQuestionDeps, type QuestionAnswerPayload } from './questionController.js'
 
@@ -19,7 +19,8 @@ describe('asynchronous question evidence', () => {
     const question = { kind: 'question' as const, question: 'Drink?', multi: false, typeRow: null,
       rows: [{ number: '1', label: 'Tea', checked: false }, { number: '2', label: 'Coffee', checked: false }] }
     const payload = { agentId: 'agent', answers: { 'Drink?': 'Coffee' }, expectedQuestions: [{ key: 'Drink?', q: 'Drink?', options: ['Tea', 'Coffee'], multi: false }] }
-    const readQuestion = vi.fn(async (): Promise<PaneView> => question).mockResolvedValueOnce(question).mockResolvedValueOnce(null)
+    // Gone after its answer, and still gone at the next read: answered (#6158).
+    const readQuestion = vi.fn(async (): Promise<PaneView> => null).mockResolvedValueOnce(question)
     const controller = new AskQuestionController({ getSession: () => current, questionControlFor, readQuestion, sendKey, sendText,
       acquireControl: () => release, capture: async () => {
         expect(questionControlFor).toHaveBeenCalledOnce()
@@ -357,7 +358,7 @@ describe('a hook said a dialog is coming', () => {
     const state = { device: true }
     const capture = vi.fn(async (): Promise<string | null> => 'pane')
     const readPane = vi.fn(async (): Promise<PaneAsk> => ({ question: pane, dialog: null }))
-    const watcher = new QuestionWatcher({ getSession: () => current, capture, hasDevice: () => state.device,
+    const watcher = new QuestionWatcher({ getSession: () => current, capture, hasDevice: () => state.device, asking: () => '1|a',
       readPane, onQuestion, onQuestionGone, onClear })
     watcher.start(current.sessionId)
     return { watcher, capture, readPane, onQuestion, onQuestionGone, onClear, state, id: current.sessionId }
@@ -437,7 +438,7 @@ describe('the watch after a turn ends, and from an attach', () => {
     const current = row(), onQuestion = vi.fn(), onQuestionGone = vi.fn(), onDialog = vi.fn()
     const pane: PaneState = { view: null, dialog: null }, state = { device: true }
     const capture = vi.fn(async (): Promise<string | null> => 'pane')
-    const watcher = new QuestionWatcher({ getSession: () => current, capture, hasDevice: () => state.device,
+    const watcher = new QuestionWatcher({ getSession: () => current, capture, hasDevice: () => state.device, asking: () => '1|a',
       readPane: async () => ({ question: pane.view, dialog: pane.dialog }), onQuestion, onQuestionGone, onDialog })
     // What a minute more of the clock reads: nothing, once the watch has stopped.
     const readsIn = async (ms: number) => { const before = capture.mock.calls.length; await vi.advanceTimersByTimeAsync(ms); return capture.mock.calls.length - before }
@@ -701,6 +702,25 @@ describe('the watch after a turn ends, and from an attach', () => {
     pane.view = view
     await vi.advanceTimersByTimeAsync(POLL_MS)
     expect(onQuestion).toHaveBeenCalledTimes(2)
+    watcher.stopAll()
+  })
+  // A Stop whose key read nothing of the screen (#6141): Claude Code's Esc closes its question a moment after the press, and
+  // a Ctrl-C it ignores leaves it asking. Read as at a turn's end, the first goes once reads agree; the second stays said.
+  it.each([
+    ['closed by the Stop\'s key', true],
+    ['left open by it', false],
+  ])('a question as a Stop comes, %s, goes from the screens only once its dialog is gone', async (_how, closes) => {
+    const { watcher, pane, onQuestion, onQuestionGone, id } = watching()
+    watcher.start(id)
+    pane.view = view
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    watcher.linger(id, 'turn')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(onQuestionGone).not.toHaveBeenCalled()
+    if (closes) pane.view = null
+    await vi.advanceTimersByTimeAsync(AFTER_TURN_MS + POLL_MS * 4)
+    expect(onQuestionGone).toHaveBeenCalledTimes(closes ? 1 : 0)
+    expect(onQuestion).toHaveBeenCalledOnce()
     watcher.stopAll()
   })
   // A read that finds it drawn ends a run of misses, as a poll's does: one flicker after is one miss, not a close.
@@ -1091,6 +1111,86 @@ describe('a dialog that waits on the person (#5479)', () => {
     expect(t.calls).toEqual([['question', Q], ['gone', Q], ['dialog', D, 'account'], ['gone', D], ['question', Q]])
     t.watcher.stopAll()
   })
+  // Claude Code's view scrolled up over the question told (#6144): it still waits below the edge, so it stays told, said
+  // once; back at the bottom it is the same question, in silence. Answered at the computer, it goes as any question.
+  it('a question told, its view scrolled up over it, then back: told once, never closed', async () => {
+    const asked: PaneAsk = { question: drink, dialog: null }
+    const t = watching(asked, { question: null, dialog: 'scrolled' }, { question: null, dialog: 'scrolled' }, asked, asked)
+    await t.ticks(6)
+    expect(t.calls).toEqual([['question', Q]])
+    t.watcher.stopAll()
+  })
+  it('a question told, its view scrolled up over it as the turn ends, with no client, stays told', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const calls: Array<[string, string]> = [], device = { here: true }
+    let pane: PaneAsk = { question: drink, dialog: null }
+    const watcher = new QuestionWatcher({ getSession: () => ({ ...row(), sessionId: 's1' }) as RegisteredSession, capture: async () => 'pane',
+      hasDevice: () => device.here, readPane: async () => pane,
+      onQuestion: (_s, requestId) => { calls.push(['question', requestId]) }, onQuestionGone: (_s, requestId) => { calls.push(['gone', requestId]) } })
+    watcher.start('s1')
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    device.here = false
+    pane = { question: null, dialog: 'scrolled' }
+    watcher.linger('s1', 'turn')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toEqual([['question', Q]])
+    watcher.stopAll()
+  })
+  it('a different question that came while its view was scrolled up rings once, back at the bottom', async () => {
+    const asked: PaneAsk = { question: drink, dialog: null }
+    const snack: QuestionView = { ...drink, question: 'Which snack?' }
+    const t = watching(asked, { question: null, dialog: 'scrolled' }, { question: snack, dialog: null }, { question: snack, dialog: null })
+    await t.ticks(5)
+    expect(t.calls).toEqual([['question', Q], ['question', questionRequestId('s1', snack)]])
+    t.watcher.stopAll()
+  })
+  // Asked while scrolled, the wait rings as the scrolled view once the hook said it waits, then once more as the question,
+  // answerable from anywhere. The line alone, with no hook's wait, rings nobody.
+  it('a question first seen under a scrolled view rings as it, then as the question back at the bottom', async () => {
+    const asked: PaneAsk = { question: drink, dialog: null }
+    const t = watching({ question: null, dialog: 'scrolled' }, { question: null, dialog: 'scrolled' }, asked, asked)
+    t.watcher.awaitDialog('s1')
+    await t.ticks(5)
+    const scrolled = dialogRequestId('s1', 'scrolled')
+    expect(t.calls).toEqual([['dialog', scrolled, 'scrolled'], ['gone', scrolled], ['question', Q]])
+    t.watcher.stopAll()
+  })
+  // Two notices at most for one wait (the PM): scrolled up and down again before the answer rings nothing a third time.
+  it('a question first seen under a scrolled view, then scrolled up and down again, rings twice in all', async () => {
+    const asked: PaneAsk = { question: drink, dialog: null }, away: PaneAsk = { question: null, dialog: 'scrolled' }
+    const t = watching(away, asked, away, away, asked, asked)
+    t.watcher.awaitDialog('s1')
+    await t.ticks(7)
+    const scrolled = dialogRequestId('s1', 'scrolled')
+    expect(t.calls).toEqual([['dialog', scrolled, 'scrolled'], ['gone', scrolled], ['question', Q]])
+    t.watcher.stopAll()
+  })
+  // A wait scrolled over before the daemon or the watch began (Builder07): its hook said it to no one here, and never again.
+  it('a scrolled view at a watch\'s first read is told from the line itself, once', async () => {
+    const t = watching({ question: null, dialog: 'scrolled' })
+    await t.ticks(4)
+    expect(t.calls).toEqual([['dialog', dialogRequestId('s1', 'scrolled'), 'scrolled']])
+    t.watcher.stopAll()
+  })
+  it('a scrolled view no hook said waits rings nobody, and a wait said with no ask read is counted, without words', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const t = watching(NONE, { question: null, dialog: 'scrolled' })
+    await t.ticks(4)
+    expect(t.calls).toEqual([])
+    const u = watching({ question: null, dialog: null })
+    u.watcher.awaitDialog('s1')
+    await u.ticks(4)
+    expect(log.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('no ask read'))).toEqual(['[question] wait said, no ask read · claude · 1'])
+    t.watcher.stopAll(); u.watcher.stopAll()
+  })
+  it('a question told, answered at the computer after its view was scrolled up over it, is closed', async () => {
+    const asked: PaneAsk = { question: drink, dialog: null }
+    const t = watching(asked, { question: null, dialog: 'scrolled' }, asked, NONE, NONE)
+    await t.ticks(6)
+    expect(t.calls).toEqual([['question', Q], ['gone', Q]])
+    t.watcher.stopAll()
+  })
   it('a dialog of another kind in its place closes it first', async () => {
     const t = watching(DIALOG, { question: null, dialog: 'trust' })
     await t.ticks(4)
@@ -1123,6 +1223,19 @@ describe('a dialog that waits on the person (#5479)', () => {
     await t.ticks(2)
     expect(t.calls).toEqual([['dialog', D, 'account']])
     t.watcher.stopAll()
+  })
+  // Its card stays told while Claude Code's view is scrolled up over it (#6144): an answer from afar types nothing, and says
+  // why in the card's place.
+  it('an answer to a question under a scrolled view types nothing, and says to scroll down', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const sendKey = vi.fn(async () => true), sendText = vi.fn(async () => true)
+    const controller = new AskQuestionController({ getSession: () => ({ ...row(), sessionId: 's1' }) as RegisteredSession,
+      capture: async () => 'pane', readQuestion: async () => 'scrolled' as const, sendKey, sendText, wait: async () => {},
+      questionControlFor: () => undefined })
+    expect(await controller.answer({ requestId: Q, sessionId: 's1', answers: { 'Which drink?': 'Tea' } }))
+      .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'Scroll down to answer' })
+    expect(sendKey).not.toHaveBeenCalled()
+    expect(sendText).not.toHaveBeenCalled()
   })
   it('an answer to a dialog\'s id types nothing', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -1483,7 +1596,7 @@ describe('a cut Claude Code dialog and its hook question', () => {
 describe('a dialog that counts down to an automatic block (#5599)', () => {
   const read = (name: string) => parseEngineQuestionPane('claude', readFileSync(new URL(`../engines/claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')) as QuestionView
   const wide = read('autoblock-2.1.347-100x30'), ticked = read('autoblock-ticked-2.1.347-100x30'), narrow = read('autoblock-2.1.347-60x30')
-  const id = (view: QuestionView) => questionRequestId('s1', view)
+  const id = (view: QuestionView) => questionRequestId('s1', view, '1|a')
   const COMMAND = ' rm -rf "$X"/*\n'
   const edited = (view: QuestionView, from: string | RegExp, to: string): QuestionView => {
     const dialog = view.dialog!.replace(from, to)
@@ -1605,5 +1718,379 @@ describe('a permission prompt whose row wraps (#5622)', () => {
 
   it('reads no prompt where more than three lines sit under a row', () => {
     expect(labels([' ❯ 1. Yes', '   2. Yes, and allow', '      a', '      b', '      c', '      d', '   3. No', '', FOOTER])).toBeNull()
+  })
+})
+
+// #6063: a command's card says its command apart, for the dial, which shows it alone.
+describe('a command card\'s detail', () => {
+  it('carries its command and whether it is whole', async () => {
+    const pane = readFileSync(new URL('../engines/claude/__fixtures__/permission-rows-cut-2.1.357-100x12.txt', import.meta.url), 'utf8')
+    const card = screenFor('claude').inspect(pane).question as QuestionView
+    const onQuestion = vi.fn()
+    const w = new QuestionWatcher({ getSession: () => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', active: true }) as RegisteredSession,
+      capture: async () => 'pane', hasDevice: () => true, readPane: async (): Promise<PaneAsk> => ({ question: card, dialog: null }), onQuestion })
+    await (w as unknown as { tick: (id: string) => Promise<void> }).tick('s1')
+    expect(onQuestion.mock.calls[0][3]).toMatchObject({ permission: true, command: 'done\nls out', whole: false })
+    expect(onQuestion.mock.calls[0][2][0].q).toBe('Not the whole command: Approve Bash command: done\nls out')
+  })
+})
+
+// An approval's id says which asking it is (#6147): the same dialog keeps it, the same words asked again do not, and
+// where that is not known it is another, so it alerts.
+describe('an approval is one asking', () => {
+  const POLL_MS = 1_500
+  const FIRST = '1766538000000|toolu_1', SECOND = '1766538000000|toolu_2'
+  const PROMPT = readFileSync(new URL('../engines/claude/__fixtures__/permission-ordinary-2.1.357-100x30.txt', import.meta.url), 'utf8')
+  const read = (screen: string) => parseEngineQuestionPane('claude', screen) as QuestionView
+  const approval = read(PROMPT), another = read(PROMPT.replaceAll('touch ordinary.txt', 'touch another.txt'))
+  const plain: QuestionView = { kind: 'question', question: 'Drink?', multi: false, typeRow: null,
+    rows: [{ number: '1', label: 'Tea', checked: false }, { number: '2', label: 'Coffee', checked: false }] }
+  const watching = (first: string | null | undefined = FIRST) => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const state: { asking: string | null | undefined; view: PaneView; dialog: PersonDialog | null } = { asking: first, view: approval, dialog: null }
+    const onQuestion = vi.fn(), onQuestionGone = vi.fn(), onClear = vi.fn(), onDialog = vi.fn(), asking = vi.fn(() => state.asking)
+    const capture = vi.fn(async (): Promise<string | null> => 'pane')
+    const watcher = new QuestionWatcher({ getSession: row, capture, hasDevice: () => true, asking,
+      readPane: async () => ({ question: state.view, dialog: state.dialog }), onQuestion, onQuestionGone, onClear, onDialog })
+    const polls = (count = 1) => vi.advanceTimersByTimeAsync(POLL_MS * count)
+    const ids = () => onQuestion.mock.calls.map((call) => call[1] as string)
+    watcher.start('session')
+    return { watcher, state, capture, asking, onQuestionGone, onClear, onDialog, polls, ids }
+  }
+
+  describe('its id', () => {
+    const id = (sessionId: string, view: QuestionView, asking?: string | null) => questionRequestId(sessionId, view, asking)
+
+    it('is the same for one asking, and another for another asking, agent or command', () => {
+      expect(id('s1', approval, FIRST)).toBe(id('s1', approval, FIRST))
+      const others = [id('s1', approval, SECOND), id('s2', approval, FIRST), id('s1', another, FIRST), id('s1', another, SECOND)]
+      expect(new Set([id('s1', approval, FIRST), ...others]).size).toBe(5)
+    })
+
+    it('keeps its parts apart: the end of one is never the start of the next', () => {
+      expect(id('s1', approval, '7|a')).not.toBe(id('s17', approval, '|a'))
+    })
+
+    it.each([undefined, null, ''])('is new every time with no asking known (%s), and reads as any id', (asking) => {
+      const made = Array.from({ length: 4 }, () => id('s1', approval, asking))
+      expect(new Set(made).size).toBe(4)
+      for (const one of made) expect(one).toMatch(/^q_[0-9a-f]{8}$/)
+      expect(id('s1', approval, FIRST)).toMatch(/^q_[0-9a-f]{8}$/)
+    })
+
+    it('rests on the asking too for a question a row of which says yes', () => {
+      const marked: QuestionView = { ...plain, mark: '0a1b2c3d' }
+      expect(id('s1', marked, FIRST)).toBe(id('s1', marked, FIRST))
+      expect(id('s1', marked, FIRST)).not.toBe(id('s1', marked, SECOND))
+      expect(id('s1', marked)).not.toBe(id('s1', marked))
+    })
+
+    it('is a plain question\'s words alone, as before', () => {
+      expect(id('s1', plain, FIRST)).toBe(id('s1', plain))
+      expect(id('s1', plain, SECOND)).toBe(id('s1', plain, null))
+    })
+  })
+
+  it('is told once while it is drawn, though another call settles beside it and its screen is painted again', async () => {
+    const t = watching()
+    await t.polls(2)
+    t.state.asking = SECOND
+    await t.polls(2)
+    t.state.view = read(PROMPT.split('\n').map((line) => `${line}   `).join('\n'))
+    await t.polls(3)
+    expect(t.ids()).toEqual([questionRequestId('session', approval, FIRST)])
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    // Read once, as it was announced: never at a poll that finds it as it was.
+    expect(t.asking).toHaveBeenCalledOnce()
+    t.watcher.stopAll()
+  })
+
+  it('is told again under its id to a device that joins, though another call settled beside it', async () => {
+    const t = watching()
+    await t.polls()
+    t.state.asking = SECOND
+    t.watcher.reset()
+    await t.polls()
+    expect(t.ids()).toEqual(Array(2).fill(questionRequestId('session', approval, FIRST)))
+    t.watcher.stopAll()
+  })
+
+  it('gone for one read and drawn again is the same asking when nothing settled, and a new one when its call did', async () => {
+    const t = watching()
+    await t.polls()
+    t.state.view = null
+    await t.polls()
+    t.state.view = approval
+    await t.polls(2)
+    t.state.view = null
+    await t.polls()
+    Object.assign(t.state, { view: approval, asking: SECOND })
+    await t.polls(2)
+    const [first, second] = [FIRST, SECOND].map((asking) => questionRequestId('session', approval, asking))
+    expect(t.ids()).toEqual([first, first, second])
+    t.watcher.stopAll()
+  })
+
+  it('answered from here, the same words asked again before the next read are a new asking', async () => {
+    const t = watching()
+    await t.polls()
+    const [first, second] = [FIRST, SECOND].map((asking) => questionRequestId('session', approval, asking))
+    t.watcher.noteAnswered('session', first)
+    // Still drawn, its answer not settled yet: the same asking, already told.
+    await t.polls(2)
+    expect(t.ids()).toEqual([first])
+    t.state.asking = SECOND
+    await t.polls(3)
+    expect(t.ids()).toEqual([first, second])
+    t.watcher.stopAll()
+  })
+
+  it('a read begun before the answer went in says nothing once it did', async () => {
+    const t = watching(null)
+    await t.polls()
+    const late = deferred<string | null>()
+    t.capture.mockImplementationOnce(() => late.promise)
+    await t.polls()
+    t.watcher.noteAnswered('session', t.ids()[0])
+    late.resolve('pane')
+    await vi.advanceTimersByTimeAsync(0)
+    t.state.view = null
+    await t.polls(2)
+    expect(t.ids()).toHaveLength(1)
+    expect(t.onQuestionGone).toHaveBeenCalledExactlyOnceWith('session', t.ids()[0])
+    t.watcher.stopAll()
+  })
+
+  // One read can miss a dialog mid-repaint. Its row is still open on every client then, so another id rings a second time.
+  it('in doubt it is told under one id while it is drawn, through a read that misses it too', async () => {
+    const t = watching(null)
+    await t.polls(3)
+    expect(t.ids()).toHaveLength(1)
+    const [told] = t.ids()
+    for (let break_ = 0; break_ < 2; break_++) {
+      t.state.view = null
+      await t.polls()
+      t.state.view = approval
+      await t.polls(2)
+    }
+    expect(new Set(t.ids())).toEqual(new Set([told]))
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    expect(t.watcher.heldRequestId('session', approval)).toBe(told)
+    t.watcher.stopAll()
+  })
+
+  it.each<[string, (t: ReturnType<typeof watching>) => Promise<void>]>([
+    ['its close was told', async (t) => { t.state.view = null; await t.polls(2) }],
+    ['another was drawn between', async (t) => { t.state.view = another; await t.polls(); t.state.view = null; await t.polls() }],
+    ['it was answered from here', async (t) => { t.watcher.noteAnswered('session', t.ids()[0]) }],
+    ['it was answered from here and a read missed it', async (t) => {
+      t.watcher.noteAnswered('session', t.ids()[0]); t.state.view = null; await t.polls()
+    }],
+    ['a read missed it, and the records tell which asking it is', async (t) => { t.state.view = null; await t.polls(); t.state.asking = SECOND }],
+  ])('in doubt it is a new one, told once, when %s', async (_when, happens) => {
+    const t = watching(null)
+    await t.polls(2)
+    const [told] = t.ids()
+    await happens(t)
+    const before = t.ids().length
+    t.state.view = approval
+    await t.polls(3)
+    expect(t.ids()).toHaveLength(before + 1)
+    expect(t.ids().at(-1)).not.toBe(told)
+    t.watcher.stopAll()
+  })
+
+  // Its row is open on every client then, so an answer can come before the next read finds it drawn.
+  it.each<[string, string | null, string | null, boolean]>([
+    ['in doubt', null, null, true],
+    ['nothing settled', FIRST, FIRST, true],
+    ['another call settled', FIRST, SECOND, false],
+    ['in doubt, and the records tell now', null, SECOND, false],
+  ])('an answer that comes just after a read missed its dialog, %s', async (_when, told, now, goesIn) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const t = watching(told)
+    await t.polls(2)
+    t.state.view = null
+    await t.polls()
+    Object.assign(t.state, { view: approval, asking: now })
+    const apply = vi.fn(async () => true)
+    const controller = new AskQuestionController({ getSession: row, capture: async () => 'pane', acquireControl: () => () => {}, wait: async () => {},
+      readQuestion: async (): Promise<PaneView> => apply.mock.calls.length ? null : approval, sendKey: vi.fn(async () => true),
+      sendText: vi.fn(async () => true), questionControlFor: () => ({ apply }), asking: t.asking,
+      heldRequestId: (sessionId, view) => t.watcher.heldRequestId(sessionId, view) })
+    const result = await controller.answer({ sessionId: 'session', requestId: t.ids()[0], answers: { [approval.question]: approval.rows[0].label } })
+    expect(result).toMatchObject(goesIn ? { ok: true } : { ok: false, error: 'STALE_QUESTION' })
+    expect(apply).toHaveBeenCalledTimes(goesIn ? 1 : 0)
+    t.watcher.stopAll()
+  })
+
+  it('waits at most 3 reads for a transcript not attached yet, then is in doubt', async () => {
+    const t = watching(undefined)
+    t.state.asking = undefined
+    await t.polls(3)
+    expect(t.ids()).toEqual([])
+    await t.polls()
+    expect(t.ids()).toHaveLength(1)
+    expect(t.ids()[0]).not.toBe(questionRequestId('session', approval, FIRST))
+    t.state.asking = FIRST
+    await t.polls(3)
+    expect(t.ids()).toHaveLength(1)
+    t.watcher.stopAll()
+  })
+
+  it('answered in the terminal while it waited for its transcript, the wait its hook said still ends', async () => {
+    const t = watching()
+    t.state.asking = undefined
+    t.watcher.awaitDialog('session')
+    await t.polls(2)
+    t.state.view = null
+    await t.polls(3)
+    expect(t.ids()).toEqual([])
+    expect(t.onClear).toHaveBeenCalledExactlyOnceWith('session')
+    t.watcher.stopAll()
+  })
+
+  it('attached meanwhile, it is told at the next read by its asking', async () => {
+    const t = watching()
+    t.state.asking = undefined
+    await t.polls(2)
+    expect(t.ids()).toEqual([])
+    t.state.asking = FIRST
+    await t.polls(3)
+    expect(t.ids()).toEqual([questionRequestId('session', approval, FIRST)])
+    t.watcher.stopAll()
+  })
+
+  // Claude Code's view scrolled up over it (#6144): the line there is told only where a wait is known, and an approval read
+  // and not told yet is one. Else nobody is told until the view is back at the bottom.
+  it.each<[string, (t: ReturnType<typeof watching>) => Promise<void>, ((t: ReturnType<typeof watching>) => Promise<void>)?]>([
+    ['at the watch\'s first read', async () => {}],
+    ['at a later one, its hook\'s wait said', async (t) => { t.state.view = null; await t.polls(); t.watcher.awaitDialog('session'); t.state.view = approval }],
+    ['at a later one, no hook heard', async (t) => { t.state.view = null; await t.polls(); t.state.view = approval }],
+    ['at the first, then missed by one read', async () => {}, async (t) => { t.state.view = null; await t.polls() }],
+  ])('scrolled away from while it waited for its transcript just after a start, the scrolled view is told: drawn %s', async (_when, before, after) => {
+    const t = watching()
+    t.state.asking = undefined
+    await before(t)
+    await t.polls()
+    await after?.(t)
+    Object.assign(t.state, { view: null, dialog: 'scrolled' })
+    await t.polls(3)
+    expect(t.onDialog.mock.calls).toEqual([['session', dialogRequestId('session', 'scrolled'), 'scrolled']])
+    Object.assign(t.state, { asking: FIRST, view: approval, dialog: null })
+    await t.polls(2)
+    expect(t.ids()).toEqual([questionRequestId('session', approval, FIRST)])
+    t.watcher.stopAll()
+  })
+
+  it('told as the scrolled view, seen at the bottom before its transcript came and scrolled up again, it is told once so', async () => {
+    const t = watching(null)
+    Object.assign(t.state, { asking: undefined, view: null, dialog: 'scrolled' })
+    await t.polls()
+    Object.assign(t.state, { view: approval, dialog: null })
+    await t.polls()
+    Object.assign(t.state, { view: null, dialog: 'scrolled' })
+    await t.polls(2)
+    expect(t.onDialog).toHaveBeenCalledOnce()
+    // A device that joins is told what is open again, as ever.
+    t.watcher.reset()
+    await t.polls(2)
+    expect(t.onDialog).toHaveBeenCalledTimes(2)
+    t.watcher.stopAll()
+  })
+
+  it('answered before its transcript came, its wait ends as clear and is not counted as one whose ask was not read', async () => {
+    const t = watching(null)
+    t.state.asking = undefined
+    t.watcher.awaitDialog('session')
+    await t.polls()
+    t.state.view = null
+    await t.polls(2)
+    expect(t.onClear).toHaveBeenCalledOnce()
+    expect(vi.mocked(console.log).mock.calls.flat().filter((line) => String(line).includes('no ask read'))).toEqual([])
+    t.watcher.stopAll()
+  })
+
+  it.each([
+    ['another call settled beside it meanwhile', async (_polls: () => Promise<unknown>) => {}, SECOND],
+    ['after a read that missed it, in doubt', async (polls: () => Promise<unknown>) => { await polls() }, null],
+  ])('told, then scrolled up over and back, it keeps its id: %s', async (_how, missed, asking) => {
+    const t = watching()
+    await t.polls()
+    t.state.view = null
+    await missed(t.polls)
+    Object.assign(t.state, { asking, dialog: 'scrolled' })
+    await t.polls(3)
+    Object.assign(t.state, { view: approval, dialog: null })
+    await t.polls(2)
+    expect(new Set(t.ids())).toEqual(new Set([questionRequestId('session', approval, FIRST)]))
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    expect(t.onDialog).not.toHaveBeenCalled()
+    t.watcher.stopAll()
+  })
+
+  it('a plain question waits for no transcript, and is known by its words', async () => {
+    const t = watching()
+    Object.assign(t.state, { asking: undefined, view: plain })
+    await t.polls(2)
+    expect(t.ids()).toEqual([questionRequestId('session', plain)])
+    expect(t.asking).not.toHaveBeenCalled()
+    t.watcher.stopAll()
+  })
+
+  it('found by the last read of a window, it is told then, in doubt: no read follows to wait for', async () => {
+    const t = watching()
+    Object.assign(t.state, { asking: undefined, view: null })
+    t.watcher.linger('session', 'turn')
+    const reads = (t.watcher as unknown as { readsLeft: Map<string, number> }).readsLeft
+    while (reads.get('session') !== 1) await t.polls()
+    t.state.view = approval
+    await t.polls()
+    expect(t.ids()).toHaveLength(1)
+    t.watcher.stopAll()
+  })
+
+  // An answer sent before a restart can come before the transcript is attached, which says which asking is on the screen.
+  it('an answer that comes before the transcript is attached looks again for a while, then types nothing', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const answering = async (attachedAfter: number, view: QuestionView = approval) => {
+      let waits = 0
+      const apply = vi.fn(async () => true), release = vi.fn()
+      const controller = new AskQuestionController({ getSession: row, capture: async () => 'pane', acquireControl: () => release,
+        wait: async () => { waits++ }, readQuestion: async (): Promise<PaneView> => apply.mock.calls.length ? null : view,
+        sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true), questionControlFor: () => ({ apply }),
+        asking: () => waits >= attachedAfter ? FIRST : undefined })
+      const result = await controller.answer({ sessionId: 'session', requestId: questionRequestId('session', view, FIRST),
+        answers: { [view.question]: view.rows[0].label } })
+      expect(release).toHaveBeenCalledOnce()
+      return { result, typed: apply.mock.calls.length, waits: apply.mock.calls.length ? 'some' : waits }
+    }
+    expect(await answering(3)).toMatchObject({ result: { ok: true }, typed: 1 })
+    const never = await answering(Infinity)
+    expect(never).toMatchObject({ result: { ok: false, error: 'STALE_QUESTION' }, typed: 0 })
+    expect(never.waits).toBeLessThanOrEqual(6)
+    // A plain question is known by its words: its answer waits for nothing.
+    expect(await answering(Infinity, plain)).toMatchObject({ result: { ok: true }, typed: 1 })
+  })
+
+  // The words are the same, so only the id tells the two apart.
+  it('an answer goes into its own asking alone', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const answering = async (told: string | null, now: string | null, held?: string) => {
+      const apply = vi.fn(async () => true)
+      const controller = new AskQuestionController({ getSession: row, capture: async () => 'pane', acquireControl: () => () => {}, wait: async () => {},
+        readQuestion: vi.fn(async (): Promise<PaneView> => null).mockResolvedValueOnce(approval), sendKey: vi.fn(async () => true),
+        sendText: vi.fn(async () => true), questionControlFor: () => ({ apply }), asking: () => now, heldRequestId: () => held })
+      const requestId = questionRequestId('session', approval, told)
+      const result = await controller.answer({ sessionId: 'session', requestId, answers: { [approval.question]: approval.rows[0].label } })
+      return { result, typed: apply.mock.calls.length }
+    }
+    expect(await answering(FIRST, FIRST)).toEqual({ result: { ok: true }, typed: 1 })
+    expect(await answering(FIRST, SECOND)).toMatchObject({ result: { ok: false, error: 'STALE_QUESTION' }, typed: 0 })
+    expect(await answering(FIRST, null)).toMatchObject({ result: { ok: false, error: 'STALE_QUESTION' }, typed: 0 })
+    expect(await answering(null, null)).toMatchObject({ result: { ok: false, error: 'STALE_QUESTION' }, typed: 0 })
+    // Another call settled beside the dialog it was told for, still drawn: the watcher holds its id.
+    expect(await answering(FIRST, SECOND, questionRequestId('session', approval, FIRST))).toEqual({ result: { ok: true }, typed: 1 })
   })
 })

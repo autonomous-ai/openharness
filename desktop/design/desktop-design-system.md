@@ -650,6 +650,73 @@ adding it again.` (or `The file …`). The terminal view has no composer: the li
 after the voice's own line and before a question's. While text is back there,
 the mic has its retry face; a tap sends it again, a swipe down deletes it.
 
+**Phone chat's place** (`mobile/lib/chat/chat_place.dart`, #6101): at the end,
+within 16 points of it, the chat follows what arrives. Anywhere else the lines
+being read stand still on the glass, whatever is added, grows, is let go of or
+is read again, and when the question card, a line or a taller message box takes
+room under them. Only the keyboard moves them: the last line over the message
+box stays the last one. A round ↓ (`Jump to latest` to a screen reader), 44
+points, stands at the bottom right over the conversation while the reader is
+not at the end; a tap goes to the end and follows again, as does a send that
+went.
+
+**Phone chat's tools** (`mobile/lib/chat/chat_view.dart`, #6101): a tool's line
+starts with a 14-point mark: a spinner while it runs or waits for permission, a
+check mark once it went well, an x in red once it failed, and a small dot where
+the conversation went on and the phone was not told how it went.
+
+**Phone chat's work** (`mobile/lib/chat/chat_view.dart`, #6134): `Working…`,
+the typing dots and Stop show from the start of a turn the phone heard to its
+end, through a long quiet tool or a question. The computer's word that the agent
+is idle ends it too, as after a cancel from another app. Of any other, as in a
+chat opened in the middle of a turn or once the computer was out of reach, they
+show while the lists say the agent works. `Working… 12s` counts, and `Worked for
+12s` follows, only for a turn the phone heard begin, with the computer in reach
+since. Stop, or Interrupt in the agent's menu, pressed again within a second does
+nothing: two Escs that close open Claude Code's Rewind.
+
+**Phone chat's question** (`mobile/lib/chat/chat_view.dart`, #6101): the
+agent's question is no row of the conversation. Its card stands under it, right
+over the message box and its lines, at the card radius (12), and takes at most
+half the room between the title and the message box. Its answers come after its
+text in the same scroll, so a command is passed whole before its Yes, its rows
+one under the other as the agent draws them. Text and answers that fit show
+whole. While something is below, the edge the card is cut at fades out under a
+small chevron and its scrollbar shows, without a touch. An answer is pressed
+only where its whole button stands above the fade: any other tap there scrolls
+the card on, and a screen reader, which says each answer whole, presses it
+anywhere. Each question opens at its top; one answered elsewhere leaves.
+A card the phone can't be sure is whole says so first, `Not the whole command`
+(`Not the whole question` for a plain one), and has no answers, only `Answer in
+terminal`; a spoken answer presses nothing there. An MCP server's words stand
+over its `Accept`. An answer is pressed only while the terminal still asks what
+the card says, and once: for 2 seconds a second tap does nothing. One spoken is
+for the question that stood as the mic was let go of. Where the agent asks and
+the phone can't read what, the card says `Needs you`, with the same button: a
+second after the computer says so, or 10 while the terminal has no screen yet or
+after a card of the same question went. A screen reader hears each of these as
+it comes, `Not the whole command` first.
+
+**Phone chat's keyboard** (`mobile/lib/phone/terminal_page.dart`, #6101): opens
+only at a tap on the message box, never for a question, a first task, words that
+came back, a sheet that closes or the return from another app. It closes at a
+drag or a tap on the conversation and after a send that went; after one that
+didn't, it stays with the words. That first tap still does its own work: a link
+opens, an answer is given, ↓ goes to the end. A send answered late closes
+nothing and moves nothing once the person has gone on in the chat. In the first
+session the chat's mic records, and what is said or typed replaces the task that
+stands ready in the agent's prompt; only the terminal's mic sends that task.
+
+**Phone chat's look** (`mobile/lib/terminal/terminal_look.dart`, #6151): while
+an agent shows as chat its whole page has the app's look, light or dark: the
+conversation, the message box and its keyboard, the header with the shared bar,
+the lines and cards over the message box, and the phone's status bar. Showing
+its terminal, the page is the terminal's: dark whenever Settings ▸ Appearance ▸
+Theme is chosen, in a light app too. With App colors, or Theme on Dark, both
+are the one palette; the header, the shared bar and the account's card then
+have the terminal's ground over a chat too, and with it the colors chosen in
+Settings ▸ Terminal.
+
 **Phone agent's account** (`mobile/lib/phone/terminal_page.dart`,
 `mobile/lib/accounts/agent_account_line.dart`, #5852): the phone has no
 footer, so the agent page's menu has an `Account` row in its first card, its
@@ -933,7 +1000,9 @@ own pane frame: `AppPalette.windowBg`, the pane radius and rim.
   activity; a time this window never saw leaves the state alone
   (`Working · Studio`); a pane with no agent activity has no state
   (`3d · Studio`); a viewer of its own (a Finder whose owner is in another tab,
-  Companion, Devices) has its name only. Name and line are one line each, cut
+  Companion, Devices) has its name only. `Background` (the turn is over, commands
+  the agent started still run) takes Idle's colour and counts from the last
+  activity, as Idle does. Name and line are one line each, cut
   with `…`. An agent that needs the person adds the alert at the row's end
   (`AppIcons.circleAlert`, 16 points, in the needs-input colour); the list
   never reorders itself.
@@ -1145,10 +1214,10 @@ tabs and panes. Search receives initial focus. Tab reaches Close, and Enter on
 Close dismisses the dialog without accepting a result. Results scroll and
 reveal the active row without moving the search field. History keeps its
 existing controller and does not add a preview. A Claude Code or Codex
-harness row ends with its account as the accounts list names it, where its
-computer has 2 or more accounts of that engine: `System default` once its own
-is gone, never an email, none on a grid model. A Recently closed harness row
-names it before `Recently closed` while its computer still lists the agent.
+harness row ends with its account as the accounts list names it, never an
+email, only when it isn't System default: none for one whose account was
+removed, none on a grid model. A Recently closed harness row names it before
+`Recently closed` while its computer still lists the agent.
 
 **Cmd-P** — a prominent search field, separate compact scope pills, recognizable
 agent marks and clean results. Harnesses is the default scope; a harness row
@@ -1166,6 +1235,13 @@ never a full result-row height. Loading, failed refresh and settled emptiness
 are different states; keep existing results visible while refreshing.
 In a full tab the footer says `This tab is full. Open a new tab to add more.`
 once, and the empty list says nothing.
+
+**Background in a row** (Cmd-P, New Tab's recent harnesses, the start page;
+`SessionActivityLabel`) — an agent in Background says `Background · 4m` where
+its age stands, in the age's ink, with no mark. The word shows whole where it
+and the widest age (`59m`) take at most half of the row, so it never goes as the
+age grows; else the age stands alone. The tooltip and the screen reader say
+Background either way, with no age too.
 
 **Cmd-N / New Tab** — one shared form and controller. Agent and project above
 the “Harness anything” prompt; model, approvals and account below; Worktree and
@@ -1392,7 +1468,9 @@ sent. Check the agent first.` where Harness gave no words. One left in the
 agent's own prompt says how to send or clear it there, and the box stays as it is.
 An error outranks a wait, and the newest error shows. While the text that came
 back stands in the box its line stays, and goes as that text is sent or the box
-is emptied; where nothing came back, or the person changed it, at the next send
+is emptied; one that asks for an answer goes also once that question is closed,
+wherever it was answered, or another takes its place, or at the turn's end, and
+the text stays; where nothing came back, or the person changed it, at the next send
 or the agent's next turn. One left in the agent's prompt goes too at the
 person's Enter in that terminal, unless it answers an open question, and at a
 turn's end that finds the message in the conversation. A send that fails brings the text back with its line.

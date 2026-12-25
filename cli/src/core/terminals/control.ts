@@ -146,7 +146,7 @@ export function createTerminalControl({ resolve, terminals, refused }: TerminalC
     if (typeof lease === 'string') return lease
     return (text, options) => terminals.submitTextLease(lease, text, { ...options, allowed: () => {
       const now = shell()
-      return now !== undefined && terminals.leaseIsCurrent(lease, now)
+      return now !== undefined && terminals.leaseIsCurrent(lease, now) && options?.allowed?.() !== false
     } })
   }
   const validateTerminal = async (session: RegisteredSession): Promise<boolean> =>

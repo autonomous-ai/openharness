@@ -87,6 +87,15 @@ class TerminalTitle extends StatelessWidget {
   /// Four terminal rows: three lines of text and half a row of air above and below.
   static double heightOf(Tty tty) => 4 * tty.row;
 
+  /// The ground of the title, of what is [below] it and of the account's card: the terminal's. Over
+  /// a chat whose palette is not the terminal's it is the chat's own: a scheme chosen for the
+  /// terminal has another.
+  static Color groundOf(BuildContext context, Tty tty) =>
+      !TerminalLook.on(context) &&
+          AppTheme.palette.value != AppTheme.terminalPalette
+      ? AppPalette.windowBg
+      : tty.ground;
+
   /// A long branch shortened in the middle — `fix/login-refresh-token` → `fix/logi…sh-token` — where
   /// both ends say which one it is.
   ///
@@ -172,6 +181,7 @@ class TerminalTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     final tty = Tty.of(context);
     final height = heightOf(tty);
+    final ground = groundOf(context, tty);
     final meta = tty.style(color: tty.faint, size: TtySize.meta);
     final title = Semantics(
       button: true,
@@ -191,7 +201,7 @@ class TerminalTitle extends StatelessWidget {
               },
         child: DecoratedBox(
           // No rule under it: the output fades out beneath instead — see the gradient below.
-          decoration: BoxDecoration(color: tty.ground),
+          decoration: BoxDecoration(color: ground),
           // ⚠️ **At least four rows, not exactly four.** The rows are the terminal's, which the
           // text scale does not touch, and the three lines are the app's type, which it does: at
           // Settings ▸ Text size's largest the lines outgrew a fixed box and overflowed it.
@@ -280,7 +290,7 @@ class TerminalTitle extends StatelessWidget {
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [tty.ground, tty.ground.withValues(alpha: 0)],
+                colors: [ground, ground.withValues(alpha: 0)],
               ),
             ),
           ),

@@ -643,7 +643,8 @@ it('leaves no engine\'s real idle screen unknown: a screen with no hold shows it
 })
 
 // The other `idle-*` screens show no idle hint Harness can read (a status line of the person's in its place), or a
-// background task.
+// background task. A sub-agent's permission answered, denied or its agent killed leaves agy at its idle prompt, as does
+// an answer quoting such a card (#6060).
 it('reads agy\'s own screens as idle where its idle prompt can be read, and no other', () => {
   const folder = join(import.meta.dirname, '..', 'engines', 'agy', '__fixtures__')
   const idle = readdirSync(folder).sort().filter(name => name.endsWith('.txt')
@@ -651,7 +652,8 @@ it('reads agy\'s own screens as idle where its idle prompt can be read, and no o
   expect(idle).toEqual(['after-cancel-1.6.3-110x32', 'after-quote-1.6.3-110x46', 'after-skip-1.6.3-110x52',
     'after-turn-1.6.3-110x32', 'error-card-1.6.3-110x36', 'esc-hint-1.6.3-110x40', 'first-1.6.3-110x32', 'first-1.6.3-30x24',
     'first-1.6.3-42x18', 'gauge-1.6.3-110x30', 'plan-1.6.3-110x32', 'short-1.6.3-80x9', 'side-card-1.6.3-110x40',
-    'stacked-statusline-1.6.3-110x30', 'vim-normal-1.6.3-110x30'].map(name => `idle-${name}.txt`))
+    'stacked-statusline-1.6.3-110x30', 'vim-normal-1.6.3-110x30'].map(name => `idle-${name}.txt`).concat(
+    ['approved-1.6.3-110x32', 'denied-1.6.3-110x32', 'killed-1.6.3-110x32', 'quoted-1.6.3-110x40'].map(name => `subagent-${name}.txt`)))
 })
 
 it.each(['working', 'draft', 'unknown'] as const)('retains an unused chat that becomes %s while saving', async activity => {
@@ -1164,6 +1166,21 @@ describe('background commands', () => {
     const { svc } = withCount(async () => { row.sessionId = 'another'; return 0 })
     expect(await svc.request({ ...request('idle'), background: 'refuse' })).toEqual({ error: 'AGENT_CHANGED' })
     expect(deps.stop).not.toHaveBeenCalled()
+  })
+
+  it('only an inspect asks what runs once the turn is over, and no close answers it', async () => {
+    const { svc } = withCount(async () => 1)
+    vi.mocked(deps.activity).mockResolvedValue({ ...seen('idle'), over: { screen: { busy: false, background: 1 } } })
+    vi.mocked(deps.stop).mockImplementation(async (_id, options) => { await options.beforeStop?.(row) })
+    expect(await svc.request({ ...request('idle'), background: 'refuse' })).toEqual({ error: 'SESSION_NOT_IDLE', activity: 'idle', backgroundCommands: 1 })
+    expect(await svc.request(request('idle'))).toEqual({ closed: true })
+    expect(await svc.request(request('now'))).toEqual({ closed: true })
+    expect(await svc.request(request('after_task'))).toEqual({ deferred: true })
+    await svc.tick()
+    for (const asked of vi.mocked(deps.activity).mock.calls) expect(asked).toEqual([row])
+    expect(await svc.request(request('inspect'))).toEqual({ activity: 'idle', backgroundCommands: 1, background: { count: 1 } })
+    expect(deps.activity).toHaveBeenLastCalledWith(row, true)
+    svc.dispose()
   })
 
   // The cleanup preview leaves a changing harness out of the batch it reviews by this answer (core/agents/close.ts).

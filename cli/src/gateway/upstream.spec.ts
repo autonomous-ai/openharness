@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { backendName, env } from '../config/env.js'
 import { AuthSessionError } from '../lib/authSession.js'
-import { UpstreamLink } from './upstream.js'
+import { DRAIN_WITHIN_MS, UpstreamLink } from './upstream.js'
 
 // A computer's name that is not its hostname, so the adapter-ws label below shows which one it sends.
 vi.mock('../lib/computerName.js', () => ({ computerName: async () => 'Test Lab Mac' }))
@@ -294,5 +294,156 @@ describe('UpstreamLink socket errors', () => {
       await new Promise((resolve) => server.wss.close(resolve))
       vi.restoreAllMocks()
     }
+  })
+})
+
+describe('UpstreamLink stop', () => {
+  const originalUrl = env.BACKEND_WS_URL
+  let server: Awaited<ReturnType<typeof backend>>
+  let link: UpstreamLink
+  let signals: EventEmitter
+  let got: string[]
+  let closed: EventEmitter
+  let warned: string[]
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    got = []
+    warned = []
+    vi.spyOn(console, 'warn').mockImplementation((...line) => { warned.push(line.map(String).join(' ')) })
+    closed = new EventEmitter()
+    server = await backend({
+      onConnection: (ws) => {
+        ws.on('message', (raw) => { got.push(raw.toString()) })
+        ws.on('close', () => { got.push('close'); closed.emit('close') })
+      },
+    })
+    env.BACKEND_WS_URL = server.url
+    ;({ link, signals } = upstream(token))
+    const up = once(signals, 'up')
+    link.connect()
+    await up
+  })
+
+  afterEach(async () => {
+    vi.useRealTimers()
+    void link.stop()
+    env.BACKEND_WS_URL = originalUrl
+    for (const client of server.wss.clients) client.terminate()
+    await new Promise((resolve) => server.wss.close(resolve))
+    vi.restoreAllMocks()
+  })
+
+  const socket = (): WebSocket => (link as unknown as { ws: WebSocket }).ws
+  const frames = (count: number) => Array.from({ length: count }, (_, n) => ({ n }))
+  const drainTimers = (set: { mock: { calls: unknown[][] } }) => set.mock.calls.filter(([, ms]) => ms === DRAIN_WITHIN_MS)
+
+  /** The open socket takes nothing: each send is held, and the test answers it. */
+  function stall(): { ws: WebSocket; answer: (err?: Error) => void } {
+    const ws = socket()
+    const held: Array<(err?: Error) => void> = []
+    vi.spyOn(ws, 'send').mockImplementation(((_data: unknown, sent: (err?: Error) => void) => { held.push(sent) }) as never)
+    return { ws, answer: (err) => held.shift()!(err) }
+  }
+
+  /** Whether `stopping` has settled, once everything already due has run. */
+  async function settled(stopping: Promise<void>): Promise<boolean> {
+    let done = false
+    void stopping.then(() => { done = true })
+    await new Promise((resolve) => setImmediate(resolve))
+    return done
+  }
+
+  it('sends what is queued, in order, then closes', async () => {
+    for (const frame of frames(20)) link.enqueue(frame)
+    const gone = once(closed, 'close')
+    await link.stop()
+    await gone
+
+    expect(got).toEqual([...frames(20).map((frame) => JSON.stringify(frame)), 'close'])
+    expect(warned).toEqual([])
+  })
+
+  it('gives up after DRAIN_WITHIN_MS on a socket that takes nothing', async () => {
+    const { ws } = stall()
+    for (const frame of frames(2)) link.enqueue(frame)
+    const stopping = link.stop()
+
+    vi.advanceTimersByTime(DRAIN_WITHIN_MS - 1)
+    expect(await settled(stopping)).toBe(false)
+    expect(ws.readyState).toBe(ws.OPEN)
+    vi.advanceTimersByTime(1)
+    expect(await settled(stopping)).toBe(true)
+    expect(ws.readyState).not.toBe(ws.OPEN)
+    expect(warned).toEqual(['[backend] link stopped; dropped 2 queued frame(s)'])
+  })
+
+  it('closes at once with nothing queued, and sets no timer to wait by', async () => {
+    const ws = socket()
+    const set = vi.spyOn(globalThis, 'setTimeout')
+    const stopping = link.stop()
+
+    expect(ws.readyState).toBe(ws.CLOSING)
+    expect(await settled(stopping)).toBe(true)
+    expect(drainTimers(set)).toEqual([])
+  })
+
+  it('closes at once while the link is down, whatever is queued', async () => {
+    const dropped = once(signals, 'down')
+    server.links[0]!.terminate()
+    await dropped
+    for (const frame of frames(3)) link.enqueue(frame)
+    const set = vi.spyOn(globalThis, 'setTimeout')
+
+    expect(await settled(link.stop())).toBe(true)
+    expect(drainTimers(set)).toEqual([])
+    expect(warned).toEqual(['[backend] link stopped; dropped 3 queued frame(s)'])
+  })
+
+  it('a send that fails while stopping ends the wait', async () => {
+    const { ws, answer } = stall()
+    for (const frame of frames(2)) link.enqueue(frame)
+    const stopping = link.stop()
+    expect(await settled(stopping)).toBe(false)
+
+    answer(new Error('write failed'))
+
+    expect(await settled(stopping)).toBe(true)
+    expect(ws.readyState).not.toBe(ws.OPEN)
+  })
+
+  // The backend closes a machine's old link when its next one connects: a stopped link must not then say this machine is
+  // disconnected, over the new link's word.
+  it('nothing is redialed once stopping, and a socket lost then ends the wait and is not reported', async () => {
+    const { ws } = stall()
+    const down = vi.fn()
+    signals.on('down', down)
+    link.enqueue({ n: 0 })
+    const stopping = link.stop()
+    expect(await settled(stopping)).toBe(false)
+
+    const lost = once(ws, 'close')
+    server.links[0]!.close(4000, 'superseded')
+    await lost
+
+    expect(await settled(stopping)).toBe(true)
+    expect(down).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(60_000)
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(server.links).toHaveLength(1)
+  })
+
+  it('a second stop while the first still sends waits for the same end', async () => {
+    const { answer } = stall()
+    link.enqueue({ n: 0 })
+    const both = [link.stop(), link.stop()]
+    expect(await settled(both[1]!)).toBe(false)
+
+    answer()
+
+    expect(await settled(both[0]!)).toBe(true)
+    expect(await settled(both[1]!)).toBe(true)
   })
 })

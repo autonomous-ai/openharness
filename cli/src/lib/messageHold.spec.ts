@@ -349,7 +349,7 @@ describe('what the person is told', () => {
     expect(messageHoldText('codex', 'transcript_open')).toBe('Codex is showing its transcript (ctrl+t), where a message is not typed. Close it with q in its terminal, then send the message again.')
     expect(messageHoldText('codex', 'search_open')).toBe('Codex has a search open, where a message would become what it searches for. Close it with Esc in its terminal, then send the message again.')
     expect(messageHoldText('codex', 'update_prompt_open')).toBe('Codex is asking whether to update. Answer it in its terminal, then send the message again.')
-    expect(messageHoldText('codex', 'permission_open')).toBe('Codex is asking for approval. Answer it first, in the app or in its terminal, then send the message again.')
+    expect(messageHoldText('codex', 'permission_open')).toBe('Codex is asking for permission. Answer it first, in the app or in its terminal, then send the message again.')
     expect(messageHoldText('codex', 'rewind_picker_open')).toBe('Codex is browsing its transcript, where Enter would rewind the conversation. Close it with Esc in its terminal, then send the message again.')
     expect(messageHoldText('commandcode', 'permission_open')).toBe('Command Code is asking for permission. Answer it first, in the app or in its terminal, then send the message again.')
   })
@@ -370,6 +370,8 @@ describe('what the person is told', () => {
       ['credits_open', 'Claude Code is asking whether to use usage credits. Answer it in its terminal, then send the message again.'],
       ['auto_mode_open', 'Claude Code is asking whether to stay in auto mode. Answer it in its terminal, then send the message again.'],
       ['renderer_open', 'Claude Code is asking whether to try its fullscreen renderer. Answer it in its terminal, then send the message again.'],
+      // Its view scrolled up over its permission or question (#6144).
+      ['scrolled_open', 'Claude Code is waiting for your answer below its scrolled view. Scroll down in its terminal and answer it, then send the message again.'],
     ]
     for (const [hold, text] of texts) {
       expect(isMessageHold(hold), hold).toBe(true)

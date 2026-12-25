@@ -92,7 +92,7 @@ export const NEW_USAGE = [
   '  --task <t>     the first message, sent as the harness starts (--prompt is the same)',
   '  -- <words…>    everything after -- is the first message, unquoted:',
   '                   harness new codex -- fix the flaky login test',
-  '  --name <n>     the harness\'s name until the agent titles its session',
+  '  --name <n>     what it is called; left out, Harness names it by the agent and the time until it has a title',
   '  --model <m>    the model it launches with, as the agent names it: haiku, opus, gpt-5.4-mini',
   '  --account <a>  the account it starts on, by its label (harness accounts); the one in use when left out',
   '  --tab <name>   open it in that tab of yours, by its name or the start of its id',

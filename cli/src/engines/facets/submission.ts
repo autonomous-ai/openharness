@@ -31,6 +31,10 @@ export interface SubmissionPolicy {
   readonly opensList?: RegExp
   /** How the app's Stop ends a turn, where Ctrl-C does not; absent, Ctrl-C, whatever the screen shows. */
   readonly stop?: StopPolicy
+  /** Without [stop], the key that ends a turn whose permission or question is open, its view scrolled over it or not
+   *  (#6144), where Ctrl-C leaves it asking: the screen is read once for it first. Only an engine measured so declares
+   *  it; absent, Ctrl-C there too. */
+  readonly askedKey?: 'Escape'
 }
 
 /**
@@ -59,8 +63,8 @@ export interface StopPolicy {
 
 /** What a pane shows of a prompt core typed. Facts only: core decides whether Enter is pressed again. */
 export interface SubmissionReading {
-  /** The prompt's text is still in the composer: the rows from the last prompt marker down (the whole
-   *  pane when none is drawn) hold it, unsent. */
+  /** The prompt's text is still in the composer: the box's rows hold it, unsent, where the engine's reader finds
+   *  them; else the rows from the last prompt marker down (the whole pane when none is drawn). */
   draft: boolean
   /** A row starts with a prompt marker: a composer is on screen. */
   composer: boolean

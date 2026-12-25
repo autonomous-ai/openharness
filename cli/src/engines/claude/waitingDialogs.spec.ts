@@ -51,6 +51,84 @@ const expectWaiting = (capture: string, dialog: PersonDialog, hold: MessageHold)
   })
 }
 
+// Claude Code's own view scrolled up over its permission or question (2.1.358, #6144): the dialog is below the edge, and its
+// last row says it waits, in Claude Code's own colours over that row's middle. A wheel in the pane, the dial's stroke, the
+// phone's or the Desktop's scroll do it. Read as a dialog of its own, it rings Needs you and holds every message; back at the
+// bottom, the permission or question is read again as itself.
+describe('Claude Code\'s view scrolled up over its dialog', () => {
+  const SCROLLED = ['permission-up-2.1.358-80x24', 'permission-up-2.1.358-100x30', 'permission-up-2.1.358-43x40',
+    'permission-pageup-2.1.358-100x30', 'permission-pageup-2.1.358-43x40', 'permission-pageup-first-2.1.358-80x24',
+    'question-up-2.1.358-80x24', 'question-up-2.1.358-100x30', 'question-pageup-2.1.358-80x24',
+    'permission-up-light-2.1.358-80x24', 'permission-up-truecolor-2.1.358-80x24', 'permission-up-light-truecolor-2.1.358-80x24',
+    // Drawn over one of the person's own message rows, on that row's background, with no escape of its own (Builder04).
+    'permission-up-own-message-2.1.358-80x24']
+  const scrolled = (name: string) => own(`scrolled-${name}.txt`)
+
+  it.each(SCROLLED)('reads scrolled-%s as the scrolled dialog, held, and no question', (name) => {
+    expectWaiting(scrolled(name), 'scrolled', 'scrolled_open')
+  })
+
+  // Another theme or terminal draws other colours (Builder07): a light one's 256, Windows's true colour, in one code or two.
+  it.each([
+    ['a light theme\'s', '\u001b[38;5;16m\u001b[48;5;254m'],
+    ['true colour', '\u001b[38;2;255;255;255m\u001b[48;2;55;55;55m'],
+    ['true colour in one code', '\u001b[38;2;255;255;255;48;2;55;55;55m'],
+    ['a background alone', '\u001b[48;2;55;55;55m'],
+    // A black foreground after the background is no reset (Builder07): a light true-colour theme over an own message row.
+    ['a light true colour theme\'s black', '\u001b[48;2;240;240;240m\u001b[38;2;0;0;0m'],
+    ['a light theme\'s 256 black', '\u001b[48;5;255m\u001b[38;5;0m'],
+    ['one code\'s reset, then its', '\u001b[0;48;5;236;38;5;231m'],
+  ])('reads the line in %s colours as the scrolled dialog', (_how, colours) => {
+    const capture = scrolled('permission-up-2.1.358-80x24').replaceAll('\u001b[38;5;231m\u001b[48;5;236m', colours)
+    expect(capture).not.toBe(scrolled('permission-up-2.1.358-80x24'))
+    expectWaiting(capture, 'scrolled', 'scrolled_open')
+  })
+
+  // The same permission redrawn after a scroll, its rows padded with spaces to the pane's width: the same mark, so one id.
+  it('marks a permission redrawn with its rows padded as the one first drawn', () => {
+    const first = screen.inspect(own('permission-first-drawn-2.1.358-80x24.txt')).question
+    const redrawn = screen.inspect(own('permission-redrawn-2.1.358-80x24.txt')).question
+    expect(first?.kind === 'question' && first.mark).toBeTruthy()
+    expect(redrawn).toEqual(first)
+  })
+
+  // A teammate's message waits there as at any dialog, and says so: no one types in that pane (Builder04's tries).
+  it.each(SCROLLED)('holds a teammate\'s message at scrolled-%s as at a dialog', (name) => {
+    expect(screen.inspect(scrolled(name)).teamHold).toBe('team_waiting_user')
+  })
+
+  it.each([
+    ['permission-bottom-2.1.358-80x24', 'permission_open'], ['permission-bottom-2.1.358-100x30', 'permission_open'],
+    ['question-bottom-2.1.358-80x24', 'question_open'], ['question-bottom-2.1.358-100x30', 'question_open'],
+  ] as const)('reads scrolled-%s, back at the bottom, as its own %s', (name, hold) => {
+    expect(screen.inspect(scrolled(name))).toMatchObject({ dialog: null, messageHold: hold })
+  })
+
+  // Only Claude Code's own row says it: the same words the agent wrote, without its colours or not on the last row, are
+  // the conversation's.
+  it.each([
+    ['without its colours', (rows: string[]) => rows.map(plain)],
+    ['above the last row', (rows: string[]) => [...rows.filter(Boolean), '  and a row of the conversation under them']],
+    // The model's words with the colour codes in them: Claude Code drops the escape and draws the rest as letters (Builder09).
+    ['with its colour codes drawn as letters', (rows: string[]) => {
+      const kept = rows.filter(Boolean)
+      return [...kept.slice(0, -1), '  [38;5;231m[48;5;236m Waiting for your answer (click) ↓ ']
+    }],
+    // A background set earlier on the row, then reset: the words draw on none.
+    ['after a reset with more after it', (rows: string[]) => {
+      const kept = rows.filter(Boolean)
+      return [...kept.slice(0, -1), '\u001b[48;5;236m a row \u001b[0;1m Waiting for your answer (click) ↓ ']
+    }],
+    ['after a background is reset', (rows: string[]) => {
+      const kept = rows.filter(Boolean)
+      return [...kept.slice(0, -1), '\u001b[48;5;236m a row \u001b[49m Waiting for your answer (click) ↓ ']
+    }],
+  ])('reads the words %s as no dialog', (_how, change) => {
+    const rows = change(scrolled('permission-up-2.1.358-80x24').split('\n'))
+    expect(screen.inspect(rows.join('\n'))).toMatchObject({ dialog: null, messageHold: 'prompt_hidden' })
+  })
+})
+
 describe('the screens Claude Code waits on the person at', () => {
   it('reads every capture of these screens here', () => {
     expect(SCREENS.map(([file]) => file).sort())

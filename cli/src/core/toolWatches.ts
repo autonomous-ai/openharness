@@ -37,7 +37,7 @@ export interface ToolWatchesDeps {
 }
 
 export function createToolWatches(deps: ToolWatchesDeps) {
-  const watches = new Map<string, Map<string, Told>>()
+  const watches = new Map<string, { named: Map<string, Told>; turnsOnly: boolean }>()
 
   /** The frame [watch] is told of [frame] about [agentId], or null when it is nothing new. */
   const toldOf = (type: string, agentId: string, payload: Record<string, unknown>, told: Told): Record<string, unknown> | null => {
@@ -72,8 +72,9 @@ export function createToolWatches(deps: ToolWatchesDeps) {
   }
 
   return {
-    /** [connId] watches [agentIds] from now on, in place of what it watched; none ends its watch. */
-    watch(connId: string, tool: boolean, agentIds: unknown): Record<string, unknown> {
+    /** [connId] watches [agentIds] from now on, in place of what it watched; none ends its watch. [turnsOnly] true: it wants
+     *  their turns, and no question is looked for on its account; it is still told one that is found for another. */
+    watch(connId: string, tool: boolean, agentIds: unknown, turnsOnly?: unknown): Record<string, unknown> {
       if (!tool) return { error: 'UNSUPPORTED', message: 'A window is sent every event already.' }
       if (!Array.isArray(agentIds) || agentIds.some((id) => typeof id !== 'string' || !id || id.length > AGENT_ID_MAX)) {
         return { error: 'BAD_REQUEST', message: 'agentIds is a list of harness ids.' }
@@ -82,12 +83,13 @@ export function createToolWatches(deps: ToolWatchesDeps) {
       if (named.size > TOOL_WATCH_MAX_AGENTS) return { error: 'TOO_MANY', message: `A watch names at most ${TOOL_WATCH_MAX_AGENTS} harnesses.` }
       if (!named.size) { watches.delete(connId); return { ok: true } }
       if (!watches.has(connId) && watches.size >= TOOL_WATCHES_MAX) return { error: 'TOO_MANY', message: `At most ${TOOL_WATCHES_MAX} watches at once.` }
-      watches.set(connId, new Map([...named].map((id) => [id, {}])))
+      watches.set(connId, { named: new Map([...named].map((id) => [id, {}])), turnsOnly: turnsOnly === true })
       return { ok: true }
     },
-    /** Whether a tool follows [agentId]: the daemon then looks for its question as for a window's (core/questions.ts). */
+    /** Whether a tool follows [agentId] for more than its turns: the daemon then looks for its question as for a window's
+     *  (core/questions.ts). */
     follows(agentId: string): boolean {
-      for (const named of watches.values()) if (named.has(agentId)) return true
+      for (const { named, turnsOnly } of watches.values()) if (!turnsOnly && named.has(agentId)) return true
       return false
     },
     /** The connection went: its watch with it. */
@@ -100,7 +102,7 @@ export function createToolWatches(deps: ToolWatchesDeps) {
       const id = frame.type === 'agent_synced' ? (payload.agent as Synced | undefined)?.id : typeof frame.agentId === 'string' ? frame.agentId : payload.agentId
       const agentId = typeof id === 'string' ? id : ''
       if (!agentId) return
-      for (const [connId, named] of watches) {
+      for (const [connId, { named }] of watches) {
         const told = named.get(agentId)
         const sent = told && toldOf(frame.type, agentId, payload, told)
         if (sent && !deps.sendTo(connId, sent)) watches.delete(connId)

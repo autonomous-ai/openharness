@@ -2035,110 +2035,115 @@ class _SearchRowContentState extends State<_SearchRowContent> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                if (underApi) const SizedBox(width: 32),
-                if (account != null)
-                  SizedBox(
-                    width: _apiMarkerSize + _apiMarkerGap,
-                    child: inUse
-                        ? Text(
-                            '●',
-                            maxLines: 1,
-                            style: DesktopChrome.text(
-                              color: widget.highlighted
-                                  ? ink
-                                  : grid.AppPalette.accent,
-                            ),
-                          )
-                        : null,
-                  ),
-                if (api != null) ...[
-                  Icon(
-                    key: ValueKey('api-row-marker:${row.id}'),
-                    api.open ? AppIcons.chevronDown : AppIcons.chevronRight,
-                    size: _apiMarkerSize,
-                    color: muted,
-                  ),
-                  const SizedBox(width: _apiMarkerGap),
-                ],
-                Expanded(
-                  flex: 3,
-                  child: pair != null
-                      // Keep the provider distinct from its email. Both must fit the available
-                      // width: an email can be much longer than the old short account key.
-                      ? Row(
-                          children: [
-                            Flexible(
-                              child: SearchResultText(
-                                pair.first,
-                                matches: matches.where((match) => match.title),
-                                style: DesktopChrome.text(
-                                  color: unavailable == null ? ink : muted,
+            LayoutBuilder(
+              builder: (context, constraints) => Row(
+                children: [
+                  if (underApi) const SizedBox(width: 32),
+                  if (account != null)
+                    SizedBox(
+                      width: _apiMarkerSize + _apiMarkerGap,
+                      child: inUse
+                          ? Text(
+                              '●',
+                              maxLines: 1,
+                              style: DesktopChrome.text(
+                                color: widget.highlighted
+                                    ? ink
+                                    : grid.AppPalette.accent,
+                              ),
+                            )
+                          : null,
+                    ),
+                  if (api != null) ...[
+                    Icon(
+                      key: ValueKey('api-row-marker:${row.id}'),
+                      api.open ? AppIcons.chevronDown : AppIcons.chevronRight,
+                      size: _apiMarkerSize,
+                      color: muted,
+                    ),
+                    const SizedBox(width: _apiMarkerGap),
+                  ],
+                  Expanded(
+                    flex: 3,
+                    child: pair != null
+                        // Keep the provider distinct from its email. Both must fit the available
+                        // width: an email can be much longer than the old short account key.
+                        ? Row(
+                            children: [
+                              Flexible(
+                                child: SearchResultText(
+                                  pair.first,
+                                  matches: matches.where(
+                                    (match) => match.title,
+                                  ),
+                                  style: DesktopChrome.text(
+                                    color: unavailable == null ? ink : muted,
+                                  ),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 8),
-                            Flexible(
-                              // A lab's name is short, and stays whole.
-                              flex: account != null ? 0 : 2,
-                              child: SearchResultText(
-                                pair.second,
-                                key: ValueKey('model-row-account:${row.id}'),
-                                matches: account != null
-                                    ? const []
-                                    : matches.where((match) => match.title),
-                                style: DesktopChrome.text(color: muted),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                // A lab's name is short, and stays whole.
+                                flex: account != null ? 0 : 2,
+                                child: SearchResultText(
+                                  pair.second,
+                                  key: ValueKey('model-row-account:${row.id}'),
+                                  matches: account != null
+                                      ? const []
+                                      : matches.where((match) => match.title),
+                                  style: DesktopChrome.text(color: muted),
+                                ),
                               ),
+                            ],
+                          )
+                        : SearchResultText(
+                            title,
+                            to: nameEnd,
+                            matches: matches.where((match) => match.title),
+                            style: DesktopChrome.text(
+                              color: unavailable == null ? ink : muted,
                             ),
-                          ],
-                        )
-                      : SearchResultText(
-                          title,
-                          to: nameEnd,
-                          matches: matches.where((match) => match.title),
-                          style: DesktopChrome.text(
-                            color: unavailable == null ? ink : muted,
                           ),
-                        ),
-                ),
-                if (modelFacts != null) ...[
-                  const SizedBox(width: 12),
-                  // A fixed column, so size and speed start at the same place on every row.
-                  SizedBox(
-                    width: MediaQuery.textScalerOf(context).scale(120),
-                    child: Text(
-                      modelFacts,
-                      key: ValueKey('model-row-facts:${row.id}'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: DesktopChrome.metadata(color: muted),
-                    ),
                   ),
-                ],
-                if (!row.isModel &&
-                    (activity != null || widget.activity.status != null)) ...[
-                  const SizedBox(width: 12),
-                  SessionActivityLabel(
-                    activity: widget.activity,
-                    age: age,
-                    style: DesktopChrome.metadata(color: muted),
-                    markColor: widget.highlighted ? muted : null,
-                    reason: unavailable,
-                  ),
-                ] else if (status ?? age case final trailing?) ...[
-                  const SizedBox(width: 12),
-                  if (account != null)
-                    Expanded(flex: 2, child: trailingLabel(trailing))
-                  else if (row.isModel && api == null)
+                  if (modelFacts != null) ...[
+                    const SizedBox(width: 12),
+                    // A fixed column, so size and speed start at the same place on every row.
                     SizedBox(
-                      width: MediaQuery.textScalerOf(context).scale(96),
-                      child: trailingLabel(trailing),
-                    )
-                  else
-                    trailingLabel(trailing),
+                      width: MediaQuery.textScalerOf(context).scale(120),
+                      child: Text(
+                        modelFacts,
+                        key: ValueKey('model-row-facts:${row.id}'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: DesktopChrome.metadata(color: muted),
+                      ),
+                    ),
+                  ],
+                  if (!row.isModel &&
+                      (activity != null || widget.activity.status != null)) ...[
+                    const SizedBox(width: 12),
+                    SessionActivityLabel(
+                      activity: widget.activity,
+                      age: age,
+                      style: DesktopChrome.metadata(color: muted),
+                      rowWidth: constraints.maxWidth,
+                      markColor: widget.highlighted ? muted : null,
+                      reason: unavailable,
+                    ),
+                  ] else if (status ?? age case final trailing?) ...[
+                    const SizedBox(width: 12),
+                    if (account != null)
+                      Expanded(flex: 2, child: trailingLabel(trailing))
+                    else if (row.isModel && api == null)
+                      SizedBox(
+                        width: MediaQuery.textScalerOf(context).scale(96),
+                        child: trailingLabel(trailing),
+                      )
+                    else
+                      trailingLabel(trailing),
+                  ],
                 ],
-              ],
+              ),
             ),
             if (nameEnd != null) ...[
               const SizedBox(height: 2),
@@ -2361,6 +2366,7 @@ class _SearchRowContentState extends State<_SearchRowContent> {
                         style: terminalContentStyle(
                           color: theme.foreground.withValues(alpha: .38),
                         ),
+                        rowWidth: constraints.maxWidth,
                       ),
                     ],
                   ],

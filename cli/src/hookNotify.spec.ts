@@ -3469,6 +3469,83 @@ describe('hook notify posts over the daemon\'s pipe on Windows (W1)', () => {
   })
 })
 
+/**
+ * The path is checked first, in the hook run as on Windows: a preload sets the platform and stands in for every file call,
+ * writing down each one handed a path the rule refuses (two separators first, or `\??\`) and failing it as a path not
+ * there, so nothing is ever looked up. The hook posts what it posts today and ends at once, with code 0 and nothing on
+ * stderr.
+ */
+describe('the path is checked first, in the hook as on Windows', () => {
+  const spellings = ['\\\\h\\s\\x.jsonl', '\\\\?\\UNC\\h\\s\\x.jsonl', '//h/s/x.jsonl']
+  const folders = ['\\\\h\\s\\data', '\\\\?\\UNC\\h\\s\\data', '//h/s/data']
+
+  /** NODE_OPTIONS for the preload, and what it wrote down once the hook has ended. */
+  function fileCalls(): { nodeOptions: string; calls: () => string[] } {
+    const dir = mkdtempSync(join(tmpdir(), 'hook-path-first-'))
+    tmpDirs.push(dir)
+    const log = join(dir, 'calls.log'), preload = join(dir, 'file-calls.mjs')
+    writeFileSync(preload, `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
+Object.defineProperty(process, 'platform', { value: 'win32' });
+const log = ${JSON.stringify(log)}, append = fs.appendFileSync;
+const refused = (path) => /^[\\\\/][\\\\/]|^[\\\\/]\\?\\?[\\\\/]/.test(String(path));
+const absent = (name, path) => { append(log, name + ' ' + String(path) + '\\n'); return Object.assign(new Error('ENOENT: ' + name), { code: 'ENOENT' }) };
+const wrap = (name, original, fail) => Object.assign(function (path, ...rest) {
+  return refused(path) ? fail(name, path) : original.call(this, path, ...rest);
+}, original);
+for (const name of ['statSync', 'lstatSync', 'openSync', 'accessSync', 'readFileSync', 'readdirSync', 'realpathSync']) {
+  fs[name] = wrap(name, fs[name], (call, path) => { throw absent(call, path) });
+}
+fs.realpathSync.native = wrap('realpathSync.native', fs.realpathSync.native, (call, path) => { throw absent(call, path) });
+fs.existsSync = wrap('existsSync', fs.existsSync, (call, path) => { absent(call, path); return false });
+for (const name of ['stat', 'lstat', 'open', 'access', 'readFile', 'readdir', 'realpath']) {
+  fs.promises[name] = wrap('promises.' + name, fs.promises[name], (call, path) => Promise.reject(absent(call, path)));
+}
+syncBuiltinESMExports();
+`)
+    return {
+      nodeOptions: `--import ${pathToFileURL(preload).href}`,
+      calls: () => existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : [],
+    }
+  }
+  const codex = () => JSON.parse(readFileSync(new URL('./lib/__fixtures__/prompt-hooks.json', import.meta.url), 'utf8')).codex.input
+  const claude = () => JSON.parse(readFileSync(new URL('./lib/__fixtures__/prompt-hooks.json', import.meta.url), 'utf8')).claude.input
+
+  // A person whose own Harness data folder or engine folder is one the rule refuses: the hook ends before it reads anything.
+  it.each(folders.flatMap((folder) => [
+    ['--data-dir', folder], ['--codex-home', folder], ['CODEX_HOME', folder], ['CLAUDE_PROJECTS_DIR', folder],
+  ]))('the path is checked first: %s %s ends the hook at once', async (name, folder) => {
+    const { nodeOptions, calls } = fileCalls()
+    const tcp = await collect()
+    const stderr: string[] = []
+    const flag = name.startsWith('--')
+    expect(await runHook({ port: tcp.port, engine: 'codex', stderr, args: flag ? [name, folder] : [],
+      env: { NODE_OPTIONS: nodeOptions, HARNESS_PANE: 'p1:%1', ...(flag ? {} : { [name]: folder }) },
+      input: { ...codex(), hook_event_name: 'SessionStart', transcript_path: 'C:\\Users\\me\\.codex\\sessions\\a.jsonl' } })).toBe('')
+    expect([tcp.requests, stderr, calls()]).toEqual([[], [], []])
+  }, hookCase(1))
+
+  it.each(spellings)('the path is checked first: a Codex transcript at %s is posted as it came, and never looked up', async (path) => {
+    const { nodeOptions, calls } = fileCalls()
+    const dataDir = mkdtempSync('/tmp/hkp-')
+    const stderr: string[] = []
+    const requests = await onWindows({ dataDir, stderr, input: { ...codex(), hook_event_name: 'SessionStart', transcript_path: path },
+      env: { NODE_OPTIONS: `--import ${pathToFileURL(join(dataDir, 'win32-pipe.mjs')).href} ${nodeOptions}`, HARNESS_PANE: 'p1:%1' } })
+    expect(requests.map((request) => [request.url, request.body.transcriptPath])).toEqual([['/api/hook/session-start', path]])
+    expect([stderr, calls()]).toEqual([[], []])
+  })
+
+  // No daemon answers, so the hook keeps the session in its own registry (fallbackRegister), which checks the transcript.
+  it.each(spellings)('the path is checked first: a Claude Code transcript at %s, with no daemon, is never looked up', async (path) => {
+    const { nodeOptions, calls } = fileCalls()
+    const { dataDir } = windowsData()
+    const stderr: string[] = []
+    expect(await runHook({ port: 9, dataDir, stderr, tmuxPane: '%1',
+      env: { NODE_OPTIONS: `--import ${pathToFileURL(join(dataDir, 'win32-pipe.mjs')).href} ${nodeOptions}` },
+      input: { ...claude(), hook_event_name: 'SessionStart', transcript_path: path } })).toBe('')
+    expect([stderr, calls()]).toEqual([[], []])
+  })
+})
+
 describe('hook notify: a session outside a pane', () => {
   /** The environment names the hook may send as host hints, and nothing else (spec: The hook). */
   const HINTS = ['TERM_PROGRAM', '__CFBundleIdentifier', 'HERDR_PANE_ID', 'REX_BLOCK', 'REX_SESSION', 'ZELLIJ',

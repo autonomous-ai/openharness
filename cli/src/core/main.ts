@@ -125,6 +125,8 @@ import type { AgentDshContext } from '../lib/agentFrame.js'
 import type { AgentGridTarget, GridAnnotation } from '../lib/gridAnnotation.js'
 import { confirmHomes, sessionCodexHome } from '../lib/engineHomes.js'
 import { sessionStoreContracts } from '../engines/sessionStoreContracts.js'
+import { paneServers } from '../lib/paneServers.js'
+import type { TerminalRuntimeRef } from '../lib/terminalTypes.js'
 import { argvTokens, processRows } from '../lib/processTable.js'
 import { defaultTerminalBackends } from '../config/terminalConfig.js'
 import { prepareTerminalBackends, TerminalBackendCoordinator } from '../lib/terminalBackendCoordinator.js'
@@ -690,7 +692,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const terminals = new TerminalBackendCoordinator(
     terminalBackends,
     terminalConfig.backends,
-    { onWrite: () => discoveryActivity() },
+    { onWrite: () => discoveryActivity(), look: (): Promise<unknown> => agentReconciler.look() },
   )
   const recoverBackend = createTerminalBackendRecovery({
     backend: configuredTmux,
@@ -793,7 +795,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     call: (service, type, payload, waitMs) => serviceLinksRef?.call(service, type, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
   })
   const screens = createScreens({ handles: isolatedScreen, transport: screenTransport, resolve: id => registry.resolve(id),
-    inline: (engine, capture) => readerEngine(engine) ? capture === null ? undefined : inline?.screenFor(engine).inspect(capture) : inProcessScreen(engine, capture) })
+    inline: (engine, capture, waiting) => readerEngine(engine) ? capture === null ? undefined : inline?.screenFor(engine).inspect(capture) : inProcessScreen(engine, capture, waiting),
+    waiting: async (session) => {
+      const runtime = primaryRuntime(session)
+      return otherStreams.waiting(session.sessionId, (await terminals.backendFor(runtime)?.paneInfo(runtime))?.rows ?? null)
+    } })
   const submissionTransport = createSubmissionTransport({
     call: (service, type, payload, waitMs) => serviceLinksRef?.call(service, type, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
   })
@@ -1313,6 +1319,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     moveGate,
   })
   backend.setTerminalStreamManager(terminalStreams)
+  /** An agent's open windows, opened again on [runtime] or ended. */
+  const retargetWindows = async (agentId: string, runtime: TerminalRuntimeRef): Promise<void> => {
+    await Promise.all([terminalStreams.retarget(agentId, runtime), terminalWatch.retarget(agentId, runtime)])
+  }
+  paneServers.onMoved = (agentId, runtime) => { void retargetWindows(agentId, runtime) }
   // An agent browser's screen, to the panels open on it, on the terminals' transport. The stream is the agent browser's
   // (services/agentBrowser/streams.ts): the core passes its frames on, decides who may open one, and holds each to the
   // connection that opened it (core/browserStreams.ts).
@@ -1367,7 +1378,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // The wait watch, made below: a Stop that said the engine still waits is work going on (core/turns/waitBackstop.ts).
   let waitBackstopRef: { waits: (sessionId: string) => boolean } | undefined
   // Each session's engine state, in one table (core/transcripts/normalizers.ts).
-  const normalizers = createSessionNormalizers(otherStreams, { held: id => turnHooksRef?.held(id) ?? false,
+  const normalizers = createSessionNormalizers(otherStreams, { open: id => turnHooksRef?.open(id) ?? false,
     closed: id => turnHooksRef?.closed(id), forget: id => turnHooksRef?.forget(id) })
   const sessionTurnState = normalizers.sessionTurnState
   const sessionTurnOpen = normalizers.sessionTurnOpen
@@ -1517,6 +1528,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       canWrite: (deliveryId) => ports.messages?.canWrite(deliveryId) ?? false,
     },
     device: () => wifiCore.feed,
+    // Declared further down: read when a message is refused, never now.
+    openRequestId: (agentId) => asking.openRequestId(agentId),
     clients: backend,
     // Declared further down: read when an error is reported, never now.
     agentIdFor: (sessionId) => agentIdFor(sessionId),
@@ -1544,6 +1557,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       retype: (agentId) => registry.afterTransaction(() => registry.takeFirstTask(agentId)),
       taken: (agentId) => registry.firstTaskTaken(agentId),
     },
+    markWordsInBox: (agentId, mark) => registry.setWordsInBox(agentId, mark),
     // Claude Code's and Codex's readers start on demand in a process of their own: a message waits for its engine's (26 s at load 40).
     engineStarting: (engine) => isolatedScreen(engine) ? serviceLinksRef?.whenStarting(READER_SERVICES[engine as ReaderEngine]) ?? null : null,
   })
@@ -1584,6 +1598,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     // Declared further down: read when a question is shown, never now.
     agentIdFor: (sessionId) => agentIdFor(sessionId),
     sessionTurnOpen,
+    liveTurn: (sessionId) => normalizers.liveParsers.get(sessionId),
+    subagentsRun: (sessionId) => turnHooksRef?.atWork(sessionId) ?? false,
     someoneCanAnswer,
     followedByTool: (agentId) => backend.followedByTool(agentId),
     deviceInput,
@@ -1932,6 +1948,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   if (!outOfProcess.has('homeBridge')) serviceHost.serve('homeBridge', inline!.startHomeBridgeInCore, coreApi, [])
   // The person's Claude Code and Codex accounts (services/accounts.ts): here, or in the edge host.
   if (!outOfProcess.has('accounts')) serviceHost.serve('accounts', inline!.startAccounts, frameParts.scope('accounts', coreApi), ACCOUNTS_REQUESTS)
+  if (!outOfProcess.has('background')) serviceHost.serve('background', inline!.startBackground, frameParts.scope('background', coreApi), [])
   if (!outOfProcess.has('memory')) serviceHost.serve('memory', inline!.startMemory, coreApi, MEMORY_REQUESTS)
   if (!outOfProcess.has('router')) serviceHost.serve('router', inline!.startRouter, coreApi, ROUTER_REQUESTS)
   if (!outOfProcess.has('handoff')) serviceHost.serve('handoff', (core) => inline!.startHandoff(core), coreApi, HANDOFF_REQUESTS)
@@ -2342,6 +2359,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     turnActivity,
     tell: turnBeats.tell,
     awaitDialog: (sessionId) => questionWatcher.awaitDialog(sessionId),
+    startHeartbeat,
   })
   turnHooksRef = turnHooks
   // Which agent a hook belongs to, and what a SessionEnd means (core/engines/hooks.ts).
@@ -3125,6 +3143,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     stoppedAgents,
     backgroundCommands: (s) => backgroundCommands(s),
     inputUnderWay,
+    waits: waitBackstop.waits,
   })
   backend.closeAgentService = closing.closeAgentService
   backend.closeAgentService.start()
@@ -3186,7 +3205,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       registry, terminals, createBackend: () => createBackend,
       restore: restoreOn, buildLaunch: restoreLaunch, paneSwapDeps,
       // Every stream open to the agent follows it: the windows' and phones', and Share viewers'.
-      retarget: async (agentId, runtime) => { await Promise.all([terminalStreams.retarget(agentId, runtime), terminalWatch.retarget(agentId, runtime)]) },
+      retarget: retargetWindows,
       gate: moveGate,
       // What the mover picked the agent for, asked again up to the old engine's stop: still idle, quiet, unwatched.
       eligible: (agentId) => {
@@ -3342,6 +3361,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // A straight-line assignment, never a wait: if the body never reaches this line the handler stays
   // `bootHandoff`, and the fix still lands.
   const updateTeardown = (): TeardownStep[] => { heldLaunches.close(); installedHooks?.close(); externalResumes?.stop(); launches.stop(); return [
+    // First, while every connection is open: whoever sent a message that still waits hears what became of it (#6058).
+    ['the messages waiting', () => inputs.answerWaiting()],
     ['the updater', () => daemonBoot.updaterBeside?.()],
     ['the reconciler', () => agentReconciler.stop()],
     // The connection alone: the host and its panes stay up for the successor to reattach.
@@ -3401,7 +3422,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       try { if (readPid() === process.pid) rmSync(PID_FILE, { force: true }) } catch { /* ignore */ }
       process.exit(0)
     }
-    // Release the serial port first. It is exclusive, and a daemon that exits still holding it makes
+    // As in the update's teardown: before anything the answers go through is closed.
+    deadline.at('the messages waiting')
+    try { await inputs.answerWaiting() }
+    catch (error) { console.error(`[inject] the messages waiting were not all answered · ${errorKind(error)}`) }
+    // Then the serial port, before the rest. It is exclusive, and a daemon that exits still holding it makes
     // esptool fail in a way that reads exactly like dead hardware.
     void ports.devices?.stop()
     daemonBoot.updaterBeside?.()

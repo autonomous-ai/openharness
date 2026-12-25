@@ -1,5 +1,5 @@
-/// Find names each harness's account as the Desktop's History and Cmd-P do (#5901): as the accounts list names it, where
-/// its computer has two of that engine, once the phone knows that computer's list.
+/// Find names each harness's account as the Desktop's History and Cmd-P do (#5901): as the accounts list names it, once
+/// the phone knows its computer's list, and only when it is another one than System default (#6156).
 library;
 
 import 'package:flutter/material.dart';
@@ -134,6 +134,10 @@ List<String> _litIn(WidgetTester tester, String title) {
   return lit;
 }
 
+/// What a screen reader says of the row named [title], and nothing it says of another row.
+String _saidOf(WidgetTester tester, String title) =>
+    tester.getSemantics(find.text(title, findRichText: true)).label;
+
 void main() {
   testWidgets('Find names each harness account as the accounts list does', (
     tester,
@@ -178,13 +182,23 @@ void main() {
     String lineOf(String title) => _lineOf(tester, title);
 
     expect(lineOf('alpha'), 'Mac Studio:site · Work');
-    expect(lineOf('bravo'), 'Mac Studio:site · System default');
+    // On System default: nothing after its folder, no dot either.
+    expect(lineOf('bravo'), 'Mac Studio:site');
     // An email is no name.
     expect(lineOf('charlie'), 'Mac Studio:site · Account 2');
     // It runs on no account of Claude Code's.
     expect(lineOf('delta'), 'Mac Studio:site');
     // One account there: nobody needs it named.
     expect(lineOf('echo'), 'Laptop:site');
+
+    // A screen reader hears what the row shows.
+    expect(_saidOf(tester, 'alpha'), contains('Mac Studio:site · Work'));
+    expect(_saidOf(tester, 'bravo'), endsWith('Mac Studio:site'));
+
+    // No row names System default, so no search finds one by it.
+    await tester.enterText(find.byType(TextField), 'System default');
+    await tester.pump();
+    expect(find.byType(FindRow), findsNothing);
 
     await tester.enterText(find.byType(TextField), 'Work');
     await tester.pump();
@@ -195,11 +209,12 @@ void main() {
 
     await tester.enterText(find.byType(TextField), '');
     await tester.pump();
-    // Work is removed on the Mac Studio: its agent goes back to System default.
+    // Work is removed on the Mac Studio: its agent goes back to System default, which its row doesn't name.
     studio.engines['claude']!.removeWhere((each) => each['id'] == _workId);
     await readAccounts();
     await tester.pump();
-    expect(lineOf('alpha'), 'Mac Studio:site · System default');
+    expect(lineOf('alpha'), 'Mac Studio:site');
+    expect(_saidOf(tester, 'alpha'), endsWith('Mac Studio:site'));
   });
 
   testWidgets('Find reads the account lists it names, while it is open', (
@@ -299,9 +314,19 @@ void main() {
 
     // Last on the line under its name.
     expect(_harnessWords(tester, 'alpha').last, 'Work');
-    expect(_harnessWords(tester, 'bravo').last, 'System default');
+    // On System default: its folder is the last word, no dot after it.
+    expect(_harnessWords(tester, 'bravo').last, 'site');
     // One account there: nobody needs it named.
-    expect(_harnessWords(tester, 'echo'), isNot(contains('System default')));
+    expect(_harnessWords(tester, 'echo').last, 'site');
+
+    // A screen reader hears what the row shows.
+    expect(_saidOf(tester, 'alpha'), endsWith('Project: site, Account: Work'));
+    expect(_saidOf(tester, 'bravo'), endsWith('Project: site'));
+
+    // No row names System default, so no search finds one by it.
+    await tester.enterText(find.byType(TextField), 'System default');
+    await tester.pump();
+    expect(find.byType(PhoneSearchRow), findsNothing);
 
     // Found by its account, lit as every word typed is.
     await tester.enterText(find.byType(TextField), 'Work');
@@ -324,6 +349,6 @@ void main() {
     app.accounts.machineConnected('m');
     await tester.pump();
     await tester.pump();
-    expect(_harnessWords(tester, 'alpha').last, 'System default');
+    expect(_harnessWords(tester, 'alpha').last, 'site');
   });
 }

@@ -821,10 +821,17 @@ export interface TurnState {
   opened?: number
   /** When Claude Code wrote the last record read (its own `timestamp`), epoch ms; absent when it says none. */
   at?: number
-  /** The last record read was Claude Code's own end of a continued pass (`turn_duration`), which no Stop follows. */
+  /** The last record read was Claude Code's own end of a continued pass (`turn_duration`), or an interrupt with no turn
+   *  open: no Stop follows either. */
   over?: boolean
   /** A task's notice read while no turn was open, by its summary: Claude Code's answer to it starts a turn. */
   notice?: string
+  /** The last turn an interrupt or a failure stopped, or its hook closed, by its count in `opened`. */
+  stopped?: number
+  /** The last record read is not whole: what it said is not known. */
+  cut?: boolean
+  /** The calls whose subagents are not known to have ended: one can work on past its call, and its turn (kit/turnAsking.ts). */
+  subagents?: Set<string>
 }
 
 /**
@@ -874,6 +881,8 @@ const TERMINAL_STOP_REASONS = new Set(['end_turn', 'stop_sequence', 'max_tokens'
 
 /** Claude Code's sub-agent tool: `Agent`, `Task` in older Claude Code (lib/commander.ts reads both). */
 const SUBAGENT_TOOLS = new Set(['Agent', 'Task'])
+/** What a call's result says of an agent that works on past it, whatever tool launched it. */
+const WORKS_ON_RE = /_(?:launched|spawned)$/
 
 /**
  * Convert ONE appended JSONL line into live events. Derives turn_started/turn_ended from content:
@@ -885,13 +894,14 @@ const SUBAGENT_TOOLS = new Set(['Agent', 'Task'])
 export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
   state.at = undefined
   state.over = false
+  state.cut = false
   if (!rawLine.trim()) return []
   let raw: Record<string, unknown>
-  try { raw = JSON.parse(rawLine) as Record<string, unknown> } catch { return [] }
+  try { raw = JSON.parse(rawLine) as Record<string, unknown> } catch { state.cut = true; return [] }
   // A valid-JSON but non-object line (the literal `null`, a number, a bare string) would make the
   // property access in compactEventFromRaw / transformLine throw — and on the unguarded watcher path
   // that kills the daemon. Any non-object line has nothing to emit.
-  if (!raw || typeof raw !== 'object') return []
+  if (!raw || typeof raw !== 'object') { state.cut = true; return [] }
   const at = typeof raw.timestamp === 'string' ? Date.parse(raw.timestamp) : NaN
   if (Number.isSafeInteger(at)) state.at = at
   // Compaction: emit the boundary indicator; suppress the injected summary/meta lines. The turn state
@@ -903,10 +913,12 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
   // Claude Code answers with a turn of its own (real 2.1.353), prompt and Stop hooks too: that turn starts with the answer,
   // below. One it never answers (an older Claude Code, or one stopped first) is no turn, or the agent would be at work until
   // its next one. A sub-agent's is its lead's: the lead's turn stays open while its sub-agents run, to the Stop after its
-  // wrap-up (engines/kit/stopHook.ts), so the answer is that wrap-up, not a turn.
+  // wrap-up (engines/kit/stopHook.ts), so the answer is that wrap-up, not a turn. But an interrupt or a failure ended that
+  // turn: the answer to one that ran on past it is a turn (#6121).
   const finished = taskNotificationEvent(raw)
   if (finished) {
-    const subagent = SUBAGENT_TOOLS.has(state.toolIdToName.get(finished.payload.id) ?? '')
+    state.subagents?.delete(finished.payload.id)
+    const subagent = state.stopped !== (state.opened ?? 0) && SUBAGENT_TOOLS.has(state.toolIdToName.get(finished.payload.id) ?? '')
     if (!state.turnOpen && raw.type === 'user' && !subagent) state.notice = finished.payload.summary ?? ''
     return [finished]
   }
@@ -940,7 +952,10 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
     // Interrupt: close the open turn and start NOTHING. This is also the only signal for an ESC pressed
     // straight in the terminal — no cancel frame reaches the adapter there — so the turn has to end here.
     if (isInterruptLine(msg)) {
-      if (!state.turnOpen) return []
+      state.stopped = state.opened ?? 0
+      // With none open here the lead may have worked on after its end, woken by a sub-agent's: that turn is the core's to
+      // end (core/turns/turnHooks.ts).
+      if (!state.turnOpen) { state.over = true; return [] }
       state.turnOpen = false
       state.pendingTools.clear()
       return [{ type: 'turn_ended', payload: { aborted: true } }]
@@ -960,7 +975,10 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
     // tool_result echoes: resolve pending tools.
     const ends = toolResultEvents(msg, state.toolIdToName)
     for (const e of ends) {
-      if (e.type === 'tool_end') state.pendingTools.delete(e.payload.id)
+      if (e.type !== 'tool_end') continue
+      state.pendingTools.delete(e.payload.id)
+      if (WORKS_ON_RE.test(msg.toolUseResult?.status ?? '')) (state.subagents ??= new Set()).add(e.payload.id)
+      else state.subagents?.delete(e.payload.id)
     }
     events.push(...ends)
     return events
@@ -975,11 +993,15 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
     events.push({ type: 'turn_started', payload: { userMessage: state.notice } })
   }
   state.notice = undefined
+  // The API refused the turn's request: Claude Code's own words end it.
+  if (raw.isApiErrorMessage === true) state.stopped = state.opened ?? 0
   const before = events.length
   events.push(...assistantEvents(msg, state.toolIdToName, state.thinkingPrefix ?? 'thinking-live-', state.thinkingCounter))
   state.thinkingCounter += events.slice(before).filter((e) => e.type === 'thinking_delta').length
   for (const e of events) {
-    if (e.type === 'tool_start') state.pendingTools.add(e.payload.id)
+    if (e.type !== 'tool_start') continue
+    state.pendingTools.add(e.payload.id)
+    if (SUBAGENT_TOOLS.has(e.payload.tool)) (state.subagents ??= new Set()).add(e.payload.id)
   }
 
   const stop = msg.stopReason

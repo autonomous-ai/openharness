@@ -14,6 +14,7 @@ import { codexTaskBoundary } from '../engines/codex/normalizer.js'
 import { nativeFileKey } from '../engines/kit/nativePaths.js'
 import { transcriptIn } from '../lib/engineHomes.js'
 import { errorKind } from '../lib/log.js'
+import { LAUNCH_READ_MS } from '../lib/questionController.js'
 import { within } from '../lib/pathContainment.js'
 import { answered, leadsTo } from './answered.js'
 import { accountOf } from './choices.js'
@@ -71,6 +72,9 @@ export interface SwitchDeps {
   automatic(): Promise<boolean>
   /** The accounts whose login no longer works here changed (#6030): what is offered is to be made again. */
   marked(): void
+  /** True once Codex's update screen of that agent is gone, false when [ms] are over first, null when another wait took
+   *  its place or [signal] ended it (codexUpdateSkip.ts `gone`). */
+  screenGone(agentId: string, ms: number, signal?: AbortSignal): Promise<boolean | null>
 }
 
 /** An agent's background commands as they were read. `lines`: each one's command on one short line, null where it can't be
@@ -84,7 +88,7 @@ export const HOLD_MS = 10 * 60_000
 /** Who goes first. */
 const RANK: Record<SwitchBy, number> = { tap: 0, agent: 1, auto: 2 }
 const MESSAGE = 'Continue where you left off. Use the same models as before, subagents too.'
-/** Where the background commands a restart ended can't be read, as on Windows: said to one told to go on (#5926). */
+/** Where the background commands a restart ended can't be read, as a Codex's or on Windows (#5926, #6127). */
 const MAY_HAVE_STOPPED = 'Your background commands may have stopped with the switch; start again the ones you still need.'
 /** The most background commands one message names; the rest are counted. */
 const NAMED_MAX = 5
@@ -128,6 +132,10 @@ const endFor = (why: SwitchWhy): SwitchEnd =>
 class Over extends Error {
   constructor(readonly end: SwitchEnd, readonly state: AccountState | null, readonly open = false) { super(end) }
 }
+
+/** Codex's update screen, as a look names it (#6016, #6109). */
+const UPDATE_SCREEN = 'update'
+const isUpdate = ({ dialog }: Look): boolean => dialog === UPDATE_SCREEN
 
 /** It waits for its agent's turn to end. */
 const PARKED = new Over('refused', null)
@@ -184,11 +192,16 @@ interface Job {
   /** Since then, the last of its turns ended in an error, as its row was then: read once the switch has ended, as a turn
    *  that ends after it is (#5860). */
   erred?: AgentView
+  /** What it is told once Codex's update screen is gone (#6109): to go on, or that it `stays`. */
+  later?: { text: string; stays: boolean }
   /** When its agent was last found idle. */
   rested?: number
   /** Its agent's background commands as it was last parked, or as a Now found more than it may stop. Null: they can't be counted
    *  here, so its row says a Now stops them rather than a count. */
   commands?: number | null
+  /** A Now that stops nothing yet, as the pane didn't take its Esc, was the consent to end commands nobody could count. In
+   *  memory alone: a service that starts again asks once more, and ends nothing unasked. */
+  mayEndAny?: boolean
   /** How many turns had ended as Esc was pressed: the one it stopped ends after. */
   pressed?: number
   /** What a Now stopped besides the turn: the background commands, and those of them that still ran after. */
@@ -450,6 +463,7 @@ export function createSwitcher(deps: SwitchDeps): {
       deps.ended(engine, by, end, state?.show === 'refused' ? state.why : undefined)
     }
     job.finish(end)
+    if (job.later) void sayLater(job, job.later).catch((failed: unknown) => { log(`[accounts] ${engine} agent not told · ${errorKind(failed)}`) })
     const moved = states.get(agentId)
     if (job.erred && moved?.state.show === 'moved') {
       void firstTurn(job.erred, moved).catch((failed: unknown) => { log(`[accounts] ${engine} turn not read · ${errorKind(failed)}`) })
@@ -870,9 +884,10 @@ export function createSwitcher(deps: SwitchDeps): {
   const mayEndOf = ({ record: { by, mayEnd } }: Job, read: number): number => by === 'auto' ? read : mayEnd
 
   /** What [job]'s agent is told of the background commands its restart ended (#5926): each named, NAMED_MAX at most, then how
-   *  many more. Where they couldn't be read, that they may have stopped, only to one [told] to go on. */
-  function commandsLine({ ended, record: { engine } }: Job, told: boolean): string | null {
-    if (!ended) return told && engine === 'claude' ? MAY_HAVE_STOPPED : null
+   *  many more. Where they couldn't be read, that they may have stopped: to one switched with a yes to their number (#6127),
+   *  which an automatic switch never has, and to a Claude Code [told] to go on. */
+  function commandsLine({ ended, record: { engine, mayEnd } }: Job, told: boolean): string | null {
+    if (!ended) return mayEnd > 0 || told && engine === 'claude' ? MAY_HAVE_STOPPED : null
     if (!ended.lines.length) return null
     const named = ended.lines.flatMap((line, at) => line === null ? [] : [`\`${line}\`${ended.still[at] ? ' (still running)' : ''}`])
       .slice(0, NAMED_MAX)
@@ -888,13 +903,16 @@ export function createSwitcher(deps: SwitchDeps): {
     const told = isTold(job), line = commandsLine(job, told), text = told ? [MESSAGE, ...line ? [line] : []].join(' ') : line
     if (text === null || look.state === 'working') return moved
     // Before its conversation is read, which shows a message only once the engine has taken it.
-    const { state, coming } = await door.look(row)
+    const { state, coming, dialog } = await door.look(row)
     if (state === 'working' || coming) return moved
+    // Codex resumed at its update screen refuses a message: the move is over, and its message goes once Skip has taken the
+    // screen away (#6109).
+    if (isUpdate(look) || dialog === UPDATE_SCREEN) {
+      job.later = { text, stays: false }
+      return moved
+    }
     const lines = await tailOf(row.transcriptPath!)
-    // Once it went on, its last turn is another, also when nobody wrote. One that goes on from a login that no longer works
-    // stands at that refusal.
-    const stands = job.record.tried ? isLoginExpired(lines)
-      : stop === null ? !askedSince(engine, lines, at) : stopIn(engine, agentId, lines, row.model)?.stop?.id === stop
+    const stands = standsStill(job, lines, row)
     // Of the account it went to, only a refusal written since its restart: a restart of this service came between the message
     // to go on and the reading of what it came to.
     const since = job.restartedAt ?? at
@@ -921,6 +939,54 @@ export function createSwitcher(deps: SwitchDeps): {
     return said === 'taken' ? moved : unsure
   }
 
+  /** Once it went on, its last turn is another, also when nobody wrote. One that goes on from a login that no longer works
+   *  stands at that refusal. */
+  const standsStill = ({ record: { agentId, engine, stop, at, tried } }: Job, lines: readonly string[], row: AgentView): boolean => tried
+    ? isLoginExpired(lines) : stop === null ? !askedSince(engine, lines, at) : stopIn(engine, agentId, lines, row.model)?.stop?.id === stop
+
+  /** Nothing of what [standsStill] for one that stays: what the person wrote during that turn is none to go on with. */
+  const standsStays = ({ record: { agentId, engine, at }, rested }: Job, lines: readonly string[], row: AgentView): boolean =>
+    !askedSince(engine, lines, Math.max(at, rested ?? 0)) && !standsAt(stopIn(engine, agentId, lines, row.model))
+
+  /**
+   * [job]'s message, once Codex's update screen is gone, within Skip's own launch window from the restart (#6109): pushed, by
+   * Skip's read or the question's close, never polled. Dropped when the person wrote, a turn began, another switch began or
+   * it is in another conversation. Kept nowhere: a restart meanwhile sends it once or not at all. Where the time ran out, or
+   * the core did not take it, its row says to check that it went on.
+   */
+  async function sayLater(job: Job, { text, stays }: NonNullable<Job['later']>): Promise<void> {
+    const { agentId, engine, inputId, at, by } = job.record
+    // What its row says as this switch ended: once it says another's, from a switch since, this one is over.
+    const mine = states.get(agentId)
+    const still = (): boolean => !jobs.has(agentId) && states.get(agentId) === mine
+    const unsure = (): void => { if (!stays && still()) show({ agentId, by }, shown(job, 'moved', { why: 'unsure' })) }
+    const ours = async (): Promise<AgentView | null> => {
+      const row = await rowOf(agentId)
+      return row && row.sessionId === job.row.sessionId && still() ? row : null
+    }
+    // Waited for from before the look: a screen that goes while the look answers is told too.
+    const over = new AbortController()
+    const waited = deps.screenGone(agentId, Math.max(0, at + LAUNCH_READ_MS - now()), over.signal)
+    try {
+      if (isUpdate(await door.look(job.row))) {
+        const gone = await waited
+        // Another switch of it waits now: that one says what there is.
+        if (gone === null) return
+        if (!gone) {
+          log(`[accounts] ${engine} agent not told · update screen`)
+          return unsure()
+        }
+      }
+    } finally { over.abort() }
+    const there = await ours()
+    if (!there) return
+    const { state, coming } = await door.look(there)
+    if (state === 'working' || coming) return
+    const lines = await tailOf(there.transcriptPath!)
+    if (!(stays ? standsStays : standsStill)(job, lines, there)) return
+    if (await door.say(agentId, text, inputId) !== 'taken') unsure()
+  }
+
   /** An agent that asked for itself ended its turn to be switched. When it wasn't, and stands where it was, it is told so once,
    *  in place of the message to go on. Not one that was closed, is at work again or has unsent text, nor one at its limit, which
    *  couldn't go on: its row says what there is. */
@@ -936,10 +1002,14 @@ export function createSwitcher(deps: SwitchDeps): {
     if (!row || row.sessionId !== job.row.sessionId) return
     job.row = row
     const look = first.state === 'unreadable' ? await atRest(job) : first
+    // At Codex's update screen it is told once the screen is gone (#6109).
+    if (look && isUpdate(look)) {
+      job.later = { text, stays: true }
+      return
+    }
     if (look?.state !== 'idle' || look.coming) return
     const lines = await tailOf(row.transcriptPath!)
-    // What the person wrote during that turn is none to go on with.
-    if (askedSince(engine, lines, Math.max(at, job.rested ?? 0)) || standsAt(stopIn(engine, agentId, lines, row.model))) return
+    if (!standsStays(job, lines, row)) return
     await save(job, step, { said: true })
     await door.say(agentId, text, inputId)
   }
@@ -1106,16 +1176,16 @@ export function createSwitcher(deps: SwitchDeps): {
   /** Waits until the agent is idle. Its unsent text is never thrown away, nor more of its background commands than may end. One
    *  picked by name for an agent at work waits for the turn's end outside the queue. */
   async function isIdle(job: Job): Promise<void> {
-    const { record: { named }, turns, seen } = job
+    const { record: { named }, turns, seen } = job, drawn = countsDrawn(job)
     job.seen = turns
     job.stirred = job.away = false
     await here(job)
     const { row } = job
     await closeMenu(job)
     const doing = async (): Promise<Look | null> => {
-      const look = named && turns === seen ? await door.look(row) : null
+      const look = named && turns === seen ? await door.look(row, drawn) : null
       // It stands at its limit, or its turn is over: it only has to come to rest. Or the core has only just started.
-      return !look || look.state === 'unreadable' ? atRest(job) : look
+      return !look || look.state === 'unreadable' ? atRest(job, drawn) : look
     }
     let look = await doing()
     if (look?.state === 'draft') {
@@ -1144,6 +1214,8 @@ export function createSwitcher(deps: SwitchDeps): {
     }
     job.rested = now()
     if (look && look.commands > mayEndOf(job, look.commands)) {
+      // A Now came as it was looked at: it is looked at again, as a Now looks.
+      if (drawn && !countsDrawn(job)) return isIdle(job)
       // That line asks again, so it says the limit as the first one did.
       const resetsAt = job.stop?.resetsAt ?? null
       throw refused(job, 'commands', { commands: look.commands, ...(resetsAt === null ? {} : { resetsAt }) })
@@ -1197,6 +1269,7 @@ export function createSwitcher(deps: SwitchDeps): {
     const { now: _, interrupted: __, ...before } = job.record
     job.record = before
     job.commands = commands
+    if (commands === null) job.mayEndAny = true
     job.pressed = undefined
     await save(job, 'waiting', { at: job.asked })
     return park(job, state)
@@ -1223,8 +1296,13 @@ export function createSwitcher(deps: SwitchDeps): {
     return null
   })
 
-  /** The agent once it doesn't work and can be read. Null: not in SETTLE_MS. */
-  const atRest = (job: Job): Promise<Look | null> => inTime(SETTLE_MS, (signal) => door.settled(job.row, signal), job.gone.signal)
+  /** Whether [job] is held for commands that the agent's screen alone counts, as Codex's (#6127): one somebody asked for is, as
+   *  for those the core counts. Not the automatic one, nor a Now: its button said it stops them, with no number. */
+  const countsDrawn = ({ record: { by, now: hurried }, mayEndAny }: Job): boolean => by !== 'auto' && !hurried && !mayEndAny
+
+  /** The agent once it doesn't work and can be read. Null: not in SETTLE_MS. [drawn]: as the door's `settled` has it. */
+  const atRest = (job: Job, drawn = false): Promise<Look | null> =>
+    inTime(SETTLE_MS, (signal) => door.settled(job.row, signal, drawn), job.gone.signal)
 
   /** Once a message that is being typed has reached the engine. */
   const typed = (job: Job): Promise<unknown> => inTime(TYPED_MS, () => new Promise(() => {}), job.gone.signal)

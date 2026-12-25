@@ -21,7 +21,7 @@ describe.skipIf(!hasTmux)('tmuxPaneInfo', () => {
 
   beforeAll(async () => {
     // A command whose name is certain (on macOS `sh` is bash).
-    tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'info', '-c', dir, 'sleep 600')
+    tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'info', '-x', '80', '-y', '17', '-c', dir, 'sleep 600')
     pane = tmux('display-message', '-p', '-t', 'info', '#{pane_id}')
     // The pane's process is tmux's own fork until it execs `sleep`: on the Linux CI runner
     // (2026-10-22) the read below came first and named `tmux`. Wait for the exec, briefly.
@@ -43,6 +43,8 @@ describe.skipIf(!hasTmux)('tmuxPaneInfo', () => {
     expect(info?.path.endsWith(dir.split('/').pop()!)).toBe(true)
     expect(info?.pid).toBeGreaterThan(0)
     expect(info?.tty).toMatch(/^\/dev\//)
+    expect(info?.rows).toBe(Number(tmux('display-message', '-p', '-t', pane, '#{pane_height}')))
+    expect(info?.rows).toBeGreaterThan(10)
   })
 
   it('is null for a pane tmux does not know', async () => {

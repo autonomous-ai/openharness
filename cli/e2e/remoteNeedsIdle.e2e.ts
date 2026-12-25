@@ -29,12 +29,13 @@
  * What stands in for what: the dial is a fake on a pseudo-terminal, and the backend and the engines are fakes, as in every
  * fleet test. On macOS a daemon leaves its dials to the account at the screen (cable/usbConsoleUser.ts). Where another
  * account is, A alone, never B, is told that the account at the screen is its own, by a preload that answers for
- * /dev/console; the report says `consoleStandIn`. The rest of A is real: its dial's attach, its word to the backend that
- * it has a dial, its sync of B, and its end of the lane.
+ * /dev/console, and so is this process, for its fake dial; the report says `consoleStandIn`. The rest of A is real: its
+ * dial's attach, its word to the backend that it has a dial, its sync of B, and its end of the lane.
  */
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { cpus, loadavg, tmpdir, totalmem } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterAll, afterEach, describe, expect, it, onTestFailed } from 'vitest'
@@ -211,6 +212,8 @@ describe.runIf(process.env.PERF === '1')('a linked computer\'s devices at idle, 
     closing.push(() => rmSync(preload, { recursive: true, force: true }))
     const mine = join(preload, 'consoleIsMine.cjs')
     writeFileSync(mine, CONSOLE_IS_MINE)
+    // This process too, whose fake dial asks whose the screen is before it opens (harness/fakeDial.ts).
+    if (standIn) createRequire(import.meta.url)(mine)
     const f: Fleet = await startFleet({
       dialOnA: lane, plugLater: true, mutual: true, scriptPath: bundle.path, claudeVersionB: MIN_CLAUDE,
       ...(standIn ? { envA: { NODE_OPTIONS: `--require=${JSON.stringify(mine)}` } } : {}),

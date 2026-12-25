@@ -29,6 +29,7 @@ import {
 } from './terminalTypes.js'
 import { codeOrLength } from './log.js'
 import { inTmuxRoom } from './tmuxControlGate.js'
+import { TMUX_SERVER_FORMAT, tmuxServerIn } from './paneServers.js'
 import { TmuxControlStream } from './tmuxStream.js'
 import {
   captureTmuxPane,
@@ -285,7 +286,7 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
     if (target === null) return terminalActionNotStarted('a session with its own variables needs a name without ":" or "."')
     const option = target ? ['-t', target] : []
     const owner = this.owner()
-    const args = ['new-session', '-d', '-P', '-F', '#{pane_id}']
+    const args = ['new-session', '-d', '-P', '-F', `#{pane_id} ${TMUX_SERVER_FORMAT}`]
     if (request.cwd) args.push('-c', request.cwd)
     if (request.label) args.push('-s', request.label)
     for (const [key, value] of variables) args.push('-e', `${key}=${value}`)
@@ -345,13 +346,14 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
     }
     // The first line: on stdin, a tmux that `start-server` just started prints its ~/.tmux.conf's errors to the
     // client after the pane id, where on a command line it shows them in the session instead.
-    const paneId = result.stdout.trim().split('\n')[0]?.trim() ?? ''
+    const [paneId = '', said = ''] = result.stdout.trim().split('\n')[0].split(' ')
     if (!/^%\d+$/.test(paneId)) {
       return terminalActionPossiblyExecuted('tmux created a session without returning its root pane')
     }
     await setPaneMouseOn(paneId)
     this.styledPanes.set(paneId, style)
-    return { state: 'succeeded', dispatch: 'executed', runtime: { backend: 'tmux', paneId } }
+    const server = tmuxServerIn(said)
+    return { state: 'succeeded', dispatch: 'executed', runtime: { backend: 'tmux', paneId }, ...(server ? { server } : {}) }
   }
 
   /**
@@ -580,7 +582,7 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
         }
       }),
       ...(result.noServer ? { serverGone: true as const } : {}),
-      ...(result.server !== undefined ? { server: String(result.server) } : {}),
+      ...(result.server !== undefined ? { server: result.server } : {}),
     }
   }
 
@@ -682,7 +684,7 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
   }
 
   async submitText(runtime: TmuxRuntimeRef, text: string, options?: SubmitOptions): Promise<TerminalActionResult> {
-    const sent = await sendToTmux(runtime.paneId, text, options?.beforeEnter, options?.allowed)
+    const sent = await sendToTmux(runtime.paneId, text, options)
     if (typeof sent === 'boolean') return legacyActionResult(sent, 'tmux submission')
     if ('notPasted' in sent) return terminalActionNotStarted(sent.notPasted)
     return terminalEnterWithheld(sent.withheld)
@@ -717,7 +719,9 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
    *
    * Streaming and injection need different thresholds, and they used to share one. This path
    * addresses the PANE — `capture-pane -t %N` out, `send-keys -t %N` in — and a tmux pane id is
-   * monotonic and never reused within a server, so the id alone is a safe address. Injection is the
+   * monotonic and never reused within a server. The next server numbers its panes from %0 again, so
+   * the id is an address only with its server: [expected] names the one the agent's pane is on, and
+   * the stream opens on no other (`TmuxControlStream.open`), nor with none named. Injection is the
    * one that types into whatever process owns the pane, and it keeps validating: see
    * `TerminalBackendCoordinator.validateLease` and the lease dispatch fallbacks. The reaper
    * (`coordinator.validate`) keeps validating too.
@@ -730,8 +734,7 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
    * `TmuxControlStream.open` reads `paneMeta` first and refuses a missing pane and a multi-pane
    * window. Dropping the check also takes a whole-process-table `ps` scan off every terminal open.
    *
-   * `expected` stays in the signature because `TerminalBackend` defines it; it is intentionally
-   * unused here.
+   * The rest of [expected], the engine and its process, is intentionally unused here.
    */
   async openStream(
     runtime: TmuxRuntimeRef,
@@ -740,7 +743,7 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
     sink: TerminalStreamSink,
     readOnly?: boolean,
   ): Promise<TerminalReadResult<TerminalStreamHandle<TmuxRuntimeRef>>> {
-    void expected
-    return TmuxControlStream.open(runtime.paneId, size, sink, readOnly)
+    if (!expected.server) return { state: 'failed', reason: 'TERMINAL_RUNTIME_UNAVAILABLE' }
+    return TmuxControlStream.open(runtime.paneId, expected.server, size, sink, readOnly)
   }
 }

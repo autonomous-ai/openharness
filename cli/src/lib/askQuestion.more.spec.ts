@@ -33,8 +33,10 @@ const asQuestion = (view: ReturnType<typeof parseQuestionPane>): QuestionView =>
   expect(view?.kind).toBe('question')
   return view as QuestionView
 }
+/** The asking every approval here is (#6147): with none known its id is another each time. */
+const ASKING = '1766538000000|toolu_1'
 const idOf = (capture: string, engine: AgentEngine = 'claude'): string =>
-  questionRequestId('s1', asQuestion(parseEngineQuestionPane(engine, capture)))
+  questionRequestId('s1', asQuestion(parseEngineQuestionPane(engine, capture)), ASKING)
 
 const CLOSED = '❯ \n  ⏸ plan mode on (shift+tab to cycle)'
 const FOOTER = 'Enter to select · ↑/↓ to navigate · Esc to cancel'
@@ -358,6 +360,7 @@ function rig(captures: Array<string | null>, opts: {
   const texts: string[] = []
   let i = 0
   const controller = new AskQuestionController({
+    asking: () => ASKING,
     getSession: () => ({ sessionId: 's1', tmuxPane: '%1', engine: opts.engine ?? 'claude' } as unknown as RegisteredSession),
     capture: async () => captures[Math.min(i++, captures.length - 1)],
     sendText: async (_pane, text) => { texts.push(text); return opts.sendText?.(text) ?? true },
@@ -408,6 +411,42 @@ describe('AskQuestionController — refusing before anything is typed', () => {
     expect(await pinned.controller.answer(drink('Tea'))).toEqual({ ok: true })
     expect(acquire).toHaveBeenCalledWith('s1', { forAnswer: true })
     expect(release).toHaveBeenCalledTimes(1)
+  })
+
+  // A message being typed holds the pane for a moment (#6068).
+  it('waits for a pane that is busy for a moment, then keys the answer once', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const release = vi.fn(), wait = vi.fn(async () => {})
+    const acquire = vi.fn<() => (() => void) | null>().mockReturnValueOnce(null).mockReturnValueOnce(null).mockReturnValue(release)
+    const r = rig([DRINK, CLOSED], { deps: { acquireControl: acquire, wait } })
+    expect(await r.controller.answer(drink('Tea'))).toEqual({ ok: true })
+    expect(r.keys).toEqual(['1'])
+    expect(wait.mock.calls.slice(0, 2)).toEqual([[100], [100]])
+    expect(release).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits 5 seconds at most, and types nothing', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let waited = 0
+    const r = rig([DRINK], { deps: { acquireControl: () => null, wait: async (ms) => { waited += ms } } })
+    expect(await r.controller.answer(drink('Tea'))).toMatchObject({ ok: false, error: 'ANSWER_BUSY' })
+    expect(waited).toBe(5_000)
+    expect(r.keys).toEqual([])
+  })
+
+  it('looks for the agent and its question again after the wait: gone or another by then, nothing is typed', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    let there = true
+    const gone = rig([DRINK], { deps: { acquireControl: () => null, wait: async () => { there = false },
+      getSession: () => there ? { sessionId: 's1', tmuxPane: '%1', engine: 'claude' } as unknown as RegisteredSession : undefined } })
+    expect(await gone.controller.answer(drink('Tea'))).toMatchObject({ ok: false, error: 'AGENT_NOT_FOUND' })
+    expect(gone.keys).toEqual([])
+
+    let busy = true
+    const changed = rig([dialog('Which snack?', ['Cake', 'Fruit'])], { deps: { acquireControl: () => busy ? null : () => {}, wait: async () => { busy = false } } })
+    expect(await changed.controller.answer(drink('Tea'))).toMatchObject({ ok: false, error: 'STALE_QUESTION' })
+    expect(changed.keys).toEqual([])
   })
 
   it('drives one answer at a time per agent: a second one while the first is keyed is ANSWER_BUSY', async () => {
@@ -680,7 +719,7 @@ describe('QuestionWatcher — polling', () => {
     let i = 0
     const seen: string[] = [], gone: string[] = []
     const w = new QuestionWatcher({
-      getSession: () => session({ engine }), capture: async () => captures[i++] ?? CLOSED, hasDevice: () => true,
+      getSession: () => session({ engine }), capture: async () => captures[i++] ?? CLOSED, hasDevice: () => true, asking: () => ASKING,
       onQuestion: (_s, id) => { seen.push(id) }, onQuestionGone: (_s, id) => { gone.push(id) },
     })
     const tick = (): Promise<void> => (w as unknown as { tick: (s: string) => Promise<void> }).tick('s1')

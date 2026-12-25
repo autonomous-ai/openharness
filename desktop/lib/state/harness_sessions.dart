@@ -3,6 +3,7 @@ import 'package:collection/collection.dart' show compareNatural;
 import '../core/models.dart';
 import '../core/relative_time.dart';
 import 'app_state.dart';
+import 'harness_activity.dart';
 import 'pending_question.dart';
 import 'swarm_navigation.dart';
 
@@ -58,15 +59,19 @@ class HarnessSession {
     required this.machine,
     required this.agent,
     required this.open,
-    required this.working,
+    required this.activity,
     this.question,
   });
 
   final MachineState machine;
   final Agent agent;
-  final bool open, working;
+  final bool open;
+
+  /// [harnessActivity]'s; null when it has none.
+  final HarnessActivity? activity;
   final PendingQuestion? question;
   bool get needsInput => question != null && !agent.isStopped;
+  bool get working => activity == HarnessActivity.working;
 
   /// Conversation activity, independent of opening or focusing the session.
   DateTime? get lastActivityAt => agent.lastActivityAt;
@@ -114,8 +119,8 @@ class HarnessSession {
       ? 'Could not close'
       : agent.closePlanState == 'waiting'
       ? 'Stops after finishing'
-      : working
-      ? 'Working'
+      : working || activity == HarnessActivity.background
+      ? activity!.label
       : agent.terminalAvailable
       ? 'Ready'
       : 'Unavailable';
@@ -158,7 +163,7 @@ List<HarnessSession> harnessSessions(
             machine: machine,
             agent: agent,
             open: open.contains((machine.machine.machineId, agent.id)),
-            working: machine.processingAgentIds.contains(agent.id),
+            activity: harnessActivity(app, machine.machine.machineId, agent.id),
             question: machine.blockedAgents[agent.id],
           ),
     // Keep a real pending question visible while its roster entry is missing.
@@ -171,7 +176,7 @@ List<HarnessSession> harnessSessions(
             machine: machine,
             agent: Agent(id: question.agentId, name: 'Unavailable harness'),
             open: open.contains((machine.machine.machineId, question.agentId)),
-            working: false,
+            activity: null,
             question: question,
           ),
   ];

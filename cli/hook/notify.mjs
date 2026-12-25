@@ -115,6 +115,20 @@ function refusedPath(value, platform = process.platform) {
   return /^[\\/][\\/]/.test(path) || /^[\\/]\?\?[\\/]/.test(path) || /^[^\\/]:(?![\\/])/.test(path)
 }
 
+/**
+ * A `\\?\X:\…` path in its plain form, `X:\…`, when every part is a name Windows keeps as written; any other value as
+ * it came. src/config/localPath.ts plainPath, which the daemon applies too: real Codex 0.177.4 names a resumed rollout
+ * `\\?\C:\…`, and the admission refused it (#6111). The hook is a file of its own, so it carries a copy;
+ * localPath.hook.spec.ts holds it equal on __fixtures__/plain-path-vectors.json.
+ */
+function plainPath(value, platform = process.platform) {
+  if (platform !== 'win32' || typeof value !== 'string' || !/^\\\\\?\\[A-Za-z]:\\/.test(value)) return value
+  // With the prefix Windows does not clean a path: a part the cleaning would touch names another file, or a device.
+  const same = (part) => part !== '' && !/[. ]$/.test(part) && !/[\u0000-\u001f/:*?"<>|]/.test(part)
+    && !/^(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³]|CONIN\$|CONOUT\$) *(?:\.|$)/i.test(part)
+  return value.slice(7).split('\\').every(same) ? value.slice(4) : value
+}
+
 /** The flags and settings the hook reads as folders or programs. One off this computer and the hook does nothing, as
  *  for a payload it cannot read: it never opens it. A program named bare is looked up on PATH, below. */
 const PATH_FLAGS = ['--data-dir', '--claude-projects-dir', '--codex-home', '--grok-home', '--cursor-home', '--hermes-home',
@@ -271,9 +285,10 @@ function agyTranscriptPath(p, conversationId) {
   return join(p.agyBrainDir, conversationId, '.system_generated', 'logs', 'transcript_full.jsonl')
 }
 
-/** True when the path is a real file on disk right now (undefined/missing → false). */
+/** True when the path is a real file on disk right now (undefined/missing → false). A path the rule refuses reads as not
+ *  there, before any file call. */
 function existsPath(file) {
-  if (typeof file !== 'string' || !file) return false
+  if (typeof file !== 'string' || !file || refusedPath(file)) return false
   try { return statSync(file).isFile() } catch { return false }
 }
 
@@ -780,7 +795,8 @@ function ownCodexHome() {
  */
 function ownCodexRollout(path) {
   const home = ownCodexHome()
-  if (!home || typeof path !== 'string' || !isAbsolute(path)) return path
+  // The path is checked first: one the rule refuses is never resolved, and stays as it came.
+  if (!home || typeof path !== 'string' || !isAbsolute(path) || refusedPath(path)) return path
   for (const top of ['sessions', 'archived_sessions']) {
     const folder = join(home, top)
     if (isWithin(folder, path)) return path
@@ -1997,18 +2013,19 @@ function isWithin(root, file) {
 
 /** [filePath] is a transcript of this account's under [folder]: the sessions folder [engine]'s command names unless given. */
 function validTranscriptPath(engine, filePath, p, folder) {
+  const sessions = folder ? folder
+    : engine === 'codex' ? p.codexSessionsDir
+    : engine === 'grok' ? p.grokSessionsDir
+    : engine === 'agy' ? p.agyBrainDir
+    : engine === 'copilot' ? p.copilotSessionsDir
+    : engine === 'cursor' ? p.cursorProjectsDir
+    : engine === 'commandcode' ? p.commandcodeProjectsDir
+    : p.claudeProjectsDir
+  // The path is checked first: a file or folder the rule refuses is never resolved, and holds no transcript.
+  if (refusedPath(filePath) || refusedPath(sessions)) return false
   try {
     const actual = realpathSync(filePath)
-    const root = realpathSync(
-      folder ? folder
-        : engine === 'codex' ? p.codexSessionsDir
-        : engine === 'grok' ? p.grokSessionsDir
-        : engine === 'agy' ? p.agyBrainDir
-        : engine === 'copilot' ? p.copilotSessionsDir
-        : engine === 'cursor' ? p.cursorProjectsDir
-        : engine === 'commandcode' ? p.commandcodeProjectsDir
-        : p.claudeProjectsDir,
-    )
+    const root = realpathSync(sessions)
     const st = statSync(actual)
     if (!st.isFile() || !isWithin(root, actual)) return false
     if (engine === 'cursor') {
@@ -2053,6 +2070,8 @@ function adoptedHomes(engine, p) {
 /** Whether the sessions folder [root] holds [path], as it is written or through a link to its home. The home is compared,
  *  not the sessions in it, which two homes can share. */
 function holdsPath(root, path) {
+  // The path is checked first: a folder or file the rule refuses is never resolved, and holds nothing.
+  if (refusedPath(root) || refusedPath(path)) return false
   if (isWithin(root, path)) return true
   const real = (folder) => { try { return realpathSync.native(folder) } catch { return null } }
   const home = real(dirname(root))
@@ -2097,7 +2116,8 @@ function homeAnnounced(engine, row, pending, sessionId, transcriptPath, p) {
   // Claude Code's homes may share one project, whose files are then in either; a Codex home's are its own.
   const roots = !codex ? [...named.map(sessionsIn), ...defaults] : home === null ? defaults : [sessionsIn(home)]
   const known = (home === pending.home ? pending.transcriptPath : row.transcriptPath) || ''
-  const unwritten = !codex && !existsSync(transcriptPath) && row.sessionId === sessionId && basename(known) === `${sessionId}.jsonl`
+  // The path is checked first: one the rule refuses reads as not there.
+  const unwritten = !codex && (refusedPath(transcriptPath) || !existsSync(transcriptPath)) && row.sessionId === sessionId && basename(known) === `${sessionId}.jsonl`
   const file = unwritten ? known : transcriptPath
   return roots.some((root) => validTranscriptPath(engine, file, p, root)) ? { home, transcriptPath: file } : undefined
 }
@@ -2895,6 +2915,8 @@ async function main() {
     return
   }
 
+  // Codex on Windows names a resumed rollout \\?\C:\… (#6111): every check below, and what is stored, reads it plain.
+  if (input && typeof input === 'object') for (const key of ['transcript_path', 'transcriptPath']) if (typeof input[key] === 'string') input[key] = plainPath(input[key])
   if (engine === 'codex' && input && typeof input === 'object') input.transcript_path = ownCodexRollout(input.transcript_path)
   const event = input.hook_event_name || input.hookEventName
   const tmuxPane = process.env.TMUX_PANE

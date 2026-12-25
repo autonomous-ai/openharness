@@ -7,6 +7,7 @@ import '../measurement/product_measurement.dart' show newProductReceipt;
 import 'sent_message_words.dart';
 
 // Kept in step with the Desktop's (desktop/lib/state/sent_messages.dart), which opens a hidden message box.
+// The phone also keeps what was typed once no box shows it, with its caret: the Desktop does not.
 
 export 'sent_message_words.dart' show Attached;
 
@@ -40,7 +41,21 @@ ConversationEnd? conversationEnd(
 
 typedef SentLine = ({String text, bool error});
 
+/// Where the words [sent] stand in a box that may have been typed on since: they begin it, from [from] on, and the space
+/// after them goes too. Null for a box that begins with anything else, "ship items" for "ship it" too: it is not what
+/// was sent.
+({int start, int end})? _sentIn(String box, String sent, [int from = 0]) {
+  final words = RegExp.escape(sent.trim());
+  final found = RegExp('(\\s*)$words(?:\\s+|\$)').matchAsPrefix(box, from);
+  return found == null
+      ? null
+      : (start: from + found[1]!.length, end: found.end);
+}
+
 typedef _Key = ({String machineId, String agentId});
+
+/// What a message was refused for: the question the app heard under this id. With no id, only the turn's end closes it.
+typedef _Question = ({String? id});
 
 /// Where a message is: no ending heard and not found, in the agent's hands or the person's, or in the message box again.
 enum _Place { waiting, gone, back }
@@ -57,6 +72,7 @@ class _Message {
     required this.boxed,
     required this.attached,
     required this.failed,
+    required this.question,
     required this.heard,
   }) : settled = heard;
 
@@ -72,7 +88,10 @@ class _Message {
   final Attached? attached;
 
   /// The error line of the text it came back as and is sent again: back with it if this can't go.
-  final String? failed;
+  String? failed;
+
+  /// What its error line, or [failed], asks the person to answer: the line goes once that is no longer asked.
+  _Question? question;
 
   _Place place = _Place.waiting;
   _Look look = _Look.no;
@@ -89,7 +108,7 @@ class _Message {
   /// Its line in the conversation can't be taken for another's.
   bool settled;
 
-  /// Harness's words: why it waits, why it didn't go, or why that isn't known.
+  /// Harness's words: why it waits, why it didn't go, or why that isn't known. Empty: only what was [attached] is said.
   String? words;
 
   bool get waiting => place == _Place.waiting && !heard;
@@ -120,10 +139,14 @@ class _Agent {
 
   final _Key key;
 
-  /// The message box's whole text.
+  /// The message box's whole text. It outlives the field that shows it.
   String box = '';
 
-  /// When something last came back into [box], which then outlives the field that shows it. Null once the box is empty.
+  /// Where the person last left the caret in a field on [box], moved with the text since. Negative for none: the end.
+  int caret = -1;
+
+  /// When something last came back into [box], which is then never dropped for [SentMessages.maxDrafts]. Null once the
+  /// box is empty.
   DateTime? backAt;
 
   /// What is being sent from the box and still in it, and which of that had come back: the terminal may have to be taken
@@ -198,6 +221,9 @@ class SentMessages extends ChangeNotifier {
   final DateTime Function() _now;
 
   static const maxPerAgent = 20;
+
+  /// How much typed text is kept that no box shows: for how many agents, and how many characters in all.
+  static const maxDrafts = 20, maxDraftCharacters = 200000;
   static const waitShownAfter = Duration(seconds: 2);
 
   /// Longer than the two halves of a double tap or a double press are apart, shorter than it takes to read why.
@@ -234,8 +260,10 @@ class SentMessages extends ChangeNotifier {
       for (final message in back) {
         message.place = _Place.gone;
       }
-      final at = held.indexOf(content, agent.blocks.lastOrNull?.end ?? 0);
-      if (at >= 0) _splice(agent, at, at + content.length, '');
+      final from = agent.blocks.lastOrNull?.end ?? 0;
+      if (_sentIn(held, content, from) case final at?) {
+        _splice(agent, at.start, at.end, '');
+      }
     }
     // What came back and goes again, alone or with more, is this message from here on.
     final again = back.where((message) => message.place != _Place.back);
@@ -251,6 +279,7 @@ class SentMessages extends ChangeNotifier {
       attached:
           attached ?? again.map((one) => one.attached).nonNulls.lastOrNull,
       failed: failed == null ? null : failed.words ?? kMayNotHaveBeenSent,
+      question: failed?.question,
       heard: !answers(machineId),
     );
     agent.errors.removeWhere((message) => message.place != _Place.back);
@@ -272,7 +301,7 @@ class SentMessages extends ChangeNotifier {
     if (agent == null || message?.place != _Place.waiting) return;
     if (message!.boxed) _putBack(agent, message);
     if (message.failed case final words?) {
-      _fail(agent, message, words);
+      _fail(agent, message, words, message.question);
     } else if (!message.boxed || message.heard) {
       // Who sent it keeps it: the mic, a first task. On an older computer it is the person's text, as typed.
       agent.messages.remove(message);
@@ -307,7 +336,12 @@ class SentMessages extends ChangeNotifier {
         if (state == 'in_prompt') _fail(agent, message, words);
       case 'refused':
         message.heard = true;
-        _giveBack(agent, message, words);
+        final _Question? question = switch (payload['question']) {
+          {'id': final String id} when id.isNotEmpty => (id: id),
+          final Map said when !said.containsKey('id') => (id: null),
+          _ => null,
+        };
+        _giveBack(agent, message, words, question);
       case 'unknown':
         message
           ..heard = true
@@ -352,10 +386,37 @@ class SentMessages extends ChangeNotifier {
     _changed(agent);
   }
 
-  /// The person may have pressed that Enter at another computer: what was left is looked for once.
-  void turnEnded(String machineId, String agentId) {
+  /// The agent asks question [id], or it is said again. One in another's place comes with no close of that one.
+  void questionAsked(String machineId, String agentId, String id) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
     if (agent == null) return;
+    _answered(agent, (question) => question.id != null && question.id != id);
+  }
+
+  /// The agent's question [id] is no longer asked, wherever it was answered. A refusal for it is always heard before.
+  void questionClosed(String machineId, String agentId, Object? id) {
+    final agent = _agents[(machineId: machineId, agentId: agentId)];
+    if (agent == null || id is! String) return;
+    _answered(agent, (question) => question.id == id);
+  }
+
+  /// [ids] are all the questions open on the computer: any other was answered while the app was away.
+  void questionsOpen(String machineId, Set<String> ids) {
+    for (final agent in _agents.values.toList()) {
+      if (agent.key.machineId != machineId) continue;
+      _answered(
+        agent,
+        (question) => question.id != null && !ids.contains(question.id),
+      );
+    }
+  }
+
+  /// It takes the lines that asked for an answer, unless it is an earlier turn's read again ([replay]). And the person
+  /// may have pressed that Enter at another computer: what was left is looked for once.
+  void turnEnded(String machineId, String agentId, {bool replay = false}) {
+    final agent = _agents[(machineId: machineId, agentId: agentId)];
+    if (agent == null) return;
+    if (!replay) _answered(agent, (_) => true);
     for (final message in agent.left) {
       message.look = _Look.next;
     }
@@ -364,6 +425,15 @@ class SentMessages extends ChangeNotifier {
 
   void agentGone(String machineId, String agentId) {
     _forget((machineId: machineId, agentId: agentId));
+    notifyListeners();
+  }
+
+  /// The computer left the account.
+  void machineGone(String machineId) {
+    _agents.keys
+        .where((key) => key.machineId == machineId)
+        .toList()
+        .forEach(_forget);
     notifyListeners();
   }
 
@@ -380,7 +450,7 @@ class SentMessages extends ChangeNotifier {
       final said = failed.words ?? kMayNotHaveBeenSent;
       final left = failed.given ? failed.attached : null;
       return (
-        text: left == null ? said : '$said ${attachedLeft(left)}',
+        text: left == null ? said : '$said ${attachedLeft(left)}'.trimLeft(),
         error: true,
       );
     }
@@ -431,22 +501,61 @@ class SentMessages extends ChangeNotifier {
   String box(String machineId, String agentId) =>
       _agents[(machineId: machineId, agentId: agentId)]?.box ?? '';
 
-  /// The person changed the box's text.
-  void edited(String machineId, String agentId, String text) {
-    if (text == box(machineId, agentId)) return;
-    final agent = _agent((machineId: machineId, agentId: agentId));
-    final back = agent.back.length;
-    _setBox(agent, text);
-    // Not at every key typed, and never while a box is being built.
-    if (text.trim().isEmpty || agent.back.length != back) _changed(agent);
+  /// The person changed the box's text, or moved its [caret].
+  void edited(String machineId, String agentId, String text, int caret) {
+    final key = (machineId: machineId, agentId: agentId);
+    if (text != box(machineId, agentId)) {
+      final agent = _agent(key), back = agent.back.length;
+      _setBox(agent, text);
+      // Not at every key typed, and never while a box is being built.
+      if (text.trim().isEmpty || agent.back.length != back) _changed(agent);
+    }
+    _agents[key]?.caret = caret;
+  }
+
+  /// [text] went from the box to another account's agent, whose chat answers for it: no message is kept.
+  void took(String machineId, String agentId, String text) {
+    final agent = _agents[(machineId: machineId, agentId: agentId)];
+    if (agent == null) return;
+    // What was typed after it since stays.
+    if (_sentIn(agent.box, text) case final at?) _splice(agent, 0, at.end, '');
   }
 
   /// No message box shows this agent any more.
   void closed(String machineId, String agentId) {
-    final agent = _agents[(machineId: machineId, agentId: agentId)];
-    if (agent == null || agent.backAt != null) return;
-    _setBox(agent, agent.sending?.text ?? '');
+    final key = (machineId: machineId, agentId: agentId);
+    final agent = _agents.remove(key);
+    if (agent == null) return;
+    // Now the one left last.
+    _agents[key] = agent;
+    _dropOldDrafts();
   }
+
+  /// Keeps [maxDrafts] and [maxDraftCharacters]: the one left longest ago goes first. Not what a box shows, came back or
+  /// is being sent.
+  void _dropOldDrafts() {
+    var drafts = 0, characters = 0;
+    for (final agent in _agents.values.toList().reversed) {
+      final length = agent.box.length;
+      if (length == 0 ||
+          agent.backAt != null ||
+          agent.sending != null ||
+          _shown(agent.key)) {
+        continue;
+      }
+      // One alone too long takes no other with it.
+      final fits = length <= maxDraftCharacters;
+      if (fits) {
+        drafts++;
+        characters += length;
+      }
+      if (!fits || drafts > maxDrafts || characters > maxDraftCharacters) {
+        _setBox(agent, '');
+      }
+    }
+  }
+
+  bool _shown(_Key key) => _boxes.any((box) => box._key == key);
 
   @override
   void dispose() {
@@ -576,16 +685,52 @@ class SentMessages extends ChangeNotifier {
     if (block != null) _splice(agent, block.start, block.end, '');
   }
 
-  void _giveBack(_Agent agent, _Message message, String? words) {
+  /// The lines whose question is [over] go, and don't come back with a send that fails. Only the lines: the text that
+  /// came back stays, and is still that message.
+  void _answered(_Agent agent, bool Function(_Question question) over) {
+    final answered = {
+      for (final message in agent.messages.followedBy(agent.errors))
+        if (message.question case final question? when over(question)) message,
+    };
+    if (answered.isEmpty) return;
+    for (final message in answered) {
+      message
+        ..failed = null
+        ..question = null;
+      // What was attached didn't come back with the text: that is still said, alone.
+      if (message.attached == null) {
+        agent.errors.remove(message);
+      } else if (agent.errors.contains(message)) {
+        message.words = '';
+      } else {
+        message.failed = '';
+      }
+    }
+    _changed(agent);
+  }
+
+  void _giveBack(
+    _Agent agent,
+    _Message message,
+    String? words, [
+    _Question? question,
+  ]) {
     message.look = _Look.no;
     final stood = agent.errors.contains(message);
     if (!message.given) _putBack(agent, message);
     // Not of text the person changed or deleted, once its line went.
-    if (stood || !message.gone) _fail(agent, message, words);
+    if (stood || !message.gone) _fail(agent, message, words, question);
   }
 
-  void _fail(_Agent agent, _Message message, String? words) {
-    message.words = words;
+  void _fail(
+    _Agent agent,
+    _Message message,
+    String? words, [
+    _Question? question,
+  ]) {
+    message
+      ..words = words
+      ..question = question;
     agent.errors
       ..remove(message)
       ..add(message);
@@ -630,7 +775,9 @@ class SentMessages extends ChangeNotifier {
     );
   }
 
-  void _setBox(_Agent agent, String text, [int Function(int at)? caret]) {
+  void _setBox(_Agent agent, String text, [int Function(int at)? moved]) {
+    final caret = moved ?? (int at) => math.min(at, text.length);
+    final stood = agent.caret < 0 ? -1 : caret(agent.caret);
     agent.box = text;
     // One the person changed is theirs now.
     final standing = {for (final block in agent.blocks) block.message};
@@ -643,9 +790,11 @@ class SentMessages extends ChangeNotifier {
     }
     for (final box in _boxes) {
       if (box._key == agent.key) {
-        box._show(text, caret ?? (at) => math.min(at, text.length));
+        box._show(text, caret);
       }
     }
+    // Once each field has told its own ([edited]).
+    agent.caret = stood;
   }
 }
 
@@ -665,16 +814,18 @@ class SentBox {
     final key = (machineId: machineId, agentId: agentId);
     if (key == _key) return;
     final mounted = _key == null;
-    _leave();
-    _key = key;
+    _turn(key);
     final text = _sent.box(machineId, agentId);
+    final caret = _sent._agents[key]?.caret ?? -1;
     if (mounted && text.isEmpty) {
       // The text the field was made with.
       _onField();
     } else {
       _field.value = TextEditingValue(
         text: text,
-        selection: TextSelection.collapsed(offset: text.length),
+        selection: TextSelection.collapsed(
+          offset: caret < 0 ? text.length : caret,
+        ),
       );
     }
   }
@@ -694,25 +845,30 @@ class SentBox {
     } finally {
       // Not the next one: this one may have gone from the box long ago.
       if (agent.sending == sending) agent.sending = null;
+      // It did not go, and its field may have.
+      _sent._dropOldDrafts();
     }
   }
 
   void dispose() {
     _field.removeListener(_onField);
-    _leave();
+    _turn(null);
     _sent._boxes.remove(this);
   }
 
-  void _leave() {
-    final key = _key;
-    _key = null;
-    if (key == null || _sent._boxes.any((box) => box._key == key)) return;
-    _sent.closed(key.machineId, key.agentId);
+  void _turn(_Key? key) {
+    final left = _key;
+    // First: what the field turns to is not dropped for what it leaves.
+    _key = key;
+    if (left == null || _sent._shown(left)) return;
+    _sent.closed(left.machineId, left.agentId);
   }
 
   void _onField() {
-    final key = _key;
-    if (key != null) _sent.edited(key.machineId, key.agentId, _field.text);
+    if (_key case (:final machineId, :final agentId)?) {
+      final TextEditingValue(:text, :selection) = _field.value;
+      _sent.edited(machineId, agentId, text, selection.extentOffset);
+    }
   }
 
   void _show(String text, int Function(int at) caret) {

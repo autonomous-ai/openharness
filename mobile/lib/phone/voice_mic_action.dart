@@ -82,7 +82,7 @@ VoiceMicAction _tapAction(
   void send() => unawaited(voice.submit(_deliver(voice, session)));
   void start() {
     beginWords(voice, session);
-    unawaited(voice.startListening(pretend: session.voicePretend));
+    unawaited(voice.startListening());
   }
 
   if (voice.isSending) return _face(VoiceMicFace.sending);
@@ -199,12 +199,7 @@ VoiceMicAction _holdAction(
     onHoldStart: live
         ? () {
             beginWords(voice, session);
-            unawaited(
-              voice.startHold(
-                _deliver(voice, session),
-                pretend: session.voicePretend,
-              ),
-            );
+            unawaited(voice.startHold(_deliver(voice, session)));
           }
         : null,
     onHoldFinish: live ? _release(voice, session) : null,

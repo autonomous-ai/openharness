@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from './registry.js'
+import { paneServers } from './paneServers.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import { prepareTerminalBackends, TerminalBackendCoordinator, terminalLogicalKey } from './terminalBackendCoordinator.js'
 import { TMUX_KEYS } from './terminalKeys.js'
 import { terminalRouteKey } from './terminalRuntime.js'
-import { TERMINAL_LEASE_REFUSED, type TerminalPaneRead, type TerminalRuntimeRef, type TerminalStreamHandle, type TerminalStreamSink } from './terminalTypes.js'
+import { TERMINAL_LEASE_REFUSED, type SubmitOptions, type TerminalPaneRead, type TerminalRuntimeRef, type TerminalStreamHandle, type TerminalStreamSink } from './terminalTypes.js'
 
 const tmux: TerminalRuntimeRef = { backend: 'tmux', paneId: '%1' }
 const second: TerminalRuntimeRef = { backend: 'tmux', paneId: '%2' }
@@ -127,13 +128,14 @@ describe('TerminalBackendCoordinator', () => {
     const current = session()
     current.active = false
     const sink: TerminalStreamSink = { onData: vi.fn(), onClose: vi.fn() }
+    paneServers.made(current.agentId, tmux, '10:1')
 
     await expect(coordinator.openStream(current, { cols: 80, rows: 24 }, sink)).resolves.toEqual({
       state: 'succeeded', value: handle,
     })
     expect(tmuxBackend.openStream).toHaveBeenCalledWith(
       tmux,
-      { engine: 'claude', processIdentity: current.processIdentity },
+      { engine: 'claude', processIdentity: current.processIdentity, server: '10:1' },
       { cols: 80, rows: 24 },
       sink,
       false,
@@ -146,6 +148,7 @@ describe('TerminalBackendCoordinator', () => {
     const coordinator = new TerminalBackendCoordinator([tmuxBackend], ['tmux'])
     const current = session()
     current.active = false
+    for (const runtime of current.runtimes) paneServers.made(current.agentId, runtime, '10:1')
 
     await expect(coordinator.openStream(
       current,
@@ -317,6 +320,17 @@ describe('TerminalBackendCoordinator', () => {
     expect(await coordinator.submitTextForLease(current, acquired.value, 'hello', { allowed: () => allowed }))
       .toMatchObject({ state: 'failed', dispatch: 'not_started', reason: 'terminal control revoked' })
     expect(submit).not.toHaveBeenCalled()
+  })
+
+  it('a pane that turned the text away has none of it: told as waiting again, for the next one', async () => {
+    const steps: string[] = [], submit = vi.fn(async (runtime: TerminalRuntimeRef, _text: string, options?: SubmitOptions) => {
+      options!.at!('pasting')
+      return runtime.paneId === '%1' ? { state: 'failed' as const, dispatch: 'rejected' as const, reason: 'gone' } : { state: 'succeeded' as const, dispatch: 'executed' as const }
+    })
+    const coordinator = new TerminalBackendCoordinator([backend('tmux:default', submit)], ['tmux']), current = session(), acquired = await coordinator.acquireLease(current)
+    if (acquired.state !== 'succeeded') throw new Error('no lease')
+    expect(await coordinator.submitTextForLease(current, acquired.value, 'hello', { at: (step) => { steps.push(step) } })).toMatchObject({ state: 'succeeded' })
+    expect(steps).toEqual(['pasting', 'waiting', 'pasting'])
   })
 
   it('hands the check before the Enter to the backend, on every way a text is submitted', async () => {
@@ -578,5 +592,28 @@ describe('prepareTerminalBackends', () => {
     ])
     expect(error.mock.calls).toEqual([['[terminal] tmux: could not prepare tmux: Error'], ['[terminal] ptyhost: could not prepare ptyhost: string']])
     error.mockRestore()
+  })
+})
+
+// A pane's number is an address only with its server on tmux (paneServers.ts): no other host is asked for one.
+describe('a window on a host that is not tmux', () => {
+  const pty: TerminalRuntimeRef = { backend: 'ptyhost', instance: 'p1', paneId: '%1' }
+  const size = { cols: 80, rows: 24 }, sink: TerminalStreamSink = { onData: () => {}, onClose: () => {} }
+  const row = (): RegisteredSession => ({ ...session(), runtimes: [pty], primaryRuntimeKey: terminalRouteKey(pty), tmuxPane: '' })
+  const host = (opened: Awaited<ReturnType<NonNullable<TerminalBackend['openStream']>>>) => ({
+    ...backend('ptyhost:p1', vi.fn()), name: 'ptyhost' as const, openStream: vi.fn(async () => opened) }) as unknown as TerminalBackend
+
+  // Configured at the start, or reached later on another machine's behalf (`addBackend`).
+  it.each(['configured', 'added'] as const)('opens and fails at once, with no server asked for and no pass (%s)', async (kind) => {
+    for (const opened of [{ state: 'succeeded' as const, value: streamHandle() }, { state: 'failed' as const, reason: 'PTY_FIXTURE' }]) {
+      const look = vi.fn(async () => {}), own = host(opened), current = row()
+      const coordinator = new TerminalBackendCoordinator(kind === 'configured' ? [own] : [], ['ptyhost'], { look })
+      if (kind === 'added') coordinator.addBackend(own)
+      const opening = coordinator.openStream(current, size, sink)
+      // In the same turn: nothing was waited for.
+      expect(own.openStream).toHaveBeenCalledExactlyOnceWith(pty, { engine: 'claude', processIdentity: current.processIdentity }, size, sink, false)
+      expect(await opening).toEqual(opened)
+      expect(look).not.toHaveBeenCalled()
+    }
   })
 })

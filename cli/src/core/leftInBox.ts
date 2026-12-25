@@ -1,25 +1,34 @@
 /**
  * The words Harness typed into an agent's box without their Enter, or whose Enter was never seen taken (#5716), or a teammate's
- * that a Stop put back there (#6050): kept here, one entry per agent and in memory only, so they are finished or let go, never
- * joined with the next message. Only for an engine whose policy says so: its own code reads what the box holds. Every look runs
- * under the pane's write lock, its caller's, and the only key ever pressed is Enter, on a box read to hold exactly those words: a
- * person's draft is never cleared or sent.
+ * that a Stop put back there (#6050): kept here, one entry per agent, so they are finished or let go, never joined with the next
+ * message. The words are in memory only; the agent's row says that some may be there (`wordsInBox`, #6058), so a daemon restarted
+ * since has the next message wait too, for a box it reads empty: whose words it holds nobody can tell by then. Only for an engine
+ * whose policy says so: its own code reads what the box holds. Every look runs under the pane's write lock, its caller's, and the
+ * only key ever pressed is Enter, on a box read to hold exactly those words: a person's draft is never cleared or sent.
  */
-import type { RegisteredSession } from '../lib/registry.js'
+import type { RegisteredSession, WordsInBox } from '../lib/registry.js'
 import { sid } from '../lib/log.js'
 import type { ScreenReader } from '../lib/screenReader.js'
 import { passingHold, type MessageHold } from '../lib/messageHolds.js'
 import type { SubmissionReading } from '../engines/facets/submission.js'
 import { fingerprint, LEFT_IN_BOX, LEFT_UNREAD, LEFT_UNSURE, PANE_WAIT_MAX_MS, type LeftEnd } from '../lib/sessionInput.js'
 import type { SubmissionReader } from '../lib/submissionReader.js'
+import { sameProcessIdentity } from '../lib/terminalRuntime.js'
+import type { ProcessIdentity } from '../lib/terminalTypes.js'
 import type { TerminalControl } from './terminals/control.js'
 import { launchBound } from './engines/sessionBinding.js'
 
-/** How long after words were typed as `/clear` ran an empty box may mean that the engine has not drawn them yet (#5757). */
+/** How long after words were typed an empty box may mean that the engine has not drawn them yet: as `/clear` ran (#5757), before
+ *  a restart, or as another's turn began ([LeftInBox.glance]). */
 const DRAWN_WITHIN_MS = 4_000
 
+/** How long words that Harness cannot send hold up the next message: a day on they are more likely gone than there, and every
+ *  message to the agent waits for them (#6058). */
+export const MARK_MAX_MS = 24 * 60 * 60 * 1000
+
 interface Left {
-  text: string
+  /** Null: typed before this daemon started, known by the row's mark alone, so never sent and never told from a person's. */
+  text: string | null
   typedAt: number
   /** The box was read with something in it since. */
   drawn?: boolean
@@ -32,8 +41,7 @@ interface Left {
   /** Nobody waits for it any more: given up after its Enter ([LeftInBox.keep]). Not so of words put [back]: the same text sent
    *  again is another message. */
   givenUp: boolean
-  /** A turn began with these words: they left the box, which only matters while it cannot be read ([LeftInBox.unread]), or
-   *  for words a Stop put back there. */
+  /** A turn began with these words: they left the box, which only matters while it cannot be read ([LeftInBox.unread]). */
   taken?: boolean
   /** A teammate's words that a Stop left there ([LeftInBox.back]). */
   back: boolean
@@ -48,24 +56,62 @@ export interface LeftInBoxDeps {
   submission: SubmissionReader
   resolve: (id: string) => RegisteredSession | undefined
   terminal: Pick<TerminalControl, 'captureTerminal' | 'keyTerminalAction'>
+  /** Marks the agent's row, or with null takes its mark away (lib/registry.ts `setWordsInBox`). Never throws. */
+  mark: (agentId: string, mark: WordsInBox | null) => void
 }
+
+/** Whether both rows' engine is one process, or neither has one yet. */
+const sameProcess = ({ processIdentity: a }: RegisteredSession, { processIdentity: b }: RegisteredSession): boolean => (!a && !b) || sameProcessIdentity(a, b)
+
+/** The agents whose last Stop is kept: many more than have a message being typed at once. */
+export const MAX_STOPS = 500
 
 export class LeftInBox {
   private readonly left = new Map<string, Left>()
-  /** Each agent's last Stop, so that a message being typed across one is told from the next ([going]). */
+  /** Each agent's last Stop, so that a message being typed across one is told from the next ([going]). Of the last MAX_STOPS
+   *  agents stopped, a closed one's too: a message may still be being typed for it. */
   private readonly stops = new Map<string, object>()
+  private over = false
   constructor(private readonly deps: LeftInBoxDeps) {}
 
   /** [text] was typed into [session]'s box and its Enter not pressed. [stopped]: the person stopped the agent meanwhile. */
   typed(session: RegisteredSession, text: string, { stopped = false, entered = false, back = false } = {}): void {
     if (!this.deps.submission.policy(session.engine)) return
-    this.left.set(session.agentId, { text, typedAt: Date.now(), session: structuredClone(session), stopped, entered, givenUp: entered && !back, back })
+    const entry: Left = { text, typedAt: Date.now(), session: structuredClone(session), stopped, entered, givenUp: entered && !back, back }
+    this.left.set(session.agentId, entry)
+    this.mark(session.agentId, entry)
   }
 
-  /** [text] was typed and its Enter pressed, but never seen taken: it may still be in the box. One waiting there stays the one kept. */
-  keep(agentId: string, text: string): void {
+  /** Marks the row with [entry], in the process it was typed into, which the row may have learned since. None: not marked. */
+  private mark(agentId: string, entry: Left): void {
+    const now = this.deps.resolve(agentId)
+    const process = now && launchBound(entry.session, now).processIdentity
+    if (process) this.deps.mark(agentId, { process, at: entry.typedAt })
+  }
+
+  /** What is kept for [agentId]: in memory, or made from its row's mark, which a daemon before this one left there. */
+  private entry(agentId: string): Left | undefined {
+    let entry = this.left.get(agentId)
+    if (!entry) {
+      const session = this.deps.resolve(agentId)
+      if (!session?.wordsInBox) return undefined
+      entry = { text: null, typedAt: session.wordsInBox.at, session: structuredClone(session), stopped: false, entered: false, givenUp: false, back: false }
+      this.left.set(agentId, entry)
+    }
+    // Typed by a clock moved back since: its day starts now, on the row too, or each restart would start it again.
+    const now = Date.now()
+    if (entry.typedAt > now) {
+      entry.typedAt = now
+      this.mark(agentId, entry)
+    }
+    return entry
+  }
+
+  /** [text] was typed and its Enter pressed, but never seen taken: it may still be in the box. One waiting there stays the one kept.
+   *  [typedInto]: the process it was typed into, where the agent may have a new one since, whose box holds none of it. */
+  keep(agentId: string, text: string, typedInto?: ProcessIdentity | null): void {
     const session = this.deps.resolve(agentId)
-    if (session && !this.left.has(agentId)) this.typed(session, text, { entered: true })
+    if (session && (!typedInto || sameProcessIdentity(typedInto, session.processIdentity)) && !this.entry(agentId)) this.typed(session, text, { entered: true })
   }
 
   /** A Stop left a teammate's [texts], queued by the engine or typed and not entered, in the box, joined by a newline as engines
@@ -73,10 +119,10 @@ export class LeftInBox {
    *  of a person's kept there stay the ones kept. [unsent]: the one typed last, its Enter never in, which gives way to [texts], or to
    *  none, where the box let it go ([holds]). */
   back(session: RegisteredSession, texts: readonly string[], unsent = texts.at(-1)): void {
-    const entry = this.left.get(session.agentId)
+    const entry = this.entry(session.agentId)
     if (entry && !entry.back && entry.text !== unsent) return
     if (texts.length) this.typed(session, texts.join('\n'), { entered: true, back: true })
-    else this.left.delete(session.agentId)
+    else if (entry) this.ended(session.agentId, entry, { end: 'gone' }, 'gone')
   }
 
   /** Which of [texts] [agentId]'s box holds, the last of them typed there and not entered: that one alone, all of them joined, or none.
@@ -99,28 +145,39 @@ export class LeftInBox {
    *  put [back] go only before a message sent after the Stop, so they stay as they are, whether or not its key goes in. */
   stop(agentId: string): void {
     const session = this.deps.resolve(agentId)
-    if (session && this.deps.submission.policy(session.engine)) this.stops.set(agentId, {})
-    const entry = this.left.get(agentId)
+    if (session && this.deps.submission.policy(session.engine)) {
+      this.stops.delete(agentId)
+      this.stops.set(agentId, {})
+      if (this.stops.size > MAX_STOPS) this.stops.delete([...this.stops.keys()][0])
+    }
+    const entry = this.entry(agentId)
     if (entry && !entry.back) entry.stopped = true
   }
 
-  /** Whether no Stop came since this was asked: read last, right before each Enter. Always, for an engine not kept here. */
+  /** The daemon stops, and everyone was told what became of their message: nothing more goes in, on any engine (#6058). */
+  end(): void { this.over = true }
+
+  /** Whether no Stop came since this was asked: read last, right before each paste and Enter. No Stop is kept for an engine
+   *  whose box is not read; [end] holds for all. */
   going(agentId: string): () => boolean {
     const last = this.stops.get(agentId)
-    return () => this.stops.get(agentId) === last
+    return () => !this.over && this.stops.get(agentId) === last
   }
 
   /** A turn began with [prompt]: when that is the text left in [agentId]'s box, as it is or inside the engine's own envelope,
-   *  it was taken. Another's says nothing: it may have been queued before. */
+   *  it was taken. Another's says nothing: it may have been queued before. Words put [back] are over with that, unread: an engine
+   *  that runs its queue itself has them in a turn, whose own Stop may put them in the box again, the person's by then. */
   async turnStarted(agentId: string, prompt: string): Promise<void> {
     const entry = this.left.get(agentId)
-    if (!entry) return
-    const is = (text: string) => fingerprint(text) === fingerprint(entry.text)
+    if (!entry || entry.text === null) return
+    const left = fingerprint(entry.text)
+    const is = (text: string) => fingerprint(text) === left
     if (!is(prompt)) {
       const span = await this.deps.submission.echo(entry.session, prompt).catch(() => null)
       if (!span || !is(prompt.slice(span.start, span.end))) return
     }
-    entry.taken = true
+    if (entry.back) this.ended(agentId, entry, { end: 'gone' }, 'its turn began')
+    else entry.taken = true
   }
 
   stopped(agentId: string): boolean { return this.left.get(agentId)?.stopped === true }
@@ -128,10 +185,11 @@ export class LeftInBox {
   /** Whether Harness pressed Enter on the words left there, so that their turn lets them go ([unread]). */
   entered(agentId: string): boolean { return this.left.get(agentId)?.entered === true }
 
-  forget(agentId: string): void { this.left.delete(agentId); this.stops.delete(agentId) }
+  /** The row keeps its mark: the engine may run on, its box as it was, and the mark goes with the process or the row. */
+  forget(agentId: string): void { this.left.delete(agentId) }
 
   /** Whether words of Harness's may be in [agentId]'s box. */
-  has(agentId: string): boolean { return this.left.has(agentId) }
+  has(agentId: string): boolean { return this.entry(agentId) !== undefined }
 
   /** Whether they are a teammate's that a Stop left there: a draft to no one, as the next message sends them. */
   hasBack(agentId: string): boolean { return this.left.get(agentId)?.back === true }
@@ -142,41 +200,68 @@ export class LeftInBox {
     return !!entry && entry.givenUp && !entry.stopped && entry.text === text
   }
 
-  /** One look at [agentId]'s box, and what came of the words left there. */
-  async look(agentId: string): Promise<LeftEnd> {
-    const entry = this.left.get(agentId), going = this.going(agentId)
+  /** The box was read with words in it. A row that lost its mark while they stayed (a home restart taken back) gets it again;
+   *  the mark it has is written no second time. */
+  private found(agentId: string, entry: Left): void {
+    entry.drawn = true
+    this.mark(agentId, entry)
+  }
+
+  /**
+   * One read of [agentId]'s box as a turn begins, only while words may be in it: a person's Enter there begins one, and empties
+   * it. Empty, they are gone; anything else is the next [look]'s to judge. No key is pressed, and nothing is thrown: nobody
+   * waits for it.
+   */
+  async glance(agentId: string): Promise<void> {
+    const entry = this.entry(agentId)
+    const now = this.deps.resolve(agentId)
+    if (!entry || !now || !sameProcess(launchBound(entry.session, now), now)) return
+    // Another's turn can begin before the engine drew the words just typed: that box says nothing yet.
+    const shown = entry.drawn || Date.now() - entry.typedAt >= DRAWN_WITHIN_MS
+    const read = await this.box(now).catch(() => null)
+    const box = read && !read.hold ? (await read.read(entry.text ?? ''))?.box ?? 'unreadable' : 'unreadable'
+    if (box === 'unreadable' || this.left.get(agentId) !== entry) return
+    if (box !== 'empty') this.found(agentId, entry)
+    else if (shown) this.ended(agentId, entry, { end: 'gone' }, 'gone')
+  }
+
+  /** One look at [agentId]'s box, and what came of the words left there. [enters]: asked last, right before its Enter; false, none is
+   *  pressed. */
+  async look(agentId: string, enters?: () => boolean): Promise<LeftEnd> {
+    const entry = this.entry(agentId), going = this.going(agentId)
     if (!entry) return { end: 'gone' }
     const now = this.deps.resolve(agentId)
-    if (!now) return this.ended(agentId, { end: 'lost' }, 'agent gone')
+    if (!now) return this.ended(agentId, entry, { end: 'lost' }, 'agent gone')
     const session = launchBound(entry.session, now)
-    if (JSON.stringify(session.processIdentity) !== JSON.stringify(now.processIdentity) || session.engine !== now.engine) {
-      return this.ended(agentId, { end: 'lost' }, 'another process')
+    if (!sameProcess(session, now) || session.engine !== now.engine) {
+      return this.ended(agentId, entry, { end: 'lost' }, 'another process')
     }
     // Typed before its first conversation: known by that one from now on ([unread]).
     if (!entry.session.sessionId) entry.session = structuredClone(now)
-    // An engine that runs its queue itself has these words in a turn, whose own Stop may put them in the box again: the person's.
-    if (entry.back && entry.taken) return this.ended(agentId, { end: 'gone' }, 'its turn began')
-    if (entry.back && entry.session.sessionId !== now.sessionId) return this.ended(agentId, { end: 'gone' }, 'another conversation')
+    if (entry.back && entry.session.sessionId !== now.sessionId) return this.ended(agentId, entry, { end: 'gone' }, 'another conversation')
+    // Asked before the box is read: one captured before the words were drawn says nothing, however late its answer comes.
+    const undrawn = !entry.entered && !entry.drawn && (entry.text === null || entry.session.sessionId !== now.sessionId)
+      && Date.now() - entry.typedAt < DRAWN_WITHIN_MS
     const { hold, read } = await this.box(now)
     if (hold) {
       // Nobody waits for a teammate's: the message that would follow them is told what holds it, as with nothing left there.
       if (entry.back) return this.waits(agentId, entry, hold, hold)
       return passingHold(hold) ? this.unread(agentId, entry, now) : this.waits(agentId, entry, LEFT_IN_BOX, hold)
     }
-    const box = (await read(entry.text))?.box ?? 'unreadable'
+    const box = (await read(entry.text ?? ''))?.box ?? 'unreadable'
     if (this.left.get(agentId) !== entry) return { end: 'gone' }
     if (box === 'empty') {
-      const undrawn = !entry.entered && !entry.drawn && entry.session.sessionId !== now.sessionId && Date.now() - entry.typedAt < DRAWN_WITHIN_MS
-      return undrawn ? this.waits(agentId, entry, LEFT_IN_BOX, 'not drawn yet') : this.ended(agentId, { end: 'gone' }, 'gone')
+      return undrawn ? this.waits(agentId, entry, LEFT_IN_BOX, 'not drawn yet') : this.ended(agentId, entry, { end: 'gone' }, 'gone')
     }
-    if (box !== 'unreadable') entry.drawn = true
-    if (box === 'other') return this.ended(agentId, { end: 'theirs' }, 'the person\'s')
     if (box === 'unreadable') return this.unread(agentId, entry, now)
+    if (box === 'other' && entry.text !== null) return this.ended(agentId, entry, { end: 'theirs' }, 'the person\'s')
+    this.found(agentId, entry)
+    if (entry.text === null) return this.waits(agentId, entry, LEFT_UNSURE, 'typed before a restart')
     if (entry.stopped) return this.waits(agentId, entry, LEFT_UNSURE, 'stopped')
     if (box === 'maybe') return this.waits(agentId, entry, LEFT_UNSURE, 'not provably its own')
-    const result = await this.deps.terminal.keyTerminalAction(agentId, 'Enter', () => this.left.get(agentId) === entry && going())
+    const result = await this.deps.terminal.keyTerminalAction(agentId, 'Enter', () => this.left.get(agentId) === entry && going() && enters?.() !== false)
     if (result.dispatch === 'not_started') return this.waits(agentId, entry, LEFT_IN_BOX, 'terminal_lease')
-    return this.ended(agentId, { end: 'sent', result }, 'sent')
+    return this.ended(agentId, entry, { end: 'sent', result }, 'sent')
   }
 
   /** One capture of [now]'s pane: what holds its box from being read, and the box as its engine's code reads it against a text. */
@@ -196,23 +281,29 @@ export class LeftInBox {
    * for them any more.
    */
   private unread(agentId: string, entry: Left, now: RegisteredSession): LeftEnd {
-    if (entry.entered && entry.taken) return this.ended(agentId, { end: 'gone' }, 'its turn began')
-    if (entry.entered && entry.session.sessionId !== now.sessionId) return this.ended(agentId, { end: 'gone' }, 'another conversation')
+    if (entry.entered && entry.taken) return this.ended(agentId, entry, { end: 'gone' }, 'its turn began')
+    if (entry.entered && entry.session.sessionId !== now.sessionId) return this.ended(agentId, entry, { end: 'gone' }, 'another conversation')
     const since = entry.unreadSince ??= Date.now()
     const waits = this.waits(agentId, entry, LEFT_UNREAD, 'screen_unreadable')
-    if (Date.now() - since < PANE_WAIT_MAX_MS) return waits
+    if (waits.end !== 'waits' || Date.now() - since < PANE_WAIT_MAX_MS) return waits
     if (!entry.givenUp) console.warn(`[inject] ${sid(agentId)} left in box · not waited for any more`)
     entry.givenUp = true
     return { end: 'unreadable' }
   }
 
-  private ended(agentId: string, end: LeftEnd, what: string): LeftEnd {
-    this.left.delete(agentId)
+  /** [entry] is over, and its mark with it. Words typed since this look began are another's, and keep theirs. */
+  private ended(agentId: string, entry: Left, end: LeftEnd, what: string): LeftEnd {
+    if (this.left.get(agentId) === entry) {
+      this.left.delete(agentId)
+      this.deps.mark(agentId, null)
+    }
     console.log(`[inject] ${sid(agentId)} left in box · ${what}`)
     return end
   }
 
   private waits(agentId: string, entry: Left, reason: (LeftEnd & { end: 'waits' })['reason'], why: string): LeftEnd {
+    // Words Harness knows and may send are sent once what is in their way is gone, however long that takes.
+    if ((entry.text === null || reason === LEFT_UNSURE) && Date.now() - entry.typedAt >= MARK_MAX_MS) return this.ended(agentId, entry, { end: 'gone' }, 'a day old')
     if (reason !== LEFT_UNREAD) entry.unreadSince = undefined
     if (entry.said !== why) console.warn(`[inject] ${sid(agentId)} left in box · waits · ${why}`)
     entry.said = why

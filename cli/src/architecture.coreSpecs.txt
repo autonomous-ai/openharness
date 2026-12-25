@@ -2,8 +2,10 @@
 # relative to cli/src: the specs beside each listed file and those that import one directly for its code.
 # The core's gate (npm run test:core) runs them. Generated: run `npx tsx scripts/gen-core-specs.ts` in cli/;
 # the gate and src/testing/coreSpecs.spec.ts fail while it is out of date.
+accounts/autoSwitchBackground.spec.ts
 accounts/choices.spec.ts
 accounts/claudeSetup.spec.ts
+accounts/codexUpdateHost.spec.ts
 accounts/computers.spec.ts
 accounts/coreDoor.spec.ts
 accounts/events.spec.ts
@@ -130,8 +132,10 @@ core/agents/paneOperations.spec.ts
 core/agents/pendingLaunches.spec.ts
 core/agents/quietTitles.spec.ts
 core/agents/restart.spec.ts
+core/agents/restartBackground.spec.ts
 core/agents/restartHome.spec.ts
 core/agents/restartHome.trust.spec.ts
+core/agents/restartKeepsAgent.spec.ts
 core/agents/restoreLaunch.spec.ts
 core/agents/retarget.spec.ts
 core/agents/swap.spec.ts
@@ -190,6 +194,7 @@ core/guestPolicy.spec.ts
 core/handoffPublication.native.spec.ts
 core/handoffPublication.spec.ts
 core/input.spec.ts
+core/inputRandom.spec.ts
 core/inputRebound.spec.ts
 core/leftInBox.spec.ts
 core/messagesLink.spec.ts
@@ -292,7 +297,12 @@ e2e/harnessLocal.spec.ts
 engines/agy/contract.spec.ts
 engines/agy/messages.spec.ts
 engines/agy/pane.spec.ts
+engines/agy/subagentPermission.spec.ts
 engines/agy/submission.spec.ts
+engines/agy/waitingCommands.spec.ts
+engines/agy/wrappedRows.spec.ts
+engines/approvalKnown.spec.ts
+engines/approvalRules.spec.ts
 engines/claude/backgroundCommands.spec.ts
 engines/claude/cappedDraft.spec.ts
 engines/claude/dialogCaptures.spec.ts
@@ -374,6 +384,7 @@ engines/kit/pane.spec.ts
 engines/kit/processFacts.spec.ts
 engines/kit/projectFolder.spec.ts
 engines/kit/questionPane.spec.ts
+engines/kit/requestMark.spec.ts
 engines/kit/resumeRepair.spec.ts
 engines/kit/runningSubagents.spec.ts
 engines/kit/runtime.spec.ts
@@ -522,7 +533,10 @@ lib/apiInstructions.spec.ts
 lib/apiModels.spec.ts
 lib/appModels.spec.ts
 lib/appProductUsageReport.spec.ts
+lib/askQuestion.gap.spec.ts
 lib/askQuestion.scrollback.spec.ts
+lib/askQuestion.spec.ts
+lib/askQuestion.ticks.spec.ts
 lib/askShell.spec.ts
 lib/attachTracker.spec.ts
 lib/attachTranscript.real.spec.ts
@@ -619,6 +633,7 @@ lib/engineSignIn.real.spec.ts
 lib/engineSignIn.windows.real.spec.ts
 lib/engineSignIn.windows.spec.ts
 lib/engineStop.real.spec.ts
+lib/exactCommand.spec.ts
 lib/externalOwnerControl.spec.ts
 lib/externalProcessGeneration.spec.ts
 lib/externalResume.spec.ts
@@ -724,6 +739,7 @@ lib/ownerCommands.spec.ts
 lib/paneEngineProcess.probe.spec.ts
 lib/paneEngineProcess.spec.ts
 lib/paneQuestionMask.spec.ts
+lib/paneServers.spec.ts
 lib/pasteOnScreen.spec.ts
 lib/pasteText.spec.ts
 lib/pathContainment.spec.ts
@@ -798,6 +814,7 @@ lib/registry.persistenceCost.spec.ts
 lib/registry.quarantine.spec.ts
 lib/registry.saveMerge.spec.ts
 lib/registry.spec.ts
+lib/registry.wordsInBox.spec.ts
 lib/registryAdmission.golden.spec.ts
 lib/registryLock.publish.spec.ts
 lib/registryPersistence.heldLoop.spec.ts
@@ -836,6 +853,7 @@ lib/sessionGitContext.spec.ts
 lib/sessionGitPullRequest.spec.ts
 lib/sessionInput.spec.ts
 lib/sessionInputLeft.spec.ts
+lib/sessionInputRestart.spec.ts
 lib/sessionRepair.bounds.spec.ts
 lib/sessionRepair.eager.spec.ts
 lib/sessionRepair.metadata.spec.ts
@@ -899,6 +917,7 @@ lib/terminalClose.real.spec.ts
 lib/terminalEnvironment.spec.ts
 lib/terminalHandoff.spec.ts
 lib/terminalRuntime.spec.ts
+lib/terminalServerReplaced.spec.ts
 lib/terminalStreamManager.respawn.spec.ts
 lib/terminalStreamManager.spec.ts
 lib/tmux.paneLookup.spec.ts
@@ -922,6 +941,7 @@ lib/tmuxStream.decode.spec.ts
 lib/tmuxStream.failure.spec.ts
 lib/tmuxStream.oldTmux.spec.ts
 lib/tmuxStream.real.spec.ts
+lib/tmuxStream.server.spec.ts
 lib/tmuxStream.spec.ts
 lib/tmuxVersion.spec.ts
 lib/transcriptActivity.spec.ts
@@ -1036,6 +1056,7 @@ services/agentBrowser/streams.spec.ts
 services/agentBrowserProcess.spec.ts
 services/agentCleanup.spec.ts
 services/agentUsage.spec.ts
+services/background.spec.ts
 services/cloud.spec.ts
 services/connectors.spec.ts
 services/devices.spec.ts

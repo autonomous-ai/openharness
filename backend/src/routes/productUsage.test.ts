@@ -519,6 +519,12 @@ it('takes the new dialog rings\' names (#5622)', async () => {
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
 })
+// #6144: Claude Code's view scrolled up over its dialog, written out from the issue, not from the contract's lists.
+it('takes the scrolled view\'s dialog ring\'s name (#6144)', async () => {
+  const counters = { dial_needs_dialog_scrolled: 1 }
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
 // docs/plans/2026-12-17-codex-waiting-screens-design.md: written out from it, not from the contract's lists.
 it('takes Codex\'s new dialog rings\' names (#5623)', async () => {
   const counters = { dial_needs_dialog_daemon: 1, dial_needs_dialog_sandbox: 1, dial_needs_dialog_verify: 1 }

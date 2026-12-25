@@ -8,6 +8,7 @@ const HOLDS: Record<NonNullable<PaneModal>, MessageHold> = {
   update: 'update_prompt_open', model: 'model_prompt_open', sign_in: 'sign_in_open', account: 'account_open', permission: 'permission_open', menu: 'menu_open',
   bypass: 'bypass_open', api_key: 'api_key_open', org_settings: 'org_settings_open', held_message: 'held_message_open',
   mcp_input: 'mcp_input_open', resume: 'resume_open', credits: 'credits_open', auto_mode: 'auto_mode_open', renderer: 'renderer_open',
+  scrolled: 'scrolled_open',
   // Codex's own screens that wait on the person (#5623).
   daemon: 'daemon_open', sandbox: 'sandbox_open', verify: 'verify_open',
   // Codex's safety stops (#5653).
@@ -18,7 +19,7 @@ const HOLDS: Record<NonNullable<PaneModal>, MessageHold> = {
 /** The takeovers that wait on the person, named on the reading so a client can say Needs you (#5479). Rewind, a
  *  transcript and a search are the person's own doing, and a dialog no reader knows is not named. */
 const PERSON_DIALOGS: ReadonlySet<string> = new Set<PersonDialog>(['account', 'trust', 'sign_in', 'update', 'model',
-  'bypass', 'api_key', 'org_settings', 'held_message', 'mcp_input', 'resume', 'credits', 'auto_mode', 'renderer',
+  'bypass', 'api_key', 'org_settings', 'held_message', 'mcp_input', 'resume', 'credits', 'auto_mode', 'renderer', 'scrolled',
   // Codex's own screens that wait on the person (#5623).
   'daemon', 'sandbox', 'verify',
   // Codex's safety stops (#5653).

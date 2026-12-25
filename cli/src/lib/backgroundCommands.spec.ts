@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
-import { backgroundCommands } from './backgroundCommands.js'
+import type { AgentEngine } from '../engines/types.js'
+import { backgroundCommands, backgroundCount, claudeCommandsIn } from './backgroundCommands.js'
 import type { ProcessRow } from './processTable.js'
 
 // Claude Code 2.1.322, macOS, zsh 5.9: `ps -axo pid=,ppid=,args=` under one engine, 2026-11-12 (home and command replaced).
@@ -51,4 +52,34 @@ it('Hermes: its own list, in the home that holds the session', async () => {
   expect(module.hermesBackgroundCommands).toHaveBeenCalledWith('/h/profiles/p', '20261112_100000_bbbbbb')
   expect(await backgroundCommands({ ...session, sessionId: '' }, { hermes: async () => module })).toBeNull()   // not bound yet
   expect(await backgroundCommands(session, { hermes: async () => null })).toBeNull()                           // its code could not load
+})
+
+it('claudeCommandsIn: direct children only, null without its engine or with another start', () => {
+  expect(claudeCommandsIn(TABLE, ENGINE)).toBe(1)
+  expect(claudeCommandsIn(TABLE.filter((r) => r.pid !== 501), ENGINE)).toBe(0)
+  expect(claudeCommandsIn(TABLE.slice(1), ENGINE)).toBeNull()
+  expect(claudeCommandsIn(TABLE, { ...ENGINE, startMarker: 'another start' })).toBeNull()
+  expect(claudeCommandsIn(TABLE, null)).toBeNull()
+  expect(claudeCommandsIn(TABLE, undefined)).toBeNull()
+})
+
+const drawing = (background?: number) => ({ busy: false, ...(background !== undefined && { background }) })
+it.each<[AgentEngine, NodeJS.Platform, number | null, number | undefined, number | null]>([
+  ['claude', 'darwin', 2, undefined, 2], ['claude', 'darwin', 0, 1, 0], ['claude', 'linux', null, 1, null],
+  // Windows' table can't tell Claude Code's shells, so its footer counts there.
+  ['claude', 'win32', null, 1, 1], ['claude', 'win32', null, undefined, 0],
+  ['codex', 'darwin', null, 1, 1], ['codex', 'win32', null, undefined, 0], ['agy', 'linux', null, 3, 3],
+  ['hermes', 'darwin', 2, undefined, null], ['opencode', 'darwin', null, 1, null],
+])('backgroundCount of %s on %s, counted %s and drawn %s: %s', (engine, platform, counted, drawn, count) => {
+  expect(backgroundCount(engine, { counted, screen: drawing(drawn) }, platform)).toBe(count)
+})
+
+it.each<[AgentEngine, NodeJS.Platform]>([['claude', 'darwin'], ['claude', 'win32'], ['codex', 'darwin'], ['agy', 'linux']])(
+  'backgroundCount of %s on %s: none said while its screen shows a turn at work, nor with no screen read', (engine, platform) => {
+    expect(backgroundCount(engine, { counted: 1, screen: { busy: true, background: 1 } }, platform)).toBeNull()
+    expect(backgroundCount(engine, { counted: 1, screen: null }, platform)).toBeNull()
+  })
+
+it('backgroundCount: busy only by the commands themselves is no turn at work', () => {
+  expect(backgroundCount('agy', { counted: null, screen: { busy: true, waits: true, background: 2 } }, 'darwin')).toBe(2)
 })
