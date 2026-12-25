@@ -9,7 +9,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import 'package:harness_mobile/core/app_version.dart';
 import 'package:harness_mobile/demo/sample_mode.dart'
-    show SampleMode, SampleSession, openSampleMode;
+    show SampleExit, SampleMode, SampleSession, openSampleMode;
 import 'package:harness_mobile/core/device_name.dart';
 import 'package:harness_mobile/measurement/product_measurement.dart';
 import 'package:harness_mobile/shared/widgets/app_dialog.dart';
@@ -34,6 +34,7 @@ import 'privacy_page.dart';
 import 'privacy_policy.dart';
 import 'welcome/how_it_works.dart';
 import 'welcome/focus_hints.dart';
+import 'welcome/your_computer.dart' show YourComputerPage;
 import 'tty_controls.dart';
 import 'tty.dart';
 import 'usage_entry.dart';
@@ -235,7 +236,7 @@ class _Body extends StatelessWidget {
           if (_sample(context) == null)
             SettingsRow(
               title: 'Try the sample',
-              onTap: () => unawaited(openSampleMode(context)),
+              onTap: () => unawaited(_trySample(context)),
             ),
           SettingsRow(
             title: 'Show the tips again',
@@ -257,6 +258,17 @@ class _Body extends StatelessWidget {
       ),
     ],
   );
+
+  /// The sample, and when its closing card's Set up my computer left it, the page that says how
+  /// — the one Computers ▸ Add computer opens — rather than back here (#6230).
+  Future<void> _trySample(BuildContext context) async {
+    final exit = await openSampleMode(context);
+    if (exit != SampleExit.setUp || !context.mounted) return;
+    unawaited(
+      Navigator.of(context)
+          .push(phoneRoute((_) => YourComputerPage(notifier: notifier))),
+    );
+  }
 
   void _showTipsAgain(BuildContext context) {
     unawaited(FocusHintsSeen.shared.forget());
