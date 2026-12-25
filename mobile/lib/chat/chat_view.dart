@@ -183,6 +183,17 @@ class ChatTranscriptViewState extends State<ChatTranscriptView>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) => _countOut();
 
+  /// The keyboard is up, read through [View] as the terminal's page reads it: under the page's Scaffold MediaQuery's
+  /// inset is always zero. The question's card takes less of the room while it is.
+  late bool _keyboardUp = _readKeyboard();
+  bool _readKeyboard() => View.of(context).viewInsets.bottom > 0;
+
+  @override
+  void didChangeMetrics() {
+    final up = _readKeyboard();
+    if (up != _keyboardUp) setState(() => _keyboardUp = up);
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -338,28 +349,27 @@ class ChatTranscriptViewState extends State<ChatTranscriptView>
             Expanded(child: chat),
             if (widget.card != null ||
                 (question?.answerable ?? widget.needsYou))
-              ConstrainedBox(
-                // Half of what is under the title: the conversation it asks about stays in sight.
-                constraints: BoxConstraints(
-                  maxHeight: math.max(
-                    0,
-                    (room.maxHeight - widget.topInset) / 2,
-                  ),
+              _QuestionCard(
+                // The next one is a card of its own, from its top.
+                key: ValueKey(
+                  widget.card?.requestId ??
+                      (question?.fingerprint, question?.message),
                 ),
-                child: _QuestionCard(
-                  // The next one is a card of its own, from its top.
-                  key: ValueKey(
-                    widget.card?.requestId ??
-                        (question?.fingerprint, question?.message),
-                  ),
-                  view: widget.card == null ? question : null,
-                  card: widget.card,
-                  onPressed: widget.onTouched,
-                  onAnswer: widget.onAnswer,
-                  onCardAnswer: widget.onCardAnswer,
-                  onAnswerInTerminal: widget.onAnswerInTerminal,
-                  readOnly: widget.questionReadOnly,
+                view: widget.card == null ? question : null,
+                card: widget.card,
+                onPressed: widget.onTouched,
+                onAnswer: widget.onAnswer,
+                onCardAnswer: widget.onCardAnswer,
+                onAnswerInTerminal: widget.onAnswerInTerminal,
+                readOnly: widget.questionReadOnly,
+                // Two thirds of what is under the title, half over the keyboard: the conversation it asks about
+                // stays in sight, and a plain permission's answers all show.
+                limit: math.max(
+                  0,
+                  (room.maxHeight - widget.topInset) *
+                      (_keyboardUp ? 1 / 2 : 2 / 3),
                 ),
+                room: math.max(0, room.maxHeight - widget.topInset),
               ),
           ],
         ),
@@ -1317,6 +1327,8 @@ class _QuestionCard extends StatefulWidget {
     this.onCardAnswer,
     this.onAnswerInTerminal,
     this.readOnly = false,
+    required this.limit,
+    required this.room,
   });
 
   final QuestionPaneView? view;
@@ -1329,6 +1341,12 @@ class _QuestionCard extends StatefulWidget {
   final void Function(QuestionPaneView view, String number)? onAnswer;
   final VoidCallback? onAnswerInTerminal;
   final bool readOnly;
+
+  /// The most it takes, when its way to the terminal and a line of its words fit in that.
+  final double limit;
+
+  /// All there is under the title: it never takes more.
+  final double room;
 
   @override
   State<_QuestionCard> createState() => _QuestionCardState();
@@ -1345,6 +1363,52 @@ class _QuestionCardState extends State<_QuestionCard> {
 
   /// What the computer said of the last answer it did not type.
   String? _said;
+
+  /// Each answer's words, in their order.
+  final _answers = <GlobalKey>[];
+  GlobalKey _answerKey(int i) {
+    while (_answers.length <= i) {
+      _answers.add(GlobalKey());
+    }
+    return _answers[i];
+  }
+
+  /// Where the scroll, laid out at [most] in a room of [free], is cut: at [most], unless that is between two answers
+  /// or puts the fade over the whole of the answer above it. Then it goes through the lowest answer it may, with the one
+  /// before it clear of the fade and so pressed at the first tap. Where its words alone go past it, it stays.
+  double _foldAt(double most, double free) {
+    if (!_scroll.hasClients) return most;
+    final position = _scroll.position;
+    if (position.maxScrollExtent + position.viewportDimension <=
+        most + precisionErrorTolerance) {
+      return most;
+    }
+    final rows = <({double top, double bottom})>[];
+    for (final key in _answers) {
+      if (key.currentContext?.findRenderObject() case final RenderBox box
+          when box.attached && box.hasSize) {
+        final top = RenderAbstractViewport.of(box)
+            .getOffsetToReveal(box, 0)
+            .offset;
+        rows.add((top: top, bottom: top + box.size.height));
+      }
+    }
+    if (rows.isEmpty || rows.last.bottom <= most) return most;
+    double? best;
+    for (final (i, row) in rows.indexed) {
+      final edge = math.min(AppSpace.s, (row.bottom - row.top) / 4);
+      final low = math.max(
+        row.top + edge,
+        i == 0 ? 0.0 : rows[i - 1].bottom + _More.height,
+      );
+      final high = math.min(row.bottom - edge, most);
+      if (low <= high) best = high;
+    }
+    if (best != null) return best;
+    // At the first answer's edge: it comes half in sight, so that the answers are seen to begin.
+    final first = rows.first, middle = (first.top + first.bottom) / 2;
+    return first.top < most && middle <= free ? middle : most;
+  }
 
   Future<void> _answerCard(PendingQuestion card, String option) async {
     if (_sending) return;
@@ -1415,20 +1479,61 @@ class _QuestionCardState extends State<_QuestionCard> {
     }
   }
 
-  Widget _answerButton(String label, VoidCallback? press) => Padding(
-    padding: const EdgeInsets.only(top: AppSpace.xs),
-    child: Builder(
-      builder: (answer) => OutlinedButton(
-        style: OutlinedButton.styleFrom(
-          alignment: Alignment.centerLeft,
-          foregroundColor: AppPalette.textPrimary,
-          side: BorderSide(color: AppPalette.divider),
-        ),
-        onPressed: press == null ? null : () => _press(answer, press),
-        child: Text(label),
+  /// The room over and under a line of an answer's words, as [build] measured it.
+  double _lineRoom = 0;
+
+  /// The [index]th of [count] answers. Material's padded tap target puts room round a button of a line only, so one of
+  /// two lines would stand closer to the next: each takes that room from here instead, the same between every two, and
+  /// is pressed across [minTouchTarget] all the same.
+  Widget _answerButton(
+    int index,
+    int count,
+    String label,
+    VoidCallback? press,
+  ) {
+    final round = math.max(0.0, minTouchTarget - AppControl.heightScaled) / 2;
+    return Padding(
+      padding: EdgeInsets.only(
+        top: AppSpace.xs + (index == 0 ? round : 2 * round),
+        bottom: index == count - 1 ? round : 0,
       ),
-    ),
-  );
+      child: TouchTarget(
+        child: Builder(
+          builder: (answer) => OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              alignment: Alignment.centerLeft,
+              foregroundColor: AppPalette.textPrimary,
+              side: BorderSide(color: AppPalette.divider),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            onPressed: press == null ? null : () => _press(answer, press),
+            // The room a line has in the button's height, above and below every line of it: an answer of two lines
+            // doesn't run to the edge.
+            child: Padding(
+              key: _answerKey(index),
+              padding: EdgeInsets.symmetric(vertical: _lineRoom),
+              child: Text(label),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The room over and under a line of an answer's words in a button of the least height: the theme's padding gives
+  /// back the step its density takes, so the words have the button's whole height. A theme without the style has none.
+  double _measureLineRoom(BuildContext context) {
+    final style = OutlinedButtonTheme.of(context).style?.textStyle?.resolve({});
+    if (style == null) return 0;
+    final line = TextPainter(
+      text: TextSpan(text: ' ', style: style),
+      textScaler: MediaQuery.textScalerOf(context),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final room = math.max(0.0, (AppControl.heightScaled - line.height) / 2);
+    line.dispose();
+    return room;
+  }
 
   Widget get _inTerminal => TextButton(
     onPressed: widget.onAnswerInTerminal == null
@@ -1450,7 +1555,9 @@ class _QuestionCardState extends State<_QuestionCard> {
     // Numbered as the dialog numbers them, the rows kept for the computer counted.
     final answers = widget.readOnly || widget.onCardAnswer == null
         ? const <(int, String)>[]
-        : card.options.indexed.where((row) => CommandCard.answersHere(row.$2));
+        : card.options.indexed
+              .where((row) => CommandCard.answersHere(row.$2))
+              .toList();
     return [
       if (!command.whole)
         Text(
@@ -1465,8 +1572,10 @@ class _QuestionCardState extends State<_QuestionCard> {
         ),
       ),
       const SizedBox(height: AppSpace.s),
-      for (final (i, option) in answers)
+      for (final (n, (i, option)) in answers.indexed)
         _answerButton(
+          n,
+          answers.length,
           '${i + 1}. $option',
           _sending ? null : () => unawaited(_answerCard(card, option)),
         ),
@@ -1487,107 +1596,190 @@ class _QuestionCardState extends State<_QuestionCard> {
   @override
   Widget build(BuildContext context) {
     final view = widget.view, card = widget.card;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(AppSpace.l, 0, AppSpace.l, AppSpace.s),
-      child: Container(
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: AppPalette.cardBg,
-          borderRadius: BorderRadius.circular(AppCard.radius),
-          border: Border.all(color: AppPalette.divider),
+    _lineRoom = _measureLineRoom(context);
+    final line = MediaQuery.textScalerOf(context).scale(AppSpace.xl);
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: widget.room),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpace.l,
+          0,
+          AppSpace.l,
+          AppSpace.s,
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Flexible(
-              child: Scrollbar(
-                controller: _scroll,
-                thumbVisibility: true,
-                child: Stack(
-                  children: [
-                    NotificationListener<Notification>(
-                      onNotification: _moved,
-                      child: SingleChildScrollView(
-                        controller: _scroll,
-                        padding: const EdgeInsets.all(AppSpace.m),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: card != null
-                              ? _cardRows(card)
-                              : [
-                                  if (view != null)
-                                    if (notWholeWords(view) case final words?)
-                                      Text(
-                                        words,
-                                        style: AppType.body(
-                                          color: AppPalette.textSecondary,
+        child: Container(
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            color: AppPalette.cardBg,
+            borderRadius: BorderRadius.circular(AppCard.radius),
+            border: Border.all(color: AppPalette.divider),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Flexible(
+                child: _Fold(
+                  // What the limit leaves beside the way to the terminal, and a line of its words where there is room.
+                  most: (free) => math.min(
+                    free,
+                    math.max(
+                      widget.limit - (widget.room - free),
+                      math.min(line, free),
+                    ),
+                  ),
+                  foldAt: _foldAt,
+                  child: Scrollbar(
+                    controller: _scroll,
+                    thumbVisibility: true,
+                    child: Stack(
+                      children: [
+                        NotificationListener<Notification>(
+                          onNotification: _moved,
+                          child: SingleChildScrollView(
+                            controller: _scroll,
+                            padding: const EdgeInsets.all(AppSpace.m),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: card != null
+                                  ? _cardRows(card)
+                                  : [
+                                      if (view != null)
+                                        if (notWholeWords(view)
+                                            case final words?)
+                                          Text(
+                                            words,
+                                            style: AppType.body(
+                                              color: AppPalette.textSecondary,
+                                            ),
+                                          ),
+                                      Semantics(
+                                        // A question is told as it is read off the screen, wherever it shows. This is told here alone.
+                                        liveRegion: view == null,
+                                        child: Text(
+                                          view?.asked ?? 'Needs you',
+                                          style: AppType.body(
+                                            color: AppPalette.textPrimary,
+                                            fontWeight: FontWeight.w600,
+                                          ),
                                         ),
                                       ),
-                                  Semantics(
-                                    // A question is told as it is read off the screen, wherever it shows. This is told here alone.
-                                    liveRegion: view == null,
-                                    child: Text(
-                                      view?.asked ?? 'Needs you',
-                                      style: AppType.body(
-                                        color: AppPalette.textPrimary,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: AppSpace.s),
-                                  if (view != null &&
-                                      view.tappable &&
-                                      view.whole &&
-                                      !widget.readOnly)
-                                    for (final row in view.rows)
-                                      _answerButton(
-                                        '${row.number}. ${row.label}',
-                                        widget.onAnswer == null
-                                            ? null
-                                            : () => widget.onAnswer!(
-                                                view,
-                                                row.number,
-                                              ),
-                                      )
-                                  else
-                                    _inTerminal,
-                                ],
+                                      const SizedBox(height: AppSpace.s),
+                                      if (view != null &&
+                                          view.tappable &&
+                                          view.whole &&
+                                          !widget.readOnly)
+                                        for (final (n, row)
+                                            in view.rows.indexed)
+                                          _answerButton(
+                                            n,
+                                            view.rows.length,
+                                            '${row.number}. ${row.label}',
+                                            widget.onAnswer == null
+                                                ? null
+                                                : () => widget.onAnswer!(
+                                                    view,
+                                                    row.number,
+                                                  ),
+                                          )
+                                      else
+                                        _inTerminal,
+                                    ],
+                            ),
+                          ),
                         ),
-                      ),
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: ValueListenableBuilder(
+                            valueListenable: _cut,
+                            builder: (context, cut, _) => cut
+                                ? _More(onTap: _goOn)
+                                : const SizedBox.shrink(),
+                          ),
+                        ),
+                      ],
                     ),
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      child: ValueListenableBuilder(
-                        valueListenable: _cut,
-                        builder: (context, cut, _) =>
-                            cut ? _More(onTap: _goOn) : const SizedBox.shrink(),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-            // The computer's card: the way to the terminal stays in sight under a long command.
-            if (card != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpace.xs,
-                  0,
-                  AppSpace.xs,
-                  AppSpace.xs,
+              // The computer's card: the way to the terminal stays in sight under a long command.
+              if (card != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpace.xs,
+                    0,
+                    AppSpace.xs,
+                    AppSpace.xs,
+                  ),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: _inTerminal,
+                  ),
                 ),
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: _inTerminal,
-                ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
+  }
+}
+
+/// Lays its scroll out at [most] of the room it is given, then again where [foldAt] puts the fold, in the same layout:
+/// a card never shows a frame at a height it doesn't keep.
+class _Fold extends SingleChildRenderObjectWidget {
+  const _Fold({required this.most, required this.foldAt, super.child});
+
+  final double Function(double free) most;
+  final double Function(double most, double free) foldAt;
+
+  @override
+  _RenderFold createRenderObject(BuildContext context) =>
+      _RenderFold(most, foldAt);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderFold renderObject) =>
+      renderObject
+        ..most = most
+        ..foldAt = foldAt
+        ..markNeedsLayout();
+}
+
+class _RenderFold extends RenderProxyBox {
+  _RenderFold(this.most, this.foldAt);
+
+  double Function(double free) most;
+  double Function(double most, double free) foldAt;
+
+  /// The room and the fold of the last layout. In the same room the scroll is laid out at that fold first, so that it
+  /// is laid out once, at the height it keeps: a second height in between would move where it is scrolled to.
+  double? _most, _fold;
+
+  /// Its height is known only once its answers are laid out.
+  @override
+  Size computeDryLayout(BoxConstraints constraints) {
+    assert(
+      debugCannotComputeDryLayout(reason: 'the fold is placed by its answers'),
+    );
+    return Size.zero;
+  }
+
+  @override
+  void performLayout() {
+    final child = this.child!;
+    final free = constraints.maxHeight, most = this.most(free);
+    final first = most == _most ? _fold! : most;
+    child.layout(constraints.copyWith(maxHeight: first), parentUsesSize: true);
+    // Its answers are where they are only now: read inside a layout callback, as a LayoutBuilder reads its room.
+    var fold = first;
+    invokeLayoutCallback<BoxConstraints>((_) => fold = foldAt(most, free));
+    if (fold != first) {
+      child.layout(constraints.copyWith(maxHeight: fold), parentUsesSize: true);
+    }
+    _most = most;
+    _fold = fold;
+    size = constraints.constrain(child.size);
   }
 }
 

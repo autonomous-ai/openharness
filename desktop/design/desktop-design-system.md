@@ -854,8 +854,17 @@ terminal's blur and spinner are not there under the chat.
 
 **Phone chat's question** (`mobile/lib/chat/chat_view.dart`, #6101): the
 agent's question is no row of the conversation. Its card stands under it, right
-over the message box and its lines, at the card radius (12), and takes at most
-half the room between the title and the message box. Its answers come after its
+over the message box and its lines, at the card radius (12), and takes only as
+much as it needs, at most two thirds of the room between the title and the
+message box, half while the keyboard is up (#6249): at 6.1 and 6.9 inches and
+the normal text size a plain permission's answers all show, and the
+conversation's last lines stay above it. Its way to the terminal and a line of
+its words keep their room on the smallest phone too. An answer of two lines
+grows its button and keeps the room over and under its words that a one-line
+answer has, and the space between every two answers is the same; each is
+pressed across 44 points. Where they don't all fit, the fold goes through an
+answer, never between two, and the answer above it stands clear of the fade,
+so its first tap answers. The card shows at its height from its first frame. Its answers come after its
 text in the same scroll, so a command is passed whole before its Yes, its rows
 one under the other as the agent draws them. Text and answers that fit show
 whole. While something is below, the edge the card is cut at fades out under a
