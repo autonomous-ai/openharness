@@ -3540,7 +3540,7 @@ class _TerminalPageState extends State<TerminalPage>
             report('The terminal is no longer accepting input.');
             return;
           }
-          if (!await session.pasteImage(pngBytes)) {
+          if (await session.pasteImage(pngBytes) != UploadEnd.pasted) {
             report('The image could not be sent.');
           }
       }

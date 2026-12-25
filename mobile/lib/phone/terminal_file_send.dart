@@ -82,9 +82,8 @@ Future<void> sendFileToTerminal({
     report(fileSendChangedMessage);
     return;
   }
-  if (!await session.pasteFile(name.isEmpty ? 'file' : name, bytes)) {
-    report('The file could not be sent.');
-  }
+  final end = await session.pasteFile(name.isEmpty ? 'file' : name, bytes);
+  if (end != UploadEnd.pasted) report('The file could not be sent.');
 }
 
 /// The desktop's `_mb`: a byte limit in whole megabytes.

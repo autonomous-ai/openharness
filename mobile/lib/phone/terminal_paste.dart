@@ -100,7 +100,7 @@ Future<void> pasteClipboard({
         report(pasteChangedMessage);
         return;
       }
-      if (!await session.pasteImage(pngBytes)) {
+      if (await session.pasteImage(pngBytes) != UploadEnd.pasted) {
         report('The image could not be sent.');
       }
   }

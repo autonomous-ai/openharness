@@ -102,7 +102,7 @@ Future<String?> deliverAttachedTask(
         : 'The harness did not open in time. Attach the files in its pane.';
   }
   for (final file in files) {
-    if (!await session.pasteFile(file.name, file.bytes) ||
+    if (await session.pasteFile(file.name, file.bytes) != UploadEnd.pasted ||
         !await session.pasteText(' ')) {
       appLog.warn('attach', '${file.name} did not reach $agentId');
       return 'Could not attach ${file.name}. Attach it in the pane.';
