@@ -80,9 +80,11 @@ Every dispatch passes an effort matched to its work, never below `medium`:
 
 | Work | Effort |
 |---|---|
-| Mechanical: rename, copy, config, a small change in one file | `medium` |
-| Usual task; the builder check; a plan that is not hard; any plan update; a fix-diff review; a tester | `high` |
-| A hard plan; concurrency, security, data or migration; the final review | `xhigh` |
+| An implementer's task or fix | `medium` |
+| A task or fix that touches concurrency, security, data or migration; a task sent back; every plan and plan update; every review; a tester; the builder check | `high` |
+
+No `xhigh`. An implementer works from a plan that already holds the decisions, so `medium` is enough; the review
+catches what a task gets wrong.
 
 ## Team
 
@@ -113,16 +115,16 @@ report use the same labels. `#n` counts up per label (`P5 ci-fix#2`).
 | Builder check | `P1 builder-check` |
 | Plan; plan update | `P2 plan`; `P2 plan-update` |
 | Task 5; sent back once | `P3 T5 <few words>`; `P3 T5 retry#1` |
-| Final review; one area; fixes of an area; fix-diff review | `P4 review`; `P4 review <area>`; `P4 review-fix <area>` (`seams` across areas); `P4 fix-review` |
-| Tester of a group; fix of a failed check; rerun | `P4 e2e <group>`; `P4 e2e-fix#1`; `P4 e2e-rerun#1 <group>` |
+| Final review; one area; a fix across areas; fix-diff review | `P4 review`; `P4 review <area>`; `P4 review-fix seams`; `P4 fix-review` |
+| Tester of a group; reading a long check's end; fix of a failed check; rerun | `P4 e2e <group>`; `P4 e2e-read <group>`; `P4 e2e-fix#1`; `P4 e2e-rerun#1 <group>` |
 | CI fix; tester rerun after it | `P5 ci-fix#1`; `P5 e2e-rerun#1 <group>` |
 | Rebase; its review; tester rerun after it | `P4 rebase#1` (or `P5`, `P6`); `P4 rebase-review#1`; `P4 e2e-rerun#1 <group>` (same phase) |
 
 | Role | Default effort | Phase |
 |---|---|---|
-| planner | `high` | 2: write the plan (hard: `xhigh`); update it after the leader's answers |
-| implementer | `high` (a task: the plan's effort) | 3: a task or a task sent back; 4: fixes of review findings or a failed check; 5: CI fixes; 4-6: a rebase |
-| reviewer | `xhigh` | 4: review and fix the whole branch (small diff), or find-only review of one area (large diff) |
+| planner | `high` | 2: write the plan; update it after the leader's answers |
+| implementer | `medium` (a task: the plan's effort) | 3: a task or a task sent back; 4: fixes of review findings or a failed check; 5: CI fixes; 4-6: a rebase |
+| reviewer | `high` | 4: review and fix the whole branch (small diff), or one area in its own worktree (large diff) |
 | fix-reviewer | `high` | 4: review of the fix diff only; 4-6: review of a rebase's conflict resolutions |
 | tester | `high` | 4: one check group on the final head; 4-6: reruns |
 

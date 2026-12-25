@@ -2,7 +2,6 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/notify/agent_notice.dart';
-import 'package:harness_mobile/notify/system_notices.dart';
 import 'package:harness_mobile/phone/agent_index.dart';
 import 'package:harness_mobile/phone/phone_status.dart';
 import 'package:harness_mobile/state/app_state.dart';
@@ -34,9 +33,9 @@ void main() {
     'payload': payload,
   };
 
-  /// `a` on screen, `b` the one that asks; notices land in [recording].
-  Future<AppNotifier> rig(_Recording recording) async {
-    final app = pagerApp(PagerConn(), systemNotices: recording);
+  /// `a` on screen, `b` the one that asks.
+  Future<AppNotifier> rig() async {
+    final app = pagerApp(PagerConn());
     addTearDown(app.dispose);
     await liveAgent(app, 'a');
     return app;
@@ -64,7 +63,7 @@ void main() {
 
   for (final MapEntry(key: kind, value: line) in cliDialogLines().entries) {
     test('a $kind dialog makes its agent wait, by its line', () async {
-      final app = await rig(_Recording());
+      final app = await rig();
 
       await app.handleEventForTest('m', dialogFrame(kind, line));
 
@@ -82,30 +81,10 @@ void main() {
       expect(app.agentNotices.unread.kindFor(b), NoticeKind.question);
     });
 
-    testWidgets('a $kind dialog rings a notice with its line, once', (
-      tester,
-    ) async {
-      final recording = _Recording();
-      final app = await rig(recording);
-      putAway(tester);
-
-      await app.handleEventForTest('m', dialogFrame(kind, line));
-
-      final shown = recording.shown.single;
-      expect(shown.title, app.stateOf('m')!.agents[1].displayName);
-      expect(shown.body, line);
-      expect(shown.kind, NoticeKind.question);
-
-      // The daemon's re-announce of the same dialog is no new news.
-      await app.handleEventForTest('m', dialogFrame(kind, line));
-      expect(recording.shown, hasLength(1));
-      await bringBack(tester);
-    });
-
     test(
       'a $kind dialog outlives its turn; only the daemon closes it',
       () async {
-        final app = await rig(_Recording());
+        final app = await rig();
 
         await app.handleEventForTest('m', frame('turn_started', {}));
         // The turn says something, so its end is news: no "done" is told over
@@ -131,7 +110,7 @@ void main() {
     );
 
     test('the open list takes a $kind dialog down', () async {
-      final app = await rig(_Recording());
+      final app = await rig();
 
       await app.handleEventForTest('m', dialogFrame(kind, line));
       await app.handleEventForTest(
@@ -146,40 +125,33 @@ void main() {
   testWidgets('a dialog from a daemon before #5694 waits, as Needs you', (
     tester,
   ) async {
-    final recording = _Recording();
-    final app = await rig(recording);
+    final app = await rig();
     putAway(tester);
 
     await app.handleEventForTest('m', dialogFrame('trust', null));
 
     expect(app.questionFor('m', 'b')!.line, 'Needs you');
-    expect(recording.shown.single.body, 'Needs you');
     await bringBack(tester);
   });
 
-  testWidgets(
-    'a reconnect re-announcing a dialog waits again and rings nothing new',
-    (tester) async {
-      final recording = _Recording();
-      final app = await rig(recording);
-      putAway(tester);
-      final line = cliDialogLines()['trust']!;
+  testWidgets('a reconnect re-announcing a dialog waits again', (tester) async {
+    final app = await rig();
+    putAway(tester);
+    final line = cliDialogLines()['trust']!;
 
-      await app.handleEventForTest('m', dialogFrame('trust', line));
-      app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
-      await app.handleEventForTest('m', dialogFrame('trust', line));
+    await app.handleEventForTest('m', dialogFrame('trust', line));
+    app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+    await app.handleEventForTest('m', dialogFrame('trust', line));
 
-      expect(
-        agentIndex(app).singleWhere((e) => e.agent.id == 'b').isWaiting,
-        isTrue,
-      );
-      expect(recording.shown, hasLength(1));
-      await bringBack(tester);
-    },
-  );
+    expect(
+      agentIndex(app).singleWhere((e) => e.agent.id == 'b').isWaiting,
+      isTrue,
+    );
+    await bringBack(tester);
+  });
 
   test('a question that replaces a dialog shows its own words', () async {
-    final app = await rig(_Recording());
+    final app = await rig();
 
     await app.handleEventForTest(
       'm',
@@ -213,7 +185,7 @@ void main() {
     'a question closes by its request once its agent left the conversation it '
     'was asked in',
     () async {
-      final app = await rig(_Recording());
+      final app = await rig();
       Future<void> closed(String requestId) => app.handleEventForTest('m', {
         'type': 'commander_question_close',
         'agentId': 'session-before',
@@ -246,11 +218,4 @@ void main() {
       expect(app.agentNotices.unread.contains(b), isFalse);
     },
   );
-}
-
-class _Recording extends SilentSystemNotices {
-  final shown = <AgentNoticeMessage>[];
-
-  @override
-  Future<void> show(AgentNoticeMessage message) async => shown.add(message);
 }

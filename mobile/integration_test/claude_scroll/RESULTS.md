@@ -129,3 +129,23 @@ went peer to peer or through the relay.
   seeded. Each fix was reverted once to check its test fails.
 - `flutter test` on the 73 test files that touch the terminal: 1269 passed,
   27 skipped, 0 failed. `flutter analyze` on the changed files: no issues.
+
+## Without reading ahead (#6203)
+
+Since #6203 the mirror no longer reads ahead at rest (the prefetch above):
+nothing is sent to Claude Code unless a person scrolls. Measured 2026-12-25 on
+an iPhone 17 simulator on a Mac Studio, debug builds (a simulator takes no
+profile build), fake Claude Code at the defaults (30 ms each way, 40 ms a
+redraw), 3 rounds each. **Before** is `37b9e776ca`, **after** is #6203's head.
+Only the two columns compare with each other, not with the phones above.
+
+| Scenario | Before | After |
+|---|---|---|
+| First drag | 100%, drift 0.5, 0 stalled | 90%, drift 0.2, 7 stalled |
+| Reading drag | 101%, 0 stalled | 101%, 0 stalled |
+| Flick up | 71–81%, 29–52 stalled | 65–68%, 47–55 stalled |
+| Flick on into unfetched rows | 62–71%, 33–46 stalled | 68–72%, 34–37 stalled |
+| Flick back down | 95–101%, 0–12 stalled | 101%, 0 stalled |
+
+The first drag and the first flicks now wait for rows no longer fetched
+before anyone scrolls.

@@ -65,7 +65,6 @@ import '../logging/startup_trace.dart';
 import '../logging/typing_trace.dart';
 import '../notify/agent_announcer.dart';
 import '../notify/done_notice.dart';
-import '../notify/system_notices.dart';
 import '../settings/config_store.dart';
 import '../stats/harness_stats.dart';
 import '../terminal/terminal_session.dart';
@@ -504,6 +503,13 @@ class MachineState {
   /// Agents whose last turn ended in an error, until their next turn: the Desktop's `failedTurnAgents`.
   final Set<String> failedTurnAgents = {};
 
+  /// Live turn starts and ends read, counted, and the count at each agent's last: a list asked before an agent's is
+  /// older than it on whether that agent's last turn failed (#6170). One entry per agent the list holds.
+  int _turnsRead = 0;
+  final Map<String, int> _turnReadAt = {};
+
+  void _turnRead(String agentId) => _turnReadAt[agentId] = ++_turnsRead;
+
   /// When this app last SAW each agent's conversation move — a turn starting,
   /// beating or ending on this socket — by agentId.
   ///
@@ -768,8 +774,7 @@ class AppNotifier extends ChangeNotifier {
     return asked;
   }
 
-  /// What a finished turn or a question is worth — a tap, an unread mark, a
-  /// system notice — decided by the dial's rules (`notify/`).
+  /// Which finished turns and questions mark their agent (`notify/`).
   final AgentAnnouncer agentNotices;
 
   SessionPreviewKey previewKey(String machineId, Agent agent) =>
@@ -1699,7 +1704,6 @@ class AppNotifier extends ChangeNotifier {
     PeerLinkClient? peerLinks,
     ViewerServices? viewer,
     PaneLayoutStore? paneLayoutStore,
-    SystemNotices? systemNotices,
     MachineCache? machineCache,
     KeptScreenStore? keptScreenStore,
     WaitingMessagesStore? waitingMessages,
@@ -1712,15 +1716,7 @@ class AppNotifier extends ChangeNotifier {
        _keptScreenStore =
            keptScreenStore ??
            (paneLayoutStore == null ? null : KeptScreenStore()),
-       // On the same terms as the stores below: no layout store means a test,
-       // which must never reach the OS notification centre.
-       agentNotices = AgentAnnouncer(
-         system:
-             systemNotices ??
-             (paneLayoutStore == null
-                 ? SilentSystemNotices()
-                 : LocalSystemNotices()),
-       ),
+       agentNotices = AgentAnnouncer(),
        // Remembers "a dial has been seen here" on the same terms the pane
        // layout is remembered: with a layout store there is a state file, and
        // without one (the tests) nothing is written anywhere.
@@ -2912,7 +2908,10 @@ class AppNotifier extends ChangeNotifier {
     newDevices.clear();
     departedDevices.clear();
     deviceRemovals.clear();
+    deviceRemovalsOver = 0;
     _failedDismissals.clear();
+    _failedRemovalCloses.clear();
+    _failedOverClose = false;
     _deviceListFrozen = false;
     _deviceListTooMany = false;
   }
@@ -3976,6 +3975,26 @@ class AppNotifier extends ChangeNotifier {
   /// Per machine, a [_syncAgentsIfChanged] still waiting on its answer.
   final Set<String> _agentSyncInFlight = {};
 
+  /// The computer's word on each listed agent's last turn (`lastTurn`, #6170): failed while it says so, until the
+  /// next turn, so a phone that was away reads what one that was there read. On an agent whose live turn started or
+  /// ended after the list was asked ([turnsRead]) the list is older, and says nothing. Whether it changed anything.
+  bool _lastTurnsListed(
+    MachineState machine,
+    List<dynamic> rows,
+    int turnsRead,
+  ) {
+    var changed = false;
+    for (final row in rows) {
+      if (row is! Map || row['id'] is! String) continue;
+      final id = row['id'] as String;
+      if ((machine._turnReadAt[id] ?? 0) > turnsRead) continue;
+      changed |= row['lastTurn'] == 'failed'
+          ? machine.failedTurnAgents.add(id)
+          : machine.failedTurnAgents.remove(id);
+    }
+    return changed;
+  }
+
   Future<void> _syncAgentsOnce(MachineState machine) async {
     if (machine.connectionStatus != ConnectionStatus.connected) return;
     if (machine.agentsLoadInFlight != null) {
@@ -3987,6 +4006,7 @@ class AppNotifier extends ChangeNotifier {
     final tickAsked = kTypingTrace ? (Stopwatch()..start()) : null;
     if (kTypingTrace) typingEvent('list tick ${_shortId(machineId)}: ask');
     final work = machine._work;
+    final turnsRead = machine._turnsRead;
     try {
       final response = await connection.request(
         'agents_list',
@@ -4007,6 +4027,7 @@ class AppNotifier extends ChangeNotifier {
       }
       final handling = kTypingTrace ? (Stopwatch()..start()) : null;
       final rawAgents = response['agents'] as List<dynamic>? ?? const [];
+      if (_lastTurnsListed(machine, rawAgents, turnsRead)) notifyListeners();
       final agents = rawAgents
           .map((item) => Agent.fromJson(item as Map<String, dynamic>))
           .toList();
@@ -4188,7 +4209,7 @@ class AppNotifier extends ChangeNotifier {
   int? _deviceLogBegun;
 
   /// What the device log announced (a new device, a removal) while the app was still starting up:
-  /// the OS notice and the banner wait for [_flushDeviceNotices], so a read that lands before the
+  /// the band waits for [_flushDeviceNotices], so a read that lands before the
   /// app is `authenticated` is not lost. Each carries the sign-in it belongs to; only a signed-out
   /// app drops them.
   final List<({int revision, void Function() run})> _startupDeviceNotices = [];
@@ -4245,9 +4266,12 @@ class AppNotifier extends ChangeNotifier {
 
   bool newDeviceSuspended(String pub) => _suspendedNew.contains(pub);
 
-  /// Devices taken out of the account by another device, until dismissed. Not persisted: the device
-  /// history is the durable record.
+  /// Devices taken out of the account by another device, until their band is closed: the log's
+  /// persisted unseen removals ([DeviceLogListing.removed]), so a restart does not lose them.
   final List<DeviceRemovalNotice> deviceRemovals = [];
+
+  /// How many more removals than [deviceRemovals] holds were never seen: the band counts them too.
+  int deviceRemovalsOver = 0;
 
   /// Devices that joined and left the account before anyone here looked, until "Got it" (read from
   /// the log's persisted `departed`, so a restart does not lose them), oldest first.
@@ -4266,7 +4290,11 @@ class AppNotifier extends ChangeNotifier {
     _pendingSyncGen++;
     departedDevices.removeWhere((d) => d.pub == pub);
     // A "signed out" notice for the same key is the same ghost: the banner leaves it out while the
-    // departed mark is up, so this "Got it" is its dismissal too (it must not surface afterwards).
+    // departed mark is up, so this "Got it" is its dismissal too (it must not surface afterwards, nor
+    // after a restart).
+    if (deviceRemovals.any((r) => r.pub == pub && r.selfRemoved)) {
+      unawaited(_seeRemovalInLog(pub));
+    }
     deviceRemovals.removeWhere((r) => r.pub == pub && r.selfRemoved);
     unawaited(_dismissInLog(pubs: [pub]));
     devicesRevision++;
@@ -4351,16 +4379,6 @@ class AppNotifier extends ChangeNotifier {
         }
         newDevices.add(m);
         devicesRevision++;
-        final name = m.label.isEmpty ? 'A device' : m.label;
-        unawaited(
-          agentNotices.system.showAccountNotice(
-            key: m.pub,
-            title: 'New device on your account',
-            body:
-                '$name ${m.kind == 'machine' ? 'joined' : 'signed in to'} your account and can reach '
-                'your machines. Not yours? Remove it in Settings ▸ Your devices.',
-          ),
-        );
         if (!_disposed) notifyListeners();
       }),
       onRemoved: (n) => _whenSignedIn(() => announceDeviceRemoval(n)),
@@ -4506,27 +4524,56 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// A device was taken out of the account (not by this phone): say so, once. A removal by a new
-  /// device nobody looked at is the alarming one; its notice opens that signer, the rest open the list.
+  /// device nobody looked at is the alarming one; its band opens that signer, the rest open the list.
   void announceDeviceRemoval(DeviceRemovalNotice n) {
     if (deviceRemovals.any((r) => r.pub == n.pub)) return;
+    // A read of the log under way may predate it: the next one has it.
+    _pendingSyncGen++;
+    _failedRemovalCloses.remove(n.pub);
     deviceRemovals.add(n);
     devicesRevision++;
-    unawaited(
-      agentNotices.system.showAccountNotice(
-        key: n.red ? 'removedBy:${n.signer}:${n.pub}' : 'removed:${n.pub}',
-        title: n.title,
-        body: n.sentence,
-      ),
-    );
     if (!_disposed) notifyListeners();
   }
 
+  /// Its band closed: seen, and saved so, so the band does not come back after a restart. Only the
+  /// removal. The same event may also be kept by the log as "left before you looked" (the departed
+  /// band, which has its own "Got it"): a removal closed here never clears it.
   void dismissDeviceRemoval(String pub) {
-    // Only the notice. The same event may also be kept by the log as "left before you looked" (the
-    // departed band, which has its own "Got it" and is a durable mark): a notice dismissed here —
-    // however benign it reads, e.g. a self sign-out — never clears it.
+    _pendingSyncGen++;
     deviceRemovals.removeWhere((r) => r.pub == pub);
+    unawaited(_seeRemovalInLog(pub));
     notifyListeners();
+  }
+
+  /// The band of the removals pushed out unseen closed ([deviceRemovalsOver]): saved, as a removal's.
+  void dismissDeviceRemovalsOver() {
+    _pendingSyncGen++;
+    deviceRemovalsOver = 0;
+    unawaited(() async {
+      try {
+        await _deviceLog?.seeRemovedOver();
+      } catch (error) {
+        debugPrint('devices: could not save the closed count: $error');
+        _failedOverClose = true;
+      }
+    }());
+    notifyListeners();
+  }
+
+  /// Removals closed here whose save failed: the next read of the log must not bring their band back.
+  /// A set of their own, so another band of the same key is left as the file has it.
+  final Set<String> _failedRemovalCloses = {};
+  bool _failedOverClose = false;
+
+  Future<void> _seeRemovalInLog(String pub) async {
+    final log = _deviceLog;
+    if (log == null) return;
+    try {
+      await log.seeRemoval(pub);
+    } catch (error) {
+      debugPrint('devices: could not save the closed removal: $error');
+      _failedRemovalCloses.add(pub);
+    }
   }
 
   /// Bumped by every read of `pending` and every local dismissal: a read that started before either
@@ -4582,13 +4629,28 @@ class AppNotifier extends ChangeNotifier {
       [for (final d in nextDeparted) d.pub],
       [for (final d in departedDevices) d.pub],
     );
-    if (same && sameDeparted && !frozenChanged) return;
+    final nextRemoved = [
+      for (final r in listing.removed)
+        if (!_failedRemovalCloses.contains(r.pub)) r,
+    ];
+    final nextOver = _failedOverClose ? 0 : listing.removedOver;
+    final sameRemoved =
+        listEquals(
+          [for (final r in nextRemoved) (r.pub, r.red)],
+          [for (final r in deviceRemovals) (r.pub, r.red)],
+        ) &&
+        nextOver == deviceRemovalsOver;
+    if (same && sameDeparted && sameRemoved && !frozenChanged) return;
     newDevices
       ..clear()
       ..addAll(next);
     departedDevices
       ..clear()
       ..addAll(nextDeparted);
+    deviceRemovals
+      ..clear()
+      ..addAll(nextRemoved);
+    deviceRemovalsOver = nextOver;
     notifyListeners();
   }
 
@@ -6123,6 +6185,7 @@ class AppNotifier extends ChangeNotifier {
       if (!_machineWorkCurrent(machine, revision)) return;
       listAskedAt = syncClock();
       work = machine._work;
+      final turnsRead = machine._turnsRead;
       final asked = kTypingTrace ? (Stopwatch()..start()) : null;
       if (kTypingTrace) {
         typingEvent('list load ${_shortId(machine.machine.machineId)}: ask');
@@ -6137,6 +6200,7 @@ class AppNotifier extends ChangeNotifier {
       );
       if (!_machineWorkCurrent(machine, revision)) return;
       final rawAgents = response['agents'] as List<dynamic>? ?? [];
+      _lastTurnsListed(machine, rawAgents, turnsRead);
       final agents = StartupTrace.timeSync(
         'agents.parse ${_shortId(machine.machine.machineId)} '
         '(${rawAgents.length} agent(s))',
@@ -6779,17 +6843,11 @@ class AppNotifier extends ChangeNotifier {
     }
     final over = machine.limitsOver[agent.id];
     if (over != null && over != state) machine.limitsOver.remove(agent.id);
-    final who = _noticeAgent(machine, agent);
+    final ref = _refOf(machine, agent);
     agentNotices.limitRead(
-      who,
+      ref,
       over != null && over == state ? null : state,
-      line: () => limitNoticeLine(
-        engine!,
-        state!.resetsAt,
-        DateTime.now(),
-        h24: PlatformDispatcher.instance.alwaysUse24HourFormat,
-      ),
-      watching: () => _watchedAgent == who.ref,
+      watching: () => _watchedAgent == ref,
     );
   }
 
@@ -6909,6 +6967,7 @@ class AppNotifier extends ChangeNotifier {
     machine.sessionAgentIds.removeWhere((_, id) => id == agentId);
     machine.agentActivityAt.remove(agentId);
     machine.failedTurnAgents.remove(agentId);
+    machine._turnReadAt.remove(agentId);
     _cancelTurnActivity(machine.machine.machineId, agentId);
     if (machine.activeAgentId == agentId) machine.activeAgentId = null;
     if (machine.pendingOfflineAgentId == agentId) {
@@ -13184,6 +13243,7 @@ class AppNotifier extends ChangeNotifier {
             if (event['replay'] == true) {
               sentMessages.lineHeard(machineId, agentId, asked, replay: true);
             } else {
+              machine._turnRead(agentId);
               machine.failedTurnAgents.remove(agentId);
               sentMessages.turnStarted(machineId, agentId, asked);
               agentNotices.turnStarted((
@@ -13226,11 +13286,11 @@ class AppNotifier extends ChangeNotifier {
           machine._work.turnOver(agentId);
           // As the computer's own count has it (cli/src/lib/harnessMonitor.ts): a helper's end and a replayed one say
           // nothing of this turn, and a turn the person stopped did not fail.
+          // A failed end is the computer's flag, never words (#6170), aborted too where no recap follows it; a stopped one
+          // carries none.
           if (event['subagent'] != true && event['replay'] != true) {
-            final failed =
-                (event['error'] ?? payload['error']) != null &&
-                payload['aborted'] != true;
-            if (failed) {
+            machine._turnRead(agentId);
+            if (payload['error'] == true) {
               machine.failedTurnAgents.add(agentId);
             } else {
               machine.failedTurnAgents.remove(agentId);
@@ -13385,15 +13445,12 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// [agent] on [machine], as a notice names it.
-  NoticeAgent _noticeAgent(MachineState machine, Agent agent) => (
-    ref: (machineId: machine.machine.machineId, agentId: agent.id),
-    name: agent.displayName,
-    machine: machine.machine.displayName,
-  );
+  /// [agent] on [machine], as its marks know it.
+  AgentRef _refOf(MachineState machine, Agent agent) =>
+      (machineId: machine.machine.machineId, agentId: agent.id);
 
-  /// An agent this phone has not been told about is never announced: a notice
-  /// about it could not open anything.
+  /// An agent this phone has not been told about is never marked: a mark on it
+  /// could not open anything.
   Agent? _knownAgent(MachineState machine, String agentId) =>
       machine.agents.where((a) => a.id == agentId).firstOrNull;
 
@@ -13404,9 +13461,8 @@ class AppNotifier extends ChangeNotifier {
         null => null,
       };
 
-  /// One agent's turn ended: tell the person as the dial would — see
-  /// `notify/done_notice.dart` for when that is a tap, a mark or a notice —
-  /// once the daemon's `turn_summary` says how loudly ([_announceTurnTier]).
+  /// One agent's turn ended: marked by `notify/done_notice.dart`'s rule, once
+  /// the daemon's `turn_summary` says whether it is news ([_announceTurnTier]).
   void _announceTurnEnd(
     MachineState machine,
     String agentId,
@@ -13415,17 +13471,17 @@ class AppNotifier extends ChangeNotifier {
   ) {
     final agent = _knownAgent(machine, agentId);
     if (agent == null) return;
-    final who = _noticeAgent(machine, agent);
+    final ref = _refOf(machine, agent);
     agentNotices.turnEndedAwaitingTier(
-      who,
+      ref,
       turnEndFrom(
         event,
         payload,
         reply: sessionPreviews
-            .read(previewKey(who.ref.machineId, agent))
+            .read(previewKey(ref.machineId, agent))
             ?.turnReply,
       ),
-      watching: () => _watchedAgent == who.ref,
+      watching: () => _watchedAgent == ref,
       dialogOpen: machine.blockedAgents[agentId]?.dialog != null,
       failed: event['error'] != null || payload['error'] != null,
     );
@@ -13453,13 +13509,12 @@ class AppNotifier extends ChangeNotifier {
   void _announceQuestion(MachineState machine, PendingQuestion asked) {
     final agent = _knownAgent(machine, asked.agentId);
     if (agent == null) return;
-    final who = _noticeAgent(machine, agent);
+    final ref = _refOf(machine, agent);
     agentNotices.questionAsked(
-      who,
+      ref,
       requestId: asked.requestId,
-      prompt: asked.line,
       atLimit: asked.limitMenu != null,
-      watching: () => _watchedAgent == who.ref,
+      watching: () => _watchedAgent == ref,
     );
   }
 

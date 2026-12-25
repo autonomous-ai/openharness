@@ -285,6 +285,22 @@ void main() {
       expect(webrtc.named('setRemoteDescription'), isEmpty);
     });
 
+    test('an answer says whether the machine sends probes back', () async {
+      for (final (said, answers) in [
+        (true, true),
+        (null, false),
+        ('yes', false),
+      ]) {
+        final link = await offered();
+        await link.handleSignal(
+          'p2p_answer',
+          signal(link, {'sdp': 'v=0 answer', 'probe': ?said}),
+        );
+        expect(link.answersProbe, answers, reason: '$said');
+        await link.stop(notifyPeer: false);
+      }
+    });
+
     test(
       'candidates found before the answer wait for it; after it they trickle',
       () async {

@@ -182,33 +182,21 @@ void main() {
     await close(tester, app);
   });
 
-  // ⚠️ The row promises what reaches a phone over the relay, and nothing else: a question does since
-  // 2026-10-21 (`commander_question`, cli core/questions.ts `sendRemote`).
-  testWidgets(
-    'Notifications: a harness finishing or needing you, a new device',
-    (tester) async {
-      final app = await openSettings(tester);
-      final row = find.byKey(const ValueKey('settings-notifications'));
-      if (row.evaluate().isEmpty) {
-        await tester.scrollUntilVisible(
-          row,
-          200,
-          scrollable: find.byType(Scrollable).first,
-        );
-      }
+  // The phone posts no notices (#6195): nothing in Settings is about them.
+  testWidgets('no Notifications row, top to bottom', (tester) async {
+    final app = await openSettings(tester);
+    final list = find.byType(Scrollable).first;
+    for (var i = 0; i < 40; i++) {
       expect(
-        find.descendant(
-          of: row,
-          matching: find.text(
-            'When a harness finishes or needs you, or a new device joins your account.',
-          ),
-        ),
-        findsOneWidget,
+        find.byKey(const ValueKey('settings-notifications')),
+        findsNothing,
       );
-      expect(find.textContaining('needs you'), findsOneWidget);
-      await close(tester, app);
-    },
-  );
+      expect(find.textContaining('Notifications'), findsNothing);
+      await tester.drag(list, const Offset(0, -300));
+      await tester.pump();
+    }
+    await close(tester, app);
+  });
 
   testWidgets('an account whose name is only an email, or nothing at all', (
     tester,

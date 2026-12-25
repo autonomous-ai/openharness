@@ -21,21 +21,17 @@ const _b = (machineId: 'm', agentId: 'b');
 
 /// The phone, with agent `a` on screen and `b` the one at its limit.
 class _Phone {
-  _Phone._(this.app, this.notices);
+  _Phone._(this.app);
 
   static Future<_Phone> open() async {
-    final notices = RecordingNotices();
-    final app = pagerApp(AccountsConn(), systemNotices: notices);
+    final app = pagerApp(AccountsConn());
     addTearDown(app.dispose);
     await liveAgent(app, 'a');
-    return _Phone._(app, notices);
+    return _Phone._(app);
   }
 
   final AppNotifier app;
-  final RecordingNotices notices;
 
-  int get rung => notices.rung.length;
-  bool get isUp => notices.up.contains(_b);
   NoticeKind? get mark => app.agentNotices.unread.kindFor(_b);
 
   /// Whether it is listed and counted among the agents that wait for the person.
@@ -74,7 +70,7 @@ class _Phone {
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('away: one notice, of the agent and the fact, and no account', () async {
+  test('away: it is marked and waits for the person', () async {
     putAway(binding);
     final phone = await _Phone.open();
     expect(phone.waits, isFalse);
@@ -84,39 +80,25 @@ void main() {
           .add(const Duration(hours: 2))
           .millisecondsSinceEpoch,
     });
-    final notice = phone.notices.shown.single;
-    expect((notice.agent, notice.kind), (_b, NoticeKind.question));
-    expect((notice.title, notice.machine), ('b', 'Test host'));
-    expect(
-      notice.body,
-      matches(
-        RegExp(r'^Claude Code hit its limit \(resets \d{1,2}:\d\d( [ap]m)?\)$'),
-      ),
-    );
-    expect(notice.quiet, isFalse);
     expect(phone.mark, NoticeKind.question);
     expect(phone.waits, isTrue);
   });
 
   test('one account alone has it too, and so has Codex', () async {
     putAway(binding);
-    for (final (engine, name) in [
-      ('claude', 'Claude Code'),
-      ('codex', 'Codex'),
-    ]) {
+    for (final (engine, _) in [('claude', 'Claude Code'), ('codex', 'Codex')]) {
       final phone = await _Phone.open();
       await phone.app.accountFrame({
         'show': 'choice',
         'stop': 'stop-1',
         'from': 'id-from',
       }, engine: engine);
-      expect(phone.notices.shown.single.body, '$name hit its limit');
       expect(phone.waits, isTrue);
     }
   });
 
   test(
-    'told again, by a frame, a list or a reconnect, it rings nothing',
+    'told again, by a frame, a list or a reconnect, it still waits',
     () async {
       putAway(binding);
       final phone = await _Phone.open();
@@ -129,7 +111,6 @@ void main() {
       // A service that started again: it says nothing, and then the same.
       await phone.app.accountFrame(null);
       await phone.app.accountFrame(choiceState);
-      expect(phone.notices.shown, hasLength(1));
       expect(phone.waits, isTrue);
     },
   );
@@ -144,17 +125,13 @@ void main() {
     ]) {
       final phone = await _Phone.open();
       await phone.app.accountFrame(choiceState);
-      expect((phone.isUp, phone.waits), (true, true));
+      expect(phone.waits, isTrue);
       await phone.app.accountFrame(next);
-      expect(
-        (phone.isUp, phone.waits, phone.mark),
-        (false, false, null),
-        reason: '$next',
-      );
+      expect((phone.waits, phone.mark), (false, null), reason: '$next');
     }
   });
 
-  test('a switch that was not made waits for the person again, with no second ring', () async {
+  test('a switch that was not made waits for the person again', () async {
     putAway(binding);
     final phone = await _Phone.open();
     await phone.app.accountFrame(choiceState);
@@ -165,33 +142,26 @@ void main() {
       'why': 'went_back',
     });
     expect(phone.waits, isTrue);
-    expect(phone.notices.shown, hasLength(1));
   });
 
-  test('the same limit that refuses another turn is no second notice, and another limit is', () async {
-    putAway(binding);
-    final phone = await _Phone.open();
-    const resetsAt = 1890000000000;
-    Json at(int stop) => {
-      ...choiceState,
-      'stop': 'stop-$stop',
-      'resetsAt': resetsAt,
-    };
-    await phone.app.accountFrame(at(1));
-    for (final stop in [2, 3, 4, 5]) {
-      await phone.refusedAgain(at(stop), endFirst: stop.isEven);
-      expect(phone.notices.shown, hasLength(1), reason: '$stop');
-      expect((phone.waits, phone.mark), (true, NoticeKind.question));
-    }
-    await phone.refusedAgain({
-      ...at(6),
-      'from': 'id-to',
-      'to': 'id-from',
-    }, endFirst: true);
-    expect(phone.notices.shown, hasLength(2));
-    // Minutes after the last one.
-    expect(phone.rung, 1);
-  });
+  test(
+    'the same limit that refuses another turn still waits for the person',
+    () async {
+      putAway(binding);
+      final phone = await _Phone.open();
+      const resetsAt = 1890000000000;
+      Json at(int stop) => {
+        ...choiceState,
+        'stop': 'stop-$stop',
+        'resetsAt': resetsAt,
+      };
+      await phone.app.accountFrame(at(1));
+      for (final stop in [2, 3, 4, 5]) {
+        await phone.refusedAgain(at(stop), endFirst: stop.isEven);
+        expect((phone.waits, phone.mark), (true, NoticeKind.question));
+      }
+    },
+  );
 
   for (final endFirst in [true, false]) {
     testWidgets(
@@ -205,7 +175,6 @@ void main() {
         expect(phone.mark, NoticeKind.question);
         await tester.pump(const Duration(seconds: 30));
         expect(phone.mark, NoticeKind.question);
-        expect(phone.notices.shown, hasLength(1));
       },
     );
   }
@@ -227,28 +196,25 @@ void main() {
   );
 
   group("Claude Code's own menu at the limit", () {
-    test('is no second ring beside it, whichever comes first', () async {
+    test('waits beside it, whichever comes first', () async {
       putAway(binding);
       for (final menuFirst in [true, false]) {
         final phone = await _Phone.open();
         if (menuFirst) await phone.app.limitMenu();
         await phone.app.accountFrame(choiceState);
         if (!menuFirst) await phone.app.limitMenu();
-        expect(phone.rung, 1, reason: '$menuFirst');
-        expect(phone.notices.shown.last.body, 'Claude Code hit its limit');
         // Closed in the terminal: the limit has still no answer.
         await phone.app.questionClosed('menu');
-        expect((phone.isUp, phone.waits), (true, true));
+        expect(phone.waits, isTrue);
         // It flickers off its pane and back.
         await phone.app.limitMenu();
         await phone.app.questionClosed('menu');
-        expect(phone.rung, 1);
         await phone.app.accountFrame(null);
-        expect((phone.isUp, phone.waits, phone.mark), (false, false, null));
+        expect((phone.waits, phone.mark), (false, null));
       }
     });
 
-    test('nor where the same limit refuses another turn', () async {
+    test('waits where the same limit refuses another turn', () async {
       putAway(binding);
       for (final menuFirst in [true, false]) {
         final phone = await _Phone.open();
@@ -260,25 +226,7 @@ void main() {
         if (menuFirst) await phone.app.limitMenu();
         await phone.app.accountFrame({...choiceState, 'stop': 'stop-2'});
         if (!menuFirst) await phone.app.limitMenu();
-        expect(phone.notices.shown, hasLength(1), reason: '$menuFirst');
         expect(phone.waits, isTrue);
-      }
-    });
-
-    testWidgets('in front, the two wait as one, and ring once', (tester) async {
-      for (final menuFirst in [true, false]) {
-        final phone = await _Phone.open();
-        if (menuFirst) await phone.app.limitMenu();
-        await phone.app.accountFrame(choiceState);
-        if (!menuFirst) await phone.app.limitMenu();
-        await tester.pump(const Duration(seconds: 14));
-        expect(phone.notices.shown, isEmpty);
-        await tester.pump(const Duration(seconds: 2));
-        expect(
-          phone.notices.shown.single.body,
-          'Claude Code hit its limit',
-          reason: '$menuFirst',
-        );
       }
     });
   });
@@ -290,37 +238,29 @@ void main() {
       final phone = await _Phone.open();
       await phone.app.accountFrame(choiceState);
       await phone.app.question('q');
-      expect(phone.notices.shown.last.body, 'Which database?');
       await phone.app.questionClosed('q');
-      expect((phone.isUp, phone.waits), (false, true));
+      expect(phone.waits, isTrue);
       expect(phone.mark, NoticeKind.question);
       await phone.app.question('q2');
       await phone.app.accountFrame(null);
       // The limit is answered: that says nothing of the question.
-      expect(
-        (phone.isUp, phone.waits, phone.mark),
-        (true, true, NoticeKind.question),
-      );
+      expect((phone.waits, phone.mark), (true, NoticeKind.question));
     },
   );
 
-  testWidgets('answered within the grace time, a phone in front never rings', (
-    tester,
-  ) async {
+  testWidgets('in front, it waits and is marked at once', (tester) async {
     final phone = await _Phone.open();
     await phone.app.accountFrame(choiceState);
     expect((phone.waits, phone.mark), (true, NoticeKind.question));
     await tester.pump(const Duration(seconds: 10));
     await phone.app.accountFrame(null);
     await tester.pump(const Duration(minutes: 1));
-    expect(phone.notices.shown, isEmpty);
   });
 
-  testWidgets('the agent on screen posts nothing', (tester) async {
+  testWidgets('the agent on screen: no mark', (tester) async {
     final phone = await _Phone.open();
     await phone.app.accountFrame(choiceState, id: 'a');
     await tester.pump(const Duration(minutes: 1));
-    expect(phone.notices.shown, isEmpty);
     expect(phone.app.agentNotices.unread.count, 0);
   });
 
@@ -367,17 +307,14 @@ void main() {
         isNot(PhoneTone.attention),
       );
     }
-    expect(phone.notices.shown, isEmpty);
     expect(phone.mark, isNull);
   });
 
-  test('a launch over a limit the last one told of rings nothing', () async {
+  test('a launch over a limit: the agent waits for the person', () async {
     putAway(binding);
     final limited = {...agentJson('a'), 'engine': 'claude'};
-    for (final (kept, told) in [(true, 0), (false, 1)]) {
-      final notices = RecordingNotices();
+    for (final kept in [true, false]) {
       final rig = viewerApp(
-        systemNotices: notices,
         machineCache: MachineCache(
           store: MemorySnapshotStore(
             jsonEncode({
@@ -411,7 +348,6 @@ void main() {
       await settle();
       final machine = rig.app.stateOf('m')!;
       expect(machine.agentsFromCache, isFalse);
-      expect(notices.shown, hasLength(told), reason: 'kept: $kept');
       expect(
         phoneAgentSummary(machine, machine.agents.single).tone,
         PhoneTone.attention,

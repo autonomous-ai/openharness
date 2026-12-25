@@ -982,6 +982,7 @@ class TerminalSession extends ChangeNotifier {
         heldBy = watching
             ? TerminalClientDescriptor.fromJson(payload['heldBy'])
             : null;
+        if (watching) scrollMemory?.handedOver();
         // ⚠️ **The press is spent here, read only or not.** The open the claim rode has been
         // answered: read-write, the claim is now a lease this session holds, and holding it is what
         // later opens rest on; read only, the claim lost, and nothing but a person asks again.
@@ -1102,6 +1103,8 @@ class TerminalSession extends ChangeNotifier {
         if (!_matchesStream(payload)) return true;
         _generation++;
         _cancelTimers();
+        // Taken, or let go for anyone to take: see [RemoteScrollMemory.handedOver].
+        scrollMemory?.handedOver();
         final code = payload['code']?.toString();
         final takenOver = code == 'TERMINAL_TAKEN_OVER';
         status = takenOver
@@ -1761,8 +1764,8 @@ class TerminalSession extends ChangeNotifier {
 
   /// Called each time this pane sends a line on the person's behalf: a Return typed or pressed —
   /// it crosses [_onTerminalOutput] — or a composed message that went ([sendComposerText]). Set by
-  /// the page showing the pane, which asks for notifications after the phone's first send
-  /// (`phone/terminal_page.dart`); null the rest of the time.
+  /// the page showing the pane, which counts the onboarding's first message (`phone/terminal_page.dart`);
+  /// null the rest of the time.
   VoidCallback? onLineSent;
 
   /// The task the phone typed into this new session's prompt, until a line goes from here. Kept here, as it outlives
@@ -2599,6 +2602,7 @@ class TerminalSession extends ChangeNotifier {
     _cancelTimers();
     _inputBytes.clear();
     _endStream();
+    scrollMemory?.handedOver();
     status = TerminalSessionStatus.closed;
     _abortActiveUpload();
     notifyListeners();
@@ -2623,6 +2627,9 @@ class TerminalSession extends ChangeNotifier {
     _cancelTimers();
     _inputBytes.clear();
     _endStream();
+    // Another app may take the terminal and give it back before this one is
+    // back, and nothing here says so: see [RemoteScrollMemory.handedOver].
+    scrollMemory?.handedOver();
     status = TerminalSessionStatus.error;
     errorCode = transportLostCode;
     errorMessage = message;
@@ -2673,6 +2680,7 @@ class TerminalSession extends ChangeNotifier {
     _cancelTimers();
     _inputBytes.clear();
     _endStream();
+    scrollMemory?.handedOver();
     status = TerminalSessionStatus.takenOver;
     errorCode = code;
     errorMessage = 'Another client controls this terminal.';
@@ -2686,6 +2694,7 @@ class TerminalSession extends ChangeNotifier {
     _cancelTimers();
     _inputBytes.clear();
     _endStream();
+    scrollMemory?.handedOver();
     status = TerminalSessionStatus.error;
     errorCode = code;
     errorMessage = message;
@@ -2749,6 +2758,7 @@ class TerminalSession extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _generation++;
+    scrollMemory?.handedOver();
     _cancelTimers();
     outputTicks.dispose();
     super.dispose();

@@ -44,8 +44,8 @@ const List<_Field> _sent = [
   (
     label: 'Phone setup steps',
     text:
-        'Waiting for a computer, opening its session, sending a first message, '
-        'answering the notification prompt: outcomes and duration buckets; '
+        'Waiting for a computer, opening its session, sending a first message: '
+        'outcomes and duration buckets; '
         'whether a sign-in that went through came after a failed try or on another button.',
   ),
   (
