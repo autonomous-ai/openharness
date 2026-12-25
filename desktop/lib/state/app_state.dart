@@ -1098,7 +1098,7 @@ class AppNotifier extends ChangeNotifier {
 
   /// ONE discovery for the whole notifier. It used to be built fresh at each of
   /// three call sites, which was harmless while it was stateless and is not
-  /// now that the supervisor's ready-transition callback lives on it.
+  /// now that it keeps its socket clients and the clock its waits run on.
   ///
   /// `late`, so it reads `config` on first use — which is [ensureCliDaemonReady]
   /// during bootstrap, AFTER the persisted config has been loaded over the
@@ -1320,7 +1320,8 @@ class AppNotifier extends ChangeNotifier {
   /// Machines whose socket a forced redial has taken down and not yet brought back, with when it began.
   final Map<String, Duration> _forcedRedials = {};
 
-  /// Monotonic, so a wall-clock change can neither hold redials off nor let a burst through.
+  /// Monotonic, so a wall-clock change can neither hold redials off nor let a burst through, nor
+  /// skew how long a late daemon took ([_daemonGateBegan]).
   @visibleForTesting
   Duration Function() redialClock = _monotonicClock();
 
@@ -1388,6 +1389,9 @@ class AppNotifier extends ChangeNotifier {
   /// was — the one error a daemon that comes up later is allowed to retry away.
   String? _daemonGateError;
 
+  /// When the first look of a gate that failed began, on [redialClock]: a late start is timed from it.
+  Duration? _daemonGateBegan;
+
   /// The daemon gate's new state. Its own line, when that is the one on screen, follows it; any other
   /// error sharing [_lastError] stays.
   void _noteDaemonGate(String? error) {
@@ -1395,6 +1399,20 @@ class AppNotifier extends ChangeNotifier {
       _lastError = error;
     }
     _daemonGateError = error;
+    if (error == null) _daemonGateBegan = null;
+  }
+
+  /// Shows the daemon gate's or the machine list's failure. Nobody asked for one met while a late
+  /// daemon is loaded ([_recoverFromDaemonGate]), so there it takes the place of those two only.
+  void _showLoadError(String line) {
+    if (_recovering &&
+        _lastError != null &&
+        _lastError != _daemonGateError &&
+        _lastError != _machineLoadError) {
+      return;
+    }
+    _lastError = line;
+    _lastErrorRetryable = true;
   }
 
   /// The daemon's backend link as it last reported it (`/api/status.connected`), fed by the boot
@@ -6934,8 +6952,7 @@ class AppNotifier extends ChangeNotifier {
       _bootStatusMessage = null;
       if (!_authWorkCurrent(revision)) return;
       status = AppStatus.authenticated;
-      _lastError = '$error';
-      _lastErrorRetryable = true;
+      _showLoadError('$error');
       notifyListeners();
       return;
     }
@@ -7124,8 +7141,7 @@ class AppNotifier extends ChangeNotifier {
       // A guest ends on the desk here too: a launch that lost its account at this gate would
       // otherwise stay on the opening screen, where nobody sees the line.
       status = AppStatus.authenticated;
-      _lastError = '$error';
-      _lastErrorRetryable = true;
+      _showLoadError('$error');
       notifyListeners();
       return;
     }
@@ -7402,6 +7418,7 @@ class AppNotifier extends ChangeNotifier {
     if (viewer != null) return;
     final revision = _authRevision;
     final discovery = _discovery;
+    final began = redialClock();
     var probe = await discovery.ensureRunning();
     if (!_authWorkCurrent(revision)) return;
     final daemonPid = probe.pid;
@@ -7415,7 +7432,6 @@ class AppNotifier extends ChangeNotifier {
     switch (probe.state) {
       case LocalCliProbeState.ready:
         _daemonReady(probe.endpoint!);
-        _startDaemonSupervision(discovery);
       case LocalCliProbeState.notReady:
         // Running, not ready — most often a daemon fresh from a self-update still shaking hands
         // with the backend. Not "did not start": that sentence sends people to run `harness start`
@@ -7424,6 +7440,7 @@ class AppNotifier extends ChangeNotifier {
         _failDaemonGate(
           'Harness is running${probe.version == null ? '' : ' (v${probe.version})'} but is not '
           'ready yet — ${probe.reason}. It usually finishes on its own; retry in a moment.',
+          began,
         );
       case LocalCliProbeState.down:
         // A daemon missing because its session ended is not an environment problem — and no longer a
@@ -7447,21 +7464,34 @@ class AppNotifier extends ChangeNotifier {
           }
         }
         _failDaemonGate(
-          'Harness has not started on this computer yet. This window loads as soon as it does. '
-          'Still here in a minute? Run `harness start` in a terminal.',
+          // Held down on purpose, a start by hand would kill a flash or undo an uninstall.
+          discovery.spawnHeld()
+              ? 'Harness is not running on this computer right now.'
+              : 'Harness is still starting on this computer. '
+                    'If this stays for a minute, run `harness start` in a terminal.',
+          began,
         );
     }
   }
 
   void _daemonReady(LocalCliEndpoint endpoint) {
+    if (_daemonGateBegan case final began?) {
+      final seconds = (redialClock() - began).inMilliseconds / 1000;
+      appLog.info(
+        'daemon',
+        'answered ${seconds.toStringAsFixed(1)}s after the first look (late start)',
+      );
+    }
     _cliEndpoint = endpoint;
     _noteDaemonGate(null);
     _noteBackendOnline(endpoint.backendOnline);
+    _startDaemonSupervision(_discovery);
   }
 
   /// Ends [ensureCliDaemonReady] without a daemon: [line] is what the window shows, and the
-  /// supervisor goes on looking for the daemon.
-  Never _failDaemonGate(String line) {
+  /// supervisor goes on looking for the daemon. [began] is when this look did.
+  Never _failDaemonGate(String line, Duration began) {
+    _daemonGateBegan ??= began;
     _noteDaemonGate(line);
     _startDaemonSupervision(_discovery);
     throw _DaemonNotReady(line);
@@ -7549,10 +7579,16 @@ class AppNotifier extends ChangeNotifier {
 
   /// The daemon answers ready: a window sitting on the gate's line loads now. Asked at every ready
   /// probe and not only at the first, as a gate that looked just before the daemon came up can fail
-  /// after it. Not during a launch, which looks once more by itself before it opens.
+  /// after it. Not during a launch, which looks once more by itself before it opens, nor before the
+  /// kept sign-in is proven ([_launchProof], always settled by its check): this is account work.
   void _recoverFromDaemonGate() {
-    if (_daemonGateError == null || status != AppStatus.authenticated) return;
-    unawaited(_retryMachines(automatic: false, recovering: true));
+    if (_daemonGateError == null ||
+        status != AppStatus.authenticated ||
+        _launchProof?.revision == _authRevision ||
+        _retryInFlight != null) {
+      return;
+    }
+    _recovery = _retryMachines(automatic: false);
   }
 
   void _updateLocalProjectSnapshot(LocalCliEndpoint endpoint) {
@@ -9914,8 +9950,7 @@ class AppNotifier extends ChangeNotifier {
     final message = 'Could not load machines: ${describeApiError(error)}';
     // A recovery must not replace a later agent error or redisplay a dismissed strip.
     if (!automatic || (_lastError != null && _lastError == _machineLoadError)) {
-      _lastError = message;
-      _lastErrorRetryable = true;
+      _showLoadError(message);
     }
     _machineLoadError = message;
   }
@@ -12025,36 +12060,33 @@ class AppNotifier extends ChangeNotifier {
   /// the error strip's own retry.
   Future<void>? _retryInFlight;
 
+  /// The run [_recoverFromDaemonGate] last started.
+  Future<void>? _recovery;
+  bool get _recovering =>
+      _recovery != null && identical(_recovery, _retryInFlight);
+
   Future<void> retryMachines() {
     _deafMachineListWatch.reset();
     return _retryMachines(automatic: false);
   }
 
-  /// [recovering] is the daemon having come up by itself: errors that are not its own stay.
-  Future<void> _retryMachines({
-    required bool automatic,
-    bool recovering = false,
-  }) {
+  Future<void> _retryMachines({required bool automatic}) {
     if (_disposed) return Future<void>.value();
     final inFlight = _retryInFlight;
     if (inFlight != null) return inFlight;
     late final Future<void> run;
-    run = _performRetryMachines(automatic: automatic, recovering: recovering)
-        .whenComplete(() {
-          if (identical(_retryInFlight, run)) {
-            _retryInFlight = null;
-            if (!_disposed) notifyListeners();
-          }
-        });
+    run = _performRetryMachines(automatic: automatic).whenComplete(() {
+      if (identical(_retryInFlight, run)) {
+        _retryInFlight = null;
+        if (!_disposed) notifyListeners();
+      }
+    });
     _retryInFlight = run;
     notifyListeners();
     return run;
   }
 
-  Future<void> _performRetryMachines({
-    required bool automatic,
-    required bool recovering,
-  }) async {
+  Future<void> _performRetryMachines({required bool automatic}) async {
     final revision = _authRevision;
     if (!_authWorkCurrent(revision)) return;
     if (isGuest && _guestDeskRestorePending) {
@@ -12070,8 +12102,7 @@ class AppNotifier extends ChangeNotifier {
       if (automatic) {
         _scheduleMachineRecovery(revision);
       } else {
-        _lastError = '$error';
-        _lastErrorRetryable = true;
+        _showLoadError('$error');
       }
       notifyListeners();
       return;
@@ -12090,7 +12121,7 @@ class AppNotifier extends ChangeNotifier {
     }
     try {
       if (!await refreshMachines() || !_authWorkCurrent(revision)) return;
-      if (!automatic && !recovering) _lastError = null;
+      if (!automatic && !_recovering) _lastError = null;
       if (!_localSeatFollowed) await _followLocalMachineIdThenDesk(revision);
       if (signedIn) _deskEnsure(revision);
     } catch (error) {
