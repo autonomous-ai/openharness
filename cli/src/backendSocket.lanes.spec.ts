@@ -414,6 +414,23 @@ describe('the client that asked', () => {
     expect(on.opened).not.toHaveBeenCalled()
   })
 
+  it('a window here that has gone opens nothing, and one still here does', async () => {
+    const on = asker()
+    for (const id of ['local:gone', 'local:here']) {
+      on.socket.registerLocalClient(id, { sendFrame: () => true, sendBinary: () => true })
+      // The first request of all is the one held: this window's terminal waits behind it.
+      if (id === 'local:gone') on.socket.handleLocalFrame(id, { type: 'agents_list', payload: { requestId: 'r0' } })
+      on.socket.handleLocalFrame(id, { type: 'terminal_open', payload: { requestId: 'r1', agentId: OWNERS } })
+    }
+    await vi.waitFor(() => expect(on.opened).toHaveBeenCalledTimes(1))
+    const line = on.socket.unregisterLocalClient('local:gone')
+    on.release()
+    await line
+    await vi.waitFor(() => expect(on.ran).toEqual(['agents_list:owner']))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(on.opened).toHaveBeenCalledExactlyOnceWith('local:here', 'terminal_open', expect.anything())
+  })
+
   it('the same app\'s new session gets its terminal', async () => {
     const on = asker()
     const asked = [on.asked('agents_list'), on.asked('terminal_open')]
