@@ -6214,8 +6214,9 @@ class AppNotifier extends ChangeNotifier {
         machine.agentsLoadError = null;
         if (!hadAgents) _askSlowMachineAgain(machine, revision);
       } else if (error is WsRequestTimeout) {
-        machine.agentsLoadError =
-            'Harness is offline — run harness start on that machine';
+        machine.agentsLoadError = computerOfflineLine(
+          machine.machine.displayName,
+        );
         _recoverStaleSession(machine, connection);
       } else if (connection.isClosed || machine.nodeOnline == false) {
         machine.agentsLoadError = 'Could not load harnesses: $error';
@@ -10891,7 +10892,7 @@ class AppNotifier extends ChangeNotifier {
     if (!online) {
       _markSessionsUnreachable(
         machine,
-        'Harness is offline. Run harness start on that machine to reconnect.',
+        computerOfflineLine(machine.machine.displayName),
       );
       _startOfflineRetry(machine);
     } else {
