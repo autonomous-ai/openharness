@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { AutonomousDeviceInput, type DeviceInputDeps } from './deviceInput.js'
 import { MoveGate } from '../lib/hostMove/gate.js'
 import type { RegisteredSession } from '../lib/registry.js'
-import { ANSWER_WITHIN_MS, STOPPED_FIRST, type MessageOutcome, type MessageReceipt, type SessionInputDelivery } from '../lib/sessionInput.js'
+import { ANSWER_WITHIN_MS, NOT_CONFIRMED, STOPPED_FIRST, type MessageOutcome, type MessageReceipt, type SessionInputDelivery } from '../lib/sessionInput.js'
 import type { CloudResult } from './api.js'
 import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, terminalActionPossiblyExecuted, terminalActionRejected, terminalEnterWithheld,
   type ProcessIdentity, type SubmitOptions, type TerminalActionResult, type TerminalPaneRead, type TerminalRuntimeRef } from '../lib/terminalTypes.js'
@@ -1624,7 +1624,11 @@ class PictureAgent {
     keyTerminalAction: async (_id, key, allowed) => allowed?.() === false ? terminalActionNotStarted('terminal control revoked')
       : this.leaseRefused(key) ? terminalActionNotStarted(TERMINAL_LEASE_REFUSED) : this.key(key),
     submitTerminalAction: async (_id, text, options = {}) => {
-      if (this.leaseRefused('paste')) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
+      if (this.leaseRefused('paste')) {
+        // As a pane that turns the text away is told (lib/terminalBackendCoordinator.ts): with words alone nothing is typed.
+        for (const step of ['pasting', 'waiting'] as const) options.at?.(step)
+        return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
+      }
       if (options.allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
       options.at?.('pasting')
       this.paste(text)
@@ -1685,7 +1689,7 @@ describe('a message with pictures going into its agent (#6162)', () => {
     const frames = () => vi.mocked(run.deps.clients.send).mock.calls.map(([frame]) => frame)
     const heard = () => frames().filter(({ type }) => type === 'message_outcome').map(({ payload: { messageId: _id, ...said } }) => said)
     const errors = () => frames().filter(({ type }) => type === 'error').map(({ payload }) => payload.message)
-    return { ...stood, inputs, send, heard, errors, last: () => heard().at(-1) }
+    return { ...stood, run, inputs, send, heard, errors, last: () => heard().at(-1) }
   }
   /** The writer alone: what it answers, how far it said it was, and what it said the box holds. */
   const writer = (engine: PictureEngine = 'claude', over: Partial<InputDeps> = {}) => {
@@ -2019,6 +2023,21 @@ describe('a message with pictures going into its agent (#6162)', () => {
     expect(await write([first], 'Compare them')).toMatchObject({ state: 'failed', pictures: { end: 'words_failed', left: true } })
     expect(agent.did.at(-1)).toBe('paste refused')
     expect(counted()).toEqual(['words_failed', 'left_in_box'])
+  })
+
+  it('its words refused, and the daemon stops at the first Backspace: never told as not sent, and its box is marked as holding some', async () => {
+    const process = { pid: 1, executable: 'claude', startMarker: 'one' }, row = { ...agents.get('a1')!, processIdentity: process }
+    const { agent, run, inputs, send, last } = phone('claude', { resolve: () => row }), key = agent.key.bind(agent)
+    agent.refuses = 'paste'
+    let backspace = false
+    agent.key = (name) => name === 'BSpace' ? new Promise(() => { backspace = true }) as never : key(name)
+    send(`Compare them\n${first}\n${second}`)
+    for (let waited = 0; !backspace && waited < 5_000; waited += 50) await pass(50)
+    expect(backspace).toBe(true)
+    void inputs.answerWaiting()
+    await pass(ANSWER_WITHIN_MS)
+    expect(last()).toEqual({ state: 'unknown', message: NOT_CONFIRMED })
+    expect(run.deps.markWordsInBox).toHaveBeenLastCalledWith('a1', { process, at: expect.any(Number) })
   })
 
   it('its words not pasted as a Stop came: stopped, and not that they failed', async () => {
