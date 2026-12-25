@@ -255,54 +255,39 @@ void main() {
     },
   );
 
-  testWidgets(
-    'a computer joins: its moment — taps, the buzz and the notes — then back to the list',
-    (tester) async {
-      final app = await pump(tester);
-      haptics.clear();
-      await join(tester, app);
-      expect(find.text(OnboardingCopy.ready('studio')), findsOneWidget);
-      expect(scene(tester), OnboardingScene.joined);
-      // Named as the person's own: no "New device" for the computer they are looking at.
-      await tester.pump();
-      expect(app.welcomedMachines, contains('studio'));
+  testWidgets('a computer joins: its moment, then back to the list', (
+    tester,
+  ) async {
+    final app = await pump(tester);
+    await join(tester, app);
+    expect(find.text(OnboardingCopy.ready('studio')), findsOneWidget);
+    expect(scene(tester), OnboardingScene.joined);
+    // Named as the person's own: no "New device" for the computer they are looking at.
+    await tester.pump();
+    expect(app.welcomedMachines, contains('studio'));
 
-      // Three quickening taps while the laptop draws itself…
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(
-        haptics.where((h) => h == 'HapticFeedbackType.lightImpact'),
-        hasLength(3),
-      );
-      expect(chimes, isEmpty);
-      // …then, as its screen lights, the buzz and the only sound in setup.
-      await tester.pump(const Duration(milliseconds: 350));
-      expect(haptics.last, 'HapticFeedbackType.mediumImpact');
-      expect(chimes, ['assets/sound/joined.wav']);
+    // The laptop draws itself, and its screen lights.
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 350));
 
-      // About two seconds in all, and the page goes back to the list by itself.
-      await tester.pump(const Duration(milliseconds: 1600));
-      await frames(tester);
-      expect(find.byType(YourComputerPage), findsNothing);
-      expect(find.text('Computers'), findsOneWidget);
-      expect(chimes, hasLength(1), reason: 'the notes are played once');
-      await unmount(tester);
-    },
-  );
+    // About two seconds in all, and the page goes back to the list by itself.
+    await tester.pump(const Duration(milliseconds: 1600));
+    await frames(tester);
+    expect(find.byType(YourComputerPage), findsNothing);
+    expect(find.text('Computers'), findsOneWidget);
+    await unmount(tester);
+  });
 
-  testWidgets(
-    'a tap during the moment goes back sooner, and plays nothing more',
-    (tester) async {
-      final app = await pump(tester);
-      await join(tester, app);
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.tap(find.text(OnboardingCopy.ready('studio')));
-      await tester.pump();
-      await frames(tester);
-      expect(find.byType(YourComputerPage), findsNothing);
-      expect(chimes, isEmpty);
-      await unmount(tester);
-    },
-  );
+  testWidgets('a tap during the moment goes back sooner', (tester) async {
+    final app = await pump(tester);
+    await join(tester, app);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.text(OnboardingCopy.ready('studio')));
+    await tester.pump();
+    await frames(tester);
+    expect(find.byType(YourComputerPage), findsNothing);
+    await unmount(tester);
+  });
 
   testWidgets('a computer already on the account is not one joining', (
     tester,

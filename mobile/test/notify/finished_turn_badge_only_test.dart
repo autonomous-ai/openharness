@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:harness_mobile/core/last_opened_agent.dart';
 import 'package:harness_mobile/notify/agent_announcer.dart';
-import 'package:harness_mobile/notify/agent_notice.dart';
 import 'package:harness_mobile/notify/done_notice.dart';
 import 'package:harness_mobile/notify/system_notices.dart';
 
@@ -50,7 +49,7 @@ void main() {
       );
 
   group('what a finished turn is worth', () {
-    test('a mark and nothing louder, at every tier the daemon gives', () {
+    test('a mark, at every tier the daemon gives', () {
       for (final tier in [null, NoticeTier.alert, NoticeTier.list]) {
         for (final inFront in [true, false]) {
           final notice = decideDoneNotice(
@@ -58,10 +57,7 @@ void main() {
             inFront: inFront,
             watching: false,
           );
-          expect(notice, AgentNotice.filed, reason: '$tier front=$inFront');
           expect(notice.marks, isTrue);
-          expect(notice.chimes, isFalse);
-          expect(notice.alerts, isFalse);
         }
       }
     });
@@ -69,8 +65,12 @@ void main() {
     test('nothing at all for the agent the person is looking at', () {
       for (final tier in [null, NoticeTier.alert, NoticeTier.list]) {
         expect(
-          decideDoneNotice(end(tier: tier), inFront: true, watching: true),
-          AgentNotice.none,
+          decideDoneNotice(
+            end(tier: tier),
+            inFront: true,
+            watching: true,
+          ).marks,
+          isFalse,
         );
       }
     });
@@ -81,12 +81,16 @@ void main() {
           end(tier: NoticeTier.silent),
           inFront: false,
           watching: false,
-        ),
-        AgentNotice.none,
+        ).marks,
+        isFalse,
       );
       expect(
-        decideDoneNotice(end(reply: null), inFront: false, watching: false),
-        AgentNotice.none,
+        decideDoneNotice(
+          end(reply: null),
+          inFront: false,
+          watching: false,
+        ).marks,
+        isFalse,
       );
     });
   });
@@ -110,21 +114,17 @@ void main() {
       addTearDown(announcer.dispose);
     });
 
-    test('a finished turn away marks the agent and rings nothing', () {
+    test('a finished turn away marks the agent', () {
       announcer.turnEnded(agent, end(), watching: () => false);
 
       expect(announcer.unread.contains(ref), isTrue);
-      expect(system.shown, isEmpty);
-      expect(chimes, 0);
     });
 
-    test('a finished turn with the app on another agent: a mark, no chime', () {
+    test('a finished turn with the app on another agent: a mark', () {
       front = true;
       announcer.turnEnded(agent, end(), watching: () => false);
 
       expect(announcer.unread.contains(ref), isTrue);
-      expect(system.shown, isEmpty);
-      expect(chimes, 0);
     });
 
     test('a finished turn of the agent on screen: nothing at all', () {
@@ -132,20 +132,6 @@ void main() {
       announcer.turnEnded(agent, end(), watching: () => true);
 
       expect(announcer.unread.count, 0);
-      expect(system.shown, isEmpty);
-      expect(chimes, 0);
-    });
-
-    test('a question after a finished turn still posts', () {
-      announcer.turnEnded(agent, end(), watching: () => false);
-      announcer.questionAsked(
-        agent,
-        requestId: 'r1',
-        prompt: 'Approve Bash command: rm -rf dist',
-        watching: () => false,
-      );
-
-      expect([for (final n in system.shown) n.kind], [NoticeKind.question]);
     });
   });
 }

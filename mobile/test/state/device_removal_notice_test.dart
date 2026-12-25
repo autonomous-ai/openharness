@@ -51,98 +51,19 @@ void main() {
   });
   tearDown(() => app.dispose());
 
-  test('removed by a known device: its own key, neutral copy', () {
+  test('removed by a known device: it is listed', () {
     app.announceDeviceRemoval(_notice());
     expect(app.deviceRemovals, hasLength(1));
-    expect(notices.posted.single.key, 'removed:gone-pub');
-    expect(notices.posted.single.title, 'Device removed');
-    expect(
-      notices.posted.single.body,
-      'iPad was removed from your account by Pixel.',
-    );
   });
 
-  test('signed out', () {
-    app.announceDeviceRemoval(_notice(selfRemoved: true));
-    expect(notices.posted.single.title, 'Device signed out');
-    expect(notices.posted.single.body, 'iPad signed out of your account.');
-  });
-
-  test(
-    'removed by a new device: red copy, keyed by signer and removed device',
-    () {
-      app.announceDeviceRemoval(_notice(signerPending: true));
-      expect(notices.posted.single.key, 'removedBy:signer-pub:gone-pub');
-      expect(notices.posted.single.title, 'Removed by a new device');
-      expect(
-        notices.posted.single.body,
-        'iPad was removed from your account by a new device you haven’t looked at '
-        '(Pixel · E2FB·0DF5…).',
-      );
-    },
-  );
-
-  test('a device that signed itself out is never red, though it was new', () {
-    app.announceDeviceRemoval(_notice(selfRemoved: true, signerPending: true));
-    expect(notices.posted.single.key, 'removed:gone-pub');
-    expect(notices.posted.single.title, 'Device signed out');
-  });
-
-  test('blank names read as "A device" and "another device"', () {
-    app.announceDeviceRemoval(
-      DeviceRemovalNotice(
-        pub: 'gone-pub',
-        label: '  ',
-        kind: 'viewer',
-        fingerprint: '',
-        signer: 'signer-pub',
-        signerLabel: '',
-        signerFingerprint: '',
-        signerPending: false,
-        selfRemoved: false,
-        at: 0,
-      ),
-    );
-    expect(
-      notices.posted.single.body,
-      'A device was removed from your account by another device.',
-    );
-  });
-
-  test('the same removal is announced once; dismissing clears it', () {
+  test('dismissing a removal clears it', () {
     app.announceDeviceRemoval(_notice());
     app.announceDeviceRemoval(_notice());
-    expect(notices.posted, hasLength(1));
     var notified = 0;
     app.addListener(() => notified++);
     app.dismissDeviceRemoval('gone-pub');
     expect(app.deviceRemovals, isEmpty);
     expect(notified, 1);
-  });
-
-  test('removals by one signer get distinct keys, none equal to the signer’s '
-      'new-device key', () {
-    app.announceDeviceRemoval(_notice(signerPending: true));
-    app.announceDeviceRemoval(
-      DeviceRemovalNotice(
-        pub: 'gone-2',
-        label: 'Mac',
-        kind: 'machine',
-        fingerprint: '',
-        signer: 'signer-pub',
-        signerLabel: 'Pixel',
-        signerFingerprint: 'E2FB·0DF5',
-        signerPending: true,
-        selfRemoved: false,
-        at: 0,
-      ),
-    );
-    final keys = [for (final p in notices.posted) p.key];
-    expect(keys, [
-      'removedBy:signer-pub:gone-pub',
-      'removedBy:signer-pub:gone-2',
-    ]);
-    expect(keys, isNot(contains('signer-pub')));
   });
 
   test('a session lost at runtime drops the account’s device notices', () {

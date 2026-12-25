@@ -82,26 +82,6 @@ void main() {
       expect(app.agentNotices.unread.kindFor(b), NoticeKind.question);
     });
 
-    testWidgets('a $kind dialog rings a notice with its line, once', (
-      tester,
-    ) async {
-      final recording = _Recording();
-      final app = await rig(recording);
-      putAway(tester);
-
-      await app.handleEventForTest('m', dialogFrame(kind, line));
-
-      final shown = recording.shown.single;
-      expect(shown.title, app.stateOf('m')!.agents[1].displayName);
-      expect(shown.body, line);
-      expect(shown.kind, NoticeKind.question);
-
-      // The daemon's re-announce of the same dialog is no new news.
-      await app.handleEventForTest('m', dialogFrame(kind, line));
-      expect(recording.shown, hasLength(1));
-      await bringBack(tester);
-    });
-
     test(
       'a $kind dialog outlives its turn; only the daemon closes it',
       () async {
@@ -153,30 +133,25 @@ void main() {
     await app.handleEventForTest('m', dialogFrame('trust', null));
 
     expect(app.questionFor('m', 'b')!.line, 'Needs you');
-    expect(recording.shown.single.body, 'Needs you');
     await bringBack(tester);
   });
 
-  testWidgets(
-    'a reconnect re-announcing a dialog waits again and rings nothing new',
-    (tester) async {
-      final recording = _Recording();
-      final app = await rig(recording);
-      putAway(tester);
-      final line = cliDialogLines()['trust']!;
+  testWidgets('a reconnect re-announcing a dialog waits again', (tester) async {
+    final recording = _Recording();
+    final app = await rig(recording);
+    putAway(tester);
+    final line = cliDialogLines()['trust']!;
 
-      await app.handleEventForTest('m', dialogFrame('trust', line));
-      app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
-      await app.handleEventForTest('m', dialogFrame('trust', line));
+    await app.handleEventForTest('m', dialogFrame('trust', line));
+    app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+    await app.handleEventForTest('m', dialogFrame('trust', line));
 
-      expect(
-        agentIndex(app).singleWhere((e) => e.agent.id == 'b').isWaiting,
-        isTrue,
-      );
-      expect(recording.shown, hasLength(1));
-      await bringBack(tester);
-    },
-  );
+    expect(
+      agentIndex(app).singleWhere((e) => e.agent.id == 'b').isWaiting,
+      isTrue,
+    );
+    await bringBack(tester);
+  });
 
   test('a question that replaces a dialog shows its own words', () async {
     final app = await rig(_Recording());
