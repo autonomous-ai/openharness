@@ -598,7 +598,7 @@ is the cause nothing is said about the others.
   itself.`, `To start Harness there:` in the same quiet text over the
   `harness start` row, and a spinner with `Checking…` beside
   Retry now. `Checking…` names no interval: it asks at 5, 10, 20 and then every
-  30 s. A card whose tab knows no name for its agent has no line under its
+  30 s, the first at the hold's end when there is one. A card whose tab knows no name for its agent has no line under its
   heading. Retry now asks at once, also during a wait, and the waits go on from
   it; a second press while it asks starts nothing.
 - **The hold.** A drop of another computer's socket, of this computer's own
@@ -606,10 +606,16 @@ is the cause nothing is said about the others.
   (`AppNotifier.reachHold`, the first retry) before any tile changes: a drop
   back by then changes nothing, not even the activity mark. When a socket's
   hold ends this computer's own link is read once from its daemon first, so a
-  drop here never reads as another computer being off. When this computer's
-  link is back, the tiles it left unreached go on reading `This computer is
-  offline. Reconnecting…` until their socket connects, and say `<computer> is
-  offline.` only if it has not 5 s later.
+  drop here never reads as another computer being off; then the account's
+  machine list, one read for every computer whose hold ends with it. Listed
+  online, its socket is woken and the tile waits 5 s more for it, saying
+  nothing; listed offline, or not back by then, it says `<computer> is
+  offline.` A hold still running when this computer's link comes back starts
+  over from then. When this computer's link is back, the tiles it left
+  unreached go on reading `This computer is offline. Reconnecting…` until their
+  socket connects, and say `<computer> is offline.` only if it has not 5 s
+  later; a link down again by then reads `This computer is offline` again at
+  once.
 - **Its name.** An empty tile is titled with its agent's name as this computer
   last knew it, kept in this computer's layout file only (never in the desk),
   and the computer's name only without one. Another account's harness shows

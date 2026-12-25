@@ -223,8 +223,9 @@ class _Rig {
   /// The relay lets the next dial in.
   var accept = false;
 
-  /// The relay refuses the first dial: once the drop has outlasted the hold, the machine is
-  /// offline. Then a machine-list read, which says offline and arms the backend's safety net.
+  /// The relay refuses the first dial: once the drop has outlasted the hold, whose end reads the
+  /// machine list, the machine is offline. Then a refresh, which says offline and arms the
+  /// backend's safety net.
   void parkAndList() {
     unawaited(conn.connect());
     async.elapse(const Duration(seconds: 1));
@@ -233,9 +234,10 @@ class _Rig {
     async.elapse(AppNotifier.reachHold);
     expect(machine.nodeOnline, isFalse);
     offlineAt = async.elapsed;
+    expect(api.reads, 1, reason: 'the hold\'s end');
     unawaited(app.refreshMachines());
     async.flushMicrotasks();
-    expect(api.reads, 1);
+    expect(api.reads, 2);
   }
 
   /// The gaps between consecutive dials, in whole seconds.
@@ -297,7 +299,7 @@ void main() {
       async.elapse(
         AppNotifier.machineListSafetyNetInterval + const Duration(seconds: 20),
       );
-      expect(rig.api.reads, 2, reason: 'the safety net read the list');
+      expect(rig.api.reads, 3, reason: 'the safety net read the list');
       expect(rig.gaps, [30, 60, 120, 240]);
       expect(rig.conn.isParked, isTrue);
       expect(rig.machine.nodeOnline, isFalse);
@@ -307,7 +309,7 @@ void main() {
       expect(rig.gaps, [30, 60, 120, 240, 480]);
       expect(rig.conn.isReady, isTrue);
       expect(rig.machine.nodeOnline, isTrue);
-      expect(rig.api.reads, 2);
+      expect(rig.api.reads, 3);
       rig.dispose();
     });
   });
