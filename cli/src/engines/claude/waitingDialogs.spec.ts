@@ -305,11 +305,28 @@ describe('Claude Code\'s permission or question over a draft', () => {
       const box = drawn.findIndex((row) => plain(row).startsWith('❯ half'))
       expect(screen.inspect(drawn.with(box, '\u001b[38;5;248m❯\u00a0\u001b[39m\u001b[7m \u001b[0m').join('\n')).dialog).toBeNull()
     })
+    // With an IDE connected (#6246): its label alone is no draft, so nothing waits behind it, over one row or two.
+    it.each(['80x24', '40x24', '28x24'])('is not said over the label of what an IDE has open: %s', (size) => {
+      const said = draft(`plan-effort-2.1.358-${size}`).split('\n'), empty = own(`ide-long-box-empty-2.1.358-${size}.txt`).split('\n')
+      const box = (rows: string[]) => rows.findLastIndex((row) => plain(row).startsWith('❯')) - 1
+      expect(plain(empty[box(empty) + 1]!)).toContain('[⧉ In made-up')
+      expect(screen.inspect([...said.slice(0, box(said)), ...empty.slice(box(empty))].join('\n'))).toMatchObject({ dialog: null, messageHold: null, pane: { draft: false } })
+    })
     // What stands over the box, a band with it, takes half of the pane at most.
     it('is not said higher than half the pane', () => {
       const [head, tail] = [drawn.slice(0, first + 2), drawn.slice(first + 2)]
       expect(screen.inspect([...head, ...Array.from({ length: 20 }, () => ''), ...tail].join('\n')).dialog).toBeNull()
     })
+  })
+
+  // Beside the label of what an IDE has open it is a draft as any; with the label alone Claude Code draws the dialog itself.
+  it.each(['80x24', '40x24'])('reads a plan and a permission beside an IDE\'s label: %s', (size) => {
+    for (const asked of ['plan', 'permission']) {
+      const over = own(`ide-${asked}-draft-2.1.358-${size}.txt`)
+      expectWaiting(over, 'draft', 'draft_open')
+      expect(JSON.stringify(screen.inspect(over))).not.toMatch(/notes|made-up/)
+      expect(screen.inspect(own(`ide-${asked}-box-empty-2.1.358-${size}.txt`))).toMatchObject({ dialog: null, messageHold: 'permission_open', question: { permission: true } })
+    }
   })
 
   it.each(['typed-both-2.1.358-80x24', 'typed-rows-2.1.358-80x24'])('reads the same words typed into an idle box as a draft: %s', (name) => {

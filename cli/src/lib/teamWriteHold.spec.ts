@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
-import { expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
+import { screen as claudeScreen } from '../engines/claude/screen.js'
 import { teamWriteHold } from './teamWriteHold.js'
 import { SHORT_PANE_ROWS, shortPane } from '../testing/shortPane.js'
 import { CLAUDE_REWIND_CONFIRM, CLAUDE_REWIND_EMPTY, CLAUDE_REWIND_LIST, CODEX_BROWSING_SCROLLBACK } from './__fixtures__/rewindPickers.js'
@@ -97,4 +98,22 @@ it('does not read the IDE context chip in an empty Claude composer as a human dr
   // as Queued behind the same chip.
   const linked = readFileSync(new URL('./__fixtures__/claude-ide-chip-idle-pr-link.txt', import.meta.url), 'utf8')
   expect(teamWriteHold('claude', linked)).toBeNull()
+})
+
+// Claude Code 2.1.358's own screens (#6246): a long name takes two rows of a narrow pane, broken inside a word, and words that
+// don't fit beside a label stand on the row under it.
+describe('the label of what an IDE has open, in a narrow Claude composer', () => {
+  const drawn = (name: string) => readFileSync(new URL(`../engines/claude/__fixtures__/ide-${name}.txt`, import.meta.url), 'utf8')
+  it.each(['long-box-empty-2.1.358-80x24', 'long-box-empty-2.1.358-40x24', 'long-box-empty-2.1.358-28x24', 'brackets-box-empty-2.1.358-80x24',
+    'brackets-box-empty-2.1.358-28x24', 'space-box-empty-2.1.358-80x24', 'space-box-empty-2.1.358-28x24', 'selected-box-empty-2.1.358-80x24',
+    'selected-box-empty-2.1.358-28x24'])('is no draft: %s', (name) => {
+    expect(teamWriteHold('claude', drawn(name))).toBeNull()
+    expect(claudeScreen.inspect(drawn(name)).pane).toMatchObject({ idle: true, draft: false })
+  })
+  it.each(['long-words-2.1.358-80x24', 'long-words-2.1.358-40x24', 'long-words-2.1.358-28x24', 'long-two-lines-2.1.358-80x24', 'long-two-lines-2.1.358-40x24',
+    'long-two-lines-2.1.358-28x24', 'brackets-words-2.1.358-28x24', 'space-words-2.1.358-28x24', 'words-wrap-2.1.358-28x24', 'word-below-2.1.358-28x24',
+    'slash-2.1.358-80x24'])('hides no words behind it: %s', (name) => {
+    expect(teamWriteHold('claude', drawn(name))).toBe('team_waiting_draft')
+    expect(claudeScreen.inspect(drawn(name)).pane).toMatchObject({ idle: false, draft: true })
+  })
 })

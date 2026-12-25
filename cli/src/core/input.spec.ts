@@ -817,6 +817,29 @@ describe('the session input controller\'s dependencies', () => {
     expect(await blind.inject('a1', 'from the orchestrator', 'delivery')).toEqual(draftHold)
   })
 
+  // An IDE connected draws what is open there first in Claude Code's box, over two rows of a narrow pane (#6246): taken for a
+  // draft, it held every message for as long as the file was open. Words beside it are one, on whichever row.
+  it('a message from an app and a delivery go into a box with only an IDE\'s label, and wait for words beside it', async () => {
+    const lines: string[] = []
+    for (const level of ['log', 'warn', 'error', 'info'] as const) vi.spyOn(console, level).mockImplementation((...line) => { lines.push(line.join(' ')) })
+    const run = deps()
+    const wired = sessionInputDeps(run.deps, () => lock(run.calls))
+    const draftHold = { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
+    const drawn = (name: string) => readFileSync(new URL(`../engines/claude/__fixtures__/ide-${name}.txt`, import.meta.url), 'utf8')
+    for (const size of ['80x24', '40x24', '28x24']) {
+      run.calls.length = 0
+      run.setPane(drawn(`long-box-empty-2.1.358-${size}`))
+      expect(await wired.inject('a1', 'from the app', 'person')).toMatchObject({ state: 'succeeded' })
+      expect(await wired.inject('a1', 'from the orchestrator', 'delivery')).toMatchObject({ state: 'succeeded' })
+      expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the app', 'submit a1 from the orchestrator'])
+      run.setPane(drawn(`long-words-2.1.358-${size}`))
+      expect(await wired.inject('a1', 'from the app', 'person')).toEqual(draftHold)
+    }
+    run.setPane(drawn('word-below-2.1.358-28x24'))
+    expect(await wired.inject('a1', 'from the app', 'person')).toEqual(draftHold)
+    expect(lines.join('\n')).not.toMatch(/⧉|made-up|notes/)
+  })
+
   // What a Stop put back of the person's own is read against the box in the lock: a read that fails knows nothing, and the
   // message waits for the box as for any draft (#6217).
   it('a person\'s message from an app, the box unread against what a Stop put back: it waits', async () => {

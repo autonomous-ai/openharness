@@ -6921,6 +6921,18 @@ describe('a message the app gave an id', () => {
         })
       })
 
+      // What an IDE has open stands before the draft, and in no prompt (#6246).
+      it.each<[string, string[]]>([
+        ['one row', ['[⧉ In a.md] half a thought']],
+        ['the label over two rows', ['[⧉ In made-up-qua…henate', 'd-name.md] half a thought']],
+      ])('it is sent beside the label of what an IDE has open: %s', async (_drawn, rows) => {
+        for (const content of [box, 'ok, go']) {
+          expect(await beganOver('claude', boxed.claude(...rows), content, `half a thought${content}`)).toEqual([['sent'], ['prompt_mismatch']])
+        }
+        expect(await beganOver('claude', boxed.claude(...rows, 'and more'), box, `half a thought${box}`)).toEqual([['prompt_mismatch']])
+        expect(await beganOver('claude', boxed.claude(...rows), box, `${rows.join('')}${box}`)).toEqual([['sent'], ['prompt_mismatch']])
+      })
+
       it('a short one inside Claude Code\'s marks around a paste is sent', async () => {
         const prompt = 'half a thought\n\n<pasted_content id="1c18">\nok, go\n</pasted_content id="1c18">\n'
         expect(await beganOver('claude', boxed.claude('half a thought'), 'ok, go', prompt)).toEqual([['sent'], ['prompt_mismatch']])

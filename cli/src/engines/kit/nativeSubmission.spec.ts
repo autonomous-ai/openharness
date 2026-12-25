@@ -70,6 +70,32 @@ describe('what a connected IDE has open, drawn first in Claude Code\'s box', () 
     expect(beside('fix the login bug please', 'fix the login bug').box).toBe('other')
   })
 
+  // As real screens draw it: a long name cut in its middle, over two rows, or the words all on the row under it.
+  const LABELLED = ['long-80x24', 'long-40x24', 'long-28x24', 'brackets-80x24', 'brackets-28x24', 'space-80x24', 'space-28x24']
+  const drawn = (name: string, what: string) => fixture('claude', `ide-${name.replace(/-(\d+x\d+)$/, `-${what}-2.1.358-$1`)}.txt`)
+  it.each(LABELLED)('is no part of the words, nor of an empty box: %s', (name) => {
+    const words = (prompt: string) => holding(claude.read(drawn(name, 'words'), prompt))
+    expect(words('fix the login bug')).toEqual(own)
+    expect(words('fix the login')).toMatchObject({ box: 'other' })
+    expect(holding(claude.read(drawn(name, 'box-empty'), 'fix the login bug'))).toEqual({ draft: false, nativeDraft: 'clear', box: 'empty' })
+  })
+
+  it('is no part of words over which a permission is drawn, wrapped by a narrow pane or not', () => {
+    for (const size of ['80x24', '40x24']) {
+      const read = (prompt: string) => holding(claude.read(fixture('claude', `ide-permission-draft-2.1.358-${size}.txt`), prompt))
+      expect(read('half a made-up sentence')).toEqual(own)
+      expect(read('half a made-up').box).toBe('other')
+    }
+  })
+
+  // A box too full for its first row shows the label's second one alone: whose the words are can't be told.
+  it('is not taken for the person\'s words where a full box shows its end alone', () => {
+    const full = (...rows: string[]) => ['● Done.', '', '─── ↑ 1 more ───────────────', ...rows.map((row) => `  ${row}`), '─'.repeat(28), '  ? for shortcuts'].join('\n')
+    expect(claude.read(full('d-name.md] fix the login', 'bug'), 'fix the login bug').box).toBe('maybe')
+    expect(claude.read(full('d-name.md] fix the login', 'bug please'), 'fix the login bug').box).toBe('other')
+    expect(claude.read(claudeBox('d-name.md] fix the login', 'bug'), 'fix the login bug').box).toBe('other')
+  })
+
   // Copied from a screen, say.
   it('is a part of a message that begins so itself', () => {
     expect(holding(claude.read(claudeBox('[⧉ In .env] fix the login bug'), '[⧉ In .env] fix the login bug'))).toEqual(own)
