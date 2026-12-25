@@ -1193,7 +1193,7 @@ export class QuestionWatcher {
   /** sessionId → what its id is held by (heldBy), which asking it was told as, what makes the ids of a dialog in doubt this
    *  watch's own (own), how many waited with it at the last read (waiting), how wide it was drawn then (width), whether a
    *  poll since found it gone (missed), whether a key from here went into it (keyed), and its card with the pane's size then (told, #6247). */
-  private lastWords = new Map<string, Asked & { by: string; waiting: number; width?: number; missed?: boolean; keyed?: boolean; told: { view: QuestionView; size?: string } }>()
+  private lastWords = new Map<string, Asked & { by: string; waiting: number; width?: number; missed?: boolean; keyed?: boolean; told: { view: QuestionView; size?: string; undrawn?: boolean } }>()
   /** sessionId → the permission last let go at another width than it was told at: its id, and its asking then (#6172). */
   private readonly letGoMoved = new Map<string, { id: string | undefined; asking: string | null }>()
   /** The dialog of the open card, when its command was known whole. */
@@ -1983,19 +1983,20 @@ export class QuestionWatcher {
    * Whether the pane is drawn anew as far as [view] goes: a permission's card waits until it is, and an open one stays
    * over a read of nothing (#6247). After a change of size that is known by the open card, every word of it at the same
    * call, or by a read with a row the look REDRAW_LOOK_MS on had none of, never by the time gone by alone: a card told
-   * before this watch says the size then, and with none told, a permission waits for two reads of one size, the watch's
-   * first and its look. The normal screen breaks its rows anew itself. The answer's reads are held to the same.
+   * before this watch says the size then. The watch's first read knows the open card alone: any other permission waits for
+   * its look. The normal screen breaks its rows anew itself. The answer's reads are held to the same.
    */
   isDrawn(sessionId: string, { text, pane, at }: PaneRead, view: PaneView): boolean {
-    const watch = this.watching.get(sessionId), size = pane && `${pane.cols}x${pane.rows}`
-    const before = watch?.size ?? this.lastWords.get(sessionId)?.told.size, moved = !!size && !!before && size !== before
+    const watch = this.watching.get(sessionId), size = pane && `${pane.cols}x${pane.rows}`, first = watch && size && !watch.size
+    const told = this.lastWords.get(sessionId)?.told, before = watch?.size ?? told?.size
+    const moved = !!size && !!before && (size !== before || (!!told?.undrawn && !watch?.size && !watch?.changed))
     if (watch && size) {
       if (moved) Object.assign(watch, { changed: { at: performance.now() }, undrawn: false })
       else if (watch.changed && at >= watch.changed.at + REDRAW_LOOK_MS) {
         const rows = fileLinks(stripAnsi(text)).row.split('\n').map((row) => row.trimEnd()), { look } = watch.changed
         if (!look) watch.changed.look = rows
-        // A row the pane lost, or the end of one, is no drawing.
-        else if (rows.some((row) => !look.some((was) => was.startsWith(row)))) watch.changed = undefined
+        // A row the pane lost, or a part of one, is no drawing.
+        else if (rows.some((row) => !look.some((was) => was.includes(row)))) watch.changed = undefined
       }
       watch.size = size
     }
@@ -2003,21 +2004,20 @@ export class QuestionWatcher {
     if (pane?.alternate === false) return true
     if (!view) return !changed || !this.lastId.has(sessionId)
     if (view.kind !== 'question' || (!view.permission && (view.typeRow || view.enterSubmits)) || !approves(view)) return true
-    // The watch's first read of it, or its look at another size: another look.
-    if (watch && !before && watch.first !== size) {
-      Object.assign(watch, { size: undefined, first: size, undrawn: false })
-      return false
-    }
-    return (!changed && !view.undrawn && (!pane || !view.frame || view.frame === pane.cols)) || this.isCard(sessionId, view)
+    const clean = !changed && !view.undrawn && (!pane || !view.frame || view.frame === pane.cols)
+    const drawn = (clean && !first) || this.isCard(sessionId, view)
+    if (first && clean) watch.first = { told: { view }, asking: this.cutAsking(sessionId, view).asking }
+    return drawn
   }
 
-  /** Whether [view] is the open card with every word it had but where its pane breaks them, of the asking it
-   *  was told as: with none known, only while no key from here went in and no read missed it. One told not whole, or while
-   *  its pane wasn't drawn anew, never is: its choices say so (undrawnCard, offeredLabel). */
+  /** Whether [view] is the open card, or what the watch's first read found where that waits for its look, with every
+   *  word it had but where its pane breaks them, of the asking it was told as: with none known, only while no key from here
+   *  went in and no read missed it. One told not whole, or while its pane wasn't drawn anew, never is: its choices say so
+   *  (undrawnCard, offeredLabel). */
   private isCard(sessionId: string, view: QuestionView): boolean {
-    const held = this.lastWords.get(sessionId), letters = (text = '') => text.replace(/[\s❯›\u2500-\u257f]+/g, '')
+    const held = this.watching.get(sessionId)?.first ?? this.lastWords.get(sessionId), letters = (text = '') => text.replace(/[\s❯›\u2500-\u257f]+/g, '')
     if (!held || !sameButBreaks(held.told.view, view) || (held.asking === null && (held.keyed || held.missed))) return false
-    if (view.drawn && held.lead?.call) return this.heldRequestId(sessionId, view) !== undefined
+    if (held.lead?.call) return this.heldRequestId(sessionId, view) !== undefined
     // Its call not named, or no rows of its own to compare: by its whole dialog, its frame and cursor aside.
     return held.asking === this.cutAsking(sessionId, view).asking && letters(view.dialog).endsWith(letters(held.told.view.dialog))
   }
@@ -2190,6 +2190,8 @@ export class QuestionWatcher {
       console.log(`[question] ${sessionId.slice(0, 8)} watcher ${blocked ? `paused · ${blocked}` : 'polling'}`)
     }
     if (blocked) {
+      // What its pane does meanwhile is not seen: the next read is as a watch's first.
+      if (blocked === 'no device') Object.assign(this.watching.get(sessionId) ?? {}, { size: undefined, first: undefined, undrawn: false })
       // A window with no client to tell ends after NO_CLIENT_MS, unread: the next client to join has it read (reset).
       if (blocked === 'no device' && this.readsLeft.has(sessionId)) {
         // Nor does it wait for a client: the next to come gives it its one read again, never a whole window from unread.
@@ -2254,9 +2256,8 @@ export class QuestionWatcher {
     const watch = this.watching.get(sessionId), first = watch?.read === false
     const anew = !watch || this.isDrawn(sessionId, capture, view)
     if (watch) {
-      watch.read = true
       const found = !anew && !watch.undrawn
-      watch.undrawn = !anew
+      Object.assign(watch, { read: true, undrawn: !anew, first: found ? watch.first : undefined })
       if (found || (watch.changed && watch.changed.look === undefined)) {
         // It has its look soon after, and spends nothing of its window.
         if (left !== undefined) this.readsLeft.set(sessionId, left)
@@ -2581,7 +2582,7 @@ export class QuestionWatcher {
     // Told again under its id, it keeps the words and the call it was first told with (#6172).
     const leads = view.drawn && (lead ?? { told: view, call: this.deps.openCall?.(sessionId) })
     this.lastWords.set(sessionId, { by: heldBy(view), asking, own, waiting: waitingWith(view), width: view.drawn?.width, lead: leads,
-      told: { view, size: watch?.undrawn ? 'undrawn' : watch?.size } })
+      told: { view, size: watch?.size, undrawn: watch?.undrawn } })
     this.toldRows.set(sessionId, { id: requestId, rows: [...view.rows, ...(view.typeRow ? [view.typeRow] : [])], cut: false,
       typeRow: view.typeRow?.number ?? view.rows.find((row) => TYPE_ROW.test(row.label))?.number, asked: { asking, own } })
     const baseline = this.pendingBaselines.get(sessionId)
@@ -2611,8 +2612,8 @@ interface Watch {
   /** The pane's size at the last read; when a read found it changed and what the look after it showed, until the pane is
    *  known drawn anew; whether the last read found it not drawn anew; the look that read asked for (isDrawn, #6247). */
   size?: string
-  /** The size at its first read, while a permission found there waits for its look and none is told. */
-  first?: string
+  /** The permission its first read found, while it waits for its look. */
+  first?: Asked & { told: { view: QuestionView }; keyed?: boolean; missed?: boolean }
   changed?: { at: number; look?: string[] }
   undrawn?: boolean
   look?: NodeJS.Timeout

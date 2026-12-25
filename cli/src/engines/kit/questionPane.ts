@@ -418,7 +418,7 @@ export function recardCommand(view: QuestionView & { command: string }, command:
  *  mark of its own, so the same dialog drawn is told anew; itself where that takes nothing from it (#6247). */
 export function undrawnCard(view: QuestionView): QuestionView {
   const card = view.command === undefined ? view : recardCommand({ ...view, command: view.command }, view.command, false)
-  const rows = card.rows.map((row) => declines(row.label) || row.onComputer ? row : { ...row, onComputer: true as const })
+  const rows = card.rows.map((row) => declines(row.label) ? row : { ...row, onComputer: true as const })
   return JSON.stringify([card.question, rows]) === JSON.stringify([view.question, view.rows]) ? view
     : { ...card, rows, mark: requestMark(JSON.stringify([view.mark, 'undrawn'])) }
 }
