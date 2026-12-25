@@ -1261,7 +1261,8 @@ class ChatConversation extends ChangeNotifier {
       for (final tool in items.reversed.takeWhile((i) => i.tool != null)) {
         tool.toolOver = false;
       }
-      if (_reachEnd(_untold)) {
+      // A head's id is of one message alone (#6168): it is the page's, and so is what was told before it.
+      if (_reachEnd(_untold) || row.headId != null) {
         _clearTaken();
         return true;
       }

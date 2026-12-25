@@ -9470,11 +9470,15 @@ class AppNotifier extends ChangeNotifier {
   /// answered one.
   final Set<String> _whoseCant = {};
 
-  /// Whether [machineId] can be asked whose the rows are now: where its chats may be read too, and unless it couldn't
-  /// say on this line.
+  /// Whether [machineId] can be asked whose the rows are now: in reach, and unless it couldn't say on this line.
   bool _canAskWhose(String machineId) =>
-      !_whoseUnsaid.contains(machineId) &&
+      !_whoseUnsaid.contains(machineId) && _inReach(machineId);
+
+  /// Whether [machineId] is on, its line proved and open: one that the app closes itself fails what was asked on it
+  /// before it says that it ended (`WsConn.close`).
+  bool _inReach(String machineId) =>
       lineProved(machineId) &&
+      _connectionReady(machineId) &&
       machineStates[machineId]!.nodeOnline != false;
 
   /// Which of [ids], heads in the rows of [agentId]'s chat, name messages Harness typed into it from a teammate, as its
@@ -9504,7 +9508,7 @@ class AppNotifier extends ChangeNotifier {
           'not owner',
         // The line went under it, or the computer; or the app was put away, and the clock went on without the line.
         _
-            when !lineProved(machineId) ||
+            when !_inReach(machineId) ||
                 !identical(work, machineStates[machineId]?._work) =>
           'line lost',
         WsRequestTimeout() => 'timeout',
