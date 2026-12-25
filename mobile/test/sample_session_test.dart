@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_transcript.dart';
 import 'package:harness_mobile/demo/sample_runtime.dart';
+import 'package:harness_mobile/demo/sample_screen.dart';
+import 'package:harness_mobile/demo/sample_scripts.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
 Future<Map<String, dynamic>> _sessionGet(
@@ -146,9 +148,12 @@ void main() {
       (event) =>
           event['type'] == 'tool_start' && event['payload']['tool'] == 'Edit',
     );
+    // The file its script edits, read from the script: the sample's own made-up path, no file of this repository.
+    final script = sampleSeeds(DateTime(2026))
+        .singleWhere((seed) => seed.agent['id'] == 'sample-api-tests');
     expect(
       (edit['payload']['input'] as Map)['file_path'],
-      'tests/rate-limit.test.ts',
+      script.transcript.whereType<DiffEntry>().single.file,
     );
   });
 
