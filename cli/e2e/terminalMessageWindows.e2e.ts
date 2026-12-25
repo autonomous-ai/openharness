@@ -36,12 +36,14 @@ it.runIf(process.platform === 'win32')('a message to a Terminal under PowerShell
     const [asked, byHand, sent] = await Promise.all(['asked', 'by-hand', 'sent'].map((what) => PlainTerminal.open(client, join(d.root, 'work', what), /PS [A-Z]:\\/)))
 
     // Once the first message ran no command in 30 s on a runner (#6240), likely a new PowerShell slow to run its first one.
-    // That is the shell's start and no message's, so each runs one before, and says how long it took. A message to a
-    // PowerShell that has run nothing is the `harness stop` test's, which waits for none.
-    const from = Date.now()
+    // So each runs one before, and says how long it took. The first comes as a message, to a PowerShell that has run
+    // nothing: a slow start has its time, and an Enter lost there still fails.
+    const from = Date.now(), first = "Get-Command Read-Host | Out-Null; Add-Content ready 'ready'"
     await Promise.all([asked, byHand, sent].map(async (terminal, i) => {
-      terminal.type("Get-Command Read-Host | Out-Null; Add-Content ready 'ready'\r")
+      if (terminal === asked) await terminal.send(first)
+      else terminal.type(`${first}\r`)
       await until(`PowerShell ${i + 1} to run its first command`, () => terminal.lines('ready').length > 0, SHELL_READY_MS)
+        .catch((error: unknown) => { console.log(`---- PowerShell ${i + 1} shows\n${terminal.shown()}`); throw error })
       console.log(`[terminal] PowerShell ${i + 1} ran its first command in ${Date.now() - from} ms`)
     }))
 
