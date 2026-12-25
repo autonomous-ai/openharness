@@ -3,6 +3,7 @@ import '../accounts/accounts_controller.dart';
 import '../accounts/accounts_models.dart';
 import '../accounts/automatic_setting.dart';
 import '../chat/chat_transcript.dart';
+import '../chat/chat_view_store.dart';
 import '../chat/teammate_message.dart';
 import '../core/agent_command.dart';
 import '../core/agent_model_choice.dart';
@@ -481,6 +482,10 @@ class MachineState {
   // takes the terminal over like any other open. So nothing may be opened AHEAD of a person on a
   // machine that does not say this — see [AppNotifier.warmAgentPane].
   bool terminalNoTakeoverAvailable = false;
+  // Whether this machine's CLI says a chat may only watch its terminal (`chatWatches`, #6210): it takes a message, an
+  // answer and a cancel from a stream that watches. Without it a chat takes the terminal, as before. See
+  // [AppNotifier.chatWatches].
+  bool chatWatchesAvailable = false;
   // Which engines this machine actually has, as this machine answered it. Kept
   // on MachineState rather than globally because that is the whole point: two
   // machines on one account hold different engines, and the Docker rig holds
@@ -6555,6 +6560,8 @@ class AppNotifier extends ChangeNotifier {
         features is Map && features['projectFolder'] == true;
     machine.terminalNoTakeoverAvailable =
         features is Map && features['noTakeover'] == true;
+    machine.chatWatchesAvailable =
+        features is Map && features['chatWatches'] == true;
   }
 
   Future<void> _readTerminalCapabilities(
@@ -6589,6 +6596,7 @@ class AppNotifier extends ChangeNotifier {
       machine.messageOutcomeAvailable = false;
       machine.projectFolderAvailable = false;
       machine.terminalNoTakeoverAvailable = false;
+      machine.chatWatchesAvailable = false;
     }
     if (!_machineWorkCurrent(machine, revision)) return;
     if (machine.agentLoadStatus != AgentLoadStatus.loading &&
@@ -11299,6 +11307,32 @@ class AppNotifier extends ChangeNotifier {
     await addAgentToSwarm(machineId, agentId, intent: intent);
   }
 
+  /// Whether [agentId]'s chat only watches its terminal (#6210): its computer says `chatWatches`, the agent is this
+  /// account's and shows as chat here, and its session is no guest's. Its opens then ask to watch ([_armOpen]), so whoever
+  /// works at the computer keeps its keys and its size; only a person's own take takes it.
+  bool chatWatches(String machineId, String agentId) {
+    final machine = stateOf(machineId);
+    if (machine == null || !machine.chatWatchesAvailable) return false;
+    if (isSharedMachine(machineId)) return false;
+    if (!chatViewStore.showsChat(machineId, agentId)) return false;
+    if (!showsAsChat(
+      machine.agents.where((agent) => agent.id == agentId).firstOrNull,
+    )) {
+      return false;
+    }
+    final session = paneOfAgent(machineId, agentId)?.session;
+    return session == null || (!session.guest && !session.readOnly);
+  }
+
+  /// Lets go of [agentId]'s terminal where its chat only watches ([chatWatches]): its stream is opened again as a
+  /// watcher. The one way a chat lets go; nothing where it doesn't watch.
+  Future<void> watchChat(String machineId, String agentId) async {
+    if (!chatWatches(machineId, agentId)) return;
+    final pane = paneOfAgent(machineId, agentId);
+    if (pane == null) return;
+    await _openPaneFor(pane, AttachIntent.person);
+  }
+
   /// Take [agentId]'s terminal for this phone as a person arriving on its page does, and move
   /// nothing else: the take [selectAgent] makes for [AttachIntent.person], without its focus.
   /// A holder it can name who is not a guest is taken at once, one nobody named is asked first,
@@ -11333,6 +11367,19 @@ class AppNotifier extends ChangeNotifier {
       // terminal wasn't verified yet, the machine was briefly offline, ...). Nothing else retries a
       // null session on its own — see `_attachPendingPanes` — so a click here has to.
       await _attachSession(pane, intent: intent);
+      return;
+    }
+    // A chat that only watches: anything but a stream that watches, or one on its way, is opened again as a watcher.
+    // That lets go of one this phone holds, and opens one taken or dead. Only a person's take takes.
+    final agentId = pane.agentId;
+    if (intent != AttachIntent.takeControl &&
+        agentId != null &&
+        chatWatches(pane.machineId, agentId)) {
+      if (terminal.watchOnly && terminal.holdsTerminal) return;
+      if (!_canAttachPane(pane)) return;
+      appLog.info('chat', 'terminal watched, not held');
+      _armOpen(terminal, pane.machineId, intent);
+      await terminal.reopen(force: true);
       return;
     }
     // The guest keeps the terminal; the page watches what they do.
@@ -11419,10 +11466,17 @@ class AppNotifier extends ChangeNotifier {
     String machineId,
     AttachIntent intent,
   ) {
+    // A person's take is the one open a chat that only watches may take on ([chatWatches]).
+    if (intent == AttachIntent.takeControl) terminal.watchOnly = false;
     // Another account's agent: an arrival, and the app, only watch, as the Desktop's shared pane
     // (`takeover: false`). Only a person's take takes ([_openSharedPaneFor]).
     if (terminal.guest) {
       terminal.takeover = intent == AttachIntent.takeControl;
+      return;
+    }
+    if (intent != AttachIntent.takeControl &&
+        chatWatches(machineId, terminal.agentId)) {
+      terminal.watchOnly = true;
       return;
     }
     switch (intent) {

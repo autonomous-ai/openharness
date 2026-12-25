@@ -310,6 +310,20 @@ class TerminalSession extends ChangeNotifier {
 
   bool _takeover;
 
+  /// A chat's session (`AppNotifier.chatWatches`, #6210): every open asks to watch (`watch: true`), so the computer
+  /// never hands this phone the terminal nor its size, whoever holds it, and whoever works there keeps both.
+  ///
+  /// Raised, it lowers [takeover] and an arrival ([armArrival]): neither may ride an open that watches. Only a person's
+  /// own take lowers it (`AppNotifier._armOpen`).
+  bool get watchOnly => _watchOnly;
+
+  set watchOnly(bool value) {
+    _watchOnly = value;
+    if (value) takeover = false;
+  }
+
+  bool _watchOnly = false;
+
   /// What the open now in flight asked for — [takeover] as it was when that `terminal_open` was
   /// built. The two differ when a person lands on the page while its polite open is still out.
   bool _openAskedTakeover = true;
@@ -629,6 +643,16 @@ class TerminalSession extends ChangeNotifier {
       // Nor does a read grant, even on a ready that says it controls. See [readOnly].
       !readOnly;
 
+  /// What a chat's stream takes ([watchOnly]): a message, which the computer types itself, where [acceptsInput] takes
+  /// keys too. A watched terminal refuses keys, and its computer still takes a message for it.
+  bool get acceptsMessages =>
+      acceptsInput ||
+      (watchOnly &&
+          watching &&
+          status == TerminalSessionStatus.controlling &&
+          streamId != null &&
+          !readOnly);
+
   /// Whether this session is the one driving the far terminal right now — the claim [takeover] is
   /// about, held rather than asked for. A session opening or resyncing is on its way to it and is
   /// counted, so an open in flight is not lowered to a polite one behind its own back.
@@ -793,6 +817,7 @@ class TerminalSession extends ChangeNotifier {
       // understands — see [takeover]. A guest's say it either way ([guest]), and a read grant's
       // never ([readOnly]).
       if (!readOnly && (guest || !takeover)) 'takeover': takeover,
+      if (watchOnly) 'watch': true,
       if (client != null) 'client': client!.toJson(),
     };
     var sent = await send('terminal_open', openPayload);

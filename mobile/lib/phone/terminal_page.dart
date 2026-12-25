@@ -108,12 +108,6 @@ import 'package:harness_mobile/demo/sample_mode.dart';
 
 import 'voice_input_controller.dart';
 
-/// Whether [agent] can show as Chat UI: a Terminal harness is a shell, with no conversation for a chat to show, so its
-/// menu offered "Show chat" and the tap left it on a blank terminal (Pixel 8 Pro, 2026-11-19).
-@visibleForTesting
-bool showsAsChat(Agent? agent) =>
-    agent != null && agent.engine != null && agent.engine != 'terminal';
-
 /// The engines another account's agent shows as chat for: the owner's Share reads only their turns, and refuses the
 /// rest (#5676).
 const _sharedChatEngines = {'claude', 'codex'};

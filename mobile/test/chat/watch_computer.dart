@@ -81,8 +81,9 @@ class WatchComputer extends EdgeConn {
     expect(resizes, isEmpty, reason: 'a resize of the terminal');
   }
 
-  /// The stream the computer last opened, as it named it.
-  String get streamId => 'watch-stream-$_streams';
+  /// The stream the computer last opened, as it names one: a UUID.
+  String get streamId =>
+      '00000000-0000-4000-8000-${_streams.toString().padLeft(12, '0')}';
 
   /// The computer closes the stream it last opened, its lease run out (`expireLeases`).
   Future<void> lapses() => app.handleMachineEventForTest('m', {

@@ -69,11 +69,11 @@ void main() {
       final first = phoneOn(tester, storage: storage);
       final before = await first.readsComputer();
       // The pager opens the tile a swipe away, then the thumb lands on it.
-      await first.app.warmAgentPane('m', 'a');
+      unawaited(first.app.warmAgentPane('m', 'a'));
       await tester.pump(const Duration(seconds: 2));
       await frames(tester);
       await first.show();
-      await first.app.selectAgent('m', 'a');
+      unawaited(first.app.selectAgent('m', 'a'));
       await frames(tester);
       expectWatched(before);
       expect(before.opened, hasLength(1), reason: 'the swipe left it alone');
@@ -87,7 +87,7 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await frames(tester);
       await next.show();
-      await next.app.selectAgent('m', 'a');
+      unawaited(next.app.selectAgent('m', 'a'));
       await frames(tester);
       expect(computer.opened, hasLength(1));
       expectWatched(computer);
