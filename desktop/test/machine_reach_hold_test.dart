@@ -567,8 +567,17 @@ void main() {
       fakeAsync((async) {
         final run = _Blink(async, Duration.zero, holds: true);
         run.drop(back: const Duration(seconds: 20));
-        async.elapse(const Duration(seconds: 19));
-        expect(run.away, MachineReach.computerOffline);
+        async.elapse(const Duration(seconds: 6));
+        // From the hold's end on it reads offline, and goes back to no wrong word while the select
+        // is held or after it is refused.
+        for (var t = 0; t < 52; t++) {
+          expect(
+            run.away,
+            MachineReach.computerOffline,
+            reason: 'at ${run.since}',
+          );
+          async.elapse(const Duration(milliseconds: 250));
+        }
         expect(run.connected, isFalse);
         run.dispose();
       });
