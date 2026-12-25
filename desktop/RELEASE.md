@@ -614,7 +614,11 @@ restart Harness to enable embedded viewing. Linux release builds also need
 `webview_flutter_platform_interface`, while `1.3.0` switched to the separate
 `webview_platform_interface` package. A caret constraint would allow that incompatible
 interface change. The lockfile records the source archive hash; upgrading the plugin
-requires reviewing its native code and rerunning Linux integration tests. The pin
+requires reviewing its native code and rerunning Linux integration tests:
+`FLUTTER_TEST=1 flutter test -d linux integration_test/linux_webview_native_test.dart`, on an
+X server that is nobody's desktop (Xvfb), with `xdotool` and `xev`; no CI job runs it. The
+runner (`linux/runner/my_application.cc`) answers for two of 1.2.1's habits, a hole in the app's
+input shape and taking the keyboard; look there again when the plugin moves. The pin
 neither freezes the distribution's WebKitGTK security updates nor establishes that
 the plugin has been security-audited or endorsed by Flutter. It is MIT-licensed;
 retain its attribution in Flutter's bundled notices.

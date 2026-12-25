@@ -191,6 +191,52 @@ static gboolean is_tiling_session() {
   return FALSE;
 }
 
+// The viewer plugin cuts each viewer's rectangle out of the input shape of FlView's parent window:
+// the app's own, where X then gives the mouse to whatever is behind Tim (#6245). A viewer lies
+// above FlView and gets its mouse without a hole, so the plugin is given a window to cut that is
+// never shown. FlView is realized by now and stays in the app's window.
+static void keep_input_shape_whole(GtkWidget* view) {
+  GdkWindowAttr attributes = {};
+  attributes.window_type = GDK_WINDOW_CHILD;
+  attributes.wclass = GDK_INPUT_ONLY;
+  attributes.width = attributes.height = 1;
+  GdkWindow* unseen = gdk_window_new(gtk_widget_get_window(view), &attributes, 0);
+  if (unseen == nullptr) {
+    g_warning("No window to keep the app's input shape whole: a viewer may let clicks through.");
+    return;
+  }
+  gtk_widget_set_parent_window(view, unseen);
+}
+
+// The keyboard is a viewer's only once the person presses in it. The plugin hands it over at every
+// showing, and a viewer that is hidden leaves it with nobody.
+static void window_set_focus_cb(GtkWindow*, GtkWidget* widget, gpointer user_data) {
+  GtkWidget* view = GTK_WIDGET(user_data);
+  if (widget == view) return;
+  if (widget != nullptr) {
+    g_autoptr(GdkEvent) event = gtk_get_current_event();
+    const GdkEventType type = event != nullptr ? gdk_event_get_event_type(event) : GDK_NOTHING;
+    if (type == GDK_BUTTON_PRESS || type == GDK_TOUCH_BEGIN) return;
+  }
+  gtk_widget_grab_focus(view);
+}
+
+// FlView takes no focus at a press by itself: after one in a viewer the keyboard would stay there.
+static void view_pressed_cb(GtkGestureMultiPress*, gint, gdouble, gdouble, gpointer user_data) {
+  gtk_widget_grab_focus(GTK_WIDGET(user_data));
+}
+
+static void share_keyboard_with_viewers(GtkWindow* window, GtkWidget* view) {
+  g_signal_connect_object(window, "set-focus", G_CALLBACK(window_set_focus_cb), view,
+                          G_CONNECT_AFTER);
+  // Held for the app's lifetime, as its window is.
+  GtkGesture* press = gtk_gesture_multi_press_new(view);
+  gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(press), 0);
+  gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(press),
+                                             GTK_PHASE_CAPTURE);
+  g_signal_connect(press, "pressed", G_CALLBACK(view_pressed_cb), view);
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
@@ -284,6 +330,8 @@ static void my_application_activate(GApplication* application) {
   g_signal_connect_swapped(view, "first-frame", G_CALLBACK(first_frame_cb),
                            self);
   gtk_widget_realize(GTK_WIDGET(view));
+  keep_input_shape_whole(GTK_WIDGET(view));
+  share_keyboard_with_viewers(window, GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
   install_clipboard_image_channel(view);
