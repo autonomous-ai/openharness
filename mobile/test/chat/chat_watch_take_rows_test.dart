@@ -17,6 +17,7 @@ import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/box_attachments.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../app_lifecycle_fixture.dart';
 import '../phone_edge/edge_fixture.dart';
@@ -51,6 +52,21 @@ class _Computer extends WatchComputer {
   /// Set, an upload's bytes arrive and the computer says nothing of them yet.
   bool holdsPaste = false;
 
+  /// Set, an open that takes the terminal is held unanswered, as one still on its way over the line, until
+  /// [answersTakes]. It is recorded in [frames] once it is answered.
+  bool holdsTakes = false;
+  final List<Map<String, dynamic>> _heldTakes = [];
+  bool get takeHeld => _heldTakes.isNotEmpty;
+
+  /// Answers the takes it held.
+  Future<void> answersTakes() async {
+    holdsTakes = false;
+    for (final open in [..._heldTakes]) {
+      await super.sendTerminalFrame('terminal_open', open);
+    }
+    _heldTakes.clear();
+  }
+
   int _total = 0;
 
   /// The takes, the keys, the messages, the pastes and the watch opens, in order, a run of keys as one.
@@ -83,6 +99,10 @@ class _Computer extends WatchComputer {
     String type,
     Map<String, dynamic> payload,
   ) async {
+    if (holdsTakes && type == 'terminal_open' && payload['watch'] != true) {
+      _heldTakes.add(payload);
+      return true;
+    }
     final sent = await super.sendTerminalFrame(type, payload);
     if (type == 'terminal_chunked_upload_begin') {
       _total = payload['totalBytes'] as int;
@@ -197,6 +217,18 @@ class _Phone {
       filePicks++;
       return (files = Completer<XFile?>()).future;
     };
+    await show();
+    unawaited(app.selectAgent('m', 'a'));
+    await tester.pump();
+    chat.session = session;
+    // The open waits for the panel's measure, and falls back when the chat shows none.
+    await tester.pump(const Duration(seconds: 2));
+    await frames(tester);
+    expect(computer.steps, ['watch'], reason: 'the chat watches');
+  }
+
+  /// Agent `a`'s page, in front or beside the one that is ([isActive]).
+  Future<void> show({bool isActive = true}) async {
     await tester.pumpWidget(
       phoneApp(
         TerminalPage(
@@ -205,17 +237,11 @@ class _Phone {
           machineId: 'm',
           agentId: 'a',
           voice: rig.voice,
+          isActive: isActive,
         ),
       ),
     );
     await frames(tester);
-    unawaited(app.selectAgent('m', 'a'));
-    await tester.pump();
-    chat.session = session;
-    // The open waits for the panel's measure, and falls back when the chat shows none.
-    await tester.pump(const Duration(seconds: 2));
-    await frames(tester);
-    expect(computer.steps, ['watch'], reason: 'the chat watches');
   }
 
   Future<void> send(String text) async {
@@ -529,4 +555,63 @@ void main() {
     expect(phone.session.watching, isTrue, reason: 'it only watches');
     await phone.close();
   });
+  testWidgets(
+    'a picture whose turn comes while its page is away is not sent, and goes '
+    'again from the page',
+    (tester) async {
+      final phone = _Phone(tester);
+      await phone.open();
+      phone.computer.holdsTakes = true;
+
+      // The first picture takes; the second waits its turn behind it.
+      await phone.openLibrary();
+      await phone.picked('assets/app_icon.png', () => phone.computer.takeHeld);
+      await tester.tap(find.byTooltip('Attach'));
+      await frames(tester);
+      await tester.tap(find.text('Photos'));
+      await frames(tester);
+      await phone.picked(
+        'assets/app_icon.png',
+        () => phone.attached.length == 2,
+      );
+
+      // A swipe to the agent beside it, and the first one's take comes.
+      await phone.show(isActive: false);
+      await phone.computer.answersTakes();
+      await phone.until(() => phone.computer.steps.last == 'watch');
+      // The agent reads the first one off its clipboard; then the second's turn comes, read off the test's clock.
+      await tester.pump(const Duration(seconds: 1));
+      await phone._offTheClock(
+        () => phone.attached.every(
+          (item) => item.state != AttachedState.onItsWay,
+        ),
+      );
+
+      expect(phone.attached.map((item) => item.state), [
+        AttachedState.there,
+        AttachedState.notSent,
+      ]);
+      expect(phone.computer.steps, ['watch', 'take', 'paste', 'watch']);
+
+      // Back on the page: its Try again takes for it alone and lets go.
+      await phone.show();
+      await tester.tap(find.byIcon(LucideIcons.rotateCcw));
+      await phone._offTheClock(
+        () => phone.attached.last.state != AttachedState.onItsWay,
+      );
+      await phone.until(() => phone.computer.steps.last == 'watch');
+
+      expect(phone.attached.last.state, AttachedState.there);
+      expect(phone.computer.steps, [
+        'watch',
+        'take',
+        'paste',
+        'watch',
+        'take',
+        'paste',
+        'watch',
+      ]);
+      await phone.close();
+    },
+  );
 }
