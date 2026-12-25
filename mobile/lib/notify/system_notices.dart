@@ -123,7 +123,7 @@ class LocalSystemNotices implements SystemNotices {
   static const _channels = {
     NoticeKind.done: (
       id: 'agent-done',
-      name: 'Agent finished',
+      name: 'Agent done',
       description: 'An agent finished its turn while Tim was away.',
     ),
     NoticeKind.question: (

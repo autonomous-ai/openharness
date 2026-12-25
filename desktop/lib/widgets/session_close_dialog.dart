@@ -86,7 +86,7 @@ class _SessionClosePromptState extends State<_SessionClosePrompt> {
 
   String _activityLabel(String activity) => switch (activity) {
     'working' => 'Working',
-    'needs_input' => 'Waiting for input',
+    'needs_input' => 'Needs you',
     'draft' => 'Unsent text',
     'idle' => 'Idle',
     'stopped' => 'Stopped',

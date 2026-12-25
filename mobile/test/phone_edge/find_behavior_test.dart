@@ -133,7 +133,7 @@ void main() {
     // `working` is that harness's name too: its word is the one ahead of its age.
     expect(find.textContaining(RegExp(r'^working · ')), findsOneWidget);
     expect(state('done'), findsOneWidget);
-    expect(state('paused'), findsOneWidget);
+    expect(state('stopped'), findsOneWidget);
     expect(state('exited'), findsOneWidget);
     // The harness on screen says `current` where its age would be — and, idle, no word ahead of
     // it: idle says nothing (owner, 2026-09-30).

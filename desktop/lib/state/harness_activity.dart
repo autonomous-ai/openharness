@@ -7,9 +7,9 @@ import 'swarm.dart';
 /// The TUI's states, ordered by a tab's most urgent member. Activity is
 /// separate from unread results: a new turn always looks busy, not finished.
 enum HarnessActivity {
-  needsInput('?', 'Needs your input'),
+  needsInput('?', 'Needs you'),
   failed('✗', 'Failed'),
-  done('✓', 'Finished · unread'),
+  done('✓', 'Done · unread'),
   working('⠋', 'Working'),
   starting('◌', 'Starting'),
   unknown('◌', 'Status unavailable'),
@@ -94,6 +94,9 @@ HarnessActivity? harnessActivity(
       background?.waits != true) {
     return HarnessActivity.working;
   }
+  // Stopped at its account's limit, it waits for its person's answer: a turn
+  // the limit refused is not a failed one.
+  if (app.asksAtLimit(machineId, agentId)) return HarnessActivity.needsInput;
   if (machine.failedTurnAgents.contains(agentId)) return HarnessActivity.failed;
   if (app.agentUnread.kindFor(machineId, agentId) == AlertKind.done) {
     return HarnessActivity.done;

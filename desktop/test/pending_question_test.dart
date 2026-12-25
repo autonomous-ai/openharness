@@ -606,7 +606,7 @@ void main() {
             },
           });
           await Future<void>.delayed(Duration.zero);
-          expect(app.agentAlerts.alerts.single.sentence, 'Waiting on you');
+          expect(app.agentAlerts.alerts.single.sentence, 'Needs you');
           expect(app.agentUnread.kindFor('m1', 'a1'), AlertKind.needsYou);
           expect(played, [AlertKind.needsYou.sound]);
 

@@ -292,7 +292,7 @@ void main() {
       await phone.draws(_cutCommand);
       expect(
         tester.takeAnnouncements().single.message,
-        startsWith('Asking: Not the whole command. Would you like to run'),
+        startsWith('Needs you: Not the whole command. Would you like to run'),
       );
       await phone.close();
     });

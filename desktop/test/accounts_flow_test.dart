@@ -1186,7 +1186,7 @@ void main() {
         );
         final name = other ? 'System default' : 'Claude Code';
         expect(await window.notifications(), [
-          'Fix the login, Needs input, $name hit its limit · studio',
+          'Fix the login, Needs you, $name hit its limit · studio',
         ]);
 
         if (hasMenu) await window.menu(studio, open: true);
@@ -1201,9 +1201,7 @@ void main() {
         expect(await window.notifications(), isEmpty);
 
         await window.turn(studio, 'done');
-        expect(await window.notifications(), [
-          'Fix the login, Finished, studio',
-        ]);
+        expect(await window.notifications(), ['Fix the login, Done, studio']);
       },
     );
   }
