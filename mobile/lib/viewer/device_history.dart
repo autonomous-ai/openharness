@@ -134,6 +134,20 @@ class DeviceRemovalNotice {
   final bool selfRemoved;
   final int at;
 
+  /// This removal, its signer new here or not by now ([signerPending]).
+  DeviceRemovalNotice withSignerPending(bool pending) => DeviceRemovalNotice(
+    pub: pub,
+    label: label,
+    kind: kind,
+    fingerprint: fingerprint,
+    signer: signer,
+    signerLabel: signerLabel,
+    signerFingerprint: signerFingerprint,
+    signerPending: pending,
+    selfRemoved: selfRemoved,
+    at: at,
+  );
+
   Map<String, Object?> toJson() => {
     'pub': pub,
     'label': label,

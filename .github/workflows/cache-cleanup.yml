@@ -1,37 +1,37 @@
 name: Remove finished branch caches
 
+# A branch's deletion sweeps within minutes; the daily run sweeps what deletes no branch here, a fork's closed PR.
+# (A run on each closed PR failed to start on every PR from 3 Dec 2026, for a cause outside the repository.)
 on:
-  pull_request_target:
-    types: [closed]
   delete:
+  schedule:
+    - cron: '37 2 * * *'
 
 permissions:
   contents: read
   actions: write
   pull-requests: read
 
+# One sweep at a time, and a new one waits rather than cutting a running one short: the waiting one sweeps the whole
+# repository after it, so a branch deleted mid-run is still covered, and each run gets to print its report. GitHub
+# keeps one waiting run and cancels an older one, so every run sweeps, a tag's deletion's too: one that skipped would
+# drop the sweep of the run it replaced.
+concurrency:
+  group: cache-cleanup
+  cancel-in-progress: false
+
 jobs:
   cleanup:
-    if: github.event_name == 'pull_request_target' || github.event.ref_type == 'branch'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
-      # pull_request_target uses trusted default-branch code only. Never check out
-      # or execute the closed PR's head; the PR number is only an API lookup key.
+      # A delete or schedule run is on the default branch's head: only its script is checked out and run. No PR's code
+      # is checked out or run; a PR number is only an API lookup key.
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: /scripts/prune-finished-caches.py
           sparse-checkout-cone-mode: false
-      - name: Remove closed-PR caches
-        if: github.event_name == 'pull_request_target'
+      - name: Sweep finished caches
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: python3 -I scripts/prune-finished-caches.py --pull-request "$PR_NUMBER" --apply
-      - name: Remove deleted-branch caches
-        if: github.event_name == 'delete'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DELETED_BRANCH: ${{ github.event.ref }}
-        run: python3 -I scripts/prune-finished-caches.py --deleted-branch "$DELETED_BRANCH" --apply
+        run: python3 -I scripts/prune-finished-caches.py --apply

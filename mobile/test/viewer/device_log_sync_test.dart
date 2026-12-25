@@ -631,6 +631,44 @@ void main() {
       expect(removed.single.signerPending, isTrue);
     });
 
+    // #6200: the band of a removal stays till it is seen, so the file keeps what was told.
+    test('kept in the file until seen, red while its signer is new', () async {
+      final log = await joined();
+      await backend.removeBy(b64e(box3.pub), box2);
+      await log.refresh();
+      var listing = await makeLog().list();
+      expect(listing.removed.single.pub, b64e(box3.pub));
+      expect(listing.removed.single.red, isTrue);
+      // Its signer seen, the removal still waits, no longer red.
+      await log.dismiss(pub: b64e(box2.pub));
+      listing = await makeLog().list();
+      expect(listing.removed.single.red, isFalse);
+      await log.seeRemoval(b64e(box3.pub));
+      expect((await makeLog().list()).removed, isEmpty);
+    });
+
+    test('a file from before it kept removals holds none, and what it told is not told again', () async {
+      final log = await joined();
+      await backend.removeBy(b64e(box3.pub), box2);
+      await log.refresh();
+      final before = Map<String, Object?>.from(await keys.deviceLog() as Map)
+        ..remove('removed');
+      await keys.writeDeviceLog(before);
+      removed.clear();
+      final again = makeLog();
+      await again.refresh();
+      expect((await again.list()).removed, isEmpty);
+      expect(removed, isEmpty);
+    });
+
+    test('a removal from before this app joined is not kept', () async {
+      await backend.removeBy(b64e(box3.pub), box3);
+      final log = makeLog();
+      await log.register();
+      expect((await log.list()).removed, isEmpty);
+      expect(removed, isEmpty);
+    });
+
     test('a removal applied while frozen still says so, and is kept for the history', () async {
       final log = await joined();
       backend.lie = backend.entries.sublist(0, 2);
@@ -1675,6 +1713,27 @@ void main() {
       current = backend;
       await restarted.refresh();
       expect((await file())['owner'], await keys.signInEpoch());
+    });
+
+    // #6200: an unseen removal is the account's: none under another, and back with it.
+    test('a removal not yet seen stays with its account', () async {
+      var current = backend;
+      final log = at(() => current);
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      await backend.add(box3, 'machine', _mid3, 'box3');
+      await log.register(freshSignIn: true);
+      await backend.removeBy(b64e(box2.pub), box3);
+      await log.refresh();
+      expect((await log.list()).removed.map((r) => r.pub), [b64e(box2.pub)]);
+      final other = _Backend('acct-2');
+      await other.add(phone, 'viewer', '', 'theirs');
+      current = other;
+      await log.register(freshSignIn: true);
+      expect(((await file())['state'] as Map)['acct'], 'acct-2');
+      expect((await log.list()).removed, isEmpty);
+      current = backend;
+      await log.register(freshSignIn: true);
+      expect((await log.list()).removed.map((r) => r.pub), [b64e(box2.pub)]);
     });
 
     test('a file from before it recorded its sign-in starts over for a sign-in by hand to another account', () async {

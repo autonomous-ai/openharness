@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { env } from '../config/env.js'
-import { turnCredentials } from './turnCredentials.js'
+import { turnCredentials, type TurnCredentials } from './turnCredentials.js'
 import type { Frame } from './tunnel.js'
 
 export const P2P_SIGNAL_PROTOCOL_VERSION = 1
@@ -78,7 +78,7 @@ export function terminalP2pPolicy(userId: string, machineId: string): {
   protocolVersion: number
   stunUrls: string[]
   openWaitMs: number
-  turn?: { urls: string[]; username: string; credential: string }
+  turn?: TurnCredentials
 } {
   const urls = stunUrls()
   const turn = turnCredentials()

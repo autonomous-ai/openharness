@@ -18,8 +18,7 @@
 ///  - its own [AppNotifier] ([SampleNotifier]), whose machines are in-process
 ///    ([SampleConnection]) and whose REST client answers everything itself ([SampleApiClient]);
 ///  - no `paneLayoutStore`, so every store the notifier keeps — last agent, project history,
-///    search history, machine cache — remembers for this visit only, and its notices stay out of
-///    the notification centre;
+///    search history, machine cache — remembers for this visit only;
 ///  - its session, device keys and counters in memory ([SampleMemoryStore]);
 ///  - a microphone that records nothing ([SampleVoiceRecorder]);
 ///  - the New form's draft, which is a global, put back as it was when the sample is left.

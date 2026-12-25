@@ -579,6 +579,65 @@ void main() {
     });
   });
 
+  // #6200: more removals than the phone keeps: those it no longer holds are a count, with a band of its own once
+  // nothing else of them is left to show.
+  testWidgets(
+    'only the count of removals left: its band says how many, History names them, Got it closes it',
+    (tester) async {
+      app.deviceRemovalsOver = 3;
+      await pump(tester);
+      expect(
+        find.byKey(const Key('device-removed-count-banner')),
+        findsOneWidget,
+      );
+      expect(find.text('Devices removed'), findsOneWidget);
+      expect(
+        find.text('3 more devices were removed from your account.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('History'));
+      await tester.pumpAndSettle();
+      expect(find.byType(DeviceHistoryPage), findsOneWidget);
+      nav.currentState!.pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Got it'));
+      await tester.pumpAndSettle();
+      expect(app.deviceRemovalsOver, 0);
+      expect(
+        find.byKey(const Key('device-removed-count-banner')),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'one left in the count: its band says it as the plain band does',
+    (tester) async {
+      app.deviceRemovalsOver = 1;
+      await pump(tester);
+      expect(find.text('Device removed'), findsOneWidget);
+      expect(
+        find.text('1 more device was removed from your account.'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'a removal still shown counts the ones pushed out on its own band',
+    (tester) async {
+      app
+        ..deviceRemovals.add(notice())
+        ..deviceRemovalsOver = 1;
+      await pump(tester);
+      expect(find.text('Device removed (+1 more)'), findsOneWidget);
+      expect(
+        find.byKey(const Key('device-removed-count-banner')),
+        findsNothing,
+      );
+    },
+  );
+
   group('what the bands lead with', () {
     Color bandColor(WidgetTester tester, Key inner) => tester
         .widget<Material>(

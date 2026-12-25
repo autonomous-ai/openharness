@@ -30,8 +30,7 @@ enum ProductFlow {
   resumeRecovery('resume_recovery'),
   computerWait('computer_wait'),
   sessionOpen('session_open'),
-  firstMessage('first_message'),
-  notifyPermission('notify_permission');
+  firstMessage('first_message');
 
   const ProductFlow(this.wire);
   final String wire;

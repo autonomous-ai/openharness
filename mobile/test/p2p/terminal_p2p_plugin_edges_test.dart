@@ -140,6 +140,7 @@ void main() {
         flush(async);
         expect(links.created, hasLength(2));
         plugins.kickRetry();
+        async.flushMicrotasks();
         expect(
           links.created,
           hasLength(4),
@@ -151,6 +152,7 @@ void main() {
         b.dispose();
         expect(plugins.liveCount, 0);
         plugins.kickRetry();
+        async.flushMicrotasks();
         expect(links.created, hasLength(4));
       });
     });
@@ -178,6 +180,7 @@ void main() {
         expect(links.created, hasLength(1), reason: 'no retry in a pocket');
 
         plugins.kickRetry();
+        async.flushMicrotasks();
         expect(links.created, hasLength(2));
 
         final b = failing('b');

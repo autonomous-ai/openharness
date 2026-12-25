@@ -702,6 +702,34 @@ back too, it ends `The picture may still be in the agent's prompt. Check before
 adding it again.` (or `The file …`). The terminal view has no composer: the line is above the mic,
 after the voice's own line and before a question's. While text is back there,
 the mic has its retry face; a tap sends it again, a swipe down deletes it.
+Where Chat shows a waiting message's bubble, the line never says only that it
+waits (`Waiting to send`, `2 messages waiting`): the bubble does, under Phone
+chat's waiting message. The line says why one waits, and that one waits which
+has no bubble: sent while a question is open, or while the chat's lines are
+being read or couldn't be. A `/` or `!` command has none either: the line says
+only why it waits. The terminal view, which has no bubbles, says all of it.
+
+**Phone chat's waiting message** (`mobile/lib/chat/chat_view.dart`, #6149): a
+message the agent hasn't read yet stands at the chat's foot, under `Working…`,
+as the person's own bubble with `Waiting` under its right edge, in the meta size
+and the secondary color, never cut. Several stand in the order sent. Read, it
+takes its place in the conversation, without `Waiting`. Codex, at Stop, puts it
+back in its own prompt: the line over the box says so, its words are not put in
+the message box too, and the bubble keeps its place, without `Waiting`, while
+that line stands. Both go at the next send, at Enter in that terminal, at the
+agent's next turn, once the message is in the conversation, and as the app
+closes. Codex ended or started again has nothing in its prompt: what it had not
+read is back in the message box, under the same line as below. Of any other
+agent, words in its prompt may be someone else's: the message's are back in the
+box, under `This may not have been sent. Check the agent first.` Only a long
+one's `Show more` can be pressed. A message says its wait in one place: while
+the line over the message box gives its reason, the bubble has no `Waiting`.
+While one stands, `Stopped after 12s` is left out: the message is the next turn.
+A screen reader hears the words and `Waiting` as one item, and `Waiting` as it
+comes; without `Waiting`, the words alone. Only the phone that sent a message
+shows it waiting. It alone knows of it until the agent reads it: another phone
+shows the message from then on, and the Desktop's terminal shows the agent's own
+queue.
 
 **Phone chat's place** (`mobile/lib/chat/chat_place.dart`, #6101): at the end,
 within 16 points of it, the chat follows what arrives. Anywhere else the lines
@@ -711,22 +739,118 @@ room under them. Only the keyboard moves them: the last line over the message
 box stays the last one. A round ↓ (`Jump to latest` to a screen reader), 44
 points, stands at the bottom right over the conversation while the reader is
 not at the end; a tap goes to the end and follows again, as does a send that
-went.
+went. A tap that opens or folds something keeps what is over it where it is, at
+the end too, and what opens comes under it (#6163). `Show less` stands at the
+foot of a long message, so there the foot stays. As a second tool joins a
+command that stands open alone, the command's text stays and the row of their
+run comes over it. A long message that waits, read by the agent while the reader
+is in the middle of it, stands folded at the end, and the chat goes there. So it
+does where more than five pages were missed: they take the place of all it had,
+the rows being read with it (#6179). Where the whole chat fits the screen its
+end wins: no blank room is made under it. While the room over the oldest row is
+in sight, the page before it is read by itself, five in a row at most until the
+reader scrolls, and none once the chat holds 750 messages and tools; a page that
+failed is asked for again only by a scroll. The spinner there turns only while a
+page is being read, and its room stays.
 
-**Phone chat's tools** (`mobile/lib/chat/chat_view.dart`, #6101): a tool's line
-starts with a 14-point mark: a spinner while it runs or waits for permission, a
-check mark once it went well, an x in red once it failed, and a small dot where
-the conversation went on and the phone was not told how it went.
+**Phone chat's tools** (`mobile/lib/chat/chat_run.dart`, #6101, #6163): the
+tools between two messages are one row, folded: `Edited 2 files, ran 9 commands`
+after New harness's Terminal icon, and a chevron. It says what changed files
+first, then `ran`, `read`, `searched` and `used 2 tools`; a file counts once.
+`· 1 failed` stands behind it, never cut and never in red. While the agent works
+and the run is the newest thing in the chat, the row says its newest step with
+that step's mark. Open, each tool is a line under the row, 36 points high. A
+tool alone is a line with no row over it. A tap on a line shows all the tool was
+given, in the small code type under it, with 8 points more room under than over
+it: it belongs to its own line. In the line itself then stands what the agent
+says of the tool, whole, else the tool's name alone. The row, and a tool alone, is drawn 32 points
+high; a touch reaches 6 points over and under it, so 44. The words are in the
+meta size and the secondary color, what a tool was given in the small code type;
+in a line its name is semibold in the text color. A tool's line starts with a
+14-point mark: a spinner while it runs or waits for permission, a check mark
+once it went well, an x once it failed, the x and its words in red, and a small
+dot where the conversation went on and the phone was not told how it went. A
+screen reader hears `Failed` and `Running`. Once the turn is over the chat on
+the screen reads its newest page again, and the dot becomes what it was. Not
+where that page would hold more than 100 tools.
 
-**Phone chat's work** (`mobile/lib/chat/chat_view.dart`, #6134): `Working…`,
-the typing dots and Stop show from the start of a turn the phone heard to its
-end, through a long quiet tool or a question. The computer's word that the agent
-is idle ends it too, as after a cancel from another app. Of any other, as in a
-chat opened in the middle of a turn or once the computer was out of reach, they
-show while the lists say the agent works. `Working… 12s` counts, and `Worked for
-12s` follows, only for a turn the phone heard begin, with the computer in reach
-since. Stop, or Interrupt in the agent's menu, pressed again within a second does
-nothing: two Escs that close open Claude Code's Rewind.
+**Phone chat's long message** (`mobile/lib/chat/chat_view.dart`, #6163): a
+message of the person's longer than 8 lines shows 8 and `Show more`, a text
+button under its words in the bubble; open, `Show less`. One that waits does
+too. A finger on it moves the chat, never the words in it. Select all, then
+Copy, gives the whole message, folded or not. An agent's answer never folds.
+
+**Phone chat's teammate message** (`mobile/lib/chat/chat_view.dart`, #6168): a
+message Harness typed into the agent from a teammate stands on the left, in the
+person's bubble's ground and corners, with 48 points free on its right; the
+right side is the person's alone. Over it, aligned with its words, the sender's
+name as its tab names it (`Builder03`), in the meta size and the secondary
+color, one line, cut at its end. Two senders named alike but for their id's end
+are named whole (`Builder03-c484`). A sender of another account says so after
+its name, as its head does: `Leader01 · Bob's account`. The name gives way, the
+account never: where both don't fit, the account stands on a line of its own,
+and only one too long for two lines is cut, at its end. Its head line is gone:
+no id, engine or computer. One that only informs looks the same; two in one turn
+are two, each with its name. It folds as a long message of the person's does,
+and a long press gives the system's own bar, Copy and Select all of its words
+without the head, under one quiet line of the chat's: whose it is in its head's
+words, `Builder03-c484 · Claude Code · MacbookPro`, its account where it is
+another's, in the meta size and the secondary color on the bar's ground, no
+button. The name is never cut there: the line takes a second row and a third
+before it cuts its end, and with the bar it stays on the screen, over the words
+where they fit, else under them, never past the top, the keyboard or the sides.
+A screen reader hears the name line, then the words, as one item, `Show more` as
+a button of its own, and the menu's line as words before Copy.
+Only the computer's word makes a row one: the row's text must be what it typed
+under that id into this agent. Until it has said, a row with a head stands where
+a teammate's does, its words without the head and its name's line empty at its
+height, unheard by a screen reader; the answer fills the name in and nothing
+moves. The same head typed by anybody goes to the right, head and all, once the
+computer says no. A guest's view, and a computer that can't say (an older one)
+or doesn't within 5 seconds, leave the row the person's, head and all, from its
+first frame. One that didn't in time is asked again on a new line, or once it is
+off and on again; until it says otherwise the row stays where it is. A line
+lost, the app put away or the computer off before the answer is no word: the row
+waits on the left, and is asked of once more when the computer is in reach.
+
+**Phone chat's code** (`mobile/lib/chat/chat_code.dart`, #6163): a code block in
+an answer has one ground, `AppSurface.wellFill`, at radius 8. Its head says the
+language the agent named, else `Code`, in the meta size and the secondary color,
+and has two icon buttons of 44 points: Wrap and Copy. A long line scrolls
+sideways; Wrap breaks the lines of that block alone, and its icon is in the text
+color while it is on. Copy gives the code alone and is a check mark for 2
+seconds; a screen reader hears `Copied`.
+
+**Phone chat's work** (`mobile/lib/chat/chat_view.dart`, #6134): `Working…`, the
+typing dots and Stop show from the start of a turn the phone heard to its end,
+through a long quiet tool or a question. The computer's word that the agent is
+idle ends it too, as after a cancel from another app. Of any other, as in a chat
+opened in the middle of a turn or once the computer was out of reach, they show
+while the lists say the agent works. `Working… 12s` counts, and `Worked for 12s`
+follows, only for a turn the phone heard begin, with the computer in reach
+since. The line is in the secondary color, as `Waiting` is. Stop, or Interrupt
+in the agent's menu, pressed again within a second does nothing: two Escs that
+close open Claude Code's Rewind. While the chat isn't up to date, `Working…`, the
+dots and `Worked for 12s` stay as they stood and count no further; once it is,
+they say what is true. Stop doesn't wait for that. With the line to the computer
+lost, and on a new one, it stands until the computer has said who works, and for
+12 seconds without a word at most.
+
+**Phone chat's way back** (`mobile/lib/chat/chat_view.dart`, #6179): back in the
+app, or on a new line to the computer, the chat reads by itself what it missed.
+Once it fell behind and hasn't been up to date for a second, with the app in
+sight, under a system sheet too, `Reconnecting…` stands over its lower edge,
+right over the message box, and goes the moment it is. In the meta size and the
+secondary color, as `Waiting` is, at the chat's own margin and on its own
+ground. At the end it takes the room under the last row, so no row moves as it
+comes or goes, and the work line and the dots give way to it but keep their
+room. A tool that ran has the dot of one that wasn't told how it went, and turns
+no more; the spinner in the message box stays with Stop, which doesn't wait. The
+line is no button, and ↓ stays on top. A screen reader hears it once each time.
+It stays while the reads fail, until a later one lands. The first read has its
+spinner instead, a computer that is locked, or that the account says is off too,
+its own words, and another account's agent no such line. The
+terminal's blur and spinner are not there under the chat.
 
 **Phone chat's question** (`mobile/lib/chat/chat_view.dart`, #6101): the
 agent's question is no row of the conversation. Its card stands under it, right
@@ -749,6 +873,16 @@ the phone can't read what, the card says `Needs you`, with the same button: a
 second after the computer says so, or 10 while the terminal has no screen yet or
 after a card of the same question went. A screen reader hears each of these as
 it comes, `Not the whole command` first.
+Where the computer sends its own card of a command it waits on (#6150), that
+card stands in this one's place: the words and rows the computer sent,
+`Not the whole command` first when it doesn't hold all of it, and then only the
+rows it leaves to the phone (`No`). An answer goes through the computer, which
+types it only into the dialog the card was drawn for; what it says of one it
+didn't type stays on the card, and one that went in takes no other. `Answer in
+terminal` stands under the card's scroll, in sight however long the command.
+A card stands over a lost line until the next one says which questions are open
+(#6179); an answer pressed meanwhile isn't kept, and the card says
+`Not sent. Try again.`
 
 **Phone chat's keyboard** (`mobile/lib/phone/terminal_page.dart`, #6101): opens
 only at a tap on the message box, never for a question, a first task, words that
@@ -878,6 +1012,19 @@ computer's name in error ink: `Update Harness on <computer>.` where that compute
 no `Pause`. An agent's line says `<from> hit its limit (resets T) · Others are paused`
 where only paused accounts are left, with the Desktop's buttons, and `<to> is paused`
 for a switch refused so, with `Not now` alone.
+
+**Phone lists' marks** (`mobile/lib/phone/find_row.dart`,
+`mobile/lib/phone/phone_search_row.dart`, #6164): each agent's row in Find and
+on the Harnesses page starts with its engine's mark (`EngineMark`), 18 points,
+centred on its two lines, both lines 8 points to its right, as on the Desktop's
+History and Cmd-P. On the Harnesses page it stands in place of `>_ Claude`; a
+conversation Harness didn't start has it in place of the engine's name at the
+end of its line. Commands, computers and `Show all tabs` have none. An agent
+made from a Store harness shows that harness's initial, as an engine with no
+picture of its own does. A stopped row's mark is dimmed with it. The mark keeps
+its size at any text size: the name is cut, never the mark. A screen reader
+hears the engine's name once, from the mark (the Store harness's for one made
+from it). The row's state word stays at its right edge.
 
 **Another account's harness** (`mobile/lib/phone/terminal_page.dart`, #5592)
 offers what the Desktop's shared pane offers its grant, with its words, and

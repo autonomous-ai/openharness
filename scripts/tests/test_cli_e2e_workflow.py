@@ -113,13 +113,13 @@ class CliE2eWorkflowTests(unittest.TestCase):
         self.assertIn('--hints "$GITHUB_WORKSPACE/cli/ci-e2e-durations.json"', summary)
 
     def test_the_nightly_runs_as_many_shards_as_a_full_pull_request_run(self):
-        # 218 files, about 229 minutes measured (runs 46958371109, 47017827062): ten shards keep the slowest near
-        # 24 minutes of tests. A pull request's full run (ci-plan.py) runs the nightly's shards.
+        # 261 files, about 300 minutes measured (runs 51488366265, 51482700388, 51505801001): sixteen shards keep the
+        # slowest near 22 minutes of tests (#6106). A pull request's full run (ci-plan.py) runs the nightly's shards.
         spec = importlib.util.spec_from_file_location("ci_plan", ROOT / "scripts/ci-plan.py")
         planner = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(planner)
         shards = planner.LINUX_E2E_FULL_SHARDS
-        self.assertEqual(shards, 10)
+        self.assertEqual(shards, 16)
         nightly = jobs(read(CLI_E2E))
         self.assertIn(f"        shard: {list(range(1, shards + 1))}\n", nightly.get("e2e", ""))
         self.assertIn(f"--shard=${{{{ matrix.shard }}}}/{shards}\n", nightly.get("e2e", ""))

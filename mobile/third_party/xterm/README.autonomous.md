@@ -303,9 +303,16 @@ it if one is dropped.
     pages together where they land among rows already known — and each frame
     it draws is placed in the document. With page keys on (Claude Code), which
     rows scroll is read off its prompt box while it is quiet, so the first
-    scroll of an agent is drawn from the document and the 400 rows above are
-    fetched ahead before anyone scrolls; the blank row over the box never
-    joins the rows that scroll. "Quiet" waits a little over how long the
+    scroll of an agent is drawn from the document at once; the blank row over
+    the box never joins the rows that scroll. No key goes to the program unless
+    a person scrolls: a scroll cut short — a keyframe, the app in the
+    background — with the screen on the program's own newest row (a frame
+    this scroll showed it there, no "Jump to bottom" over it) owes it the rows
+    back to it, sent as Page Downs of the grid its next frame in front draws
+    (the keyboard's is shorter), with the rows that grid lost and a page over.
+    They are dropped once another app may have had the terminal (taken, let
+    go, the line lost), a question stands in place of the prompt, or 3 s have
+    passed. "Quiet" waits a little over how long the
     program has lately taken to answer, so a slow link does not have it asked
     twice. Catching up — still gliding, or let go of the edge of what is
     known — the screen still moves with the finger, the spring taking in only

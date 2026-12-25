@@ -75,7 +75,7 @@ const wss = createWss(WS_LIMITS.web, { echoFirstProtocol: true })
 
 /** Frame types the CPU self-profile may log by name; any other type a client sends is logged as `other`. */
 const WEB_FRAME_TYPES: ReadonlySet<string> = new Set([...TERMINAL_DOWN_TYPES, ...AGENT_BROWSER_DOWN_TYPES, ...P2P_DOWN_TYPES,
-  'p2p_result', 'e2e_hello', 'machine_select', 'machine_deselect', 'machines_watch', 'devices_watch', 'message'])
+  'p2p_result', 'p2p_policy', 'e2e_hello', 'machine_select', 'machine_deselect', 'machines_watch', 'devices_watch', 'message'])
 
 // Device-status re-seed: covers the silent-offline case (worker crash → presence TTL 45s ages out
 // with no transition published) — the watcher re-reads presence keys on this cadence.
@@ -573,6 +573,18 @@ function attachUserClient(ws: WebSocket, user: AuthUser, surface: 'mobile' | 'we
           ...(typeof payload.reason === 'string' ? { reason: payload.reason.slice(0, 64) } : {}),
         })
       }
+      return
+    }
+    if (type === 'p2p_policy') {
+      // The policy again, on the socket the client has: the TURN credential in `connected` ends, and a retry or a
+      // renewal needs the one of this moment. The warm copy `connected` reads, so no database read and no wait; a
+      // second machine_select would check the machine again and could wake it. Counted as signaling.
+      if (!client || !currentBinding || !p2pSignalRate.allow(p2pFrameBytes(frame))) {
+        send({ type: 'p2p_transport_error', payload: { code: 'P2P_SIGNAL_REJECTED' } })
+        return
+      }
+      const machineId = currentBinding.machineId
+      send({ type: 'p2p_policy', payload: { machineId, p2p: terminalP2pPolicy(user.sub, machineId) } })
       return
     }
     if (p2pNamespace && !isP2pSignal) {
