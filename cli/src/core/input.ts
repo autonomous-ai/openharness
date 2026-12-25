@@ -265,8 +265,15 @@ export function messageWriter(deps: PictureDeps & Pick<InputDeps, 'promptTyped'>
         console.warn(`[inject] ${sid(id)} next key failed · ${errorKind(error)}`)
       }
     }
-    // A Stop is asked about last before the paste, and before the Enter: either would begin a turn behind it.
-    const beforeEnter = async (): Promise<string | null> => await settled() ?? (stopped() ? 'stopped' : null)
+    // A Stop is asked about last before the paste, and before the Enter: either would begin a turn behind it. With pictures a look
+    // is read twice, by two workers, up to a second each: one that got old meanwhile is taken again, as a question may be open.
+    const beforeEnter = async (): Promise<string | null> => {
+      for (const until = performance.now() + ENTER_CHECK_TRIES * ENTER_CHECK_RETRY_MS; ;) {
+        const why = await settled() ?? (stopped() ? 'stopped' : null)
+        if (why || !pictures || performance.now() - seenAt < KEY_FRESH_MS) return why
+        if (performance.now() >= until) return 'screen_unreadable'
+      }
+    }
     /**
      * Pictures with no words have nothing to paste: their Enter, held back as after a paste. It waits for a lease of its own,
      * seconds at times, in which a question may open that would take it: held up or refused, the pane is looked at again.
