@@ -15,6 +15,7 @@ import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/chat/command_list.dart';
 import 'package:harness_mobile/phone/media_preview_page.dart';
 import 'package:harness_mobile/phone/terminal_file_send.dart';
+import 'package:harness_mobile/phone/welcome/onboarding_copy.dart';
 import 'package:harness_mobile/shared/theme/app_space.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/app_type.dart';
@@ -1106,6 +1107,65 @@ void main() {
         'message': _refused,
       });
       expect(find.text('$_refused $pictureLeft'), findsOneWidget);
+      await phone.close();
+    });
+  });
+
+  group('in the first session the first one picked takes the place of the task '
+      'ready in the prompt, and stands there for', () {
+    for (final (what, say) in <(String, _Step)>[
+      (
+        'what is typed',
+        (phone) async {
+          await phone.type(_words);
+          await phone.tapSend();
+        },
+      ),
+      ('what is said', (phone) => phone.speak(_words)),
+    ]) {
+      testWidgets(what, (tester) async {
+        final phone = await open(tester);
+        phone.app.firstSessionLine = (
+          machineId: 'm',
+          agentId: 'a',
+          text: OnboardingCopy.micSayWhat,
+        );
+        await phone.pickPicture('one.png');
+        await phone.begins(1);
+        expect(phone.keys.join(), matches(RegExp('^\x0b+\x15+\$')));
+        phone.keys.clear();
+        await phone.accepts();
+        await phone.pastes();
+        await tester.pump(const Duration(seconds: 1));
+        await phone.putThere('two.png');
+        await tester.pump(const Duration(seconds: 1));
+        expect(phone.shown, [there, there]);
+
+        await say(phone);
+        await frames(tester);
+        expect(phone.sentTexts, [_words]);
+        expect(phone.keys, isEmpty, reason: 'the pictures were not cleared');
+        expect(phone.shown, isEmpty);
+        await phone.close();
+      });
+    }
+
+    testWidgets('one not sent: there is nothing to keep, and the words take '
+        'the place', (tester) async {
+      final phone = await open(tester);
+      phone.app.firstSessionLine = (
+        machineId: 'm',
+        agentId: 'a',
+        text: OnboardingCopy.micSayWhat,
+      );
+      await phone.putNotSent();
+      phone.keys.clear();
+      await phone.type(_words);
+      await phone.tapSend();
+      await frames(tester);
+      expect(phone.sentTexts, [_words]);
+      expect(phone.keys, isNotEmpty);
+      expect(phone.shown, [notSent]);
       await phone.close();
     });
   });

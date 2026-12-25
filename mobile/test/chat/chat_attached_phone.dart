@@ -14,6 +14,7 @@ import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/terminal_file_send.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 
 import '../agent_pager_fixture.dart' show goLive;
@@ -108,6 +109,9 @@ class AttachPhone {
     answer('Fixed.'),
   ];
 
+  /// What was typed in the terminals.
+  final keys = <String>[];
+
   /// How many `/` commands the agent has.
   int commands = 0;
 
@@ -148,7 +152,12 @@ class AttachPhone {
       agentName: id,
       engineId: 'claude',
       send: conn.sendTerminalFrame,
-      sendBinary: (_) async => true,
+      sendBinary: (frame) async {
+        if (frame.kind == TerminalBinaryKind.input) {
+          keys.add(utf8.decode(frame.bytes));
+        }
+        return true;
+      },
     );
     app.adoptSessionForTest(session);
     await goLive(session);
