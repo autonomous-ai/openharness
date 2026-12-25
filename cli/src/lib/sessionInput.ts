@@ -417,7 +417,7 @@ interface InputState {
   /** The pane as read right before that message's paste, when its box held a draft ([sentOver]). Let go with the receipt. */
   awaitingOver?: string
   controlLocked: boolean
-  /** Cancels still pressing their Ctrl-C: a message sent meanwhile waits for it, in `held` (`interrupting`). */
+  /** Cancels still pressing their key: a message sent meanwhile waits for it, in `held` (`interrupting`). */
   cancelling: number
   /** What those cancels hold, to go on once they are done: writes that were already on their way first, then
    *  messages sent since, each in the order it came. Of a forgotten agent too, where each does nothing, but that a write
@@ -903,7 +903,7 @@ export class SessionInputController {
    * PANE_WAIT_MAX_MS, then only when something happens to the agent ([wake]), so nothing is read for good; a box that cannot be
    * read, each second until [look] says it is waited for no more ([LEFT_UNREADABLE]). Otherwise it never gives up:
    * the message is the person's, who is told ([tell]) when it has waited that long behind something [open] over the box, or
-   * only they can end it. A caller holding the pane, or a cancel's Ctrl-C on its way, is not run into. Answers as soon as
+   * only they can end it. A caller holding the pane, or a cancel's key on its way, is not run into. Answers as soon as
    * [goOn] says it waits no more.
    */
   private async whileLeft<T>(state: InputState, first: T, waits: (answer: T) => string | null, look: () => Promise<T>,
@@ -1372,7 +1372,7 @@ export class SessionInputController {
       }
       if (this.states.get(sessionId) !== state) return Promise.resolve()
       if (this.refuseHeldMessage(sessionId, deliveryId, receipt)) return Promise.resolve()
-      // On its way before a cancel began, its turn to be typed came while the Ctrl-C is: it goes on after it, on an engine
+      // On its way before a cancel began, its turn to be typed came while its key is: it goes on after it, on an engine
       // whose box is not read. On any other it was dropped as the cancel began ([dropWaiting]).
       if (state.cancelling) {
         this.holdForCancel(sessionId, state, pending?.bytes ?? Buffer.byteLength(content, 'utf8'), deliveryId, receipt, 'writes',
@@ -1804,7 +1804,7 @@ export class SessionInputController {
    * A cancel's key and what it settles. A message sent while the key is on its way (or a write whose turn
    * to be typed comes then, or a device's control) waits, and goes on after it, once the cancel has settled
    * what it interrupted: typed before, the cancel took it for its own and settled it as cancelled, with its
-   * submit check dropped, and the Ctrl-C could clear it from the composer (seen once in seven Codex Stop runs,
+   * submit check dropped, and the key could take it out of the composer (seen once in seven Codex Stop runs by Ctrl-C,
    * 2026-11-10: received, never typed). It waits for the turn's end to be told too ([over]), or that end would settle it.
    * Held at most CANCEL_HOLD_MS: a key stuck behind another writer does not hold them for good.
    */
@@ -1890,8 +1890,8 @@ export class SessionInputController {
    * where nothing goes on, as the turn ended meanwhile and a key would reach the engine's box: that reads as not
    * pressed. Where no key is known to be right (the screen unreadable, or read too late, or one no key stops) it throws, and
    * nothing is settled, as nothing was stopped. One Stop at a time: a second, pressed meanwhile, presses nothing,
-   * as two Ctrl-C would clear the message the first put back in the box, or quit the engine: not stopped by the first, it ends in
-   * the first's words, said once; else null, as what the first did is the first's to settle. After the key the screen is
+   * as a second key could clear the message the first put back in the box, or quit the engine: not stopped by the first, it
+   * ends in the first's words, said once; else null, as what the first did is the first's to settle. After the key the screen is
    * read until it shows the turn ended, and what the key left running is ended or said ([leftRunning]). Every read and
    * what it types end before the messages held behind the key go on ([CANCEL_HOLD_MS]). Nor is a key pressed or a command
    * typed once the daemon stops: the messages it would move have had their answer.
@@ -2005,7 +2005,7 @@ export class SessionInputController {
     // that nothing was sent there is none to wait for, and such a write may itself wait for this Stop's key ([letGoAtStop]).
     // One that only its sub-agents hold open is over, and waited for no more.
     const until = this.now() + STOP_START_MS
-    // Where the screen can't tell the turn, the record alone does: open there, one key goes in, which an idle engine takes for nothing.
+    // Where the screen can't tell the turn, the record alone does: open there, one key goes in, which does nothing at idle.
     const untold = () => state.turnOpen && screen.turn?.drawn === null
     while (!goesOn(screen) && !untold() && (sending || state.awaitingFingerprint !== null || (state.turnOpen && !screen.turn?.agents)) && this.now() < until) {
       // Answered while the screen was read, it is read once more.

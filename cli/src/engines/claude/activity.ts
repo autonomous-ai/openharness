@@ -38,8 +38,8 @@ export function backgroundCommands(capture: string): number {
 /** A row Claude Code itself or the person's message starts at the screen's edge, what a Stop ended among them (`∷ Background
  *  agents stopped`). */
 const AT_EDGE = /^[⏺●•❯✢✳✶✻✽·*∷]/u
-/** Its spinner in reduced motion: `●` in the glyph's place, as an answer's bullet is, but glyph and words both in one colour. An
- *  answer's words are drawn in none after its bullet's, or a code span's in another: Claude Code drops the escapes of the model. */
+/** Its spinner in reduced motion: `●` in the glyph's place, as an answer's bullet is, but glyph and words in one colour. An
+ *  answer's words come after its bullet in the text's own colour, or a code span's. */
 const STILL_SPINNER = /^(?:\u001b\[[\d;]*m)*?(\u001b\[(?:38;[\d;]+|3[0-7]|9[0-7])m)(?:\u001b\[[\d;]*m)*●(?:\u001b\[[\d;]*m)* \1/u
 /** What else a spinner's row says at work, on older versions: `...` for `…`, or the key that ends the turn. */
 const WORKING = /\.{3}|\besc to interrupt\b/

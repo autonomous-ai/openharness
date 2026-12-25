@@ -201,9 +201,9 @@ export interface ScreenReading {
    *  [background] 1, the one a Stop leaves running is this turn's (#6069). Absent otherwise. */
   commandRunning?: true
   /** What a Stop reads of the agent's own turn, and nothing else reads (#6216); absent, the reader doesn't tell, never that no
-   *  turn runs, and the Stop goes by [busy]. `drawn`: its own turn is drawn at work, with words in the box too, null where the screen as it
-   *  stands shows neither that nor its end (Claude Code's view scrolled up over words in the box): not its
-   *  sub-agents nor commands left running, which are [busy] as well. `list`: a list over the box that [messageHold] does not
+   *  turn runs, and the Stop goes by [busy]. `drawn`: its own turn is drawn at work, with words in the box too, null
+   *  where the screen as it stands shows neither that nor its end (Claude Code's view scrolled up over words in the box): not
+   *  its sub-agents nor commands left running, which are [busy] as well. `list`: a list over the box that [messageHold] does not
    *  name takes the next key, and may hide the turn. `agents`: its turn is over, and sub-agents of it are drawn at work;
    *  `empty`, beside it, that the box surely holds no words. `again`: drawn, and it says the key just pressed ends it only
    *  once pressed again at once (OpenCode, Kilo). */

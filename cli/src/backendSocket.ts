@@ -160,7 +160,7 @@ export class BackendSocket {
   onRemoteAppJoined: ((connId: string) => void) | null = null
   /** Cancels an agent's turn, for `turns.stop` (core/main.ts binds core/turns/cancel.ts); false when it failed. */
   onCancel: ((sessionId: string) => Promise<boolean>) | null = null
-  /** Takes a `cancel` frame, a turn interrupted with C-c (cli.ts binds core/turns/cancel.ts). */
+  /** Takes a `cancel` frame, the person's Stop (core/main.ts binds core/turns/cancel.ts). */
   cancelProvider: ((payload: Record<string, unknown>) => void) | null = null
   /** Answers `agent_delete`, Stop Harness: the validated engine process signalled and the session
    *  forgotten, its recap and name kept (cli.ts binds core/agents/lifecycle.ts). Null answers UNSUPPORTED. */

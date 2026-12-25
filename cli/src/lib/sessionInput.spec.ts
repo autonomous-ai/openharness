@@ -3717,7 +3717,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
   })
 
   // Claude Code 2.1.358 keeps asking at Ctrl-C, and closes its permission or question at Esc, which ends the turn (#6141).
-  // Only the engines measured so take Esc there: agy, not yet measured, keeps Ctrl-C.
+  // agy does the same.
   // One way for every engine that declares its Stop (#6216), on real screens of Claude Code 2.1.358 and Antigravity 1.6.3 as a
   // Stop came and a second after its key. Codex's own cases follow.
   describe('a Stop on Claude Code and Antigravity', () => {
