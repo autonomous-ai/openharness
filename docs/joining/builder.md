@@ -67,15 +67,21 @@
 | Every subagent: plan, code, review, tester | Opus (`model: "opus"`) | the session's model (none set) |
 | Any other model (Sonnet, Haiku, Astra, Terra, Luna, mini models) | Never | Never |
 
-The PM and the leader run on the model the user opened them with. The main session writes no code, so its context
-stays small: every code change, a CI fix or a rebase too, goes to an implementer.
+The PM and the leader run on the model the user opened them with. The main session's context stays small, so an
+implementer writes the code, a CI fix or a rebase too. **A small change the builder writes itself**, when all hold:
+- under about 100 changed lines of code, tests not counted;
+- its cause is known;
+- it touches neither the daemon core, nor security, nor stored data.
+
+Its red test still comes first, and one reviewer who wrote none of it reviews it and fixes what it finds; a second round
+goes to that same reviewer.
 
 Every dispatch passes an effort matched to its work, never below `medium`:
 
 | Work | Effort |
 |---|---|
 | An implementer's task or fix | `medium` |
-| A task or fix that touches concurrency, security, data or migration; a task sent back; every plan and plan update; every review; a tester; the builder check | `high` |
+| A task or fix that touches the daemon core, concurrency, security, data or migration; a task sent back; every plan and plan update; every review; a tester; the builder check | `high` |
 
 No `xhigh`. An implementer works from a plan that already holds the decisions, so `medium` is enough; the review
 catches what a task gets wrong.
