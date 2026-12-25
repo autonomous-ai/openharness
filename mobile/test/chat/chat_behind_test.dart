@@ -1077,4 +1077,257 @@ void main() {
       },
     );
   });
+
+  group('a chat says that it starts anew', () {
+    test(
+      'where nothing of what it showed is there any more, and only there',
+      () async {
+        final talk = _Talk(_many(20, 'a'), size: 5);
+        await talk.chat.open();
+        await talk.chat.loadOlder();
+        talk.chat.outOfHearing();
+        talk.misses(_many(7, 'b'));
+        await talk.readsOwed();
+        expect(talk.chat.startsAnew, 0, reason: 'it met the rows it had');
+        talk.chat.fallBehind();
+        await talk.readsOwed();
+        expect(talk.chat.startsAnew, 0, reason: 'nothing is new');
+
+        talk.chat.outOfHearing();
+        talk.misses(_many(40, 'c'));
+        await talk.readsOwed();
+        expect(talk.chat.startsAnew, 1);
+        talk.chat.outOfHearing();
+        talk.misses(_many(40, 'd'));
+        await talk.readsOwed();
+        expect(talk.chat.startsAnew, 2);
+      },
+    );
+
+    test('not where it showed nothing', () async {
+      final talk = _Talk([], size: 5);
+      await talk.chat.open();
+      talk.chat.outOfHearing();
+      talk.misses(_many(40, 'a'));
+      talk.hears(_many(6, 'b'));
+      await talk.readsOwed();
+      expect(talk.chat.startsAnew, 0);
+    });
+  });
+
+  group('how long the last turn took', () {
+    /// A chat whose turn was heard whole, and stopped.
+    Future<_Talk> worked() async {
+      final talk = _Talk([_asks('build')]);
+      await talk.chat.open();
+      talk.hears([_starts('push'), _says('Pushed.')]);
+      talk.told([
+        {
+          'type': 'turn_ended',
+          'payload': {'aborted': true},
+        },
+      ]);
+      expect(talk.chat.lastTurn, isNotNull);
+      return talk;
+    }
+
+    test('stays where nothing was missed', () async {
+      final talk = await worked();
+      talk.chat.outOfHearing();
+      await talk.readsOwed();
+      expect(talk.chat.lastTurn, isNotNull);
+      expect(talk.chat.lastTurnStopped, isTrue);
+    });
+
+    test('goes where the newest row is another', () async {
+      final talk = await worked();
+      talk.chat.outOfHearing();
+      talk.misses([_asks('and tag it'), _says('Tagged.')]);
+      expect(talk.chat.lastTurn, isNotNull, reason: 'not known yet');
+      await talk.readsOwed();
+      expect(talk.chat.lastTurn, isNull);
+      expect(talk.chat.lastTurnStopped, isFalse);
+    });
+
+    test('is of the turn whose end is heard while the page is read', () async {
+      final talk = await worked();
+      talk.chat.outOfHearing();
+      talk.told([_starts('and tag it')]);
+      final page = Completer<void>();
+      talk.comes = page.future;
+      final read = talk.chat.catchUp();
+      await _settle();
+      talk.misses([_asks('and tag it'), _says('Tagged.')]);
+      talk.told([_says('Tagged.'), ..._turnEnded]);
+      page.complete();
+      await read;
+      expect(talk.chat.lastTurn, isNotNull);
+      expect(talk.chat.lastTurnStopped, isFalse);
+    });
+
+    test('stays through a read of a chat that was not behind', () async {
+      final talk = await worked();
+      talk.misses([_says('And tagged.')]);
+      await talk.chat.readAgain();
+      expect(talk.held.last, 'And tagged.');
+      expect(talk.chat.lastTurn, isNotNull);
+    });
+  });
+
+  group("one's own chats", () {
+    late Map<String, _Talk> talks;
+    late Set<String> known;
+    late bool works;
+    late ChatConversations chats;
+
+    setUp(() {
+      talks = {};
+      known = {'m1', 'm2'};
+      works = false;
+      chats = ChatConversations(
+        reader: (machineId, sessionId) => talks['$machineId $sessionId']!._read,
+        isWorking: (_, _, heard) => heard || works,
+        isKnown: (machineId) => known.contains(machineId),
+      );
+    });
+
+    /// The chat of the session [id] on [machineId], opened, with 'build' in it.
+    Future<(_Talk, ChatConversation)> opened(
+      String machineId,
+      String agentId,
+      String id,
+    ) async {
+      final talk = talks['$machineId $id'] = _Talk([_asks('build')]);
+      final chat = chats.open(machineId, agentId, id);
+      await _settle();
+      return (talk, chat);
+    }
+
+    test('all fall behind at once, those of a computer lose its line together, '
+        'and each is read by what it owes', () async {
+      final (_, one) = await opened('m1', 'a1', 's1');
+      final (_, other) = await opened('m2', 'a2', 's2');
+      chats.fallBehind();
+      expect([one.behind, other.behind], [true, true]);
+      expect(await chats.readAgain('m1', 'a1', 's1'), isTrue);
+      expect([one.behind, other.behind], [false, true]);
+      expect(await chats.readAgain('m2', 'a2', 's2'), isTrue);
+      chats.outOfHearing('m1');
+      expect([one.behind, other.behind], [true, false]);
+    });
+
+    test(
+      'one whose first read lost its line is read by what it owes',
+      () async {
+        final talk = talks['m1 s1'] = _Talk([_asks('build')])..fails = {1, 2};
+        final chat = chats.open('m1', 'a1', 's1');
+        chats.outOfHearing('m1');
+        await _settle();
+        expect(chat.load, ChatLoad.loading);
+        expect(await chats.readAgain('m1', 'a1', 's1'), isFalse);
+        expect(chat.load, ChatLoad.loading);
+        expect(await chats.readAgain('m1', 'a1', 's1'), isTrue);
+        expect(chat.load, ChatLoad.loaded);
+        expect(talk.reads, [null, null, null]);
+      },
+    );
+
+    test('one whose agent went on to another conversation is not behind for '
+        'it', () async {
+      final (_, left) = await opened('m1', 'a1', 's1');
+      chats.ingest('m1', 'a1', 's1', 'turn_started', {'userMessage': 'push'});
+      expect(left.inTurn, isTrue);
+      chats.ingest('m1', 'a1', 's2', 'text_delta', {'content': 'Hello.'});
+      expect(left.inTurn, isFalse);
+      expect(left.workingSince, isNull);
+      expect(left.behind, isFalse);
+      expect(left.owesRead, isFalse);
+      expect([for (final row in left.items) row.text], ['build', 'push']);
+    });
+
+    test('one of an agent with no session shows what comes, and is behind once '
+        'it has one', () async {
+      final talk = talks['m1 s1'] = _Talk([]);
+      final chat = chats.open('m1', 'a1', null);
+      await _settle();
+      chats.outOfHearing('m1');
+      expect(chat.behind, isFalse);
+      expect(chat.owesRead, isFalse);
+      List<String> shown() => [
+        for (final row in chat.rows)
+          if (row is ChatItem) row.text,
+      ];
+      chats
+        ..ingest('m1', 'a1', 's1', 'turn_started', {'userMessage': 'push'})
+        ..ingest('m1', 'a1', 's1', 'text_delta', {'content': 'Pushed.'});
+      expect(shown(), ['push', 'Pushed.']);
+
+      expect(chats.open('m1', 'a1', 's1'), same(chat));
+      expect(chat.behind, isTrue);
+      expect(shown(), ['push']);
+      talk.misses([_asks('build'), _asks('push'), _says('Pushed.')]);
+      expect(await chats.readAgain('m1', 'a1', 's1'), isTrue);
+      expect(shown(), ['build', 'push', 'Pushed.']);
+    });
+
+    test('the first message of a chat with no session stays though its page '
+        'does not have it yet', () async {
+      talks['m1 s1'] = _Talk([]);
+      final chat = chats.open('m1', 'a1', null);
+      await _settle();
+      chats
+        ..outOfHearing('m1')
+        ..ingest('m1', 'a1', 's1', 'turn_started', {'userMessage': 'push'})
+        ..open('m1', 'a1', 's1');
+      await chats.readAgain('m1', 'a1', 's1');
+      expect([for (final row in chat.items) row.text], ['push']);
+    });
+
+    test('are up to date when they are not behind and their work is known, and '
+        'say when that changes', () async {
+      final (_, chat) = await opened('m1', 'a1', 's1');
+      expect((chat.workKnown, chat.upToDate), (true, true));
+      var told = 0;
+      chat.addListener(() => told++);
+      chats.workingChanged();
+      expect(told, 0);
+      known.remove('m2');
+      chats.workingChanged();
+      expect(told, 0, reason: 'another computer');
+      known.remove('m1');
+      chats.workingChanged();
+      expect(told, 1);
+      expect((chat.workKnown, chat.upToDate), (false, false));
+      known.add('m1');
+      chats.workingChanged();
+      expect(told, 2);
+      expect(chat.upToDate, isTrue);
+
+      chat.fallBehind();
+      expect((chat.workKnown, chat.upToDate), (true, false));
+      await chats.readAgain('m1', 'a1', 's1');
+      expect(chat.upToDate, isTrue);
+    });
+
+    test('are not those of shared agents, which are never behind', () async {
+      final talk = _Talk([_asks('build')]);
+      final shared = chats.openShared('m1', 'a1', talk._read);
+      await _settle();
+      known.clear();
+      chats
+        ..fallBehind()
+        ..outOfHearing('m1')
+        ..workingChanged()
+        ..ingestShared('m1', 'a1', [_starts('push'), _says('Pushed.')]);
+      expect(shared.behind, isFalse);
+      expect(shared.owesRead, isFalse);
+      expect(shared.upToDate, isTrue);
+      expect(shared.inTurn, isTrue);
+      expect(
+        [for (final row in shared.rows) (row as ChatItem).text],
+        ['build', 'push', 'Pushed.'],
+      );
+      expect(talk.reads, [null]);
+    });
+  });
 }
