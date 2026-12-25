@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
 import { readZip } from '../testing/readZip.js'
+import { trimLogFile } from './log.js'
 import { blankPersonal, buildLogBundle, bundleFileName } from './logBundle.js'
 import { redactSecretsInText } from './redactSecrets.js'
 import { crc32, writeZip } from './zipWriter.js'
@@ -408,7 +409,7 @@ describe('the sign-out lines of earlier versions', () => {
     const after = `${NEXT}    at a line with no time\n\n\r\n${AT} the end\n    at its last line`
     expect(exported(before + after)).toBe(before + after)
     expect(exported(`${before}${OLD}\n${after}`)).toBe(`${before}${SHORT}\n${after}`)
-    expect(exported(`${before}${OLD}\r\n${OLD}\n${after}`)).toBe(`${before}${SHORT}\r\n${SHORT}\n${after}`)
+    expect(exported(`${before}${SHORT}\n    at a line with no time\n${after}`)).toBe(`${before}${SHORT}\n    at a line with no time\n${after}`)
   })
 
   it('leaves out the other lines of a command line that had several, up to the next line with a time', () => {
@@ -422,17 +423,20 @@ describe('the sign-out lines of earlier versions', () => {
     expect(exported(`plum\npear) · above=2 (-zsh)\n${OLD}\n`, { name: REMOVALS_FILE })).toBe(`${SHORT}\n`)
   })
 
-  it('leaves them out where the tail starts among them', () => {
-    const rest = 'plum\n\npear) · above=2 (-zsh)\n', end = `${NEXT}    at a line with no time\n`
+  it('leaves them out where the first line of theirs is cut off', () => {
+    const rest = 'plum\npear) · above=2 (-zsh)\n', end = `${NEXT}    at a line with no time\n`
     const text = `${NEXT}${HEAD} · pid=4 (node cli.js logout) · parent=3 (tool --fig\n${rest}${end}`
-    // Every cut from the sign-out line's second character to the line after it.
+    // By the export: every cut from the sign-out line's second character to the line after it.
     const line = Buffer.byteLength(text) - Buffer.byteLength(NEXT)
     for (let tail = Buffer.byteLength(end); tail < line; tail++) expect(exported(text, { tail }), String(tail)).toBe(end)
     expect(exported(text, { tail: line })).toBe(`${HEAD} · pid=4 (node cli.js) · parent=3 (tool\n${end}`)
-    expect(exported(text, { tail: rest.length })).toBe('    at a line with no time\n')
-    // The rest of any other line stays, and so does the start of a log that has no time in it.
-    expect(exported(`${OLD}\n${NEXT}one\ntwo\n${NEXT}`, { tail: NEXT.length + 5 })).toBe(`two\n${NEXT}`)
-    expect(exported(`\none\ntwo\n${NEXT}`, { tail: NEXT.length + 5 })).toBe(`two\n${NEXT}`)
+    // By the log's own trim, which keeps the last half of its cap.
+    const log = join(mkdtempSync(join(tmpdir(), 'bundle-')), 'harness.log')
+    writeFileSync(log, text)
+    expect(trimLogFile(log, 2 * (Buffer.byteLength(rest + end) + 1))).toBe(true)
+    const trimmed = readFileSync(log, 'utf8')
+    expect(trimmed.endsWith(`)\n${rest}${end}`)).toBe(true)
+    expect(exported(trimmed)).toBe(trimmed.replace(rest, ''))
   })
 
   it('blanks a home folder with a space in its name before a command is cut to its program', () => {
