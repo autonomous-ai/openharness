@@ -3,8 +3,9 @@ import { mkdir, mkdtemp, open, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { runInNewContext } from 'node:vm'
 import { agentTmpRoot } from './agentTmp.js'
-import { MEDIA_PREVIEW_CHUNK_BYTES, MEDIA_PREVIEW_MAX_BYTES, readMediaPreviewChunk, tempRoots } from './mediaPreview.js'
+import { MEDIA_PREVIEW_CHUNK_BYTES, MEDIA_PREVIEW_MAX_BYTES, hasMediaHeader, readMediaPreviewChunk, tempRoots } from './mediaPreview.js'
 
 it('names both temp directories, because macOS has a private one and agents still write /tmp', () => {
   expect(tempRoots()).toContain(tmpdir())
@@ -15,6 +16,60 @@ it('adds the folder Harness keeps for its agents\' files where there is one, as 
   vi.mocked(agentTmpRoot).mockReturnValueOnce('/data/agent-tmp')
   expect(tempRoots()).toEqual([tmpdir(), '/tmp', '/data/agent-tmp'])
   expect(tempRoots()).toEqual([tmpdir(), '/tmp'])
+})
+
+describe('the check of an .svg file', () => {
+  /** The check runs on the test's own thread, where only vm can hold it to a limit. The limit is generous: a case
+   *  asks for an answer, not how fast this computer is. */
+  const isSvg = (start: string): boolean => runInNewContext(
+    'check(bytes, ".svg")', { check: hasMediaHeader, bytes: Buffer.from(start) }, { timeout: 5_000 },
+  )
+
+  it.each([
+    ['the tag alone', '<svg>'],
+    ['a tag with attributes', '<svg xmlns="http://www.w3.org/2000/svg">'],
+    ['a tag that ends its line', '<svg\n>'],
+    ['a byte order mark', '\uFEFF<svg>'],
+    ['leading space', ' \r\n\t<svg>'],
+    ['a byte order mark, space, an XML line and a comment', '\uFEFF\n<?xml version="1.0"?>\n<!-- a -->\n<svg>'],
+    ['an XML line', '<?xml version="1.0"?><svg>'],
+    ['one comment', '<!-- a --><svg>'],
+    ['several comments', '<!-- a -->\n<!---->  <!-- b\nc -->\n<svg>'],
+    ['a comment with a tag in it', '<!-- <svg> --><svg>'],
+    ['a comment that ends in three dashes', '<!-- a ---><svg>'],
+    ['a comment that opens like an end', '<!--> a --><svg>'],
+    ['a DOCTYPE between two comments', '<!-- a --><!DOCTYPE svg><!-- b --><svg>'],
+  ])('accepts %s', (_name, start) => { expect(isSvg(start)).toBe(true) })
+
+  it.each([
+    ['nothing', ''],
+    ['text', 'a-private-credential'],
+    ['text before the tag', 'a<svg>'],
+    ['another tag', '<svgx>'],
+    ['another tag after a comment', '<!-- a --><svgx>'],
+    ['a file that ends in the tag\'s name', '<svg'],
+    ['a file that ends in the tag\'s name after a comment', '<!-- a --><svg'],
+    ['a capital tag', '<SVG>'],
+    ['an XML line that never ends', '<?xml version="1.0" <svg'],
+    ['two XML lines', '<?xml version="1.0"?><?xml version="1.0"?><svg>'],
+    ['an XML line after a comment', '<!-- a --><?xml version="1.0"?><svg>'],
+    ['a comment that never ends', '<!-- a <svg>'],
+    ['a second comment that never ends', '<!-- a --><!-- b <svg>'],
+    ['a comment whose opening is its only end', '<!--><svg>'],
+    ['the same with a third dash', '<!---><svg>'],
+    ['a tag only inside a comment', '<!-- <svg> -->'],
+    ['text between a comment and the tag', '<!-- a --> b <svg>'],
+    ['a DOCTYPE', '<!DOCTYPE svg><svg>'],
+    ['a DOCTYPE after an XML line', '<?xml version="1.0"?><!DOCTYPE svg><svg>'],
+    ['a DOCTYPE between a comment and the tag', '<!-- a --><!DOCTYPE svg><svg>'],
+  ])('refuses %s', (_name, start) => { expect(isSvg(start)).toBe(false) })
+
+  it('answers for a start of 200 comments', () => {
+    const comments = '<!-- a -->\n'.repeat(200)
+    expect(isSvg(`${comments}<svg>`)).toBe(true)
+    expect(isSvg(comments)).toBe(false)
+    expect(isSvg(`${comments}<svgx>`)).toBe(false)
+  }, 30_000)
 })
 
 describe('remote media preview reads', () => {
@@ -96,6 +151,13 @@ describe('remote media preview reads', () => {
     for (const target of ['renamed.png', 'linked.png']) {
       await expect(readMediaPreviewChunk(root, target, 0)).rejects.toThrow('MEDIA_UNSUPPORTED')
     }
+  })
+
+  it('refuses an .svg whose first comment is longer than the start that is read', async () => {
+    await writeFile(join(root, 'short.svg'), `<!--${'a'.repeat(4000)}--><svg></svg>`)
+    await writeFile(join(root, 'long.svg'), `<!--${'a'.repeat(4096)}--><svg></svg>`)
+    expect((await readMediaPreviewChunk(root, 'short.svg', 0)).offset).toBe(0)
+    await expect(readMediaPreviewChunk(root, 'long.svg', 0)).rejects.toThrow('MEDIA_UNSUPPORTED')
   })
 
   it('refuses to mix versions when a file changes or is replaced mid-download', async () => {
