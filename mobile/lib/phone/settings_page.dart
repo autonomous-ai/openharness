@@ -208,11 +208,8 @@ class _Body extends StatelessWidget {
         children: [_FontPreview(), _FontRow(), _SizeRow(), _TerminalThemeRow()],
       ),
       // How every agent opens: its terminal, or its conversation as chat — see `chat/chat_view.dart`.
-      // Not in the sample, which has no chat yet (#6230): the switch would do nothing there.
-      if (_sample(context) == null) ...[
-        const SettingsCaption('Chat UI'),
-        SettingsGroup(children: [_ChatUiRow()]),
-      ],
+      const SettingsCaption('Chat UI'),
+      SettingsGroup(children: [_ChatUiRow()]),
       // ⚠️ **Its own section, not a row under Terminal.** The rows above answer
       // what the pane LOOKS like — face, size, colours. This one answers what the mic HEARS, which is
       // the other half of the terminal and the one people go looking for when
