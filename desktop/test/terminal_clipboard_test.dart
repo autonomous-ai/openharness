@@ -987,7 +987,166 @@ void main() {
   );
   onPlatform(
     TargetPlatform.macOS,
-    'delayed image reads cannot upload into a replacement agent',
+    'each picture is captured at Cmd+V and keys wait only for conversion',
+    (tester) async {
+      final app = createApp();
+      app.stateOf('m')!.terminalImagePasteAvailable = true;
+      final frames = <TerminalBinaryFrame>[];
+      final controls = <String>[];
+      final session = liveSession(
+        'a0',
+        frames,
+        engine: 'claude',
+        controls: controls,
+      );
+      final conversions = <Completer<Uint8List>>[];
+      final snapshots = <int>[];
+      var picture = 1;
+      clipboard = null;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(imageChannel, (call) async {
+            snapshots.add(picture);
+            final conversion = Completer<Uint8List>();
+            conversions.add(conversion);
+            return conversion.future;
+          });
+      await mount(tester, app, session);
+      await key(tester, LogicalKeyboardKey.keyV, cmd: true);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA, character: 'a');
+      picture = 2;
+      await key(tester, LogicalKeyboardKey.keyV, cmd: true);
+      picture = 3;
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(snapshots, [1, 2]);
+      expect(input(frames), isEmpty);
+      conversions.last.complete(Uint8List.fromList([2]));
+      await tester.pump();
+      expect(controls, isNot(contains('terminal_chunked_upload_begin')));
+      conversions.first.complete(Uint8List.fromList([1]));
+      await tester.pump();
+      expect(
+        controls.where((c) => c == 'terminal_chunked_upload_begin'),
+        hasLength(1),
+      );
+      expect(input(frames), 'a');
+      for (final byte in [1, 2]) {
+        await session.handleFrame('terminal_chunked_upload_begin_result', {
+          'streamId': session.streamId,
+          'accepted': true,
+        });
+        await tester.pump();
+        expect(frames.last.bytes, [byte]);
+        await session.handleFrame('terminal_paste_image_result', {
+          'streamId': session.streamId,
+          'outcome': 'clipboard',
+        });
+        await tester.pump();
+      }
+      await tester.pumpWidget(const SizedBox());
+      session.dispose();
+      app.dispose();
+    },
+  );
+
+  onPlatform(
+    TargetPlatform.macOS,
+    'closing the view keeps a live picture target but closing the stream cancels it',
+    (tester) async {
+      final app = createApp();
+      app.stateOf('m')!.terminalImagePasteAvailable = true;
+      clipboard = null;
+      for (final closeStream in [false, true]) {
+        final controls = <String>[];
+        final session = liveSession(
+          'a0',
+          [],
+          engine: 'claude',
+          controls: controls,
+        );
+        final conversion = Completer<Uint8List>();
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(imageChannel, (_) => conversion.future);
+        await mount(tester, app, session);
+        await key(tester, LogicalKeyboardKey.keyV, cmd: true);
+        await tester.pumpWidget(const SizedBox());
+        if (closeStream) await session.close();
+        conversion.complete(Uint8List.fromList([1]));
+        await tester.pump();
+        expect(
+          controls.contains('terminal_chunked_upload_begin'),
+          !closeStream,
+        );
+        session.dispose();
+        await tester.pump();
+      }
+      app.dispose();
+    },
+  );
+
+  onPlatform(
+    TargetPlatform.macOS,
+    'a timed out picture releases typing and never uploads late',
+    (tester) async {
+      final app = createApp();
+      app.stateOf('m')!.terminalImagePasteAvailable = true;
+      final frames = <TerminalBinaryFrame>[];
+      final controls = <String>[];
+      final session = liveSession(
+        'a0',
+        frames,
+        engine: 'claude',
+        controls: controls,
+      );
+      final conversion = Completer<Uint8List>();
+      clipboard = null;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(imageChannel, (_) => conversion.future);
+      await mount(tester, app, session);
+      await key(tester, LogicalKeyboardKey.keyV, cmd: true);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA, character: 'a');
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      expect(input(frames), 'a');
+      expect(find.textContaining('Try Paste again'), findsOneWidget);
+      conversion.complete(Uint8List.fromList([1]));
+      await tester.pump();
+      expect(controls, isNot(contains('terminal_chunked_upload_begin')));
+      await tester.pumpWidget(const SizedBox());
+      session.dispose();
+      app.dispose();
+    },
+  );
+
+  onPlatform(
+    TargetPlatform.macOS,
+    'a remote text paste takes the immediate path without a conversion',
+    (tester) async {
+      final app = createApp();
+      app.stateOf('m')!
+        ..terminalImagePasteAvailable = true
+        ..terminalPasteRawAvailable = true;
+      final frames = <TerminalBinaryFrame>[];
+      final session = liveSession('a0', frames, engine: 'claude');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(imageChannel, (call) async {
+            expect(call.method, 'readImagePng');
+            expect(call.arguments, true);
+            return clipboard;
+          });
+      await mount(tester, app, session);
+      await key(tester, LogicalKeyboardKey.keyV, cmd: true);
+      expect(frames.single.kind, TerminalBinaryKind.paste);
+      expect(utf8.decode(frames.single.bytes), clipboard);
+      expect(reads, 0);
+      await tester.pumpWidget(const SizedBox());
+      session.dispose();
+      app.dispose();
+    },
+  );
+
+  onPlatform(
+    TargetPlatform.macOS,
+    'an image goes to its original live session after switching panes',
     (tester) async {
       final app = createApp();
       app.stateOf('m')!.terminalImagePasteAvailable = true;
@@ -1022,10 +1181,20 @@ void main() {
       await tester.pump(const Duration(milliseconds: 20));
       expect(
         controls.where((type) => type == 'terminal_chunked_upload_begin'),
-        isEmpty,
+        hasLength(1),
       );
-      expect(oldFrames, isEmpty);
+      await original.handleFrame('terminal_chunked_upload_begin_result', {
+        'streamId': original.streamId,
+        'accepted': true,
+      });
+      await tester.pump();
+      expect(oldFrames.single.kind, TerminalBinaryKind.imagePaste);
       expect(nextFrames, isEmpty);
+      await original.handleFrame('terminal_paste_image_result', {
+        'streamId': original.streamId,
+        'outcome': 'clipboard',
+      });
+      await tester.pump();
       await tester.pumpWidget(const SizedBox());
       original.dispose();
       next.dispose();

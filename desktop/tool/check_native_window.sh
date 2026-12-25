@@ -51,7 +51,7 @@ if [[ -z "$mode" ]]; then
   }
   start keymap bash "$desktop_dir/tool/check_keymap_native.sh" "$flutter_sdk"
   for check in --window-zoom --history --history-performance --tab-performance --menu-copy \
-    --move-to-applications --stall-log --clipboard-reader; do
+    --move-to-applications --stall-log --clipboard-reader --clipboard-picture; do
     start "${check#--}" bash "${BASH_SOURCE[0]}" "$flutter_sdk" "$check"
   done
   start status-preview env HARNESS_NATIVE_STATUS_CAPTURE_DIR="$run_dir/status" \
@@ -93,12 +93,16 @@ case "$mode" in
   --status-preview) check_source="$desktop_dir/tool/status_theme_preview.swift" ;;
   --agent-messages-preview) check_source="$desktop_dir/tool/agent_messages_preview.swift" ;;
   --menu-copy) check_source="$desktop_dir/tool/menu_copy_checks.swift" ;;
+  --clipboard-picture) check_source="$desktop_dir/tool/clipboard_picture_checks.swift"; optimization=(-O) ;;
   --move-to-applications) check_source="$desktop_dir/tool/move_to_applications_checks.swift" ;;
   --stall-log) check_source="$desktop_dir/tool/stall_log_checks.swift" ;;
   --clipboard-reader) check_source="$desktop_dir/tool/clipboard_reader_checks.swift" ;;
   *) echo "Unknown mode $mode" >&2; exit 2 ;;
 esac
-if [[ "$mode" == --move-to-applications ]]; then
+if [[ "$mode" == --clipboard-picture ]]; then
+  cat "$desktop_dir/macos/Runner/ClipboardReader.swift" > "$check_dir/main.swift"
+  sed -n '/^enum ClipboardPicture {/,/^}/p' "$desktop_dir/macos/Runner/MainFlutterWindow.swift" >> "$check_dir/main.swift"
+elif [[ "$mode" == --move-to-applications ]]; then
   # It stands alone: no window, title bar or keymap.
   cat "$desktop_dir/macos/Runner/MoveToApplications.swift" > "$check_dir/main.swift"
 elif [[ "$mode" == --stall-log ]]; then
