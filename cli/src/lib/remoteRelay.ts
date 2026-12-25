@@ -497,6 +497,14 @@ export class RemoteRelayPool {
     return at !== undefined && at <= now && now - at < RECENT_SESSION_MS
   }
 
+  /** Whether `machineId` is refused, for another reason than offline, for a while yet: a held select then waits it out as
+   *  `connect` does. Only the backend's offline word is asked past while the machine was seen a moment ago. */
+  private refusedOtherwise(machineId: string, selectFrame: Frame): boolean {
+    const refused = this.refusals.get(machineId)
+    if (!refused || (refused.error instanceof RelayConnectError && refused.error.message === 'MACHINE_OFFLINE')) return false
+    return this.now() < (isRedial(selectFrame) ? refused.askedUntil : refused.until)
+  }
+
   /** `machineId` is known back: every select held for it asks at once. */
   private wakeHolds(machineId: string): void {
     for (const wake of [...this.blinks.wakers.get(machineId) ?? []]) wake()
@@ -675,7 +683,7 @@ export class RemoteRelayPool {
     const client: AttachedClient = { sink, onClosed }
     // Before the lookups below, so a select that waited for the list joins a dial begun meanwhile. Not even a redial is
     // dialled while held: the backend, whose list this is, would refuse it.
-    const holding = this.holds && this.recent(machineId)
+    const holding = this.holds && this.recent(machineId) && !this.refusedOtherwise(machineId, selectFrame)
     if (!holding && !this.entries.has(machineId) && !this.pending.has(machineId) && this.heldByList(machineId)) await this.askList(machineId, isRedial(selectFrame))
     const existing = this.entries.get(machineId)
     if (existing) {
