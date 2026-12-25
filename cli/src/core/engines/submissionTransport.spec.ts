@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { engineSubmissionRequests } from '../../engines/worker/submissionRequests.js'
-import { SUBMISSION_CAPABILITIES, SUBMISSION_ECHO, SUBMISSION_READ, SUBMISSION_REPLY_BYTES, SUBMISSION_TEXT_BYTES } from '../../engines/worker/submissionProtocol.js'
+import { SUBMISSION_CAPABILITIES, SUBMISSION_ECHO, SUBMISSION_READ, SUBMISSION_REPLY_BYTES, SUBMISSION_TEXT_BYTES, submissionReading } from '../../engines/worker/submissionProtocol.js'
 import { createSubmissionTransport, type SubmissionTransport } from './submissionTransport.js'
 
 const capture = '────────────\n❯ hello\n────────────\n? for shortcuts'
@@ -16,7 +16,8 @@ describe('submission transport', () => {
       return await requests[method]({ ...payload, requestId: `core-route-${call.mock.calls.length}` }, { owner: true, local: true })
     })
     transport = createSubmissionTransport({ call })
-    expect(await transport.read('claude', capture, 'hello')).toEqual({ draft: true, composer: true, nativeDraft: 'pending', box: 'own' })
+    // What else the box holds crosses as a hash alone.
+    expect(await transport.read('claude', capture, 'hello')).toEqual({ draft: true, composer: true, nativeDraft: 'pending', box: 'own', pictures: { marks: [], rest: '2cf24dba5fb0a30e', cursor: null } })
     expect(await transport.echo('claude', recorded)).toEqual({ start: 25, end: 30 })
     expect(call.mock.calls.map(c => c[1])).toEqual([SUBMISSION_CAPABILITIES, SUBMISSION_READ, SUBMISSION_ECHO])
     transport.disconnected('engine-claude'); transport.connected('engine-claude')
@@ -35,17 +36,25 @@ describe('submission transport', () => {
   })
 
   it('takes no reading a worker could not have made: a span outside the text, malformed facts, an oversized reply', async () => {
-    const capability = { version: 2, submission: 2, engine: 'codex' }
+    const capability = { version: 3, submission: 3, engine: 'codex' }
+    const fine = { draft: true, composer: true, nativeDraft: 'clear', box: 'empty', pictures: null }
     for (const [method, answer] of [
       ['echo', { start: 0, end: 6 }], ['echo', { start: 3, end: 2 }], ['echo', { start: -1, end: 2 }], ['echo', { start: 0, end: 1.5 }],
-      ['echo', { start: 0, end: 1, more: true }], ['read', { draft: true, composer: true }], ['read', { draft: 'yes', composer: true, nativeDraft: 'clear', box: 'empty' }],
-      ['read', { draft: true, composer: true, nativeDraft: 'gone', box: 'empty' }],
-      ['read', { draft: true, composer: true, nativeDraft: 'clear' }], ['read', { draft: true, composer: true, nativeDraft: 'clear', box: 'full' }], ['read', { draft: true, composer: true, nativeDraft: 'clear', box: 'empty', note: 'x'.repeat(SUBMISSION_REPLY_BYTES) }],
+      ['echo', { start: 0, end: 1, more: true }], ['read', { draft: true, composer: true }], ['read', { ...fine, draft: 'yes' }],
+      ['read', { ...fine, nativeDraft: 'gone' }], ['read', { ...fine, box: undefined }], ['read', { ...fine, box: 'full' }],
+      ['read', { draft: true, composer: true, nativeDraft: 'clear', box: 'empty' }], ['read', { ...fine, note: 'x'.repeat(SUBMISSION_REPLY_BYTES) }],
     ] as const) {
-      const transport = createSubmissionTransport({ call: async (_s, name) => name === SUBMISSION_CAPABILITIES ? capability : { version: 2, answer } })
+      const transport = createSubmissionTransport({ call: async (_s, name) => name === SUBMISSION_CAPABILITIES ? capability : { version: 3, answer } })
       transport.connected('engine-codex')
       await expect(method === 'echo' ? transport.echo('codex', 'hello') : transport.read('codex', capture, 'hello')).rejects.toThrow('ENGINE_INVALID_REPLY')
     }
+    // Pictures are numbers and a hash, field by field: no word of a box in their place.
+    const pictures = { marks: [1, 2], rest: '2cf24dba5fb0a30e', cursor: 23 }
+    const passes = (value: unknown) => submissionReading({ ...fine, pictures: value })
+    for (const value of [null, pictures, { ...pictures, marks: [], rest: '', cursor: null }, { ...pictures, marks: Array(64).fill(1) }]) expect(passes(value)).toBe(true)
+    for (const value of [undefined, [], 'none', { marks: [1], rest: '' }, { ...pictures, words: 'hello' }, { ...pictures, rest: 'the words' }, { ...pictures, rest: '2CF24DBA5FB0A30E' },
+      { ...pictures, rest: null }, { ...pictures, marks: '1' }, { ...pictures, marks: ['1'] }, { ...pictures, marks: [1.5] }, { ...pictures, marks: [-1] }, { ...pictures, marks: Array(65).fill(1) },
+      { ...pictures, cursor: -1 }, { ...pictures, cursor: 0.5 }, { ...pictures, cursor: '3' }, { ...pictures, cursor: undefined }]) expect(passes(value), JSON.stringify(value)).toBe(false)
     // A screen worker is not a submission worker: its capability names no submission reader.
     const screen = createSubmissionTransport({ call: async () => ({ version: 1, screen: 1, engine: 'codex' }) })
     screen.connected('engine-codex')

@@ -232,10 +232,10 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
     read.mockRejectedValueOnce(new Error('worker down')).mockResolvedValueOnce(null)
     expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNREAD })
     expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNREAD })
-    read.mockResolvedValueOnce({ draft: false, composer: true, nativeDraft: 'clear', box: 'maybe' })
+    read.mockResolvedValueOnce({ draft: false, composer: true, nativeDraft: 'clear', box: 'maybe', pictures: null })
     expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNSURE })
     // Its agent forgotten while the box was read: nothing is pressed.
-    read.mockImplementationOnce(async () => { a.left.forget('a1'); return { draft: true, composer: true, nativeDraft: 'pending', box: 'own' } })
+    read.mockImplementationOnce(async () => { a.left.forget('a1'); return { draft: true, composer: true, nativeDraft: 'pending', box: 'own', pictures: null } })
     expect(await a.left.look('a1')).toEqual({ end: 'gone' })
     read.mockRestore()
     expect(a.t.keys).toEqual([])
@@ -372,7 +372,7 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
     expect(await a.write('a1', 'one more')).toMatchObject({ reason: LEFT_UNREADABLE })
     expect(a.t).toMatchObject({ sent: [], keys: [] })
     // Read once in between, the time starts again.
-    a.read.mockResolvedValueOnce({ draft: true, composer: true, nativeDraft: 'pending', box: 'maybe' } as never)
+    a.read.mockResolvedValueOnce({ draft: true, composer: true, nativeDraft: 'pending', box: 'maybe', pictures: null } as never)
     expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNSURE })
     expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNREAD })
     a.read.mockRestore()
@@ -817,7 +817,7 @@ describe.each(['claude', 'codex', 'agy'] as const)('%s: which words typed and no
 
   it('a label that could be theirs says nothing either', async () => {
     const a = agent(engine)
-    vi.spyOn(a.deps.submission, 'read').mockResolvedValue({ draft: false, composer: true, nativeDraft: 'unreadable', box: 'maybe' })
+    vi.spyOn(a.deps.submission, 'read').mockResolvedValue({ draft: false, composer: true, nativeDraft: 'unreadable', box: 'maybe', pictures: null })
     expect(await a.left.holds('a1', [A, B])).toBeNull()
   })
 })
@@ -1085,7 +1085,7 @@ describe('the two routes into one box', () => {
       await pass(5_000)
       r.whileTyping()
       r.t.box = ''
-      vi.spyOn(r.deps.submission, 'read').mockResolvedValueOnce({ draft: false, composer: true, nativeDraft: 'clear', box: 'empty' } as never).mockResolvedValue(null as never)
+      vi.spyOn(r.deps.submission, 'read').mockResolvedValueOnce({ draft: false, composer: true, nativeDraft: 'clear', box: 'empty', pictures: null } as never).mockResolvedValue(null as never)
       r.t.readable = true
       await pass(3_000)
       expect(r.events.at(-1)).toBe('d1 unknown')

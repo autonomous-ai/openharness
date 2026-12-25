@@ -598,6 +598,8 @@ between a mark and what is put in behind it, and none between a draft and the ma
 | `pictures-draft-one-2.1.358-{80x24,40x24}.txt` | the same draft, then one mark |
 | `pictures-two-paste-2.1.358-{80x24,40x24}.txt` | two marks, then a paste of 1,247 letters in one line: `[Pasted text #3]`, numbered on from the marks; at 40 columns wrapped inside |
 | `pictures-two-paste-lines-2.1.358-80x24.txt` | two marks, then a paste of 24 lines: `[Pasted text #3 +23 lines]` |
+| `pictures-two-tall-2.1.358-40x24.txt` | two marks, then 788 letters: the box is capped, `─── ↑ 17 more ───`, its marks out of sight |
+| `pictures-waiting-2.1.358-80x24.txt` | two marks and words sent while a turn runs: the empty box says `Press up to edit queued messages`, its first letter under the cursor, the rest dim |
 
 A Bash permission asked while marks stood in the box, then Backspace, press by press. Over #6173's screens these have the row
 `◐ medium · /effort` between `Send or clear your message to answer` and the box, where a blank one stood there, and at 40 columns

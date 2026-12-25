@@ -1,9 +1,13 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { stripVTControlCharacters } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { submission as claude } from '../claude/submission.js'
+import { composerRows as codexRows } from '../codex/composer.js'
 import { submission as codex } from '../codex/submission.js'
+import type { SubmissionReading } from '../facets/submission.js'
+import { submissionReading } from '../worker/submissionProtocol.js'
 import { scrolledBack } from '../../testing/paneShapes.js'
+import { mayBecomePictures, splitPictures, withPictures } from './submission.js'
 
 const fixture = (engine: string, name: string): string => readFileSync(new URL(`../${engine}/__fixtures__/${name}`, import.meta.url), 'utf8')
 /** The draft typed into Claude Code's capped-draft-2.1.339 captures, about 1500 characters: their box shows its end. */
@@ -292,6 +296,108 @@ describe('a box that cannot be read', () => {
     ['trust-2.1.351', 'claude', fixture('claude', 'trust-2.1.351-100x30.txt'), 'trust this folder', unsure],
   ])('covered by a dialog: %s, %s', (_how, engine, capture, prompt, before) => reads(engine, capture, prompt, before))
 
+})
+
+/** Pictures in the box (#6162). The real screens are read in claude/pictures.spec.ts and codex/pictures.spec.ts. */
+describe.each(['claude', 'codex'] as const)('%s: pictures against the box', (engine) => {
+  const read = (capture: string, prompt: string) => engines[engine].read(capture, prompt)
+  const box = boxes[engine]
+
+  it('reads every recorded screen as an answer that may cross to the core', () => {
+    const names = readdirSync(new URL(`../${engine}/__fixtures__/`, import.meta.url)).filter((name) => name.endsWith('.txt'))
+    expect(names.length).toBeGreaterThan(100)
+    for (const name of names) expect(submissionReading(read(fixture(engine, name), 'hello')), name).toBe(true)
+  })
+
+  it('tells what else the box holds without a word of it, its spaces aside', () => {
+    const rest = (...rows: string[]) => read(box(...rows), '').pictures!.rest
+    expect(rest('my own draft')).toMatch(/^[0-9a-f]{16}$/)
+    expect(rest('my own', 'draft')).toBe(rest('my own draft'))
+    expect(rest('my own [Image #3] draft')).toBe(rest('my own draft'))
+    expect(rest('my own drafts')).not.toBe(rest('my own draft'))
+  })
+
+  it('counts 64 marks, and tells none where more stand: a part would be taken for all', () => {
+    const marks = (count: number) => Array.from({ length: count }, (_, n) => `[Image #${n + 1}]`).join('')
+    expect(read(box(marks(64)), '').pictures?.marks).toHaveLength(64)
+    expect(read(box(marks(65)), '').pictures).toBeNull()
+    expect(read(box(marks(65)), withPictures(65, ''))).toMatchObject({ box: 'other', draft: false })
+  })
+
+  it('is still a draft behind the person\'s words, which make the box theirs', () => {
+    expect(holding(read(box('my note [Image #1][Image #2]run it'), withPictures(2, 'run it')))).toEqual({ draft: true, nativeDraft: 'pending', box: 'other' })
+    expect(holding(read(box('my note [Image #1][Image #2]run it'), '[Image #1][Image #3]run it'))).toEqual({ draft: false, nativeDraft: 'clear', box: 'other' })
+    // One of the person's before ours: the last two and the words are ours, the box is not ours alone.
+    expect(holding(read(box('[Image #1][Image #2][Image #3]run it'), withPictures(2, 'run it')))).toEqual({ draft: true, nativeDraft: 'pending', box: 'other' })
+  })
+
+  it('could be its own while its words are not all there, and is not without its marks', () => {
+    expect(read(box('[Image #1][Image #2]'), withPictures(2, 'run it')).box).toBe('maybe')
+    expect(read(box('run it'), withPictures(2, 'run it')).box).toBe('other')
+    expect(read(box(), withPictures(2, 'run it'))).toMatchObject({ box: 'empty', pictures: { marks: [], rest: '' } })
+  })
+
+  it('reads a message without pictures as before where its words look like the end of a mark', () => {
+    expect(holding(read(box('3]'), 'see item 3] first'))).toEqual({ draft: false, nativeDraft: 'clear', box: 'maybe' })
+  })
+
+  // Words copied from a conversation, no picture of ours: typed and compared as text, folded into one label with the rest.
+  it('reads a text that begins with a numbered mark as it did', () => {
+    const text = `[Image #1] ${'is what you sent me before. '.repeat(45)}end`, label = engine === 'codex' ? `[Pasted Content ${text.length} chars]` : '[Pasted text #1]'
+    expect(read(box(label), text).box).toBe(engine === 'codex' ? 'own' : 'maybe')
+    expect(read(box(label), text.replace('#1', '#')).box).toBe('other')
+    expect(holding(read(box('[Image #1] is what'), '[Image #1] is what'))).toEqual({ draft: true, nativeDraft: 'pending', box: 'own' })
+  })
+})
+
+/** Codex gives no sign that its box goes on over the pane's top but the footer it no longer has room for (#6162). */
+describe('Codex\'s box taller than the pane', () => {
+  const LONG = 'a made-up line of fifty letters, one after another. '.repeat(24).trim().slice(0, 780).trim()
+  it('is read as before for a message without pictures', () => {
+    const tall = fixture('codex', 'pictures-two-tall-0.180.0-40x24.txt')
+    expect(holding(codex.read(tall, `${LONG} the last`))).toEqual({ draft: false, nativeDraft: 'unreadable', box: 'maybe' })
+    expect(holding(codex.read(tall, 'another message'))).toEqual({ draft: false, nativeDraft: 'clear', box: 'other' })
+  })
+
+  // Where the marks begin right over the pane's top, their last ones or the end of one are still in sight.
+  it.each<[string, string, SubmissionReading['box'], SubmissionReading['nativeDraft']]>([
+    ['the last mark', '[Image #2]', 'maybe', 'unreadable'], ['the end of one', 'ge #2]', 'maybe', 'unreadable'], ['its last sign', ']', 'maybe', 'unreadable'],
+    ['the end of one, then one', '#1][Image #2]', 'maybe', 'unreadable'], ['another mark', '[Image #3]', 'other', 'clear'],
+    ['all of it, behind a mark of the person\'s', '[Image #1][Image #1][Image #2]', 'other', 'pending'],
+  ])('reads a message with pictures by what is in sight: %s', (_what, first, reads, nativeDraft) => {
+    const tall = fixture('codex', 'pictures-two-tall-0.180.0-40x24.txt').split('\n')
+    const top = tall.findLastIndex((row) => stripVTControlCharacters(row).startsWith('› after another.'))
+    const words = stripVTControlCharacters(tall.slice(top).join('\n')).replace(/^› /, '').split('\n').map((row) => row.trim()).join(' ').trim()
+    const capture = tall.with(top, tall[top]!.replace('after another.', `${first}after another.`)).join('\n')
+    expect(top).toBeGreaterThanOrEqual(0)
+    expect(codex.read(capture, `[Image #1][Image #2]${words}`)).toMatchObject({ box: reads, draft: nativeDraft === 'pending', nativeDraft, pictures: null })
+  })
+
+  it('is told from any other by nothing drawn under it: no recorded box but that one', () => {
+    const shown = readdirSync(new URL('../codex/__fixtures__/', import.meta.url)).filter((name) => name.endsWith('.txt'))
+      .flatMap((name) => { const box = codexRows(fixture('codex', name)); return box ? [{ name, cut: box.cut }] : [] })
+    expect(shown.length).toBeGreaterThan(100)
+    expect(shown.filter(({ cut }) => cut).map(({ name }) => name)).toEqual(['pictures-two-tall-0.180.0-40x24.txt'])
+  })
+})
+
+describe('the words of a message with pictures', () => {
+  it('begin with a mark for each, and are split from them again', () => {
+    expect(withPictures(2, 'run it')).toBe('[Image #][Image #]run it')
+    expect(withPictures(0, 'run it')).toBe('run it')
+    expect(splitPictures(withPictures(2, 'run it'))).toEqual({ marks: ['[Image #]', '[Image #]'], words: 'run it' })
+    expect(splitPictures('[Image #3] [Image #12]\n run it')).toEqual({ marks: ['[Image #3]', '[Image #12]'], words: 'run it' })
+    expect(splitPictures(' see [Image #3]')).toEqual({ marks: [], words: ' see [Image #3]' })
+  })
+
+  it('may hold kept files an agent makes pictures of: those named as one among its last lines', () => {
+    const kept = (name: string) => `/data/pasted/file-3f9a1c07-${name}`
+    expect(mayBecomePictures(kept('logo.png'))).toBe(1)
+    expect(mayBecomePictures(['Use these', kept('a logo.PNG'), kept('notes.txt'), kept('b.jpeg'), kept('c.webp')].join('\n'))).toBe(3)
+    expect(mayBecomePictures(`C:\\data\\pasted\\file-3f9a1c07-logo.gif`)).toBe(1)
+    for (const words of ['', 'run it', kept('notes.txt'), `${kept('logo.png')}\nrun it`, '/data/pasted/logo.png', 'see file-3f9a1c07-logo.png', 'file-3f9a1c07-logo.png',
+      '/data/file-3f9a1c07-logo.png/notes']) expect(mayBecomePictures(words), words).toBe(0)
+  })
 })
 
 /**

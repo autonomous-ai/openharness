@@ -121,7 +121,7 @@ async function order(engine: Engine, seed: number, trace: string[], old = false)
       read: async (_session: RegisteredSession, capture: string, text: string) => {
         const { box, dialog } = JSON.parse(capture) as typeof pane
         const own = box !== '' && box === text
-        return { draft: own, composer: !dialog, nativeDraft: own ? 'pending' : 'clear', box: dialog ? 'unreadable' : !box ? 'empty' : own ? 'own' : 'other' }
+        return { draft: own, composer: !dialog, nativeDraft: own ? 'pending' : 'clear', box: dialog ? 'unreadable' : !box ? 'empty' : own ? 'own' : 'other', pictures: null }
       } },
     terminal: {
       validateTerminal: async () => { await later(slow); return row !== undefined },
