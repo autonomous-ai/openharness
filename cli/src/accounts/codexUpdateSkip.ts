@@ -51,9 +51,14 @@ const harnessCodex = (row: RegisteredSession): boolean => row.engine === 'codex'
 
 /** At the update screen, past it (its prompt, a draft), at work as far as the core can tell, or none of these. */
 type Screen = 'update' | 'past' | 'working' | 'unread'
+/** How one found at the start ended: past the screen by a key of ours or by itself, left at it with its keys used up,
+ *  still unread when its reads slowed to every 30 min, or no longer running. */
+type End = 'skipped' | 'past' | 'left' | 'unread' | 'ended'
 
-export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_READ_MS }: {
+export function createCodexUpdateSkip({ door, follow, log, skipped = () => {}, launchMs = LAUNCH_READ_MS }: {
   door: Pick<CoreDoor, 'look' | 'interrupt'>
+  /** Skip took Codex's own update screen, which only Codex shows, away: the program may be updated behind it (codexUpdate.ts). */
+  skipped?(): void
   /** These agents' questions and turns, and no others, are told from now on. */
   follow(agentIds: readonly string[]): void
   log(line: string): void
@@ -99,6 +104,8 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
   /** The Codex heard of as this service first heard of agents, each until its first read: then they are counted. */
   let atStart: Map<string, Screen | null> | null = null
   let starting = true
+  /** The same, each until it has an end: then one line says how they all ended, so a stuck one is told from a fine one. */
+  let settling: Map<string, End | null> | null = null
 
   function look(agentId: string): void {
     if (!rows.has(agentId) || due.has(agentId) || left.has(agentId)) return
@@ -183,6 +190,22 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
     return second
   }
 
+  /** Its end, for the line once all found at the start have one: counts only. */
+  function end(agentId: string, how: End): void {
+    if (!settling?.has(agentId) || settling.get(agentId) !== null) return
+    settling.set(agentId, how)
+    settled()
+  }
+
+  function settled(): void {
+    if (!settling || starting) return
+    const ends = [...settling.values()]
+    if (ends.includes(null)) return
+    const count = (of: End) => ends.filter((e) => e === of).length
+    log(`[codex-update] start settled · ${ends.length} Codex · ${count('skipped')} skipped · ${count('past')} past · ${count('left')} left at the screen · ${count('unread')} still unread · ${count('ended')} ended`)
+    settling = null
+  }
+
   async function skip(agentId: string): Promise<void> {
     reading.add(agentId)
     try {
@@ -193,26 +216,32 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
       if (screen === 'working') cleared(agentId)
       if (screen === 'unread' || screen === 'working') {
         const n = failed.get(agentId) ?? 0
-        if (n === SKIP_REREAD_MS.length - 1) log(`[codex-update] reads slowed · ${screen}`)
+        if (n === SKIP_REREAD_MS.length - 1) {
+          log(`[codex-update] reads slowed · ${screen}`)
+          end(agentId, 'unread')
+        }
         failed.set(agentId, n + 1)
         later(agentId, SKIP_REREAD_MS[Math.min(n, SKIP_REREAD_MS.length - 1)], 'read')
         return
       }
       failed.delete(agentId)
       if (screen === 'past') {
+        // In its launch, whose screen may still come, it has no end yet: its read once that is over says it.
+        if (!following.get(agentId)) end(agentId, keys.has(agentId) ? 'skipped' : 'past')
         cleared(agentId)
         // Past it for good, but in a launch, whose screen may still come: its read lasts until its time is over.
         if (following.get(agentId) === null) unfollow(agentId)
         return
       }
       const pressed = keys.get(agentId) ?? 0
-      if (pressed >= SKIP_TRIES) { leave(agentId, pressed); return }
+      if (pressed >= SKIP_TRIES) { leave(agentId, pressed); end(agentId, 'left'); return }
       keys.set(agentId, pressed + 1)
       again.delete(agentId)
       askedAgain.delete(agentId)
       unfollow(agentId)
       const result = await door.interrupt(rows.get(agentId)!)
       log(`[codex-update] skip · ${result} · ${following.size + waiting.length} followed`)
+      if (result !== 'rejected') skipped()
       // Read once more a little later: still at the screen, Codex did not take it.
       if (rows.has(agentId)) later(agentId, SKIP_CHECK_MS[result], 'key')
     } finally {
@@ -287,6 +316,7 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
     again.delete(agentId)
     // Ended before its first read: counted as past it.
     if (atStart?.get(agentId) === null) first(agentId, 'past')
+    end(agentId, 'ended')
     const at = queued.indexOf(agentId)
     if (at >= 0) queued.splice(at, 1)
     unfollow(agentId)
@@ -301,13 +331,17 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
       // Those heard of in the first turn: the agents the core had running as this service started.
       if (starting && !atStart) {
         atStart = new Map()
-        queueMicrotask(() => { starting = false; tally() })
+        settling = new Map()
+        queueMicrotask(() => { starting = false; tally(); settled() })
       }
       const row = event.session
       if (!harnessCodex(row)) { forget(row.agentId); return }
       const was = rows.get(row.agentId)
       rows.set(row.agentId, row)
-      if (starting && !was) atStart?.set(row.agentId, null)
+      if (starting && !was) {
+        atStart?.set(row.agentId, null)
+        settling?.set(row.agentId, null)
+      }
       if (row.launch?.state === 'starting' && was?.launch?.state !== 'starting') {
         newLaunch(row.agentId)
         startFollowing(row.agentId, true)
@@ -318,7 +352,11 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
       }
     },
     asked,
-    ended: unfollow,
+    ended(agentId) {
+      // A turn ended: it is past the screen, in its launch too, and is read no more: that is its end.
+      end(agentId, keys.has(agentId) ? 'skipped' : 'past')
+      unfollow(agentId)
+    },
     caughtUp() {
       const ids = [...fresh]
       fresh.clear()

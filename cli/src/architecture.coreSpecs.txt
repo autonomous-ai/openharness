@@ -5,6 +5,7 @@
 accounts/autoSwitchBackground.spec.ts
 accounts/choices.spec.ts
 accounts/claudeSetup.spec.ts
+accounts/codexUpdateHost.spec.ts
 accounts/computers.spec.ts
 accounts/coreDoor.spec.ts
 accounts/events.spec.ts
