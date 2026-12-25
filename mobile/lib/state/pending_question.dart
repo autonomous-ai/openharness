@@ -210,6 +210,19 @@ class PendingQuestion {
         (asks(card.question) || card.rows.last.label.startsWith('No, '));
   }
 
+  /// Whether a tap on a row of [view], read off the screen, is a whole answer to this question by the computer: no
+  /// command's card, which is answered on its card; in this one's words ([asks]), an approval's too; and its answers,
+  /// as many, in the same order, each the same but for blanks and wraps, none told cut. Then [isOn] holds too.
+  bool isAnsweredBy(QuestionPaneView view) {
+    String flat(String words) => words.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return card == null &&
+        asks(view.question) &&
+        view.rows.length == options.length &&
+        view.rows.indexed.every(
+          (row) => !row.$2.cut && flat(row.$2.label) == flat(options[row.$1]),
+        );
+  }
+
   /// Whether [question], read off the screen, is in this one's words: either may hold more of them.
   bool asks(String question) {
     String bare(String words) => words.replaceAll(RegExp(r'\s+'), '');

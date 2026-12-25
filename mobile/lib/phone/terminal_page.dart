@@ -2141,9 +2141,8 @@ class _TerminalPageState extends State<TerminalPage>
     }
   }
 
-  /// [view] as the screen has it now, where it is [asked]: read off a stream that is up, its words the same and its
-  /// answers the same in their order, but for blanks and the rows a wrap broke them over. Null for a command's card,
-  /// which is answered on its own card. An answer goes by the computer when its question is the one on the screen.
+  /// [view] as the screen has it now, where it is [asked] ([PendingQuestion.isAnsweredBy]), read off a stream that is
+  /// up. An answer goes by the computer when its question is the one on the screen.
   QuestionPaneView? _shownAsAsked(
     PendingQuestion asked,
     QuestionPaneView view,
@@ -2151,29 +2150,15 @@ class _TerminalPageState extends State<TerminalPage>
     final session = widget.notifier
         .paneOfAgent(widget.machineId, widget.agentId)
         ?.session;
-    if (asked.card != null ||
-        session == null ||
+    if (session == null ||
         session.status != TerminalSessionStatus.controlling ||
         session.streamId == null ||
         !session.hasRenderedFrame) {
       return null;
     }
     final now = _stillAsked(session, view);
-    if (now == null ||
-        _unwrapped(now.question) != _unwrapped(asked.prompt) ||
-        now.rows.length != asked.options.length) {
-      return null;
-    }
-    for (final (i, row) in now.rows.indexed) {
-      if (_unwrapped(row.label) != _unwrapped(asked.options[i])) return null;
-    }
-    return now;
+    return now != null && asked.isAnsweredBy(now) ? now : null;
   }
-
-  /// [text] with each run of blanks and line breaks one space: the readers make a wrapped row one text again
-  /// ([readQuestionPane]), and a line break between its paragraphs is a blank as good as any.
-  static String _unwrapped(String text) =>
-      text.replaceAll(RegExp(r'\s+'), ' ').trim();
 
   /// Takes the terminal back, then presses [key] — only on the same question still open: one
   /// answered on the computer meanwhile has closed, and a digit then would land in the prompt. In a chat that only
