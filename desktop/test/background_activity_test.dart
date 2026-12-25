@@ -253,7 +253,7 @@ void main() {
   );
 
   testWidgets(
-    'the preview: Finished until read, then Background while the engine only '
+    'the preview: Done until read, then Background while the engine only '
     'waits, and Working once it works again',
     (tester) async {
       final app = _app();
@@ -262,7 +262,7 @@ void main() {
       app.agentUnread.mark('m', 'a0', AlertKind.done);
       await mount(tester, app);
       await _search(tester, 'Release build');
-      expect(_previewSays('Finished'), findsOneWidget);
+      expect(_previewSays('Done'), findsOneWidget);
       app.markAgentSeen('m', 'a0');
       await tester.pump();
       expect(_previewSays('Background'), findsOneWidget);
@@ -274,8 +274,8 @@ void main() {
     },
   );
 
-  // A harness that is stopped, starting, of unknown status or whose resume is
-  // unconfirmed is Idle here.
+  // A stopped harness says Stopped, as everywhere (#6169). One that is
+  // starting, of unknown status or whose resume is unconfirmed is Idle here.
   for (final (state, word, set)
       in <(HarnessActivity, String, void Function(MachineState))>[
         (
@@ -283,7 +283,7 @@ void main() {
           'Failed',
           (machine) => machine.failedTurnAgents.add('a0'),
         ),
-        (HarnessActivity.paused, 'Idle', (_) {}),
+        (HarnessActivity.paused, 'Stopped', (_) {}),
         (
           HarnessActivity.unknown,
           'Idle',
@@ -326,12 +326,11 @@ void main() {
       );
       final said = (line.textSpan! as TextSpan).children!.first as TextSpan;
       expect(said.text, word);
-      expect(
-        said.style!.color,
-        word == 'Idle'
-            ? AppPalette.online
-            : Theme.of(tester.element(_preview)).colorScheme.error,
-      );
+      expect(said.style!.color, switch (word) {
+        'Idle' => AppPalette.online,
+        'Stopped' => DesktopChrome.muted,
+        _ => Theme.of(tester.element(_preview)).colorScheme.error,
+      });
       await _end(tester, app);
     });
   }
@@ -360,7 +359,7 @@ void main() {
   });
 
   testWidgets(
-    'a project\'s preview: Finished and Failed stand over Idle, and reading '
+    'a project\'s preview: Done and Failed stand over Idle, and reading '
     'what finished moves nothing',
     (tester) async {
       final app = _app();

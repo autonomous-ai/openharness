@@ -16,7 +16,7 @@
  * is account-wide rather than per-user (Cloudflare does not scope it to our users), so one snapshot
  * shared by every worker is correct — unlike bus.ts, which needs Redis because ITS values are
  * per-machine and the worker that wrote one is rarely the worker that reads it. Four cluster workers
- * minting four credentials every couple of hours is far cheaper than putting Redis in the path of
+ * minting four credentials every day and a half is far cheaper than putting Redis in the path of
  * something that must degrade quietly.
  *
  * Every failure degrades to `null`, which the policy renders as STUN-only — the exact behaviour we

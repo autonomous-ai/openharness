@@ -46,14 +46,15 @@ export interface Daemon {
    * state event is about. False from a daemon too old to push to tools, or one that refused the watch; the caller then
    * looks for itself. [lost] is told once when the line ends, unless the caller closed it: nothing more is pushed then.
    * With `turnsOnly` the daemon looks for no question of theirs on this watch's account, which it does by reading their
-   * panes; a daemon from before it looks as for any watch. A line a test makes may have none.
+   * panes, and tells it of each prompt too, without its words; a daemon from before it looks as for any watch. A line a
+   * test makes may have none.
    */
   watch?(agentIds: string[], heard: (agentId: string, event: PushedEvent) => void, lost?: (error: AgentClientError) => void, options?: { turnsOnly?: true }): Promise<boolean>
   close(): void
 }
 
 /** What the daemon pushes a watch (core/toolWatches.ts). */
-const PUSHED = new Set(['agent_activity', 'turn_ended', 'commander_question', 'commander_question_close', 'agent_synced', 'agent_deleted'])
+const PUSHED = new Set(['agent_activity', 'turn_ended', 'user_message', 'commander_question', 'commander_question_close', 'agent_synced', 'agent_deleted'])
 
 /** A pushed event as a listener hears it: its type and payload. */
 export interface PushedEvent { type: string; payload: Record<string, unknown> }

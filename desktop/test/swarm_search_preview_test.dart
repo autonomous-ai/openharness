@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
+import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/harness_activity.dart';
 import 'package:harness/state/swarm_search.dart';
@@ -210,7 +211,7 @@ void main() {
     final field = find.byKey(const ValueKey('swarm-search-input'));
     await tester.enterText(field, 'Workspace sync');
     await tester.pump();
-    expect(find.text('Needs your input'), findsOneWidget);
+    expect(find.text('Needs you'), findsOneWidget);
     app.machineStates['m']!.connectionStatus = ConnectionStatus.disconnected;
     app.notifyListeners();
     await tester.pump();
@@ -226,7 +227,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('Needs your input'), findsNothing);
+    expect(find.text('Needs you'), findsNothing);
     expect(
       find.textContaining('Keep shared workspaces in sync'),
       findsOneWidget,
@@ -236,7 +237,7 @@ void main() {
     app.dispose();
   });
 
-  testWidgets('a dialog\'s Needs your input box has no empty body (#5479)', (
+  testWidgets('a dialog\'s Needs you box has no empty body (#5479)', (
     tester,
   ) async {
     final app = createApp();
@@ -274,7 +275,7 @@ void main() {
         (widget) => widget is Text && widget.data?.trim() == '',
       ),
     );
-    expect(find.text('Needs your input'), findsOneWidget);
+    expect(find.text('Needs you'), findsOneWidget);
     expect(emptyBody, findsNothing);
     // Its project's preview lists the agent in short, with no empty excerpt.
     await tester.enterText(
@@ -288,7 +289,47 @@ void main() {
     app.dispose();
   });
 
-  testWidgets('a dialog\'s Needs your input box reads its line (#5694)', (
+  testWidgets('an agent stopped at its limit reads Needs you, as in the List '
+      '(#6170)', (tester) async {
+    final app = createApp();
+    await seedPreviews(app);
+    await app.handleEventForTest('m', {
+      'type': 'agent_synced',
+      'payload': {
+        'agent': {
+          'id': 'a0',
+          'sessionId': 'session-a0',
+          'name': 'Checkout retries',
+          'engine': 'codex',
+          'terminal': {'available': true},
+          'accountState': {'show': 'choice', 'stop': 'stop-1'},
+        },
+      },
+    });
+    expect(harnessActivity(app, 'm', 'a0'), HarnessActivity.needsInput);
+    app.adoptSessionForTest(terminal('a69', []));
+    await mount(tester, app);
+    await openHarnessPicker(tester);
+    await tester.enterText(
+      find.byKey(const ValueKey('swarm-search-input')),
+      'Checkout retries',
+    );
+    await tester.pump();
+    final state = find.descendant(
+      of: find.byKey(const ValueKey('swarm-search-preview')),
+      matching: find.textContaining('Needs you'),
+    );
+    expect(state, findsOneWidget);
+    // The state's own part of the line, in the ink of a question that waits.
+    final word = (tester.widget<Text>(state).textSpan! as TextSpan).children!
+        .whereType<TextSpan>()
+        .firstWhere((span) => span.text!.startsWith('Needs you'));
+    expect(word.style?.color, grid.AppPalette.warn);
+    await tester.pumpWidget(const SizedBox());
+    app.dispose();
+  });
+
+  testWidgets('a dialog\'s Needs you box reads its line (#5694)', (
     tester,
   ) async {
     final app = createApp();
@@ -320,7 +361,7 @@ void main() {
       'Workspace sync',
     );
     await tester.pump();
-    expect(inPreview(find.text('Needs your input')), findsOneWidget);
+    expect(inPreview(find.text('Needs you')), findsOneWidget);
     expect(inPreview(find.text('Trust this folder?')), findsOneWidget);
     // Its project's preview gives the agent the same words as its excerpt.
     await tester.enterText(

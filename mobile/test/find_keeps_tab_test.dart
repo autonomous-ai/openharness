@@ -162,11 +162,11 @@ void main() {
         await mount(tester, app);
 
         expect(listed(tester), ['d', 'b', 'a']);
-        expect(find.text('needs you'), findsNothing);
-        expect(says('b', 'asking'), isTrue);
+        expect(find.widgetWithText(FindHeader, 'needs you'), findsNothing);
+        expect(says('b', 'needs you'), isTrue);
         expect(says('b', '"Ship it?"'), isTrue);
         expect(says('d', 'current'), isTrue);
-        expect(says('a', 'paused'), isTrue);
+        expect(says('a', 'stopped'), isTrue);
 
         // The question answered: the row's words change, not its place.
         app.stateOf('m')!.blockedAgents.remove('b');
@@ -174,7 +174,7 @@ void main() {
         await tester.pump();
 
         expect(listed(tester), ['d', 'b', 'a']);
-        expect(says('b', 'asking'), isFalse);
+        expect(says('b', 'needs you'), isFalse);
         await unmount(tester);
       },
     );

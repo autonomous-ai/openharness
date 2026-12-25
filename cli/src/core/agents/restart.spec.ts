@@ -62,7 +62,9 @@ const terminal = (over: Partial<RegisteredSession> = {}) => agent({ engine: 'ter
  *  (null: the row vanished mid-restart). `live` goes false to make the operation stale. */
 function setup(row: RegisteredSession | null = agent(), over: Partial<RestartDeps> = {}, refreshed: RegisteredSession | null = row) {
   const state = { live: true }
-  const tmuxBackend = { name: 'tmux', holdOpen: vi.fn(), respawn: vi.fn(async () => ({ state: 'succeeded' })), releaseHold }
+  // Its pane says the engine a failed relaunch started ended, as a failure is told only then (#6186).
+  const tmuxBackend = { name: 'tmux', holdOpen: vi.fn(), respawn: vi.fn(async () => ({ state: 'succeeded' })), releaseHold,
+    paneState: vi.fn(async () => ({ dead: false, exitStatus: null, command: 'zsh', engineExit: 1 })) }
   const deps: RestartDeps = {
     restartJobs: { run: vi.fn((_id: string, job: (current: () => boolean) => unknown) => job(() => state.live)) } as never,
     registry: {
@@ -76,6 +78,9 @@ function setup(row: RegisteredSession | null = agent(), over: Partial<RestartDep
         return { state: 'confirmed', entry: structuredClone(refreshed) }
       }),
       setLaunch: vi.fn<RestartDeps['registry']['setLaunch']>((_id, launch) => refreshed && Object.assign(refreshed, { launch })),
+      clearProcessIdentity: vi.fn(() => { if (refreshed) refreshed.processIdentity = null; return !!refreshed }),
+      updateProcessIdentity: vi.fn((_id: string, processIdentity: RegisteredSession['processIdentity']) => { if (refreshed) refreshed.processIdentity = processIdentity; return !!refreshed }),
+      putBackPaneLaunch: vi.fn(() => !!refreshed),
     } as unknown as RestartDeps['registry'],
     purgeBusy: vi.fn(() => false),
     stopJobs: new Map(),
@@ -358,6 +363,13 @@ describe('restarting an agent', () => {
       expect(await setup(row, { restartHeld: vi.fn(() => Promise.resolve(failed)) }).restart('a1')).toBe(failed)
     })
 
+    it('a first launch that failed for good answers a restart with the words on its row (#6146)', async () => {
+      const failed = { error: 'ENGINE_DID_NOT_START', detail: 'This harness did not start. Close it and open a new one.' }
+      const run = setup(agent({ sessionId: '', processIdentity: undefined, launch: { state: 'failed', ...failed } }))
+      expect(await run.restart('a1')).toEqual({ ok: false, ...failed })
+      expect(restartAgent).not.toHaveBeenCalled()
+    })
+
     it('a first launch still starting is refused: "This harness is still starting."', async () => {
       const run = setup(agent({ sessionId: '', launch: { state: 'starting', nativeToken: 'original' } }))
       expect(await run.restart('a1')).toEqual({ ok: false, error: 'NATIVE_LAUNCH_HELD', detail: 'This harness is still starting.' })
@@ -447,7 +459,7 @@ describe('restarting an agent', () => {
     const keepAbandoned = vi.fn(), buildArgv = vi.fn(options => ['fixture-engine', options.resumeSessionId ?? 'fresh'])
     const run = setup(agent({ resumeOnly: true }), { paneSwapDeps: () => ({
       holdOpen: async () => ({ ok: true }), terminate: async () => 'gone', respawn,
-      waitForProcess: async () => null, buildArgv, keepAbandoned, log: () => {},
+      waitForProcess: async () => null, engineEnded: async () => true, buildArgv, keepAbandoned, log: () => {},
     }) })
     expect(await run.restart('a1')).toMatchObject({ ok: false, error: 'RESTART_FAILED' })
     expect(respawn).toHaveBeenCalledExactlyOnceWith(['fixture-engine', 's1'])
@@ -469,7 +481,7 @@ describe('restarting an agent', () => {
         native: (async () => ({ ok: true, launch: native })) as never,
         relaunchOverrides: (async () => ({ ok: true, overrides: { native, env: {}, extraArgs: [], clearEnv: [] } })) as never,
         paneSwapDeps: () => ({ holdOpen: async () => ({ ok: true }), terminate: async () => 'gone', respawn,
-          waitForProcess: async () => null, heldShell, buildArgv: () => ['codex'], keepAbandoned: vi.fn(), log: () => {} }),
+          waitForProcess: async () => null, engineEnded: async () => true, heldShell, buildArgv: () => ['codex'], keepAbandoned: vi.fn(), log: () => {} }),
         startAgain: vi.fn(),
       } as Partial<RestartDeps>)
       return { ...run, respawn }
@@ -485,7 +497,7 @@ describe('restarting an agent', () => {
         native: (async () => ({ ok: true, launch: native })) as never,
         relaunchOverrides: (async () => ({ ok: true, overrides: { native, env: {}, extraArgs: [], clearEnv: [] } })) as never,
         paneSwapDeps: () => ({ holdOpen: async () => ({ ok: true }), terminate: async () => 'gone', respawn: async () => { evidence = fresh('respawn'); return { ok: true } },
-          waitForProcess: async () => newProcess, buildArgv: () => ['claude'], log: () => {} }),
+          waitForProcess: async () => newProcess, engineEnded: async () => false, buildArgv: () => ['claude'], log: () => {} }),
       } as Partial<RestartDeps>)
       const publish = vi.mocked(run.deps.registry.confirmLaunch).getMockImplementation()!
       vi.mocked(run.deps.registry.confirmLaunch).mockImplementation(async (...args) => { evidence &&= fresh('publication'); return publish(...args) })
@@ -541,7 +553,7 @@ describe('restarting an agent', () => {
         const run = setup(agent({ engine: 'codex' }), {
           native: async () => ({ ok: true, launch: native }), startAgain: vi.fn(),
           relaunchOverrides: async () => ({ ok: true, overrides: { native, env: {}, extraArgs: [], clearEnv: [] } }),
-          paneSwapDeps: () => ({ holdOpen: async () => ({ ok: true }), terminate: async () => 'gone', buildArgv: () => ['codex'], log: () => {},
+          paneSwapDeps: () => ({ holdOpen: async () => ({ ok: true }), terminate: async () => 'gone', engineEnded: async () => true, buildArgv: () => ['codex'], log: () => {},
             respawn: async () => {
               if (when === 'before') change()
               pane = execFileSync('/bin/sh', ['-c', nativeLaunchGuard(native, process.execPath, 'printf held; exit 0') + 'printf engine'], { encoding: 'utf8' })

@@ -945,10 +945,12 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
    *  switch a person picks by name, a stopped one by its record (stoppedToDefault.ts). `stays`: done, with the stopped ones that
    *  stay where they are, which never hold it. Else why it stops, with nothing more done; nothing at all where a running one
    *  can't go now. The background commands read now end with its switch, as Move all's do (#5820), and its switch's own message
-   *  tells the agent to start them again: one started since holds it, named. */
+   *  tells the agent to start them again: one started since holds it, named. One that waits for its engine after a restart
+   *  (#6146) can't switch and may wait for good: once the running ones have gone, it is closed and goes as a stopped one. */
   async function leave(account: Account, on: AgentView[]): Promise<{ error: string } | { stays: Stays[] }> {
     const standard = store.list(account.engine).find(({ home: folder }) => folder === null)!
-    const running = on.filter(({ active }) => active), stopped = on.filter(({ active }) => !active)
+    const waiting = on.filter(({ awaitsEngine }) => awaitsEngine), rest = on.filter(({ awaitsEngine }) => !awaitsEngine)
+    const running = rest.filter(({ active }) => active), stopped = rest.filter(({ active }) => !active)
     // Every one that can't go now is named, so that the person sees them all at once.
     const kept: Held[] = [], going: [AgentView, number][] = []
     for (const row of running) {
@@ -976,6 +978,16 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       const was = switcher.state(row.agentId)
       cancelAll(asked.slice(i))
       return stays([held(row, was?.why ?? (was?.show === 'waiting' ? await waitsOn(row) : 'unsure'), { ...was })])
+    }
+    for (const { agentId } of waiting) {
+      // Read again: its engine may have come up during those switches, and be at work, or the person closed it.
+      const row = eachOnce(await rows()).find((each) => each.agentId === agentId)
+      if (!row) continue
+      if (row.awaitsEngine) {
+        const closed = await door.close(row).catch((error: unknown) => { log(`agent not closed · ${errorKind(error)}`); return false })
+        if (!closed) return stays([held(row, 'unsure')])
+      } else if (row.active) return stays([held(row, 'busy')])
+      stopped.push({ ...row, active: false })
     }
     // Stopped ones never hold it: one that can't go stays where it is, its conversation with it.
     return { stays: (await stoppedToDefault({ engine: account.engine, home: account.home! }, stopped)).stays }

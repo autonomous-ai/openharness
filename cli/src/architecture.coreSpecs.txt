@@ -307,13 +307,16 @@ engines/claude/backgroundCommands.spec.ts
 engines/claude/cappedDraft.spec.ts
 engines/claude/dialogCaptures.spec.ts
 engines/claude/lists.spec.ts
+engines/claude/live.spec.ts
 engines/claude/restartProfile.spec.ts
 engines/claude/runtimeProfile.spec.ts
 engines/claude/shortPane.spec.ts
 engines/claude/statusLine.spec.ts
 engines/claude/subagentStats.spec.ts
+engines/claude/wrappedQuestion.spec.ts
 engines/codex/asyncQuestions.spec.ts
 engines/codex/lastTurn.spec.ts
+engines/codex/live.spec.ts
 engines/codex/providerMove.spec.ts
 engines/codex/restartProfile.spec.ts
 engines/codex/screenHolds.spec.ts
@@ -821,6 +824,7 @@ lib/registryPersistence.heldLoop.spec.ts
 lib/registryPersistence.read.spec.ts
 lib/registryPersistence.spec.ts
 lib/remoteRelay.spec.ts
+lib/remoteRelayLateFrames.spec.ts
 lib/remoteRelayRefusal.spec.ts
 lib/remoteRelayRestart.spec.ts
 lib/remoteViewerRelay.spec.ts
@@ -852,6 +856,7 @@ lib/sessionCheckpoint.sqlite.spec.ts
 lib/sessionGitContext.spec.ts
 lib/sessionGitPullRequest.spec.ts
 lib/sessionInput.spec.ts
+lib/sessionInputAnswer.spec.ts
 lib/sessionInputLeft.spec.ts
 lib/sessionInputRestart.spec.ts
 lib/sessionRepair.bounds.spec.ts

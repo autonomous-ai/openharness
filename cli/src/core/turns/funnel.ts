@@ -186,7 +186,7 @@ export function funnelFor({
           outside('devices', () => device()?.turnEnded(agentId, event.payload.aborted === true))
           deviceInput.onTurnEnded(agentId)
         }
-        input.onTurnEnded(agentIdFor(sessionId))
+        input.onTurnEnded(agentIdFor(sessionId), false, event.payload.aborted === true)
         // The turn's question closes with it, and the pane is read on for a while, not stopped at once: an engine
         // can draw a dialog as its turn ends, after this end is read (#5326).
         // Command Code asks AFTER the turn: `ask_user_question` ends the turn (its Stop hook fires), the

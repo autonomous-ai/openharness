@@ -1,4 +1,6 @@
-import { parseEngineQuestionPane } from '../engines/screens.js'
+import { readFileSync } from 'node:fs'
+import { stripAnsi } from '../engines/kit/questionPane.js'
+import { parseEngineQuestionPane, screenFor } from '../engines/screens.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LAUNCH_READ_MS, questionRequestId, type QuestionView } from '../lib/questionController.js'
 import type { PaneAsk, PersonDialog } from '../engines/facets/screen.js'
@@ -30,7 +32,6 @@ function setup(over: Partial<QuestionDeps> = {}) {
     deviceInput: { setUserAction: vi.fn() },
     waitOver: vi.fn(),
     liveTurn: () => undefined,
-    subagentsRun: () => false,
     ...over,
   }
   return { deps, asking: createQuestions(deps) }
@@ -409,6 +410,9 @@ describe('questions', () => {
     const held = vi.spyOn(asking.questionWatcher, 'heldRequestId').mockReturnValue('r1')
     expect(given(asking.questions).heldRequestId('s1', view)).toBe('r1')
     expect(held).toHaveBeenCalledWith('s1', view)
+    const words = vi.spyOn(asking.questionWatcher, 'heldQuestion').mockReturnValue('Which drink, then?')
+    expect(given(asking.questions).heldQuestion('s1', 'r1', view)).toBe('Which drink, then?')
+    expect(words).toHaveBeenCalledWith('s1', 'r1', view)
   })
 
   // A Claude Code dialog taller than its pane has lost its question off the top (#4874): the words its
@@ -425,17 +429,19 @@ describe('questions', () => {
   })
 
   // What lets a turn's end, or a window's, close a dialog answered here but still drawn (QuestionWatcher.noteAnswered).
-  it('tells the watcher of an answer that went in, under its session and request id', async () => {
+  it('tells the watcher of an answer\'s key and that it went in, under its session and request id', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const question: QuestionView = { kind: 'question', question: 'Drink?', multi: false, typeRow: null,
       rows: [option('1', 'Tea'), option('2', 'Coffee')] }
     const readQuestion = vi.fn(async (): Promise<PaneAsk> => ({ question: null, dialog: null }))
       .mockResolvedValueOnce({ question, dialog: null })
     const { asking } = setup({ readQuestion, questionControlFor: () => ({ apply: async () => true }) })
-    const noteAnswered = vi.spyOn(asking.questionWatcher, 'noteAnswered')
+    const noteKeyed = vi.spyOn(asking.questionWatcher, 'noteKeyed'), noteAnswered = vi.spyOn(asking.questionWatcher, 'noteAnswered')
     const requestId = questionRequestId('s1', question)
     expect(await asking.answer({ requestId, sessionId: 's1', answers: { 'Drink?': 'Tea' } })).toEqual({ ok: true })
     expect(noteAnswered).toHaveBeenCalledExactlyOnceWith('s1', requestId)
+    expect(noteKeyed).toHaveBeenCalledWith('s1', requestId)
+    expect(noteKeyed.mock.invocationCallOrder[0]).toBeLessThan(noteAnswered.mock.invocationCallOrder[0])
   })
 
   // What an approval's id rests on (#6147): the watcher names it by this and an answer is checked by the same.
@@ -459,15 +465,103 @@ describe('questions', () => {
     expect(asked(row({ engine: 'codex' }), read({ asking: '7|c1' }))).toBeUndefined()
   })
 
-  // Its reader may have started past the call that launched it: a restart, or Claude Code's compaction (#6147).
-  it('is in doubt which asking it is while a subagent runs, whatever its reader says', () => {
-    const live = { engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, asking: '7|c1' }) } as const
-    const run = new Set(['s1'])
+  // A subagent's own dialog says so on the screen, so what the lead asks is told by the lead's records alone (#6153).
+  it('says which asking it is, and its call, while a subagent runs', () => {
+    const live = { engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, asking: '7|c1', call: 'c2' }) } as const
     const { asking } = setup({ resolve: () => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: 1 }) as RegisteredSession,
-      liveTurn: () => live, subagentsRun: (sessionId) => run.has(sessionId) })
-    expect(given(asking.questionWatcher).asking('a1')).toBeNull()
-    run.clear()
+      liveTurn: () => live })
     expect(given(asking.questionWatcher).asking('a1')).toBe('7|c1')
+    expect(given(asking.questions).openCall('a1')).toBe('c2')
+  })
+
+  // What tells this turn's own dialog from one left drawn, and an answer taken from another call's end beside it (#6153).
+  it('says the call open in an asking it knows, and none in doubt', () => {
+    const call = (turn: object, bound = true) => {
+      const { asking } = setup({ resolve: () => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: bound ? 1 : null }) as RegisteredSession,
+        liveTurn: () => ({ engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, call: 'c2', ...turn }) }) })
+      const said = given(asking.questionWatcher).openCall('a1')
+      expect(given(asking.questions).openCall('a1')).toBe(said)
+      return said
+    }
+    expect(call({ asking: '7|c1' })).toBe('c2')
+    expect(call({ asking: '7|c1', call: undefined })).toBeUndefined()
+    expect(call({})).toBeUndefined()
+    expect(call({ asking: '7|c1', turnOpen: false })).toBeUndefined()
+    expect(call({ asking: '7|c1' }, false)).toBeUndefined()
+  })
+
+  it('says whether that call is a question of the model\'s own', () => {
+    const open = (turn: object) => {
+      const { asking } = setup({ resolve: () => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: 1 }) as RegisteredSession,
+        liveTurn: () => ({ engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, call: 'c2', ...turn }) }) })
+      const said = given(asking.questionWatcher).questionOpen('a1')
+      expect(given(asking.questions).questionOpen('a1')).toBe(said)
+      return said
+    }
+    expect(open({ asking: '7|c1', question: true })).toBe(true)
+    expect(open({ asking: '7|c1' })).toBe(false)
+    expect(open({ asking: '7|c1', question: true, turnOpen: false })).toBe(false)
+  })
+
+  // A permission's rows as they are drawn (facets/screen.ts `drawn`) are not masked: they tell one request at two widths, in
+  // this process alone. A plan's words are in no other field, so any sent or logged would have come from there (#6172).
+  it('sends, logs and keeps in a file nothing of a permission\'s rows as drawn: over a draft, told, at a new width, told again, answered, closed', async () => {
+    vi.useFakeTimers()
+    const own = (name: string) => readFileSync(new URL(`../engines/claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
+    const key = ['sk-', 'F4keKey1'.repeat(4)].join('')
+    const plan = (width: number) => stripAnsi(own('permission-ready-plan-2.1.358-100x40')).replace('1. Make a file', () => `1. Use ${key}`)
+      .replace(/([\u2594\u254c\u2500])\1{90,}/g, (rule, one: string) => one.repeat(rule.length - 100 + width))
+    const drawn = [100, 60].map((width) => (screenFor('claude').inspect(plan(width)).question as QuestionView).drawn!)
+    expect(drawn.map(({ width }) => width)).toEqual([100, 60])
+    for (const { rows } of drawn) expect(rows).toContain(key)
+
+    const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) => vi.spyOn(console, level).mockImplementation(() => {}))
+    let pane = own('draft-permission-2.1.358-100x30')
+    const heard = vi.fn(), apply = vi.fn(async () => false)
+    const { deps, asking } = setup({
+      terminal: { captureTerminal: async () => pane, submitTerminal: vi.fn(async () => true), keyTerminal: vi.fn(async () => true) },
+      resolve: () => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: 1 }) as RegisteredSession,
+      liveTurn: () => ({ engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, asking: '7|c1', call: 'c2' }) }),
+      readQuestion: (_session, capture) => { const { question, dialog } = screenFor('claude').inspect(capture); return { question, dialog } },
+      questionControlFor: () => ({ apply }),
+    })
+    asking.hearQuestions(heard)
+    const polls = (count: number) => vi.advanceTimersByTimeAsync(1_500 * count)
+    const sent = () => [deps.clients.sendCommander, deps.clients.sendLocal, deps.clients.sendRemote].flatMap((send) => vi.mocked(send).mock.calls)
+    const told = () => sent().map(([frame]) => frame as { type: string; payload: { requestId?: string; questions?: Array<{ q: string; options: string[] }> } })
+      .filter((frame) => frame.type === 'commander_question')
+    const answered: unknown[] = []
+    const answer = async (): Promise<void> => {
+      const { payload } = told().at(-1)!, [question] = payload.questions ?? []
+      const result = asking.answer({ sessionId: 's1', requestId: payload.requestId!, answers: { [question?.q ?? 'any']: question?.options.at(-1) ?? 'No' } })
+      await polls(8)
+      answered.push(await result)
+    }
+    asking.questionWatcher.start('s1')
+    await polls(2)
+    await answer()
+    for (const width of [100, 60]) { pane = plan(width); await polls(2) }
+    await answer()
+    asking.questionWatcher.reset()
+    await polls(2)
+    asking.reannounceRemote('app')
+    const open = asking.openQuestionFrames()
+    pane = ''
+    await polls(3)
+    // The draft's card, its words on its id, and the same at the new width: told on one id throughout.
+    expect(new Set(told().map(({ payload }) => payload.requestId)).size).toBe(1)
+    expect(open).toHaveLength(1)
+    expect(answered).toEqual([{ ok: false, error: 'ANSWER_FAILED', detail: DIALOG_LINES.draft }, expect.objectContaining({ ok: false })])
+    expect(sent().map(([frame]) => (frame as { type: string }).type)).toContain('commander_question_close')
+    asking.questionWatcher.stopAll()
+    const out = JSON.stringify([sent(), open, answered, heard.mock.calls, vi.mocked(deps.deviceInput.setUserAction).mock.calls,
+      vi.mocked(deps.waitOver).mock.calls, logs.flatMap((log) => log.mock.calls)])
+    expect(out).toContain('Would you like to proceed?')
+    expect(out).not.toContain(key)
+    expect(out).not.toContain('"drawn"')
+    // Neither the watcher nor this module writes a file: a file is kept of the frames alone.
+    for (const file of ['./questions.ts', '../lib/questionController.ts']) expect(readFileSync(new URL(file, import.meta.url), 'utf8')).not.toMatch(/['"](?:node:)?fs(?:\/promises)?['"]/)
+    vi.useRealTimers()
   })
 
   it('answers from the hook questions the watcher keeps', () => {

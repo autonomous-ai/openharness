@@ -292,7 +292,7 @@ void main() {
       });
       await tester.pump();
       expect(paneListLineInks(tester, asked).first, (
-        'Needs your input',
+        'Needs you',
         paneListActivityInk(HarnessActivity.needsInput),
       ));
       expect(

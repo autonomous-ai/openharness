@@ -126,6 +126,21 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
     expect(a.t.keys).toEqual(['Enter'])
   })
 
+  // Claude Code's permission opened over the words in its box (2.1.358, #6173): the box holding them alone, their Enter goes in
+  // as before, the permission then the devices'; with anything else there, nothing is pressed.
+  it.runIf(engine === 'claude')('presses the Enter of its words under a dialog over the box, never of a box holding more', async () => {
+    const over = (box: string) => readFileSync(new URL('../engines/claude/__fixtures__/draft-permission-2.1.358-80x24.txt', import.meta.url), 'utf8')
+      .replace('half a made-up sentence', box)
+    const a = await leave()
+    a.t.readable = true
+    a.t.dialog = over('the first ask and mine')
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_IN_BOX })
+    expect(a.t.keys).toEqual([])
+    a.t.dialog = over('the first ask')
+    expect(await a.left.look('a1')).toEqual({ end: 'sent', result: ok })
+    expect(a.t.keys).toEqual(['Enter'])
+  })
+
   it('is the person\'s once they changed it: never sent, never cleared', async () => {
     const a = await leave()
     a.t.readable = true
@@ -2188,6 +2203,193 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     expect(r.events.slice(-2)).toEqual(['team:msg:2 queued', 'team:msg:2 rejected'])
     expect(r.t).toMatchObject({ box: 'review 3f2a9c1', sent: [], keys: ['C-c'] })
     r.done()
+  })
+
+  // A No or an Esc to what the agent asked ends its turn: Codex 0.180 puts what was typed into that turn back in its box, unsent
+  // (engines/codex/__fixtures__/aborted-message-back-*), as its Stop's Ctrl-C does. Claude Code sends it on as the next turn.
+  describe('a turn ended by the answer to what the agent asked', () => {
+    const NOTE = 'a made-up note sent meanwhile', LAST = 'a last note, after it all'
+    const captured = (name: 'open' | 'after') => readFileSync(new URL(`../engines/codex/__fixtures__/aborted-message-back-${name}-0.180.0-80x24.txt`, import.meta.url), 'utf8')
+    /** Codex asks, its message typed into the turn; the No ends the turn, the message back in its box, before the answer lets
+     *  the pane go (0.9 s in the run this is of). */
+    const answeredNo = async (from: 'app' | 'teammate' = 'app', put = true) => {
+      const r = atWork('codex')
+      const first = from === 'app' ? await r.ask(NOTE) : (await r.send(NOTE), undefined)
+      r.t.dialog = captured('open')
+      const answer = r.input.acquireControl('a1', { forAnswer: true })!
+      expect(answer).not.toBeNull()
+      r.t.queue.splice(0)
+      Object.assign(r.t, put ? { box: NOTE, working: false, dialog: captured('after') } : { working: false, dialog: null })
+      r.input.onTurnEnded('a1', false, true)
+      await pass(900)
+      answer()
+      return { r, first }
+    }
+    const reads = (r: { t: { captures: number } }) => r.t.captures
+
+    it('a person\'s: told it waits in the box; the next message sends it first, alone, and is typed after it', async () => {
+      const { r, first } = await answeredNo()
+      await pass(3_000)
+      // Its app heard it sent, its one ending: it is told as after a Stop.
+      expect(first!.told()).toEqual([['sent']])
+      expect(first!.counted).toEqual(['withheld'])
+      expect(r.said).toEqual([messageStillWaitsText('codex')])
+      expect(r.t).toMatchObject({ box: NOTE, sent: [], keys: [] })
+      r.t.dialog = null
+      await r.ask(LAST)
+      await pass(5_000)
+      // Its one Enter, then the next message's own, typed after it.
+      expect(r.t).toMatchObject({ box: '', sent: [NOTE], queue: [LAST], keys: ['Enter'] })
+      r.done()
+    })
+
+    it('a teammate\'s: the next message sends it first, alone, and is told to no app', async () => {
+      const { r } = await answeredNo('teammate')
+      await pass(3_000)
+      expect(r.t).toMatchObject({ box: NOTE, sent: [], keys: [] })
+      r.t.dialog = null
+      await r.send(LAST, 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box: '', sent: [NOTE], queue: [LAST] })
+      expect(r.said).toEqual([])
+      r.done()
+    })
+
+    it('an answer to the next question, asked as the box is looked at, waits for the look and goes in', async () => {
+      const { r } = await answeredNo()
+      r.t.dialog = captured('open')
+      let answer: (() => void) | null = null, waited = 0
+      while (!answer && waited < 2_000) { answer = r.input.acquireControl('a1', { forAnswer: true }); if (!answer) { await pass(100); waited += 100 } }
+      expect(answer).not.toBeNull()
+      answer!()
+      r.done()
+    })
+
+    it('the person typing at the computer as it looks: theirs, nothing kept or said', async () => {
+      const { r, first } = await answeredNo()
+      r.t.dialog = null
+      r.t.box = ''
+      r.input.personTyped('a1')
+      r.t.box = NOTE
+      await pass(3_000)
+      expect(first!.told()).toEqual([['sent']])
+      expect(r.said).toEqual([])
+      r.done()
+    })
+
+    it('a box that never shows the words: taken as before, within the look\'s bound', async () => {
+      const { r, first } = await answeredNo('app', false)
+      await pass(2_000)
+      expect(first!.counted).toEqual(['taken'])
+      expect(first!.told()).toEqual([['sent']])
+      expect(r.said).toEqual([])
+      r.done()
+    })
+
+    it('the next message, sent before the answer lets the pane go, waits for the look and is typed after the words it kept', async () => {
+      const r = atWork('codex'), first = await r.ask(NOTE)
+      r.t.dialog = captured('open')
+      const answer = r.input.acquireControl('a1', { forAnswer: true })!
+      r.t.queue.splice(0)
+      Object.assign(r.t, { box: NOTE, working: false, dialog: captured('after') })
+      r.input.onTurnEnded('a1', false, true)
+      await pass(400)
+      r.t.dialog = null
+      const sending = r.send(LAST, 'app')
+      await pass(500)
+      answer()
+      await pass(6_000)
+      await sending
+      expect(first.counted).toEqual(['withheld'])
+      expect(r.t).toMatchObject({ box: '', sent: [NOTE], queue: [LAST], keys: ['Enter'] })
+      r.done()
+    })
+
+    it.each(['the question', 'the working line'])('%s still drawn as the look begins: read again until the words show', async (what) => {
+      const r = atWork('codex'), first = await r.ask(NOTE)
+      r.t.dialog = captured('open')
+      const answer = r.input.acquireControl('a1', { forAnswer: true })!
+      r.t.queue.splice(0)
+      Object.assign(r.t, what === 'the question' ? { box: '', working: false } : { box: '', working: true, dialog: null })
+      r.input.onTurnEnded('a1', false, true)
+      await pass(900)
+      answer()
+      await pass(300)
+      Object.assign(r.t, { box: NOTE, working: false, dialog: captured('after') })
+      await pass(3_000)
+      expect(first.counted).toEqual(['withheld'])
+      expect(r.said).toEqual([messageStillWaitsText('codex')])
+      r.done()
+    })
+
+    it('a Stop that came and went before the look: nothing kept, as after a Stop', async () => {
+      const r = atWork('codex'), first = await r.ask(NOTE)
+      r.t.dialog = captured('open')
+      const answer = r.input.acquireControl('a1', { forAnswer: true })!
+      r.t.queue.splice(0)
+      Object.assign(r.t, { box: NOTE, working: false, dialog: captured('after') })
+      r.input.onTurnEnded('a1', false, true)
+      // The person's Stop, which finds the turn over: it presses nothing, and its mark stays.
+      void r.input.cancel('a1')
+      await pass(900)
+      answer()
+      await pass(3_000)
+      expect(first.counted).toEqual(['taken'])
+      expect(r.said).not.toContain(messageStillWaitsText('codex'))
+      r.done()
+    })
+
+    it('a read of the box that never answers lets the pane go at the look\'s bound', async () => {
+      const r = atWork('codex')
+      await r.ask(NOTE)
+      r.t.dialog = captured('open')
+      const answer = r.input.acquireControl('a1', { forAnswer: true })!
+      r.t.queue.splice(0)
+      Object.assign(r.t, { box: NOTE, working: false, dialog: captured('after') })
+      r.input.onTurnEnded('a1', false, true)
+      vi.spyOn(r.deps.submission, 'read').mockReturnValue(new Promise(() => {}))
+      answer()
+      await pass(2_000)
+      const next = r.input.acquireControl('a1', { forAnswer: true })
+      expect(next).not.toBeNull()
+      next?.()
+      r.done()
+    })
+
+    it('words the box may hold, not provably: kept and told too, and the next message presses nothing on them', async () => {
+      const r = atWork('codex'), first = await r.ask(NOTE)
+      r.t.dialog = captured('open')
+      const answer = r.input.acquireControl('a1', { forAnswer: true })!
+      r.t.queue.splice(0)
+      Object.assign(r.t, { box: NOTE, working: false, dialog: captured('after') })
+      const read = r.deps.submission.read.bind(r.deps.submission)
+      vi.spyOn(r.deps.submission, 'read').mockImplementation(async (...asked) => {
+        const reading = await read(...asked)
+        return reading?.box === 'own' ? { ...reading, box: 'maybe' } : reading
+      })
+      r.input.onTurnEnded('a1', false, true)
+      answer()
+      await pass(3_000)
+      expect(first.counted).toEqual(['withheld'])
+      expect(r.said).toEqual([messageStillWaitsText('codex')])
+      r.t.dialog = null
+      await r.ask(LAST)
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box: NOTE, sent: [], keys: [] })
+      r.done()
+    })
+
+    it('a turn that ends as ever, or Claude Code\'s, is not looked at', async () => {
+      for (const [engine, aborted] of [['codex', false], ['claude', true]] as const) {
+        const r = atWork(engine), first = await r.ask(NOTE)
+        const before = reads(r)
+        r.input.onTurnEnded('a1', false, aborted)
+        expect(first.counted).toEqual(['taken'])
+        await pass(3_000)
+        expect(reads(r)).toBe(before)
+        r.done()
+      }
+    })
   })
 
   describe('claude, which runs them itself', () => {

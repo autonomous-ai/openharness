@@ -48,6 +48,10 @@ final _cut = {
   'gap-at-submit-2.1.339-80x24',
   'gap-at-submit-2.1.357-80x24',
   'gap-none-at-submit-2.1.357-80x24',
+  // 2.1.358's text field while empty, captured ahead of its reader.
+  'mcp-elicitation-form-text-2.1.358-40x24',
+  'mcp-elicitation-form-text-2.1.358-80x24',
+  'mcp-elicitation-form-text-required-2.1.358-80x24',
 };
 
 /// Those cut above their question: nothing to show, today as before.
@@ -137,9 +141,10 @@ void main() {
       }
     }
     // The 125 read before it was asked whether they are whole, #6124's two of Codex's approval under a live line, and
-    // #6144's two of Claude Code's question back at the bottom after a scroll, whole, and #6158's 36 of Claude Code's tab
-    // bar, its Submit tab and a question's own Submit row.
-    expect(read, hasLength(165));
+    // #6144's two of Claude Code's question back at the bottom after a scroll, whole, #6158's 36 of Claude Code's tab
+    // bar, its Submit tab and a question's own Submit row, eleven of 2.1.358's MCP forms, #6173's question over a
+    // cleared draft, #6176's Codex approval over a message put back, and #6177's four of a fetch an ask rule raised.
+    expect(read, hasLength(182));
     expect(cut, _cut);
     expect(blank, _noQuestion);
     // The row that opens a text field is no answer.

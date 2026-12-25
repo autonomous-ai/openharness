@@ -90,6 +90,9 @@ export interface TerminalBackend<Ref extends TerminalRuntimeRef = TerminalRuntim
   isHeld?(runtime: Ref, token: string): Promise<boolean | 'unknown'>
   /** Close the pane only while it still runs the held shell under [token]: an adoption cancelled, or rolled back. */
   killHeld?(runtime: Ref, token: string, current: () => boolean): Promise<TerminalActionResult>
+  /** The server these panes are on now (tmux's pid and start), null when it did not say. Left out by a backend that never
+   *  gives a pane's number out again (the pty host): its panes need no server to be told apart. */
+  server?(): Promise<string | null>
   /** Why [respawn] would refuse [request] here (a tmux too old for `-e`), asked before a restart stops anything;
    *  null when it would try. Left out: never refused. */
   respawnRefusal?(request: Pick<TerminalRespawnRequest, 'env'>): Promise<string | null>

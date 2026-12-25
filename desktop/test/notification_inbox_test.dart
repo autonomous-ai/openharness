@@ -218,7 +218,7 @@ void main() {
         },
       });
       expect(app.agentUnread.kindFor('m', 'a0'), AlertKind.done);
-      expect(notificationInbox(app).single.label, 'Finished');
+      expect(notificationInbox(app).single.label, 'Done');
       app.stateOf('m')!.blockedAgents['a1'] = waitingQuestion('a1');
       app.agentUnread.mark('m', 'a1', AlertKind.needsYou);
       app.markAgentSeen('m', 'a0');
@@ -787,7 +787,7 @@ void main() {
 
         // Read once, and whole.
         expect(
-          find.bySemanticsLabel('Agent 0, Needs input, $long · Test host'),
+          find.bySemanticsLabel('Agent 0, Needs you, $long · Test host'),
           findsOneWidget,
         );
         expect(
@@ -1154,7 +1154,7 @@ void main() {
     );
     expect(find.byTooltip('Close notifications'), findsOneWidget);
     expect(tester.getSize(inbox).width, 440);
-    expect(find.byTooltip('Needs input'), findsWidgets);
+    expect(find.byTooltip('Needs you'), findsWidgets);
     expect(find.byTooltip('Failed'), findsWidgets);
     expect(
       entryWords(tester, row('a8')),

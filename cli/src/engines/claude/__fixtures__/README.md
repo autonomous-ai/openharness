@@ -32,6 +32,7 @@ answered in the terminal; it is never offered as a question. A **question** or *
 | Auto mode can't check | `auto_mode` | `Stay in auto mode?` | `auto-mode-cant-check-2.1.351-100x30.txt` |
 | Fullscreen renderer offer | `renderer` | `Try fullscreen?` | `fullscreen-offer-2.1.351-*` |
 | Its view scrolled up over its permission or question, the dialog below the edge (`Waiting for your answer` over the last row) | `scrolled` | `Scroll down to answer` | `scrolled-{permission,question}-{up,pageup,pageup-first}-2.1.358-*` |
+| Its permission or question over a draft in its box (`Send or clear your message to answer` over the box) | `draft` | `Clear your message to answer` | `draft-{permission,question}-2.1.358-*` |
 | Dangerous `rm` prompt, blocked by itself after 2:00 (#5599) | permission | — | `autoblock-2.1.347-*`, `autoblock-2.1.351-*`, `autoblock-ticked-*` |
 | Teammate prompt in the lead's pane | permission | — | `teammate-permission-2.1.351-*` |
 | MCP sign-in mid-call | question | — | `mcp-signin-midcall-2.1.351-*`; at 60 × 20 the question reads only its last line, and still rings (Found, not done) |
@@ -428,6 +429,81 @@ in no string of its own, so its words come from the issue's pane and are pinned 
 | permission-fetch-long-2.1.357-80x24.txt | the same | a long address: on its own row under `url:` |
 | permission-mcp-long-2.1.357-60x20.txt | 60 × 20 | an MCP tool with a long server and tool name: Claude Code cuts the tool's name with `…` |
 
+## Claude Code 2.1.358: a plain web search (#6177)
+
+`DO:WebSearch {"query":"green tea"}` with no rule, in a Harness pane, a stand-in model and a throwaway home. In a pane up
+to 96 columns wide Claude Code closes the dialog with `│ This tool: Web Search` under the box; from 97 it draws none
+(swept 40 to 120). 2.1.351 and 2.1.357 drew it too; 2.1.345, 2.1.339 and 2.1.326 didn't. At 50 columns and under, the words go
+onto a second row behind the gutter. Past two rows they are cut with `…`, and `(ctrl+o to expand description)` is drawn
+under them; the call in the box (`Web Search("…")`) holds them all.
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| permission-search-2.1.358-{43x30,80x30,120x30}.txt | 43, 80 and 120 × 30 | the search: at 43 its words on a second row and the `This tool` row, at 80 the `This tool` row, at 120 neither |
+| permission-search-2.1.339-80x30.txt | 80 × 30 | 2.1.339's: no `This tool` row, and its row 2 `Yes, and don't ask again for Web Search commands in …` |
+
+## Claude Code 2.1.358: a read outside the project (#6177)
+
+`DO:Read` of `/tmp/outside/notes.txt`, and of a file 62 letters deep under it, in a Harness pane, a stand-in model and a
+throwaway home. Claude Code draws the path in the box as a link to the file (OSC 8, `ESC ]8;id=…;file://<path> ESC \`
+… `ESC ]8;; ESC \`). Where the path wraps, each row's part of it is a link of its own to the whole path. 2.1.326, 2.1.339
+and 2.1.357 drew it the same in such a pane. The 2.1.357 read captures above hold no link.
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| permission-read-2.1.358-{43x30,80x30,120x30}.txt | 43, 80 and 120 × 30 | `Read(/tmp/outside/notes.txt)`, its path a link |
+| permission-read-{space,accent}-2.1.358-80x30.txt | 80 × 30 | `/tmp/outside/green tea/notes.txt` and `/tmp/outside/thé/notes.txt`: the link's address is the path's file address, `green%20tea` and `th%C3%A9` |
+| permission-read-far-2.1.358-{43x30,80x30,120x30}.txt | 43, 80 and 120 × 30 | the long path: over two rows at 43 and 80, a link on each; at 43 its "allow reading from" row over four rows |
+
+## Claude Code 2.1.358: a permission an ask rule raises (#6177)
+
+An `ask` rule in the throwaway home's or project's settings (`Bash(touch:*)`, `WebFetch(domain:example.com)`,
+`mcp__mini__echo` of a stand-in MCP server, `WebSearch`, `Edit`, `Read`), in a Harness pane with a stand-in model. Claude
+Code says which rule asks and from where: `Rule <rule> from <source> says to ask.`, then `/permissions to update rules`.
+The sources are `user settings`, `shared project settings`, `project local settings` and `enterprise managed settings`;
+the managed one has no `/permissions` row. Where the rule's row is long it goes behind a `│ ` gutter, and the
+`/permissions` row never does. It is drawn:
+- under a command's box and a fetch's, between blank rows;
+- at the end of an MCP tool's tail, after a blank row and over its `│ This tool:` row;
+- right under a search's box.
+
+An edit and a read draw none. The rows are the same as without a rule (a command's `1. Yes`, `2. No`).
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| permission-ask-rule-{user,project,local,managed}-2.1.358-{43x30,80x30,120x30}.txt | 43, 80 and 120 × 30 | `touch made.txt`, the rule from each source; at 43 over two rows |
+| permission-ask-rule-user-light-2.1.358-80x30.txt | 80 × 30 | the same in the light theme |
+| permission-ask-rule-fetch-2.1.358-{43x30,80x30,120x30}.txt, permission-ask-rule-fetch-managed-2.1.358-80x30.txt | 43, 80 and 120 × 30 | a fetch of `example.com`; at 43 its host on a second row, not whole without a rule either |
+| permission-ask-rule-mcp-2.1.358-{43x30,80x30,120x30}.txt, permission-ask-rule-mcp-project-2.1.358-80x30.txt | the same | the tool `mini — Echo`: after its description, over `│ This tool:` (none at 120) |
+| permission-ask-rule-search-2.1.358-80x30.txt | 80 × 30 | a search: right under the box |
+| permission-ask-rule-{edit,read}-2.1.358-80x30.txt | 80 × 30 | an edit and a read inside the project: no paragraph |
+| permission-sweep-ask-rule-2.1.358-40to120x30.json | 40 to 120 × 30 | `touch` of a 67-letter path whose exact rule asks: the rule's row behind the gutter, broken inside the path at some widths; up to 74 columns the box wraps the command too. The dialog's lines from its frame to its footer |
+
+## Claude Code 2.1.357: a folder's "always allow" row full to its wrap (#6166)
+
+`date >> ran.txt` in a project folder of a chosen length, so that its `Yes, and always allow access to … from this
+project` row fills the dialog's wrap. Claude Code drops the space it wraps at, and breaks a folder longer than a row inside
+its name: from 74 letters at 80 columns, 54 at 60 and 37 at 43. The rows of 30 are the pane's.
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| permission-access-edge-2.1.357-{80x30,60x30}.txt, permission-access-edge-light-2.1.357-80x30.txt | 80 × 30, 60 × 30 | the row full to the wrap with `from this`, then `project`: dark and light |
+| permission-access-alone-2.1.357-{80x30,43x30}.txt | 80 × 30, 43 × 30 | the folder alone on its row, full to the wrap, then `from this project` |
+| permission-access-cut-2.1.357-{80x30,60x30,43x30}.txt | 80 × 30, 60 × 30, 43 × 30 | the folder broken inside its name at the wrap (at 60 over three rows) |
+| permission-access-near-2.1.357-80x30.txt | 80 × 30 | the folder alone on its row, one cell short of the wrap |
+| permission-sweep-2.1.357-40to120x30.json | 40 to 120 × 30 | the plain card (`/tmp/htmux-…/projects/real`, the auto-mode row) at every width, the dialog's lines from its frame to its footer; 2.1.358 drew the same |
+
+## Claude Code 2.1.357: a question that wraps (#6166)
+
+A question with boxes to tick, 91 letters long, at three widths: Claude Code draws it behind a `│ ` gutter on each of
+its lines, under the blank row under its `Ask · Fruits` line. A question of one line has no gutter.
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| ask-wrapped-2.1.357-{80x30,60x30,43x30}.txt, ask-wrapped-light-2.1.357-60x30.txt | 80, 60, 43 × 30 | the question over two or three gutter rows, its three options and `Type something else` |
+| ask-run-2.1.357-{80x30,43x30}.txt | 80, 43 × 30 | a made-up run of 133 letters after `Which of these fruits go with`: broken inside at the gutter's wrap, two cells short of the frame |
+| ask-run-alone-2.1.357-{80x30,43x30}.txt | the same | the run first, alone at its row's start |
+
 Real captures of Claude Code 2.1.357 in a throwaway home, in a container with no network, against a stand-in model
 that asks for the command; each dialog closed with Esc, never answered. With SGR, as tmux's `capture-pane -e` gives.
 ## A narrow pane (#6110)
@@ -455,6 +531,19 @@ right after and 2 s later; Esc closes it and ends the turn, the same 2 s later.
 | stop-permission-2.1.358-80x24.txt | the permission as the Stop comes: `node scripts/check-links.mjs --write report.txt` |
 | stop-permission-esc-2.1.358-80x24.txt | right after Esc: `Did not run 1 call`, `Interrupted · What should Claude do instead?`, an idle box |
 
+## Claude Code 2.1.358 with a long folder in a choice (#6172)
+
+Real captures (`tmux capture-pane -e -p`) of Claude Code in a container, on a stand-in model, in a 43 × 70 pane; nothing was
+edited and every name is made up. The folder has about 100 letters, so the choice that names it stands over five lines,
+the first and four under it.
+
+| File | Shows |
+|---|---|
+| permission-long-folder-read-2.1.358-43x70.txt | a read of a file in that folder: three choices |
+| permission-long-folder-ls-2.1.358-43x70.txt | a command that lists that folder: four choices |
+| permission-long-folder-in-2.1.358-43x70.txt | a command in a project in such a folder: four choices |
+| permission-long-folder-agent-{read,ls,in}-2.1.358-43x70.txt | the same three, asked by a background subagent |
+
 ## Claude Code 2.1.358 view scrolled up over its dialog (#6144)
 
 Captured by Builder04 with `tmux capture-pane -e -p -J -S -100`, made-up content. With its own view scrolled up, Claude Code
@@ -475,6 +564,21 @@ on `48;2;50;50;50` dark and `38;2;0;0;0` on `48;2;240;240;240` light.
 | scrolled-permission-up-{light,truecolor,light-truecolor}-2.1.358-80x24.txt | a permission below the edge in a light theme, in true colour, and both |
 | scrolled-permission-up-own-message-2.1.358-80x24.txt | the notice over one of the person's own message rows: on that row's background, with no escape of its own |
 | permission-first-drawn-2.1.358-80x24.txt, permission-redrawn-2.1.358-80x24.txt | one permission as first drawn, and redrawn after a scroll with its rows padded to the pane's width: one mark |
+
+## Claude Code 2.1.358 permission or question over a draft (#6173)
+
+Real captures with a stand-in model and no account, `tmux capture-pane -p -e -J -S -100`, made-up content: a message typed
+in the box while the call was held, then the permission or the AskUserQuestion it asked. With a draft in its box, Claude
+Code draws the dialog above the box, no row marked `❯`, and in place of its own footer `Send or clear your message to answer
+· ctrl+s to stash` on the row right over the box's top rule (two rows at 40 columns). Keys go into the box, not the dialog.
+The transcript keeps a blank row over the box, so none of its words sit on that rule. Ctrl+U cleared the box: the dialog
+is drawn again as with no draft, `❯` on its first row and its own footer.
+
+| File | Shows |
+|---|---|
+| `draft-permission-2.1.358-{160x50,100x30,80x24,40x24}.txt` | a Bash permission over the draft `half a made-up sentence` |
+| `draft-question-2.1.358-{160x50,80x24,40x24}.txt` | an AskUserQuestion over the same draft |
+| `draft-{permission,question}-cleared-2.1.358-80x24.txt` | the same two, the box cleared with Ctrl+U |
 
 ## Claude Code 2.1.357, its turn over (#6127)
 
@@ -519,3 +623,95 @@ Real captures of Claude Code 2.1.337, 2.1.339 and 2.1.357, taken as the captures
 | `gap-none-at-submit-2.1.357-80x24.txt` | Submit open, both tabs with no ` ✔` | → twice |
 | `gap-at-submit-2.1.339-80x24.txt` | the first gap on 2.1.339 | Enter on `Tea`, then → |
 | `gap-at-submit-2.1.337-80x24.txt` | `☒ Drink  ☐ With`, `⚠ Some questions are unanswered` | Enter on `Tea`, then → |
+
+## Who asks, by a permission's heading (#6153)
+
+Real captures of Claude Code 2.1.358 and 2.1.209 in a container with no network, a throwaway home and a stand-in Messages API.
+Format: `tmux capture-pane -e -p`. Nothing was edited; the work folder is a throwaway one under `/tmp`. Claude Code writes who
+asks into the heading, ` · from the <name> agent`, but for 2.1.209's network request, and nothing beside the lead's.
+
+| File | Shows |
+|---|---|
+| permission-subagent-2.1.358-43x24.txt | at 43 columns the heading stands in two columns over two rows: `Bash` and `· from the general-purpose`, `command` and `agent` |
+| permission-subagent-long-2.1.358-{43x24,100x40}.txt | a long type name, cut: `from the a-kind-of-agent-with-a-… agent` |
+| permission-subagent-workflow-2.1.358-100x40.txt | a workflow's: `Bash command · from the "small" workflow`, with no word `agent` |
+| permission-ordinary-2.1.209-100x40.txt | the lead's own command as 2.1.209 draws it, no dashed rules |
+| permission-notebook-2.1.209-100x40.txt | `Edit notebook` over a box |
+| permission-overwrite-2.1.358-100x40.txt | `Overwrite file`: a write to a file that is there |
+| permission-run-workflow-2.1.358-100x40.txt | `Run a dynamic workflow?`, the lead's own ask to start one |
+| permission-ready-plan-2.1.358-100x40.txt | a plan ready to run: `Ready to code?` under a `▔` frame, its question under a rule indented by two |
+| permission-ready-plan-2.1.209-60x40.txt | the same on 2.1.209: the question, under a frame of its own, wraps at 60 columns |
+| sandbox-strip-2.1.358-100x40.txt | the sandbox refused a host: `Allow example.com in the sandbox?` in a strip over the ready prompt, no dialog |
+
+## How many requests wait, on a permission's heading (#6172)
+
+Real captures of Claude Code 2.1.358 in a container with no network, a throwaway home and a stand-in Messages API. Format:
+`tmux capture-pane -e -p`, the `first` and `second` ones with no colours. Nothing was edited; the work folder is a throwaway
+one under `/tmp`. While more than one waits the heading's row ends in `1 of 2`, a cell short of the frame, also on a dialog
+already open; the next one drawn says `2 of 2`. It is left out where fewer than two blanks would part it from the heading (54
+columns for a subagent's, 21 for the lead's), and where the heading stands in two columns.
+
+| File | Shows |
+|---|---|
+| permission-count-2.1.358-43x40.txt | the lead's own command, `1 of 2`: a background subagent's came while it was open |
+| permission-subagent-count-{first,second}-2.1.358-100x40.txt | two background subagents' dialogs for one command, `1 of 2`, then `2 of 2` |
+| permission-subagent-count-three-2.1.358-60x40.txt | the first of three subagents', `1 of 3` |
+
+## One permission as its pane's width changes (#6172)
+
+Captured as the ones above, each left open while its pane was resized. Nothing was edited. Claude Code draws the whole dialog
+again at each width, back at 100 columns as at first.
+
+| File | Shows |
+|---|---|
+| permission-width-2.1.358-{100x40,60x40,43x40}.txt | the lead's own command: its folder's row and its third row wrap at 60 and 43 |
+| permission-width-edit-2.1.358-{100x40,60x40,43x40}.txt | the lead's own Edit: its second row wraps at each, and at 43 its question too, before `notes.txt?` |
+| permission-subagent-width-2.1.358-{100x40,60x40,43x40}.txt | a background subagent's command: at 43 its heading stands in two columns over two rows |
+| permission-subagent-edit-2.1.358-{100x40,43x40}.txt | a background subagent's Edit: at 43 `Edit file · from the general-purpose` stands whole and `agent` under its `·`. Its work folder's name was put for another of the same length |
+
+## Claude Code 2.1.358 MCP elicitation (form, choice, URL)
+
+Real captures of Claude Code 2.1.358 (linux-arm64, from its npm package) in a container with no network: a throwaway
+`HOME` and `CLAUDE_CONFIG_DIR`, onboarding done and the work folder trusted, a local stand-in of the Messages API with a
+made-up token, the fullscreen offer answered `Not now`. A small stdio MCP server of our own (`forms`, given with
+`--mcp-config` and `--strict-mcp-config`, its tools allowed) asks with `elicitation/create`: `ask_name` a form with one
+required text field, `ask_size` a form with one choice of three, `ask_link` the URL mode at an `example.invalid` address.
+Format: `tmux capture-pane -p -e -J -S -100`. All fifteen read as `mcp_input`, answered on the computer
+(`waitingDialogs.spec.ts`); the caret on Decline (`Accept  ❯ Decline`, the footer without `backspace to unset`) and the
+URL's wait for the server were told to nobody before #6154. The phone reads the eleven forms as Accept and Decline, the
+empty text field's three as not whole, and the URLs as nothing.
+
+The dialog has no box: a rule, then `MCP server “forms” requests your input` (a URL: `… wants to open a URL`), the
+server's message, the fields, `Accept    Decline`, and a footer of keys. What each key sends the server, as its log shows:
+
+- **Accept** (↓ to its row, Enter): `{action: "accept", content: {…}}` with the values; the turn goes on. With a required
+  field empty it says `This field is required` and sends nothing.
+- **Decline** (→ on that row, Enter): `{action: "decline"}`; the turn goes on.
+- **Esc**, also half typed: `{action: "cancel"}`. The tool returns and the turn ends as usual, not `Interrupted`. At 40
+  columns, Esc on an open choice list only closes the list; a second Esc cancels.
+- **The URL's Accept** opens the browser once and sends `{action: "accept"}`. A second screen follows, `MCP server
+  “forms” — waiting for completion` with `Reopen URL    Skip confirmation`, and stays after the turn has ended; Skip or
+  Esc closes it. Decline and Esc open nothing.
+
+At 40 columns the header wraps (`requests your` / `input`), a field's label and value go on rows of their own, the message
+is cut with `…`, and the URL is broken by Claude Code itself, so `-J` does not join it.
+
+| File | Shows |
+|---|---|
+| `mcp-elicitation-form-text-2.1.358-{80x24,40x24}.txt` | the text field empty: `❯ Display name*:  Type something…`, its description under it |
+| `mcp-elicitation-form-text-typed-2.1.358-80x24.txt` | the same with `Ada Example` typed |
+| `mcp-elicitation-form-text-on-accept-2.1.358-80x24.txt` | ↓ to `❯ Accept`, before Enter |
+| `mcp-elicitation-form-text-on-decline-2.1.358-80x24.txt` | → to `❯ Decline`, the field `not set` |
+| `mcp-elicitation-form-text-required-2.1.358-80x24.txt` | Accept with the field empty: `This field is required` |
+| `mcp-elicitation-form-choice-2.1.358-{80x24,40x24}.txt` | the choice closed: `Size*:  ▸ not set` |
+| `mcp-elicitation-form-choice-expanded-2.1.358-{80x24,40x24}.txt` | → opens it: `▾`, `❯ ◯ Small`, `◯ Medium`, `◯ Large` |
+| `mcp-elicitation-form-choice-picked-2.1.358-80x24.txt` | `Medium` picked with space, the list closed: `▸ Medium` |
+| `mcp-elicitation-url-2.1.358-{80x24,40x24}.txt` | `wants to open a URL`, the message, the address, `❯ Accept    Decline` |
+| `mcp-elicitation-url-waiting-2.1.358-{80x24,40x24}.txt` | after Accept: `waiting for completion`, `❯ Reopen URL    Skip confirmation` |
+| `mcp-elicitation-hooks-2.1.358.jsonl` | the hooks' input for every case, `Elicitation`, `ElicitationResult` and `Notification` only; its ids are written `<…>` |
+
+The hooks, in order: `PreToolUse` for the tool; `Elicitation` with `mcp_server_name`, `message`, `mode` and
+`requested_schema` (a URL: `url` and `elicitation_id`); `Notification` `Claude Code needs your input` with
+`notification_type` `elicitation_dialog` or `elicitation_url_dialog`; at the answer `ElicitationResult` with `mode`,
+`action` and `content`; `Notification` `elicitation_response`; then `PostToolUse` and `Stop`. `ElicitationResult`'s
+`content` holds what the person typed, so Harness must never log it.

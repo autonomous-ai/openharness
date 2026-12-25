@@ -247,6 +247,9 @@ async function move(rig: Rollover, duringStop: () => Promise<void> = async () =>
   const moveOne = createHostMove({
     registry: {
       byAgent: (id) => rows.get(id),
+      clearProcessIdentity: (id) => { const row = rows.get(id); if (row) row.processIdentity = null; return !!row },
+      updateProcessIdentity: (id, identity) => { const row = rows.get(id); if (row) row.processIdentity = identity; return !!row },
+      putBackPaneLaunch: () => true,
       confirmLaunch: async (id, input, authority) => {
         const row = rows.get(id)
         if (!row || authority?.current?.() === false) return { state: 'not-published' }

@@ -135,7 +135,7 @@ paneListStatus(AppNotifier app, TerminalPane pane, DateTime now) {
     _ =>
       machine?.agents.where((a) => a.id == agentId).firstOrNull?.lastActivityAt,
   };
-  // The state alone: `Finished · unread` would read as two parts.
+  // The state alone: `Done · unread` would read as two parts.
   final state = activity?.label.split(' · ').first;
   final parts = [
     ?state,

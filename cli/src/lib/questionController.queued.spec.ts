@@ -94,6 +94,29 @@ describe('a question queued while the turn goes on (#5520)', () => {
     expect(t.calls).toEqual([['question', A], ['gone', A]])
     t.watcher.stopAll()
   })
+  it.each([[1, 1], [2, 2]])('the turn before\'s question left as a queued one shows: its words drawn again are asked again only after two reads in a row without it: reads %i, told %i', async (reads, times) => {
+    const t = watching()
+    await t.show(ASK)
+    t.watcher.noteAnswered('s1', Q)
+    t.watcher.linger('s1', 'turn')
+    t.watcher.start('s1')
+    t.watcher.noteTurnStart('s1')
+    t.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
+    await t.show(ASK, pane(LINE), ASK, ...Array<PaneAsk>(reads).fill(pane(LINE)), ASK)
+    expect(t.calls.filter(([what, id]) => what === 'question' && id === Q)).toHaveLength(times)
+    t.watcher.stopAll()
+  })
+  it('a cut question that stands over the queued row is told in its place, as a whole one is, and the row comes back after it', async () => {
+    const t = watching()
+    const cut: PaneAsk = { question: { ...drink, question: '', partial: true, rows: drink.rows.slice(1) }, dialog: null }
+    t.watcher.noteQueuedQuestions('s1', 'c1', [Q1])
+    await t.show(pane(LINE), cut, cut, cut)
+    const id = t.calls.at(-1)![1]
+    expect(t.calls).toEqual([['question', A], ['gone', A], ['dialog', id]])
+    await t.show(pane(LINE), pane(LINE), pane(LINE))
+    expect(t.calls.slice(3)).toEqual([['gone', id], ['question', A]])
+    t.watcher.stopAll()
+  })
   it('the next comes in place after the drive\'s answer', async () => {
     const t = watching()
     t.watcher.noteQueuedQuestions('s1', 'c1', [Q1, Q2])

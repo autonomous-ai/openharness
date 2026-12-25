@@ -44,8 +44,9 @@ export interface LocalDelivery {
    * A typed attempt the core was handed, under its own delivery id. `queuedAt`: when the core said it holds it;
    * `parked`: held behind a running turn, so given back to the hook and no longer writable.
    * `typed`: in the agent's box with its Enter waiting, so the core's to finish and never the hook's as well.
+   * `hash`: of the text it types (`typedHash`), kept on the entry once it went in (`typedInto`).
    */
-  attempt?: { id: string; at?: number; queuedAt?: number; parked?: boolean; parkedAt?: number; typed?: boolean }
+  attempt?: { id: string; at?: number; queuedAt?: number; parked?: boolean; parkedAt?: number; typed?: boolean; hash?: string }
   tries: number
   nextTryAt: number
   at: number
@@ -67,8 +68,19 @@ const isOutgoing = (o: Partial<Outgoing> | null): o is Outgoing =>
   !!o && typeof o.messageId === 'string' && (o.sharedTabId === undefined || typeof o.sharedTabId === 'string')
 
 /** `tabs`: the tabs the entry is under here, each marked when the other end is not in it; none, for an entry under
- *  `message.tabId` alone, as every entry from before log tabs is. */
-export interface Entry { message: Message; statuses: DeliveryStatus[]; tabs?: LogTab[] }
+ *  `message.tabId` alone, as every entry from before log tabs is. `typed`: by agent of this computer, the hash of the text
+ *  typed into it (`typedHash`, #6168), the owner's phone's proof that a row of its chat is this message. Kept here only,
+ *  gone with the entry; never on a status, which goes back to the sender, and never logged. */
+export interface Entry { message: Message; statuses: DeliveryStatus[]; tabs?: LogTab[]; typed?: Record<string, string> }
+
+const HASH = /^[0-9a-f]{64}$/
+
+/** The hashes a file holds that are hashes, by agent; none when none are. */
+function parseTyped(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const typed = Object.fromEntries(Object.entries(raw).filter(([, hash]) => typeof hash === 'string' && HASH.test(hash)))
+  return Object.keys(typed).length ? typed : undefined
+}
 
 export interface State {
   /** Those of messages with a file, with their deliveries in `local`, are kept in `file-messages.json`, never in
@@ -97,7 +109,8 @@ function parseKept(raw: Partial<Pick<State, 'history' | 'local'>>): Pick<State, 
     const message = parseMessage(entry?.message) ?? parseKeysEntry(entry?.message)
     // Tabs that do not parse are dropped, never the entry: it is then under its message's tab, as before log tabs.
     const tabs = entry?.tabs === undefined ? null : parseLogTabs(entry.tabs)
-    return message ? [{ message, statuses: Array.isArray(entry.statuses) ? entry.statuses : [], ...(tabs?.length ? { tabs } : {}) }] : []
+    const typed = parseTyped(entry?.typed)
+    return message ? [{ message, statuses: Array.isArray(entry.statuses) ? entry.statuses : [], ...(tabs?.length ? { tabs } : {}), ...(typed ? { typed } : {}) }] : []
   })
   // Written before panes were keyed by their backend, a pane is a bare tmux `%N`: read as that tmux pane's key,
   // so a delivery made then is still the same inbox file, never one put again beside the hook's claim.
@@ -264,6 +277,12 @@ export class MessageStore {
       this.indexed = this.state.history
     }
     return this.index.get(messageId)
+  }
+
+  /** [hash] of what was typed into [agentId] for [messageId] (#6168), on its entry. */
+  typedInto(messageId: string, agentId: string, hash: string): void {
+    const entry = this.entry(messageId)
+    if (entry) entry.typed = { ...entry.typed, [agentId]: hash }
   }
 
   /**

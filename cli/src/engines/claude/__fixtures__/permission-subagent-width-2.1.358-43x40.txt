@@ -1,0 +1,40 @@
+
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;248mv2.1.358[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus 5.6 · API Usage Billing[39m
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m/tmp/rec/rz-sub/project[39m
+
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:Agent {"description":"Look at a thing[39m
+  [38;5;231m","subagent_type":"general-purpose","run[39m
+  [38;5;231m_in_background":true,"prompt":"DO:Bash [39m
+  [38;5;231m{\"command\":\"touch [39m
+  [38;5;231mmade.txt\",\"description\":\"Make a [39m
+  [38;5;231mfile\"}"}[39m
+
+[38;5;114m[49m●[39m [1mAgent[0m(Look at a thing)
+[38;5;248m  ⎿  [39mBackgrounded agent[38;5;248m (↓ to manage…[39m
+
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mWaiting for [1m1[0m[38;5;248m background agent to finish[39m
+
+
+[38;5;153m───────────────────────────────────────────
+[39m [1m[38;5;153mBash [0m       [38;5;248m· [39mfrom the general-purpose
+ [1m[38;5;153mcommand[0m     agent
+ [38;5;248mMake a file[39m
+
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m touch made.txt
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+[39m Do you want to proceed?
+ [38;5;153m❯[39m [38;5;248m1. [38;5;153mYes[39m
+   [38;5;248m2. [39mYes, and always allow access to
+      [1m/tmp/rec/rz-sub/project[0m from this
+      project
+   [38;5;248m3. [39mYes, and switch to auto mode[38;5;248m · auto [39m
+      [38;5;248mmode handles these prompts for you[39m
+   [38;5;248m4. [39mNo
+
+ [38;5;248mtab to amend · ctrl+x ct… · esc to cancel[39m
