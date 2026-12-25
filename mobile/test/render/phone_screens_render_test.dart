@@ -927,6 +927,21 @@ void main() {
     await shoot(tester, key, '5-settings');
   });
 
+  testWidgets('settings, light', skip: skip, (tester) async {
+    final before = (
+      grid.AppTheme.brightness.value,
+      grid.AppTheme.palette.value,
+    );
+    addTearDown(() {
+      grid.AppTheme.brightness.value = before.$1;
+      grid.AppTheme.palette.value = before.$2;
+    });
+    grid.AppTheme.brightness.value = Brightness.light;
+    grid.AppTheme.palette.value = HarnessPalette.paper;
+    final key = await pumpScreen(tester, SettingsPage(notifier: notifier));
+    await shoot(tester, key, '5-settings-light');
+  });
+
   // Settings ▸ Accounts (#5661): two computers with one account between them, one away and one on an older Harness.
   for (final (name, brightness, then) in [
     ('5b-accounts', Brightness.dark, null),

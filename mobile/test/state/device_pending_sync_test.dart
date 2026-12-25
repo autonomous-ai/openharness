@@ -9,6 +9,7 @@ import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/e2ee/bytes.dart';
 import 'package:harness_mobile/e2ee/keys.dart';
 import 'package:harness_mobile/notify/system_notices.dart';
+import 'package:harness_mobile/phone/new_device_banner.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/pane_layout_store.dart';
 import 'package:harness_mobile/viewer/device_ack.dart';
@@ -330,6 +331,32 @@ void main() {
       expect(pubs(second.newDevices), [b64e(box3.pub)]);
     },
   );
+
+  // With no notice from the OS any more (#6195), the band is how a person hears of a new device: it is
+  // there at the next opening of an app that was closed when the device joined, and stays till seen.
+  test('a device that joined while the app was closed is on the band at the next opening, until the list is opened', () async {
+    final (first, _) = await launch();
+    first.dispose();
+    apps.remove(first);
+
+    await backend.add(box3, 'machine', _mid3, 'box3');
+    final (second, _) = await launch();
+    expect(pubs(second.newDevices), [b64e(box3.pub)]);
+    expect(NewDeviceBanner.showing(second), isTrue);
+
+    second.dispose();
+    apps.remove(second);
+    final (third, _) = await launch();
+    expect(NewDeviceBanner.showing(third), isTrue);
+    third.seenNewDevices();
+    await settle();
+    expect(NewDeviceBanner.showing(third), isFalse);
+
+    third.dispose();
+    apps.remove(third);
+    final (fourth, _) = await launch();
+    expect(NewDeviceBanner.showing(fourth), isFalse);
+  });
 
   test('every read of the log names this phone\'s key; too many devices is said until a register lands', () async {
     await backend.add(box2, 'machine', _mid2, 'box2');
