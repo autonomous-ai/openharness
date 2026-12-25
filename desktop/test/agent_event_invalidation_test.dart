@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/terminal_pane.dart';
 
 import 'activity_evidence_test.dart' show workingSessions;
 import 'swarm_state_test.dart' show createApp;
@@ -21,6 +22,70 @@ Future<void> _sync(AppNotifier app, Map<String, dynamic> raw) =>
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('agent_created', () {
+    late AppNotifier app;
+    late MachineState machine;
+    var notifications = 0;
+
+    setUp(() {
+      app = createApp(connected: true, agents: 1);
+      addTearDown(app.dispose);
+      machine = app.stateOf('m')!
+        ..agentsListedOnce = true
+        ..agents = [Agent.fromJson(_snapshot)];
+      notifications = 0;
+      app.addListener(() => notifications++);
+    });
+
+    Future<void> created(Map<String, dynamic> agent) =>
+        app.handleEventForTest('m', {
+          'type': 'agent_created',
+          'payload': {'agent': agent},
+        });
+
+    test('a repeated snapshot wakes no listeners', () async {
+      final roster = machine.agents;
+      await created({..._snapshot});
+      expect(machine.agents, same(roster));
+      expect(notifications, 0);
+    });
+
+    test('a changed snapshot still notifies', () async {
+      await created({..._snapshot, 'name': 'Renamed'});
+      expect(machine.agents.single.name, 'Renamed');
+      expect(notifications, 1);
+    });
+
+    test('an already listed child can still open beside its parent', () async {
+      final child = {
+        ..._snapshot,
+        'id': 'child',
+        'parentAgentId': 'a0',
+        'createdAt': DateTime.now().toUtc().toIso8601String(),
+      };
+      machine.agents.add(Agent.fromJson(child));
+      app.panes.add(TerminalPane(id: 100, machineId: 'm', agentId: 'a0'));
+      final roster = machine.agents;
+      await created(child);
+      expect(machine.agents, same(roster));
+      expect(app.panes.map((p) => p.agentId), ['a0', 'child']);
+      expect(notifications, greaterThan(0));
+    });
+
+    test('an unchanged snapshot can still attach a waiting pane', () async {
+      final pane = TerminalPane(id: 100, machineId: 'm', agentId: 'a0');
+      app.panes.add(pane);
+      machine
+        ..terminalCapabilityAvailable = true
+        ..terminalNoTakeoverAvailable = true;
+      final roster = machine.agents;
+      await created(_snapshot);
+      expect(machine.agents, same(roster));
+      expect(pane.session, isNotNull);
+      expect(notifications, greaterThan(0));
+    });
+  });
 
   test(
     'old conversation activity cannot revive a replaced or stopped harness',
