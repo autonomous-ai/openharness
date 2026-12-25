@@ -1667,7 +1667,7 @@ class _QuestionCardState extends State<_QuestionCard> {
                                         liveRegion: view == null,
                                         child: Text(
                                           view?.asked ??
-                                              widget.asked?.line ??
+                                              _askedWords(widget.asked) ??
                                               'Needs you',
                                           style: AppType.body(
                                             color: AppPalette.textPrimary,
@@ -1737,6 +1737,13 @@ class _QuestionCardState extends State<_QuestionCard> {
     );
   }
 }
+
+/// The computer's words of what is asked, where it is a question: a dialog's line is the computer's own way to it, and
+/// the card's is the terminal.
+String? _askedWords(PendingQuestion? asked) =>
+    asked == null || asked.dialog != null || asked.prompt.trim().isEmpty
+    ? null
+    : asked.prompt;
 
 /// What the card says of each of [view]'s answers. The computer's words, where [asked] is the same question
 /// ([PendingQuestion.isOn]) with the screen's answers, as many and in the same order: one the screen holds whole the
