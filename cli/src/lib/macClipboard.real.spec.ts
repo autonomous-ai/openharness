@@ -15,6 +15,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { clipboardTurn } from './clipboardTurn.js'
 import { copyPictureOnMac, type MacCopy } from './macClipboard.js'
@@ -84,10 +85,10 @@ describe.runIf(process.platform === 'darwin')('a Mac\'s clipboard, on a pasteboa
     if (copy.state !== 'written') throw new Error(`not written: ${copy.reason}`)
     return copy
   }
-  /** Our own tools still running, by pid: this process's children that have [board] among their arguments, but the stranger. */
-  const tools = (): number[] => {
+  /** Our own tools still running, by pid: [of]'s children that have [board] among their arguments, but the stranger. */
+  const tools = (of = process.pid): number[] => {
     try {
-      return execFileSync('pgrep', ['-P', String(process.pid), '-f', board], { encoding: 'utf8' })
+      return execFileSync('pgrep', ['-P', String(of), '-f', board], { encoding: 'utf8' })
         .split('\n').filter(Boolean).map(Number).filter((pid) => pid !== stranger.pid)
     } catch (error) {
       if ((error as { status?: number }).status === 1) return [] // its word for none
@@ -187,6 +188,24 @@ describe.runIf(process.platform === 'darwin')('a Mac\'s clipboard, on a pasteboa
     expect(await copy.stillOurs()).toBe(false)
     expect(performance.now() - begun).toBeLessThan(2_000)
   })
+
+  it('the daemon is killed: its tool ends by itself', async () => {
+    const script = `const { copyPictureOnMac } = await import(${JSON.stringify(new URL('./macClipboard.ts', import.meta.url).href)})
+      console.log((await copyPictureOnMac(${JSON.stringify(small)}, ${JSON.stringify(board)})).state)
+      setInterval(() => {}, 1_000)`
+    const daemon = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval', script],
+      { cwd: fileURLToPath(new URL('../..', import.meta.url)), stdio: ['ignore', 'pipe', 'inherit'] })
+    const ended = once(daemon, 'exit')
+    try {
+      const [said] = await once(daemon.stdout!, 'data')
+      expect(String(said)).toBe('written\n')
+      const [tool, ...more] = tools(daemon.pid)
+      expect(more).toEqual([])
+      daemon.kill('SIGKILL')
+      await ended
+      await vi.waitFor(() => expect(() => process.kill(tool!, 0)).toThrow('ESRCH'), { timeout: 5_000 })
+    } finally { daemon.kill('SIGKILL') }
+  }, 20_000)
 
   it('three writers at once, each in its turn: every one is ours at its end', async ({ annotate }) => {
     const writes: number[] = [], questions: number[] = []
