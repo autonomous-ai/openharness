@@ -911,6 +911,30 @@ test('a version waiting for review, in review or waiting for its release stops t
   }
 });
 
+test('another version in any state that is with Apple or waits for its release stops the run, and is left as it is', async (t) => {
+  const states = ['READY_FOR_REVIEW', 'WAITING_FOR_REVIEW', 'IN_REVIEW', 'WAITING_FOR_EXPORT_COMPLIANCE', 'ACCEPTED', 'PENDING_APPLE_RELEASE', 'PENDING_DEVELOPER_RELEASE', 'PROCESSING_FOR_DISTRIBUTION'];
+  for (const state of states) {
+    const r = await rig(t, (s) => { s.versions.push({ id: 'ver-other', versionString: '1.0.20', state, releaseType: 'MANUAL', buildId: 'build-107' }); });
+    const res = await go(r, args(r, '--submit'));
+    assert.equal(res.code, 1, `${state}:\n${res.out}`);
+    assert.match(res.out, new RegExp(`stopped at 3 in flight: 1\\.0\\.20 is ${state}`));
+    assert.equal(res.writes.length, 0);
+  }
+});
+
+test('an open review submission in any open state, holding another version, stops the run', async (t) => {
+  for (const state of ['READY_FOR_REVIEW', 'WAITING_FOR_REVIEW', 'IN_REVIEW', 'UNRESOLVED_ISSUES', 'CANCELING', 'COMPLETING']) {
+    const r = await rig(t, (s) => {
+      s.submissions.push({ id: 'sub-other', state });
+      s.items.push({ id: 'item-other', submissionId: 'sub-other', versionId: 'ver-live' });
+    });
+    const res = await go(r, args(r, '--submit'));
+    assert.equal(res.code, 1, `${state}:\n${res.out}`);
+    assert.match(res.out, new RegExp(`stopped at 3 in flight: an open review submission \\(${state}\\) holds 1\\.0\\.15`));
+    assert.equal(res.writes.length, 0);
+  }
+});
+
 test('an open review submission holding another version stops the run, and is left as it is', async (t) => {
   const r = await rig(t, (s) => {
     prepared(s);
@@ -1105,6 +1129,27 @@ test('unfinished pictures a stopped run left go first and are not counted, so fi
   const gone = res.reqs.flatMap((q, i) => (q.method === 'DELETE' && leftovers.includes(q.path.split('/').pop() ?? '') ? [i] : []));
   assert.equal(gone.length, 5);
   assert.ok(Math.max(...gone) < res.reqs.findIndex((q) => q.method === 'POST' && q.path === '/v1/appScreenshots'), res.out);
+});
+
+test('a picture that ended FAILED is never taken for the same file, whatever its checksum: it goes and the file is uploaded', async (t) => {
+  const r = await rig(t, (s) => {
+    prepared(s);
+    const set = s.sets.find((x) => x.localizationId === 'loc-1016');
+    assert.ok(set);
+    addShot(s, set, '01-home.png', P67_HOME);
+    const failed = s.shots[set.shotIds[set.shotIds.length - 1]];
+    failed.state = 'FAILED';
+    failed.width = null;
+    failed.height = null;
+  });
+  const res = await go(r, args(r));
+  assert.equal(res.code, 0, res.out);
+  const v = record(r.store);
+  assert.ok(v);
+  const set = r.store.sets.find((x) => x.localizationId === 'loc-1016' && x.displayType === 'APP_IPHONE_67');
+  assert.ok(set);
+  assert.deepEqual(set.shotIds.map((id) => `${r.store.shots[id].checksum} ${r.store.shots[id].state}`), [`${md5(P67_HOME)} COMPLETE`, `${md5(P67_CHAT)} COMPLETE`]);
+  assert.equal(count(res, 'POST', '/v1/appScreenshots'), 3);
 });
 
 test('an upload that ends FAILED stops the run, and the old pictures stay', async (t) => {
