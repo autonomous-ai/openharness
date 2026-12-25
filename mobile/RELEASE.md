@@ -252,8 +252,22 @@ and never leave the device (`lib/core/crash_log.dart`).
 | Contact Info ▸ Email Address | Yes | Yes | App Functionality, Analytics |
 | Identifiers ▸ User ID | Yes | Yes | App Functionality, Analytics |
 | Identifiers ▸ Device ID | Yes | Yes | App Functionality: the device public key identifies an authorized app in the account device log (`lib/viewer/device_log_sync.dart`) |
+| User Content ▸ Audio Data | Yes | Yes | App Functionality: what is said into the mic is turned into the message for the agent |
+| Usage Data ▸ Other Usage Data | Yes | Yes | App Functionality: seconds of voice used each day, by account, for the daily voice limit, kept 35 days |
 | Usage Data ▸ Product Interaction | Yes | Yes | Analytics |
 | Diagnostics | No | — | crash log stays on device |
+
+**Voice.** Only a take the person records with the mic is sent, as audio, over TLS with the account's sign-in, to
+Autonomous's backend, which passes it to a speech service and hands back the words. There are two: Deepgram, and
+ElevenLabs through OpenRouter when Deepgram gives no words or no answer (`backend/src/routes/voice.ts`,
+`backend/src/lib/fallbackStt.ts`). Both get the audio and its language, never the account. Each request asks them not to
+train on it and to keep it no longer than the request needs (`mip_opt_out` at Deepgram, `zdr` and `data_collection:
+deny` at OpenRouter). The backend holds the audio in memory while it is written down and stores neither it nor the
+words; its log has the account, the length and the language. Apple counts data as collected only when it can be read
+for longer than the request needs, so the Audio Data row is the careful answer, not a sign that recordings are kept. The
+words then go to the person's own computer as any message does. The phone sends voice to two routes only,
+`/api/voice-stream-ws` while it is spoken and `/api/voice/stt` for the whole take (`lib/phone/voice_stream.dart`,
+`lib/api/api_client.dart`).
 
 **Tracking: No.** Nothing here follows a person across other companies' apps or goes to a data
 broker, so the app needs no App Tracking Transparency prompt.
@@ -356,11 +370,9 @@ team's password manager.**
      (app functionality, analytics), app interactions (analytics), device or other IDs (the device
      public key: app functionality); all encrypted in transit; no data shared with third parties;
      crash logs stay on the device.
-     ⚠️ **Plus Audio ▸ Voice or sound recordings (app functionality)**, which that table leaves out:
-     voice input uploads the recording to the backend's `/api/voice/stt` to be transcribed. Declare it
-     *processed ephemerally* only if the backend keeps nothing — TODO(BE): confirm. The same gap is on
-     the iOS side (App Privacy ▸ Audio Data). Pictures sent to an agent are not collected: they go end
-     to end to the user's own machine, where we cannot read them.
+     Plus Audio ▸ Voice or sound recordings (app functionality), processed ephemerally: the backend
+     stores neither the audio nor its words (**Voice**, under the table). Pictures and files sent to an
+     agent are not collected: they go end to end to the user's own machine, where we cannot read them.
 3. **Store listing**: the same as the App Store's ([Metadata](#metadata--what-goes-in-each-field)): its name, its
    subtitle as the short description (80 max), its description as the full one (4000 max). Plus the 512×512 icon and
    the 1024×500 feature graphic in `store/google-play/`, which `scripts/build_play_graphics.py` draws, and at least
