@@ -6,10 +6,10 @@ const inAMinute = () => ({ until: performance.now() + 60_000 })
 
 /** A turn's work, which the test ends itself. */
 function work() {
-  let end!: (answer: string) => void, fail!: (error: Error) => void, turn!: { mine(): boolean }
+  let end!: (answer: string) => void, fail!: (error: Error) => void, turn!: { mine(): boolean; hold(ms: number): void }
   const ended = new Promise<string>((resolve, reject) => { end = resolve; fail = reject })
-  const run = vi.fn((given: { mine(): boolean }) => { turn = given; return ended })
-  return { run, end, fail, mine: () => turn.mine() }
+  const run = vi.fn((given: typeof turn) => { turn = given; return ended })
+  return { run, end, fail, mine: () => turn.mine(), hold: (ms: number) => turn.hold(ms) }
 }
 
 describe('clipboardTurn', () => {
@@ -143,9 +143,10 @@ describe('clipboardTurn', () => {
     expect(b.run).not.toHaveBeenCalled()
   })
 
-  it('holdMs: the caller hears at once, the next goes only after it', async () => {
+  it('hold: the caller hears at once, the next goes only after it', async () => {
     const a = work(), b = work()
-    const first = clipboardTurn(a.run, { ...inAMinute(), holdMs: 1_000 }), second = clipboardTurn(b.run, inAMinute())
+    const first = clipboardTurn(a.run, inAMinute()), second = clipboardTurn(b.run, inAMinute())
+    a.hold(1_000)
     a.end('a')
     expect(await first).toBe('a')
     await vi.advanceTimersByTimeAsync(999)
@@ -156,9 +157,24 @@ describe('clipboardTurn', () => {
     expect(await second).toBe('b')
   })
 
-  it('holdMs: one that hangs is held to its 15 s and that much more, however late it ends', async () => {
+  it('hold: one that throws after it asked is held as long', async () => {
     const a = work(), b = work()
-    const first = clipboardTurn(a.run, { ...inAMinute(), holdMs: 1_000 }), second = clipboardTurn(b.run, inAMinute())
+    const first = clipboardTurn(a.run, inAMinute()), second = clipboardTurn(b.run, inAMinute())
+    a.hold(1_000)
+    a.fail(new Error('a'))
+    await expect(first).rejects.toThrow('a')
+    await vi.advanceTimersByTimeAsync(999)
+    expect(b.run).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(b.run).toHaveBeenCalledOnce()
+    b.end('b')
+    expect(await second).toBe('b')
+  })
+
+  it('hold: one that hangs is held to its 15 s and that much more, however late it ends', async () => {
+    const a = work(), b = work()
+    const first = clipboardTurn(a.run, inAMinute()), second = clipboardTurn(b.run, inAMinute())
+    a.hold(1_000)
     await vi.advanceTimersByTimeAsync(TURN_MAX_MS + 500)
     a.end('a')
     expect(await first).toBe('a')
@@ -170,10 +186,26 @@ describe('clipboardTurn', () => {
     expect(await second).toBe('b')
   })
 
+  it('hold: asked once the turn has passed, it keeps nobody', async () => {
+    const a = work(), b = work(), c = work()
+    const first = clipboardTurn(a.run, inAMinute()), second = clipboardTurn(b.run, inAMinute()), third = clipboardTurn(c.run, inAMinute())
+    await vi.advanceTimersByTimeAsync(TURN_MAX_MS)
+    a.hold(1_000)
+    a.end('a')
+    expect(await first).toBe('a')
+    expect(b.mine()).toBe(true)
+    b.end('b')
+    expect(await second).toBe('b')
+    expect(c.run).toHaveBeenCalledOnce()
+    c.end('c')
+    expect(await third).toBe('c')
+  })
+
   it('its timers keep no process alive', async () => {
     const timers = vi.spyOn(globalThis, 'setTimeout')
     const a = work()
-    const first = clipboardTurn(a.run, { ...inAMinute(), holdMs: 1_000 }), second = clipboardTurn(async () => 'b', inAMinute())
+    const first = clipboardTurn(a.run, inAMinute()), second = clipboardTurn(async () => 'b', inAMinute())
+    a.hold(1_000)
     a.end('a')
     await first
     expect(timers.mock.results.map(({ value }) => (value as NodeJS.Timeout).hasRef())).toEqual([false, false, false]) // the turn's, the wait's, the hold's

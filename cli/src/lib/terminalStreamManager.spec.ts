@@ -1,5 +1,9 @@
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ENGINES } from '../engines/types.js'
+import { clipboardTurn, TURN_MAX_MS } from './clipboardTurn.js'
 import type { RegisteredSession } from './registry.js'
 import { TerminalStreamManager, clientDescriptorFrom, terminalEngineCapabilities, UPLOAD_CHUNK_BYTES } from './terminalStreamManager.js'
 import {
@@ -123,6 +127,11 @@ describe('TerminalStreamManager', () => {
 
   afterEach(async () => {
     await manager.stop()
+    // The line at the clipboard is this whole process's: a test whose picture still has its turn leaves it free for the next.
+    const free = vi.fn(async () => true)
+    const turn = clipboardTurn(free, { until: performance.now() + 60_000 })
+    if (free.mock.calls.length === 0) await vi.advanceTimersByTimeAsync(2 * TURN_MAX_MS)
+    expect(await turn).toBe(true)
     vi.useRealTimers()
   })
 
@@ -803,7 +812,8 @@ describe('TerminalStreamManager', () => {
       expect(progress).toHaveLength(1)
       expect(progress[0].payload).toMatchObject({ streamId, bytesWritten: pngBytes.length, totalBytes: pngBytes.length })
 
-      expect(vi.mocked(writeImageToOsClipboard)).toHaveBeenCalledWith('/fake/paste-images/fake.png', pngBytes)
+      expect(vi.mocked(writePasteImageFile)).toHaveBeenCalledWith(pngBytes)
+      expect(vi.mocked(writeImageToOsClipboard).mock.calls).toEqual([['/fake/paste-images/fake.png']]) // the tool reads the file
       expect(stream.writes).toHaveLength(1)
       expect(Buffer.from(stream.writes[0])).toEqual(Buffer.from([0x16])) // literal Ctrl+V
       const result = sent.findLast((f) => f.type === 'terminal_paste_image_result')!
@@ -826,7 +836,7 @@ describe('TerminalStreamManager', () => {
 
       const progress = sent.filter((f) => f.type === 'terminal_chunked_upload_progress')
       expect(progress.map((f) => f.payload.bytesWritten)).toEqual([CHUNK, CHUNK * 2, big.length])
-      expect(vi.mocked(writeImageToOsClipboard)).toHaveBeenCalledWith('/fake/paste-images/fake.png', big)
+      expect(vi.mocked(writePasteImageFile)).toHaveBeenCalledWith(big)
     })
 
     it('tolerates chunks arriving out of order', async () => {
@@ -838,7 +848,7 @@ describe('TerminalStreamManager', () => {
       await chunk(streamId, TerminalBinaryKind.imagePaste, 0, big.subarray(0, CHUNK))
       await chunk(streamId, TerminalBinaryKind.imagePaste, 2, big.subarray(CHUNK * 2, big.length))
 
-      expect(vi.mocked(writeImageToOsClipboard)).toHaveBeenCalledWith('/fake/paste-images/fake.png', big)
+      expect(vi.mocked(writePasteImageFile)).toHaveBeenCalledWith(big)
     })
 
     it('ignores a re-sent chunk (same seq) rather than double-counting its bytes', async () => {
@@ -1037,6 +1047,162 @@ describe('TerminalStreamManager', () => {
       // And a fresh begin afterwards works normally — cancel actually cleared the slot.
       await begin(streamId, { uploadKind: 'file', filename: 'retry.pdf', totalBytes: fileContent.length })
       expect(lastResult().payload).toMatchObject({ streamId, accepted: true })
+    })
+
+    // One clipboard for the whole computer: whoever writes there while an agent still reads hands it another's picture.
+    describe('a picture\'s turn at the clipboard', () => {
+      /** Another picture on its way into some agent, there until the test ends it. */
+      const another = () => {
+        let end!: () => void
+        const begun = vi.fn()
+        void clipboardTurn(() => { begun(); return new Promise<void>((resolve) => { end = resolve }) }, { until: performance.now() + 60_000 })
+        return { begun, end: () => end() }
+      }
+      /** A picture from the app, to its last byte; `pasted` once the daemon is through with it. */
+      const paste = async (streamId: string): Promise<{ pasted: Promise<void> }> => {
+        await begin(streamId, { uploadKind: 'image', totalBytes: pngBytes.length })
+        const pasted = chunk(streamId, TerminalBinaryKind.imagePaste, 0, pngBytes)
+        await vi.advanceTimersByTimeAsync(0)
+        return { pasted }
+      }
+      const told = (type: string) => sent.filter((f) => f.type === type).map((f) => f.payload)
+
+      it('the picture key waits for a picture going in, then writes and presses', async () => {
+        let wrote!: (result: OsClipboardImageResult) => void
+        vi.mocked(writeImageToOsClipboard).mockImplementation(() => new Promise((resolve) => { wrote = resolve }))
+        const streamId = await openStream()
+        const other = another()
+        const { pasted } = await paste(streamId)
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect(writeImageToOsClipboard).not.toHaveBeenCalled()
+
+        other.end()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(writeImageToOsClipboard).toHaveBeenCalledOnce()
+        expect(stream.order).toEqual([])
+        wrote({ state: 'written' })
+        await pasted
+        expect(stream.order).toEqual(['raw:\u0016'])
+        expect(told('terminal_paste_image_result')).toEqual([{ streamId, outcome: 'clipboard' }])
+      })
+
+      it('the client hears `clipboard` as its key is in; the next turn starts 1 s later', async () => {
+        stream.holdWrites = true
+        const streamId = await openStream()
+        const { pasted } = await paste(streamId)
+        const next = another()
+        expect(stream.order).toEqual(['raw:\u0016'])
+        expect(told('terminal_paste_image_result')).toEqual([])
+        stream.pendingWrites.shift()!(TERMINAL_ACTION_SUCCEEDED)
+        await pasted
+        expect(told('terminal_paste_image_result')).toEqual([{ streamId, outcome: 'clipboard' }])
+        await vi.advanceTimersByTimeAsync(999)
+        expect(next.begun).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(1)
+        expect(next.begun).toHaveBeenCalledOnce()
+        next.end()
+      })
+
+      it('no turn within 15 s: TERMINAL_PASTE_IMAGE_FAILED, nothing written, the file gone', async () => {
+        const lines: { event: string; fields: Record<string, unknown> }[] = []
+        manager = newManager({ diagnostic: (event, fields) => lines.push({ event, fields }) })
+        const path = join(mkdtempSync(join(tmpdir(), 'picture-')), 'a.png')
+        writeFileSync(path, 'a picture')
+        vi.mocked(writePasteImageFile).mockResolvedValue(path)
+        const streamId = await openStream()
+        const hangs = another(), next = another() // so the first has it for 15 s, and the second from then on
+        const { pasted } = await paste(streamId)
+        await vi.advanceTimersByTimeAsync(14_999)
+        expect(told('terminal_error')).toEqual([])
+        await vi.advanceTimersByTimeAsync(1)
+        await pasted
+        expect(told('terminal_error')).toEqual([expect.objectContaining({
+          streamId, code: 'TERMINAL_PASTE_IMAGE_FAILED', message: 'Another picture was going in. Paste it again.',
+        })])
+        expect(told('terminal_paste_image_result')).toEqual([])
+        expect(writeImageToOsClipboard).not.toHaveBeenCalled()
+        expect(stream.order).toEqual([])
+        expect(lines.filter((l) => l.event === 'paste_image_no_turn')).toHaveLength(1)
+        await vi.waitFor(() => { expect(existsSync(path)).toBe(false) })
+        hangs.end()
+        next.end()
+      })
+
+      it('the path way takes its turn only for the write', async () => {
+        vi.mocked(writeImageToOsClipboard).mockResolvedValue({ state: 'unavailable', reason: 'no X11 or Wayland display on this machine' })
+        let land!: (result: TerminalActionResult) => void
+        stream.pasteLands = () => new Promise((resolve) => { land = resolve })
+        const streamId = await openStream()
+        const other = another()
+        const { pasted } = await paste(streamId)
+        const next = another()
+        expect(writeImageToOsClipboard).not.toHaveBeenCalled()
+        other.end()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(stream.order).toEqual(['paste:/fake/paste-images/fake.png'])
+        expect(told('terminal_paste_image_result')).toEqual([]) // its path is still on the way in
+        expect(next.begun).toHaveBeenCalledOnce()
+        land(TERMINAL_ACTION_SUCCEEDED)
+        await pasted
+        expect(told('terminal_paste_image_result')).toEqual([expect.objectContaining({ streamId, outcome: 'fallback_path' })])
+        next.end()
+      })
+
+      // A computer without a screen pastes three pictures one behind the other: no agent reads a clipboard there.
+      it.each<OsClipboardImageResult>([
+        { state: 'unavailable', reason: 'no X11 or Wayland display on this machine' },
+        { state: 'failed', reason: 'xclip exited with code 1' },
+      ])('after a write that is $state the next turn begins at once', async (result) => {
+        vi.mocked(writeImageToOsClipboard).mockResolvedValue(result)
+        const streamId = await openStream()
+        const other = another()
+        const at = performance.now()
+        const { pasted } = await paste(streamId)
+        const next = another()
+        expect(writeImageToOsClipboard).not.toHaveBeenCalled()
+        other.end()
+        await pasted
+        expect(told('terminal_paste_image_result')).toEqual([expect.objectContaining({ streamId, outcome: 'fallback_path' })])
+        expect(next.begun).toHaveBeenCalledOnce()
+        expect(performance.now()).toBe(at)
+        next.end()
+      })
+
+      it('a write that outlived its turn presses nothing: another picture may lie there by now', async () => {
+        let wrote!: (result: OsClipboardImageResult) => void
+        vi.mocked(writeImageToOsClipboard).mockImplementation(() => new Promise((resolve) => { wrote = resolve }))
+        const streamId = await openStream()
+        const { pasted } = await paste(streamId)
+        const next = another()
+        await vi.advanceTimersByTimeAsync(TURN_MAX_MS)
+        expect(next.begun).toHaveBeenCalledOnce()
+        wrote({ state: 'written' })
+        await pasted
+        expect(stream.order).toEqual([])
+        expect(told('terminal_paste_image_result')).toEqual([])
+        expect(told('terminal_error')).toEqual([expect.objectContaining({ streamId, code: 'TERMINAL_PASTE_IMAGE_FAILED' })])
+        next.end()
+      })
+
+      it('refused while it waited: told so, and what the person copied stays', async () => {
+        let refused = false
+        await manager.stop()
+        manager = newManager({ moveGate: new MoveGate(() => refused) })
+        const streamId = await openStream()
+        const other = another()
+        const { pasted } = await paste(streamId)
+        const next = another()
+        refused = true
+        other.end()
+        await pasted
+        expect(next.begun).toHaveBeenCalledOnce() // no key went in, so it waits for nothing
+        next.end()
+        expect(told('terminal_error')).toEqual([expect.objectContaining({
+          streamId, code: 'TERMINAL_PASTE_IMAGE_FAILED', message: 'This harness is held until the daemon restarts.',
+        })])
+        expect(writeImageToOsClipboard).not.toHaveBeenCalled()
+        expect(stream.order).toEqual([])
+      })
     })
   })
 
