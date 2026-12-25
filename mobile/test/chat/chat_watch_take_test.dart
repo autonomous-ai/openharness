@@ -12,6 +12,7 @@ import 'package:harness_mobile/ws/ws_conn.dart';
 
 import '../app_lifecycle_fixture.dart';
 import '../phone_edge/edge_fixture.dart';
+import '../viewer_app_fixture.dart' show agentJson;
 import '../voice_fakes.dart';
 import 'chat_phone.dart';
 import 'watch_computer.dart';
@@ -23,17 +24,46 @@ const _ctrlU = '\x15';
 /// Claude Code's footer once Shift+Tab has moved it to Accept edits.
 const _acceptEdits = '\r\n⏵⏵ accept edits on (shift+tab to cycle)';
 
-/// A [WatchComputer] whose terminal shows Claude Code's empty prompt, and that records the keys it is sent among its
+/// Claude Code drawing its next mode at Shift+Tab.
+String? _claudeCycles(String keys) =>
+    keys.contains(_shiftTab) ? _acceptEdits : null;
+
+/// A screen that never answers a key.
+String? _still(String keys) => null;
+
+/// Codex's `/permissions`, as Codex 0.167 draws it (`terminal/codex_permission.dart`): the command listed, its menu at
+/// Enter with Ask for approval under the cursor, and that row taken at the next Enter.
+String? Function(String keys) _codexMenu() {
+  var enters = 0;
+  return (keys) {
+    if (keys.contains('/permissions')) {
+      return '/permissions\r\n› /permissions  choose what Codex is allowed to do';
+    }
+    if (keys != '\r') return null;
+    return ++enters == 1
+        ? '\x1b[2J\x1b[HUpdate Model Permissions\r\n'
+              '› 1. Ask for approval (current)\r\n'
+              '  2. Approve for me\r\n'
+              '  3. Full Access\r\n'
+              '  4. Read Only'
+        : '\x1b[2J\x1b[HPermission selection requested: Ask for approval';
+  };
+}
+
+/// A [WatchComputer] whose terminal shows [engine]'s empty prompt, and that records the keys it is sent among its
 /// opens, in order: each as `('input', {'text': …})` in [frames]. It lists one model, and refuses the first pick of it
 /// while [busy], as a prompt that holds words does.
 class _Computer extends WatchComputer {
   _Computer(
     Map<String, Map<String, dynamic>> answers,
-    Map<String, dynamic>? Function(String, Map<String, dynamic>) respond,
-  ) : super(screen: '❯ ', answers: answers, respond: respond);
+    Map<String, dynamic>? Function(String, Map<String, dynamic>) respond, {
+    this.engine = 'claude',
+  }) : super(screen: '❯ ', answers: answers, respond: respond);
 
-  /// What Claude Code draws when Shift+Tab reaches it; null draws nothing, as a mode the cycle never reaches.
-  String? redraw = _acceptEdits;
+  final String engine;
+
+  /// What the agent draws for the keys it is sent; null draws nothing.
+  String? Function(String keys) redraw = _claudeCycles;
 
   bool busy = false;
 
@@ -69,8 +99,7 @@ class _Computer extends WatchComputer {
     if (frame == null || frame.kind != TerminalBinaryKind.input) return true;
     final text = utf8.decode(frame.bytes);
     this.frames.add(('input', {'text': text}));
-    final drawn = redraw;
-    if (drawn != null && text.contains(_shiftTab)) {
+    if (redraw(text) case final drawn?) {
       unawaited(_draw(frame.streamId, drawn));
     }
     return true;
@@ -104,6 +133,11 @@ class _Computer extends WatchComputer {
       payload: payload,
       timeout: timeout,
     );
+    if (type == 'agents_list' && engine != 'claude') {
+      return {
+        'agents': [agentJson('a', engine: engine, sessionId: 'session-a')],
+      };
+    }
     if (type == 'models_list') {
       return {
         'catalog': [
@@ -129,10 +163,10 @@ class _Computer extends WatchComputer {
 
 /// Agent `a`'s chat, opened by the app itself on a computer that lets a chat only watch.
 class _Phone {
-  _Phone(this.tester)
+  _Phone(this.tester, {String engine = 'claude'})
     : chat = ChatPhone(
         tester,
-        line: (answers, respond) => _Computer(answers, respond),
+        line: (answers, respond) => _Computer(answers, respond, engine: engine),
       );
 
   final WidgetTester tester;
@@ -146,12 +180,12 @@ class _Phone {
     expect(computer.steps, ['watch'], reason: 'the chat watches');
   }
 
-  /// The composer's model chip: the Model sheet.
+  /// The composer's model chip, which names the engine: the Model sheet.
   Future<void> openSheet() async {
     await tester.tap(
       find.descendant(
         of: find.byType(ChatComposer),
-        matching: find.text('Claude'),
+        matching: find.text(computer.engine == 'codex' ? 'Codex' : 'Claude'),
       ),
     );
     await tester.pump();
@@ -165,10 +199,10 @@ class _Phone {
     await tester.pump();
   }
 
-  /// Model sheet ▸ a pick the computer refuses for the words in the prompt ▸ Clear prompt.
-  Future<void> clearPrompt() async {
+  /// Model sheet ▸ a pick the computer refuses for the words in the prompt ▸ Clear prompt. [opened]: the sheet is up.
+  Future<void> clearPrompt({bool opened = false}) async {
     computer.busy = true;
-    await openSheet();
+    if (!opened) await openSheet();
     await tapRow('Haiku 4.5');
     await tester.pump();
     expect(find.text(AppNotifier.agentModelBusy), findsOneWidget);
@@ -222,7 +256,7 @@ void main() {
   testWidgets('the permission mode lets go when it fails', (tester) async {
     final phone = _Phone(tester);
     await phone.open();
-    phone.computer.redraw = null;
+    phone.computer.redraw = _still;
     await phone.openSheet();
 
     await phone.tapRow('Accept edits');
@@ -236,6 +270,55 @@ void main() {
     );
     await frames(tester);
 
+    expect(phone.computer.steps, ['watch', 'take', 'keys', 'watch']);
+    phone.watchedAgain();
+    await phone.close();
+  });
+
+  testWidgets(
+    "Codex's permission mode takes the terminal for /permissions and lets go",
+    (tester) async {
+      final phone = _Phone(tester, engine: 'codex');
+      await phone.open();
+      phone.computer.redraw = _codexMenu();
+      await phone.openSheet();
+
+      await phone.tapRow('Ask first');
+      await phone.until(() => phone.computer.steps.length >= 4);
+      await frames(tester);
+
+      expect(phone.computer.steps, ['watch', 'take', 'keys', 'watch']);
+      expect(phone.computer.keys, startsWith('/permissions'));
+      phone.watchedAgain();
+      expect(find.textContaining("Codex didn't take it"), findsNothing);
+      await phone.close();
+    },
+  );
+
+  testWidgets('two rows that overlap let go once, when the last of them ends', (
+    tester,
+  ) async {
+    final phone = _Phone(tester);
+    await phone.open();
+    // The mode never shows: the permission change goes on pressing for 9 s.
+    phone.computer.redraw = _still;
+    await phone.openSheet();
+    await phone.tapRow('Accept edits');
+    await phone.until(() => phone.computer.steps.contains('keys'));
+
+    // Clear prompt meanwhile, which ends first.
+    await phone.clearPrompt(opened: true);
+    await phone.until(() => phone.computer.keys.contains(_ctrlK));
+    await tester.pump(const Duration(seconds: 2));
+    await frames(tester);
+    expect(phone.computer.steps, ['watch', 'take', 'keys'], reason: 'held');
+    expect(phone.app.paneOfAgent('m', 'a')!.session!.acceptsInput, isTrue);
+
+    await phone.until(
+      () =>
+          find.textContaining("doesn't offer that mode").evaluate().isNotEmpty,
+    );
+    await frames(tester);
     expect(phone.computer.steps, ['watch', 'take', 'keys', 'watch']);
     phone.watchedAgain();
     await phone.close();
@@ -261,7 +344,7 @@ void main() {
     final phone = _Phone(tester);
     await phone.open();
     // The screen never answers the keys.
-    phone.computer.redraw = null;
+    phone.computer.redraw = _still;
     phone.app.status = AppStatus.authenticated;
     final shell = ShellLifecycle(phone.app);
     addTearDown(shell.dispose);
