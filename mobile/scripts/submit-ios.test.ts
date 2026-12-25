@@ -987,6 +987,22 @@ test('pictures: the new go in and read COMPLETE before any old one goes, no set 
   assert.match(res.reqs[Math.max(...removals)].path, /^\/v1\/appScreenshotSets\//);
 });
 
+test('a set that would hold more than ten pictures before its old ones go is refused before any picture is written, in a dry run too', async (t) => {
+  const r = await rig(t, (s) => {
+    const set = s.sets.find((x) => x.localizationId === 'loc-live' && x.displayType === 'APP_IPHONE_67');
+    assert.ok(set);
+    for (let i = 0; i < 7; i++) addShot(s, set, `old-67-${i}.png`, png(1290, 2796, `old 67 extra ${i}`));
+  });
+  // Nine stand in the 67 set and the folder brings two new ones: eleven at once.
+  const dry = await go(r, args(r, '--dry-run'));
+  assert.equal(dry.code, 1, dry.out);
+  assert.match(dry.out, /stopped at 9 pictures: APP_IPHONE_67 would hold 11/);
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 9 pictures: APP_IPHONE_67 would hold 11/);
+  assert.deepEqual(res.writes.filter((q) => q.path.startsWith('/v1/appScreenshot')).map((q) => `${q.method} ${q.path}`), []);
+});
+
 test('an upload that ends FAILED stops the run, and the old pictures stay', async (t) => {
   const r = await rig(t);
   r.srv.failFiles.add('02-chat.png');
