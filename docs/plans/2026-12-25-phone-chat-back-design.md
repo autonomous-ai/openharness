@@ -50,11 +50,20 @@ the newest row the chat had.
 **Working and Stop.** The computer's list of agents, asked on every new line already, says each agent's `activity`; the
 phone reads it, where today it waits for the next beat (5 s) or for its own watchdog (12 s). From the loss of a line until
 that list is there an agent stays marked at work as it was, or Stop would go and come back under one that works all
-along. Then the marks from before go that the list doesn't confirm, and all of them where it is refused or too slow. On a
+along. Then the marks from before go whose turn the list says is over, and all of them where it is refused or too slow. On a
 line that stays lost the watchdog ends them. A computer that went off and is back is no different. An agent whose turn was
 heard of since the line came up goes by that. In a pocket the watchdog stands still, as the beats may. An agent that
 only waits for its commands reads `Background` as long as its mark stands. `failed`, of a turn from before, goes once that
 list or a beat says that the agent works, and stands where the list says `idle`, as it does after a failed turn too.
+
+**A turn that asks.** While a turn waits on the person its computer claims no work: it lists the agent as `unknown`, and
+sends no beats. That is an open turn all the same, so Stop, `Working…` and the mark stand from the first list on, while
+it asks, and after the answer until the next beat. So `unknown` ends nothing: a mark from before stays for the watchdog's
+time, as on a line that lives, in which a beat comes from one that works. It marks an agent anew only with an open
+question beside it, as a turn that nobody ended reads so too; the engine's own dialog (trust, sign-in) is of no turn and
+marks none. The watchdog ends no mark while the question stands, on a line that stays lost too, and begins its 12 s anew
+as it closes. A turn's end or an `idle` ends the mark at once, question or not. A list that is refused or too slow still
+ends the marks of those that ask: the first beat after the answer brings them back.
 
 **The open question.** The computer says each open question again as a new line comes, then which are open at all
 (`commander_questions_open`), so a card that opened or was answered meanwhile is right. Until then it stands as it was,
@@ -110,7 +119,8 @@ Red first: a frame in the first second away, then silence: the line is dialled a
   until the first list; `phoneActivityOf` keeps the word of one that only waits (`worksFromBefore`). Questions
   stand too (`blockedAgents`).
 - The list's rows: `activity.state == 'working'` marks the agent at work, unless `agentActivityAt` is later than the asking.
-  Only for the first list of a line.
+  Only for the first list of a line. `unknown` keeps a mark from before,
+  and marks one that asks (`blockedAgents`), told before that list or after it.
 - The turn watchdogs are cancelled at the pause with their marks kept, and start again once a kept line is proved.
 
 **T2. The conversation** (`mobile/lib/chat/chat_transcript.dart`; effort `xhigh`). Tests:
@@ -146,8 +156,8 @@ away, then silence; a reader further up; a turn that ended meanwhile, and one th
 than a page, more than five; a message sent just before leaving, one that waits, one sent on return before the page is
 read, and what is typed; three returns in a row; a notification straight into another agent's chat, held and never read;
 a new line with the app open, and with it in sight and not in front; a socket that closes by itself with an agent at
-work; the app switcher alone; a question opened and one answered meanwhile; an older computer; a
-shared chat.
+work; the app switcher alone; a question opened and one answered meanwhile; a return while the agent asks, answered at
+once and after more than the watchdog's time; an older computer; a shared chat.
 
 ## Verification
 
