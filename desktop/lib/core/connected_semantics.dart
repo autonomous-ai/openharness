@@ -2,8 +2,10 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../clipboard/native_clipboard_messenger.dart';
 import '../logging/app_log.dart';
 
 /// Flutter 3.47 can serialize dirty semantics nodes from hidden subtrees, even
@@ -143,7 +145,11 @@ mixin ConnectedSemanticsBinding on RendererBinding {
 /// Used by the production entry point; native/widget fixtures mix the same
 /// protection into their test binding so they exercise the real boundary.
 class HarnessWidgetsBinding extends WidgetsFlutterBinding
-    with ConnectedSemanticsBinding {}
+    with ConnectedSemanticsBinding {
+  @override
+  BinaryMessenger createBinaryMessenger() =>
+      NativeClipboardMessenger.over(super.createBinaryMessenger());
+}
 
 typedef _NodeUpdate = ({
   void Function(ui.SemanticsUpdateBuilder, Set<int>) write,

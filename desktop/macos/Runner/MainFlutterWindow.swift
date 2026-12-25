@@ -12,7 +12,8 @@ private let kMenuChannel = "harness/app_menu"
 /// `_paste()` — so a real image (a screenshot, "Copy Image" from a browser, ...) needs this native
 /// round trip instead. The other direction of `harness/clipboard_image` (Dart calling Swift) rather
 /// than `harness/app_menu`'s (Swift calling Dart). It also answers for the FILES a pasteboard
-/// holds (`readFilePaths`), which Flutter's `Clipboard` cannot see either.
+/// holds (`readFilePaths`), which Flutter's `Clipboard` cannot see either, and for its text (`hasText`, `readText`),
+/// which Flutter's engine reads on main (`lib/clipboard/native_clipboard_messenger.dart`).
 private let kClipboardImageChannel = "harness/clipboard_image"
 
 /// Channel Dart asks for the font families installed on this Mac, for the terminal font picker
@@ -464,8 +465,18 @@ class MainFlutterWindow: NSWindow, InstantResizing {
           return
         }
         result(MainFlutterWindow.writeClipboardImagePng(bytes))
+      case "hasText":
+        result(ClipboardReader.hasText(.general))
+      case "readText":
+        ClipboardReader.read(.general, body: ClipboardReader.text) {
+          result(MainFlutterWindow.clipboardAnswer($0))
+        }
       case "readFilePaths":
-        result(MainFlutterWindow.readClipboardFilePaths())
+        // Beside the files Finder also leaves each file's NAME as text and its ICON as an image, so a caller that
+        // wants the files has to ask for them first: the text and the picture are not what was copied.
+        ClipboardReader.read(.general, body: ClipboardReader.filePaths) {
+          result(MainFlutterWindow.clipboardAnswer($0))
+        }
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -503,17 +514,15 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     return pasteboard.setData(data, forType: .png)
   }
 
-  /// The files the general pasteboard holds, as paths in the order they were copied — what
-  /// Finder's Copy puts there. Empty when the clipboard holds none. Beside them Finder also
-  /// leaves each file's NAME as text and its ICON as an image, so a caller that wants the files
-  /// has to ask for them first: the text and the picture are not what was copied.
-  private static func readClipboardFilePaths() -> [String] {
-    let urls =
-      NSPasteboard.general.readObjects(
-        forClasses: [NSURL.self],
-        options: [.urlReadingFileURLsOnly: true]
-      ) as? [URL] ?? []
-    return urls.map { $0.path }
+  /// A clipboard read as the channel answers it. The code is `NativeClipboard.timedOut` in Dart.
+  private static func clipboardAnswer<Value>(_ answer: ClipboardReader.Answer<Value>) -> Any? {
+    switch answer {
+    case .value(let value):
+      return value
+    case .timedOut:
+      return FlutterError(
+        code: "CLIPBOARD_TIMED_OUT", message: "the clipboard's owner did not answer in time", details: nil)
+    }
   }
 }
 

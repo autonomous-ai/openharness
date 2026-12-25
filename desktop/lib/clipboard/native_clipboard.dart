@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../core/runtime_platform.dart';
+import '../logging/app_log.dart';
 
 /// Flutter's own `Clipboard` (package:flutter/services.dart) only ever exposes `text/plain` — see
 /// `widgets/terminal_panel.dart`'s `_paste()`. Reading a real IMAGE off the clipboard (a
@@ -26,6 +27,36 @@ class NativeClipboard {
       const {'macos', 'linux', 'windows'}.contains(operatingSystem);
 
   static bool get _hasRunner => runnerAnswers(RuntimePlatform.operatingSystem);
+
+  /// The code of a read given up on: the app that owns the clipboard did not supply what it copied in time.
+  static const timedOut = 'CLIPBOARD_TIMED_OUT';
+
+  /// Whether the clipboard says it holds text; macOS only. It never waits for the text.
+  static Future<bool> hasText() async {
+    try {
+      return await _channel.invokeMethod<bool>('hasText') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The clipboard's text, or null when it holds none; macOS only. Throws [timedOut].
+  static Future<String?> readText() =>
+      _logTimeout('text', () => _channel.invokeMethod<String>('readText'));
+
+  static Future<T?> _logTimeout<T>(
+    String what,
+    Future<T?> Function() read,
+  ) async {
+    try {
+      return await read();
+    } on PlatformException catch (error) {
+      if (error.code == timedOut) {
+        appLog.warn('clipboard', 'gave up on reading $what: its owner is late');
+      }
+      rethrow;
+    }
+  }
 
   /// Reads the system clipboard for an image, returned as PNG bytes.
   ///
@@ -52,12 +83,18 @@ class NativeClipboard {
   /// what a file manager's Copy puts there (Finder, Nautilus, Dolphin).
   ///
   /// Empty when it holds none, and on a runner that does not answer: a browser,
-  /// or an app built before `readFilePaths` existed.
+  /// or an app built before `readFilePaths` existed. Throws [timedOut].
   static Future<List<String>> readFilePaths() async {
     if (!_hasRunner) return const [];
     try {
-      return await _channel.invokeListMethod<String>('readFilePaths') ??
+      return await _logTimeout(
+            'files',
+            () => _channel.invokeListMethod<String>('readFilePaths'),
+          ) ??
           const [];
+    } on PlatformException catch (error) {
+      if (error.code == timedOut) rethrow;
+      return const [];
     } catch (_) {
       return const [];
     }
