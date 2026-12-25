@@ -203,6 +203,21 @@ it('gives the address that worked before one that did not: a dead one ahead of i
   expect(await ask(BACKEND, { all: true })).toEqual([null, [LOOPBACK, refuses]])
 })
 
+it('a connection lost while the line was away leaves nothing alone once another has worked', async () => {
+  const { backend, lose } = await started()
+  lose()
+  const line = backend.silent()
+  const limit = new AbortController()
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(limit.signal)
+  const lost = reach(backend.port, 'ws')
+  await vi.waitUntil(() => line.taken())
+  line.back()
+  expect(await reach(backend.port, 'fetch')).toBe('connected')
+  limit.abort()
+  expect(await lost).toBe('ENOTFOUND')
+  expect(await reach(backend.port, 'fetch')).toBe('connected')
+})
+
 it('a connection refused at once is not one that does not answer: the next is made', async () => {
   const { backend, lose } = await started()
   lose()
