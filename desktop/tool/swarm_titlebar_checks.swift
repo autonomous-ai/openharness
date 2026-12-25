@@ -92,6 +92,41 @@ private func checkIconTooltipTracking() throws {
 }
 
 private extension SwarmTabStrip {
+  func checkActivityTick() throws {
+    // The test window is never shown. Give each tab its own backing layer as
+    // it has in a visible strip, and flush initial paints before the tick.
+    for count in [1, 24, 120] {
+      for all in [false, true] {
+        let rows: [[String: Any]] = (0..<count).map { index in
+          var row: [String: Any] = ["id": "\(index)", "name": "Tab \(index)"]
+          if all || index == 0 {
+            row["activity"] = ["mark": "⠋", "label": "Working", "working": true]
+          }
+          return row
+        }
+        frame = NSRect(x: 0, y: 0, width: CGFloat(count * 240 + 320), height: 40)
+        update(["enabled": true, "activeId": "0", "tabs": rows])
+        for tab in tabs { tab.wantsLayer = true }
+        layoutSubtreeIfNeeded()
+        for tab in tabs {
+          tab.layer?.displayIfNeeded()
+          for view in tab.subviews { view.layer?.displayIfNeeded() }
+        }
+        let working = visibleAnimatedTabs
+        try checkTitlebar(working.count == (all ? count : 1), "All working tabs fit in the fixture")
+        for tab in working { tab.activityFrame = 1 }
+        let dirty = tabs.filter { $0.layer?.needsDisplay() == true }.count
+        let cells = tabs.flatMap(\.subviews).filter { $0.layer?.needsDisplay() == true }
+        try checkTitlebar(dirty == 0 && cells.count == working.count,
+          "One tick dirtied \(dirty) tab layers and \(cells.count) cells out of \(count)")
+        try checkTitlebar(cells.allSatisfy { $0.bounds.size == NSSize(width: 16, height: 16) },
+          "Only the 16-point glyph cells need paint")
+        try checkTitlebar(!needsLayout && !tabs.contains { $0.needsLayout },
+          "A spinner tick never requests tab or strip layout")
+      }
+    }
+  }
+
   func checkActivityMarks() throws {
     func payload(_ mark: String, _ label: String, working: Bool = false) -> [String: Any] {
       ["mark": mark, "label": label, "working": working, "color": Int64(0xff64d2ff)]
@@ -3029,6 +3064,7 @@ do {
   try SwarmTabStrip(frame: NSRect(x: 0, y: 0, width: 900, height: 40)).checkTabActivityButton()
   try checkIconTooltipTracking()
   try strip.checkActivityMarks()
+  try SwarmTabStrip(frame: .zero).checkActivityTick()
   try SwarmTabButton(id: "label-measurements").checkLabelMeasurementChanges()
   try SwarmTabButton(id: "hover-close").checkHoverClose()
   try SwarmTabButton(id: "agent-messages").checkAgentMessages()
