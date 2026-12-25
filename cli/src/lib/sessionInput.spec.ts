@@ -3828,6 +3828,8 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         ['a question', shot('claude', 'question-2opt-2.1.339-60x13.txt'), ended],
         ['a permission, its footer cut then', claude('stop-permission'), cut],
         ['a permission under its scrolled view', claude('scrolled-permission-up'), claude('stop-scrolled-ended')],
+        ['a permission over words, its footer with no room', shot('claude', 'stop-narrow-permission-2.1.358-44x24.txt'), shot('claude', 'stop-narrow-permission-ended-2.1.358-44x24.txt')],
+        ['a question over words, its footer with no room', shot('claude', 'stop-narrow-question-2.1.358-44x24.txt'), shot('claude', 'stop-narrow-question-ended-2.1.358-44x24.txt')],
       ])('it is over: %s', async (_what, before, after) => {
         const t = stopping('claude', before, (pane) => { pane.screen = after })
         t.controller.setTurnOpen('s1', true)

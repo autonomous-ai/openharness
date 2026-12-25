@@ -2092,9 +2092,11 @@ export class SessionInputController {
     const agents = key !== stop.key && key === stop.agents?.key
     let asked = before.turn?.again === true, seen = before
     // No sign of the turn is its end only where the reader says so, or where the one the last key met is gone from its place
-    // with nothing asked: the turn drawn, or its own dialog. Anything else that hides it is read on, and only the record can tell its end.
+    // with nothing asked: the turn drawn, or its own dialog, over words too. Not a form in the box's place, which its key closes
+    // alone; over words the turn is back on the screen within 0.13 s (2.1.358). Anything else that hides it is read on, and only
+    // the record can tell its end.
     const signGone = ({ turn, busy, messageHold, question, dialog }: ScreenReading) => turn?.gone === true && !messageHold && !question && !dialog
-      && (agents ? seen.turn?.agents === true : !busy && (seen.turn?.drawn === true || ['permission_open', 'question_open', 'scrolled_open'].includes(seen.messageHold!)))
+      && (agents ? seen.turn?.agents === true : !busy && (seen.turn?.drawn === true || ['permission_open', 'question_open', 'scrolled_open', 'draft_open'].includes(seen.messageHold!)))
     const shownOver = (screen: ScreenReading) => agents ? (screen.turn?.drawn === false && !screen.turn.agents) || signGone(screen)
       : !stopGoesOn(stop, screen) && (stop.byBusy === true || screen.turn?.drawn === false || state.ends !== ends || signGone(screen))
     // Where a key may go in again: a turn that shows, or what the key ends with it.
