@@ -1571,6 +1571,22 @@ test('a record with no en-US texts stops the run at its texts, or at its picture
   assert.equal(pictures.writes.length, 0);
 });
 
+test('a record with texts in a language besides en-US stops the run before its texts are written, naming the languages; a dry run says so and reads on', async (t) => {
+  // zz: a made-up language, one the script does not fill.
+  const r = await rig(t, (s) => {
+    prepared(s);
+    s.localizations.push({ id: 'loc-1016-zz', versionId: 'ver-1016', locale: 'zz', ...OLD });
+  });
+  const dry = await go(r, args(r, '--dry-run'));
+  assert.equal(dry.code, 1, dry.out);
+  assert.match(dry.out, /8 texts: languages: en-US, zz\n8 texts: would stop: the record also has texts in zz, which this script doesn't fill/);
+  assert.match(dry.out, /\n9 pictures: /);
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 8 texts: the record also has texts in zz, which this script doesn't fill: remove them on the website, then run again/);
+  assert.equal(res.writes.filter((q) => q.path.startsWith('/v1/appStoreVersionLocalizations/')).length, 0);
+});
+
 test('a dry run with no record yet reads the live version and makes nothing', async (t) => {
   const r = await rig(t);
   const res = await go(r, args(r, '--dry-run', '--submit'));
