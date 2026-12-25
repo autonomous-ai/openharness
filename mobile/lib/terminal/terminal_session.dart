@@ -1464,6 +1464,7 @@ class TerminalSession extends ChangeNotifier {
       terminal.keyInput(TerminalKey.keyU, ctrl: true);
     }
     resetInputBuffer();
+    _attached = null;
     final box = sent?.attachments(machineId, agentId);
     box?.leave(box.inPrompt);
   }
