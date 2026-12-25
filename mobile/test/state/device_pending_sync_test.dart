@@ -1393,14 +1393,65 @@ void main() {
         for (var i = 2; i < 34; i++) 'phone $i',
       ]);
       expect(second.deviceRemovalsOver, 1);
-      // Closed one by one, the last takes the count with it.
+      // Each one closed, the count is what is left: still a band, also after a restart.
       for (final r in [...second.deviceRemovals]) {
         second.dismissDeviceRemoval(r.pub);
       }
       await settle();
+      expect(NewDeviceBanner.removalsShown(second), isEmpty);
+      expect(second.deviceRemovalsOver, 1);
+      expect(NewDeviceBanner.showing(second), isTrue);
       final third = await restart(second);
       expect(third.deviceRemovals, isEmpty);
-      expect(third.deviceRemovalsOver, 0);
+      expect(third.deviceRemovalsOver, 1);
+      expect(NewDeviceBanner.showing(third), isTrue);
+    });
+
+    test('a red removal is the last to leave the list', () async {
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      final first = await launch();
+      await backend.add(box3, 'machine', _mid3, 'box3');
+      await first.deviceLog!.refresh();
+      // box3, new here, takes box2 out: red.
+      await backend.removeBy(b64e(box2.pub), box3);
+      // Then 32 new ones join and sign themselves out, each told by its departed band.
+      for (var i = 0; i < 32; i++) {
+        final b = await E2eeIdentity.fromSeed(List.filled(32, 60 + i));
+        await backend.add(b, 'viewer', '', 'phone $i');
+        await backend.removeBy(b64e(b.pub), b);
+      }
+      await first.deviceLog!.refresh();
+      await settle();
+      List<(String, bool)> red(AppNotifier app) => [
+        for (final r in NewDeviceBanner.removalsShown(app)) (r.pub, r.red),
+      ];
+      expect(red(first), [(b64e(box2.pub), true)]);
+      final second = await restart(first);
+      expect(red(second), [(b64e(box2.pub), true)]);
+    });
+
+    test('each band keeps its own closing, also when it cannot be saved', () async {
+      final app = await launch();
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      await backend.add(box3, 'machine', _mid3, 'box3');
+      await app.deviceLog!.refresh();
+      // box3, new, takes box2 out, new too: a departed band and a removal band.
+      await backend.removeBy(b64e(box2.pub), box3);
+      await app.deviceLog!.refresh();
+      await settle();
+      expect(app.departedDevices.map((d) => d.pub), [b64e(box2.pub)]);
+      expect(shown(app), [b64e(box2.pub)]);
+
+      disk.failDevLogWrites = true;
+      app.dismissDeviceRemoval(b64e(box2.pub));
+      await settle();
+      disk.failDevLogWrites = false;
+      // The next read leaves the departed band as the file has it.
+      await backend.removeBy(b64e(box3.pub), box3);
+      await app.deviceLog!.refresh();
+      await settle();
+      expect(app.departedDevices.map((d) => d.pub), contains(b64e(box2.pub)));
+      expect(shown(app), isNot(contains(b64e(box2.pub))));
     });
   });
 }
