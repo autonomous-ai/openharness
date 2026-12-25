@@ -11202,6 +11202,7 @@ class AppNotifier extends ChangeNotifier {
           prev.claudeHome != agent.claudeHome ||
           prev.modelName != agent.modelName ||
           prev.modelEffort != agent.modelEffort ||
+          prev.modelId != agent.modelId ||
           prev.workspace != agent.workspace ||
           prev.namedState != agent.namedState ||
           prev.accountState != agent.accountState ||
@@ -11211,6 +11212,7 @@ class AppNotifier extends ChangeNotifier {
           prev.gridState != agent.gridState ||
           _gridNoteValue(prev.gridNote) != _gridNoteValue(agent.gridNote) ||
           prev.parentAgentId != agent.parentAgentId ||
+          prev.startedBy != agent.startedBy ||
           prev.project != agent.project ||
           prev.gitContext != agent.gitContext ||
           prev.lastActivityAt != agent.lastActivityAt ||
@@ -11242,11 +11244,24 @@ class AppNotifier extends ChangeNotifier {
           prev.resumeMode != agent.resumeMode ||
           prev.permissionMode != agent.permissionMode ||
           prev.bypassPermission != agent.bypassPermission ||
-          prev.namedAgent != agent.namedAgent) {
+          prev.namedAgent != agent.namedAgent ||
+          !listEquals(prev.launchArgs, agent.launchArgs) ||
+          !_sameCloud(prev.cloud, agent.cloud)) {
         return false;
       }
     }
     return true;
+  }
+
+  static bool _sameCloud(AgentCloud? a, AgentCloud? b) {
+    if (identical(a, b)) return true;
+    return a != null &&
+        b != null &&
+        a.place == b.place &&
+        a.state == b.state &&
+        a.activity == b.activity &&
+        a.messages == b.messages &&
+        listEquals(a.links, b.links);
   }
 
   static (Type?, String?, String?) _gridNoteValue(GridNote? note) => (
