@@ -1242,6 +1242,22 @@ void main() {
       await phone.close();
     });
 
+    testWidgets('come back says nothing of a picture that was cleared out of '
+        'the prompt before', (tester) async {
+      final phone = await open(tester);
+      await phone.putThere();
+      await tester.pump(const Duration(seconds: 1));
+      phone.session().clearPrompt();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(phone.shown, isEmpty);
+      await phone.type(_words);
+      await phone.tapSend();
+      await phone.refusesMessage(_refused);
+      expect(phone.boxText, _words);
+      expect(find.text(_refused), findsOneWidget);
+      await phone.close();
+    });
+
     testWidgets('by the terminal of a page opened anew says it too', (
       tester,
     ) async {
