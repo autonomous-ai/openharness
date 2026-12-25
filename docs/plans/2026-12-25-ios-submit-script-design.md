@@ -71,10 +71,11 @@ store page.
 
 ## Settled with the leader (go, 2026-12-25)
 
-1. **Review details.** The notes, the code and the demo sign-in stand on the last version's review details today;
-   whether a new record brings them along is not known. Read them from the new version's; if empty there, from the
-   last version's, then write notes, name and password whole and read back "same as before: yes". The password is never
-   printed either. Which of the two the real store did goes on the item.
+1. **Review details** (changed by the PO, 2026-12-25): `notes.txt` is sent whole, as it is; no `{{code}}` is filled.
+   The demo sign-in is never written and never printed: once the version record exists, its review details are read,
+   and a demo name or password not set there (a new record didn't bring it along) is said to be not set, without its
+   value, and the run stops before the notes are written. Nothing is copied from the live version. Whether a new
+   record brings the sign-in along goes on the item.
 2. **`--pictures` takes the place of all**: sets of other display types on this version go too, after the new pictures
    are `COMPLETE`. The old files are saved first, with their order. An upload that ends `FAILED`: stop, the old set
    still there.
@@ -99,8 +100,7 @@ A dry run is proven to make GETs only: a case counts the stand-in's requests by 
   `COMPLETE`.
 - **Countries**: the file has every territory (175 rows today). The run also prints whether later countries stay on
   (`availableInNewTerritories`); it doesn't stop on it.
-- **The code** comes from the live version's notes (the one on sale), not the new record's, so a second run finds it
-  the same. No copy of the notes is saved: the live version keeps its own. The demo name and password: from the new
-  record's review details, or, empty there, from the live version's, written whole and read back "same as before: yes".
-- **The dry run** prints each text it would put in beside the one that stands; for the notes only their length and
-  "code found: yes/no".
+- **The notes and the sign-in** (changed 2026-12-25): no code is looked for or filled; `notes.txt` goes as it is. No
+  copy of the notes is saved. The demo name and password are only read, on the version record: not set there, the run
+  says so and stops before writing the notes (leader point 1).
+- **The dry run** prints each text it would put in beside the one that stands; for the notes only their length.
