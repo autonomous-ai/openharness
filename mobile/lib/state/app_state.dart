@@ -13406,11 +13406,10 @@ class AppNotifier extends ChangeNotifier {
       for (final machine in machineStates.values) {
         machine._unproved = _Unproved(machine._unproved?.since ?? now);
       }
-      // The chats hear at once that nothing is known any more: told only on the way back that it is
-      // again, they would take it for no change.
-      chatConversations
-        ..fallBehind()
-        ..workingChanged();
+      // The chats and their pages hear at once that nothing is known any more: told only on the way
+      // back that it is again, they would take it for no change.
+      chatConversations.fallBehind();
+      notifyListeners();
     }
     // The OS freezes the app, and a clock come due meanwhile would end a turn that goes on. The
     // marks stay, and [handleAppResumed] starts the clocks again.

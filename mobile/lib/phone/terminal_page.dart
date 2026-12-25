@@ -3272,9 +3272,6 @@ class _TerminalPageState extends State<TerminalPage>
       }
       return;
     }
-    // The pocket told nobody that no line is proved any more ([AppNotifier.handleAppPaused]): seen here, the proof is a
-    // change to the page.
-    _onNotifier();
     _readOwed();
     if (!_keyboardHeldForBackground) return;
     _keyboardHeldForBackground = false;
