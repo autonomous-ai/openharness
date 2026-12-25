@@ -1,19 +1,21 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' show max, min;
+import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart' show XFile;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/rendering.dart'
+    show RenderParagraph, RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
 import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
-import 'package:harness_mobile/core/engine_availability.dart';
 import 'package:harness_mobile/phone/media_preview_page.dart';
 import 'package:harness_mobile/phone/terminal_file_send.dart';
 import 'package:harness_mobile/shared/theme/app_space.dart';
+import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/app_type.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
@@ -26,7 +28,7 @@ import '../picture_loads.dart';
 import '../viewer_app_fixture.dart' show agentJson;
 import '../voice_fakes.dart';
 import 'chat_attached_phone.dart';
-import 'chat_fixture.dart' show answer, chatEvent, smallestPhone;
+import 'chat_fixture.dart' show answer, chatEvent, setLook, smallestPhone;
 
 const _words = 'Fix the button';
 const _refused = 'Claude Code is asking for permission. Answer it first.';
@@ -49,6 +51,34 @@ void _expectOnCorner(WidgetTester tester, Finder item) {
   expect(cross.contains(tester.getRect(item).topRight), isTrue);
   expect(cross.shortestSide, lessThanOrEqualTo(24));
 }
+
+/// Every color drawn over and under the words in [field], whose own room is there: 10 points of it.
+Future<Set<int>> _colorsAround(
+  WidgetTester tester,
+  GlobalKey boundary,
+  Rect field,
+) async => (await tester.runAsync(() async {
+  final image =
+      await (boundary.currentContext!.findRenderObject()!
+              as RenderRepaintBoundary)
+          .toImage();
+  final pixels = (await image.toByteData(
+    format: ui.ImageByteFormat.rawStraightRgba,
+  ))!;
+  final width = image.width;
+  image.dispose();
+  return {
+    for (final top in [field.top.ceil(), field.bottom.floor() - 8])
+      for (var y = top; y < top + 8; y++)
+        for (var x = field.left.ceil(); x < field.right.floor(); x++)
+          Color.fromARGB(
+            pixels.getUint8(4 * (y * width + x) + 3),
+            pixels.getUint8(4 * (y * width + x)),
+            pixels.getUint8(4 * (y * width + x) + 1),
+            pixels.getUint8(4 * (y * width + x) + 2),
+          ).toARGB32(),
+  };
+}))!;
 
 /// The row of pictures and files, as far as it is in sight.
 Finder _row(AttachPhone phone) => find
@@ -817,15 +847,7 @@ void main() {
     testWidgets('signed out there meanwhile: the words stay, never typed into '
         'its sign-in', (tester) async {
       final phone = await pressed(tester);
-      phone.app.stateOf('m')!.engines.replace([
-        const EngineAvailability(
-          engine: 'claude',
-          installed: true,
-          signedIn: false,
-        ),
-      ]);
-      phone.app.notifyListeners();
-      await frames(tester);
+      await phone.signsOut();
       expect(find.text('Sign in'), findsOneWidget);
       await phone.accepts();
       await phone.pastes();
@@ -1395,6 +1417,52 @@ void main() {
     expect(failures, isEmpty, reason: failures.join('\n'));
     await phone.close();
   });
+
+  for (final brightness in Brightness.values) {
+    for (final (state, get) in <(String, _Step)>[
+      ('at rest', (_) async => FocusManager.instance.primaryFocus?.unfocus()),
+      ('typed into', (_) async {}),
+      ('signed out', (phone) => phone.signsOut()),
+    ]) {
+      for (final words in ['', _words]) {
+        final what = words.isEmpty ? 'empty' : 'with words';
+        testWidgets('the box has no frame or fill inside it, and its words '
+            'begin where the pictures do: $what, $state, ${brightness.name}', (
+          tester,
+        ) async {
+          setLook(brightness);
+          final boundary = GlobalKey();
+          final phone = AttachPhone(
+            tester,
+            brightness: brightness,
+            wrap: (app) => RepaintBoundary(key: boundary, child: app),
+          );
+          await phone.open();
+          await phone.pickPicture();
+          await phone.type(words);
+          await get(phone);
+          await frames(tester);
+          final box = find.byType(TextField);
+          final field = find.descendant(
+            of: box,
+            matching: find.byType(EditableText),
+          );
+          final typing = tester.widget<EditableText>(field);
+          expect(typing.focusNode.hasFocus, state == 'typed into');
+          expect(typing.readOnly, state == 'signed out');
+          expect(await _colorsAround(tester, boundary, tester.getRect(box)), {
+            AppPalette.cardBg.toARGB32(),
+          });
+          final hint = find.textContaining('Ask anything');
+          expect(
+            tester.getRect(words.isEmpty ? hint : field).left,
+            tester.getRect(phone.item(onItsWay)).left,
+          );
+          await phone.close();
+        });
+      }
+    }
+  }
 
   for (final (what, size, lines) in [
     ('two of them on a large phone', largePhone, 2),

@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
 import 'package:harness_mobile/chat/chat_mic_button.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
+import 'package:harness_mobile/core/engine_availability.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/terminal_file_send.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
@@ -288,6 +289,19 @@ class AttachPhone {
     'state': 'refused',
     'message': why,
   });
+
+  /// The computer finds Claude signed out: the box takes no words until it is signed in.
+  Future<void> signsOut() async {
+    app.stateOf('m')!.engines.replace([
+      const EngineAvailability(
+        engine: 'claude',
+        installed: true,
+        signedIn: false,
+      ),
+    ]);
+    app.notifyListeners();
+    await frames(tester);
+  }
 
   static final _what = RegExp(r'^(Picture|\S+\.(md|txt))(\. .+)?$');
 
