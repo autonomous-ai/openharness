@@ -27,15 +27,15 @@ const listed = (code: unknown): LaunchErrorCode => typeof code === 'string' && l
 // the fleet reported together: the backend's write conflicts and USAGE_BUSY refusals (41 and 48 on 2026-10-16,
 // production counters). The first report waits a random 10 to 60 seconds and each later tick 45 to 75, so the
 // fleet spreads out again; the mean interval stays a minute.
-const FIRST_REPORT_MS: readonly [number, number] = [10_000, 60_000]
-const TICK_MS: readonly [number, number] = [45_000, 75_000]
+export const FIRST_REPORT_MS: readonly [number, number] = [10_000, 60_000]
+export const TICK_MS: readonly [number, number] = [45_000, 75_000]
 // Spec 2026-11-02-poll-cost Part 4.1: every tick read the choice and reported (prod 2026-11-02: 330 settings GETs and 284
 // report POSTs a minute). The ticks stay, for the counts kept on this computer (the resource samples need them 45 s apart),
 // but the choice is read at start, when it is made on this computer (`choiceChanged`), after a failed read or request, and then hourly: a report
 // carries its revision, so one sent after an opt-out elsewhere is refused (CHOICE_CHANGED) and the choice read at the next
 // tick. Reports go at most every 5 minutes, from the queue kept on disk.
 const SETTINGS_EVERY_MS = 3_600_000
-const REPORT_EVERY_MS = 300_000
+export const REPORT_EVERY_MS = 300_000
 // A refusal that says the backend is busy or down (429, 5xx, a timeout) waits longer each time it repeats: full
 // jitter under a doubling ceiling, at most half an hour, and never sooner than its Retry-After.
 const BACKOFF_BASE_MS = 60_000

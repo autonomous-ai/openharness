@@ -40,6 +40,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { askDevices, tellDevices } from '../src/devices/listenerClient.js'
+import { FIRST_REPORT_MS, REPORT_EVERY_MS, TICK_MS } from '../src/gateway/productUsage.js'
 import { DIAL_RETIRED_METRICS, DIAL_USAGE_FILE, DIAL_WAITING_TIMES } from '../src/lib/dialUsageContract.js'
 import { LocalClient } from './harness/client.js'
 import { IsolatedDaemon, sourcesCli, until } from './harness/daemon.js'
@@ -51,11 +52,19 @@ import { Outside } from './harness/outsideAgent.js'
 
 const SERIAL = 'E2E-A'
 const MAC = 'e2:e0:00:00:00:0a'
-// The first report waits up to a minute and the next one five (gateway/productUsage.ts), so the dial's own report, which
-// travels after the product's, is in by then.
-const REPORTED_MS = 420_000
-// The gateway's first tick is at most a minute after its start, and the next ones 45 to 75 seconds apart.
-const TAKEN_MS = 150_000
+// The gateway's ticks (gateway/productUsage.ts): its first at most FIRST_REPORT_MS[1] after its start, each next at most
+// TICK_MS[1] after the one before. A report goes at a tick, at least REPORT_EVERY_MS after the one before; the gateway
+// keeps it in its queue before it sends it. Each wait below has 15 s more for the requests and the tick's own work.
+// The day is taken at the first tick after the devices wrote it.
+const TAKEN_MS = Math.max(FIRST_REPORT_MS[1], TICK_MS[1]) + 15_000
+// A report kept unanswered at the restart is sent again first, and the dial's then comes a whole REPORT_EVERY_MS later
+// (#6189). So the restart waits for a report answered with none on its way, and soon enough that the next one is still
+// at least RESTART_ROOM_MS off. When the last answer is older, the next report is due within RESTART_ROOM_MS and a tick.
+const RESTART_ROOM_MS = 60_000
+const ANSWERED_MS = RESTART_ROOM_MS + TICK_MS[1] + 15_000
+// After the restart the reports take turns, the gateway's own group first: its first report, then the dial's at the
+// first tick REPORT_EVERY_MS on. The restart's tap is in the devices' file long before that.
+const REPORTED_MS = FIRST_REPORT_MS[1] + REPORT_EVERY_MS + TICK_MS[1] + 15_000
 const machine = { machineId: 'd1'.repeat(16), computerId: 'e2e-dial-usage', name: 'PRIVATE_MACHINE_CANARY', token: 'e2e-dial-usage-token' }
 // The run's bundle when there is one (E2E_BUNDLE), as the daemon runs. Run from the caller's folder, where a bare
 // `--import tsx` would not resolve: tsx and the sources by their paths.
@@ -323,17 +332,11 @@ describe('the dial\'s usage counts', () => {
     expect(day).not.toHaveProperty('dial_notice_present_roused')
     // The gateway's tick took the day into its queue, which the restart keeps.
     await until('the gateway to take the day', () => taken().dial_open_ok === 1 || null, TAKEN_MS, 1_000)
-    // The red of #6189: the restart lands while a report is on its way. The backend holds the next report unanswered;
-    // seen in the queue twice, a second apart, it is that one, not one being answered that moment.
-    backend.productUsage!.stallReports = true
-    let seen = ''
-    await until('a report held on its way', () => {
-      const id = queues().find((queue) => queue.pending)?.pending?.id ?? ''
-      const again = id !== '' && id === seen
-      seen = id
-      return again || null
-    }, REPORTED_MS, 1_000)
-    backend.productUsage!.stallReports = false
+    await until('a report answered, none on its way', () => {
+      const answeredAt = backend.productUsage!.answeredAt
+      return (answeredAt !== undefined && Date.now() - answeredAt < REPORT_EVERY_MS - RESTART_ROOM_MS
+        && queues().every((queue) => !queue.pending)) || null
+    }, ANSWERED_MS, 1_000)
 
     await desk.unplug(SERIAL)
     await d.restart()
