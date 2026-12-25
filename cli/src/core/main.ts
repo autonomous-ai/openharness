@@ -1515,6 +1515,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   let cancelLate: ((id: string) => Promise<boolean>) | undefined
   const inputs = createInput({
     restop: (sessionId) => { void cancelLate?.(sessionId) },
+    computerName: () => backendRef?.machineName() ?? null,
     shortTurns,
     readScreen: screens.read,
     submission: submissions,

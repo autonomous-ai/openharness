@@ -42,6 +42,8 @@ type Frame = { type: string; agentId?: string; dbSessionId?: string; payload: Re
 
 export interface InputDeps {
   readScreen: ScreenReader
+  /** The name the person knows this computer by, for why a message from an app waits for its box (#6217); null with none. */
+  computerName?: () => string | null
   /** The app's own Stop of an agent, as the person's goes (core/turns/cancel.ts): for a turn that showed after a Stop
    *  pressed nothing (#6069). */
   restop?: (sessionId: string) => void
@@ -115,7 +117,7 @@ function leftInBox(deps: InputDeps): LeftInBox {
  * The pane is read right before the paste, by the caller that holds the pane's write lock, and nothing
  * is typed into a dialog, a menu or a view a message does not belong in (messageHold.ts): the reason
  * comes back instead, with nothing written. `hold` adds a caller's own check of the same reading (a
- * delivery from Agent Messages, which waits for a draft too). The pane is read again once the text is in, right before its
+ * delivery from Agent Messages and a person's message from an app, which wait for a draft too, #6217). The pane is read again once the text is in, right before its
  * Enter: a dialog opened in between (a long or multi-line paste waits up to 1.5 s for the engine to take
  * it, mid-turn) keeps the Enter from being pressed, which would answer it, and the text waits in the
  * composer, unsent, kept in [left] until it is finished or let go: nothing is typed behind it meanwhile (#5716).
@@ -312,6 +314,23 @@ function deliveryHold(submission: SubmissionReader) {
   }
 }
 
+/**
+ * What holds a person's message from an app from the pane as read (#6217): what holds an OpenClaw's, then a draft read in the
+ * box, which the message would be typed into and sent with as one prompt (seen on real Claude Code, Codex and agy, 9 of 9).
+ * Only a draft that was read, as a delivery's test reads one: a box that can't be read, a screen whose prompt row wasn't found
+ * (`team_waiting_idle`) and Claude Code's wait for its limit's reset send as before, the message typed into the box as it
+ * stands. It waits for an empty box (lib/sessionInput.ts), as a delivery does.
+ */
+function personHold(submission: SubmissionReader) {
+  return (session: RegisteredSession, screen: ScreenReading | null, capture: string | null): string | null => {
+    const openclaw = openclawHold(session, screen)
+    if (openclaw || capture === null || !screen || screen.messageHold) return openclaw
+    const draft = screen.pane.draft
+      || (submission.policy(session.engine)?.typesWhileBusy === true && screen.teamHold === 'team_waiting_draft')
+    return draft ? BOX_NOT_EMPTY : null
+  }
+}
+
 /** What holds a typed delivery from the pane as read: the same draft and dialog checks as a person's own message. */
 function paneHold(screen: ScreenReading | null): string | null {
   return screen ? screen.teamHold : 'team_waiting_unavailable'
@@ -337,8 +356,10 @@ export function sessionInputDeps(
   const { captureTerminal, validateTerminal, keyTerminalAction } = terminal
   const writeMessage = messageWriter(deps, left)
   const holdDelivery = deliveryHold(deps.submission)
+  const holdPerson = personHold(deps.submission)
   return {
     ...(deps.moveGate ? { moveGate: deps.moveGate } : {}),
+    ...(deps.computerName ? { computerName: deps.computerName } : {}),
     ...(firstTask ? {
       untypeFirstTask: (id: string, text: string) => firstTask.untype(id, text),
       retypeFirstTask: async (id: string, text: string) => await firstTask.retype(id) === text,
@@ -368,11 +389,12 @@ export function sessionInputDeps(
     },
     validateRuntime: validateTerminal,
     terminalGone: terminal.terminalGone,
-    // Under the pane's write lock, typed into a running turn (an OpenClaw's, only once it can send): a person's message into
-    // the box as it stands, their own draft included; a delivery only into an empty box, read in the lock.
-    inject: (id, text, delivery, typing) => {
+    // Under the pane's write lock, typed into a running turn (an OpenClaw's, only once it can send): a delivery and a person's
+    // message from an app only into a box read empty in the lock (#4843, #6217); an agent's first task into the box as it stands.
+    inject: (id, text, holds, typing) => {
       const going = left.going(id)
-      return deviceInput().legacyWrite(id, () => writeMessage(id, text, delivery ? holdDelivery : openclawHold, going, typing))
+      const hold = holds === 'delivery' ? holdDelivery : holds === 'person' ? holdPerson : openclawHold
+      return deviceInput().legacyWrite(id, () => writeMessage(id, text, hold, going, typing))
     },
     // [allowed] is asked with the pane read, before it is waited for, and again last, right before the paste and its Enter.
     injectCommand: (id, line, allowed) => {

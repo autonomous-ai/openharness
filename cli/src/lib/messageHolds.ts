@@ -65,6 +65,19 @@ export function messageBehindText(engine: string, open = false): string {
   return `Your message waits: ${engineName(engine)}'s prompt still holds an earlier one. ${byHand('that one', open)}`
 }
 
+/** Where a prompt is half typed: on the computer by the name the person knows it by, else on the computer. */
+const typedOn = (computer: string | null): string => `A prompt is half typed on ${computer || 'the computer'}.`
+
+/** A person's message from an app waits for the box on the computer to be emptied, sent or cleared there (#6217). */
+export function boxWaitText(computer: string | null): string {
+  return `Waiting: ${typedOn(computer).replace(/^A/, 'a')}`
+}
+
+/** A person's message from an app was never typed: the box on the computer held a prompt for as long as it waits (#6217). */
+export function boxNotSentText(computer: string | null): string {
+  return `Not sent. ${typedOn(computer)}`
+}
+
 /** Their message was never typed: the prompt may still hold an earlier one, and has gone unread for too long to wait on.
  *  [enterHelps]: the person's Enter there lets the next through (core/leftInBox.ts `entered`). */
 export function messageUnreadableText(engine: string, enterHelps: boolean): string {
