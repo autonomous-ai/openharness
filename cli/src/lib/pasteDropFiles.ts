@@ -120,7 +120,8 @@ async function listDrops(): Promise<Drop[]> {
     const path = join(PASTE_DROPS_DIR, name)
     const info = await lstat(path).catch(() => null) // gone since the listing: its paste took it back
     if (!info?.isFile() && !info?.isSymbolicLink()) continue
-    if (info.isFile()) await closeToOthers(path, info, 0o600)
+    // One with another name elsewhere is not ours alone: its mode would change there too.
+    if (info.isFile() && info.nlink === 1) await closeToOthers(path, info, 0o600)
     drops.push({ path, bytes: info.size, writtenAt: info.mtimeMs })
   }
   return drops.sort((a, b) => a.writtenAt - b.writtenAt)
