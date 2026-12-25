@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { AsyncResource, createHook, executionAsyncId } from 'node:async_hooks'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { stripVTControlCharacters } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LEFT_IN_BOX, LEFT_UNREADABLE, LEFT_UNSURE, PANE_WAIT_MAX_MS, SessionInputController, STOPPED_FIRST, type LeftEnd, type MessageOutcome, type MessageReceipt, type SessionInputDeps } from './sessionInput.js'
 import { readOpenclawScreen } from '../engines/openclaw/contract.js'
@@ -3782,6 +3783,14 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(t.onError).not.toHaveBeenCalled()
     })
 
+    // Made from the capture: the answer ends with the form's last row, in a colour as a code span is.
+    it('presses nothing at rest under an answer that ends with that form\'s words', async () => {
+      const said = '  \u001b[38;5;153mSend or clear your message to answer · ctrl+s to stash · esc to decline\u001b[39m'
+      const rows = claude('stop-draft-ended').split('\n'), t = stopping('claude', rows.with(rows.findLastIndex((row) => row.includes('Interrupted')) + 1, said).join('\n'))
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual([])
+    })
+
     // Made from the captures. The engine wrote no line of the end: the sign of the turn is gone from where its screen drew it.
     describe('where the screen after the key can\'t say more than that the sign of its turn is gone', () => {
       const narrow = (row: string) => shot('claude', 'background-shell-2.1.357-42x24.txt').replace(/^.*Baked for .*$/m, row)
@@ -3796,6 +3805,30 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         expect(t.keys).toEqual(['Escape'])
         expect(t.ended).toHaveBeenCalledExactlyOnceWith({ read: true })
         expect(t.onError).not.toHaveBeenCalled()
+      })
+
+      // The dialog the key met is the turn's own.
+      const cut = claude('stop-permission-esc').replace(/^.*manual mode on.*$/m, '  ⏸ manual mode on · 1 shell · ← for ag…')
+      it.each([
+        ['a sub-agent\'s permission', shot('claude', 'permission-subagent-2.1.358-43x24.txt'), ended],
+        ['a question', shot('claude', 'question-2opt-2.1.339-60x13.txt'), ended],
+        ['a permission, its footer cut then', claude('stop-permission'), cut],
+        ['a permission under its scrolled view', claude('scrolled-permission-up'), claude('stop-scrolled-ended')],
+      ])('it is over: %s', async (_what, before, after) => {
+        const t = stopping('claude', before, (pane) => { pane.screen = after })
+        t.controller.setTurnOpen('s1', true)
+        expect(await t.stop()).toBe(true)
+        expect(t.keys).toEqual(['Escape'])
+        expect(t.onError).not.toHaveBeenCalled()
+      })
+
+      // Its Esc closes the form alone: the turn goes on.
+      it('it is not over an MCP server\'s form, and says it didn\'t stop', async () => {
+        const t = stopping('claude', claude('mcp-elicitation-form-text'), (pane) => { pane.screen = ended })
+        t.controller.setTurnOpen('s1', true)
+        expect(await t.stop()).toBe(false)
+        expect(t.keys).toEqual(['Escape'])
+        expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', "Claude Code didn't stop. Stop it in its terminal.")
       })
 
       it('its sub-agents are, in a narrow pane too', async () => {
@@ -4296,6 +4329,40 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(t.onError).not.toHaveBeenCalled()
     })
 
+    it('ends the turn in a narrow pane, whose footer wraps in columns', async () => {
+      const t = stopping(shot('working', '45x24'), [shot('again', '45x24'), shot('stopped', '45x24')])
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual(['Escape', 'Escape'])
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
+    // Made from the captures: a dialog's rows, as the conversation can show them, over a box at rest.
+    describe.each([['with its gutter', (row: string) => row], ['without', (row: string) => row.replace('┃', ' ')]])('a dialog\'s rows in the conversation, %s', (_how, drawn) => {
+      // Whole rows, without the side column.
+      const plain = (name: string) => shot(name, '160x40').split('\n').map((row) => stripVTControlCharacters(row).slice(0, 116).trimEnd())
+      const quoted = (name: string, screen: string) => {
+        const from = plain(name), start = from.findLastIndex((row) => /^ +▣/.test(row)) + 1
+        return `${from.slice(start).filter(Boolean).map(drawn).join('\n')}\n\n${shot(screen)}`
+      }
+      it.each(['permission', 'question'])('presses nothing at rest under its %s', async (name) => {
+        for (const open of [false, true]) {
+          const t = stopping(quoted(name, 'stopped-draft'))
+          t.controller.setTurnOpen('s1', open)
+          expect(await t.stop()).toBe(!open)
+          expect(t.keys).toEqual([])
+        }
+      })
+
+      it.each(['permission', 'question'])('sees the turn end under its %s', async (name) => {
+        const t = stopping(quoted(name, 'working-draft'), [quoted(name, 'again-draft'), quoted(name, 'stopped-draft')])
+        t.controller.setTurnOpen('s1', true)
+        expect(await t.stop()).toBe(true)
+        expect(t.keys).toEqual(['Escape', 'Escape'])
+        expect(t.onError).not.toHaveBeenCalled()
+      })
+    })
+
     it('sees the turn end in a wide pane, its side column beside the box', async () => {
       const t = stopping(shot('working', '160x40'), [shot('again-draft'), shot('stopped', '160x40')])
       t.controller.setTurnOpen('s1', true)
@@ -4314,12 +4381,14 @@ describe('optional lamp delivery preserves legacy behavior', () => {
 
     // As measured: that one Esc closes it and ends the turn, which the engine's record never says.
     it.each(engine === 'opencode' ? ['permission', 'question'] : ['question'])('presses one Esc at its %s, and none at the box after it', async (name) => {
-      const t = stopping(shot(name), [shot('stopped-draft')])
-      t.controller.setTurnOpen('s1', true)
-      expect(await t.stop()).toBe(true)
-      expect(t.keys).toEqual(['Escape'])
-      expect(t.ended).toHaveBeenCalledExactlyOnceWith({ read: true })
-      expect(t.onError).not.toHaveBeenCalled()
+      for (const [size, after] of [['80x24', shot('stopped-draft')], ['160x40', shot('stopped', '160x40')]] as const) {
+        const t = stopping(shot(name, size), [after])
+        t.controller.setTurnOpen('s1', true)
+        expect(await t.stop()).toBe(true)
+        expect(t.keys).toEqual(['Escape'])
+        expect(t.ended).toHaveBeenCalledExactlyOnceWith({ read: true })
+        expect(t.onError).not.toHaveBeenCalled()
+      }
     })
 
     it.each(engine === 'opencode' ? ['permission', 'question'] : ['question'])('presses the second at a %s that came after the first', async (name) => {

@@ -38,7 +38,11 @@ function keyRefused(result: boolean | TerminalActionResult): boolean {
  *  `busy` counts sub-agents and commands left running too, and can miss a turn under words in the box (#6216). One the
  *  screen can't tell (null) is not known to: the record says ([stopKey]). */
 function stopGoesOn(stop: StopPolicy, screen: ScreenReading): boolean {
-  return (screen.turn?.drawn === undefined ? screen.busy : screen.turn.drawn === true) || (!!screen.messageHold && stop.over.includes(screen.messageHold))
+  return (screen.turn?.drawn === undefined ? screen.busy : screen.turn.drawn === true) || stopAsked(stop, screen)
+}
+/** Asking what the Stop's key ends with the turn. Not where the turn reads over: the conversation's words can read as a dialog. */
+function stopAsked(stop: StopPolicy, screen: ScreenReading): boolean {
+  return !!screen.messageHold && stop.over.includes(screen.messageHold) && screen.turn?.drawn !== false
 }
 /** A list open over the box, which takes the Stop's key for itself. */
 function stopListed(stop: StopPolicy, screen: ScreenReading): boolean {
@@ -2080,13 +2084,13 @@ export class SessionInputController {
     const agents = key !== stop.key && key === stop.agents?.key
     let asked = before.turn?.again === true, seen = before
     // No sign of the turn is its end only where the reader says so, or where the one the last key met is gone from its place
-    // with nothing asked. Anything else that hides it is read on, and only the record can tell its end.
+    // with nothing asked: the turn drawn, or its own dialog. Anything else that hides it is read on, and only the record can tell its end.
     const signGone = ({ turn, busy, messageHold, question, dialog }: ScreenReading) => turn?.gone === true && !messageHold && !question && !dialog
-      && (agents ? seen.turn?.agents === true : seen.turn?.drawn === true && !busy)
+      && (agents ? seen.turn?.agents === true : !busy && (seen.turn?.drawn === true || ['permission_open', 'question_open', 'scrolled_open'].includes(seen.messageHold!)))
     const shownOver = (screen: ScreenReading) => agents ? (screen.turn?.drawn === false && !screen.turn.agents) || signGone(screen)
       : !stopGoesOn(stop, screen) && (stop.byBusy === true || screen.turn?.drawn === false || state.ends !== ends || signGone(screen))
     // Where a key may go in again: a turn that shows, or what the key ends with it.
-    const meets = (screen: ScreenReading) => stop.byBusy === true || (screen.messageHold ? stop.over.includes(screen.messageHold)
+    const meets = (screen: ScreenReading) => stop.byBusy === true || (screen.messageHold ? stopAsked(stop, screen)
       : screen.turn?.drawn === true && !screen.question && !screen.dialog)
     const nextRuns = () => state.ends !== ends && state.turnOpen
     const fail = (): never => { throw new StopUnsure(this.now() < released ? stop.notStoppedText : undefined, this.now() >= released, true) }
