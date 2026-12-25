@@ -239,6 +239,7 @@ class SampleRuntime implements SampleHarnessHost {
         _connectionFor(harness.machineId).tell({
           'type': 'commander_question_close',
           'agentId': harness.agentId,
+          'dbSessionId': harness.agent['sessionId'],
           'payload': {'requestId': closed.requestId},
         });
       }
