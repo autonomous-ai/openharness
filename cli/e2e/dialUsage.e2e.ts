@@ -2,8 +2,9 @@
  * The dial's usage counts, end to end (docs/plans/2026-11-23-dial-usage-counts-design.md): on the real daemon, signed in
  * to the in-memory backend with sharing on, a fake dial plugged, turned and tapped. The devices count the day into their
  * own dial-usage.json, the gateway reads it at its tick, and the signed-in report carries the dial's names, counts only:
- * no agent, folder, dial or machine in a report or in the file. A daemon restart between the gateway taking the day and
- * its report sends no flag twice: one wait for the report covers both.
+ * no agent, folder, dial or machine in a report or in the file. The daemon restarts after the gateway took the day, and
+ * the day's counts reach the reports once: the restart neither loses nor doubles them. Whether the dial's counts are
+ * still waiting in the queue at the restart or already reported is left to the gateway's timers, not forced.
  *
  * The dial skill's use rides the same report (docs/plans/2026-11-26-dial-skill-usage-design.md): an outside Claude Code
  * session runs the real `harness device notify`, the dial shows it, and the agent closes its card with `notify --done
@@ -55,9 +56,12 @@ const MAC = 'e2:e0:00:00:00:0a'
 // The gateway's ticks (gateway/productUsage.ts): its first at most FIRST_REPORT_MS[1] after its start, each next at most
 // TICK_MS[1] after the one before. A report goes at a tick, at least REPORT_EVERY_MS after the one before; the gateway
 // keeps it in its queue before it sends it. Each wait below has 15 s more for the requests and the tick's own work.
+// These hold while every report is answered at once, as the fake backend does: a report that fails (a 504 at the 5 s
+// request timeout, a 5xx) goes again only a REPORT_EVERY_MS later, and so does a run across 00:00 UTC, whose day
+// before goes first.
 // The day is taken at the first tick after the devices wrote it.
 const TAKEN_MS = Math.max(FIRST_REPORT_MS[1], TICK_MS[1]) + 15_000
-// A report kept unanswered at the restart is sent again first, and the dial's then comes a whole REPORT_EVERY_MS later
+// A report kept unanswered at the restart is sent again first, and the dial's then comes after the gateway's own group
 // (#6189). So the restart waits for a report answered with none on its way, and soon enough that the next one is still
 // at least RESTART_ROOM_MS off. When the last answer is older, the next report is due within RESTART_ROOM_MS and a tick.
 const RESTART_ROOM_MS = 60_000
@@ -65,6 +69,9 @@ const ANSWERED_MS = RESTART_ROOM_MS + TICK_MS[1] + 15_000
 // After the restart the reports take turns, the gateway's own group first: its first report, then the dial's at the
 // first tick REPORT_EVERY_MS on. The restart's tap is in the devices' file long before that.
 const REPORTED_MS = FIRST_REPORT_MS[1] + REPORT_EVERY_MS + TICK_MS[1] + 15_000
+// The rest of the case: the agent, four outside sessions and their notices, the restart and the tap. About a minute on
+// CI (the run of #6189: 484 s, 420 of them the report's wait); 510 s leaves room for a loaded runner.
+const REST_MS = 510_000
 const machine = { machineId: 'd1'.repeat(16), computerId: 'e2e-dial-usage', name: 'PRIVATE_MACHINE_CANARY', token: 'e2e-dial-usage-token' }
 // The run's bundle when there is one (E2E_BUNDLE), as the daemon runs. Run from the caller's folder, where a bare
 // `--import tsx` would not resolve: tsx and the sources by their paths.
@@ -368,5 +375,5 @@ describe('the dial\'s usage counts', () => {
       expect(wire).not.toContain(secret)
       expect(file).not.toContain(secret)
     }
-  }, 1_200_000)
+  }, TAKEN_MS + ANSWERED_MS + REPORTED_MS + REST_MS)
 })
