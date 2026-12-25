@@ -28,6 +28,26 @@ private func uptimeMs() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1_
   while uptimeMs() < end {}
 }
 
+/// The bytes one blocking read took: the system call's direct caller, which no frame record names.
+@inline(never) func stallCheckReadByte(_ file: Int32) -> Int {
+  var byte: UInt8 = 0
+  let count = read(file, &byte, 1)
+  return count
+}
+
+/// Swift marks the frame record of an async function.
+@MainActor @inline(never) func stallCheckHoldAsync(_ ms: UInt64) async { stallCheckHoldMain(ms) }
+
+/// Waits for a lock under eight timers that fire one another: over twelve of the system's frames below this handler.
+private func waitUnderDeepSystemFrames(_ lock: NSLock) {
+  var timer = Timer(timeInterval: 1, target: lock, selector: #selector(NSLocking.lock), userInfo: nil, repeats: false)
+  for _ in 0..<8 {
+    timer = Timer(timeInterval: 1, target: timer, selector: #selector(Timer.fire), userInfo: nil, repeats: false)
+  }
+  timer.fire()
+  lock.unlock()
+}
+
 /// Every line of every file in [directory], in file-name order.
 private func stallLines(_ directory: URL) -> [String] {
   let names = ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []).sorted()
@@ -183,8 +203,9 @@ private func mainCallsUsleep(_ microseconds: Int) {
   post(.main, UnsafeRawPointer(bitPattern: microseconds), dlsym(process, "usleep"))
 }
 
-/// Waits for the [count]th line of the main log and the [count]th stall handed on, and checks they agree.
-private func expectStall(_ count: Int, _ what: String, place: String, ms: ClosedRange<Int>) {
+/// Waits for the [count]th line of the main log and the [count]th stall handed on, checks they agree, and gives the line.
+@discardableResult
+private func expectStall(_ count: Int, _ what: String, place: String, ms: ClosedRange<Int>) -> String {
   waitForStall("\(what)'s line: \(stallLines(mainDirectory))", seconds: 3) {
     stallLines(mainDirectory).filter { heldMs($0) != nil }.count == count
   }
@@ -199,6 +220,7 @@ private func expectStall(_ count: Int, _ what: String, place: String, ms: Closed
   checkStall(
     call.ms == heldMs(line) && call.place == place && call.onMain,
     "\(what): handed on, on main, as the line says: \(call) \(line)")
+  return line
 }
 
 /// A flag main sets and the driver reads.
@@ -269,16 +291,17 @@ private func runStallChecks() {
   var pipeEnds: [Int32] = [0, 0]
   checkStall(pipe(&pipeEnds) == 0, "a pipe opens")
   DispatchQueue.global().asyncAfter(deadline: .now() + 0.6) { _ = write(pipeEnds[1], "x", 1) }
-  DispatchQueue.main.sync {
-    var byte: UInt8 = 0
-    _ = read(pipeEnds[0], &byte, 1)
-  }
+  // Sampled in the middle, neither it nor the sleep below is cut short.
+  let bytes = DispatchQueue.main.sync { stallCheckReadByte(pipeEnds[0]) }
+  checkStall(bytes == 1, "the held read still got its byte: \(bytes)")
   close(pipeEnds[0])
   close(pipeEnds[1])
-  expectStall(3, "the pipe read", place: "file_io", ms: 550...1000)
+  let readLine = expectStall(3, "the pipe read", place: "file_io", ms: 550...1000)
+  checkStall(readLine.contains("stallCheckReadByte"), "the line names the read's direct caller: \(readLine)")
 
   // A sleep in the check's own code: swift_handler.
-  DispatchQueue.main.sync { _ = usleep(600_000) }
+  let slept = DispatchQueue.main.sync { usleep(600_000) }
+  checkStall(slept == 0, "the held sleep was not interrupted: \(slept)")
   expectStall(4, "the sleep", place: "swift_handler", ms: 550...1000)
 
   // A private pasteboard whose owner answers after 600 ms: clipboard.
@@ -295,6 +318,20 @@ private func runStallChecks() {
   // A system call with nothing of the app above its `main`: other.
   mainCallsUsleep(600_000)
   expectStall(6, "a bare system call", place: "other", ms: 550...1000)
+
+  // Held in an async function: the frames outward of it are there too.
+  Task { @MainActor in await stallCheckHoldAsync(600) }
+  let asyncLine = expectStall(7, "the async hold", place: "swift_handler", ms: 550...1000)
+  checkStall(asyncLine.contains("_dispatch_main_queue_"), "the line goes on past an async frame: \(asyncLine)")
+
+  // Held deep in the system: the handler is judged by though the line's twelve frames end before it.
+  let deepLock = NSLock()
+  deepLock.lock()
+  DispatchQueue.main.async { waitUnderDeepSystemFrames(deepLock) }
+  usleep(600_000)
+  deepLock.unlock()
+  let deepLine = expectStall(8, "the deep wait", place: "swift_handler", ms: 550...1000)
+  checkStall(!deepLine.contains("waitUnderDeep"), "the handler lies past the line's frames: \(deepLine)")
 
   // d) A cap of 3 lines a window: five stalls write three; after the window, the next line says two were not written.
   var capped: MainThreadStallLog!
