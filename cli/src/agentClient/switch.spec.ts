@@ -253,6 +253,7 @@ describe('a machine with an older Harness', () => {
     const rows = vi.fn(async () => [])
     const service = startAccounts(fakeCore({ dataDir: dir }), {
       home: join(dir, 'home'), now: () => NOW, env: async () => ({ PATH: '' }), rows, machines: async () => [],
+      codexUpdate: { skipped: async () => {}, resumed: async () => {} },
       door: { restart, look } as unknown as AccountsDeps['door'], local: async () => { throw new Error('no line') },
     } as Partial<AccountsDeps>)
     await vi.waitFor(() => expect(rows).toHaveBeenCalled())
