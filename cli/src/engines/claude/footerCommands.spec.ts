@@ -215,6 +215,21 @@ describe('Claude Code\'s own turn, as a Stop reads it', () => {
     expect(screen.inspect(capture).turn).toEqual({ drawn: null })
   })
 
+  // Made from the capture: an answer has its bullet in the text's own colour, and its paragraphs two plain columns in.
+  it.each([
+    ['how long a thing took', [/^● word1/, '\u001b[38;5;231m\u001b[49m●\u001b[39m Brewed for 5s · done']],
+    ['a turn that a Stop ended', [/^ {2}word7/, '  \u001b[38;5;153m⎿  Interrupted · What should Claude do instead?\u001b[39m']],
+    ['questions that were declined', [/^● word1/, '\u001b[38;5;231m\u001b[49m●\u001b[39m Declined to answer Claude\'s questions:']],
+  ] as const)('is not told over by an answer that streams and says %s', (_what, [row, says]) => {
+    expect(screen.inspect(redrawn(stop('stream-draft'), (rows, at) => { rows[at(row)] = says })).turn).toEqual({ drawn: null })
+  })
+
+  // Stopped before its first word, the first prompt of a conversation goes back into the box, and no row of it is left.
+  it('is over with words in the box and nothing said yet under its banner', () => {
+    const fresh = readFileSync(new URL('./__fixtures__/multiline-draft-dialog-words-2.1.339-100x30.txt', import.meta.url), 'utf8')
+    expect(screen.inspect(fresh).turn).toEqual({ drawn: false })
+  })
+
   // Made from the capture: a banner's row, say, has that glyph and says nothing of a turn.
   it('is over under a row with its spinner\'s glyph that is no wait', () => {
     expect(screen.inspect(redrawn(stop('stream-vim-ended'), (rows, at) => { rows[at(/^∷ Interrupted/)] = '✻ Welcome to Claude Code' })).turn).toEqual({ drawn: false, empty: true })

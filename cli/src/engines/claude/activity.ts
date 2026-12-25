@@ -52,8 +52,14 @@ const PICKED = /^ +❯ \S/
 /** Drawn over the last row above the box, in its middle, while its view is scrolled up (`Jump to bottom (ctrl+end) ↓`). */
 const SCROLLED = / (?:Jump to bottom|\d+ new messages?) \([^)]+\) ↓(?: |$)/
 
-/** What it says once a Stop, or its key, ended a turn or its sub-agents: at the edge, or under the last row there. */
-const STOPPED = /^(?:(?: {2}⎿ {2}|∷ )Interrupted\b|∷ Background agents stopped|● Declined to answer Claude's questions)/u
+/** What it says at the edge once a Stop, or its key, ended a turn or its sub-agents. */
+const STOPPED = /^∷ (?:Interrupted\b|Background agents stopped)/u
+/** The same said under the last row there, or under the question declined. */
+const STOPPED_UNDER = /^ {2}⎿ {2}Interrupted · /, DECLINED = /^● Declined to answer Claude's questions/u
+/** A row of its own under one at the edge, in its colour from the first column on: an answer's are two plain columns in. */
+const OWN_UNDER = /^(?:\u001b\[[\d;]*m)*?\u001b\[(?:38;[\d;]+|3[0-7]|9[0-7])m(?:\u001b\[[\d;]*m)* {2}⎿ /
+/** Its banner's picture, which a new conversation has over its first prompt. */
+const BANNER = /^ ?[▐▝][▛▜▝]/u
 
 /** Under a dialog drawn over words in the box, which keeps them. */
 const OVER_WORDS = /\bctrl\+s to stash\b/
@@ -98,7 +104,9 @@ export function ownTurn(capture: string): ScreenReading['turn'] {
   const empty = !box.typed && { empty: true as const }
   if (agents) return { drawn: false, agents, ...empty }
   if (waits || OVER_WORDS.test(near)) return undefined
-  const ended = DONE.test(said) || (last >= 0 && over.slice(last).some((line) => STOPPED.test(line)))
+  const own = (index: number) => OWN_UNDER.test(raw[index] ?? '')
+  const ended = last < 0 ? over.some((line) => BANNER.test(line)) : (spins && DONE.test(said)) || STOPPED.test(over[last]!)
+    || (DECLINED.test(said) && own(last + 1)) || over.some((line, index) => index > last && STOPPED_UNDER.test(line) && own(index))
   if (!footer || !(hinted || ended)) return { drawn: null }
   return room ? { drawn: false, ...empty } : { gone: true }
 }
