@@ -302,6 +302,8 @@ release blocks the next one, and only **Developer Reject** on the website frees 
 - The demo account under **App Review Information** signs in, and its computer is online with a live session, until
   Apple has answered. The computer holds nothing of anybody's: a reviewer can type into what they open.
 - The review notes and the pictures still fit the app.
+- The standing review notes: `notes.txt` takes their place and no run saves them, so copy them on the website first if
+  you want them kept.
 - [App Privacy](#app-privacy) still fits. It can't be read by the API: a person signed in on the website compares it with
   the table there whenever a build sends something new, or sends it to a new service.
 - The export answer needs no hand: `ITSAppUsesNonExemptEncryption` in `Info.plist` gives it (see
@@ -312,22 +314,50 @@ release blocks the next one, and only **Developer Reject** on the website frees 
 `mobile/scripts/submit-ios.ts` does them in a fixed order, each read back from the store before the
 next: the countries checked against the file, the build, nothing else in flight, the store's state
 saved to `~/.appstoreconnect/saved/<version>-<UTC time>/`, the version record, its release choice, its
-build, the texts, the pictures, the review notes and, with `--submit`, the submission. The first
-refusal stops the run and names its step; nothing is cancelled or released, and a run can be
-repeated. The demo sign-in is only read: set it in **App Review Information** first. The key is read
-as for the upload ([where it lives](#where-the-credentials-live-and-why-not-here)). Age rating,
-prices and **App Privacy** stay on the website.
+build, the texts, the pictures, the review notes, everything read again and, with `--submit`, the
+submission. The first refusal stops the run and names its step; nothing is cancelled or released, and
+a run can be repeated. The demo sign-in is only read: set it in **App Review Information** first.
+`--key` takes the path to the key's `.p8` (mode 600); its two ids come as for the upload
+([where it lives](#where-the-credentials-live-and-why-not-here)). Age rating, prices and **App Privacy**
+stay on the website.
 
 ```
 node mobile/scripts/submit-ios.ts --version 1.0.16 --build 106 --countries <file> --key <.p8> \
   --texts <folder> --pictures <folder> --dry-run
 ```
 
-1. **Dry run**: the command above reads only and says what each step would do. Read every line.
+What it takes:
+
+- **Countries file**: one row per territory, `<code> <true|false>` (on sale or not), with every territory the website
+  lists under **Pricing and Availability** (175 today), by the three-letter code the store gives it; blank and `#`
+  lines are skipped. A row that differs from the store stops the run and is named, so the first dry run shows what
+  to fix.
+- **Texts folder**, UTF-8: `description.txt`, `keywords.txt`, `promotional.txt`, `whats-new.txt`, `notes.txt`. A
+  file left out keeps its text; an empty file, another name or a text longer than Apple takes (description and What's
+  New 4,000 characters, promotional text 170, keywords 100 bytes, notes 4,000 bytes) is refused before the store is
+  asked. Every version after the first needs What's New.
+- **Pictures folder**: `APP_IPHONE_67/` (1290 x 2796) and `APP_IPHONE_61/` (1179 x 2556), PNGs with no transparency,
+  at most ten each, in name order (2 before 10). They take the place of every set on the version.
+
+1. **Dry run**: the command above reads the store only, saves its state on this computer and says what each
+   step would do. Read every line:
+   - `1 countries`: whether later countries stay on is as wanted.
+   - `2 build`: the number, and that the export answer is on the build.
+   - `5 record`: which record is made, renamed or filled, and that its demo sign-in is set.
+   - `8 texts`: each new text beside the one that stands; `no file, stays` for one left as it is.
+   - `9 pictures`: each set's order, what is uploaded and removed, and any set that would go.
+   - Each `would stop` line: fix it first. A dry run that has one ends with `stopped`.
 2. **The run**: the same without `--dry-run`. It ends on one line (version, build, release choice,
-   countries and pictures by count) and stops there.
+   countries and pictures by count) and stops there. Look at the version on the website, then run the same
+   again: it should write nothing.
 3. **Submit**: the same with `--submit`, once that line is right. The version reads **Waiting for
    Review**.
+
+A run that stops at `11 submission` saying it may have been submitted: look at the version on the website before
+anything else. **Waiting for Review** or later means it went; otherwise run the same again.
+
+Going back: each run saves a new folder, so the oldest one for the version holds the store as it was before the
+first run. Put the texts, the release choice and the pictures back from it by hand on the website.
 
 The release choice is **Manual** unless `--release-when-approved` is in that run: add it only with the
 owners' word for that version. Approved is not released: a Manual version waits in **Pending Developer
@@ -337,9 +367,12 @@ Release** on a button of yours, forever if you let it.
 
 ### After
 
-- Until the review starts, the submission is taken back with `canceled: true` on it.
-- `MANUAL`: an approved version reads `PENDING_DEVELOPER_RELEASE` and waits, forever if you let it, for
-  `POST /v1/appStoreVersionReleaseRequests`.
+- Taking it back, on the website: on the version's page, **remove this version from review** in the message at the
+  top, or under **App Review**, the submission, **Cancel Submission**. Apple allows it while the version is Waiting for
+  Export Compliance, Waiting for Review, In Review, Pending Developer Release or Pending Apple Release; it then reads
+  Developer Rejected.
+- Manual: an approved version reads **Pending Developer Release** and waits, forever if you let it, for
+  **Release This Version** on its page.
 - Write the submission, and later the day it went live, into the build's row under [Already uploaded](#already-uploaded).
 - The key, its two ids, the demo sign-in and Apple's answers with them in stay out of logs, issues and messages.
 
