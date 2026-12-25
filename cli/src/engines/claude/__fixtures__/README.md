@@ -625,6 +625,14 @@ between a mark and what is put in behind it, and none between a draft and the ma
 | `pictures-two-paste-lines-2.1.358-80x24.txt` | two marks, then a paste of 24 lines: `[Pasted text #3 +23 lines]` |
 | `pictures-two-tall-2.1.358-40x24.txt` | two marks, then 788 letters: the box is capped, `─── ↑ 17 more ───`, its marks out of sight |
 | `pictures-waiting-2.1.358-80x24.txt` | two marks and words sent while a turn runs: the empty box says `Press up to edit queued messages`, its first letter under the cursor, the rest dim |
+| `pictures-ide-box-empty-2.1.358-{80x24,40x24}.txt` | an IDE connected (a stand-in for its extension) with a file open: its chip `[⧉ In notes.md]` in a box nothing was put in |
+| `pictures-ide-one-2.1.358-{80x24,40x24}.txt`, `pictures-ide-two-2.1.358-{80x24,40x24}.txt` | one mark behind the chip, and two; at 40 columns the second is wrapped inside |
+| `pictures-ide-selected-two-2.1.358-{80x24,40x24}.txt` | the same two marks once three lines are selected in the IDE: the chip has changed to `[⧉ 3 lines selected]` |
+| `pictures-over-middle-2.1.358-{80x24,40x24}.txt` | two marks and 30 typed lines, the cursor moved up into them: a box capped on both sides, `─── ↑ 11 more ───` on its upper rule and `─── ↓ 12 more ───` on its lower |
+| `pictures-over-top-2.1.358-{80x24,40x24}.txt` | the same, the cursor on its first line: both marks in sight, `─── ↓ 23 more ───` on the lower rule alone |
+
+In the `ide` and `over` screens each mark is of a picture's path pasted alone; the IDE is a WebSocket server with a lock file of
+its own, met by `claude --ide`.
 
 A Bash permission asked while marks stood in the box, then Backspace, press by press. Over #6173's screens these have the row
 `◐ medium · /effort` between `Send or clear your message to answer` and the box, where a blank one stood there, and at 40 columns

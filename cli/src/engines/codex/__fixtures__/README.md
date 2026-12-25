@@ -356,6 +356,8 @@ label in cyan, sets no space around them, and draws no cursor of its own.
 | `pictures-approval-over-one-0.180.0-{80x24,40x24}.txt` | an approval asked while one mark stood in the box: drawn in the box's place |
 | `pictures-approval-over-one-esc-0.180.0-{80x24,40x24}.txt` | after its Esc: the mark stands in the box as before |
 | `pictures-back-after-{esc,no}-0.180.0-{80x24,40x24}.txt` | two marks and words sent into a turn as its command came to ask, then an Esc, or its No: both marks back in the box, still 1 and 2, before the words; Enter then sent both pictures |
+| `pictures-no-status-{box-empty,one}-0.180.0-{80x24,40x24}.txt` | an empty status line (`-c tui.status_line=[]`), the box empty, then with one mark, of a path pasted alone: no model and no folder under the box, `100% context left` alone on the right |
+| `pictures-no-status-two-words-0.180.0-{80x24,40x24}.txt` | the same with two marks and `compare these made-up pictures` typed |
 
 The rollout's lines of one message each, as they stood on disk; only the pictures' bytes are cut out, `;base64,<cut>`. In the
 `response_item` the pictures stand before the words, each between two texts of Codex's own; the `item_completed` names them as files.
