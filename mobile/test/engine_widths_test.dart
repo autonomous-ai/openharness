@@ -124,13 +124,21 @@ void main() {
     // Codex pads each answer's description into a column beside it; at 28 columns both wrap, side by side.
     for (final width in [220, 28]) {
       test("reads Codex's question at $width columns", () {
-        final view = readQuestionPane(
-          _screen('codex-G$width-question.txt').terminal,
-          QuestionEngine.codex,
-        )!;
+        final at = _screen('codex-G$width-question.txt');
+        final view = readQuestionPane(at.terminal, QuestionEngine.codex)!;
         expect(view.question, colour);
         expect(_answers(view), [...colours, '4. None of the above']);
         expect(view.whole, isTrue);
+        // A tap on any of its words, the wrapped ones too, is that answer.
+        expect(
+          [
+            for (final band in questionAnswerLines(at.terminal, view))
+              '${band.number}: ${band.last - band.first + 1}',
+          ],
+          width == 220
+              ? ['1: 1', '2: 1', '3: 1', '4: 1']
+              : ['1: 4', '2: 6', '3: 4', '4: 5'],
+        );
       });
     }
 

@@ -514,7 +514,10 @@ QuestionPaneView? parseQuestionLines(
   for (var i = footer - 1; i >= 0 && footer - i <= _maxRowScan; i--) {
     final row = _parseRow(lines[i], engine);
     if (row == null) continue;
-    rows.insert(0, row);
+    rows.insert(
+      0,
+      engine == QuestionEngine.codex ? _codexWholeLabel(lines, i, row) : row,
+    );
     rowsAt.insert(0, i);
     if (_checkboxRow.hasMatch(lines[i])) checkbox = true;
     if (row.number == '1') {
@@ -1190,9 +1193,11 @@ questionAnswerLines(Terminal terminal, QuestionPaneView view) {
     if (match == null) continue;
     final number = match.group(1)!;
     final label = wanted[number];
-    // A wrapped answer's label goes on under this row.
+    // A wrapped answer's label goes on under this row; one Codex wrapped beside its description starts with the words
+    // before that column.
     if (label == null ||
-        !(line.contains(label) || label.startsWith(match.group(2)!))) {
+        !(line.contains(label) ||
+            label.startsWith(match.group(2)!.split(RegExp(r'\s{2,}')).first))) {
       continue;
     }
     wanted.remove(number);
@@ -1278,6 +1283,43 @@ QuestionPaneRow? _parseRow(String line, QuestionEngine engine) {
     number: m.group(1)!,
     label: label,
     checked: box != null && box.group(1)!.trim().isNotEmpty,
+  );
+}
+
+/// [row], Codex's answer on line [at], with the words of its label a narrow pane wrapped: the description padded into a
+/// column beside it wraps too, and the label goes on in its own column on the lines under it (`› 1. Keep the   made up:`
+/// over `     one we     keep the`, Codex 0.180.0 at 28 columns).
+QuestionPaneRow _codexWholeLabel(
+  List<String> lines,
+  int at,
+  QuestionPaneRow row,
+) {
+  final line = lines[at];
+  final start = line.indexOf(
+    row.label,
+    line.indexOf('${row.number}.') + row.number.length + 1,
+  );
+  final split = _codexDescription.firstMatch(line.substring(start));
+  if (split == null) return row;
+  final description = start + split.end - 1;
+  final words = [row.label];
+  for (var j = at + 1; j < lines.length && j - at < _maxAnswerLines; j++) {
+    final next = lines[j];
+    if (next.trim().isEmpty ||
+        _row.hasMatch(next) ||
+        _footer.hasMatch(next) ||
+        next.length - next.trimLeft().length < start) {
+      break;
+    }
+    final word = next
+        .substring(start, math.min(description, next.length))
+        .trim();
+    if (word.isNotEmpty) words.add(word);
+  }
+  return QuestionPaneRow(
+    number: row.number,
+    label: words.join(' '),
+    checked: row.checked,
   );
 }
 
