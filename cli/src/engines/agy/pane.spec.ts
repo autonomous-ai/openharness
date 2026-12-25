@@ -32,6 +32,7 @@ const WORKING = [
   'working-tool-110x32', 'working-42x21', 'working-queued-110x32', 'working-two-queued-110x40', 'working-queued-42x21',
   'working-queued-long-42x21', 'working-queued-30x18', 'working-queued-two-110x34', 'working-queued-lines-110x34',
   'working-queued-lines-42x24', 'working-queued-wide-110x34', 'working-queued-80x24', 'working-sent-now-42x21', 'working-sent-now-110x40',
+  'working-sending-80x24',
 ]
 /** The same with words in the box, or a list open over it. */
 const WORKING_UNDER = ['working-draft-60x24', 'working-draft-80x24', 'working-draft-long-110x40', 'working-list-80x24', 'working-list-closed-80x24']
@@ -529,9 +530,9 @@ describe('agy\'s own turn, as a Stop reads it', () => {
   it.each(['idle-subagent-110x30', 'background-helper-working-130x40', 'background-helper-waiting-130x40'])(
     '%s: a sub-agent at work with its own turn over', (name) => { expect(legacyScreen('agy', fixture(name)).turn).toEqual({ drawn: false, agents: true }) })
 
-  // What its Esc puts back in the box.
+  // What its Esc puts back in the box, one being sent too until the agent has read it.
   it.each([...WORKING, ...WORKING_UNDER, 'stopped-queued-80x24', 'stopped-two-110x40', 'idle-first-110x32'])('%s: says a message waits only where its queue shows one', (name) => {
-    expect(legacyScreen('agy', fixture(name)).waiting).toBe(/queued/.test(name) && name.startsWith('working-') ? true : undefined)
+    expect(legacyScreen('agy', fixture(name)).waiting).toBe(/^working-(?:queued|two-queued|sending|sent-now-42)/.test(name) ? true : undefined)
   })
 
   // Made from the capture: the person's own status line in place of agy's row.

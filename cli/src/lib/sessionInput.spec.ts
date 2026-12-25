@@ -3795,6 +3795,18 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       t.controller.forget('s1')
     })
 
+    // Its key pressed, agy says it is being sent, and Esc still gives it back until the agent reads it.
+    it('says the message waits in Antigravity\'s box where it was being sent as the Stop came', async () => {
+      const t = stopping('agy', agy('working-sending-80x24'), (pane) => { pane.screen = agy('stopped-sending-80x24') })
+      t.controller.setTurnOpen('s1', true)
+      t.controller.submit('s1', 'SLOW15 a queued note')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+      expect(t.onError.mock.calls.map(([, text]) => text)).toEqual([messageStillWaitsText('agy')])
+      t.controller.forget('s1')
+    })
+
     // A command left running keeps agy's pane busy after its turn.
     it('says the message waits in Antigravity\'s box with a command left running too', async () => {
       const plain = (row: string) => row.replace(/\u001b\[[0-9;:]*m/g, '').trimEnd()

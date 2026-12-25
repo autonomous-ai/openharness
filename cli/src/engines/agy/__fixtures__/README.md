@@ -14,7 +14,8 @@ sent, at 110 the agent has read it.
 (1,182 letters in one line) and `-many-lines` (31), shows its last rows under `↑ N more lines`, which counts rows as wrapped. What was typed for the rest is in `stopped-typed.json`.
 
 `working-draft` at 80 columns and `stopped-draft` are a turn with words in the box and the same a second after Esc, `working-queued`
-at 80 and `stopped-queued` one with a message in its queue, which Esc puts back in the box, `working-list` and
+at 80 and `stopped-queued` one with a message in its queue, which Esc puts back in the box, `working-sending` one whose message has its
+key pressed and is not read yet, which Esc puts back too (`stopped-sending`), `working-list` and
 `working-list-closed` one with the `/` list open and after Esc, which only closes it (#6216).
 
 `background-*` (#6127) are a turn that is over with something left: `-waiting` a command, `-helper-waiting` a sub-agent that ended its own

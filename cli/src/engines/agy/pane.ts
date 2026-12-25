@@ -83,15 +83,21 @@ export function readAgyPane(capture: string): { pane: PaneInspection; composer: 
     activity: box.tray.length ? { label: 'background task', indicator: box.tray.join(' ') } : null,
     working: !draft && WORKING_ROW.test(box.footer),
     ...(background > 0 && { background }),
-    ...(drawn && queued(lines.slice(0, box.top))?.length !== 0 && { waiting: true as const }),
+    // One being sent too: until the agent reads it, a Stop puts it back in the box.
+    ...(drawn && over(lines, box).some((row) => QUEUED.test(row)) && { waiting: true as const }),
     turn: { drawn, ...(!drawn && box.tray.some((row) => row.startsWith('● Agent(')) && { agents: true as const }) },
   }
 }
 
 /** agy's spinner right over its box: a turn at work, also where a status line of the person's takes the place of its own row. */
 function spins(lines: string[], box: Box): boolean {
-  const over = lines.slice(0, box.top)
-  return over.slice(over.lastIndexOf('') + 1).some((row) => SPINNER.test(row))
+  return over(lines, box).some((row) => SPINNER.test(row))
+}
+
+/** The rows right over its box, down from the last blank one. */
+function over(lines: string[], box: Box): string[] {
+  const above = lines.slice(0, box.top)
+  return above.slice(above.lastIndexOf('') + 1)
 }
 
 /** How many commands the tray says run on after the turn, a waiting sub-agent's among them (#6127). 0 too where that can't
