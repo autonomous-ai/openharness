@@ -26,6 +26,7 @@ describe.each([['opencode', '1.19.6'], ['kilo', '7.11.3']] as const)('%s\'s own 
     expect(turn(under(idle, '   a made-up status', '   over rows', '   and more'))).toBeUndefined()
     expect(turn(under(`${idle} and mor`))).toBeUndefined()
     expect(turn(under(idle, '   ⬝⬝■■ a made-up status   esc', '   interr'))).toBeUndefined()
+    expect(turn(under(idle, '   a made-up status   es'))).toBeUndefined()
   })
 
   // Made from the capture: the conversation's own words, with no box under them, or a list in its place.

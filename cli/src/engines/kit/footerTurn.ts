@@ -17,7 +17,7 @@ export function footerTurn(capture: string): ScreenReading['turn'] {
   // Its words, the mode and model under them.
   if (bottom < 0 || bottom - top < 2 || !under.length || under.includes('')) return undefined
   if (/\sesc(?=\s)[^]*\sinterrupt\s/.test(footer)) return { drawn: true, ...(/\sesc(?=\s)[^]*\sagain\s/.test(footer) && { again: true as const }) }
-  if (under.length > 3 || under.some((line) => line.length > end) || !/\scommands\s/.test(footer) || /[⬝■]|\sesc\s|\sinterrupt\s/.test(footer)) return undefined
+  if (under.length > 3 || under.some((line) => line.length > end) || !/\scommands\s/.test(footer) || /[⬝■]|\sesc?\s|\sinterrupt\s/.test(footer)) return undefined
   const words = lines.slice(top, bottom).map((line) => line.slice(column + 1, end).trim()).filter(Boolean)
   return { drawn: false, ...(words.length < 2 && { empty: true as const }) }
 }
