@@ -18,6 +18,7 @@ import type { LocalClientSink } from '../backendSocket.js'
  */
 const links = vi.hoisted(() => ({ made: [] as Array<{
   open(): void; deliver(data: TerminalP2pData): void; fail(reason: string): void; toMachine: ((data: TerminalP2pData) => void) | null
+  transport: 'direct' | 'relay'; readonly sessionId: string
 }> }))
 vi.mock('./terminalP2p.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('./terminalP2p.js')>()
@@ -26,16 +27,19 @@ vi.mock('./terminalP2p.js', async (importOriginal) => {
     ready = false
     finished = false
     readonly sessionId = `channel-${links.made.length + 1}`
-    readonly transport = 'direct' as const
+    transport: 'direct' | 'relay' = 'direct'
+    private readonly waiters: Array<(ready: boolean) => void> = []
     readonly negotiationFacts = ''
     toMachine: ((data: TerminalP2pData) => void) | null = null
     constructor(private readonly deps: Deps) { links.made.push(this) }
     get isReady() { return this.ready && !this.finished }
     start() {}
-    open() { this.ready = true; this.deps.onState?.('direct', 1) }
+    open() { this.ready = true; this.deps.onState?.('direct', 1); for (const waiter of this.waiters.splice(0)) waiter(true) }
     send(data: TerminalP2pData) { if (!this.isReady) return false; this.toMachine?.(data); return true }
     async sendWithBackpressureRetry(data: TerminalP2pData) { return this.send(data) }
-    async waitUntilReady() { return this.isReady }
+    /** An upgrade trial waits for its channel (remoteRelay.ts runUpgradeAttempt); an open does not wait here. */
+    waitUntilReady() { return this.isReady || !this.upgrade ? Promise.resolve(this.isReady) : new Promise<boolean>(resolve => { this.waiters.push(resolve) }) }
+    private get upgrade() { return (this.deps as { upgrade?: boolean }).upgrade === true }
     async handleSignal() { return true }
     async stop() { this.finished = true; this.ready = false }
     deliver(data: TerminalP2pData) { this.deps.onData(data) }
@@ -70,12 +74,17 @@ async function twoEnds() {
   /** The machine's side: each stream's numbers and wire, as the gateway routes them. */
   const streams = new Map<string, { seq: number; wire: 'relay' | 'p2p' }>()
   const resyncs: Array<{ streamId: string; over: 'relay' | 'p2p' }> = []
-  const held: Uint8Array[] = []
+  const held: Array<Uint8Array | string> = []
+  /** Every frame the window's side sent the machine, by type and wire. */
+  const downs: Array<{ type: string; streamId?: unknown; over: 'relay' | 'p2p' }> = []
   const down = (frame: Frame, over: 'relay' | 'p2p') => {
     const clear = manager.unwrapDown(connId, frame)
     if (!clear) return
     const payload = (clear.payload ?? {}) as Record<string, unknown>
-    if (clear.type === 'terminal_open') {
+    downs.push({ type: String(clear.type), streamId: payload.streamId, over })
+    if (clear.type === 'p2p_promote') {
+      socket?.send(JSON.stringify(manager.wrapTarget(connId, 'p2p_promote_ack', { sessionId: payload.sessionId, protocolVersion: TERMINAL_P2P_PROTOCOL_VERSION })))
+    } else if (clear.type === 'terminal_open') {
       const streamId = streamOf(streams.size + 1)
       streams.set(streamId, { seq: 0, wire: 'relay' })
       socket?.send(JSON.stringify(manager.wrapTarget(connId, 'terminal_ready', { requestId: payload.requestId, streamId, protocolVersion: 3 })))
@@ -99,9 +108,11 @@ async function twoEnds() {
   /** What the Desktop window is handed: each terminal frame by stream, kind and number, and its wire badges. */
   const app: Array<{ streamId: string; kind: TerminalBinaryKind; seq: number; text: string }> = []
   const badges: Array<{ streamId: string; mode: string }> = []
+  const told: string[] = []
   const sink: LocalClientSink = {
     sendFrame: (frame) => {
       const f = frame as Frame
+      told.push(f.type)
       if (f.type === 'terminal_link_mode') badges.push(f.payload as { streamId: string; mode: string })
       return true
     },
@@ -122,12 +133,12 @@ async function twoEnds() {
   const machine = {
     streams, resyncs,
     /** One frame of [streamId], numbered next, on the wire the machine routes it by; a relay frame held when [hold]. */
-    send(streamId: string, kind: TerminalBinaryKind, text: string, { hold = false, wire }: { hold?: boolean; wire?: 'relay' | 'p2p' } = {}) {
+    send(streamId: string, kind: TerminalBinaryKind, text: string, { hold = false, wire, via }: { hold?: boolean; wire?: 'relay' | 'p2p'; via?: number } = {}) {
       const stream = streams.get(streamId)!
       const clear: TerminalBinaryClear = { kind, streamId, seq: stream.seq++, compressed: false, bytes: Buffer.from(text),
         ...(kind === TerminalBinaryKind.keyframe ? { cols: 80, rows: 24 } : {}) }
       const sealed = manager.wrapTerminalBinary(connId, clear)!
-      if ((wire ?? stream.wire) === 'p2p') links.made.at(-1)!.deliver(Buffer.from(sealed))
+      if ((wire ?? stream.wire) === 'p2p') links.made.at(via ?? -1)!.deliver(Buffer.from(sealed))
       else if (hold) held.push(sealed)
       else socket!.send(sealed, { binary: true })
       return clear.seq
@@ -137,9 +148,20 @@ async function twoEnds() {
       links.made.at(-1)!.deliver(JSON.stringify(manager.wrapTarget(connId, 'terminal_capabilities_result', { streamId })))
     },
     /** The relay lets go of what it held, in order, behind everything the channel already brought. */
-    release() { for (const sealed of held.splice(0)) socket!.send(sealed, { binary: true }) },
+    release() { for (const sealed of held.splice(0)) socket!.send(sealed, typeof sealed === 'string' ? {} : { binary: true }) },
+    /** A JSON answer for [streamId], sealed next, on the stream's wire; a relay one held when [hold]. Its seal number. */
+    json(streamId: string, type: string, { hold = false }: { hold?: boolean } = {}) {
+      const sealed = manager.wrapTarget(connId, type, { streamId })!
+      const text = JSON.stringify(sealed)
+      if (streams.get(streamId)!.wire === 'p2p') links.made.at(-1)!.deliver(text)
+      else if (hold) held.push(text)
+      else socket!.send(text)
+      return (sealed.payload as { __e2e: { n: number } }).__e2e.n
+    },
+    downs,
   }
 
+  const toMachine = (data: TerminalP2pData) => { if (typeof data === 'string') down(JSON.parse(data) as Frame, 'p2p') }
   /** Opens [count] terminals on the relay, brings the channel up, and moves each stream onto it as the pool does:
    *  its relay resync answered by a keyframe there, then its channel resync, at which the machine routes it there. */
   const openAndMove = async (count: number) => {
@@ -149,7 +171,7 @@ async function twoEnds() {
     for (const streamId of ids) machine.send(streamId, TerminalBinaryKind.keyframe, '$ ')
     await vi.waitFor(() => expect(app).toHaveLength(count))
     const link = links.made.at(-1)!
-    link.toMachine = (data) => { if (typeof data === 'string') down(JSON.parse(data) as Frame, 'p2p') }
+    link.toMachine = toMachine
     link.open()
     await vi.waitFor(() => expect(resyncs.filter(r => r.over === 'relay')).toHaveLength(count))
     for (const streamId of ids) machine.send(streamId, TerminalBinaryKind.keyframe, '$ ')
@@ -158,7 +180,7 @@ async function twoEnds() {
   }
   const demoted = () => log.mock.calls.map(call => String(call[0])).filter(line => line.startsWith('[p2p] demoted'))
   const lines = (prefix: string) => log.mock.calls.map(call => String(call[0])).filter(line => line.startsWith(prefix))
-  return { pool, session, machine, app, badges, links: links.made, openAndMove, demoted, lines }
+  return { pool, session, machine, app, badges, told, links: links.made, openAndMove, demoted, lines }
 }
 
 describe('a relay frame that was on its way when the stream moved onto the direct channel (#6187)', () => {
@@ -298,5 +320,101 @@ describe('a relay frame that was on its way when the stream moved onto the direc
     machine.send(browser, TerminalBinaryKind.browser, 'vnc')
     await vi.waitFor(() => expect(app.at(-1)).toMatchObject({ streamId: browser, kind: TerminalBinaryKind.browser }))
     expect(demoted()).toEqual([])
+  })
+
+  describe('a JSON answer for the stream, on the relay from before the move', () => {
+    /** The window's next frame for [streamId]: on the wire the pool now routes the stream by. */
+    const nextAckRides = async (f: Awaited<ReturnType<typeof twoEnds>>, streamId: string) => {
+      const before = f.machine.downs.length
+      await f.session.send({ type: 'terminal_ack', payload: { streamId, lastSeq: 9 } })
+      await vi.waitFor(() => expect(f.machine.downs.slice(before)).toHaveLength(1))
+      return f.machine.downs.at(-1)!.over
+    }
+
+    it('is late by its seal number, below the channel\'s first JSON frame for it: handed on, and the stream stays', async () => {
+      const f = await twoEnds()
+      const [streamId] = await f.openAndMove(1)
+      const late = f.machine.json(streamId!, 'terminal_capabilities_result', { hold: true })
+      f.machine.streams.get(streamId!)!.wire = 'p2p'
+      f.machine.send(streamId!, TerminalBinaryKind.output, 'b')
+      const line = f.machine.json(streamId!, 'terminal_capabilities_result')
+      const told = f.told.length
+      f.machine.release()
+      await vi.waitFor(() => expect(f.told.slice(told)).toEqual(['terminal_capabilities_result']))
+      expect(f.badges.filter(b => b.mode === 'relay')).toHaveLength(1) // at its open only
+      expect(await nextAckRides(f, streamId!)).toBe('p2p')
+      expect(f.lines('[p2p] late relay frame')).toEqual([
+        `[p2p] late relay frame · machine=abcdabcd stream=${streamId!.slice(0, 8)} "terminal_capabilities_result" n=${late} < ${line} · kept on p2p`])
+      expect(f.demoted()).toEqual([])
+    })
+
+    it('with no JSON frame on the channel yet, is late for the phone\'s two seconds after the move, and moves it back after', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const f = await twoEnds()
+      const [streamId] = await f.openAndMove(1)
+      const late = f.machine.json(streamId!, 'terminal_capabilities_result', { hold: true })
+      f.machine.streams.get(streamId!)!.wire = 'p2p'
+      f.machine.send(streamId!, TerminalBinaryKind.output, 'b')
+      vi.setSystemTime(Date.now() + 1_900)
+      f.machine.release()
+      await vi.waitFor(() => expect(f.lines('[p2p] late relay frame')).toEqual([
+        `[p2p] late relay frame · machine=abcdabcd stream=${streamId!.slice(0, 8)} "terminal_capabilities_result" n=${late} · kept on p2p`]))
+      expect(await nextAckRides(f, streamId!)).toBe('p2p')
+      // Past the grace a relay answer is the machine's word that the stream is on the relay again: as before.
+      vi.setSystemTime(Date.now() + 200)
+      f.machine.streams.get(streamId!)!.wire = 'relay'
+      const badged = f.badges.length
+      f.machine.json(streamId!, 'terminal_capabilities_result')
+      await vi.waitFor(() => expect(f.badges.slice(badged)).toEqual([{ streamId, mode: 'relay' }]))
+      expect(await nextAckRides(f, streamId!)).toBe('relay')
+    })
+
+    it('sealed after the channel\'s first JSON frame for it, moves that one stream back as before', async () => {
+      const f = await twoEnds()
+      const [streamId] = await f.openAndMove(1)
+      f.machine.streams.get(streamId!)!.wire = 'p2p'
+      f.machine.json(streamId!, 'terminal_capabilities_result')
+      f.machine.streams.get(streamId!)!.wire = 'relay'
+      const badged = f.badges.length
+      f.machine.json(streamId!, 'terminal_capabilities_result')
+      await vi.waitFor(() => expect(f.badges.slice(badged)).toEqual([{ streamId, mode: 'relay' }]))
+      expect(await nextAckRides(f, streamId!)).toBe('relay')
+      expect(f.lines('[p2p] late relay frame')).toEqual([])
+    })
+  })
+
+  it('keeps the line through the TURN-to-direct upgrade: the numbers go on, a relay frame from before is still late', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const f = await twoEnds()
+    f.links[0]!.transport = 'relay' // the first channel came up over TURN: the pool tries for a direct one
+    const [streamId] = await f.openAndMove(1)
+    const stream = f.machine.streams.get(streamId!)!
+    const late = f.machine.send(streamId!, TerminalBinaryKind.output, 'a', { hold: true })
+    stream.wire = 'p2p'
+    const floor = f.machine.send(streamId!, TerminalBinaryKind.output, 'b')
+    // A minute on, the trial: a second channel, direct.
+    vi.advanceTimersByTime(60_000)
+    expect(f.links).toHaveLength(2)
+    const [old, direct] = [f.links[0]!, f.links[1]!]
+    direct.toMachine = old.toMachine
+    const asked = f.machine.resyncs.length
+    direct.open()
+    // The drain on the old channel, answered there; then the cutover's resync on the new one, and the promote.
+    await vi.waitFor(() => expect(f.machine.resyncs.slice(asked)).toEqual([{ streamId, over: 'p2p' }]))
+    // The keyframe that answers the drain, on the old channel: still the one the machine routes by.
+    f.machine.send(streamId!, TerminalBinaryKind.keyframe, '$ ab', { via: 0 })
+    await vi.waitFor(() => expect(f.machine.downs.some(d => d.type === 'p2p_promote')).toBe(true))
+    await vi.waitFor(() => expect(f.lines('[p2p-upgrade] promoted')).toHaveLength(1))
+    // On the direct channel now, numbered on from the old one's.
+    const next = f.machine.send(streamId!, TerminalBinaryKind.output, 'c')
+    expect(next).toBeGreaterThan(floor)
+    f.machine.release()
+    await vi.waitFor(() => expect(f.lines('[p2p] late relay frame')).toEqual([
+      `[p2p] late relay frame · machine=abcdabcd stream=${streamId!.slice(0, 8)} seq=${late} < ${floor} · kept on p2p`]))
+    expect(f.demoted()).toEqual([])
+    // And a relay frame numbered past the line is a fall, on the new channel as on the old.
+    stream.wire = 'relay'
+    f.machine.send(streamId!, TerminalBinaryKind.output, 'd')
+    await vi.waitFor(() => expect(f.demoted()).toEqual(['[p2p] demoted · machine=abcdabcd reason=relay_binary_received streams=1']))
   })
 })
