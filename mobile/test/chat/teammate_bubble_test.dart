@@ -518,6 +518,47 @@ void main() {
       },
     );
 
+    // Words of the page told once more may be a new message, held for 2 s until that is known (#6179). Not a head's: its
+    // id is of one message alone.
+    for (final (then, ends) in <(String, void Function(ChatConversation))>[
+      ('nothing more is', (_) {}),
+      ('the agent rests', (chat) => chat.ingest('agent_activity', const {})),
+      (
+        'an answer the page lacks is',
+        (chat) => chat.ingest('text_delta', {'content': 'I read them.'}),
+      ),
+    ]) {
+      testWidgets(
+        'one that the page has is told after it, and then $then: there once, on the left in every frame',
+        (tester) async {
+          final conversation = slow(Duration.zero);
+          await tester.pumpWidget(phoneApp(ChatPage(conversation)));
+          unawaited(conversation.open());
+          await frames(tester);
+          expect(find.text('Builder03').hitTestable(), findsOneWidget);
+          conversation.ingest('user_message', {'content': message});
+          ends(conversation);
+          const frame = Duration(milliseconds: 100);
+          for (
+            var at = Duration.zero;
+            at < ChatConversation.lateFor * 2;
+            at += frame
+          ) {
+            await tester.pump(frame);
+            expect(
+              find.textContaining(words, findRichText: true),
+              findsOneWidget,
+              reason: 'after $at',
+            );
+            expect(leftOf(tester, words), isTrue);
+          }
+          expect(asks, [
+            ['m4fbfmpz'],
+          ]);
+        },
+      );
+    }
+
     testWidgets(
       'the computer says no: on the right as the person\'s own, all its text',
       (tester) async {

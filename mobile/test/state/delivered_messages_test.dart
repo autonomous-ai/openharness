@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/teammate_message.dart';
 import 'package:harness_mobile/core/models.dart';
@@ -129,6 +131,97 @@ void main() {
     },
   );
 
+  // Each way that `line_lost_test.dart` has: what is said of the line's end before the ask fails, and after.
+  for (final (how, before, after) in <(String, _Said, _Said)>[
+    (
+      'its socket closed',
+      (app) =>
+          app.app.connectionStatusForTest('m', ConnectionStatus.reconnecting),
+      (app) {},
+    ),
+    (
+      // `WsConn.close` fails what was asked first, and says that it ended only once its channel is closed.
+      'the app closed it, to unlink the computer',
+      (app) => app.conn('m').ready = false,
+      (app) =>
+          app.app.connectionStatusForTest('m', ConnectionStatus.disconnected),
+    ),
+    (
+      'another was taken in its place',
+      (app) =>
+          app.app.connectionStatusForTest('m', ConnectionStatus.connecting),
+      (app) {},
+    ),
+    (
+      'another is up in its place, and nobody said that it ended',
+      (app) => app.app.connectionStatusForTest('m', ConnectionStatus.connected),
+      (app) {},
+    ),
+    (
+      'a select was refused, and then its socket closed',
+      (app) =>
+          push(app, 'm', 'machine_select_error', const {'error': 'NOT_FOUND'}),
+      (app) =>
+          app.app.connectionStatusForTest('m', ConnectionStatus.reconnecting),
+    ),
+  ]) {
+    test('$how under the ask: the row waits on all along, and the next line is '
+        'asked once', () async {
+      final app = await rig();
+      final conn = app.conn('m');
+      const row =
+          '[m4fbfmpz from Builder03-c484 · Claude Code · MacbookPro.local]\nRead it.';
+      conn.answers['session_get'] = (_) => {
+        'events': [
+          {
+            'type': 'user_message',
+            'payload': {'content': row},
+          },
+        ],
+        'hasMore': false,
+      };
+      final answer = Completer<Map<String, dynamic>>();
+      conn.answers['agent_messages'] = (_) => answer.future;
+      final chat = app.app.chatConversations.open('m', 'lead', 's1');
+      await settle();
+      expect(chat.items.single.awaitsWhose, isTrue);
+      var right = 0;
+      chat.addListener(() {
+        final item = chat.items.single;
+        if (!item.awaitsWhose && item.teammate == null) right++;
+      });
+      conn.answers['agent_messages'] = (_) => {
+        'messages': [
+          {
+            'id': 'm4fbfmpz',
+            'head': row.split('\n').first,
+            'from': 'Builder03-c484',
+            'fyi': false,
+            'typed': typedHash(row),
+          },
+        ],
+      };
+
+      before(app);
+      answer.completeError(Exception('WS closed'));
+      await settle();
+      after(app);
+      await settle();
+      expect(log.lines, ['warn messages delivered ask: line lost']);
+      expect(
+        conn.payloadsOf('agent_messages'),
+        hasLength(app.app.lineProved('m') ? 2 : 1),
+      );
+
+      conn.ready = true;
+      app.app.connectionStatusForTest('m', ConnectionStatus.connected);
+      await settle();
+      expect(chat.items.single.teammate?.name, 'Builder03');
+      expect(right, 0);
+      expect(conn.payloadsOf('agent_messages'), hasLength(2));
+    });
+  }
+
   test('one\'s own chat asks again what got no answer once its computer\'s line is up again', () async {
     final app = await rig();
     final conn = app.conn('m');
@@ -206,6 +299,8 @@ void main() {
     expect(conn.payloadsOf('agent_messages'), hasLength(asked + 1));
   });
 }
+
+typedef _Said = void Function(ViewerRig app);
 
 /// The `messages` lines only: the app's start logs its own.
 class _Log implements AppLog {
