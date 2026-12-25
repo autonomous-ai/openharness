@@ -139,11 +139,11 @@ today's line, then `Its picture wasn't kept. Add it again.`
   pasted file's answer has it today. The same chunks and answers as now. A name with a line break in it loses it.
 - **Message:** the frame doesn't change. Its last lines may be paths of files in the computer's own drop folder. One of
   those that is gone, or a link, refuses the message.
-- **Who may put files down and name them:** the owner's own phone app, and nobody else. Another computer of the owner's has a
+- **Who may put files down and name them:** the owner's own app on a phone or in a browser, and nobody else. Another computer of the owner's has a
   session of the same kind, and the agents on it speak over it, so "the owner, from outside" is not enough. The gateway tells
-  the core which session is the phone app's, from the kind its key was paired under: one optional word on the session,
+  the core which session is such an app's, from the kind its key was paired under: one optional word on the session,
   `viewer`, in `core/api.ts`. Nothing is stored and nothing new leaves the computer. A session without the word, as one paired
-  by a code alone until the account's list names it, keeps today's way.
+  by a code alone until the account's list names it and it connects again, keeps today's way.
 - **Typing, for Claude Code and Codex.** The message writer takes the pictures' lines off the text and, before the words:
   1. waits for its turn at the clipboard, then looks for an open question;
   2. puts one picture on the clipboard, looks again for an open question, presses Ctrl+V, waits until the box shows one `[Image #n]` more, and sees that the

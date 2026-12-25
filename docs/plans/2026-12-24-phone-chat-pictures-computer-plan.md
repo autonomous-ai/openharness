@@ -28,7 +28,7 @@ into the prompt", "Bounds", "On the computer", "Whose agent", "P0", "Order". The
 - **An answer to the agent's question** waits for a write that is in the pane 5 s at most (`ANSWER_WAIT_MS`), then is refused (#6176); all of a message's try counts as
   one write (`state.pasting`). So a question ends the pictures within a second wherever they stand, the wait for a turn at the clipboard too, and what is taken out fits in the rest.
 - **A message without pictures** makes the same calls to tmux in the same order, with its time before and after.
-- **Only the owner's phone app** makes the computer read a file: the socket's `isOwnersPhone(connId)`, true for a session the gateway
+- **Only the owner's own app,** a phone's or a browser's, makes the computer read a file: the socket's `isOwnersPhone(connId)`, true for a session the gateway
   says is a `viewer` (by the kind its key was paired under), and no guest. Another computer of the owner's is none, and so are its
   agents. Tasks 6 and 10 ask the same method. A guest's, another agent's, a
   window's and an older phone's text is typed as text, whatever its lines say. Only files the phone put down itself, directly
@@ -389,7 +389,7 @@ it('the path way takes its turn only for the write', …)
 **Interfaces — produces:**
 
 ```ts
-// TerminalStreamManagerDeps: the owner's own phone app, never a window here, another computer, a guest or a device
+// TerminalStreamManagerDeps: the owner's own app on a phone or in a browser, never a window here, another computer, a guest or a device
 mayKeepFiles?: (connId: string) => boolean      // main.ts: the socket's one rule for the owner's phone (Global Constraints)
 // pasteDropFiles.ts
 export function keepPicture(bytes: Uint8Array): Promise<string>              // …/picture-<uuid>.png
