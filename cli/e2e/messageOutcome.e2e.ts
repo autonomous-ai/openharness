@@ -107,6 +107,26 @@ describe('what became of a message, told to the app that sent it', () => {
     expect(submitted()).toEqual(['!permitnext printf hi', content, 'and then'])
   })
 
+  // #6217: typed into the box as it stood, the message joined a prompt half typed in the terminal, and both went as one.
+  it('a prompt half typed in the terminal: it waits, told once, and goes alone once the box is emptied', async () => {
+    const { d, c, submitted } = await fresh()
+    const agent = await claude(d, c, 'outcome-half-typed')
+    const draft = 'half a made-up sentence'
+    await d.tmux.run('send-keys', '-t', agent.tmuxPane, '-l', draft)
+    await until('the draft to be drawn', async () => (await d.capture(agent.tmuxPane)).includes(draft) || null, 15_000, 250)
+    const content = 'the phone\'s made-up note', messageId = randomUUID()
+    c.send('message', { agentId: agent.id, content, messageId })
+    await c.waitFor(outcomeOf(messageId), 30_000, 'why it waits')
+    expect(outcomes(c, messageId)).toEqual([{ messageId, state: 'waiting', message: expect.stringMatching(/^Waiting: a prompt is half typed on .+\.$/) }])
+    expect(await d.capture(agent.tmuxPane)).not.toContain(content)
+    // The person empties it there.
+    for (let key = 0; key < draft.length; key++) await d.tmux.run('send-keys', '-t', agent.tmuxPane, 'BSpace')
+    const turn = await c.waitFor((frame) => of('turn_started', agent.id)(frame) && frame.payload?.userMessage === content, 30_000, 'its turn')
+    await c.waitFor(of('turn_ended', agent.id), 45_000, 'its turn to end', c.frames.indexOf(turn) + 1)
+    expect(outcomes(c, messageId)).toEqual([expect.objectContaining({ state: 'waiting' }), { messageId, state: 'sent' }])
+    expect(submitted()).toEqual([content])
+  })
+
   it('a message Claude Code takes in mid-turn is told live, once', async () => {
     const { d, c } = await fresh()
     const agent = await claude(d, c, 'outcome-mid-turn')
