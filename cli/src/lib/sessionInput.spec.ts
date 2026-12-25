@@ -7,7 +7,7 @@ import { AsyncResource, createHook, executionAsyncId } from 'node:async_hooks'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { LEFT_IN_BOX, LEFT_UNREADABLE, LEFT_UNSURE, PANE_WAIT_MAX_MS, SessionInputController, STOPPED_FIRST, type LeftEnd, type MessageOutcome, type MessageReceipt, type SessionInputDeps } from './sessionInput.js'
+import { LEFT_IN_BOX, LEFT_UNREADABLE, LEFT_UNSURE, OPENCLAW_NOT_READY, PANE_WAIT_MAX_MS, SessionInputController, STOPPED_FIRST, type LeftEnd, type MessageOutcome, type MessageReceipt, type SessionInputDeps } from './sessionInput.js'
 import { readOpenclawScreen } from '../engines/openclaw/contract.js'
 import { MoveGate } from './hostMove/gate.js'
 import { messageHoldText, messageStillWaitsText, type MessageHold } from './messageHolds.js'
@@ -3498,6 +3498,62 @@ describe('a delivery never typed into a person\'s draft', () => {
       expect(t.order).toEqual(['write from the app'])
       expect(log[0]).toBe(`m1 waits: ${waiting}`)
       expect(log.filter(line => line.includes('waits'))).toHaveLength(1)
+      t.controller.forget('s1')
+    })
+
+    // Builder09's read: its three minutes ran from the send, through the turn it was queued behind. On an engine typed into
+    // between turns only, one sent into a turn over three minutes long had none left when that turn ended.
+    it.each(['cursor', 'commandcode'] as const)('%s: queued behind a turn of four minutes, a draft there 3 s after it: typed once it leaves', async (engine) => {
+      const log: string[] = []
+      const t = setup(engine, (run) => { if (run.sleeps.length === 3) { run.draft = false; run.screen = '→ \nAuto' } })
+      t.run.screen = '→ my own words\nAuto'
+      t.controller.setTurnOpen('s1', true)
+      t.controller.submit('s1', 'from the app', undefined, told(log, 'm1'))
+      t.run.clock += 240_000
+      t.controller.onTurnEnded('s1')
+      await vi.waitFor(() => expect(t.order.at(-1)).toBe('write from the app'))
+      expect(log).toEqual([`m1 waits: ${waiting}`])
+      t.controller.forget('s1')
+    })
+
+    it('a pane not ready after a turn of four minutes it was queued behind: typed once ready, as before', async () => {
+      const log: string[] = []
+      const notReady: TerminalActionResult = { state: 'failed', dispatch: 'not_started', reason: OPENCLAW_NOT_READY }
+      const t = setup('cursor')
+      t.run.draft = false
+      t.inject.mockImplementation(async (_target, text) => {
+        if (t.run.sleeps.length < 3) return notReady
+        t.order.push(`write ${text}`)
+        return true
+      })
+      t.controller.setTurnOpen('s1', true)
+      t.controller.submit('s1', 'from the app', undefined, told(log, 'm1'))
+      t.run.clock += 240_000
+      t.controller.onTurnEnded('s1')
+      await vi.waitFor(() => expect(t.order).toEqual(['write from the app']))
+      expect(log).toEqual([])
+      t.controller.forget('s1')
+    })
+
+    // A write that throws ends its wait: the next message is not told it waits for a box nobody saw hold anything.
+    it('a write that throws while it waits: the next message is told nothing of a wait', async () => {
+      const log: string[] = []
+      const t = setup('claude')
+      let calls = 0
+      t.inject.mockImplementation(async (_target, text) => {
+        calls++
+        if (calls === 1) return { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
+        if (calls === 2) throw new Error('the pane went away')
+        t.order.push(`write ${text}`)
+        return true
+      })
+      t.controller.setTurnOpen('s1', true)
+      t.controller.submit('s1', 'from the app', undefined, told(log, 'm1'))
+      await vi.waitFor(() => expect(calls).toBeGreaterThanOrEqual(2))
+      await vi.waitFor(() => expect(log.some(line => line.startsWith('m1 ') && !line.includes('waits'))).toBe(true))
+      t.controller.submit('s1', 'next', undefined, told(log, 'm2'))
+      await vi.waitFor(() => expect(t.order).toContain('write next'))
+      expect(log.filter(line => line.startsWith('m2 waits'))).toEqual([])
       t.controller.forget('s1')
     })
 
