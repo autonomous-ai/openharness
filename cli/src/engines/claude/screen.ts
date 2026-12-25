@@ -470,12 +470,10 @@ const FOREGROUND: Ground = { own: '38', off: '39', plain: /^(?:3[0-7]|9[0-7])$/ 
 const OVER_DRAFT = 'Send or clear your message to answer · ctrl+s to stash'
 /** As a narrow pane cuts it, never shorter than this says it. */
 const OVER_DRAFT_CUT = /^(Send or clear your message.*)…$/
-function overDraft(capture: string): boolean {
-  const raw = capture.split('\n'), box = claudeBox(raw)
-  if (!box?.typed) return false
+function overDraft(raw: string[], top: number): boolean {
   const line = (index: number) => stripAnsi(raw[index]!).replace(/\u00a0/g, ' ')
   const footer: number[] = []
-  for (let index = box.top - 2; index >= 0 && footer.length < 3; index -= 1) {
+  for (let index = top - 2; index >= 0 && footer.length < 3; index -= 1) {
     if (!/^ {2}\S/.test(line(index))) return false
     footer.unshift(index)
     const words = footer.map((row) => line(row).trim()).join(' '), cut = OVER_DRAFT_CUT.exec(words)
@@ -499,6 +497,24 @@ function underDialog(end: number, line: (index: number) => string): boolean {
   return false
 }
 
+/**
+ * A plan to approve waits behind a draft (2.1.358, #6222): not drawn until the box is empty, one sentence over the notice row
+ * says so, wrapped and never cut. By the whole sentence, each of its rows from the pane's first column, where no word of a reply
+ * or of the person's stands. A mod's band may stand under it, from that column too, so the place alone says nothing; with all
+ * that is under it, it takes half of the pane at most.
+ */
+const BEHIND_DRAFT = "Claude has a question for you. It shows once you send or clear what you're typing."
+function behindDraft(raw: string[], top: number): boolean {
+  const highest = Math.floor(raw.length / 2), rows = raw.slice(highest, top - 1).map((row) => stripAnsi(row).trimEnd())
+  return rows.some((_, last) => {
+    let words = ''
+    for (let index = last; index >= 0 && /^\S/.test(rows[index]!) && words.length < BEHIND_DRAFT.length; index -= 1) {
+      words = words ? `${rows[index]} ${words}` : rows[index]!
+    }
+    return words === BEHIND_DRAFT
+  })
+}
+
 /** Whether every letter of [row] is drawn in a foreground colour. */
 function inColour(row: string): boolean {
   let at = 0
@@ -511,7 +527,8 @@ function inColour(row: string): boolean {
 
 function takeover(capture: string): PaneTakeover | null {
   if (scrolledAway(capture)) return 'scrolled'
-  if (overDraft(capture)) return 'draft'
+  const raw = capture.split('\n'), box = claudeBox(raw)
+  if (box?.typed && (overDraft(raw, box.top) || behindDraft(raw, box.top))) return 'draft'
   const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
   const bottom = lines.filter(line => line.trim()).slice(-3)
   // Below the prompt box's bottom rule, as kit/pane.ts reads Claude Code's other dialogs: with the box not found, under a
