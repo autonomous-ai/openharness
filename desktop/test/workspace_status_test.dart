@@ -238,18 +238,39 @@ class _AgingFooter {
     return builds;
   }
 
-  /// What the footer says is used of the accounts in use.
+  Map get _nativeStrip =>
+      (_updates.last['subscriptionUsage']['fields'] as List).single as Map;
+  WorkspaceSubscriptionStrip get _strip =>
+      tester.widget(find.byType(WorkspaceSubscriptionStrip));
+
+  /// What the footer says is used of the account in use.
   String get strip => native
-      ? (_updates.last['subscriptionUsage']['fields'] as List).single['text']
+      ? _nativeStrip['text'] as String
+      : _strip.usage.accounts.single.figures;
+
+  /// The colour it says it in.
+  int get stripInk => native
+      ? (_nativeStrip['segments'] as List).first['foreground'] as int
+      : _strip.usage.accounts.single
+            .paint(_strip.foreground, _strip.surface)
+            .first
+            .foreground
+            .toARGB32();
+
+  /// What it says of the focused pane's account.
+  String get pane => native
+      ? ((_updates.last['focusedContext'] as Map)['fields'] as List)
+                .singleWhere((field) => field['field'] == 'account')['text']
             as String
-      : tester
-            .widget<WorkspaceSubscriptionStrip>(
-              find.byType(WorkspaceSubscriptionStrip),
-            )
-            .usage
-            .accounts
-            .single
-            .figures;
+      : [
+          for (final text in tester.widgetList<RichText>(
+            find.descendant(
+              of: find.byKey(const ValueKey('workspace-context-account')),
+              matching: find.byType(RichText),
+            ),
+          ))
+            text.text.toPlainText(),
+        ].join();
 
   Future<void> close() async {
     await tester.pumpWidget(const SizedBox());
@@ -938,6 +959,40 @@ void main() {
         expect(footer.strip, '61%');
         expect(await footer.minutes(7), [0, 0, 1, 0, 0, 0, 1]);
         expect(footer.strip, '—');
+        await footer.close();
+      },
+    );
+
+    testWidgets(
+      'the focused pane\'s account ages at its own minute (native=$native)',
+      (tester) async {
+        final footer = await _AgingFooter.show(
+          tester,
+          () => [
+            _usedAccount('default', at: 0, resetsAt: 90),
+            _usedAccount('work', at: -58, resetsAt: 90),
+          ],
+          native: native,
+        );
+        expect(footer.pane, 'work 61%');
+        expect(await footer.minutes(4), [0, 0, 1, 0]);
+        expect(footer.pane, 'work 61% · 1h');
+        await footer.close();
+      },
+    );
+
+    testWidgets(
+      'a limit that lifts takes its colour off at its own minute (native=$native)',
+      (tester) async {
+        final footer = await _AgingFooter.show(
+          tester,
+          () => [_usedAccount('default', at: 0, resetsAt: 90, limitedUntil: 3)],
+          native: native,
+        );
+        final limited = footer.stripInk;
+        expect(await footer.minutes(5), [0, 0, 0, 1, 0]);
+        expect(footer.strip, '61%');
+        expect(footer.stripInk, isNot(limited));
         await footer.close();
       },
     );
