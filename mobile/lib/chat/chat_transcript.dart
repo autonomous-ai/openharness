@@ -292,10 +292,8 @@ class ChatConversation extends ChangeNotifier {
   /// The newest page was asked for since the agent was last in its turn, whatever came of it.
   bool _asked = false;
 
-  /// How often the chat fell behind ([fallBehind]): by now, as the last read of the newest page went out, and as the
-  /// last one that landed did.
+  /// How often the chat fell behind ([fallBehind]): by now, and as the read of the newest page that landed last went out.
   int _fell = 0;
-  int _out = 0;
   int _caught = 0;
 
   /// The most reads that fail for each time the chat fell behind, and the time from one to the next.
@@ -350,7 +348,7 @@ class ChatConversation extends ChangeNotifier {
           _tries < maxTries &&
           _nextTry == null &&
           _again == null &&
-          (_held == null || _out != _fell);
+          _held == null;
 
   /// The line went under the first read, or a new one is there since it failed: nothing was read, and nothing is being.
   bool get _firstLost =>
@@ -443,7 +441,7 @@ class ChatConversation extends ChangeNotifier {
   /// Where rows may be missing, the pages before it are read too, back to the rows from before those and [maxFilled] in
   /// all at most, and all of them land at once. Gives false when one can't be read.
   Future<bool> readNewest({bool again = false}) async {
-    final generation = ++_generation, fell = _out = _fell;
+    final generation = ++_generation, fell = _fell;
     _endWait();
     // A page before an older cursor lands nowhere: this one brings its own.
     loadingOlder = false;
@@ -946,7 +944,6 @@ class ChatConversation extends ChangeNotifier {
 
   void _openHole() {
     _hole ??= (after: items.lastOrNull);
-    _streamed = null;
     // On another line only what is said from then on is told.
     _untold = const {};
     _taken.clear();
