@@ -300,23 +300,6 @@ void main() {
     });
   });
 
-  test('what ended after it left the box is nowhere, and the next goes on', () {
-    inTime((async, box) {
-      box.add('a');
-      box.box.follow('one');
-      async.flushMicrotasks();
-      box.box.follow('two');
-      expect(box.box.items, isEmpty);
-      box.add('b');
-      async.flushMicrotasks();
-      expect(box.begun, ['a'], reason: 'one upload at a time');
-      box.end(async, 'a', UploadEnd.pasted);
-      async.elapse(const Duration(seconds: 1));
-      expect(box.begun, ['a', 'b']);
-      expect(box.states, {'b': AttachedState.onItsWay});
-    });
-  });
-
   test('its agent gone in the middle, nothing runs on and nobody is told', () {
     inTime((async, box) {
       bool? goes;
@@ -334,18 +317,61 @@ void main() {
     });
   });
 
-  test('a new conversation has none, and one first known or not known has them '
-      'still', () {
-    inTime((async, box) {
-      box.add('a');
-      box.box
-        ..follow(null)
-        ..follow('one')
-        ..follow('one')
-        ..follow(null);
-      expect(box.states, hasLength(1));
-      box.box.follow('two');
-      expect(box.states, isEmpty);
+  group('a new conversation', () {
+    test('has nothing of what was in the prompt, and one first known or not '
+        'known has it still', () {
+      inTime((async, box) {
+        box.add('a');
+        async.flushMicrotasks();
+        box.end(async, 'a', UploadEnd.pasted);
+        box.box
+          ..follow(null)
+          ..follow('one')
+          ..follow('one')
+          ..follow(null);
+        expect(box.states, hasLength(1));
+        box.box.follow('two');
+        expect(box.states, isEmpty);
+      });
+    });
+
+    test('leaves in the box what is on its way and what was not sent', () {
+      inTime((async, box) {
+        box.box.follow('one');
+        ['there', 'unknown', 'not sent', 'going', 'next'].forEach(box.add);
+        async.flushMicrotasks();
+        box.end(async, 'there', UploadEnd.pasted);
+        async.elapse(const Duration(seconds: 1));
+        box.end(async, 'unknown', UploadEnd.unknown);
+        async.elapse(const Duration(seconds: 1));
+        box.end(async, 'not sent', UploadEnd.notSent);
+        box.box.follow('two');
+        expect(box.states, {
+          'not sent': AttachedState.notSent,
+          'going': AttachedState.onItsWay,
+          'next': AttachedState.onItsWay,
+        });
+        box.end(async, 'going', UploadEnd.pasted);
+        async.elapse(const Duration(seconds: 1));
+        expect(box.begun.last, 'next');
+        expect(box.states['going'], AttachedState.there);
+      });
+    });
+
+    test('takes no Send back that waits for what stays', () {
+      inTime((async, box) {
+        bool? goes;
+        box.add('a');
+        box.box.follow('one');
+        box.box.there(#one).then((there) => goes = there);
+        async.flushMicrotasks();
+        box.box.follow('two');
+        async.flushMicrotasks();
+        expect(goes, isNull);
+        box.end(async, 'a', UploadEnd.pasted);
+        async.elapse(const Duration(seconds: 1));
+        expect(goes, isTrue);
+      });
     });
   });
 

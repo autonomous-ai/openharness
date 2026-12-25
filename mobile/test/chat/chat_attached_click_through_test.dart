@@ -1314,6 +1314,29 @@ void main() {
       await phone.hears('agent_synced', {
         'agent': agentJson('a', sessionId: 'session-new'),
       });
+      expect(phone.shown, [notSent]);
+      await phone.close();
+    });
+
+    testWidgets('a new conversation heard of in the middle, as Codex tells of '
+        'it: the one on its way goes on, and the words wait for it', (
+      tester,
+    ) async {
+      final phone = await open(tester);
+      await phone.pickPicture();
+      await phone.begins(1);
+      await phone.type(_words);
+      await phone.tapSend();
+      await phone.hears('agent_synced', {
+        'agent': agentJson('a', sessionId: 'session-new'),
+      });
+      expect(phone.shown, [onItsWay]);
+      expect(phone.sendTurns, findsOneWidget);
+      await phone.accepts();
+      await phone.pastes();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(phone.sentTexts, [_words]);
       expect(phone.shown, isEmpty);
       await phone.close();
     });
