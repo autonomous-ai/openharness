@@ -686,6 +686,10 @@ describe('the pane-process swap', () => {
   it('reads the live process\'s bypass flag, and says no when it cannot find the process', async () => {
     const { swap } = setup()
     expect(await swap.liveBypassPermission(session())).toBe(false)
+    // A row that names no process has none to look for.
+    vi.mocked(processRows).mockClear()
+    expect(await swap.liveBypassPermission(session({ processIdentity: null }))).toBe(false)
+    expect(processRows).not.toHaveBeenCalled()
     const identity = { pid: 42, startMarker: 'm1' }
     expect(await swap.liveBypassPermission(session({ processIdentity: identity } as Partial<RegisteredSession>))).toBe(false)
     vi.mocked(processRows).mockResolvedValue([{ pid: 42, startMarker: 'other', args: 'claude' }, { pid: 42, startMarker: 'm1', args: 'claude --dangerously-skip-permissions' }] as never)
