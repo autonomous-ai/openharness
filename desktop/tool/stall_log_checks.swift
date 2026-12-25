@@ -372,15 +372,27 @@ private func runStallChecks() {
   let deepLine = expectStall(8, "the deep wait", place: "swift_handler", ms: 550...1000)
   checkStall(!deepLine.contains("waitUnderDeep"), "the handler lies past the line's frames: \(deepLine)")
 
-  // The watcher held too, as when the computer pages: the stall is still told, by main's own measure of it.
+  // The watcher held too, as when the computer pages: both stalls are still told, by main's own measure of each.
   let watcher = watcherThread()
   DispatchQueue.main.sync {
     thread_suspend(watcher)
     stallCheckHoldMain(600)
   }
-  DispatchQueue.main.sync {}
+  usleep(50_000)  // Main waits in between, so they are two.
+  DispatchQueue.main.sync { stallCheckHoldMain(400) }
+  usleep(50_000)
   thread_resume(watcher)
-  expectStall(9, "the stall the watcher slept through", place: "other", ms: 550...1000)
+  waitForStall("the stalls the watcher slept through: \(mainCalls.all)", seconds: 3) { mainCalls.all.count >= 10 }
+  let unsampled = stallLines(mainDirectory).filter { heldMs($0) != nil }.dropFirst(8)
+  let unsampledCalls = mainCalls.all.dropFirst(8)
+  checkStall(
+    unsampled.count == 2 && unsampled.allSatisfy { field("place", $0) == "other" }
+      && (550...1000).contains(heldMs(unsampled.first!)!) && (350...800).contains(heldMs(unsampled.last!)!),
+    "each stall the watcher slept through has its line: \(unsampled)")
+  checkStall(
+    unsampledCalls.map(\.ms) == unsampled.map { heldMs($0)! }
+      && unsampledCalls.allSatisfy { $0.onMain && $0.place == "other" },
+    "each stall the watcher slept through is handed on once: \(unsampledCalls)")
 
   // d) A cap of 3 lines a window: five stalls write three; after the window, the next line says two were not written.
   var capped: MainThreadStallLog!
