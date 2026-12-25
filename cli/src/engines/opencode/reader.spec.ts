@@ -231,6 +231,30 @@ d('OpencodeReader (sqlite3 CLI)', () => {
     }
     expect(events).toEqual([{ type: 'turn_started', payload: { userMessage: 'a new prompt' } }])
   })
+
+  // #4187: a store that never answers left the reader unseeded and its history unloaded, with nothing in the log.
+  it('says once after 30 unanswered tries that it is unseeded, and once when the store answers', async () => {
+    insertMessage(db, 'm1', 1, { role: 'user' }, [{ id: 'p1', tc: 1, data: { type: 'text', text: 'a prompt' } }])
+    const actual = await vi.importActual<typeof import('../../lib/sqliteRead.js')>('../../lib/sqliteRead.js')
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    vi.mocked(sqliteReadAll).mockResolvedValue({ ok: false, reason: 'transient' })
+    const reader = new OpencodeReader({ dbPath: db, sessionId: SID, onEvents: () => undefined, pollMs: 3_600_000 })
+    try {
+      await reader.start() // the first try
+      for (let tries = 2; tries < 30; tries++) await reader.poll()
+      expect(said).not.toHaveBeenCalled()
+      await reader.poll()
+      for (let more = 0; more < 3; more++) await reader.poll()
+      expect(said.mock.calls).toEqual([['[opencode] ses_test unseeded · store unanswered for 30 tries']])
+      vi.mocked(sqliteReadAll).mockImplementation(actual.sqliteReadAll)
+      await reader.poll(); await reader.poll()
+      expect(said.mock.calls.slice(1)).toEqual([['[opencode] ses_test seeded · store answered']])
+    } finally {
+      reader.stop()
+      vi.mocked(sqliteReadAll).mockImplementation(actual.sqliteReadAll)
+      said.mockRestore()
+    }
+  })
 })
 
 /**

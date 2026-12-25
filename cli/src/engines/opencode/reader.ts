@@ -16,7 +16,7 @@
  */
 
 import type { LiveEvent } from '../../lib/normalize.js'
-import { oversizeRow, readStorePages, type StorePage } from '../../lib/sqlitePage.js'
+import { oversizeRow, readStorePages, unseededLog, type StorePage, type UnseededLog } from '../../lib/sqlitePage.js'
 import { sqliteReadAll } from '../../lib/sqliteRead.js'
 import {
   MAX_OUTPUT, MAX_THINKING, OC_V2_TURN_TYPES, clip, object, str, ocMessageFromV2,
@@ -214,8 +214,9 @@ export class OpencodeReader {
   private readonly toolStarted = new Set<string>()
   private readonly toolEnded = new Set<string>()
   private readonly seenUser = new Set<string>()
+  private readonly unseeded: UnseededLog
 
-  constructor(private readonly deps: OpencodeReaderDeps) {}
+  constructor(private readonly deps: OpencodeReaderDeps) { this.unseeded = unseededLog('opencode', deps.sessionId) }
 
   get turnOpen(): boolean { return this.open }
   closeTurn(): void { this.open = false }
@@ -243,8 +244,9 @@ export class OpencodeReader {
    */
   private async seed(): Promise<void> {
     const all = await loadOpencodeMessages(this.deps.dbPath, this.deps.sessionId, null)
-    if (!all) return
+    if (!all) { this.unseeded.unanswered(); return }
     this.hydrated = true
+    this.unseeded.seeded()
     const opening = this.hydrate(all)
     if (opening.length) this.deps.onEvents(opening)
   }

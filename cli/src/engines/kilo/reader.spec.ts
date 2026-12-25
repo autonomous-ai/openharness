@@ -146,6 +146,29 @@ d('KiloReader attaching mid-turn', () => {
     }
     expect(events).toEqual([{ type: 'turn_started', payload: { userMessage: 'a new prompt' } }])
   })
+
+  // #4187: a store that never answers left the reader unseeded and its history unloaded, with nothing in the log.
+  it('says once after 30 unanswered tries that it is unseeded, and once when the store answers', async () => {
+    const actual = await vi.importActual<typeof import('../../lib/sqliteRead.js')>('../../lib/sqliteRead.js')
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    vi.mocked(sqliteReadAll).mockResolvedValue({ ok: false, reason: 'transient' })
+    const reader = new KiloReader({ dbPath: db([userMsg('a prompt'), finished]), sessionId: SESSION, onEvents: () => undefined, pollMs: 3_600_000 })
+    try {
+      await reader.start() // the first try
+      for (let tries = 2; tries < 30; tries++) await reader.poll()
+      expect(said).not.toHaveBeenCalled()
+      await reader.poll()
+      for (let more = 0; more < 3; more++) await reader.poll()
+      expect(said.mock.calls).toEqual([['[kilo] ses_test unseeded · store unanswered for 30 tries']])
+      vi.mocked(sqliteReadAll).mockImplementation(actual.sqliteReadAll)
+      await reader.poll(); await reader.poll()
+      expect(said.mock.calls.slice(1)).toEqual([['[kilo] ses_test seeded · store answered']])
+    } finally {
+      reader.stop()
+      vi.mocked(sqliteReadAll).mockImplementation(actual.sqliteReadAll)
+      said.mockRestore()
+    }
+  })
 })
 
 // #4188: a session past 32 MiB was read in one query, refused for its size on every poll, and never seeded. Only the
