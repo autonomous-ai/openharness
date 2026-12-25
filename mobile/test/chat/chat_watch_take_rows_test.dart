@@ -556,6 +556,30 @@ void main() {
     await phone.close();
   });
   testWidgets(
+    "a first session's ready task said while the take is slow lets go of it",
+    (tester) async {
+      final phone = _Phone(tester, firstTask: true);
+      await phone.open();
+      phone.computer.holdsTakes = true;
+
+      await phone.speak(_task);
+      await phone.until(() => phone.computer.takeHeld);
+      // Past the 6 s the page waits for its take: the words are not sent.
+      await tester.pump(const Duration(seconds: 7));
+      await frames(tester);
+      // The take comes after all, as a slow line brings it.
+      await phone.computer.answersTakes();
+      await frames(tester);
+
+      expect(phone.computer.messages, isEmpty);
+      expect(phone.computer.takeovers, hasLength(1));
+      expect(phone.session.watchOnly, isTrue, reason: 'let go');
+      expect(phone.session.watching, isTrue, reason: 'it only watches');
+      await phone.close();
+    },
+  );
+
+  testWidgets(
     'a picture whose turn comes while its page is away is not sent, and goes '
     'again from the page',
     (tester) async {
