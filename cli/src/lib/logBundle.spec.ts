@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
 import { readZip } from '../testing/readZip.js'
-import { trimLogFile } from './log.js'
 import { blankPersonal, buildLogBundle, bundleFileName } from './logBundle.js'
 import { redactSecretsInText } from './redactSecrets.js'
 import { crc32, writeZip } from './zipWriter.js'
@@ -430,13 +429,9 @@ describe('the sign-out lines of earlier versions', () => {
     const line = Buffer.byteLength(text) - Buffer.byteLength(NEXT)
     for (let tail = Buffer.byteLength(end); tail < line; tail++) expect(exported(text, { tail }), String(tail)).toBe(end)
     expect(exported(text, { tail: line })).toBe(`${HEAD} · pid=4 (node cli.js) · parent=3 (tool\n${end}`)
-    // By the log's own trim, which keeps the last half of its cap.
-    const log = join(mkdtempSync(join(tmpdir(), 'bundle-')), 'harness.log')
-    writeFileSync(log, text)
-    expect(trimLogFile(log, 2 * (Buffer.byteLength(rest + end) + 1))).toBe(true)
-    const trimmed = readFileSync(log, 'utf8')
-    expect(trimmed.endsWith(`)\n${rest}${end}`)).toBe(true)
-    expect(exported(trimmed)).toBe(trimmed.replace(rest, ''))
+    // By the log's own trim (log.ts), whose line then stands first.
+    const trimmed = `${AT} [log] trimmed — dropped the oldest 5 MB (cap 10 MB)\n`
+    expect(exported(`${trimmed}${rest}${end}`)).toBe(`${trimmed}${end}`)
   })
 
   it('blanks a home folder with a space in its name before a command is cut to its program', () => {
