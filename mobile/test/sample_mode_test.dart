@@ -12,6 +12,7 @@ import 'package:harness_mobile/phone/agent_home.dart';
 import 'package:harness_mobile/phone/phone_shell.dart';
 import 'package:harness_mobile/phone/phone_shell_scope.dart';
 import 'package:harness_mobile/phone/settings_page.dart';
+import 'package:harness_mobile/phone/tty_controls.dart' show TtyBackButton;
 import 'package:harness_mobile/phone/voice_mic_face.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart' as grid;
 import 'package:harness_mobile/state/app_state.dart';
@@ -122,6 +123,23 @@ void main() {
       ),
     );
     await tester.pump();
+  }
+
+  /// Settings ▸ Chat UI's switch, flipped as a person does: through the title's menu, scrolled to.
+  Future<void> flipChatUi(WidgetTester tester) async {
+    await tester.tap(find.byKey(const ValueKey('terminal-title')).first);
+    await settle(tester, const Duration(milliseconds: 500));
+    await tester.tap(find.text('Settings'));
+    await settle(tester, const Duration(seconds: 1));
+    // Scrolled to the caption under it, which every Settings has, so a missing row fails here.
+    await tester.scrollUntilVisible(
+      find.text('voice'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('chat ui'), findsOneWidget);
+    await tester.tap(find.text('Open agents in Chat UI'));
+    await settle(tester, const Duration(milliseconds: 500));
   }
 
   /// Takes the app down. No clock is run out after it: taking the sample down cancels every
@@ -740,13 +758,45 @@ void main() {
     expect(saved['chat_ui_default'], 'terminal');
 
     await openSample(tester);
-    await chatViewStore.setChatByDefault(true);
+    await flipChatUi(tester);
     expect(chatViewStore.chatByDefault, isTrue);
     await closeDown(tester);
 
     expect(chatViewStore.chatByDefault, isFalse);
     expect(storage.values, saved);
   });
+
+  testWidgets(
+    'Settings ▸ Chat UI in the sample opens its agents as chat, and leaving puts the choice back',
+    (tester) async {
+      final storage = MemoryKeyValueStore();
+      chatViewStore.storageForTest = storage;
+      await chatViewStore.setChatByDefault(true);
+      await chatViewStore.setChatByDefault(false);
+      addTearDown(() => chatViewStore.setChatByDefault(false));
+      final saved = Map.of(storage.values);
+
+      await openSample(tester);
+      await flipChatUi(tester);
+      expect(chatViewStore.chatByDefault, isTrue);
+      await tester.tap(find.byType(TtyBackButton).last);
+      await settle(tester, const Duration(seconds: 1));
+      await open(tester, 'sample-fix-login');
+      expect(find.byType(ChatTranscriptView), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('terminal-title')).first);
+      await settle(tester, const Duration(milliseconds: 500));
+      await tester.tap(find.text('Settings'));
+      await settle(tester, const Duration(seconds: 1));
+      await tester.tap(find.text('Leave the sample'));
+      await settle(tester, const Duration(seconds: 2));
+
+      expect(find.text('Try a sample'), findsOneWidget);
+      expect(chatViewStore.chatByDefault, isFalse);
+      expect(storage.values, saved);
+      await closeDown(tester);
+    },
+  );
 
   testWidgets('Leave sample in Settings goes back and ends it', (tester) async {
     final notifier = await openSample(tester);
