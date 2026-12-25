@@ -146,7 +146,7 @@ class BoxAttachments {
       UploadEnd.notSent => AttachedState.notSent,
       UploadEnd.unknown => AttachedState.unknown,
     };
-    if (end != UploadEnd.pasted && _items.contains(item)) _endPress(false);
+    if (end != UploadEnd.pasted) _endPress(false);
     if (end == UploadEnd.notSent) {
       _next();
     } else {
@@ -213,12 +213,7 @@ class BoxAttachments {
     if (session == null || session == _session) return;
     final another = _session != null;
     _session = session;
-    if (!another) return;
-    _takenOff = null;
-    if (_items.isEmpty) return;
-    _items.clear();
-    _endPress(false);
-    _changed();
+    if (another) leave(inPrompt);
   }
 
   /// Their agent is gone: what ends from here on is nobody's.
