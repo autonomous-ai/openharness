@@ -56,6 +56,11 @@ Future<void> sendFileToTerminal({
   if (picked == null) return;
   final bytes = await readFileToSend(picked, report);
   if (bytes == null) return;
+  // Before the take: a page gone takes nothing for it.
+  if (!stillShowing()) {
+    report(fileSendChangedMessage);
+    return;
+  }
   final name = picked.name;
   final sent = await onTerminal(
     (taken) async => stillOwnsSend(taken)
