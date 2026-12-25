@@ -177,11 +177,11 @@ const Phone _phone69 = (
   keyboard: 346,
 );
 
-/// The plain permission's three answers, as the card numbers them.
+/// The plain permission's three answers, as the card numbers them: the sample's, which the pictures show.
 const _plainAnswers = [
   '1. Yes',
-  "2. Yes, and don't ask again for npm test commands in /Users/ada/code/web",
-  '3. No',
+  "2. Yes, and don't ask again for psql commands in ~/code/api",
+  '3. No, and tell Claude what to do differently (esc)',
 ];
 
 /// Claude Code's plainest permission as the computer sends it: a one-line command, three answers.
@@ -570,4 +570,42 @@ void main() {
       await phone.close();
     });
   }
+
+  testWidgets('an answer of two lines keeps the room above and below it that '
+      'one of a line has', (tester) async {
+    const long =
+        "Yes, and don't ask again for psql commands in ~/code/api and every folder under it";
+    final phone = await open(tester, phone: _phone69);
+    await phone.asks({
+      ..._permission('psql -f db/migrations/0042_split_sessions.sql'),
+      'questions': [
+        {
+          'key': 'Approve Bash',
+          'q': 'Approve Bash: psql -f db/migrations/0042_split_sessions.sql',
+          'options': ['Yes', long, 'No'],
+          'multi': false,
+        },
+      ],
+    });
+    ({double above, double below, double words}) room(String answer) {
+      final button = find.widgetWithText(OutlinedButton, answer);
+      final drawn = tester.getRect(
+        find.descendant(of: button, matching: find.byType(Material)).first,
+      );
+      final words = tester.getRect(find.text(answer));
+      return (
+        above: words.top - drawn.top,
+        below: drawn.bottom - words.bottom,
+        words: words.height,
+      );
+    }
+
+    final one = room('1. Yes');
+    final two = room('2. $long');
+    expect(two.words, greaterThan(one.words * 1.5), reason: 'two lines');
+    expect(one.above, greaterThan(4));
+    expect(two.above, moreOrLessEquals(one.above, epsilon: .5));
+    expect(two.below, moreOrLessEquals(one.below, epsilon: .5));
+    await phone.close();
+  });
 }
