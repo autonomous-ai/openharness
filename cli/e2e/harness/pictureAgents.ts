@@ -35,9 +35,9 @@ import { until } from './daemon.js'
 
 const exec = promisify(execFile)
 
-/** Whether nobody's copy lies on this computer's clipboard: GitHub's own Mac. */
+/** Whether nobody's copy lies on this computer's clipboard: GitHub's own Mac, not a runner on somebody's. */
 export const nobodysMac = (platform: string = process.platform, env: NodeJS.ProcessEnv = process.env): boolean =>
-  platform === 'darwin' && env.GITHUB_ACTIONS === 'true'
+  platform === 'darwin' && env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted'
 
 function onlyOnNobodysMac(): void {
   if (!nobodysMac()) throw new Error('this computer\'s clipboard may be a person\'s: only GitHub\'s own Mac runs this')
