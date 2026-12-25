@@ -51,6 +51,13 @@ function unavailableMessage(said?: string): string {
     + 'like here — if it keeps happening, run `harness login` to sign in again.'
 }
 
+/** An `UNAVAILABLE` failure and its [cause], which a log says by its kind (lib/log.ts `errorKind`), never by its words. */
+function unavailable(cause: unknown, said?: string): AuthSessionError {
+  const error = new AuthSessionError(unavailableMessage(said), 'UNAVAILABLE')
+  error.cause = cause
+  return error
+}
+
 async function refreshRequest(baseUrl: string, current: AuthSession, timeoutMs = REFRESH_TIMEOUT_MS): Promise<RefreshResult> {
   if (!current.refreshToken) throw new AuthSessionError('No SSO refresh token. Run `harness login`.', 'MISSING')
   let response: Response
@@ -66,10 +73,11 @@ async function refreshRequest(baseUrl: string, current: AuthSession, timeoutMs =
       }),
       signal: AbortSignal.timeout(timeoutMs),
     })
-  } catch {
-    throw new AuthSessionError(unavailableMessage(), 'UNAVAILABLE')
+  } catch (error) {
+    throw unavailable(error)
   }
-  const body = await response.json().catch(() => ({})) as {
+  let unread: unknown
+  const body = await response.json().catch((error: unknown) => { unread = error; return {} }) as {
     success?: boolean; data?: { token?: unknown; refreshToken?: unknown; expiresIn?: unknown }; error?: { code?: unknown; message?: unknown }
   }
   if (response.status === 401 || body.error?.code === 'REFRESH_TOKEN_INVALID') {
@@ -80,9 +88,11 @@ async function refreshRequest(baseUrl: string, current: AuthSession, timeoutMs =
       + 'for 7 days. Run `harness login`.', 'SIGN_IN_AGAIN')
   }
   if (!response.ok || body.success === false || typeof body.data?.token !== 'string' || !body.data.token) {
-    throw new AuthSessionError(
-      unavailableMessage(typeof body.error?.message === 'string' && body.error.message ? body.error.message : undefined),
-      'UNAVAILABLE',
+    // A refusal is told by its status, whatever its body; a success by why its body could not be read.
+    const code = `HTTP_${response.status}`
+    throw unavailable(
+      response.ok && unread ? unread : Object.assign(new Error(code), { code }),
+      typeof body.error?.message === 'string' && body.error.message ? body.error.message : undefined,
     )
   }
   return {
