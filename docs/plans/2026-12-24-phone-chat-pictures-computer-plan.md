@@ -274,6 +274,7 @@ expect(read(tenMarks44, '').pictures?.marks).toHaveLength(10)                   
 expect(read(draftThenMark, '').pictures?.rest).toBe(read(draftAlone, '').pictures?.rest)     // the draft as it was
 expect(read(strangersWords, '').pictures).toMatchObject({ marks: [], rest: expect.stringMatching(/^[0-9a-f]{16}$/) })
 expect(read(cappedDraft, '').pictures).toBeNull()                                              // claude capped-draft-2.1.339-*
+expect(read(codexTallBox, '').pictures).toBeNull()                                             // its first marks scrolled away
 expect(read(claudePermissionOverMark, '').pictures).toMatchObject({ marks: [1], rest: '' })
 expect(read(claudeOneBackspaceLater, '').pictures!.cursor).toBeLessThan(read(claudeTwoMarks, '').pictures!.cursor!)
 expect(screen(claudePermissionOverMark).messageHold).toBe('draft_open')                       // #6173's reading: a mark alone is a draft too
@@ -288,9 +289,12 @@ expect(submissionReading({ …reading, pictures: { marks: [1], rest: 'the words'
   And: every fixture both engines have today gives the same four fields as before.
 - [ ] **Step 3: Run:** `npx vitest run src/engines src/core/engines src/core/leftInBox.spec.ts src/core/input.spec.ts src/lib/sessionInput.spec.ts`. Expected: FAIL on `pictures`.
 - [ ] **Step 4: Implement.** `composerRows` says when its box is cut (`cut?: true`: Claude Code's capped rule, a draft taller than the
-  pane, rows under a box nothing ends). **That a dialog stands over the box is #6173's reading,** `overDraft` in `claude/screen.ts`, `messageHold` `draft_open`, for a permission and a question: no second one here.
+  pane, rows under a box nothing ends). Codex too: a box taller than the pane draws its `›` on the first row still in sight and leaves its footer out, and nothing
+  else says that marks have scrolled away; a message without pictures there reads as before, by a test. **That a dialog stands over the box is #6173's reading,** `overDraft` in `claude/screen.ts`, `messageHold` `draft_open`, for a permission and a question: no second one here.
   It asks `claudeBox(…).typed` (`kit/pane.ts`), which takes a first row drawn dim or italic for the placeholder: a mark drawn so would read as an empty box there and in `readBox`.
   If the recordings show one, it is mended in `kit/pane.ts`; the new screens go into the row `over-draft` of `cli/src/engines/waitingScreens/claude.ts:249` either way.
+  **Recorded: it misses the dialog where Claude Code draws its effort (`◐ medium · /effort`) on the row over the box,** and where the sentence is cut with `…`: mended first, as
+  a pair of commits of its own that stands on `main` without this item. Task 8's exception for `draft_open` rests on it.
 - [ ] **Step 5: Run again,** and `npm run typecheck`. Expected: PASS. **Step 6: Commit.**
 
 ---
