@@ -1241,6 +1241,33 @@ test('a read-back that never shows gives up within its limit, naming what it wai
   assert.ok(res.reqs.length < 150, `${res.reqs.length} requests`);
 });
 
+test('everything is read again before the last line: a set the store shows late on a new record stops the run before any submission, and the next run removes it', async (t) => {
+  // The 65 set is not on the version on sale; the store shows a copy of it on the new record only after
+  // the run has read the record's sets.
+  const r = await rig(t, (s) => {
+    const set65 = s.sets.find((x) => x.displayType === 'APP_IPHONE_65');
+    assert.ok(set65);
+    for (const id of set65.shotIds) delete s.shots[id];
+    s.sets.splice(s.sets.indexOf(set65), 1);
+  });
+  let late = true;
+  r.srv.afterRequest = (e) => {
+    const lid = /^\/v1\/appStoreVersionLocalizations\/([^/]+)\/appScreenshotSets$/.exec(e.path)?.[1];
+    if (!late || e.method !== 'GET' || !lid || lid === 'loc-live') return;
+    late = false;
+    addShot(r.store, addSet(r.store, lid, 'APP_IPHONE_65'), 'old-65.png', OLD_65);
+  };
+  const first = await go(r, args(r, '--submit'));
+  assert.equal(first.code, 1, first.out);
+  assert.match(first.out, /stopped at last line: read again, the record differs from what was written: it has an APP_IPHONE_65 set the folder doesn't; run again/);
+  assert.equal(first.writes.filter((q) => q.path.startsWith('/v1/reviewSubmission')).length, 0);
+  r.clock.t += 60_000;
+  const again = await go(r, args(r, '--submit'));
+  assert.equal(again.code, 0, again.out);
+  assert.match(again.out, /last line: read again, as written/);
+  assertFilled(r.store, 'WAITING_FOR_REVIEW');
+});
+
 test('without --submit the run ends on its last line and submits nothing', async (t) => {
   const r = await rig(t);
   const res = await go(r, args(r));
