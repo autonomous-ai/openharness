@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 import 'dart:convert';
 
+import 'package:clock/clock.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:flutter/material.dart';
@@ -30,6 +31,7 @@ import 'package:xterm/xterm.dart' show TerminalStyle;
 import 'package:harness/widgets/grid_model_picker.dart';
 import 'package:harness/widgets/workspace_bar_control.dart';
 import 'package:harness/widgets/pane_header_text_button.dart';
+import 'package:harness/widgets/pane_list.dart' show paneListClock;
 import 'package:harness/widgets/terminal_panel.dart';
 import 'package:harness/widgets/agent_drag.dart';
 import 'package:harness/widgets/status_line.dart';
@@ -118,6 +120,140 @@ class _WindowNameConnection extends _PRConnection {
     asked.add([...(payload['agentIds'] as List).cast<String>()]);
     if (replies.isEmpty) return {'name': null};
     return replies.length == 1 ? replies.first : replies.removeAt(0);
+  }
+}
+
+/// An account of this computer with 61% of its session used, read and starting over so many minutes from now.
+Map<String, dynamic> _usedAccount(
+  String id, {
+  required int at,
+  required int resetsAt,
+  int? limitedUntil,
+}) {
+  int time(int minutes) =>
+      clock.now().add(Duration(minutes: minutes)).millisecondsSinceEpoch;
+  return {
+    'id': id,
+    'name': id,
+    'key': id,
+    'state': 'in',
+    'limitedUntil': limitedUntil == null ? null : time(limitedUntil),
+    'usage': [
+      {
+        'window': 'five_hour',
+        'usedPercent': 61,
+        'resetsAt': time(resetsAt),
+        'at': time(at),
+      },
+    ],
+  };
+}
+
+/// This computer with the Codex accounts [accounts], the first in use and the last the one its agents run on.
+class _AccountsConnection extends _PRConnection {
+  _AccountsConnection(this.accounts);
+  final List<Map<String, dynamic>> accounts;
+  @override
+  bool get isReady => true;
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) async {}
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    if (type != 'accounts_list') return {};
+    if (payload.containsKey('agentId')) {
+      return {'agentId': payload['agentId'], 'account': accounts.last['id']};
+    }
+    return {
+      'engines': [
+        {
+          'engine': 'codex',
+          'newAgents': accounts.first['id'],
+          'accounts': [
+            for (final each in accounts)
+              {...each, 'inUse': each == accounts.first},
+          ],
+        },
+      ],
+    };
+  }
+}
+
+/// The workspace over an agent's pane, opened a second into a minute, with what was read of its accounts in the footer.
+class _AgingFooter {
+  _AgingFooter._(this.tester, this.app, this.native);
+  final WidgetTester tester;
+  final AppNotifier app;
+  final bool native;
+  final _updates = <Map>[];
+
+  static Future<_AgingFooter> show(
+    WidgetTester tester,
+    List<Map<String, dynamic>> Function() accounts, {
+    required bool native,
+  }) async {
+    const minute = Duration.millisecondsPerMinute;
+    final into = clock.now().millisecondsSinceEpoch % minute;
+    await tester.pump(Duration(milliseconds: minute - into + 1000));
+    final connection = _AccountsConnection(accounts());
+    final app = createApp(
+      connected: true,
+      connectionForTest: (_) => connection,
+    );
+    app.machineStates['m']!.localOnly = true;
+    app.adoptSessionForTest(terminal('a0', []));
+    final footer = _AgingFooter._(tester, app, native);
+    const channel = MethodChannel('harness/swarm_tabs');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'update') footer._updates.add(call.arguments as Map);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await mount(tester, app, nativeTabs: native);
+    await app.accounts.refreshAll();
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    return footer;
+  }
+
+  /// How many times the workspace is redrawn in each of the next [count] minutes.
+  Future<List<int>> minutes(int count) async {
+    final builds = <int>[];
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is SwarmScreen) builds.last++;
+    };
+    try {
+      for (var minute = 0; minute < count; minute++) {
+        builds.add(0);
+        await tester.pump(const Duration(minutes: 1));
+      }
+    } finally {
+      debugOnRebuildDirtyWidget = null;
+    }
+    return builds;
+  }
+
+  /// What the footer says is used of the accounts in use.
+  String get strip => native
+      ? (_updates.last['subscriptionUsage']['fields'] as List).single['text']
+            as String
+      : tester
+            .widget<WorkspaceSubscriptionStrip>(
+              find.byType(WorkspaceSubscriptionStrip),
+            )
+            .usage
+            .accounts
+            .single
+            .figures;
+
+  Future<void> close() async {
+    await tester.pumpWidget(const SizedBox());
+    app.dispose();
   }
 }
 
@@ -738,6 +874,71 @@ void main() {
         expect(app.focusedPane, same(pane));
         expect(app.panes, [pane]);
         await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
+  for (final native in [false, true]) {
+    testWidgets(
+      'a minute that moves nothing in the footer redraws nothing (native=$native)',
+      (tester) async {
+        const channel = MethodChannel('harness/swarm_tabs');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (_) async => true);
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final subscriptions = _FooterSubscriptions()
+          ..values = [subscription('codex', 'bbbbbb', 68)];
+        final app = createApp();
+        app.adoptSessionForTest(terminal('a0', []));
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: grid.buildAppTheme(brightness: Brightness.dark),
+            home: SwarmScreen(
+              notifier: app,
+              nativeTabs: native,
+              modelsMenu: subscriptions,
+            ),
+          ),
+        );
+        // The window's first minute, which the search render tests count.
+        await tester.pump(const Duration(minutes: 1));
+        var minutes = 0, builds = 0;
+        void turned() => minutes++;
+        paneListClock.addListener(turned);
+        debugOnRebuildDirtyWidget = (element, _) {
+          if (element.widget is SwarmScreen) builds++;
+        };
+        try {
+          subscriptions.update([subscription('codex', 'bbbbbb', 27)]);
+          await tester.pump();
+          expect(builds, 1, reason: 'What was read is drawn');
+          for (var minute = 1; minute <= 3; minute++) {
+            await tester.pump(const Duration(minutes: 1));
+            expect(minutes, minute);
+            expect(builds, 1, reason: 'Nothing moved in minute $minute');
+          }
+        } finally {
+          debugOnRebuildDirtyWidget = null;
+          paneListClock.removeListener(turned);
+        }
+        await tester.pumpWidget(const SizedBox());
+        app.dispose();
+        subscriptions.dispose();
+      },
+    );
+
+    testWidgets(
+      'a figure ages, and goes at its reset, at its own minute (native=$native)',
+      (tester) async {
+        final footer = await _AgingFooter.show(
+          tester,
+          () => [_usedAccount('default', at: -58, resetsAt: 6)],
+          native: native,
+        );
+        expect(footer.strip, '61%');
+        expect(await footer.minutes(7), [0, 0, 1, 0, 0, 0, 1]);
+        expect(footer.strip, '—');
+        await footer.close();
       },
     );
   }
