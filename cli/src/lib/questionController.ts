@@ -2005,9 +2005,9 @@ export class QuestionWatcher {
     if (!view) return !changed || !this.lastId.has(sessionId)
     if (view.kind !== 'question' || (!view.permission && (view.typeRow || view.enterSubmits)) || !approves(view)) return true
     const clean = !changed && !view.undrawn && (!pane || !view.frame || view.frame === pane.cols)
-    const drawn = (clean && !first) || this.isCard(sessionId, view)
+    if ((clean && !first) || this.isCard(sessionId, view)) return true
     if (first && clean) watch.first = { told: { view }, asking: this.cutAsking(sessionId, view).asking }
-    return drawn
+    return false
   }
 
   /** Whether [view] is the open card, or what the watch's first read found where that waits for its look, with every
@@ -2324,6 +2324,7 @@ export class QuestionWatcher {
     if (held) {
       const words = this.lastWords.get(sessionId)!
       words.waiting = waitingWith(view)
+      if (anew) words.told.size = watch?.size
       if (words.width !== view.drawn?.width) Object.assign(words, { by: heldBy(view), width: view.drawn?.width })
     }
     const same = this.last.get(sessionId) === fingerprint

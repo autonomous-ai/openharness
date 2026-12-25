@@ -452,12 +452,16 @@ const trimmedRows = (rows: string[]): string[] => {
   return rows.slice(a, b)
 }
 
+/** Whether [row] alone in its box stands behind a gutter for its length: over 80 cells, the gutter's three aside. Not known
+ *  where a letter's cells aren't (accents of their own, joined and toned emoji): the row stays as drawn. */
+const longRow = (row: string): boolean =>
+  GUTTER_RE.test(row) && cells(row.trimEnd()) > 83 && !/[\p{M}\p{Cf}\p{Emoji_Modifier}\p{Regional_Indicator}]/u.test(row)
+
 /** The command in a box's rows as Claude Code draws them, or null where a row isn't. */
 function claudeBox(rows: string[]): string | null {
-  const words = rows.map((row) => row.replace(GUTTER_RE, '').trimEnd())
-  if (rows.length === 1 && !(GUTTER_RE.test(rows[0]) && cells(words[0]) > 80)) return rows[0].startsWith(' ') ? rows[0].slice(1).trimEnd() : null
+  if (rows.length === 1 && !longRow(rows[0])) return rows[0].startsWith(' ') ? rows[0].slice(1).trimEnd() : null
   if (rows.length === 0 || !rows.every((row) => GUTTER_RE.test(row))) return null
-  return words.join('\n')
+  return rows.map((row) => row.replace(GUTTER_RE, '').trimEnd()).join('\n')
 }
 
 // Claude Code draws its own rows, the frame and the dashed rules, from the pane's first column, and every row of the
@@ -1279,7 +1283,7 @@ function exactRows({ view, at, start }: FoundDialog, lines: string[], raw: strin
   const edge = cells(lines[top].trimEnd()) - 2
   const barred = (row = '') => GUTTER_RE.test(row)
   const drawn = [...asked, noted.join('\n').replace(CLOCK_RE, '$1'), ...choices].join('\n').split('\n')
-    .map((row, i, rows) => barred(rows[i - 1]) || barred(rows[i + 1]) || (barred(row) && cells(row.trimEnd()) > 83) ? row.replace(GUTTER_RE, '')
+    .map((row, i, rows) => barred(rows[i - 1]) || barred(rows[i + 1]) || longRow(row) ? row.replace(GUTTER_RE, '')
       : cells(row) >= edge ? row.replace(DRAWN_RULE_RE, '$1') : row).join('\n')
   return { words, drawn }
 }
