@@ -3,6 +3,7 @@ library;
 
 import '../usage/usage_account_key.dart';
 import '../usage/usage_window.dart';
+import '../state/machine_reach.dart' show computerOfflineLine;
 import 'accounts_models.dart';
 
 const kThisMachine = 'This machine';
@@ -274,8 +275,6 @@ String stayedWhy(
 String movingAgents(int count) =>
     count == 1 ? 'Moving 1 agent' : 'Moving $count agents';
 
-String unreachableLine(String computer) => "$computer isn't reachable.";
-
 String unreadLine(String computer) =>
     "Couldn't read the accounts on $computer.";
 
@@ -415,7 +414,7 @@ String pauseError(Map<String, dynamic> answer, String computer) =>
 
 String? _computerError(Map<String, dynamic> answer, String computer) =>
     switch (answer['error']) {
-      'UNREACHABLE' => unreachableLine(computer),
+      'UNREACHABLE' => computerOfflineLine(computer),
       'UNSUPPORTED' => updateLine(computer),
       _ => null,
     };

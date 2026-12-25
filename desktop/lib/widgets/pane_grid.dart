@@ -37,6 +37,7 @@ import '../state/desk_sync.dart' show deskMaxArrangedTiles;
 import '../state/harness_activity.dart';
 import '../state/harness_placement.dart';
 import '../state/harness_sessions.dart' show heldLaunchDetail;
+import '../state/machine_reach.dart';
 import '../state/pane_preset.dart';
 import '../state/pane_arrangement.dart';
 import '../state/pane_list.dart';
@@ -2704,7 +2705,7 @@ class _PaneContent extends StatelessWidget {
       );
     }
     final needsLink = machine != null && paneMachineNeedsLink(machine);
-    final offline = machine != null && paneMachineOffline(machine);
+    final reach = machine == null ? null : machineReach(notifier, machine);
     // On its way back rather than gone: worded where the host labels pane
     // states (the web), and not typed into until it is back.
     final dialing =
@@ -2800,12 +2801,12 @@ class _PaneContent extends StatelessWidget {
               : null,
           banner: review,
         );
-      } else if (offline) {
+      } else if (reach != null) {
         notice = terminalNotice(
           label: 'Offline',
           icon: AppIcons.cloudOff,
           detail:
-              '${machine.machine.displayName} is offline. Retained output is read only.',
+              '${reachLine(reach, machine.machine.displayName)} Retained output is read only.',
         );
       } else if (dialing) {
         final again = machine.connectionStatus == ConnectionStatus.reconnecting;
@@ -2925,7 +2926,7 @@ class _PaneContent extends StatelessWidget {
           readOnly:
               machine == null ||
               needsLink ||
-              offline ||
+              reach != null ||
               dialing ||
               agent == null ||
               !agent.terminalAvailable,
@@ -3049,20 +3050,19 @@ class _PaneContent extends StatelessWidget {
         footer: DeviceListReviewLine(notifier: notifier, center: true),
       );
     }
-    if (offline) {
+    if (reach != null) {
       return _Guide(
         activity: activityMark,
         single: single && !swarmMode,
         onClose: close,
         title: title,
-        compactMessage: machine.isLocalMachine
-            ? 'Harness is not running on this computer.'
-            : 'Harness is not running on ${machine.machine.displayName}.',
+        compactMessage: reachLine(reach, machine.machine.displayName),
         compactIcon: AppIcons.cloudOff,
         full: HarnessJoinGuideScreen(
           notifier: notifier,
           machineState: machine,
-          agentName: agentName ?? 'selected harness',
+          reach: reach,
+          agentName: agentName ?? pane.lastAgentName ?? 'selected harness',
         ),
       );
     }

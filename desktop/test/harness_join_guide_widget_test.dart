@@ -4,6 +4,7 @@ import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/machine_reach.dart';
 import 'package:harness/widgets/harness_join_guide_screen.dart';
 
 void main() {
@@ -52,6 +53,7 @@ void main() {
           body: HarnessJoinGuideScreen(
             notifier: notifier,
             machineState: state,
+            reach: machineReach(notifier, state)!,
             agentName: 'claude-session',
           ),
         ),
@@ -63,7 +65,7 @@ void main() {
     expect(find.text('harness start'), findsOneWidget);
     expect(find.text('harness login'), findsNothing);
     expect(find.text('harness status'), findsNothing);
-    expect(find.text('Checking every 5s…'), findsOneWidget);
+    expect(find.text('Checking…'), findsOneWidget);
     expect(find.byKey(const Key('offline-retry-now')), findsOneWidget);
     notifier.dispose();
   });
@@ -85,18 +87,26 @@ void main() {
           body: HarnessJoinGuideScreen(
             notifier: notifier,
             machineState: state,
+            reach: machineReach(notifier, state)!,
             agentName: 'claude-session',
           ),
         ),
       ),
     );
 
-    expect(find.text('Harness is offline'), findsOneWidget);
+    expect(find.text('offline-mac is offline'), findsOneWidget);
+    expect(
+      find.text(
+        'It may be asleep, have no internet, or not be running Harness. '
+        'This tile comes back by itself.',
+      ),
+      findsOneWidget,
+    );
     expect(find.text('offline-mac · claude-session'), findsOneWidget);
     expect(find.text('harness start'), findsOneWidget);
     expect(find.text('harness login'), findsNothing);
     expect(find.text('harness status'), findsNothing);
-    expect(find.text('Checking every 5s…'), findsOneWidget);
+    expect(find.text('Checking…'), findsOneWidget);
     expect(find.byKey(const Key('offline-retry-now')), findsOneWidget);
     notifier.dispose();
   });

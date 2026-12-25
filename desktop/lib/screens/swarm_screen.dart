@@ -63,6 +63,7 @@ import '../shortcuts/keymap_settings.dart';
 import '../state/account_phones.dart';
 import '../state/app_state.dart';
 import '../state/harness_share_status.dart';
+import '../state/machine_reach.dart' show offlineBand;
 import '../state/notification_inbox.dart';
 import '../widgets/in_window_menu_bar.dart'
     show
@@ -7384,17 +7385,20 @@ class _SwarmScreenState extends State<SwarmScreen> {
   /// On a host with a connect page (the browser's), which no longer covers
   /// the panes of an account whose computers are all asleep: says which, and
   /// that their panes come back with them. Never on Desktop.
+  ///
+  /// With this computer's own link down ([AppNotifier.ownLinkDown]) it is the
+  /// one band, about this computer, and names none of the others.
   bool get _showsAsleepBand =>
       widget.chrome?.firstMachine != null &&
       app.machineInventorySettled &&
-      app.asleepComputers.isNotEmpty;
+      (app.ownLinkDown || app.asleepComputers.isNotEmpty);
 
   Widget? _asleepBand() => _showsAsleepBand
       ? _AsleepBand(
-          names: [
+          words: offlineBand(app, [
             for (final machine in app.asleepComputers)
               machine.machine.displayName,
-          ],
+          ]),
         )
       : null;
 
@@ -9277,16 +9281,13 @@ enum _TitlebarCover {
 /// Names the account's computers that are asleep, over the workspace that
 /// keeps their panes ([_SwarmScreenState._asleepBand]).
 class _AsleepBand extends StatelessWidget {
-  const _AsleepBand({required this.names});
+  const _AsleepBand({required this.words});
 
-  final List<String> names;
+  /// [offlineBand]'s.
+  final ({String heading, String detail}) words;
 
   @override
   Widget build(BuildContext context) {
-    final one = names.length == 1;
-    final who = one
-        ? names.single
-        : '${names.sublist(0, names.length - 1).join(', ')} and ${names.last}';
     return Material(
       key: const ValueKey('workspace-asleep-band'),
       color: grid.AppPalette.panelBg,
@@ -9306,14 +9307,9 @@ class _AsleepBand extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    Text(words.heading, style: grid.AppType.body()),
                     Text(
-                      one ? '$who is offline' : '$who are offline',
-                      style: grid.AppType.body(),
-                    ),
-                    Text(
-                      one
-                          ? 'Its panes reconnect when it is back.'
-                          : 'Their panes reconnect when they are back.',
+                      words.detail,
                       style: grid.AppType.body(
                         color: grid.AppPalette.textSecondary,
                       ),

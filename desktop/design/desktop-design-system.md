@@ -573,6 +573,51 @@ this computer included. The rest of the app is used while it clones.
   there: a start on the phone is its New page. The row becomes the agent's row
   once the agent is made.
 
+## Offline tile
+
+A tile whose computer can't be reached says why, from the one fact the app
+has for it (`machineReach`, `lib/state/machine_reach.dart`, #6188). Every
+sentence about it lives in that file: the tile, its large card, the retained
+screen's notice, the band over the workspace, New Harness and the accounts
+lines read it there. The first cause that holds wins, and while this computer
+is the cause nothing is said about the others.
+
+- **This computer's own Harness isn't running** (its daemon is down): `Harness
+  is not running on this computer.` The large card is headed `Harness is
+  offline`, with the `harness start` row, `Checking…` and Retry now. The other
+  computers' tiles say the same: the cause is here.
+- **This computer's own link is down** (its daemon's `/api/status` says no
+  link, for 5 s): the other computers' tiles read `This computer is offline.
+  Reconnecting…`. The large card is headed `This computer is offline`, with a
+  spinner and `Reconnecting…` only: no command, no Retry, no other computer's
+  name. This computer's own tiles go on as they are; its agents work without a
+  link. No other computer is asked about while it lasts.
+- **Another computer doesn't answer**: `<computer> is offline.` The large card
+  is headed `<computer> is offline`, then `<computer> · <agent>`, `It may be
+  asleep, have no internet, or not be running Harness. This tile comes back by
+  itself.`, the `harness start` row, and a spinner with `Checking…` beside
+  Retry now. `Checking…` names no interval: it asks at 5, 10, 20 and then every
+  30 s. Retry now asks at once, also during a wait, and the waits go on from
+  it; a second press while it asks starts nothing.
+- **The hold.** A drop of another computer's socket, of this computer's own
+  link, and one agent list that times out each get 5 s
+  (`AppNotifier.reachHold`, the first retry) before any tile changes: a drop
+  back by then changes nothing, not even the activity mark. When a socket's
+  hold ends this computer's own link is read once from its daemon first, so a
+  drop here never reads as another computer being off.
+- **Its name.** An empty tile is titled with its agent's name as this computer
+  last knew it, kept in this computer's layout file only (never in the desk),
+  and the computer's name only without one. Another account's harness shows
+  no more than it did. A tile with its last screen keeps it, under `Offline`
+  and the same sentence with `Retained output is read only.`
+- **The band** over the workspace (a host with a connect page) names the
+  account's computers that are all offline (`Mac is offline`, `Its panes
+  reconnect when it is back.`); with this computer's own link down it is one
+  band, `This computer is offline` and `Other computers' panes reconnect when
+  it is back.`
+- The tile comes back by itself, with no click, and the keyboard stays where
+  it was.
+
 ## Phone
 
 The phone app speaks the same language at a thumb's scale. It uses the same

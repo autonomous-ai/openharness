@@ -218,6 +218,31 @@ void main() {
     },
   );
 
+  testWidgets(
+    'this computer offline: one band, about this computer, after the hold',
+    (tester) async {
+      final app = await mount(tester, machine: asleep, pane: true);
+      expect(find.text('Mac is offline'), findsOneWidget);
+
+      app.noteBackendOnlineForTest(false);
+      await tester.pump(const Duration(seconds: 4));
+      expect(find.text('Mac is offline'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('This computer is offline'), findsOneWidget);
+      expect(
+        find.text("Other computers' panes reconnect when it is back."),
+        findsOneWidget,
+      );
+      expect(find.text('Mac is offline'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('workspace-asleep-band')),
+        findsOneWidget,
+      );
+      await unmount(tester, app);
+    },
+  );
+
   testWidgets('it comes back: the band goes', (tester) async {
     final app = await mount(tester, machine: asleep, pane: true);
     expect(find.text('Mac is offline'), findsOneWidget);

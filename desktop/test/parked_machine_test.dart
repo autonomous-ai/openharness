@@ -227,13 +227,17 @@ class _Rig {
   late final MachineState machine;
   late final TerminalSession session;
 
-  /// The relay refuses the socket: the tile goes offline (one WARN) and the offline poll starts.
+  /// The relay refuses the socket: once the drop has outlasted the hold, the tile goes offline
+  /// (one WARN) and the offline poll starts. Times below count from here ([elapseTo]).
   void park() {
     link.parked = true;
     app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
-    async.flushMicrotasks();
+    async.elapse(AppNotifier.reachHold);
+    parkedAt = async.elapsed;
     link.requests.clear();
   }
+
+  Duration parkedAt = Duration.zero;
 
   void listOnline(bool online) => api.listed = [_machine(online: online)];
 
@@ -242,7 +246,7 @@ class _Rig {
     async.flushMicrotasks();
   }
 
-  void elapseTo(Duration at) => async.elapse(at - async.elapsed);
+  void elapseTo(Duration at) => async.elapse(at + parkedAt - async.elapsed);
 
   int get warns => log.entries
       .where(

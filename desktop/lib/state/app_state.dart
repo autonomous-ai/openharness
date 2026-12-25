@@ -1294,6 +1294,21 @@ class AppNotifier extends ChangeNotifier {
   }
 
   final Map<String, Timer> _offlineRetryTimers = {};
+
+  /// Which of [remoteOfflineRetryDelays] each remote machine's offline poll waits on, so Retry now
+  /// goes on with the same wait from its own ask.
+  final Map<String, int> _offlinePollAttempts = {};
+
+  /// Another computer's socket that dropped, held for [reachHold] before it is called offline.
+  final Map<String, Timer> _reachHolds = {};
+
+  /// Drops whose hold ended while this computer's own link was down but not yet for [reachHold]:
+  /// named when it has been ([_ownLinkHeld]), with why. Named at once, they read "X is offline"
+  /// for a drop here.
+  final Map<String, String> _awayAwaitingLink = {};
+
+  /// Machines whose last agent list timed out: the next timeout in a row calls them offline.
+  final Set<String> _agentsListTimedOut = {};
   final Map<TerminalPane, Timer> _paneRetryTimers = {};
   final Map<TerminalPane, int> _paneRetryAttempts = {};
 
@@ -1321,7 +1336,8 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// One reload per machine, owed after this computer's daemon was too slow to answer its list while
-  /// still on the socket — the error strip says "retrying", and this is the retry.
+  /// still on the socket — the error strip says "retrying", and this is the retry — or after another
+  /// computer's list timed out once ([reachHold]).
   final Map<String, Timer> _slowReloadTimers = {};
   // Periodic retry for a machine the relay reported NO_PEER_LINK for — a `harness link connect` run
   // in a terminal (or another app instance) has no way to notify this one, so this is what makes the
@@ -1384,6 +1400,12 @@ class AppNotifier extends ChangeNotifier {
   /// rail say "offline copy" and what keeps a failed machine list from raising the red strip.
   bool? _backendOnline;
   bool? get backendOnline => _backendOnline;
+
+  /// This computer's own link has been down for [reachHold]: the other computers' tiles say so,
+  /// and nothing about them. Its drops last about 2 s, which change no tile.
+  bool get ownLinkDown => _ownLinkDown;
+  bool _ownLinkDown = false;
+  Timer? _ownLinkHold;
   // The last probe state the boot gate logged, so a daemon that sits in one state for a minute
   // costs one line, not one per 500ms tick.
   String? _loggedDaemonState;
@@ -4721,6 +4743,12 @@ class AppNotifier extends ChangeNotifier {
 
   static const offlineRetryInterval = Duration(seconds: 5);
 
+  /// How long a link may be down before any tile says so: another computer's socket, this
+  /// computer's own link ([ownLinkDown]) and one agent list that timed out each get this long to
+  /// come back. The first wait of [remoteOfflineRetryDelays], so a drop the first retry would
+  /// have mended changes nothing.
+  static const reachHold = Duration(seconds: 5);
+
   /// How long an offline machine of another computer waits between asks while an agent waits on it
   /// ([_pollOfflineMachine]); the last repeats. Each ask is a whole machine-list read from the
   /// backend, since nothing pushes a machine coming back to this window: every 5 s it was 12 reads
@@ -4729,7 +4757,7 @@ class AppNotifier extends ChangeNotifier {
   /// Retry asks at once. This computer's own daemon keeps [offlineRetryInterval]: that probe
   /// never reaches the backend.
   static const remoteOfflineRetryDelays = <Duration>[
-    Duration(seconds: 5),
+    reachHold,
     Duration(seconds: 10),
     Duration(seconds: 20),
     Duration(seconds: 30),
@@ -7461,6 +7489,21 @@ class AppNotifier extends ChangeNotifier {
     final wasOffline = _backendOnline == false;
     _backendOnline = online;
     appLog.info('daemon', 'backend ${online ? 'online' : 'offline'}');
+    if (online) {
+      _ownLinkHold?.cancel();
+      _ownLinkHold = null;
+      _ownLinkDown = false;
+      // Drops that waited on this link get a hold of their own: back with it, they change nothing.
+      final waiting = Map.of(_awayAwaitingLink);
+      _awayAwaitingLink.clear();
+      for (final MapEntry(key: machineId, value: why) in waiting.entries) {
+        final machine = machineStates[machineId];
+        if (machine != null && _stillAway(machine)) _holdReach(machine, why);
+      }
+      if (wasOffline) _resumeOfflinePolls();
+    } else {
+      _ownLinkHold ??= SleepAwareTimer(reachHold, _ownLinkHeld);
+    }
     if (online && wasOffline && status == AppStatus.authenticated) {
       if (refetch && !machinesRefreshing) unawaited(retryMachines());
       if (!_profileConfirmed) unawaited(_loadProfile());
@@ -7473,6 +7516,76 @@ class AppNotifier extends ChangeNotifier {
 
   @visibleForTesting
   void noteBackendOnlineForTest(bool online) => _noteBackendOnline(online);
+
+  /// This computer's own link has been down [reachHold]: the other computers' tiles say so now,
+  /// and the drops that waited on it are named.
+  void _ownLinkHeld() {
+    _ownLinkHold = null;
+    if (_disposed || _backendOnline != false) return;
+    _ownLinkDown = true;
+    final waiting = Map.of(_awayAwaitingLink);
+    _awayAwaitingLink.clear();
+    for (final MapEntry(key: machineId, value: why) in waiting.entries) {
+      final machine = machineStates[machineId];
+      if (machine != null && _stillAway(machine)) _nameAway(machine, why);
+    }
+    notifyListeners();
+  }
+
+  /// Whether [machineId]'s socket dropped and the drop is not named yet ([_holdReach]): its tiles
+  /// still show what they did.
+  bool holdsReach(String machineId) =>
+      _reachHolds.containsKey(machineId) ||
+      _awayAwaitingLink.containsKey(machineId);
+
+  /// [machine]'s socket is still not back, nor waiting on a link to this computer.
+  bool _stillAway(MachineState machine) =>
+      machine.connectionStatus != ConnectionStatus.connected &&
+      !machine.needsLink;
+
+  /// Holds another computer's dropped socket for [reachHold] before calling it offline
+  /// ([_reachHoldEnded]); its connecting cancels the hold.
+  void _holdReach(MachineState machine, String why) {
+    final machineId = machine.machine.machineId;
+    _reachHolds[machineId] ??= SleepAwareTimer(reachHold, () {
+      _reachHolds.remove(machineId);
+      unawaited(_reachHoldEnded(machine, why));
+    });
+  }
+
+  /// The hold is over and the socket is not back. This computer's own link is read once from its
+  /// daemon first (a local probe: nothing reaches the backend), so a drop here is named as one.
+  Future<void> _reachHoldEnded(MachineState machine, String why) async {
+    bool current() =>
+        !_disposed &&
+        identical(machineStates[machine.machine.machineId], machine) &&
+        _stillAway(machine);
+    if (!current()) return;
+    // Only where a daemon has said it before: a window without one has no link of its own to read.
+    if (viewer == null && _backendOnline != null) {
+      try {
+        final online = await _discovery.readBackendLink();
+        if (_disposed) return;
+        if (online != null) _noteBackendOnline(online);
+      } catch (error) {
+        debugPrint('reach hold: status read failed: $error');
+      }
+      if (!current()) return;
+    }
+    _nameAway(machine, why);
+  }
+
+  /// Calls [machine] offline, unless this computer's own link is down and has not been so for
+  /// [reachHold]: then it waits for that ([_ownLinkHeld]), so the tile never reads "X is offline"
+  /// first.
+  void _nameAway(MachineState machine, String why) {
+    if (_backendOnline == false && !_ownLinkDown) {
+      _awayAwaitingLink[machine.machine.machineId] = why;
+      return;
+    }
+    if (machine.nodeOnline == false) return;
+    unawaited(_applyNodeStatus(machine, false, why: why));
+  }
 
   /// Supervision starts once the daemon is at least ANSWERING — ready or still connecting. It used to
   /// wait for ready, out of fear of a concurrent `harness start` from both places; the supervisor
@@ -7766,6 +7879,9 @@ class AppNotifier extends ChangeNotifier {
     _pool = null;
     _cliEndpoint = null;
     _backendOnline = null;
+    _ownLinkHold?.cancel();
+    _ownLinkHold = null;
+    _ownLinkDown = false;
     machines = [];
     machinesAreStale = false;
     machineStates.clear();
@@ -9534,6 +9650,8 @@ class AppNotifier extends ChangeNotifier {
         ? ConnectionStatus.connecting
         : nextStatus;
     if (nextStatus == ConnectionStatus.connected) {
+      _reachHolds.remove(machineId)?.cancel();
+      _awayAwaitingLink.remove(machineId);
       _onMachineConnected(machineId, machine);
       _refreshDeviceLogAfterReconnect();
     } else if (nextStatus == ConnectionStatus.reconnecting ||
@@ -9568,10 +9686,16 @@ class AppNotifier extends ChangeNotifier {
       // every unlinked machine as off. Keyed on the sticky flag rather than the 4404 close on
       // purpose: the retry loop's own close() lands as a plain `disconnected` too. needsLink is
       // set by onLocalFailure, which runs before this branch for 4404 (see WsConn._onDone).
+      //
+      // Another computer's drop is held first ([_holdReach]): one back within the first retry
+      // changes no tile. This computer's own socket is its daemon, and says so at once.
       if (!machine.needsLink && !settling) {
-        unawaited(
-          _applyNodeStatus(machine, false, why: 'socket ${nextStatus.name}'),
-        );
+        final why = 'socket ${nextStatus.name}';
+        if (machine.isLocalMachine) {
+          unawaited(_applyNodeStatus(machine, false, why: why));
+        } else {
+          _holdReach(machine, why);
+        }
       }
     }
     notifyListeners();
@@ -10246,11 +10370,7 @@ class AppNotifier extends ChangeNotifier {
     final parked = _recoveryParked;
     _recoveryParked = null;
     if (parked != null) _scheduleMachineRecovery(parked);
-    for (final machineId in _offlinePollsParked.toList()) {
-      _offlinePollsParked.remove(machineId);
-      final machine = machineStates[machineId];
-      if (machine != null) _startOfflineRetry(machine);
-    }
+    _resumeOfflinePolls();
   }
 
   /// The machine list's recovery, waiting for the window to be in sight again: the auth revision
@@ -10440,10 +10560,12 @@ class AppNotifier extends ChangeNotifier {
           attempt,
           remoteOfflineRetryDelays.length - 1,
         )];
+    _offlinePollAttempts[machineId] = attempt;
     late final Timer timer;
     timer = Timer(delay, () async {
-      // Out of sight, the machine is asked about again only once the window is back.
-      if (!inSight.value) {
+      // Out of sight, the machine is asked about again only once the window is back; with this
+      // computer's own link down, once it is ([_resumeOfflinePolls]): the backend can't answer.
+      if (!inSight.value || _backendOnline == false) {
         if (identical(_offlineRetryTimers[machineId], timer)) {
           _offlineRetryTimers.remove(machineId);
           _offlinePollsParked.add(machineId);
@@ -10461,7 +10583,18 @@ class AppNotifier extends ChangeNotifier {
 
   void _stopOfflineRetry(String machineId) {
     _offlineRetryTimers.remove(machineId)?.cancel();
+    _offlinePollAttempts.remove(machineId);
     _offlinePollsParked.remove(machineId);
+  }
+
+  /// The offline polls that waited for the window to be in sight or for this computer's own link
+  /// start again, each from its first wait. One still out of sight parks again at its first ask.
+  void _resumeOfflinePolls() {
+    for (final machineId in _offlinePollsParked.toList()) {
+      _offlinePollsParked.remove(machineId);
+      final machine = machineStates[machineId];
+      if (machine != null) _startOfflineRetry(machine);
+    }
   }
 
   /// Dials [machineId] now instead of at the link retry's next tick. Native
@@ -10614,10 +10747,17 @@ class AppNotifier extends ChangeNotifier {
   }
 
   void _stopAllOfflineRetries() {
-    for (final timer in _offlineRetryTimers.values) {
+    for (final timer in [
+      ..._offlineRetryTimers.values,
+      ..._reachHolds.values,
+    ]) {
       timer.cancel();
     }
     _offlineRetryTimers.clear();
+    _offlinePollAttempts.clear();
+    _reachHolds.clear();
+    _awayAwaitingLink.clear();
+    _agentsListTimedOut.clear();
     _offlinePollsParked.clear();
     for (final timer in _slowReloadTimers.values) {
       timer.cancel();
@@ -10856,9 +10996,18 @@ class AppNotifier extends ChangeNotifier {
     },
   );
 
-  /// Public retry hook used by the offline join guide's "Retry now" action.
-  Future<void> retryOfflineMachine(String machineId) =>
-      _pollOfflineMachine(machineId);
+  /// The offline card's Retry now: asks at once, also while a wait runs. That wait is cancelled
+  /// and the next is the same length from this ask; a press while an ask is out starts nothing.
+  Future<void> retryOfflineMachine(String machineId) {
+    final attempt = _offlinePollAttempts[machineId];
+    if (!_offlinePollsInFlight.contains(machineId) &&
+        attempt != null &&
+        _offlineRetryTimers.containsKey(machineId)) {
+      _offlineRetryTimers.remove(machineId)!.cancel();
+      _scheduleRemoteOfflinePoll(machineId, attempt);
+    }
+    return _pollOfflineMachine(machineId);
+  }
 
   /// Runs `harness link connect <machineId> --stdin --json` (via [CliLink]) for a machine the
   /// relay reported `NO_PEER_LINK` for, then reconnects it. Returns null on success, or an error
@@ -11866,6 +12015,8 @@ class AppNotifier extends ChangeNotifier {
         if (pending != null) unawaited(_recoverPendingAgent(machine, pending));
         return;
       }
+      // No backend to ask while this computer's own link is down; the poll resumes with it.
+      if (_backendOnline == false) return;
       final latest = (await _fetchMachines()).where(
         (item) => item.machineId == machineId,
       );
@@ -13069,6 +13220,7 @@ class AppNotifier extends ChangeNotifier {
         nameRevision,
       );
       _replaceAgents(machine, agents);
+      _agentsListTimedOut.remove(machine.machine.machineId);
       machine.agentLoadStatus = AgentLoadStatus.loaded;
       machine.agentsRefreshing = false;
       machine.agentsLoadError = null;
@@ -13115,14 +13267,35 @@ class AppNotifier extends ChangeNotifier {
             unawaited(_loadMachineData(machine, force: true));
           },
         );
+      } else if (error is WsRequestTimeout &&
+          !machine.isLocalMachine &&
+          machine.nodeOnline != false &&
+          _backendOnline != false &&
+          _agentsListTimedOut.add(machine.machine.machineId)) {
+        // Another computer's one read that timed out, with this computer's link up: asked again
+        // after the hold, and only a second timeout in a row calls it offline. One already
+        // offline is redialled below, as before.
+        machine.agentsLoadError = 'Harness is not responding — retrying';
+        final machineId = machine.machine.machineId;
+        _slowReloadTimers[machineId] ??= SleepAwareTimer(reachHold, () {
+          _slowReloadTimers.remove(machineId);
+          if (_disposed || !identical(machineStates[machineId], machine)) {
+            return;
+          }
+          unawaited(_loadMachineData(machine, force: true));
+        });
       } else if (error is WsRequestTimeout) {
+        _agentsListTimedOut.remove(machine.machine.machineId);
         machine.agentsLoadError = machine.isLocalMachine
             ? 'Harness is offline — run harness login'
             : 'Harness is offline — run harness start on that machine';
-        if (machine.nodeOnline != false) {
-          unawaited(
-            _applyNodeStatus(machine, false, why: '${error.type} timed out'),
-          );
+        final why = '${error.type} timed out';
+        if (machine.isLocalMachine) {
+          if (machine.nodeOnline != false) {
+            unawaited(_applyNodeStatus(machine, false, why: why));
+          }
+        } else {
+          _nameAway(machine, why);
         }
         if (!machine.isLocalMachine) {
           // The relay's cached upstream session can go stale at the E2EE-session layer without the
@@ -13133,6 +13306,7 @@ class AppNotifier extends ChangeNotifier {
           unawaited(_forceRedial(machine.machine.machineId, connection));
         }
       } else {
+        _agentsListTimedOut.remove(machine.machine.machineId);
         machine.agentsLoadError = 'Could not load harnesses: $error';
       }
       // A NO_PEER_LINK close already set needsLink (via onLocalFailure) perhaps a microtask before
@@ -13625,10 +13799,43 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
+  /// Each tile's [TerminalPane.lastAgentName] from the agents its computer has listed; true when
+  /// one changed. A tile whose computer has told this run nothing keeps what was saved.
+  bool _rememberPaneNames() {
+    var changed = false;
+    for (final pane in allPanes) {
+      final agentId = pane.agentId;
+      final machine = machineStates[pane.machineId];
+      if (agentId == null || machine == null) continue;
+      final String? name;
+      if (pane.sharedHarness != null || machine.machine.isShared) {
+        name = null;
+      } else {
+        name =
+            machine.agents
+                .where((agent) => agent.id == agentId)
+                .firstOrNull
+                ?.displayName ??
+            pane.lastAgentName;
+      }
+      if (name == pane.lastAgentName) continue;
+      pane.lastAgentName = name;
+      changed = true;
+    }
+    return changed;
+  }
+
   void _syncAgentName(MachineState machine, Agent agent) {
+    var named = false;
     for (final pane in panesFor(machine.machine.machineId)) {
       if (pane.agentId == agent.id) {
         pane.session?.renameAgent(agent.displayName);
+        if (pane.sharedHarness == null &&
+            !machine.machine.isShared &&
+            pane.lastAgentName != agent.displayName) {
+          pane.lastAgentName = agent.displayName;
+          named = true;
+        }
       }
     }
     var changed = false;
@@ -13643,7 +13850,11 @@ class AppNotifier extends ChangeNotifier {
         }
       }
     }
-    if (changed) _persistLayout();
+    if (changed) {
+      _persistLayout();
+    } else if (named) {
+      _saveLayoutFile();
+    }
   }
 
   void _replaceAgents(MachineState machine, List<Agent> agents) {
@@ -13683,6 +13894,18 @@ class AppNotifier extends ChangeNotifier {
       _cancelTurnActivity(machine.machine.machineId, agentId);
     }
     machine.agents = agents;
+    // A tile whose agent its computer lists no more forgets its name; not while the daemon's
+    // first scan may simply not have reached it.
+    if (!(machine.localEndpoint?.scanning ?? false)) {
+      var forgot = false;
+      for (final pane in panesFor(machine.machine.machineId)) {
+        if (pane.lastAgentName != null && !nextIds.contains(pane.agentId)) {
+          pane.lastAgentName = null;
+          forgot = true;
+        }
+      }
+      if (forgot) _saveLayoutFile();
+    }
     _lookForSentMessages(machine);
     _watchHeldLaunches(machine);
     for (final agent in agents) {
@@ -19194,6 +19417,16 @@ class AppNotifier extends ChangeNotifier {
         _connectionOf(machine.machine.machineId)?.isParked == true) {
       return;
     }
+    // A list that says offline while this computer's own link has just gone down is the daemon's
+    // cached one: it waits for that link's hold, so the tile reads this computer offline, never
+    // the other one first.
+    if (!online &&
+        !machine.isLocalMachine &&
+        _backendOnline == false &&
+        !_ownLinkDown) {
+      _nameAway(machine, 'machine inventory');
+      return;
+    }
     await _applyNodeStatus(machine, online, why: 'machine inventory');
   }
 
@@ -22226,6 +22459,13 @@ class AppNotifier extends ChangeNotifier {
     _announceVisibleAgents();
     _freezeDeskLayouts();
     _deskQueueDiff();
+    _rememberPaneNames();
+    _saveLayoutFile();
+  }
+
+  /// Writes the tabs to this computer's layout file, and nothing else: the desk is not told.
+  void _saveLayoutFile() {
+    if (workspaceEnabled?.call() == false) return;
     // Saved with an owner, so never under an account the signed-in check has not proven yet ([_launchProof]): held, and
     // saved once it is (review of #3293).
     if (_launchProof != null) {
@@ -22404,7 +22644,8 @@ class AppNotifier extends ChangeNotifier {
                   )
                   ..composerVisible = entry.composerVisible
                   ..claimOnFirstAttach = claimOnAttach
-                  ..pinnedSlot = entry.pinnedSlot,
+                  ..pinnedSlot = entry.pinnedSlot
+                  ..lastAgentName = entry.agentName,
           );
           if (!swarm.panes.contains(pane)) {
             swarm.panes.add(pane);
@@ -24201,6 +24442,7 @@ class AppNotifier extends ChangeNotifier {
     _launchClaimTimer?.cancel();
     _environmentRecheckTimer?.cancel();
     _stopAllOfflineRetries();
+    _ownLinkHold?.cancel();
     _stopAllLinkRetries();
     _stopAllAgentSyncTimers();
     _clearAllTurnActivity();

@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/accounts/account_lines.dart';
 import 'package:harness/accounts/accounts_controller.dart';
 import 'package:harness/accounts/accounts_models.dart';
+import 'package:harness/state/machine_reach.dart' show computerOfflineLine;
 import 'package:harness/usage/usage_account_key.dart';
 
 final _now = DateTime.fromMillisecondsSinceEpoch(1790000000000);
@@ -223,7 +224,7 @@ void main() {
   test('the rest of the screen', () {
     expect(sameAccountLine(_account(name: 'Work')), 'Same account as Work');
     expect([accountsCount(1), accountsCount(2)], ['1 account', '2 accounts']);
-    expect(unreachableLine('Mac Studio'), "Mac Studio isn't reachable.");
+    expect(computerOfflineLine('Mac Studio'), 'Mac Studio is offline.');
     expect(
       unreadLine('Mac Studio'),
       "Couldn't read the accounts on Mac Studio.",
@@ -441,7 +442,7 @@ void main() {
       );
       expect(await line('FAILED'), "Couldn't add the account. Try again.");
       expect(await line('UNSUPPORTED'), 'Update Harness on Mac Studio.');
-      expect(await line('UNREACHABLE'), "Mac Studio isn't reachable.");
+      expect(await line('UNREACHABLE'), "Mac Studio is offline.");
     });
 
     test('of a change', () async {
@@ -819,7 +820,7 @@ void main() {
 
     test('why a tap was not taken', () {
       String? error(Object? code) => switchError({'error': code}, 'Mac Studio');
-      expect(error('UNREACHABLE'), "Mac Studio isn't reachable.");
+      expect(error('UNREACHABLE'), "Mac Studio is offline.");
       expect(error('UNSUPPORTED'), 'Update Harness on Mac Studio.');
       expect(error('INTERNAL'), "Couldn't switch the account. Try again.");
     });

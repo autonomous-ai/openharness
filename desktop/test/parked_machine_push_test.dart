@@ -217,16 +217,22 @@ class _Rig {
   late final MachineState machine;
   final dialedAt = <Duration>[];
 
+  /// When the machine was called offline ([parkAndList]).
+  Duration offlineAt = Duration.zero;
+
   /// The relay lets the next dial in.
   var accept = false;
 
-  /// The relay refuses the first dial: the machine goes offline. Then a machine-list read, which
-  /// says offline and arms the backend's safety net.
+  /// The relay refuses the first dial: once the drop has outlasted the hold, the machine is
+  /// offline. Then a machine-list read, which says offline and arms the backend's safety net.
   void parkAndList() {
     unawaited(conn.connect());
     async.elapse(const Duration(seconds: 1));
     expect(conn.isParked, isTrue);
+    expect(machine.nodeOnline, isTrue, reason: 'held');
+    async.elapse(AppNotifier.reachHold);
     expect(machine.nodeOnline, isFalse);
+    offlineAt = async.elapsed;
     unawaited(app.refreshMachines());
     async.flushMicrotasks();
     expect(api.reads, 1);
@@ -264,7 +270,10 @@ void main() {
       async.elapse(const Duration(seconds: 1));
 
       // Before the offline poll's first 5 s step, and long before the safety net's 15 minutes.
-      expect(async.elapsed, lessThan(const Duration(seconds: 5)));
+      expect(
+        async.elapsed - rig.offlineAt,
+        lessThan(const Duration(seconds: 5)),
+      );
       expect(pushedAt, lessThan(AppNotifier.machineListSafetyNetInterval));
       expect(rig.machine.nodeOnline, isTrue);
       expect(rig.conn.isParked, isFalse);

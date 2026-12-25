@@ -3,6 +3,7 @@ import 'package:path/path.dart' as p;
 import '../core/dsh_catalog.dart' show DshEntry;
 import '../core/models.dart' show Agent, kUntitledPane;
 import '../state/app_state.dart';
+import '../state/machine_reach.dart';
 import '../state/terminal_pane.dart';
 
 // A pane's one name (#5144): its header and its row in the List layout both
@@ -38,15 +39,19 @@ String paneName(AppNotifier app, TerminalPane pane) {
   final known = agent(agentId);
   if (known != null && known.isCloud) return known.displayName;
   if (pane.session case final session?) return session.agentName;
-  if (machine == null) return agentId == null ? 'Machine' : kUntitledPane;
+  // An empty tile whose computer has not listed its agent in this run: the
+  // name this computer last knew (#6188), the computer's only without one.
+  final saved = pane.lastAgentName;
+  if (machine == null) {
+    return agentId == null ? 'Machine' : saved ?? kUntitledPane;
+  }
   if (known != null) return known.displayName;
-  if (agentId == null ||
-      paneMachineNeedsLink(machine) ||
-      paneMachineOffline(machine)) {
-    return machine.machine.displayName;
+  if (agentId == null) return machine.machine.displayName;
+  if (paneMachineNeedsLink(machine) || machineReach(app, machine) != null) {
+    return saved ?? machine.machine.displayName;
   }
   // The daemon's first scan may simply not have reached it yet.
-  if (machine.localEndpoint?.scanning ?? false) return kUntitledPane;
+  if (machine.localEndpoint?.scanning ?? false) return saved ?? kUntitledPane;
   // Gone from its machine: its id is all that is left to name it by.
   return agentId;
 }
@@ -54,11 +59,6 @@ String paneName(AppNotifier app, TerminalPane pane) {
 /// Whether [machine] waits for a link to this computer.
 bool paneMachineNeedsLink(MachineState machine) =>
     machine.isRemote && !machine.isLocalMachine && machine.needsLink;
-
-/// Whether Harness is not running on [machine], as far as a pane can tell.
-bool paneMachineOffline(MachineState machine) =>
-    machine.nodeOnline == false ||
-    (machine.isLocalMachine && !machine.usesLocalTransport);
 
 /// What a harness's viewer pane is called, so the harness's name is not printed twice beside its
 /// terminal. The daemon's answer first; from a daemon that predates it, the shared viewer's name
