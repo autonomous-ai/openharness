@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
@@ -274,6 +275,10 @@ class ChatConversation extends ChangeNotifier {
     (:final after) => after == null ? 0 : items.indexOf(after) + 1,
   };
 
+  /// The person's newest message heard since the chat fell behind. Its computer tells it a moment before the page has it:
+  /// it stays, last, through a read that lacks it. With how often the chat had fallen behind by then.
+  ({ChatItem row, int fell})? _own;
+
   /// The chat has to be read now ([catchUp]): how a tool ended is missing ([_owesTools]), or rows may be ([behind]). Not
   /// while a read that brings them is asked for or under way, while one that failed waits for its next try, and once
   /// [maxTries] have: then the end of each turn allows one more.
@@ -386,7 +391,12 @@ class ChatConversation extends ChangeNotifier {
     final told = before.where((row) => row._heard).toSet();
     final newest = before.lastOrNull;
     final over = newest?.toolOver ?? false;
-    final since = _beforeHole, back = again && _hole != null && since > 0;
+    final sent = before.indexWhere((row) => identical(row, _own?.row));
+    final own = sent < 0 ? before.length : sent, lately = _own?.fell == fell;
+    final since = min(_beforeHole, own);
+    final back = again && _hole != null && since > 0;
+    // Over a hole the page has to meet what is before it; over none, any of the rows.
+    final end = _hole == null ? before.length : since;
     var failed = false;
     _changed();
     try {
@@ -398,8 +408,10 @@ class ChatConversation extends ChangeNotifier {
       for (var i = 1; i <= passed; i++) {
         rows[i]._passed = true;
       }
-      var places = _placesOf(rows, before, since);
-      var joins = again ? _joinsAt(places, since) : null;
+      List<int?> placed({bool reached = true}) =>
+          _placesOf(rows, before, since, own, lately: lately, reached: reached);
+      var places = placed();
+      var joins = again ? _joinsAt(places, end) : null;
       for (
         var pages = 1;
         back &&
@@ -412,12 +424,12 @@ class ChatConversation extends ChangeNotifier {
         page = await read(page.oldestCursor);
         if (_disposed || generation != _generation) return true;
         rows.insertAll(0, _parsedOlder(page));
-        places = _placesOf(rows, before, since);
-        joins = _joinsAt(places, since);
+        places = placed();
+        joins = _joinsAt(places, end);
       }
       // The rows from before the hole are further back still: the same words here are others.
       if (back && joins == null && page.hasMore) {
-        places = _placesOf(rows, before, since, reached: false);
+        places = placed(reached: false);
       }
       items.clear();
       for (final (i, row) in rows.indexed) {
@@ -431,6 +443,7 @@ class ChatConversation extends ChangeNotifier {
       _whole = whole;
       _caught = fell;
       _hole = null;
+      if (!behind) _own = null;
       // Those the page ends on may still be running. Of any other it has the end, or there is none.
       final owed = _running.where((tool) => !tool.toolDone).toSet();
       // Its turn's end was heard live only: the page does not say it.
@@ -443,6 +456,10 @@ class ChatConversation extends ChangeNotifier {
       }
       for (final row in items) {
         row._owed = owed.contains(row);
+      }
+      if (own < before.length && !places.any((at) => at != null && at >= own)) {
+        _endTools();
+        items.add(before[own]);
       }
       load = ChatLoad.loaded;
       final held = _held ?? const [];
@@ -500,22 +517,50 @@ class ChatConversation extends ChangeNotifier {
 
   /// Where each of [rows], as just read, stands in [before], null for one that is new: it stays the row it was, so that
   /// the chat knows the row somebody is reading. Those of [before] from [since] on came live after a hole, and are looked
-  /// for after the rows from before it alone: in the same words they are others. Unless [reached], none from before it is
-  /// among [rows].
+  /// for after the rows from before it alone: in the same words they are others. So is the person's message at [own]
+  /// ([_own]), after all from before it; [lately], the chat has not fallen behind since it was heard. Unless [reached],
+  /// none from before the hole is among [rows].
   List<int?> _placesOf(
     List<ChatItem> rows,
     List<ChatItem> before,
-    int since, {
-    bool reached = true,
+    int since,
+    int own, {
+    required bool lately,
+    required bool reached,
   }) {
-    final places = _sameRows(
-      reached ? before.sublist(0, since) : const [],
-      rows,
-    );
-    final from = places.lastIndexWhere((place) => place != null) + 1;
-    final later = _sameRows(before.sublist(since), rows.sublist(from));
-    for (final (i, place) in later.indexed) {
-      if (place != null) places[from + i] = since + place;
+    final places = List<int?>.filled(rows.length, null);
+    var from = 0;
+    void place(int start, int end) {
+      final same = _sameRows(before.sublist(start, end), rows.sublist(from));
+      final first = from;
+      for (final (i, at) in same.indexed) {
+        if (at == null) continue;
+        places[first + i] = start + at;
+        from = first + i + 1;
+      }
+    }
+
+    if (reached) place(0, since);
+    place(since, own);
+    final first = from;
+    place(own, before.length);
+    if (own < before.length && !places.any((at) => at != null && at > own)) {
+      // Nothing heard after it is there. Heard lately, it is the last of the person's then, but for those told since the
+      // page was asked for, or it is not there yet: the same words further up are another message.
+      final at = places.indexOf(own);
+      if (at >= 0) places[at] = null;
+      final text = before[own].text;
+      final told = {
+        for (final (type, payload) in _held!)
+          if (type == 'turn_started' || type == 'user_message')
+            _said(payload[type == 'turn_started' ? 'userMessage' : 'content']),
+      };
+      final last = rows.lastIndexWhere(
+        (row) =>
+            row.role == ChatRole.user &&
+            (row.text == text || lately && !told.contains(row.text)),
+      );
+      if (last >= first && rows[last].text == text) places[last] = own;
     }
     return places;
   }
@@ -660,6 +705,7 @@ class ChatConversation extends ChangeNotifier {
     _whole = false;
     _caught = _fell;
     _hole = null;
+    _own = null;
     _endWait();
     _changed();
   }
@@ -830,7 +876,8 @@ class ChatConversation extends ChangeNotifier {
   /// Adds the person's line, unless a row is that very line, said again:
   /// - by the `user_message` that comes with the turn's start ([saysStartTwice]);
   /// - by the start of a turn the computer picked back up (`replay`): what the turn did since is under its row;
-  /// - told live for the first time, where the page read ended on it, or on it and more of the person's.
+  /// - told live for the first time, where the page read ended on it, or on it and more of the person's. Not where the
+  ///   line was lost since, or a later one was told: its time has gone by.
   ///
   /// Any other line in the same words is another message.
   void _addUser(
@@ -844,12 +891,17 @@ class ChatConversation extends ChangeNotifier {
     if (!live) return items.add(ChatItem.user(text));
     final said = starts && payload['replay'] == true
         ? items.where((row) => row.role == ChatRole.user)
-        : items.reversed
-              .takeWhile((row) => row.role == ChatRole.user)
-              .where((row) => !row._heard)
+        : items
+              .sublist(_hole == null ? 0 : _beforeHole)
+              .reversed
+              .takeWhile((row) => row.role == ChatRole.user && !row._heard)
               .followedBy([?_started]);
     var row = said.where((row) => row.text == text).lastOrNull;
-    if (row == null) items.add(row = ChatItem.user(text));
+    if (row == null) {
+      items.add(row = ChatItem.user(text));
+      // The page has the line of a turn that began before (`replay`).
+      if (behind && payload['replay'] != true) _own = (row: row, fell: _fell);
+    }
     row._heard = true;
     _started = starts && saysStartTwice ? row : null;
   }
