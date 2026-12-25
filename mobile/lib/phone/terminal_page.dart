@@ -2523,47 +2523,74 @@ class _TerminalPageState extends State<TerminalPage>
       }
       return error;
     }
-    final session = await _sessionForInput(why: 'permission');
-    if (session == null) return "Couldn't reach the agent's terminal.";
-    if (engine == 'codex') {
+    final taken = await _withTerminal('permission', (session) async {
+      if (engine != 'codex') {
+        return cycleClaudePermission(
+          session.terminal,
+          session.outputTicks,
+          mode,
+        );
+      }
       final taken = await setCodexPermission(
         session.terminal,
         session.outputTicks,
         mode,
       );
       if (taken) _codexPermission = mode;
-      return taken
-          ? null
-          : "Codex didn't take it. Empty its prompt and try again.";
-    }
-    final reached = await cycleClaudePermission(
-      session.terminal,
-      session.outputTicks,
-      mode,
-    );
-    return reached
-        ? null
-        : "Claude Code here doesn't offer that mode. Start a new harness in it.";
+      return taken;
+    });
+    return switch (taken) {
+      null => "Couldn't reach the agent's terminal.",
+      true => null,
+      false when engine == 'codex' =>
+        "Codex didn't take it. Empty its prompt and try again.",
+      false =>
+        "Claude Code here doesn't offer that mode. Start a new harness in it.",
+    };
   }
 
   /// The Model sheet's Clear prompt: the key strip's `clear` (Ctrl+K, Ctrl+U), then a wait for the agent to redraw —
   /// the machine reads the prompt off the pane, and a pick sent before the redraw would find the words still there.
-  Future<bool> _clearPromptForModel() async {
-    final session = await _sessionForInput(why: 'clear');
-    if (session == null) return false;
-    final redrawn = Completer<void>();
-    void heard() {
-      if (!redrawn.isCompleted) redrawn.complete();
-    }
+  Future<bool> _clearPromptForModel() async =>
+      await _withTerminal('clear', (session) async {
+        final redrawn = Completer<void>();
+        void heard() {
+          if (!redrawn.isCompleted) redrawn.complete();
+        }
 
-    session.outputTicks.addListener(heard);
-    session.clearPrompt();
-    await redrawn.future.timeout(
-      const Duration(milliseconds: 1500),
-      onTimeout: () {},
-    );
-    session.outputTicks.removeListener(heard);
-    return true;
+        session.outputTicks.addListener(heard);
+        session.clearPrompt();
+        await redrawn.future.timeout(
+          const Duration(milliseconds: 1500),
+          onTimeout: () {},
+        );
+        session.outputTicks.removeListener(heard);
+        return true;
+      }) ??
+      false;
+
+  /// [action] on the terminal's keys, for a row that needs them ([_sessionForInput]). In a chat that only watches its
+  /// terminal ([AppNotifier.chatWatches]) that is a take for [action] alone: it lets go after, however [action] ends,
+  /// done, failed, thrown or with the page gone meanwhile, so whoever works at the computer gets its keys and its size
+  /// back (#6210). Null where the terminal can't be had.
+  Future<T?> _withTerminal<T>(
+    String why,
+    Future<T> Function(TerminalSession session) action,
+  ) async {
+    // Read now: the page may be gone by the time the take ends.
+    final notifier = widget.notifier,
+        machineId = widget.machineId,
+        agentId = widget.agentId;
+    try {
+      final session = await _sessionForInput(why: why);
+      if (session == null) return null;
+      return await action(session);
+    } finally {
+      if (notifier.chatWatches(machineId, agentId)) {
+        appLog.info(why, 'row done — terminal let go');
+        await notifier.watchChat(machineId, agentId);
+      }
+    }
   }
 
   /// [keys] false: what goes is a `message`, which the computer types itself. A chat that only watches

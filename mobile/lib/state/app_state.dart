@@ -13720,6 +13720,7 @@ class AppNotifier extends ChangeNotifier {
     // The terminals' heartbeats too: each keeps a lease for a screen nobody is looking at. The way
     // back beats at once and reopens what the daemon closed meanwhile ([_resumeBackgroundPolls]).
     for (final pane in allPanes) {
+      _letGoForPocket(pane);
       _pocketTerminal(pane);
     }
     // Another account's windows ask nothing, and dial nothing, until the way back.
@@ -13736,6 +13737,23 @@ class AppNotifier extends ChangeNotifier {
 
   /// When the app last went into the background ([handleAppPaused]); null while it is in front.
   DateTime? _pausedAt;
+
+  /// A chat that only watches its terminal ([chatWatches]) and holds it for a row's keys, or is taking it for one
+  /// (`TerminalPage._withTerminal`), lets go as the app goes into a pocket (#6210): a phone frozen in a pocket would
+  /// keep it from whoever works at the computer until the row's end, which only the way back runs.
+  void _letGoForPocket(TerminalPane pane) {
+    final agentId = pane.agentId, session = pane.session;
+    if (agentId == null ||
+        session == null ||
+        session.watchOnly ||
+        session.watching ||
+        !session.holdsTerminal ||
+        !chatWatches(pane.machineId, agentId)) {
+      return;
+    }
+    appLog.info('chat', 'app paused — terminal let go');
+    unawaited(watchChat(pane.machineId, agentId));
+  }
 
   /// Stops this pane's terminal beat for the pocket ([TerminalSession.pocket]) — unless its
   /// machine's CLI can only open a terminal by taking it. Nothing reopens one of those that its
