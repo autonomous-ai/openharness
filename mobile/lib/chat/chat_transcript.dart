@@ -247,6 +247,10 @@ class ChatConversation extends ChangeNotifier {
   /// With [saysStartTwice], the row a turn's start said, until it is said again.
   ChatItem? _started;
 
+  /// With [streamsText], the answer that the page read last ended on, its words there, and what was told of it, until
+  /// that goes past the page: the computer looks for new words once a second, so a page can have more than was told.
+  ({ChatItem row, String page, String told})? _streamed;
+
   /// The reads of [open], [loadOlder] and [readAgain], one after another, and the one of the newest page asked for and
   /// not begun yet.
   Future<void> _reads = Future.value();
@@ -416,6 +420,13 @@ class ChatConversation extends ChangeNotifier {
     final told = before.where((row) => row._heard).toSet();
     final newest = before.lastOrNull;
     final over = newest?.toolOver ?? false;
+    // What was told of the newest answer by now, on a line that stood since.
+    final toldOf =
+        newest?.role != ChatRole.assistant || identical(newest, _hole?.after)
+        ? ''
+        : identical(newest, _streamed?.row)
+        ? _streamed!.told
+        : newest!.text;
     final sent = before.indexWhere((row) => identical(row, _own?.row));
     final own = sent < 0 ? before.length : sent, lately = _own?.fell == fell;
     final since = min(_beforeHole, own);
@@ -505,11 +516,30 @@ class ChatConversation extends ChangeNotifier {
         lastTurnStopped = false;
       }
       final count = items.length, running = _running.toList();
-      for (final (type, payload) in held) {
+      final last = items.lastOrNull;
+      _streamed = streamsText && last?.role == ChatRole.assistant
+          ? (row: last!, page: last.text, told: '')
+          : null;
+      final had = [
+        for (final (type, payload) in held) _alreadyAtTail(type, payload),
+      ];
+      // The pieces told before a tool or a message that the page has are in it too.
+      var from = -1;
+      for (final (i, (type, _)) in held.indexed) {
+        if (streamsText && had[i] && type != 'text_delta') from = i;
+      }
+      // With none of those, the answer is the one the chat had.
+      if (_streamed case (:final page, row: _, told: _)
+          when from < 0 && (page.contains(toldOf) || toldOf.startsWith(page))) {
+        _tell(toldOf);
+      }
+      for (final (i, (type, payload)) in held.indexed) {
         if (type == _lineLost) {
-          _hole ??= (after: items.lastOrNull);
-        } else if (!_alreadyAtTail(type, payload)) {
-          _apply(type, payload, live: true);
+          _openHole();
+        } else if (!had[i]) {
+          if (i > from || type != 'text_delta') {
+            _apply(type, payload, live: true);
+          }
         } else if (type == 'tool_start' && items.length == count) {
           // The end of the turn before it, held too, was not of the tools the page ends on.
           for (final tool in running) {
@@ -746,6 +776,7 @@ class ChatConversation extends ChangeNotifier {
     _caught = _fell;
     _hole = null;
     _own = null;
+    _streamed = null;
     _endWait();
     _changed();
   }
@@ -822,11 +853,16 @@ class ChatConversation extends ChangeNotifier {
   /// more than once of one line, it is one hole.
   void outOfHearing() {
     _turnUnheard();
-    _hole ??= (after: items.lastOrNull);
+    _openHole();
     // The page being read may still land, from before this.
     _held?.add((_lineLost, const {}));
     _ended = false;
     fallBehind();
+  }
+
+  void _openHole() {
+    _hole ??= (after: items.lastOrNull);
+    _streamed = null;
   }
 
   /// Rows may be missing from now on, whatever is being read: a page has to go out after this ([owesRead]), and its
@@ -871,6 +907,7 @@ class ChatConversation extends ChangeNotifier {
     // still wait for its permission. Live, whether its end was kept back is not known.
     if (_endsTools.contains(type) || (live && type == 'tool_start')) {
       _endTools();
+      if (type != 'text_delta') _endStreamed();
     }
     switch (type) {
       case 'turn_started':
@@ -886,7 +923,11 @@ class ChatConversation extends ChangeNotifier {
             !identical(last, _hole?.after) &&
             last.role == ChatRole.assistant &&
             last.commentary == commentary) {
-          last.text += content;
+          if (identical(last, _streamed?.row)) {
+            _tell(content);
+          } else {
+            last.text += content;
+          }
         } else {
           items.add(
             ChatItem.assistant(content, commentary: commentary).._heard = live,
@@ -916,6 +957,32 @@ class ChatConversation extends ChangeNotifier {
           }
         }
     }
+  }
+
+  /// [words] are told of the answer in [_streamed]. While all told of it is in the page, the rest of the page is still
+  /// to be told: those that go past the page are the first to add to it.
+  void _tell(String words) {
+    final (:row, :page, told: before) = _streamed!;
+    final told = before + words, within = page.contains(told);
+    _streamed = within ? (row: row, page: page, told: told) : null;
+    row.text = within ? page : _joined(page, told);
+  }
+
+  /// No more is told of the answer in [_streamed]: words of it that the page has further up alone are new ones.
+  void _endStreamed() {
+    if (_streamed case (:final row, :final page, :final told)
+        when identical(row, items.lastOrNull) && !page.startsWith(told)) {
+      row.text = _joined(page, told);
+    }
+  }
+
+  /// [page] and then [told], less the longest beginning of it that the page ends with.
+  static String _joined(String page, String told) {
+    var at = max(0, page.length - told.length);
+    while (!told.startsWith(page.substring(at))) {
+      at++;
+    }
+    return page + told.substring(page.length - at);
   }
 
   /// Adds the person's line, unless a row is that very line, said again:
@@ -953,7 +1020,8 @@ class ChatConversation extends ChangeNotifier {
     _started = starts && saysStartTwice ? row : null;
   }
 
-  /// Whether a live event held during a read is already in what the read returned. Its row is then told.
+  /// Whether a live event held during a read is already in what the read returned. Its row is then told. Pieces of the
+  /// answer in [_streamed] are not looked for here ([_tell]).
   bool _alreadyAtTail(String type, Map<String, dynamic> payload) {
     final tail = items.length > 12 ? items.sublist(items.length - 12) : items;
     switch (type) {
@@ -965,7 +1033,10 @@ class ChatConversation extends ChangeNotifier {
         final role = answers ? ChatRole.assistant : ChatRole.user;
         final said = payload[starts ? 'userMessage' : 'content'];
         final text = answers ? said : _said(said);
-        final same = tail.where((i) => i.role == role && i.text == text);
+        final same = tail.where(
+          (i) =>
+              i.role == role && i.text == text && !identical(i, _streamed?.row),
+        );
         if (same.isEmpty) return false;
         if (same.contains(_started)) {
           _started = null;
