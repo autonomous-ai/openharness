@@ -205,10 +205,15 @@ function keptLine(line: string): string {
   return Buffer.byteLength(said) > REMOVAL_LINE_MAX ? cutTo(said, REMOVAL_LINE_MAX) : said
 }
 
-/** How each removal's line starts. A line that doesn't is the rest of a command line that had a line break. */
-const REMOVAL = /^\d{4}-\d\d-\d\d [\d:.]{12} \[auth\] /
+/** How each removal's line starts. In the kept file a line that doesn't is the rest of a command line that had a line break. */
+export const REMOVAL = /^\d{4}-\d\d-\d\d [\d:.]{12} \[auth\] sign-in (?:not )?removed /
 /** A command in a removal's line: from after its pid to the next process, or the end. */
 const COMMAND = /(?<=(?:pid|parent|above)=\d+ \()[^]*?(?=\)? · (?:(?:parent|above)=\d+ \(|parent=unknown$)|\)?$)/g
+
+/** A removal's line as it is written now: one from before #6214 held whole command lines. */
+export function shortRemoval(line: string): string {
+  return line.replace(COMMAND, (command) => programAndWord(command))
+}
 
 /** [line] cut on a whole character to at most [max] bytes, its ellipsis counted. */
 function cutTo(line: string, max: number): string {
@@ -230,8 +235,8 @@ function keepRemoval(line: string): void {
   try {
     const before = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((old) => REMOVAL.test(old)) : []
     // Every line kept, those from before too: no secret a command line carried, and at most [REMOVAL_LINE_MAX] bytes (the third
-    // review of #4221: the file has no age limit). Before #6214 a line held whole command lines.
-    const earlier = before.slice(-(REMOVALS_KEPT - 1)).map((old) => old.replace(COMMAND, (command) => programAndWord(command)))
+    // review of #4221: the file has no age limit).
+    const earlier = before.slice(-(REMOVALS_KEPT - 1)).map(shortRemoval)
     const kept = [...earlier, line].map(keptLine)
     atomicWriteFile(file, kept.join('\n') + '\n', 'cache')
   } catch { /* a record, not a gate, as harness.log's line is */ }
