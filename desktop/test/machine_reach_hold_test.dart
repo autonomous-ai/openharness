@@ -494,7 +494,10 @@ void main() {
     });
   });
 
-  group('a real socket, its computer\'s daemon restarting', () {
+  // The app's half alone: the relay here lets the woken socket in as soon as the daemon is back. This computer's own
+  // daemon also waits 30 s after one MACHINE_OFFLINE before it dials again; that half is the daemon's (#6196), and
+  // until it is in, a real 3 s blink may still leave a dark tile.
+  group('a real socket, its computer\'s daemon restarting (the app\'s half; the daemon lets the dial through)', () {
     for (var i = 0; i < 10; i++) {
       final offset = Duration(milliseconds: 600 * i);
       test(
