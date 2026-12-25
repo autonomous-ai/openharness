@@ -54,9 +54,12 @@ class ChatAttached extends StatefulWidget {
 
 class _ChatAttachedState extends State<ChatAttached> {
   final _scroll = ScrollController();
-  late List<_Shown> _shown = _now(const []);
+  List<_Shown> _shown = const [];
 
-  /// A finger scrolls the row, or it still runs on from that.
+  /// A finger is on the row.
+  bool _down = false;
+
+  /// [_down], or the row still runs on from a finger that scrolled it.
   bool _finger = false;
 
   List<_Shown> _now(List<_Shown> before) => [
@@ -71,6 +74,12 @@ class _ChatAttachedState extends State<ChatAttached> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _follow();
+  }
+
+  @override
   void didUpdateWidget(ChatAttached old) {
     super.didUpdateWidget(old);
     if (!_finger) _follow();
@@ -82,16 +91,24 @@ class _ChatAttachedState extends State<ChatAttached> {
     super.dispose();
   }
 
-  /// Draws [ChatAttached.items] as they are, and brings the last one that came or failed into view.
+  /// Draws [ChatAttached.items] as they are, and brings the last one that came or failed into view. Once nothing is on its
+  /// way any more, that is one not sent: Send goes without it, so the person must have seen it.
   void _follow() {
     final before = _shown;
     _shown = _now(before);
+    bool goes(_Shown one) => one.state == AttachedState.onItsWay;
+    bool isNotSent(_Shown one) => one.state == AttachedState.notSent;
     final news = _shown.where((one) {
       final was = before.where((old) => old.item == one.item).firstOrNull;
       return was == null || one.state.failed && one.state != was.state;
-    }).lastOrNull;
-    if (news != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(news.key));
+    });
+    final ended = (before.isEmpty || before.any(goes)) && !_shown.any(goes);
+    final left = ended
+        ? news.where(isNotSent).lastOrNull ?? _shown.where(isNotSent).lastOrNull
+        : null;
+    final seen = left ?? news.lastOrNull;
+    if (seen != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(seen.key));
     }
   }
 
@@ -116,17 +133,25 @@ class _ChatAttachedState extends State<ChatAttached> {
     }
   }
 
+  void _onDown(PointerDownEvent _) => _down = _finger = true;
+
+  void _onUp(PointerEvent _) {
+    _down = false;
+    // One that scrolled has let go once the row stands still ([_onScroll]).
+    if (!_scroll.position.isScrollingNotifier.value) _letGo();
+  }
+
   bool _onScroll(ScrollNotification scroll) {
-    if (scroll is ScrollStartNotification && scroll.dragDetails != null) {
-      _finger = true;
-    } else if (scroll is ScrollEndNotification && _finger) {
-      _finger = false;
-      // It may end in the middle of a layout.
-      scheduleMicrotask(() {
-        if (mounted) setState(_follow);
-      });
-    }
+    if (scroll is ScrollEndNotification && _finger && !_down) _letGo();
     return true;
+  }
+
+  void _letGo() {
+    _finger = false;
+    // The row's scrolling may end in the middle of a layout.
+    scheduleMicrotask(() {
+      if (mounted && !_finger) setState(_follow);
+    });
   }
 
   @override
@@ -134,16 +159,21 @@ class _ChatAttachedState extends State<ChatAttached> {
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      NotificationListener<ScrollNotification>(
-        onNotification: _onScroll,
-        child: SingleChildScrollView(
-          controller: _scroll,
-          scrollDirection: Axis.horizontal,
-          // Opened at its end, where the one picked last is.
-          reverse: true,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [for (final one in _shown) _slot(context, one)],
+      Listener(
+        onPointerDown: _onDown,
+        onPointerUp: _onUp,
+        onPointerCancel: _onUp,
+        child: NotificationListener<ScrollNotification>(
+          onNotification: _onScroll,
+          child: SingleChildScrollView(
+            controller: _scroll,
+            scrollDirection: Axis.horizontal,
+            // Opened at its end, where the one picked last is.
+            reverse: true,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [for (final one in _shown) _slot(context, one)],
+            ),
           ),
         ),
       ),
