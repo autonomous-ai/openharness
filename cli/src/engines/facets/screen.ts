@@ -43,8 +43,8 @@ export interface QuestionView {
    * dialog is STILL OPEN — the watcher must not close it — and not enough to announce as a question.
    */
   partial?: boolean
-  /** An approval of Claude Code or Codex the reader doesn't know (kit/questionPane.ts `placeApproval`): its yes is the
-   *  computer's, and the core counts it by engine so we see what people lose (#6063). */
+  /** An approval the reader doesn't know (kit/questionPane.ts `placeApproval`, and every other engine's at
+   *  lib/questionPane.ts, #6251): its yes is the computer's, and the core counts it by engine so we see what people lose (#6063). */
   unplaced?: true
   /**
    * A command's permission card (#6063): the command as the reader has it, never the model's description, and whether
