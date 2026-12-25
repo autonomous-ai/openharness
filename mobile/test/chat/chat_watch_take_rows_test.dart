@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -13,6 +14,7 @@ import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/phone/welcome/onboarding_copy.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/state/box_attachments.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 
@@ -252,22 +254,30 @@ class _Phone {
     expect(computer.steps, ['watch'], reason: 'nothing while it is up');
   }
 
-  /// The file picker closes on a small log, or on nothing ([cancel]).
-  Future<void> picksFile({bool cancel = false}) async {
-    files!.complete(
-      cancel
-          ? null
-          : XFile.fromData(
-              Uint8List.fromList(utf8.encode('log line')),
-              path: '/picked/server.log',
-            ),
-    );
-    await frames(tester);
+  /// The file picker closes on a small log, or on nothing ([cancel]). The log is a file on disk, as the picker's own
+  /// copy is: the message box reads it at its turn, off the test's clock, until [done].
+  Future<void> picksFile({bool cancel = false, bool Function()? done}) async {
+    if (cancel) {
+      files!.complete(null);
+      await frames(tester);
+      return;
+    }
+    final folder = Directory.systemTemp.createTempSync('chat_watch_rows_');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final log = File('${folder.path}/server.log')
+      ..writeAsStringSync('log line');
+    files!.complete(XFile(log.path));
+    await _offTheClock(done ?? () => true);
   }
 
   /// The library closes on [path] (a file of this package), read and turned to a PNG off the test's clock, until [done].
   Future<void> picked(String? path, bool Function() done) async {
     library!.complete(path);
+    await _offTheClock(done);
+  }
+
+  /// What was picked is read off the test's clock, until [done].
+  Future<void> _offTheClock(bool Function() done) async {
     await tester.runAsync(() async {
       for (var i = 0; i < 200 && !done(); i++) {
         await tester.pump();
@@ -283,6 +293,10 @@ class _Phone {
       await tester.pump(const Duration(milliseconds: 100));
     }
   }
+
+  /// The pictures and files in the agent's message box.
+  List<BoxAttachment> get attached =>
+      app.sentMessages.attachments('m', 'a').items;
 
   /// The row's take is let go: the terminal is watched again.
   void watchedAgain() {
@@ -396,11 +410,12 @@ void main() {
     await phone.openLibrary();
     await phone.picked(
       'assets/app_icon.png',
-      () => find.byType(SnackBar).evaluate().isNotEmpty,
+      () => phone.computer.steps.length >= 3,
     );
     await phone.until(() => phone.computer.steps.last == 'watch');
 
-    expect(find.text('The image could not be sent.'), findsOne);
+    // The message box says it, on the picture itself (#6162).
+    expect(phone.attached.single.state.failed, isTrue);
     expect(phone.computer.steps, ['watch', 'take', 'watch']);
     phone.watchedAgain();
     await phone.close();
@@ -441,8 +456,7 @@ void main() {
     await phone.open();
 
     await phone.openFiles();
-    await phone.picksFile();
-    await phone.until(() => phone.computer.steps.length >= 4);
+    await phone.picksFile(done: () => phone.computer.steps.length >= 4);
     await frames(tester);
 
     expect(phone.computer.steps, ['watch', 'take', 'paste', 'watch']);
@@ -479,13 +493,11 @@ void main() {
     phone.computer.pasteFails = true;
 
     await phone.openFiles();
-    await phone.picksFile();
-    await phone.until(
-      () => find.text('The file could not be sent.').evaluate().isNotEmpty,
-    );
+    await phone.picksFile(done: () => phone.computer.steps.length >= 3);
     await phone.until(() => phone.computer.steps.last == 'watch');
 
-    expect(find.text('The file could not be sent.'), findsOne);
+    // The message box says it, on the file itself (#6162).
+    expect(phone.attached.single.state.failed, isTrue);
     expect(phone.computer.steps, ['watch', 'take', 'watch']);
     phone.watchedAgain();
     await phone.close();
@@ -500,8 +512,7 @@ void main() {
     addTearDown(shell.dispose);
 
     await phone.openFiles();
-    await phone.picksFile();
-    await phone.until(() => phone.computer.steps.contains('paste'));
+    await phone.picksFile(done: () => phone.computer.steps.contains('paste'));
     expect(phone.computer.steps, ['watch', 'take', 'paste']);
     lifecycleTo(AppLifecycleState.paused);
     await tester.pump();

@@ -52,14 +52,39 @@ Future<void> sendFileToTerminal({
       taken.acceptsInput &&
       (pickedFor == null || taken.streamId == pickedFor);
 
-  final XFile? picked;
+  final picked = await pickFileToSend(report);
+  if (picked == null) return;
+  final bytes = await readFileToSend(picked, report);
+  if (bytes == null) return;
+  final name = picked.name;
+  final sent = await onTerminal(
+    (taken) async => stillOwnsSend(taken)
+        ? await taken.pasteFile(name.isEmpty ? 'file' : name, bytes) ==
+              UploadEnd.pasted
+        : null,
+  );
+  if (sent == null) {
+    report(fileSendChangedMessage);
+  } else if (!sent) {
+    report('The file could not be sent.');
+  }
+}
+
+/// The file the person picks; null for none, and [report] hears why where they didn't back out.
+Future<XFile?> pickFileToSend(void Function(String message) report) async {
   try {
-    picked = await pickTerminalFile();
+    return await pickTerminalFile();
   } on PlatformException {
     report('Could not open the picker.');
-    return;
+    return null;
   }
-  if (picked == null) return;
+}
+
+/// What is in [picked]; null for a file that cannot go, and [report] hears why.
+Future<Uint8List?> readFileToSend(
+  XFile picked,
+  void Function(String message) report,
+) async {
   final name = picked.name;
   // Measured before it is read: a file past the limit is refused without holding all of it.
   try {
@@ -67,7 +92,7 @@ Future<void> sendFileToTerminal({
       report(
         '$name is larger than ${_mb(terminalLocalPasteFileMaxPayloadBytes)}',
       );
-      return;
+      return null;
     }
   } catch (_) {
     // No size to read is no reason to refuse yet: the read below says whether the file is there.
@@ -77,28 +102,19 @@ Future<void> sendFileToTerminal({
     bytes = await picked.readAsBytes();
   } catch (_) {
     report('Could not read $name');
-    return;
+    return null;
   }
   if (bytes.length > terminalLocalPasteFileMaxPayloadBytes) {
     report(
       '$name is larger than ${_mb(terminalLocalPasteFileMaxPayloadBytes)}',
     );
-    return;
+    return null;
   }
   if (bytes.isEmpty) {
     report('$name is empty.');
-    return;
+    return null;
   }
-  final sent = await onTerminal(
-    (taken) async => stillOwnsSend(taken)
-        ? taken.pasteFile(name.isEmpty ? 'file' : name, bytes)
-        : null,
-  );
-  if (sent == null) {
-    report(fileSendChangedMessage);
-  } else if (!sent) {
-    report('The file could not be sent.');
-  }
+  return bytes;
 }
 
 /// The desktop's `_mb`: a byte limit in whole megabytes.

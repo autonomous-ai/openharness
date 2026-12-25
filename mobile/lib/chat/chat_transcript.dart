@@ -188,6 +188,7 @@ class ChatConversation extends ChangeNotifier {
     this.delivered,
     this.whoseSaid,
     this.lookFirst,
+    this.missed,
     this.now = DateTime.now,
   }) {
     _told = _work;
@@ -336,6 +337,10 @@ class ChatConversation extends ChangeNotifier {
   /// Looks for the messages that wait, before the newest page is read ([ChatConversations.lookFirst]).
   final Future<void>? Function({required bool anew})? lookFirst;
 
+  /// Asked as the line is lost, for who is to be told the person's lines that it missed, once a page has them
+  /// ([ChatConversations.missed]).
+  final void Function(List<String> lines)? Function()? missed;
+
   /// The time it is; a test tells its own.
   final DateTime Function() now;
 
@@ -470,6 +475,9 @@ class ChatConversation extends ChangeNotifier {
   /// The newest row as the line was lost, null where there was none: rows may be missing after it, until a page is read
   /// that went out since. Null while there is no such hole.
   ({ChatItem? after})? _hole;
+
+  /// What [missed] gave as [_hole] opened.
+  void Function(List<String> lines)? _tellMissed;
 
   /// How many of [items] stand before [_hole]: all of them where there is none.
   int get _beforeHole => switch (_hole) {
@@ -617,6 +625,7 @@ class ChatConversation extends ChangeNotifier {
         ? answer!.text
         : null;
     final back = again && _hole != null && since > 0;
+    final tellMissed = again ? _tellMissed : null;
     // Over a hole the page has to meet what is before it; over none, any of the rows.
     final end = _hole == null ? before.length : since;
     var failed = false;
@@ -682,10 +691,22 @@ class ChatConversation extends ChangeNotifier {
           !places.any((at) => at != null && at < since)) {
         startsAnew++;
       }
+      if (tellMissed != null) {
+        final old = places.lastIndexWhere((at) => at != null && at < hole) + 1;
+        // Where the page has no row from before the hole, though it should, nothing says which of its rows are new.
+        if (old > 0 || hole == 0 || further) {
+          tellMissed([
+            for (final (i, row) in rows.indexed)
+              if (i >= old && places[i] == null && row.role == ChatRole.user)
+                row.text,
+          ]);
+        }
+      }
       _whole = whole;
       final was = behind;
       _caught = fell;
       _hole = null;
+      _tellMissed = null;
       if (!behind) _own = null;
       // Those the page ends on may still be running. Of any other it has the end, or there is none.
       final owed = _running.where((tool) => !tool.toolDone).toSet();
@@ -1008,6 +1029,7 @@ class ChatConversation extends ChangeNotifier {
     _whole = false;
     _caught = _fell;
     _hole = null;
+    _tellMissed = null;
     _own = null;
     _streamed = null;
     _untold = const {};
@@ -1104,7 +1126,10 @@ class ChatConversation extends ChangeNotifier {
   }
 
   void _openHole() {
-    _hole ??= (after: items.lastOrNull);
+    if (_hole == null) {
+      _hole = (after: items.lastOrNull);
+      _tellMissed = missed?.call();
+    }
     // On another line only what is said from then on is told.
     _untold = const {};
     _clearTaken();
@@ -1449,6 +1474,7 @@ class ChatConversations {
     this.delivered,
     this.whoseSaid,
     this.lookFirst,
+    this.missed,
   });
 
   static const maxOpen = 6;
@@ -1487,6 +1513,14 @@ class ChatConversations {
     required bool anew,
   })?
   lookFirst;
+
+  /// Asked as the line to one's own agent is lost, for who is to be told the person's lines that its chat missed, once a
+  /// page has them; null when nobody is.
+  final void Function(List<String> lines)? Function(
+    String machineId,
+    String agentId,
+  )?
+  missed;
 
   final Map<String, ChatConversation> _open = {};
 
@@ -1540,6 +1574,7 @@ class ChatConversations {
           },
           lookFirst: ({required anew}) =>
               lookFirst?.call(machineId, agentId, anew: anew),
+          missed: () => missed?.call(machineId, agentId),
         );
     _open[key] = conversation;
     if (held != null) return conversation;

@@ -19,12 +19,14 @@
 - **Comments to the leader:** the phase lines, the final report (Done in phases.md), and the ones this
   file names: questions, a go asked for or given back, notices the leader acts on. Short, with a first line that stands
   alone, each with its ping.
-- **Shared turns:** before a tester whose group runs on GitHub, or one that uses a shared machine or device, ask the
-  leader and wait for its answer: a go, or a tester of the tab named for that group (tester.md). Give a go back when
-  that run ends. Every other group keeps its subagent tester. A group given to a tester gets none: the leader's ping
-  brings its report, which stands for that group's tester report; a check your machine cannot run goes to the leader
-  the same way, and so does a rerun. A run the tester could not find keeps the turn until a
-  rerun tester finds it or reports it missing. Local testers and the PR's own CI need no go.
+- **Shared turns:** a tester whose group runs heavy GitHub workflows, or uses a shared machine or device, starts once
+  that thing's turn is yours (Shared things in leader.md):
+  `python3 scripts/turn.py take <thing> --as <your name> --for '#<issue>'`, a background command, ending with `yours`;
+  `give` it once that run ends. No message asks or gives a turn. Every other group keeps its subagent tester. A check
+  your machine cannot run goes to the leader, who may give it, or a group of yours, to a tester of the tab (tester.md);
+  that group then gets no subagent tester: the leader's ping brings its report, which stands for that group's tester
+  report, and so for a rerun. A run the tester could not find keeps the turn until a rerun tester finds it or reports it
+  missing. Local testers and the PR's own CI need no turn.
 - **A change of item:** answer "changing" or "merged <SHA>". Stop the agents whose tasks it voids or changes and the
   testers on the old head, removing their worktrees (their commits not yet cherry-picked are dropped), and add no
   `ready-to-merge` until the new go. Update the spec, then the plan through a fresh planner whose brief lists the landed
