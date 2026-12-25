@@ -100,6 +100,43 @@ void main() {
     expect(identical(session.terminal, before), isTrue);
   });
 
+  // #6187: a stream moving onto the direct channel. The relay's frame 2 was on its way when the machine moved it; the
+  // channel's first frame, 3, is plain output, and the pool drops 2 when it lands after (cli/src/lib/remoteRelay.ts
+  // `lateOnRelay`). The window must end with every byte once and in order.
+  test('the channel\'s first frame with a late one dropped below it asks again, and the keyframe draws each byte once', () async {
+    await ready();
+    await session.handleBinary(
+      output(0, r'$ '.codeUnits, keyframe: true, cols: 100, rows: 30),
+    );
+    await session.handleBinary(output(1, 'a'.codeUnits));
+    // 2 ('b') never comes: the pool dropped it as late.
+    await session.handleBinary(output(3, 'c'.codeUnits));
+    expect(session.status, TerminalSessionStatus.resyncing);
+    expect(
+      sent
+          .where((frame) => frame.type == 'terminal_resync')
+          .single
+          .payload['streamId'],
+      streamId,
+    );
+    expect(session.terminal.buffer.getText(), startsWith(r'$ a'));
+    expect(session.terminal.buffer.getText(), isNot(contains('c')));
+    // What else the channel brings before the answer is not drawn on a screen with a hole in it.
+    await session.handleBinary(output(4, 'd'.codeUnits));
+    // The machine's answer on the channel: the whole screen, b and c and d in it.
+    await session.handleBinary(
+      output(5, r'$ abcd'.codeUnits, keyframe: true, cols: 100, rows: 30),
+    );
+    expect(session.status, TerminalSessionStatus.controlling);
+    expect(session.terminal.buffer.getText().trimRight(), r'$ abcd');
+    await session.handleBinary(output(6, 'e'.codeUnits));
+    expect(session.terminal.buffer.getText().trimRight(), r'$ abcde');
+    expect(
+      sent.where((frame) => frame.type == 'terminal_resync'),
+      hasLength(1),
+    );
+  });
+
   // The daemon no longer reads an input context (cli #3917): no open or message carries one.
   test('no open or message sends an input context', () async {
     await ready();
