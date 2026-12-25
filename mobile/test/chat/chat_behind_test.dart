@@ -909,6 +909,19 @@ void main() {
       }
     });
 
+    test('that no page has goes once the chat is read again', () async {
+      final talk = await back([_asks('build')]);
+      talk.told([_starts('/push')]);
+      await talk.readsOwed();
+      expect(talk.drawn, ['build', '/push']);
+      // The conversation has it in other words.
+      talk
+        ..misses([_asks('push it'), _says('Pushed.')])
+        ..chat.fallBehind();
+      await talk.readsOwed();
+      expect(talk.drawn, ['build', 'push it', 'Pushed.']);
+    });
+
     test('begins the turn that the computer picked back up: once, with what it '
         'did since', () async {
       final talk = await back(
@@ -1047,6 +1060,20 @@ void main() {
         async.flushMicrotasks();
         expect(talk.chat.behind, isFalse);
         expect(talk.drawn, contains('Built.'));
+      });
+    });
+
+    test('is tried once more at the end of a turn on the new line too, where '
+        'the last thing heard on the old one was such an end', () {
+      fakeAsync((async) {
+        final talk = unreadable(async);
+        for (final reads in [maxTries + 1, 2 * (maxTries + 1)]) {
+          talk.chat.outOfHearing();
+          async.elapse(wait * 10);
+          talk.told(_turnEnded);
+          async.elapse(wait * 10);
+          expect(talk.reads, hasLength(reads));
+        }
       });
     });
 
@@ -1909,6 +1936,19 @@ void main() {
         expect(talk.chat.startsAnew, 2);
       },
     );
+
+    test('where what was read has only the words of one it showed: that is '
+        'another row', () async {
+      final talk = _Talk([_asks('go on'), ..._many(4, 'a')], size: 5);
+      await talk.chat.open();
+      final row = talk.chat.items.first;
+      talk.chat.outOfHearing();
+      talk.misses([..._many(40, 'b'), _asks('go on')]);
+      await talk.readsOwed();
+      expect(talk.chat.items.last.text, 'go on');
+      expect(talk.chat.items.last, isNot(same(row)));
+      expect(talk.chat.startsAnew, 1);
+    });
 
     test('not where it showed nothing', () async {
       final talk = _Talk([], size: 5);
