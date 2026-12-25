@@ -1358,6 +1358,24 @@ describe('a dialog that waits on the person (#5479)', () => {
     expect(t.words()).not.toContain('made-up sentence')
     t.watcher.stopAll()
   })
+  // A plan to approve is not drawn while a draft stands in the box, only a sentence that it waits (#6222): its hook's wait was
+  // taken back after two reads, and nobody was told.
+  it.each([['cleared'], ['sent']])('a plan behind a draft keeps its hook\'s wait, told once as long as the draft stands; the box %s, the plan comes on that id', async (how) => {
+    const t = overDraft([ownScreen('multiline-draft-2.1.358-40x24')])
+    await t.ticks(1)
+    t.now.screen = ownScreen('draft-plan-effort-2.1.358-80x24')
+    t.watcher.awaitDialog('s1')
+    await t.ticks(4)
+    t.now.screen = ownScreen('draft-plan-2.1.358-80x24')
+    await t.ticks(4)
+    const id = t.calls[0]?.[1]
+    expect(t.calls).toEqual([['dialog', expect.stringMatching(/^q_[0-9a-f]{8}$/), 'draft']])
+    t.now.screen = ownScreen(`draft-plan-${how}-2.1.358-80x24`)
+    await t.ticks(4)
+    expect(t.calls).toEqual([['dialog', id, 'draft'], ['question', id]])
+    expect(t.words()).not.toContain('made-up sentence')
+    t.watcher.stopAll()
+  })
   it('a permission over a draft whose call moved before the box was cleared: the first closes, the next is its own', async () => {
     const asked = { now: 'toolu_1' }
     const t = overDraft([ownScreen('multiline-draft-2.1.358-40x24')], { asking: () => asked.now })
@@ -1408,6 +1426,19 @@ describe('a dialog that waits on the person (#5479)', () => {
       capture: async () => 'pane', readQuestion: async () => 'draft' as const, sendKey, sendText, wait: async () => {},
       questionControlFor: () => undefined })
     expect(await controller.answer({ requestId: Q, sessionId: 's1', answers: { 'Which drink?': 'Tea' } }))
+      .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'Clear your message to answer' })
+    expect(sendKey).not.toHaveBeenCalled()
+    expect(sendText).not.toHaveBeenCalled()
+  })
+  // Nothing to press for a plan behind a draft either: its rows are not drawn, and a key would go into the box (#6222).
+  it('an answer to a plan behind a draft types nothing, and says to clear the message', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const sendKey = vi.fn(async () => true), sendText = vi.fn(async () => true), read = screenFor('claude').inspect(ownScreen('draft-plan-2.1.358-80x24'))
+    expect(read.question).toBeNull()
+    const controller = new AskQuestionController({ getSession: () => ({ ...row(), sessionId: 's1' }) as RegisteredSession,
+      capture: async () => 'pane', readQuestion: async () => (read.dialog === 'draft' ? read.dialog : null), sendKey, sendText, wait: async () => {},
+      questionControlFor: () => undefined })
+    expect(await controller.answer({ requestId: Q, sessionId: 's1', answers: { 'Would you like to proceed?': 'Yes, manually approve edits' } }))
       .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'Clear your message to answer' })
     expect(sendKey).not.toHaveBeenCalled()
     expect(sendText).not.toHaveBeenCalled()

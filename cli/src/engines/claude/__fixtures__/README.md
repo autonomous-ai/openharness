@@ -605,6 +605,28 @@ its `●` alone at the edge, and Claude Code draws `✻ Baked for 1s` between a 
 | `draft-reply-{plain,spans,fence}-2.1.358-80x24.txt` | no permission: a reply that writes the whole dialog as text, each row a code span, or a code block |
 | `draft-reply-end-2.1.358-{80x24,40x24}.txt` | a reply that ends in the sentence and the effort line, each a code span |
 
+A plan to approve (`ExitPlanMode`) is not drawn at all over a draft (#6222; the same container): `Claude has a question for you. It
+shows once you send or clear what you're typing.` stands over the notice row, wrapped and never cut, each row from the pane's first
+column, in the grey the row above left on. No other dialog gives it: a permission of each kind, an AskUserQuestion and an MCP form
+draw themselves over a draft. Cleared or sent, the sentence goes within 20 ms and the plan is drawn 1.5 s later, a permission 0.7 s
+later; between them `Waiting for permission…` stands over the box. A mod's band (`AbovePrompt`) stands between the sentence and the
+notice row, from the first column too, at any time; with all that is under it the sentence takes half of the pane's rows at most. The
+binary has a twin, `Claude has a suggestion for you. …`, which nothing here drew.
+
+| File | Shows |
+|---|---|
+| `draft-plan-2.1.358-80x24.txt` | a plan that waits behind a draft, nothing on the notice row |
+| `draft-plan-effort-2.1.358-{160x50,80x24,40x24,28x24,24x24}.txt` | the same, `◐ medium · /effort` on that row |
+| `draft-plan-two-rows-2.1.358-80x24.txt` | a draft of two rows |
+| `draft-plan-queued-2.1.358-80x24.txt` | a message queued before the plan |
+| `draft-plan-long-2.1.358-80x24.txt` | a conversation longer than the pane: no blank row over the sentence |
+| `draft-plan-band-2.1.358-80x24.txt`, `draft-plan-band-tall-2.1.358-{80x24,40x24}.txt` | a mod's band under the sentence, of one row, and of 30 rows, cut to what fits |
+| `draft-plan-{clearing,sending}-2.1.358-80x24.txt` | 0.3 s after Ctrl+U or Enter: the sentence gone, the plan not drawn yet |
+| `draft-plan-{cleared,sent}-2.1.358-80x24.txt` | the plan itself, after them |
+| `draft-reply-line-{plain,span}-2.1.358-80x24.txt` | no plan: a reply that says the sentence, as text or as a code span |
+| `draft-typed-line-2.1.358-80x24.txt`, `draft-typed-line-rows-2.1.358-80x24.txt` | the sentence pasted into an idle box, alone and with the effort line |
+| `draft-band-2.1.358-80x24.txt`, `draft-band-working-2.1.358-80x24.txt` | the band alone, idle, and over a draft while a turn works |
+
 ## Claude Code 2.1.357, its turn over (#6127)
 
 | File | Columns × rows | Shows |

@@ -244,6 +244,55 @@ describe('Claude Code\'s permission or question over a draft', () => {
     expect(read(tall.with(mark, ` ${tall[mark]}`).slice(dashed + 1))).not.toBe('draft')
   })
 
+  // A plan to approve is not drawn at all while a draft stands in the box: one sentence over the notice row says that it waits
+  // (#6222). Read as no dialog, its hook's wait was taken back, and a message from an app was sent with the draft.
+  describe('a plan that waits behind it', () => {
+    const PLAN = ['plan-2.1.358-80x24', 'plan-effort-2.1.358-160x50', 'plan-effort-2.1.358-80x24', 'plan-effort-2.1.358-40x24', 'plan-effort-2.1.358-28x24',
+      'plan-effort-2.1.358-24x24', 'plan-two-rows-2.1.358-80x24',
+      // A message queued before it, and a conversation longer than the pane: no blank row over the sentence.
+      'plan-queued-2.1.358-80x24', 'plan-long-2.1.358-80x24',
+      // A mod's band between the sentence and the notice row, of one row and as tall as Claude Code draws one.
+      'plan-band-2.1.358-80x24', 'plan-band-tall-2.1.358-80x24', 'plan-band-tall-2.1.358-40x24']
+    it.each(PLAN)('reads draft-%s as the dialog over a draft, held, and no question', (name) => {
+      expectWaiting(draft(name), 'draft', 'draft_open')
+      expect(JSON.stringify(screen.inspect(draft(name)))).not.toContain('made-up sentence')
+    })
+
+    it.each(['cleared', 'sent'])('reads the plan itself once the draft is %s', (how) => {
+      expect(screen.inspect(draft(`plan-${how}-2.1.358-80x24`))).toMatchObject({ dialog: null, messageHold: 'permission_open', question: { permission: true } })
+    })
+
+    // A reply's rows are set in by two, the person's words stand in the box, and a band is drawn at any time.
+    it.each(['reply-line-plain', 'reply-line-span', 'typed-line', 'typed-line-rows', 'band', 'band-working'])('is not said by %s', (name) => {
+      expect(screen.inspect(draft(`${name}-2.1.358-80x24`))).toMatchObject({ dialog: null, messageHold: null })
+    })
+
+    const drawn = draft('plan-effort-2.1.358-80x24').split('\n')
+    const first = drawn.findIndex((row) => plain(row).startsWith('Claude has a question for you.'))
+    it.each<[string, (row: string) => string]>([
+      ['set in by two, as a reply is', (row) => `  ${row}`],
+      ['behind a reply\'s mark', (row) => (row.includes('Claude has') ? `● ${row}` : row)],
+      // Claude Code has this one too, for what stops no turn.
+      ['of a suggestion', (row) => row.replace('a question', 'a suggestion')],
+      ['with a word more', (row) => row.replace('typing.', 'typing. Now')],
+      ['cut short', (row) => row.replace('typing.', '')],
+    ])('is not said by the sentence %s', (_what, change) => {
+      expect(first).toBeGreaterThan(0)
+      const changed = drawn.with(first, change(drawn[first]!)).with(first + 1, change(drawn[first + 1]!))
+      expect(changed).not.toEqual(drawn)
+      expect(screen.inspect(changed.join('\n'))).toMatchObject({ dialog: null, messageHold: null })
+    })
+    it('is not said over an empty box', () => {
+      const box = drawn.findIndex((row) => plain(row).startsWith('❯ half'))
+      expect(screen.inspect(drawn.with(box, '\u001b[38;5;248m❯\u00a0\u001b[39m\u001b[7m \u001b[0m').join('\n')).dialog).toBeNull()
+    })
+    // What stands over the box, a band with it, takes half of the pane at most.
+    it('is not said higher than half the pane', () => {
+      const [head, tail] = [drawn.slice(0, first + 2), drawn.slice(first + 2)]
+      expect(screen.inspect([...head, ...Array.from({ length: 20 }, () => ''), ...tail].join('\n')).dialog).toBeNull()
+    })
+  })
+
   it.each(['typed-both-2.1.358-80x24', 'typed-rows-2.1.358-80x24'])('reads the same words typed into an idle box as a draft: %s', (name) => {
     expect(screen.inspect(draft(name))).toMatchObject({ dialog: null, messageHold: null, pane: { draft: true } })
   })
