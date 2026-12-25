@@ -2323,7 +2323,8 @@ class _TerminalPageState extends State<TerminalPage>
   /// The message box is off: the engine is signed out, or its first-run screens are up.
   bool _chatBlocked = false;
 
-  /// The person typed on, or left the chat: a Send that waits for a picture is taken back, and its words are a draft.
+  /// The person typed on, adds something, or left the chat: a Send that waits for a picture is taken back, and its words
+  /// are a draft.
   void _takeSendBack() => _attachments.takeBack(this);
 
   /// A message from Chat UI's composer: the same `message` the mic's words go as, on a terminal this
@@ -4485,7 +4486,10 @@ class _TerminalPageState extends State<TerminalPage>
                                       ? () => unawaited(_interrupt())
                                       : null,
                                   onAttach: session != null && !blocked
-                                      ? () => _attachToChat(machine)
+                                      ? () {
+                                          _takeSendBack();
+                                          _attachToChat(machine);
+                                        }
                                       : null,
                                   onAttached: blocked ? null : _onAttached,
                                   onRemoveAttached: _attachments.remove,
