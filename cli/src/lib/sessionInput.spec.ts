@@ -4098,13 +4098,13 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       return { controller, keys, onError }
     }
 
-    it.each(['opencode', 'kilo', 'cursor', 'copilot', 'devin', 'hermes', 'muse'])('%s: one Ctrl-C a turn, and none with no turn open', async (engine) => {
+    it.each(['opencode', 'kilo', 'cursor', 'copilot', 'devin', 'hermes', 'muse'])('%s: one Ctrl-C a turn, and none with no turn open, which is no failure', async (engine) => {
       const t = stopping(engine)
-      expect(await t.controller.cancelConfirmed('s1')).toBe(false)
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
       expect(t.keys).toEqual([])
       t.controller.setTurnOpen('s1', true)
       expect(await t.controller.cancelConfirmed('s1')).toBe(true)
-      expect(await t.controller.cancelConfirmed('s1')).toBe(false)
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
       expect(t.keys).toEqual(['C-c'])
     })
 
@@ -4226,7 +4226,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
 
     it.each(['idle', 'interrupted-command-left'])('presses nothing on %s: its turn is over, and Ctrl-C would quit Codex', async (name) => {
       const t = stopping([screen(name)])
-      expect(await t.controller.cancelConfirmed('s1')).toBe(false)
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
       expect(t.keys).toEqual([])
       expect(t.onError).not.toHaveBeenCalled()
     })
@@ -4306,7 +4306,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     it('presses Esc once for a Stop pressed twice', async () => {
       const t = stopping([screen('working-command'), screen('interrupted-command-left')])
       expect(await t.controller.cancelConfirmed('s1')).toBe(true)
-      expect(await t.controller.cancelConfirmed('s1')).toBe(false)
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
       expect(t.keys).toEqual(['Escape'])
     })
 
@@ -4369,7 +4369,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     it('sends /stop once for a Stop pressed twice', async () => {
       const t = reads([screen('working-command'), screen('interrupted-command-left')])
       await Promise.all([t.controller.cancelConfirmed('s1'), t.controller.cancelConfirmed('s1')])
-      expect(await t.controller.cancelConfirmed('s1')).toBe(false)
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
       expect(t.keys).toEqual(['Escape'])
       expect(t.commands).toEqual(['/stop'])
     })
@@ -4637,7 +4637,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       await vi.advanceTimersByTimeAsync(50)
       written()
       await vi.advanceTimersByTimeAsync(200)
-      expect(answered).toBe(false)
+      expect(answered).toBe(true)
       expect(t.keys).toEqual([])
       await vi.advanceTimersByTimeAsync(500)
       if (answer) expect(events).toEqual(said)
@@ -4651,7 +4651,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       const stopped = t.controller.cancelConfirmed('s1').then((ok) => { answered = true; return ok })
       await vi.advanceTimersByTimeAsync(1_400)
       expect(answered).toBe(false)
-      expect(await settle(stopped)).toBe(false)
+      expect(await settle(stopped)).toBe(true)
       expect(t.keys).toEqual([])
       const idle = reading(() => screen('idle'))
       let idleAnswered = false
@@ -4676,7 +4676,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     it('presses its key once for two Stops at once', async () => {
       const t = reading((ms) => ms < 1 ? screen('message-waiting') : screen('interrupted-command-left'))
       const both = Promise.all([t.controller.cancelConfirmed('s1'), t.controller.cancelConfirmed('s1')])
-      expect(await settle(both)).toEqual([true, false])
+      expect(await settle(both)).toEqual([true, true])
       expect(t.keys).toEqual(['C-c'])
       t.controller.forget('s1')
     })
@@ -4716,7 +4716,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       }
       const stoppedEarly = async (t: ReturnType<typeof late>) => {
         await t.sent('hello')
-        expect(await settle(t.controller.cancelConfirmed('s1'))).toBe(false)
+        expect(await settle(t.controller.cancelConfirmed('s1'))).toBe(true)
         expect(t.keys).toEqual([])
       }
       let turn: 'none' | 'shown' | 'words' = 'none'
@@ -4771,7 +4771,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         const stopped = u.controller.cancelConfirmed('s1')
         await vi.advanceTimersByTimeAsync(300)
         u.controller.submit('s1', 'go on')
-        expect(await settle(stopped)).toBe(false)
+        expect(await settle(stopped)).toBe(true)
         turn = 'shown'
         u.controller.onTurnStarted('s1', 'hello')
         await vi.advanceTimersByTimeAsync(4_000)
@@ -4872,7 +4872,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       const stopped = t.controller.cancelConfirmed('s1')
       await vi.advanceTimersByTimeAsync(100)
       t.controller.submit('s1', 'go on')
-      expect(await settle(stopped)).toBe(false)
+      expect(await settle(stopped)).toBe(true)
       shown = true
       t.controller.onTurnStarted('s1', 'hello')
       await vi.advanceTimersByTimeAsync(4_000)

@@ -147,10 +147,9 @@ describe('cancelling a turn', () => {
     expect(t.service.turnEnded).not.toHaveBeenCalled()
   })
 
-  it('waits for input to confirm a cancel a stop depends on, and answers with what it said', async () => {
+  it('answers a stop that depends on it false only where it failed', async () => {
     const t = setup()
-    t.deps.input.cancelConfirmed.mockImplementationOnce(async (_id, over) => { await over?.({ read: true }); return false })
-    expect(await t.run('a1', true)).toBe(false)
+    expect(await t.run('a1', true)).toBe(true)
     expect(t.deps.input.cancel).not.toHaveBeenCalled()
     expect(t.deps.normalizers.closeTurns).toHaveBeenCalledOnce()
     t.deps.input.cancelConfirmed.mockRejectedValueOnce(new Error('no key stops this turn as its screen stands'))

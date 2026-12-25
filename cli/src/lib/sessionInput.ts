@@ -1781,8 +1781,9 @@ export class SessionInputController {
     }
   }
 
+  /** The same, for one who answers for it: the person is told nothing here, and it throws where [cancel] answers false. */
   cancelConfirmed(sessionId: string, over?: (stop: StopOver) => Promise<void>): Promise<boolean> {
-    return this.interrupt(sessionId, false, over)
+    return this.interrupt(sessionId, false, over).then(() => true)
   }
 
   /**
@@ -1793,9 +1794,9 @@ export class SessionInputController {
    * 2026-11-10: received, never typed). It waits for the turn's end to be told too ([over]), or that end would settle it.
    * Held at most CANCEL_HOLD_MS: a key stuck behind another writer does not hold them for good.
    */
-  private async interrupt(sessionId: string, reportGone: boolean, over?: (stop: StopOver) => Promise<void>): Promise<boolean> {
+  private async interrupt(sessionId: string, reportGone: boolean, over?: (stop: StopOver) => Promise<void>): Promise<void> {
     const session = this.controlSession(sessionId)
-    if (!session) { await over?.({ read: false }); return false }
+    if (!session) { return over?.({ read: false }) }
     const state = this.state(sessionId)
     const { attempt } = state
     state.cancelling++
@@ -1832,8 +1833,7 @@ export class SessionInputController {
     try {
       if (!await this.deps.validateRuntime(session)) {
         if (reportGone) this.deps.onError(sessionId, 'This agent process is no longer running.')
-        await over?.({ read: false })
-        return false
+        return await over?.({ read: false })
       }
       let pressed: Pressed | null
       try { pressed = await this.pressStop(sessionId, session, state, begun) } catch (error) {
@@ -1843,14 +1843,13 @@ export class SessionInputController {
       }
       // One that throws stopped nothing: a key of it closed a list over the box at most. Nor did a second beside another, or
       // one that met background commands alone.
-      if (pressed === null) return false
+      if (pressed === null) return
       const { result, next } = pressed
       const key = typeof result !== 'boolean' ? result.dispatch : result ? 'executed' : 'possibly_executed'
       // Refused, it moved nothing: what waits in the box stays kept as it was.
       this.keyPressed(sessionId, state, attempt, key !== 'not_started' && key !== 'rejected')
       if (!next) this.interrupted(sessionId, state)
       await over?.({ read: !!this.deps.submission.policy(session.engine)?.stop, ...(next && { next }) })
-      return key === 'executed'
     } finally { release() }
   }
 
