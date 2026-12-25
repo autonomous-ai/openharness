@@ -165,6 +165,7 @@ describe('two machines in one fleet', () => {
 
     const isFork = (frame: Frame) => frame.type === 'dial_forked' && frame.payload?.sourceAgentId === agentId
     const since = dial.messages.length
+    const sent = backend.deviceSent.length
     // Hold B's replies past the test's deadline. The request still goes down to B.
     if (reply === 'lost') backend.slowUp.set(b.machineId, 300_000)
     dial.send({ t: 'agent.fork', agentId })
@@ -184,6 +185,10 @@ describe('two machines in one fleet', () => {
       return agent?.launch?.state === 'failed' || (agent?.launch?.state === 'ready' && agent.sessionId) ? agent : null
     }, 60_000)
     expect(existsSync(trigger)).toBe(false)
+    const requests = backend.deviceSent.slice(sent).filter(frame => frame.type === 'agent_fork')
+    expect(requests).toHaveLength(1)
+    expect(requests[0].machineId).toBe(b.machineId)
+    expect(dial.messages.slice(since).filter(m => m.t === 'toast')).toHaveLength(reply === 'lost' ? 1 : 0)
     expect(await children()).toHaveLength(1)
     const opened = onA.frames.filter(isFork).map(frame => frame.payload)
     expect(opened).toEqual(reply === 'lost' ? [] : [{ machineId: b.machineId, agentId: child.id, sourceAgentId: agentId }])

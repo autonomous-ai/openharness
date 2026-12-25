@@ -276,12 +276,16 @@ it('recovers a post-rc held bare Codex create and delivers its literal prompt on
   const response = await c.request('agent_create', { engine: 'codex', cwd, bypassPermission: true, prompt }, 30_000)
   expect(response, JSON.stringify(response)).toStrictEqual({ requestId: expect.any(String), agent: expect.objectContaining({ id: expect.any(String) }) })
   const id = response.agent.id
-  const launch = await until('the bare create to reach ready or fail', async () => {
+  expect(response.agent.tmuxPane).toBeTruthy()
+  expect(response.agent).not.toHaveProperty('creationId')
+  const recovered = await until('the bare create to reach ready or fail', async () => {
     const row = (await c.request('agents_list', { includeStopped: true })).agents.find((one: any) => one.id === id)
-    return row?.launch?.state === 'ready' || row?.launch?.state === 'failed' ? row.launch : undefined
+    return row?.launch?.state === 'ready' || row?.launch?.state === 'failed' ? row : undefined
   }, 60_000)
   expect(existsSync(join(d.root, 'change-once'))).toBe(false)
-  expect(launch).toStrictEqual({ state: 'ready' })
+  expect(recovered.launch).toStrictEqual({ state: 'ready' })
+  expect(recovered.tmuxPane).toBe(response.agent.tmuxPane)
+  expect(recovered).not.toHaveProperty('creationId')
   expect(d.log()).toContain(`[launch] ${id.slice(0, 8)} starting → held`)
   const launched = dispatched()
   expect(launched).toHaveLength(1)

@@ -83,4 +83,3 @@
 - **GitHub** — Run [CLI end to end](../../.github/workflows/cli-e2e.yml) once on the review head for the wider launch flows. Require the shard summary, macOS checks and dial hosts green. No production credentials or live services.
 - **Batch gates** — `scripts/local-checks.py --list` selects `cli-core` and `cli-portability`. Run `HARNESS_TEST_WORKERS=4 python3 scripts/local-checks.py --run` from the clean closed batch head on macOS. Preserve receipts for the batch PR.
 - **Handoff** — Report the exact reviewed head to the leader and PM with red and green evidence, measurements, platforms and the handoff limit. Record the leader's pass for the batch after I.
-
