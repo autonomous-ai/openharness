@@ -743,6 +743,7 @@ lib/paneEngineProcess.probe.spec.ts
 lib/paneEngineProcess.spec.ts
 lib/paneQuestionMask.spec.ts
 lib/paneServers.spec.ts
+lib/pasteDropFiles.spec.ts
 lib/pasteOnScreen.spec.ts
 lib/pasteText.spec.ts
 lib/pathContainment.spec.ts
