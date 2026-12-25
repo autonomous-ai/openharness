@@ -14,7 +14,28 @@ describe.each([['opencode', '1.19.6'], ['kilo', '7.11.3']] as const)('%s\'s own 
   })
 
   it('is over where its footer names none, in a new one too', () => {
-    expect([turn(shot('stopped-draft')), turn(shot('first'))]).toEqual([{ drawn: false }, { drawn: false }])
+    expect(turn(shot('stopped-draft'))).toEqual({ drawn: false })
+    expect(turn(shot('stopped-draft').replace('half a made-up sentence', ' '.repeat(23)))).toEqual({ drawn: false, empty: true })
+  })
+
+  // Made from the captures. A footer may take more rows, or lose its end, in a narrow pane.
+  it('is at work by a footer of any height, and over by a whole one alone', () => {
+    const under = (row: string, ...rows: string[]) => shot('stopped-draft').replace(/^.*commands.*$/m, [...rows, row].join('\n'))
+    const idle = '                                                      15 (0%)  ctrl+p commands'
+    expect(turn(under(idle, '   ⬝⬝■■ a made-up status   esc', '   over rows', '   and more', '   and more', '   interrupt'))).toEqual({ drawn: true })
+    expect(turn(under(idle, '   a made-up status', '   over rows', '   and more'))).toBeUndefined()
+    expect(turn(under(`${idle} and mor`))).toBeUndefined()
+    expect(turn(under(idle, '   ⬝⬝■■ a made-up status   esc', '   interr'))).toBeUndefined()
+  })
+
+  // Made from the capture: the conversation's own words, with no box under them, or a list in its place.
+  it('is told by its box alone, the last thing on the screen', () => {
+    const rows = shot('working').split('\n'), box = rows.findLastIndex((row) => row.includes('╹▀'))
+    expect(turn(rows.with(box - 1, '  a made-up row').join('\n'))).toBeUndefined()
+    expect(turn(`${shot('working').trimEnd()}\n\n  A made-up list\n  1. One`)).toBeUndefined()
+    expect(turn(`${shot('stopped-draft').trimEnd()}\n\n  A made-up list\n  1. One`)).toBeUndefined()
+    // A new one draws more under its box, and has no turn to tell of.
+    expect(turn(shot('first'))).toBeUndefined()
   })
 
   // Made from the capture: the footer of a version or a setting not known, and no box at all.
