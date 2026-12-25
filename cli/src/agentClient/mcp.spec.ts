@@ -88,7 +88,7 @@ describe('harness mcp', () => {
     expect(await answer(call('harness_tell', { name: 'x', text: 'y' }), deps())).toMatchObject({ error: { code: -32602 } })
     const tell = (await names(true)).find((t) => t.name === 'harness_tell') as unknown as { description: string }
     expect(tell.description).toMatch(/^Give more work to a harness you started, on any machine, in the conversation it already has/)
-    expect(tell.description).toContain('only while the person allows it (Harness Settings, agents-tell-agents)')
+    expect(tell.description).toContain('only while the person allows it (agents-tell-agents, a setting of their account)')
     // It reaches the account's harnesses in its tabs and the agent's tabmates while Agent Messages are on (Settings ▸
     // Experimental, owner 2026-10-12; the account's rule, #5104), and nothing else: not a harness the agent started
     // (owner, 2026-10-11: Agent Messages off means off).

@@ -1521,7 +1521,7 @@ export function resumeCommand(argv: readonly string[], deps: ClientDeps = {}): P
 }
 
 /** Said when the person has not allowed it: `reply`'s switch, as resuming is only ever to give a closed harness more work. */
-export const RESUME_OFF_TEXT = `Programs may not open your closed harnesses again yet. ${askThePersonFirst('programs-reply', 'tell them which harness to resume, and they open it in Harness.')}`
+export const RESUME_OFF_TEXT = `Programs may not open your closed harnesses again yet. ${askThePersonFirst('programs-reply', 'tell them which harness to resume, and they open it in Tim.')}`
 
 /** The harness a resume's receipt says is open again, or why it is not, said for a program rather than the app. */
 export function resumedAgent(s: Setup, name: string, at: string, agentId: string, reply: Record<string, unknown>): Frame {
@@ -1562,7 +1562,7 @@ export function tellCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       const caller = o.caller
       // The machine names the starter by its pane: an agent outside Harness, or the person, has none to tell from.
       if (!caller || caller.outside || !s.pane) {
-        throw new AgentClientError('NOT_YOURS', 'harness tell runs in the pane of the harness that started the one it tells. To talk to a harness yourself, open it in Harness.')
+        throw new AgentClientError('NOT_YOURS', 'harness tell runs in the pane of the harness that started the one it tells. To talk to a harness yourself, open it in Tim.')
       }
       if (!tellsOn(o.where.dataDir)) throw new AgentClientError('TELL_OFF', TELL_OFF_TEXT)
       t = await target(s, o, names[0], away)
@@ -2314,7 +2314,7 @@ export function closeCommand(argv: readonly string[], deps: ClientDeps = {}): Pr
       }
       const name = t.frame.name ?? t.frame.id.slice(0, 8)
       // `agent_close` has no cloud harness to close (lib/closeAgentService.ts): it answered "changed, try again" for good.
-      if (t.frame.location === 'cloud') throw new UsageError(`${name} runs in its maker's cloud: stop it in Harness. Its conversation is kept either way.`)
+      if (t.frame.location === 'cloud') throw new UsageError(`${name} runs in its maker's cloud: stop it in Tim. Its conversation is kept either way.`)
       if (o.orphan) throw new AgentClientError('NOT_YOURS', ORPHAN, 'ORPHAN')
       if (o.caller && o.caller.agentId === t.frame.id && t.machineId === o.where.machineId) {
         throw new AgentClientError('NOT_YOURS', 'That is your own harness. The person closes it.')
@@ -2732,7 +2732,7 @@ export async function agentOrigin(deps: ClientDeps = {}, record: Rpc = messagesR
       const target = at.local || at.machine === null || s.env[VIA_MCP_ENV] === '1' ? name : `${machineOption(at.machine)} ${name}`
       return {
         // The windows open it beside the caller's pane only for a harness in a pane on this computer.
-        effect: caller.outside || !at.local ? 'The person sees it in Harness.' : 'The person sees it in Harness, beside you.',
+        effect: caller.outside || !at.local ? 'The person sees it in Tim.' : 'The person sees it in Tim, beside you.',
         next: [{ run: step(s.env, 'wait', target), when: `until it has answered; then read it: ${step(s.env, 'show', target)}` }],
       }
     },

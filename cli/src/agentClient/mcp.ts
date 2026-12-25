@@ -26,7 +26,7 @@ import { SETTING_NAMES } from './settings.js'
 export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'] as const
 
 /** What an agent is told once, as it connects: when Harness is the right tool, and whose harnesses are whose. */
-export const INSTRUCTIONS = `Harness runs coding agents (Claude Code, Codex, and other engines) in sessions of their own, on this computer or the person's other machines. The person can watch and join every one in the Harness app.
+export const INSTRUCTIONS = `Harness runs coding agents (Claude Code, Codex, and other engines) in sessions of their own, on this computer or the person's other machines. The person can watch and join each in Tim, the Harness app.
 
 Every harness spends the person's tokens. Start one (harness_start) only for work that can run in parallel with yours, needs another model's view, takes long, or belongs in its own folder. Do quick work yourself. Give it a project name (project), never a folder of your own: Harness owns and trusts a project folder it makes, so the agent needs no approval; a folder you name makes Claude Code or Codex ask the person to trust it, and it waits for them.
 
@@ -205,7 +205,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'harness_tell',
-    description: 'Give more work to a harness you started, on any machine, in the conversation it already has: typed into it once it is free, or given at its next tool call while it works. Read its answer first (harness_read); then wait for the new one (harness_wait) and read it. Only a harness you started, and only while the person allows it (Harness Settings, agents-tell-agents); a refusal says so.',
+    description: 'Give more work to a harness you started, on any machine, in the conversation it already has: typed into it once it is free, or given at its next tool call while it works. Read its answer first (harness_read); then wait for the new one (harness_wait) and read it. Only a harness you started, and only while the person allows it (agents-tell-agents, a setting of their account); a refusal says so.',
     inputSchema: schema({
       name: { type: 'string', description: 'The harness you started.' },
       machine: ON_MACHINE,

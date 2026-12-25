@@ -11,7 +11,7 @@ const marker = '<!-- harness:apis -->'
 export const API_INSTRUCTIONS = `${marker}
 ## Saved APIs
 
-The user can save API connections in Harness → Models → APIs on this computer.
+The user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.
 Run \`harness api list --json\` to discover the current connections; the list contains no keys.
 Use \`harness api request <id> <path> --method POST --data @request.json\` for JSON APIs,
 or \`harness api run <id> -- <command> [args]\` for a provider SDK/tool. The latter supplies

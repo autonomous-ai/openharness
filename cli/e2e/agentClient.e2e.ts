@@ -342,7 +342,7 @@ describe('Harness for agents, end to end', () => {
     // Nothing can message an agent with no pane: no `send` in what to do next.
     expect(started.out).toContain('Next: harness wait helper  (until it has answered; then read it: harness show helper)')
     // No pane to open it beside.
-    expect(started.out).toContain('The person sees it in Harness.\n')
+    expect(started.out).toContain('The person sees it in Tim.\n')
     expect(started.out).not.toContain('harness send')
     // Started lines: a create the machine answers pending first also writes a pending one (agentClient/ledger.ts).
     const ledger = readFileSync(join(d.dataDir, 'agent-client', 'started.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)).filter((row) => row.child)

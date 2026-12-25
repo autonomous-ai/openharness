@@ -560,7 +560,7 @@ add `effect`, what changed):
 
 ```
 <name> on <machine>: starting. <agent>, in <folder>.
-The person sees it in Harness, beside you.
+The person sees it in Tim, beside you.
 Next: harness wait <name>  (until it has answered; then read it: harness show <name>)
 ```
 

@@ -812,7 +812,7 @@ describe('harness new: the daemon', () => {
       check: async () => {},
       prompt: (text: string, machineId: string) => `[from lead on ${machineId}]\n\n${text}`,
       created: async (machineId: string, agent: Record<string, unknown>) => { created.push([machineId, agent]); return warning },
-      answer: (agent: Record<string, unknown>) => ({ effect: 'The person sees it in Harness, beside you.',
+      answer: (agent: Record<string, unknown>) => ({ effect: 'The person sees it in Tim, beside you.',
         next: [{ run: `harness wait ${String(agent.name)}`, when: `until it has answered; then read it: harness show ${String(agent.name)}` }] }),
     }
     const socket = new FakeSocket((frame) => frame.type === 'agent_create' ? { state: 'created', agent: { id: 'a9', name: 'reviewer' } } : null)
@@ -823,12 +823,12 @@ describe('harness new: the daemon', () => {
     expect(socket.sent[1]!.payload.startedBy).toBe('agent')
     expect(created).toEqual([['m2', { id: 'a9', name: 'reviewer' }]])
     // Starting, never started the task; what changed; and what to run next.
-    expect(d.out).toEqual(['reviewer on this computer: starting. Codex, in /work/repo.', 'The person sees it in Harness, beside you.',
+    expect(d.out).toEqual(['reviewer on this computer: starting. Codex, in /work/repo.', 'The person sees it in Tim, beside you.',
       'Next: harness wait reviewer  (until it has answered; then read it: harness show reviewer)'])
     const json = deps(['codex', '--name', 'reviewer', '--json', '--', 'review', 'it'], new FakeSocket((frame) => frame.type === 'agent_create'
       ? { state: 'created', agent: { id: 'a9', name: 'reviewer' } } : null), { origin: async () => origin })
     expect(await newCommand(json)).toBe(0)
-    expect(JSON.parse(json.out[0]!)).toMatchObject({ ok: true, agent: { id: 'a9' }, effect: 'The person sees it in Harness, beside you.',
+    expect(JSON.parse(json.out[0]!)).toMatchObject({ ok: true, agent: { id: 'a9' }, effect: 'The person sees it in Tim, beside you.',
       next: [{ run: 'harness wait reviewer', when: 'until it has answered; then read it: harness show reviewer' }] })
     // No task: nothing to head.
     const quiet = new FakeSocket((frame) => frame.type === 'agent_create' ? { state: 'created', agent: { id: 'b1', name: 'idle' } } : null)
@@ -1107,7 +1107,7 @@ describe('harness new: the tab it opens in (#5656)', () => {
   const inPane = (steps: string[] = []) => ({
     check: async () => {}, prompt: (text: string) => text, parentAgentId: LEAD.agentId,
     created: async () => { steps.push('created'); return null },
-    answer: () => ({ effect: 'The person sees it in Harness, beside you.', next: [{ run: 'harness wait gpu', when: 'until it has answered' }] }),
+    answer: () => ({ effect: 'The person sees it in Tim, beside you.', next: [{ run: 'harness wait gpu', when: 'until it has answered' }] }),
   })
   const makes = (agent: Record<string, unknown> = { id: 'a9', name: 'gpu' }) => new FakeSocket((frame) => frame.type === 'agent_create' ? { state: 'created', agent } : null)
   const createOf = (socket: FakeSocket) => socket.sent.find((frame) => frame.type === 'agent_create')?.payload
@@ -1267,7 +1267,7 @@ describe('harness new: the tab it opens in (#5656)', () => {
     expect(await newCommand(d)).toBe(0)
     expect(desk.read()).toBe(1)
     expect(createOf(socket)).toMatchObject({ parentAgentId: 'lead' })
-    expect(d.out[1]).toBe('The person sees it in Harness, beside you.')
+    expect(d.out[1]).toBe('The person sees it in Tim, beside you.')
     expect(desk.words).toEqual([])
   })
 
