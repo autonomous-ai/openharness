@@ -449,8 +449,8 @@ it('a long name in Chinese: 200 bytes at most, whole characters, its ending kept
 
 **Interfaces — produces:** a message's `content` everywhere in the controller is what the box shows, `withPictures(n, words)`. `fingerprint` leaves out the
 numbers and the spaces of the marks a text begins with, and nothing else. `typedPrint(submission, session, recorded)`, exported and used by both, asks the engine
-about the record **after** its marks: Claude Code's paste envelope stands behind them. In `sentBehind`, a line that `mayBecomePictures`
-counts may be missing from the record for one mark more, as Task 3's rows show it; no other line may.
+about the record **after** its marks: Claude Code's paste envelope stands behind them. In `sentBehind`, words that `mayBecomePictures`
+counts, kept pictures' paths and nothing else, may stand in the record as that many marks, as Task 3's rows show it; a path under words stays text.
 
 - [ ] **Step 1: Write the failing tests,** the records those of Task 3's transcript rows
 
@@ -588,6 +588,14 @@ export function pictureFailure(delivery: boolean | TerminalActionResult): Pictur
 export function pictureFailedText(engine: string, failure: PictureFailure): { words: string; picture?: 'copied' | 'left' }
 ```
 
+**From Tasks 7 and 8:**
+- `fingerprint` counts the pictures and leaves their numbers out, so two messages of one picture each have the same one. "Is this the same message" (`observedStart` right after a paste, `ahead`, `lateStop`,
+  `LeftInBox.turnStarted`) compares the numbers seen in the box as soon as they are known; `heldBefore` and `sentBehind` do so already with a content that holds them. `[Image #]` is any picture.
+- A message Claude Code takes into a running turn has a `queued_command` row alone and opens no turn: `sent` when typed, `taken` when that turn ends, as words are today.
+- A kept picture's path that is the whole of the words may become a mark: such a turn counts as `prompt_mismatch` today. It is the message all the same: `started`, and its words are let go in the box.
+- After a failure `putPictures` keeps the pane until a mark still owed shows, 5 s after its key at most, then the time to take out. `left: true` covers every picture still in the box, not the owed one alone.
+- `pictures` of a reading is null where the box can't show all it holds, and its `cursor` null where none is seen: not known, never "nothing there".
+
 - [ ] **Step 1: Write the failing tests**
 
 ```ts
@@ -640,7 +648,7 @@ it('Claude Code\'s permission over the marks and the words: Enter goes in, as fo
 it('the same with the words drawn as a paste\'s label: Enter goes in where the box was empty before the first picture, held back over a draft', …)
 it('the late Enter, `resubmit` and `LeftInBox.look` (its `draft_open` too): over the very marks that went in; one changed for another, none', …)
 it('an answer while pictures go in: the question ends them, the marks are out, the answer goes in within its 5 s', …)
-it('logo.png under Files, made a mark by the agent: up to mayBecomePictures(words) marks more are right', …)            // Review Focus 5
+it('logo.png under Files with no words, made a mark by the agent: up to mayBecomePictures(words) marks more are right; under words, one more is not ours', …)   // Review Focus 5
 it('a box cut short by long words can\'t show its marks: they were all seen right before the paste, so Enter goes in', …)
 it('the words\' paste is refused after the pictures: words_failed, taken out, never put in twice', …)
 it('a question holds its Enter: kept with the numbers seen, sent once it is gone; another picture alone there is not sent', …)
