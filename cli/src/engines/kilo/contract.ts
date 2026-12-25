@@ -84,3 +84,8 @@ const hookToken = () => { try { return readFileSync(`,
   "failed": "[hooks] failed to write Kilo plugin:"
 },
 } as const satisfies import('../kit/nativePlugin.js').NativePlugin
+
+/** The person's prompt is a row of the store before any answer, and the store is read each second (reader.ts). So the
+ *  core surely sees its turns, and a Stop presses its key once a turn, never with none open (submissionPolicies.ts,
+ *  #6216). */
+export const TURNS_SEEN = true
