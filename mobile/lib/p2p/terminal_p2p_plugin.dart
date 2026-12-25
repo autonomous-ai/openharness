@@ -532,7 +532,7 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
   }
 
   @override
-  Future<void> observeWsFrame(Map<String, dynamic> plain) =>
+  Future<void> observeWsFrame(Map<String, dynamic> plain, {int? sealed}) =>
       _noteTerminalResponse(plain, _Wire.relay);
 
   @override

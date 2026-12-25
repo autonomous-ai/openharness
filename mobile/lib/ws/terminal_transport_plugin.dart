@@ -55,7 +55,9 @@ abstract interface class TerminalTransportPlugin {
 
   /// A decoded WebSocket frame, AFTER it was dispatched to the app. Awaited on the
   /// inbound FIFO, so anything the plugin dispatches from here lands in order.
-  Future<void> observeWsFrame(Map<String, dynamic> plain);
+  ///
+  /// [sealed]: the frame's pairwise seal number, when it came sealed to this session.
+  Future<void> observeWsFrame(Map<String, dynamic> plain, {int? sealed});
 
   /// A decoded WebSocket binary frame (HTRL), BEFORE it is delivered to the app.
   Future<void> observeWsBinary(Uint8List localFrame);

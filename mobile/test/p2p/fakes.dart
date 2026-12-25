@@ -302,9 +302,9 @@ class FakeHost implements TerminalTransportHost {
       delivered.add(localFrame);
 
   /// A frame arrived over the socket: dispatched to the app, then observed.
-  Future<void> receiveWs(Map<String, dynamic> plain) async {
+  Future<void> receiveWs(Map<String, dynamic> plain, {int? sealed}) async {
     dispatched.add(plain);
-    await plugin.observeWsFrame(plain);
+    await plugin.observeWsFrame(plain, sealed: sealed);
   }
 
   Future<void> receiveWsBinary(Uint8List local) async {
