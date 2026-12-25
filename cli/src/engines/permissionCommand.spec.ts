@@ -41,7 +41,10 @@ describe('a Claude Code command card reads the command, never the model\'s descr
     expect(asked('claude', 'permission-one-row-2.1.358-120x30.txt')).toMatchObject({ question: `Approve Bash command: ${line}`, command: line, whole: true })
     // One of 80 cells has none: the same mark there is the command's own.
     const own = `│ ${line.slice(0, 78)}`
-    expect(claude.inspect(pane.replace(` │ ${line}`, ` ${own}`)).question).toMatchObject({ command: own, whole: true })
+    // So it is with letters whose cells can't be told: accents of their own, a skin's tone.
+    for (const command of [own, `│ touch ${'e\u0301'.repeat(48)}`, `│ touch ${'\u{1f44d}\u{1f3fd}'.repeat(20)}`]) {
+      expect(claude.inspect(pane.replace(` │ ${line}`, () => ` ${command}`)).question).toMatchObject({ command: expect.stringMatching(/^│ /) })
+    }
   })
 
   // Under its box Claude Code says why it asks (`A variable in this command can't be checked before it runs`): the

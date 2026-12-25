@@ -37,8 +37,9 @@ const LONG_OLD = narrowed(LONG.wide, 35)
 
 type Engine = 'claude' | 'codex'
 /** [cols] undefined: a terminal that can't say how its pane is drawn. [dot]: a running dot, drawn otherwise at each read. [unread]:
- *  no read of the pane came before. */
-interface State { pane: string; cols?: number; rows?: number; alternate?: boolean; dot?: boolean; engine?: Engine; device?: boolean; asking?: string | null; call?: string | null; sessionId?: string; unread?: boolean }
+ *  no read of the pane came before. [driving]: an
+ *  answer is being driven. */
+interface State { pane: string; cols?: number; rows?: number; alternate?: boolean; dot?: boolean; engine?: Engine; device?: boolean; driving?: boolean; asking?: string | null; call?: string | null; sessionId?: string; unread?: boolean }
 /** A daemon over [state]'s pane, its watcher and its answers wired as core/questions.ts wires them. A key closes the
  *  dialog; [onWait]: what happens while an answer waits before it looks again. */
 const daemon = (state: State, onWait: (nth: number) => void = () => {}) => {
@@ -52,7 +53,7 @@ const daemon = (state: State, onWait: (nth: number) => void = () => {}) => {
     : { pane: { cols: state.cols, rows: state.rows ?? 40, alternate: state.alternate ?? true } }) }))
   const records = { asking: () => state.asking === undefined ? '1766538000000|toolu_1' : state.asking, openCall: () => state.call === undefined ? 'toolu_2' : state.call ?? undefined }
   const readPane = async (_session: RegisteredSession, pane: string) => screenFor(state.engine ?? 'claude').inspect(pane)
-  const watcher = new QuestionWatcher({ getSession: row, capture: reads, hasDevice: () => state.device !== false, ...records,
+  const watcher = new QuestionWatcher({ getSession: row, capture: reads, hasDevice: () => state.device !== false, isDriving: () => state.driving === true, ...records,
     readPane, onQuestion, onQuestionGone })
   let waits = 0
   const controller = new AskQuestionController({ getSession: row, capture: reads, acquireControl: () => () => {}, ...records,
@@ -496,6 +497,46 @@ describe('a card waits until the pane is drawn anew', () => {
       await t.after(LOOK_MS)
       expect(t.cards()).toHaveLength(2)
       whole(t)
+      t.watcher.stopAll()
+    })
+
+    it('after a while with no client, at the size the open card stayed through: the next permission has its Yes at its look', async () => {
+      const state: State = { pane: WIDE, cols: 100 }, t = daemon(state)
+      await t.after(POLL_MS)
+      Object.assign(state, { pane: NARROW, cols: 43 })
+      await t.after(POLL_MS * 2)
+      state.device = false
+      await t.after(POLL_MS * 2)
+      Object.assign(state, { pane: boxed(43, 'git push'), device: true, asking: '1766538000000|toolu_2', call: 'toolu_3' })
+      await t.after(POLL_MS + LOOK_MS)
+      expect(t.cards()).toHaveLength(2)
+      whole(t)
+      t.watcher.stopAll()
+    })
+
+    it('after a while with no client, an answer before any read: the next asking in the same words at another size is no open card', async () => {
+      const state: State = { pane: narrowed(CODEX.wide, 100), cols: 100, engine: 'codex', asking: null, call: null }, t = daemon(state)
+      await t.after(POLL_MS)
+      state.device = false
+      await t.after(POLL_MS * 2)
+      state.device = true
+      t.apply.mockImplementationOnce(async () => { Object.assign(state, { pane: narrowed(CODEX.narrow, 80), cols: 80 }); return true })
+      await t.answer(free(t)[0])
+      expect(t.apply).toHaveBeenCalledOnce()
+      await t.after(POLL_MS + LOOK_MS)
+      expect(t.cards()).toHaveLength(2)
+      expect(free(t)).toEqual([expect.stringMatching(/^No\b/)])
+      t.watcher.stopAll()
+    })
+
+    it('its size changed while an answer is driven: a change as any', async () => {
+      const state: State = { pane: EMPTY, cols: 100, engine: 'codex', asking: null, call: null }, t = daemon(state)
+      await t.after(POLL_MS)
+      state.driving = true
+      await t.after(POLL_MS * 2)
+      Object.assign(state, { pane: narrowed(CODEX.narrow, 80), cols: 80, driving: false })
+      await t.after(POLL_MS + LOOK_MS)
+      expect(free(t)).toEqual([expect.stringMatching(/^No\b/)])
       t.watcher.stopAll()
     })
 
