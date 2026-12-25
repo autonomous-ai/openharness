@@ -351,6 +351,33 @@ void main() {
     },
   );
 
+  test('nothing of a received message is kept once it is drawn', () async {
+    await ready();
+    await session.handleBinary(
+      output(0, const [], keyframe: true, cols: 80, rows: 24),
+    );
+    final emoji = utf8.encode('😀');
+    // A large message that ends inside a character: its first two bytes wait
+    // for the next one, in a list of their own.
+    final message = Uint8List.fromList([
+      ...utf8.encode('head '),
+      ...emoji.sublist(0, 2),
+    ]);
+    await session.handleBinary(
+      TerminalBinaryFrame(
+        kind: TerminalBinaryKind.output,
+        streamId: streamId,
+        seq: 1,
+        bytes: message,
+        compressed: false,
+      ),
+    );
+    message.fillRange(0, message.length, 0x78);
+    await session.handleBinary(output(2, emoji.sublist(2)));
+
+    expect(session.terminal.buffer.getText(), startsWith('head 😀'));
+  });
+
   test('standalone terminal keeps query replies on its output callback', () {
     final emitted = <String>[];
     final terminal = Terminal(onOutput: emitted.add)..resize(80, 24);
