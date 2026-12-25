@@ -41,7 +41,7 @@ describe('a Claude Code command card reads the command, never the model\'s descr
     expect(asked('claude', 'permission-one-row-2.1.358-120x30.txt')).toMatchObject({ question: `Approve Bash command: ${line}`, command: line, whole: true })
     // One of 80 cells has none: the same mark there is the command's own.
     const own = `│ ${line.slice(0, 78)}`
-    // So it is with letters whose cells can't be told: accents of their own, a skin's tone.
+    // So it is with letters that take less than they count: accents of their own, a skin's tone.
     for (const command of [own, `│ touch ${'e\u0301'.repeat(48)}`, `│ touch ${'\u{1f44d}\u{1f3fd}'.repeat(20)}`]) {
       expect(claude.inspect(pane.replace(` │ ${line}`, () => ` ${command}`)).question).toMatchObject({ command: expect.stringMatching(/^│ /) })
     }
@@ -193,6 +193,17 @@ describe('a Claude Code permission in a pane not drawn anew yet', () => {
     const card = undrawnCard(view)
     expect(card).toMatchObject({ whole: false, question: expect.stringMatching(/^Not the whole command: Approve /) })
     expect(free(card)).toEqual(['No'])
+  })
+
+  // The columns each takes on tmux 3.8, where a letter's marks, a joined emoji's parts and a skin's tone take none.
+  it.each([
+    ['Thai', '\u0e17\u0e35\u0e48', 1], ['Vietnamese, its marks apart', 'e\u0302\u0301', 1], ['Hindi', '\u0928\u093f', 1], ['Korean, its letters apart', '\u1112\u1161\u11ab', 2],
+    ['a family', '\u{1f469}\u200d\u{1f469}\u200d\u{1f467}', 2], ['a skin\'s tone', '\u{1f44d}\u{1f3fd}', 2], ['a sign drawn as an emoji', '\u26a0\ufe0f', 2],
+  ])('is told by the columns a row takes: %s', (_what, letter, columns) => {
+    const pane = (row: string) => narrowed(fixture('claude', 'permission-width-2.1.358-43x40.txt'), 43).replace('\n touch made.txt\n', () => `\n touch ${row}\n`)
+    const most = Math.floor((42 - 7) / columns)
+    expect(claude.inspect(pane(letter.repeat(most - 1))).question).not.toHaveProperty('undrawn')
+    expect(claude.inspect(pane(letter.repeat(most + 1))).question).toMatchObject({ undrawn: true })
   })
 
   it('is told so under a heading not known for the lead\'s too', () => {
