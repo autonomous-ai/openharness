@@ -2160,7 +2160,10 @@ class _TerminalPageState extends State<TerminalPage>
     // ⚠️ **A take's words go to this page's agent, or nowhere** (#5734): a Retry tapped here and
     // answered after the page went is not taken over by whatever is on screen by then.
     if (!mounted) return _deliverWithoutPage(text, engine);
-    final session = await _sessionForInput();
+    // A spoken answer to a question is pressed, as keys.
+    final session = await _sessionForInput(
+      keys: _questionWatcher?.view != null || _replacesFirstTaskNow,
+    );
     if (session == null) return false;
     if (_questionWatcher?.view != null) {
       return _followSent(
@@ -2192,7 +2195,7 @@ class _TerminalPageState extends State<TerminalPage>
         false;
     if (!open) return false;
     final session = notifier.paneOfAgent(machineId, agentId)?.session;
-    if (session == null || !session.acceptsInput) return false;
+    if (session == null || !session.acceptsMessages) return false;
     return _sendSaid(session, text, engine);
   }
 
@@ -2202,7 +2205,7 @@ class _TerminalPageState extends State<TerminalPage>
     final session = widget.notifier
         .paneOfAgent(widget.machineId, widget.agentId)
         ?.session;
-    if (session == null || !session.acceptsInput) return;
+    if (session == null || !session.acceptsMessages) return;
     if (widget.notifier.sentMessages.justBack(
       widget.machineId,
       widget.agentId,
@@ -2300,11 +2303,23 @@ class _TerminalPageState extends State<TerminalPage>
     return went;
   }
 
+  /// Whether what goes now takes the first session's task's place ([_replacesFirstTask]): its clearing keys go with it,
+  /// so it needs the terminal's keys, not a `message` alone ([_sessionForInput]).
+  bool get _replacesFirstTaskNow {
+    final session = widget.notifier
+        .paneOfAgent(widget.machineId, widget.agentId)
+        ?.session;
+    return session != null && _replacesFirstTask(session);
+  }
+
   /// A message from Chat UI's composer: the same `message` the mic's words go as, on a terminal this
   /// phone takes back first if another has it.
   Future<bool> _sendChat(String text) async {
     final engine = _engine, acts = _acts;
-    final session = await _sessionForInput(why: 'chat');
+    final session = await _sessionForInput(
+      why: 'chat',
+      keys: _replacesFirstTaskNow,
+    );
     // Harness turned out to have it, or some of it: what is left is in the box.
     if (!widget.notifier.sentMessages.sending(
       widget.machineId,
@@ -2551,21 +2566,36 @@ class _TerminalPageState extends State<TerminalPage>
     return true;
   }
 
-  Future<TerminalSession?> _sessionForInput({String why = 'voice'}) async {
+  /// [keys] false: what goes is a `message`, which the computer types itself. A chat that only watches
+  /// ([AppNotifier.chatWatches]) then waits up to the same 6s for its stream ([TerminalSession.acceptsMessages]) and
+  /// takes nothing, so whoever works at the computer keeps its keys and its size (#6210).
+  Future<TerminalSession?> _sessionForInput({
+    String why = 'voice',
+    bool keys = true,
+  }) async {
     TerminalSession? current() =>
         widget.notifier.paneOfAgent(widget.machineId, widget.agentId)?.session;
-    if (current() case final session? when session.acceptsInput) return session;
+    final watches =
+        !keys && widget.notifier.chatWatches(widget.machineId, widget.agentId);
+    bool takes(TerminalSession session) =>
+        watches ? session.acceptsMessages : session.acceptsInput;
+    if (current() case final session? when takes(session)) return session;
     // Another account's agent this account may only watch: nothing to take, nothing to wait for.
     if (_shared && _sharedViewOnly(current())) return null;
-    appLog.info(why, 'terminal not ours at send — taking it back');
-    await _takeControl();
+    if (watches) {
+      appLog.info(why, 'terminal not watched at send — waiting for it');
+    } else {
+      appLog.info(why, 'terminal not ours at send — taking it back');
+      await _takeControl();
+    }
     for (var waited = 0; waited < 60 && mounted; waited++) {
-      if (current() case final session? when session.acceptsInput) {
-        return session;
-      }
+      if (current() case final session? when takes(session)) return session;
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
-    appLog.warn(why, 'terminal not back in 6s — take kept');
+    appLog.warn(
+      why,
+      'terminal not back in 6s — ${watches ? 'nothing taken' : 'take kept'}',
+    );
     return null;
   }
 

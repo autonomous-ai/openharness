@@ -1807,7 +1807,7 @@ class TerminalSession extends ChangeNotifier {
   /// [engine]: what [text] was meant for, from a caller that waited before this: the pane's may have ended meanwhile, and
   /// a terminal runs what it is sent. Empty where that isn't known; a terminal refuses a message that names none.
   Future<bool> sendComposerText(String text, {String? engine}) async {
-    if (!acceptsInput) return false;
+    if (!acceptsMessages) return false;
     final named = engine ?? engineId;
     final content = text.trimRight();
     if (content.trim().isEmpty) return false;
