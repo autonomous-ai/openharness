@@ -433,14 +433,18 @@ When installation is needed, hosted jobs use the extracted SDK directly instead
 of copying it into the runner's discarded local tool cache. Authentication still
 runs normally; self-hosted runners retain the upstream tool-cache behavior.
 
-Closing a PR removes caches scoped to that PR's merge ref. Deleting a branch
-removes caches scoped to that absent branch. These finished-work caches cannot
-warm future releases from `main`; retaining them crowds the repository's cache
-storage. Cleanup uses default-branch code, checks the PR/branch state before and
-after listing, and deletes only IDs returned for that exact ref. The default
-branch, tags, open PRs and existing branches are preserved. For a read-only preview,
-run `python3 scripts/prune-finished-caches.py --repo OWNER/REPO --pull-request N`
-or use `--deleted-branch NAME`; `--apply` performs the selected cleanup.
+A sweep removes the caches of closed PRs (their merge refs) and of branches that
+no longer exist. It runs when a branch is deleted, so our own branches' caches go
+within minutes, and once a day, so a fork's closed PR, which deletes no branch
+here, has its caches wait a day at most. These finished-work caches cannot warm
+future releases from `main`; retaining them crowds the repository's cache
+storage. The sweep uses default-branch code, reads the cache inventory once,
+reads each ref's state again just before deleting, and deletes only IDs the
+inventory returned for that exact ref. The default branch, tags, open PRs and
+existing branches are preserved; a ref whose state cannot be read is kept and
+fails the run. For a read-only preview, run
+`python3 scripts/prune-finished-caches.py --repo OWNER/REPO`; `--apply` performs
+the cleanup.
 
 ### Package Desktop while final checks run
 
