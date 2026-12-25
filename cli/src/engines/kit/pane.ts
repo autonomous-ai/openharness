@@ -1,7 +1,6 @@
 import { stripVTControlCharacters } from 'node:util'
 import type { AgentEngine } from '../types.js'
 import type { PaneInspection, PaneTakeover } from '../facets/screen.js'
-import { pastIdeLabels } from './submission.js'
 
 type Takeover = (capture: string, currentUi: string) => PaneTakeover | null
 export function stripAnsi(value: string): string {
@@ -317,6 +316,15 @@ export function inspectPane(engine: AgentEngine, capture: string, takeover: Take
   else visible = (pastLabels(rawLines, promptIndex)?.join(' ') ?? pastIdeLabels(visible)).trim()
   const draft = visible.length > 0
   return { idle: !!prompt && !dialog && !draft, plan, dialog, draft }
+}
+
+/** What a connected IDE has open or selected, which Claude Code draws first in its box, `[⧉ In .env]` or `[⧉ 3 lines selected]`,
+ *  in a colour of its own (neither dim nor grey). It goes with the next message, and changes as the person opens something else:
+ *  nobody typed it. A long name is cut in its middle and its `]` drawn as `)`, so the first `]` ends it (2.1.358, #6246). */
+const IDE_LABELS = /^\s*(?:\[⧉[^\]]+\]\s*)+/u
+/** The [text] of a box without such labels at its start; its rows stay as many. */
+export function pastIdeLabels(text: string): string {
+  return text.replace(IDE_LABELS, (labels) => labels.replace(/[^\n]/g, ''))
 }
 
 /**

@@ -905,6 +905,7 @@ lib/stoppedAgents.spec.ts
 lib/subscriptionModel.spec.ts
 lib/tabKeyWire.spec.ts
 lib/tabRelayWire.spec.ts
+lib/teamWriteHold.spec.ts
 lib/terminalActivity.spec.ts
 lib/terminalAgentDiscovery.codexHome.spec.ts
 lib/terminalAgentDiscovery.cycle.spec.ts

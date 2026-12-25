@@ -3,6 +3,7 @@
  * (nativeSubmission.ts) share with the core's reading for the engines not yet behind a facet
  * (lib/sessionInput.ts). Moved verbatim from sessionInput.ts, so a prompt is judged as it was before.
  */
+import { pastIdeLabels } from './pane.js'
 
 export function visibleTerminal(value: string): string {
   return value.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
@@ -32,15 +33,6 @@ export function composerHolds(capture: string, content: string): boolean {
 /** A row begins with a prompt marker: some composer is drawn, whatever it holds. */
 export function composerShown(capture: string): boolean {
   return /^\s*[›❯→]/mu.test(visibleTerminal(capture))
-}
-
-/** What a connected IDE has open or selected, which Claude Code draws first in its box, `[⧉ In .env]` or `[⧉ 3 lines selected]`,
- *  in a colour of its own (neither dim nor grey). It goes with the next message, and changes as the person opens something else:
- *  nobody typed it. A long name is cut in its middle and its `]` drawn as `)`, so the first `]` ends it (2.1.358, #6246). */
-const IDE_LABELS = /^\s*(?:\[⧉[^\]]+\]\s*)+/u
-/** The [text] of a box without such labels at its start; its rows stay as many. */
-export function pastIdeLabels(text: string): string {
-  return text.replace(IDE_LABELS, (labels) => labels.replace(/[^\n]/g, ''))
 }
 
 /** Pictures in the box, as Claude Code and Codex record them. */

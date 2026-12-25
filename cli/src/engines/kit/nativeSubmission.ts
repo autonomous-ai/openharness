@@ -6,8 +6,8 @@
  */
 import type { SubmissionReading } from '../facets/submission.js'
 import type { AgentEngine } from '../types.js'
-import { claudeCappedRule, inspectPane } from './pane.js'
-import { composerHolds, composerShown, pastIdeLabels, visibleTerminal } from './submission.js'
+import { claudeCappedRule, inspectPane, pastIdeLabels } from './pane.js'
+import { composerHolds, composerShown, visibleTerminal } from './submission.js'
 
 /** The Device's reading: only `❯` and `›` start a composer, a pane with neither is unreadable rather than read
  *  whole, and the prompt is compared as typed. */
