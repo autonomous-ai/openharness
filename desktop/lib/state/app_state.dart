@@ -6614,6 +6614,9 @@ class AppNotifier extends ChangeNotifier {
   ({int revision, Completer<void> settled})? _launchProof;
   bool _layoutSaveHeld = false;
 
+  /// This sign-in is still the kept one, unproven: no account work until its check settles.
+  bool get _signInUnproven => _launchProof?.revision == _authRevision;
+
   /// The signed-in check behind a window [_openFromKeptSignIn] opened. The same machine: proven, as
   /// [_useKeptProfile] would have proven it. Signed out: the sign-in page, as when a sign-out elsewhere is noticed.
   /// Another account, or no answer: the launch starts again from the CLI's answer, as one with nothing kept does.
@@ -7426,8 +7429,8 @@ class AppNotifier extends ChangeNotifier {
         daemonPid != null &&
         await (_daemonOwner?.check(daemonPid) ?? Future.value(false))) {
       probe = await discovery.ensureRunning();
-      if (!_authWorkCurrent(revision)) return;
     }
+    if (!_authWorkCurrent(revision)) return;
     _logDaemonProbe(probe);
     switch (probe.state) {
       case LocalCliProbeState.ready:
@@ -7535,12 +7538,18 @@ class AppNotifier extends ChangeNotifier {
   ///
   /// [refetch] is false when the caller IS a machine refresh that just observed the flip through
   /// its own probe — it is already fetching, and a second run beside it would race the same state.
+  ///
+  /// Nothing is fetched while [_signInUnproven]: once proven, the launch does it, or
+  /// [_recoverFromDaemonGate] when the launch gave up on the daemon.
   void _noteBackendOnline(bool online, {bool refetch = true}) {
     if (_backendOnline == online) return;
     final wasOffline = _backendOnline == false;
     _backendOnline = online;
     appLog.info('daemon', 'backend ${online ? 'online' : 'offline'}');
-    if (online && wasOffline && status == AppStatus.authenticated) {
+    if (online &&
+        wasOffline &&
+        status == AppStatus.authenticated &&
+        !_signInUnproven) {
       if (refetch && !machinesRefreshing) unawaited(retryMachines());
       if (!_profileConfirmed) unawaited(_loadProfile());
       _deskEnsure(_authRevision);
@@ -7579,12 +7588,12 @@ class AppNotifier extends ChangeNotifier {
 
   /// The daemon answers ready: a window sitting on the gate's line loads now. Asked at every ready
   /// probe and not only at the first, as a gate that looked just before the daemon came up can fail
-  /// after it. Not during a launch, which looks once more by itself before it opens, nor before the
-  /// kept sign-in is proven ([_launchProof], always settled by its check): this is account work.
+  /// after it. Not during a launch, which looks once more by itself before it opens, nor while
+  /// [_signInUnproven]: this is account work.
   void _recoverFromDaemonGate() {
     if (_daemonGateError == null ||
         status != AppStatus.authenticated ||
-        _launchProof?.revision == _authRevision ||
+        _signInUnproven ||
         _retryInFlight != null) {
       return;
     }
