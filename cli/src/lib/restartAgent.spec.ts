@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ResumePreparationError } from '../engines/facets/resumeRepair.js'
-import { AgentRestartCoordinator, bypassPermissionFor, engineEnded, restartAgent, type RestartAgentDeps } from './restartAgent.js'
+import { AgentRestartCoordinator, bypassPermissionFor, comingNow, comingOver, engineEnded, restartAgent, STILL_COMING_MS, stillComing, type RestartAgentDeps } from './restartAgent.js'
 import type { ProcessIdentity } from './registry.js'
 
 const IDENTITY: ProcessIdentity = { pid: 555, executable: 'claude', startMarker: 'Mon Aug  3 09:05:00 2026' }
@@ -307,7 +307,7 @@ describe('restartAgent', () => {
   // #6146: a resume of a long conversation can take longer than the look, and its engine is writing in it.
   it('starts nothing over a resumed engine that has not ended, which keeps its conversation', async () => {
     const d = deps({ waitForProcess: async () => null, engineEnded: async () => false })
-    expect(await restartAgent({ engine: 'codex', sessionId: 's1' }, false, d)).toEqual({ ok: false, detail: 'codex did not come back up after restart' })
+    expect(await restartAgent({ engine: 'codex', sessionId: 's1' }, false, d)).toEqual({ ok: false, detail: 'codex did not come back up after restart', respawned: { resumed: true } })
     expect(d.calls.filter((call) => call === 'respawn')).toHaveLength(1)
     expect(d.calls).not.toContain('keepAbandoned')
   })
@@ -315,7 +315,7 @@ describe('restartAgent', () => {
   it('keeps the conversation a fresh engine left also when that one was not seen, and may come up yet', async () => {
     const ended = [true, false]
     const d = deps({ waitForProcess: async () => null, engineEnded: async () => ended.shift()! })
-    expect(await restartAgent({ engine: 'codex', sessionId: 's1' }, false, d)).toEqual({ ok: false, detail: 'codex did not come back up after restart' })
+    expect(await restartAgent({ engine: 'codex', sessionId: 's1' }, false, d)).toEqual({ ok: false, detail: 'codex did not come back up after restart', respawned: { resumed: false } })
     expect(d.calls.filter((call) => call === 'respawn')).toHaveLength(2)
     expect(d.calls.at(-1)).toBe('keepAbandoned')
   })
@@ -326,7 +326,7 @@ describe('restartAgent', () => {
   it('fails outright when even the fresh fallback relaunch never comes up', async () => {
     const d = deps({ waitForProcess: async () => null })
     const outcome = await restartAgent({ engine: 'codex', sessionId: 'sess-1' }, false, d)
-    expect(outcome).toEqual({ ok: false, detail: 'codex did not come back up after restart' })
+    expect(outcome).toEqual({ ok: false, detail: 'codex did not come back up after restart', respawned: { resumed: false } })
     // Nothing runs in a new conversation, so the row still holds the one it was in: nothing to keep.
     expect(d.calls).not.toContain('keepAbandoned')
   })
@@ -347,7 +347,7 @@ describe('restartAgent', () => {
   it.each([false, 'unknown'] as const)('falls back fresh as today when its pane is not its held shell (%s)', async (answer) => {
     const d = deps({ waitForProcess: async () => null })
     const outcome = await restartAgent({ engine: 'codex', sessionId: 's1' }, false, { ...d, heldShell: async () => answer })
-    expect(outcome).toEqual({ ok: false, detail: 'codex did not come back up after restart' })
+    expect(outcome).toEqual({ ok: false, detail: 'codex did not come back up after restart', respawned: { resumed: false } })
     expect(d.calls.filter((call) => call === 'respawn')).toHaveLength(2)
   })
 
@@ -393,7 +393,7 @@ describe('restartAgent', () => {
     let evidence = true, launches = 0
     const d = deps({ respawn: async () => { evidence = ++launches < launch; return { ok: true } }, waitForProcess: async () => null })
     expect(await restartAgent({ engine: 'codex', sessionId: 's1' }, false, { ...d, isCurrent: () => evidence, isOwned: () => true, heldShell: async () => false }))
-      .toEqual({ ok: false, detail: 'codex did not come back up after restart' })
+      .toEqual({ ok: false, detail: 'codex did not come back up after restart', respawned: { resumed: launch === 1 } })
     expect(launches).toBe(launch)
     expect(d.calls).not.toContain('keepAbandoned')
   })
@@ -403,7 +403,7 @@ describe('restartAgent', () => {
     let evidence = true
     const d = deps({ waitForProcess: async () => { evidence = false; return null } })
     expect(await restartAgent({ engine: 'codex', sessionId: 's1' }, false, { ...d, isCurrent: () => evidence, isOwned: () => true, log: (line) => logs.push(line) }))
-      .toEqual({ ok: false, detail: 'codex did not come back up after restart' })
+      .toEqual({ ok: false, detail: 'codex did not come back up after restart', respawned: { resumed: true } })
     expect(d.calls.filter((call) => call === 'respawn')).toHaveLength(1)
     expect(d.calls).not.toContain('keepAbandoned')
     expect(logs).toEqual([])
@@ -573,5 +573,26 @@ describe('bypassPermissionFor', () => {
     expect(live).not.toHaveBeenCalled()
     await expect(bypassPermissionFor({}, live)).resolves.toBe(true)
     expect(live).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a restart\'s engine still coming (#6186)', () => {
+  it('is told for a minute, in the conversation it was started in, and then not', () => {
+    let now = 1_000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    stillComing('a1', true)
+    stillComing('a2', false)
+    expect([comingNow('a1'), comingNow('a2')]).toEqual([{ resumed: true }, { resumed: false }])
+    now += STILL_COMING_MS
+    expect(comingNow('a1')).toEqual({ resumed: true })
+    now += 1
+    expect([comingNow('a1'), comingNow('a2')]).toEqual([undefined, undefined])
+    vi.restoreAllMocks()
+  })
+
+  it('is over once it is there, and is nothing for an agent no restart told', () => {
+    stillComing('a3', true)
+    comingOver('a3')
+    expect([comingNow('a3'), comingNow('never')]).toEqual([undefined, undefined])
   })
 })

@@ -454,7 +454,7 @@ void main() {
       await desk.show(tester);
       await tester.pump(AccountSignIn.opensWithin);
       await tester.pump();
-      expect(find.text('Mac Studio isn\'t reachable.'), findsOneWidget);
+      expect(find.text('Mac Studio is offline.'), findsOneWidget);
       final cancels = desk.cancels;
       await _press(tester, 'Close');
       expect(find.byType(SignInPanel), findsNothing);

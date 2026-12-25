@@ -37,6 +37,7 @@ import { MISSING_HELPER, REPLACED_PROGRAM, TRANSCRIPT_REPLACED } from '../engine
 import { OTHER_ENGINE_STATES } from '../engines/otherEngines.js'
 import { isOpenclawLocalStopped, OPENCLAW_STATES } from '../engines/openclaw/contract.js'
 import { startMarkerMs } from './processProof.js'
+import { comingNow } from './restartAgent.js'
 
 /**
  * The grid block on the wire: where the agent's inference goes, and — when the daemon built the
@@ -268,8 +269,11 @@ export async function lastActivityAt(s: RegisteredSession): Promise<number> {
  *  search) is that service's hold, as any launch held for it. The registry keeps the true hold, which the restore and
  *  the held passes run on; `startsAgain` is the core's own word, which no client sees, and so is the home a launch is on
  *  its way to: a client sees the home the agent has. */
-export function shownLaunch(row: Pick<RegisteredSession, 'launch' | 'active'>): { launch: AgentLaunch | undefined; active: boolean } {
+export function shownLaunch(row: Pick<RegisteredSession, 'agentId' | 'launch' | 'active' | 'awaitsEngine' | 'processIdentity'>): { launch: AgentLaunch | undefined; active: boolean } {
   const launch = row.launch
+  // A restart's engine still coming, which the row waits for (#6146): starting, in the words every app has for it, for as
+  // long as the restart says so (lib/restartAgent.ts `comingNow`, #6186).
+  if (row.awaitsEngine && !row.processIdentity && (!launch || launch.state === 'ready') && comingNow(row.agentId)) return { launch: { state: 'starting' }, active: row.active }
   if ((launch?.state === 'starting' || launch?.state === 'ready') && launch.home) {
     const { home: _, ...shown } = launch
     return { launch: shown, active: row.active }

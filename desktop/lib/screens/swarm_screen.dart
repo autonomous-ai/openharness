@@ -1699,14 +1699,29 @@ class _SwarmScreenState extends State<SwarmScreen> {
         paneListClock.now(),
       );
 
-  /// What the bar said of the subscriptions at the last minute.
+  /// What the footer says of the subscriptions and the focused pane's account, and in which colours, as it was last
+  /// drawn: set wherever they are taken for a draw, so that no change has to tell it.
   String? _usageSaid;
 
-  /// Its ages move, and a figure goes at its reset, with nothing read.
+  static String _usageWords(
+    WorkspaceSubscriptionUsage usage,
+    PaneAccount? account,
+  ) => [
+    usage.text,
+    for (final each in usage.accounts) ...[
+      each.tone.name,
+      for (final other in each.others) other.tone.name,
+    ],
+    if (account != null) ...[
+      account.usage.name,
+      account.figure,
+      account.usage.tone.name,
+    ],
+  ].join('\n');
+
+  /// Its ages move, a figure goes at its reset and a limit lifts, with nothing read.
   void _usageAged() {
-    final said = '${_subscriptionUsage.text}\n${_focusedAccount?.label}';
-    if (said == _usageSaid) return;
-    _usageSaid = said;
+    if (_usageWords(_subscriptionUsage, _focusedAccount) == _usageSaid) return;
     _subscriptionUsageChanged();
   }
 
@@ -2078,6 +2093,8 @@ class _SwarmScreenState extends State<SwarmScreen> {
     };
     final barStyle = workspaceBarTextStyle();
     final usage = _subscriptionUsage;
+    // Elsewhere only the menu bar is told, and [_statusBar] draws them.
+    if (_native) _usageSaid = _usageWords(usage, account);
     int activityInk(HarnessActivity activity) =>
         activityColor(activity, terminalTheme, color: prefs.color).toARGB32();
     final cover = _titlebarCover;
@@ -8455,11 +8472,14 @@ class _SwarmScreenState extends State<SwarmScreen> {
   Widget _statusBar() => ListenableBuilder(
     listenable: app.shareStatus,
     builder: (context, _) {
+      final usage = _subscriptionUsage;
+      final account = _focusedAccount;
+      _usageSaid = _usageWords(usage, account);
       final compactFooter = widget.chrome?.compactFooter;
       if (compactFooter != null && _compact(context)) {
-        return compactFooter(context, _workspaceFooter());
+        return compactFooter(context, _workspaceFooter(usage));
       }
-      return _fullStatusBar();
+      return _fullStatusBar(usage, account);
     },
   );
 
@@ -8476,7 +8496,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       );
 
   /// The status bar's content for a host that draws its own compact footer.
-  WorkspaceFooter _workspaceFooter() {
+  WorkspaceFooter _workspaceFooter(WorkspaceSubscriptionUsage usage) {
     final focused = WorkspacePaneContext.focused(app);
     final links = focused == null ? null : _contextLinks(focused);
     final pr = _pullRequest.value;
@@ -8494,7 +8514,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     final subscriptions = !_subscriptionsWaitForComputer;
     return WorkspaceFooter(
       summary: focused == null
-          ? (subscriptions ? _subscriptionUsage.text : _footerMachineLabel)
+          ? (subscriptions ? usage.text : _footerMachineLabel)
           : [
               focused.machineName,
               focused.branch ?? focused.projectName,
@@ -8520,7 +8540,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
               : null,
         ),
         if (subscriptions) ...[
-          for (final account in _subscriptionUsage.accounts)
+          for (final account in usage.accounts)
             WorkspaceFooterItem(
               title: '${account.name} ${account.figures}',
               detail: account.detail,
@@ -8530,7 +8550,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
             ),
           WorkspaceFooterItem(
             title: 'Subscriptions',
-            detail: _subscriptionUsage.text,
+            detail: usage.text,
             onPressed: _shortcutsEnabled
                 ? () => unawaited(_openSubscriptions(null))
                 : null,
@@ -8594,7 +8614,10 @@ class _SwarmScreenState extends State<SwarmScreen> {
     );
   }
 
-  Widget _fullStatusBar() => LayoutBuilder(
+  Widget _fullStatusBar(
+    WorkspaceSubscriptionUsage usage,
+    PaneAccount? account,
+  ) => LayoutBuilder(
     builder: (context, constraints) {
       final cell = workspaceBarCellSizeOf(context);
       final focused = WorkspacePaneContext.focused(app);
@@ -8603,7 +8626,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
         grid.AppTheme.palette.value,
         terminalThemeStore.value,
       );
-      final account = _focusedAccount;
       final parts = focused?.format(
         prefs,
         account: account?.line(
@@ -8660,7 +8682,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
       ];
       final countTotal = countWidths.fold(0.0, (a, b) => a + b);
       final countScale = math.min(1.0, resourceBudget * .8 / countTotal);
-      final usage = _subscriptionUsage;
       final usageWidth = math.min(
         usage.accounts.fold(
           0.0,
