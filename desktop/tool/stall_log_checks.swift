@@ -1,6 +1,9 @@
 // Appended to MainThreadStallLog.swift by check_native_window.sh --stall-log, which links it with -export_dynamic so
 // dladdr names this file's functions. The main thread runs its run loop; a driver thread holds it, idles it and reads
-// the lines back. Everything is written into a temporary folder this check removes.
+// the lines back. Everything is written into a temporary folder this check removes; the pasteboard it reads is a
+// private named one, never the general pasteboard.
+import AppKit
+
 private let stallRoot = FileManager.default.temporaryDirectory
   .appendingPathComponent("stall-checks-\(UUID().uuidString)")
 private var stallCheckCount = 0
@@ -45,13 +48,13 @@ private func waitForStall(_ what: @autoclosure () -> String, seconds: Double, _ 
 
 /// The milliseconds a final line says main was held, or nil for any other line.
 private func heldMs(_ line: String) -> Int? {
-  guard let range = line.range(of: #"main thread held (\d+) ms · at "#, options: .regularExpression) else {
+  guard let range = line.range(of: #"main thread held (\d+) ms · place="#, options: .regularExpression) else {
     return nil
   }
   return Int(line[range].dropFirst("main thread held ".count).prefix { $0.isNumber })
 }
 
-private func isInterim(_ line: String) -> Bool { line.contains("main thread held over 2000 ms so far · at ") }
+private func isInterim(_ line: String) -> Bool { line.contains("main thread held over 2000 ms so far · place=") }
 
 private func matches(_ line: String, _ pattern: String) -> Bool {
   line.range(of: pattern, options: .regularExpression) != nil
@@ -59,9 +62,64 @@ private func matches(_ line: String, _ pattern: String) -> Bool {
 
 private let stamp = #"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] WARN  stall   "#
 private let frame = #"[^ `]+(`[^ ]+)?\+0x[0-9a-f]+"#
-private let placeLine = stamp + #"main thread held (over 2000 ms so far|\d+ ms) · at "# + frame
-  + #"( < "# + frame + #"){0,11}$"#
+private let places = "(clipboard|process_start|file_io|file_sync|socket_wait|webview|text_layout|raster_wait"
+  + "|swift_handler|dart|other)"
+private let placeLine = stamp + #"main thread held (over 2000 ms so far|\d+ ms) · place="# + places
+  + #" · chip=(intel|apple) · at "# + frame + #"( < "# + frame + #"){0,11}$"#
 private let summaryLine = stamp + #"\d+ stalls? over \d+ ms not written in the last hour$"#
+
+/// The `place=` and `chip=` a line names.
+private func field(_ name: String, _ line: String) -> String? {
+  guard let range = line.range(of: " \(name)=[a-z_]+ ", options: .regularExpression) else { return nil }
+  return String(line[range].dropFirst(name.count + 2).dropLast())
+}
+
+/// The chip as the check reads it itself: Apple silicon also under Rosetta.
+private let expectedChip: String = {
+  var arm64: Int32 = 0
+  var size = MemoryLayout<Int32>.size
+  return sysctlbyname("hw.optional.arm64", &arm64, &size, nil, 0) == 0 && arm64 == 1 ? "apple" : "intel"
+}()
+
+/// The stalls a log handed to its onStall, and whether each came on main.
+private final class StallCalls {
+  private let lock = NSLock()
+  private var calls: [(ms: Int, place: String, onMain: Bool)] = []
+  func record(_ ms: Int, _ place: String) {
+    lock.lock()
+    calls.append((ms, place, Thread.isMainThread))
+    lock.unlock()
+  }
+  var all: [(ms: Int, place: String, onMain: Bool)] { lock.lock(); defer { lock.unlock() }; return calls }
+}
+private let mainCalls = StallCalls()
+private let cappedCalls = StallCalls()
+
+/// Answers its pasteboard's one type lazily, after holding the thread that asked for 600 ms.
+private final class SlowPasteboardOwner: NSObject, NSPasteboardTypeOwner {
+  func pasteboard(_ sender: NSPasteboard, provideDataForType type: NSPasteboard.PasteboardType) {
+    stallCheckHoldMain(600)
+    sender.setData(Data("x".utf8), forType: type)
+  }
+}
+
+/// Waits for the [count]th line of the main log and the [count]th stall handed on, and checks they agree.
+private func expectStall(_ count: Int, _ what: String, place: String, ms: ClosedRange<Int>) {
+  waitForStall("\(what)'s line: \(stallLines(mainDirectory))", seconds: 3) {
+    stallLines(mainDirectory).filter { heldMs($0) != nil }.count == count
+  }
+  let line = stallLines(mainDirectory).filter { heldMs($0) != nil }[count - 1]
+  checkStall(ms.contains(heldMs(line)!), "\(what): the line says \(ms) ms: \(line)")
+  checkStall(field("place", line) == place, "\(what): place=\(place): \(line)")
+  checkStall(field("chip", line) == expectedChip, "\(what): chip=\(expectedChip): \(line)")
+  waitForStall("\(what)'s stall handed on: \(mainCalls.all)", seconds: 2) { mainCalls.all.count >= count }
+  let calls = mainCalls.all
+  checkStall(calls.count == count, "\(what): one stall handed on once: \(calls)")
+  let call = calls[count - 1]
+  checkStall(
+    call.ms == heldMs(line) && call.place == place && call.onMain,
+    "\(what): handed on, on main, as the line says: \(call) \(line)")
+}
 
 /// A flag main sets and the driver reads.
 private final class StallFlag {
@@ -92,9 +150,9 @@ private func runStallChecks() {
   waitForStall("the 700 ms stall's line", seconds: 2) { !stallLines(mainDirectory).isEmpty }
   let first = stallLines(mainDirectory)
   checkStall(first.count == 1, "one stall wrote one line: \(first)")
-  let held = heldMs(first[0]) ?? -1
-  checkStall((650...1000).contains(held), "the line says 650-1000 ms: \(first[0])")
   checkStall(first[0].contains("stallCheckHoldMain"), "the place names the holding function: \(first[0])")
+  // In the check, the app's own image is the check itself.
+  expectStall(1, "the 700 ms stall", place: "swift_handler", ms: 650...1000)
   checkStall(matches(first[0], placeLine), "the line is in the app log's format: \(first[0])")
   let names = (try? FileManager.default.contentsOfDirectory(atPath: mainDirectory.path)) ?? []
   checkStall(names == [todayLogName()], "the line is in today's app log: \(names)")
@@ -121,15 +179,44 @@ private func runStallChecks() {
   waitForStall("the 2.4 s stall's final line", seconds: 2) { stallLines(mainDirectory).count == 3 }
   let long = stallLines(mainDirectory)
   checkStall(isInterim(long[1]), "the interim line comes before the final one: \(long)")
-  let longHeld = heldMs(long[2]) ?? -1
-  checkStall((2300...3000).contains(longHeld), "the final line says 2300-3000 ms: \(long[2])")
   checkStall(long[1].contains("stallCheckHoldMain"), "the interim line names the holding function: \(long[1])")
+  checkStall(field("place", long[1]) == "swift_handler", "the interim line has the place: \(long[1])")
+  // Handed on once, at the end: never for the interim line.
+  expectStall(2, "the 2.4 s stall", place: "swift_handler", ms: 2300...3000)
+
+  // A blocking read on a pipe nobody writes for 600 ms: file_io.
+  var pipeEnds: [Int32] = [0, 0]
+  checkStall(pipe(&pipeEnds) == 0, "a pipe opens")
+  DispatchQueue.global().asyncAfter(deadline: .now() + 0.6) { _ = write(pipeEnds[1], "x", 1) }
+  DispatchQueue.main.sync {
+    var byte: UInt8 = 0
+    _ = read(pipeEnds[0], &byte, 1)
+  }
+  close(pipeEnds[0])
+  close(pipeEnds[1])
+  expectStall(3, "the pipe read", place: "file_io", ms: 550...1000)
+
+  // A sleep in the check's own code: swift_handler.
+  DispatchQueue.main.sync { usleep(600_000) }
+  expectStall(4, "the sleep", place: "swift_handler", ms: 550...1000)
+
+  // A private pasteboard whose owner answers after 600 ms: clipboard.
+  let board = NSPasteboard(name: NSPasteboard.Name("ai.autonomous.harness.stall-check.\(UUID().uuidString)"))
+  let slowType = NSPasteboard.PasteboardType("ai.autonomous.harness.stall-check")
+  let owner = SlowPasteboardOwner()
+  DispatchQueue.main.sync {
+    board.declareTypes([slowType], owner: owner)
+    _ = board.data(forType: slowType)
+  }
+  board.releaseGlobally()
+  expectStall(5, "the pasteboard read", place: "clipboard", ms: 550...1000)
 
   // d) A cap of 3 lines a window: five stalls write three; after the window, the next line says two were not written.
   var capped: MainThreadStallLog!
   DispatchQueue.main.sync {
     capped = MainThreadStallLog(
-      directory: cappedDirectory.path, thresholdMs: 100, pollMs: 50, cap: 3, windowMs: 1500)
+      directory: cappedDirectory.path, thresholdMs: 100, pollMs: 50, cap: 3, windowMs: 1500,
+      onStall: cappedCalls.record)
     capped.start()
   }
   for count in 1...5 {
@@ -149,13 +236,18 @@ private func runStallChecks() {
     summaries.count == 1 && summaries[0].hasSuffix("] WARN  stall   2 stalls over 100 ms not written in the last hour"),
     "one line says 2 stalls were not written: \(afterWindow)")
   checkStall(heldMs(afterWindow[4]) != nil, "the stall after the window has its own line: \(afterWindow)")
+  // Every stall is handed on, those past the cap too.
+  waitForStall("six capped stalls handed on: \(cappedCalls.all)", seconds: 2) { cappedCalls.all.count >= 6 }
+  checkStall(
+    cappedCalls.all.count == 6 && cappedCalls.all.allSatisfy { $0.onMain && $0.place == "swift_handler" },
+    "six stalls, on main, past the cap too: \(cappedCalls.all)")
   _ = capped
 
   // e) A line holds only the stamp, level, category, length and frames.
   for line in stallLines(mainDirectory) + stallLines(cappedDirectory) {
     checkStall(matches(line, placeLine) || matches(line, summaryLine), "a line holds only what it may: \(line)")
   }
-  // A second start is a no-op: nothing went to the second directory.
+  // A second start is a no-op: nothing went to the second directory, and its onStall was never called.
   checkStall(stallLines(secondDirectory).isEmpty, "a second start writes nowhere: \(stallLines(secondDirectory))")
 
   try? FileManager.default.removeItem(at: stallRoot)
@@ -163,7 +255,7 @@ private func runStallChecks() {
   exit(0)
 }
 
-MainThreadStallLog.start(directory: mainDirectory.path)
-MainThreadStallLog.start(directory: secondDirectory.path)
+MainThreadStallLog.start(directory: mainDirectory.path, onStall: mainCalls.record)
+MainThreadStallLog.start(directory: secondDirectory.path, onStall: cappedCalls.record)
 Thread { runStallChecks() }.start()
 CFRunLoopRun()
