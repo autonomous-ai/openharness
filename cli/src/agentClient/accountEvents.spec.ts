@@ -333,14 +333,28 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
     const p = place(where), its = await wait(p, { 10_000: () => {
       let asks = 0
       p.bob.idles('bob')
-      p.bob.service.instead = () => {
-        if (++asks < 4) return { error: 'SERVICE_UNAVAILABLE' }
+      p.bob.service.instead = (ask) => {
+        if (ask.after !== undefined) return null
+        if (++asks < 3) return { error: 'SERVICE_UNAVAILABLE' }
+        // It has just started, and knows no agent yet.
+        if (asks === 3) return { labels: true, cursor: 0, agents: [], events: [] }
         p.bob.service.instead = null
         p.bob.service.tell('bob', { kind: 'limit', limit: LIMIT }, { account: 'Personal', limit: STANDS })
         return null
       }
     } })
     expect([its.code, its.err]).toEqual([EXIT.needsInput, []])
+  })
+
+  it('whose accounts service is off for good, or that is watched while it is down: not asked again (#6241)', async () => {
+    const p = place(where), q = place(where), off = { error: 'SERVICE_UNAVAILABLE' }
+    const idles = ({ bob }: Place, answer: Json) => ({ 10_000: () => { bob.idles('bob', 'Done.'); bob.service.instead = () => answer } })
+    const its = await wait(p, idles(p, { ...off, retryable: false }))
+    expect([its.code, its.err.length, afresh(p).length]).toEqual([EXIT.failed, 1, 1])
+    const watched = await watch(q, idles(q, off))
+    expect(watched.out.at(-1)).toMatch(/bob: done: Done\.$/)
+    // Once for each of the two lines that it said.
+    expect(afresh(q).length).toBeLessThanOrEqual(2)
   })
 
   it('that finished is asked for once', async () => {

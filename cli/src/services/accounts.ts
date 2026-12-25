@@ -93,6 +93,8 @@ const ownAccount = (asker: Asker): boolean => asker.owner && (asker.local || ask
 export interface AccountsDeps extends Pick<ExchangeDeps, 'machines' | 'linked' | 'open'>, Pick<FoldersDeps, 'env' | 'shellAnswers' | 'identities'> {
   /** Every agent of this computer, the stopped ones too, as the core lists them ([eachOnce]). */
   rows(): Promise<readonly AgentView[]>
+  /** Those that run, as the core has them now. */
+  live(): Promise<readonly AgentView[]>
   /** Once the daemon takes requests. */
   connected: Promise<void>
   /** Each time after that. */
@@ -127,7 +129,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const {
     now = Date.now, home = accountHome(), door = createCoreDoor(), env = launchEnv, shellAnswers = loginShellAnswers,
     identities = createIdentities({ readText: settingsThere, env, statusEndedByHarness }),
-    rows = async () => core.agents.all(), connected = Promise.resolve(), reconnected = () => {},
+    rows = async () => core.agents.all(), live = async () => core.agents.live(), connected = Promise.resolve(), reconnected = () => {},
     local = () => openDaemon(whereFor(undefined)),
     tellDials = () => tellLimits(core.dataDir), background = backgroundOf,
     machines = () => accountMachines(), linked = isLinked, open = (machineId: string) => openDaemon(whereFor(undefined), machineId),
@@ -189,10 +191,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const events = createEvents({
     store, home, env, now, log, identity: (id) => identityOf(id),
     switcher: { state: (agentId) => switcher.state(agentId), by: (agentId) => switcher.by(agentId), waits: (agentId) => switcher.waits(agentId) },
-    candidates: (engine) => labels.candidates(engine), lookNow: async (agentIds) => {
-      const isHeard = await heardNow(agentIds)
-      return await watch.lookNow(agentIds) && isHeard
-    },
+    candidates: (engine) => labels.candidates(engine), heardNow: (agentIds) => heardNow(agentIds), lookNow: (agentIds) => watch.lookNow(agentIds),
   })
   const choices = createChoices({
     store: events.store, home, env, now,
@@ -705,15 +704,20 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (store.needsSignIn('claude').size) onMarked()
   }
 
+  /** The agents told of while the core is asked for all of them, for each such ask. */
+  const heardMeanwhile = new Set<Set<string>>()
   /** Hears which conversation each of [agentIds] is in by now. The core tells that at its next look at every agent alone, up to
    *  5 s after a hook said it, and one that stopped at its limit in that time was answered as at none (#6241). False: the core
    *  didn't say it in time. */
   async function heardNow(agentIds: readonly string[]): Promise<boolean> {
     let isHeard = false
-    await within(CORE_WAIT_MS, rows().then((all) => {
-      for (const row of eachOnce(all)) {
-        const { agentId, active, engine, sessionId, transcriptPath } = row, was = running.get(agentId)
-        if (!active || !isEngine(engine) || !agentIds.includes(agentId)) continue
+    // What is told of an agent from now on can be handled before this answer, and is newer than it.
+    const newer = new Set<string>()
+    heardMeanwhile.add(newer)
+    await within(CORE_WAIT_MS, live().finally(() => { heardMeanwhile.delete(newer) }).then((all) => {
+      for (const row of all) {
+        const { agentId, engine, sessionId, transcriptPath } = row, was = running.get(agentId)
+        if (!isEngine(engine) || !agentIds.includes(agentId) || newer.has(agentId)) continue
         if (was?.sessionId !== sessionId || was.transcriptPath !== transcriptPath) runs({ ...row, frameEpoch: was?.frameEpoch })
       }
       isHeard = true
@@ -723,6 +727,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   core.agents.follow?.((event) => {
     updateSkip.heard(event)
+    if (event.kind === 'running' || event.kind === 'ended') for (const ids of heardMeanwhile) ids.add(event.kind === 'running' ? event.session.agentId : event.agentId)
     if (event.kind === 'running') runs(event.session)
     else if (event.kind === 'ended') {
       left(event.agentId)

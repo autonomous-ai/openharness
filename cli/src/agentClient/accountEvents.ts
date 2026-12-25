@@ -100,14 +100,17 @@ export function followAccounts(daemon: Followed['daemon'], agentIds: ReadonlySet
 
   /** [id] by itself, asked again while its machine has not read what it did last and so can't tell that it is at no limit (#6048).
    *  Once that was said, an answer without [id] doesn't take it back: its service has just started again. One that is down is asked
-   *  again as well (#6241). */
-  async function askedAfresh(id: string): Promise<AccountsAnswer | null | 'unanswered'> {
+   *  again as well where [isWaited] (#6241). */
+  async function askedAfresh(id: string, isWaited: boolean): Promise<AccountsAnswer | null | 'unanswered'> {
     const until = now() + FRESH_ANSWER_MS
     let isUnread = false
     for (let ms = FRESH_ANSWER_MS; ms > 0; ms = until - now()) {
       const asked = await accountsAsked(daemon, { agents: [id] }, ms)
       if (asked === 'unanswered') return asked
-      if (asked !== 'down') {
+      if (asked === 'down') {
+        if (!isWaited) return 'unanswered'
+        isUnread = true
+      } else {
         const its = asked?.agents.get(id)
         isUnread = !!asked?.unread || isUnread && !its
         if (!isUnread || its?.limit || its?.switching) return asked
@@ -128,15 +131,16 @@ export function followAccounts(daemon: Followed['daemon'], agentIds: ReadonlySet
     now: (id: string): LabelledAgent | null => standing.get(id) ?? null,
     /** How it stands, asked afresh, with every event until then among its news. Null: nothing is known of it. `unanswered`: its
      *  machine gave no answer in time, or could not read the agent, so whether it stands at a limit isn't known either. One that is
-     *  being switched is given with `unread` instead, as its switch is known. */
-    async fresh(id: string): Promise<Fresh | null | 'unanswered'> {
+     *  being switched is given with `unread` instead, as its switch is known. [isWaited]: its answer ends a wait, so a service that
+     *  is down is given the time to come back. */
+    async fresh(id: string, isWaited = true): Promise<Fresh | null | 'unanswered'> {
       if (cursor === null && asking) {
         const how = await asking
         // It had its time, and hasn't answered.
         if (how === 'unanswered') return how
         if (cursor === null && how === 'answered') return null
       }
-      const asked = await askedAfresh(id)
+      const asked = await askedAfresh(id, isWaited)
       if (asked === 'unanswered') { standing.delete(id); return asked }
       const answer = asked, its = answer?.agents.get(id)
       if (its) standing.set(id, its)
@@ -184,7 +188,7 @@ export function accountsFollowed(now: () => number, heard: () => void) {
       for (const { its } of lines.values()) its.look()
     },
     now: ({ daemon, frame }: Followed): LabelledAgent | null => lines.get(daemon)?.its.now(frame.id) ?? null,
-    fresh: async ({ daemon, frame }: Followed): Promise<Fresh | null | 'unanswered'> => await lines.get(daemon)?.its.fresh(frame.id) ?? null,
+    fresh: async ({ daemon, frame }: Followed, isWaited = true): Promise<Fresh | null | 'unanswered'> => await lines.get(daemon)?.its.fresh(frame.id, isWaited) ?? null,
     news: ({ daemon, frame }: Followed): Happened[] => lines.get(daemon)?.its.news(frame.id) ?? [],
     stoppedAt: ({ daemon, frame }: Followed): number | null => lines.get(daemon)?.its.stoppedAt(frame.id) ?? null,
     close(): void { for (const { its } of lines.values()) its.close() },
@@ -354,7 +358,7 @@ export function watchedAccount(accounts: Accounts, harness: Followed, say: (even
      *  looked at as if it stood at a limit that it has left. `said`: it was. */
     async saidAs(event: WatchEvent | 'limit'): Promise<WatchEvent | 'said' | null> {
       // A watch says what it saw as it was, with no answer as with nothing known: its next look asks again.
-      const fresh = await accounts.fresh(harness), its = fresh === 'unanswered' ? null : fresh
+      const fresh = await accounts.fresh(harness, false), its = fresh === 'unanswered' ? null : fresh
       tell()
       const isThere = STANDS.has(event), restedMs = isHeldBack(its, event, 0) ? rest.for(its) : 0
       if (its?.limit && !said && (isThere || its.switching)) {

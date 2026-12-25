@@ -55,8 +55,9 @@ export async function accountsAnswer(daemon: Pick<Daemon, 'request'>, ask: { age
 export async function accountsAsked(daemon: Pick<Daemon, 'request'>, ask: { agents: 'all' | string[]; after?: number }, ms: number): Promise<AccountsAnswer | null | 'unanswered' | 'down'> {
   const answer = await daemon.request('accounts_list', { labels: true, ...ask }, ms).catch(() => 'unanswered' as const)
   if (answer === 'unanswered') return answer
-  const { labels, cursor, agents, events, unread, error } = answer
-  if (typeof error === 'string' && DOWN.has(error)) return 'down'
+  const { labels, cursor, agents, events, unread, error, retryable } = answer
+  // One that is off for good is not back in seconds.
+  if (typeof error === 'string' && DOWN.has(error)) return retryable === false ? 'unanswered' : 'down'
   if (labels !== true || !Array.isArray(agents) || !isNumber(cursor)) return null
   return {
     cursor, agents: new Map(agents.flatMap((row) => agentIn(row) ?? []).map((agent) => [agent.id, agent])),

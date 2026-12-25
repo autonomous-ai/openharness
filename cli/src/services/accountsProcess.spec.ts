@@ -42,7 +42,10 @@ describe('the accounts in their own process', () => {
     options.onConnected!({ query } as never)
     expect((await deps.rows!()).map((row) => row.agentId)).toEqual(['a1', 'a2'])
     expect(query).toHaveBeenCalledWith('agents')
+    expect(await deps.live!()).toEqual([{ agentId: 'a1' }, { agentId: 'a2', status: 'stopped' }])
+    expect(query).toHaveBeenLastCalledWith('live')
     query.mockResolvedValue({ error: 'UNKNOWN_QUERY' })
+    await expect(deps.live!()).rejects.toMatchObject({ code: 'AGENTS_UNREAD' })
     await expect(deps.rows!()).rejects.toThrow()
   })
 

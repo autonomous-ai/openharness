@@ -52,6 +52,9 @@ export interface EventDeps extends DefaultsDeps {
   /** Who was signed in when last read. Asks nobody, and no more does the next one. */
   identity(id: string): Identity
   candidates(engine: AccountEngine): Promise<Candidate[]>
+  /** Has [row] told which conversation each of those agents is in by now, where it was told of another or of none. False: that
+   *  isn't known. It never rejects. */
+  heardNow(agentIds: readonly string[]): Promise<boolean>
   /** Reads what the transcripts of those agents have gained. Whether each was read. It never rejects. */
   lookNow(agentIds: readonly string[]): Promise<boolean>
   now(): number
@@ -87,7 +90,7 @@ interface Work { agentId: string; stand: Stand; since: number; over: Promise<voi
 interface Way { to: string | undefined; by: SwitchBy; waits: SwitchWaits | null }
 type End = Extract<NewEvent, { by: SwitchBy }>
 
-export function createEvents({ store, switcher, identity, candidates, lookNow, now, log, ...defaults }: EventDeps): {
+export function createEvents({ store, switcher, identity, candidates, heardNow, lookNow, now, log, ...defaults }: EventDeps): {
   /** The store for whatever keeps a stop's limit or ends a switch: what happened goes in that very write. */
   store: AccountStore
   /** Every row of every agent here, as the core tells it. */
@@ -304,8 +307,11 @@ export function createEvents({ store, switcher, identity, candidates, lookNow, n
       // Until its look is over, also one that takes longer than is waited for.
       let isUnread = named !== 'all'
       const fresh = (gone?: AbortSignal): Promise<unknown> => inTime(FRESH_MS, async () => {
-        const ids = asked().map(({ row }) => row.agentId)
-        if (named !== 'all') isUnread = !await lookNow(ids)
+        if (named !== 'all') {
+          // Also of one it was not told of yet, as it has just started.
+          const isHeard = await heardNow(named)
+          isUnread = !await lookNow(asked().map(({ row }) => row.agentId)) || !isHeard
+        }
         await Promise.all(asked().map((its) => homeNow(its).asked))
         // With `after` it follows as an event.
         if (named !== 'all' && after === undefined) await Promise.allSettled([...works].filter(({ agentId }) => isNamed(agentId)).map((each) => each.over))

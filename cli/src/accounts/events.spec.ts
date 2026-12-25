@@ -59,7 +59,7 @@ async function begin(): Promise<void> {
     candidates: async (engine) => [...store.list(engine).filter(({ id }) => !notOffered.has(id)).map((account): Candidate =>
       ({ account, identity: identity(account.id), windows: windows[account.home === null ? 'default' : basename(account.home)] ?? null })),
     ...offeredToo.filter(({ account }) => account.engine === engine)],
-    lookNow: async (agentIds) => { looked.push([...agentIds]); return await look() ?? true },
+    heardNow: async () => true, lookNow: async (agentIds) => { looked.push([...agentIds]); return await look() ?? true },
   })
   await ask({ agents: 'all' })
 }
@@ -789,7 +789,7 @@ describe('the agents of an answer', () => {
     store = createAccountStore(join(root, 'data'), { now: () => now, home, env: async () => ({}) })
     events = createEvents({
       store, home, env: async () => ({}), now: () => now, log: () => {}, identity: () => ({ state: 'unknown' }), switcher: { state: () => null, by: () => null, waits: () => null },
-      candidates: async () => [], lookNow: async () => true,
+      candidates: async () => [], heardNow: async () => true, lookNow: async () => true,
     })
     events.row(row())
     await expect(ask()).rejects.toThrow('accounts.json could not be read')
