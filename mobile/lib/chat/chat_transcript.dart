@@ -1009,7 +1009,7 @@ class ChatConversation extends ChangeNotifier {
       // Cancelled through Harness, a turn ends with this word alone (cli/src/core/turns/cancel.ts). Its time is kept for
       // a `turn_ended` that comes right after it.
       _heardWorking = false;
-      // What was taken for rows of the page gets its own now ([_isInPage]).
+      // What was taken for rows of the page may get its own now ([_isInPage]).
       final ends = _running.isNotEmpty || _taken.isNotEmpty;
       final tries = _endTried();
       _hear(type, payload);
@@ -1241,15 +1241,14 @@ class ChatConversation extends ChangeNotifier {
   /// the next of them. Where it isn't, it is new, and so is all that is told after it.
   bool _isInPage(String type, Map<String, dynamic> payload, ChatItem? row) {
     if (_untold.isEmpty) return false;
-    final idle = type == 'agent_activity';
-    // The agent rests, so all is told: what was taken for some of the page's rows, with more to come, was none.
-    if (!_mayBeLate || idle && _taken.isNotEmpty) {
+    if (!_mayBeLate) {
       _endUntold();
       return false;
     }
     // A piece of an answer is no whole row ([_tell]). One told after a row that was taken for the page's goes with it.
     final whole = row != null && !_isPiece(row), before = _untold;
-    if (whole || idle || type == 'turn_ended') {
+    // Idle is told at a turn's end too, or in its place: the page may have the next turn.
+    if (whole || type == 'turn_ended' || type == 'agent_activity') {
       _untold = _leftAfter(_untold, row);
       if (_untold.isEmpty) {
         _endUntold();
