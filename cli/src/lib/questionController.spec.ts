@@ -1376,6 +1376,59 @@ describe('a dialog that waits on the person (#5479)', () => {
     expect(t.words()).not.toContain('made-up sentence')
     t.watcher.stopAll()
   })
+  // From the box's last word gone to the plan drawn it takes Claude Code 1.5 s (2.1.358), as long as from one read to the next:
+  // two reads can find neither. Closed on them, the same wait rang a second time.
+  describe('a plan behind a draft, one wait', () => {
+    const LINE = 'draft-plan-2.1.358-80x24', WHOLE = 'draft-plan-cleared-2.1.358-80x24', IDLE = 'multiline-draft-2.1.358-40x24'
+    /** The plan's sentence told under its id, by its hook. */
+    const told = async () => {
+      const asked = { now: 'toolu_1' }
+      const t = overDraft([ownScreen(IDLE)], { asking: () => asked.now })
+      await t.ticks(1)
+      const shows = async (name: string, reads: number) => { t.now.screen = ownScreen(name); await t.ticks(reads) }
+      t.watcher.awaitDialog('s1')
+      await shows(LINE, 2)
+      return { ...t, asked, shows, id: t.calls[0]![1] }
+    }
+    it.each([['clearing', 'cleared'], ['sending', 'sent']])('rings once, two reads between its sentence and itself: %s', async (between, whole) => {
+      const t = await told()
+      await t.shows(`draft-plan-${between}-2.1.358-80x24`, 2)
+      await t.shows(`draft-plan-${whole}-2.1.358-80x24`, 3)
+      expect(t.calls).toEqual([['dialog', t.id, 'draft'], ['question', t.id]])
+      t.watcher.stopAll()
+    })
+    it('rings once, its draft cleared and typed again and again', async () => {
+      const t = await told()
+      for (let n = 0; n < 3; n += 1) {
+        await t.shows('draft-plan-clearing-2.1.358-80x24', 2)
+        await t.shows(LINE, 2)
+      }
+      await t.shows(WHOLE, 2)
+      expect(t.calls).toEqual([['dialog', t.id, 'draft'], ['question', t.id]])
+      t.watcher.stopAll()
+    })
+    it('closes on the third read with nothing of it', async () => {
+      const t = await told()
+      await t.shows(IDLE, 2)
+      expect(t.calls).toHaveLength(1)
+      await t.shows(IDLE, 1)
+      expect(t.calls).toEqual([['dialog', t.id, 'draft'], ['gone', t.id]])
+      t.watcher.stopAll()
+    })
+    // Answered, its call has settled: whatever asks next is another wait.
+    it.each([['the next plan, behind a draft', LINE, 'dialog'], ['the next plan, the same words', WHOLE, 'question'], ['a permission', 'draft-permission-cleared-2.1.358-80x24', 'question'],
+      ['a permission over a draft', 'draft-permission-2.1.358-80x24', 'dialog']])('answered, %s rings anew', async (_what, next, as) => {
+      const t = await told()
+      await t.shows(WHOLE, 2)
+      t.asked.now = 'toolu_2'
+      await t.shows(IDLE, 2)
+      expect(t.calls).toEqual([['dialog', t.id, 'draft'], ['question', t.id], ['gone', t.id]])
+      t.watcher.awaitDialog('s1')
+      await t.shows(next, 2)
+      expect(t.calls.slice(3)).toEqual([[as, expect.not.stringMatching(t.id), ...(as === 'dialog' ? ['draft'] : [])]])
+      t.watcher.stopAll()
+    })
+  })
   it('a permission over a draft whose call moved before the box was cleared: the first closes, the next is its own', async () => {
     const asked = { now: 'toolu_1' }
     const t = overDraft([ownScreen('multiline-draft-2.1.358-40x24')], { asking: () => asked.now })
