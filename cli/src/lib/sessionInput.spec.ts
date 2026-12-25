@@ -5200,6 +5200,43 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         t.controller.forget('s1')
       })
 
+      // Claude Code records a paste inside an envelope of its own.
+      it('is told ended when its start is recorded as a paste, once its screen can be read', async () => {
+        let unread = 2, again = false
+        const t = late((_ms, keys) => !keys.length ? screen('working-command') : again && unread-- > 0 ? null : screen('interrupted-command-left'), {
+          submission: { ...inlineSubmission, policy: () => submissionPolicy('claude'), echo: async (_session, recorded) => ({ start: recorded.indexOf('hello'), end: recorded.indexOf('hello') + 5 }) } })
+        await t.sent('hello')
+        expect(await settle(t.controller.cancelConfirmed('s1'))).toBe(true)
+        again = true
+        t.controller.onTurnStarted('s1', '<pasted_content id="04e3">\nhello\n</pasted_content id="04e3">')
+        await vi.advanceTimersByTimeAsync(4_000)
+        expect(t.restop).toHaveBeenCalledExactlyOnceWith('s1', true)
+        t.controller.forget('s1')
+      })
+
+      it('is not told ended again where its own end comes with its start', async () => {
+        const t = late((_ms, keys) => keys.length ? screen('interrupted-command-left') : screen('working-command'))
+        await t.sent('hello')
+        expect(await settle(t.controller.cancelConfirmed('s1'))).toBe(true)
+        t.controller.onTurnStarted('s1', 'hello')
+        t.controller.onTurnEnded('s1', false, true)
+        await vi.advanceTimersByTimeAsync(4_000)
+        expect(t.restop).not.toHaveBeenCalled()
+        t.controller.forget('s1')
+      })
+
+      it('is not told ended while its screen can\'t be read', async () => {
+        let again = false
+        const t = late((_ms, keys) => again ? null : keys.length ? screen('interrupted-command-left') : screen('working-command'))
+        await t.sent('hello')
+        expect(await settle(t.controller.cancelConfirmed('s1'))).toBe(true)
+        again = true
+        t.controller.onTurnStarted('s1', 'hello')
+        await vi.advanceTimersByTimeAsync(4_000)
+        expect(t.restop).not.toHaveBeenCalled()
+        t.controller.forget('s1')
+      })
+
       it('is left as it is after a Stop that ended it, when it runs, is of other words, or was open as the Stop came', async () => {
         for (const [open, words, runs] of [[false, 'hello', true], [false, 'something else', false], [true, 'hello', false]] as const) {
           let again = false

@@ -230,6 +230,17 @@ describe('Claude Code\'s own turn, as a Stop reads it', () => {
     expect(screen.inspect(fresh).turn).toEqual({ drawn: false })
   })
 
+  // Made from the captures: a message queued under an answer that streams, its rows coloured from the first column.
+  it.each([
+    ['a command\'s name first', ['❯ /review the diff']],
+    ['the words of an end in its second row', ['❯ look at this', '\u001b[38;5;248m  ⎿  Interrupted · What should Claude do instead?\u001b[39m']],
+  ])('is not told over under a queued message with %s', (_what, message) => {
+    const queued = redrawn(stop('stream-draft'), (rows, at) => {
+      rows.splice(at(/^❯\shalf/) - 2, 1, ...message, '\u001b[38;5;248m  ⎿  Queued · ctrl+x ctrl+s to send now\u001b[39m')
+    })
+    expect(screen.inspect(queued).turn).toEqual({ drawn: null })
+  })
+
   // The same with a command of its own typed before it, whose row and answer are the last there.
   it.each([
     ['is over with words in the box under its own command and what that said', (rows: string[]) => rows, { drawn: false }],

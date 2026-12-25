@@ -58,6 +58,8 @@ const STOPPED = /^∷ (?:Interrupted\b|Background agents stopped)/u
 const STOPPED_UNDER = /^ {2}⎿ {2}Interrupted · /, DECLINED = /^● Declined to answer Claude's questions/u
 /** A row of its own under one at the edge, in its colour from the first column on: an answer's are two plain columns in. */
 const OWN_UNDER = /^(?:\u001b\[[\d;]*m)*?\u001b\[(?:38;[\d;]+|3[0-7]|9[0-7])m(?:\u001b\[[\d;]*m)* {2}⎿ /
+/** Under a message that waits, whose own rows are in that colour too: none of them says a turn ended. */
+const QUEUED = /^ {2}⎿ {2}Queued · /
 /** A command of its own as it was typed: it begins no turn once it has said something under it. */
 const COMMAND = /^❯ \//u
 /** Its banner's picture, which a new conversation has over its first prompt. */
@@ -106,7 +108,8 @@ export function ownTurn(capture: string): ScreenReading['turn'] {
   const empty = !box.typed && { empty: true as const }
   if (agents) return { drawn: false, agents, ...empty }
   if (waits || OVER_WORDS.test(near)) return undefined
-  const own = (index: number) => OWN_UNDER.test(raw[index] ?? '')
+  const queued = over.some((line, index) => index > last && QUEUED.test(line))
+  const own = (index: number) => !queued && OWN_UNDER.test(raw[index] ?? '')
   const ended = last < 0 ? over.some((line) => BANNER.test(line)) : (spins && DONE.test(said)) || STOPPED.test(over[last]!)
     || (DECLINED.test(said) && own(last + 1)) || (COMMAND.test(said) && under > 0 && own(last + under)) || over.some((line, index) => index > last && STOPPED_UNDER.test(line) && own(index))
   if (!footer || !(hinted || ended)) return { drawn: null }

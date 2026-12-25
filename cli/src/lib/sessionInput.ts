@@ -1525,7 +1525,7 @@ export class SessionInputController {
     const late = state.lateStop
     state.lateStop = undefined
     state.ctrlC = undefined
-    if (late && this.now() <= late.until && fingerprint(userMessage) === late.fingerprint) void this.lateStop(sessionId, state, late.ended)
+    if (late && this.now() <= late.until) void this.lateStop(sessionId, state, late, userMessage)
     const session = this.controlSession(sessionId)
     // An exact echo of the typed prompt needs no reading. Anything else is, for an engine whose own code
     // reads its submissions, that engine's to unwrap (Claude Code 2.1.283 records a bracketed paste inside
@@ -2189,20 +2189,27 @@ export class SessionInputController {
    * The app's own Stop for the turn of a message a Stop found sent and not started ([InputState.lateStop]), once it shows:
    * only while it shows going on, with nothing of the person's in the box and nothing sent since. Their work goes on.
    */
-  private async lateStop(sessionId: string, state: InputState, ended?: true): Promise<void> {
+  private async lateStop(sessionId: string, state: InputState, { fingerprint: typed, ended }: NonNullable<InputState['lateStop']>, started: string): Promise<void> {
     const session = this.controlSession(sessionId)
     const stop = session && this.deps.submission.stop(session.engine)
     if (!session || !stop || !this.deps.restop) return
-    const sends = state.sends
-    const screen = await this.stopRead(session, this.now() + STOP_READ_MS)
-    if (state.sends !== sends || this.states.get(sessionId) !== state) return
-    // Ended by the Stop, it is told so, unless one of the same words runs: that is a later one.
-    if (ended) {
-      if (!screen || !stopGoesOn(stop, screen)) this.deps.restop(sessionId, true)
-      return
+    const { sends, ends } = state
+    if (fingerprint(started) !== typed && (!this.deps.submission.policy(session.engine) || await this.typedPrint(session, started) !== typed)) return
+    for (let reads = 1; ; reads++) {
+      const screen = await this.stopRead(session, this.now() + STOP_READ_MS)
+      // Its own end may come with its start: it is told already.
+      if (state.sends !== sends || state.ends !== ends || this.states.get(sessionId) !== state) return
+      const goesOn = !!screen && stopGoesOn(stop, screen)
+      if (!ended) {
+        if (goesOn && !screen.pane.draft && !this.deps.left?.has(session.agentId)) this.deps.restop(sessionId)
+        return
+      }
+      // Ended by the Stop, it is told so once the screen says it. One of the same words that runs is a later one.
+      if (goesOn) return
+      if (screen && (stop.byBusy || screen.turn?.drawn === false || screen.turn?.gone)) { this.deps.restop(sessionId, true); return }
+      if (reads === STOP_REDRAW_READS) return
+      await this.pause(STOP_REDRAW_MS)
     }
-    if (!screen || !stopGoesOn(stop, screen) || screen.pane.draft || this.deps.left?.has(session.agentId)) return
-    this.deps.restop(sessionId)
   }
 
   /** Presses [key] in [agentId]'s pane, unless [allowed] says no more by the time the pane takes it. It may wait seconds for
