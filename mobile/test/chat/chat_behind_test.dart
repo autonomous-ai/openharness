@@ -31,8 +31,17 @@ List<_Event> _many(int count, String name) => [
 
 /// A conversation as its computer keeps it, [size] events a page, and its chat on the phone.
 class _Talk {
-  _Talk(this.kept, {this.size = 80, bool streamsText = false}) {
-    chat = ChatConversation(read: _read, streamsText: streamsText);
+  _Talk(
+    this.kept, {
+    this.size = 80,
+    bool streamsText = false,
+    bool saysStartTwice = false,
+  }) {
+    chat = ChatConversation(
+      read: _read,
+      streamsText: streamsText,
+      saysStartTwice: saysStartTwice,
+    );
   }
 
   final List<_Event> kept;
@@ -441,6 +450,295 @@ void main() {
       await talk.readsOwed();
       expect(talk.drawn, ['build', 'Built.', 'Tested.', 'Pushed.']);
     });
+  });
+
+  // The computer's page has a message a moment after it told it.
+  group("the person's own message, sent on return,", () {
+    /// A chat of [had] on a new line, on which [missed] was never told.
+    Future<_Talk> back(
+      List<_Event> had, {
+      List<_Event> missed = const [],
+      int size = 80,
+      bool saysStartTwice = false,
+    }) async {
+      final talk = _Talk(had, size: size, saysStartTwice: saysStartTwice);
+      await talk.chat.open();
+      talk
+        ..chat.outOfHearing()
+        ..misses(missed);
+      return talk;
+    }
+
+    test('is there all along, once, and last where the page does not have it '
+        'yet', () async {
+      final talk = await back([_asks('build')], missed: [_says('Built.')]);
+      talk.told([_starts('push')]);
+      final seen = <int>{};
+      talk.chat.addListener(
+        () => seen.add(talk.drawn.where((row) => row == 'push').length),
+      );
+      await talk.readsOwed();
+      expect(talk.drawn, ['build', 'Built.', 'push']);
+      expect(seen, {1});
+      talk.misses([_asks('push')]);
+      talk.hears([_says('Pushed.')]);
+      talk.chat.fallBehind();
+      await talk.readsOwed();
+      expect(talk.drawn, ['build', 'Built.', 'push', 'Pushed.']);
+    });
+
+    test('is there once where the page has it', () async {
+      for (final since in [
+        <_Event>[],
+        [_says('On it.')],
+      ]) {
+        final talk = await back([_asks('build')], missed: [_says('Built.')]);
+        talk
+          ..misses([_asks('push'), ...since])
+          ..told([_starts('push'), ...since]);
+        final row = talk.chat.items[1];
+        await talk.readsOwed();
+        expect(talk.drawn, [
+          'build',
+          'Built.',
+          'push',
+          if (since.isNotEmpty) 'On it.',
+        ]);
+        expect(talk.chat.items[2], same(row));
+      }
+    });
+
+    for (final (what, had, missed, live, page, shown)
+        in <
+          (
+            String,
+            List<String>,
+            List<String>,
+            List<String>,
+            List<String>,
+            List<String>,
+          )
+        >[
+          (
+            'asked before and answered, and not in the page now',
+            ['go on', 'Done.'],
+            ['Tested.'],
+            [],
+            [],
+            ['go on', 'Done.', 'Tested.', 'go on'],
+          ),
+          (
+            'asked before and answered, and in the page now',
+            ['go on', 'Done.'],
+            ['Tested.'],
+            [],
+            ['go on'],
+            ['go on', 'Done.', 'Tested.', 'go on'],
+          ),
+          (
+            'the only row before, and not in the page now',
+            ['go on'],
+            [],
+            [],
+            [],
+            ['go on', 'go on'],
+          ),
+          (
+            'the only row before, and in the page now',
+            ['go on'],
+            [],
+            [],
+            ['go on'],
+            ['go on', 'go on'],
+          ),
+          (
+            'asked and answered on this line already, and not in the page now',
+            ['build'],
+            ['Built.'],
+            ['go on', 'Done.'],
+            [],
+            ['build', 'Built.', 'go on', 'Done.', 'go on'],
+          ),
+          (
+            'asked and answered on this line already, and in the page now',
+            ['build'],
+            ['Built.'],
+            ['go on', 'Done.'],
+            ['go on'],
+            ['build', 'Built.', 'go on', 'Done.', 'go on'],
+          ),
+          (
+            'asked meanwhile on the computer, with more after it, and not in the '
+                'page now',
+            ['build'],
+            ['go on', 'Done.', 'push', 'Pushed.'],
+            [],
+            [],
+            ['build', 'go on', 'Done.', 'push', 'Pushed.', 'go on'],
+          ),
+          (
+            'asked meanwhile on the computer, and in the page now',
+            ['build'],
+            ['go on', 'Done.'],
+            [],
+            ['go on'],
+            ['build', 'go on', 'Done.', 'go on'],
+          ),
+        ]) {
+      test('in the words of one $what: both are there', () async {
+        // An answer has a capital.
+        _Event said(String text) =>
+            text[0] == text[0].toUpperCase() ? _says(text) : _asks(text);
+        final talk = await back(
+          [...had.map(said)],
+          missed: [...missed.map(said)],
+        );
+        talk
+          ..hears([...live.map(said)])
+          ..misses([...page.map(said)])
+          ..told([_starts('go on')]);
+        final row = talk.chat.items.last;
+        await talk.readsOwed();
+        expect(talk.drawn, shown);
+        expect(talk.chat.items.last, same(row));
+        // The same words again are another message.
+        talk.told([_starts('go on')]);
+        expect(talk.drawn, [...shown, 'go on']);
+      });
+    }
+
+    test('stands before what is told while the page is read', () async {
+      final talk = await back([_asks('build')], missed: [_says('Built.')]);
+      talk.told([_starts('push')]);
+      final page = Completer<void>();
+      talk.comes = page.future;
+      final read = talk.chat.catchUp();
+      await _settle();
+      talk.told([_says('On it.'), _asks('and tag it')]);
+      page.complete();
+      await read;
+      expect(talk.drawn, ['build', 'Built.', 'push', 'On it.', 'and tag it']);
+    });
+
+    test('ends the command that the page ends on', () async {
+      final talk = await back([_asks('build')], missed: [_runs('make')]);
+      talk.told([_starts('push')]);
+      await talk.readsOwed();
+      expect(talk.held, ['build', 'make', 'push']);
+      expect(talk.chat.items[1].toolOver, isTrue);
+    });
+
+    test('said twice by its engine is one row, read between the two', () async {
+      final talk = await back(
+        [_asks('build')],
+        missed: [_says('Built.')],
+        saysStartTwice: true,
+      );
+      talk.told([_starts('push')]);
+      await talk.readsOwed();
+      talk.told([_asks('push')]);
+      expect(talk.drawn, ['build', 'Built.', 'push']);
+    });
+
+    test('said twice by its engine is one row, the second time while the page '
+        'is read', () async {
+      final talk = await back(
+        [_asks('build')],
+        missed: [_says('Built.')],
+        saysStartTwice: true,
+      );
+      talk.told([_starts('push')]);
+      final page = Completer<void>();
+      talk.comes = page.future;
+      final read = talk.chat.catchUp();
+      await _settle();
+      talk.told([_asks('push')]);
+      page.complete();
+      await read;
+      expect(talk.drawn, ['build', 'Built.', 'push']);
+    });
+
+    test('stays where the line went again before the page was read', () async {
+      final talk = await back([_asks('build')], missed: [_says('Built.')]);
+      talk
+        ..told([_starts('push')])
+        ..chat.outOfHearing();
+      await talk.readsOwed();
+      expect(talk.drawn, ['build', 'Built.', 'push']);
+    });
+
+    test('stays on a line that was kept too', () async {
+      final talk = _Talk([_asks('go on'), _says('Done.')]);
+      await talk.chat.open();
+      talk
+        ..chat.fallBehind()
+        ..told([_starts('go on')]);
+      await talk.readsOwed();
+      expect(talk.drawn, ['go on', 'Done.', 'go on']);
+    });
+
+    test(
+      'goes where it was heard before the chat fell behind, or the page went '
+      'on past it',
+      () async {
+        final before = _Talk([_asks('build')]);
+        await before.chat.open();
+        before
+          ..told([_starts('push')])
+          ..chat.fallBehind();
+        await before.readsOwed();
+        expect(before.drawn, ['build']);
+
+        // The conversation has it in other words.
+        final past = await back([_asks('build')]);
+        past
+          ..misses([_asks('push it')])
+          ..told([_starts('/push')])
+          ..hears([_says('Pushed.')]);
+        await past.readsOwed();
+        expect(past.drawn, ['build', 'push it', 'Pushed.']);
+      },
+    );
+
+    test('begins the turn that the computer picked back up: once, with what it '
+        'did since', () async {
+      final talk = await back(
+        [_asks('build')],
+        missed: [_asks('push'), _runs('git push'), _says('Pushed.')],
+      );
+      talk.told([
+        {
+          'type': 'turn_started',
+          'payload': {'userMessage': 'push', 'replay': true},
+        },
+      ]);
+      await talk.readsOwed();
+      expect(talk.drawn, [
+        'build',
+        'push',
+        ['git push'],
+        'Pushed.',
+      ]);
+    });
+
+    test(
+      'is not taken for one in the same words that is further back than what '
+      'was read',
+      () async {
+        final talk = await back(
+          [_asks('go on'), ..._many(4, 'a')],
+          missed: _many(40, 'b'),
+          size: 5,
+        );
+        talk.hears([_asks('go on'), _says('On it.')]);
+        await talk.readsOwed();
+        expect(talk.held, [
+          for (var i = 17; i < 40; i++) 'b$i',
+          'go on',
+          'On it.',
+        ]);
+      },
+    );
   });
 
   group('a read that fails', () {
