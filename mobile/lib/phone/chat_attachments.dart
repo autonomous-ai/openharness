@@ -29,14 +29,14 @@ Future<UploadEnd> pasteAttached(
   Attached what, {
   required String path,
   required String name,
-  required TerminalSession? Function() session,
+  required Future<TerminalSession?> Function() session,
   required void Function(String message) report,
 }) async {
   final file = XFile(path);
   if (what == Attached.file) {
     final bytes = await readFileToSend(file, report);
     if (bytes == null) return UploadEnd.notSent;
-    return await session()?.pasteFile(name, bytes) ?? UploadEnd.notSent;
+    return await (await session())?.pasteFile(name, bytes) ?? UploadEnd.notSent;
   }
   final Uint8List bytes;
   try {
@@ -47,5 +47,5 @@ Future<UploadEnd> pasteAttached(
   }
   final png = await pngToSend(bytes, report);
   if (png == null) return UploadEnd.notSent;
-  return await session()?.pasteImage(png) ?? UploadEnd.notSent;
+  return await (await session())?.pasteImage(png) ?? UploadEnd.notSent;
 }

@@ -2534,7 +2534,8 @@ class _TerminalPageState extends State<TerminalPage>
   }
 
   /// Puts what was picked into the agent's prompt, once it is called. A terminal another app holds is taken back for it
-  /// now, by the person's own pick or second try, and not by the turn of one that waited.
+  /// now, by the person's own pick or second try. The turn of one that waited only waits for the terminal, as after a
+  /// short break.
   Future<UploadEnd> Function() _intoPrompt(
     Attached what,
     String path,
@@ -2542,24 +2543,24 @@ class _TerminalPageState extends State<TerminalPage>
     void Function(String message) report,
   ) {
     final TerminalPage(:notifier, :machineId, :agentId) = widget;
-    final ready = mounted && widget.isActive
-        ? _sessionForInput(why: 'attach')
-        : null;
-    TerminalSession? pane() =>
-        notifier.paneOfAgent(machineId, agentId)?.session;
-    return () async {
-      await ready;
-      if (pane() case final session? when _clearsFirstTask(session)) {
-        await session.clearFirstTask();
-      }
-      return pasteAttached(
-        what,
-        path: path,
-        name: name,
-        session: pane,
-        report: report,
-      );
-    };
+    if (mounted && widget.isActive) {
+      unawaited(_sessionForInput(why: 'attach'));
+    }
+    return () => pasteAttached(
+      what,
+      path: path,
+      name: name,
+      report: report,
+      session: () async {
+        final session = await _takingInput(
+          () => notifier.paneOfAgent(machineId, agentId)?.session,
+        );
+        if (session != null && _clearsFirstTask(session)) {
+          await session.clearFirstTask();
+        }
+        return session;
+      },
+    );
   }
 
   /// A tap on what is in the message box: what was not sent goes again, any other picture opens.
@@ -2678,13 +2679,24 @@ class _TerminalPageState extends State<TerminalPage>
     if (_shared && _sharedViewOnly(current())) return null;
     appLog.info(why, 'terminal not ours at send — taking it back');
     await _takeControl();
-    for (var waited = 0; waited < 60 && mounted; waited++) {
+    final session = await _takingInput(current, goesOn: () => mounted);
+    if (session == null) {
+      appLog.warn(why, 'terminal not back in 6s — take kept');
+    }
+    return session;
+  }
+
+  /// [current] as soon as it takes input; null when it hasn't for 6 s, or [goesOn] says no more.
+  static Future<TerminalSession?> _takingInput(
+    TerminalSession? Function() current, {
+    bool Function()? goesOn,
+  }) async {
+    for (var waited = 0; waited < 60 && (goesOn?.call() ?? true); waited++) {
       if (current() case final session? when session.acceptsInput) {
         return session;
       }
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
-    appLog.warn(why, 'terminal not back in 6s — take kept');
     return null;
   }
 
