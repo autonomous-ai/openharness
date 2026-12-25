@@ -372,7 +372,11 @@ interface InputState {
   /** What the last Stop put back in the box of the messages the person sent from an app, as it put them, in the process and
    *  conversation it stopped: a box holding exactly them holds no draft of anyone's, and the next message goes in with them,
    *  as before #6217. Let go at a turn, a message typed, a key on the computer ([handTyped]) or another process. */
-  appBack?: { words: string; session: RegisteredSession; handTyped?: number }
+  appBack?: { words: string[]; session: RegisteredSession; handTyped?: number }
+  /** The message the open turn began with, or is to: one typed into an idle box, or the queue a Stop left to be run. Claude
+   *  Code puts a prompt stopped before its first word back in the box, which is the person's own when an app sent it. Let go
+   *  at a turn of other words. */
+  begun?: { text: string; app: boolean; handTyped?: number }
   /** The message awaiting confirmation is a first task an earlier daemon typed ([adoptTypedFirstTask]): this one never
    *  pasted it, and the box may hold the person's draft, so it gets an Enter only on a box read to hold it. */
   adopted: boolean
@@ -1514,6 +1518,7 @@ export class SessionInputController {
     // The person sent what was in the box: a wait for it begins again, and no words a Stop put back are in it as they were.
     state.boxSince = undefined
     state.appBack = undefined
+    if (state.begun && turnKey(state.begun.text) !== turnKey(userMessage)) state.begun = undefined
     // A turn of other words is the person's: the Stop's late key is for the message it found sent and not started.
     const late = state.lateStop
     state.lateStop = undefined
@@ -1635,7 +1640,9 @@ export class SessionInputController {
   /** [content] was typed: into a running turn of an engine that queues it, it waits there, after those before it; else it began a turn
    *  of its own, and nothing waits. */
   private typedInto(state: InputState, session: RegisteredSession, text: string, app: boolean): void {
-    state.typedUnread = state.turnOpen && this.typesWhileBusy(session.engine) ? [...state.typedUnread, { text, app }].slice(-MAX_QUEUE_ITEMS) : []
+    const queued = state.turnOpen && this.typesWhileBusy(session.engine)
+    state.typedUnread = queued ? [...state.typedUnread, { text, app }].slice(-MAX_QUEUE_ITEMS) : []
+    if (!queued) state.begun = { text, app, handTyped: state.handTyped }
   }
 
   /** A turn began with [prompt]: the messages typed it is of were read, and so were those before them ([teamRead]). */
@@ -1644,6 +1651,7 @@ export class SessionInputController {
       const is = turnKey(text)
       const last = state.typedUnread.findIndex(({ text: own }, i) => is === turnKey(own)
         || is === turnKey(state.typedUnread.slice(0, i + 1).map((typed) => typed.text).join('\n')))
+      if (last >= 0) state.begun = { text, app: state.typedUnread.slice(0, last + 1).every((typed) => typed.app), handTyped: state.handTyped }
       state.typedUnread = state.typedUnread.slice(last + 1)
       return last >= 0
     }
@@ -1657,7 +1665,7 @@ export class SessionInputController {
     const back = state.appBack
     if (!back || back.handTyped !== state.handTyped || back.session.sessionId !== session.sessionId
       || !((!back.session.processIdentity && !session.processIdentity) || sameProcessIdentity(back.session.processIdentity, session.processIdentity))) return undefined
-    return [back.words]
+    return back.words
   }
 
   /** A Stop's key is in: what a teammate typed and was not seen read may be in the box, for the next message to send first. While one
@@ -1926,13 +1934,19 @@ export class SessionInputController {
     // What the engine's queue holds as the key goes in, which it puts back in the box as it stood: the person's own among it
     // lets their next message in with it (#6217). Taken before the key, as personsAhead is.
     const ownAhead = tells && state.typedUnread.some((typed) => typed.app), queued = state.typedUnread.map((typed) => typed.text).join('\n')
+    // And the open turn's own words, when the person's message from an app began it and no key went in on the computer since.
+    const begun = tells && state.begun?.app && state.begun.handTyped === state.handTyped ? state.begun.text : undefined
+    const allApp = state.typedUnread.every((typed) => typed.app)
     const press = async (key: string): Promise<boolean | TerminalActionResult> => {
       const result = await this.key(session.agentId, key)
       if (this.stopping && !keyWentIn(result)) throw new StopUnsure()
       if (keyWentIn(result)) {
         state.typedUnread = []
-        // A second Stop with nothing queued since puts nothing back: what the first did stays known, read exactly as ever.
-        if (queued) state.appBack = ownAhead ? { words: queued, session: structuredClone(session), handTyped: state.handTyped } : undefined
+        // A second Stop with nothing queued or begun since puts nothing back: what the first did stays known, read exactly as ever.
+        const words = [...(ownAhead && queued ? [queued] : []), ...(begun ? [begun] : [])]
+        if (queued || state.begun) state.appBack = words.length ? { words, session: structuredClone(session), handTyped: state.handTyped } : undefined
+        // Claude Code runs the queue as a turn of its own at this key.
+        state.begun = queued ? { text: queued, app: allApp, handTyped: state.handTyped } : undefined
       }
       return result
     }
@@ -2236,6 +2250,7 @@ export class SessionInputController {
     state.teamUnread = []
     state.typedUnread = []
     state.appBack = undefined
+    state.begun = undefined
     this.onTurnEnded(sessionId, true)
   }
 
