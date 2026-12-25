@@ -20,6 +20,7 @@ accounts/setup.spec.ts
 accounts/store.spec.ts
 accounts/switcher.spec.ts
 accounts/watch.spec.ts
+agentClient/backgroundShown.spec.ts
 agentClient/commands.spec.ts
 agentClient/computerUse.spec.ts
 agentClient/daemon.spec.ts
