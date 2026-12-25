@@ -37,6 +37,11 @@ export interface SubmissionPolicy {
   readonly askedKey?: 'Escape'
   /** A turn that a No or an Esc to what it asked ends puts a message typed into it, and not yet read, back in its box, unsent. */
   readonly abortGivesBack?: true
+  /**
+   * It takes pictures from the clipboard into its box, as marks, each [apartMs] after the last or later. [dropsKeys]: it takes
+   * none while it starts, so a Ctrl+V that shows nothing is pressed again. Absent: none from us.
+   */
+  readonly pictures?: { readonly apartMs: number; readonly dropsKeys: boolean }
 }
 
 /**
@@ -63,6 +68,16 @@ export interface StopPolicy {
   readonly leftRunning: { readonly others: string, readonly unsent: string, readonly both: string }
 }
 
+/** The pictures in a box, and no word of what else it holds. */
+export interface BoxPictures {
+  /** The numbers of its `[Image #n]`, in order, at most 64. */
+  marks: readonly number[]
+  /** What else it holds: the first 16 hex letters of its SHA-256, every space out; '' for nothing. */
+  rest: string
+  /** The cell its cursor is drawn at, counted from the box's first; null where none is drawn. */
+  cursor: number | null
+}
+
 /** What a pane shows of a prompt core typed. Facts only: core decides whether Enter is pressed again. */
 export interface SubmissionReading {
   /** The prompt's text is still in the composer: the box's rows hold it, unsent, where the engine's reader finds
@@ -77,6 +92,8 @@ export interface SubmissionReading {
    *  the engine's label or shown in part, which a person's text could too; `empty`; `other`, text that is not the prompt;
    *  `unreadable`, no box on screen. */
   box: 'empty' | 'own' | 'maybe' | 'other' | 'unreadable'
+  /** The pictures in it. Null with no box, with one that shows only part of what it holds, and for an engine that takes none. */
+  pictures: BoxPictures | null
 }
 
 /** Where, in a prompt as the engine recorded it, the text that was typed lies: its own wrapping left out. */

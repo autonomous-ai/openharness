@@ -15,6 +15,8 @@ export const policy: SubmissionPolicy = {
   // A No or an Esc to its approval ends the turn and puts a message typed into it back in the box, unsent: measured with
   // 0.180.0 through Harness (__fixtures__/aborted-message-back-*). Claude Code 2.1.358 sends such a message as its next turn.
   abortGivesBack: true,
+  // It takes none within 250 ms of the last Ctrl+V (0.180.0, its chatwidget/clipboard.rs, #6162).
+  pictures: { apartMs: 300, dropsKeys: true },
   // The app's Stop (#6069). Ctrl-C quits a Codex that is idle, as one is when a Stop lands just as its turn ends, so Esc, the
   // key its working line names, and only while its turn goes on or it asks: on an approval Esc is "No, and tell Codex what
   // to do differently", which ends the turn and runs nothing, and on a question it ends the turn, as its footer says. A

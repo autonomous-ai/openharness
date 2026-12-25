@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from 'node:util'
+import { cellAdvance } from '../../lib/cellAdvance.js'
 import type { ComposerState } from '../facets/screen.js'
 import { screenLines } from '../kit/composer.js'
 import { claudeCappedRule, claudePopupOpen, claudeTallDraftBottom, claudeWindowsComposer } from '../kit/pane.js'
@@ -10,14 +12,16 @@ import { claudeCappedRule, claudePopupOpen, claudeTallDraftBottom, claudeWindows
  */
 export const CLAUDE_RULE = /^─{3,}(?:.*─)?$/
 
-/** The prompt box as drawn: its rows, its `❯` off the first, and the index of its bottom rule; null with no box on screen. */
-function composerBox(lines: string[]): { draft: string[]; bottom: number } | null {
+/** The prompt box as drawn: its rows, its `❯` off the first, the index of its bottom rule, and whether its first rows are out of
+ *  sight; null with no box on screen. */
+function composerBox(lines: string[]): { draft: string[]; bottom: number; cut: boolean } | null {
   // On Windows its marker can be `>` (kit/pane.ts `claudeWindowsComposer`): a resent message was refused as
   // `prompt_hidden` there (DESKTOP-0TFH0OJ, 2026-10-23).
   const prompt = Math.max(lines.findLastIndex((line) => /^❯(?:\s|$)/.test(line)), claudeWindowsComposer(lines))
   let bottom = lines.findIndex((line, index) => index > prompt && CLAUDE_RULE.test(line.trim()))
   let draft: string[]
-  if (prompt >= 1 && CLAUDE_RULE.test(lines[prompt - 1].trim()) && bottom >= 0) {
+  const cut = !(prompt >= 1 && CLAUDE_RULE.test(lines[prompt - 1].trim()) && bottom >= 0)
+  if (!cut) {
     draft = [lines[prompt].replace(/^[❯>]\s?/, ''), ...lines.slice(prompt + 1, bottom)]
   } else {
     // A draft taller than the box: from 2.1.339 Claude Code caps it, its top rule reads `─── ↑ 12 more ───` and the `❯`
@@ -42,7 +46,7 @@ function composerBox(lines: string[]): { draft: string[]; bottom: number } | nul
     }
   }
   // Nothing ruled under the box: a dialog of Claude Code's own is drawn ruled, in its place.
-  return lines.slice(bottom + 1).some((line) => CLAUDE_RULE.test(line.trim())) ? null : { draft, bottom }
+  return lines.slice(bottom + 1).some((line) => CLAUDE_RULE.test(line.trim())) ? null : { draft, bottom, cut }
 }
 
 export function composerState(capture: string): ComposerState {
@@ -52,9 +56,23 @@ export function composerState(capture: string): ComposerState {
   return claudePopupOpen(box.draft, lines.slice(box.bottom + 1)) ? 'popup' : 'ready'
 }
 
+const cells = (text: string): number => Array.from(stripVTControlCharacters(text)).reduce((sum, letter) => sum + cellAdvance(letter.codePointAt(0)!), 0)
+/** Whether an SGR turns reverse video on: a 7 of its own, not a colour's number. */
+const reverses = (params: string): boolean => /(?:^|;)7(?:;|$)/.test(params.replace(/[34]8;(?:5;\d+|2;\d+;\d+;\d+)/g, ''))
+
+/** The cell of the box's cursor, which Claude Code draws reversed: over all its [rows], each [width] wide, from the first after `❯ `. */
+function cursorCell(rows: string[], width: number): number | null {
+  for (const [index, row] of rows.entries()) {
+    for (const sgr of row.matchAll(/\u001b\[([0-9;:]*)m/g)) if (reverses(sgr[1]!)) return index * width + cells(row.slice(0, sgr.index)) - 2
+  }
+  return null
+}
+
 /** The rows of the prompt box, as many as it shows, none under them its own: its bottom rule ends it. Null with no box on screen. */
-export function composerRows(capture: string): { rows: string[]; under: string[] } | null {
-  const box = composerBox(screenLines(capture).lines)
-  return box && { rows: box.draft, under: [] }
+export function composerRows(capture: string): { rows: string[]; under: string[]; cut: boolean; cursor: number | null } | null {
+  const { lines, raw } = screenLines(capture), box = composerBox(lines)
+  if (!box) return null
+  const { draft, bottom, cut } = box
+  return { rows: draft, under: [], cut, cursor: cursorCell(raw.slice(bottom - draft.length, bottom), cells(lines[bottom]!)) }
 }
 
