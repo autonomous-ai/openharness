@@ -481,9 +481,11 @@ eye/command.windows.real.spec.ts
 gateway/accountHttp.spec.ts
 gateway/gateway.spec.ts
 gateway/gatewayProcess.spec.ts
+gateway/hoursAway.spec.ts
 gateway/keyRoutes.spec.ts
 gateway/productUsage.spec.ts
 gateway/remoteShare.spec.ts
+gateway/renewalLines.spec.ts
 gateway/reportFailure.spec.ts
 gateway/share.spec.ts
 gateway/tabRelay.spec.ts
@@ -544,12 +546,14 @@ lib/askShell.spec.ts
 lib/attachTracker.spec.ts
 lib/attachTranscript.real.spec.ts
 lib/attachTranscript.spec.ts
+lib/authRefresh.spec.ts
 lib/authSession.spec.ts
 lib/autonomous-device/addonCommand.spec.ts
 lib/autonomous-device/command.spec.ts
 lib/autonomous-device/results.spec.ts
 lib/autonomous-device/store.spec.ts
 lib/autonomous-device/storeRuntime.spec.ts
+lib/backendLookup.spec.ts
 lib/backgroundCommands.spec.ts
 lib/binaryOnPath.spec.ts
 lib/bindingEvidence.golden.spec.ts
