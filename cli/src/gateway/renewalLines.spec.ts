@@ -165,6 +165,25 @@ describe('a sign-in that is not renewed', () => {
     expect(renewals().slice(2)).toEqual(['[backend] sign-in not renewed (TypeError ENOTFOUND) — next try in 16s'])
   })
 
+  it('says a reason it goes back and forth to once in 10 minutes', async () => {
+    link.connect()
+    await until(() => up)
+    vi.setSystemTime(Date.now() + 2 * 3600_000) // the token's hour is over
+    backend = 'no name'
+    await lose()
+    const since = Date.now()
+    while (Date.now() - since < 9 * 60_000) {
+      backend = backend === 'no name' ? 'unavailable' : 'no name'
+      await tries(1)
+    }
+    expect(renewals()).toHaveLength(2)
+    // And whichever it stays at is said in the end.
+    backend = renewals()[1].includes('503') ? 'no name' : 'unavailable'
+    await tries(10)
+    expect(renewals()).toHaveLength(3)
+    expect(renewals()[2]).toContain(backend === 'no name' ? 'ENOTFOUND' : 'HTTP_503')
+  })
+
   it('says the same reason again once a token was had in between', async () => {
     backend = 'unavailable'
     link.connect()

@@ -6,7 +6,7 @@
 import { generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import dns, { type LookupAddress } from 'node:dns'
 import { createServer, type Server } from 'node:https'
-import { isIP, type AddressInfo } from 'node:net'
+import { isIP, type AddressInfo, type Socket } from 'node:net'
 import tls from 'node:tls'
 import { WebSocketServer } from 'ws'
 import { env } from '../config/env.js'
@@ -94,6 +94,8 @@ export interface FakeBackend {
   answer: { status: number; body: unknown }
   /** Off: open connections end, and a new one is cut before TLS, as on a computer with no network. */
   network(on: boolean): void
+  /** The line away: a new connection is taken and never answered, until `back`. `taken`: how many were. */
+  silent(): { taken(): number; back(): void }
   /** Ends every open connection; a new one is taken. */
   cut(): void
   close(): Promise<void>
@@ -120,6 +122,13 @@ export async function fakeBackend(certificate: Certificate): Promise<FakeBackend
     port: (server.address() as AddressInfo).port, server, sockets, reached: [], hellos: [],
     answer: { status: 200, body: { success: true, data: { token: 'renewed', expiresIn: 3_600 } } },
     network: (now) => { on = now; if (!now) cut() }, cut,
+    silent: () => {
+      let taken = 0
+      const heard = server.listeners('connection') as Array<(socket: Socket) => void>
+      server.removeAllListeners('connection')
+      server.on('connection', (socket) => { taken++; socket.on('error', () => {}).on('end', () => socket.destroy()).resume() })
+      return { taken: () => taken, back: () => { server.removeAllListeners('connection'); for (const listener of heard) server.on('connection', listener) } }
+    },
     close: () => new Promise((resolve) => { cut(); server.close(() => resolve()) }),
   }
   return backend

@@ -150,6 +150,20 @@ it('links by the last known address for 2 hours from the first connection that w
   expect(computer.lines.join('\n')).not.toMatch(/backend\.test|127\.0\.0\.1/)
 })
 
+it('gives the last known address up 2 hours on, whatever the clock was set back by meanwhile', async () => {
+  const computer = await linkedComputer()
+  computer.lookup.names.set(BACKEND, 'ENOTFOUND')
+  await computer.cut()
+  expect(await computer.linkedAfter(HOUR)).toBeLessThan(MINUTE)
+  computer.jump(-5 * HOUR)
+  await computer.cut()
+  expect(await computer.linkedAfter(HOUR)).toBeLessThan(MINUTE)
+  computer.jump(2 * HOUR)
+  await computer.cut()
+  expect(await computer.linkedAfter(HOUR)).toBeGreaterThan(HOUR)
+  expect(computer.lines.filter((line) => NO_LONGER.test(line))).toHaveLength(1)
+})
+
 it('links within a minute when the name is back with the network, after at most 12 tries in any minute, its sign-in still on disk and unmarked', async () => {
   const computer = await linkedComputer()
   await computer.lose()

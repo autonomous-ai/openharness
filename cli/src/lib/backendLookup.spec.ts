@@ -4,8 +4,10 @@
  * name. The link's hours away, and the 2 hours, are gateway/hoursAway.spec.ts's.
  */
 import dns, { type LookupAddress } from 'node:dns'
+import { once } from 'node:events'
 import http from 'node:http'
 import { connect, type AddressInfo } from 'node:net'
+import type { TLSSocket } from 'node:tls'
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import { env } from '../config/env.js'
@@ -87,6 +89,12 @@ it('answers in the shape and for the family asked, and with the failure itself w
   }
 })
 
+it('asked with nothing to answer to, throws there and then as Node\'s own does', async () => {
+  // The system's own here: what throws is its check of what it was given, and it asks nothing.
+  over = [await startProcessOf('gateway', `wss://${BACKEND}`)]
+  for (const given of [[], [{ all: true }]]) expect(() => (dns.lookup as unknown as (...asked: unknown[]) => void)(BACKEND, ...given)).toThrow(TypeError)
+})
+
 it('passes on another host\'s answer and failure untouched, and the backend\'s own failure while it knows no address', async () => {
   const { lookup, backend, lines, lose } = await started({ known: false })
   lookup.names.set('other.test', [ELSEWHERE])
@@ -145,6 +153,76 @@ it.each([
   expect(await reach(backend.port, way)).toBe('connected')
   lose()
   expect(await reach(backend.port, way)).toBe('connected')
+})
+
+it('a server\'s connection that goes wrong after its certificate was let through is no refusal: the address stays', async () => {
+  const { backend, lines, lose } = await started()
+  // A developer's own backend, its certificate not checked.
+  vi.stubEnv('NODE_TLS_REJECT_UNAUTHORIZED', '0')
+  over.unshift(() => vi.unstubAllEnvs())
+  backend.server.setSecureContext(untrusted)
+  lose()
+  const taken = once(backend.sockets, 'connection')
+  const ws = new WebSocket(`wss://${BACKEND}:${backend.port}/api/asked`, ['secret'])
+  const failed = once(ws, 'close')
+  ws.on('error', () => {})
+  await taken
+  await once(ws, 'open')
+  ;(ws as unknown as { _socket: TLSSocket })._socket.destroy(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }))
+  await failed
+  expect(await reach(backend.port, 'ws')).toBe('connected')
+  expect(lines).toEqual([USING])
+})
+
+it.each(['fetch', 'ws'] as const)('%s: with the line away, a last known address that does not answer costs 3 seconds, not the connection\'s own limit, and is then left alone for 10', async (way) => {
+  const { backend, lines, lose } = await started()
+  lose()
+  const line = backend.silent()
+  const since = performance.now()
+  // Several at once, as a window asks: none waits for longer than one would. The answer is the name's own failure.
+  expect(await Promise.all([reach(backend.port, way), reach(backend.port, 'fetch')])).toEqual(['ENOTFOUND', 'ENOTFOUND'])
+  expect(performance.now() - since).toBeLessThan(6_000)
+  const tried = line.taken()
+  for (const next of ['fetch', 'ws'] as const) expect(await reach(backend.port, next), next).toBe('ENOTFOUND')
+  expect(line.taken()).toBe(tried)
+  // The line is back: tried again once the 10 seconds are over, and by whoever asks.
+  line.back()
+  const now = performance.now.bind(performance)
+  vi.spyOn(performance, 'now').mockImplementation(() => now() + 10_000)
+  for (const next of ['fetch', 'ws'] as const) expect(await reach(backend.port, next), next).toBe('connected')
+  expect(lines).toEqual([USING])
+})
+
+it('a name found one time and not the next is said once in 10 minutes, and stood in for every time', async () => {
+  const { lookup, backend, lines, lose } = await started()
+  vi.useFakeTimers({ toFake: ['Date'] })
+  over.unshift(() => vi.useRealTimers())
+  const flap = async (): Promise<void> => {
+    for (let time = 0; time < 5; time++) {
+      lose()
+      expect(await reach(backend.port, 'fetch')).toBe('connected')
+      lookup.names.set(BACKEND, [LOOPBACK])
+      expect(await reach(backend.port, 'fetch')).toBe('connected')
+    }
+  }
+  await flap()
+  expect(lines).toEqual([USING])
+  vi.setSystemTime(Date.now() + 10 * 60_000)
+  await flap()
+  expect(lines).toEqual([USING, USING])
+})
+
+it('stands in for no backend reached without TLS: nothing there would prove who answers', async () => {
+  const lookup = new SystemLookup().use()
+  lookup.names.set(BACKEND, [LOOPBACK])
+  const server = http.createServer((_request, response) => { response.writeHead(200, { connection: 'close' }).end() })
+  await new Promise<void>((resolve) => { server.listen(0, LOOPBACK.address, resolve) })
+  over = [() => new Promise((resolve) => { server.close(resolve); server.closeAllConnections() }), () => lookup.restore()]
+  const url = `${BACKEND}:${(server.address() as AddressInfo).port}`
+  over.unshift(await startProcessOf('gateway', `ws://${url}`))
+  expect((await fetch(`http://${url}/`)).status).toBe(200)
+  lookup.names.set(BACKEND, 'ENOTFOUND')
+  expect(await ask(BACKEND, { all: true })).toEqual([lookup.failures.at(-1)])
 })
 
 it('behind a proxy, asks for the proxy\'s name alone and never stands in for it', async () => {
