@@ -452,6 +452,9 @@ class MachineState {
   String? pendingOfflineAgentId;
   final Set<String> processingAgentIds = {};
 
+  /// Agents whose last turn ended in an error, until their next turn: the Desktop's `failedTurnAgents`.
+  final Set<String> failedTurnAgents = {};
+
   /// When this app last SAW each agent's conversation move — a turn starting,
   /// beating or ending on this socket — by agentId.
   ///
@@ -6664,6 +6667,7 @@ class AppNotifier extends ChangeNotifier {
     ));
     machine.sessionAgentIds.removeWhere((_, id) => id == agentId);
     machine.agentActivityAt.remove(agentId);
+    machine.failedTurnAgents.remove(agentId);
     _cancelTurnActivity(machine.machine.machineId, agentId);
     if (machine.activeAgentId == agentId) machine.activeAgentId = null;
     if (machine.pendingOfflineAgentId == agentId) {
@@ -12659,6 +12663,7 @@ class AppNotifier extends ChangeNotifier {
             );
             // Live work, not a reconnect's replay: a harness resumed from here is back.
             if (event['replay'] != true) {
+              machine.failedTurnAgents.remove(agentId);
               sentMessages.turnStarted(machineId, agentId);
               agentNotices.turnStarted((
                 machineId: machine.machine.machineId,
@@ -12693,6 +12698,18 @@ class AppNotifier extends ChangeNotifier {
           );
           // The answer just landed — the moment a recency sort should follow.
           machine.agentActivityAt[agentId] = DateTime.now();
+          // As the computer's own count has it (cli/src/lib/harnessMonitor.ts): a helper's end and a replayed one say
+          // nothing of this turn, and a turn the person stopped did not fail.
+          if (event['subagent'] != true && event['replay'] != true) {
+            final failed =
+                (event['error'] ?? payload['error']) != null &&
+                payload['aborted'] != true;
+            if (failed) {
+              machine.failedTurnAgents.add(agentId);
+            } else {
+              machine.failedTurnAgents.remove(agentId);
+            }
+          }
           _cancelTurnActivity(
             machine.machine.machineId,
             agentId,

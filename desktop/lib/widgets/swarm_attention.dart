@@ -151,7 +151,7 @@ class _SwarmAttentionState extends State<_SwarmAttention> {
             children: [
               Row(
                 children: [
-                  Text('Needs input', style: AppType.heading()),
+                  Text('Needs you', style: AppType.heading()),
                   const SizedBox(width: 8),
                   Text(
                     '${_catalog.length}',
@@ -184,7 +184,7 @@ class _SwarmAttentionState extends State<_SwarmAttention> {
                     ? Center(
                         child: Text(
                           _catalog.isEmpty
-                              ? 'No harnesses need your input'
+                              ? 'No harnesses need you'
                               : 'No matching questions',
                           style: AppType.body(color: _inkMuted),
                         ),

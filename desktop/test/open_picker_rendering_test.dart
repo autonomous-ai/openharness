@@ -198,7 +198,7 @@ void main() {
       expect(find.text('git: feat/safe-retries'), findsNothing);
       await tester.enterText(input, 'Workspace sync');
       await tester.pumpAndSettle();
-      final waiting = tester.widget<Text>(find.text('Needs your input'));
+      final waiting = tester.widget<Text>(find.text('Needs you'));
       expect(waiting.style!.fontSize, 12);
       expect(waiting.style!.height, 1.45);
       expect(waiting.style!.color, grid.AppPalette.warn);

@@ -79,8 +79,8 @@ void main() {
       final asking = tester
           .widgetList<Text>(find.byType(Text))
           .map((text) => text.data ?? '')
-          .firstWhere((text) => text.endsWith(' asking'));
-      expect(asking, '🚀 ship it 👩‍💻🔥 asking');
+          .firstWhere((text) => text.endsWith(' needs you'));
+      expect(asking, '🚀 ship it 👩‍💻🔥 needs you');
       expect(wellFormed(asking), isTrue);
       await unmount(tester);
     });

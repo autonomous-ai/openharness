@@ -73,6 +73,8 @@ function setup(row: RegisteredSession | null = agent(), over: Partial<RetargetDe
           gridLaunchRecord === undefined ? {} : { gridLaunch: gridLaunchRecord?.override ?? null, gridWebSearch: gridLaunchRecord?.webSearch ?? null })
         return { state: 'confirmed', entry: structuredClone(row) }
       }),
+      clearProcessIdentity: vi.fn(() => { if (row) row.processIdentity = null; return !!row }),
+      updateProcessIdentity: vi.fn((_id: string, processIdentity: RegisteredSession['processIdentity']) => { if (row) row.processIdentity = processIdentity; return !!row }),
     } as unknown as RetargetDeps['registry'],
     runtimeProfiles: { selectedModel: vi.fn(() => 'runtime-v1:claude:opus') } as never,
     launchOverridesDeps: {} as never,
@@ -223,7 +225,7 @@ describe('retargeting an agent', () => {
         return { ok: true, overrides: { native, env: {}, extraArgs: [], clearEnv: [] } }
       },
       paneSwapDeps: () => ({ holdOpen: async () => { valid = false; return { ok: true } }, terminate, respawn,
-        waitForProcess: async () => null, buildArgv: () => ['fixture-engine'], log: () => {} }),
+        waitForProcess: async () => null, engineEnded: async () => true, buildArgv: () => ['fixture-engine'], log: () => {} }),
     })
     if (phase === 'clearing') vi.mocked(run.tmux.clearEnv).mockImplementationOnce(async (_pane, _vars, current) => {
       valid = false
@@ -246,7 +248,7 @@ describe('retargeting an agent', () => {
     const run = setup(row, { launchOverridesDeps: { native: async () => ({ ok: true, launch: native }) } as never,
       relaunchOverrides: async () => ({ ok: true, overrides: { native, env: {}, extraArgs: [], clearEnv: [] } }),
       restartJobs: { busy: () => false, cancel: vi.fn(), revision: () => revision } as never,
-      paneSwapDeps: () => ({ holdOpen: async () => ({ ok: true }), terminate: async () => 'gone', buildArgv: () => ['fixture-engine'], log: () => {},
+      paneSwapDeps: () => ({ holdOpen: async () => ({ ok: true }), terminate: async () => 'gone', engineEnded: async () => false, buildArgv: () => ['fixture-engine'], log: () => {},
         respawn: async () => { stale('respawn'); if (phase === 'stop') revision++; return { ok: true } }, waitForProcess: async () => ({ pid: 2, startMarker: 'new', executable: '/bin/claude' }) }),
     })
     const publish = vi.mocked(run.deps.registry.confirmLaunch).getMockImplementation()!
@@ -255,7 +257,8 @@ describe('retargeting an agent', () => {
     const reply = await run.retarget({ agentId: 'a1', grid: null })
     if (phase === 'stop') expect(reply).toMatchObject({ ok: false, error: 'AGENT_CHANGED' })
     else expect(reply).toEqual({ ok: true })
-    expect(row).toMatchObject({ agentId: 'a1', processIdentity: { pid: phase === 'stop' ? 1 : 2 } })
+    // Stopped after the respawn, it names no engine: its own ended before it, and the new one was not taken.
+    expect(row).toMatchObject({ agentId: 'a1', processIdentity: phase === 'stop' ? null : { pid: 2 } })
     expect(run.deps.announceSession).toHaveBeenCalledTimes(phase === 'stop' ? 0 : 1)
   })
 
@@ -266,7 +269,7 @@ describe('retargeting an agent', () => {
     const keepAbandoned = vi.fn(), buildArgv = vi.fn(options => ['fixture-engine', options.resumeSessionId ?? 'fresh'])
     const run = setup(agent({ resumeOnly: true }), { paneSwapDeps: () => ({
       holdOpen: async () => ({ ok: true }), terminate: async () => 'gone', respawn,
-      waitForProcess: async () => null, buildArgv, keepAbandoned, log: () => {},
+      waitForProcess: async () => null, engineEnded: async () => true, buildArgv, keepAbandoned, log: () => {},
     }) })
     expect(await run.retarget({ agentId: 'a1', grid })).toMatchObject({ ok: false, error: 'RESPAWN_FAILED' })
     expect(respawn).toHaveBeenCalledExactlyOnceWith(['fixture-engine', 's1'])
@@ -651,7 +654,7 @@ describe('retargeting an agent', () => {
       const run = setup()
       expect(await run.retarget({ agentId: 'a1', grid })).toEqual({ ok: true })
       expect(run.deps.agentReconciler.holdRoute).toHaveBeenCalled()
-      expect(restartAgent).toHaveBeenCalledWith({ engine: 'claude', sessionId: 's1' }, true, { isCurrent: expect.any(Function), isOwned: expect.any(Function) })
+      expect(restartAgent).toHaveBeenCalledWith({ engine: 'claude', sessionId: 's1' }, true, { isCurrent: expect.any(Function), isOwned: expect.any(Function), respawn: expect.any(Function) })
       // No gateway: the row keeps the one it had, and the relaunched engine says it again (a hook, or Codex's argv).
       expect(run.deps.registry.confirmLaunch).toHaveBeenCalledWith('a1', expect.objectContaining({ processIdentity: expect.objectContaining({ pid: 2 }), grid: { baseUrl: grid.baseUrl, model: grid.model } }), expect.anything())
       expect(run.deps.registry.confirmLaunch).toHaveBeenCalledWith('a1', expect.objectContaining({ gridLaunchRecord: { override: grid, webSearch: 'off' } }), expect.anything())

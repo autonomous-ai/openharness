@@ -372,6 +372,8 @@ describe('what the person is told', () => {
       ['renderer_open', 'Claude Code is asking whether to try its fullscreen renderer. Answer it in its terminal, then send the message again.'],
       // Its view scrolled up over its permission or question (#6144).
       ['scrolled_open', 'Claude Code is waiting for your answer below its scrolled view. Scroll down in its terminal and answer it, then send the message again.'],
+      // Its permission or question over a draft in its box (#6173).
+      ['draft_open', 'Claude Code is waiting for your answer, with your message in its box. Send or clear it in its terminal and answer, then send the message again.'],
     ]
     for (const [hold, text] of texts) {
       expect(isMessageHold(hold), hold).toBe(true)

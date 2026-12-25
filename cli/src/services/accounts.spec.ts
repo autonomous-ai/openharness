@@ -197,8 +197,8 @@ const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
 const NO_UPDATE: AccountsDeps['codexUpdate'] = { skipped: async () => {}, resumed: async () => {} }
 /** A removal stopped by agents that can't go to System default now, the first of [them] named first (#5895). */
 const staying = (...them: Json[]): Json => ({ error: 'AGENT_STAYS', agents: them })
-const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say' | 'interrupt' | 'toDefault'> = {
-  toDefault: async () => 'done',
+const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say' | 'interrupt' | 'toDefault' | 'close'> = {
+  toDefault: async () => 'done', close: async () => true,
   moves: async () => true, look: async () => IDLE, settled: async () => IDLE, closeLimitMenu: async () => null, waitAtLimitMenu: async () => false,
   // A switch that waits goes on at its agent's turn's end here, as its looks are followed in the switcher's own spec.
   rested: (_row, signal) => new Promise((_, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) }),
@@ -2132,9 +2132,11 @@ describe('an account removed, with agents on it', () => {
   let doing: Map<string, Look>
   /** How many background commands each restart was let end. */
   let ending: number[]
+  /** What else happens as an agent is switched. */
+  let meanwhile: (() => void) | undefined
   let service: Service
   beforeEach(async () => {
-    ending = []
+    ending = []; meanwhile = undefined
     await link('work')
     mkdirSync(join(home, '.codex'))
     people = { work: signedIn(X), 'claude default': signedIn(Y), cx: signedIn(W), 'codex default': signedIn(Y) }
@@ -2153,6 +2155,7 @@ describe('an account removed, with agents on it', () => {
         restarts.push([row.agentId, to]); ending.push(commandsMayEnd)
         const was = all.find(({ agentId }) => agentId === row.agentId)!, moved = { ...was, claudeHome: to, transcriptPath: join(to ?? join(home, '.claude'), 'projects', 'p', basename(was.transcriptPath!)) }
         all = all.map((each) => each.agentId === row.agentId ? moved : each)
+        meanwhile?.()
         service.tell({ kind: 'running', session: moved })
         return { ran: 'new', sessionId }
       },
@@ -2223,6 +2226,82 @@ describe('an account removed, with agents on it', () => {
     expect(all[0]).toMatchObject({ claudeHome: null })
     expect(await listed()).not.toContain(idOf('work'))
     expect(logged).toContain('[accounts] claude switch · tap · done')
+  })
+
+  // #6146: its restart's engine hangs, or has not come up yet, so no switch can take it, and a Remove never waits for one.
+  // `inactive`: as the next core has it until its restore.
+  it.each([['active', true], ['inactive', false]])('one that waits for its engine, %s: closed, its record on System default, then the account goes', async (_, active) => {
+    const row = onWork('one', { active, awaitsEngine: true, processIdentity: null })
+    const closed: string[] = []
+    begin({
+      restart: async () => ({ refused: 'other' }),
+      toDefault: async (agentId, from) => all.find((each) => each.agentId === agentId)!.awaitsEngine ? 'running' : ((await savedHome({ agentId, home: from })).ok ? 'done' : 'elsewhere'),
+      close: async ({ agentId }) => {
+        closed.push(agentId)
+        all = all.map((each) => each.agentId === agentId ? { ...each, active: false, awaitsEngine: undefined } : each)
+        return true
+      },
+    })
+    if (active) service.tell({ kind: 'running', session: row })
+    expect(await remove()).toEqual({ ok: true })
+    expect(closed).toEqual(['one'])
+    expect(all).toEqual([expect.objectContaining({ agentId: 'one', sessionId: row.sessionId, active: false, claudeHome: null })])
+    expect(await listed()).not.toContain(idOf('work'))
+  })
+
+  it('one that waits for its engine and can\'t be closed holds the account, named', async () => {
+    onWork('one', { active: true, awaitsEngine: true, processIdentity: null })
+    begin({ close: async () => false })
+    expect(await remove()).toEqual(staying({ agentId: 'one', why: 'unsure' }))
+    expect(await listed()).toContain(idOf('work'))
+  })
+
+  it('one that waits for its engine holds the account, named, when its close goes wrong, and the log says so', async () => {
+    onWork('one', { active: true, awaitsEngine: true, processIdentity: null })
+    begin({ close: async () => { throw new Error('PRIVATE') } })
+    expect(await remove()).toEqual(staying({ agentId: 'one', why: 'unsure' }))
+    expect(await listed()).toContain(idOf('work'))
+    expect(logged).toContain('[accounts] agent not closed · Error')
+    expect(logged.join('\n')).not.toContain('PRIVATE')
+  })
+
+  // The switches before it take up to two minutes, and its engine may be at work by then.
+  it('one whose engine came up while another was switched is not closed, and holds the account, named', async () => {
+    onWork('one', { active: true, awaitsEngine: true, processIdentity: null })
+    const two = onWork('two', { active: true })
+    const close = vi.fn(async () => true)
+    begin({ close })
+    meanwhile = () => { all = all.map((each) => each.agentId === 'one'
+      ? { ...each, awaitsEngine: undefined, processIdentity: { pid: 8002, startMarker: 'start-8002', executable: 'claude' } } : each) }
+    service.tell({ kind: 'running', session: two })
+    expect(await remove()).toEqual(staying({ agentId: 'one', why: 'busy' }))
+    expect(restarts).toEqual([['two', null]])
+    expect(close).not.toHaveBeenCalled()
+    expect(all.map(({ agentId, claudeHome }) => [agentId, claudeHome])).toEqual([['one', join(places(), 'work')], ['two', null]])
+    expect(await listed()).toContain(idOf('work'))
+  })
+
+  it.each(['closed', 'deleted'] as const)('one that waited, %s by the person while another was switched, is not closed again and holds nothing', async (by) => {
+    onWork('one', { active: true, awaitsEngine: true, processIdentity: null })
+    const two = onWork('two', { active: true })
+    const close = vi.fn(async () => true)
+    begin({ close })
+    meanwhile = () => { all = all.flatMap((each) => each.agentId !== 'one' ? [each] : by === 'closed' ? [{ ...each, active: false, awaitsEngine: undefined }] : []) }
+    service.tell({ kind: 'running', session: two })
+    expect(await remove()).toEqual({ ok: true })
+    expect(close).not.toHaveBeenCalled()
+    expect(all.map(({ agentId, claudeHome }) => [agentId, claudeHome])).toEqual([...by === 'closed' ? [['one', null]] : [], ['two', null]])
+  })
+
+  it('one that waits for its engine is not closed while a running one holds the account', async () => {
+    onWork('one', { active: true, awaitsEngine: true, processIdentity: null })
+    const busy = onWork('two', { active: true })
+    doing.set('two', { state: 'working', dialog: null, commands: 0 })
+    const close = vi.fn(async () => true)
+    begin({ close })
+    service.tell({ kind: 'running', session: busy })
+    expect(await remove()).toEqual(staying({ agentId: 'two', why: 'busy' }))
+    expect(close).not.toHaveBeenCalled()
   })
 
   // System default with the account's own sign-in is a place to go like any other (#5893): Remove moves its agent there too.

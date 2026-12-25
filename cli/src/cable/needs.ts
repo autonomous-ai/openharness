@@ -184,7 +184,8 @@ interface Asked { id: string; text: string; times?: readonly SaidTime[]; at: num
 interface Wait extends Asked { prompt: number; came?: number }
 /** The mark goes with the entry: another request is another entry. [picked]: a pick of stop or wait is on its way, or came
  *  back: the pane types once, so the row takes none after it. */
-interface Pane extends Asked { request: string; menu?: PaneMenu; picked?: 'sending' | 'done'; replaces?: string }
+/** [dialog]: it came as a dialog to answer on the computer, and its question's words have not come since. */
+interface Pane extends Asked { request: string; menu?: PaneMenu; picked?: 'sending' | 'done'; replaces?: string; dialog?: true }
 /** A dial's ✕ removes it rather than hiding it: nothing waits where it was asked, so the agent's next stop is a row again. */
 /** [made]: when it was made (deps.now), which bounds the card of its turn it stands for (QUOTA_TURN_MS). [menu]: its agent's
  *  usage-limit menu came while it was open, and stands for it on a dial that picks, until it goes (#5326). */
@@ -272,7 +273,11 @@ export class Needs {
   pane(agentId: string, requestId: string, text: string, kind: 'question' | 'dialog' = 'question',
     { menu, follows = false }: { menu?: PaneMenu; follows?: boolean } = {}): 'rang' | 'quiet' | 'same' | 'kept' {
     const held = this.panes.get(agentId)
-    if (held?.request === requestId) return 'same'
+    if (held?.request === requestId) {
+      // A cut question, told as a dialog, read whole now (#6154): its row says its words, under the same id, time and ring.
+      if (held.dialog && kind === 'question') { held.text = text; delete held.dialog }
+      return 'same'
+    }
     if (follows && held) {
       Object.assign(held, { request: requestId, text, again: this.deps.clock() })
       delete held.hidden
@@ -291,7 +296,8 @@ export class Needs {
     // of that run (hosts/dialogLook.ts seen) that starts again with the process: only the first dialog of a run keeps
     // its id across a restart, and a later one still open reads as new.
     const at = this.deps.times.opened(`q:${agentId}`, requestId, this.deps.clock())
-    this.panes.set(agentId, { request: requestId, id, text, at, newAt, ...(menu && { menu, times: menu.times }), ...(quota && { replaces: quota.id }) })
+    this.panes.set(agentId, { request: requestId, id, text, at, newAt, ...(menu && { menu, times: menu.times }), ...(quota && { replaces: quota.id }),
+      ...(kind === 'dialog' && { dialog: true as const }) })
     if (quota || chosen) return 'same'
     return newAt === undefined ? 'quiet' : 'rang'
   }
@@ -737,6 +743,14 @@ export class NeedsDial {
   rang(id: string, newAt: number): void {
     this.told.delete(id)
     this.told.set(id, { rang: newAt })
+    this.trim()
+  }
+
+  /** That row became new at [newAt] for a request this dial rang before the devices restarted (dial-rang.json, #6157): it
+   *  is told as rung and as left, as a row the dial forgot as it went, so it neither rings nor takes the screen. */
+  rangBefore(id: string, newAt: number): void {
+    this.told.delete(id)
+    this.told.set(id, { rang: newAt, left: newAt })
     this.trim()
   }
 

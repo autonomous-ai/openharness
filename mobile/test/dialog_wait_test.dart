@@ -76,7 +76,7 @@ void main() {
       );
       expect(
         phoneAgentSummary(app.stateOf('m')!, entry.agent).label,
-        'Waiting for you',
+        'Needs you',
       );
       expect(app.agentNotices.unread.kindFor(b), NoticeKind.question);
     });

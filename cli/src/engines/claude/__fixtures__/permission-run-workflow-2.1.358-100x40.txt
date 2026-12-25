@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /tmp/rec/own-workflow-100/project
+
+
+❯ DO:Workflow {"script":"export const meta = { name: 'small', description: 'One agent' }\nreturn
+  await agent(\"DO:Bash {\\\"command\\\":\\\"touch made.txt\\\",\\\"description\\\":\\\"Make a
+  file\\\"}\")"}
+
+● Workflow(One agent)
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Run a dynamic workflow?
+
+  One agent
+
+  Phases:
+    1. step
+       · "DO:Bash {"command":"touch made.txt","description":"Make a f…"
+
+  Dynamic workflows can use a lot of tokens quickly by running many subagents in parallel — which
+  counts against your usage limit. Stop a running workflow at any time with /workflows, or disable
+  dynamic workflows in /config.
+
+  ❯ 1. Yes, run it
+    2. View raw script
+    3. No
+
+  tab to amend · esc to cancel
+  ctrl+g to edit script in $EDITOR

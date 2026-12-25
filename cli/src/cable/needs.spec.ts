@@ -765,6 +765,19 @@ describe('a dialog in a pane (#5479)', () => {
     expect(row().id).not.toMatch(QUOTA_ROW_ID)
   })
 
+  // A cut question is told as a dialog to answer on the computer, and its words come on the same request once it is read
+  // whole (#6154): the row says them from then on, under its id, time and ring.
+  it('the words of the question it was come on its request: the row says them, its id, time and ring kept', () => {
+    const { needs, row, advance } = plugged()
+    needs.pane('a1', 'q_1', LINE, 'dialog')
+    const told = row()
+    advance(5_000)
+    expect(needs.pane('a1', 'q_1', 'Which fruit?', 'question')).toBe('same')
+    expect(row()).toEqual({ ...told, text: 'Which fruit?' })
+    expect(needs.pane('a1', 'q_1', 'Which fruit now?', 'question')).toBe('same')
+    expect(row().text).toBe('Which fruit?')
+  })
+
   it('rings only past the settle', () => {
     const { needs, advance } = desk()
     expect(needs.pane('a1', 'd_1', LINE, 'dialog')).toBe('quiet')
@@ -2247,6 +2260,15 @@ describe('what rings and may take the screen on a dial', () => {
     marks([row({ newAt: undefined, takes: false })])
     marks([])
     expect(marks([row({ newAt: 2_000 })])).toEqual(['0a1b2c3d r t'])
+  })
+
+  // dial-rang.json says this dial rang its request before the devices restarted: as a row the dial forgot as it went.
+  it('neither rings nor takes the screen with a row it rang before a restart (#6157), until it is new again', () => {
+    const { of, marks } = dial()
+    of.rangBefore('0a1b2c3d', 1_000)
+    expect(marks([row()])).toEqual(['0a1b2c3d'])
+    expect(marks([row({ text: 'Other words' })])).toEqual(['0a1b2c3d'])
+    expect(marks([row({ text: 'Other words', newAt: 2_000 })])).toEqual(['0a1b2c3d r t'])
   })
 
   it('lets none of them go for rows it rang and opened nothing for', () => {

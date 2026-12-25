@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { composeNotice, NOTICE_FULL, NOTICE_HOUR_MAX, NOTICE_HOUR_MS, type NoticeAsk } from '../lib/dialNotice.js'
 import { localDay } from '../lib/notifyTier.js'
 import {
@@ -33,6 +33,8 @@ const by = (agentId: string) => ({ agentId, keys: [] })
 
 function desk(opts: {
   connected?: boolean; host?: string; hosts?: Record<string, string>; who?: NoticeCaller['who']
+  /** Who each of those callers is, when no list holds it. */
+  whos?: Record<string, NoticeCaller['who']>
   keys?: Record<string, string[]>; clock?: number; restored?: StoredNotice[]
   /** The uuids drawn first, before the desk's own. */
   uuids?: string[]
@@ -51,7 +53,8 @@ function desk(opts: {
   const ends: string[][] = []
   /** The same, each with the whole card it was told with. */
   const gone: Array<[string, GoneCard, NoticeEnd]> = []
-  /** Each card found again, its agent back, under that agent's id: that agent, the card's id and its kind. */
+  /** Each card found again, its agent back, under that agent's id: that agent, the card's id and its kind, and the id it
+   *  was filed under when it moved off a caller no list held. */
   const moved: string[][] = []
   /** Each time cards left the dial to wait for their agent: their ids. */
   const aways: string[][] = []
@@ -60,7 +63,7 @@ function desk(opts: {
     resolve: (ask) => {
       state.resolved += 1
       const agentId = ask.sessionId ?? 'a1'
-      return { agentId, keys: opts.keys?.[agentId] ?? [], host: opts.hosts?.[agentId] ?? opts.host ?? 'orca', who: opts.who }
+      return { agentId, keys: opts.keys?.[agentId] ?? [], host: opts.hosts?.[agentId] ?? opts.host ?? 'orca', who: opts.whos?.[agentId] ?? opts.who }
     },
     held: (agentId) => state.held.has(agentId),
     clarifying: (agentId) => state.clarifying.has(agentId),
@@ -87,7 +90,7 @@ function desk(opts: {
       ends.push([agentId, card.id, card.kind, end])
       gone.push([agentId, card, end])
     },
-    moved: (agentId, card) => { moved.push([agentId, card.id, card.kind]) },
+    moved: (agentId, card, from) => { moved.push([agentId, card.id, card.kind, ...from === undefined ? [] : [from]]) },
     away: (ids) => { aways.push([...ids]) },
   })
   return { notices, state, calls, counted, logs, ends, gone, moved, aways, asks: () => calls.filter((c) => c[0] === 'ask') }
@@ -575,7 +578,7 @@ describe('Notices after a restart', () => {
       own.notices.look(true, lists(agent('a1')))
       expect(own.notices.rows('m')).toEqual([row('a1')])
       const other = back([kept()])
-      const harness = lists(agent('a1'))
+      const harness = lists(agent('a1', { session: 'claude:s1' }))
       other.notices.look(true, harness)
       expect(harness.reads).toBe(0)
       expect(other.notices.rows('m')).toEqual([])
@@ -649,6 +652,219 @@ describe('Notices after a restart', () => {
       expect(listed.session).toBe(noticeKeys(named)[0])
       expect(listedAgent('x', { engine: 'claude' }).session).toBeUndefined()
     })
+  })
+})
+
+// #6175: the core bound a session moments before its agent rang, and the devices' copy of the core's agents did not hold
+// it yet: its card was filed as from outside Harness, under the session's own id, and it is that agent's once a list
+// holds the session.
+describe('a card of a session no list held yet', () => {
+  const WHO = { name: 'api', engine: 'claude', machine: 'Mac mini' }
+  const OBS = 'claude-s1'
+  const agent = (agentId: string, over: Partial<ListedAgent> = {}): ListedAgent => ({ agentId, panes: [], ...over })
+  /** The lists a look is given, and how many times it read them. */
+  const lists = (...agents: ListedAgent[]) => {
+    const read = Object.assign(() => { read.reads += 1; return agents }, { reads: 0 })
+    return read
+  }
+  const H1 = agent('h1', { session: 'claude:s1', panes: ['tmux:%1'] })
+  const asked = (line: string, host: string) => [{ key: 'notice', q: line, options: [`In ${host}`] }]
+  /** A desk whose caller OBS, of session s1, no list holds, beside the Harness agent h1 that holds s1. */
+  const rig = () => desk({
+    whos: { [OBS]: WHO }, keys: { [OBS]: ['claude:s1'], h1: ['claude:s1', 'tmux:%1'] }, hosts: { [OBS]: '', h1: 'harness' },
+  })
+
+  it('moves in place to the agent a list holds it under: the same id and times, held, never asked or counted again', () => {
+    const { notices, state, calls, counted, moved } = rig()
+    state.at = 5
+    expect(notices.notify(notice(W(1), OBS))).toEqual({ result: 'shown', card: { id: cid(1), kind: 'waiting' } })
+    expect(calls).toEqual([['ask', OBS, qid(1), asked(W(1), 'Terminal')]])
+    state.at = 900
+    notices.look(true, lists(H1))
+    expect(calls.slice(1)).toEqual([['close', OBS, qid(1)], ['hold', 'h1', qid(1), asked(W(1), 'Tim')]])
+    expect(state.redraws).toEqual([[OBS, 'h1']])
+    expect(moved).toEqual([['h1', cid(1), 'waiting', OBS]])
+    expect(counted).toEqual([['claude', 'shown', 'waiting']])
+    expect(notices.stored()).toStrictEqual([
+      { agentId: 'h1', keys: ['claude:s1', 'tmux:%1'], id: qid(1), line: W(1), host: 'harness', at: 0, prompted: false }])
+    expect(notices.needCards()).toEqual([{ id: cid(1), agentId: 'h1', line: W(1), kind: 'waiting', host: 'harness',
+      engine: 'claude', session: 'claude:s1', at: 0, newAt: 5 }])
+    expect([notices.from('h1'), notices.pending(OBS)]).toEqual([undefined, false])
+  })
+
+  it('its agent\'s own list and done find it once it moved, and the id it was filed under no longer does', () => {
+    const { notices } = rig()
+    notices.notify(notice(W(1), OBS))
+    notices.look(true, lists(H1))
+    expect(notices.list(by(OBS))).toEqual([])
+    expect(notices.list({ agentId: 'h1', keys: ['claude:s1'] }).map(({ id }) => id)).toEqual([cid(1)])
+    expect(notices.done(by(OBS), cid(1))).toBe(0)
+    expect(notices.done(by('h1'), cid(1))).toBe(1)
+  })
+
+  it('an outside list that holds its session takes it under its entry, in its app', () => {
+    const { notices, calls } = rig()
+    notices.notify(notice(W(1), OBS))
+    notices.look(true, lists())
+    notices.look(false, lists({ ...agent('e1', { session: 'claude:s1' }), host: 'orca' }))
+    expect(calls.slice(1)).toEqual([['close', OBS, qid(1)], ['hold', 'e1', qid(1), asked(W(1), 'Orca')]])
+    expect(notices.stored()).toStrictEqual([
+      { agentId: 'e1', keys: ['claude:s1'], id: qid(1), line: W(1), host: 'orca', at: 0, prompted: false }])
+  })
+
+  // Before, as today: nothing routes words to a caller no list holds.
+  it('a press from a dial that still names the id it was filed under answers it under its agent, and a claim made before holds', () => {
+    const { notices } = rig()
+    notices.notify(notice(W(1), OBS))
+    expect(notices.pin(cid(1), OBS)).toEqual({ ok: false, why: 'gone' })
+    const release = notices.claim(cid(1))!
+    notices.look(true, lists(H1))
+    expect(notices.pin(cid(1), OBS)).toEqual({ ok: false, why: 'sending' })
+    release()
+    for (const named of [OBS, 'h1']) {
+      expect(notices.pin(cid(1), named))
+        .toEqual({ ok: true, pin: expect.objectContaining({ id: cid(1), agentId: 'h1', engine: 'claude', session: 'claude:s1' }) })
+    }
+    expect(notices.pin(cid(1), 'h2')).toEqual({ ok: false, why: 'gone' })
+    expect(notices.replied(cid(1))).toBe(true)
+  })
+
+  it('cleared before a list holds its session, it is gone for good', () => {
+    const { notices, moved } = rig()
+    notices.notify(notice(W(1), OBS))
+    expect(notices.ignored(cid(1))).toBe(true)
+    const read = lists(H1)
+    notices.look(true, read)
+    expect([moved, notices.stored(), read.reads]).toEqual([[], [], 0])
+  })
+
+  it('all its cards move in the same look, by one drawer replace, past ten too, and its agent\'s next waits until it is under ten', () => {
+    const { notices, state, moved } = rig()
+    expect(notices.notify(notice(W(0), 'h1')).result).toBe('shown')
+    for (let n = 1; n <= NOTICE_OPEN_MAX; n += 1) expect(notices.notify(notice(W(n), OBS)).result).toBe('shown')
+    state.redraws.length = 0
+    notices.look(true, lists(H1))
+    expect(moved).toHaveLength(NOTICE_OPEN_MAX)
+    expect(state.redraws).toEqual([['h1', OBS]])
+    expect(notices.list(by('h1'))).toHaveLength(NOTICE_OPEN_MAX + 1)
+    const more = notice('Waiting · One more', 'h1')
+    expect(notices.notify(more).result).toBe('limited')
+    notices.done(by('h1'), cid(1))
+    expect(notices.notify(more).result).toBe('limited')
+    notices.done(by('h1'), cid(2))
+    expect(notices.notify(more).result).toBe('shown')
+  })
+
+  it('back from a restart, it is in the file as it was, and moves at the look that finds its agent, however late', () => {
+    const first = rig()
+    first.notices.notify(notice(W(1), OBS))
+    const folder = mkdtempSync(join(tmpdir(), 'dial-notices-'))
+    onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
+    const noticeFile = (cards: () => readonly StoredNotice[]) =>
+      new NoticeFile({ file: join(folder, NOTICES_FILE), cards, after: () => () => {}, log: () => {} })
+    const written = noticeFile(() => first.notices.stored())
+    written.changed()
+    written.close()
+    const restored = noticeFile(() => []).load()
+    expect(restored).toStrictEqual([{ agentId: OBS, keys: ['claude:s1'], id: qid(1), line: W(1), host: '', who: WHO, at: 0, prompted: false }])
+    const { notices, calls, moved } = desk({ restored })
+    expect(notices.rows('m')).toEqual([{ agentId: OBS, machineId: 'm', question: true, text: W(1) }])
+    // However long the core takes to name its session.
+    for (let n = 0; n < 100; n += 1) notices.look(true, lists(agent('h2', { session: `claude:s${n + 10}` })))
+    expect(moved).toEqual([])
+    notices.look(true, lists(H1))
+    expect(calls).toEqual([['close', OBS, qid(1)], ['hold', 'h1', qid(1), asked(W(1), 'Tim')]])
+    expect(moved).toEqual([['h1', cid(1), 'waiting', OBS]])
+    expect(notices.stored()).toStrictEqual([
+      { agentId: 'h1', keys: ['claude:s1', 'tmux:%1'], id: qid(1), line: W(1), host: 'harness', at: 0, prompted: false }])
+  })
+
+  // No count of looks and no time: a core slow after a restart still names the session at last.
+  it('one no list holds stays in the app, looked for again only as a list\'s sessions change, for as long as it stands', () => {
+    const { notices, calls, state, moved } = rig()
+    notices.notify(notice(W(1), OBS))
+    const other = [agent('h2', { session: 'claude:s9' })]
+    const finds = vi.spyOn(other, 'find')
+    for (let n = 0; n < 100; n += 1) {
+      notices.look(true, () => other)
+      notices.look(false, () => [...other])
+    }
+    expect(finds).toHaveBeenCalledTimes(1)
+    expect(notices.from(OBS)).toEqual(WHO)
+    expect([calls.length, state.redraws]).toEqual([1, []])
+    notices.look(true, lists(...other, H1))
+    expect(moved).toEqual([['h1', cid(1), 'waiting', OBS]])
+  })
+
+  // The devices' copy may hold a session a look has not been given yet: a card filed since is looked for at once.
+  it('a card filed since a list\'s last look is looked for at its next, though its sessions are the same', () => {
+    const { notices, moved } = desk({
+      whos: { [OBS]: WHO, 'claude-s2': WHO }, keys: { [OBS]: ['claude:s1'], 'claude-s2': ['claude:s2'] }, hosts: { [OBS]: '', 'claude-s2': '' },
+    })
+    notices.notify(notice(W(1), OBS))
+    const H2 = agent('h2', { session: 'claude:s2' })
+    notices.look(true, lists(H2))
+    notices.notify(notice(W(2), 'claude-s2'))
+    notices.look(true, lists(H2))
+    expect(moved).toEqual([['h2', cid(2), 'waiting', 'claude-s2']])
+  })
+
+  it('one an outside entry holds is its Harness agent\'s once the core\'s list holds that session, held, the same id', () => {
+    const { notices, calls, moved } = desk({ keys: { e1: ['claude:s1'] }, hosts: { e1: 'orca' } })
+    notices.notify(notice(W(1), 'e1'))
+    notices.look(true, lists(H1))
+    expect(calls).toEqual([['ask', 'e1', qid(1), asked(W(1), 'Orca')], ['close', 'e1', qid(1)], ['hold', 'h1', qid(1), asked(W(1), 'Tim')]])
+    expect(moved).toEqual([['h1', cid(1), 'waiting', 'e1']])
+    expect(notices.stored()).toStrictEqual([
+      { agentId: 'h1', keys: ['claude:s1', 'tmux:%1'], id: qid(1), line: W(1), host: 'harness', at: 0, prompted: false }])
+  })
+
+  // An outside source can list a session that moved into a Harness pane until the core's list is read again: once its
+  // entry is gone, the card waits for nobody else.
+  it('one whose outside entry left is its Harness agent\'s, on the dial again, once the core\'s list holds that session', () => {
+    const { notices, moved, aways } = desk({ keys: { e1: ['claude:s1'] }, hosts: { e1: 'orca' } })
+    notices.notify(notice(W(1), 'e1'))
+    notices.ended('e1')
+    expect([aways, notices.needCards()]).toEqual([[[cid(1)]], []])
+    notices.look(true, lists(H1))
+    expect(moved).toEqual([['h1', cid(1), 'waiting', 'e1']])
+    expect(notices.needCards()).toEqual([expect.objectContaining({ id: cid(1), agentId: 'h1', host: 'harness' })])
+  })
+
+  it.each([['the core\'s list first', true], ['an outside list first', false]])('both kinds of list hold its session, %s: it is the Harness agent\'s', (_, harnessFirst) => {
+    const { notices } = rig()
+    notices.notify(notice(W(1), OBS))
+    const looks = [() => notices.look(true, lists(H1)), () => notices.look(false, lists({ ...agent('e1', { session: 'claude:s1' }), host: 'orca' }))]
+    for (const look of harnessFirst ? looks : looks.reverse()) look()
+    expect(notices.stored()).toStrictEqual([
+      { agentId: 'h1', keys: ['claude:s1', 'tmux:%1'], id: qid(1), line: W(1), host: 'harness', at: 0, prompted: false }])
+  })
+
+  // The observed source lists a session under the id its card was filed under: its app is said on every dial.
+  it('moved under the same id, it is held again on every dial in its app, rung once', () => {
+    const { notices, calls, state } = rig()
+    notices.notify(notice(W(1), OBS))
+    notices.look(false, lists({ ...agent(OBS, { session: 'claude:s1' }), host: 'orca' }))
+    expect(calls).toEqual([['ask', OBS, qid(1), asked(W(1), 'Terminal')], ['hold', OBS, qid(1), asked(W(1), 'Orca')]])
+    expect(state.redraws).toEqual([[OBS]])
+  })
+
+  // docs/product-measurement.md: a waiting card's kind is as the devices held it when it was shown.
+  it('it goes as it was shown, from outside Harness', () => {
+    const { notices, gone } = rig()
+    notices.notify(notice(W(1), OBS))
+    notices.look(true, lists(H1))
+    notices.done(by('h1'), cid(1))
+    expect(gone).toEqual([['h1', expect.objectContaining({ id: cid(1), host: '', keys: ['claude:s1'], who: WHO }), 'done']])
+  })
+
+  // Who rang is told by its process or its conversation, never by what it says of itself.
+  it('what its line says names no agent: only the session it rang from moves it', () => {
+    const { notices, moved } = rig()
+    notices.notify(notice('Waiting · Answer as claude:s2 in tmux:%2', OBS))
+    notices.look(true, lists(agent('h2', { session: 'claude:s2', panes: ['tmux:%2'] })))
+    expect(moved).toEqual([])
+    expect(notices.from(OBS)).toEqual(WHO)
   })
 })
 
@@ -970,9 +1186,10 @@ describe('several cards an agent', () => {
       say(rig, W(1))
       const read = listing(a('claude:S2'))
       rig.notices.look(false, read)
+      // Read for its session alone, which a Harness agent would take (#6175).
       rig.notices.look(true, read)
-      expect(read.reads).toBe(0)
-      expect(lines(rig)).toEqual([W(1)])
+      expect(read.reads).toBe(1)
+      expect([lines(rig), rig.ends, rig.calls.slice(1)]).toEqual([[W(1)], [], []])
     })
 
     it('ends nothing, and reads no list, for cards with no session key', () => {

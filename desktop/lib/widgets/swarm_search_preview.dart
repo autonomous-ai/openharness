@@ -733,7 +733,6 @@ class _AgentPreview extends StatelessWidget {
       // that waits says `Needs you` below.
       null ||
       HarnessActivity.needsInput ||
-      HarnessActivity.paused ||
       HarnessActivity.unknown ||
       HarnessActivity.starting => HarnessActivity.idle,
       // Another account's agents are told working or idle only.
@@ -741,23 +740,30 @@ class _AgentPreview extends StatelessWidget {
       _ => status,
     };
     final failed = waiting == null && told == HarnessActivity.failed;
+    // Stopped is said as everywhere (#6169), in the quiet ink: nothing runs.
+    final stopped = waiting == null && told == HarnessActivity.paused;
+    // A question that waits, or a stop at its account's limit (#6170).
+    final needsYou =
+        waiting != null ||
+        status == HarnessActivity.needsInput &&
+            app.asksAtLimit(machine.machine.machineId, agent.id);
     final state =
         unavailable ??
-        (waiting != null
-            ? 'Needs you'
-            // Its first part, as a List row has it: `Finished`.
+        (needsYou
+            ? HarnessActivity.needsInput.label
+            // Its first part, as a List row has it: `Done`.
             : told.label.split(' · ').first);
-    final color = offline
+    final color = offline || stopped
         ? muted.color!
         : desktop
-        ? waiting != null
+        ? needsYou
               ? grid.AppPalette.warn
               : working
               ? DesktopChrome.accent
               : failed
               ? Theme.of(context).colorScheme.error
               : grid.AppPalette.online
-        : waiting != null
+        : needsYou
         ? terminal
               ? theme.yellow
               : _waitingInk
@@ -806,7 +812,7 @@ class _AgentPreview extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Needs your input',
+                  HarnessActivity.needsInput.label,
                   style: desktop
                       ? DesktopChrome.text(size: 12, medium: true, color: color)
                       : terminal
@@ -816,8 +822,11 @@ class _AgentPreview extends StatelessWidget {
                           color: color,
                         ),
                 ),
-                if (!terminal) const SizedBox(height: 8),
-                Text(_displayText(waiting.line), style: body),
+                // A wait with no words of its own has the state's for its line: the heading says it already (#6169).
+                if (waiting.line != HarnessActivity.needsInput.label) ...[
+                  if (!terminal) const SizedBox(height: 8),
+                  Text(_displayText(waiting.line), style: body),
+                ],
                 if (waiting.options.isNotEmpty) ...[
                   SizedBox(height: terminal ? cell.height : 12),
                   Text(waiting.options.take(6).join('  ·  '), style: muted),
