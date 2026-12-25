@@ -7019,6 +7019,9 @@ class AppNotifier extends ChangeNotifier {
   /// nobody, and its next beat may be seconds away, or held back by a question. It ends the marks
   /// from before the line that it does not confirm. From then on the line tells each turn itself.
   /// What it told before that list wins over it: the list may have been read before that.
+  ///
+  /// An agent at work is at another turn than the one that failed. One that rests may not be: the
+  /// list says idle after a turn that failed as after any other (cli/src/lib/turnActivity.ts).
   bool _readWork(MachineState machine, _LineWork work, List<dynamic> rows) {
     final told = work.turnsHeard;
     var changed = !work.known;
@@ -7030,6 +7033,7 @@ class AppNotifier extends ChangeNotifier {
     for (final row in rows) {
       if (row case {'id': final String id, 'activity': {'state': 'working'}}
           when !told.contains(id)) {
+        machine.failedTurnAgents.remove(id);
         if (_markAgentProcessing(machine, id)) changed = true;
       }
     }
@@ -13141,6 +13145,8 @@ class AppNotifier extends ChangeNotifier {
               );
             }
           } else {
+            // Of a turn whose start may never have been told.
+            machine.failedTurnAgents.remove(agentId);
             sentMessages.worked(machineId, agentId);
           }
         } else {

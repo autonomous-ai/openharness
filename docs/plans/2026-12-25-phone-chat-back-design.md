@@ -53,7 +53,8 @@ that list is there an agent stays marked at work as it was, or Stop would go and
 along. Then the marks from before go that the list doesn't confirm, and all of them where it is refused or too slow. On a
 line that stays lost the watchdog ends them. A computer that went off and is back is no different. An agent whose turn was
 heard of since the line came up goes by that. In a pocket the watchdog stands still, as the beats may. An agent that
-only waits for its commands reads `Background` as long as its mark stands.
+only waits for its commands reads `Background` as long as its mark stands. `failed`, of a turn from before, goes once that
+list or a beat says that the agent works, and stands where the list says `idle`, as it does after a failed turn too.
 
 **The open question.** The computer says each open question again as a new line comes, then which are open at all
 (`commander_questions_open`), so a card that opened or was answered meanwhile is right. Until then it stands as it was,
