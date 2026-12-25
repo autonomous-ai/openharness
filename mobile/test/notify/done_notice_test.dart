@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:harness_mobile/notify/agent_notice.dart';
 import 'package:harness_mobile/notify/done_notice.dart';
 
 /// The dial's rule for a finished turn — `firmware/main/cable_client.c`,
@@ -20,8 +19,8 @@ void main() {
     tier: tier,
   );
 
-  AgentNotice decide(TurnEnd e, {bool inFront = true, bool watching = false}) =>
-      decideDoneNotice(e, inFront: inFront, watching: watching);
+  bool decide(TurnEnd e, {bool inFront = true, bool watching = false}) =>
+      turnEndMarks(e, inFront: inFront, watching: watching);
 
   test('a turn that is not news is silent wherever the phone is', () {
     for (final e in [
@@ -32,7 +31,7 @@ void main() {
       end(reply: '  \n '),
     ]) {
       for (final inFront in [true, false]) {
-        expect(decide(e, inFront: inFront).marks, isFalse, reason: '$e');
+        expect(decide(e, inFront: inFront), isFalse, reason: '$e');
       }
     }
   });
@@ -40,18 +39,18 @@ void main() {
   // Task #3607 (Tony, 2026-11-06): a finished turn is badge only.
   test('watching the agent: no mark', () {
     final notice = decide(end(), watching: true);
-    expect(notice.marks, isFalse);
+    expect(notice, isFalse);
   });
 
   test('in front on another agent: a mark', () {
     final notice = decide(end());
-    expect(notice.marks, isTrue);
+    expect(notice, isTrue);
   });
 
   test('away: a mark, whatever was on screen', () {
     for (final watching in [true, false]) {
       final notice = decide(end(), inFront: false, watching: watching);
-      expect(notice.marks, isTrue);
+      expect(notice, isTrue);
     }
   });
 
@@ -130,7 +129,7 @@ void main() {
           end(reply: '  ', tier: tier),
         ]) {
           for (final inFront in [true, false]) {
-            expect(decide(e, inFront: inFront).marks, isFalse, reason: '$e');
+            expect(decide(e, inFront: inFront), isFalse, reason: '$e');
           }
         }
       }
@@ -147,7 +146,7 @@ void main() {
             end(tier: NoticeTier.silent),
             inFront: inFront,
             watching: watching,
-          ).marks,
+          ),
           isFalse,
         );
       }
@@ -156,19 +155,19 @@ void main() {
     test('list: a mark, even away', () {
       for (final inFront in [true, false]) {
         final notice = decide(end(tier: NoticeTier.list), inFront: inFront);
-        expect(notice.marks, isTrue);
+        expect(notice, isTrue);
       }
     });
 
     test('alert: a mark like any other news', () {
-      expect(decide(end(tier: NoticeTier.alert)).marks, isTrue);
-      expect(decide(end(tier: NoticeTier.alert), inFront: false).marks, isTrue);
+      expect(decide(end(tier: NoticeTier.alert)), isTrue);
+      expect(decide(end(tier: NoticeTier.alert), inFront: false), isTrue);
     });
 
     test('the agent on screen gets no mark', () {
       for (final tier in NoticeTier.values) {
         expect(
-          decide(end(tier: tier), watching: true).marks,
+          decide(end(tier: tier), watching: true),
           isFalse,
           reason: '$tier',
         );
@@ -177,19 +176,11 @@ void main() {
 
     test('watching only counts in front', () {
       expect(
-        decide(
-          end(tier: NoticeTier.alert),
-          inFront: false,
-          watching: true,
-        ).marks,
+        decide(end(tier: NoticeTier.alert), inFront: false, watching: true),
         isTrue,
       );
       expect(
-        decide(
-          end(tier: NoticeTier.list),
-          inFront: false,
-          watching: true,
-        ).marks,
+        decide(end(tier: NoticeTier.list), inFront: false, watching: true),
         isTrue,
       );
     });

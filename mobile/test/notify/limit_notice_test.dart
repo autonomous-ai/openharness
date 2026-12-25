@@ -21,18 +21,16 @@ const _b = (machineId: 'm', agentId: 'b');
 
 /// The phone, with agent `a` on screen and `b` the one at its limit.
 class _Phone {
-  _Phone._(this.app, this.notices);
+  _Phone._(this.app);
 
   static Future<_Phone> open() async {
-    final notices = RecordingNotices();
-    final app = pagerApp(AccountsConn(), systemNotices: notices);
+    final app = pagerApp(AccountsConn());
     addTearDown(app.dispose);
     await liveAgent(app, 'a');
-    return _Phone._(app, notices);
+    return _Phone._(app);
   }
 
   final AppNotifier app;
-  final RecordingNotices notices;
 
   NoticeKind? get mark => app.agentNotices.unread.kindFor(_b);
 
@@ -316,9 +314,7 @@ void main() {
     putAway(binding);
     final limited = {...agentJson('a'), 'engine': 'claude'};
     for (final kept in [true, false]) {
-      final notices = RecordingNotices();
       final rig = viewerApp(
-        systemNotices: notices,
         machineCache: MachineCache(
           store: MemorySnapshotStore(
             jsonEncode({

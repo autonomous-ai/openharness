@@ -242,7 +242,7 @@ terminal,tmux,ssh,claude,codex,cursor,coding,agent,developer,remote,shell,devops
 
 Answer these from what the code actually does, not from habit. Swarm remote notifications have
 been removed: the app no longer registers APNs or FCM tokens and Android no longer bundles the
-Firebase Messaging SDK. Local agent and device notifications remain. Analytics go to Autonomous's own
+Firebase Messaging SDK. The app posts no notifications of its own either (#6195). Analytics go to Autonomous's own
 `event_tracking` endpoint (`lib/analytics/`), and crash records are written to a local `errors.log`
 and never leave the device (`lib/core/crash_log.dart`).
 

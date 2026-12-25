@@ -1,39 +1,9 @@
 import 'package:fake_async/fake_async.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:harness_mobile/core/last_opened_agent.dart';
 import 'package:harness_mobile/notify/agent_announcer.dart';
 import 'package:harness_mobile/notify/agent_notice.dart';
 import 'package:harness_mobile/notify/done_notice.dart';
-import 'package:harness_mobile/notify/system_notices.dart';
-
-class _RecordingNotices implements SystemNotices {
-  final shown = <AgentNoticeMessage>[];
-  final cancelled = <AgentRef>[];
-
-  @override
-  final opened = ValueNotifier<AgentRef?>(null);
-
-  @override
-  final openedDevice = ValueNotifier<String?>(null);
-
-  @override
-  Future<bool?> requestPermission() async => null;
-
-  @override
-  Future<void> show(AgentNoticeMessage message) async => shown.add(message);
-
-  @override
-  Future<void> cancel(AgentRef agent) async => cancelled.add(agent);
-
-  @override
-  Future<void> showAccountNotice({
-    required String key,
-    required String title,
-    required String body,
-  }) async {}
-}
 
 void main() {
   const ref = (machineId: 'm', agentId: 'a');
@@ -46,23 +16,12 @@ void main() {
     tier: null,
   );
 
-  late _RecordingNotices system;
-  late int chimes;
   late bool front;
   late AgentAnnouncer announcer;
 
   setUp(() {
-    system = _RecordingNotices();
-    chimes = 0;
     front = true;
-    announcer = AgentAnnouncer(
-      system: system,
-      chime: () async => chimes++,
-      inFront: () => front,
-      // Told at once, so each rule here is read on its own; the wait is
-      // pinned under fake time below ('a question in front').
-      questionGrace: Duration.zero,
-    );
+    announcer = AgentAnnouncer(inFront: () => front);
     addTearDown(announcer.dispose);
   });
 
@@ -186,12 +145,7 @@ void main() {
     /// command. Built inside [body]'s zone, as its timer must be.
     void inFakeTime(void Function(FakeAsync time, AgentAnnouncer a) body) {
       fakeAsync((time) {
-        final a = AgentAnnouncer(
-          system: system,
-          chime: () async => chimes++,
-          inFront: () => front,
-          tierWait: wait,
-        );
+        final a = AgentAnnouncer(inFront: () => front, tierWait: wait);
         body(time, a);
         a.dispose();
       });
@@ -352,7 +306,7 @@ void main() {
   });
 
   group('questions', () {
-    AgentNotice ask({String id = 'q1', bool watching = false}) =>
+    void ask({String id = 'q1', bool watching = false}) =>
         announcer.questionAsked(
           agent,
           requestId: id,
@@ -465,29 +419,18 @@ void main() {
   // on, buzzed a phone over and over.
   group('a question in front', () {
     const grace = Duration(seconds: 15);
-    const cooldown = Duration(minutes: 5);
-    const reopen = Duration(minutes: 10);
-    final start = DateTime(2026, 11, 5, 12);
 
     /// The announcer under fake time and a clock that follows it, built
     /// inside [body]'s zone as its timers must be.
     void inFakeTime(void Function(FakeAsync time, AgentAnnouncer a) body) {
       fakeAsync((time) {
-        final a = AgentAnnouncer(
-          system: system,
-          chime: () async => chimes++,
-          inFront: () => front,
-          questionGrace: grace,
-          alertCooldown: cooldown,
-          reopenWindow: reopen,
-          now: () => start.add(time.elapsed),
-        );
+        final a = AgentAnnouncer(inFront: () => front);
         body(time, a);
         a.dispose();
       });
     }
 
-    AgentNotice ask(
+    void ask(
       AgentAnnouncer a, {
       String id = 'q1',
       NoticeAgent who = agent,
@@ -586,10 +529,7 @@ void main() {
 
     setUp(() {
       withTeam = AgentAnnouncer(
-        system: system,
-        chime: () async => chimes++,
         inFront: () => front,
-        questionGrace: Duration.zero,
         inTeamAccount: (ref) => ref.machineId == 'team-mac',
       );
       addTearDown(withTeam.dispose);
@@ -630,43 +570,6 @@ void main() {
 
       expect(withTeam.unread.contains(ref), isTrue);
       expect(withTeam.unread.contains(teamRef), isFalse);
-    });
-  });
-
-  group('noticeBody', () {
-    test('keeps the last paragraph, on one line', () {
-      expect(noticeBody('a\n\nb  c\nd'), 'b c d');
-    });
-
-    test('cuts a long reply with an ellipsis', () {
-      final body = noticeBody('x' * 400, limit: 20);
-      expect(body.length, 20);
-      expect(body.endsWith('…'), isTrue);
-    });
-
-    test('never cuts an emoji in half', () {
-      // 🎉 is two UTF-16 units. Cut between them, the lock screen got a lone
-      // surrogate — which the platform channel's UTF-8 encoding turns into
-      // U+FFFD, a `�` in front of the ellipsis.
-      final body = noticeBody('${'x' * 18}🎉 and the rest', limit: 20);
-      expect(body, '${'x' * 18}…');
-      expect(
-        body.codeUnits.any((unit) => unit >= 0xD800 && unit <= 0xDFFF),
-        isFalse,
-      );
-      // An emoji that fits whole is kept whole.
-      expect(noticeBody('${'x' * 17}🎉 and more', limit: 20), '${'x' * 17}🎉…');
-    });
-
-    test('a reply that is only whitespace says nothing', () {
-      expect(noticeBody(' \n\n  \t'), '');
-    });
-
-    test('a question is one line already, and is said as asked', () {
-      expect(
-        noticeBody('Approve Bash command: psql -f migrate.sql'),
-        'Approve Bash command: psql -f migrate.sql',
-      );
     });
   });
 }

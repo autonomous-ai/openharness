@@ -1761,8 +1761,8 @@ class TerminalSession extends ChangeNotifier {
 
   /// Called each time this pane sends a line on the person's behalf: a Return typed or pressed —
   /// it crosses [_onTerminalOutput] — or a composed message that went ([sendComposerText]). Set by
-  /// the page showing the pane, which asks for notifications after the phone's first send
-  /// (`phone/terminal_page.dart`); null the rest of the time.
+  /// the page showing the pane, which counts the onboarding's first message (`phone/terminal_page.dart`);
+  /// null the rest of the time.
   VoidCallback? onLineSent;
 
   /// The task the phone typed into this new session's prompt, until a line goes from here. Kept here, as it outlives

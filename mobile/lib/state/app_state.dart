@@ -65,7 +65,6 @@ import '../logging/startup_trace.dart';
 import '../logging/typing_trace.dart';
 import '../notify/agent_announcer.dart';
 import '../notify/done_notice.dart';
-import '../notify/system_notices.dart';
 import '../settings/config_store.dart';
 import '../stats/harness_stats.dart';
 import '../terminal/terminal_session.dart';
@@ -1687,7 +1686,6 @@ class AppNotifier extends ChangeNotifier {
     PeerLinkClient? peerLinks,
     ViewerServices? viewer,
     PaneLayoutStore? paneLayoutStore,
-    SystemNotices? systemNotices,
     MachineCache? machineCache,
     KeptScreenStore? keptScreenStore,
     WaitingMessagesStore? waitingMessages,
@@ -1700,15 +1698,7 @@ class AppNotifier extends ChangeNotifier {
        _keptScreenStore =
            keptScreenStore ??
            (paneLayoutStore == null ? null : KeptScreenStore()),
-       // On the same terms as the stores below: no layout store means a test,
-       // which must never reach the OS notification centre.
-       agentNotices = AgentAnnouncer(
-         system:
-             systemNotices ??
-             (paneLayoutStore == null
-                 ? SilentSystemNotices()
-                 : LocalSystemNotices()),
-       ),
+       agentNotices = AgentAnnouncer(),
        // Remembers "a dial has been seen here" on the same terms the pane
        // layout is remembered: with a layout store there is a state file, and
        // without one (the tests) nothing is written anywhere.
@@ -4339,16 +4329,6 @@ class AppNotifier extends ChangeNotifier {
         }
         newDevices.add(m);
         devicesRevision++;
-        final name = m.label.isEmpty ? 'A device' : m.label;
-        unawaited(
-          agentNotices.system.showAccountNotice(
-            key: m.pub,
-            title: 'New device on your account',
-            body:
-                '$name ${m.kind == 'machine' ? 'joined' : 'signed in to'} your account and can reach '
-                'your machines. Not yours? Remove it in Settings ▸ Your devices.',
-          ),
-        );
         if (!_disposed) notifyListeners();
       }),
       onRemoved: (n) => _whenSignedIn(() => announceDeviceRemoval(n)),
@@ -4499,13 +4479,6 @@ class AppNotifier extends ChangeNotifier {
     if (deviceRemovals.any((r) => r.pub == n.pub)) return;
     deviceRemovals.add(n);
     devicesRevision++;
-    unawaited(
-      agentNotices.system.showAccountNotice(
-        key: n.red ? 'removedBy:${n.signer}:${n.pub}' : 'removed:${n.pub}',
-        title: n.title,
-        body: n.sentence,
-      ),
-    );
     if (!_disposed) notifyListeners();
   }
 

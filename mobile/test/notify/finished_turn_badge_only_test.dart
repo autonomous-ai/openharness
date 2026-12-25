@@ -1,40 +1,11 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:harness_mobile/core/last_opened_agent.dart';
 import 'package:harness_mobile/notify/agent_announcer.dart';
 import 'package:harness_mobile/notify/done_notice.dart';
-import 'package:harness_mobile/notify/system_notices.dart';
 
 /// Task #3607 (Tony, 2026-11-06): an agent finishing a turn is badge only. The
 /// agent is marked unread; nothing rings, nothing is posted to the
 /// notification centre. A question, or an approval, still rings.
-class _RecordingNotices implements SystemNotices {
-  final shown = <AgentNoticeMessage>[];
-
-  @override
-  final opened = ValueNotifier<AgentRef?>(null);
-
-  @override
-  final openedDevice = ValueNotifier<String?>(null);
-
-  @override
-  Future<bool?> requestPermission() async => null;
-
-  @override
-  Future<void> show(AgentNoticeMessage message) async => shown.add(message);
-
-  @override
-  Future<void> cancel(AgentRef agent) async {}
-
-  @override
-  Future<void> showAccountNotice({
-    required String key,
-    required String title,
-    required String body,
-  }) async {}
-}
-
 void main() {
   const ref = (machineId: 'm', agentId: 'a');
   const agent = (ref: ref, name: 'Fix login', machine: 'MacBook');
@@ -52,12 +23,12 @@ void main() {
     test('a mark, at every tier the daemon gives', () {
       for (final tier in [null, NoticeTier.alert, NoticeTier.list]) {
         for (final inFront in [true, false]) {
-          final notice = decideDoneNotice(
+          final notice = turnEndMarks(
             end(tier: tier),
             inFront: inFront,
             watching: false,
           );
-          expect(notice.marks, isTrue);
+          expect(notice, isTrue);
         }
       }
     });
@@ -65,11 +36,7 @@ void main() {
     test('nothing at all for the agent the person is looking at', () {
       for (final tier in [null, NoticeTier.alert, NoticeTier.list]) {
         expect(
-          decideDoneNotice(
-            end(tier: tier),
-            inFront: true,
-            watching: true,
-          ).marks,
+          turnEndMarks(end(tier: tier), inFront: true, watching: true),
           isFalse,
         );
       }
@@ -77,40 +44,27 @@ void main() {
 
     test('silent, and a turn that is not news, stay nothing', () {
       expect(
-        decideDoneNotice(
+        turnEndMarks(
           end(tier: NoticeTier.silent),
           inFront: false,
           watching: false,
-        ).marks,
+        ),
         isFalse,
       );
       expect(
-        decideDoneNotice(
-          end(reply: null),
-          inFront: false,
-          watching: false,
-        ).marks,
+        turnEndMarks(end(reply: null), inFront: false, watching: false),
         isFalse,
       );
     });
   });
 
   group('the announcer', () {
-    late _RecordingNotices system;
-    late int chimes;
     late bool front;
     late AgentAnnouncer announcer;
 
     setUp(() {
-      system = _RecordingNotices();
-      chimes = 0;
       front = false;
-      announcer = AgentAnnouncer(
-        system: system,
-        chime: () async => chimes++,
-        inFront: () => front,
-        questionGrace: Duration.zero,
-      );
+      announcer = AgentAnnouncer(inFront: () => front);
       addTearDown(announcer.dispose);
     });
 

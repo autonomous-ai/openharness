@@ -1,21 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
-import 'package:harness_mobile/notify/system_notices.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/viewer/device_log.dart';
 import 'package:harness_mobile/viewer/device_log_sync.dart';
-
-class _Recorder extends SilentSystemNotices {
-  final posted = <({String key, String title, String body})>[];
-
-  @override
-  Future<void> showAccountNotice({
-    required String key,
-    required String title,
-    required String body,
-  }) async => posted.add((key: key, title: title, body: body));
-}
 
 DeviceRemovalNotice _notice({
   bool selfRemoved = false,
@@ -37,16 +25,13 @@ DeviceRemovalNotice _notice({
 /// A device taken out of the account by another device is announced once, and a red one opens the
 /// signer, not the removed device.
 void main() {
-  late _Recorder notices;
   late AppNotifier app;
 
   setUp(() {
-    notices = _Recorder();
     app = AppNotifier(
       config: AppConfig.dev,
       authSession: AuthSession(),
       configStore: null,
-      systemNotices: notices,
     );
   });
   tearDown(() => app.dispose());
