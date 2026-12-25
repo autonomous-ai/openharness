@@ -3,8 +3,8 @@
  * The person's own clipboard is never read or written: [write] is the only call of copyPictureOnMac here, and it always names
  * [board]; the stranger knows no other either.
  *
- * What this can't show: Ctrl+V in an agent reads the general pasteboard, and a user with no window session has none. Both need
- * a Mac nobody uses, and until they are proved there no Mac says that it takes pictures this way.
+ * What this can't show: Ctrl+V in an agent reads the general pasteboard, and a user with no window session has none. The first
+ * is proved on a Mac nobody uses (e2e/pictureClipboardMac.e2e.ts), the second by no test.
  *
  * No GitHub job runs the CLI's specs on a Mac: a run by hand is the proof. `--reporter=verbose` prints its numbers.
  */

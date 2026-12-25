@@ -1113,9 +1113,12 @@ export class TerminalStreamManager {
       if (this.deps.moveGate?.refused(state.agentId)) return { key: terminalActionNotStarted(HOLD_REFUSAL_TEXT.held) }
       const clipboard = await writeImageToOsClipboard(path)
       if (clipboard.state !== 'written') return { clipboard }
-      if (!mine()) return { noTurn: true }
+      if (!mine()) { clipboard.done?.(); return { noTurn: true } }
       hold(CLIPBOARD_READ_MS)
-      return { key: await this.writeRawTo(state, CTRL_V_BYTE, held) }
+      // On a Mac a program runs for each copy until it is let go (macClipboard.ts).
+      try { return { key: await this.writeRawTo(state, CTRL_V_BYTE, held) } } finally {
+        setTimeout(() => clipboard.done?.(), CLIPBOARD_READ_MS).unref()
+      }
     }, { until: performance.now() + CLIPBOARD_TURN_WAIT_MS }) ?? { noTurn: true }
     if ('noTurn' in went) {
       void unlink(path).catch(() => { /* best effort */ })

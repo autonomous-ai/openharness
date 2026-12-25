@@ -6,12 +6,13 @@
  * `pasteImage()` — so writing the clipboard here and then replaying that keystroke is all that's
  * needed; no OS-level keystroke synthesis is involved.
  */
-import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { closeSync, open } from 'node:fs'
 import { release } from 'node:os'
 import { setImmediate as nextRound } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { binaryOnPath } from './binaryOnPath.js'
+import { copyPictureOnMac } from './macClipboard.js'
 
 export type OsClipboardImageResult =
   /** The picture lies there. `stillOurs`: whether it still does, or somebody has copied since; `done`: nobody asks any
@@ -140,40 +141,31 @@ async function writeX11Clipboard(pngPath: string): Promise<OsClipboardImageResul
   return { state: 'failed', reason: 'something else was copied each time' }
 }
 
-/** Whether a picture put on this computer's clipboard is proved to be the one an agent takes: Linux with X11 alone (#6162).
- *  Asked each time, never kept: `xclip` may be installed while the daemon runs. */
+/** Whether the last write on this Mac left nothing there, as for a user with no window session. Only a write of this daemon's
+ *  that works ends it: the terminal's picture key still tries one. */
+let macEmpty = false
+
+/** Whether a picture put on this computer's clipboard is proved to be the one an agent takes: on a Mac
+ *  (e2e/pictureClipboardMac.e2e.ts) until a write leaves nothing there, and on Linux with X11 (#6162). Asked each time, never
+ *  kept: `xclip` may be installed while the daemon runs. */
 export function picturesProved(): boolean {
+  if (process.platform === 'darwin') return !macEmpty
   return process.platform === 'linux' && !!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY && !isWsl() && binaryOnPath('xclip')
 }
 
-/** macOS: `osascript` ships with the OS, nothing to detect. Reads the PNG bytes back off disk (the
- *  `read … as «class PNGf»` idiom needs a POSIX file path, not stdin) — `pngPath` must already hold
- *  the picture. A zero exit is no proof here: a user with no GUI session (another user at the screen) has
- *  no pasteboard, the write exits 0 and the clipboard holds nothing, so Ctrl+V attached no image and
- *  nobody was told (Mac Studio, 2026-12-10, #5085). The same run reads back how many PNGs the clipboard
- *  holds, which costs no second process. */
-function writeMacClipboard(pngPath: string): Promise<OsClipboardImageResult> {
-  return new Promise((resolve) => {
-    execFile(
-      'osascript',
-      [
-        '-e', `set the clipboard to (read (POSIX file ${JSON.stringify(pngPath)}) as «class PNGf»)`,
-        '-e', 'try', '-e', 'return count of (clipboard info for «class PNGf»)', '-e', 'on error', '-e', 'return 0', '-e', 'end try',
-      ],
-      { timeout: 5_000 },
-      (error, stdout, stderr) => {
-        if (error) resolve({ state: 'failed', reason: (typeof stderr === 'string' && stderr.trim()) || error.message })
-        else if (Number(String(stdout).trim()) >= 1) resolve({ state: 'written' })
-        else {
-          resolve({
-            state: 'failed',
-            reason: 'the clipboard holds no image after the write (no GUI session for this user?)',
-            code: 'mac_clipboard_empty',
-          })
-        }
-      },
-    )
-  })
+/** macOS: `osascript` ships with the OS, nothing to detect. A write that worked is no proof here: a user with no GUI session
+ *  (another user at the screen) has no pasteboard, and it leaves nothing there, so Ctrl+V attached no image and nobody was
+ *  told (Mac Studio, 2026-12-10, #5085). */
+async function writeMacClipboard(pngPath: string): Promise<OsClipboardImageResult> {
+  const copy = await copyPictureOnMac(pngPath)
+  if (copy.state === 'failed') return { state: 'failed', reason: copy.reason }
+  macEmpty = copy.state === 'empty'
+  if (copy.state === 'written') return copy
+  return {
+    state: 'failed',
+    reason: 'the clipboard holds no image after the write (no GUI session for this user?)',
+    code: 'mac_clipboard_empty',
+  }
 }
 
 /** Running inside Windows Subsystem for Linux: WSL sets `WSL_DISTRO_NAME` for every process it

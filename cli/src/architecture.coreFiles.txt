@@ -404,6 +404,7 @@ lib/log.ts
 lib/loginShellEnv.ts
 lib/loopbackGet.ts
 lib/loopbackRequest.ts
+lib/macClipboard.ts
 lib/machineListReply.ts
 lib/machineMcp.ts
 lib/machineNames.ts
