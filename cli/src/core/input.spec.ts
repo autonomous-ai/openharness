@@ -1996,11 +1996,51 @@ describe('a message with pictures going into its agent (#6162)', () => {
     expect(await write([first], 'Compare them')).toMatchObject({ state: 'failed', pictures: { end: 'stopped', left: true } })
   })
 
-  it('no words, and the Enter not pressed: it waits in the prompt as one with words does', async () => {
+  /** The pane's lease holds each of the first [times] Enters up for 2 s, and [meanwhile] happens in the first second. */
+  const heldUp = (agent: PictureAgent, times: number, meanwhile = (): void => {}) => {
+    const { keyTerminalAction } = agent.terminal
+    agent.terminal.keyTerminalAction = async (id, key, allowed) => {
+      if (key === 'Enter' && times-- > 0) { setTimeout(meanwhile, 1_000); await new Promise((settle) => { setTimeout(settle, 2_000) }) }
+      return keyTerminalAction(id, key, allowed)
+    }
+  }
+
+  // An Enter behind words goes in under their paste's lease. This one's own can take seconds (lib/terminalBackendCoordinator.ts).
+  it('no words, and a question opens while the pane holds the Enter up: it never gets that Enter', async () => {
+    const { agent, write, left } = writer('codex')
+    heldUp(agent, 1, () => { agent.asks = true })
+    expect(await write([first], '')).toEqual(terminalEnterWithheld('permission_open'))
+    expect(agent.did).toEqual([`copy ${first}`, 'C-v'])
+    expect(left.has('cx')).toBe(true)
+  })
+
+  it('no words, and the Enter held up or refused by the pane: looked at again, and pressed once', async () => {
+    const slow = writer()
+    heldUp(slow.agent, 1)
+    expect(await slow.write([first], '')).toBe(ok)
+    expect(slow.agent.did).toEqual([`copy ${first}`, 'C-v', 'Enter'])
+    expect(slow.agent.log.filter((step) => step === 'look').length).toBeGreaterThan(5)
     const refused = writer()
     refused.agent.refuses = 'Enter'
-    expect(await refused.write([first], '')).toEqual(terminalEnterWithheld(TERMINAL_LEASE_REFUSED))
-    expect(refused.left.has('a1')).toBe(true)
+    expect(await refused.write([second], '')).toBe(ok)
+    expect(refused.agent.did).toEqual([`copy ${second}`, 'C-v', 'Enter refused', 'Enter'])
+  })
+
+  it('no words, and the pane takes no Enter: its app hears that the screen can\'t be read, not of a screen that is not there', async () => {
+    const { agent, send, heard } = phone()
+    Object.defineProperty(agent, 'refuses', { get: () => 'Enter', set: () => {} }) // each time
+    send(first)
+    await pass(8_000)
+    expect(agent.did).not.toContain('Enter')
+    expect(heard()).toEqual([{ state: 'waiting' }, { state: 'waiting', message: messageWaitsText('claude', 'screen_unreadable') }])
+  })
+
+  it('no words, and the Enter not pressed: it waits in the prompt as one with words does', async () => {
+    const stopped = writer(), { keyTerminalAction } = stopped.agent.terminal
+    stopped.agent.terminal.keyTerminalAction = async (id, key, allowed) => { if (key === 'Enter') stopped.going.on = false; return keyTerminalAction(id, key, allowed) }
+    expect(await stopped.write([first], '')).toMatchObject({ state: 'unknown', reason: expect.stringMatching(/^enter_withheld:/) })
+    expect(stopped.agent.did.at(-1)).toBe('C-v')
+    expect(stopped.left.has('a1')).toBe(true)
     const changed = writer(), { captureTerminal } = changed.agent.terminal
     changed.agent.terminal.captureTerminal = async (id) => { if (changed.steps.at(-1) === 'pasted') changed.agent.holds(4); return captureTerminal(id) }
     expect(await changed.write([second], '')).toEqual(terminalEnterWithheld('marks_changed'))
