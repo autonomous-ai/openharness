@@ -47,9 +47,11 @@ the newest row the chat had.
   the chat. It would say a second time what the line at the end says, and rows would come in over it a moment later.
 - The person's own messages are shown all along: one sent on return stays, once, though the page doesn't have it yet.
 
-**Working and Stop.** A new line ends the turn as the phone knew it. The computer's list of agents, asked on every new
-line already, says each agent's `activity`; the phone reads it, where today it waits for the next beat (5 s) or for its
-own watchdog (12 s). An agent whose turn was heard of since the list was asked goes by that. In a pocket the watchdog
+**Working and Stop.** The computer's list of agents, asked on every new line already, says each agent's `activity`; the
+phone reads it, where today it waits for the next beat (5 s) or for its own watchdog (12 s). Until that list is there an
+agent stays marked at work as it was, or Stop would go and come back under one that works all along. Then the marks from
+before go that the list doesn't confirm, and all of them where it is refused or too slow. A computer that went off and is
+back is no different. An agent whose turn was heard of since the line came up goes by that. In a pocket the watchdog
 stands still, as the beats may.
 
 **The open question.** The computer says each open question again as a new line comes, then which are open at all
@@ -99,7 +101,8 @@ Red first: a frame in the first second away, then silence: the line is dialled a
 - `connected` proves the line, but in a pocket: there the return asks.
 - `workKnown(machineId)`: the line is proved, and since the line came up its agent list was answered, or was only slow
   (the branch that asks no redial).
-- `_applyNodeStatus` for a new line ends the work it knew (`_endWork`), not the questions.
+- `_applyNodeStatus` for a new line keeps the marks from before (`_LineWork.before`) until its first list, and the
+  questions.
 - The list's rows: `activity.state == 'working'` marks the agent at work, unless `agentActivityAt` is later than the asking.
   Only for the first list of a line.
 - The turn watchdogs are cancelled at the pause with their marks kept, and start again once a kept line is proved.
