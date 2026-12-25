@@ -339,7 +339,7 @@ async function picturesFirst({ resolve, readScreen, submission, terminal: { capt
   const row = (): RegisteredSession | undefined => sameBox(typed, resolve(agentId))
   const goesOn = (): boolean => goes() && row() !== undefined
   const inTime = (): boolean => goesOn() && performance.now() - began < PICTURES_MS
-  const over =(end: PictureFailure['end'] | 'taken', left = false): void => {
+  const over = (end: PictureFailure['end'] | 'taken', left = false): void => {
     console.log(`[inject] ${sid(agentId)} pictures · ${end} · ${files.length} · ${Math.round(performance.now() - began)} ms`)
     for (const what of left ? [end, 'left_in_box'] as const : [end]) count?.(`message_pictures_${engine as 'claude' | 'codex'}_${what}`)
   }
