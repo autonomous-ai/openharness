@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart'
     show RenderParagraph, RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/chat/chat_attached.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
 import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
@@ -1084,14 +1085,11 @@ void main() {
         'the prompt was cleared',
         (phone) async => phone.session().clearPrompt(),
       ),
-      ('its cross was pressed', (phone) => phone.tester.tap(phone.remove)),
     ]) {
       testWidgets('a picture beside that one leaves the box, for $what: the '
           'words stay, and never go without it unseen', (tester) async {
         final phone = await open(tester);
-        await (what == 'its cross was pressed'
-            ? phone.putNotSent()
-            : phone.putThere());
+        await phone.putThere();
         await tester.pump(const Duration(seconds: 1));
         await phone.pickPicture('two.png');
         await phone.begins(2);
@@ -1113,6 +1111,28 @@ void main() {
         await phone.close();
       });
     }
+
+    testWidgets('the cross of one that failed before does not take it back: '
+        'that one was not going with the words', (tester) async {
+      final phone = await open(tester);
+      await phone.putNotSent();
+      await tester.pump(const Duration(seconds: 1));
+      await phone.pickPicture('two.png');
+      await phone.begins(2);
+      await phone.type(_words);
+      await phone.tapSend();
+      await tester.tap(phone.remove);
+      await tester.pump();
+      expect(phone.shown, [onItsWay]);
+      expect(phone.sendTurns, findsOneWidget);
+      await phone.accepts();
+      await phone.pastes();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(phone.sentTexts, [_words]);
+      expect(phone.shown, isEmpty);
+      await phone.close();
+    });
 
     testWidgets('reading in the conversation, and a look at the picture, do '
         'not take it back', (tester) async {
@@ -1651,6 +1671,109 @@ void main() {
         await phone.close();
       });
     }
+
+    for (final (name, size, count) in [
+      ('two on the smallest phone', smallestPhone, 2),
+      ('three on it', smallestPhone, 3),
+      ('three on a wide one', largePhone, 3),
+    ]) {
+      for (final by in [Offset.zero, const Offset(-6, 0), const Offset(0, 6)]) {
+        for (final gap in [250, 700]) {
+          testWidgets('is not two taps, $gap ms apart, on the first two arrows '
+              'of $name, $by off their middle: both go again', (tester) async {
+            final phone = await open(tester, size: size);
+            for (var i = 0; i < count; i++) {
+              await phone.putNotSent();
+            }
+            await tester.pump(const Duration(seconds: 1));
+            await tester.drag(find.byType(ChatAttached), const Offset(400, 0));
+            await frames(tester);
+            // Where they stood before the first tap: a thumb goes by that.
+            final places = [
+              for (var i = 0; i < 2; i++)
+                tester.getCenter(phone.item(notSent).at(i)) + by,
+            ];
+            for (final place in places) {
+              await tester.tapAt(place);
+              await tester.pump();
+              await tester.pump(Duration(milliseconds: gap));
+            }
+            expect(phone.shown, [
+              onItsWay,
+              onItsWay,
+              for (var i = 2; i < count; i++) notSent,
+            ]);
+            expect(find.byType(MediaPreviewPage), findsNothing);
+            await phone.close();
+          });
+        }
+      }
+    }
+
+    testWidgets('and a quick tap where the next cross stood take off no third '
+        'one', (tester) async {
+      final phone = await open(tester, size: largePhone);
+      for (var i = 0; i < 3; i++) {
+        await phone.putNotSent();
+      }
+      await tester.pump(const Duration(seconds: 1));
+      final items = [...phone.app.sentMessages.attachments('m', 'a').items];
+      final places = [
+        for (var i = 0; i < 2; i++) tester.getCenter(phone.remove.at(i)),
+      ];
+      for (final place in places) {
+        await tester.tapAt(place);
+        await tester.pump(const Duration(milliseconds: 250));
+      }
+      expect(phone.app.sentMessages.attachments('m', 'a').items, [
+        items[1],
+        items[2],
+      ]);
+      await phone.close();
+    });
+  });
+
+  testWidgets('a picture looked at leaves the row where it was', (
+    tester,
+  ) async {
+    final phone = await open(tester, size: smallestPhone);
+    await phone.putNotSent();
+    for (var i = 1; i < 6; i++) {
+      await phone.putThere('$i.png');
+      await tester.pump(const Duration(seconds: 1));
+    }
+    await tester.drag(find.byType(ChatAttached), const Offset(-600, 0));
+    await frames(tester);
+    final last = tester.getRect(phone.presses.last);
+    await tester.tap(phone.presses.last);
+    await frames(tester, count: 10);
+    Navigator.of(tester.element(find.byType(MediaPreviewPage))).pop();
+    await frames(tester, count: 10);
+    expect(find.byType(MediaPreviewPage), findsNothing);
+    expect(tester.getRect(phone.presses.last), last);
+    await phone.close();
+  });
+
+  testWidgets('a finger that rests on the row as its message goes lifts '
+      'without an error', (tester) async {
+    final phone = await open(tester);
+    await phone.pickPicture();
+    await phone.begins(1);
+    await phone.type(_words);
+    await phone.tapSend();
+    final finger = await tester.startGesture(
+      tester.getCenter(phone.item(onItsWay)),
+    );
+    await phone.accepts();
+    await phone.pastes();
+    await tester.pump(const Duration(seconds: 1));
+    await frames(tester);
+    expect(phone.sentTexts, [_words]);
+    expect(find.byType(ChatAttached), findsNothing);
+    await finger.up();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    await phone.close();
   });
 
   group('a file', () {
