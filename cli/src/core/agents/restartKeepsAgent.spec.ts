@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { env } from '../../config/env.js'
 import { launch as codexLaunch } from '../../engines/codex/launch.js'
 import type { NativeLaunch } from '../../engines/nativeLaunch.js'
-import { agentFrame } from '../../lib/agentFrame.js'
+import { agentFrame, shownLaunch } from '../../lib/agentFrame.js'
 import { createKeepAbandonedConversation } from '../../lib/keepAbandonedConversation.js'
 import { AgentRestartCoordinator, engineEnded, type RestartAgentDeps } from '../../lib/restartAgent.js'
 import { resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
@@ -60,6 +60,8 @@ let row: RegisteredSession
 let reconcilers: TerminalAgentReconciler[]
 const projects = env.CLAUDE_PROJECTS_DIR
 const forgotten = vi.fn(async (_id: string, _options?: ForgetOptions) => {})
+/** What discovery tells the apps of an agent. */
+const announced = vi.fn((_session: RegisteredSession) => {})
 const send = vi.fn()
 
 const readPane = async () => unreadable ? 'unknown' as const : paneGone ? 'gone' as const : { dead: false, exitStatus: null, command: 'zsh', engineExit }
@@ -91,7 +93,7 @@ async function discovery(engine: 'codex' | 'claude', opened = true): Promise<Ter
       targets: [{ instanceId: 'tmux:default', result: { state: 'available' as const, ...(server === null ? { serverGone: true as const } : server ? { server } : {}),
         roots: paneGone || server === null ? [] : [{ runtime: pane, rootPid: 1, cwd: directory }] } }],
       agents: running ? [{ engine, cwd: directory, processIdentity: running, args: engine, resumeSessionId: null, runtimes: [pane], primaryRuntimeKey: terminalRouteKey(pane) }] : [] }),
-    ...createDiscoveryHandlers({ registry, attach: vi.fn(), taken: vi.fn(), forgetSession: forgotten, announceSession: vi.fn(),
+    ...createDiscoveryHandlers({ registry, attach: vi.fn(), taken: vi.fn(), forgetSession: forgotten, announceSession: announced,
       bindObservedAgent: async () => {}, bindDue: async () => false, syncRecapPool: vi.fn(), attachSession: async () => true,
       invalidateTerminalControl: vi.fn(), input: { forget: vi.fn() }, deviceInput: { forget: vi.fn() }, questionWatcher: { stop: vi.fn() },
       stopHeartbeat: vi.fn(), retainExitedSession: retain, stoppedAgents: store, send, sendCommander: vi.fn(), publishStoppedAgent: async () => {},
@@ -117,6 +119,7 @@ const onlyAgent = () => {
 
 beforeEach(() => {
   forgotten.mockReset().mockResolvedValue(undefined)
+  announced.mockReset()
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   directory = realpathSync(mkdtempSync(join(tmpdir(), 'restart-keeps-')))
@@ -178,7 +181,9 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
   const coreSwap = (serverOf: PaneSwapDeps['serverOf'], releasing = () => {}) => createPaneSwap({ byAgent: id => registry.byAgent(id), prepareSessionResume: async () => {},
     keepAbandonedConversation: () => {}, stopNative: async () => releasing(), askRunning: async () => null, serverOf }).paneSwapDeps(registry.byAgent(row.agentId)!, { backend, runtime: pane } as never)
   /** A core's one restarter, by its discovery: what it keeps between presses is its own. */
-  const restarters = new Map<TerminalAgentReconciler, { run: (agentId: string, launchArgs?: string[]) => ReturnType<ReturnType<typeof createAgentRestarter>>; at: { paneSwapDeps: () => RestartAgentDeps; current: () => boolean } }>()
+  const restarters = new Map<TerminalAgentReconciler, { run: (agentId: string, launchArgs?: string[]) => ReturnType<ReturnType<typeof createAgentRestarter>>; at: { paneSwapDeps: () => RestartAgentDeps; current: () => boolean }; announce: ReturnType<typeof vi.fn> }>()
+  /** What the restart of [reconciler]'s core tells the apps. */
+  const restarterAnnounce = (reconciler: TerminalAgentReconciler) => restarters.get(reconciler)!.announce
   const operation = (kind: 'restart' | 'retarget', reconciler: TerminalAgentReconciler, paneSwapDeps: () => RestartAgentDeps, current: () => boolean, launchArgs?: string[]) => {
     const kept = kind === 'restart' ? restarters.get(reconciler) : undefined
     if (kept) { kept.at.paneSwapDeps = paneSwapDeps; kept.at.current = current; return kept.run(row.agentId, launchArgs) }
@@ -194,7 +199,7 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
         terminals: { backendFor: () => backend }, terminalHintMachineName: () => 'studio', restartHeld: () => null,
         sameRestartTarget: (session: RegisteredSession) => registry.byAgent(session.agentId)?.registeredAt === session.registeredAt,
         homeRestart: { run: async () => { throw new Error('no home was asked for') } } } as unknown as RestartDeps)
-      restarters.set(reconciler, { run, at })
+      restarters.set(reconciler, { run, at, announce: shared.announceSession })
       return run(row.agentId, launchArgs)
     }
     return createAgentRetargeter({ ...shared, terminals: { backendFor: () => backend, instances: () => [backend] },
@@ -764,6 +769,33 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
     await passes(reconciler)
     onlyAgent()
     expect(registry.byAgent(row.agentId)!.launchArgs).toEqual(['--fixture'])
+  })
+
+  // #6186: shown starting while it comes, the apps are told once it is there, and past the while it reads as before.
+  it('tells the apps once the engine a restart answered as still coming is up', async () => {
+    const reconciler = await discovery(engine)
+    expect(await operation('restart', reconciler, swap(() => {}, async () => null), () => true)).toMatchObject({ ok: true })
+    await passes(reconciler)
+    expect(announced).not.toHaveBeenCalled()
+    running = next
+    await passes(reconciler)
+    onlyAgent()
+    expect(announced.mock.calls.map(([told]) => told.processIdentity)).toEqual([next])
+    expect(shownLaunch(announced.mock.calls[0]![0]).launch?.state).not.toBe('starting')
+  })
+
+  it('reads as any agent whose engine was not seen once a restart\'s while is over, and the apps are told', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const reconciler = await discovery(engine), told = vi.fn()
+      const reply = await operation('restart', reconciler, swap(() => {}, async () => null), () => true)
+      expect(reply).toMatchObject({ ok: true })
+      expect(shownLaunch(registry.byAgent(row.agentId)!).launch?.state).toBe('starting')
+      restarterAnnounce(reconciler).mockImplementation(told)
+      pastStillComing()
+      vi.advanceTimersByTime(60_001)
+      expect(told.mock.calls.map(([session]) => shownLaunch(session).launch?.state)).toEqual(['ready'])
+    } finally { vi.useRealTimers() }
   })
 
   // A retarget answers and writes as before #6186: only the grid models use it, and they are no longer maintained.
