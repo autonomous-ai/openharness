@@ -45,7 +45,7 @@ export function isGitCommit(command: string): boolean {
   return command.split(/&&|\|\||;/).some((seg) => {
     const line = (seg.split('\n').find((l) => l.trim()) ?? '').slice(0, 1000)
     const words = line.trim().replace(/^\(\s*/, '').replace(/^(?:\w+=\S*\s+)+/, '')
-    const m = /^git((?:\s+(?:-[cC]\s+\S+|--[\w-]+(?:=\S*)?|-(?![cC]\s)[\w-]+))*)\s+commit(?:\s|$)(.*)/.exec(words)
+    const m = /^git((?:\s+(?:-[cC]\s+\S+|--[\w-]+(?:=\S*)?|-(?![cC]\s|-[\w-])[\w-]+))*)\s+commit(?:\s|$)(.*)/.exec(words)
     return !!m && !/(?:^|\s)--dry-run(?:\s|$)/.test(m[2].replace(/(["']).*?\1/g, ''))
   })
 }
