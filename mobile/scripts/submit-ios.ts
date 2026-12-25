@@ -483,7 +483,8 @@ async function submitVersion(ctx: Ctx, a: Args, home: string, now: () => number)
 
 async function countriesStep(ctx: Ctx, appId: string, file: Map<string, boolean>): Promise<{ on: number; total: number }> {
   ctx.at.step = '1 countries';
-  const availability: Resource = (await ctx.api.get(`/v1/apps/${appId}/appAvailabilityV2`)).data;
+  const availability = await ctx.api.one(`/v1/apps/${appId}/appAvailabilityV2`);
+  if (!availability) stop('the app has no availability on the store; set its countries on the website once, then run again');
   ctx.log(`1 countries: later countries stay on: ${availability.attributes.availableInNewTerritories ? 'yes' : 'no'}`);
   const rows = await ctx.api.all(`/v2/appAvailabilities/${availability.id}/territoryAvailabilities?include=territory&limit=50`);
   const store = new Map<string, boolean>(rows.data.map((r) => [r.relationships.territory.data.id, r.attributes.available === true]));
