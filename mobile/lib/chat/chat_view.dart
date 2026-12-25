@@ -215,7 +215,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView>
   }
 
   /// What the chat shows may be old, and its computer is on its way back.
-  bool get _behind => widget.reconnects && !widget.conversation.upToDate;
+  bool get _behind => widget.reconnects && widget.conversation.fellBehind;
 
   static _Work _workOf(ChatConversation chat) => (
     working: chat.working,

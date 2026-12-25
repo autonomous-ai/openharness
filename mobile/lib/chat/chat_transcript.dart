@@ -301,6 +301,10 @@ class ChatConversation extends ChangeNotifier {
   /// All that was said is here, and whether the agent is at work is known.
   bool get upToDate => !behind && workKnown;
 
+  /// The rows shown may be old: the chat fell behind and isn't [upToDate] again. One still on its first read shows none,
+  /// and one that never fell behind was read on the line there is.
+  bool get fellBehind => load == ChatLoad.loaded && _fell > 0 && !upToDate;
+
   /// How often a page took the place of all the chat had: whoever was reading there is nowhere now.
   int startsAnew = 0;
 

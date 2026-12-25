@@ -3215,9 +3215,13 @@ class AppNotifier extends ChangeNotifier {
       connected: nextStatus == ConnectionStatus.connected,
       failed: machine.needsLink || machine.nodeOnline == false,
     );
+    final wasUp = machine.connectionStatus == ConnectionStatus.connected;
     machine.connectionStatus = settling
         ? ConnectionStatus.connecting
         : nextStatus;
+    // Whatever is said after a line was up tells that it ended: one given back is heard no more once another is taken
+    // in its place ([WsPool.connFor]). Not before the status is set: a chat asks for its page as it hears this.
+    if (wasUp) chatConversations.outOfHearing(machineId);
     if (kTypingTrace) {
       typingEvent('link ${_shortId(machineId)} → ${nextStatus.name}');
     }
@@ -6247,12 +6251,14 @@ class AppNotifier extends ChangeNotifier {
     unawaited(_dialAnew(machine, connection));
   }
 
-  /// Dials [machine]'s line again. The old one proves nothing from here on, though it is called
-  /// connected until its channel is closed ([WsConn.forceReconnect]), and what its agents say until
-  /// the new one is up is in no chat.
+  /// Dials [machine]'s line again. The old one proves nothing from here on, and is up no more, which
+  /// [WsConn.forceReconnect] says only once its channel is closed. The chats hear it before the
+  /// questions on it fail: a first read among them is asked again.
   Future<void> _dialAnew(MachineState machine, WsConn connection) {
     if (connection.canForceReconnect) {
-      machine._unproved = _Unproved(syncClock());
+      machine
+        .._unproved = _Unproved(syncClock())
+        ..connectionStatus = ConnectionStatus.connecting;
       chatConversations.outOfHearing(machine.machine.machineId);
     }
     return connection.forceReconnect();
@@ -6937,6 +6943,10 @@ class AppNotifier extends ChangeNotifier {
       type,
       payload,
     );
+    // A frame may be opened once its line is gone already: the end of a turn that it began may never be told.
+    if (machine.connectionStatus != ConnectionStatus.connected) {
+      chatConversations.outOfHearing(machine.machine.machineId);
+    }
   }
 
   String _turnActivityKey(String machineId, String agentId) =>
@@ -10702,10 +10712,10 @@ class AppNotifier extends ChangeNotifier {
     final machineId = machine.machine.machineId;
     final wasOnline = machine.nodeOnline;
     machine.nodeOnline = online;
-    // A new line too, not only a lost one ([_clearMachineActivity]): a redial never says the old one was lost
-    // ([WsConn.forceReconnect]).
+    // Not of a new line: the chats heard the old one end as it did ([_onConnectionStatus], [_dialAnew]), and what one
+    // opened since asked for goes out on this one, so it misses nothing.
+    if (!online) chatConversations.outOfHearing(machineId);
     if (isNewLine || !online) {
-      chatConversations.outOfHearing(machineId);
       machine._work = _LineWork();
       // A turn may have ended while no line was up, or the machine was off, and nothing says so
       // again: the first list from here on says who works ([_readWork]). What an agent asks stays,
