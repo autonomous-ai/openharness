@@ -290,7 +290,10 @@ describe('connections on a cut-off Codex listing', () => {
     resetDiscoveryForTests()
     fsGate.hold = null
     fsGate.release()
-    expect(await settled(syncProfileHome(vault, 'codex', profile, env))).toEqual(['linear'])
+    // The disk answers again, so the next launch runs on the clock: fake time run on at each turn would take reads the file
+    // threads are slow to give back for seconds of a dead disk.
+    vi.useRealTimers()
+    expect(await syncProfileHome(vault, 'codex', profile, env)).toEqual(['linear'])
   })
 })
 
