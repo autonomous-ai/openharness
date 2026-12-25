@@ -1519,3 +1519,50 @@ test('a lost answer while a picture is reserved or uploaded stops the run; the n
     assertFilled(r.store, 'PREPARE_FOR_SUBMISSION');
   }
 });
+
+// -- the live version's demo sign-in, said before the record step ---------------------------------
+
+// The run's one line about the live version's demo sign-in, and whether it came after step 3 and
+// before the record step.
+function liveSignIn(res: Result): { lines: string[]; placed: boolean } {
+  const all = res.out.split('\n');
+  const at = all.findIndex((l) => l.startsWith("live version's demo sign-in:"));
+  const after3 = all.findLastIndex((l) => l.startsWith('3 in flight'));
+  const record = all.findIndex((l) => l.startsWith('5 record'));
+  return { lines: all.filter((l) => l.startsWith("live version's demo sign-in:")), placed: after3 >= 0 && after3 < at && at < record };
+}
+
+test("every run says whether the live version's demo sign-in is set, never what it is, and stops on none of it", async (t) => {
+  const liveDetail = (s: Store) => {
+    const d = s.reviewDetails.find((x) => x.versionId === 'ver-live');
+    assert.ok(d);
+    return d;
+  };
+  const worlds: [string, (s: Store) => unknown, string][] = [
+    ['both set', () => {}, 'name set yes, password set yes'],
+    ['password empty', (s) => { liveDetail(s).demoAccountPassword = ''; }, 'name set yes, password set no'],
+    ['name empty', (s) => { liveDetail(s).demoAccountName = ''; }, 'name set no, password set yes'],
+    ['no review details', (s) => { s.reviewDetails = []; }, 'no review details'],
+    ['no review details, answered 404', (s) => { s.reviewDetails = []; s.emptyAs = '404'; }, 'no review details'],
+  ];
+  for (const [name, edit, said] of worlds) {
+    const r = await rig(t, edit);
+    const res = await go(r, args(r, '--dry-run'));
+    assert.equal(res.code, 0, `${name}:\n${res.out}`);
+    assert.deepEqual(liveSignIn(res), { lines: [`live version's demo sign-in: ${said}`], placed: true }, `${name}:\n${res.out}`);
+    assert.ok(!res.out.includes(DEMO_NAME) && !res.out.includes(DEMO_PASSWORD), res.out);
+  }
+
+  // A run that writes says it too, and goes on: the record's own sign-in is what counts.
+  const r = await rig(t, (s) => { prepared(s); liveDetail(s).demoAccountPassword = ''; });
+  const res = await go(r, args(r));
+  assert.equal(res.code, 0, res.out);
+  assert.deepEqual(liveSignIn(res), { lines: ["live version's demo sign-in: name set yes, password set no"], placed: true }, res.out);
+  assert.ok(!res.out.includes(DEMO_NAME) && !res.out.includes(DEMO_PASSWORD), res.out);
+
+  // Nothing on sale: there is no live version to read.
+  const none = await rig(t, (s) => { s.versions[0].state = 'REMOVED_FROM_SALE'; });
+  const quiet = await go(none, ['--version', '1.0.16', '--build', '106', '--countries', none.countries, '--key', none.keyPath, '--dry-run']);
+  assert.equal(quiet.code, 0, quiet.out);
+  assert.deepEqual(liveSignIn(quiet), { lines: ["live version's demo sign-in: no version on sale"], placed: true }, quiet.out);
+});
