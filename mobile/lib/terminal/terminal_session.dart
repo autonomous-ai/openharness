@@ -1832,20 +1832,25 @@ class TerminalSession extends ChangeNotifier {
   }
 
   /// First-task suggestions replace the prompt rather than appending to it.
-  /// Wait for the clear's ordered input queue before the separate message frame:
-  /// otherwise a fast message could arrive before its clear. These are the
-  /// engines whose clear-prompt keys we support; never guess for another TUI.
   Future<bool> sendFirstTask(String text) async {
+    final engine = engineId;
+    if (!await clearFirstTask()) return false;
+    return sendComposerText(text, engine: engine);
+  }
+
+  /// Clears the prompt for what is to take the first task's place there. Waits
+  /// for the clear's ordered input queue before the separate frames of a message
+  /// or an upload: otherwise a fast one could arrive before its clear. These are
+  /// the engines whose clear-prompt keys we support; never guess for another TUI.
+  Future<bool> clearFirstTask() async {
     if (!acceptsInput ||
         !const ['claude', 'codex', 'opencode'].contains(engineId)) {
       return false;
     }
-    final engine = engineId;
     clearPrompt();
     await _flushInput();
     await _inputSendTail;
-    if (!acceptsInput) return false;
-    return sendComposerText(text, engine: engine);
+    return acceptsInput;
   }
 
   /// A clipboard paste made directly into this pane, delivered as one atomic unit instead of going

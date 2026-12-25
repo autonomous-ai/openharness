@@ -1734,6 +1734,11 @@ class _TerminalPageState extends State<TerminalPage>
       (_firstTaskSession(session) || _typedTaskLeft(session)) &&
       !_questionOnScreen(session);
 
+  /// Whether to clear [session]'s prompt first for what comes from the chat ([_replacesFirstTask]). The first picture or
+  /// file did, and from then on it stands there itself, for the words to join.
+  bool _clearsFirstTask(TerminalSession session) =>
+      _replacesFirstTask(session) && _attachments.inPrompt.isEmpty;
+
   /// Whether the task [_raiseForFirstSession] typed still stands in [session]'s prompt, unsent and as it was typed.
   /// Leaving the page spends the line, not the task: words sent after that would join it.
   static bool _typedTaskLeft(TerminalSession session) =>
@@ -1744,7 +1749,7 @@ class _TerminalPageState extends State<TerminalPage>
   /// Sends what was said to [session]'s prompt, in place of the first session's task where that stands ready: never
   /// joined to it.
   Future<bool> _sendSaid(TerminalSession session, String text, String engine) =>
-      _replacesFirstTask(session)
+      _clearsFirstTask(session)
       ? _sendFirstTask(session, text)
       : session.sendComposerText(text, engine: engine);
 
@@ -2343,7 +2348,7 @@ class _TerminalPageState extends State<TerminalPage>
       return false;
     }
     // A first session's task stands ready in its prompt, out of sight here: the message replaces it, never joins it.
-    final sent = _replacesFirstTask(session)
+    final sent = _clearsFirstTask(session)
         ? await session.sendFirstTask(text)
         : await session.sendComposerText(text, engine: engine);
     return _followSent(sent, acts);
@@ -2539,13 +2544,18 @@ class _TerminalPageState extends State<TerminalPage>
     final ready = mounted && widget.isActive
         ? _sessionForInput(why: 'attach')
         : null;
+    TerminalSession? pane() =>
+        notifier.paneOfAgent(machineId, agentId)?.session;
     return () async {
       await ready;
+      if (pane() case final session? when _clearsFirstTask(session)) {
+        await session.clearFirstTask();
+      }
       return pasteAttached(
         what,
         path: path,
         name: name,
-        session: () => notifier.paneOfAgent(machineId, agentId)?.session,
+        session: pane,
         report: report,
       );
     };
@@ -3449,7 +3459,7 @@ class _TerminalPageState extends State<TerminalPage>
     if (heard.isNotEmpty && session.acceptsInput) {
       // Said in the first session, where they replace its task: here too, and the one that
       // waits for the take to be over ([_tryRaiseForFirstSession]) stays away.
-      if (_replacesFirstTask(session)) {
+      if (_clearsFirstTask(session)) {
         session.clearPrompt();
         _firstSessionRaisedFor = widget.notifier.firstSessionLine;
       }
