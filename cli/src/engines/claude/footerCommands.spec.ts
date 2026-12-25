@@ -193,7 +193,7 @@ describe('Claude Code\'s own turn, as a Stop reads it', () => {
   it.each([
     ['its steps fill a pane that cuts its footer', { drawn: null }, redrawn(stop('vim-ended'), (rows, at) => {
       const box = at(BOX) - 1; rows.splice(0, box, ...Array.from({ length: box }, (_, n) => `  ◻ step ${n}`)); rows[at(FOOTER)] = '  ⏸ manual mode on · 1 shell · ← for ag…' })],
-    ['its steps fill the pane', { drawn: null }, redrawn(stop('vim-ended'), (rows, at) => { const box = at(BOX) - 1; rows.splice(0, box, ...Array.from({ length: box }, (_, n) => `  ◻ step ${n}`)) })],
+    ['its steps fill the pane, with words in the box', { drawn: null }, redrawn(stop('draft-ended'), (rows, at) => { const box = at(/^❯/) - 1; rows.splice(0, box, ...Array.from({ length: box }, (_, n) => `  ◻ step ${n}`)) })],
     ['no footer of its own', { drawn: null }, redrawn(stop('vim-ended'), (rows, at) => { rows[at(FOOTER)] = '  -- INSERT -- ⏸ manual mode on' })],
     ['a workflow is waited for', undefined, redrawn(stop('subagents'), (rows, at) => { rows[at(/^✻ Waiting/)] = '✻ Waiting for 1 dynamic workflow to finish' })],
     ['its background tasks are', undefined, redrawn(stop('subagents'), (rows, at) => { rows[at(/^✻ Waiting/)] = '✻ Waiting for 2 background tasks to finish' })],

@@ -1195,7 +1195,7 @@ describe('a Stop while a message is on its way into the pane', () => {
           const look = ++seen.looks
           at('its pane is looked at', look === 1); at('its write reads the pane', look === 2)
           await wait(10)
-          return [...pane.working ? ['✻ Working… (3s)'] : ['● Done.'], '', rule, `❯ ${pane.box}`, rule, '  ? for shortcuts'].join('\n')
+          return [...pane.working ? ['✻ Working… (3s)'] : ['● Done.', '', '✻ Brewed for 3s · done 8:41 AM'], '', rule, `❯ ${pane.box}`, rule, '  ? for shortcuts'].join('\n')
         },
         submitTerminalAction: async (_id: string, text: string, options?: SubmitOptions) => {
           if (moment === 'the pane\'s lease is refused' && seen.asked++ === 0) { at(moment, true); return terminalActionNotStarted(TERMINAL_LEASE_REFUSED) }

@@ -96,8 +96,8 @@ export function ownTurn(capture: string): ScreenReading['turn'] {
   const empty = !box.typed && { empty: true as const }
   if (agents) return { drawn: false, agents, ...empty }
   if (waits || OVER_WORDS.test(near)) return undefined
-  const ended = DONE.test(said) || over.slice(last).some((line) => STOPPED.test(line))
-  if (last < 0 || !footer || !(hinted || ended)) return { drawn: null }
+  const ended = DONE.test(said) || (last >= 0 && over.slice(last).some((line) => STOPPED.test(line)))
+  if (!footer || !(hinted || ended)) return { drawn: null }
   return room ? { drawn: false, ...empty } : { gone: true }
 }
 
