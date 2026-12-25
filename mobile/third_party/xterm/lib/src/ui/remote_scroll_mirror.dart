@@ -318,19 +318,9 @@ class RemoteScrollMirror {
   /// nowhere ([_expirePage]).
   int? _topRow;
 
-  /// Page Downs owed to the program, kept here when there is no [_memory] —
-  /// see [_owe].
-  int _owedHere = 0;
-
-  int get _owed => _memory?._owedPages ?? _owedHere;
-  set _owed(int pages) {
-    final memory = _memory;
-    if (memory != null) {
-      memory._owedPages = pages;
-    } else {
-      _owedHere = pages;
-    }
-  }
+  /// [RemoteScrollMemory._handovers] as the person's scroll began: a scroll
+  /// owes the program nothing once it has been in another's hands since.
+  int _handoversAtBegin = 0;
 
   /// The document row of the program's screen row 0.
   int _remote = 0;
@@ -464,7 +454,8 @@ class RemoteScrollMirror {
       _seedScrollingRows(screen, rowCount);
     }
     // This scroll brings the program to where its own screen rests.
-    _owed = 0;
+    _memory?._owedPages = 0;
+    _handoversAtBegin = _memory?._handovers ?? 0;
     _scrolling = true;
     _settling = false;
     _settleTimer?.cancel();
@@ -2120,18 +2111,24 @@ class RemoteScrollMirror {
   /// what is on its way included — and one page over: at the newest row a
   /// Page Down does nothing, so one too many is safe and one too few is not.
   /// Resting anywhere else, the person left it scrolled up, and the live
-  /// screen shows where it is.
+  /// screen shows where it is. Kept in [_memory], the agent's; with none,
+  /// nothing is owed. Not once the program has been in another's hands since
+  /// the scroll began ([RemoteScrollMemory.handedOver]).
   void _owe() {
+    final memory = _memory;
     final page = _pageRowsNow;
+    if (memory == null || memory._handovers != _handoversAtBegin) return;
     if (!_active || requestPage == null || page < _minPage) return;
     if (!(pageKeysEnabled?.call() ?? false)) return;
     final rest = _clamp(_target).round();
     if (rest < _clamp(double.maxFinite).round()) return;
     final owed = rest - math.min(_remote, _requested);
     if (owed <= 0) return;
-    _owed = (owed + page - 1) ~/ page + 1;
+    memory._owedPages = (owed + page - 1) ~/ page + 1;
     inputTrace(
-        () => 'mirror: cut short $owed rows up — $_owed Page Downs owed');
+      () => 'mirror: cut short $owed rows up — ${memory._owedPages} Page Downs'
+          ' owed',
+    );
   }
 
   /// The Page Downs [_owe] counted, sent with a frame of the program's at rest
@@ -2139,10 +2136,11 @@ class RemoteScrollMirror {
   /// choice. Refused (the link busy, or taking no input), they wait for the
   /// next frame.
   void _payOwed(IndexAwareCircularBuffer<BufferLine> screen, int rowCount) {
-    final owed = _owed;
+    final memory = _memory;
+    final owed = memory?._owedPages ?? 0;
     if (owed == 0 || !_inFront || _promptRow(screen, rowCount) < 0) return;
     if (requestPage?.call(1, owed) != true) return;
-    _owed = 0;
+    memory!._owedPages = 0;
     inputTrace(() => 'mirror: $owed Page Downs owed sent');
   }
 
@@ -2404,6 +2402,19 @@ class RemoteScrollMemory {
   /// Page Downs a scroll cut short still owes the program — see
   /// `RemoteScrollMirror._owe` — for whichever view of it draws next.
   int _owedPages = 0;
+
+  /// How many times the program has been, or may have been, in another's
+  /// hands — see [handedOver].
+  int _handovers = 0;
+
+  /// The program is, or may have been, in another's hands: another app took
+  /// its terminal or holds it, or this one let it go. Nothing a scroll here
+  /// owed it is sent, nor anything a scroll begun before now comes to owe:
+  /// it would undo what was done there meanwhile.
+  void handedOver() {
+    _owedPages = 0;
+    _handovers++;
+  }
 
   void _keep(String grid, _Known known) {
     _grids.remove(grid);

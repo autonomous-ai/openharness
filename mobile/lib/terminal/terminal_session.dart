@@ -982,6 +982,7 @@ class TerminalSession extends ChangeNotifier {
         heldBy = watching
             ? TerminalClientDescriptor.fromJson(payload['heldBy'])
             : null;
+        if (watching) scrollMemory?.handedOver();
         // ⚠️ **The press is spent here, read only or not.** The open the claim rode has been
         // answered: read-write, the claim is now a lease this session holds, and holding it is what
         // later opens rest on; read only, the claim lost, and nothing but a person asks again.
@@ -1102,6 +1103,8 @@ class TerminalSession extends ChangeNotifier {
         if (!_matchesStream(payload)) return true;
         _generation++;
         _cancelTimers();
+        // Taken, or let go for anyone to take: see [RemoteScrollMemory.handedOver].
+        scrollMemory?.handedOver();
         final code = payload['code']?.toString();
         final takenOver = code == 'TERMINAL_TAKEN_OVER';
         status = takenOver
@@ -2599,6 +2602,7 @@ class TerminalSession extends ChangeNotifier {
     _cancelTimers();
     _inputBytes.clear();
     _endStream();
+    scrollMemory?.handedOver();
     status = TerminalSessionStatus.closed;
     _abortActiveUpload();
     notifyListeners();
@@ -2673,6 +2677,7 @@ class TerminalSession extends ChangeNotifier {
     _cancelTimers();
     _inputBytes.clear();
     _endStream();
+    scrollMemory?.handedOver();
     status = TerminalSessionStatus.takenOver;
     errorCode = code;
     errorMessage = 'Another client controls this terminal.';
@@ -2749,6 +2754,7 @@ class TerminalSession extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _generation++;
+    scrollMemory?.handedOver();
     _cancelTimers();
     outputTicks.dispose();
     super.dispose();
