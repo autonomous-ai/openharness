@@ -127,6 +127,12 @@ final _tomatoes = _capture('ask-tworow-nodesc-2.1.358-42x39');
 String _codexCapture(String name) =>
     '\x1b[H\x1b[2J${File('test/fixtures/engine-widths/$name').readAsStringSync().trimRight().replaceAll('\n', '\r\n')}';
 
+/// A question of a Codex form, as the real one is drawn at a phone's width (0.180.0).
+String _codexForm(String name) =>
+    '\x1b[H\x1b[2J${File('../cli/src/engines/codex/__fixtures__/form-$name-0.180.0-46x30.txt').readAsStringSync().trimRight().replaceAll('\n', '\r\n')}';
+const _beds = ['Greenhouse', 'South wall', 'None of the above'];
+const _water = ['Daily', 'Weekly', 'None of the above'];
+
 /// A [WatchComputer] whose terminal shows [shows] at each open, that records the keys it is sent among its opens, in
 /// order, and answers `question_response` as `cli/src/core/questions.ts` does: `{ok: true}`, the refusal it [refuses]
 /// with, or nothing at all while its reply is [lost].
@@ -439,6 +445,53 @@ void main() {
     phone.tookForThePress('\r');
     await phone.close();
   });
+
+  // A number answers in a Codex form and goes on to the next question: an Enter after it would answer that one (#6262).
+  for (final (name, words, options, pick) in [
+    ('1-of-2', 'Where should the tomatoes go?', _beds, '2. South wall'),
+    ('2-of-2', 'How often to water?', _water, '2. Weekly'),
+  ]) {
+    testWidgets(
+      'question $name of a Codex form goes by the computer, no key of '
+      'the phone',
+      (tester) async {
+        final phone = _Phone(
+          tester,
+          _codexForm(name),
+          cols: 46,
+          rows: 30,
+          engine: 'codex',
+        );
+        await phone.open();
+        await phone.asks(_asks('q_form', [(words, options)]));
+
+        await phone.tap(pick);
+        await frames(tester);
+
+        phone.answeredOnce('q_form', {words: pick.substring(3)});
+        await phone.close();
+      },
+    );
+
+    testWidgets('question $name of a Codex form the computer did not announce '
+        'takes for its number alone', (tester) async {
+      final phone = _Phone(
+        tester,
+        _codexForm(name),
+        cols: 46,
+        rows: 30,
+        engine: 'codex',
+      );
+      await phone.open();
+
+      await phone.tap(pick);
+      await phone.until(() => phone.computer.steps.length >= 4);
+      await frames(tester);
+
+      phone.tookForThePress('2');
+      await phone.close();
+    });
+  }
 
   testWidgets('a question replaced during the take gets no press', (
     tester,

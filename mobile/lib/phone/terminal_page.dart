@@ -2193,24 +2193,23 @@ class _TerminalPageState extends State<TerminalPage>
     }
   }
 
-  /// Presses an answer: its digit, and Return only where the dialog asks for one (Codex's
-  /// `request_user_input`) — a chosen Return, never a blind one. An MCP server's Accept or Decline
-  /// has no digit: the caret is moved onto it and Enter pressed — see [ElicitationPress].
+  /// Presses an answer: its digit, alone. An MCP server's Accept or Decline has no digit: the caret is
+  /// moved onto it and Enter pressed — see [ElicitationPress].
   ///
   /// ⚠️ **In the chat once a card.** The screen here is behind the agent by the way there and back, and until it follows,
-  /// a second tap on the card that still stands would answer whatever comes next.
+  /// a second tap on the card that still stands would answer whatever comes next. Over the terminal too in a Codex form,
+  /// whose next question stands in the same place.
   void _answer(QuestionPaneView view, QuestionKey key) {
     final session = widget.notifier
         .paneOfAgent(widget.machineId, widget.agentId)
         ?.session;
     if (session == null) return;
-    if (_showsChat && _answeredJustNow()) return;
+    if ((_showsChat || view.enterSubmits) && _answeredJustNow()) return;
     if (view.kind == QuestionPaneKind.elicitation) {
       _elicitationPress.press(key.number);
       return;
     }
     session.terminal.textInput(key.number);
-    if (view.enterSubmits) session.terminal.keyInput(TerminalKey.enter);
   }
 
   /// Accept or Decline pressed on an MCP server's question, read off and keyed into whichever

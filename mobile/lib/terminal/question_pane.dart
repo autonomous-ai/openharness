@@ -28,9 +28,7 @@ import 'key_chord.dart';
 
 /// Which CLI painted the dialog — the two this parser is verified against.
 ///
-/// The engine matters for more than the frame: Codex highlights on a digit and
-/// commits on Enter, while Claude's digit both selects and submits. [QuestionPaneView.enterSubmits]
-/// carries that difference out.
+/// The engine matters for the frame alone: a digit answers in both.
 enum QuestionEngine { claude, codex }
 
 /// Map the engine id the app already carries onto the two this parser knows.
@@ -91,6 +89,7 @@ class QuestionPaneView {
     this.whole = true,
     this.command = false,
     this.tabbed = false,
+    this.noteOpen = false,
   });
 
   final QuestionPaneKind kind;
@@ -110,6 +109,7 @@ class QuestionPaneView {
   bool get tappable =>
       answerable &&
       !multi &&
+      !noteOpen &&
       (kind != QuestionPaneKind.elicitation || focused != null);
 
   /// Empty when [partial] — the dialog is open but its question has scrolled
@@ -134,10 +134,13 @@ class QuestionPaneView {
   /// Rows render as `[ ]` / `[✔]`: a digit toggles rather than answers.
   final bool multi;
 
-  /// The footer says a digit only highlights and Enter commits — Codex's
-  /// `request_user_input`. False where one digit selects and submits: every
-  /// Claude dialog, and Codex's async question (see [_asyncFooter]).
+  /// A question of Codex's `request_user_input` form, by its footer. Its digit
+  /// answers it and goes on to the next, so no Enter goes after it, and a
+  /// second digit would answer that one (openharness#6262).
   final bool enterSubmits;
+
+  /// A note is open under that form's answers, which takes every key.
+  final bool noteOpen;
 
   /// The dialog is on screen but its top — the question and its first rows — is
   /// above the buffer. Enough to know a dialog is STILL OPEN, and not enough to
@@ -212,9 +215,9 @@ final RegExp _codexTrustRow = RegExp(
 /// release-notes link under it is wrapped mid-word on a phone pane.
 final RegExp _codexUpdate = RegExp(r'^Update available\b');
 
-/// Codex's footer, which also says a digit alone does not commit.
+/// The footer of Codex's `request_user_input` form: the last of its questions says `all`.
 final RegExp _enterSubmitsFooter = RegExp(
-  r'enter to submit answer',
+  r'enter to submit (answer|all)\b',
   caseSensitive: false,
 );
 
@@ -222,10 +225,8 @@ final RegExp _enterSubmitsFooter = RegExp(
 /// queue (`request_user_input_async`, see [parseQueuedQuestions]):
 /// `enter submit   ctrl+] skip   ⌥+↓ main prompt`.
 ///
-/// ⚠️ **Not the synchronous dialog, and it does not behave like one.**
-/// Measured on Codex 0.156.1: a digit here selects AND submits — `2` answered
-/// "Green" on the spot — where the synchronous dialog's digit only moves the
-/// highlight. And the UI appends a free-text `Other` row of its own (the tool
+/// ⚠️ **Not the synchronous dialog.** A digit answers here too (measured on
+/// Codex 0.156.1: `2` answered "Green" on the spot), but the UI appends a free-text `Other` row of its own (the tool
 /// tells the model never to include one), which is an editor, not an answer.
 ///
 /// Matched on the words, not the keys: `skip` and `main prompt` are what the
@@ -625,6 +626,12 @@ QuestionPaneView? parseQuestionLines(
             ).any(_unseen.hasMatch)),
     command: asked.command,
     tabbed: asked.tabbed,
+    // A narrow pane breaks the footer at a `|`.
+    noteOpen:
+        enterSubmits &&
+        lines
+            .sublist(footer > 0 ? footer - 1 : 0, footer + 1)
+            .any((line) => line.contains('to clear notes')),
   );
 }
 
