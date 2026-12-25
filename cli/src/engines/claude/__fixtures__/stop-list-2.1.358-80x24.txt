@@ -1,0 +1,24 @@
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus 5.6 · API Usage Billing[39m
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m/tmp/work/made-up/projects/real[39m
+
+
+[38;5;248m[48;5;236m❯ [38;5;231mhello there[39m
+
+[38;5;231m[49m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mWorked for 0s · done 7:21 AM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:Bash {"command":"sleep 90","description":"wait"}[39m
+
+[38;5;248m[49m [39m Waiting[38;5;248m · 4s[39m
+[38;5;248m  ⎿  $ sleep 90 (4s)
+[39m
+  [38;5;153m❯ /add-dir                    Add a working directory[39m
+  [38;5;248m  /auto-mode-setup            Teach auto mode about your environment[39m
+  [38;5;248m  /autocompact                Set how full the context gets before[39m
+                                [38;5;248mauto-summarizing[39m
+[38;5;244m────────────────────────────────────────────────────────────────────────────────
+[38;5;248m❯ [39m/[7m [0m
+[38;5;244m────────────────────────────────────────────────────────────────────────────────
+
+[39m  [38;5;248m⏸ manual mode on[39m

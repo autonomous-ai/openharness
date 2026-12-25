@@ -103,7 +103,7 @@ function queuedReading(value: unknown): value is QueuedReading | undefined {
 
 /** Malformed or oversized evidence cannot make a screen writable. */
 export function screenReading(value: unknown): value is ScreenReading {
-  return record(value) && fields(value, ['pane', 'question', 'messageHold', 'teamHold', 'activity', 'busy', 'stoppedGoal', 'dialog', 'beforeConversation', 'refusesConversation', 'queued', 'waiting', 'background', 'commandRunning']) && record(value.pane)
+  return record(value) && fields(value, ['pane', 'question', 'messageHold', 'teamHold', 'activity', 'busy', 'stoppedGoal', 'dialog', 'beforeConversation', 'refusesConversation', 'queued', 'waiting', 'background', 'commandRunning', 'turn']) && record(value.pane)
     && fields(value.pane, ['idle', 'plan', 'dialog', 'draft'])
     && ['idle', 'plan', 'dialog', 'draft'].every(key => typeof (value.pane as Record<string, unknown>)[key] === 'boolean')
     && typeof value.busy === 'boolean' && typeof value.stoppedGoal === 'boolean'
@@ -127,6 +127,11 @@ export function screenReading(value: unknown): value is ScreenReading {
     && (value.waiting === undefined || value.waiting === true)
     && (value.background === undefined || (Number.isInteger(value.background) && (value.background as number) > 0 && (value.background as number) < 1000))
     && (value.commandRunning === undefined || value.commandRunning === true)
+    // A Stop presses a key on this alone: sub-agents only beside a turn that is over.
+    && (value.turn === undefined || (record(value.turn) && fields(value.turn, ['drawn', 'list', 'agents', 'empty'])
+      && typeof value.turn.drawn === 'boolean' && (value.turn.list === undefined || value.turn.list === true)
+      && (value.turn.agents === undefined || (value.turn.agents === true && !value.turn.drawn))
+      && (value.turn.empty === undefined || (value.turn.empty === true && value.turn.agents === true))))
     // The queued question's opened view waits on no one: never a stopping question beside it (#5520).
     && !(value.question && (value.queued as QueuedReading | undefined)?.view)
 }

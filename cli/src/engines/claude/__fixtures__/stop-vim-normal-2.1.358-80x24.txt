@@ -1,0 +1,24 @@
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus 5.6 · API Usage Billing[39m
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m/tmp/work/made-up/projects/real[39m
+
+
+[38;5;248m[48;5;236m❯ [38;5;231mhello there[39m
+
+[38;5;231m[49m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mBaked for 0s · done 7:23 AM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:Bash {"command":"sleep 90","description":"wait"}[39m
+
+[38;5;248m[49m●[39m Waiting[38;5;248m · 14s[39m
+[38;5;248m  ⎿  $ sleep 90 (14s)[39m
+     [38;5;248m(ctrl+b twice to run in background)[39m
+
+[38;5;174m✽[39m [38;5;180mInferring…[38;5;174m [38;5;248m(15s · ↓[39m [38;5;248m5 tokens)[39m
+[38;5;248m  ⎿  Tip: Start small, ask Claude for a plan, and check its edits[39m
+
+[38;5;244m────────────────────────────────────────────────────────────────────────────────
+[38;5;248m❯ [7m[39m [0m
+[38;5;244m────────────────────────────────────────────────────────────────────────────────
+
+[39m  [38;5;248m⏸ manual mode on · esc to interrupt[39m

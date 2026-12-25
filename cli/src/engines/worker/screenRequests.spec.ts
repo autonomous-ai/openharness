@@ -191,6 +191,15 @@ it('takes a reading with messages waiting, and refuses any other value there', (
   for (const waiting of [false, null, 'yes', 1, {}]) expect(screenReading({ ...answer, waiting })).toBe(false)
 })
 
+// A Stop presses its key on this alone (#6216).
+it('takes what a reader tells a Stop of the turn, and refuses any other shape of it', () => {
+  for (const turn of [{ drawn: true }, { drawn: false, list: true }, { drawn: false, agents: true }, { drawn: false, agents: true, empty: true }]) {
+    expect(screenReading({ ...answer, turn }), JSON.stringify(turn)).toBe(true)
+  }
+  for (const turn of [null, true, {}, { drawn: 'yes' }, { drawn: true, agents: true }, { drawn: false, empty: true }, { drawn: false, list: false },
+    { drawn: false, agents: true, empty: 1 }, { drawn: true, more: 1 }]) expect(screenReading({ ...answer, turn }), JSON.stringify(turn)).toBe(false)
+})
+
 // Codex at work on a command: its Stop types /stop only for the command it waits on, and says how many it leaves running
 // (#6069). A worker gives those two facts as Codex drew them, and nothing else gets past the core.
 it('takes the commands Codex runs from a worker as Codex drew them, and refuses any other count or flag', async () => {

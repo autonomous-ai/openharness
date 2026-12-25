@@ -1,0 +1,23 @@
+[38;5;248m✻[39m [38;5;248mChurned for 0s · done 7:27 AM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:Agent {"description":"Look at a thing","prompt":"DO:Bash [39m
+  [38;5;231m{\"command\":\"sleep 80\",\"description\":\"w\"}","subagent_type":"general-pu[39m
+  [38;5;231mrpose","run_in_background":true}[39m
+
+[38;5;114m[49m●[39m [1mAgent[0m(Look at a thing)
+[38;5;248m  ⎿  [39mBackgrounded agent[38;5;248m (↓ to manage · ctrl+o to expand)[39m
+
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mWaiting for [1m1[0m[38;5;248m background agent to finish[39m
+
+[38;5;211m∷[39m [3m[38;5;211mBackground agents stopped[0m
+
+[38;5;244m────────────────────────────────────────────────────────────────────────────────
+[39m❯ [7m [0m
+[38;5;244m────────────────────────────────────────────────────────────────────────────────
+
+[39m  [38;5;248m⏸ manual mode on · ↓ to resume subagent[39m
+
+  [1m● main[0m
+  [38;5;211m◯ [38;5;248mgeneral-purpose[39m  [38;5;248mLook at a thing[39m                [38;5;248mstopped · 6s · ↓ 15 tokens[39m

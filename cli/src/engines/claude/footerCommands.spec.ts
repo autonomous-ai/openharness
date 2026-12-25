@@ -164,3 +164,65 @@ describe('the commands Claude Code\'s footer says still run', () => {
     })
   })
 })
+
+/**
+ * What a Stop reads of Claude Code's own turn (#6216), on real screens of 2.1.358 with a turn running (`__fixtures__/stop-*`);
+ * a screen made from one says so. `busy` can't tell it: sub-agents are busy too, and `esc to interrupt` leaves the footer once
+ * the box holds a word.
+ */
+describe('Claude Code\'s own turn, as a Stop reads it', () => {
+  const stop = (name: string) => readFileSync(new URL(`./__fixtures__/stop-${name}-2.1.358-80x24.txt`, import.meta.url), 'utf8')
+  const DRAFTED = stop('draft'), spinner = /^[✢✳✶✻✽·] /
+  /** [DRAFTED] with its spinner's row drawn as [rows]. */
+  const spun = (...rows: string[]) => redrawn(DRAFTED, (lines, at) => { lines.splice(at(spinner), 1, ...rows) })
+
+  it.each(['draft', 'list-closed', 'vim-insert', 'vim-normal', 'scrolled', 'queued', 'queued-next'])('%s: drawn', (name) => {
+    expect(screen.inspect(stop(name)).turn).toEqual({ drawn: true })
+  })
+
+  it.each(['draft-ended', 'vim-ended', 'scrolled-ended', 'permission-esc', 'subagents-ended'])('%s: not drawn', (name) => {
+    expect(screen.inspect(stop(name)).turn).toEqual({ drawn: false })
+  })
+
+  // Drawn over the box, the list hides the turn, and its hint is gone from the footer: it takes the next key.
+  it('a list open over the box is told, and holds a message no more than before', () => {
+    expect(screen.inspect(stop('list'))).toMatchObject({ turn: { drawn: false, list: true }, messageHold: null })
+  })
+
+  it('sub-agents at work with its own turn over are told apart', () => {
+    expect(screen.inspect(stop('subagents')).turn).toEqual({ drawn: false, agents: true, empty: true })
+    expect(screen.inspect(fixture('shell-subagent-2.1.357-34x24')).turn).toEqual({ drawn: false, agents: true, empty: true })
+  })
+
+  // Its Ctrl-C only empties the box then: words on any row of it count, not the first alone.
+  it('its box is said to be empty beside them only where it is', () => {
+    expect(screen.inspect(stop('subagents-draft')).turn).toEqual({ drawn: false, agents: true })
+    const second = redrawn(stop('subagents'), (rows, at) => { rows.splice(at(BOX) + 1, 0, '  half a thought') })
+    expect(screen.inspect(second).turn).toEqual({ drawn: false, agents: true })
+  })
+
+  it.each(['shell-2.1.357-130x40', 'shell-monitor-2.1.357-42x24', 'none-2.1.357-130x40'])('%s: commands left running are no turn', (name) => {
+    expect(screen.inspect(fixture(name)).turn).toEqual({ drawn: false })
+  })
+
+  // Made from the capture, a draft in the box.
+  it.each([
+    ['a name with a path in it', spun('✻ Fixing lib/foo.ts… (12s · ↓ 15 tokens)')],
+    ['its spinner wrapped in a narrow pane', spun('✻ Fixing the made-up', '  thing… (12s)')],
+    ['its spinner over a long list of steps', spun('✻ Fixing lib/foo.ts… (12s)', ...Array.from({ length: 20 }, (_, n) => `  ◻ step ${n}`))],
+    ['a tall window', DRAFTED + '\n'.repeat(60)],
+  ])('drawn with a draft in the box: %s', (_what, capture) => {
+    expect(screen.inspect(capture).turn).toEqual({ drawn: true })
+  })
+
+  it.each([
+    ['an answer after an earlier row that reads as a spinner', spun('✻ Thinking…', '', '● Done.')],
+    ['a compacted conversation', spun('✻ Conversation compacted (ctrl+o for history)')],
+  ])('not drawn with a draft in the box: %s', (_what, capture) => {
+    expect(screen.inspect(capture).turn).toEqual({ drawn: false })
+  })
+
+  it('says nothing where its box is not on the screen, under a permission say', () => {
+    expect(screen.inspect(stop('permission')).turn).toBeUndefined()
+  })
+})

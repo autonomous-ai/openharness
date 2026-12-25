@@ -36,6 +36,12 @@ describe.each(['0.175.0', '0.180.0'])('Codex %s, as its Stop reads it', (version
     expect(read(name, version)).toEqual(reading)
   })
 
+  // Its hint is gone with a list open, and its working line stays (#6216).
+  if (version === '0.180.0') it('list-open-thinking', () => {
+    expect(read('list-open-thinking', version)).toEqual({ ...going, draft: true, hold: 'popup_open' })
+    expect(screen.inspect(capture('list-open-thinking', version)).turn).toBeUndefined()
+  })
+
   // An answer that quotes the header is no message waiting: read so, a Stop would press Ctrl-C and quit an idle Codex.
   it('reads no message waiting from the header quoted above the box, with no working line under it', () => {
     const idle = readFileSync(new URL(`./__fixtures__/stop-idle-${version}-80x24.txt`, import.meta.url), 'utf8').split('\n')

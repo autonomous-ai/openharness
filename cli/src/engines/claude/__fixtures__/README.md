@@ -531,6 +531,21 @@ right after and 2 s later; Esc closes it and ends the turn, the same 2 s later.
 | stop-permission-2.1.358-80x24.txt | the permission as the Stop comes: `node scripts/check-links.mjs --write report.txt` |
 | stop-permission-esc-2.1.358-80x24.txt | right after Esc: `Did not run 1 call`, `Interrupted · What should Claude do instead?`, an idle box |
 
+## Claude Code 2.1.358 as a Stop comes, and a second after its key (#6216)
+
+Captured by the tester with `tmux capture-pane -e -p`, an 80 × 24 pane, a stand-in model, no account, made-up words; only the
+folder's name is written over, with one of the same length. Each turn waits on a `sleep`, but in `queued` on the model.
+
+| File | Shows |
+|---|---|
+| stop-draft, stop-draft-ended | words in the box, and after Esc: the turn over, the words whole. `esc to interrupt` leaves the footer as soon as the box holds a word |
+| stop-list, stop-list-closed | the `/` list, drawn over the box in place of the spinner, and after Esc: the list closed, the `/` left, the turn going on |
+| stop-vim-insert, stop-vim-normal, stop-vim-ended | Vim's insert mode, after one Esc (insert mode left, the turn going on) and after a second (the turn over) |
+| stop-scrolled, stop-scrolled-ended | its own view scrolled up, where the footer alone says that a turn runs, and after Esc |
+| stop-queued, stop-queued-next | a message in its own queue, and after Esc: the turn over, the queued message at work as the next turn. Ctrl-C does the same |
+| stop-subagents, stop-subagents-ended | its turn over and a sub-agent at work, and after Ctrl-C: `Background agents stopped`. Esc does nothing there |
+| stop-subagents-draft | the same with words in the box, which Ctrl-C only empties: the sub-agent runs on |
+
 ## Claude Code 2.1.358 with a long folder in a choice (#6172)
 
 Real captures (`tmux capture-pane -e -p`) of Claude Code in a container, on a stand-in model, in a 43 × 70 pane; nothing was

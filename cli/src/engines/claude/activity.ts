@@ -1,5 +1,6 @@
+import type { ScreenReading } from '../facets/screen.js'
 import { screenLines } from '../kit/composer.js'
-import { claudeBoxBottom } from '../kit/pane.js'
+import { claudeBox, claudeBoxBottom, typedToken } from '../kit/pane.js'
 
 /** Claude Code's own row under its box: its permission mode, or its shortcut hint. */
 const FOOTER = /^ {2}(?:[⏵⏸]+ |\? for shortcuts)/
@@ -32,6 +33,39 @@ export function backgroundCommands(capture: string): number {
   if (parts.some((part) => INTERRUPT.test(part))) return 0
   const counts = parts.find((part) => RUNNING.test(part))?.match(/\d+/g) ?? []
   return counts.reduce((sum, count) => sum + Number(count), 0)
+}
+
+/** A row Claude Code itself or the person's message starts at the screen's edge, what a Stop ended among them (`∷ Background
+ *  agents stopped`). */
+const AT_EDGE = /^[⏺●•❯✢✳✶✻✽·*∷]/u
+/** A spinner's words end so, or name the key that ends the turn. */
+const WORKING = /…|\.{3}|\besc to interrupt\b/
+const AGENTS = /^\S Waiting for [1-9]\d* background agents?\b/u
+/** The row picked in a list over the box, as 2.1.358 draws the `/` list; indented, as no message of the person's is. */
+const PICKED = /^ +❯ \S/
+
+/**
+ * Claude Code's own turn as a Stop reads it (ScreenReading.turn, #6216): its spinner is the last row at the edge over its box,
+ * or its footer has the hint, which leaves it once the box holds a word. Its view scrolled up shows the hint alone. Not by
+ * [activity], which misses a name with a path in it and a row that wraps. None where its box isn't found, a dialog in its place.
+ */
+export function ownTurn(capture: string): ScreenReading['turn'] {
+  const { lines, raw } = screenLines(capture)
+  // Its placeholder is told from typed words by its colours alone.
+  const box = claudeBox(raw), bottom = claudeBoxBottom(lines)
+  if (!box || bottom < 0) return undefined
+  const { top } = box
+  const over = lines.slice(0, top)
+  const list = /^[/@]/.test(typedToken(lines.slice(top + 1, bottom).join(' ').trim()))
+    && over.slice(over.lastIndexOf('') + 1).some((line) => PICKED.test(line))
+  const last = Math.max(over.findLastIndex((line) => AT_EDGE.test(line)), 0)
+  // With the rows a narrow pane wraps it onto, and none of what is drawn under it.
+  const under = over.slice(last + 1), ends = under.findIndex((line) => !line || /^ +[⎿◻◼✔☐☒]/u.test(line))
+  const said = [over[last] ?? '', ...under.slice(0, ends < 0 ? under.length : ends)].join(' ').replace(/ {2,}/g, ' ')
+  const hint = lines.slice(bottom + 1).findLast((line) => FOOTER.test(line))?.trim().split(' · ').some((part) => INTERRUPT.test(part))
+  const drawn = hint === true || (SPINNER.test(said) && !DONE.test(said) && WORKING.test(said))
+  const agents = !drawn && AGENTS.test(said)
+  return { drawn, ...(list && { list }), ...(agents && { agents }), ...(agents && !box.typed && { empty: true as const }) }
 }
 
 /** Native live indicator, read only from the current footer. */
