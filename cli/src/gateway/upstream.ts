@@ -20,7 +20,7 @@ import { hostname } from 'os'
 import { backendName, env } from '../config/env.js'
 import { tuiPresence, WINDOW_SURFACES, type LocalWindows, type WindowSurface } from '../lib/windowSurfaces.js'
 import { AuthSessionError } from '../lib/authSession.js'
-import { AuthSessionManager } from '../lib/authRefresh.js'
+import { AuthSessionManager, renewalReason } from '../lib/authRefresh.js'
 import { backendHttpBase } from '../lib/backendHttpBase.js'
 import { BACKEND_IDLE_DEADLINE_MS, watchSocketLiveness, type LivenessWatch } from '../lib/wsLiveness.js'
 import { decodeTerminalHop, TerminalHopDirection } from '../lib/terminalBinary.js'
@@ -343,10 +343,10 @@ export class UpstreamLink {
   /** Say why the sign-in was not renewed, once for each change of reason: the tries go on for as long as it lasts. With
    *  no [delay] the link stops here. A link stopped already says nothing. */
   private sayNotRenewed(error: unknown, delay?: number): void {
-    const reason = errorKind(error instanceof AuthSessionError ? error.cause ?? error : error)
+    const reason = renewalReason(error)
     if (this.closed || reason === this.notRenewed) return
-    this.notRenewed = reason
-    console.log(`[backend] sign-in not renewed (${reason})${delay === undefined ? '' : ` — next try in ${Math.round(delay / 1000)}s`}`)
+    this.notRenewed = reason // fixed words, never the error's own
+    console.log(`[backend] sign-in not renewed (${this.notRenewed})${delay === undefined ? '' : ` — next try in ${Math.round(delay / 1000)}s`}`)
   }
 
   private redialIn(delay: number): void {
