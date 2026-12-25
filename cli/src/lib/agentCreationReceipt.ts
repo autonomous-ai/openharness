@@ -194,8 +194,9 @@ export class AgentCreationReceipts {
         if (!result.ok) return { state: 'failed', error: result.error, ...(result.detail !== undefined ? { detail: result.detail } : {}) }
         return { state: 'created', agentId: result.session.agentId, ...(result.level ? { level: result.level } : {}) }
       }, undefined, prompt ?? undefined, kind)
-    } catch (error) {
-      if (dispatched) throw error
+    } catch {
+      // Only reservation can fail here. After dispatch, run marks thrown launches
+      // unconfirmed and keeps outcomes it cannot write in memory.
     }
     if (dispatched) return dispatched
     console.warn(`[agent] ${kind} first launch · CREATION_STORAGE_FAILED`)
@@ -372,6 +373,8 @@ export class AgentCreationReceipts {
     return status
   }
 
+  /** Streaming recovery never loads an unbounded directory into the core. Old
+   * receipts and terminal tombstones stay authoritative, but are not scheduled. */
   pendingIntent(id: string): PendingCreationIntent | null {
     return this.pendingIntentFor(id, this.read(id))
   }

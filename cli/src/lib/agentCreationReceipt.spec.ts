@@ -706,6 +706,16 @@ describe('the first task of the receipt that made a launch', () => {
     expect(reopened.firstLaunchTask(creationId, 'agent-a', 'fork')).toBeNull()
   })
 
+  it('returns a private launch refusal without detail and records only its error', async () => {
+    const { directory, receipts } = fixture()
+    const refusal = { ok: false as const, error: 'SOURCE_NOT_FOUND' }
+    const launch = vi.fn(async (_creationId?: string) => refusal)
+    expect(await receipts.runFirst('fork', 'fix it', launch)).toBe(refusal)
+    const creationId = launch.mock.calls[0][0]!
+    const reopened = new AgentCreationReceipts(directory)
+    expect(reopened.status(creationId)).toStrictEqual({ state: 'failed', error: 'SOURCE_NOT_FOUND' })
+  })
+
   it('propagates a thrown private launch error without starting again', async () => {
     const { directory, receipts } = fixture()
     const error = new Error('connection lost after spawn')
