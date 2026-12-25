@@ -356,8 +356,8 @@ class _ChatComposerState extends State<ChatComposer> {
               : 'Ask anything, / for commands',
           hintStyle: AppType.body(color: AppPalette.textFaint),
           hintMaxLines: lines,
-          // Of two lines at the largest text: once something is typed the list has that room.
-          maintainHintSize: false,
+          // Of two lines at the largest text: the list of commands has that room.
+          maintainHintSize: _shown.isEmpty,
           // The card is the box. Every state's border and the fill are named, or the app's theme draws its own inside
           // the card, and sets the words in from where the pictures begin.
           border: InputBorder.none,
