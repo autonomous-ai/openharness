@@ -15,10 +15,12 @@ import 'package:flutter_test/flutter_test.dart';
 /// the channel starts on the first terminal with no open wait, a dropped
 /// channel is redialled within seconds, and the hello, the welcome and a large
 /// frame are worked on a background isolate. The web keeps its copies.
+///
+/// Left on purpose (2026-12-25): the transport interface. The phone's hands its
+/// P2P plugin each frame's seal number, so a relay answer from before a
+/// terminal moved to the channel no longer takes it off. The web keeps its copy.
 const _copies = {
   'lib/web/p2p/terminal_p2p_link.dart': 'lib/p2p/terminal_p2p_link.dart',
-  'lib/ws/terminal_transport_plugin.dart':
-      'lib/ws/terminal_transport_plugin.dart',
 };
 
 /// The phone's package name is the only difference a copy is allowed.
