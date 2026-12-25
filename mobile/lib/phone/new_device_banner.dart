@@ -246,7 +246,7 @@ class _RemovalBand extends StatelessWidget {
   }
 }
 
-/// "Devices removed": more removals than the phone keeps, the ones it no longer holds, by their number.
+/// "Devices removed" ("Device removed" for one): more removals than the phone keeps, the ones it no longer holds, by their number.
 /// "History" names each.
 class _RemovedCountBand extends StatelessWidget {
   const _RemovedCountBand({
@@ -275,7 +275,7 @@ class _RemovedCountBand extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Devices removed',
+                    count == 1 ? 'Device removed' : 'Devices removed',
                     style: tty.style(weight: FontWeight.w600),
                   ),
                   Text(
