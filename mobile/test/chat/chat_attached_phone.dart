@@ -120,6 +120,9 @@ class AttachPhone {
   /// What was typed in the terminals.
   final keys = <String>[];
 
+  /// Whether the line takes a message.
+  bool takesMessages = true;
+
   /// How many `/` commands the agent has.
   int commands = 0;
 
@@ -159,7 +162,9 @@ class AttachPhone {
       agentId: id,
       agentName: id,
       engineId: 'claude',
-      send: conn.sendTerminalFrame,
+      send: (type, payload) async =>
+          (type != 'message' || takesMessages) &&
+          await conn.sendTerminalFrame(type, payload),
       sendBinary: (frame) async {
         if (frame.kind == TerminalBinaryKind.input) {
           keys.add(utf8.decode(frame.bytes));

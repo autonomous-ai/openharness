@@ -1201,6 +1201,28 @@ void main() {
       await phone.close();
     });
 
+    testWidgets('that the line did not take leaves its words and the picture '
+        'in the box, and they go together at the next press', (tester) async {
+      final phone = await open(tester);
+      await phone.putThere();
+      await tester.pump(const Duration(seconds: 1));
+      await phone.type(_words);
+      phone.takesMessages = false;
+      await phone.tapSend();
+      await frames(tester);
+      expect(phone.messages, isEmpty);
+      expect(phone.boxText, _words);
+      expect(phone.shown, [there]);
+
+      phone.takesMessages = true;
+      await phone.tapSend();
+      await frames(tester);
+      expect(phone.sentTexts, [_words]);
+      expect(phone.boxText, isEmpty);
+      expect(phone.shown, isEmpty);
+      await phone.close();
+    });
+
     testWidgets('come back, its words are in the box with the line of today, '
         'and the picture is not', (tester) async {
       final phone = await open(tester);
