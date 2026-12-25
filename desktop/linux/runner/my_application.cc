@@ -256,6 +256,15 @@ static void share_keyboard_with_viewers(GtkWindow* window, GtkWidget* view) {
   g_signal_connect(press, "pressed", G_CALLBACK(view_pressed_cb), view);
 }
 
+// A viewer gets the size it was asked to have. GTK's own answer is its natural size, its whole
+// page's: it covered the pane below, and the divider once its pane shrank.
+static gboolean place_viewer_cb(GtkOverlay*, GtkWidget* viewer, GdkRectangle* place, gpointer) {
+  GtkRequisition asked;
+  gtk_widget_get_preferred_size(viewer, &asked, nullptr);
+  *place = {0, 0, asked.width, asked.height};  // Its margins, in the size, put it in its place.
+  return TRUE;
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
@@ -338,6 +347,7 @@ static void my_application_activate(GApplication* application) {
   GtkWidget* viewer_overlay = gtk_overlay_new();
   gtk_container_add(GTK_CONTAINER(viewer_overlay), GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), viewer_overlay);
+  g_signal_connect(viewer_overlay, "get-child-position", G_CALLBACK(place_viewer_cb), nullptr);
   gtk_widget_show(viewer_overlay);
   g_signal_connect(view, "key-press-event", G_CALLBACK(super_as_meta_cb),
                    nullptr);
