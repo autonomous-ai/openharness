@@ -26,7 +26,7 @@ import { commitRelaunchedEngine, namingEnded, namingNone } from './restart.js'
 import type { PaneSwap } from './swap.js'
 
 export interface HostMoveWiring {
-  registry: Pick<typeof registry, 'byAgent' | 'confirmLaunch' | 'clearProcessIdentity' | 'updateProcessIdentity'>
+  registry: Pick<typeof registry, 'byAgent' | 'confirmLaunch' | 'clearProcessIdentity' | 'updateProcessIdentity' | 'putBackPaneLaunch'>
   terminals: Pick<TerminalBackendCoordinator, 'backendFor' | 'capture'>
   /** The backend new panes are made on: the target host's. */
   createBackend(): TerminalBackend | null

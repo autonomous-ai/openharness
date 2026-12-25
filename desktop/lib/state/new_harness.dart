@@ -33,6 +33,7 @@ import '../finder/finder_availability.dart';
 import '../widgets/engine_identity.dart';
 import '../widgets/resting_model_words.dart';
 import 'app_state.dart';
+import 'machine_reach.dart';
 import 'attached_task_delivery.dart';
 import 'clone_pane.dart' show NewHarnessStart;
 import 'harness_placement.dart';
@@ -3320,7 +3321,10 @@ class NewHarnessController extends ChangeNotifier {
           why: machine.needsLink
               ? '${machine.machine.displayName} is not linked to this '
                     'computer yet. Link it from the Machines menu.'
-              : '${machine.machine.displayName} is offline.',
+              : reachLine(
+                  machineReach(app, machine) ?? MachineReach.computerOffline,
+                  machine.machine.displayName,
+                ),
         ),
   ];
 
