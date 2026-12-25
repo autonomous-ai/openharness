@@ -18,6 +18,8 @@ import 'package:harness_mobile/shared/theme/app_theme.dart' as grid;
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/sent_messages.dart';
 import 'package:harness_mobile/terminal/terminal_prompt_zone.dart';
+import 'package:xterm/xterm.dart'
+    show CellOffset, TerminalView, TerminalViewState;
 
 import 'viewer_app_fixture.dart' show viewerApp;
 
@@ -450,6 +452,50 @@ void main() {
 
     expect(find.text('✓ started your own'), findsOneWidget);
     expect(find.textContaining('Untitled Pane'), findsNothing);
+    await closeDown(tester);
+  });
+
+  /// A tap on the prompt line of the terminal on screen, where the terminal draws it: how a phone
+  /// raises the keyboard there (see [promptTapRaises]).
+  Future<void> tapTerminalPrompt(WidgetTester tester) async {
+    final notifier = tester
+        .widget<PhoneShell>(find.byType(PhoneShell))
+        .notifier;
+    final terminal = notifier.focusedPane!.session!.terminal;
+    final view = tester.state<TerminalViewState>(
+      find.byWidgetPredicate(
+        (widget) => widget is TerminalView && widget.terminal == terminal,
+      ),
+    );
+    final render = view.renderTerminal;
+    final lines = view.widget.terminal.buffer.lines;
+    final prompt = RegExp(r'^(?:│ > |› )');
+    var row = lines.length - 1;
+    while (row >= 0 && !prompt.hasMatch(lines[row].toString())) {
+      row--;
+    }
+    expect(row, isNot(-1), reason: 'the terminal shows a prompt line');
+    final cell = render.getOffset(CellOffset(4, row));
+    await tester.tapAt(
+      render.localToGlobal(
+        cell + Offset(render.cellSize.width / 2, render.lineHeight / 2),
+      ),
+    );
+    await tester.pump();
+  }
+
+  testWidgets('the keyboard goes down when the closing card comes', (
+    tester,
+  ) async {
+    await openSample(tester);
+    await startOwn(tester);
+    await tapTerminalPrompt(tester);
+    expect(tester.testTextInput.isVisible, isTrue);
+
+    await settle(tester, const Duration(seconds: 10));
+
+    expect(find.text('That’s Harness.'), findsOneWidget);
+    expect(tester.testTextInput.isVisible, isFalse);
     await closeDown(tester);
   });
 
