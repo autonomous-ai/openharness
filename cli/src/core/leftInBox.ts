@@ -11,7 +11,7 @@ import { sid } from '../lib/log.js'
 import type { ScreenReader } from '../lib/screenReader.js'
 import { passingHold, type MessageHold } from '../lib/messageHolds.js'
 import type { SubmissionReading } from '../engines/facets/submission.js'
-import { fingerprint, LEFT_IN_BOX, LEFT_UNREAD, LEFT_UNSURE, PANE_WAIT_MAX_MS, typedPrint, type LeftEnd } from '../lib/sessionInput.js'
+import { LEFT_IN_BOX, LEFT_UNREAD, LEFT_UNSURE, PANE_WAIT_MAX_MS, sameMessage, typedText, type LeftEnd } from '../lib/sessionInput.js'
 import type { SubmissionReader } from '../lib/submissionReader.js'
 import { sameProcessIdentity } from '../lib/terminalRuntime.js'
 import type { ProcessIdentity } from '../lib/terminalTypes.js'
@@ -170,8 +170,10 @@ export class LeftInBox {
   async turnStarted(agentId: string, prompt: string): Promise<void> {
     const entry = this.left.get(agentId)
     if (!entry || entry.text === null) return
-    const left = fingerprint(entry.text)
-    if (fingerprint(prompt) !== left && await typedPrint(this.deps.submission, entry.session, prompt) !== left) return
+    if (!sameMessage(prompt, entry.text)) {
+      const typed = await typedText(this.deps.submission, entry.session, prompt)
+      if (typed === null || !sameMessage(typed, entry.text)) return
+    }
     if (entry.back) this.ended(agentId, entry, { end: 'gone' }, 'its turn began')
     else entry.taken = true
   }

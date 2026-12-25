@@ -1,5 +1,6 @@
 import { engineLabel } from './agentNames.js'
 import type { MessageHold } from '../engines/facets/screen.js'
+import type { PictureFailure } from './terminalTypes.js'
 export type { MessageHold } from '../engines/facets/screen.js'
 
 const HOLDS: ReadonlySet<string> = new Set<MessageHold>(['permission_open', 'question_open', 'menu_open', 'rewind_picker_open',
@@ -87,6 +88,24 @@ export function messageWithheldText(engine: string, hold: string): string {
   const what = hold === 'permission_open' ? 'asked for permission' : hold === 'question_open' ? 'asked you a question' : null
   if (!what) return `Not sent: ${name} opened another screen first. Finish it in its terminal, then press Enter there to send your message, or clear it.`
   return `Not sent: ${name} ${what} first. Answer it, then press Enter in its terminal to send your message, or clear it there.`
+}
+
+/** What the person is told: nothing of their message was typed, where no more can be said of why. */
+export const NOT_DELIVERED = 'The message could not be delivered to the agent.'
+
+/** The app does more with these two than say the words: `copied`, something else was copied meanwhile; `left`, a picture may still
+ *  stand in the prompt. */
+export type PictureWord = 'copied' | 'left'
+
+/** What the person is told when their message's pictures did not go in (#6162). [asked]: for the permission or question open there. */
+export function pictureFailedText(engine: string, { end, left, hold }: PictureFailure): { words: string; picture?: PictureWord; asked?: true } {
+  if (left) return { words: 'The picture may still be in the agent\'s prompt. Check before adding it again.', picture: 'left' }
+  if (end === 'not_ours') return { words: 'Something else was copied on the computer just then. Send it again.', picture: 'copied' }
+  if (end === 'words_failed') return { words: NOT_DELIVERED }
+  if (!hold) return { words: `Not sent: ${engineName(engine)} didn't take the picture.` }
+  // Over a draft it was their message's own marks, and those are out of the box again.
+  const open = hold === 'draft_open' ? 'question_open' : hold
+  return { words: messageHoldText(engine, open), ...(open === 'permission_open' || open === 'question_open' ? { asked: true } : {}) }
 }
 
 /** What the person is told: why their message was not typed, and what lets it through. */

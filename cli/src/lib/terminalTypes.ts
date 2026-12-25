@@ -1,3 +1,5 @@
+import type { PictureEnd } from '../core/messagePictures.js'
+import type { MessageHold } from '../engines/facets/screen.js'
 import type { AgentEngine } from '../engines/types.js'
 
 export type TerminalBackendName = 'tmux' | 'ptyhost'
@@ -94,7 +96,7 @@ export type TerminalActionResult =
   /** `over`: the pane as read right before a message's paste, when its box held a draft (core/input.ts `messageWriter`).
    *  It holds the person's words: never logged, and let go with the message. */
   | { state: 'succeeded'; dispatch: 'executed'; over?: string }
-  | { state: 'failed'; dispatch: 'not_started' | 'rejected'; reason: string }
+  | { state: 'failed'; dispatch: 'not_started' | 'rejected'; reason: string; pictures?: PictureFailure }
   | { state: 'unknown'; dispatch: 'possibly_executed'; reason: string }
 
 /** Optional core authority, checked after backend waits immediately before a command is sent. */
@@ -332,9 +334,9 @@ export interface SubmitOptions {
   /** Told each step as it is taken, so that who waits no longer knows how far the text got. */
   at?: (step: SubmitStep) => void
 }
-/** `waiting`: nothing of the text is typed. `pasting`: some of it may be. `pasted`: it is typed, its Enter not pressed.
- *  `entering`: its Enter may be. */
-export type SubmitStep = 'waiting' | 'pasting' | 'pasted' | 'entering'
+/** `waiting`: nothing of the text is typed. `pictures`: some of a message's pictures, which go in before it, may be in the box.
+ *  `pasting`: some of the text may be. `pasted`: it is typed, its Enter not pressed. `entering`: its Enter may be. */
+export type SubmitStep = 'waiting' | 'pictures' | 'pasting' | 'pasted' | 'entering'
 
 /** The text was typed and its Enter not pressed, for `reason`: it waits in the composer, unsent. */
 export function terminalEnterWithheld(reason: string): { state: 'unknown'; dispatch: 'possibly_executed'; reason: string } {
@@ -345,6 +347,19 @@ export function terminalEnterWithheld(reason: string): { state: 'unknown'; dispa
 export function enterWithheldReason(result: boolean | TerminalActionResult): string | null {
   return typeof result !== 'boolean' && result.state === 'unknown' && result.reason.startsWith('enter_withheld:')
     ? result.reason.slice('enter_withheld:'.length) : null
+}
+
+/** How a message's pictures, or its words after them (`words_failed`), failed to go in (#6162). [left]: something of it may
+ *  still stand in the prompt. [hold]: the question open there. */
+export interface PictureFailure { end: PictureEnd | 'words_failed'; left: boolean; hold?: MessageHold }
+
+/** Never asked for again: its pictures would go in twice. So its reason is none that a retry looks for. */
+export function picturesFailed(failure: PictureFailure): TerminalActionResult {
+  return { state: 'failed', dispatch: 'not_started', reason: `pictures_${failure.end}${failure.left ? '_left' : ''}`, pictures: failure }
+}
+
+export function pictureFailure(result: boolean | TerminalActionResult): PictureFailure | null {
+  return typeof result !== 'boolean' && result.state === 'failed' ? result.pictures ?? null : null
 }
 
 export function terminalActionPossiblyExecuted(reason: string): {
