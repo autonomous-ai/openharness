@@ -242,7 +242,7 @@ export interface BoxPictures {
   cursor: number | null      // the cell its cursor is drawn at, counted from the box's first; null where none is drawn
 }
 SubmissionReading.pictures: BoxPictures | null   // null: no box, or one that shows only part of what it holds
-SubmissionPolicy.pictures?: { readonly apartMs: number }   // Claude Code 0, Codex 300; absent: takes none from us
+SubmissionPolicy.pictures?: { readonly apartMs: number; readonly dropsKeys: boolean }   // Claude Code 0, false; Codex 300, true; absent: takes none from us
 // kit/submission.ts
 export const ANY_PICTURE = '[Image #]'           // a mark whose number is not known yet
 export function withPictures(count: number, words: string): string      // '[Image #][Image #]words'
@@ -477,7 +477,7 @@ it('words left in the box with pictures are taken when their turn begins', …)
 
 **Effort:** xhigh · **Depends on:** Tasks 3 and 5
 
-**Files:** Create `cli/src/core/messagePictures.ts` (a line in `cli/src/architecture.coreFiles.txt`: typing into an agent is the core's own work, and this is it for
+**Files:** Create `cli/src/core/messagePictures.ts` (its line in `cli/src/architecture.coreFiles.txt` comes with Task 10, which is the first to load it: typing into an agent is the core's own work, and this is it for
 pictures; apart from `core/input.ts`, so a message without any runs none of it), `cli/src/core/messagePictures.spec.ts` (`npx tsx scripts/gen-core-specs.ts`).
 
 **Interfaces — produces:**
@@ -487,17 +487,16 @@ export type PictureEnd = 'question_open' | 'not_taken' | 'shown_twice' | 'unknow
 export interface PictureLook { hold: MessageHold | null; box: BoxPictures | null }   // one capture, read once
 export interface PictureHands {
   look(): Promise<PictureLook>
-  press(key: 'C-v' | 'BSpace'): Promise<TerminalActionResult>
+  press(key: 'C-v' | 'BSpace', allowed: () => boolean): Promise<TerminalActionResult>   // asked again right before the key: the pane's lease can take seconds
   copy(path: string): Promise<OsClipboardImageResult>
   goes(): boolean            // no Stop since, and the daemon does not end
   pressing(): void           // right before the first Ctrl+V
-  now?: () => number; sleep?: (ms: number) => Promise<void>
 }
 export type PutPictures =
   | { end: 'taken'; marks: readonly number[]; clean: boolean }   // every mark there now; clean: the box was empty before
   | { end: 'untouched'; reason: string }                          // nothing pressed: told as a message that meets it today
   | { end: PictureEnd; left: boolean; hold?: MessageHold }        // left: something may still stand in the prompt; hold: a question's, as the last look read it
-export function putPictures(files: readonly string[], apartMs: number, hands: PictureHands): Promise<PutPictures>
+export function putPictures(files: readonly string[], policy: NonNullable<SubmissionPolicy['pictures']>, hands: PictureHands): Promise<PutPictures>
 /** Backspace until no mark is left. False, and no key: not [clean], a hold other than `draft_open`,
  *  or anything but marks stands there. */
 export function takeOut(clean: boolean, hands: PictureHands): Promise<boolean>
@@ -514,6 +513,9 @@ export function takeOut(clean: boolean, hands: PictureHands): Promise<boolean>
 5. Look every 50 ms, up to 1 s, until the box differs. Then in this order: not `stillOurs()` → `not_ours` · a question, `draft_open` too →
    `question_open` · one mark more, the rest the same → in · two or more → `shown_twice` · nothing new → the next try, 15 s after
    the first `not_taken` · else `unknown_mark`.
+6. **A second key only for an engine that drops them** (`dropsKeys`: Codex, while it starts). Claude Code gets one for each picture: on a busy computer its mark can take over a
+   second, and a second key would put the picture in twice. Its turn at the clipboard is kept until the mark shows, 5 s at most; the wait goes on to 15 s from the key. A failure
+   meanwhile, with that mark still owed: `left`, as nobody can know.
 
 A failure takes out what is there (`takeOut`), but after `unknown_mark`, `question_open` and `stopped`: no key, `left`. One exception:
 `question_open` under the hold `draft_open` (#6173): Claude Code's own row, `Send or clear your message to answer`, stands over this box, so the keys are the box's and
@@ -623,6 +625,10 @@ it('its outcome comes once for every ending', …)                              
 
 **Interfaces — produces:** `messageProvider(payload, receipt, ownersPhone: boolean)`, set by `isOwnersPhone(sender.client)` beside the guest check, never read from the frame; `InputDeps.count?:
 (metric: ProductUsageMetric) => void` (the type alone is imported). The door asks `takeKept` only for the owner's phone, an agent with `policy.pictures`, no `guest` on its row, and `picturesProved()`.
+
+**From Task 8, for the writer:** `allowed` goes on to `keyTerminalAction(id, key, allowed)` · `takeOut` called by itself doesn't know the 60 s, so `goes()` holds them · after `taken`, a look of its own
+before the words: a Stop, a question, the marks · `question_open`, `stopped` and `too_long` can come with nothing left · `hold` is absent once the question had gone by the last look · `untouched` gives the
+pane's own reason, a passing hold's name, or `screen_unreadable`. And the line for `core/messagePictures.ts` in `architecture.coreFiles.txt`, before `core/messagesLink.ts`.
 
 - [ ] **Step 1: Write the failing tests**
 
