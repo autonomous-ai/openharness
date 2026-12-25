@@ -779,19 +779,24 @@ since. The line is in the secondary color, as `Waiting` is. Stop, or Interrupt
 in the agent's menu, pressed again within a second does nothing: two Escs that
 close open Claude Code's Rewind. While the chat isn't up to date, `Working…`, the
 dots and `Worked for 12s` stay as they stood and count no further; once it is,
-they say what is true. Stop doesn't wait for that.
+they say what is true. Stop doesn't wait for that. With the line to the computer
+lost, and on a new one, it stands until the computer has said who works, and for
+12 seconds without a word at most.
 
 **Phone chat's way back** (`mobile/lib/chat/chat_view.dart`, #6179): back in the
 app, or on a new line to the computer, the chat reads by itself what it missed.
-Once it hasn't been up to date for a second, with somebody looking at it,
-`Reconnecting…` stands over its lower edge, right over the message box, and goes
-the moment it is. In the meta size and the secondary color, as `Waiting` is, at
-the chat's own margin and on its own ground. At the end it takes the room under
-the last row, so no row moves as it comes or goes, and the work line and the
-dots give way to it but keep their room. It is no button, and ↓ stays on top.
-A screen reader hears it once each time. It stays while the reads fail, until a
-later one lands. The first read has its spinner instead, a computer that is off
-or locked its own words, and another account's agent no such line. The
+Once it fell behind and hasn't been up to date for a second, with the app in
+sight, under a system sheet too, `Reconnecting…` stands over its lower edge,
+right over the message box, and goes the moment it is. In the meta size and the
+secondary color, as `Waiting` is, at the chat's own margin and on its own
+ground. At the end it takes the room under the last row, so no row moves as it
+comes or goes, and the work line and the dots give way to it but keep their
+room. A tool that ran has the dot of one that wasn't told how it went, and turns
+no more; the spinner in the message box stays with Stop, which doesn't wait. The
+line is no button, and ↓ stays on top. A screen reader hears it once each time.
+It stays while the reads fail, until a later one lands. The first read has its
+spinner instead, a computer that is locked, or that the account says is off too,
+its own words, and another account's agent no such line. The
 terminal's blur and spinner are not there under the chat.
 
 **Phone chat's question** (`mobile/lib/chat/chat_view.dart`, #6101): the

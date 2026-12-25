@@ -1143,7 +1143,7 @@ class _TerminalPageState extends State<TerminalPage>
   /// One's own agent's chat, while this page shows it. A guest's copy owes nothing: no tool's end is kept from it.
   ChatConversation? _ownChat;
 
-  /// On while no other page is in front of this one.
+  /// On while this page is the one in front: off beside that one (`AgentSwipeHost`), and under another page.
   ValueListenable<TickerModeData>? _tickerMode;
 
   void _watchOwed(ChatConversation? chat) {
@@ -1154,13 +1154,14 @@ class _TerminalPageState extends State<TerminalPage>
     _readOwed();
   }
 
-  /// Reads what [_ownChat] owes ([ChatConversation.owesRead]), if somebody can see it and its computer answers. Asked
-  /// as any of that changes: its computer in reach again comes with a build ([_PageFacts]). Not once its computer is
-  /// [PhoneMachineStatus.ready]: that waits for the list of agents too, and this page has its agent.
+  /// Reads what [_ownChat] owes ([ChatConversation.owesRead]), if somebody can see it, under a system sheet and beside
+  /// another app too, and its computer answers. Asked as any of that changes: its computer in reach again comes with a
+  /// build ([_PageFacts]). Not once its computer is [PhoneMachineStatus.ready]: that waits for the list of agents too,
+  /// and this page has its agent.
   void _readOwed() {
     if (!(_ownChat?.owesRead ?? false) ||
-        !widget.isActive ||
-        _lifecycle != AppLifecycleState.resumed ||
+        (_lifecycle != AppLifecycleState.resumed &&
+            _lifecycle != AppLifecycleState.inactive) ||
         !(_tickerMode?.value.enabled ?? true)) {
       return;
     }
@@ -3258,6 +3259,7 @@ class _TerminalPageState extends State<TerminalPage>
     super.didChangeAppLifecycleState(state);
     final was = _lifecycle;
     _lifecycle = state;
+    _readOwed();
     if (state != AppLifecycleState.resumed) {
       // Only the step OUT of the foreground reads the keyboard — see [_lifecycle].
       if (was == AppLifecycleState.resumed) {
@@ -3272,10 +3274,6 @@ class _TerminalPageState extends State<TerminalPage>
       }
       return;
     }
-    // The pocket told nobody that no line is proved any more ([AppNotifier.handleAppPaused]): seen here, the proof is a
-    // change to the page.
-    _onNotifier();
-    _readOwed();
     if (!_keyboardHeldForBackground) return;
     _keyboardHeldForBackground = false;
     _restoreKeyboard();

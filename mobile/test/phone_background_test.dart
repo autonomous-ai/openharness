@@ -135,6 +135,33 @@ void main() {
       expect(activityOf(rig), PhoneActivity.background);
     });
 
+    test('a turn that only waits is Background all along where its line is '
+        'lost and back', () async {
+      final rig = await phone();
+      await push(rig, 'm', 'turn_started', {'agentId': 'a'});
+      await frame(rig, background: {'count': 1, 'waits': true});
+      final said = <PhoneActivity>{};
+      rig.app.addListener(() => said.add(activityOf(rig)));
+
+      rig.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+      await settle();
+      rig.conn('m').answers['agents_list'] = (_) => {
+        'agents': [
+          agentJson(
+            'a',
+            extra: {
+              'activity': {'state': 'working'},
+              'background': {'count': 1, 'waits': true},
+            },
+          ),
+        ],
+      };
+      rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+      await settle();
+      expect(said, {PhoneActivity.background});
+      expect(rig.app.agentIsProcessing('m', 'a'), isTrue);
+    });
+
     test('back from a drop, an agent at work is not Background by the waits '
         'of before it', () async {
       final rig = await phone();

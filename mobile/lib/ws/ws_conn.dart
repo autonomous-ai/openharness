@@ -225,6 +225,10 @@ class WsConn {
   DateTime? get lastHeardOverRelayAt => _lastHeardOverRelayAt;
   DateTime? _lastHeardOverRelayAt;
 
+  /// When the oldest request still waiting for its answer was asked; null while none waits. The
+  /// machine answers one connection's requests in order, so what is asked now waits behind it.
+  DateTime? get waitingSince => _pending.values.firstOrNull?.asked;
+
   void _heardFromMachine() => _lastHeardFromMachineAt = DateTime.now();
 
   /// A sealed frame the relay carried: both times, from one clock read, so they compare equal.
@@ -1726,6 +1730,7 @@ class _PluginHost implements TerminalTransportHost {
 }
 
 class _PendingRpc {
+  final DateTime asked = DateTime.now();
   final Completer<Map<String, dynamic>> completer;
   final Timer timer;
 

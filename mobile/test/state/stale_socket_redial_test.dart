@@ -14,6 +14,9 @@ class _HeldConn extends EdgeConn {
   bool ready = true;
   bool redials = true;
   DateTime? heard;
+
+  /// When the relay last carried something from the machine ([WsConn.lastHeardOverRelayAt]).
+  DateTime? heardOverRelay;
   int redialled = 0;
   int parkedRechecksPaused = 0;
 
@@ -57,6 +60,9 @@ class _HeldConn extends EdgeConn {
 
   @override
   DateTime? get lastHeardFromMachineAt => heard;
+
+  @override
+  DateTime? get lastHeardOverRelayAt => heardOverRelay;
 
   @override
   Future<void> forceReconnect() async => redialled++;
@@ -270,6 +276,45 @@ void main() {
         expect(session.errorMessage, 'Connection lost. Reconnecting…');
         expect(app.stateOf('m')!.pendingOfflineAgentId, 'a');
         expect(app.stateOf('m')!.nodeOnline, isNot(false));
+      });
+    });
+
+    // The system keeps what came before the line died, and hands it over on the return.
+    test('a frame from before the line died, read on the return, costs one '
+        'question more', () {
+      fakeAsync((async) {
+        final session = terminal(async);
+        conn.dead = true;
+
+        awayWithAFrame();
+        conn.heardOverRelay = DateTime.now();
+        async.elapse(const Duration(milliseconds: 5999));
+        expect(conn.waits, const [Duration(seconds: 3), Duration(seconds: 3)]);
+        expect(conn.redialled, 0);
+        expect(session.status, TerminalSessionStatus.controlling);
+
+        async.elapse(const Duration(milliseconds: 1));
+        expect(conn.redialled, 1);
+        expect(session.status, TerminalSessionStatus.error);
+        async.elapse(const Duration(seconds: 10));
+        expect(conn.questions, hasLength(2));
+      });
+    });
+
+    test("what the relay carried before the question, and what the terminal's "
+        'own link carries after it, say nothing of the line', () {
+      fakeAsync((async) {
+        terminal(async);
+        conn
+          ..dead = true
+          ..heardOverRelay = DateTime.now();
+
+        awayAndBack(threshold: const Duration(seconds: 30));
+        conn.heard = DateTime.now();
+        async.elapse(const Duration(seconds: 3));
+
+        expect(conn.questions, hasLength(1));
+        expect(conn.redialled, 1);
       });
     });
 

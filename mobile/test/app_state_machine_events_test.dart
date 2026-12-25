@@ -701,7 +701,11 @@ void main() {
       expect(machine.pendingOfflineAgentId, 'a');
       expect(session.status, TerminalSessionStatus.error);
       expect(session.errorMessage, 'Connection lost. Reconnecting…');
-      expect(rig.app.agentIsProcessing('m', 'a'), isFalse);
+      expect(
+        rig.app.agentIsProcessing('m', 'a'),
+        isTrue,
+        reason: 'nor is it the end of a turn',
+      );
     });
 
     test('the socket back, the page being read opens again', () async {

@@ -218,7 +218,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView>
   }
 
   /// What the chat shows may be old, and its computer is on its way back.
-  bool get _behind => widget.reconnects && !widget.conversation.upToDate;
+  bool get _behind => widget.reconnects && widget.conversation.fellBehind;
 
   static _Work _workOf(ChatConversation chat) => (
     working: chat.working,
@@ -236,12 +236,10 @@ class ChatTranscriptViewState extends State<ChatTranscriptView>
     }
   }
 
-  /// Counts from the moment the app is in front of somebody with this chat, and not again for a moment on the app
-  /// switcher.
+  /// Counts from the moment somebody can see the app with this chat: under a system sheet and beside another app too.
   void _countOut() {
     final looked = switch (WidgetsBinding.instance.lifecycleState) {
-      AppLifecycleState.resumed || null => true,
-      AppLifecycleState.inactive => _count != null,
+      AppLifecycleState.resumed || AppLifecycleState.inactive || null => true,
       _ => false,
     };
     if (_behind && looked && _front!.value.enabled) {
@@ -327,7 +325,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView>
   Widget _view(BuildContext context) {
     AppTheme.watch(context);
     final chat = ListenableBuilder(
-      listenable: widget.conversation,
+      listenable: Listenable.merge([widget.conversation, _reconnecting]),
       builder: (context, _) => _body(context),
     );
     final question = widget.question;
@@ -401,7 +399,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView>
         // A page all of one run with the rows there changes none of the list's measures.
         _fillOnceDrawn();
     }
-    final rows = conversation.rows;
+    final rows = conversation.rows, reconnecting = _reconnecting.value;
     void fold(ChatRow row) {
       widget.onTouched?.call();
       conversation.fold(row);
@@ -413,27 +411,26 @@ class ChatTranscriptViewState extends State<ChatTranscriptView>
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ValueListenableBuilder(
-          valueListenable: _reconnecting,
-          // It may be old: neither seen nor heard. Its room stays, so that no row moves.
-          builder: (context, reconnecting, work) => Visibility(
-            visible: !reconnecting,
-            maintainState: true,
-            maintainAnimation: true,
-            maintainSize: true,
-            child: TickerMode(enabled: !reconnecting, child: work!),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (_work.working) const TypingDots(),
-              _TurnStatus(
-                work: _work,
-                heldAt: _heldAt,
-                waiting: widget.waiting.isNotEmpty,
-              ),
-            ],
+        // It may be old: neither seen nor heard. Its room stays, so that no row moves.
+        Visibility(
+          visible: !reconnecting,
+          maintainState: true,
+          maintainAnimation: true,
+          maintainSize: true,
+          child: TickerMode(
+            enabled: !reconnecting,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_work.working) const TypingDots(),
+                _TurnStatus(
+                  work: _work,
+                  heldAt: _heldAt,
+                  waiting: widget.waiting.isNotEmpty,
+                ),
+              ],
+            ),
           ),
         ),
         for (final (:id, :text, :says) in widget.waiting)
@@ -506,6 +503,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView>
                           key: key,
                           item: tool,
                           alone: true,
+                          old: reconnecting,
                           onTap: () => fold(tool),
                         ),
                         ChatRun() => ChatRunRow(
@@ -517,6 +515,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView>
                                 row.unfolded ? row.tools.last : row,
                                 rows.last,
                               ),
+                          old: reconnecting,
                           onTap: () => fold(row),
                         ),
                         ChatItem(
@@ -566,6 +565,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView>
                           key: key,
                           item: row,
                           alone: false,
+                          old: reconnecting,
                           under: under,
                           onTap: () => fold(row),
                         ),
@@ -591,11 +591,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView>
           left: 0,
           right: 0,
           bottom: 0,
-          child: ValueListenableBuilder(
-            valueListenable: _reconnecting,
-            builder: (context, reconnecting, _) =>
-                reconnecting ? const _Reconnecting() : const SizedBox.shrink(),
-          ),
+          child: reconnecting ? const _Reconnecting() : const SizedBox.shrink(),
         ),
         Positioned(
           right: AppSpace.l,

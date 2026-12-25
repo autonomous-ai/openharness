@@ -6,6 +6,7 @@ import 'package:harness_mobile/chat/chat_transcript.dart';
 import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -39,12 +40,20 @@ List<Map<String, dynamic>> _turn(Iterable<String> tools) => [
   answer('Done.'),
 ];
 
-/// The line of a phone that has it up.
+/// The line of a phone that has it up, and may dial it again.
 class _ReadyLine extends EdgeConn {
   _ReadyLine(super.answers, super.respond);
 
+  int dials = 0;
+
   @override
   bool get isReady => true;
+
+  @override
+  bool get canForceReconnect => true;
+
+  @override
+  Future<void> forceReconnect() async => dials++;
 }
 
 /// The chat says the agent works from the start of a turn it heard to its end, and else while the app does (#6134).
@@ -131,7 +140,7 @@ void main() {
     phone.works(timed: true, listed: false);
 
     await phone.drops();
-    phone.holds();
+    phone.holds(listed: false);
     await phone.returns();
     phone.rests();
     await tester.pump(beat);
@@ -173,6 +182,12 @@ void main() {
       // Back from the background the app dials again and says only that it connects (`WsConn.forceReconnect`).
       'the app dialled again',
       (phone) async {
+        phone.app
+          ..status = AppStatus.authenticated
+          ..resumeRedialAfter = Duration.zero
+          ..handleAppPaused()
+          ..handleAppResumed();
+        expect((phone.conn as _ReadyLine).dials, 1);
         phone.app.connectionStatusForTest('m', ConnectionStatus.connecting);
         await phone.returns();
       },

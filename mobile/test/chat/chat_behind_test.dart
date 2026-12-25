@@ -15,9 +15,9 @@ _Event _says(String text) => {
   'type': 'text_delta',
   'payload': {'content': text},
 };
-_Event _runs(String id) => {
+_Event _runs(String id, [String? input]) => {
   'type': 'tool_start',
-  'payload': {'id': id, 'tool': 'Bash', 'input': id},
+  'payload': {'id': id, 'tool': 'Bash', 'input': input ?? id},
 };
 _Event _ends(String id) => {
   'type': 'tool_end',
@@ -274,6 +274,78 @@ void main() {
       ]);
     });
 
+    test(
+      'a page that begins in the words of two rows from before the hole, said '
+      'again after it, does not join there',
+      () async {
+        final had = [
+          _asks('build'),
+          _says('Built.'),
+          _asks('go on'),
+          _says('Done.'),
+          _asks('push'),
+          _says('Pushed.'),
+        ];
+        final talk = _Talk(had, size: 6);
+        await talk.chat.open();
+        talk.chat.outOfHearing();
+        talk.misses([
+          _asks('test'),
+          _says('Tested.'),
+          _asks('go on'),
+          _says('Done.'),
+          ..._many(4, 'a'),
+        ]);
+        await talk.readsOwed();
+        expect(talk.reads, [null, null, '8']);
+        expect(talk.held, [
+          for (final event in talk.kept)
+            (event['payload'] as _Event)['content'],
+        ]);
+      },
+    );
+
+    test(
+      'an answer in pieces that grew meanwhile is met as it is, and the pages '
+      'further up stay',
+      () async {
+        final talk = _Talk(
+          [
+            ..._many(4, 'a').expand((a) => [_asks('go'), a]),
+            _asks('build'),
+          ],
+          size: 5,
+          streamsText: true,
+        );
+        await talk.chat.open();
+        await talk.chat.loadOlder();
+        talk.hears([_says('It bui')]);
+        final was = [...talk.chat.items];
+        talk.chat.outOfHearing();
+        talk.kept.last = _says('It built.');
+        talk.misses([_asks('push')]);
+        await talk.readsOwed();
+        expect(talk.reads, [null, '4', null]);
+        expect(talk.chat.items.take(was.length), was);
+        expect(talk.held.skip(was.length - 1), ['It built.', 'push']);
+      },
+    );
+
+    // A command that ended in the background begins a turn, told with a line of its own.
+    test('lost right after one, which no page has: whether rows are missing is '
+        'not known, so five pages are read, and the chat is those', () async {
+      final talk = _Talk(_many(40, 'a'), size: 5);
+      await talk.chat.open();
+      talk
+        ..told([_starts('The build finished.')])
+        ..chat.outOfHearing()
+        ..misses(_many(2, 'b'));
+      await talk.readsOwed();
+      expect(talk.reads, [null, null, '37', '32', '27', '22']);
+      expect(talk.held, [for (var i = 17; i < 40; i++) 'a$i', 'b0', 'b1']);
+      expect(talk.chat.startsAnew, 1);
+    });
+
     test('lost again before that read: the older hole is the one read back '
         'to', () async {
       final talk = _Talk(_many(5, 'a'), size: 5);
@@ -292,6 +364,26 @@ void main() {
           for (var i = 0; i < 3; i++) '$name$i',
       ]);
       expect(talk.drawn, talk.held);
+    });
+
+    test('lost during that read, and the page has what is told next: each row '
+        'is there once', () async {
+      final talk = _Talk([_asks('build')]);
+      await talk.chat.open();
+      talk.chat.outOfHearing();
+      final page = Completer<void>();
+      talk.comes = page.future;
+      // The question waited for the next line, so the page is newer than the loss.
+      talk.misses([_says('Built.'), _runs('test'), _asks('push')]);
+      final read = talk.chat.catchUp();
+      await _settle();
+      talk.chat.outOfHearing();
+      talk.told([_starts('push')]);
+      page.complete();
+      await read;
+      expect(talk.held, ['build', 'Built.', 'test', 'push']);
+      await talk.readsOwed();
+      expect(talk.held, ['build', 'Built.', 'test', 'push']);
     });
 
     test('told lost three times, one line is one read', () async {
@@ -510,6 +602,18 @@ void main() {
       }
     });
 
+    test('is there once, and before a newer one that the page has, told later '
+        'or never', () async {
+      final talk = await back([_asks('build')], missed: [_says('Built.')]);
+      talk
+        ..hears([_asks('push')])
+        ..misses([_asks('and tag it')]);
+      await talk.readsOwed();
+      expect(talk.held, ['build', 'Built.', 'push', 'and tag it']);
+      talk.told([_starts('and tag it')]);
+      expect(talk.held, ['build', 'Built.', 'push', 'and tag it']);
+    });
+
     for (final (what, had, missed, live, page, shown)
         in <
           (
@@ -570,15 +674,6 @@ void main() {
             ['build', 'Built.', 'go on', 'Done.', 'go on'],
           ),
           (
-            'asked meanwhile on the computer, with more after it, and not in the '
-                'page now',
-            ['build'],
-            ['go on', 'Done.', 'push', 'Pushed.'],
-            [],
-            [],
-            ['build', 'go on', 'Done.', 'push', 'Pushed.', 'go on'],
-          ),
-          (
             'asked meanwhile on the computer, and in the page now',
             ['build'],
             ['go on', 'Done.'],
@@ -606,6 +701,61 @@ void main() {
         // The same words again are another message.
         talk.told([_starts('go on')]);
         expect(talk.drawn, [...shown, 'go on']);
+      });
+    }
+
+    test('is what all that is told then comes after, whatever its '
+        'words', () async {
+      final talk = await back(
+        [_asks('go on'), _says('Done.')],
+        missed: [_says('Tested.')],
+      );
+      talk.told([_starts('go on')]);
+      await talk.readsOwed();
+      talk.told([_says('Done.')]);
+      expect(talk.drawn, ['go on', 'Done.', 'Tested.', 'go on', 'Done.']);
+    });
+
+    for (final (what, had, missed, next)
+        in <(String, List<_Event>, List<_Event>, String)>[
+          (
+            'said once more, is there twice',
+            [_asks('build'), _says('Built.')],
+            [],
+            'go on',
+          ),
+          (
+            'said once more on the next line, is there twice',
+            [_asks('build'), _says('Built.')],
+            [_says('Tested.')],
+            'go on',
+          ),
+          (
+            'is there once, with one after it in the words of an older one',
+            [_asks('push'), _says('Done.'), _asks('go on'), _says('Done.')],
+            [],
+            'push',
+          ),
+        ]) {
+      test('$what, told while the page is read', () async {
+        final talk = _Talk([...had], size: 4);
+        await talk.chat.open();
+        talk
+          ..chat.fallBehind()
+          ..hears([_asks('go on')]);
+        if (missed.isNotEmpty) talk.chat.outOfHearing();
+        talk.misses([...missed, _asks(next)]);
+        final all = [
+          for (final {'payload': _Event said} in talk.kept) said['content'],
+        ];
+        final page = Completer<void>();
+        talk.comes = page.future;
+        final read = talk.chat.catchUp();
+        await _settle();
+        talk.told([_asks(next)]);
+        page.complete();
+        await read;
+        expect(talk.held, all);
       });
     }
 
@@ -715,6 +865,7 @@ void main() {
       final talk = _Talk([_asks('go on'), _says('Done.')]);
       await talk.chat.open();
       talk
+        ..now = talk.now.add(ChatConversation.lateFor)
         ..chat.fallBehind()
         ..told([_starts('go on')]);
       await talk.readsOwed();
@@ -743,6 +894,33 @@ void main() {
         expect(past.drawn, ['build', 'push it', 'Pushed.']);
       },
     );
+
+    test('goes with what is not read back to: it stays last only where it was '
+        'heard since the chat fell behind', () async {
+      for (final (lost, last) in [(true, 'b39'), (false, 'push')]) {
+        final talk = await back([_asks('build')], missed: [], size: 5);
+        if (lost) talk.hears([_asks('push')]);
+        talk.chat.outOfHearing();
+        talk.misses(_many(40, 'b'));
+        if (!lost) talk.told([_starts('push')]);
+        await talk.readsOwed();
+        expect(talk.reads.length, 1 + ChatConversation.maxFilled);
+        expect(talk.held.last, last);
+      }
+    });
+
+    test('that no page has goes once the chat is read again', () async {
+      final talk = await back([_asks('build')]);
+      talk.told([_starts('/push')]);
+      await talk.readsOwed();
+      expect(talk.drawn, ['build', '/push']);
+      // The conversation has it in other words.
+      talk
+        ..misses([_asks('push it'), _says('Pushed.')])
+        ..chat.fallBehind();
+      await talk.readsOwed();
+      expect(talk.drawn, ['build', 'push it', 'Pushed.']);
+    });
 
     test('begins the turn that the computer picked back up: once, with what it '
         'did since', () async {
@@ -882,6 +1060,20 @@ void main() {
         async.flushMicrotasks();
         expect(talk.chat.behind, isFalse);
         expect(talk.drawn, contains('Built.'));
+      });
+    });
+
+    test('is tried once more at the end of a turn on the new line too, where '
+        'the last thing heard on the old one was such an end', () {
+      fakeAsync((async) {
+        final talk = unreadable(async);
+        for (final reads in [maxTries + 1, 2 * (maxTries + 1)]) {
+          talk.chat.outOfHearing();
+          async.elapse(wait * 10);
+          talk.told(_turnEnded);
+          async.elapse(wait * 10);
+          expect(talk.reads, hasLength(reads));
+        }
       });
     });
 
@@ -1491,17 +1683,86 @@ void main() {
       expect(talk.held, ['build', 'Done.', 'Done.']);
     });
 
-    test('so are they once the time for it is over, and a tool is there once '
-        'whenever it is told', () async {
+    test('so are they once the time for it is over, as are a tool with its id '
+        "and the person's message", () async {
+      final page = [_runs('make'), _says('Done.'), _asks('go on')];
       for (final (after, rows) in [
         (const Duration(milliseconds: 1999), <String>[]),
-        (const Duration(seconds: 2), ['Done.']),
+        (const Duration(seconds: 2), ['make', 'Done.', 'go on']),
       ]) {
-        final talk = await back([_runs('make'), _says('Done.')]);
+        final talk = await back(page);
         talk.now = talk.now.add(after);
-        talk.told([_runs('make'), _says('Done.')]);
-        expect(talk.held, ['build', 'make', 'Done.', ...rows]);
+        talk.told([_runs('make'), _says('Done.'), _starts('go on')]);
+        expect(talk.held, ['build', 'make', 'Done.', 'go on', ...rows]);
       }
+    });
+
+    test('words that an older row has too are there once more as soon as that '
+        'time is over', () async {
+      final talk = await back([_says('Done.'), _says('Pushed.')]);
+      talk.told([_says('Done.')]);
+      expect(talk.held, ['build', 'Done.', 'Pushed.']);
+      talk.now = talk.now.add(const Duration(seconds: 2));
+      talk.told([_runs('make')]);
+      expect(talk.held, ['build', 'Done.', 'Pushed.', 'Done.', 'make']);
+    });
+
+    test('they are drawn then with nothing told after them, the '
+        "person's message too", () {
+      for (final event in [_says('Done.'), _starts('go on')]) {
+        fakeAsync((async) {
+          final page = [_asks('go on'), _says('Done.'), _asks('push')];
+          final talk = _Talk([...page, _runs('make')]);
+          unawaited(talk.chat.open());
+          async.flushMicrotasks();
+          talk.told([event]);
+          final shown = ['go on', 'Done.', 'push', 'make'];
+          var drawn = <String>[];
+          void draw() => drawn = [
+            for (final row in talk.drawn)
+              row is List ? row.single as String : row as String,
+          ];
+          draw();
+          talk.chat.addListener(draw);
+          async.elapse(
+            ChatConversation.lateFor - const Duration(milliseconds: 1),
+          );
+          expect(drawn, shown);
+          async.elapse(const Duration(milliseconds: 1));
+          final _Event said = event['payload'];
+          expect(drawn, [...shown, said['content'] ?? said['userMessage']]);
+        });
+      }
+    });
+
+    test('but not in a chat that is behind, as the line may be gone with the '
+        'rows after them: its read brings what is new', () {
+      fakeAsync((async) {
+        final talk = _Talk([_asks('build'), _says('Built.')]);
+        unawaited(talk.chat.open());
+        async.flushMicrotasks();
+        talk
+          ..told([_starts('build')])
+          ..chat.fallBehind();
+        async.elapse(ChatConversation.lateFor * 2);
+        expect(talk.drawn, ['build', 'Built.']);
+        talk.chat.outOfHearing();
+        talk.misses([_asks('push')]);
+        unawaited(talk.readsOwed());
+        async.flushMicrotasks();
+        expect(talk.drawn, ['build', 'Built.', 'push']);
+      });
+    });
+
+    test('they are drawn as soon as the agent rests', () async {
+      final page = [_says('Done.'), _asks('push'), _says('Pushed.')];
+      final talk = await back(page);
+      talk.told([_says('Done.'), ..._turnEnded]);
+      var drawn = talk.drawn;
+      expect(drawn, ['build', 'Done.', 'push', 'Pushed.']);
+      talk.chat.addListener(() => drawn = talk.drawn);
+      talk.told(_idle);
+      expect(drawn, ['build', 'Done.', 'push', 'Pushed.', 'Done.']);
     });
 
     test('so are they on another line', () async {
@@ -1511,6 +1772,41 @@ void main() {
       expect(talk.held, ['build', 'Done.', 'Done.']);
       await talk.readsOwed();
       expect(talk.held, ['build', 'Done.', 'Done.']);
+    });
+
+    test('each row is there once where the page is read again before the first '
+        'of them is told, or right after it', () async {
+      final told = [_says('Built.'), _runs('make'), _starts('push')];
+      for (final first in [0, 1]) {
+        final talk = await back(told.sublist(0, 2));
+        talk
+          ..told(told.sublist(0, first))
+          ..misses([_asks('push')])
+          ..chat.fallBehind();
+        await talk.readsOwed();
+        talk.told([...told.sublist(first), _says('Pushed.')]);
+        expect(talk.held, ['build', 'Built.', 'make', 'push', 'Pushed.']);
+      }
+    });
+
+    test('and words that an older row has too, as often as the page read since '
+        'has them', () async {
+      final talk = await back([_says('Done.'), _says('Pushed.')]);
+      talk
+        ..told([_says('Done.')])
+        ..misses([_says('Done.')])
+        ..chat.fallBehind();
+      await talk.readsOwed();
+      talk.told([_says('Tagged.')]);
+      expect(talk.held, ['build', 'Done.', 'Pushed.', 'Done.', 'Tagged.']);
+    });
+
+    test('a row is there once in a chat that let go of its oldest', () async {
+      const most = ChatConversation.maxItems;
+      final talk = _Talk(_many(most + 1, 'a'), size: most + 1);
+      await talk.chat.open();
+      talk.told([_says('a$most'), _says('Pushed.')]);
+      expect(talk.held.sublist(most - 2), ['a$most', 'Pushed.']);
     });
 
     test('two tools side by side are there once, and both still run', () async {
@@ -1533,13 +1829,174 @@ void main() {
     });
   });
 
-  test('a tool told twice is one, with no page read between', () async {
-    final talk = _Talk([_asks('build')]);
-    await talk.chat.open();
-    talk.told([_runs('make'), _says('Built.'), _runs('test'), _runs('make')]);
-    expect(talk.held, ['build', 'make', 'Built.', 'test']);
-    expect(talk.chat.items.last.toolOver, isFalse);
+  // The computer tells the rows in the order they were written, and a page ends at one of them.
+  group('told while a page is read, or just after it:', () {
+    /// A chat that reads [page] and is [told] this shows [more] than the page.
+    Future<void> plays(
+      List<_Event> page,
+      List<_Event> told,
+      List<String> more, {
+      bool streamsText = false,
+    }) async {
+      for (final after in [false, true]) {
+        final talk = _Talk(page, streamsText: streamsText);
+        final comes = Completer<void>();
+        talk.comes = comes.future;
+        final read = talk.chat.open();
+        await _settle();
+        if (!after) talk.told(told);
+        comes.complete();
+        await read;
+        if (after) talk.told(told);
+        expect(talk.held, [
+          for (final {'payload': _Event said} in page)
+            said['content'] ?? said['input'],
+          ...more,
+        ], reason: after ? 'after it' : 'while it is read');
+      }
+    }
+
+    for (final (what, page, told, more)
+        in <(String, List<_Event>, List<_Event>, List<String>)>[
+          (
+            'a message that is new, and an answer in the words of an older one',
+            [_asks('build'), _says('Done.'), _asks('push'), _says('Pushed.')],
+            [_starts('tag it'), _says('Done.')],
+            ['tag it', 'Done.'],
+          ),
+          (
+            "a tool that is new, and the page's last words again",
+            [_asks('build'), _says('Still building.')],
+            [_runs('make'), _says('Still building.')],
+            ['make', 'Still building.'],
+          ),
+          (
+            "the page's last message and its answer",
+            [_asks('build'), _says('Built.'), _asks('push'), _says('Pushed.')],
+            [_starts('push'), _says('Pushed.')],
+            [],
+          ),
+          (
+            "the page's last rows, the turn's end between them, and more",
+            [_asks('build'), _runs('make'), _says('Built.'), _asks('push')],
+            [
+              _runs('make'),
+              _says('Built.'),
+              ..._turnEnded,
+              _starts('push'),
+              _says('Built.'),
+            ],
+            ['Built.'],
+          ),
+          (
+            'two messages in the same words, both in the page',
+            [_asks('build'), _asks('go on'), _asks('go on')],
+            [_asks('go on'), _asks('go on'), _says('On it.')],
+            ['On it.'],
+          ),
+          (
+            'words of an older row, and what does not follow them there',
+            [_asks('build'), _says('Done.'), _asks('push'), _says('Pushed.')],
+            [_says('Done.'), _runs('make')],
+            ['Done.', 'make'],
+          ),
+          (
+            "words of an older row, and the turn's end, with more of it there",
+            [_asks('build'), _says('Done.'), _runs('make'), _says('Built.')],
+            [_says('Done.'), ..._turnEnded],
+            ['Done.'],
+          ),
+          (
+            'a turn in the words of an older one, and that the agent rests',
+            [_asks('go on'), _says('Done.'), _asks('push'), _says('Pushed.')],
+            [_starts('go on'), _says('Done.'), ..._turnEnded, ..._idle],
+            ['go on', 'Done.'],
+          ),
+          (
+            "what stands around a line of the person's that is never told",
+            [_asks('build'), _runs('make'), _asks('tag it'), _says('Tagged.')],
+            [_runs('make'), _says('Tagged.'), _says('Pushed.')],
+            ['Pushed.'],
+          ),
+          (
+            'what stands before such a line, the last of the page, and more',
+            [_asks('build'), _runs('make'), _asks('tag it')],
+            [_runs('make'), _says('Tagged.')],
+            ['Tagged.'],
+          ),
+          (
+            'a tool with the id of an older one',
+            [_asks('build'), _runs('call_0', 'make'), _says('Built.')],
+            [_starts('push'), _runs('call_0', 'git push')],
+            ['push', 'git push'],
+          ),
+          (
+            'tools with no id',
+            [_asks('build'), _runs('', 'make'), _says('Built.')],
+            [_runs('', 'git push'), _runs('', 'git tag')],
+            ['git push', 'git tag'],
+          ),
+        ]) {
+      test(what, () => plays(page, told, more));
+    }
+
+    test('an answer in pieces between two messages in the words of older '
+        'ones', () async {
+      await plays(
+        [_asks('go on'), _says('Done.'), _asks('go on'), _runs('make')],
+        [_starts('go on'), _says('On '), _says('it.'), _starts('go on')] +
+            [_runs('push')],
+        ['go on', 'On it.', 'go on', 'push'],
+        streamsText: true,
+      );
+    });
+
+    test('a message in the words of an older one, with only answers in pieces '
+        'and messages after that one', () async {
+      await plays(
+        [_asks('go on'), _says('Done.'), _asks('push'), _says('Pushed.')],
+        [_starts('go on'), _says('On '), _says('it.'), ..._turnEnded, ..._idle],
+        ['go on', 'On it.'],
+        streamsText: true,
+      );
+    });
+
+    test('rows whose last is in the words of an older one, in a page that '
+        'begins at the last row told', () async {
+      final talk = _Talk([_asks('go on'), _says('Done.')], size: 3);
+      await talk.chat.open();
+      talk
+        ..hears([_asks('push'), _says('Pushed.'), _asks('go on')])
+        ..chat.fallBehind();
+      final more = [_says('Tested.'), _says('Done.')];
+      talk.misses(more);
+      final comes = Completer<void>();
+      talk.comes = comes.future;
+      final read = talk.readsOwed();
+      await _settle();
+      talk.told(more);
+      comes.complete();
+      await read;
+      expect(talk.held, ['go on', 'Tested.', 'Done.']);
+    });
   });
+
+  test(
+    'a tool told twice is one while it runs, with no page read between: with '
+    'more after it, it is another',
+    () async {
+      final talk = _Talk([_asks('build')]);
+      await talk.chat.open();
+      talk.told([_runs('make'), _runs('make')]);
+      expect(talk.held, ['build', 'make']);
+      expect(talk.chat.items.last.toolOver, isFalse);
+      talk.told([_says('Built.'), _runs('make'), _ends('make'), _runs('make')]);
+      expect(talk.held, ['build', 'make', 'Built.', 'make', 'make']);
+      // An engine may number its tools anew in each answer.
+      talk.told([_runs('make', 'git push')]);
+      expect(talk.held.last, 'git push');
+    },
+  );
 
   group('a chat says that it starts anew', () {
     test(
@@ -1566,6 +2023,19 @@ void main() {
         expect(talk.chat.startsAnew, 2);
       },
     );
+
+    test('where what was read has only the words of one it showed: that is '
+        'another row', () async {
+      final talk = _Talk([_asks('go on'), ..._many(4, 'a')], size: 5);
+      await talk.chat.open();
+      final row = talk.chat.items.first;
+      talk.chat.outOfHearing();
+      talk.misses([..._many(40, 'b'), _asks('go on')]);
+      await talk.readsOwed();
+      expect(talk.chat.items.last.text, 'go on');
+      expect(talk.chat.items.last, isNot(same(row)));
+      expect(talk.chat.startsAnew, 1);
+    });
 
     test('not where it showed nothing', () async {
       final talk = _Talk([], size: 5);

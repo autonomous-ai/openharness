@@ -16,14 +16,21 @@ computer.
 each connected computer is asked `terminal_capabilities`, which it answers from flags it holds and always over the relay.
 - Any answer proves the line, an error too: an older computer that doesn't know the question has answered.
 - No answer within `lineAnswersWithin`, 3 seconds: the line is dialled anew. A new line is proved as it comes up.
+- Heard over the relay since it was asked, a computer is only slow: it is asked again, and not dialled. Only until
+  `lineProvedWithin`, 20 seconds after the return: the question that runs out after that dials, talk or not.
+- Away for less than 30 seconds, with requests from before still waiting: it has 10 seconds, as it answers in order.
+  Left again before the line is proved, both count from the first time.
 - What was heard after the app left counts for nothing, and neither does an answer to an earlier return's question.
 - As today, a line with a terminal on it that heard nothing at all for 30 seconds or more away is dialled at once: asking
   it first would cost a dead line 3 seconds more.
 
-**A chat falls behind** as the app goes into a pocket, and as its line is lost or a new one comes. It is up to date again
-once its newest page was read on a proved line.
-- Only the chat on the screen reads, with the app in front. The others read as they are shown. The app switcher alone
-  (`inactive`) reads nothing.
+**A chat falls behind** as the app goes into a pocket, and as its line is lost. It is up to date again once its newest page
+was read on a proved line.
+- It hears of the loss at once, whichever way the line ends: its socket closes, the app dials it anew, the computer goes
+  off or leaves the account, or its connection is given back and another taken. A new line tells it nothing: a chat opened
+  before that is up, as at the app's start, asks for its page on it, and is read once.
+- Only the chat on the screen reads, with the app in sight, under a system sheet and beside another app too. The others
+  read as they are shown. The app switcher alone reads nothing, for nothing is missing then.
 - One read for one return. A return while a read is under way asks for one more after it, never for more than one.
 - A read that fails is tried again, `maxTries` 3 times a line, 2 seconds apart. Then it rests until the next return or
   line, or the end of a turn heard meanwhile, which allows one more try.
@@ -40,10 +47,14 @@ the newest row the chat had.
   the chat. It would say a second time what the line at the end says, and rows would come in over it a moment later.
 - The person's own messages are shown all along: one sent on return stays, once, though the page doesn't have it yet.
 
-**Working and Stop.** A new line ends the turn as the phone knew it. The computer's list of agents, asked on every new
-line already, says each agent's `activity`; the phone reads it, where today it waits for the next beat (5 s) or for its
-own watchdog (12 s). An agent whose turn was heard of since the list was asked goes by that. In a pocket the watchdog
-stands still, as the beats may.
+**Working and Stop.** The computer's list of agents, asked on every new line already, says each agent's `activity`; the
+phone reads it, where today it waits for the next beat (5 s) or for its own watchdog (12 s). From the loss of a line until
+that list is there an agent stays marked at work as it was, or Stop would go and come back under one that works all
+along. Then the marks from before go that the list doesn't confirm, and all of them where it is refused or too slow. On a
+line that stays lost the watchdog ends them. A computer that went off and is back is no different. An agent whose turn was
+heard of since the line came up goes by that. In a pocket the watchdog stands still, as the beats may. An agent that
+only waits for its commands reads `Background` as long as its mark stands. A question still goes with a lost line, for
+the next one says it again.
 
 **The open question.** The computer says each open question again as a new line comes, then which are open at all
 (`commander_questions_open`), so a card that opened or was answered meanwhile is right. Nothing to change; tests hold it.
@@ -57,13 +68,17 @@ The PO's look, for Ken: one quiet line at the end of the chat, over the message 
 Reconnecting…                   meta size, secondary color; over the message box, wherever the reader is
 ```
 
-- It shows once the chat isn't up to date for more than a second with the app in front, and stays until the missed
-  messages are in and the computer said who works, tries that failed included. A screen reader hears it once.
+- It shows once a chat that fell behind isn't up to date for more than a second with the app in sight, under a system
+  sheet too, and stays until the missed messages are in and the computer said who works, tries that failed included. A
+  screen reader hears it once.
 - It moves nothing: it lies over the chat's lower edge, in the room under the last row. Somebody further up keeps their row
   and sees it too.
-- `Working…`, the dots and `Worked for 12s`, which may be old, aren't drawn while it stands, and keep their room.
+- `Working…`, the dots and `Worked for 12s`, which may be old, aren't drawn while it stands, and keep their room. A tool
+  that ran has the dot of one that wasn't told how it went, and isn't heard as `Running`. The spinner in the message box
+  stands with Stop, which doesn't wait.
 - The rows stay readable: the terminal's blur and spinner (`_Reconnecting`) never lie over the chat.
-- A computer that is off keeps the words it has today, and this line isn't drawn.
+- A computer that is off keeps the words it has today, and this line isn't drawn. As today they come once the account says
+  so too, and until then the line stands.
 - A chat that never had a page keeps its spinner, then `Couldn't load the chat.` with `Retry`, as today.
 - What is typed stays in the message box; a message sent meanwhile waits or goes as any does.
 
@@ -88,13 +103,16 @@ Red first: a frame in the first second away, then silence: the line is dialled a
 - `connected` proves the line, but in a pocket: there the return asks.
 - `workKnown(machineId)`: the line is proved, and since the line came up its agent list was answered, or was only slow
   (the branch that asks no redial).
-- `_applyNodeStatus` for a new line ends the work it knew (`_endWork`), not the questions.
+- `_onConnectionStatus` at a loss, and `_applyNodeStatus` for a new line, keep the marks from before (`_LineWork.before`)
+  until the first list; `phoneActivityOf` keeps the word of one that only waits (`worksFromBefore`). A line dialled anew
+  keeps the questions too.
 - The list's rows: `activity.state == 'working'` marks the agent at work, unless `agentActivityAt` is later than the asking.
   Only for the first list of a line.
 - The turn watchdogs are cancelled at the pause with their marks kept, and start again once a kept line is proved.
 
 **T2. The conversation** (`mobile/lib/chat/chat_transcript.dart`; effort `xhigh`). Tests:
-`mobile/test/chat/chat_transcript_test.dart`, `mobile/test/chat/chat_behind_test.dart`.
+`mobile/test/chat/chat_transcript_test.dart`, `mobile/test/chat/chat_behind_test.dart`,
+`mobile/test/chat/chat_random_test.dart`.
 Red first: rows said while out of hearing are there after the read `owesRead` asks for; more than a page of them too.
 - `fallBehind()`: rows may be missing from now on. `outOfHearing()`: that, and a hole after the newest row, unless an
   older hole is still open; and the turn heard is over, as today. The chat of a conversation the agent left keeps today's
@@ -103,9 +121,10 @@ Red first: rows said while out of hearing are there after the read `owesRead` as
 - `rows` ends at an open hole, with the person's own messages heard since under it. A run of tools ends there, and
   streamed words begin a row of their own.
 - `readNewest(again: true)` reads back until the page meets the rows before the hole, at most `maxFilled` pages. It joins
-  only there: two rows that follow each other at or before the hole.
+  only there: two rows that follow each other before the hole, with the row right before the hole met too.
 - `startsAnew`: counts the times a page took the place of all rows.
-- The newest line of the person's heard live since the chat fell behind stays where the page lacks it.
+- The newest line of the person's heard live since the chat fell behind stays where the page lacks it. Not one from
+  before it last fell behind, where the rows before the hole weren't met: it may be further back too.
 - `lastTurn` goes with the read, unless the newest row is the one it was.
 - `isKnown` beside `isWorking`, told by `workingChanged`.
 - `ChatConversations.fallBehind()` for all of one's own chats, `outOfHearing(machineId)` as today.
@@ -113,9 +132,9 @@ Red first: rows said while out of hearing are there after the read `owesRead` as
 **T3. The page** (after T1 and T2; effort `high`): `mobile/lib/phone/terminal_page.dart`, `mobile/lib/chat/chat_view.dart`,
 the wiring in `app_state.dart`, `desktop/design/desktop-design-system.md`. Tests: `mobile/test/chat/chat_back_test.dart`,
 as a person goes through it, and the pictures test.
-- `handleAppPaused` lets every own chat fall behind. `_redialStaleTransport` says the chats are out of hearing before the
-  dial.
-- `_readOwed` waits for a proved line; the page's facts have `lineProved` and `workKnown`.
+- `handleAppPaused` lets every own chat fall behind, and tells the pages. `_dialAnew` says the chats are out of hearing
+  before the dial, and `_onConnectionStatus` at whatever is said after a line was up.
+- `_readOwed` waits for a proved line; the page's facts have `lineProved`.
 - `Reconnecting…` over the chat's lower edge. `startsAnew` moves the list to its end.
 - Pictures for the PO, light and dark: the line at the end of the chat, and with a reader further up.
 
@@ -123,7 +142,8 @@ as a person goes through it, and the pictures test.
 away, then silence; a reader further up; a turn that ended meanwhile, and one that began; a failed first try. Then: more
 than a page, more than five; a message sent just before leaving, one that waits, one sent on return before the page is
 read, and what is typed; three returns in a row; a notification straight into another agent's chat, held and never read;
-a new line with the app open; the app switcher alone; a question opened and one answered meanwhile; an older computer; a
+a new line with the app open, and with it in sight and not in front; a socket that closes by itself with an agent at
+work; the app switcher alone; a question opened and one answered meanwhile; an older computer; a
 shared chat.
 
 ## Verification
