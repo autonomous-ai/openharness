@@ -2569,10 +2569,14 @@ class _TerminalPageState extends State<TerminalPage>
       }) ??
       false;
 
+  /// The rows running in [_withTerminal]: a row that ends while another still presses keys leaves the take to it.
+  int _rowsOnTerminal = 0;
+
   /// [action] on the terminal's keys, for a row that needs them ([_sessionForInput]). In a chat that only watches its
   /// terminal ([AppNotifier.chatWatches]) that is a take for [action] alone: it lets go after, however [action] ends,
   /// done, failed, thrown or with the page gone meanwhile, so whoever works at the computer gets its keys and its size
-  /// back (#6210). Null where the terminal can't be had.
+  /// back (#6210). Rows that overlap share the take, let go once the last of them ends ([_rowsOnTerminal]). Null where
+  /// the terminal can't be had.
   Future<T?> _withTerminal<T>(
     String why,
     Future<T> Function(TerminalSession session) action,
@@ -2581,12 +2585,13 @@ class _TerminalPageState extends State<TerminalPage>
     final notifier = widget.notifier,
         machineId = widget.machineId,
         agentId = widget.agentId;
+    _rowsOnTerminal++;
     try {
       final session = await _sessionForInput(why: why);
       if (session == null) return null;
       return await action(session);
     } finally {
-      if (notifier.chatWatches(machineId, agentId)) {
+      if (--_rowsOnTerminal == 0 && notifier.chatWatches(machineId, agentId)) {
         appLog.info(why, 'row done — terminal let go');
         await notifier.watchChat(machineId, agentId);
       }
