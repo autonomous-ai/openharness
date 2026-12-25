@@ -200,6 +200,21 @@ void main() {
     expect(wire.calls.last, 'saw:node_status');
   });
 
+  // #6191: the policy names the TURN server a phone goes through, and only the backend hands one out.
+  test('a policy is taken in the clear, as the backend sends it, and never sealed by a machine', () async {
+    final (_, link, wire) = await connected();
+    link.send(link.machine!.target('p2p_policy', {'sessionId': 'sealed'}));
+    link.send({
+      'type': 'p2p_policy',
+      'payload': {'sessionId': 'clear'},
+    });
+    expect(
+      await eventually(() => wire.calls.contains('inbound:p2p_policy:clear')),
+      isTrue,
+    );
+    expect(wire.calls, isNot(contains('inbound:p2p_policy:sealed')));
+  });
+
   // #6187: a JSON answer the machine sealed to this session reaches the wire with its seal number,
   // the line by which one already on the relay when its stream moved is told apart.
   test('it sees a sealed answer\'s seal number, and none for the relay\'s own frames', () async {
