@@ -108,7 +108,8 @@ Red first: a frame in the first second away, then silence: the line is dialled a
 - The turn watchdogs are cancelled at the pause with their marks kept, and start again once a kept line is proved.
 
 **T2. The conversation** (`mobile/lib/chat/chat_transcript.dart`; effort `xhigh`). Tests:
-`mobile/test/chat/chat_transcript_test.dart`, `mobile/test/chat/chat_behind_test.dart`.
+`mobile/test/chat/chat_transcript_test.dart`, `mobile/test/chat/chat_behind_test.dart`,
+`mobile/test/chat/chat_random_test.dart`.
 Red first: rows said while out of hearing are there after the read `owesRead` asks for; more than a page of them too.
 - `fallBehind()`: rows may be missing from now on. `outOfHearing()`: that, and a hole after the newest row, unless an
   older hole is still open; and the turn heard is over, as today. The chat of a conversation the agent left keeps today's
@@ -117,9 +118,10 @@ Red first: rows said while out of hearing are there after the read `owesRead` as
 - `rows` ends at an open hole, with the person's own messages heard since under it. A run of tools ends there, and
   streamed words begin a row of their own.
 - `readNewest(again: true)` reads back until the page meets the rows before the hole, at most `maxFilled` pages. It joins
-  only there: two rows that follow each other at or before the hole.
+  only there: two rows that follow each other before the hole, with the row right before the hole met too.
 - `startsAnew`: counts the times a page took the place of all rows.
-- The newest line of the person's heard live since the chat fell behind stays where the page lacks it.
+- The newest line of the person's heard live since the chat fell behind stays where the page lacks it. Not one from
+  before it last fell behind, where the rows before the hole weren't met: it may be further back too.
 - `lastTurn` goes with the read, unless the newest row is the one it was.
 - `isKnown` beside `isWorking`, told by `workingChanged`.
 - `ChatConversations.fallBehind()` for all of one's own chats, `outOfHearing(machineId)` as today.
