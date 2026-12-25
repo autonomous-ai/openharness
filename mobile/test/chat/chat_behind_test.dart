@@ -305,6 +305,72 @@ void main() {
       },
     );
 
+    test('nor one that begins in the words of the last two: the page before it '
+        'shows that they are others', () async {
+      final talk = _Talk([
+        _asks('build'),
+        _says('Built.'),
+        _asks('go on'),
+        _says('Done.'),
+      ], size: 6);
+      await talk.chat.open();
+      talk.chat.outOfHearing();
+      talk.misses([
+        _asks('fix the login'),
+        _says('The login is fixed.'),
+        _asks('go on'),
+        _says('Done.'),
+        ..._many(4, 'a'),
+      ]);
+      await talk.readsOwed();
+      expect(talk.reads, [null, null, '6']);
+      expect(talk.held, [
+        for (final event in talk.kept) (event['payload'] as _Event)['content'],
+      ]);
+      expect(talk.chat.hasMore, isFalse);
+    });
+
+    test('or that they are the same ones, and no more is read', () async {
+      for (final older in [false, true]) {
+        final talk = _Talk(_many(30, 'a'), size: 5);
+        await talk.chat.open();
+        if (older) await talk.chat.loadOlder();
+        final was = [...talk.chat.items], reads = talk.reads.length;
+        talk.chat.outOfHearing();
+        talk.misses(_many(3, 'b'));
+        await talk.readsOwed();
+        expect(talk.reads.skip(reads), [null, '28']);
+        // That page may go further back than the chat did.
+        expect(talk.held, [
+          for (var i = older ? 20 : 23; i < 30; i++) 'a$i',
+          for (var i = 0; i < 3; i++) 'b$i',
+        ]);
+        expect(talk.chat.items.toSet(), containsAll(was));
+        expect(talk.chat.startsAnew, 0);
+        await talk.chat.loadOlder();
+        expect(talk.reads.last, older ? '20' : '23');
+      }
+    });
+
+    test('a page that begins in a third row too, or in a tool, or that is all '
+        'there is, joins with no other read', () async {
+      for (final (had, missed) in [
+        (_many(20, 'a'), 2),
+        ([..._many(18, 'a'), _runs('make'), _says('Built.')], 3),
+        ([..._many(18, 'a'), _says('I build.'), _runs('make')], 3),
+        (_many(2, 'a'), 3),
+      ]) {
+        final talk = _Talk(had, size: 5);
+        await talk.chat.open();
+        final was = talk.held;
+        talk.chat.outOfHearing();
+        talk.misses(_many(missed, 'b'));
+        await talk.readsOwed();
+        expect(talk.reads, [null, null]);
+        expect(talk.held, [...was, for (var i = 0; i < missed; i++) 'b$i']);
+      }
+    });
+
     test(
       'an answer in pieces that grew meanwhile is met as it is, and the pages '
       'further up stay',
