@@ -12,33 +12,43 @@ void main() {
   late List<Map<String, dynamic>> reports, setup;
   late DateTime now;
   late Map<String, dynamic> choice;
-  setUp(() {
-    now = DateTime.utc(2026, 10, 14, 12);
-    reports = [];
-    choice = {'enabled': true, 'revision': 0};
-    setup = [];
-    usage = ProductMeasurement(
-      surface: 'desktop',
-      automatic: false,
-      context: ProductUsageContext(
-        release: '1.2.73',
-        platform: 'macos',
-        production: true,
-      ),
-      now: () => now,
-      sendSetup: (report) async {
-        setup.add(report);
-        return {'accepted': true};
-      },
-    );
+  void bind(String account) {
     usage.account(
-      'PRIVATE_ACCOUNT',
+      account,
       choice: () async => choice,
       send: (report) async {
         reports.add(jsonDecode(jsonEncode(report)));
         return {'accepted': true};
       },
     );
+  }
+
+  void createUsage({String surface = 'desktop', String? platform = 'macos'}) {
+    usage = ProductMeasurement(
+      surface: surface,
+      automatic: false,
+      context: platform == null
+          ? null
+          : ProductUsageContext(
+              release: '1.2.73',
+              platform: platform,
+              production: true,
+            ),
+      now: () => now,
+      sendSetup: (report) async {
+        setup.add(report);
+        return {'accepted': true};
+      },
+    );
+    bind('PRIVATE_ACCOUNT');
+  }
+
+  setUp(() {
+    now = DateTime.utc(2026, 10, 14, 12);
+    reports = [];
+    choice = {'enabled': true, 'revision': 0};
+    setup = [];
+    createUsage();
   });
   tearDown(() => usage.dispose());
   test('development builds do not send anonymous setup counts', () async {
@@ -62,6 +72,223 @@ void main() {
     }
     return all;
   }
+
+  group('Desktop stalls', () {
+    const prefix = 'health_desktop_stall_';
+    const watched = '${prefix}watched';
+    const one = '${prefix}day_over_1s';
+    const five = '${prefix}day_over_5s';
+    const places = [
+      'clipboard',
+      'process_start',
+      'file_io',
+      'file_sync',
+      'socket_wait',
+      'webview',
+      'text_layout',
+      'raster_wait',
+      'swift_handler',
+      'dart',
+      'other',
+    ];
+
+    Map<String, int> stalls() =>
+        totals()..removeWhere((name, _) => !name.startsWith(prefix));
+
+    setUp(() async {
+      await usage.flush();
+      usage.proxyVocabulary = 12;
+    });
+
+    test('quiet days count once', () async {
+      usage.stallWatched();
+      usage.stallWatched();
+      await usage.flush();
+      expect(stalls(), {watched: 1});
+      expect(totals()['health_desktop_collector_days'], 1);
+    });
+
+    test('999 ms only establishes coverage', () async {
+      usage.visibleStall(999, 'dart');
+      await usage.flush();
+      expect(stalls(), {watched: 1});
+      expect(totals()['health_desktop_collector_days'], 1);
+    });
+
+    test('1000 and 4999 ms count separately on one day', () async {
+      usage.visibleStall(1000, 'dart');
+      usage.visibleStall(4999, 'dart');
+      await usage.flush();
+      expect(stalls(), {watched: 1, one: 1, '${prefix}dart_1s_to_5s': 2});
+    });
+
+    test('5000 ms alone sets both day flags', () async {
+      usage.visibleStall(5000, 'dart');
+      usage.visibleStall(5000, 'dart');
+      await usage.flush();
+      expect(stalls(), {
+        watched: 1,
+        one: 1,
+        five: 1,
+        '${prefix}dart_over_5s': 2,
+      });
+    });
+
+    test('unknown places collapse to other', () async {
+      usage.visibleStall(1234, 'PRIVATE_CANARY');
+      await usage.flush();
+      expect(stalls(), {watched: 1, one: 1, '${prefix}other_1s_to_5s': 1});
+      expect(jsonEncode(reports), isNot(contains('PRIVATE_CANARY')));
+    });
+
+    test('a new UTC day resets daily flags', () async {
+      now = DateTime.utc(2026, 10, 14, 23, 59, 59);
+      usage.visibleStall(5000, 'dart');
+      await usage.flush();
+      expect(stalls(), {
+        watched: 1,
+        one: 1,
+        five: 1,
+        '${prefix}dart_over_5s': 1,
+      });
+      now = DateTime.utc(2026, 10, 15);
+      usage.visibleStall(5000, 'dart');
+      await usage.flush();
+      expect(reports.map((r) => r['day']), ['2026-10-14', '2026-10-15']);
+      expect(stalls(), {
+        watched: 2,
+        one: 2,
+        five: 2,
+        '${prefix}dart_over_5s': 2,
+      });
+    });
+
+    test('all places split across 32-key reports', () async {
+      for (final place in places) {
+        usage.visibleStall(1000, place);
+        usage.visibleStall(5000, place);
+      }
+      for (final measure in ProductHealthMeasure.values.take(7)) {
+        usage.health(measure);
+      }
+      await usage.flush();
+      expect(stalls(), {
+        watched: 1,
+        one: 1,
+        five: 1,
+        for (final place in places) '${prefix}${place}_1s_to_5s': 1,
+        for (final place in places) '${prefix}${place}_over_5s': 1,
+      });
+      expect(reports.map((r) => (r['counters'] as Map).length), [32, 1]);
+      expect(reports.map((r) => r['id']).toSet(), hasLength(2));
+      for (final report in reports) {
+        expect(
+          report.keys,
+          unorderedEquals([
+            'schemaVersion',
+            'id',
+            'day',
+            'revision',
+            'context',
+            'counters',
+          ]),
+        );
+        expect(report['schemaVersion'], 1);
+        expect(report['id'], isNotEmpty);
+        expect(report['day'], '2026-10-14');
+        expect(report['revision'], 0);
+        expect(report['context'], {
+          'surface': 'desktop',
+          'release': '1.2.73',
+          'platform': 'macos',
+          'channel': 'production',
+        });
+      }
+      expect(totals()['health_desktop_collector_days'], 2);
+      for (final m in ProductHealthMeasure.values.skip(1).take(6)) {
+        expect(totals()['health_desktop_${m.wire}'], 1);
+      }
+    });
+
+    for (final (surface, platform) in const [
+      ('desktop', 'windows'),
+      ('desktop', 'linux'),
+      ('desktop', 'other'),
+      ('desktop', null),
+      ('phone', 'macos'),
+      ('web', 'macos'),
+    ]) {
+      test('only macOS Desktop counts ($surface, $platform)', () async {
+        usage.dispose();
+        createUsage(surface: surface, platform: platform);
+        await usage.flush();
+        usage.proxyVocabulary = 12;
+        usage.stallWatched();
+        usage.visibleStall(5000, 'dart');
+        await usage.flush();
+        expect(stalls(), isEmpty);
+        await usage.flush();
+        expect(totals(), isEmpty);
+      });
+    }
+
+    test('11 skips new counts and still sends old ones', () async {
+      usage.proxyVocabulary = 11;
+      usage.stallWatched();
+      usage.visibleStall(5000, 'dart');
+      usage.health(ProductHealthMeasure.frameworkError);
+      await usage.flush();
+      expect(stalls(), isEmpty);
+      expect(totals()['health_desktop_framework_error'], 1);
+      usage.proxyVocabulary = 12;
+      await usage.flush();
+      expect(stalls(), isEmpty);
+    });
+
+    test('a downgrade holds queued stalls', () async {
+      usage.visibleStall(1000, 'dart');
+      usage.proxyVocabulary = 11;
+      await usage.flush();
+      expect(stalls(), isEmpty);
+      usage.proxyVocabulary = 12;
+      await usage.flush();
+      expect(stalls(), {watched: 1, one: 1, '${prefix}dart_1s_to_5s': 1});
+    });
+
+    test('sign-out clears the queue', () async {
+      usage.visibleStall(5000, 'dart');
+      usage.account(null);
+      usage.stallWatched();
+      usage.visibleStall(5000, 'dart');
+      await usage.flush();
+      expect(stalls(), isEmpty);
+      bind('NEW_ACCOUNT');
+      await usage.flush();
+      expect(stalls(), isEmpty);
+      usage.visibleStall(1000, 'dart');
+      await usage.flush();
+      expect(stalls(), {watched: 1, one: 1, '${prefix}dart_1s_to_5s': 1});
+      expect(reports.single['revision'], 0);
+    });
+
+    test('opt-out resets the same day', () async {
+      usage.visibleStall(5000, 'dart');
+      choice = {'enabled': false, 'revision': 1};
+      usage.savedChoice(choice);
+      usage.stallWatched();
+      usage.visibleStall(5000, 'dart');
+      await usage.flush();
+      expect(stalls(), isEmpty);
+      choice = {'enabled': true, 'revision': 2};
+      usage.savedChoice(choice);
+      await usage.flush();
+      expect(stalls(), isEmpty);
+      usage.visibleStall(1000, 'dart');
+      await usage.flush();
+      expect(stalls(), {watched: 1, one: 1, '${prefix}dart_1s_to_5s': 1});
+      expect(reports.single['revision'], 2);
+    });
+  });
 
   test(
     'a first arrival waits for initial consent without observing earlier work',
