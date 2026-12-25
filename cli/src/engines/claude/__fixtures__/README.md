@@ -580,6 +580,38 @@ is drawn again as with no draft, `❯` on its first row and its own footer.
 | `draft-question-2.1.358-{160x50,80x24,40x24}.txt` | an AskUserQuestion over the same draft |
 | `draft-{permission,question}-cleared-2.1.358-80x24.txt` | the same two, the box cleared with Ctrl+U |
 
+## Claude Code 2.1.358 with pictures in its box (#6162)
+
+Real captures in a container with no network and no account, against a stand-in model: `tmux capture-pane -p -e -J -S -100`
+(tmux 3.3a), each from a fresh Claude Code, made-up content. A picture is put on the container's own clipboard, then Ctrl+V.
+Its mark is drawn in no style of its own, and the cursor as a reversed cell right behind it. Claude Code sets a space
+between a mark and what is put in behind it, and none between a draft and the mark behind that.
+
+| File | Shows |
+|---|---|
+| `pictures-box-empty-2.1.358-{80x24,40x24}.txt` | the box before anything is put in |
+| `pictures-one-2.1.358-{80x24,40x24}.txt` | one mark |
+| `pictures-two-2.1.358-80x24.txt` | two marks |
+| `pictures-two-words-2.1.358-{80x24,40x24}.txt` | two marks, then `compare these made-up pictures` pasted; at 40 columns the words wrap |
+| `pictures-ten-2.1.358-{80x24,44x24,40x24}.txt` | ten marks, over two rows, three and four; at 44 columns the fourth is wrapped inside, at 80 and 40 none is |
+| `pictures-draft-alone-2.1.358-{80x24,40x24}.txt` | the draft `half a made-up sentence`, typed |
+| `pictures-draft-one-2.1.358-{80x24,40x24}.txt` | the same draft, then one mark |
+| `pictures-two-paste-2.1.358-{80x24,40x24}.txt` | two marks, then a paste of 1,247 letters in one line: `[Pasted text #3]`, numbered on from the marks; at 40 columns wrapped inside |
+| `pictures-two-paste-lines-2.1.358-80x24.txt` | two marks, then a paste of 24 lines: `[Pasted text #3 +23 lines]` |
+
+The transcript's lines of one message each, as they stood on disk; only the pictures' bytes are cut out, `"data":"<cut>"`. A
+picture's own line, `isMeta`, names the file it was kept in.
+
+| File | The message |
+|---|---|
+| `pictures-row-two-words-2.1.358.jsonl` | two marks and words |
+| `pictures-row-one-2.1.358.jsonl` | one mark alone |
+| `pictures-row-busy-next-2.1.358.jsonl` | two marks and words sent while a turn ran, which ended: queued, then a turn of its own |
+| `pictures-row-busy-tool-2.1.358.jsonl` | the same, the turn going on with a tool: taken into it as a `queued_command` attachment, no `user` line |
+| `pictures-row-kept-alone-2.1.358.jsonl` | the path of a kept `file-<8 hex>-logo.png`, pasted alone: it became a mark |
+| `pictures-row-kept-words-2.1.358.jsonl` | the same path on a line under words, in one paste: text, no picture |
+| `pictures-row-kept-mark-2.1.358.jsonl` | the same under words behind a mark: the mark's picture alone, the path text |
+
 ## Claude Code 2.1.357, its turn over (#6127)
 
 | File | Columns × rows | Shows |
