@@ -2118,37 +2118,40 @@ class _TerminalPageState extends State<TerminalPage>
   bool _answerWaiting = false;
 
   /// An answer in a chat that only watches its terminal ([AppNotifier.chatWatches], #6210). Where one tap is the whole
-  /// answer to the question the computer announced, it goes to the computer under that question's id
-  /// ([AppNotifier.answerQuestion]), which types it only into that question, still open, and says why not otherwise.
-  /// Every other answer is a press of the terminal's own, in a take for it alone ([_answerOnceTaken]): an MCP server's
-  /// Accept or Decline, a row or a question the computer did not announce, one of several tabs, a question that takes
-  /// several answers, and one with words of the person's own ([ownWords]). Whether it went.
+  /// answer to the question the computer announced, and that question is the one on the screen ([_shownAsAsked]), it
+  /// goes to the computer under that question's id ([AppNotifier.answerQuestion]), which types it only into that
+  /// question, still open, and says why not otherwise. Every other answer is a press of the terminal's own, in a take for
+  /// it alone ([_answerOnceTaken]): an MCP server's Accept or Decline, a row or a question the computer did not announce,
+  /// a command's card, one of several tabs, a question that takes several answers, and one with words of the person's
+  /// own ([ownWords]). Whether it went.
   Future<bool> _answerByComputer(
     QuestionPaneView view,
     QuestionKey key, {
     bool ownWords = false,
   }) async {
     final asked = widget.notifier.questionFor(widget.machineId, widget.agentId);
-    final label = view.rows
-        .where((row) => row.number == key.number)
-        .firstOrNull
-        ?.label;
+    final shown = asked == null ? null : _shownAsAsked(asked, view);
+    final row = shown?.rows.indexWhere((row) => row.number == key.number);
     if (ownWords ||
         asked == null ||
+        shown == null ||
+        row == null ||
+        row < 0 ||
         asked.dialog != null ||
         !asked.single ||
         asked.multi ||
-        view.multi ||
-        view.tabbed ||
-        view.kind != QuestionPaneKind.choice ||
-        label == null ||
-        !asked.options.contains(label)) {
+        shown.multi ||
+        shown.tabbed ||
+        shown.kind != QuestionPaneKind.choice) {
       return _answerOnceTaken(view, key);
     }
     if (_answerWaiting || _answeredJustNow()) return false;
     _answerWaiting = true;
     try {
-      final said = await widget.notifier.answerQuestion(asked, label);
+      final said = await widget.notifier.answerQuestion(
+        asked,
+        asked.options[row],
+      );
       if (said == null) return true;
       if (mounted) _sayOfAnswer(said);
       return false;
@@ -2156,6 +2159,40 @@ class _TerminalPageState extends State<TerminalPage>
       _answerWaiting = false;
     }
   }
+
+  /// [view] as the screen has it now, where it is [asked]: read off a stream that is up, its words the same and its
+  /// answers the same in their order, but for blanks and the rows a wrap broke them over. Null for a command's card,
+  /// which is answered on its own card. An answer goes by the computer when its question is the one on the screen.
+  QuestionPaneView? _shownAsAsked(
+    PendingQuestion asked,
+    QuestionPaneView view,
+  ) {
+    final session = widget.notifier
+        .paneOfAgent(widget.machineId, widget.agentId)
+        ?.session;
+    if (asked.card != null ||
+        session == null ||
+        session.status != TerminalSessionStatus.controlling ||
+        session.streamId == null ||
+        !session.hasRenderedFrame) {
+      return null;
+    }
+    final now = _stillAsked(session, view);
+    if (now == null ||
+        _unwrapped(now.question) != _unwrapped(asked.prompt) ||
+        now.rows.length != asked.options.length) {
+      return null;
+    }
+    for (final (i, row) in now.rows.indexed) {
+      if (_unwrapped(row.label) != _unwrapped(asked.options[i])) return null;
+    }
+    return now;
+  }
+
+  /// [text] with each run of blanks and line breaks one space: the readers make a wrapped row one text again
+  /// ([readQuestionPane]), and a line break between its paragraphs is a blank as good as any.
+  static String _unwrapped(String text) =>
+      text.replaceAll(RegExp(r'\s+'), ' ').trim();
 
   /// Takes the terminal back, then presses [key] — only on the same question still open: one
   /// answered on the computer meanwhile has closed, and a digit then would land in the prompt. In a chat that only
