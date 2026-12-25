@@ -144,9 +144,8 @@ const pending = { agentId: 'a1', sessionId: '', engine: 'claude' } as Registered
 const owner = { pid: 7, engine: 'claude' } as SessionOwner
 
 function setup(over: Partial<CreateAgentDeps> = {}) {
-  const runFirst = vi.fn(async (_kind: 'create' | 'fork', _prompt: string | null, launch: (id?: string) => Promise<unknown>) =>
-    launch('private-0123456789abcdef'))
   const deps: CreateAgentDeps = {
+    receipts: { runFirst: (_kind, _prompt, launch) => launch('private-0123456789abcdef') },
     createBackend: { releaseHold: vi.fn(async () => {}), capabilities } as unknown as CreateAgentDeps['createBackend'],
     registry: { setLaunch: vi.fn(() => ({ ...pending, launch: { state: 'ready' } })) } as unknown as CreateAgentDeps['registry'],
     externalResume: vi.fn<CreateAgentDeps['externalResume']>(async () => ({ ok: true, session: pending })),
@@ -167,7 +166,8 @@ function setup(over: Partial<CreateAgentDeps> = {}) {
     syncProfileHome: vi.fn(async () => []),
     ...over,
   }
-  return { deps, runFirst, create: createAgentCreator(Object.assign(deps, { receipts: { runFirst } })) }
+  const runFirst = vi.spyOn(deps.receipts, 'runFirst')
+  return { deps, runFirst, create: createAgentCreator(deps) }
 }
 
 const installed = (over: Record<string, unknown> = {}) => ({ id: 'autonomous/blender', manifest: { name: 'Blender', kind: 'agent' }, ...over })

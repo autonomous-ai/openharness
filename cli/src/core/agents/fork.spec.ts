@@ -66,9 +66,8 @@ const source = (over: Partial<RegisteredSession> = {}): RegisteredSession =>
 const pending = { agentId: 'f1', sessionId: '', engine: 'claude' } as RegisteredSession
 
 function setup(row: RegisteredSession | null = source(), over: Partial<ForkAgentDeps> = {}) {
-  const runFirst = vi.fn(async (_kind: 'create' | 'fork', _prompt: string | null, launch: (id?: string) => Promise<unknown>) =>
-    launch('private-0123456789abcdef'))
   const deps: ForkAgentDeps = {
+    receipts: { runFirst: (_kind, _prompt, launch) => launch('private-0123456789abcdef') },
     createBackend: {} as ForkAgentDeps['createBackend'],
     registry: { byAgent: vi.fn(() => row ?? undefined) } as unknown as ForkAgentDeps['registry'],
     mirror: {
@@ -90,7 +89,8 @@ function setup(row: RegisteredSession | null = source(), over: Partial<ForkAgent
     dshLaunch: { launch: launchDsh },
     ...over,
   }
-  return { deps, runFirst, fork: createAgentForker(Object.assign(deps, { receipts: { runFirst } })) }
+  const runFirst = vi.spyOn(deps.receipts, 'runFirst')
+  return { deps, runFirst, fork: createAgentForker(deps) }
 }
 
 describe('forking an agent', () => {
