@@ -1,4 +1,4 @@
-import { execFile, execFileSync, spawn, spawnSync, type ChildProcess, type SpawnOptions } from 'node:child_process'
+import { execFileSync, spawn, spawnSync, type ChildProcess, type SpawnOptions } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
 import { existsSync, fstatSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
@@ -6,57 +6,66 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { copyPictureOnMac, type MacCopy } from './macClipboard.js'
 import { isWsl, picturesProved, writeImageToOsClipboard, type OsClipboardImageResult } from './osClipboard.js'
 
 vi.mock('node:child_process', async (importOriginal) => ({
   ...await importOriginal<typeof import('node:child_process')>(),
-  execFile: vi.fn(),
+  // What lies on a developer's Mac is theirs: no tool of the system's runs here.
+  execFile: vi.fn(() => { throw new Error('a program was started') }),
   spawn: vi.fn(),
 }))
-
-/** osascript, faked: exits with `code` after printing `stdout` and `stderr`. */
-function osascriptExits(code: number, stdout: string, stderr = ''): void {
-  vi.mocked(execFile).mockImplementation(((_file: string, _args: string[], _options: unknown, callback: (
-    error: Error | null, stdout: string, stderr: string,
-  ) => void) => {
-    callback(code === 0 ? null : Object.assign(new Error(`Command failed: osascript`), { code }), stdout, stderr)
-  }) as unknown as typeof execFile)
-}
+vi.mock('./macClipboard.js', () => ({ copyPictureOnMac: vi.fn() }))
 
 describe('writeImageToOsClipboard on macOS', () => {
-  afterEach(() => { vi.unstubAllGlobals(); vi.mocked(execFile).mockReset() })
-  const onMac = () => vi.stubGlobal('process', Object.create(process, { platform: { value: 'darwin' } }))
+  const written = () => ({ state: 'written' as const, stillOurs: vi.fn(async () => true), done: vi.fn() })
+  const write = (copy: MacCopy): Promise<OsClipboardImageResult> => {
+    vi.mocked(copyPictureOnMac).mockResolvedValue(copy)
+    return writeImageToOsClipboard('/tmp/a "b".png')
+  }
+  beforeEach(() => { vi.stubGlobal('process', Object.create(process, { platform: { value: 'darwin' } })) })
+  afterEach(() => { vi.unstubAllGlobals(); vi.mocked(copyPictureOnMac).mockReset() })
 
-  // A user with no GUI session (another user at the screen) has no pasteboard: osascript's write exits 0 and the
-  // clipboard holds nothing, so Ctrl+V attached no image and nobody was told (#5085). The write reads itself back.
-  it('fails with a fixed reason and code when the write leaves no image on the clipboard', async () => {
-    onMac()
-    osascriptExits(0, '0\n')
-    expect(await writeImageToOsClipboard('/tmp/a "b".png')).toEqual({
+  it('proved, and nothing written to know it', () => {
+    expect(picturesProved()).toBe(true)
+    expect(copyPictureOnMac).not.toHaveBeenCalled()
+  })
+
+  it('writes on the general clipboard, which is the one an agent reads', async () => {
+    expect(await write(written())).toMatchObject({ state: 'written' })
+    expect(copyPictureOnMac).toHaveBeenCalledExactlyOnceWith('/tmp/a "b".png') // a second argument would name another
+  })
+
+  it('hands on whose copy it is, and the end of the asking', async () => {
+    const copy = written()
+    const clipboard = await write(copy) as Extract<OsClipboardImageResult, { state: 'written' }>
+    expect(await clipboard.stillOurs!()).toBe(true)
+    copy.stillOurs.mockResolvedValue(false)
+    expect(await clipboard.stillOurs!()).toBe(false)
+    expect(copy.done).not.toHaveBeenCalled()
+    clipboard.done!()
+    expect(copy.done).toHaveBeenCalledOnce()
+  })
+
+  // A user with no window session (another user at the screen) has no clipboard: the write works, nothing lies there, and
+  // Ctrl+V attached no image and nobody was told (#5085).
+  it('a write that leaves nothing: a fixed reason and code, and not proved until one works again', async () => {
+    const empty: MacCopy = { state: 'empty', reason: 'empty' }
+    expect(await write(empty)).toEqual({
       state: 'failed',
       reason: 'the clipboard holds no image after the write (no GUI session for this user?)',
       code: 'mac_clipboard_empty',
     })
-    const [file, args, options] = vi.mocked(execFile).mock.calls[0] as unknown as [string, string[], { timeout: number }]
-    expect(file).toBe('osascript')
-    expect(args).toEqual([
-      '-e', 'set the clipboard to (read (POSIX file "/tmp/a \\"b\\".png") as «class PNGf»)',
-      '-e', 'try', '-e', 'return count of (clipboard info for «class PNGf»)', '-e', 'on error', '-e', 'return 0', '-e', 'end try',
-    ])
-    expect(options).toMatchObject({ timeout: 5_000 })
+    expect(picturesProved()).toBe(false)
+    expect(await write({ state: 'failed', reason: 'timed_out' })).toEqual({ state: 'failed', reason: 'timed_out' })
+    expect(picturesProved()).toBe(false)
+    await write(written())
+    expect(picturesProved()).toBe(true)
   })
 
-  it('is written when the clipboard holds the image after the write', async () => {
-    onMac()
-    osascriptExits(0, '1\n')
-    expect(await writeImageToOsClipboard('/tmp/a.png')).toEqual({ state: 'written' })
-  })
-
-  it('fails with what osascript said when it exits non-zero', async () => {
-    onMac()
-    osascriptExits(1, '', 'execution error: Not authorized. (-1743)\n')
-    expect(await writeImageToOsClipboard('/tmp/a.png'))
-      .toEqual({ state: 'failed', reason: 'execution error: Not authorized. (-1743)' })
+  it('any other failure says nothing of the next picture', async () => {
+    expect(await write({ state: 'failed', reason: 'other' })).toEqual({ state: 'failed', reason: 'other' })
+    expect(picturesProved()).toBe(true)
   })
 })
 
@@ -411,16 +420,14 @@ describe.skipIf(process.platform === 'win32')('writeImageToOsClipboard on Linux'
     expect(picturesProved()).toBe(proved)
   })
 
-  it('proved is asked each time: not without xclip, nor on a Mac or Windows', () => {
+  it('proved is asked each time: not without xclip, nor on Windows', () => {
     expect(picturesProved()).toBe(true)
     vi.stubEnv('PATH', join(folder, 'nothing'))
     expect(picturesProved()).toBe(false)
     vi.stubEnv('PATH', folder)
     expect(picturesProved()).toBe(true)
-    for (const platform of ['darwin', 'win32']) {
-      vi.stubGlobal('process', Object.create(process, { platform: { value: platform } }))
-      expect(picturesProved()).toBe(false)
-    }
+    vi.stubGlobal('process', Object.create(process, { platform: { value: 'win32' } }))
+    expect(picturesProved()).toBe(false)
   })
 })
 

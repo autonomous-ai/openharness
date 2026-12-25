@@ -10,6 +10,7 @@ import type { RegisteredSession } from './registry.js'
 import { TerminalStreamManager, clientDescriptorFrom, terminalEngineCapabilities, UPLOAD_CHUNK_BYTES } from './terminalStreamManager.js'
 import {
   TERMINAL_ACTION_SUCCEEDED,
+  terminalActionNotStarted,
   terminalActionPossiblyExecuted,
   type TerminalActionResult,
   type TerminalStreamHandle,
@@ -1259,6 +1260,24 @@ describe('TerminalStreamManager', () => {
         next.end()
       })
 
+      // On a Mac a program runs for each copy until it is let go (macClipboard.ts).
+      it.each([
+        ['went in', TERMINAL_ACTION_SUCCEEDED], ['did not', terminalActionNotStarted('the pane is gone')],
+      ])('its copy is let go 1 s after a key that %s, and not before', async (_how, result) => {
+        const done = vi.fn()
+        vi.mocked(writeImageToOsClipboard).mockResolvedValue({ state: 'written', done })
+        stream.holdWrites = true
+        const streamId = await openStream()
+        const { pasted } = await paste(streamId)
+        await vi.advanceTimersByTimeAsync(3_000)
+        stream.pendingWrites.shift()!(result)
+        await pasted
+        await vi.advanceTimersByTimeAsync(999)
+        expect(done).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(1)
+        expect(done).toHaveBeenCalledOnce()
+      })
+
       it('no turn within 15 s: TERMINAL_PASTE_IMAGE_FAILED, nothing written, the file gone', async () => {
         const lines: { event: string; fields: Record<string, unknown> }[] = []
         manager = newManager({ diagnostic: (event, fields) => lines.push({ event, fields }) })
@@ -1332,8 +1351,10 @@ describe('TerminalStreamManager', () => {
         const next = another()
         await vi.advanceTimersByTimeAsync(TURN_MAX_MS)
         expect(next.begun).toHaveBeenCalledOnce()
-        wrote({ state: 'written' })
+        const done = vi.fn()
+        wrote({ state: 'written', done })
         await pasted
+        expect(done).toHaveBeenCalledOnce() // no agent reads it any more
         expect(stream.order).toEqual([])
         expect(told('terminal_paste_image_result')).toEqual([])
         expect(told('terminal_error')).toEqual([expect.objectContaining({ streamId, code: 'TERMINAL_PASTE_IMAGE_FAILED' })])
