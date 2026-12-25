@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
 
+import 'clipboard/clipboard_unread.dart';
 import 'core/crash_log.dart';
 import 'core/desktop_window.dart';
 import 'core/linux_app_image.dart';
@@ -110,6 +111,7 @@ Future<void> startHarness({
   installFileLogs();
   startStallLog();
   CrashLog.install();
+  sayUnreadClipboards();
   appLog.info('app', 'launched');
   // A Harness-named install becomes Tim's before anything is drawn, and this
   // copy quits for the renamed one (desktop only; the phone has no install).
@@ -194,6 +196,7 @@ class HarnessApp extends StatelessWidget {
     grid.AppTheme.brightness.value = prefs.palette.brightness;
     return MaterialApp(
       title: desktopAppName,
+      scaffoldMessengerKey: appMessengerKey,
       // OAuth callback paths are consumed by the sign-in adapter during boot.
       initialRoute: '/',
       themeAnimationDuration: Duration.zero,
