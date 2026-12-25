@@ -202,8 +202,8 @@ function maskQuestion(view: QuestionView, capture: string, place: number | null,
     && brokenAtEnd(lines[lines.findLastIndex((line) => line.trim() === text) - 1], width)
   // A label starts after its number on its own line, so only its end can be broken. One the reading joined over lines
   // the pane wrapped ends, as one screen line did, at the first of its own lines the pane may have broken a key at: past
-  // it is the rest of a run, which no shape matches apart. A row its reader proved broke at spaces alone ([spaced]) is
-  // its words as they are: no run of it is cut (#6166).
+  // it is the rest of a run, which no shape matches apart. A row its reader joined for certain ([spaced]) is its
+  // words as they are: no run of it is cut (#6166, #6253).
   const masked = view.rows.map((row) => {
     if (spaced.has(row.number)) return maskBroken(row.label, false, false)
     const own = wrappedLines(lines, row)

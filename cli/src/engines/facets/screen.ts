@@ -165,8 +165,8 @@ export interface QueuedReading {
   sent: string[]
 }
 /** `at`: the line it is anchored on, its footer mostly; `start`: its first row's, where the reader has one. `spaced`: the
- *  rows whose every wrap its reader proved was at a space, so none broke a word, a key's neither (lib/paneQuestionMask.ts,
- *  #6166). `drawn`: an approval's rows, to compare with those of a pane of another width (QuestionView `drawn`). */
+ *  rows its reader joined for certain, at a space or in a word, so no part of a key stands alone (lib/paneQuestionMask.ts,
+ *  #6166, #6253).`drawn`: an approval's rows, to compare with those of a pane of another width (QuestionView `drawn`). */
 export interface FoundDialog { view: QuestionView | ReviewView; at: number; start?: number; spaced?: ReadonlySet<string>; drawn?: string }
 export interface ScreenReading {
   activity: { label: string; indicator: string } | null
