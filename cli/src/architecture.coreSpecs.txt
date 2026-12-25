@@ -197,6 +197,7 @@ core/input.spec.ts
 core/inputRandom.spec.ts
 core/inputRebound.spec.ts
 core/leftInBox.spec.ts
+core/messagePictures.spec.ts
 core/messagesLink.spec.ts
 core/modelsLink.spec.ts
 core/modelsWake.spec.ts
