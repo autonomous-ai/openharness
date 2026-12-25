@@ -506,7 +506,14 @@ function takeover(capture: string): PaneTakeover | null {
   // quoting a waiting screen's lines read as that screen over the transcript view, the Rewind menu and a live permission
   // prompt, whose rows it then dropped (#5622).
   const below = lines.slice(Math.max(claudeBoxBottom(lines), lines.findLastIndex(ruled)) + 1)
-  const shown = (...patterns: RegExp[]) => patterns.every(pattern => below.some(line => pattern.test(line)))
+  // A row Claude Code wrapped is read whole: with the one or two rows under it, as 28 columns wrap them (#6250).
+  const rows = below.flatMap((line, index) => {
+    const [next, last] = [below[index + 1]?.trim(), below[index + 2]?.trim()]
+    if (!line.trim() || !next) return [line]
+    const two = `${line.trimEnd()} ${next}`
+    return last ? [line, two, `${two} ${last}`] : [line, two]
+  })
+  const shown = (...patterns: RegExp[]) => patterns.every(pattern => rows.some(line => pattern.test(line)))
   const anyTwo = (own: RegExp[]) => own.filter(line => shown(line)).length >= 2
   // The transcript view and the history search first, by their own footer in the screen's last lines: the conversation
   // the view shows may quote any dialog's lines.
@@ -525,8 +532,10 @@ function takeover(capture: string): PaneTakeover | null {
   // Any two of its own lines: under 40 columns its title wraps, and a pane too short cuts it off, and either way the
   // shared parser read its rows as a question, the accounts on them.
   if (anyTwo(ACCOUNT_LINES)) return 'account'
-  // The question's start alone: a pane under 70 columns wraps it after `created or one` (2.1.347 at 60, #5479).
-  if (shown(/^\s*Quick safety check: Is this a project\b/, /^\s*(?:❯\s*)?Yes, I trust this folder\s*$/)) return 'trust'
+  // Its Yes row, and any one line over it: a pane too short cuts the title off.
+  if (shown(TRUST_YES) && TRUST_LINES.some(line => shown(line))) return 'trust'
+  // A folder added to the session, at the launch (`--add-dir`) or by `/add-dir`: the same question of another folder.
+  if (shown(ADDED_FOLDER_YES) && ADDED_FOLDER_LINES.some(line => shown(line))) return 'trust'
   // Whether to trust the MCP servers of a `.mcp.json` the folder brings (one, or several to pick from; 2.1.310): its
   // highlighted `❯ Continue without using this MCP server` was read as a draft in the composer, and `harness wait`
   // waited on it as on an agent about to work (2026-10-26). It is the person's to answer, as the folder's trust is.
@@ -554,6 +563,23 @@ function takeover(capture: string): PaneTakeover | null {
   if (anyTwo(BILLING_NOTICE_LINES)) return 'credits'
   return null
 }
+/** The folder's trust: the question before 2.1.358, by its start, and 2.1.358's (#6250), which asks it of a folder, of a
+ *  repository or worktree opened below its top, of the home folder with either, and again of a folder whose settings an
+ *  earlier Yes doesn't cover. Its No row says what goes on without it, so it never counts. No row of it is numbered: the
+ *  agent's own question in the same words is, and stays a question. */
+const TRUST_YES = /^\s*(?:❯\s*)?Yes, (?:I trust this (?:folder|repository)(?: and (?:its repository|my home folder))?|trust every listed worktree)\s*$/
+const TRUST_LINES = [
+  /^\s*Quick safety check: Is this a project\b/,
+  /^\s*Trust (?:this (?:folder|repository)(?: and your home folder)?|every worktree listed in this folder, now or later)\?\s*$/,
+  /^\s*Files here can run code (?:and change settings )?without asking\./,
+]
+/** A folder added to the session (2.1.358, #6250). */
+const ADDED_FOLDER_YES = /^\s*(?:❯\s*)?Yes, add it\s*$/
+const ADDED_FOLDER_LINES = [
+  /^\s*Adding a new directory:/,
+  /^\s*Add and trust this folder\?/,
+  /^\s*This session hasn['’]t worked here before\./,
+]
 /** The account dialog's title, by its start, and its three rows no other dialog draws, numbered or not (#5479). */
 const ACCOUNT_LINES = [
   /^\s*This session belongs\b/,

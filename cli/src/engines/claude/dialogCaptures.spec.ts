@@ -168,9 +168,10 @@ describe('the dialogs at Claude Code\'s launch that wait on the person', () => {
       .map(size => [`mcp-approve-${servers}-2.1.351-${size}.txt`, 'trust', 'trust_open'] as const)),
   ]
 
+  // 2.1.358's are startDialogs358.spec.ts's (#6250).
   it('reads every launch dialog capture here', () => {
     expect(LAUNCH_DIALOGS.map(([name]) => name).sort())
-      .toEqual(readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => /^(?:trust|sign-in|mcp-approve)-/.test(name)).sort())
+      .toEqual(readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => /^(?:trust|sign-in|mcp-approve)-/.test(name) && !name.includes('-2.1.358-')).sort())
   })
 
   it.each(LAUNCH_DIALOGS)('reads %s as the %s dialog, held, and no question', (name, dialog, messageHold) => {

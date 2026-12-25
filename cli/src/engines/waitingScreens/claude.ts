@@ -54,7 +54,15 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     id: 'trust',
     since: '2.1.347',
     sources: [],
-    outcome: { read: 'trust', captures: sizes('trust', '2.1.347', ['100x30', '80x24', '60x20']) },
+    outcome: { read: 'trust', captures: [...sizes('trust', '2.1.347', ['100x30', '80x24', '60x20']),
+      ...['trust', 'trust-repository', 'trust-worktree', 'trust-home-repository'].flatMap((name) => sizes(name, '2.1.358', ['220x50', '80x24', '28x60'])),
+      ...['trust-home', 'trust-permissions', 'trust-worktree-permissions'].flatMap((name) => sizes(name, '2.1.358', ['80x24']))] },
+  },
+  {
+    id: 'added-folder-trust',
+    since: '2.1.358',
+    sources: [],
+    outcome: { read: 'trust', captures: [...sizes('add-dir', '2.1.358', ['220x50', '80x24', '28x60']), ...sizes('add-dir-typed', '2.1.358', ['80x24'])] },
   },
   {
     id: 'sign-in',
