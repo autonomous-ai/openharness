@@ -63,9 +63,9 @@
 
 | Work | Claude Code builder | Codex builder |
 |---|---|---|
-| Main session: brainstorm, spec, task queue, cherry-picks, checks | Opus, effort `high` | newest GPT model, effort `high` |
+| Main session: brainstorm, spec, task queue, cherry-picks, checks | Opus, effort `high` | the newest Sol model, effort `high` |
 | Every subagent: plan, code, review, tester | Opus (`model: "opus"`) | the session's model (none set) |
-| Small or fast models (Sonnet, Haiku, mini models) | Never | Never |
+| Any other model (Sonnet, Haiku, Astra, Terra, Luna, mini models) | Never | Never |
 
 The PM and the leader run on the model the user opened them with. The main session writes no code, so its context
 stays small: every code change, a CI fix or a rebase too, goes to an implementer.
