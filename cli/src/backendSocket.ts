@@ -446,6 +446,11 @@ export class BackendSocket {
     return !!now && !sameApp(now, client)
   }
 
+  /** Whether the sender, or the same app in a new session, is there now. */
+  private isThere(connId: string, sender: Sender): boolean {
+    return sender.local ? this.localClients.has(connId) : !!this.remoteClient(connId) && !this.isAnothers(connId, sender)
+  }
+
   constructor(machineId: string, onStatus: (connected: boolean) => void = () => {}) {
     this.onStatus = onStatus
     this.machineId = machineId
@@ -1159,7 +1164,7 @@ export class BackendSocket {
     // Which of a remote client's terminal streams ride its P2P channel is the gateway's, which noted this
     // frame's route as it opened it.
     if (type.startsWith('terminal_')) {
-      if (this.isAnothers(connId, sender)) return
+      if (type === 'terminal_open' ? !this.isThere(connId, sender) : this.isAnothers(connId, sender)) return
       const taken = this.terminalStreams ? await this.terminalStreams.handleFrame(connId, type, payload) : false
       // `terminal_info` (what a pane runs and where, which hn asks) is not a stream's: the streams pass
       // it over, and it is answered below. From hn's first release it stopped here unanswered

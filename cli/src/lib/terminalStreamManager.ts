@@ -563,6 +563,8 @@ export class TerminalStreamManager {
     // this module's to trust with the wire shape either.
     const client = clientDescriptorFrom(payload.client) ?? clientDescriptorFrom(this.deps.describeClient?.(connId))
     await this.withLeaseLock(reservedPlacement, async () => {
+      // Gone while it waited: nobody loses the terminal to it.
+      if (asking.gone) return
       const incumbents = this.incumbentsFor(session.agentId, reservedPlacement, ownerId)
       // Inside the lock, so the answer cannot go stale against an open racing this one for the
       // same placement.
