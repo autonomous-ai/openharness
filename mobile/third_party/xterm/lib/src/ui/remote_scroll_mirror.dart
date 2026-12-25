@@ -295,6 +295,12 @@ class RemoteScrollMirror {
   /// a program whose page keys scroll it — or -1 — see [_lowestScrollingRow].
   int _promptAt = -1;
 
+  /// Where the program stood when a frame this scroll showed it on its newest
+  /// row — or null: Claude Code marks being above it ([_marksScrolledUp]).
+  /// The rows known end where the screen has been, not where the transcript
+  /// does, so only this says a way back ends at the real bottom ([_owe]).
+  int? _liveBottom;
+
   /// Whether a page key was refused this scroll: wheel events from then on.
   bool _pageKeysRefused = false;
 
@@ -463,6 +469,8 @@ class RemoteScrollMirror {
     }
     // This scroll brings the program to where its own screen rests.
     _memory?._owedRows = 0;
+    // One that catches the last still settling keeps what that one saw.
+    if (!_active) _liveBottom = null;
     _handoversAtBegin = _memory?._handovers ?? 0;
     _scrolling = true;
     _settling = false;
@@ -488,6 +496,7 @@ class RemoteScrollMirror {
     // The document may be from the last scroll; the screen may have moved
     // since, under output. This frame says where it is now, or that it is gone.
     if (screenWhole) _frame(screen, rowCount);
+    _seeBottom(screen);
     _anchorPixels = pixels;
     _lastPixels = pixels;
     _anchorRow = _active ? _display : _remote.toDouble();
@@ -678,6 +687,7 @@ class RemoteScrollMirror {
     // matched, rows set aside looked for — while the finger waits on it.
     final placing = xtermInputTrace == null ? null : (Stopwatch()..start());
     _frame(screen, rowCount);
+    _seeBottom(screen);
     if (placing != null) {
       final micros = placing.elapsedMicroseconds;
       _frameMicros += micros;
@@ -827,6 +837,7 @@ class RemoteScrollMirror {
 
   void _forget() {
     _renumbered++;
+    _liveBottom = null;
     _document.clear();
     _documentMin = 0;
     _documentMax = -1;
@@ -2133,6 +2144,10 @@ class RemoteScrollMirror {
     if (!(pageKeysEnabled?.call() ?? false) || !_pageKeysSafe) return;
     final rest = _clamp(_target).round();
     if (rest < _clamp(double.maxFinite).round()) return;
+    // Rows known below may end above the transcript's own: a page over the
+    // count would then go past where the person was.
+    final bottom = _liveBottom;
+    if (bottom == null || rest < bottom) return;
     final owed = rest - math.min<int>(_remote, _requested);
     if (owed <= 0) return;
     memory
@@ -2175,6 +2190,32 @@ class RemoteScrollMirror {
     memory._owedRows = 0;
     inputTrace(() => 'mirror: $owed rows owed — $pages Page Downs sent');
   }
+
+  /// Notes where the program is when [screen] shows it on its newest row: its
+  /// prompt drawn, and no mark of being above it ([_marksScrolledUp]).
+  void _seeBottom(IndexAwareCircularBuffer<BufferLine> screen) {
+    final prompt = _promptAt;
+    if (prompt < 0 || _marksScrolledUp(screen, prompt)) return;
+    _liveBottom = _remote;
+  }
+
+  /// Whether Claude Code marks being above its newest row: 2.1.358 draws
+  /// "Jump to bottom", or "1 new message" once more has come, over its last
+  /// transcript row — three rows above its prompt — while it is, and only then.
+  static bool _marksScrolledUp(
+    IndexAwareCircularBuffer<BufferLine> screen,
+    int prompt,
+  ) {
+    for (var i = math.max(0, prompt - 5); i < prompt; i++) {
+      final text = screen[i].getText();
+      if (text.contains('Jump to bottom') || _newMessages.hasMatch(text)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static final _newMessages = RegExp(r'\d+ new messages?');
 
   bool get _inFront {
     final lifecycle = SchedulerBinding.instance.lifecycleState;

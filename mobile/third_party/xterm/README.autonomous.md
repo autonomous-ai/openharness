@@ -306,7 +306,8 @@ it if one is dropped.
     scroll of an agent is drawn from the document at once; the blank row over
     the box never joins the rows that scroll. No key goes to the program unless
     a person scrolls: a scroll cut short — a keyframe, the app in the
-    background — with the screen on the newest row owes the program the rows
+    background — with the screen on the program's own newest row (a frame
+    this scroll showed it there, no "Jump to bottom" over it) owes it the rows
     back to it, sent as Page Downs of the grid its next frame in front draws
     (the keyboard's is shorter), with the rows that grid lost and a page over.
     They are dropped once another app may have had the terminal (taken, let
