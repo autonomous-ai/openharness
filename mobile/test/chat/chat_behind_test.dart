@@ -366,6 +366,26 @@ void main() {
       expect(talk.drawn, talk.held);
     });
 
+    test('lost during that read, and the page has what is told next: each row '
+        'is there once', () async {
+      final talk = _Talk([_asks('build')]);
+      await talk.chat.open();
+      talk.chat.outOfHearing();
+      final page = Completer<void>();
+      talk.comes = page.future;
+      // The question waited for the next line, so the page is newer than the loss.
+      talk.misses([_says('Built.'), _runs('test'), _asks('push')]);
+      final read = talk.chat.catchUp();
+      await _settle();
+      talk.chat.outOfHearing();
+      talk.told([_starts('push')]);
+      page.complete();
+      await read;
+      expect(talk.held, ['build', 'Built.', 'test', 'push']);
+      await talk.readsOwed();
+      expect(talk.held, ['build', 'Built.', 'test', 'push']);
+    });
+
     test('told lost three times, one line is one read', () async {
       final talk = _Talk([_asks('build')]);
       await talk.chat.open();
