@@ -28,9 +28,9 @@ into the prompt", "Bounds", "On the computer", "Whose agent", "P0", "Order". The
 - **An answer to the agent's question** waits for a write that is in the pane 5 s at most (`ANSWER_WAIT_MS`), then is refused (#6176); all of a message's try counts as
   one write (`state.pasting`). So a question ends the pictures within a second wherever they stand, the wait for a turn at the clipboard too, and what is taken out fits in the rest.
 - **A message without pictures** makes the same calls to tmux in the same order, with its time before and after.
-- **Only the owner's own app,** a phone's or a browser's, makes the computer read a file: the socket's `isOwnersPhone(connId)`, true for a session the gateway
+- **Only the owner's own app,** a phone's or a browser's, makes the computer read a file: `isOwnersPhone(client)` in `core/api.ts`, true for a session the gateway
   says is a `viewer` (by the kind its key was paired under), and no guest. Another computer of the owner's is none, and so are its
-  agents. Tasks 6 and 10 ask the same method. A guest's, another agent's, a
+  agents. Task 6 asks it of the connection's client, Task 10 of the message's own `sender.client`. A guest's, another agent's, a
   window's and an older phone's text is typed as text, whatever its lines say. Only files the phone put down itself, directly
   in the drop folder, no link.
 - **`keepFiles` is said only by a proved system:** Linux with X11 now (`DISPLAY` set, no `WAYLAND_DISPLAY`, not WSL, `xclip`
@@ -382,15 +382,15 @@ it('the path way takes its turn only for the write', …)
 
 **Files:**
 - Modify: `cli/src/lib/pasteDropFiles.ts`, `cli/src/lib/terminalStreamManager.ts:46-55` (`PendingUpload.keep`), `:206-247` (deps), `:440-487`
-  (`capabilities`), `:1164-1219`, `:1245-1289`, `cli/src/core/main.ts:1285` (the wiring), `cli/src/backendSocket.ts` (`isOwnersPhone`), `cli/src/core/api.ts`
-  (`RemoteClient.viewer`), `cli/src/gateway/gateway.ts` (says it)
+  (`capabilities`), `:1164-1219`, `:1245-1289`, `cli/src/core/main.ts:1285` (the wiring), `cli/src/core/api.ts`
+  (`RemoteClient.viewer`, `isOwnersPhone`), `cli/src/gateway/gateway.ts` (says it)
 - Test: `cli/src/lib/pasteDropFiles.spec.ts`, `cli/src/lib/terminalStreamManager.spec.ts`, `cli/src/gateway/gateway.spec.ts`
 
 **Interfaces — produces:**
 
 ```ts
 // TerminalStreamManagerDeps: the owner's own app on a phone or in a browser, never a window here, another computer, a guest or a device
-mayKeepFiles?: (connId: string) => boolean      // main.ts: the socket's one rule for the owner's phone (Global Constraints)
+mayKeepFiles?: (connId: string) => boolean      // main.ts: isOwnersPhone(backend.remoteClient(connId))
 // pasteDropFiles.ts
 export function keepPicture(bytes: Uint8Array): Promise<string>              // …/picture-<uuid>.png
 export function keepFile(name: string, bytes: Uint8Array): Promise<string>   // …/file-<8 hex>-<clean name>
@@ -607,7 +607,7 @@ it('its outcome comes once for every ending', …)                              
 
 ### Task 10: The door and the writer
 
-**Effort:** xhigh · **Depends on:** Tasks 4, 4a, 6, 8 and 9, and `main` joined in first: the socket changes there meanwhile
+**Effort:** xhigh · **Depends on:** Tasks 4, 4a, 6, 8 and 9
 
 **Files:**
 - Modify: `cli/src/core/input.ts:128-252` (`messageWriter`), `:530-547` (`submitAgent`), `:549-594` (`told`, `outcomeReceipt`), `:724-739` (`createMessageRequest`), `:813-873`
@@ -615,7 +615,7 @@ it('its outcome comes once for every ending', …)                              
   the pty host's `term/src/keys.rs` reads any `C-` name already)
 - Test: `cli/src/core/input.spec.ts`, `cli/src/backendSocket.spec.ts`, `cli/src/lib/terminalBackendCoordinator.spec.ts`
 
-**Interfaces — produces:** `messageProvider(payload, receipt, ownersPhone: boolean)`, set from the socket's one rule for the owner's phone (Global Constraints) beside the guest check, never read from the frame; `InputDeps.count?:
+**Interfaces — produces:** `messageProvider(payload, receipt, ownersPhone: boolean)`, set by `isOwnersPhone(sender.client)` beside the guest check, never read from the frame; `InputDeps.count?:
 (metric: ProductUsageMetric) => void` (the type alone is imported). The door asks `takeKept` only for the owner's phone, an agent with `policy.pictures`, no `guest` on its row, and `picturesProved()`.
 
 - [ ] **Step 1: Write the failing tests**
