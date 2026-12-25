@@ -1599,7 +1599,6 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     agentIdFor: (sessionId) => agentIdFor(sessionId),
     sessionTurnOpen,
     liveTurn: (sessionId) => normalizers.liveParsers.get(sessionId),
-    subagentsRun: (sessionId) => turnHooksRef?.atWork(sessionId) ?? false,
     someoneCanAnswer,
     followedByTool: (agentId) => backend.followedByTool(agentId),
     deviceInput,
@@ -3036,6 +3035,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     stopNative: (session, current) => nativeControls.stop(session, current),
     relaunchMarks,
     askRunning: launchHelpers.askRunning,
+    serverOf: (backend) => agentReconciler.serverOf(backend),
   })
   // A message sent while an engine is being replaced waits for the new one instead of being refused.
   terminals.whileChanging(runtimeChanging)

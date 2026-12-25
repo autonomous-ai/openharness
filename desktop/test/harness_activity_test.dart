@@ -182,13 +182,13 @@ void main() {
       expect(label(), 'Working');
     });
 
-    test('Finished until read, then Background', () {
+    test('Done until read, then Background', () {
       app.agentUnread.mark('m', 'a0', AlertKind.done);
       show({'count': 1});
-      expect(label(), 'Finished · unread');
+      expect(label(), 'Done · unread');
       machine.processingAgentIds.add('a0');
       show({'count': 1, 'waits': true});
-      expect(label(), 'Finished · unread');
+      expect(label(), 'Done · unread');
       app.markAgentSeen('m', 'a0');
       expect(label(), 'Background');
     });
@@ -202,7 +202,7 @@ void main() {
       machine.failedTurnAgents.add('a0');
       expect(label(), 'Failed');
       machine.blockedAgents['a0'] = activityQuestion('a0');
-      expect(label(), 'Needs your input');
+      expect(label(), 'Needs you');
       show(
         count,
         more: {

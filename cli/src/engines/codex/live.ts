@@ -26,7 +26,8 @@ export const live: EngineLive = {
           ...(over ? { over: true as const } : {}) }
       },
       snapshot: () => ({ identity: `${generation}:${turn}`, turnOpen: normalizer.turnOpen, continued: false,
-        ...(openedAt === undefined ? {} : { openedAt }), ...(normalizer.asking === undefined ? {} : { asking: normalizer.asking }) }),
+        ...(openedAt === undefined ? {} : { openedAt }), ...(normalizer.asking === undefined ? {} : { asking: normalizer.asking }),
+        ...(normalizer.openCall === undefined ? {} : { call: normalizer.openCall }) }),
       closeTurn: () => { normalizer.closeTurn() },
       windowStart: (offset) => { normalizer.thinkingPrefix = `thinking-codex-${offset.toString(36)}-` },
     }

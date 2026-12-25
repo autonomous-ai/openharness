@@ -923,7 +923,7 @@ async function running(engine: Engine, { starts = ['engine'] as Start[], resumeO
     isHeld: async () => held, releaseHold: async () => { await during.release?.() }, rootProcess: async () => 7000, paneState: async () => { calls.push('pane'); return pane },
   }
   let held = false
-  const { paneSwapDeps } = createPaneSwap({ byAgent: (id) => registry.byAgent(id), askRunning: world_.askRunning,
+  const { paneSwapDeps } = createPaneSwap({ byAgent: (id) => registry.byAgent(id), askRunning: world_.askRunning, serverOf: async () => true,
     prepareSessionResume: async (_row, current) => during.prepare?.call(current), keepAbandonedConversation: () => { throw Error('a conversation was left') },
     stopNative: async () => { await during.server?.() }, relaunchMarks: { note: notes } })
   const swaps = { paneSwapDeps: (...args: Parameters<typeof paneSwapDeps>): RestartAgentDeps =>
@@ -1199,7 +1199,7 @@ describe('the hold', () => {
         },
         paneSwapDeps: (_row, _place, _launch, _mode, _current, into) => ({
           holdOpen: async () => ({ ok: true }), terminate: () => terminate(into!),
-          respawn, waitForProcess: never, buildArgv: () => [], log: () => {},
+          respawn, waitForProcess: never, engineEnded: never, buildArgv: () => [], log: () => {},
         }),
         retainExitedSession: async () => {},
       })
@@ -1445,6 +1445,13 @@ describe('the hold', () => {
     expect(calls.filter((call) => call.startsWith('respawn'))).toEqual([`respawn ${agent.b}`])
     expect(agent.row()).toMatchObject({ agentId: agent.agentId, ...agent.inHome(agent.b) })
     expect(vi.mocked(console.warn).mock.calls.flat().filter((line) => String(line).includes('prepared again'))).toEqual([expect.stringContaining(`${name} changed · try 2`)])
+  })
+
+  it.each(['claude', 'codex'] as const)('goes on when a new %s writes to its settings as it starts (#6146)', async (engine) => {
+    const agent = await running(engine)
+    agent.during.publish = () => appendFileSync(join(agent.b, HOOKS[engine]), ' ')
+    expect(await agent.run()).toMatchObject({ ok: true })
+    expect(agent.row()).toMatchObject({ agentId: agent.agentId, sessionId: ID, processIdentity: computer.engine, ...agent.inHome(agent.b) })
   })
 
   it('refuses with one more background command than may end, and ends none', async () => {

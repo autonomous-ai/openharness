@@ -1384,7 +1384,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
           _ResourceAction(
             'Filter: ${switch (search.sessionFilter) {
               SessionFilter.all => 'All',
-              SessionFilter.needsInput => 'Needs input',
+              SessionFilter.needsInput => 'Needs you',
               SessionFilter.running => 'Running',
               SessionFilter.paused => 'Stopped',
             }}',

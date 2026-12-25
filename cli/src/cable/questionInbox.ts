@@ -142,6 +142,15 @@ export class QuestionInbox {
     return true
   }
 
+  /** That open question rang on this dial before the devices restarted (dial-rang.json, #6157): it is told and not
+   *  asked, so giveQuestion gives it back as a row with no ring (refile). Nothing when [id] is not the open one, or it
+   *  was asked already. */
+  rang(agentId: string, id: string): void {
+    const entry = this.entries.get(agentId)
+    if (!entry || entry.id !== id || entry.asked) return
+    entry.told = true
+  }
+
   /** Whether the dial was told that agent's open question since it last lost everything. */
   told(agentId: string, id: string): boolean {
     const entry = this.entries.get(agentId)

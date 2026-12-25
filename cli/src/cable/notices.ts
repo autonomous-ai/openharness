@@ -14,7 +14,8 @@ import { roundDrawable } from './roundGlyphs.js'
 
 export interface NoticeCaller {
   agentId: string
-  /** What finds its agent again after a restart (noticeKeys); none for a caller no list holds. */
+  /** What finds its agent again after a restart (noticeKeys). A caller no list holds keeps its session's alone, which
+   *  finds its agent once a list holds that session (Notices.look). */
   keys: readonly string[]
   /** The host its app is named by; '' when nothing says. */
   host: string
@@ -56,8 +57,10 @@ export interface NoticesDeps {
    *  (services/devices.ts). */
   closed(agentId: string, card: GoneCard, end: NoticeEnd): void
   /** A card found again under that agent's id, its own or a new one, restored or of an agent that left: its wait on the
-   *  person is that agent's from now, and dials elsewhere are posted it again (services/devices.ts). */
-  moved(agentId: string, card: { id: string; kind: NoticeKind }): void
+   *  person is that agent's from now, and dials elsewhere are posted it again (services/devices.ts). [from]: the id it was
+   *  filed under, when it moved to the agent that holds its session (look): what that caller did in its turn is its
+   *  agent's. */
+  moved(agentId: string, card: { id: string; kind: NoticeKind }, from?: string): void
   /** Told once as an agent leaves (ended), with the ids of its cards that leave the dial to wait for it: dials elsewhere
    *  let them go, as this one does (docs/plans/2026-12-17-notify-across-machines-design.md, Q8). One found again is told
    *  by moved. */
@@ -93,7 +96,9 @@ export interface StoredNotice {
   prompted?: boolean
 }
 
-/** A card that went. `prompted`: a waiting card's alone, and none of one an older CLI showed. */
+/** A card that went. `prompted`: a waiting card's alone, and none of one an older CLI showed. `host`, `keys` and `who`
+ *  as it was shown, before it moved to the agent that holds its session (look): it goes as the kind it was shown as
+ *  (docs/product-measurement.md). */
 export interface GoneCard {
   id: string; kind: NoticeKind; host: string; keys: readonly string[]; who?: NoticeCaller['who']; at: number; prompted?: boolean
 }
@@ -103,14 +108,18 @@ type KeyedAgent = { engine: string; sessionId?: string; paneKeys?: readonly stri
 /** The key of an agent's session, the one way a card and a list name it. */
 const sessionKey = ({ engine, sessionId }: KeyedAgent): string | undefined => sessionId ? `${engine}:${sessionId}` : undefined
 
+/** A session's key, then panes', as a card keeps them: a few short ones. */
+const keysOf = (session: string | undefined, panes: readonly string[]): string[] =>
+  [...session ? [session] : [], ...panes].filter((key) => key.length <= NOTICE_KEY_MAX_CHARS).slice(0, NOTICE_KEYS_MAX)
+
 /** An agent's keys as its list entry holds them now: its session first, which names it alone, then its panes. */
 export function noticeKeys(agent: KeyedAgent): string[] {
-  const session = sessionKey(agent)
-  return [...session ? [session] : [], ...agent.paneKeys ?? []].filter((key) => key.length <= NOTICE_KEY_MAX_CHARS).slice(0, NOTICE_KEYS_MAX)
+  return keysOf(sessionKey(agent), agent.paneKeys ?? [])
 }
 
-/** An agent on a list the devices hold: `session` its `<engine>:<sessionId>`. */
-export interface ListedAgent { agentId: string; session?: string; panes: readonly string[] }
+/** An agent on a list the devices hold: `session` its `<engine>:<sessionId>`. `host`: an outside list's, where its app
+ *  is. */
+export interface ListedAgent { agentId: string; session?: string; panes: readonly string[]; host?: string }
 
 export function listedAgent(agentId: string, agent: KeyedAgent): ListedAgent {
   return { agentId, session: sessionKey(agent), panes: agent.paneKeys ?? [] }
@@ -195,6 +204,11 @@ interface Pending {
   asked?: true
   /** The monotonic time it became new there (NeedCard). */
   newAt?: number
+  /** The id it was filed under before it moved to the agent that holds its session (look): a press or a tap begun under
+   *  that id still answers it. */
+  filedUnder?: string
+  /** Where it was shown, when it moved since (look). */
+  shownAs?: Pick<Pending, 'host' | 'keys' | 'who'>
 }
 
 /** A card as a dial that says `needs` shows it: a row of its own. `session` is its first key when that names a session of
@@ -208,8 +222,10 @@ export interface NeedCard {
 
 export const REPLY_SESSION = /^(claude|codex):./
 
+/** A caller no list holds names no session a row answers by: nothing routes words to it, and its session's key is kept
+ *  only to find its agent (look). */
 const needCard = ({ id, agentId, line, full, kind, host, keys, who, at, newAt }: Pending): NeedCard => {
-  const engine = REPLY_SESSION.exec(keys[0] ?? '')?.[1] as NeedCard['engine']
+  const engine = who ? undefined : REPLY_SESSION.exec(keys[0] ?? '')?.[1] as NeedCard['engine']
   return { id: cardId(id), agentId, line, ...(full !== undefined && { full }), kind, host, engine, session: engine && keys[0],
     who, at, newAt }
 }
@@ -234,6 +250,18 @@ interface Face { card: Pending; m: number }
 /** Whether that card's keys name a session: its first is then `<engine>:<sessionId>` (noticeKeys). A Harness agent has no
  *  other key with a colon. */
 const namesSession = ({ keys }: Pending): boolean => keys[0]?.includes(':') === true
+
+/** Whether that card looks for its agent on that kind of list (look), by the session it names: one no list held on
+ *  either, as the devices' copy of the core's agents may not hold a session the core bound moments before (#6175); one
+ *  shown under an outside entry on the core's, as an outside source lists a session that moved into a Harness pane until
+ *  its list is read again: a session the core's list holds is its Harness agent's. One an outside entry held before a
+ *  restart looks among the outside lists alone, as a copy of the core's agents from before then may still give its
+ *  session to a Harness agent that left it. */
+const seeks = (card: Pending, harness: boolean): boolean => namesSession(card)
+  && (harness ? card.host !== 'harness' && (card.who !== undefined || !card.restored) : card.who !== undefined && !card.unfound)
+
+/** A change that moved no card to its agent (look): an agent's card shown is held again only as its place changes. */
+const NONE: ReadonlySet<string> = new Set()
 
 /** Whether that card's conversation is over in its pane: its agent's entry names a session, the card one of the same
  *  engine, and it is another, as after `/clear` or `/new`, where what the one before asked is nobody's to answer (Diego,
@@ -266,6 +294,10 @@ export class Notices {
   /** What went since the start, and since the person's local day began, by reason: in memory, for tests and the log. */
   private readonly went = noCloses()
   private day = { date: '', went: noCloses() }
+  /** Each kind of list's sessions at its last look while a card looked for its agent there (seeks): read again with the
+   *  same sessions, it holds none it did not, so no card is looked for in it again. Forgotten while no card looks, and as
+   *  one begins to, whose session the devices' copy may hold already. */
+  private readonly seen = new Map<boolean, ReadonlySet<string>>()
 
   constructor(private readonly deps: NoticesDeps) {
     this.limits = new NoticeLimits(deps.now)
@@ -379,6 +411,7 @@ export class Notices {
       ...(full !== undefined && { full }), keys: caller.keys, at: this.deps.clock(), ...(kind === 'waiting' && { prompted: false }),
       ...(!sounds && { quiet: true as const }),
     }
+    if (seeks(card, true) || seeks(card, false)) this.seen.clear()
     this.renew(card)
     this.change(() => {
       for (const out of crowded) {
@@ -446,16 +479,24 @@ export class Notices {
 
   /** A press that answers that card begins: a waiting or plain card of that agent, listed, that names the session it rang
    *  from, with no answer on its way. A Harness pane's too: its words go by the core's delivery, which tells whether they
-   *  reached it (#4829). */
+   *  reached it (#4829). One that moved to its agent is pinned under the id it was filed under too (ownedBy), and answers
+   *  to its agent. */
   pin(id: string, agentId: string): PinAnswer {
     const card = this.found(id)
-    if (!card || card.agentId !== agentId || card.kind === 'proceeding') {
+    if (!card || !this.ownedBy(id, agentId) || card.kind === 'proceeding') {
       return { ok: false, why: 'gone' }
     }
     const { engine, session, line, full, at } = needCard(card)
     if (!engine || !session) return { ok: false, why: 'gone' }
     if (this.claimed(id)) return { ok: false, why: 'sending' }
-    return { ok: true, pin: { id, agentId, engine, session, line, ...(full !== undefined && { full }), at } }
+    return { ok: true, pin: { id, agentId: card.agentId, engine, session, line, ...(full !== undefined && { full }), at } }
+  }
+
+  /** Whether the card of that id is that agent's: its own, or filed under that id before it moved to its agent (look), as
+   *  a dial's list may still name that one. */
+  ownedBy(id: string, agentId: string): boolean {
+    const card = this.cards.get(id)
+    return card !== undefined && (card.agentId === agentId || card.filedUnder === agentId)
   }
 
   /** Whether an answer to that card, or to a quota stop's row (Needs.quotaPin, #5343), is on its way. */
@@ -540,17 +581,24 @@ export class Notices {
    *  (2026-11-27). Its waiting and plain cards are all kept, past ten too, as each is a need still open, and its next is
    *  then refused until it is under ten (notify); its newest proceeding card alone is kept. Its rows are shown by one
    *  drawer replace however many were found. A card found is not looked for again. Among the core's agents, each card
-   *  whose pane has a new conversation ends (newConversation), a waiting one before it shows. With none waiting, and no
-   *  Harness card that names a session, the list is not read. */
+   *  whose pane has a new conversation ends (newConversation), a waiting one before it shows. A card that looks for its
+   *  agent by its session (seeks) moves in place to the agent that list holds it under, whenever it does: its agent's
+   *  from now, its name, place and keys, in the same row, held again on every dial, as it rang. While a list's sessions
+   *  are those of its last look, no card is looked for in it again (seen). With none waiting, no Harness card that names
+   *  a session, and none that looks, the list is not read. */
   look(harness: boolean, listed: () => readonly ListedAgent[]): void {
     const cards = [...this.cards.values()].filter(({ host }) => (host === 'harness') === harness)
     const named = harness ? cards.filter(namesSession) : []
-    if (named.length === 0 && !cards.some(({ unfound }) => unfound)) return
+    const seeking = [...this.cards.values()].filter((card) => seeks(card, harness))
+    if (seeking.length === 0) this.seen.delete(harness)
+    if (named.length === 0 && seeking.length === 0 && !cards.some(({ unfound }) => unfound)) return
     const agents = listed()
     const cleared = named.filter((card) => newConversation(card, agents.find(({ agentId }) => agentId === card.agentId)))
     this.drop(cleared, 'cleared')
     const unfound = cards.filter((card) => card.unfound && !cleared.includes(card))
-    if (unfound.length === 0) return
+    const held = this.holders(harness, seeking, agents)
+    if (unfound.length === 0 && held.length === 0) return
+    const reheld = new Set<string>()
     this.change(() => {
       for (const card of unfound) {
         const agent = agents.find((other) => other.agentId === card.agentId)
@@ -559,6 +607,32 @@ export class Notices {
         this.refound(card, agent.agentId)
         this.fit(agent.agentId)
       }
+      for (const { card, agent } of held) {
+        card.shownAs ??= { host: card.host, keys: card.keys, who: card.who }
+        card.filedUnder = card.agentId
+        card.host = harness ? 'harness' : agent.host ?? ''
+        card.keys = keysOf(agent.session, agent.panes)
+        delete card.who
+        // Told whatever its id: the observed source lists a session under the id its card was filed under.
+        this.deps.changed()
+        this.refound(card, agent.agentId, card.filedUnder)
+        this.fit(agent.agentId)
+        reheld.add(agent.agentId)
+      }
+    }, reheld)
+  }
+
+  /** The cards [seeking] whose session that list holds, each with its agent there: none while its sessions are those of
+   *  its last look (seen). */
+  private holders(harness: boolean, seeking: readonly Pending[], agents: readonly ListedAgent[]): Array<{ card: Pending; agent: ListedAgent }> {
+    if (seeking.length === 0) return []
+    const sessions = new Set(agents.flatMap(({ session }) => session === undefined ? [] : [session]))
+    const last = this.seen.get(harness)
+    this.seen.set(harness, sessions)
+    if (last?.size === sessions.size && [...sessions].every((session) => last.has(session))) return []
+    return seeking.flatMap((card) => {
+      const agent = agents.find(({ session }) => session === card.keys[0])
+      return agent ? [{ card, agent }] : []
     })
   }
 
@@ -635,13 +709,13 @@ export class Notices {
 
   /** That card, waiting for its agent, is found under that agent's id, its own or a new one: on the dial again, that
    *  agent's from now in its file and in its wait on the person, and told found (moved). */
-  private refound(card: Pending, agentId: string): void {
+  private refound(card: Pending, agentId: string, from?: string): void {
     delete card.unfound
     if (card.agentId !== agentId) {
       card.agentId = agentId
       this.deps.changed()
     }
-    this.deps.moved(agentId, { id: cardId(card.id), kind: card.kind })
+    this.deps.moved(agentId, { id: cardId(card.id), kind: card.kind }, from)
   }
 
   /** That agent's cards, oldest first. */
@@ -717,7 +791,9 @@ export class Notices {
     this.gone(card, end)
   }
 
-  private gone({ agentId, id, kind, host, keys, who, at, prompted }: Pending, end: NoticeEnd): void {
+  private gone(card: Pending, end: NoticeEnd): void {
+    const { agentId, id, kind, at, prompted } = card
+    const { host, keys, who } = card.shownAs ?? card
     this.deps.closed(agentId, { id: cardId(id), kind, host, keys, who, at, prompted }, end)
   }
 
@@ -732,13 +808,14 @@ export class Notices {
     this.deps.log(`[device] notices · day ${date} · ${counts.join(' · ')}`)
   }
 
-  /** A change to the cards, then each agent's card shown settled, and one drawer replace for every one held by it. */
-  private change(run: () => void): void {
+  /** A change to the cards, then each agent's card shown settled, and one drawer replace for every one held by it.
+   *  [reheld]: the agents a card moved to (look), whose card shown is held again. */
+  private change(run: () => void, reheld = NONE): void {
     const before = this.faces()
     run()
     const after = this.faces()
     const held = [...new Set([...before.keys(), ...after.keys()])]
-      .filter((agentId) => this.settle(agentId, before.get(agentId), after.get(agentId)))
+      .filter((agentId) => this.settle(agentId, before.get(agentId), after.get(agentId), reheld.has(agentId)))
     if (held.length > 0) this.deps.redraw(held)
     this.schedule()
   }
@@ -773,10 +850,12 @@ export class Notices {
   }
 
   /** That agent's cards after a change: one shown before that a newer card took the dial from closes, still pending;
-   *  every card not shown is silent; the card shown is sent when it is new there, or held again when its place changed.
-   *  Whether its drawer row changed with no question frame to carry it: one held, or its last card gone or off the dial. */
-  private settle(agentId: string, was: Face | undefined, now: Face | undefined): boolean {
-    if (was && was.card !== now?.card && was.card.agentId === agentId && this.cards.get(cardId(was.card.id)) === was.card) {
+   *  every card not shown is silent; the card shown is sent when it is new there, or held again when its place changed,
+   *  or [again], as a card moved to it in place under the same id names its app now. Whether its drawer row changed with
+   *  no question frame to carry it: one held, or its last card gone or off the dial. */
+  private settle(agentId: string, was: Face | undefined, now: Face | undefined, again: boolean): boolean {
+    if (was && was.card !== now?.card && this.cards.get(cardId(was.card.id)) === was.card
+      && this.ownedBy(cardId(was.card.id), agentId)) {
       this.deps.close(agentId, was.card.id)
     }
     for (const card of this.of(agentId)) {
@@ -787,7 +866,7 @@ export class Notices {
     // agent's turn moved on (cableSession.ts), stays there until the drawer is replaced.
     if (!now) return was !== undefined
     if (now.card !== was?.card) return this.send(agentId)
-    return now.m !== was.m && this.send(agentId, true)
+    return (now.m !== was.m || again) && this.send(agentId, true)
   }
 
   /** The card that agent shows, with its place, to every dial: a live one asked, once; one asked already, a restored,

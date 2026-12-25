@@ -50,12 +50,12 @@ String? phoneSearchBadge(PhoneDestination row, {required bool openable}) {
   final machine = row.machine;
   return switch (row.kind) {
     // Saved work, not a dead row: the tap resumes it and opens it. Said in
-    // the desktop's words (`HarnessSession.status`) — Paused, or Resume
+    // the desktop's words (`HarnessSession.status`) — Stopped, or Resume
     // unavailable when its machine cannot bring it back — rather than the
     // `No terminal` of a live agent that lost its pane.
     PhoneDestinationKind.agent => switch (row.entry?.agent) {
       final agent? when agent.isStopped =>
-        openable ? 'Paused' : 'Resume unavailable',
+        openable ? 'Stopped' : 'Resume unavailable',
       _ => openable ? null : 'No terminal',
     },
     PhoneDestinationKind.machine => switch (machine == null

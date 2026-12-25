@@ -666,3 +666,118 @@ describe('a message typed whose Enter waits (#5716)', () => {
     d.device.forget('agent')
   })
 })
+
+// #6176: a Device's message typed while the agent works, then a question the agent asks over its box. Its Enter is in: the
+// engine took it, and the pane goes to the answer at once, not after its looks for a box the answer has to close.
+describe('a message typed as the agent asks something', () => {
+  afterEach(() => vi.useRealTimers())
+
+  const asked = (asking: boolean) => {
+    vi.useFakeTimers()
+    const onDelivery = vi.fn(), sendKey = vi.fn(async () => true), statuses: string[] = [], kept: string[] = []
+    let held = 0
+    const device = makeDevice({ onDelivery, sendKey, capture: async () => null, isAwaitingUser: async () => false,
+      asking: async () => asking, acquireControl: () => { held++; return () => { held-- } },
+      left: { keep: (_id: string, text: string) => { kept.push(text) }, going: () => () => true, has: () => false, stopped: () => false } as unknown as DeviceInputDeps['left'],
+      onInputStatus: event => { if (event.deliveryId === 'A') statuses.push(event.phase) } })
+    device.onTurnStarted('agent', 'existing task')
+    const outcomes = () => onDelivery.mock.calls.map(([event]) => event).filter(event => event.deliveryId === 'A')
+      .map(event => event.reason ? `${event.state} ${event.reason}` : event.state)
+    return { device, sendKey, statuses, kept, outcomes, held: () => held }
+  }
+
+  it('lets the pane go once its Enter is in, says it was taken once, and presses nothing after', async () => {
+    const d = asked(true)
+    d.device.submit('agent', 'look at the logs', 'A')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(d.held()).toBe(0)
+    // Answered No: its own turn follows.
+    d.device.onTurnStarted('agent', 'look at the logs')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(d.statuses.filter(phase => phase === 'accepted')).toEqual(['accepted'])
+    expect(d.outcomes()).toEqual(['queued', 'delivered', 'started'])
+    expect(d.sendKey).not.toHaveBeenCalled()
+    d.device.forget('agent')
+  })
+
+  it('says nothing more of it when no turn of its own follows, and keeps its words for the next write to look at', async () => {
+    const d = asked(true)
+    d.device.submit('agent', 'look at the logs', 'A')
+    await vi.advanceTimersByTimeAsync(1)
+    // Answered Yes: the engine read it in the same turn, which ends.
+    d.device.onTurnEnded('agent')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(d.statuses.filter(phase => phase === 'accepted' || phase === 'unconfirmed')).toEqual(['accepted'])
+    expect(d.outcomes()).toEqual(['queued', 'delivered'])
+    expect(d.kept).toEqual(['look at the logs'])
+    expect(d.sendKey).not.toHaveBeenCalled()
+    d.device.forget('agent')
+  })
+
+  it('its own turn begun while the question is read: started, said taken once, its words kept by no one', async () => {
+    vi.useFakeTimers()
+    let read!: (open: boolean) => void
+    const kept: string[] = [], statuses: string[] = [], onDelivery = vi.fn()
+    const device = makeDevice({ onDelivery, capture: async () => null, isAwaitingUser: async () => false,
+      asking: () => new Promise<boolean>((done) => { read = done }), acquireControl: () => () => {},
+      left: { keep: (_id: string, text: string) => { kept.push(text) }, going: () => () => true, has: () => false, stopped: () => false } as unknown as DeviceInputDeps['left'],
+      onInputStatus: event => { if (event.deliveryId === 'A') statuses.push(event.phase) } })
+    device.onTurnStarted('agent', 'existing task')
+    device.submit('agent', 'look at the logs', 'A')
+    await vi.advanceTimersByTimeAsync(1)
+    device.onTurnStarted('agent', 'look at the logs')
+    read(true)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(statuses.filter(phase => phase === 'accepted')).toEqual(['accepted'])
+    expect(kept).toEqual([])
+    expect(onDelivery).toHaveBeenCalledWith(expect.objectContaining({ deliveryId: 'A', state: 'started' }))
+    device.forget('agent')
+  })
+
+  it('ends as stopped, its words kept by no one, when a Stop comes while the question is read', async () => {
+    vi.useFakeTimers()
+    let going = true, read!: (open: boolean) => void
+    const kept: string[] = [], statuses: string[] = [], onDelivery = vi.fn()
+    const device = makeDevice({ onDelivery, capture: async () => null, isAwaitingUser: async () => false,
+      asking: () => new Promise<boolean>((done) => { read = done }), acquireControl: () => () => {},
+      left: { keep: (_id: string, text: string) => { kept.push(text) }, going: () => () => going, has: () => false, stopped: () => false } as unknown as DeviceInputDeps['left'],
+      onInputStatus: event => { if (event.deliveryId === 'A') statuses.push(event.phase) } })
+    device.onTurnStarted('agent', 'existing task')
+    device.submit('agent', 'look at the logs', 'A')
+    await vi.advanceTimersByTimeAsync(1)
+    going = false
+    read(true)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(statuses).not.toContain('accepted')
+    expect(kept).toEqual([])
+    expect(onDelivery).toHaveBeenCalledWith(expect.objectContaining({ deliveryId: 'A', state: 'unknown', reason: 'cancelled_after_paste' }))
+    device.forget('agent')
+  })
+
+  // Claude Code 2.1.358 draws its permission over a draft in its box (#6173): words seen there are not taken.
+  it('says nothing taken of its words seen under a permission drawn over them, and presses no Enter on them', async () => {
+    vi.useFakeTimers()
+    const pane = readFileSync(new URL('../engines/claude/__fixtures__/draft-permission-2.1.358-80x24.txt', import.meta.url), 'utf8')
+    const onDelivery = vi.fn(), sendKey = vi.fn(async () => true), statuses: string[] = []
+    const device = makeDevice({ onDelivery, sendKey, capture: async () => pane, isAwaitingUser: async () => true, asking: async () => true,
+      left: { keep: () => {}, going: () => () => true, has: () => false, stopped: () => false } as unknown as DeviceInputDeps['left'],
+      onInputStatus: event => { if (event.deliveryId === 'A') statuses.push(event.phase) } })
+    device.onTurnStarted('agent', 'existing task')
+    device.submit('agent', 'half a made-up sentence', 'A')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(statuses).not.toContain('accepted')
+    expect(sendKey).not.toHaveBeenCalled()
+    device.forget('agent')
+  })
+
+  it('keeps the pane through its looks on a screen it cannot read with nothing asked, as before', async () => {
+    const d = asked(false)
+    d.device.submit('agent', 'look at the logs', 'A')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(d.held()).toBe(1)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(d.held()).toBe(0)
+    expect(d.statuses).toContain('unconfirmed')
+    d.device.forget('agent')
+  })
+})

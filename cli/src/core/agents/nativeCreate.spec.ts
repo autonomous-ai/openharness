@@ -1,5 +1,6 @@
 /** The real receipt → create → native hook proof → trust composition, with no real pane. */
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -54,11 +55,38 @@ it('records Claude trust at its captured shell home when that shell omitted CLAU
   expect(readFileSync(ambient, 'utf8')).toBe('{}\n')
 }, 30_000) // As the core gate gives every test: with each fsync 100 ms slower this took up to 6.5 s, past the default 5 s.
 
-it.each([[true, 'alone'], [false, 'alone'], [true, 'as another Codex writes config.toml']] as const)('completes native Codex preparation before its dispatch claim with saved local authority %s, %s', async (local, beside) => {
+/** The real requests, receipts and Codex preparation around the pane that [spawn] stands for. [claimed]: run once a create's
+ *  request is claimed, right before its dispatch. */
+async function composition(pending: RegisteredSession, claimed: () => void = () => {}) {
   const { createAgentCreator } = await import('./create.js')
   const { createLaunchRequests } = await import('./launches.js')
   const { AgentCreationReceipts } = await import('../../lib/agentCreationReceipt.js')
   const { inspectNativeLaunch } = await import('../../engines/nativeLaunch.js')
+  const native = vi.fn<NonNullable<CreateAgentDeps['native']>>((engine, source) => inspectNativeLaunch(engine, source))
+  const creator = createAgentCreator({ native,
+    createBackend: {} as CreateAgentDeps['createBackend'], registry: {} as CreateAgentDeps['registry'],
+    externalResume: async () => { throw Error('unexpected external resume') }, watchNewPane: async () => {},
+    announceSession: () => {}, attach: () => {}, prepareApiTools: () => {},
+    hookPort: 19473, hooksDisabled: false, installOpencodePlugin: async () => true,
+    gridLaunchMachine: () => ({}) as never, buildGridLaunch: async () => { throw Error('unexpected grid') },
+    terminalHintMachineName: () => 'Fixture', blocksFolder: () => false, gridSetup: () => null, privateGridName: async () => null,
+    dshLaunch: { launch: async () => { throw Error('unexpected DSH') }, materialize: async () => { throw Error('unexpected DSH') } },
+    syncProfileHome: async () => [],
+  })
+  const prepareCreate: typeof creator.prepare = async (...given) => {
+    const ready = await creator.prepare(...given)
+    return ready.ok ? { ...ready, dispatch: () => { claimed(); return ready.dispatch() } } : ready
+  }
+  const receipts = new AgentCreationReceipts(join(root, 'receipts'))
+  const requests = createLaunchRequests({ receipts, createAgent: () => creator, prepareCreate,
+    forkAgent: () => null, resumeAgent: () => null, restartAgent: () => null,
+    byAgent: () => pending, stoppedAgent: () => undefined, toProject: async () => ({ agentId: pending.agentId }) as never, modelTarget: async () => null,
+    workspaces: () => null })
+  stop = requests.stop
+  return { requests, receipts, native }
+}
+
+it.each([[true, 'alone'], [false, 'alone'], [true, 'as another Codex writes config.toml']] as const)('completes native Codex preparation before its dispatch claim with saved local authority %s, %s', async (local, beside) => {
   const { projectsRoot } = await import('../../lib/projectFolder.js')
   const cwd = join(projectsRoot(), 'workspace'); mkdirSync(cwd, { recursive: true })
   const config = join(process.env.CODEX_HOME!, 'config.toml')
@@ -77,22 +105,7 @@ it.each([[true, 'alone'], [false, 'alone'], [true, 'as another Codex writes conf
     expect(readFileSync(join(process.env.CODEX_HOME!, 'hooks.json'), 'utf8')).toContain('notify.mjs')
     return { ok: true, pending, spawned: { runtime: { backend: 'tmux', paneId: '%fixture' } } }
   })
-  const creator = createAgentCreator({ native: (engine, source) => inspectNativeLaunch(engine, source),
-    createBackend: {} as CreateAgentDeps['createBackend'], registry: {} as CreateAgentDeps['registry'],
-    externalResume: async () => { throw Error('unexpected external resume') }, watchNewPane: async () => {},
-    announceSession: () => {}, attach: () => {}, prepareApiTools: () => {},
-    hookPort: 19473, hooksDisabled: false, installOpencodePlugin: async () => true,
-    gridLaunchMachine: () => ({}) as never, buildGridLaunch: async () => { throw Error('unexpected grid') },
-    terminalHintMachineName: () => 'Fixture', blocksFolder: () => false, gridSetup: () => null, privateGridName: async () => null,
-    dshLaunch: { launch: async () => { throw Error('unexpected DSH') }, materialize: async () => { throw Error('unexpected DSH') } },
-    syncProfileHome: async () => [],
-  })
-  const receipts = new AgentCreationReceipts(join(root, 'receipts'))
-  const requests = createLaunchRequests({ receipts, createAgent: () => creator, prepareCreate: creator.prepare,
-    forkAgent: () => null, resumeAgent: () => null, restartAgent: () => null,
-    byAgent: () => pending, stoppedAgent: () => undefined, toProject: async () => ({ agentId: pending.agentId }) as never, modelTarget: async () => null,
-    workspaces: () => null })
-  stop = requests.stop
+  const { requests } = await composition(pending)
   const replies: Record<string, unknown>[] = []
   const input = { creationId: 'native_trust_fixture_1', engine: 'codex', cwd, bypassPermission: false, prompt: 'original prompt' }
   await requests.create(input, { local }, result => { replies.push(result) })
@@ -116,3 +129,47 @@ it.each([[true, 'alone'], [false, 'alone'], [true, 'as another Codex writes conf
   expect(spawn).toHaveBeenCalledOnce()
   expect(readFileSync(config, 'utf8').includes('trust_level = "trusted"')).toBe(local)
 }, 90_000) // Cold, this file's imports alone took up to 22.6 s in those runs.
+
+// Thirty Codex created at once write one config.toml: one whose settings changed once its request was claimed was refused
+// there, and never started (#6146). It opens its pane; the guard in it holds the engine, and the request starts it again.
+it.each(['config.toml', 'the executable', 'nothing'] as const)('starts a claimed Codex once, %s changed before its pane opened', async (what) => {
+  const { nativeLaunchGuard } = await import('../../engines/kit/nativeLaunchGuard.js')
+  const { guardHold } = await import('../../lib/restoreAgents.js')
+  const { createRestoreLaunch } = await import('./restoreLaunch.js')
+  const { projectsRoot } = await import('../../lib/projectFolder.js')
+  const cwd = join(projectsRoot(), 'workspace'); mkdirSync(cwd, { recursive: true })
+  const rows: RegisteredSession[] = [], panes: string[] = []
+  const pending = { agentId: 'fixture-agent', engine: 'codex', cwd, sessionId: '', runtimes: [] } as unknown as RegisteredSession
+  const { requests, receipts, native } = await composition(pending, () => {
+    if (what === 'config.toml') appendFileSync(join(process.env.CODEX_HOME!, 'config.toml'), '\n[projects."/fixture/other"]\ntrust_level = "trusted"\n')
+    if (what === 'the executable') appendFileSync(join(root, 'bin', 'codex'), '# another version\n')
+  })
+  spawn.mockImplementation(async (options: { current(): boolean; argv(attempt: number): string[]; nativeToken: string; creationId: string }) => {
+    if (!options.current()) return { ok: false, error: 'SPAWN_FAILED', detail: 'refused' }
+    expect(options.argv(1).join(' ')).toContain('original prompt')
+    // The guard this argv carries, run as the pane's shell runs it.
+    const inspected = await native.mock.results[0]!.value
+    const launch = { ...inspected.launch, ready: () => true }
+    panes.push(execFileSync('/bin/sh', ['-c', `${nativeLaunchGuard(launch, process.execPath, 'printf held; exit 0')}printf engine`], { encoding: 'utf8' }))
+    rows.push({ ...pending, creationId: options.creationId, launch: { state: 'starting', nativeToken: options.nativeToken } })
+    return { ok: true, pending, spawned: { runtime: { backend: 'tmux', paneId: '%fixture' } } }
+  })
+  const input = { creationId: 'native_claimed_fixture_1', engine: 'codex', cwd, bypassPermission: false, prompt: 'original prompt' }
+  await requests.create(input, { local: true }, () => {})
+  await vi.waitFor(async () => {
+    let answer: Record<string, unknown> = {}
+    await requests.createStatus({ creationId: input.creationId }, { local: true }, reply => { answer = reply })
+    expect(answer).toMatchObject({ state: 'created' })
+  }, { timeout: 40_000, interval: 200 })
+  expect(panes).toEqual([what === 'nothing' ? 'engine' : 'held'])
+  expect(rows).toHaveLength(1)
+  if (what === 'nothing') return
+  // What its watcher makes of the held pane (newPane.ts), and what the pass that starts it again launches: the task, once.
+  const row = rows[0]!, launch = vi.fn(() => ({}) as never)
+  row.launch = guardHold(row, (row.launch as { nativeToken: string }).nativeToken)
+  expect(row.launch).toMatchObject({ state: 'held', startsAgain: true })
+  await createRestoreLaunch({ checkFolder: async () => 'ok' as never, relaunchOverrides: async () => ({ ok: true, overrides: { env: {}, extraArgs: [], clearEnv: [] } }),
+    downgradedPermission: async () => ({}), prepareSessionResume: async () => {}, askRunning: async () => null, refreshGridWebSearch: () => {}, launch, receipts,
+  })(row, { current: () => true })
+  expect(launch).toHaveBeenCalledExactlyOnceWith(row, expect.objectContaining({ agentId: 'fixture-agent', firstPrompt: 'original prompt' }), expect.anything(), expect.anything())
+}, 90_000)

@@ -260,7 +260,9 @@ it('fails a post-rc held create made without a creationId, with words that say w
   expect(await row()).toMatchObject(failed)
   expect(pane).toBeTruthy()
   expect(dispatched()).toEqual([])
-  expect(await c.request('agent_restart', { agentId: id }, 15_000)).toMatchObject({ error: 'NO_ACTIVE_PROCESS' })
+  // Restart says what the row says, and starts nothing.
+  const { error, detail } = failed.launch
+  expect(await c.request('agent_restart', { agentId: id }, 15_000)).toMatchObject({ error, detail })
   expect(await row()).toMatchObject(failed)
   // The held shell stays: a closed pane would turn the tile Unavailable and let discovery remove the row, words and all.
   expect((await d.tmux.run('list-panes', '-a', '-F', '#{pane_id}')).split('\n')).toContain(pane)
