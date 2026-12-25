@@ -25,7 +25,6 @@ class _ScriptedDiscovery extends LocalCliDiscovery {
   final List<LocalCliProbe> answers;
   int ensureCalls = 0;
   int superviseCalls = 0;
-  void Function(LocalCliEndpoint endpoint)? onReady;
   void Function(LocalCliEndpoint endpoint)? onSnapshot;
   void Function(bool online)? onBackendOnline;
 
@@ -49,13 +48,11 @@ class _ScriptedDiscovery extends LocalCliDiscovery {
     bool Function(DateTime now)? spawnAllowedAt,
     Future<bool> Function()? stillSignedIn,
     void Function()? onSignedOut,
-    void Function(LocalCliEndpoint endpoint)? onReady,
     void Function(LocalCliEndpoint endpoint)? onSnapshot,
     void Function(bool online)? onBackendOnline,
     Future<void> Function(int pid)? checkOwner,
   }) {
     superviseCalls++;
-    this.onReady = onReady;
     this.onSnapshot = onSnapshot;
     this.onBackendOnline = onBackendOnline;
     return Timer(const Duration(days: 1), () {});
@@ -224,7 +221,6 @@ class _LateDaemon extends LocalCliDiscovery {
     bool Function(DateTime now)? spawnAllowedAt,
     Future<bool> Function()? stillSignedIn,
     void Function()? onSignedOut,
-    void Function(LocalCliEndpoint endpoint)? onReady,
     void Function(LocalCliEndpoint endpoint)? onSnapshot,
     void Function(bool online)? onBackendOnline,
     Future<void> Function(int pid)? checkOwner,
@@ -232,7 +228,6 @@ class _LateDaemon extends LocalCliDiscovery {
     spawnAllowedAt: (_) => true,
     stillSignedIn: stillSignedIn,
     onSignedOut: onSignedOut,
-    onReady: onReady,
     onSnapshot: onSnapshot,
     onBackendOnline: onBackendOnline,
     checkOwner: checkOwner,
@@ -748,11 +743,11 @@ void main() {
     expect(notifier.lastError, contains('still scanning for agents'));
     expect(notifier.lastErrorRetryable, isTrue);
     expect(notifier.refreshes, 0);
-    expect(discovery.onReady, isNotNull);
+    expect(discovery.onSnapshot, isNotNull);
 
     // …and the daemon finishes its handshake. The callback fires the retry
     // without awaiting it; `retryMachines` hands back that same in-flight run.
-    discovery.onReady!(_endpoint);
+    discovery.onSnapshot!(_endpoint);
     await notifier.retryMachines();
 
     expect(notifier.lastError, isNull);

@@ -866,6 +866,15 @@ List<String> _keptReasons(Object? kept) => kept is List
 /// `WINDOW_FAILED` arrives before the Desktop gives up.
 const _agentBrowserWindowTimeout = Duration(seconds: 30);
 
+/// The daemon gate's failure. Printed as its line alone, as the window shows it.
+class _DaemonNotReady implements Exception {
+  const _DaemonNotReady(this.line);
+  final String line;
+
+  @override
+  String toString() => line;
+}
+
 class AppNotifier extends ChangeNotifier {
   final AuthSession session;
 
@@ -1343,9 +1352,10 @@ class AppNotifier extends ChangeNotifier {
   /// How often a machine with a held harness is read again ([_watchHeldLaunches]).
   @visibleForTesting
   Duration heldLaunchSyncInterval = const Duration(seconds: 3);
-  // Keeps the local `harness` daemon alive for the whole app run — started once after the first
-  // successful bootstrap (see `ensureCliDaemonReady`), cancelled on dispose. Cancelling only stops this
-  // Dart-side loop; the daemon itself self-daemonizes and must keep running after the app quits.
+  // Keeps the local `harness` daemon alive for the whole app run — started once the first look at the
+  // daemon is over, whatever it found (see `ensureCliDaemonReady`), cancelled on dispose. Cancelling
+  // only stops this Dart-side loop; the daemon itself self-daemonizes and must keep running after the
+  // app quits.
   Timer? _daemonSupervisionTimer;
   // Backend REST can fail while the daemon and its WebSocket remain ready. Recover that list
   // independently, with capped backoff and the same in-flight request as a manual retry.
@@ -1374,9 +1384,18 @@ class AppNotifier extends ChangeNotifier {
   int _machineRecoveryAttempts = 0;
   String? _machineLoadError;
 
-  /// The last [ensureCliDaemonReady] did not reach a ready daemon — the one
-  /// error the supervisor's ready transition is allowed to retry away.
-  bool _daemonGateFailed = false;
+  /// What the last [ensureCliDaemonReady] said when it did not reach a ready daemon, null once one
+  /// was — the one error a daemon that comes up later is allowed to retry away.
+  String? _daemonGateError;
+
+  /// The daemon gate's new state. Its own line, when that is the one on screen, follows it; any other
+  /// error sharing [_lastError] stays.
+  void _noteDaemonGate(String? error) {
+    if (_lastError != null && _lastError == _daemonGateError) {
+      _lastError = error;
+    }
+    _daemonGateError = error;
+  }
 
   /// The daemon's backend link as it last reported it (`/api/status.connected`), fed by the boot
   /// probe and then by the supervisor's 5s tick. Null until a daemon has answered at all. False is
@@ -6901,6 +6920,15 @@ class AppNotifier extends ChangeNotifier {
       return;
     }
     await daemon;
+    if (daemonFailed && _authWorkCurrent(revision)) {
+      // The tabs can take longer to restore than the daemon to come up: look once more before
+      // opening on its error.
+      final endpoint = await _discovery.discover();
+      if (endpoint != null && _authWorkCurrent(revision)) {
+        _daemonReady(endpoint);
+        daemonFailed = false;
+      }
+    }
     if (daemonFailed) {
       final error = daemonFailure;
       _bootStatusMessage = null;
@@ -7093,6 +7121,9 @@ class AppNotifier extends ChangeNotifier {
       await ensureCliDaemonReady();
     } catch (error) {
       if (!_authWorkCurrent(revision)) return;
+      // A guest ends on the desk here too: a launch that lost its account at this gate would
+      // otherwise stay on the opening screen, where nobody sees the line.
+      status = AppStatus.authenticated;
       _lastError = '$error';
       _lastErrorRetryable = true;
       notifyListeners();
@@ -7383,39 +7414,57 @@ class AppNotifier extends ChangeNotifier {
     _logDaemonProbe(probe);
     switch (probe.state) {
       case LocalCliProbeState.ready:
-        _cliEndpoint = probe.endpoint;
-        _daemonGateFailed = false;
-        _noteBackendOnline(probe.endpoint!.backendOnline);
+        _daemonReady(probe.endpoint!);
+        _startDaemonSupervision(discovery);
       case LocalCliProbeState.notReady:
-        _daemonGateFailed = true;
         // Running, not ready — most often a daemon fresh from a self-update still shaking hands
         // with the backend. Not "did not start": that sentence sends people to run `harness start`
         // against a daemon that is up, and the CLI's own lock will just tell them so. It keeps
         // retrying by itself; the supervisor below picks the app up the moment it gets there.
-        _startDaemonSupervision(discovery);
-        throw StateError(
+        _failDaemonGate(
           'Harness is running${probe.version == null ? '' : ' (v${probe.version})'} but is not '
           'ready yet — ${probe.reason}. It usually finishes on its own; retry in a moment.',
         );
       case LocalCliProbeState.down:
-        _daemonGateFailed = true;
         // A daemon missing because its session ended is not an environment problem — and no longer a
         // reason to stop, either: it starts WITHOUT a session and serves this computer. So the window
         // is told it has become a guest (a banner, and the sheet on the next reach for another
         // machine) and the supervisor goes on bringing the daemon back.
         // Not while `harness uninstall` holds its marker: the CLI it would run is being removed (see [_checkAuthStatus]).
         if (!discovery.uninstallHeld()) {
-          final authStatus = await cliLogin.checkStatus();
+          var loggedIn = true;
+          try {
+            loggedIn = (await cliLogin.checkStatus()).loggedIn;
+          } catch (error) {
+            // No answer is not a sign-out, and the daemon still has to be waited for.
+            appLog.warn('daemon', 'signed-in check failed', error: error);
+          }
           if (!_authWorkCurrent(revision)) return;
-          if (!authStatus.loggedIn && signedIn) {
+          if (!loggedIn && signedIn) {
             _signedOutAtRuntime(_signedOutMessage);
+            // The window is becoming a guest, and that comes back through here by itself.
+            if (!_authWorkCurrent(revision)) return;
           }
         }
-        throw StateError(
-          'The local Harness daemon did not start. Try running `harness start` yourself, then reopen the app.',
+        _failDaemonGate(
+          'Harness has not started on this computer yet. This window loads as soon as it does. '
+          'Still here in a minute? Run `harness start` in a terminal.',
         );
     }
-    _startDaemonSupervision(discovery);
+  }
+
+  void _daemonReady(LocalCliEndpoint endpoint) {
+    _cliEndpoint = endpoint;
+    _noteDaemonGate(null);
+    _noteBackendOnline(endpoint.backendOnline);
+  }
+
+  /// Ends [ensureCliDaemonReady] without a daemon: [line] is what the window shows, and the
+  /// supervisor goes on looking for the daemon.
+  Never _failDaemonGate(String line) {
+    _noteDaemonGate(line);
+    _startDaemonSupervision(_discovery);
+    throw _DaemonNotReady(line);
   }
 
   /// Settings › Devices could not see the local network. Without a paired
@@ -7474,10 +7523,10 @@ class AppNotifier extends ChangeNotifier {
   @visibleForTesting
   void noteBackendOnlineForTest(bool online) => _noteBackendOnline(online);
 
-  /// Supervision starts once the daemon is at least ANSWERING — ready or still connecting. It used to
-  /// wait for ready, out of fear of a concurrent `harness start` from both places; the supervisor
-  /// no longer spawns while anything answers on the port, so that race is gone, and starting it on
-  /// a not-ready daemon is what lets a boot that landed mid-update recover without a click.
+  /// Supervision starts whatever the gate found — ready, still connecting or nobody there (a computer
+  /// that just restarted, #6193): it is the only thing that looks again, so without it a daemon that
+  /// comes up late is never noticed. It never spawns while anything answers on the port, nor while
+  /// the daemon is held down on purpose ([LocalCliDiscovery.spawnHeld]).
   void _startDaemonSupervision(LocalCliDiscovery discovery) {
     _daemonSupervisionTimer ??= discovery.startSupervising(
       spawnAllowedAt: inSpawnSlot,
@@ -7487,24 +7536,23 @@ class AppNotifier extends ChangeNotifier {
       onSignedOut: () {
         if (signedIn) _signedOutAtRuntime(_signedOutMessage);
       },
-      onSnapshot: _updateLocalProjectSnapshot,
+      onSnapshot: (endpoint) {
+        _updateLocalProjectSnapshot(endpoint);
+        _recoverFromDaemonGate();
+      },
       onBackendOnline: _noteBackendOnline,
       checkOwner: _daemonOwner == null
           ? null
           : (daemonPid) => _daemonOwner.check(daemonPid),
-      onReady: (endpoint) {
-        // Back (or here for the first time). If the app is sitting on the error strip from a boot
-        // or reload that found the daemon not ready, this is the moment it was waiting for.
-        //
-        // Gated on OUR failure, not on `_lastError`: that strip is shared with errors this cannot
-        // fix (an agent that failed to launch, say), and the supervisor's first tick after every
-        // boot would otherwise clear one of those five seconds after it appeared.
-        if (_cliEndpoint == null || _daemonGateFailed) {
-          _cliEndpoint ??= endpoint;
-          unawaited(retryMachines());
-        }
-      },
     );
+  }
+
+  /// The daemon answers ready: a window sitting on the gate's line loads now. Asked at every ready
+  /// probe and not only at the first, as a gate that looked just before the daemon came up can fail
+  /// after it. Not during a launch, which looks once more by itself before it opens.
+  void _recoverFromDaemonGate() {
+    if (_daemonGateError == null || status != AppStatus.authenticated) return;
+    unawaited(_retryMachines(automatic: false, recovering: true));
   }
 
   void _updateLocalProjectSnapshot(LocalCliEndpoint endpoint) {
@@ -7757,7 +7805,7 @@ class AppNotifier extends ChangeNotifier {
     _groupSyncedAt.clear();
     _sharingDiscoveryBusy = false;
     _sharingDiscoveryAgain = false;
-    _daemonGateFailed = false;
+    _noteDaemonGate(null);
     _bootStatusMessage = null;
     _clearAllTurnActivity();
     // Start all terminal detachments while their original transports exist.
@@ -11982,23 +12030,31 @@ class AppNotifier extends ChangeNotifier {
     return _retryMachines(automatic: false);
   }
 
-  Future<void> _retryMachines({required bool automatic}) {
+  /// [recovering] is the daemon having come up by itself: errors that are not its own stay.
+  Future<void> _retryMachines({
+    required bool automatic,
+    bool recovering = false,
+  }) {
     if (_disposed) return Future<void>.value();
     final inFlight = _retryInFlight;
     if (inFlight != null) return inFlight;
     late final Future<void> run;
-    run = _performRetryMachines(automatic: automatic).whenComplete(() {
-      if (identical(_retryInFlight, run)) {
-        _retryInFlight = null;
-        if (!_disposed) notifyListeners();
-      }
-    });
+    run = _performRetryMachines(automatic: automatic, recovering: recovering)
+        .whenComplete(() {
+          if (identical(_retryInFlight, run)) {
+            _retryInFlight = null;
+            if (!_disposed) notifyListeners();
+          }
+        });
     _retryInFlight = run;
     notifyListeners();
     return run;
   }
 
-  Future<void> _performRetryMachines({required bool automatic}) async {
+  Future<void> _performRetryMachines({
+    required bool automatic,
+    required bool recovering,
+  }) async {
     final revision = _authRevision;
     if (!_authWorkCurrent(revision)) return;
     if (isGuest && _guestDeskRestorePending) {
@@ -12034,7 +12090,7 @@ class AppNotifier extends ChangeNotifier {
     }
     try {
       if (!await refreshMachines() || !_authWorkCurrent(revision)) return;
-      if (!automatic) _lastError = null;
+      if (!automatic && !recovering) _lastError = null;
       if (!_localSeatFollowed) await _followLocalMachineIdThenDesk(revision);
       if (signedIn) _deskEnsure(revision);
     } catch (error) {
