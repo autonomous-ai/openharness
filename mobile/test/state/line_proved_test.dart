@@ -17,8 +17,9 @@ void main() {
   /// A signed-in phone whose computers, [ids], are connected, each running agent `a`, which rests.
   _Phone phone(FakeAsync async, {List<String> ids = const ['m']}) {
     final rig = viewerApp();
+    rig.app.syncClock = async.getClock(DateTime(2026, 12, 25)).now;
     for (final id in ids) {
-      rig.conns[id] = _Line();
+      rig.conns[id] = _Line(clock: rig.app.syncClock);
     }
     rig.api.onMachines = () async => [for (final id in ids) remoteMachine(id)];
     final phone = _Phone(async, rig);
@@ -151,9 +152,10 @@ void main() {
       onPhone((phone) {
         phone.unanswered('terminal_capabilities');
         phone.awayAndBack();
+        phone.async.elapse(const Duration(seconds: 1));
         phone.beats();
         phone.line().answers['terminal_capabilities'] = (_) => capabilities();
-        phone.async.elapse(const Duration(milliseconds: 2999));
+        phone.async.elapse(const Duration(milliseconds: 1999));
         expect(phone.app.lineProved('m'), isFalse);
 
         phone.async.elapse(const Duration(milliseconds: 1));
@@ -181,6 +183,7 @@ void main() {
         );
         RestartAgentResult? said;
         unawaited(phone.app.restartAgent('m', 'a').then((r) => said = r));
+        phone.async.elapse(const Duration(seconds: 1));
         phone.awayAndBack();
         phone.async.elapse(const Duration(milliseconds: 9999));
         expect(said, isNull);
@@ -201,6 +204,7 @@ void main() {
           ..holds('agent_restart')
           ..unanswered('terminal_capabilities');
         unawaited(phone.app.restartAgent('m', 'a'));
+        phone.async.elapse(const Duration(seconds: 1));
         phone.awayAndBack();
         phone.async.elapse(const Duration(milliseconds: 9999));
         expect(phone.line().redials, 0);
@@ -219,11 +223,13 @@ void main() {
           final restarted = phone.holds('agent_restart');
           phone.unanswered('terminal_capabilities');
           unawaited(phone.app.restartAgent('m', 'a'));
+          phone.async.elapse(const Duration(seconds: 1));
           phone.awayAndBack();
+          phone.async.elapse(const Duration(seconds: 1));
           phone.beats();
           if (!waits) restarted.single.complete({});
           const instant = Duration(milliseconds: 1);
-          phone.async.elapse(dialledAt - instant);
+          phone.async.elapse(dialledAt - const Duration(seconds: 1) - instant);
           expect(phone.line().redials, 0, reason: 'waits: $waits');
           phone.async.elapse(instant);
           expect(phone.line().redials, 1, reason: 'waits: $waits');
@@ -238,6 +244,7 @@ void main() {
           ..holds('agent_restart')
           ..unanswered('terminal_capabilities');
         unawaited(phone.app.restartAgent('m', 'a'));
+        phone.async.elapse(const Duration(seconds: 1));
         phone.awayAndBack();
         phone.async.elapse(const Duration(seconds: 3));
         expect(phone.line().redials, 1);
@@ -267,8 +274,9 @@ void main() {
           ..unanswered('terminal_capabilities')
           ..awayAndBack();
         unawaited(phone.app.restartAgent('m', 'a'));
+        phone.async.elapse(const Duration(seconds: 1));
         phone.beats();
-        phone.async.elapse(const Duration(milliseconds: 5999));
+        phone.async.elapse(const Duration(milliseconds: 4999));
         expect(phone.line().redials, 0);
         phone.async.elapse(const Duration(milliseconds: 1));
         expect(phone.line().redials, 1);
@@ -375,7 +383,7 @@ void main() {
     test('to a computer first seen in a pocket is asked on the way back', () {
       onPhone((phone) {
         phone.app.handleAppPaused();
-        phone.rig.conns['n'] = _Line();
+        phone.rig.conns['n'] = _Line(clock: phone.app.syncClock);
         phone.rig.api.onMachines = () async => [
           remoteMachine('m'),
           remoteMachine('n'),
@@ -472,7 +480,7 @@ void main() {
       onPhone((phone) {
         phone.line().answers['agents_list'] = (_) async {
           await Future<void>.delayed(const Duration(seconds: 5));
-          phone.line().heard = DateTime.now();
+          phone.line().heard = phone.app.syncClock();
           await Future<void>.delayed(const Duration(seconds: 5));
           throw const WsRequestTimeout('agents_list');
         };
@@ -867,6 +875,8 @@ Map<String, dynamic> _agents(String? state) => {
 
 /// A computer's socket that may dial again, which is counted and never done.
 class _Line extends ScriptedConn {
+  _Line({super.clock});
+
   /// When it last heard its machine ([WsConn.lastHeardFromMachineAt]).
   DateTime? heard;
 
@@ -895,7 +905,7 @@ class _Line extends ScriptedConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
-    final waits = (type: type, asked: DateTime.now());
+    final waits = (type: type, asked: clock());
     waiting.add(waits);
     try {
       return await super.request(type, payload: payload, timeout: timeout);
@@ -970,8 +980,8 @@ class _Phone {
   /// A beat of a turn, which the relay carries as any frame of the computer's.
   void beats() {
     line()
-      ..heard = DateTime.now()
-      ..heardOverRelay = DateTime.now();
+      ..heard = app.syncClock()
+      ..heardOverRelay = app.syncClock();
     says('turn_heartbeat');
   }
 

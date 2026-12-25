@@ -3785,8 +3785,8 @@ class AppNotifier extends ChangeNotifier {
   @visibleForTesting
   static const staleProbesBeforeRedial = 2;
 
-  /// The clock the agent list's tick, the silence watch, [sentMessages] and an agent page's Interrupt read: a field
-  /// only so a test under a fake clock moves it.
+  /// The clock the agent list's tick, the silence watch, the question of a return ([_proveLine]), [sentMessages] and an
+  /// agent page's Interrupt read: a field only so a test under a fake clock moves it.
   DateTime Function() syncClock = DateTime.now;
 
   /// Per machine, the silence watch's look ([_checkSilence]), on its agent-list timer's lifetime.
@@ -13499,8 +13499,8 @@ class AppNotifier extends ChangeNotifier {
   /// terminal attached: that terminal has to be opened again whatever the answer.
   void _proveLines(DateTime pausedAt) {
     if (status != AppStatus.authenticated) return;
-    final back = DateTime.now();
-    final away = back.difference(pausedAt);
+    final away = DateTime.now().difference(pausedAt);
+    final back = syncClock();
     for (final machine in machineStates.values.toList()) {
       final machineId = machine.machine.machineId;
       final connection = _heldConnection(machineId);
