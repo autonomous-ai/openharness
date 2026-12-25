@@ -3292,13 +3292,14 @@ class AppNotifier extends ChangeNotifier {
       // Pushes sent while this socket is down reach nobody: the list is no longer current.
       machine.agentsListedAt = null;
       _stopAgentSyncTimer(machineId);
-      // Said here too: a refused select sets the status with no word to the chats.
+      // Said here too: a dial that fails takes a chat's first read with it, which the next line owes, and a refused
+      // select sets the status with no word to the chats.
       chatConversations.outOfHearing(machineId);
       // The marks of who works stand as they stood, each until its clock runs out, for the next line's
-      // first list to confirm or end ([_readWork]). What an agent asks goes: the next line tells it again.
+      // first list to confirm or end ([_readWork]). What an agent asks stands too, until that line says
+      // which questions are open (`commander_questions_open`).
       machine._work = _LineWork(machine.processingAgentIds);
       machine.pendingProcessingSessions.clear();
-      machine.blockedAgents.clear();
       // Same reasoning as above, mirrored: capture pendingOfflineAgentId from the currently-open
       // terminal (if any) so the connected branch above can reattach it, for every machine — this
       // used to be local-only, which is why a remote machine's terminal never came back on its own
@@ -7102,6 +7103,11 @@ class AppNotifier extends ChangeNotifier {
         !CommandCard.answersHere(option)) {
       return CommandCard.onComputer;
     }
+    // Its card stands over a lost line, where an answer would wait for the next one and look as if it went in.
+    if (stateOf(asked.machineId)?.connectionStatus !=
+        ConnectionStatus.connected) {
+      return 'Not sent. Try again.';
+    }
     try {
       final reply = await _conn(asked.machineId).requestAs(
         asked.requestId,
@@ -7133,9 +7139,9 @@ class AppNotifier extends ChangeNotifier {
     final key = _turnActivityKey(machineId, agentId);
     _turnActivityWatchdogs.remove(key)?.cancel();
     // Every ordinary end of a turn comes through here — `turn_ended`, a cancel's
-    // idle, a disconnect, a deleted agent — so this is where the clock stops. An
-    // end for a turn this process never saw start contributes nothing (see
-    // `HarnessStats.onTurnEnded`), which is what makes the disconnect sweep safe.
+    // idle, a new line's list, a deleted agent — so this is where the clock stops.
+    // An end for a turn this process never saw start contributes nothing (see
+    // `HarnessStats.onTurnEnded`), which is what makes the sweeps safe.
     stats.onTurnEnded(key);
     machineStates[machineId]?.processingAgentIds.remove(agentId);
   }
@@ -7154,7 +7160,7 @@ class AppNotifier extends ChangeNotifier {
     // A dialog is the engine's own screen, not the turn's: the daemon keeps it
     // past the turn's end while it is drawn and closes it itself, as the
     // Desktop's `clearQuestion: false` reads. So a turn's end ([keepDialog])
-    // leaves one; a disconnect or a deleted agent still clears it.
+    // leaves one; a computer that left or a deleted agent still clears it.
     final asked = machine?.blockedAgents[agentId];
     if (keepDialog && asked?.dialog != null) return;
     machine?.blockedAgents.remove(agentId);
@@ -13049,8 +13055,8 @@ class AppNotifier extends ChangeNotifier {
                 ? asked.withSince(known.since)
                 : asked;
             // Whether it is NEWS is the announcer's to say, not [known]'s:
-            // `blockedAgents` is emptied on every dropped socket, and the
-            // re-announce that follows is the same question — see
+            // `blockedAgents` lets go of a question at its turn's end too, and
+            // the daemon may say the same one again — see
             // `notify/question_notice.dart`.
             _announceQuestion(machine, asked);
           }

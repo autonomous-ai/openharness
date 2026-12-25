@@ -1689,17 +1689,93 @@ void main() {
     });
   });
 
-  /// Whether Stop is there, in each frame from now on.
-  List<bool> stopInFrames(WidgetTester tester) {
-    final stops = <bool>[];
-    void look(Duration _) {
-      stops.add(stopButton.evaluate().isNotEmpty);
-      tester.binding.addPostFrameCallback(look);
+  /// What [look] sees in each frame from now on.
+  List<T> inFrames<T>(WidgetTester tester, T Function() look) {
+    final seen = <T>[];
+    void frame(Duration _) {
+      seen.add(look());
+      tester.binding.addPostFrameCallback(frame);
     }
 
-    tester.binding.addPostFrameCallback(look);
-    return stops;
+    tester.binding.addPostFrameCallback(frame);
+    return seen;
   }
+
+  /// Whether Stop is there, in each frame from now on.
+  List<bool> stopInFrames(WidgetTester tester) =>
+      inFrames(tester, () => stopButton.evaluate().isNotEmpty);
+
+  group("a question's card, over a line whose socket closed by itself,", () {
+    final card = find.text('Approve Bash: make');
+
+    testWidgets('stands in every frame and moves no row, and goes as the next '
+        'line says that it was answered elsewhere', (tester) async {
+      final phone = await open(tester);
+      await phone.starts();
+      phone.lists('working');
+      await phone.hear('commander_question', _permission);
+      final was = tester.getRect(_row(hadWords.last));
+      final seen = inFrames(
+        tester,
+        () => (
+          card.evaluate().length,
+          _row(hadWords.last).evaluate().isEmpty
+              ? null
+              : tester.getRect(_row(hadWords.last)),
+        ),
+      );
+      Future<void> lineIsLost() async {
+        await phone.drops();
+        await tester.pump(_second);
+        await tester.pump();
+        await phone.returns();
+      }
+
+      await lineIsLost();
+      await phone.hear('commander_question', _permission);
+      await phone.hear('commander_questions_open', {
+        'requestIds': ['q_run'],
+      });
+      await lineIsLost();
+      expect(seen, isNotEmpty);
+      expect(seen.toSet(), {(1, was)});
+
+      await phone.hear('commander_questions_open', {'requestIds': <String>[]});
+      expect(card, findsNothing);
+      await phone.close();
+    });
+
+    testWidgets("says of an answer that it wasn't sent, and takes it once the "
+        'next one is up', (tester) async {
+      final phone = await open(tester);
+      await phone.hear('commander_question', _permission);
+      phone.line.ready = false;
+      await phone.drops();
+      List<Object?> answers() => [
+        ...?phone.conn.payloads['question_response']?.map(
+          (sent) => sent['answers'],
+        ),
+      ];
+      final no = find.widgetWithText(OutlinedButton, '2. No');
+      await tester.tap(no);
+      await frames(tester);
+      expect(find.text('Not sent. Try again.'), findsOneWidget);
+
+      await phone.comesUp();
+      await phone.hear('commander_question', _permission);
+      await phone.hear('commander_questions_open', {
+        'requestIds': ['q_run'],
+      });
+      expect(answers(), isEmpty, reason: 'it said so');
+      await tester.tap(no);
+      await frames(tester);
+      expect(answers(), [
+        {'Approve Bash': 'No'},
+      ]);
+      expect(find.textContaining('Not sent'), findsNothing);
+      await phone.close();
+    });
+  });
 
   testWidgets('at work, with a line whose socket closed by itself, Stop stands '
       'in every frame, and goes once the computer is not heard of for 12 s', (
@@ -1898,6 +1974,24 @@ void main() {
     }
   });
 }
+
+/// The computer's own card of a command that it waits on.
+const _permission = <String, dynamic>{
+  'requestId': 'q_run',
+  'questions': [
+    {
+      'key': 'Approve Bash',
+      'q': 'Approve Bash: make',
+      'options': ['Yes', 'No'],
+    },
+  ],
+  'permission': {
+    'dialog': 'permission',
+    'resolution': 'desktop',
+    'command': 'make',
+    'whole': true,
+  },
+};
 
 const _question = <String, dynamic>{
   'requestId': 'q1',

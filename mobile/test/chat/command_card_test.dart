@@ -259,22 +259,6 @@ void main() {
     await phone.close();
   });
 
-  testWidgets('after a dropped line, the card the computer says again is '
-      'answered as before', (tester) async {
-    final phone = await open(tester);
-    await phone.asks(_permission('rm -rf build'));
-    // The line drops: what the phone held of the computer goes with it.
-    phone.app.stateOf('m')!.blockedAgents.clear();
-    await phone._event('commander_questions_open', {'requestIds': <String>[]});
-    expect(find.text('Approve Bash: rm -rf build'), findsNothing);
-    // Back, the computer says what still waits.
-    await phone.asks(_permission('rm -rf build'));
-    await tester.tap(_button('3. No'));
-    await frames(tester);
-    expect(phone.answers.single['requestId'], 'q_run');
-    await phone.close();
-  });
-
   testWidgets('closed while its answer is on its way, its card goes', (
     tester,
   ) async {

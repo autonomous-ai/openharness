@@ -975,13 +975,17 @@ void main() {
         await phone.asks();
         await phone.send(_text);
         await phone.refusedFor({'id': 'q1'});
-        // Losing the computer answers nothing.
+        await tester.pump(const Duration(seconds: 1));
+        // Losing the computer answers nothing: the chat goes on saying that a question is asked, too.
+        const both = ['Needs you', _refused];
+        expect(phone.said, both);
         await phone.drop();
-        expect(phone.said, [_refused]);
+        expect(phone.said, both);
         await phone.reconnect();
+        expect(phone.said, both);
         await phone.asks();
         await phone.stillOpen(['q0', 'q1']);
-        expect(phone.said, [_refused]);
+        expect(phone.said, both);
         expect(phone.boxText, _text);
 
         await phone.dropAndReconnect();
