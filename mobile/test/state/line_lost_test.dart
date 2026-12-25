@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_transcript.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/state/app_state.dart';
-import 'package:harness_mobile/ws/ws_conn.dart';
 
 import '../viewer_app_fixture.dart';
 
@@ -42,7 +41,7 @@ void main() {
 
   for (final (name, ends, next) in ways) {
     test('$name: a chat hears it then, and one opened since is read once', () {
-      onPhone((phone) {
+      _onPhone((phone) {
         final chat = phone.opens('a');
         expect(chat.behind, isFalse);
         ends(phone);
@@ -64,7 +63,7 @@ void main() {
   for (final (name, ends, next) in ways.take(3)) {
     test('$name: a turn it still brings, whose end may never be told, is not '
         'under way on the next', () {
-      onPhone((phone) {
+      _onPhone((phone) {
         final chat = phone.opens('a');
         ends(phone);
         phone.says('turn_started');
@@ -93,7 +92,7 @@ void main() {
     ),
   ]) {
     test('$name: a chat hears it then', () {
-      onPhone((phone) {
+      _onPhone((phone) {
         final chat = phone.opens('a');
         expect(chat.behind, isFalse);
         ends(phone);
@@ -108,7 +107,7 @@ typedef _Way = void Function(_Phone phone);
 const _page = <String, dynamic>{'events': <Object>[], 'hasMore': false};
 
 /// [body] with a signed-in phone whose computer `m` is connected and runs agents `a` and `b`, which rest.
-void onPhone(void Function(_Phone phone) body) => fakeAsync((async) {
+void _onPhone(void Function(_Phone phone) body) => fakeAsync((async) {
   final rig = viewerApp();
   final line = rig.conns['m'] = _Line();
   line.answers
