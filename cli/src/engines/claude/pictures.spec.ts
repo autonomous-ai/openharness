@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { withPictures } from '../kit/submission.js'
+import { submissionReading } from '../worker/submissionProtocol.js'
+import { composerRows } from './composer.js'
 import { screen } from './screen.js'
 import { submission } from './submission.js'
 
@@ -78,6 +80,15 @@ describe('Backspace under its permission, press by press', () => {
     ['permission-over-ten-backspace-6', '80x24'], ['permission-over-two-backspace-2', '80x24']])('holds a message as a draft does while a mark stands: %s, at %s', (name, size) => {
     expect(screen.inspect(shown(name, size)).messageHold).toBe('draft_open')
   })
+})
+
+// The protocol's check would throw the whole reading away for a cell below the first, a message's without pictures too.
+it.each([['the prompt\'s own sign', '\u001b[7m❯\u001b[27m half'], ['the blank behind it', '❯\u001b[7m \u001b[27mhalf']])('tells no cursor where %s is drawn reversed', (_what, row) => {
+  const rule = '─'.repeat(40), capture = ['● Done.', '', rule, row, rule, '  ? for shortcuts'].join('\n')
+  expect(composerRows(capture)).toMatchObject({ rows: ['half'], cursor: null })
+  const reading = submission.read(capture, 'half')
+  expect(reading).toMatchObject({ box: 'own', draft: true, pictures: { marks: [], cursor: null } })
+  expect(submissionReading(reading)).toBe(true)
 })
 
 describe('a message with pictures against the box', () => {
