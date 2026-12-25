@@ -5214,6 +5214,19 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         t.controller.forget('s1')
       })
 
+      // Typed in the terminal, its words are not known: the engine puts them back in its box, and there they stay.
+      it('is told ended when it was typed in the terminal, only with its words back in the box', async () => {
+        for (const [after, told] of [['words-in-box-interrupted', 1], ['interrupted-command-left', 0]] as const) {
+          const t = late((_ms, keys) => keys.length ? screen(after) : screen('working-command'))
+          expect(await settle(t.controller.cancelConfirmed('s1'))).toBe(true)
+          expect(t.keys).toEqual(['Escape'])
+          t.controller.onTurnStarted('s1', 'typed by hand')
+          await vi.advanceTimersByTimeAsync(4_000)
+          expect(t.restop, after).toHaveBeenCalledTimes(told)
+          t.controller.forget('s1')
+        }
+      })
+
       it('is not told ended again where its own end comes with its start', async () => {
         const t = late((_ms, keys) => keys.length ? screen('interrupted-command-left') : screen('working-command'))
         await t.sent('hello')

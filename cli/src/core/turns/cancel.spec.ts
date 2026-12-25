@@ -184,6 +184,16 @@ describe('cancelling a turn', () => {
     expect(deps.turnStartedAt.has('s1')).toBe(false)
   })
 
+  // A new conversation is bound as its first turn's start is recorded, which may be while the Stop reads (#6216).
+  it('tells the end of the turn of a conversation bound since the Stop came', async () => {
+    const agent = { agentId: 'a1', sessionId: '' } as RegisteredSession
+    const { deps, run } = setup({ read: true }, { resolve: (id) => id === 'a1' ? { ...agent } : undefined })
+    deps.input.cancel.mockImplementationOnce(async (_id, over) => { agent.sessionId = 's1'; await over?.({ read: true }); return true })
+    expect(await run()).toBe(true)
+    expect(deps.emit.mock.calls).toEqual([aborted])
+    expect(deps.turnStartedAt.has('s1')).toBe(false)
+  })
+
   it('cancels by the id it was given when no agent has it, with or without a device', async () => {
     const { deps, service, run } = setup()
     await run('s9')

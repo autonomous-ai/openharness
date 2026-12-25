@@ -379,8 +379,9 @@ interface InputState {
   ends?: number
   /** A Stop that pressed nothing while a message's Enter had gone in: that message's turn, should it show by [until], is
    *  stopped then ([onTurnStarted]). Or, `ended`, one that ended that turn before its start was recorded, whose end is told
-   *  then, as the engine may tell none. Anything the person sends ends it. */
-  lateStop?: { fingerprint: string, until: number, ended?: true }
+   *  then, as the engine may tell none: `fingerprint` null where it was typed in the terminal, its words not known. Anything
+   *  the person sends ends it. */
+  lateStop?: { fingerprint: string | null, until: number, ended?: true }
   /** How many messages the person sent: one sent after a Stop began is their later work. */
   sends?: number
   /** How often the person typed into the terminal: the box is theirs from then ([lookBack]). */
@@ -1857,7 +1858,7 @@ export class SessionInputController {
         return
       }
       // Its message's turn, where none was open: its start may be recorded only once the Stop is over.
-      const unrecorded = state.turnOpen ? null : state.awaitingFingerprint
+      const unrecorded = !state.turnOpen, typed = state.awaitingFingerprint, { ends } = state
       let pressed: Pressed | null
       try { pressed = await this.pressStop(sessionId, session, state, begun) } catch (error) {
         // Its key went in and the turn went on: the box holds what the key left there, though nothing was stopped.
@@ -1872,8 +1873,8 @@ export class SessionInputController {
       // Refused, it moved nothing: what waits in the box stays kept as it was.
       this.keyPressed(sessionId, state, attempt, key !== 'not_started' && key !== 'rejected')
       const read = !!this.deps.submission.stop(session.engine)
-      if (read && !next && key !== 'not_started' && unrecorded !== null && state.awaitingFingerprint === unrecorded && state.sends === begun.sends) {
-        state.lateStop = { fingerprint: unrecorded, until: this.now() + LATE_STOP_MS, ended: true }
+      if (read && !next && key !== 'not_started' && unrecorded && !state.turnOpen && state.ends === ends && state.awaitingFingerprint === typed && state.sends === begun.sends) {
+        state.lateStop = { fingerprint: typed, until: this.now() + LATE_STOP_MS, ended: true }
       }
       if (!next) this.interrupted(sessionId, state)
       if (!read && key !== 'not_started') state.ctrlC = 'telling'
@@ -2194,7 +2195,7 @@ export class SessionInputController {
     const stop = session && this.deps.submission.stop(session.engine)
     if (!session || !stop || !this.deps.restop) return
     const { sends, ends } = state
-    if (fingerprint(started) !== typed && (!this.deps.submission.policy(session.engine) || await this.typedPrint(session, started) !== typed)) return
+    if (typed !== null && fingerprint(started) !== typed && (!this.deps.submission.policy(session.engine) || await this.typedPrint(session, started) !== typed)) return
     for (let reads = 1; ; reads++) {
       const screen = await this.stopRead(session, this.now() + STOP_READ_MS)
       // Its own end may come with its start: it is told already.
@@ -2206,6 +2207,8 @@ export class SessionInputController {
       }
       // Ended by the Stop, it is told so once the screen says it. One of the same words that runs is a later one.
       if (goesOn) return
+      // Of words not known, it is the one stopped where the engine put them back in its box.
+      if (screen && typed === null && !screen.pane.draft) return
       if (screen && (stop.byBusy || screen.turn?.drawn === false || screen.turn?.gone)) { this.deps.restop(sessionId, true); return }
       if (reads === STOP_REDRAW_READS) return
       await this.pause(STOP_REDRAW_MS)

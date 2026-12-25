@@ -57,15 +57,17 @@ export function createCancel({
   // [ended]: a Stop ended the turn before its start was recorded, so its end alone is told, with no key.
   return (id: string, confirmed = false, ended = false): Promise<boolean> => {
     const record = resolve(id)
-    const sessionId = record?.sessionId ?? id
-    const target = record?.agentId ?? sessionId
+    const known = record?.sessionId ?? id
+    const target = record?.agentId ?? known
     if (record && !ended) beforeCancel?.(record)
-    const met = turnStartedAt.has(sessionId)
+    const met = turnStartedAt.has(known)
     // Not reached when the Stop did not stop the turn, or can't know: the turn goes on, and every window reads it so.
     // True when the engine's own record told the end.
     const over = async ({ read, next }: StopOver): Promise<boolean> => {
       // The engine is at its next turn, a message it had queued: that one is the person's, and stays open.
       if (next) return true
+      // A new conversation's is known only once its first turn starts, which may be while the Stop reads (#6216).
+      const sessionId = known || resolve(target)?.sessionId || known
       const started = turnStartedAt.get(sessionId)
       await ownEnd(sessionId, started)
       const open = turnStartedAt.get(sessionId)
