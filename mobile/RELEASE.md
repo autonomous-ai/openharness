@@ -292,11 +292,33 @@ mic at the bottom right).
 
 ## Submitting
 
-1. **Build** section ▸ `+` ▸ pick the build you uploaded.
-2. Fill everything above, plus age rating and *Pricing and Availability*.
-3. **Add for Review** ▸ **Submit for Review**.
-4. Watch for **Pending Developer Release** after approval — approved is not released; that state
-   waits on a button of yours, forever if you let it.
+### The steps
+
+`mobile/scripts/submit-ios.ts` does them in a fixed order, each read back from the store before the
+next: the countries checked against the file, the build, nothing else in flight, the store's state
+saved to `~/.appstoreconnect/saved/<version>-<UTC time>/`, the version record, its release choice, its
+build, the texts, the pictures, the review notes and, with `--submit`, the submission. The first
+refusal stops the run and names its step; nothing is cancelled or released, and a run can be
+repeated. The demo sign-in is only read: set it in **App Review Information** first. The key is read
+as for the upload ([where it lives](#where-the-credentials-live-and-why-not-here)). Age rating,
+prices and **App Privacy** stay on the website.
+
+```
+node mobile/scripts/submit-ios.ts --version 1.0.16 --build 106 --countries <file> --key <.p8> \
+  --texts <folder> --pictures <folder> --dry-run
+```
+
+1. **Dry run**: the command above reads only and says what each step would do. Read every line.
+2. **The run**: the same without `--dry-run`. It ends on one line (version, build, release choice,
+   countries and pictures by count) and stops there.
+3. **Submit**: the same with `--submit`, once that line is right. The version reads **Waiting for
+   Review**.
+
+The release choice is **Manual** unless `--release-when-approved` is in that run: add it only with the
+owners' word for that version. Approved is not released: a Manual version waits in **Pending Developer
+Release** on a button of yours, forever if you let it.
+
+`node mobile/scripts/submit-ios.ts --help` lists what each folder holds.
 
 ## Open risk — export compliance
 
