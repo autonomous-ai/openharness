@@ -335,8 +335,9 @@ class ChatConversation extends ChangeNotifier {
     (:final after) => after == null ? 0 : items.indexOf(after) + 1,
   };
 
-  /// The person's newest message heard since the chat fell behind. Its computer tells it a moment before the page has
-  /// it: it stays, last, through a read that lacks it. With how often the chat had fallen behind by then.
+  /// The person's newest message heard since the chat fell behind. What was told is in the page, but for a turn's start
+  /// that an engine tells before its transcript has it (Amp, Command Code): it stays, last, through a read that lacks
+  /// it. With how often the chat had fallen behind by then.
   ({ChatItem row, int fell})? _own;
 
   /// The chat has to be read now ([catchUp]): how a tool ended is missing ([_owesTools]), or rows may be ([behind]).
@@ -465,7 +466,7 @@ class ChatConversation extends ChangeNotifier {
         ? _streamed!.told
         : newest!.text;
     final sent = before.indexWhere((row) => identical(row, _own?.row));
-    final own = sent < 0 ? before.length : sent, lately = _own?.fell == fell;
+    final own = sent < 0 ? before.length : sent;
     final since = min(_beforeHole, own);
     // The answer that these rows end on, as far as it was told: the page may have more of it.
     final answer = before.take(since).lastOrNull;
@@ -487,7 +488,7 @@ class ChatConversation extends ChangeNotifier {
         rows[i]._passed = true;
       }
       List<int?> placed({bool reached = true}) =>
-          _placesOf(rows, before, since, own, lately: lately, reached: reached);
+          _placesOf(rows, before, since, own, reached: reached);
       // The row right before the hole has to be there too: two in the words of older ones, said since, would hide what is
       // between them. An answer told in pieces may have grown, and isn't looked for.
       int? joined(List<int?> places) =>
@@ -642,14 +643,12 @@ class ChatConversation extends ChangeNotifier {
   /// Where each of [rows], as just read, stands in [before], null for one that is new: it stays the row it was, so that
   /// the chat knows the row somebody is reading. Those of [before] from [since] on came live after a hole, and are
   /// looked for after the rows from before it alone: in the same words they are others. So is the person's message at
-  /// [own] ([_own]), after all from before it; [lately], the chat has not fallen behind since it was heard. Unless
-  /// [reached], none from before the hole is among [rows].
+  /// [own] ([_own]), after all from before it. Unless [reached], none from before the hole is among [rows].
   List<int?> _placesOf(
     List<ChatItem> rows,
     List<ChatItem> before,
     int since,
     int own, {
-    required bool lately,
     required bool reached,
   }) {
     final places = List<int?>.filled(rows.length, null);
@@ -669,22 +668,11 @@ class ChatConversation extends ChangeNotifier {
     final first = from;
     place(own, before.length);
     if (own < before.length && !places.any((at) => at != null && at > own)) {
-      // Nothing heard after it is there. Heard lately, it is the last of the person's then, but for those told since
-      // the page was asked for, or it is not there yet: the same words further up are another message.
+      // Nothing heard after it is there: of the rows in its words it is the last.
       final at = places.indexOf(own);
       if (at >= 0) places[at] = null;
-      final text = before[own].text;
-      final told = {
-        for (final (type, payload) in _held!)
-          if (type == 'turn_started' || type == 'user_message')
-            _said(payload[type == 'turn_started' ? 'userMessage' : 'content']),
-      };
-      final last = rows.lastIndexWhere(
-        (row) =>
-            row.role == ChatRole.user &&
-            (row.text == text || lately && !told.contains(row.text)),
-      );
-      if (last >= first && rows[last].text == text) places[last] = own;
+      final last = rows.lastIndexWhere((row) => row._mark == before[own]._mark);
+      if (last >= first) places[last] = own;
     }
     return places;
   }
