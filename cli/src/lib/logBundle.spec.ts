@@ -408,7 +408,7 @@ describe('the sign-out lines of earlier versions', () => {
     const after = `${NEXT}    at a line with no time\n\n\r\n${AT} the end\n    at its last line`
     expect(exported(before + after)).toBe(before + after)
     expect(exported(`${before}${OLD}\n${after}`)).toBe(`${before}${SHORT}\n${after}`)
-    expect(exported(`${before}${SHORT}\n    at a line with no time\n${after}`)).toBe(`${before}${SHORT}\n    at a line with no time\n${after}`)
+    expect(exported(`${before}${SHORT}\n${after}`)).toBe(`${before}${SHORT}\n${after}`)
   })
 
   it('leaves out the other lines of a command line that had several, up to the next line with a time', () => {
@@ -420,6 +420,19 @@ describe('the sign-out lines of earlier versions', () => {
     }
     // The kept file holds the last 20 lines, whose first can be the rest of one.
     expect(exported(`plum\npear) · above=2 (-zsh)\n${OLD}\n`, { name: REMOVALS_FILE })).toBe(`${SHORT}\n`)
+  })
+
+  it.each([
+    ['pid=4 (node cli.js\nplum) · parent=3 (-zsh)', 'pid=4 (node cli.js'],
+    ['pid=4 (tool\nplum pear) · parent=3 (-zsh)', 'pid=4 (tool'],
+    ['pid=4 (node cli.js) · parent=3 (tool\nplum) · above=2 (-zsh)', 'pid=4 (node cli.js) · parent=3 (tool'],
+    ['pid=4 (node cli.js) · parent=3 (-zsh)\nplum', 'pid=4 (node cli.js) · parent=3 (-zsh)'],
+  ])('leaves out the lines after a sign-out line that is short already (%#)', (old, short) => {
+    for (const head of [HEAD, HEAD.replace('sign-in removed', 'sign-in not removed (SIGN_IN_NOT_DELETED (EACCES))')]) {
+      for (const name of ['harness.log', REMOVALS_FILE]) {
+        expect(exported(`${head} · ${old}\n${NEXT}    at a line with no time\n`, { name })).toBe(`${head} · ${short}\n${NEXT}    at a line with no time\n`)
+      }
+    }
   })
 
   it('leaves them out where the first line of theirs is cut off', () => {
@@ -440,14 +453,15 @@ describe('the sign-out lines of earlier versions', () => {
     vi.stubEnv('USERPROFILE', home)
     expect(exported(`${HEAD} · pid=4 (${home}\\AppData\\Local\\programs\\nodejs\\node.exe cli.js logout)\n`, { home }))
       .toBe(`${HEAD} · pid=4 (~\\AppData\\Local\\programs\\nodejs\\node.exe cli.js)\n`)
+    // As 0.7.98 wrote it, the home written out.
+    expect(exported(`${HEAD} · pid=4 (${home}\\x\\node.exe) · parent=3 ("${home}\\x\\tool.exe" run)\n`, { home })).toBe(`${HEAD} · pid=4 (~\\x\\node.exe) · parent=3 ("~\\x\\tool.exe" run)\n`)
   })
 
-  // 0.7.98 wrote the home out in its lines: that alone makes none of them an earlier one.
-  it('copies a new line as before, and the lines after it: blanked, and nothing else', () => {
+  it('copies a new line as before: blanked, and nothing else', () => {
     vi.stubEnv('HOME', '/Users/somebody')
     vi.stubEnv('USERPROFILE', '/Users/somebody')
-    const line = `${HEAD} · pid=4 (node /srv/me@h.invalid/cli.js) · parent=3 (tool /Users/somebody) · above=2 (/Users/somebody/bin/tool)\n    at a line with no time\n`
-    const blanked = `${HEAD} · pid=4 (node /srv/<email>/cli.js) · parent=3 (tool ~) · above=2 (~/bin/tool)\n    at a line with no time\n`
+    const line = `${HEAD} · pid=4 (node /srv/me@h.invalid/cli.js) · parent=3 (tool /Users/somebody) · above=2 (/Users/somebody/bin/tool)\n`
+    const blanked = `${HEAD} · pid=4 (node /srv/<email>/cli.js) · parent=3 (tool ~) · above=2 (~/bin/tool)\n`
     for (const name of ['harness.log', REMOVALS_FILE]) expect(exported(line, { name, home: '/Users/somebody' })).toBe(blanked)
   })
 
