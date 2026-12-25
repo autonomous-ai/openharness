@@ -93,10 +93,11 @@ const SIGN_IN_OR_TRIM = new RegExp(String.raw`(?<=(?:^|\n)(${TIME}))( \[(?:auth\
  * it. An empty one stays: it says nothing. Every other line is copied as it is, and not looked at one by one: that took
  * a quarter longer for the whole export of 5 MB.
  */
-function shortRemovals(text: string, cut: boolean): string {
+function shortRemovals(text: string, cut: boolean, home: string): string {
   const whole = cut ? text.replace(UNTIMED_FIRST, (lines) => lines.replace(/[^\n]+\n?/g, '')) : text
   return whole.replace(SIGN_IN_OR_TRIM, (found, time: string, said: string, after: string) => {
-    const line = time + said, short = shortRemoval(line)
+    // The home goes first: 0.7.98 wrote it out, and a line with nothing else to shorten is no earlier one.
+    const line = blankHome(time + said, home), short = shortRemoval(line)
     if (short === line && !said.startsWith(' [log]')) return found
     return short.slice(time.length) + after.replace(/\n[^\n]+/g, '')
   })
@@ -222,7 +223,7 @@ export function buildLogBundle(opts: LogBundleOptions): { zip: Buffer; included:
 
   try {
     const { data, mtime, cut } = readLog(join(opts.dataDir, 'harness.log'), opts.harnessLogTailBytes ?? 5 * 1024 * 1024)
-    entries.push({ name: 'harness.log', data: Buffer.from(blank(shortRemovals(data.toString('utf8'), cut))), mtime })
+    entries.push({ name: 'harness.log', data: Buffer.from(blank(shortRemovals(data.toString('utf8'), cut, opts.home))), mtime })
     included.push(`harness.log (last ${Math.round(data.length / 1024)} KB)`)
   } catch { /* no daemon log */ }
 
@@ -230,7 +231,7 @@ export function buildLogBundle(opts: LogBundleOptions): { zip: Buffer; included:
   try {
     const { data, mtime } = readLog(join(opts.dataDir, REMOVALS_FILE))
     // An earlier version kept the last 20 lines, whose first can be the rest of a removal.
-    entries.push({ name: REMOVALS_FILE, data: Buffer.from(blank(shortRemovals(data.toString('utf8'), true))), mtime })
+    entries.push({ name: REMOVALS_FILE, data: Buffer.from(blank(shortRemovals(data.toString('utf8'), true, opts.home))), mtime })
     included.push(REMOVALS_FILE)
   } catch { /* no removal yet */ }
 

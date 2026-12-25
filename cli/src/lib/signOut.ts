@@ -110,8 +110,8 @@ function readProcess(pid: number): { parent: number; command: string } | null {
 const PROGRAM = /^\s*("(?:\\\\\?\\)?(?:[A-Za-z]:(?=[\\/]))?[^":=?\p{Cc}\p{Zl}\p{Zp}]+"|(?:\\\\\?\\)?(?:[A-Za-z]:(?=[\\/]))?[^\s":=?\p{Cc}]+:?)(?=\s|$)/u
 /** A first word that is a name: a subcommand, a file, a short path. */
 const NAME = /^[\p{L}_.][\p{L}\p{M}\p{N}_.\\/-]{0,30}$/u
-/** A first word that is a path from the root, a drive, home or here. */
-const PATH = /^(?:[A-Za-z]:|~|\.{1,2})?[\\/][\p{L}\p{M}\p{N}_.@+~\\/-]*$/u
+/** A first word that is a path from the root, a drive, home or here, or the home itself. */
+const PATH = /^(?:~|(?:[A-Za-z]:|~|\.{1,2})?[\\/][\p{L}\p{M}\p{N}_.@+~\\/-]*)$/u
 /** A key or an id, in a path that is a first word or in a program that is no path: 32 such characters in a row. [NAME] is
  *  shorter. */
 const KEY = /[\w+-]{32}/
