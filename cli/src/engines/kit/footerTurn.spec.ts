@@ -25,6 +25,15 @@ describe.each([['opencode', '1.19.6'], ['kilo', '7.11.3']] as const)('%s\'s own 
     expect([turn(shot('question', wide)), turn(shot('permission', wide))]).toEqual([{ drawn: true }, engine === 'opencode' ? { drawn: true } : undefined])
   })
 
+  // In a narrow pane its footer wraps in columns, words run into each other: the bar before the key's name stays whole.
+  it('is told in a narrow pane by the bar before its key', () => {
+    const narrow = `${version}-45x24`
+    expect(['working', 'again', 'stopped'].map((name) => turn(shot(name, narrow)))).toEqual([{ drawn: true }, { drawn: true, again: true }, { drawn: false, empty: true }])
+    // Made from the capture: a bar cut short, or one with another word behind it.
+    expect(turn(shot('working', narrow).replace('⬝', ''))).toBeUndefined()
+    expect(turn(shot('working', narrow).replace('esc', 'tab'))).toBeUndefined()
+  })
+
   // Made from the captures. A footer may take more rows, or lose its end, in a narrow pane.
   it('is at work by a footer of any height, and over by a whole one alone', () => {
     const under = (row: string, ...rows: string[]) => shot('stopped-draft').replace(/^.*commands.*$/m, [...rows, row].join('\n'))

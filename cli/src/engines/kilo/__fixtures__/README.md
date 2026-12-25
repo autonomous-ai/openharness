@@ -8,4 +8,4 @@ Paths and the conversation's words were written over with neutral ones of the sa
 Kilo's own words are as captured.
 
 Those of 7.11.3 at 80 columns are the same turn as OpenCode's of the same names (`../../opencode/__fixtures__/README.md`, #6216),
-at 160 too. `permission-esc` is its permission after one Esc.
+at 45 and 160 too. `permission-esc` is its permission after one Esc.
