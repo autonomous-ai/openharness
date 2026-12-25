@@ -46,6 +46,23 @@ describe('the marks in its box', () => {
       expect(submission.read(readFileSync(new URL(`./__fixtures__/${name}.txt`, import.meta.url), 'utf8'), '').pictures, name).toBeNull()
     }
   })
+
+  // No recording: drawn by hand, as the capped box over its first rows is.
+  it('are not told where the box says that it goes on below', () => {
+    const rows = shown('two-words').split('\n'), bottom = rows.findLastIndex((row) => /─{40}/.test(row))
+    const scrolled = rows.with(bottom, `${'─'.repeat(30)} ↓ 12 more ${'─'.repeat(39)}`).join('\n')
+    expect(submission.read(scrolled, withPictures(2, WORDS))).toMatchObject({ box: 'maybe', pictures: null })
+  })
+
+  // What a connected IDE has open stands in the box as a chip: nobody typed it, and it changes as they select something else.
+  it('are read beside an IDE\'s chip, which is nothing the box holds', () => {
+    const idle = readFileSync(new URL('../../lib/__fixtures__/claude-ide-chip-idle.txt', import.meta.url), 'utf8')
+    const beside = (text: string) => submission.read(idle.replace('[⧉ In .env]', `[⧉ In .env]${text}`), '').pictures
+    expect(beside('')).toMatchObject({ marks: [], rest: '' })
+    expect(beside(' [Image #1]')).toMatchObject({ marks: [1], rest: '' })
+    expect(beside(' [⧉ Selected 3 lines from a.ts] [Image #1] [Image #2]')).toMatchObject({ marks: [1, 2], rest: '' })
+    expect(beside(' [Image #1] half')).toMatchObject({ marks: [1], rest: expect.stringMatching(/^[0-9a-f]{16}$/) })
+  })
 })
 
 describe('Backspace under its permission, press by press', () => {

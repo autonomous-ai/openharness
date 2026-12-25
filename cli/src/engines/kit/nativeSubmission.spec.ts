@@ -348,6 +348,28 @@ describe.each(['claude', 'codex'] as const)('%s: pictures against the box', (eng
     expect(read(box(label), text.replace('#1', '#')).box).toBe('other')
     expect(holding(read(box('[Image #1] is what'), '[Image #1] is what'))).toEqual({ draft: true, nativeDraft: 'pending', box: 'own' })
   })
+
+  // Ours has no number until the box gives it one; a person can write a mark so, or with a number no agent gives.
+  it.each(['[Image #] is how it looks', '[Image #1][Image #1234567890123456] is how it looks'])('reads a text that is in the box as typed as its own: %s', (text) => {
+    expect(holding(read(box(text), text))).toEqual({ draft: true, nativeDraft: 'pending', box: 'own' })
+  })
+})
+
+// The words may speak of the pictures by their marks, and begin with one: Codex counts that one in its label.
+describe('Codex\'s label for words that begin with a mark of their own, behind the pictures', () => {
+  const words = `[Image #1] [Image #2] ${'are what I mean, one after another. '.repeat(40)}end`
+  const label = (count: number) => `[Pasted Content ${count} chars]`
+
+  it.each([['not numbered yet', withPictures(2, words)], ['by their numbers', `[Image #1][Image #2]${words}`]])('is its own: %s', (_how, prompt) => {
+    expect(holding(codex.read(codexBox(`[Image #1][Image #2]${label(words.length)}`), prompt))).toEqual({ draft: true, nativeDraft: 'pending', box: 'own' })
+    expect(holding(codex.read(codexBox(`my note [Image #1][Image #2]${label(words.length)}`), prompt))).toEqual({ draft: true, nativeDraft: 'pending', box: 'other' })
+  })
+
+  it('is not with a picture gone, or another count of letters', () => {
+    const prompt = `[Image #1][Image #2]${words}`
+    expect(holding(codex.read(codexBox(`[Image #1]${label(words.length)}`), prompt))).toEqual({ draft: false, nativeDraft: 'clear', box: 'other' })
+    expect(holding(codex.read(codexBox(`[Image #1][Image #2]${label(words.length + 1)}`), prompt))).toEqual({ draft: false, nativeDraft: 'clear', box: 'other' })
+  })
 })
 
 /** Codex gives no sign that its box goes on over the pane's top but the footer it no longer has room for (#6162). */
