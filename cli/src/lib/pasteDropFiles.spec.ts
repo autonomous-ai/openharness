@@ -99,6 +99,15 @@ describe('when a file goes', () => {
     await gone(image)
   })
 
+  it('the sweep takes a kept picture and a kept file by their day', async () => {
+    const kept = [await drops.keepPicture(new Uint8Array([1])), await drops.keepFile('report.pdf', new Uint8Array([2]))]
+    await timerSet()
+    await vi.advanceTimersByTimeAsync(23 * HOUR)
+    expect(kept.map(existsSync)).toEqual([true, true])
+    await vi.advanceTimersByTimeAsync(HOUR)
+    for (const path of kept) await gone(path)
+  })
+
   it('past 500 MB the oldest go first until it fits', async () => {
     const files = [5, 3, 1, 4, 2].map((hours) => put(`${hours}0000000-${hours}h.bin`, hours, 150 * MB))
     await drops.sweepPasteDrops()
@@ -165,9 +174,10 @@ describe('what is never touched', () => {
   })
 
   it('a file by a name the folder never gave stays', async () => {
-    const others = ['notes.txt', '.DS_Store', '1234567-short.pdf', 'x11111111-a.pdf'].map((name) => put(name, 48, 600 * MB))
+    const others = ['notes.txt', '.DS_Store', '1234567-short.pdf', 'x11111111-a.pdf', 'picture-cat.png', 'file-notes.txt', 'my-file-11111111-a.pdf']
+      .map((name) => put(name, 48, 600 * MB))
     await drops.sweepPasteDrops()
-    expect(others.map(existsSync)).toEqual([true, true, true, true])
+    expect(others.filter((path) => !existsSync(path))).toEqual([])
     expect(vi.getTimerCount()).toBe(0)
   })
 
@@ -267,6 +277,196 @@ describe('a paste', () => {
     expect(readdirSync(folder)).toHaveLength(5)
   })
 
+  // 120 characters were up to 360 bytes, and Linux takes 255 in a name: such a file was not put down at all.
+  it.each([
+    ['in Chinese', `${'報告'.repeat(60)}.pdf`, `${'報告'.repeat(60)}.pdf`.slice(-69)], // 65 of 3 bytes, and 4
+    ['of characters of 4 bytes', `${'😀'.repeat(60)}.jpeg`, `${'😀'.repeat(48)}.jpeg`],
+    ['in plain letters', `${'a'.repeat(300)}.pdf`, `${'a'.repeat(196)}.pdf`],
+  ])('a long name %s: 200 bytes at most, whole characters, its ending kept', async (_what, name, cut) => {
+    expect(Buffer.byteLength(cut)).toBeLessThanOrEqual(200)
+    expect(basename(await drops.writePasteDropFile(name, new Uint8Array([1]))).slice('11111111-'.length)).toBe(cut)
+    expect(basename(await drops.keepFile(name, new Uint8Array([1]))).slice('file-11111111-'.length)).toBe(cut)
+  })
+})
+
+/** What the owner's phone puts down before its message, and what a message that names it takes (#6162). */
+describe('files kept for a message', () => {
+  const ONE = new Uint8Array([1])
+  const ID = '1b4e28ba-2fa1-41d2-883f-0016d3cca42'
+  /** A picture's name, another for each [n] up to 15. */
+  const picture = (n: number) => `picture-${ID}${n.toString(16)}.png`
+  const taken = (text: string) => {
+    const message = drops.takeKept(text)
+    if (message === null || message === 'gone') throw new Error(`not taken: ${message}`)
+    return message
+  }
+
+  it('the pictures come off, the other files stand under the words, each in the order picked', async () => {
+    const pic1 = await drops.keepPicture(ONE), pdf = await drops.keepFile('report.pdf', ONE), pic2 = await drops.keepPicture(ONE)
+    expect([pic1, pdf, pic2].map(dirname)).toEqual([folder, folder, folder])
+    expect(basename(pic1)).toMatch(/^picture-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.png$/)
+    expect(basename(pdf)).toMatch(/^file-[0-9a-f]{8}-report\.pdf$/)
+    expect(drops.takeKept(`Fix it\n${pic1}\n${pdf}\n${pic2}`)).toMatchObject({ words: `Fix it\n${pdf}`, pictures: [pic1, pic2] })
+    expect(drops.takeKept(`Two\n\nlines\n${pic2}`)).toMatchObject({ words: 'Two\n\nlines', pictures: [pic2] })
+    expect(drops.takeKept(`Read it\n${pdf}`)).toMatchObject({ words: `Read it\n${pdf}`, pictures: [] })
+    // No words: the paths alone.
+    expect(drops.takeKept(`${pic2}\n${pic1}`)).toMatchObject({ words: '', pictures: [pic2, pic1] })
+    expect(drops.takeKept(`${pic1}\n${pdf}`)).toMatchObject({ words: pdf, pictures: [pic1] })
+    expect(drops.takeKept(`\n${pic1}`)).toMatchObject({ words: '', pictures: [pic1] })
+    // One further up is a word like any other.
+    expect(drops.takeKept(`${pic1}\nand\n${pic2}`)).toMatchObject({ words: `${pic1}\nand`, pictures: [pic2] })
+  })
+
+  it('known by their names alone, so after a restart of the daemon too', async () => {
+    const pic = await drops.keepPicture(ONE)
+    vi.resetModules()
+    const restarted = await import('./pasteDropFiles.js')
+    expect(restarted).not.toBe(drops)
+    expect(restarted.takeKept(`Fix it\n${pic}`)).toMatchObject({ words: 'Fix it', pictures: [pic] })
+  })
+
+  it.each([
+    'report.pdf', ' a b .pdf ', 'a\nb\u0007.pdf', 'a/b\\c.pdf', '..', ' ', 'cafe\u0301.pdf', 'lone\ud800.pdf',
+    `${'報告'.repeat(60)}.pdf`, `${'x'.repeat(50)} ${'y'.repeat(195)}.pdf`, // the second is cut right before its space
+  ])('a file by the name %j is known by the path it was given', async (name) => {
+    const path = await drops.keepFile(name, ONE)
+    expect(path.split('\n')).toHaveLength(1)
+    expect(dirname(path)).toBe(folder)
+    expect(drops.takeKept(`Read it\n${path}`)).toMatchObject({ words: `Read it\n${path}`, pictures: [] })
+  })
+
+  // Whatever such a text says, nothing is looked at, held or taken off: it is typed.
+  describe('text stays text', () => {
+    let pic: string, pdf: string
+    beforeEach(() => {
+      pic = put(picture(1), 0)
+      pdf = put('file-1b4e28ba-report.pdf', 0)
+      // So nothing below is text only because no such file is there.
+      for (const name of [`../${picture(1)}`, `below/${picture(1)}`, `../paste-drops-2/${picture(1)}`, '1b4e28ba-report.pdf', `${ID}1.png`,
+        `picture-${ID}1.jpg`, `picture-${ID}1.png.pdf`, 'picture-1.png', 'file-report.pdf', 'file-1b4e28ba-']) put(name, 0)
+    })
+
+    it.each<[string, () => string]>([
+      ['no path at all', () => 'Fix it'],
+      ['no text at all', () => ''],
+      ['a path that is not the last line', () => `${pic}\nFix it`],
+      ['a line break behind it', () => `x\n${pic}\n`],
+      ['a space behind a picture', () => `x\n${pic} `],
+      ['a space behind a file', () => `x\n${pdf} `],
+      ['a space before it', () => `x\n ${pic}`],
+      ['words before it', () => `x\nsee ${pic}`],
+      ['a carriage return behind a picture', () => `x\r\n${pic}\r`],
+      ['a carriage return behind a file', () => `x\r\n${pdf}\r`],
+      ['a carriage return as the line end before it', () => `x\r${pic}`],
+      ['a line separator as the line end before it', () => `x\u2028${pic}`],
+      ['a line separator behind a file', () => `x\n${pdf}\u2028`],
+      ['a file: link', () => `x\nfile://${pic}`],
+      ['its name alone', () => `x\n${basename(pic)}`],
+      ['the folder above, by ..', () => `x\n${folder}/../${picture(1)}`],
+      ['out by .. and in again', () => `x\n${folder}/../paste-drops/${basename(pic)}`],
+      ['.. behind a name that is known', () => `x\n${pdf}/../${basename(pic)}`],
+      ['a dot between', () => `x\n${folder}/./${basename(pic)}`],
+      ['a doubled slash', () => `x\n${folder}//${basename(pic)}`],
+      ['a doubled slash in front', () => `x\n/${pic}`],
+      ['a folder below', () => `x\n${folder}/below/${picture(1)}`],
+      ['a folder whose name only begins so', () => `x\n${folder}-2/${picture(1)}`],
+      ['the folder in other letters', () => `x\n${join(data, 'PASTE-DROPS', basename(pic))}`],
+      ['a picture in other letters', () => `x\n${join(folder, basename(pic).toUpperCase())}`],
+      ['a picture\'s id in other letters', () => `x\n${join(folder, basename(pic).replace('1b4e', '1B4E'))}`],
+      ['a file as a paste puts it down today', () => `x\n${join(folder, '1b4e28ba-report.pdf')}`],
+      ['a picture as a paste puts it down today', () => `x\n${join(folder, `${ID}1.png`)}`],
+      ['a picture that is no PNG by its name', () => `x\n${join(folder, `picture-${ID}1.jpg`)}`],
+      ['more behind a picture\'s name', () => `x\n${join(folder, `picture-${ID}1.png.pdf`)}`],
+      ['a picture without an id', () => `x\n${join(folder, 'picture-1.png')}`],
+      ['a file without an id', () => `x\n${join(folder, 'file-report.pdf')}`],
+      ['a file without a name', () => `x\n${join(folder, 'file-1b4e28ba-')}`],
+      ['a file whose name was never given so', () => `x\n${folder}/file-1b4e28ba- report.pdf`],
+      ['a file whose name is longer than one given', () => `x\n${folder}/file-1b4e28ba-${'a'.repeat(201)}`],
+    ])('%s', (_what, text) => {
+      expect(drops.takeKept(text())).toBeNull()
+    })
+  })
+
+  describe('gone, so the whole message is', () => {
+    let pic: string, pdf: string
+    beforeEach(() => {
+      pic = put(picture(1), 0)
+      pdf = put('file-1b4e28ba-report.pdf', 0)
+    })
+
+    it.each<[string, () => string]>([
+      ['a picture that was deleted', () => { rmSync(pic); return pic }],
+      ['a file that was deleted', () => { rmSync(pdf); return pdf }],
+      ['a link to a file of the person\'s', () => { rmSync(pic); symlinkSync(put('../mine.png', 0), pic); return pic }],
+      ['a link to another one there', () => { rmSync(pdf); symlinkSync(pic, pdf); return pdf }],
+      ['a link to nothing', () => { rmSync(pic); symlinkSync(join(data, 'nothing.png'), pic); return pic }],
+      ['a folder by a picture\'s name', () => { rmSync(pic); mkdirSync(pic); return pic }],
+      ['a folder by a file\'s name', () => { rmSync(pdf); mkdirSync(pdf); return pdf }],
+      // A Mac's disk finds the file by these too; no name of the folder's is spelled so.
+      ['a file in other letters', () => join(folder, 'file-1b4e28ba-Report.pdf')],
+      ['a file with its accent written otherwise', () => { put('file-2b4e28ba-cafe\u0301.pdf', 0); return join(folder, 'file-2b4e28ba-caf\u00e9.pdf') }],
+    ])('%s', (_what, path) => {
+      const other = put(picture(2), 0), named = path()
+      expect(drops.takeKept(`x\n${other}\n${named}`)).toBe('gone')
+      expect(drops.takeKept(`x\n${named}\n${other}`)).toBe('gone')
+      expect(existsSync(other)).toBe(true)
+    })
+
+    it('a link in the place of the folder', () => {
+      renameSync(folder, join(data, 'elsewhere'))
+      symlinkSync(join(data, 'elsewhere'), folder)
+      expect(existsSync(pic)).toBe(true)
+      expect(drops.takeKept(`x\n${pic}`)).toBe('gone')
+    })
+
+    it('eleven of them; ten go', () => {
+      const eleven = Array.from({ length: 11 }, (_, n) => put(picture(n), 0))
+      expect(drops.takeKept(`x\n${eleven.join('\n')}`)).toBe('gone')
+      expect(eleven.filter((path) => !existsSync(path))).toEqual([])
+      expect(drops.takeKept(`x\n${eleven.slice(1).join('\n')}`)).toMatchObject({ words: 'x', pictures: eleven.slice(1) })
+    })
+  })
+
+  it('held until it ended: a sweep past 24 hours takes neither; then the picture goes at once, the file by its day', async () => {
+    const pic = put(picture(1), 23), old = put('file-1b4e28ba-old.pdf', 23), young = put('file-2b4e28ba-young.pdf', 1)
+    const message = taken([pic, old, young].join('\n'))
+    await vi.advanceTimersByTimeAsync(2 * HOUR)
+    await drops.sweepPasteDrops()
+    expect([pic, old, young].map(existsSync)).toEqual([true, true, true])
+    message.ended()
+    expect(existsSync(pic)).toBe(false)
+    await drops.sweepPasteDrops()
+    expect([old, young].map(existsSync)).toEqual([false, true])
+    await vi.advanceTimersByTimeAsync(21 * HOUR)
+    await gone(young)
+  })
+
+  it('the same message come twice: its pictures stay until both have ended, however often one says so', () => {
+    const pic = put(picture(1), 0)
+    const first = taken(`x\n${pic}`), copy = taken(`x\n${pic}`)
+    copy.ended()
+    copy.ended()
+    expect(existsSync(pic)).toBe(true)
+    first.ended()
+    expect(existsSync(pic)).toBe(false)
+    first.ended()
+    expect(drops.takeKept(`x\n${pic}`)).toBe('gone')
+  })
+
+  it('what took a picture\'s place since: a link goes, never what it leads to, a folder stays, and nothing is logged', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const mine = put('../mine.png', 0), linked = put(picture(1), 0), made = put(picture(2), 0)
+    const message = taken(`${linked}\n${made}`)
+    rmSync(linked)
+    symlinkSync(mine, linked)
+    rmSync(made)
+    mkdirSync(made)
+    message.ended()
+    await drops.sweepPasteDrops()
+    expect(existsSync(mine)).toBe(true)
+    expect(readdirSync(folder)).toEqual([basename(made)])
+    expect(warn).not.toHaveBeenCalled()
+  })
 })
 
 describe.runIf(process.platform !== 'win32')('who may read them', () => {

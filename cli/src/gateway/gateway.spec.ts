@@ -10,7 +10,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BackendSocket } from '../backendSocket.js'
-import type { Asker, GatewayEvents } from '../core/api.js'
+import { isOwnersPhone, type Asker, type GatewayEvents } from '../core/api.js'
 import * as C from '../lib/e2ee/core.js'
 import { TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
 import { bindMessageRequest } from '../testing/socketCore.js'
@@ -111,6 +111,26 @@ describe('a remote client, as the core hears it', () => {
     expect(socket.remoteClient('other-mac')).toMatchObject({ accountOwner: true, machineId: 'machine-2' })
     expect(socket.remoteClient('shared-mac')).toMatchObject({ accountOwner: false })
     expect(socket.remoteClient('shared-mac')).not.toHaveProperty('machineId')
+    await socket.stop()
+  })
+
+  // Whose message may have this computer read files (#6162): the kind its key was paired as says it, never its label.
+  it.each<[string, NonNullable<Parameters<typeof pairedClient>[2]>, boolean]>([
+    ['the owner\'s phone', { kind: 'viewer', label: 'Phone' }, true],
+    ['the owner\'s browser', { kind: 'viewer', label: 'Chrome · macOS' }, true],
+    // Its windows, its tools and its agents all come over that computer's one key.
+    ['another computer of the owner\'s', { machineId: 'machine-2', label: 'Mac mini' }, false],
+    ['a computer linked without an id or a kind', { label: 'harness link' }, false],
+    ['a client paired by code, with no kind', { label: 'Phone' }, false],
+    ['a viewer that is a guest', { kind: 'viewer', shared: true, sharedWith: 'guest@example.com' }, false],
+    ['a viewer that is a guest nobody recorded', { kind: 'viewer', shared: true }, false],
+    ['a device', { role: 'device', label: 'Desk dial' }, false],
+    ['a device listed as a viewer', { role: 'device', kind: 'viewer' }, false],
+  ])('the owner\'s phone or not: %s', async (_who, paired, phone) => {
+    const socket = relaySocket(MACHINE)
+    await pairedClient(socket, 'c-1', paired)
+    expect(isOwnersPhone(socket.remoteClient('c-1'))).toBe(phone)
+    expect(socket.remoteClient('c-1')?.viewer).toBe(paired.kind === 'viewer' && !paired.shared ? true : undefined)
     await socket.stop()
   })
 

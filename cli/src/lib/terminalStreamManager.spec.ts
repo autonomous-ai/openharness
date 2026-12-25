@@ -2,6 +2,8 @@ import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BackendSocket } from '../backendSocket.js'
+import { isOwnersPhone, type RemoteClient } from '../core/api.js'
 import { ENGINES } from '../engines/types.js'
 import { clipboardTurn, TURN_MAX_MS } from './clipboardTurn.js'
 import type { RegisteredSession } from './registry.js'
@@ -17,13 +19,13 @@ import { TerminalBackendCoordinator } from './terminalBackendCoordinator.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import { paneServers } from './paneServers.js'
 import { TerminalBinaryKind, TERMINAL_LOCAL_IMAGE_PASTE_MAX_PAYLOAD_BYTES, type TerminalBinaryClear } from './terminalBinary.js'
-import { writeImageToOsClipboard, type OsClipboardImageResult } from './osClipboard.js'
-import { writePasteDropFile, writePasteImageFile } from './pasteDropFiles.js'
+import { picturesProved, writeImageToOsClipboard, type OsClipboardImageResult } from './osClipboard.js'
+import { keepFile, keepPicture, writePasteDropFile, writePasteImageFile } from './pasteDropFiles.js'
 import { MoveGate } from './hostMove/gate.js'
 import { hashOf } from './log.js'
 
-vi.mock('./osClipboard.js', () => ({ writeImageToOsClipboard: vi.fn() }))
-vi.mock('./pasteDropFiles.js', () => ({ writePasteImageFile: vi.fn(), writePasteDropFile: vi.fn() }))
+vi.mock('./osClipboard.js', () => ({ writeImageToOsClipboard: vi.fn(), picturesProved: vi.fn() }))
+vi.mock('./pasteDropFiles.js', () => ({ writePasteImageFile: vi.fn(), writePasteDropFile: vi.fn(), keepPicture: vi.fn(), keepFile: vi.fn() }))
 
 class FakeStream implements TerminalStreamHandle {
   readonly runtime = { backend: 'tmux' as const, paneId: '%1' }
@@ -123,6 +125,9 @@ describe('TerminalStreamManager', () => {
     vi.mocked(writePasteImageFile).mockReset().mockResolvedValue('/fake/paste-images/fake.png')
     vi.mocked(writePasteDropFile).mockReset().mockImplementation(async (filename: string) => `/fake/paste-drops/id-${filename}`)
     vi.mocked(writeImageToOsClipboard).mockReset().mockResolvedValue({ state: 'written' })
+    vi.mocked(keepPicture).mockReset().mockResolvedValue('/fake/paste-drops/picture-id.png')
+    vi.mocked(keepFile).mockReset().mockImplementation(async (filename: string) => `/fake/paste-drops/file-id-${filename}`)
+    vi.mocked(picturesProved).mockReset().mockReturnValue(true)
   })
 
   afterEach(async () => {
@@ -1047,6 +1052,157 @@ describe('TerminalStreamManager', () => {
       // And a fresh begin afterwards works normally — cancel actually cleared the slot.
       await begin(streamId, { uploadKind: 'file', filename: 'retry.pdf', totalBytes: fileContent.length })
       expect(lastResult().payload).toMatchObject({ streamId, accepted: true })
+    })
+
+    // The owner's phone puts its pictures and files down before the message that names them (#6162).
+    describe('kept for a message (`keep: true`)', () => {
+      const PHONE: RemoteClient = { role: 'web', label: 'Phone', identity: 'PUB', direct: false, accountOwner: true, viewer: true }
+      const told = (type: string) => sent.filter((f) => f.type === type).map((f) => f.payload)
+      const keepsFiles = async (connId = 'web-1') => {
+        await manager.handleFrame(connId, 'terminal_capabilities', { requestId: 'r1' })
+        return (sent.at(-1)!.payload.features as Record<string, unknown>).keepFiles
+      }
+      const remake = async (extra: Parameters<typeof newManager>[0]) => {
+        await manager.stop()
+        manager = newManager(extra)
+      }
+      /** As core/main.ts wires it: who is on a connection, the socket says. */
+      const askedOf = (socket: BackendSocket) => ({ mayKeepFiles: (connId: string) => isOwnersPhone(socket.remoteClient(connId)) })
+      type Arrives = (socket: BackendSocket) => void
+      const remote = (client: Partial<RemoteClient>): Arrives => (socket) => { socket.fromGateway.client('web-1', { ...PHONE, ...client }) }
+      const here = (connId: string, tool: boolean): Arrives => (socket) => {
+        socket.registerLocalClient(connId, { sendFrame: () => true, sendBinary: () => true }, { tool })
+      }
+      const OTHERS: [string, string, Arrives][] = [
+        ['a guest', 'web-1', remote({ accountOwner: false, guest: 'dana@example.com' })],
+        ['a device', 'web-1', remote({ role: 'device', accountOwner: false })],
+        // Its windows, its tools and its agents all come over that computer's one key.
+        ['another computer of the owner\'s', 'web-1', remote({ label: 'Mac mini', machineId: 'b'.repeat(32), viewer: undefined })],
+        // An older gateway says neither.
+        ['a client whose kind is not said', 'web-1', remote({ viewer: undefined })],
+        ['a client whose account is not said', 'web-1', remote({ accountOwner: undefined })],
+        ['a window here', 'local:window', here('local:window', false)],
+        // What an agent here runs, and Share, which types for a shared tab's guest.
+        ['a tool here', 'local:tool', here('local:tool', true)],
+        ['a connection that is not there', 'web-1', () => {}],
+      ]
+      /** Nothing put down, by the new way or today's, and nothing typed. */
+      const nothingDone = () => {
+        for (const write of [keepPicture, keepFile, writePasteImageFile, writePasteDropFile, writeImageToOsClipboard]) expect(write).not.toHaveBeenCalled()
+        expect(stream.order).toEqual([])
+      }
+
+      it('keep: writes the file, types nothing, answers terminal_paste_file_result with its path, for a picture too', async () => {
+        const lines: { event: string; fields: Record<string, unknown> }[] = []
+        await remake({ mayKeepFiles: () => true, diagnostic: (event, fields) => lines.push({ event, fields }) })
+        const streamId = await openStream()
+        await begin(streamId, { uploadKind: 'image', totalBytes: pngBytes.length, filename: 'SECRET-1.png', keep: true })
+        expect(lastResult()).toEqual({ connId: 'web-1', type: 'terminal_chunked_upload_begin_result', payload: { streamId, accepted: true } })
+        await chunk(streamId, TerminalBinaryKind.imagePaste, 0, pngBytes)
+        await begin(streamId, { uploadKind: 'file', totalBytes: fileContent.length, filename: 'SECRET-2.pdf', keep: true })
+        await chunk(streamId, TerminalBinaryKind.pasteFile, 0, fileContent)
+
+        expect(vi.mocked(keepPicture).mock.calls).toEqual([[pngBytes]])
+        expect(vi.mocked(keepFile).mock.calls).toEqual([['SECRET-2.pdf', fileContent]])
+        expect(told('terminal_chunked_upload_progress')).toHaveLength(2)
+        expect(told('terminal_paste_file_result')).toEqual([
+          { streamId, path: '/fake/paste-drops/picture-id.png' }, { streamId, path: '/fake/paste-drops/file-id-SECRET-2.pdf' },
+        ])
+        expect(told('terminal_paste_image_result')).toEqual([])
+        for (const today of [writePasteImageFile, writePasteDropFile, writeImageToOsClipboard]) expect(today).not.toHaveBeenCalled()
+        expect(stream.order).toEqual([])
+        expect(lines.filter((l) => l.event === 'chunked_upload_begin').map((l) => l.fields.keep)).toEqual([true, true])
+        expect(JSON.stringify(lines)).not.toMatch(/SECRET|paste-drops/)
+      })
+
+      it.each(OTHERS)('keep from %s: accepted false, no chunk taken, never typed', async (_who, connId, arrives) => {
+        const socket = new BackendSocket('fixture')
+        arrives(socket)
+        await remake(askedOf(socket))
+        expect(await keepsFiles(connId)).toBe(false)
+        await manager.handleFrame(connId, 'terminal_open', { requestId: 'open', protocolVersion: 3, agentId: 'agent-1', cols: 120, rows: 40 })
+        const streamId = String(told('terminal_ready').at(-1)!.streamId)
+        for (const [uploadKind, kind, bytes] of [['image', TerminalBinaryKind.imagePaste, pngBytes], ['file', TerminalBinaryKind.pasteFile, fileContent]] as const) {
+          await manager.handleFrame(connId, 'terminal_chunked_upload_begin', { streamId, uploadKind, totalBytes: bytes.length, filename: 'a.png', keep: true })
+          expect(sent.at(-1)).toEqual({ connId, type: 'terminal_chunked_upload_begin_result', payload: { streamId, accepted: false, reason: expect.any(String) } })
+          await manager.handleBinary(connId, { kind, streamId, seq: 0, compressed: false, bytes })
+        }
+        expect(told('terminal_chunked_upload_progress')).toEqual([])
+        nothingDone()
+        await socket.stop()
+      })
+
+      it('keep on a system not proved: accepted false', async () => {
+        vi.mocked(picturesProved).mockReturnValue(false)
+        await remake({ mayKeepFiles: () => true })
+        const streamId = await openStream()
+        await begin(streamId, { uploadKind: 'file', totalBytes: fileContent.length, filename: 'report.pdf', keep: true })
+        expect(lastResult().payload).toMatchObject({ streamId, accepted: false })
+        await chunk(streamId, TerminalBinaryKind.pasteFile, 0, fileContent)
+        nothingDone()
+      })
+
+      it('keepFiles is said to the owner\'s phone on a proved system only; never read-only', async () => {
+        const socket = new BackendSocket('fixture')
+        remote({})(socket)
+        await remake(askedOf(socket))
+        expect(await keepsFiles()).toBe(true)
+        vi.mocked(picturesProved).mockReturnValue(false)
+        expect(await keepsFiles()).toBe(false)
+        vi.mocked(picturesProved).mockReturnValue(true) // asked each time: `xclip` may come while the daemon runs
+        expect(await keepsFiles()).toBe(true)
+        await remake({ ...askedOf(socket), readOnly: true })
+        expect(await keepsFiles()).toBe(false)
+        await remake({})
+        expect(await keepsFiles()).toBe(false)
+        await socket.stop()
+      })
+
+      it.each([false, true])('keep goes on while the agent changes host, and never waits at the move\'s gate (refused: %s)', async (refused) => {
+        const gate = new MoveGate(() => refused)
+        await remake({ mayKeepFiles: () => true, moveGate: gate })
+        const streamId = await openStream()
+        gate.hold('agent-1')
+        await begin(streamId, { uploadKind: 'image', totalBytes: pngBytes.length, keep: true })
+        await chunk(streamId, TerminalBinaryKind.imagePaste, 0, pngBytes)
+        expect(told('terminal_paste_file_result')).toEqual([{ streamId, path: '/fake/paste-drops/picture-id.png' }])
+        await gate.release('agent-1')
+        expect(told('terminal_paste_file_result')).toHaveLength(1)
+        expect(told('terminal_error')).toEqual([])
+        expect(stream.order).toEqual([])
+      })
+
+      it.each([
+        ['image', TerminalBinaryKind.imagePaste, keepPicture],
+        ['file', TerminalBinaryKind.pasteFile, keepFile],
+      ] as const)('%s that cannot be written: TERMINAL_PASTE_FILE_FAILED, and neither it nor the log names a path', async (uploadKind, kind, write) => {
+        const lines: { event: string; fields: Record<string, unknown> }[] = []
+        await remake({ mayKeepFiles: () => true, diagnostic: (event, fields) => lines.push({ event, fields }) })
+        vi.mocked(write).mockRejectedValue(Object.assign(new Error('ENOSPC: no space left on device, open \'/home/SECRET/paste-drops/file-id-SECRET.pdf\''), { code: 'ENOSPC' }))
+        const streamId = await openStream()
+        await begin(streamId, { uploadKind, totalBytes: fileContent.length, filename: 'SECRET.pdf', keep: true })
+        await chunk(streamId, kind, 0, fileContent)
+        expect(told('terminal_error')).toEqual([{ protocolVersion: 3, streamId, code: 'TERMINAL_PASTE_FILE_FAILED', message: 'could not save the file' }])
+        expect(told('terminal_paste_file_result')).toEqual([])
+        expect(lines.filter((l) => l.event === 'upload_not_kept').map((l) => l.fields.kind)).toEqual(['ENOSPC'])
+        expect(JSON.stringify([sent, lines])).not.toMatch(/SECRET|paste-drops/)
+        expect(stream.order).toEqual([])
+      })
+
+      it('one whose stream closes while it is written is told to nobody, and is no write into the pane', async () => {
+        let written!: (path: string) => void
+        vi.mocked(keepPicture).mockImplementationOnce(() => new Promise((resolve) => { written = resolve }))
+        await remake({ mayKeepFiles: () => true })
+        const streamId = await openStream()
+        await begin(streamId, { uploadKind: 'image', totalBytes: pngBytes.length, keep: true })
+        const writing = chunk(streamId, TerminalBinaryKind.imagePaste, 0, pngBytes)
+        expect(manager.writesUnderWay('agent-1')).toBe(false)
+        await manager.handleFrame('web-1', 'terminal_close', { streamId })
+        written('/fake/paste-drops/picture-id.png')
+        await writing
+        expect(told('terminal_paste_file_result')).toEqual([])
+        expect(stream.order).toEqual([])
+      })
     })
 
     // One clipboard for the whole computer: whoever writes there while an agent still reads hands it another's picture.
