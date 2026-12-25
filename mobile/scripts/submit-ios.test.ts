@@ -678,6 +678,9 @@ function route(srv: StandIn, s: Store, method: string, url: URL, body: any): Rep
     if (s.items.some((x) => x.submissionId === sub.id && x.versionId === v.id)) return conflict('The version is already in the submission.');
     const x: Item = { id: `item-${++s.seq}`, submissionId: sub.id, versionId: v.id };
     s.items.push(x);
+    // A version in a draft submission reads Ready for Review: "indicated that you intend to submit
+    // it for review, but haven't submitted it yet" (App Store Connect Help, app statuses).
+    v.state = 'READY_FOR_REVIEW';
     return one(item(x, false), 201);
   }
   if (method === 'PATCH' && (id = match(/^\/v1\/reviewSubmissions\/([^/]+)$/))) {
@@ -1123,18 +1126,36 @@ test('--submit makes a submission, puts the version in it and submits it; the ve
   assert.match(res.out, /WAITING_FOR_REVIEW/);
 });
 
-test('an open submission that already holds this version is used, not made again', async (t) => {
+test('a submission Apple refuses leaves the record in its draft; the next run submits that draft and makes nothing again', async (t) => {
+  const r = await rig(t);
+  r.srv.failOn = (e) => (e.method === 'PATCH' && e.path.startsWith('/v1/reviewSubmissions/')
+    ? { status: 409, body: apiError('409', 'STATE_ERROR', 'The submission is not ready.') }
+    : null);
+  const first = await go(r, args(r, '--submit'));
+  assert.equal(first.code, 1, first.out);
+  assert.match(first.out, /stopped at 11 submission: .*409/);
+  assert.equal(record(r.store)?.state, 'READY_FOR_REVIEW');
+  r.srv.failOn = null;
+  r.clock.t += 60_000;
+  const again = await go(r, args(r, '--submit'));
+  assert.equal(again.code, 0, again.out);
+  assert.deepEqual(writesOf(again), [`PATCH /v1/reviewSubmissions/${r.store.submissions[0].id}`]);
+  assert.equal(r.store.submissions.length, 1);
+  assertFilled(r.store, 'WAITING_FOR_REVIEW');
+});
+
+test('a version of another number in a draft submission stops the run, and the draft is left as it is', async (t) => {
   const r = await rig(t, (s) => {
-    prepared(s);
-    s.submissions.push({ id: 'sub-earlier', state: 'READY_FOR_REVIEW' });
-    s.items.push({ id: 'item-earlier', submissionId: 'sub-earlier', versionId: 'ver-1016' });
+    const v = prepared(s);
+    v.versionString = '1.0.17';
+    v.state = 'READY_FOR_REVIEW';
+    s.submissions.push({ id: 'sub-other', state: 'READY_FOR_REVIEW' });
+    s.items.push({ id: 'item-other', submissionId: 'sub-other', versionId: v.id });
   });
   const res = await go(r, args(r, '--submit'));
-  assert.equal(res.code, 0, res.out);
-  assert.equal(count(res, 'POST', '/v1/reviewSubmissions'), 0);
-  assert.equal(count(res, 'POST', '/v1/reviewSubmissionItems'), 0);
-  assert.equal(count(res, 'PATCH', '/v1/reviewSubmissions/sub-earlier'), 1);
-  assert.equal(record(r.store)?.state, 'WAITING_FOR_REVIEW');
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 3 in flight: .*1\.0\.17/);
+  assert.equal(res.writes.length, 0);
 });
 
 test("Apple's errors are printed as status, code and title only", async (t) => {
