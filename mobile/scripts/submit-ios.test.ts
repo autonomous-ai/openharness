@@ -1071,6 +1071,38 @@ test('a set that would hold more than ten pictures before its old ones go is ref
   assert.deepEqual(res.writes.filter((q) => q.path.startsWith('/v1/appScreenshot')).map((q) => `${q.method} ${q.path}`), []);
 });
 
+test('unfinished pictures a stopped run left go first and are not counted, so five old and five half-made leave room for five new', async (t) => {
+  const leftovers: string[] = [];
+  const r = await rig(t, (s) => {
+    prepared(s);
+    const set = s.sets.find((x) => x.localizationId === 'loc-1016');
+    assert.ok(set);
+    for (let i = 0; i < 4; i++) addShot(s, set, `prepared-67-${i}.png`, png(1290, 2796, `prepared 67 ${i}`));
+    // Reserved by a run whose answer was lost, and never uploaded.
+    for (let i = 0; i < 5; i++) {
+      const id = `shot-${++s.seq}`;
+      leftovers.push(id);
+      s.shots[id] = { id, fileName: `0${i}.png`, fileSize: 100, checksum: null, state: 'AWAITING_UPLOAD', width: null, height: null, file: null, parts: {} };
+      set.shotIds.push(id);
+    }
+  });
+  const five = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`APP_IPHONE_67/0${i}.png`, png(1290, 2796, `five ${i}`)]));
+  const pictures = writeFolder(path.join(r.work, 'pictures-five'), five);
+  const withPictures = (...extra: string[]) => [...args(r).map((a) => (a === r.pictures ? pictures : a)), ...extra];
+  const dry = await go(r, withPictures('--dry-run'));
+  assert.equal(dry.code, 0, dry.out);
+  assert.match(dry.out, /9 pictures: APP_IPHONE_67: 5 in the folder; would upload 5, would remove 5 unfinished first, would remove 5/);
+  const res = await go(r, withPictures());
+  assert.equal(res.code, 0, res.out);
+  const v = record(r.store);
+  assert.ok(v);
+  assert.deepEqual(picturesOf(r.store, v), { APP_IPHONE_67: Object.values(five).map(md5) });
+  // The half-made ones went before the first upload.
+  const gone = res.reqs.flatMap((q, i) => (q.method === 'DELETE' && leftovers.includes(q.path.split('/').pop() ?? '') ? [i] : []));
+  assert.equal(gone.length, 5);
+  assert.ok(Math.max(...gone) < res.reqs.findIndex((q) => q.method === 'POST' && q.path === '/v1/appScreenshots'), res.out);
+});
+
 test('an upload that ends FAILED stops the run, and the old pictures stay', async (t) => {
   const r = await rig(t);
   r.srv.failFiles.add('02-chat.png');
