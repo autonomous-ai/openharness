@@ -42,7 +42,7 @@ function setup(engine: Engine = 'codex', over: Partial<SessionInputDeps> = {}) {
     /** What each delivery was told since it was taken: `queued` says nothing of its end. */
     ends: () => t.deliveries.filter((event) => (event as { state: string }).state !== 'queued'),
   }
-  const inject = async (agentId: string, text: string, _delivery?: true, typing?: Typing): Promise<Paste> => {
+  const inject = async (agentId: string, text: string, _holds?: 'delivery' | 'person', typing?: Typing): Promise<Paste> => {
     typing?.at('pasting')
     const result = await t.paste(agentId, text)
     if (typeof result === 'boolean' ? result : result.state !== 'failed') t.typed.push(text)

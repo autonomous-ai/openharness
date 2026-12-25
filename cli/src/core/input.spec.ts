@@ -586,7 +586,7 @@ describe('the session input controller\'s dependencies', () => {
     }
     const wired = sessionInputDeps(run.deps, () => ({ legacyWrite: async (_id, write) => { step('waited'); return write() } }), left)
     const writes: Array<[string, (text: string) => Promise<boolean | TerminalActionResult>]> = [
-      ['a teammate\'s', (text) => wired.injectTeam!('a1', text, 'd1')], ['the app\'s', (text) => wired.inject('a1', text)], ['a delivery', (text) => wired.inject('a1', text, true)]]
+      ['a teammate\'s', (text) => wired.injectTeam!('a1', text, 'd1')], ['the app\'s', (text) => wired.inject('a1', text)], ['a delivery', (text) => wired.inject('a1', text, 'delivery')]]
     for (const [whose, write] of writes) for (const at of ['waited', 'checked', 'read', 'pasted']) {
       run.calls.length = 0
       stopAt = at
@@ -631,7 +631,7 @@ describe('the session input controller\'s dependencies', () => {
 
   // #5661, a real run: Claude Code 2.1.354 waits for its limit's reset itself under an empty prompt. A message typed there
   // would end that wait and run on the limited account: a team turn, a delivery and the Device's all wait, the team turn
-  // by the limit's own hold.
+  // by the limit's own hold. The person's own from an app goes, as their Enter there would (#6217).
   it('holds a team turn, a delivery and the Device\'s at Claude Code\'s own wait for a limit\'s reset', async () => {
     const run = deps()
     const wired = sessionInputDeps(run.deps, () => lock(run.calls))
@@ -641,9 +641,11 @@ describe('the session input controller\'s dependencies', () => {
     expect(await wired.injectTeam!('a1', 'from a teammate', 'team:service:messages:d1'))
       .toEqual({ state: 'failed', dispatch: 'not_started', reason: 'team_waiting_limit' })
     const draftHold = { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
-    expect(await wired.inject('a1', 'from the orchestrator', true)).toEqual(draftHold)
+    expect(await wired.inject('a1', 'from the orchestrator', 'delivery')).toEqual(draftHold)
     expect(await device.inject('a1', 'from the lamp', () => {})).toEqual(draftHold)
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual([])
+    expect(await wired.inject('a1', 'from the app', 'person')).toBe(ok)
+    expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the app'])
   })
 
   // #4843: after #4836 a delivery (the orchestrator's, a reply's, an agent browser's notice) to a working Claude Code or
@@ -656,19 +658,19 @@ describe('the session input controller\'s dependencies', () => {
     const run = deps()
     const wired = sessionInputDeps(run.deps, () => lock(run.calls))
     run.setPane(claudeAtWork('half a thought'))
-    expect(await wired.inject('a1', 'from the orchestrator', true)).toEqual(draftHold)
+    expect(await wired.inject('a1', 'from the orchestrator', 'delivery')).toEqual(draftHold)
     run.setPane(codexAtWork('half a thought'))
-    expect(await wired.inject('cx', 'from the orchestrator', true)).toEqual(draftHold)
+    expect(await wired.inject('cx', 'from the orchestrator', 'delivery')).toEqual(draftHold)
     // A pane not read may hold one.
-    expect(await sessionInputDeps(deps({ readScreen: async () => null }).deps, () => lock([])).inject('a1', 'hi', true)).toEqual(draftHold)
+    expect(await sessionInputDeps(deps({ readScreen: async () => null }).deps, () => lock([])).inject('a1', 'hi', 'delivery')).toEqual(draftHold)
     run.setPane(null)
-    expect(await wired.inject('cc', 'hi', true)).toEqual(draftHold)
+    expect(await wired.inject('cc', 'hi', 'delivery')).toEqual(draftHold)
     expect(run.calls).toEqual(['lock a1', 'lock cx', 'lock cc'])
     // An OpenClaw that cannot send says so first, as for any message.
     run.setPane(readFileSync(new URL('../engines/openclaw/__fixtures__/screen-history-failed.txt', import.meta.url), 'utf8'))
-    expect(await wired.inject('oc', 'hi', true)).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'openclaw_not_ready' })
+    expect(await wired.inject('oc', 'hi', 'delivery')).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'openclaw_not_ready' })
     run.setPane(claudeAtWork(''))
-    expect(await wired.inject('a1', 'from the orchestrator', true)).toBe(ok)
+    expect(await wired.inject('a1', 'from the orchestrator', 'delivery')).toBe(ok)
     run.setPane(claudeAtWork('my own words'))
     expect(await wired.inject('a1', 'from the app')).toEqual({ ...ok, over: claudeAtWork('my own words') })
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the orchestrator', 'submit a1 from the app'])
@@ -693,12 +695,12 @@ describe('the session input controller\'s dependencies', () => {
     const device = deviceInputDeps(run.deps, () => ({ acquireControl: () => null, submit: () => {}, cancelDelivery: () => false }))
     for (const [id, pane] of drafts) {
       run.setPane(pane)
-      expect(await session.inject(id, 'from the orchestrator', true)).toEqual(draftHold)
+      expect(await session.inject(id, 'from the orchestrator', 'delivery')).toEqual(draftHold)
       expect(await device.inject(id, 'from the lamp', () => {})).toEqual(draftHold)
     }
     // A dialog's rows read as text in the box: it says so itself, never a draft.
     run.setPane(CLAUDE_PERMISSION)
-    expect(await session.inject('a1', 'from the orchestrator', true)).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'permission_open' })
+    expect(await session.inject('a1', 'from the orchestrator', 'delivery')).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'permission_open' })
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual([])
   })
 
@@ -714,7 +716,7 @@ describe('the session input controller\'s dependencies', () => {
       : result.state === 'succeeded' ? 'typed' : result.reason
     const routes = async (id: string, pane: string) => {
       run.setPane(pane)
-      return [outcome(await session.inject(id, 'from the app')), outcome(await session.inject(id, 'from the orchestrator', true)),
+      return [outcome(await session.inject(id, 'from the app')), outcome(await session.inject(id, 'from the orchestrator', 'delivery')),
         outcome(await device.inject(id, 'from the lamp', () => {})), outcome(await session.injectTeam!(id, 'from a teammate', 'd1')),
         // A command is held by text in the box before a dialog: at full height the person's last message, echoed `❯` over
         // the dialog, reads as such text. Held either way.
@@ -766,7 +768,7 @@ describe('the session input controller\'s dependencies', () => {
       : result.state === 'succeeded' ? 'typed' : result.reason
     const routes = async (pane: string) => {
       run.setPane(pane)
-      return [outcome(await session.inject('a1', 'from the app')), outcome(await session.inject('a1', 'from the orchestrator', true)),
+      return [outcome(await session.inject('a1', 'from the app')), outcome(await session.inject('a1', 'from the orchestrator', 'delivery')),
         outcome(await device.inject('a1', 'from the lamp', () => {})), outcome(await session.injectTeam!('a1', 'from a teammate', 'd1')),
         outcome(await session.injectCommand!('a1', '/session'))]
     }
@@ -781,7 +783,8 @@ describe('the session input controller\'s dependencies', () => {
   })
 
   // Claude Code caps a long draft's box to the rows it has (#4815): in a pane 8 rows tall, the capped top rule, the
-  // draft's last rows, the bottom rule and the footer (engines/claude/__fixtures__/capped-draft-2.1.339-100x27.txt).
+  // draft's last rows, the bottom rule and the footer (engines/claude/__fixtures__/capped-draft-2.1.339-100x27.txt). No
+  // prompt row is found there (`team_waiting_idle`), which holds no person's message (#6217): it goes as before.
   it('types a person\'s message after a long draft in a pane 8 rows tall, and holds a delivery and a team turn', async () => {
     const lines = readFileSync(new URL('../engines/claude/__fixtures__/capped-draft-2.1.339-100x27.txt', import.meta.url), 'utf8').split('\n')
     const top = lines.findIndex((line) => line.includes('↑ 12 more'))
@@ -792,11 +795,26 @@ describe('the session input controller\'s dependencies', () => {
     const session = sessionInputDeps(run.deps, () => lock(run.calls))
     const device = deviceInputDeps(run.deps, () => ({ acquireControl: () => null, submit: () => {}, cancelDelivery: () => false }))
     const draftHold = { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
-    expect(await session.inject('a1', 'from the orchestrator', true)).toEqual(draftHold)
+    expect(await session.inject('a1', 'from the orchestrator', 'delivery')).toEqual(draftHold)
     expect(await device.inject('a1', 'from the lamp', () => {})).toEqual(draftHold)
     expect(await session.injectTeam!('a1', 'from a teammate', 'd1')).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'team_waiting_idle' })
-    expect(await session.inject('a1', 'from the app')).toBe(ok)
+    expect(await session.inject('a1', 'from the app', 'person')).toBe(ok)
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the app'])
+  })
+
+  // A box it can't read holds no person's message (#6217): it may hold nothing. A delivery waits there, as before.
+  it('a person\'s message from an app: held by a draft read in the box, not by a box it can\'t read', async () => {
+    const run = deps()
+    const wired = sessionInputDeps(run.deps, () => lock(run.calls))
+    const draftHold = { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
+    run.setPane(readFileSync(new URL('../engines/claude/__fixtures__/multiline-draft-dialog-words-2.1.339-100x30.txt', import.meta.url), 'utf8'))
+    expect(await wired.inject('a1', 'from the app', 'person')).toEqual(draftHold)
+    // The agent's first task, typed into the box as it stands.
+    expect(await wired.inject('a1', 'the first task')).toMatchObject({ state: 'succeeded' })
+    const unread = deps({ readScreen: async () => null })
+    const blind = sessionInputDeps(unread.deps, () => lock(unread.calls))
+    expect(await blind.inject('a1', 'from the app', 'person')).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'screen_unreadable' })
+    expect(await blind.inject('a1', 'from the orchestrator', 'delivery')).toEqual(draftHold)
   })
 
   // Claude Code says `Starting MCP servers` under its empty box as it starts, which is no draft: a message is typed then
@@ -805,7 +823,7 @@ describe('the session input controller\'s dependencies', () => {
     const rule = '─'.repeat(40)
     const run = deps()
     run.setPane(['', rule, '❯ ', rule, '  ? for shortcuts', '  Starting MCP servers (1/3)…', ''].join('\n'))
-    expect(await sessionInputDeps(run.deps, () => lock(run.calls)).inject('a1', 'from the orchestrator', true)).toBe(ok)
+    expect(await sessionInputDeps(run.deps, () => lock(run.calls)).inject('a1', 'from the orchestrator', 'delivery')).toBe(ok)
     const device = deviceInputDeps(run.deps, () => ({ acquireControl: () => null, submit: () => {}, cancelDelivery: () => false }))
     expect(await device.inject('a1', 'from the lamp', () => {})).toBe(ok)
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the orchestrator', 'submit a1 from the lamp'])
@@ -1499,23 +1517,47 @@ describe('what became of a message, told to the app that sent it', () => {
     const CLAUDE_WORDS = 'please look at the deploy script before tomorrow\nit asks Do you want to proceed? before each step\nand the last line says Do you want to allow it'
     const CODEX_DRAFT = real('codex', 'codex-0.175.0-draft-100x30.txt')
 
+    // #6217: typed into the box as it stood, the message joined the draft and both went as one prompt (real Claude Code, Codex
+    // and agy, 9 of 9). It waits for the box to be sent or cleared, the app told once why, and goes once the box is empty.
     it.each([
-      ['Claude Code', 'a1', CLAUDE_DRAFT, CLAUDE_WORDS],
-      ['Codex', 'cx', CODEX_DRAFT, 'fix the login bug'],
-    ])('it is sent, the draft untouched and nothing of it logged: %s', async (_name, agentId, pane, draft) => {
+      ['Claude Code', 'a1', CLAUDE_DRAFT, CLAUDE_WORDS, READY_PANE, undefined, 'the computer'],
+      ['Codex', 'cx', CODEX_DRAFT, 'fix the login bug', real('codex', 'codex-0.175.0-idle-100x30.txt'), () => 'Studio', 'Studio'],
+    ])('it waits, the draft untouched and nothing of it logged, then is sent into the emptied box: %s', async (_name, agentId, pane, draft, empty, computerName, where) => {
       const lines: string[] = []
       for (const level of ['log', 'warn', 'error', 'info'] as const) vi.spyOn(console, level).mockImplementation((...line) => { lines.push(line.join(' ')) })
-      const run = deps(), inputs = createInput(run.deps)
+      const run = deps(computerName ? { computerName } : {}), inputs = createInput(run.deps)
       run.setPane(pane)
       inputs.messageRequest({ agentId, content: 'ok, go', messageId }, () => {})
-      await vi.waitFor(() => expect(inputs.input.awaitingConfirmation(agentId)).toBe(true))
-      inputs.input.onTurnStarted(agentId, `${draft}ok, go`)
       await vi.waitFor(() => expect(run.deps.clients.send).toHaveBeenCalled())
-      expect(vi.mocked(run.deps.clients.send).mock.calls).toEqual([[frame('sent', undefined, agentId)]])
+      expect(vi.mocked(run.deps.clients.send).mock.calls).toEqual([[frame('waiting', `Waiting: a prompt is half typed on ${where}.`, agentId)]])
+      expect(run.calls).toEqual([])
+      // The person sent or cleared it there.
+      run.setPane(empty)
+      await vi.waitFor(() => expect(inputs.input.awaitingConfirmation(agentId)).toBe(true), { timeout: 3_000 })
+      inputs.input.onTurnStarted(agentId, 'ok, go')
+      await vi.waitFor(() => expect(run.deps.clients.send).toHaveBeenCalledTimes(2))
+      expect(vi.mocked(run.deps.clients.send).mock.calls[1]).toEqual([frame('sent', undefined, agentId)])
       expect(run.calls).toEqual([`submit ${agentId} ok, go`])
       expect(lines.length).toBeGreaterThan(0)
       for (const row of draft.split('\n')) expect(lines.join('\n')).not.toContain(row)
       inputs.input.forget(agentId)
+    })
+
+    it('a Stop while it waits: never typed, though the box empties', async () => {
+      for (const level of ['log', 'warn', 'error', 'info'] as const) vi.spyOn(console, level).mockImplementation(() => {})
+      const run = deps(), inputs = createInput(run.deps)
+      run.setPane(CLAUDE_DRAFT)
+      inputs.input.setTurnOpen('a1', true)
+      inputs.messageRequest({ agentId: 'a1', content: 'ok, go', messageId }, () => {})
+      await vi.waitFor(() => expect(run.deps.clients.send).toHaveBeenCalled())
+      await inputs.input.cancel('a1')
+      run.setPane(READY_PANE)
+      await vi.waitFor(() => expect(run.deps.clients.send).toHaveBeenCalledTimes(3), { timeout: 3_000 })
+      const stopped = 'Not sent: you pressed Stop while it waited.'
+      expect(vi.mocked(run.deps.clients.send).mock.calls[1]).toEqual([frame('refused', stopped)])
+      // Refused at its write's end: the box emptied, and nothing was typed into it.
+      expect(run.calls).toEqual(['key a1 C-c'])
+      inputs.input.forget('a1')
     })
 
     it('the pane is kept with the message only when its box held a draft its engine\'s reader reads', async () => {
