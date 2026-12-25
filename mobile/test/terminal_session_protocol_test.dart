@@ -2115,6 +2115,49 @@ void main() {
       }
     }
 
+    test('what is answered late of the one before says nothing of the next, '
+        'which ends by its own answer', () async {
+      final (s, _) = await live();
+      Future<void> hears(
+        String type, [
+        Map<String, dynamic> extra = const {},
+      ]) async {
+        await answer(s, type, extra);
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      final before = s.pasteImage(Uint8List(3));
+      await Future<void>.delayed(Duration.zero);
+      await hears('terminal_chunked_upload_begin_result', {'accepted': true});
+      await s.cancelUpload();
+      expect(await before, UploadEnd.unknown);
+      wire.binaries.clear();
+
+      final window = terminalUploadWindowBytes ~/ terminalUploadChunkBytes;
+      final image = Uint8List(terminalUploadChunkBytes * (window + 1));
+      UploadEnd? end;
+      unawaited(s.pasteImage(image).then((value) => end = value));
+      await hears('terminal_paste_image_result');
+      await hears('terminal_chunked_upload_begin_result', {'accepted': true});
+      expect(wire.binaries, hasLength(window));
+      await hears('terminal_paste_image_result');
+      expect(end, isNull);
+      await hears('terminal_chunked_upload_progress', {
+        'bytesWritten': image.length,
+        'totalBytes': image.length,
+      });
+      expect(wire.binaries, hasLength(window));
+      expect(s.uploadProgress!.bytesWritten, 0);
+
+      await hears('terminal_chunked_upload_progress', {
+        'bytesWritten': terminalUploadChunkBytes,
+        'totalBytes': image.length,
+      });
+      expect(wire.binaries, hasLength(window + 1));
+      await hears('terminal_paste_image_result');
+      expect(end, UploadEnd.pasted);
+    });
+
     test('the line cut as it takes the last piece: nobody can say', () async {
       final (s, _) = await live();
       wire.onBinary = () => s.transportLost('gone');

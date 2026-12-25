@@ -348,17 +348,16 @@ void main() {
         expect(chunksSent(), hasLength(ahead));
 
         // One progress acknowledges every byte so far: the window moves on all of them.
-        await answer(s, streamId, 'terminal_chunked_upload_progress', {
-          'bytesWritten': terminalUploadChunkBytes * 20,
-          'totalBytes': image.length,
-        });
-        expect(chunksSent(), hasLength(min(20 + ahead, 41)));
-        expect(s.uploadProgress!.bytesWritten, terminalUploadChunkBytes * 20);
-
-        await answer(s, streamId, 'terminal_chunked_upload_progress', {
-          'bytesWritten': image.length,
-          'totalBytes': image.length,
-        });
+        for (var there = 0; there < 41;) {
+          there = chunksSent().length;
+          final bytes = min(terminalUploadChunkBytes * there, image.length);
+          await answer(s, streamId, 'terminal_chunked_upload_progress', {
+            'bytesWritten': bytes,
+            'totalBytes': image.length,
+          });
+          expect(chunksSent(), hasLength(min(there + ahead, 41)));
+          expect(s.uploadProgress!.bytesWritten, bytes);
+        }
         expect(chunksSent(), [for (var seq = 0; seq < 41; seq++) seq]);
         await answer(s, streamId, 'terminal_paste_image_result');
         expect(await pasting, UploadEnd.pasted);
