@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,28 +6,20 @@ import 'package:harness_mobile/chat/chat_transcript.dart';
 import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/core/models.dart';
-import 'package:harness_mobile/phone/terminal_page.dart';
-import 'package:harness_mobile/state/app_state.dart';
-import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../agent_pager_fixture.dart' show goLive;
 import '../app_lifecycle_fixture.dart' show lifecycleTo;
 import '../phone_edge/edge_fixture.dart';
-import '../viewer_app_fixture.dart' show agentJson;
 import '../voice_fakes.dart';
 import 'chat_fixture.dart' show ChatGlass, answer, chatEvent, chatRows;
-
-/// How often a computer says an agent works (`TURN_HEARTBEAT_MS`, cli/src/core/turns/heartbeats.ts).
-const _beat = Duration(seconds: 5);
+import 'chat_phone.dart';
 
 /// Past the app's own watchdog (`turnActivityTimeout`), after which its lists no longer say an agent nothing is heard of
 /// works.
 const _pastWatchdog = Duration(seconds: 13);
 
-final _stop = find.byTooltip('Stop');
-final _timed = find.textContaining(RegExp(r'^Working… \d+s$'));
 final _toolRuns = find.descendant(
   of: find.byType(ChatTranscriptView),
   matching: find.byType(CircularProgressIndicator),
@@ -41,234 +32,12 @@ Finder _mark(IconData icon) => find.descendant(
 );
 final _check = _mark(LucideIcons.check), _dot = _mark(LucideIcons.dot);
 
-final _asked = chatEvent('user_message', {'content': 'Fix the header'});
-Map<String, dynamic> _toolStart(String id) => chatEvent('tool_start', {
-  'id': id,
-  'tool': 'Bash',
-  'input': {'command': '$id make'},
-});
-Map<String, dynamic> _toolEnd(String id) => chatEvent('tool_end', {'id': id});
-
 /// A turn as its page has it, with each tool's end.
 List<Map<String, dynamic>> _turn(Iterable<String> tools) => [
-  _asked,
-  for (final id in tools) ...[_toolStart(id), _toolEnd(id)],
+  asked,
+  for (final id in tools) ...[toolStart(id), toolEnd(id)],
   answer('Done.'),
 ];
-
-/// Agent `a`'s chat on its own page, and the frames its computer sends as cli/src/core/turns sends them.
-class _Phone {
-  _Phone(this.tester, {this.sessionId = 'session-a'}) {
-    conn = EdgeConn(
-      {
-        'agents_list': {
-          'agents': [agentJson('a', sessionId: sessionId)],
-        },
-      },
-      (type, payload) => type != 'session_get'
-          ? null
-          : readable
-          ? {
-              'events': payload['before'] == null ? page : older,
-              'hasMore': hasMore,
-              if (older != null) 'oldestCursor': '$pagesRead',
-            }
-          : {'error': 'timeout'},
-    )..handshaken = true;
-    app = edgeApp(
-      agents: [
-        Agent(
-          id: 'a',
-          name: 'a',
-          engine: 'claude',
-          sessionId: sessionId,
-          status: 'active',
-          project: const AgentProject(name: 'web', cwd: '/code/web'),
-          terminalAvailable: true,
-        ),
-      ],
-      conn: conn,
-    )..syncClock = tester.binding.clock.now;
-  }
-
-  final WidgetTester tester;
-  final String? sessionId;
-  late final EdgeConn conn;
-  late final AppNotifier app;
-  late final TerminalSession _session;
-  late final _voice = edgeVoice().voice;
-
-  /// The chat's newest page as `session_get` answers it next, whether an older one is before it, and whether it can.
-  List<Map<String, dynamic>> page = [_asked];
-  bool hasMore = false;
-  bool readable = true;
-  int get pagesRead =>
-      conn.requests.where((type) => type == 'session_get').length;
-
-  /// Each page before the newest, one more always there; null where none can be asked for.
-  List<Map<String, dynamic>>? older;
-
-  /// What went to the agent's terminal as keys.
-  final List<String> keys = [];
-
-  Future<void> open({bool isActive = true}) async {
-    setPhone(tester, largePhone);
-    await chatViewStore.setChatByDefault(true);
-    _session = TerminalSession(
-      machineId: 'm',
-      agentId: 'a',
-      agentName: 'a',
-      engineId: 'claude',
-      send: (_, _) async => true,
-      sendBinary: (frame) async {
-        if (frame.kind == TerminalBinaryKind.input) {
-          keys.add(utf8.decode(frame.bytes));
-        }
-        return true;
-      },
-    );
-    app.adoptSessionForTest(_session);
-    await goLive(_session);
-    _session.status = TerminalSessionStatus.controlling;
-    await show(isActive: isActive);
-  }
-
-  /// The agent's page, on the screen or beside the one that is.
-  Future<void> show({bool isActive = true}) async {
-    await tester.pumpWidget(
-      phoneApp(
-        TickerMode(
-          enabled: isActive,
-          child: TerminalPage(
-            notifier: app,
-            machineId: 'm',
-            agentId: 'a',
-            voice: _voice,
-            isActive: isActive,
-          ),
-        ),
-      ),
-    );
-    await frames(tester);
-  }
-
-  Future<void> _told(String type, Map<String, dynamic> payload) =>
-      app.handleMachineEventForTest('m', {
-        'type': type,
-        'agentId': 'a',
-        'dbSessionId': ?sessionId,
-        if (payload['replay'] == true) 'replay': true,
-        'payload': {...payload, 'agentId': 'a', 'sessionId': ?sessionId},
-      });
-
-  Future<void> hear(
-    String type, [
-    Map<String, dynamic> payload = const {},
-  ]) async {
-    await _told(type, payload);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
-  }
-
-  /// Commands the agent runs, one after another. The computer keeps their ends to itself while no terminal app is open
-  /// (`TUI_ONLY_EVENTS`, cli/src/gateway/gateway.ts).
-  Future<void> runsTools(Iterable<String> ids) async {
-    for (final id in ids) {
-      final start = _toolStart(id);
-      await _told('tool_start', start['payload'] as Map<String, dynamic>);
-    }
-    await tester.pump(const Duration(milliseconds: 50));
-  }
-
-  /// A turn that runs [tools], from its start to its end.
-  Future<void> turn(Iterable<String> tools) async {
-    await starts();
-    await runsTools(tools);
-    await ends();
-  }
-
-  Future<void> starts({bool replay = false}) => hear('turn_started', {
-    'userMessage': 'Fix the header',
-    if (replay) 'replay': true,
-  });
-
-  Future<void> beats([int times = 1]) async {
-    for (var i = 0; i < times; i++) {
-      if (i > 0) await tester.pump(_beat);
-      await hear('turn_heartbeat', _activity('working'));
-    }
-  }
-
-  Future<void> ends({bool aborted = false}) =>
-      hear('turn_ended', {if (aborted) 'aborted': true});
-
-  static Map<String, dynamic> _activity(String state) => {
-    'activity': {
-      'state': state,
-      'epoch': 'e',
-      'revision': 1,
-      'validForMs': state == 'working' ? 30000 : 0,
-    },
-  };
-
-  /// The agent reads as [state] with no turn's heartbeat to say it.
-  Future<void> reads(String state) => hear('agent_activity', _activity(state));
-
-  /// The agent's frame, with [background] on it: the commands its computer counts, or none.
-  Future<void> runs(Map<String, dynamic>? background) => hear('agent_synced', {
-    'agent': agentJson(
-      'a',
-      sessionId: sessionId,
-      extra: {'background': ?background},
-    ),
-  });
-
-  Future<void> drops() async {
-    app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
-    await frames(tester);
-  }
-
-  Future<void> returns() async {
-    app.connectionStatusForTest('m', ConnectionStatus.connected);
-    await frames(tester);
-    await goLive(_session);
-    _session.status = TerminalSessionStatus.controlling;
-    await frames(tester);
-  }
-
-  /// At work: the words ([timed], or none of the turn's time), the dots and Stop, all three or none. The lists say so too
-  /// when [listed].
-  void works({required bool timed, bool listed = true}) {
-    expect(find.text('Working…'), timed ? findsNothing : findsOneWidget);
-    expect(_timed, timed ? findsOneWidget : findsNothing);
-    expect(find.byType(TypingDots), findsOneWidget);
-    expect(_stop, findsOneWidget);
-    expect(app.agentIsProcessing('m', 'a'), listed, reason: 'the lists');
-  }
-
-  void rests() {
-    expect(find.textContaining('Working…'), findsNothing);
-    expect(find.byType(TypingDots), findsNothing);
-    expect(_stop, findsNothing);
-    expect(app.agentIsProcessing('m', 'a'), isFalse, reason: 'the lists');
-  }
-
-  /// The turn held open for its commands alone: the look of [rests], and Stop.
-  void waits() {
-    expect(find.textContaining('Working…'), findsNothing);
-    expect(find.byType(TypingDots), findsNothing);
-    expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect(find.textContaining('Background'), findsNothing);
-    expect(_stop, findsOneWidget);
-  }
-
-  Future<void> close() async {
-    await tester.pumpWidget(const SizedBox());
-    await tester.pump(const Duration(seconds: 3));
-    app.dispose();
-    await tester.pump(const Duration(seconds: 30));
-  }
-}
 
 /// The chat says the agent works from the start of a turn it heard to its end, and else while the app does (#6134).
 void main() {
@@ -278,13 +47,13 @@ void main() {
   testWidgets(
     'opened in the middle of a turn: Working… with no time, and a Stop that stops, until the end',
     (tester) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       // The app is in Find as the turn goes on, and the chat is opened then.
       await phone.beats();
       await phone.open();
       phone.works(timed: false);
 
-      await tester.tap(_stop);
+      await tester.tap(stopButton);
       await tester.pump();
       expect(phone.keys, ['\x1b']);
 
@@ -298,7 +67,7 @@ void main() {
   testWidgets(
     'the first heartbeat after the chat opened brings it, and those after redraw nothing',
     (tester) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       await phone.open();
       phone.rests();
       final chat = phone.app.chatConversations.open('m', 'a', 'session-a');
@@ -308,7 +77,7 @@ void main() {
       await phone.beats();
       phone.works(timed: false);
       expect(redraws, 1);
-      await tester.pump(_beat);
+      await tester.pump(beat);
       await phone.beats(6);
       phone.works(timed: false);
       expect(redraws, 1);
@@ -319,7 +88,7 @@ void main() {
   testWidgets('a turn heard from its start counts, and says how long it took', (
     tester,
   ) async {
-    final phone = _Phone(tester);
+    final phone = ChatPhone(tester);
     await phone.open();
     await phone.starts();
     phone.works(timed: true);
@@ -335,7 +104,7 @@ void main() {
   testWidgets('a turn picked back up by the computer has no time', (
     tester,
   ) async {
-    final phone = _Phone(tester);
+    final phone = ChatPhone(tester);
     await phone.open();
     await phone.starts(replay: true);
     phone.works(timed: false);
@@ -347,7 +116,7 @@ void main() {
   });
 
   testWidgets('a turn that ended while the phone was away', (tester) async {
-    final phone = _Phone(tester);
+    final phone = ChatPhone(tester);
     await phone.open();
     await phone.starts();
     await tester.pump(_pastWatchdog);
@@ -356,7 +125,7 @@ void main() {
     await phone.drops();
     phone.rests();
     await phone.returns();
-    await tester.pump(_beat);
+    await tester.pump(beat);
     phone.rests();
     expect(_worked, findsNothing);
     await phone.close();
@@ -365,7 +134,7 @@ void main() {
   testWidgets(
     'lost and back in the middle of a turn: gone, then there with the next heartbeat, with no time',
     (tester) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       await phone.open();
       await phone.starts();
       await phone.ends();
@@ -389,7 +158,7 @@ void main() {
     },
   );
 
-  for (final (name, away) in <(String, Future<void> Function(_Phone))>[
+  for (final (name, away) in <(String, Future<void> Function(ChatPhone))>[
     (
       // Back from the background the app dials again and says only that it connects (`WsConn.forceReconnect`).
       'the app dialled again',
@@ -414,7 +183,7 @@ void main() {
     testWidgets('$name in the middle of a turn: what works then has no time', (
       tester,
     ) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       await phone.open();
       await phone.starts();
       await tester.pump(_pastWatchdog);
@@ -434,7 +203,7 @@ void main() {
   testWidgets(
     "a heartbeat after the turn's end is gone with the app's own watchdog",
     (tester) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       await phone.open();
       await phone.starts();
       await phone.ends();
@@ -450,7 +219,7 @@ void main() {
   testWidgets(
     "the turn over and a subagent at work: at work as long as the computer says so, though no turn's end comes",
     (tester) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       await phone.open();
       await phone.starts();
       // An Esc ends the turn; a subagent in the background runs on (cli turnHooks.spec.ts, `subagents at work with no
@@ -460,7 +229,7 @@ void main() {
       await phone.beats(6);
       phone.works(timed: false);
 
-      await tester.tap(_stop);
+      await tester.tap(stopButton);
       await tester.pump();
       expect(phone.keys, ['\x1b']);
       phone.works(timed: false);
@@ -475,7 +244,7 @@ void main() {
   testWidgets(
     'a question that waits past the watchdog: its turn goes on, with its time and Stop',
     (tester) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       await phone.open();
       await phone.starts();
       // Working is withheld while the person is asked (cli turnHooks.ts `withheld`): no heartbeat.
@@ -507,7 +276,7 @@ void main() {
   testWidgets(
     'a turn heard begin, then no heartbeat for longer than the watchdog: at work to its end',
     (tester) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       await phone.open();
       await phone.starts();
       // A long quiet tool of an engine whose screen can't say it works (OpenCode, Cursor): the heartbeats stop once the
@@ -527,7 +296,7 @@ void main() {
   testWidgets(
     "cancelled from another app: gone with the computer's word that it is idle, though no turn's end comes",
     (tester) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       await phone.open();
       await phone.starts();
       await phone.beats();
@@ -558,7 +327,7 @@ void main() {
   );
 
   testWidgets("idle said after a turn's end redraws nothing", (tester) async {
-    final phone = _Phone(tester);
+    final phone = ChatPhone(tester);
     await phone.open();
     await phone.starts();
     await phone.hear('tool_start', {'id': 't', 'tool': 'Bash'});
@@ -581,7 +350,7 @@ void main() {
   testWidgets(
     'idle said of a turn that goes on: at work again with its next heartbeat',
     (tester) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       await phone.open();
       await phone.starts();
       await phone.beats();
@@ -600,7 +369,7 @@ void main() {
   testWidgets("idle leaves an engine's own dialog, which outlives its turn", (
     tester,
   ) async {
-    final phone = _Phone(tester);
+    final phone = ChatPhone(tester);
     await phone.open();
     await phone.starts();
     await phone.hear('commander_question', {
@@ -620,12 +389,12 @@ void main() {
   testWidgets(
     'Stop again within a second, there or in the sheet, sends no second Esc',
     (tester) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       await phone.open();
       await phone.starts();
-      await tester.tap(_stop);
+      await tester.tap(stopButton);
       await tester.pump(const Duration(milliseconds: 100));
-      await tester.tap(_stop);
+      await tester.tap(stopButton);
       await tester.pump(const Duration(milliseconds: 100));
       expect(phone.keys, ['\x1b']);
       await tester.tap(find.byKey(const ValueKey('terminal-title')));
@@ -635,7 +404,7 @@ void main() {
       expect(phone.keys, ['\x1b']);
 
       await frames(tester);
-      await tester.tap(_stop);
+      await tester.tap(stopButton);
       await tester.pump();
       expect(phone.keys, ['\x1b', '\x1b']);
       await phone.close();
@@ -645,18 +414,18 @@ void main() {
   testWidgets('Stop again while the terminal is taken back sends one Esc', (
     tester,
   ) async {
-    final phone = _Phone(tester);
+    final phone = ChatPhone(tester);
     await phone.open();
     await phone.starts();
-    phone._session.status = TerminalSessionStatus.takenOver;
-    await tester.tap(_stop);
+    phone.session.status = TerminalSessionStatus.takenOver;
+    await tester.tap(stopButton);
     await tester.pump(const Duration(milliseconds: 1500));
-    await tester.tap(_stop);
+    await tester.tap(stopButton);
     await tester.pump(const Duration(milliseconds: 1500));
     expect(phone.keys, isEmpty);
 
-    await goLive(phone._session);
-    phone._session.status = TerminalSessionStatus.controlling;
+    await goLive(phone.session);
+    phone.session.status = TerminalSessionStatus.controlling;
     await tester.pump(const Duration(milliseconds: 200));
     await tester.pump(const Duration(milliseconds: 200));
     expect(phone.keys, ['\x1b']);
@@ -667,7 +436,7 @@ void main() {
   testWidgets(
     'a turn held open for its commands alone: the look of idle and a Stop that stops, and Working… once the count goes',
     (tester) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       await phone.open();
       // The count stands on the machine's list.
       await phone.app.syncAgentsForTest('m');
@@ -679,7 +448,7 @@ void main() {
       phone.waits();
       await phone.beats(3);
       phone.waits();
-      await tester.tap(_stop);
+      await tester.tap(stopButton);
       await tester.pump();
       expect(phone.keys, ['\x1b']);
 
@@ -701,7 +470,7 @@ void main() {
   testWidgets(
     'a held turn the chat did not hear begin: Stop comes with its heartbeat and goes with its end',
     (tester) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       await phone.open();
       await phone.app.syncAgentsForTest('m');
       await phone.runs({'count': 1, 'waits': true});
@@ -723,7 +492,7 @@ void main() {
   );
 
   testWidgets('a count beside a turn at work stays Working…', (tester) async {
-    final phone = _Phone(tester);
+    final phone = ChatPhone(tester);
     await phone.open();
     await phone.app.syncAgentsForTest('m');
     // Left by the turn before, and still on the frame as the next begins.
@@ -744,7 +513,7 @@ void main() {
   });
 
   testWidgets('an agent with no session yet', (tester) async {
-    final phone = _Phone(tester, sessionId: null);
+    final phone = ChatPhone(tester, sessionId: null);
     await phone.open();
     phone.rests();
     await phone.starts();
@@ -763,7 +532,7 @@ void main() {
   // #6163: the end the computer kept back is in the page of the conversation.
   group('a command seen live has its mark once the turn is over:', () {
     // The chat's first page is one read of every count here.
-    void marked(_Phone phone, {int marks = 1, required int reads}) {
+    void marked(ChatPhone phone, {int marks = 1, required int reads}) {
       expect(_check, findsNWidgets(marks));
       expect(_dot, findsNothing);
       expect(phone.pagesRead, reads);
@@ -776,7 +545,7 @@ void main() {
     }
 
     testWidgets('its check mark', (tester) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       await phone.open();
       await phone.starts();
       await phone.runsTools(['t']);
@@ -791,7 +560,7 @@ void main() {
     });
 
     testWidgets('after a cancel, told by the word idle alone', (tester) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       await phone.open();
       await phone.starts();
       await phone.runsTools(['t']);
@@ -802,7 +571,7 @@ void main() {
     });
 
     testWidgets('after a turn that ended out of reach', (tester) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       await phone.open();
       await phone.starts();
       await phone.runsTools(['t']);
@@ -818,11 +587,11 @@ void main() {
     testWidgets(
       'back in reach in the middle of a turn: one read at once, and one at its end',
       (tester) async {
-        final phone = _Phone(tester);
+        final phone = ChatPhone(tester);
         await phone.open();
         await phone.starts();
         await phone.runsTools(['t']);
-        phone.page = [_asked, _toolStart('t')];
+        phone.page = [asked, toolStart('t')];
         await phone.drops();
         await phone.returns();
         expect(phone.pagesRead, 2);
@@ -839,14 +608,14 @@ void main() {
     testWidgets('an end told twice, and idle after it: one read', (
       tester,
     ) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       await phone.open();
       await phone.starts();
       await phone.runsTools(['t']);
       phone.page = _turn(['t']);
       // Both before the page is there.
-      await phone._told('turn_ended', {});
-      await phone._told('turn_ended', {});
+      await phone.told('turn_ended', {});
+      await phone.told('turn_ended', {});
       await phone.ends();
       await phone.reads('idle');
       marked(phone, reads: 2);
@@ -856,7 +625,7 @@ void main() {
     testWidgets(
       'two turns while the chat was not shown: none, then one as it is',
       (tester) async {
-        final phone = _Phone(tester);
+        final phone = ChatPhone(tester);
         await phone.open();
         await chatViewStore.setShowsChat('m', 'a', false);
         await frames(tester);
@@ -878,7 +647,7 @@ void main() {
     testWidgets('beside the page on the screen: none, then one', (
       tester,
     ) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       await phone.open();
       await phone.show(isActive: false);
       await phone.turn(['t']);
@@ -893,7 +662,7 @@ void main() {
     // Shorter than the screen, it asks for the pages before it too.
     testWidgets('beside the page on the screen, and short: as it comes there, '
         'the newest page, and only then those before it', (tester) async {
-      final phone = _Phone(tester)
+      final phone = ChatPhone(tester)
         ..hasMore = true
         ..older = _turn(['older']);
       await phone.open(isActive: false);
@@ -915,7 +684,7 @@ void main() {
     testWidgets('under another page: none, then one as that one closes', (
       tester,
     ) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       await phone.open();
       final navigator = tester.state<NavigatorState>(find.byType(Navigator));
       unawaited(
@@ -935,7 +704,7 @@ void main() {
     });
 
     testWidgets('in the background: none, then one', (tester) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       await phone.open();
       await phone.starts();
       await phone.runsTools(['t']);
@@ -953,7 +722,7 @@ void main() {
     testWidgets(
       "a read that fails changes nothing, and the next turn's end asks again",
       (tester) async {
-        final phone = _Phone(tester);
+        final phone = ChatPhone(tester);
         await phone.open();
         phone.readable = false;
         await phone.turn(['t']);
@@ -978,9 +747,9 @@ void main() {
     testWidgets(
       "a tool the page ends on is asked for once more, at the next turn's end",
       (tester) async {
-        final phone = _Phone(tester);
+        final phone = ChatPhone(tester);
         await phone.open();
-        phone.page = [_asked, _toolStart('t'), _toolStart('u')];
+        phone.page = [asked, toolStart('t'), toolStart('u')];
         await phone.turn(['t', 'u']);
         await phone.reads('idle');
         await opensRun(tester, 2);
@@ -988,7 +757,7 @@ void main() {
         expect(phone.pagesRead, 2);
 
         // The end of `t` never comes: the conversation went on past it.
-        phone.page = [...phone.page, _toolEnd('u'), ..._turn([])];
+        phone.page = [...phone.page, toolEnd('u'), ..._turn([])];
         for (var turn = 0; turn < 2; turn++) {
           await phone.turn([]);
           expect(_dot, findsOneWidget);
@@ -1003,7 +772,7 @@ void main() {
     testWidgets(
       'a tool no page holds goes with the read, and asks for no other; whoever reads further up stays there',
       (tester) async {
-        final phone = _Phone(tester)..page = chatRows(40);
+        final phone = ChatPhone(tester)..page = chatRows(40);
         await phone.open();
         await phone.starts();
         await phone.runsTools(['t', 'sub']);
@@ -1032,7 +801,7 @@ void main() {
     List<String> tools(int count) => [for (var i = 0; i < count; i++) 't$i'];
 
     testWidgets('a turn of 100 tools: one read', (tester) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       await phone.open();
       phone.page = _turn(tools(100));
       await phone.turn(tools(100));
@@ -1044,7 +813,7 @@ void main() {
     });
 
     testWidgets('a turn of 101 tools: no read', (tester) async {
-      final phone = _Phone(tester);
+      final phone = ChatPhone(tester);
       await phone.open();
       await phone.turn(tools(101));
       await opensRun(tester, 101);
@@ -1058,7 +827,7 @@ void main() {
     testWidgets(
       'after a turn of 101 tools: no read for a short one, one for a turn that fills the page',
       (tester) async {
-        final phone = _Phone(tester);
+        final phone = ChatPhone(tester);
         await phone.open();
         await phone.turn(tools(101));
         await phone.turn(['t']);
@@ -1080,7 +849,7 @@ void main() {
       'after a turn of 101 tools with a message in the middle of it: no read for a short one, one for a turn that fills the page',
       (tester) async {
         final all = tools(101);
-        final phone = _Phone(tester)
+        final phone = ChatPhone(tester)
           ..page = [
             ..._turn(all.take(61)),
             chatEvent('user_message', {'content': 'And the footer'}),
@@ -1107,7 +876,7 @@ void main() {
       'a message in the middle of a long turn that the page read again went on past: no read for the next short turn',
       (tester) async {
         final all = tools(100), more = [for (var i = 0; i < 10; i++) 'u$i'];
-        final phone = _Phone(tester)
+        final phone = ChatPhone(tester)
           ..page = [
             ..._turn(all.take(70)),
             chatEvent('user_message', {'content': 'And the footer'}),
@@ -1137,7 +906,7 @@ void main() {
     testWidgets(
       'a chat that comes whole, 101 tools far back in it: no read after a short turn',
       (tester) async {
-        final phone = _Phone(tester)..page = farBack(tools(101));
+        final phone = ChatPhone(tester)..page = farBack(tools(101));
         await phone.open();
         phone.page = [
           ...phone.page,
@@ -1153,7 +922,7 @@ void main() {
     testWidgets('one as long, from a computer that pages: one read', (
       tester,
     ) async {
-      final phone = _Phone(tester)
+      final phone = ChatPhone(tester)
         ..page = farBack(tools(101))
         ..hasMore = true;
       await phone.open();
@@ -1169,7 +938,7 @@ void main() {
     testWidgets('one that comes whole with few tools: one read', (
       tester,
     ) async {
-      final phone = _Phone(tester)..page = farBack(tools(2));
+      final phone = ChatPhone(tester)..page = farBack(tools(2));
       await phone.open();
       phone.page = [
         ...phone.page,
