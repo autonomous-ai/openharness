@@ -1403,7 +1403,7 @@ class _SwarmSearchResultsState extends State<SwarmSearchResults>
                                   : search.sessionFilter ==
                                         SessionFilter.needsInput
                                   ? search.matchQuery.isEmpty
-                                        ? 'No harnesses need your input'
+                                        ? 'No harnesses need you'
                                         : 'No matching harnesses'
                                   : search.isModelMode
                                   ? 'No matching models'

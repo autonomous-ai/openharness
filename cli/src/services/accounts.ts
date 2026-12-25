@@ -25,6 +25,8 @@ import { daemonFetch } from '../lib/localTransport.js'
 import { createAskByLabel, stillOn } from '../accounts/askByLabel.js'
 import { accountOf, createChoices, homeHeard, type Choice } from '../accounts/choices.js'
 import { accountMachines, isLinked } from '../accounts/computers.js'
+import { createCodexUpdate, type CodexUpdate } from '../accounts/codexUpdate.js'
+import { codexUpdateHost } from '../accounts/codexUpdateHost.js'
 import { createCodexUpdateSkip } from '../accounts/codexUpdateSkip.js'
 import { createCoreDoor, type CoreDoor, type UsageAsked } from '../accounts/coreDoor.js'
 import { createEvents } from '../accounts/events.js'
@@ -105,6 +107,8 @@ export interface AccountsDeps extends Pick<ExchangeDeps, 'machines' | 'linked' |
   switchAccounts(): Promise<boolean>
   /** Writes it to the account (accounts/setting.ts): null once written, else why not. */
   writeSwitchAccounts(enabled: boolean): Promise<string | null>
+  /** The update behind Skip (accounts/codexUpdate.ts): swapped in tests for one that runs no installer. */
+  codexUpdate: CodexUpdate
 }
 
 /** What is known of one account since the service started: who is signed in, and the last reading taken here of it. */
@@ -210,7 +214,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     },
   })
   // A Codex Harness launched that stops on its update screen goes on by Skip (#6109); a switch's message waits for that.
-  const updateSkip = createCodexUpdateSkip({ door, follow: (agentIds) => { updateQuestions.follow(agentIds) }, log: (line) => { console.log(line) } })
+  // Behind Skip, the program itself (#6109, part 2): one installer at a time, and one a restart left is picked up.
+  const codexUpdate = deps.codexUpdate ?? createCodexUpdate(codexUpdateHost({ dataDir: core.dataDir, env }))
+  void codexUpdate.resumed()
+  const updateSkip = createCodexUpdateSkip({ door, follow: (agentIds) => { updateQuestions.follow(agentIds) }, log: (line) => { console.log(line) },
+    skipped: () => { void codexUpdate.skipped() } })
   const switcher = createSwitcher({
     store: events.store, door, rows, reading, cooled, home, env, now, dataDir: core.dataDir, leaving: folders.isLeaving,
     screenGone: updateSkip.gone,
@@ -937,10 +945,12 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
    *  switch a person picks by name, a stopped one by its record (stoppedToDefault.ts). `stays`: done, with the stopped ones that
    *  stay where they are, which never hold it. Else why it stops, with nothing more done; nothing at all where a running one
    *  can't go now. The background commands read now end with its switch, as Move all's do (#5820), and its switch's own message
-   *  tells the agent to start them again: one started since holds it, named. */
+   *  tells the agent to start them again: one started since holds it, named. One that waits for its engine after a restart
+   *  (#6146) can't switch and may wait for good: once the running ones have gone, it is closed and goes as a stopped one. */
   async function leave(account: Account, on: AgentView[]): Promise<{ error: string } | { stays: Stays[] }> {
     const standard = store.list(account.engine).find(({ home: folder }) => folder === null)!
-    const running = on.filter(({ active }) => active), stopped = on.filter(({ active }) => !active)
+    const waiting = on.filter(({ awaitsEngine }) => awaitsEngine), rest = on.filter(({ awaitsEngine }) => !awaitsEngine)
+    const running = rest.filter(({ active }) => active), stopped = rest.filter(({ active }) => !active)
     // Every one that can't go now is named, so that the person sees them all at once.
     const kept: Held[] = [], going: [AgentView, number][] = []
     for (const row of running) {
@@ -968,6 +978,16 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       const was = switcher.state(row.agentId)
       cancelAll(asked.slice(i))
       return stays([held(row, was?.why ?? (was?.show === 'waiting' ? await waitsOn(row) : 'unsure'), { ...was })])
+    }
+    for (const { agentId } of waiting) {
+      // Read again: its engine may have come up during those switches, and be at work, or the person closed it.
+      const row = eachOnce(await rows()).find((each) => each.agentId === agentId)
+      if (!row) continue
+      if (row.awaitsEngine) {
+        const closed = await door.close(row).catch((error: unknown) => { log(`agent not closed · ${errorKind(error)}`); return false })
+        if (!closed) return stays([held(row, 'unsure')])
+      } else if (row.active) return stays([held(row, 'busy')])
+      stopped.push({ ...row, active: false })
     }
     // Stopped ones never hold it: one that can't go stays where it is, its conversation with it.
     return { stays: (await stoppedToDefault({ engine: account.engine, home: account.home! }, stopped)).stays }

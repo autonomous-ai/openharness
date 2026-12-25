@@ -81,6 +81,14 @@ TerminalTheme _matchApp(HarnessPalette palette) =>
       );
     });
 
+/// The ink of the state Needs you. On a light ground the ramp's yellow is a brown too near the text's black, so
+/// what needs the person stood out least (#6171): there it has one of its own, 4.5 to 1 or better on every light
+/// palette's ground and selected row. The same value in both apps (cli/src/lib/__fixtures__/state-words.json).
+Color needsYouInk(TerminalTheme theme) =>
+    theme.background.computeLuminance() > .5
+    ? const Color(0xff875400)
+    : theme.yellow;
+
 final _palettes = <HarnessPalette, TerminalTheme>{};
 
 /// The ANSI ramp a light palette's terminal uses: GitHub Light's, with the five

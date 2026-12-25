@@ -369,6 +369,21 @@ describe('a pane read from its launch until it binds (#5650)', () => {
       expect(vi.getTimerCount()).toBe(0)
     })
 
+    it('a question told cut before the bind and read whole after it keeps its request id', async () => {
+      const t = launching('codex')
+      const whole = codex('request-user-input-0.178.0-60x20.txt'), lines = whole.split('\n')
+      t.state.screen = lines.slice(lines.findIndex((line) => /^\s*2\. Green/.test(line))).join('\n')
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS * 3)
+      t.bind()
+      await t.advance(POLL_MS * 2)
+      t.state.screen = whole
+      await t.advance(POLL_MS * 3)
+      const id = t.calls[0][1]
+      expect(t.calls).toEqual([['dialog', id, 'a1|cut'], ['rekey', 'a1', 's1'], ['question', id]])
+      t.watcher.stopAll()
+    })
+
     it('a read that misses once after the bind keeps the request id, and closes nothing', async () => {
       const t = launching('claude')
       t.state.screen = CLAUDE_TRUST_PROMPT
@@ -566,6 +581,26 @@ describe('a pane read from its launch until it binds (#5650)', () => {
       // Another approval is never taken for it.
       const other = screenFor('claude').inspect(fixture('permission-claude-edit.txt')).question as QuestionView
       expect(t.watcher.heldRequestId('s1', other)).toBeUndefined()
+      t.watcher.stopAll()
+    })
+
+    // What it is known by goes with it (#6172): its words and its call at a new width, and how many waited with it.
+    it.each([
+      ['at a new width', 'permission-width-2.1.358-100x40', 'permission-width-2.1.358-60x40', 1],
+      ['fewer waiting', 'permission-subagent-count-first-2.1.358-100x40', '', 2],
+    ])('an approval asked before the bind, after it drawn %s', async (_how, before, after, asked) => {
+      const own = (name: string) => readFileSync(new URL(`../engines/claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
+      const t = launching('claude')
+      Object.assign(t.deps, { asking: () => '1766538000000|', openCall: () => 'toolu_1' })
+      t.state.screen = own(before)
+      t.watcher.readLaunch(t.row)
+      await t.advance(POLL_MS * 2)
+      t.bind()
+      await t.advance(POLL_MS)
+      t.state.screen = after ? own(after) : own(before).replace(/ {2,}((?:\u001b\[[0-9;]*m)*)1 of 2/, '$1')
+      await t.advance(POLL_MS * 2)
+      expect(new Set(ids(t.calls, 'question')).size).toBe(asked)
+      expect(t.calls.filter(([what]) => what === 'rekey')).toHaveLength(1)
       t.watcher.stopAll()
     })
 

@@ -25,6 +25,12 @@ class _Play {
   /// The most milliseconds from what is written to it told.
   final int late;
 
+  /// The records of a page, before it runs back to the message that began its turn.
+  late final int size = 3 + random.nextInt(10);
+
+  /// A turn is under way.
+  bool works = false;
+
   late final FakeAsync time;
   late final ChatConversation chat;
 
@@ -48,10 +54,33 @@ class _Play {
 
   void write(String type, Map<String, dynamic> payload) {
     final event = {'type': type, 'payload': payload};
-    if (type != 'turn_ended') kept.add(event);
-    log.add('${time.elapsed.inMilliseconds} writes $payload');
+    kept.add(event);
+    says(event);
+  }
+
+  void says(_Event event) {
+    log.add('${time.elapsed.inMilliseconds} says $event');
     untold.add(event);
     if (untold.length == 1) unawaited(tell());
+  }
+
+  /// The person's message begins a turn, or is typed into the one under way.
+  void ask() {
+    final said = {'content': words('q', 'go on')};
+    if (works) return write('user_message', said);
+    works = true;
+    kept.add({'type': 'user_message', 'payload': said});
+    says({
+      'type': 'turn_started',
+      'payload': {'userMessage': said['content']},
+    });
+  }
+
+  /// The turn ends, or is stopped: that is told by the word that the agent is idle alone. No page has either.
+  void rest({bool stopped = false}) {
+    works = false;
+    if (!stopped) says({'type': 'turn_ended', 'payload': <String, dynamic>{}});
+    says({'type': 'agent_activity', 'payload': <String, dynamic>{}});
   }
 
   Future<void> tell() async {
@@ -78,7 +107,7 @@ class _Play {
       throw StateError('LINE');
     }
     final end = before == null ? kept.length : int.parse(before);
-    var from = max(0, end - 6);
+    var from = max(0, end - size);
     while (from > 0 && kept[from]['type'] != 'user_message') {
       from--;
     }
@@ -132,8 +161,8 @@ class _Play {
     } else if (what < 17) {
       unawaited(chat.loadOlder());
     } else if (what < 42) {
-      if (random.nextBool()) write('turn_ended', {});
-      write('user_message', {'content': words('q', 'go on')});
+      if (random.nextBool()) rest(stopped: random.nextInt(3) == 0);
+      ask();
     } else if (what < 75) {
       write('text_delta', {'content': words('a', 'Done.')});
     } else {
@@ -174,7 +203,7 @@ class _Play {
       now: () => DateTime(2026).add(async.elapsed),
     );
     for (var i = 0; i < 3; i++) {
-      write('user_message', {'content': words('q', 'go on')});
+      ask();
       write('text_delta', {'content': words('a', 'Done.')});
     }
     untold.clear();
@@ -189,7 +218,7 @@ class _Play {
     }
     // It rests. A chat whose tries are used up is read again as somebody comes back to it.
     async.elapse(const Duration(seconds: 10));
-    write('turn_ended', {});
+    rest();
     async.elapse(const Duration(seconds: 10));
     while (chat.behind) {
       chat.fallBehind();

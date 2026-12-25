@@ -20,7 +20,8 @@ Color activityColor(
 }) {
   if (!color) return theme.foreground;
   return switch (state) {
-    HarnessActivity.needsInput || HarnessActivity.starting => theme.yellow,
+    HarnessActivity.needsInput => needsYouInk(theme),
+    HarnessActivity.starting => theme.yellow,
     HarnessActivity.failed => theme.red,
     HarnessActivity.done => theme.green,
     HarnessActivity.working => theme.cyan,

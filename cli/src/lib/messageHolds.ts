@@ -5,7 +5,7 @@ export type { MessageHold } from '../engines/facets/screen.js'
 const HOLDS: ReadonlySet<string> = new Set<MessageHold>(['permission_open', 'question_open', 'menu_open', 'rewind_picker_open',
   'transcript_open', 'search_open', 'trust_open', 'update_prompt_open', 'model_prompt_open', 'sign_in_open', 'popup_open',
   'prompt_hidden', 'screen_unreadable', 'account_open', 'bypass_open', 'api_key_open', 'org_settings_open', 'held_message_open',
-  'mcp_input_open', 'resume_open', 'credits_open', 'auto_mode_open', 'renderer_open', 'scrolled_open',
+  'mcp_input_open', 'resume_open', 'credits_open', 'auto_mode_open', 'renderer_open', 'scrolled_open', 'draft_open',
   // Codex's own screens that wait on the person (#5623).
   'daemon_open', 'sandbox_open', 'verify_open',
   // Codex's safety stops (#5653).
@@ -147,6 +147,9 @@ export function messageHoldText(engine: string, hold: MessageHold): string {
     // Enter takes the dialog's focused row.
     case 'scrolled_open':
       return `${name} is waiting for your answer below its scrolled view. Scroll down in its terminal and answer it, then send the message again.`
+    // Its permission or question over a draft in its box (#6173): keys go into the box until it is sent or cleared.
+    case 'draft_open':
+      return `${name} is waiting for your answer, with your message in its box. Send or clear it in its terminal and answer, then send the message again.`
     // Codex's own screens that wait on the person (#5623): its background server's screens, its Windows sandbox setup,
     // and its user verification, whose Verify starts a Touch ID check on the computer.
     case 'daemon_open':

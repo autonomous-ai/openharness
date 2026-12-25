@@ -12575,6 +12575,10 @@ class AppNotifier extends ChangeNotifier {
         _ => null,
       };
 
+  /// Whether this agent stopped at a limit and its person has still to say what it does, looked at or not.
+  bool asksAtLimit(String machineId, String agentId) =>
+      machineStates[machineId]?._accountStops[agentId]?.isOpen ?? false;
+
   /// The open question that says what this agent needs. Null where it has none, or where its unread stop at a limit says
   /// it: the question is about that limit, or was read already.
   PendingQuestion? questionToSay(String machineId, String agentId) {
@@ -14446,7 +14450,7 @@ class AppNotifier extends ChangeNotifier {
     if (agentUnread.kindFor(machineId, agentId) == null) return;
     final readToken = agentUnread.readTokenFor(machineId, agentId);
     agentUnread.clear(machineId, agentId);
-    // Notification Center would otherwise keep saying "Finished" about an agent
+    // Notification Center would otherwise keep saying "Done" about an agent
     // the person has already gone and looked at.
     systemNotifications.withdraw(machineId, agentId);
     agentAlerts.dismiss(
@@ -23979,7 +23983,8 @@ class AppNotifier extends ChangeNotifier {
             // Activity belongs to the harness, even if its pane is currently
             // detached. The zoo counters below still count only our own work.
             if (agent != null && !isTerminalEngine(agent.engine)) {
-              if (failed) {
+              // A turn the person stopped did not fail (#6170).
+              if (failed && payload['aborted'] != true) {
                 machine.failedTurnAgents.add(agentId);
               } else {
                 machine.failedTurnAgents.remove(agentId);

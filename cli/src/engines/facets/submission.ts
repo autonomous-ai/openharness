@@ -35,6 +35,8 @@ export interface SubmissionPolicy {
    *  (#6144), where Ctrl-C leaves it asking: the screen is read once for it first. Only an engine measured so declares
    *  it; absent, Ctrl-C there too. */
   readonly askedKey?: 'Escape'
+  /** A turn that a No or an Esc to what it asked ends puts a message typed into it, and not yet read, back in its box, unsent. */
+  readonly abortGivesBack?: true
 }
 
 /**

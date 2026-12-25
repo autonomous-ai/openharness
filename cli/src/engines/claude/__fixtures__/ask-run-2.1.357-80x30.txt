@@ -1,0 +1,29 @@
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;248mv2.1.357
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus 5.6 · API Usage Billing
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m/tmp/htmux-uFUYpw/projects/real
+
+
+[48;5;236m❯ [38;5;231mDO:AskUserQuestion {"questions":[{"question":"Which of these fruits go with [39m  
+  [38;5;231mzqKx7mPw3vLr9tNb2cKx7mPw3vLr9tNb2cKx7mPw3vLr9tNb2cKx7mPw3vLr9tNb2cKx7mPw3vLr9[39m 
+  [38;5;231mtNb2cKx7mPw3vLr9tNb2cKx7mPw3vLr9tNb2cKx7mPw3vLr9tNb2cend [39m                     
+  [38;5;231mtoday?","header":"Fruits","options":[{"label":"Apple","description":"Apple it[39m 
+  [38;5;231mis"},{"label":"Pear","description":"Pear it [39m                                  
+  [38;5;231mis"},{"label":"Plum","description":"Plum it is"}],"multiSelect":true}]} WAIT4[39m 
+
+
+[49m────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m[38;5;248m · [39mFruits
+
+  [2m│[0m Which of these fruits go with
+  [2m│[0m zqKx7mPw3vLr9tNb2cKx7mPw3vLr9tNb2cKx7mPw3vLr9tNb2cKx7mPw3vLr9tNb2cKx7mPw3v
+  [2m│[0m Lr9tNb2cKx7mPw3vLr9tNb2cKx7mPw3vLr9tNb2cKx7mPw3vLr9tNb2cend today?
+  [38;5;153m❯[39m [38;5;248m1.[39m [ ] [38;5;153mApple
+[39m           [38;5;248mApple it is[39m                                                        
+    [38;5;248m2.[39m [ ] Pear                                            
+           [38;5;248mPear it is[39m                                                       
+    [38;5;248m3.[39m [ ] Plum                                 
+           [38;5;248mPlum it is[39m                                                           
+    [38;5;248m4. [39m[ ] [38;5;248mType something else
+[39m       [1mSubmit[0m                                                                   
+
+  [38;5;248m↑/↓ to navigate · space to toggle · esc to cancel

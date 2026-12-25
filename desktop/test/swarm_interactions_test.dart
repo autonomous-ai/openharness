@@ -556,7 +556,7 @@ void main() {
     await native('notifications');
     await native('rowAction', {'method': 'new'});
     await native('rowAction', {'method': 'notifications'});
-    expect(find.text('Needs input'), findsNothing);
+    expect(find.text('Needs you'), findsNothing);
     expect(app.swarms.single.id, 'swarm-1');
     expect(find.byType(SettingsScreen), findsOneWidget);
     Navigator.of(tester.element(find.byType(AlertDialog))).pop();

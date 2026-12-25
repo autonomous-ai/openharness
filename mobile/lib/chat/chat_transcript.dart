@@ -439,7 +439,7 @@ class ChatConversation extends ChangeNotifier {
   int _fell = 0;
   int _caught = 0;
 
-  /// The most reads that fail for each time the chat fell behind, and the time from one to the next.
+  /// The most reads that fail for each time the chat fell behind or was opened again, and the time from one to the next.
   static const maxTries = 3;
   static const tryAgainAfter = Duration(seconds: 2);
   int _tries = 0;
@@ -633,11 +633,12 @@ class ChatConversation extends ChangeNotifier {
       List<int?> placed({bool reached = true}) =>
           _placesOf(rows, before, hole, own, reached: reached);
       // The row right before the hole has to be there too: two in the words of older ones, said since, would hide what is
-      // between them. An answer told in pieces may have grown, and isn't looked for.
+      // between them. An answer told in pieces may have grown, and isn't looked for. The page before this one, if there is
+      // one, shows whether two that it begins in are the older ones.
       int? joined(List<int?> places) =>
           !again || back && words == null && !places.contains(end - 1)
           ? null
-          : _joinsAt(places, end);
+          : _joinsAt(rows, places, end, sure: back && page.hasMore);
       var places = placed();
       var joins = joined(places);
       for (
@@ -892,13 +893,27 @@ class ChatConversation extends ChangeNotifier {
     return null;
   }
 
-  /// How many rows the chat had stand over those read, by the [places] these have there; null when they do not join
-  /// onto them. The first two read have to follow each other there, before [end]: one alone may be the same words said
-  /// anew, after messages this chat did not hear, and joined after a hole they would hide it.
-  static int? _joinsAt(List<int?> places, int end) {
-    if (places.length < 2) return null;
-    final at = places.first;
-    return at != null && places[1] == at + 1 && at + 1 < end ? at : null;
+  /// How many rows the chat had stand over [rows], as read, by the [places] these have there; null when they do not join
+  /// onto them. The first two read have to follow each other there, before [end], or the chat's first two where the read
+  /// went back past them: one alone may be the same words said anew, after messages this chat did not hear, and joined
+  /// after a hole they would hide it. So may two: where it has to be [sure], a third does it, or a tool, by its id.
+  static int? _joinsAt(
+    List<ChatItem> rows,
+    List<int?> places,
+    int end, {
+    required bool sure,
+  }) {
+    final first = places.firstOrNull == null ? places.indexOf(0) : 0;
+    if (first < 0) return null;
+    final at = places[first]!;
+    var same = 1;
+    while (first + same < rows.length &&
+        at + same < end &&
+        places[first + same] == at + same) {
+      same++;
+    }
+    final byId = rows.skip(first).take(same).any((row) => row._mark.$2 != null);
+    return same > (sure && !byId ? 2 : 1) ? at : null;
   }
 
   /// Not while the newest page is read again ([_held]), or is about to be ([_again]): it brings a cursor of its own.
@@ -1009,7 +1024,7 @@ class ChatConversation extends ChangeNotifier {
       // Cancelled through Harness, a turn ends with this word alone (cli/src/core/turns/cancel.ts). Its time is kept for
       // a `turn_ended` that comes right after it.
       _heardWorking = false;
-      // What was taken for rows of the page gets its own now ([_isInPage]).
+      // What was taken for rows of the page may get its own now ([_isInPage]).
       final ends = _running.isNotEmpty || _taken.isNotEmpty;
       final tries = _endTried();
       _hear(type, payload);
@@ -1103,6 +1118,9 @@ class ChatConversation extends ChangeNotifier {
     _endWait();
     _changed();
   }
+
+  /// Somebody opened the chat again: its tries begin anew. It tells nobody, as whoever opens it asks [owesRead] next.
+  void tryAnew() => _tries = 0;
 
   /// Among the events of [_held], where the line was lost.
   static const _lineLost = 'line_lost';
@@ -1241,15 +1259,14 @@ class ChatConversation extends ChangeNotifier {
   /// the next of them. Where it isn't, it is new, and so is all that is told after it.
   bool _isInPage(String type, Map<String, dynamic> payload, ChatItem? row) {
     if (_untold.isEmpty) return false;
-    final idle = type == 'agent_activity';
-    // The agent rests, so all is told: what was taken for some of the page's rows, with more to come, was none.
-    if (!_mayBeLate || idle && _taken.isNotEmpty) {
+    if (!_mayBeLate) {
       _endUntold();
       return false;
     }
     // A piece of an answer is no whole row ([_tell]). One told after a row that was taken for the page's goes with it.
     final whole = row != null && !_isPiece(row), before = _untold;
-    if (whole || idle || type == 'turn_ended') {
+    // Idle is told at a turn's end too, or in its place: the page may have the next turn.
+    if (whole || type == 'turn_ended' || type == 'agent_activity') {
       _untold = _leftAfter(_untold, row);
       if (_untold.isEmpty) {
         _endUntold();

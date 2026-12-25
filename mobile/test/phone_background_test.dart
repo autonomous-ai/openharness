@@ -380,7 +380,7 @@ void main() {
 
       await frame(rig, background: count);
       await push(rig, 'm', 'commander_question', _question);
-      expect(summaryOf(rig).label, 'Waiting for you');
+      expect(summaryOf(rig).label, 'Needs you');
     });
   });
 
@@ -527,20 +527,100 @@ void main() {
       await close(tester, rig);
     });
 
-    testWidgets('says asking over background and over done', (tester) async {
+    testWidgets('says needs you over background and over done', (tester) async {
       setPhone(tester, largePhone);
       final rig = await signIn(tester);
       await row(tester, rig, background: {'count': 1});
       await openFind(tester, rig);
       await event(tester, rig, 'commander_question', _question);
-      expect(ends('work-m', 'asking'), findsOneWidget);
+      // Find keeps the order it opened with: no heading is over the row, so it says so itself.
+      expect(find.widgetWithText(FindHeader, 'needs you'), findsNothing);
+      expect(ends('work-m', 'needs you'), findsOneWidget);
 
       rig.app.agentNotices.unread.mark((
         machineId: 'm',
         agentId: 'a',
       ), NoticeKind.done);
       await openFind(tester, rig);
-      expect(ends('work-m', 'asking'), findsOneWidget);
+      // Opened again, it is under the heading that says it, with no word of its own (#6169).
+      expect(find.widgetWithText(FindHeader, 'needs you'), findsOneWidget);
+      for (final word in ['needs you', 'background · 4m', 'done · 4m']) {
+        expect(ends('work-m', word), findsNothing, reason: word);
+      }
+      await close(tester, rig);
+    });
+
+    testWidgets('says failed no more once a new line lists the agent at '
+        'another turn, which is then cancelled', (tester) async {
+      setPhone(tester, largePhone);
+      final rig = await signIn(tester);
+      await row(tester, rig);
+      await openFind(tester, rig);
+      await event(tester, rig, 'turn_started', {'agentId': 'a'});
+      await event(tester, rig, 'turn_ended', {'agentId': 'a', 'error': 'x'});
+      expect(ends('work-m', 'failed · 4m'), findsOneWidget);
+
+      rig.conn('m').answers['agents_list'] = (_) => {
+        'agents': [
+          agentJson(
+            'a',
+            name: 'work-m',
+            updatedAt: DateTime.now()
+                .subtract(const Duration(minutes: 4, seconds: 10))
+                .toUtc()
+                .toIso8601String(),
+            extra: {
+              'activity': {'state': 'working'},
+            },
+          ),
+        ],
+      };
+      await tester.runAsync(() async {
+        rig.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+        rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+        await settle();
+      });
+      await tester.pump();
+      expect(ends('work-m', 'working · 4m'), findsOneWidget);
+
+      // A cancel says no more than that the agent rests.
+      await event(tester, rig, 'agent_activity', {
+        'agentId': 'a',
+        'activity': {'state': 'idle'},
+      });
+      expect(ends('work-m', 'failed · 4m'), findsNothing);
+      expect(ends('work-m', '4m'), findsOneWidget);
+      await close(tester, rig);
+    });
+
+    testWidgets('says failed after a turn that ended in an error, until the '
+        'next turn; a turn the person stopped is not failed (#6170)', (
+      tester,
+    ) async {
+      setPhone(tester, largePhone);
+      final rig = await signIn(tester);
+      await row(tester, rig);
+      await openFind(tester, rig);
+      await event(tester, rig, 'turn_started', {'agentId': 'a'});
+      await event(tester, rig, 'turn_ended', {'agentId': 'a', 'error': 'x'});
+      expect(ends('work-m', 'failed · 4m'), findsOneWidget);
+      // Over done: the turn's end did not go well, whatever it said.
+      rig.app.agentNotices.unread.mark((
+        machineId: 'm',
+        agentId: 'a',
+      ), NoticeKind.done);
+      await openFind(tester, rig);
+      expect(ends('work-m', 'failed · 4m'), findsOneWidget);
+      rig.app.agentNotices.seen((machineId: 'm', agentId: 'a'));
+
+      await event(tester, rig, 'turn_started', {'agentId': 'a'});
+      expect(ends('work-m', 'working · 4m'), findsOneWidget);
+      await event(tester, rig, 'turn_ended', {
+        'agentId': 'a',
+        'aborted': true,
+        'error': 'x',
+      });
+      expect(ends('work-m', '4m'), findsOneWidget);
       await close(tester, rig);
     });
 

@@ -10,6 +10,7 @@
 import { baseNode } from '../../harnessd/baseNode.js'
 import { matchesLaunchReceipt, type RegisteredSession, type registry } from '../../lib/registry.js'
 import { codeOrLength, sid } from '../../lib/log.js'
+import { paneServers } from '../../lib/paneServers.js'
 import { publishEngine } from '../../lib/paneEngineProcess.js'
 import type { TerminalRuntimeRef } from '../../lib/terminalTypes.js'
 import type { MoveGate } from '../../lib/hostMove/gate.js'
@@ -21,11 +22,11 @@ import type { RestoreTerminals } from '../../lib/restoreTerminals.js'
 import { restartTargetOf, type TerminalBackend } from '../../lib/terminalBackend.js'
 import type { TerminalBackendCoordinator } from '../../lib/terminalBackendCoordinator.js'
 import { terminalRouteKey } from '../../lib/terminalRuntime.js'
-import { commitRelaunchedEngine } from './restart.js'
+import { commitRelaunchedEngine, namingEnded, namingNone } from './restart.js'
 import type { PaneSwap } from './swap.js'
 
 export interface HostMoveWiring {
-  registry: Pick<typeof registry, 'byAgent' | 'confirmLaunch'>
+  registry: Pick<typeof registry, 'byAgent' | 'confirmLaunch' | 'clearProcessIdentity' | 'updateProcessIdentity'>
   terminals: Pick<TerminalBackendCoordinator, 'backendFor' | 'capture'>
   /** The backend new panes are made on: the target host's. */
   createBackend(): TerminalBackend | null
@@ -96,7 +97,9 @@ export function hostMoveDeps(session: RegisteredSession, current: () => boolean,
       const backend = w.createBackend()
       if (!backend) return { ok: false, reason: 'no target host' }
       const made = await backend.create({ ...moveCreateRequest(agentId, { seed, command: w.waitingArgv(), cwd: row.cwd }), current: owns })
-      return made.state === 'succeeded' ? { ok: true, runtime: made.runtime } : { ok: false, reason: made.reason }
+      if (made.state !== 'succeeded') return { ok: false, reason: made.reason }
+      paneServers.made(agentId, made.runtime, made.server)
+      return { ok: true, runtime: made.runtime }
     },
     respawn: (runtime, built) => w.restore.respawn(runtime, built, { current: () => owns() && built.current?.() !== false }),
     prepareResume: async (_row, waiting) => {
@@ -162,12 +165,16 @@ export function hostMoveDeps(session: RegisteredSession, current: () => boolean,
       // built with. The conversation was prepared before the respawn when that step ran; otherwise here.
       if (!owns()) return false
       const swap = w.paneSwapDeps(recorded, place, deferred.overrides, deferred.permission.permissionMode ?? null, owns)
+      const stopped = recorded.processIdentity
       const outcome = await restartAgent(
         { engine: recorded.engine, sessionId: recorded.sessionId, ...(recorded.resumeOnly ? { resumeOnly: true as const } : {}) },
         deferred.permission.bypassPermission === true,
-        { ...swap, isCurrent: owns, prepareResume: prepared ? undefined : () => deferred.prepare() },
+        { ...swap, isCurrent: owns, prepareResume: prepared ? undefined : () => deferred.prepare(),
+          respawn: namingNone(w.registry, agentId, swap, owns,
+            () => { recorded.processIdentity = w.registry.byAgent(agentId)?.processIdentity ?? null }) },
       )
       if (!outcome.ok) {
+        if (outcome.held && owns()) namingEnded(w.registry, agentId, stopped)
         w.log(`[terminal] move ${agentId}: the relaunch in the old pane failed: ${codeOrLength(outcome.error ?? outcome.detail)}`)
         return false
       }

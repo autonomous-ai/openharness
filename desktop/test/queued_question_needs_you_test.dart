@@ -101,7 +101,7 @@ void main() {
       );
       await tester.pump();
       expect(paneListLineInks(tester, p[1]).first, (
-        'Needs your input',
+        'Needs you',
         paneListActivityInk(HarnessActivity.needsInput),
       ));
       expect(_alert(p[1]), findsOneWidget);
@@ -120,7 +120,7 @@ void main() {
       await tester.pump();
       expect(find.byKey(ValueKey('pane-frame:${p[1].id}')), findsOneWidget);
       expect(app.paneListSelected, p[1]);
-      expect(paneListLineInks(tester, p[1]).first.$1, 'Needs your input');
+      expect(paneListLineInks(tester, p[1]).first.$1, 'Needs you');
       expect(_alert(p[1]), findsOneWidget);
 
       // 3. The agent's next queued question comes in place, with no close
@@ -133,7 +133,7 @@ void main() {
       await tester.pump();
       expect(_alert(p[1]), findsOneWidget);
       expect(app.agentUnread.kindFor('m', p[1].agentId!), AlertKind.needsYou);
-      expect(paneListLineInks(tester, p[1]).first.$1, 'Needs your input');
+      expect(paneListLineInks(tester, p[1]).first.$1, 'Needs you');
 
       // 4. The last question is answered: nothing of it stays.
       await app.handleMachineEventForTest('m', {

@@ -74,6 +74,9 @@ class Tty {
   Color onFill(Color dark) => isLight ? Colors.white : dark;
   Color get green => theme.green;
   Color get yellow => theme.yellow;
+
+  /// The state `needs you`: [needsYouInk].
+  Color get needsYou => needsYouInk(theme);
   Color get red => theme.red;
   Color get cyan => theme.cyan;
   Color get magenta => theme.magenta;

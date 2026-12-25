@@ -9,7 +9,9 @@ import {
   type TerminalStreamHandle,
   type TerminalStreamSink,
 } from './terminalTypes.js'
-import type { TerminalBackendCoordinator } from './terminalBackendCoordinator.js'
+import { TerminalBackendCoordinator } from './terminalBackendCoordinator.js'
+import type { TerminalBackend } from './terminalBackend.js'
+import { paneServers } from './paneServers.js'
 import { TerminalBinaryKind, TERMINAL_LOCAL_IMAGE_PASTE_MAX_PAYLOAD_BYTES, type TerminalBinaryClear } from './terminalBinary.js'
 import { writeImageToOsClipboard, type OsClipboardImageResult } from './osClipboard.js'
 import { writePasteDropFile, writePasteImageFile } from './pasteDropFiles.js'
@@ -2349,6 +2351,111 @@ describe('TerminalStreamManager', () => {
       await openFrame('web-2', 'agent-2')
       expect(opens).toHaveLength(2)
       expect(rawWrites).toEqual([])
+    })
+  })
+
+  // A pane's number alone can be another agent's once a tmux server was replaced (paneServers.ts).
+  describe('the server its agent\'s pane is on', () => {
+    const onPane = (paneId: string): RegisteredSession => ({ ...session('codex', 'agent-1'),
+      runtimes: [{ backend: 'tmux', paneId }], primaryRuntimeKey: `tmux:${paneId}` })
+    const open = (requestId = 'open') => manager.handleFrame('web-1', 'terminal_open', {
+      requestId, protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30,
+    })
+    let asked: Array<{ paneId: string; server: string | undefined }>
+    let opensOn: string
+    let look: ReturnType<typeof vi.fn<() => Promise<unknown>>>
+
+    beforeEach(async () => {
+      await manager.stop()
+      paneServers.keep([])
+      asked = []
+      opensOn = '10:1'
+      look = vi.fn(async () => true)
+      const backend = {
+        name: 'tmux', instanceId: 'tmux:default',
+        openStream: async (runtime: { paneId: string }, expected: { server?: string }, _size: unknown, nextSink: TerminalStreamSink) => {
+          asked.push({ paneId: runtime.paneId, server: expected.server })
+          sink = nextSink
+          return expected.server === opensOn ? { state: 'succeeded' as const, value: stream }
+            : { state: 'failed' as const, reason: 'TERMINAL_RUNTIME_UNAVAILABLE' }
+        },
+      } as unknown as TerminalBackend
+      terminals = new TerminalBackendCoordinator([backend], ['tmux'], { look })
+      agents = new Map([['agent-1', onPane('%1')]])
+      manager = newManager()
+    })
+    afterEach(() => { paneServers.keep([]) })
+    const answers = () => sent.filter((f) => f.type === 'terminal_ready' || f.type === 'terminal_error')
+      .map((f) => f.type === 'terminal_error' ? f.payload.code : f.type)
+
+    it.each([false, true])('goes with the first open and with the open that follows the agent to another pane (read only: %s)', async (readOnly) => {
+      manager = newManager({ readOnly })
+      paneServers.made('agent-1', { backend: 'tmux', paneId: '%1' }, '10:1')
+      paneServers.made('agent-1', { backend: 'tmux', paneId: '%2' }, '20:2')
+      await open()
+      opensOn = '20:2'
+      agents.set('agent-1', onPane('%2'))
+      await manager.retarget('agent-1', { backend: 'tmux', paneId: '%2' })
+      expect(asked).toEqual([{ paneId: '%1', server: '10:1' }, { paneId: '%2', server: '20:2' }])
+      expect(answers()).toEqual(['terminal_ready'])
+      expect(look).not.toHaveBeenCalled()
+    })
+
+    it('closes the window that followed its agent to a pane on another server', async () => {
+      paneServers.made('agent-1', { backend: 'tmux', paneId: '%1' }, '10:1')
+      paneServers.made('agent-1', { backend: 'tmux', paneId: '%2' }, '20:2')
+      await open()
+      agents.set('agent-1', onPane('%2'))
+      await manager.retarget('agent-1', { backend: 'tmux', paneId: '%2' })
+      expect(sent.at(-1)).toMatchObject({ type: 'terminal_closed', payload: { reason: 'TERMINAL_RUNTIME_UNAVAILABLE' } })
+      expect(stream.closed).toBe(true)
+    })
+
+    it('refuses with an answer clients know, and has discovery look at once', async () => {
+      paneServers.made('agent-1', { backend: 'tmux', paneId: '%1' }, '9:9')
+      await open()
+      expect(answers()).toEqual(['TERMINAL_RUNTIME_UNAVAILABLE'])
+      expect(look).toHaveBeenCalledTimes(1)
+    })
+
+    it('waits for the pass that says which server, where none is known yet, then opens', async () => {
+      let seen!: () => void
+      look.mockImplementation(() => new Promise<void>((resolve) => { seen = resolve }))
+      const opening = open()
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect([look.mock.calls.length, asked, answers()]).toEqual([1, [], []])
+      paneServers.seen('agent-1', { backend: 'tmux', paneId: '%1' }, '10:1', true)
+      seen()
+      await opening
+      expect(answers()).toEqual(['terminal_ready'])
+    })
+
+    it('waits on through a computer that slept while it waited', async () => {
+      let seen!: () => void
+      look.mockImplementation(() => new Promise<void>((resolve) => { seen = resolve }))
+      const opening = open()
+      await vi.advanceTimersByTimeAsync(1_000)
+      const clock = performance.now.bind(performance)
+      const slept = vi.spyOn(performance, 'now').mockImplementation(() => clock() + 3_600_000)
+      await vi.advanceTimersByTimeAsync(4_500)
+      expect(answers()).toEqual([])
+      paneServers.seen('agent-1', { backend: 'tmux', paneId: '%1' }, '10:1', true)
+      seen()
+      await opening
+      expect(answers()).toEqual(['terminal_ready'])
+      slept.mockRestore()
+    })
+
+    it.each(['a pass that never ends', 'a pass that fails', 'a pass that did not see the pane'])('opens nothing after %s, and opens once one saw it', async (kind) => {
+      look.mockImplementation(() => kind === 'a pass that never ends' ? new Promise(() => {})
+        : kind === 'a pass that fails' ? Promise.reject(new Error('fixture')) : Promise.resolve(true))
+      const opening = open()
+      await vi.advanceTimersByTimeAsync(5_001)
+      await opening
+      expect([asked, answers()]).toEqual([[], ['TERMINAL_RUNTIME_UNAVAILABLE']])
+      paneServers.seen('agent-1', { backend: 'tmux', paneId: '%1' }, '10:1', true)
+      await open('again')
+      expect(answers()).toEqual(['TERMINAL_RUNTIME_UNAVAILABLE', 'terminal_ready'])
     })
   })
 })

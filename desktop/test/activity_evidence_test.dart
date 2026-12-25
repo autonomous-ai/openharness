@@ -182,4 +182,22 @@ void main() {
       isNull,
     );
   });
+  test('a turn that ended in an error reads Failed until the next one; a turn '
+      'the person stopped does not (#6170)', () async {
+    final app = createApp(connected: true);
+    addTearDown(app.dispose);
+    await sync(app);
+    Future<void> ended(Map<String, Object> how) =>
+        app.handleMachineEventForTest('m', {
+          'type': 'turn_ended',
+          'payload': {'agentId': 'a0', 'sessionId': 's', ...how},
+        });
+    await frame(app, 'turn_started');
+    await ended({'error': 'x'});
+    expect(harnessActivity(app, 'm', 'a0'), HarnessActivity.failed);
+    await frame(app, 'turn_started');
+    expect(harnessActivity(app, 'm', 'a0'), HarnessActivity.working);
+    await ended({'aborted': true, 'error': 'x'});
+    expect(harnessActivity(app, 'm', 'a0'), isNot(HarnessActivity.failed));
+  });
 }

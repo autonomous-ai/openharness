@@ -42,6 +42,7 @@ import type { VisitCommand, VisitResult } from './windowVisit.js'
 import type { FormCommand, FormResult } from './windowForm.js'
 import type { VoiceEnd } from './dialUsage.js'
 import type { MenuKey } from './limitMenu.js'
+import type { DialRang } from './dialRangFile.js'
 import type { NeedRow } from './needs.js'
 import { hour24, localOffsetMin } from './dialClock.js'
 import type { PinAnswer, ReplyPin } from './notices.js'
@@ -175,6 +176,8 @@ export interface CableHostWiring {
   noticeRows?: () => UnreadNotification[]
   /** The Needs you rows of the dials that say `needs`, oldest first. */
   needRows?: () => NeedRow[]
+  /** Which Harness pane request rang on which dial (dial-rang.json, CableHost.rang). */
+  rang?: DialRang
   /** ✕ on a Needs you row (CableHost.needsIgnore). */
   needsIgnore?: (id: string, kind: NeedRow['kind']) => boolean
   /** Send on a usage-limit menu's row (CableHost.needsPick, #5326). */
@@ -1112,6 +1115,10 @@ export class DaemonCableHost implements CableHost {
     const agents = new Set(asked.map((row) => row.agentId))
     const kept = this.wiring.newsKept
     return [...asked, ...this.unread.filter((row) => !agents.has(row.agentId) && (row.question || !kept || kept(row.agentId)))]
+  }
+
+  get rang(): DialRang | undefined {
+    return this.wiring.rang
   }
 
   needRows(): NeedRow[] {

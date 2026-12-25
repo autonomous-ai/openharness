@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util'
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { shortPane } from '../testing/shortPane.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
@@ -375,6 +376,76 @@ describe('the session input controller\'s dependencies', () => {
     // A permission prompt opened between the paste and the Enter; the pane unread once, then the composer;
     // the message's own `/mo`.
     expect(answers).toEqual(['permission_open', null, null])
+  })
+
+  // Claude Code's permission opened over the message being typed (2.1.358, #6173): it draws the dialog over the box, says that
+  // keys go into the box, and the box holds the message. Its Enter goes in as before; over anything else in the box, a
+  // person's draft, none does; and over a draft, nothing is typed.
+  it('presses the Enter of its own message under a dialog over it, never of a box holding anything else, and types nothing over a draft', async () => {
+    const overDraft = readFileSync(new URL('../engines/claude/__fixtures__/draft-permission-2.1.358-80x24.txt', import.meta.url), 'utf8')
+    const answers: Array<string | null> = []
+    const writing = (screens: string[]) => messageWriter({ submission: inlineSubmission, readScreen: deps().deps.readScreen,
+      resolve: (id) => agents.get(id),
+      terminal: {
+        validateTerminal: vi.fn(async () => true),
+        captureTerminal: vi.fn(async () => screens.length > 1 ? screens.shift()! : screens[0]!),
+        submitTerminalAction: vi.fn(async (_id: string, _text: string, options?: { beforeEnter?: () => Promise<string | null> }) => {
+          answers.push(await options!.beforeEnter!())
+          return ok
+        }),
+      } as unknown as InputDeps['terminal'],
+    })
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.useFakeTimers()
+    try {
+      for (const text of ['half a made-up sentence', 'another message']) {
+        const written = writing([READY_PANE, overDraft])('a1', text)
+        await vi.advanceTimersByTimeAsync(5_000)
+        await written
+      }
+      const held = writing([overDraft])('a1', 'half a made-up sentence')
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(await held).toMatchObject({ dispatch: 'not_started', reason: 'draft_open' })
+    } finally { vi.useRealTimers() }
+    expect(answers).toEqual([null, 'draft_open'])
+  })
+
+  // A long message is drawn as its label, or capped to its last rows: the box can be no one else's where it read empty before
+  // the paste, so its Enter goes in too; over a box that held words before, a person's capped draft too, it is held (#6173).
+  it('presses the Enter of its own long or capped message under a dialog over it, where the box was empty before', async () => {
+    const fixture = (name: string) => readFileSync(new URL(`../engines/claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
+    const over = fixture('draft-permission-2.1.358-80x24')
+    const long = Array.from({ length: 30 }, (_, index) => `line ${index + 1} of a long message`).join('\n')
+    const labelled = over.replace('half a made-up sentence', '[Pasted text #1 +29 lines]')
+    const rows = over.split('\n'), rule = rows.findLastIndex((row) => /^❯/.test(stripVTControlCharacters(row))) - 1
+    const cappedBox = fixture('capped-draft-2.1.339-100x27').split('\n')
+    const top = cappedBox.findIndex((row) => /^─{3,} ↑ \d+ more ─{3,}/.test(stripVTControlCharacters(row).trimEnd()))
+    const bottom = cappedBox.findIndex((row, index) => index > top && /^─{3,}\s*$/.test(stripVTControlCharacters(row)))
+    const capped = [...rows.slice(0, rule), ...cappedBox.slice(top)].join('\n')
+    const tail = cappedBox.slice(top + 1, bottom).map((row) => stripVTControlCharacters(row).trim()).join(' ')
+    const answers: Array<string | null> = []
+    const writing = (screens: string[]) => messageWriter({ submission: inlineSubmission, readScreen: deps().deps.readScreen,
+      resolve: (id) => agents.get(id),
+      terminal: {
+        validateTerminal: vi.fn(async () => true),
+        captureTerminal: vi.fn(async () => screens.length > 1 ? screens.shift()! : screens[0]!),
+        submitTerminalAction: vi.fn(async (_id: string, _text: string, options?: { beforeEnter?: () => Promise<string | null> }) => {
+          answers.push(await options!.beforeEnter!())
+          return ok
+        }),
+      } as unknown as InputDeps['terminal'],
+    })
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.useFakeTimers()
+    try {
+      for (const [before, screen, text] of [[READY_PANE, labelled, long], [READY_PANE, capped, `The start of it. ${tail}`],
+        [`────────────\n❯ my own words\n────────────`, labelled, long], [fixture('capped-draft-2.1.339-100x27'), labelled, long]] as const) {
+        const written = writing([before, screen])('a1', text)
+        await vi.advanceTimersByTimeAsync(5_000)
+        await written
+      }
+    } finally { vi.useRealTimers() }
+    expect(answers).toEqual([null, null, 'draft_open', 'draft_open'])
   })
 
   it('hands the pane as it read it to the question watcher right before typing a prompt, and not when it holds the prompt', async () => {
@@ -1064,6 +1135,11 @@ describe('createInput', () => {
     expect(acquire).toHaveBeenLastCalledWith('unknown-agent', undefined)
     release()
     expect(released).toEqual(['input', 'terminal', 'input'])
+    // A pin that throws keeps nothing: the queue's control is given back, so the next answer gets the pane.
+    acquire.mockReturnValueOnce(() => { released.push('input') })
+    vi.mocked(run.deps.terminal.pinTerminalControl).mockImplementationOnce(() => { throw new Error('pin failed') })
+    expect(() => inputs.acquireTerminalControl('a1', { forAnswer: true })).toThrow('pin failed')
+    expect(released).toEqual(['input', 'terminal', 'input', 'input'])
   })
 
   it('says input is on its way into a pane for a control held on it, a Device\'s write and a client\'s keys, and for no other pane', async () => {

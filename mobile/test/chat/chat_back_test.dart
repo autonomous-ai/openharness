@@ -868,6 +868,47 @@ void main() {
       expect(phone.newestRead, 5);
       await phone.close();
     });
+
+    for (final (how, opened) in <(String, Future<void> Function(_Phone))>[
+      ('opened from the list', (phone) => phone.show(agentId: 'b')),
+      ('swiped back to', (phone) => phone.show(isActive: false)),
+    ]) {
+      testWidgets('three times is tried as often again once the chat is $how, '
+          'and never for a build', (tester) async {
+        final phone = await both(tester);
+        final read = phone.newestRead;
+        phone
+          ..leaves()
+          ..readable = false
+          ..page = [...had, ...missed];
+        await phone.comesBack();
+        Future<void> rests(int reads) async {
+          for (var i = 0; i < 8; i++) {
+            await tester.pump(_second);
+          }
+          await phone.show();
+          await tester.pump(const Duration(minutes: 10));
+          await phone.show();
+          expect(phone.newestRead, read + reads);
+          expect(_reconnecting, findsOneWidget);
+        }
+
+        await rests(3);
+        await opened(phone);
+        await tester.pump(const Duration(minutes: 1));
+        expect(phone.newestRead, read + 3);
+        await phone.show();
+        await rests(6);
+
+        phone.readable = true;
+        await opened(phone);
+        await phone.show();
+        phone.shows([...hadWords, ...missedWords]);
+        expect(_reconnecting, findsNothing);
+        expect(phone.newestRead, read + 7);
+        await phone.close();
+      });
+    }
   });
 
   group("the person's own words:", () {

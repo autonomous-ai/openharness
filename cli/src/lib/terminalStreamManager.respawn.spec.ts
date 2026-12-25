@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { inflateSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resolveBinaryOnPath } from './binaryOnPath.js'
+import { paneServers, TMUX_SERVER_FORMAT } from './paneServers.js'
 import type { RegisteredSession } from './registry.js'
 import { TerminalBackendCoordinator } from './terminalBackendCoordinator.js'
 import { TerminalBinaryKind, type TerminalBinaryClear } from './terminalBinary.js'
@@ -83,6 +84,7 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a pane respawned in place under a
         agentId: 'agent-respawned', sessionId: 'session-respawned', engine: 'claude', active: true,
         registeredAt: Date.now(), touchedAt: Date.now(), runtimes: [runtime], primaryRuntimeKey: terminalRouteKey(runtime),
       } as unknown as RegisteredSession
+      paneServers.made(session.agentId, runtime, await tmux.run('display-message', '-p', TMUX_SERVER_FORMAT))
       const frames: TerminalBinaryClear[] = []
       const events: Array<{ event: string; fields: Record<string, unknown> }> = []
       const manager = new TerminalStreamManager({

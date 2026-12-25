@@ -34,6 +34,25 @@ describe('TurnCollector', () => {
     expect(open).toMatchObject({ turn: 6, ask: 'now the pane title' })
   })
 
+  it('counts the same words from two lines as two turns, each with its own time', () => {
+    const turns = new TurnCollector(0)
+    turns.feed([{ type: 'user_message', payload: { content: 'go on' } }], 0, 1_000)
+    turns.feed([{ type: 'user_message', payload: { content: 'go on' } }], 40, 2_000)
+    const { closed, open } = turns.finish()
+    expect(closed).toEqual([{ turn: 0, offset: 0, at: 1_000, ask: 'go on', answer: '', tools: '' }])
+    expect(open).toEqual({ turn: 1, offset: 40, at: 2_000, ask: 'go on', answer: '', tools: '' })
+  })
+
+  it('counts the same words twice in a history read whole as one turn, over two slices too', () => {
+    // Every event of such a history comes at offset 0, so nothing tells a prompt announced twice from two alike.
+    const turns = new TurnCollector(0)
+    turns.feed([ask('go on')], 0, null)
+    turns.feed([{ type: 'user_message', payload: { content: 'go on' } }, { type: 'user_message', payload: { content: 'go on' } }], 0, null)
+    const { closed, open } = turns.finish()
+    expect(closed).toEqual([])
+    expect(open).toMatchObject({ turn: 0, ask: 'go on' })
+  })
+
   it('keeps text that arrives before any prompt as a turn of its own, and drops empty ones', () => {
     const turns = new TurnCollector(0)
     turns.feed([say('…and the tests pass.')], 0, null)

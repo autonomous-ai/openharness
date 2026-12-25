@@ -28,7 +28,7 @@ import { isMessageHold } from '../lib/messageHolds.js'
 import { TERMINAL_LEASE_REFUSED } from '../lib/terminalTypes.js'
 import type { PaneInbox } from './inbox.js'
 import type { DeliveryCode } from './messageLines.js'
-import { deliveryLine, expiredReason, LIMITS, ownReason, paneNotice, why, type DeliveryStatus, type Message, type Why } from './model.js'
+import { deliveryLine, expiredReason, LIMITS, ownReason, paneNotice, typedHash, why, type DeliveryStatus, type Message, type Why } from './model.js'
 import { REPLIED_TAB } from './replyLocal.js'
 import type { LocalDelivery, MessageStore } from './store.js'
 
@@ -387,9 +387,11 @@ export class Mailbox {
       delivery.tries += 1
       // The person's own words, from a program, are never sent by themselves after a Stop, as a teammate's are (lib/sessionInput.ts).
       const whose = message.tabId === REPLIED_TAB ? 'reply' : 'msg'
-      delivery.attempt = { id: `team:${whose}:${delivery.key}:${delivery.tries}`, at: this.now() }
+      const text = this.deps.text(delivery, message)
+      // A teammate's: what goes into its chat, for the owner's phone to know the row by once it went in (#6168).
+      delivery.attempt = { id: `team:${whose}:${delivery.key}:${delivery.tries}`, at: this.now(), ...(whose === 'msg' ? { hash: typedHash(text) } : {}) }
       this.deps.store.saveNow()
-      this.deps.deliver(delivery.agentId, this.deps.text(delivery, message), delivery.attempt.id)
+      this.deps.deliver(delivery.agentId, text, delivery.attempt.id)
     }
   }
 
@@ -481,6 +483,7 @@ export class Mailbox {
 
   private finish(delivery: LocalDelivery, via: 'hook' | 'prompt' | 'read', said?: Why): void {
     this.holdOver(delivery, via === 'prompt' ? 'typed' : via)
+    if (via === 'prompt' && delivery.attempt?.hash) this.deps.store.typedInto(delivery.messageId, delivery.agentId, delivery.attempt.hash)
     delivery.state = 'delivered'
     delivery.via = via
     delivery.reason = said?.reason

@@ -193,10 +193,12 @@ const link = async (name: string): Promise<void> => {
 
 /** The daemon's part in a switch, where a case doesn't say otherwise: an idle agent, and everything asked of it is done. */
 const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
+/** The update behind Skip, run by none of these tests. */
+const NO_UPDATE: AccountsDeps['codexUpdate'] = { skipped: async () => {}, resumed: async () => {} }
 /** A removal stopped by agents that can't go to System default now, the first of [them] named first (#5895). */
 const staying = (...them: Json[]): Json => ({ error: 'AGENT_STAYS', agents: them })
-const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say' | 'interrupt' | 'toDefault'> = {
-  toDefault: async () => 'done',
+const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say' | 'interrupt' | 'toDefault' | 'close'> = {
+  toDefault: async () => 'done', close: async () => true,
   moves: async () => true, look: async () => IDLE, settled: async () => IDLE, closeLimitMenu: async () => null, waitAtLimitMenu: async () => false,
   // A switch that waits goes on at its agent's turn's end here, as its looks are followed in the switcher's own spec.
   rested: (_row, signal) => new Promise((_, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) }),
@@ -301,6 +303,8 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
     guarded(mine, {
       // No background commands, unless a test runs some: no process is read here.
       background: async () => ({ count: 0, lines: [], left: async () => [] }),
+      // No installer is ever run here.
+      codexUpdate: NO_UPDATE,
       home, now: () => now, env: async () => ({ PATH: '' }), shellAnswers: async () => true, switchAccounts: async () => { settingAsks++; return switchOn },
       writeSwitchAccounts: async (on) => {
         if (writeRefusal) return writeRefusal
@@ -910,7 +914,7 @@ describe('its own parts', () => {
     writeFileSync(join(ofHome('shell'), 'settings.json'), '{"apiKeyHelper":"/made/up"}')
     writeFileSync(join(ofHome('codex'), 'config.toml'), 'model_provider = "made-up"')
     real.shell = { CLAUDE_CONFIG_DIR: join(home, 'shell'), CODEX_HOME: join(home, 'codex') }
-    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), {
+    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), { codexUpdate: NO_UPDATE,
       home, now: () => now,
     })
     const answer = await requests.accounts_list!({}, HERE) as Json
@@ -923,7 +927,7 @@ describe('its own parts', () => {
     codexEndedByHarness()
     real.shell = { CLAUDE_CONFIG_DIR: ofHome('claude'), CODEX_HOME: ofHome('codex') }
     const count = vi.fn()
-    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' }, count }), { home, now: () => now })
+    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' }, count }), { codexUpdate: NO_UPDATE, home, now: () => now })
     const answer = await requests.accounts_list!({}, HERE) as Json
     expect(rows(answer.engines[1], 'state')).toEqual([['out']])
     expect(count.mock.calls).toEqual([['account_status_codex_ended_by_harness']])
@@ -931,7 +935,7 @@ describe('its own parts', () => {
 
   it("write the automatic setting through this computer's daemon, and say why it was not", async () => {
     real.settingPorts = []
-    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), {
+    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), { codexUpdate: NO_UPDATE,
       home, now: () => now, identities: { read: async () => ({ state: 'out' }) },
     })
     expect(await requests.accounts_update!({ action: 'automatic', enabled: true }, HERE)).toEqual({ error: 'NOT_WRITTEN', message: 'not here' })
@@ -940,7 +944,7 @@ describe('its own parts', () => {
 
   it("ask this computer's daemon for the automatic setting at a limit, and not before", async () => {
     real.settingPorts = []
-    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), {
+    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), { codexUpdate: NO_UPDATE,
       home, now: () => now, identities: { read: async () => ({ state: 'out' }) },
     })
     await requests.accounts_list!({}, HERE)
@@ -954,7 +958,7 @@ describe('its own parts', () => {
   it("take System default's folder from the shell's environment: one linked too is listed once", async () => {
     await link('work'); await link('mine')
     real.shell = { CLAUDE_CONFIG_DIR: join(places(), 'work') }
-    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), { home, identities: { read: async () => ({ state: 'out' }) } })
+    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), { codexUpdate: NO_UPDATE, home, identities: { read: async () => ({ state: 'out' }) } })
     expect(rows(claude(await requests.accounts_list!({}, HERE) as Json), 'id')).toEqual([[idOf('claude default')], [idOf('mine')]])
   })
 
@@ -964,7 +968,7 @@ describe('its own parts', () => {
     real.shell = { CLAUDE_CONFIG_DIR: join(home, 'shell'), CODEX_HOME: join(home, 'codex') }
     real.status = 0
     mkdirSync(join(home, 'codex')); writeFileSync(join(home, 'codex', 'config.toml'), 'model_provider = "made-up"')
-    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), { home })
+    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), { codexUpdate: NO_UPDATE, home })
     expect(rows(claude(await requests.accounts_list!({}, HERE) as Json), 'state')).toEqual([['unknown'], ['unknown']])
     expect(real.status).toBe(0)
   })
@@ -1821,6 +1825,7 @@ describe('an account', () => {
   it("is in use by what the core lists, in the core's own process", async () => {
     await link('work')
     const core = fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' }, agents: { all: () => [agent('a3', { claudeHome: join(places(), 'work') })] } })
+    // The real update behind Skip: at its start it reads its record in this test's folder, and no Skip comes.
     const requests = startAccounts(core, { home, now: () => now, env: async () => ({}), machines: async () => [], identities: { read: async () => ({ state: 'out' }) },
       door: { ...CORE, usage: async () => null, endSignIn: async () => {}, signInStands: async () => 'none',
         toDefault: async () => 'running' } })
@@ -1973,7 +1978,9 @@ describe('an account whose login no longer works here (#6030)', () => {
     let look: Look = IDLE
     const pressed: string[] = [], lines: { agentIds: readonly string[]; heard: (agentId: string, type: string) => void }[] = []
     const logged = vi.spyOn(console, 'log').mockImplementation(() => {})
+    let updates = 0
     const service = started({
+      codexUpdate: { skipped: async () => { updates++ }, resumed: async () => {} },
       door: { ...CORE, look: async () => look, interrupt: async ({ agentId }) => { pressed.push(agentId); look = IDLE; return 'taken' },
         usage: async () => null, endSignIn: async () => {}, signInStands: async () => 'none' },
       local: async () => ({ machineId: 'here', request: vi.fn(), close: () => {}, watch: async (agentIds, heard) => {
@@ -1992,6 +1999,10 @@ describe('an account whose login no longer works here (#6030)', () => {
     expect(logged.mock.calls.flat().filter((each) => String(each).startsWith('[codex-update]'))).toEqual([
       // The one the core had running as the service started, counted at its first read: at its prompt then.
       '[codex-update] at the start · 1 Codex · 0 at the screen · 0 unread · 0 working · 1 past', '[codex-update] skip · taken · 0 followed'])
+    // Its end, once the read after its key shows it past the screen.
+    await vi.waitFor(() => { expect(logged.mock.calls.flat()).toContain('[codex-update] start settled · 1 Codex · 1 skipped · 0 past · 0 left at the screen · 0 still unread · 0 ended') }, { timeout: 10_000 })
+    // The program behind it is to be updated (#6109, part 2).
+    expect(updates).toBe(1)
     line.heard('c1', 'commander_question_close')
     line.heard('c1', 'turn_ended')
     service.tell({ kind: 'ended', agentId: 'c1' })
@@ -2121,9 +2132,11 @@ describe('an account removed, with agents on it', () => {
   let doing: Map<string, Look>
   /** How many background commands each restart was let end. */
   let ending: number[]
+  /** What else happens as an agent is switched. */
+  let meanwhile: (() => void) | undefined
   let service: Service
   beforeEach(async () => {
-    ending = []
+    ending = []; meanwhile = undefined
     await link('work')
     mkdirSync(join(home, '.codex'))
     people = { work: signedIn(X), 'claude default': signedIn(Y), cx: signedIn(W), 'codex default': signedIn(Y) }
@@ -2142,6 +2155,7 @@ describe('an account removed, with agents on it', () => {
         restarts.push([row.agentId, to]); ending.push(commandsMayEnd)
         const was = all.find(({ agentId }) => agentId === row.agentId)!, moved = { ...was, claudeHome: to, transcriptPath: join(to ?? join(home, '.claude'), 'projects', 'p', basename(was.transcriptPath!)) }
         all = all.map((each) => each.agentId === row.agentId ? moved : each)
+        meanwhile?.()
         service.tell({ kind: 'running', session: moved })
         return { ran: 'new', sessionId }
       },
@@ -2212,6 +2226,82 @@ describe('an account removed, with agents on it', () => {
     expect(all[0]).toMatchObject({ claudeHome: null })
     expect(await listed()).not.toContain(idOf('work'))
     expect(logged).toContain('[accounts] claude switch · tap · done')
+  })
+
+  // #6146: its restart's engine hangs, or has not come up yet, so no switch can take it, and a Remove never waits for one.
+  // `inactive`: as the next core has it until its restore.
+  it.each([['active', true], ['inactive', false]])('one that waits for its engine, %s: closed, its record on System default, then the account goes', async (_, active) => {
+    const row = onWork('one', { active, awaitsEngine: true, processIdentity: null })
+    const closed: string[] = []
+    begin({
+      restart: async () => ({ refused: 'other' }),
+      toDefault: async (agentId, from) => all.find((each) => each.agentId === agentId)!.awaitsEngine ? 'running' : ((await savedHome({ agentId, home: from })).ok ? 'done' : 'elsewhere'),
+      close: async ({ agentId }) => {
+        closed.push(agentId)
+        all = all.map((each) => each.agentId === agentId ? { ...each, active: false, awaitsEngine: undefined } : each)
+        return true
+      },
+    })
+    if (active) service.tell({ kind: 'running', session: row })
+    expect(await remove()).toEqual({ ok: true })
+    expect(closed).toEqual(['one'])
+    expect(all).toEqual([expect.objectContaining({ agentId: 'one', sessionId: row.sessionId, active: false, claudeHome: null })])
+    expect(await listed()).not.toContain(idOf('work'))
+  })
+
+  it('one that waits for its engine and can\'t be closed holds the account, named', async () => {
+    onWork('one', { active: true, awaitsEngine: true, processIdentity: null })
+    begin({ close: async () => false })
+    expect(await remove()).toEqual(staying({ agentId: 'one', why: 'unsure' }))
+    expect(await listed()).toContain(idOf('work'))
+  })
+
+  it('one that waits for its engine holds the account, named, when its close goes wrong, and the log says so', async () => {
+    onWork('one', { active: true, awaitsEngine: true, processIdentity: null })
+    begin({ close: async () => { throw new Error('PRIVATE') } })
+    expect(await remove()).toEqual(staying({ agentId: 'one', why: 'unsure' }))
+    expect(await listed()).toContain(idOf('work'))
+    expect(logged).toContain('[accounts] agent not closed · Error')
+    expect(logged.join('\n')).not.toContain('PRIVATE')
+  })
+
+  // The switches before it take up to two minutes, and its engine may be at work by then.
+  it('one whose engine came up while another was switched is not closed, and holds the account, named', async () => {
+    onWork('one', { active: true, awaitsEngine: true, processIdentity: null })
+    const two = onWork('two', { active: true })
+    const close = vi.fn(async () => true)
+    begin({ close })
+    meanwhile = () => { all = all.map((each) => each.agentId === 'one'
+      ? { ...each, awaitsEngine: undefined, processIdentity: { pid: 8002, startMarker: 'start-8002', executable: 'claude' } } : each) }
+    service.tell({ kind: 'running', session: two })
+    expect(await remove()).toEqual(staying({ agentId: 'one', why: 'busy' }))
+    expect(restarts).toEqual([['two', null]])
+    expect(close).not.toHaveBeenCalled()
+    expect(all.map(({ agentId, claudeHome }) => [agentId, claudeHome])).toEqual([['one', join(places(), 'work')], ['two', null]])
+    expect(await listed()).toContain(idOf('work'))
+  })
+
+  it.each(['closed', 'deleted'] as const)('one that waited, %s by the person while another was switched, is not closed again and holds nothing', async (by) => {
+    onWork('one', { active: true, awaitsEngine: true, processIdentity: null })
+    const two = onWork('two', { active: true })
+    const close = vi.fn(async () => true)
+    begin({ close })
+    meanwhile = () => { all = all.flatMap((each) => each.agentId !== 'one' ? [each] : by === 'closed' ? [{ ...each, active: false, awaitsEngine: undefined }] : []) }
+    service.tell({ kind: 'running', session: two })
+    expect(await remove()).toEqual({ ok: true })
+    expect(close).not.toHaveBeenCalled()
+    expect(all.map(({ agentId, claudeHome }) => [agentId, claudeHome])).toEqual([...by === 'closed' ? [['one', null]] : [], ['two', null]])
+  })
+
+  it('one that waits for its engine is not closed while a running one holds the account', async () => {
+    onWork('one', { active: true, awaitsEngine: true, processIdentity: null })
+    const busy = onWork('two', { active: true })
+    doing.set('two', { state: 'working', dialog: null, commands: 0 })
+    const close = vi.fn(async () => true)
+    begin({ close })
+    service.tell({ kind: 'running', session: busy })
+    expect(await remove()).toEqual(staying({ agentId: 'two', why: 'busy' }))
+    expect(close).not.toHaveBeenCalled()
   })
 
   // System default with the account's own sign-in is a place to go like any other (#5893): Remove moves its agent there too.
@@ -2620,6 +2710,8 @@ describe('a Codex with two background commands', () => {
   let agent: AgentView, spare: string, activity: string, service: Service
   /** What each restart was asked, how often Esc was pressed, and how many commands its screen counts. */
   let restarts: Json[], pressed: number, count: number
+  /** Runs as the core is asked for a look: one that throws is a look it can't give. */
+  let looking: () => void
   beforeEach(async () => {
     spare = join(harnessPath('codex-profiles', home), 'spare')
     mkdirSync(spare, { recursive: true })
@@ -2629,7 +2721,7 @@ describe('a Codex with two background commands', () => {
     }
     await linkCodexProfile(spare)
     people = { 'codex default': signedIn(X), spare: signedIn(Y) }
-    restarts = []; pressed = 0; count = 2; activity = 'idle'
+    restarts = []; pressed = 0; count = 2; activity = 'idle'; looking = () => {}
     agent = { agentId: 'one', engine: 'codex', sessionId: CODEX, codexHome: null, claudeHome: null, model: null, transcriptPath: join(home, '.codex', ROLLOUT),
       registeredAt: 1, active: true, frameEpoch: 'core:1' } as AgentView
     mkdirSync(dirname(agent.transcriptPath!), { recursive: true })
@@ -2638,7 +2730,7 @@ describe('a Codex with two background commands', () => {
   /** What the daemon answers, as the core does. */
   const answer = async (type: string, payload: Json): Promise<Json> => {
     switch (type) {
-      case 'agent_close': return activity === 'idle' ? { activity, backgroundCommands: null, background: { count } } : { activity }
+      case 'agent_close': looking(); return activity === 'idle' ? { activity, backgroundCommands: null, background: { count } } : { activity }
       case 'agent_keys': pressed++; activity = 'idle'; return { ok: true }
       case 'agent_restart':
         restarts.push(payload)
@@ -2716,6 +2808,20 @@ describe('a Codex with two background commands', () => {
     expect(await ask()).toMatchObject({ error: 'COMMANDS', commands: 2 })
     expect(await ask({ now: true })).toMatchObject({ state: 'done', account: 'Work' })
     expect(restarts).toEqual([expect.objectContaining({ home: spare, endBackground: 2 })])
+  })
+
+  // Nobody was told of a number, so --now is consent to none: the switch's own look, which works, finds two and holds it.
+  it('by its label with --now, where the core can\'t say how many run: it is held, with those the switch then finds (#6127)', async () => {
+    runs()
+    await service.ask('accounts_update', { engine: 'codex', action: 'rename', id: spareId(), name: 'Work' })
+    const looked: string[] = []
+    looking = () => {
+      looked.push(looked.length ? 'answered' : 'failed')
+      if (looked.length === 1) throw new Error('no answer')
+    }
+    expect(await service.ask('accounts_switch', { agentId: 'one', label: 'Work', by: 'tap', now: true }))
+      .toEqual({ error: 'COMMANDS', account: 'Work', from: 'System default', commands: 2 })
+    expect([looked, restarts]).toEqual([['failed', 'answered'], []])
   })
 
   // Its row says a Now stops its commands, with no number, and that is the consent: its screen counts them only after the turn.
@@ -5232,7 +5338,7 @@ describe('the list by label, for the tools of the person\'s agents', () => {
     const shown = fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' }, agents: {
       all: () => all, displayName: (row) => (row as { displayName?: string }).displayName ?? '',
     } })
-    const requests = startAccounts(shown, { home, now: () => now, env: async () => ({}), machines: async () => [], identities: { read: async () => ({ state: 'out' }) } })
+    const requests = startAccounts(shown, { codexUpdate: NO_UPDATE, home, now: () => now, env: async () => ({}), machines: async () => [], identities: { read: async () => ({ state: 'out' }) } })
     expect(claude(await inProcess(requests, { agentId: 'two' })).accounts[1]).toMatchObject({ agents: ['one', 'two'], moreAgents: 0, yours: true })
   })
 

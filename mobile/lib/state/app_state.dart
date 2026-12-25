@@ -491,6 +491,9 @@ class MachineState {
   bool worksFromBefore(String agentId) =>
       processingAgentIds.contains(agentId) && _work.before.contains(agentId);
 
+  /// Agents whose last turn ended in an error, until their next turn: the Desktop's `failedTurnAgents`.
+  final Set<String> failedTurnAgents = {};
+
   /// When this app last SAW each agent's conversation move — a turn starting,
   /// beating or ending on this socket — by agentId.
   ///
@@ -6868,6 +6871,7 @@ class AppNotifier extends ChangeNotifier {
     ));
     machine.sessionAgentIds.removeWhere((_, id) => id == agentId);
     machine.agentActivityAt.remove(agentId);
+    machine.failedTurnAgents.remove(agentId);
     _cancelTurnActivity(machine.machine.machineId, agentId);
     if (machine.activeAgentId == agentId) machine.activeAgentId = null;
     if (machine.pendingOfflineAgentId == agentId) {
@@ -6988,6 +6992,9 @@ class AppNotifier extends ChangeNotifier {
   /// nobody, and its next beat may be seconds away, or held back by a question. It ends the marks
   /// from before the line that it does not confirm. From then on the line tells each turn itself.
   /// What it told before that list wins over it: the list may have been read before that.
+  ///
+  /// An agent at work is at another turn than the one that failed. One that rests may not be: the
+  /// list says idle after a turn that failed as after any other (cli/src/lib/turnActivity.ts).
   bool _readWork(MachineState machine, _LineWork work, List<dynamic> rows) {
     final told = work.turnsHeard;
     var changed = !work.known;
@@ -6999,6 +7006,7 @@ class AppNotifier extends ChangeNotifier {
     for (final row in rows) {
       if (row case {'id': final String id, 'activity': {'state': 'working'}}
           when !told.contains(id)) {
+        machine.failedTurnAgents.remove(id);
         if (_markAgentProcessing(machine, id)) changed = true;
       }
     }
@@ -13099,6 +13107,7 @@ class AppNotifier extends ChangeNotifier {
             if (event['replay'] == true) {
               sentMessages.lineHeard(machineId, agentId, asked, replay: true);
             } else {
+              machine.failedTurnAgents.remove(agentId);
               sentMessages.turnStarted(machineId, agentId, asked);
               agentNotices.turnStarted((
                 machineId: machine.machine.machineId,
@@ -13109,6 +13118,8 @@ class AppNotifier extends ChangeNotifier {
               );
             }
           } else {
+            // Of a turn whose start may never have been told.
+            machine.failedTurnAgents.remove(agentId);
             sentMessages.worked(machineId, agentId);
           }
         } else {
@@ -13136,6 +13147,18 @@ class AppNotifier extends ChangeNotifier {
           // The answer just landed — the moment a recency sort should follow.
           machine.agentActivityAt[agentId] = DateTime.now();
           machine._work.turnsHeard?.add(agentId);
+          // As the computer's own count has it (cli/src/lib/harnessMonitor.ts): a helper's end and a replayed one say
+          // nothing of this turn, and a turn the person stopped did not fail.
+          if (event['subagent'] != true && event['replay'] != true) {
+            final failed =
+                (event['error'] ?? payload['error']) != null &&
+                payload['aborted'] != true;
+            if (failed) {
+              machine.failedTurnAgents.add(agentId);
+            } else {
+              machine.failedTurnAgents.remove(agentId);
+            }
+          }
           _cancelTurnActivity(
             machine.machine.machineId,
             agentId,

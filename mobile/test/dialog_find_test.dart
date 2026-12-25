@@ -98,7 +98,7 @@ void main() {
       await tester.pump(const Duration(seconds: 30));
     }
 
-    test('the CLI table is read', () => expect(lines, hasLength(21)));
+    test('the CLI table is read', () => expect(lines, hasLength(23)));
 
     for (final MapEntry(key: kind, value: line) in lines.entries) {
       testWidgets('Find lists a $kind dialog under needs you, by its line', (
@@ -106,8 +106,8 @@ void main() {
       ) async {
         await blocked(tester, kind, line: line);
 
-        expect(find.text('needs you'), findsOneWidget);
-        expect(says('b', 'asking'), isTrue);
+        expect(find.widgetWithText(FindHeader, 'needs you'), findsOneWidget);
+        expect(says('b', 'needs you'), isFalse);
         expect(says('b', '"$line"'), isTrue);
         await unmount(tester);
       });
@@ -118,8 +118,8 @@ void main() {
     ) async {
       await blocked(tester, 'trust');
 
-      expect(find.text('needs you'), findsOneWidget);
-      expect(says('b', 'asking'), isTrue);
+      expect(find.widgetWithText(FindHeader, 'needs you'), findsOneWidget);
+      expect(says('b', 'needs you'), isFalse);
       expect(says('b', '"Needs you"'), isTrue);
       await unmount(tester);
     });
@@ -155,7 +155,7 @@ void main() {
         });
         await tester.pump();
         await tester.pump();
-        expect(find.text('bravo asking'), findsOneWidget);
+        expect(find.text('bravo needs you'), findsOneWidget);
 
         // Find swiped in from the terminal, as a person pulls it.
         await tester.dragFrom(
@@ -166,8 +166,8 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
         expect(find.byType(TerminalSearchOverlay), findsOneWidget);
-        expect(find.text('needs you'), findsOneWidget);
-        expect(says('b', 'asking'), isTrue);
+        expect(find.widgetWithText(FindHeader, 'needs you'), findsOneWidget);
+        expect(says('b', 'needs you'), isFalse);
         expect(says('b', '"Verify it\'s you?"'), isTrue);
 
         // bravo's row tapped: Find closes and bravo's page opens.

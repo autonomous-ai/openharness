@@ -14,10 +14,10 @@ import { windowsLaunchRefusal } from '../../lib/windows/launch.js'
 import { isWindowsHeldPane, windowsPaneLaunch } from '../../lib/windows/engineStart.js'
 import { mergedLaunchEnv } from './launchEnv.js'
 import type { ProcessIdentity, RegisteredSession } from '../../lib/registry.js'
-import { AgentRestartCoordinator, type RelaunchArgvOptions, type RestartAgentDeps } from '../../lib/restartAgent.js'
+import { AgentRestartCoordinator, engineEnded, type RelaunchArgvOptions, type RestartAgentDeps } from '../../lib/restartAgent.js'
 import { processRows } from '../../lib/terminalAgentDiscovery.js'
 import type { RestartTarget } from '../../lib/terminalBackend.js'
-import { ENGINE_SETTLE_MS, resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
+import { ENGINE_SETTLE_MS, lookupPaneEngineProcess, resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
 import { bypassPermissionActive } from '../../lib/processTable.js'
 import { sameProcessIdentity } from '../../lib/terminalRuntime.js'
 import { signalAgentProcess } from '../../lib/processSignals.js'
@@ -44,9 +44,11 @@ export interface PaneSwapDeps {
   relaunchMarks?: Pick<RelaunchMarks, 'note'>
   /** What the conversation runs now, read from its own file once its old engine has stopped (core/agents/launch.ts). */
   askRunning: (session: RegisteredSession, launch: RunningLaunch) => Promise<RestartAnswer | null>
+  /** `TerminalAgentReconciler.serverOf`. */
+  serverOf: (backend: RestartTarget['backend']) => Promise<string | true | null>
 }
 
-export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedConversation, stopNative, stopBackgroundJob, relaunchMarks, askRunning, restartJobs = new AgentRestartCoordinator() }: PaneSwapDeps) {
+export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedConversation, stopNative, stopBackgroundJob, relaunchMarks, askRunning, serverOf, restartJobs = new AgentRestartCoordinator() }: PaneSwapDeps) {
   /**
    * The dependencies a pane-process swap needs, for both callers that do one.
    *
@@ -99,6 +101,17 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
     const identity = paneReadIdentity(target)
     const ownsOriginal = () => current?.() !== false && sameRestartTarget(target)
       && paneReadIdentity(byAgent(target.agentId)) === identity
+    /** The server the pane is on, null when the pane may be someone else's: a new server gives its number out again. */
+    const server = async () => {
+      const on = await serverOf(backend)
+      return stopped.awaitsEngine && on !== stopped.awaitsEngine ? null : on
+    }
+    /** Why the pane of a row that waits for its engine is left as it is: that engine has ended, and what the shell it left
+     *  runs is the person's (#6146), or it can't be told. */
+    const left = async () => {
+      const state = stopped.awaitsEngine ? await backend.paneState(runtime) : null
+      return state === 'unknown' ? 'failed' : state && engineEnded(state) ? 'not-ours' : null
+    }
     const relaunchOptions = (opts: RelaunchArgvOptions) => ({
       ...opts,
       // A fresh start of an engine whose sessions Harness names reopens the agent's own (engineLaunch.ts `agentId`).
@@ -133,9 +146,11 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
         kept = await askRunning(reopened, launch)
       },
       // The conversation the swap meant to reopen: the one a fallback to a fresh start leaves behind.
-      keepAbandoned: () => keepAbandonedConversation(session),
+      keepAbandoned: () => keepAbandonedConversation(target),
+      engineEnded: async () => engineEnded(await backend.paneState(runtime)),
       // Only a backend that can refuse is asked (tmux, too old for `-e`); the pty host takes any environment.
-      ...(backend.respawnRefusal ? { respawnRefusal: () => backend.respawnRefusal!(launch.env ? { env: launch.env } : {}) } : {}),
+      ...(backend.respawnRefusal ? { respawnRefusal: async () => await server() ? backend.respawnRefusal!(launch.env ? { env: launch.env } : {}) : 'Its terminal did not answer.' } : {}),
+      server,
       holdOpen: async () => {
         const result = await backend.holdOpen(runtime, current)
         return result.state === 'succeeded'
@@ -143,12 +158,21 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
           : { ok: false, reason: 'reason' in result ? result.reason : 'could not re-arm remain-on-exit' }
       },
       terminate: async (checkAfterMs) => {
-        if (!ownsOriginal()) return 'not-ours'
+        const why = stopped.processIdentity ? null : await left()
+        if (why || !ownsOriginal()) return why ?? 'not-ours'
         into?.stopping()
         // A failed native turn can leave the shared app-server holding its writer lock.
         // Release that conversation before stopping its terminal client.
         await stopNative(stopped, ownsOriginal)
         if (!ownsOriginal()) return 'not-ours'
+        // The row names none after a restart that did not see its engine (restart.ts `namingNone`): it can be up since.
+        if (!stopped.processIdentity) {
+          const found = await lookupPaneEngineProcess(backend, runtime, session.engine)
+          const since = await left()
+          if (since || !ownsOriginal()) return since ?? 'not-ours'
+          if (!found.ok) return found.unknown ? 'failed' : 'gone'
+          stopped.processIdentity = found.identity
+        }
         return terminateDeletedAgent(stopped, {
           checkRuntime: checkPidRuntime,
           kill: (pid, signal) => { signalAgentProcess(pid, signal); into?.signalled() },
@@ -175,7 +199,7 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
         })
         return result.state === 'succeeded'
           ? { ok: true }
-          : { ok: false, reason: 'reason' in result ? result.reason : 'tmux respawn-pane did not complete' }
+          : { ok: false, ...(result.state === 'failed' ? { untouched: true } : {}), reason: 'reason' in result ? result.reason : 'tmux respawn-pane did not complete' }
       },
       waitForProcess: async () => {
         // Mirrors onCreateAgent's own discovery budget/backoff shape for the same reason: the engine's

@@ -33,7 +33,7 @@ was read on a proved line.
   read as they are shown. The app switcher alone reads nothing, for nothing is missing then.
 - One read for one return. A return while a read is under way asks for one more after it, never for more than one.
 - A read that fails is tried again, `maxTries` 3 times a line, 2 seconds apart. Then it rests until the next return or
-  line, or the end of a turn heard meanwhile, which allows one more try.
+  line, or the chat is opened again, or the end of a turn is heard meanwhile, which allows one more try.
 - A chat's first read whose line goes under it is no failure: it goes on loading, and is asked again on the new line.
 
 **No hole.** On a line that was kept nothing is missing: its events come in order. On a new line there may be a hole after
@@ -53,7 +53,8 @@ that list is there an agent stays marked at work as it was, or Stop would go and
 along. Then the marks from before go that the list doesn't confirm, and all of them where it is refused or too slow. On a
 line that stays lost the watchdog ends them. A computer that went off and is back is no different. An agent whose turn was
 heard of since the line came up goes by that. In a pocket the watchdog stands still, as the beats may. An agent that
-only waits for its commands reads `Background` as long as its mark stands.
+only waits for its commands reads `Background` as long as its mark stands. `failed`, of a turn from before, goes once that
+list or a beat says that the agent works, and stands where the list says `idle`, as it does after a failed turn too.
 
 **The open question.** The computer says each open question again as a new line comes, then which are open at all
 (`commander_questions_open`), so a card that opened or was answered meanwhile is right. Until then it stands as it was,
@@ -63,7 +64,7 @@ the person signs out.
 
 ## What the person sees
 
-The PO's look, for Ken: one quiet line at the end of the chat, over the message box, nothing to press or pull.
+The look: one quiet line at the end of the chat, over the message box, nothing to press or pull.
 
 ```
 … the rows from before
@@ -123,7 +124,7 @@ Red first: rows said while out of hearing are there after the read `owesRead` as
 - `rows` ends at an open hole, with the person's own messages heard since under it. A run of tools ends there, and
   streamed words begin a row of their own.
 - `readNewest(again: true)` reads back until the page meets the rows before the hole, at most `maxFilled` pages. It joins
-  only there: two rows that follow each other before the hole, with the row right before the hole met too.
+  only there: on three rows in a row, or two with a tool or nothing further back, the one right before the hole met too.
 - `startsAnew`: counts the times a page took the place of all rows.
 - The newest line of the person's heard live since the chat fell behind stays where the page lacks it. Not one from
   before it last fell behind, where the rows before the hole weren't met: it may be further back too.
@@ -138,7 +139,7 @@ as a person goes through it, and the pictures test.
   before the dial, and `_onConnectionStatus` at whatever is said after a line was up.
 - `_readOwed` waits for a proved line; the page's facts have `lineProved`.
 - `Reconnecting…` over the chat's lower edge. `startsAnew` moves the list to its end.
-- Pictures for the PO, light and dark: the line at the end of the chat, and with a reader further up.
+- Pictures, light and dark: the line at the end of the chat, and with a reader further up.
 
 **The issue's proofs, all through the page:** the line lost with messages written meanwhile; a frame in the first second
 away, then silence; a reader further up; a turn that ended meanwhile, and one that began; a failed first try. Then: more

@@ -3206,7 +3206,7 @@ private final class SwarmTabButton: NSView, NSDraggingSource, NSMenuItemValidati
     }
   }
   // Keep the old question payload useful for an older Flutter fixture/runner.
-  private var activityLabel: String? { activity?.label ?? (attention ? "Needs your input" : nil) }
+  private var activityLabel: String? { activity?.label ?? (attention ? "Needs you" : nil) }
   private var activityMark: String? {
     if let activity { return activity.symbol(frame: activityFrame) }
     return attention ? "?" : nil

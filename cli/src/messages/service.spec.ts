@@ -8,7 +8,7 @@ import { HOUR_MS, HourlyCounts } from '../lib/hourlyCounts.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { PaneInbox } from './inbox.js'
 import { deliveryKey, HOOKLESS_MS, MAX_BACKOFF_MS, PUMP_MS, TURN_FRESH_MS } from './mailbox.js'
-import { deliveryLine, header, LIMITS, LONG_TEXT, longAdvice, MessageError, parseMessage, RULES, SEND_TIMEOUT_MS, type Message } from './model.js'
+import { deliveryLine, header, LIMITS, LONG_TEXT, longAdvice, MessageError, parseMessage, RULES, SEND_TIMEOUT_MS, typedHash, type Message } from './model.js'
 import { RefusedError, type Rpc } from './rpc.js'
 import { HELD_OUTSIDE_MS, SEND_ANSWER_MS, SETTING_FRESH_MS, startAgentMessages, SWEEP_AFTER_MS, TICK_MS, WHO_MS } from './service.js'
 import { REMOTE_SAFETY_MS, REMOTE_STATUS_MS } from './statusAsks.js'
@@ -2753,5 +2753,45 @@ describe('the sender is told why its message waits (#5747)', () => {
     const pending = send(t, 'api,phone', 'quiet window', { fyi: true })
     expect(await answered(pending)).toBe(true)
     expect((await pending).recipients).toEqual([{ name: 'api-api', state: 'queued', reason: deliveryLine('NEWS_WAITS'), code: 'NEWS_WAITS' }, { name: 'phone-phon', state: 'queued' }])
+  })
+})
+
+// #6168: the owner's phone asks which rows of an agent's chat are messages this computer typed into it, by the ids in
+// their heads, and is told each one's head as it was drawn for that agent, its sender, and the hash of what was typed.
+describe('delivered', () => {
+  const PHONE: Asker = { local: false, owner: true }
+  it('names a message typed into this agent with its head, sender and typed text\'s hash, and nothing else', async () => {
+    const t = setup()
+    const sent = await t.ask({ action: 'send', pane: '%1', to: ['api'], text: 'Is the cleanup fix in?' })
+    const id = sent.id as string
+    const [, text, deliveryId] = t.delivered[0]
+    t.deliveryEvent({ deliveryId, sessionId: 'api', state: 'started' })
+    expect(await t.ask({ action: 'delivered', agentId: 'api', ids: [id, 'm0unknwn', 'not an id'] }, PHONE)).toEqual({ messages: [
+      { id, head: `[${id} from lead-lead · Codex · studio]`, from: 'lead-lead', fyi: false, typed: typedHash(text) },
+    ], others: [] })
+    // Another agent's chat: not its message, and said so, apart from one this computer doesn't know. The tab's log carries
+    // no hash.
+    expect(await t.ask({ action: 'delivered', agentId: 'web', ids: [id, 'm0unknwn'] }, PHONE)).toEqual({ messages: [], others: [id] })
+    const history = await t.ask({ action: 'history', tabId: 'app' })
+    expect(JSON.stringify(history)).not.toContain(typedHash(text))
+  })
+
+  it('names one still waiting nowhere, nor one asked by someone who is not the owner', async () => {
+    const t = setup()
+    const sent = await t.ask({ action: 'send', pane: '%1', to: ['api'], text: 'later' })
+    // Still on its way to it, it may be in its chat already: not called another agent's.
+    expect(await t.ask({ action: 'delivered', agentId: 'api', ids: [sent.id] }, PHONE)).toEqual({ messages: [], others: [] })
+    expect(await t.ask({ action: 'delivered', agentId: 'api', ids: [sent.id] }, { local: false, owner: false })).toMatchObject({ error: 'OWNER_REQUIRED' })
+  })
+
+  it('reads at most 50 ids an ask', async () => {
+    const t = setup()
+    const sent = await t.ask({ action: 'send', pane: '%1', to: ['api'], text: 'n' })
+    t.deliveryEvent({ deliveryId: t.delivered[0][2], sessionId: 'api', state: 'started' })
+    const others = (n: number) => Array.from({ length: n }, (_, i) => `m${String(i).padStart(7, '0')}`)
+    const named = async (ids: unknown[]) => (await t.ask({ action: 'delivered', agentId: 'api', ids }, PHONE) as { messages: unknown[] }).messages
+    expect(await named([...others(49), sent.id])).toHaveLength(1)
+    expect(await named([...others(50), sent.id])).toEqual([])
+    expect(await t.ask({ action: 'delivered', agentId: 'web', ids: [...others(50), sent.id] }, PHONE)).toEqual({ messages: [], others: [] })
   })
 })

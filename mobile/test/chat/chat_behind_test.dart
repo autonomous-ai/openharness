@@ -305,6 +305,72 @@ void main() {
       },
     );
 
+    test('nor one that begins in the words of the last two: the page before it '
+        'shows that they are others', () async {
+      final talk = _Talk([
+        _asks('build'),
+        _says('Built.'),
+        _asks('go on'),
+        _says('Done.'),
+      ], size: 6);
+      await talk.chat.open();
+      talk.chat.outOfHearing();
+      talk.misses([
+        _asks('fix the login'),
+        _says('The login is fixed.'),
+        _asks('go on'),
+        _says('Done.'),
+        ..._many(4, 'a'),
+      ]);
+      await talk.readsOwed();
+      expect(talk.reads, [null, null, '6']);
+      expect(talk.held, [
+        for (final event in talk.kept) (event['payload'] as _Event)['content'],
+      ]);
+      expect(talk.chat.hasMore, isFalse);
+    });
+
+    test('or that they are the same ones, and no more is read', () async {
+      for (final older in [false, true]) {
+        final talk = _Talk(_many(30, 'a'), size: 5);
+        await talk.chat.open();
+        if (older) await talk.chat.loadOlder();
+        final was = [...talk.chat.items], reads = talk.reads.length;
+        talk.chat.outOfHearing();
+        talk.misses(_many(3, 'b'));
+        await talk.readsOwed();
+        expect(talk.reads.skip(reads), [null, '28']);
+        // That page may go further back than the chat did.
+        expect(talk.held, [
+          for (var i = older ? 20 : 23; i < 30; i++) 'a$i',
+          for (var i = 0; i < 3; i++) 'b$i',
+        ]);
+        expect(talk.chat.items.toSet(), containsAll(was));
+        expect(talk.chat.startsAnew, 0);
+        await talk.chat.loadOlder();
+        expect(talk.reads.last, older ? '20' : '23');
+      }
+    });
+
+    test('a page that begins in a third row too, or in a tool, or that is all '
+        'there is, joins with no other read', () async {
+      for (final (had, missed) in [
+        (_many(20, 'a'), 2),
+        ([..._many(18, 'a'), _runs('make'), _says('Built.')], 3),
+        ([..._many(18, 'a'), _says('I build.'), _runs('make')], 3),
+        (_many(2, 'a'), 3),
+      ]) {
+        final talk = _Talk(had, size: 5);
+        await talk.chat.open();
+        final was = talk.held;
+        talk.chat.outOfHearing();
+        talk.misses(_many(missed, 'b'));
+        await talk.readsOwed();
+        expect(talk.reads, [null, null]);
+        expect(talk.held, [...was, for (var i = 0; i < missed; i++) 'b$i']);
+      }
+    });
+
     test(
       'an answer in pieces that grew meanwhile is met as it is, and the pages '
       'further up stay',
@@ -1754,15 +1820,15 @@ void main() {
       });
     });
 
-    test('they are drawn as soon as the agent rests', () async {
-      final page = [_says('Done.'), _asks('push'), _says('Pushed.')];
-      final talk = await back(page);
-      talk.told([_says('Done.'), ..._turnEnded]);
+    test('they are drawn as soon as the agent rests where the page has more of '
+        'that turn', () async {
+      final talk = await back([_says('Done.'), _says('Pushed.')]);
+      talk.told([_says('Done.')]);
       var drawn = talk.drawn;
-      expect(drawn, ['build', 'Done.', 'push', 'Pushed.']);
+      expect(drawn, ['build', 'Done.', 'Pushed.']);
       talk.chat.addListener(() => drawn = talk.drawn);
       talk.told(_idle);
-      expect(drawn, ['build', 'Done.', 'push', 'Pushed.', 'Done.']);
+      expect(drawn, ['build', 'Done.', 'Pushed.', 'Done.']);
     });
 
     test('so are they on another line', () async {
@@ -1831,28 +1897,37 @@ void main() {
 
   // The computer tells the rows in the order they were written, and a page ends at one of them.
   group('told while a page is read, or just after it:', () {
-    /// A chat that reads [page] and is [told] this shows [more] than the page.
-    Future<void> plays(
+    /// A chat that reads [page] and is [told] this shows [more] than the page: at once, or, where the page [may] have the
+    /// next turn, once the time for that is over.
+    void plays(
       List<_Event> page,
       List<_Event> told,
       List<String> more, {
       bool streamsText = false,
-    }) async {
+      bool may = false,
+    }) {
       for (final after in [false, true]) {
-        final talk = _Talk(page, streamsText: streamsText);
-        final comes = Completer<void>();
-        talk.comes = comes.future;
-        final read = talk.chat.open();
-        await _settle();
-        if (!after) talk.told(told);
-        comes.complete();
-        await read;
-        if (after) talk.told(told);
-        expect(talk.held, [
-          for (final {'payload': _Event said} in page)
-            said['content'] ?? said['input'],
-          ...more,
-        ], reason: after ? 'after it' : 'while it is read');
+        fakeAsync((async) {
+          final talk = _Talk(page, streamsText: streamsText);
+          final comes = Completer<void>();
+          talk.comes = comes.future;
+          unawaited(talk.chat.open());
+          async.flushMicrotasks();
+          if (!after) talk.told(told);
+          comes.complete();
+          async.flushMicrotasks();
+          if (after) talk.told(told);
+          final when = after ? 'after it' : 'while it is read';
+          final had = [
+            for (final {'payload': _Event said} in page)
+              said['content'] ?? said['input'],
+          ];
+          if (may) {
+            expect(talk.held, had, reason: when);
+            async.elapse(ChatConversation.lateFor);
+          }
+          expect(talk.held, [...had, ...more], reason: when);
+        });
       }
     }
 
@@ -1906,12 +1981,17 @@ void main() {
             [_says('Done.'), ..._turnEnded],
             ['Done.'],
           ),
-          (
-            'a turn in the words of an older one, and that the agent rests',
-            [_asks('go on'), _says('Done.'), _asks('push'), _says('Pushed.')],
-            [_starts('go on'), _says('Done.'), ..._turnEnded, ..._idle],
-            ['go on', 'Done.'],
-          ),
+          for (final (how, rests) in [
+            ('its end', [..._turnEnded, ..._idle]),
+            ('it stopped', _idle),
+          ])
+            (
+              'an answer, $how, the next turn, and more',
+              [_asks('build'), _says('Built.'), _asks('push'), _says('Done.')],
+              [_says('Built.'), ...rests, _starts('push'), _says('Done.')] +
+                  [...rests, _starts('tag it')],
+              ['tag it'],
+            ),
           (
             "what stands around a line of the person's that is never told",
             [_asks('build'), _runs('make'), _asks('tag it'), _says('Tagged.')],
@@ -1940,9 +2020,18 @@ void main() {
       test(what, () => plays(page, told, more));
     }
 
+    test('a turn in the words of an older one, and that the agent rests', () {
+      plays(
+        [_asks('go on'), _says('Done.'), _asks('push'), _says('Pushed.')],
+        [_starts('go on'), _says('Done.'), ..._turnEnded, ..._idle],
+        ['go on', 'Done.'],
+        may: true,
+      );
+    });
+
     test('an answer in pieces between two messages in the words of older '
-        'ones', () async {
-      await plays(
+        'ones', () {
+      plays(
         [_asks('go on'), _says('Done.'), _asks('go on'), _runs('make')],
         [_starts('go on'), _says('On '), _says('it.'), _starts('go on')] +
             [_runs('push')],
@@ -1952,12 +2041,13 @@ void main() {
     });
 
     test('a message in the words of an older one, with only answers in pieces '
-        'and messages after that one', () async {
-      await plays(
+        'and messages after that one', () {
+      plays(
         [_asks('go on'), _says('Done.'), _asks('push'), _says('Pushed.')],
         [_starts('go on'), _says('On '), _says('it.'), ..._turnEnded, ..._idle],
         ['go on', 'On it.'],
         streamsText: true,
+        may: true,
       );
     });
 

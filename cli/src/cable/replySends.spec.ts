@@ -21,7 +21,8 @@ const OFF: NoticeRules = { clarify: false }
 const ON: NoticeRules = { clarify: true }
 
 /** The desk as it really is, with the agents that ring it, and a route whose every answer the test gives: outside Harness
- *  `a` is Claude Code's, `b` Codex's and `n` a caller with no session; `h` is Claude Code's in a Harness pane. */
+ *  `a` is Claude Code's, `b` Codex's and `n` a caller with no session; `h` is Claude Code's in a Harness pane, and `o`
+ *  rings from h's session before any list holds it there. */
 function rig(rules = OFF, restored: StoredNotice[] = []) {
   const state = { clock: NOW, uuids: 0, listThrows: false, endThrows: false }
   /** Whether a Clarify's turn can be told for an agent, asked each time. */
@@ -48,10 +49,12 @@ function rig(rules = OFF, restored: StoredNotice[] = []) {
     ['a', { session: 'claude:S1', live: true, name: 'api' }], ['b', { session: 'codex:T1', live: true, name: 'web' }],
     ['h', { session: 'claude:H1', live: true, name: 'docs' }],
   ])
-  const keys: Record<string, string[]> = { a: ['claude:S1'], b: ['codex:T1'], h: ['claude:H1'], n: [] }
+  const keys: Record<string, string[]> = { a: ['claude:S1'], b: ['codex:T1'], h: ['claude:H1'], n: [], o: ['claude:H1'] }
   const notices = new Notices({
     connected: () => true,
-    resolve: ({ sessionId }) => ({ agentId: sessionId!, keys: keys[sessionId!], host: sessionId === 'h' ? 'harness' : 'ghostty' }),
+    resolve: ({ sessionId }) => sessionId === 'o'
+      ? { agentId: 'o', keys: keys.o, host: '', who: { name: 'docs', engine: 'claude', machine: 'Mac' } }
+      : { agentId: sessionId!, keys: keys[sessionId!], host: sessionId === 'h' ? 'harness' : 'ghostty' },
     held: () => false,
     clarifying: () => false,
     ask: (_, id) => { rang.push(cardId(id)) },
@@ -901,6 +904,31 @@ describe('a Clarify on a card', () => {
 })
 
 // #4829: Claude Code with no route has Reply on its card, so that the press answers what its voice would, and sends nothing.
+// #6175: a Harness agent's card filed as from outside Harness, as the devices' copy of the core's agents did not hold its
+// session yet, moves to that agent once a list does.
+describe('a press on a card that moved to its agent', () => {
+  const H = [{ agentId: 'h', session: 'claude:H1', panes: [] }]
+
+  it('a Voice begun on a dial that still names the id it was filed under goes to its agent', async () => {
+    const { notices, sends, sent, ends, ring, pin, routed } = rig()
+    const id = ring('o')
+    notices.look(true, () => H)
+    routed(() => ({ ok: true }))
+    expect(await sends.voice(pin(id, 'o'), 'Yes, merge it')).toEqual({ ok: true })
+    expect(sent.map(([agentId, , what]) => [agentId, what])).toEqual([['h', 'card']])
+    expect(ends).toEqual([['h', id, 'replied']])
+  })
+
+  it('a Clarify on it goes to that agent, and names it', async () => {
+    const { notices, sends, sent, ring, routed } = rig(ON)
+    const id = ring('o')
+    notices.look(true, () => H)
+    routed(() => ({ ok: true }))
+    expect(await sends.clarify(id)).toEqual({ ok: true, agentId: 'h' })
+    expect(sent.map(([agentId, , what]) => [agentId, what])).toEqual([['h', 'clarify']])
+  })
+})
+
 describe('a press on a card no route reaches', () => {
   const PLUGIN_OFF = 'For voice, run: harness device claude enable'
 

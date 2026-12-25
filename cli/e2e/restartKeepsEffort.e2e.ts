@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
+import { sid } from '../src/lib/log.js'
 import { AccountAgent, AccountsDaemon, GO_ON, type Json, type TestAccount } from './harness/accounts.js'
 import { LocalClient } from './harness/client.js'
 import { CLI_ROOT, fakeEngineShim, until } from './harness/daemon.js'
@@ -76,10 +77,16 @@ async function typed(agent: AccountAgent, text: string): Promise<Json[]> {
 /** A Claude Code agent on [a] whose launch names [launch]'s model and effort (its `launchModel`), with no turn yet. */
 async function created(a: TestAccount, launch: { model?: string; effort?: string } = {}): Promise<AccountAgent> {
   const { client, d } = on!, cwd = join(d.projectsDir, `launched-${randomUUID()}`), name = `launched-${launch.model ?? ''}-${launch.effort ?? ''}-${randomUUID().slice(0, 8)}`
+  const from = d.log().length
   mkdirSync(cwd)
   const made = await client.request('agent_create', { engine: 'claude', cwd, bypassPermission: true, name, claudeHome: a.home, ...launch }, 90_000)
   expect(made.error, JSON.stringify(made)).toBeUndefined()
-  return AccountAgent.named(on!, a, name)
+  const agent = await AccountAgent.named(on!, a, name)
+  // Discovery can bind it before its first hook, by a process it saw as it started. That hook brings one more pass, which
+  // records the process under the name it has since taken: a restart asked before that is refused, as its agent changed.
+  await until('its first hook to be taken', () => d.log().slice(from).includes(`[hooks] ${sid(agent.sessionId)} SessionStart · engine=claude`), 60_000, 20)
+  await agent.bound(from)
+  return agent
 }
 
 /** The same, its first turn done. */

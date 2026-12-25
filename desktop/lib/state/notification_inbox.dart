@@ -28,9 +28,9 @@ class InboxNotification {
   final String? unavailable;
   String get id => '$machineId/$agentId';
   String get label => switch (kind) {
-    AlertKind.needsYou => 'Needs input',
+    AlertKind.needsYou => 'Needs you',
     AlertKind.failed => 'Failed',
-    AlertKind.done => 'Finished',
+    AlertKind.done => 'Done',
   };
   HarnessActivity get activity => switch (kind) {
     AlertKind.needsYou => HarnessActivity.needsInput,
