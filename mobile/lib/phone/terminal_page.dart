@@ -39,13 +39,16 @@ import 'package:harness_mobile/core/runtime_model_name.dart';
 import 'package:harness_mobile/core/shared_text.dart';
 import 'package:harness_mobile/core/first_task.dart';
 import 'package:harness_mobile/terminal/terminal_prompt_zone.dart';
+import 'package:harness_mobile/shared/theme/app_space.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
+import 'package:harness_mobile/shared/theme/app_type.dart';
 import 'package:harness_mobile/shared/widgets/skeleton.dart';
 import 'package:harness_mobile/sharing/shared_window.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/state/box_attachments.dart';
 import 'package:harness_mobile/state/pending_question.dart';
-import 'package:harness_mobile/state/sent_messages.dart' show SentLine;
-import 'package:harness_mobile/terminal/image_transcode.dart';
+import 'package:harness_mobile/state/sent_messages.dart'
+    show Attached, SentLine;
 import 'package:harness_mobile/terminal/terminal_font_store.dart';
 import 'package:harness_mobile/terminal/terminal_look.dart';
 import 'package:harness_mobile/terminal/terminal_theme.dart';
@@ -70,13 +73,16 @@ import 'agent_model_sections.dart';
 import 'first_task_suggestion.dart';
 import 'welcome/onboarding_copy.dart';
 import 'agent_model_sheet.dart';
+import 'chat_attachments.dart';
 import 'close_children_sheet.dart';
 import 'daemon_chip.dart';
 import 'daemon_scope.dart';
 import 'delete_agent.dart';
 import 'held_height.dart';
 import 'machines_tab.dart';
+import 'media_preview_page.dart';
 import 'new_agent_chooser.dart';
+import 'over_foot.dart';
 import 'accounts_page.dart';
 import 'phone_sheet.dart';
 import 'agent_accounts_sheet.dart';
@@ -1216,6 +1222,7 @@ class _TerminalPageState extends State<TerminalPage>
       if (_keyboardSettling) setState(() => _keyboardSettling = false);
       // Find belongs to the terminal being read: swiped away, it goes, keyboard and all.
       if (_find != null) _closeFind(giveKeyboardBack: false, rebuild: false);
+      _takeSendBack();
     }
     if (!oldWidget.isActive && widget.isActive) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1229,6 +1236,7 @@ class _TerminalPageState extends State<TerminalPage>
     _ownChat?.removeListener(_readOwed);
     _tickerMode?.removeListener(_readOwed);
     chatViewStore.removeListener(_onChatView);
+    _takeSendBack();
     _endCardTimer?.cancel();
     // A take started here must not come back to a page that is gone.
     final session = widget.notifier
@@ -2225,6 +2233,7 @@ class _TerminalPageState extends State<TerminalPage>
   /// Settings ▸ Chat UI or this agent's own switch moved.
   void _onChatView() {
     if (!mounted) return;
+    if (!_showsChat) _takeSendBack();
     setState(() {});
     _raiseForQuestion();
     _raiseForFirstSession();
@@ -2306,10 +2315,21 @@ class _TerminalPageState extends State<TerminalPage>
     return went;
   }
 
+  /// The message box is off: the engine is signed out, or its first-run screens are up.
+  bool _chatBlocked = false;
+
+  /// The person typed on, or left the chat: a Send that waits for a picture is taken back, and its words are a draft.
+  void _takeSendBack() => _attachments.takeBack(this);
+
   /// A message from Chat UI's composer: the same `message` the mic's words go as, on a terminal this
   /// phone takes back first if another has it.
   Future<bool> _sendChat(String text) async {
     final engine = _engine, acts = _acts;
+    // The words never go without a picture that is still on its way (#6162), nor into what came up meanwhile.
+    if (_attachments.busy &&
+        (!await _attachments.there(this) || _chatBlocked)) {
+      return false;
+    }
     final session = await _sessionForInput(why: 'chat');
     // Harness turned out to have it, or some of it: what is left is in the box.
     if (!widget.notifier.sentMessages.sending(
@@ -2360,6 +2380,11 @@ class _TerminalPageState extends State<TerminalPage>
 
   /// Where Chat begins, under the title, which floats over the page's top as it does over a terminal.
   static const _chatTop = 72.0;
+
+  /// Two lines of what is said over the message box ([ChatFlash]): the pictures in the box leave it that much.
+  double get _saidRoom =>
+      2 * AppSpace.s +
+      MediaQuery.textScalerOf(context).scale(AppType.captionSize * 2.8);
 
   /// What is said of the messages sent to this agent (#6057). [chat], the one in sight, shows itself which ones wait
   /// (#6149), once it has its lines.
@@ -2426,32 +2451,45 @@ class _TerminalPageState extends State<TerminalPage>
 
   ({String name, String? effort})? _footerModel;
 
+  /// The pictures and files in this agent's message box.
+  BoxAttachments get _attachments => widget.notifier.sentMessages.attachments(
+    widget.machineId,
+    widget.agentId,
+  );
+
   /// Chat UI's `+`: a picture or a file for the agent, the same ways the key strip's `img` offers —
   /// and only those the machine's CLI can take.
-  void _attachToChat(TerminalSession session, MachineState? machine) {
+  void _attachToChat(MachineState? machine) {
+    if (_attachments.full) {
+      _reports()('Up to ${BoxAttachments.max} at a time.');
+      return;
+    }
     final images = machine?.terminalImagePasteAvailable == true;
     final files = machine?.terminalPasteFileAvailable == true;
+    void picture(ImageSource source) => unawaited(
+      _attach(Attached.picture, (report) => _pickPicture(source, report)),
+    );
     final options = <ChatAttachOption>[
       if (images)
         (
           icon: LucideIcons.image,
           title: 'Photos',
           detail: null,
-          onTap: () => unawaited(_sendImage(session, ImageSource.gallery)),
+          onTap: () => picture(ImageSource.gallery),
         ),
       if (images)
         (
           icon: LucideIcons.camera,
           title: 'Camera',
           detail: null,
-          onTap: () => unawaited(_sendImage(session, ImageSource.camera)),
+          onTap: () => picture(ImageSource.camera),
         ),
       if (files)
         (
           icon: LucideIcons.paperclip,
           title: 'Files',
           detail: 'PDF, text, code…',
-          onTap: () => unawaited(_sendFile(session)),
+          onTap: () => unawaited(_attach(Attached.file, pickFileToSend)),
         ),
     ];
     if (options.isEmpty) {
@@ -2459,6 +2497,86 @@ class _TerminalPageState extends State<TerminalPage>
       return;
     }
     unawaited(showChatAttachSheet(context, options));
+  }
+
+  /// Shows what [pick] gives in the message box at once, and puts it into the agent's prompt as its turn comes: the
+  /// agent's it was picked for, wherever the person is by then.
+  Future<void> _attach(
+    Attached what,
+    Future<XFile?> Function(void Function(String message) report) pick,
+  ) async {
+    if (_picking) return;
+    final TerminalPage(:notifier, :machineId, :agentId) = widget;
+    final report = _reports();
+    final XFile? picked;
+    _picking = true;
+    try {
+      picked = await pick(report);
+    } finally {
+      _picking = false;
+    }
+    if (picked == null) return;
+    final path = picked.path, name = picked.name.isEmpty ? 'file' : picked.name;
+    notifier.sentMessages.attach(
+      machineId,
+      agentId,
+      what,
+      path: path,
+      name: name,
+      paste: _intoPrompt(what, path, name, report),
+    );
+  }
+
+  /// Puts what was picked into the agent's prompt, once it is called. A terminal another app holds is taken back for it
+  /// now, by the person's own pick or second try, and not by the turn of one that waited.
+  Future<UploadEnd> Function() _intoPrompt(
+    Attached what,
+    String path,
+    String name,
+    void Function(String message) report,
+  ) {
+    final TerminalPage(:notifier, :machineId, :agentId) = widget;
+    final ready = mounted && widget.isActive
+        ? _sessionForInput(why: 'attach')
+        : null;
+    return () async {
+      await ready;
+      return pasteAttached(
+        what,
+        path: path,
+        name: name,
+        session: () => notifier.paneOfAgent(machineId, agentId)?.session,
+        report: report,
+      );
+    };
+  }
+
+  /// A tap on what is in the message box: what was not sent goes again, any other picture opens.
+  void _onAttached(BoxAttachment item) {
+    if (_isDoubleTap()) return;
+    if (item.state == AttachedState.notSent) {
+      _attachments.again(
+        item,
+        _intoPrompt(item.what, item.path, item.name, _reports()),
+      );
+    } else {
+      unawaited(openMediaPreview(context, item.path));
+    }
+  }
+
+  void _removeAttached(BoxAttachment item) {
+    if (!_isDoubleTap()) _attachments.remove(item);
+  }
+
+  DateTime? _attachedTapAt;
+
+  /// The second half of a double tap is not for what the first one put in its place: the picture on its way again, or the
+  /// next one's cross.
+  bool _isDoubleTap() {
+    final now = widget.notifier.syncClock(), last = _attachedTapAt;
+    _attachedTapAt = now;
+    return last != null &&
+        now.difference(last).abs() < const Duration(milliseconds: 500);
   }
 
   /// The permission mode this agent's Claude Code shows in its footer, read off the terminal under the chat.
@@ -2950,6 +3068,7 @@ class _TerminalPageState extends State<TerminalPage>
   /// Rebuilt on the way back, as after every page pushed over this one: its chrome reads whether it
   /// is the top route.
   Future<void> _openComputers() async {
+    _takeSendBack();
     dismissKeyboardForSwipe();
     await Navigator.of(context).push(
       phoneRoute(
@@ -2968,6 +3087,7 @@ class _TerminalPageState extends State<TerminalPage>
   /// Hold the terminal before Find takes the keyboard — see [_heldForSearch].
   void _openSearch({bool animate = true}) {
     if (_searching) return;
+    _takeSendBack();
     // The message box's is not the terminal's to have back.
     _keyboardBeforeSearch = _keyboardIsUp && !_showsChat;
     _keyboardUpAtSearch = _keyboardUp && !_showsChat;
@@ -3503,50 +3623,56 @@ class _TerminalPageState extends State<TerminalPage>
   Future<void> _sendImage(TerminalSession session, ImageSource source) async {
     if (_picking || !session.acceptsInput) return;
     _picking = true;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    void report(String message) {
-      if (mounted) messenger?.showSnackBar(SnackBar(content: Text(message)));
-    }
+    final report = _reports();
 
     try {
-      final XFile? picked;
-      try {
-        picked = await ImagePicker().pickImage(source: source);
-      } on PlatformException catch (error) {
-        // A refused camera permission lands here rather than as a null, and it
-        // is the one failure somebody can do something about.
-        report(
-          error.code == 'camera_access_denied'
-              ? 'Allow camera access in Settings to send a photo.'
-              : 'Could not open the picker.',
-        );
-        return;
-      }
-      // Null is a CANCEL, not a failure: the person backed out of the sheet, and
-      // a snackbar saying so would be noise over a deliberate act.
+      final picked = await _pickPicture(source, report);
       if (picked == null) return;
 
-      final result = await transcodeToPng(await picked.readAsBytes());
-      switch (result) {
-        case ImageTranscodeUnreadable():
-          report("That file isn't an image this phone can read.");
-        case ImageTranscodeTooLarge():
-          report('That image is too large to send, even scaled down.');
-        case ImageTranscodeOk(:final pngBytes):
-          // Re-checked AFTER the picker, which the person may have had open for
-          // a while: the stream can have been taken over or dropped since, and
-          // `pasteImage` on a dead stream goes nowhere silently.
-          if (!session.acceptsInput) {
-            report('The terminal is no longer accepting input.');
-            return;
-          }
-          if (await session.pasteImage(pngBytes) != UploadEnd.pasted) {
-            report('The image could not be sent.');
-          }
+      final pngBytes = await pngToSend(await picked.readAsBytes(), report);
+      if (pngBytes == null) return;
+      // Re-checked AFTER the picker, which the person may have had open for
+      // a while: the stream can have been taken over or dropped since, and
+      // `pasteImage` on a dead stream goes nowhere silently.
+      if (!session.acceptsInput) {
+        report('The terminal is no longer accepting input.');
+        return;
+      }
+      if (await session.pasteImage(pngBytes) != UploadEnd.pasted) {
+        report('The image could not be sent.');
       }
     } finally {
       _picking = false;
     }
+  }
+
+  /// The picture the person picks; null for none, and [report] hears why where they didn't back out.
+  Future<XFile?> _pickPicture(
+    ImageSource source,
+    void Function(String message) report,
+  ) async {
+    try {
+      // Null is a CANCEL, not a failure: the person backed out of the sheet, and
+      // a snackbar saying so would be noise over a deliberate act.
+      return await ImagePicker().pickImage(source: source);
+    } on PlatformException catch (error) {
+      // A refused camera permission lands here rather than as a null, and it
+      // is the one failure somebody can do something about.
+      report(
+        error.code == 'camera_access_denied'
+            ? 'Allow camera access in Settings to send a photo.'
+            : 'Could not open the picker.',
+      );
+      return null;
+    }
+  }
+
+  /// Says something at the foot of this page, for as long as the page is there.
+  void Function(String message) _reports() {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    return (message) {
+      if (mounted) messenger?.showSnackBar(SnackBar(content: Text(message)));
+    };
   }
 
   /// The key bar's "Choose a file": the system's document picker, then the file to the machine,
@@ -3555,7 +3681,6 @@ class _TerminalPageState extends State<TerminalPage>
   Future<void> _sendFile(TerminalSession session) async {
     if (_picking || !session.acceptsInput) return;
     _picking = true;
-    final messenger = ScaffoldMessenger.maybeOf(context);
     try {
       await sendFileToTerminal(
         session: session,
@@ -3568,11 +3693,7 @@ class _TerminalPageState extends State<TerminalPage>
                   ?.session,
               session,
             ),
-        report: (message) {
-          if (mounted) {
-            messenger?.showSnackBar(SnackBar(content: Text(message)));
-          }
-        },
+        report: _reports(),
       );
     } finally {
       _picking = false;
@@ -3957,9 +4078,9 @@ class _TerminalPageState extends State<TerminalPage>
                     // is on screen while search covers it, so nothing here moves.
                     HeldHeight(
                       hold: _heldForSearch,
-                      child: Column(
+                      child: OverFoot(
                         children: [
-                          Expanded(
+                          SizedBox.expand(
                             // ⚠️ The mic floats INSIDE this box, over the terminal
                             // — not over the whole page. Stacked any higher it
                             // would hang over the key bar while the keyboard is
@@ -4349,19 +4470,25 @@ class _TerminalPageState extends State<TerminalPage>
                               builder: (context, _) {
                                 // Off while the engine is signed out or its first-run screens are up: words
                                 // would go into them.
-                                final blocked = signInNow();
+                                final blocked = _chatBlocked = signInNow();
+                                final said = _sentLine(blocked ? null : chat);
                                 final composer = ChatComposer(
                                   working: chat.working,
                                   focusNode: _messageBox,
-                                  onTyped: () => _acts++,
+                                  onTyped: () {
+                                    _acts++;
+                                    _takeSendBack();
+                                  },
                                   enabled: !blocked,
-                                  // The words over it need the room ([_overSentLine]).
+                                  // The words over it need the room ([_overSentLine]), and so do the pictures in it.
                                   maxLines:
                                       _keyboardUp &&
-                                          _sentLine(blocked ? null : chat) !=
-                                              null
+                                          (_attachments.items.isNotEmpty ||
+                                              said != null)
                                       ? 2
                                       : 6,
+                                  clearAbove:
+                                      _chatTop + (said == null ? 0 : _saidRoom),
                                   // A terminal another app holds is taken back by the send
                                   // itself ([_sendChat]), as a tap on it would be.
                                   onSend: _sendChat,
@@ -4369,8 +4496,10 @@ class _TerminalPageState extends State<TerminalPage>
                                       ? () => unawaited(_interrupt())
                                       : null,
                                   onAttach: session != null && !blocked
-                                      ? () => _attachToChat(session, machine)
+                                      ? () => _attachToChat(machine)
                                       : null,
+                                  onAttached: blocked ? null : _onAttached,
+                                  onRemoveAttached: _removeAttached,
                                   model: _chatModelOnScreen(agent),
                                   onModel: blocked
                                       ? null
@@ -4432,7 +4561,7 @@ class _TerminalPageState extends State<TerminalPage>
                                           voice: widget.voice,
                                         ),
                                       ),
-                                    composer,
+                                    Flexible(child: composer),
                                   ],
                                 );
                               },

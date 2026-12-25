@@ -671,6 +671,7 @@ class AppNotifier extends ChangeNotifier {
         !_whoseUnsaid.contains(machineId) && !_whoseCant.contains(machineId),
     lookFirst: (machineId, agentId, {required anew}) =>
         sentMessages.lookFirst(machineId, agentId, anew: anew),
+    missed: (machineId, agentId) => sentMessages.missed(machineId, agentId),
     reader: (machineId, sessionId) => (before) async {
       final reply = await _conn(machineId).request(
         'session_get',
@@ -6651,15 +6652,18 @@ class AppNotifier extends ChangeNotifier {
           _ => null,
         };
 
-  /// Tells [sentMessages] when [agent] has no engine any more, or one that starts in place of the one it had [before]:
-  /// neither has what the old one had not read. An agent's first engine, still starting, may have a message to read.
+  /// Tells [sentMessages] the conversation [agent] is in, and when it has no engine any more, or one that starts in place
+  /// of the one it had [before]: neither has what the old one had not read. An agent's first engine, still starting, may
+  /// have a message to read.
   void _engineOf(MachineState machine, Agent? before, Agent agent) {
+    final machineId = machine.machine.machineId;
     if (agent.isStopped ||
         agent.launchState == 'starting' &&
             before != null &&
             before.launchState != 'starting') {
-      sentMessages.engineGone(machine.machine.machineId, agent.id);
+      sentMessages.engineGone(machineId, agent.id);
     }
+    sentMessages.inSession(machineId, agent.id, agent.sessionId);
   }
 
   void _replaceAgents(MachineState machine, List<Agent> agents) {

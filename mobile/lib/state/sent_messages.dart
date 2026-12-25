@@ -7,6 +7,8 @@ import 'package:flutter/widgets.dart';
 import '../chat/teammate_message.dart' show headIdOf;
 import '../logging/app_log.dart';
 import '../measurement/product_measurement.dart' show newProductReceipt;
+import '../terminal/terminal_session.dart' show UploadEnd;
+import 'box_attachments.dart';
 import 'sent_message_words.dart';
 import 'waiting_messages_store.dart';
 
@@ -82,7 +84,7 @@ typedef SentLine = ({String text, bool error});
 typedef WaitingRow = ({String id, String text, bool says});
 
 /// The engine's own marks in a line: around a paste, and for a picture before the words.
-final _marks = RegExp(r'</?pasted_content\b[^>]*>|\[Image #\d+\]');
+final _marks = RegExp('</?pasted_content\\b[^>]*>|${pictureMark.pattern}');
 
 /// [text] as two of the same are compared: its words, whatever the space between them.
 String _folded(String text) =>
@@ -235,9 +237,13 @@ class _Message {
 }
 
 class _Agent {
-  _Agent(this.key);
+  _Agent(this.key, VoidCallback changed)
+    : attachments = BoxAttachments(changed);
 
   final _Key key;
+
+  /// The pictures and files in the message box, over [box].
+  final BoxAttachments attachments;
 
   /// The message box's whole text. It outlives the field that shows it.
   String box = '';
@@ -258,6 +264,9 @@ class _Agent {
 
   /// In the order they were sent. The ones back are those that stand in [box] unedited.
   final messages = <_Message>[];
+
+  /// The last ones sent, those done with too: a line of theirs said once more is not somebody else's.
+  final went = <_Message>[];
 
   /// The error lines that stand, the newest last.
   final errors = <_Message>[];
@@ -315,6 +324,13 @@ class _Agent {
       }
     }
     return open.where((message) => message.isLine(line)).take(1).toList();
+  }
+
+  /// [line] may be somebody else's, which took what was pasted from here: those of [among], or all of them.
+  void takenBy(String line, [List<BoxAttachment>? among]) {
+    if (linesOf(line, {...messages, ...went}).isEmpty) {
+      attachments.takenBy(line, among);
+    }
   }
 
   List<_Message> get back => [
@@ -462,7 +478,9 @@ class SentMessages extends ChangeNotifier {
       at: now,
       boxed: agent.box != held,
       attached:
-          attached ?? again.map((one) => one.attached).nonNulls.lastOrNull,
+          attached ??
+          agent.attachments.inPrompt.lastOrNull?.what ??
+          again.map((one) => one.attached).nonNulls.lastOrNull,
       session: first?.session ?? session(machineId, agentId),
       failed: failed == null ? null : failed.words ?? kMayNotHaveBeenSent,
       question: failed?.question,
@@ -483,6 +501,8 @@ class SentMessages extends ChangeNotifier {
       );
       agent.messages.removeAt(math.max(0, went));
     }
+    agent.went.add(message);
+    if (agent.went.length > maxPerAgent) agent.went.removeAt(0);
     // The agent has not rested since this one.
     if (agent.count != null) _count(agent, agent.rest);
     _changed(agent);
@@ -607,7 +627,9 @@ class SentMessages extends ChangeNotifier {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
     if (agent == null) return;
     _works(agent);
-    agent.start = (text: text, at: _now());
+    agent
+      ..start = (text: text, at: _now())
+      ..takenBy(text);
     final read = agent.linesOf(text, agent.open);
     // At rest the computer says `sent` right behind the start of a message's own turn, by words it may have joined to a
     // draft in the agent's box. So this may be the turn of one it has no such word on, unless another that waited is read
@@ -655,6 +677,7 @@ class SentMessages extends ChangeNotifier {
         _now().difference(start.at) < _sameLine) {
       return;
     }
+    agent.takenBy(text);
     var read = agent.linesOf(text, agent.open);
     if (read.isEmpty) read = agent.linesOf(text, agent.left);
     if (read.isEmpty) return;
@@ -689,6 +712,7 @@ class SentMessages extends ChangeNotifier {
   /// asked for the new one here. It may have what was sent since, which is looked for once it rests.
   void engineGone(String machineId, String agentId, {DateTime? asked}) {
     if (_agents[(machineId: machineId, agentId: agentId)] case final agent?) {
+      agent.attachments.leave(agent.attachments.inPrompt);
       _promptGone(agent, until: asked);
       _lookAtRest(agent, until: asked);
     }
@@ -699,6 +723,7 @@ class SentMessages extends ChangeNotifier {
   void entered(String machineId, String agentId) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
     if (agent == null || asking(machineId, agentId)) return;
+    agent.attachments.leave(agent.attachments.inPrompt);
     final left = agent.left;
     if (left.isEmpty) return;
     agent.errors.removeWhere(left.contains);
@@ -917,6 +942,41 @@ class SentMessages extends ChangeNotifier {
   String box(String machineId, String agentId) =>
       _agents[(machineId: machineId, agentId: agentId)]?.box ?? '';
 
+  /// The pictures and files in the agent's message box.
+  BoxAttachments attachments(String machineId, String agentId) =>
+      _agent((machineId: machineId, agentId: agentId)).attachments;
+
+  /// The person picked [name], which stands at [path], for the agent: [paste] puts it into its prompt once its turn comes.
+  void attach(
+    String machineId,
+    String agentId,
+    Attached what, {
+    required String path,
+    required String name,
+    required Future<UploadEnd> Function() paste,
+  }) => attachments(machineId, agentId)
+    ..follow(session(machineId, agentId))
+    ..add(what, path: path, name: name, paste: paste);
+
+  /// The agent is in the conversation [session], as its computer says; null for none.
+  void inSession(String machineId, String agentId, String? session) =>
+      _agents[(machineId: machineId, agentId: agentId)]?.attachments.follow(
+        session,
+      );
+
+  /// The agent is out of hearing from here on: to be told the person's lines that were missed, once they are read. Null
+  /// with nothing they could have taken: what is pasted later is none of theirs.
+  void Function(List<String> lines)? missed(String machineId, String agentId) {
+    final agent = _agents[(machineId: machineId, agentId: agentId)];
+    final pasted = agent?.attachments.pasted ?? const [];
+    if (pasted.isEmpty) return null;
+    return (lines) {
+      for (final line in lines) {
+        agent!.takenBy(line, pasted);
+      }
+    };
+  }
+
   /// The person changed the box's text, or moved its [caret].
   void edited(String machineId, String agentId, String text, int caret) {
     final key = (machineId: machineId, agentId: agentId);
@@ -978,13 +1038,15 @@ class SentMessages extends ChangeNotifier {
     _cleared++;
     for (final agent in _agents.values) {
       agent.timer?.cancel();
+      agent.attachments.close();
       _works(agent);
     }
     _agents.clear();
     super.dispose();
   }
 
-  _Agent _agent(_Key key) => _agents.putIfAbsent(key, () => _Agent(key));
+  _Agent _agent(_Key key) =>
+      _agents.putIfAbsent(key, () => _Agent(key, notifyListeners));
 
   (_Agent, _Message)? _find(Object? id, [String? machineId]) {
     for (final agent in _agents.values) {
@@ -1000,6 +1062,7 @@ class SentMessages extends ChangeNotifier {
   void _forget(_Key key) {
     if (_agents.remove(key) case final agent?) {
       agent.timer?.cancel();
+      agent.attachments.close();
       _works(agent);
     }
     for (final box in _boxes) {

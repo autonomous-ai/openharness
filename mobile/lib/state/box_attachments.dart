@@ -1,0 +1,214 @@
+import 'dart:async';
+import 'dart:collection' show UnmodifiableListView;
+
+import 'package:flutter/foundation.dart' show VoidCallback;
+
+import '../terminal/terminal_session.dart' show UploadEnd;
+import 'sent_message_words.dart' show Attached;
+
+/// The engine's own mark for a picture in a line.
+final pictureMark = RegExp(r'\[Image #\d+\]');
+
+/// Where what was picked is: waiting its turn or being uploaded; put into the agent's prompt, as far as its computer
+/// says; surely nowhere but here; or nobody can say.
+enum AttachedState { onItsWay, there, notSent, unknown }
+
+/// One picture or file in an agent's message box.
+class BoxAttachment {
+  BoxAttachment._(this.what, this.path, this.name, this._paste);
+
+  final Attached what;
+
+  /// The picker's own copy, which the system keeps in the app's cache.
+  final String path;
+  final String name;
+
+  Future<UploadEnd> Function() _paste;
+  AttachedState _state = AttachedState.onItsWay;
+  AttachedState get state => _state;
+
+  bool get _inPrompt =>
+      _state == AttachedState.there || _state == AttachedState.unknown;
+}
+
+/// The pictures and files of one agent's message box, in the order they were picked. In memory alone, beside the box's
+/// words, so that they outlast the page that shows them (#6162).
+///
+/// Each goes into the agent's prompt at once, one upload at a time.
+class BoxAttachments {
+  BoxAttachments(this._changed);
+
+  final VoidCallback _changed;
+
+  static const max = 10;
+
+  /// The agent reads the clipboard by itself after the paste key: until then nothing else may be put there, nor the
+  /// message sent.
+  static const _read = Duration(seconds: 1);
+
+  final _items = <BoxAttachment>[];
+  late final List<BoxAttachment> items = UnmodifiableListView(_items);
+
+  BoxAttachment? _going;
+  Timer? _reading;
+  bool _closed = false;
+
+  /// The press on Send that waits, and the box it was pressed in.
+  ({Object by, Completer<bool> there})? _press;
+
+  /// The conversation they were pasted in.
+  String? _session;
+
+  bool get full => _items.length >= max;
+
+  bool get busy =>
+      _reading != null ||
+      _items.any((item) => item._state == AttachedState.onItsWay);
+
+  /// Those the agent's own prompt has, or may have.
+  List<BoxAttachment> get inPrompt => [
+    for (final item in _items)
+      if (item._inPrompt) item,
+  ];
+
+  /// Those its computer pasted there.
+  List<BoxAttachment> get pasted => [
+    for (final item in _items)
+      if (item._state == AttachedState.there) item,
+  ];
+
+  /// Shows what was picked, and has [paste] put it into the agent's prompt once its turn comes.
+  void add(
+    Attached what, {
+    required String path,
+    required String name,
+    required Future<UploadEnd> Function() paste,
+  }) {
+    if (full) return;
+    _items.add(BoxAttachment._(what, path, name, paste));
+    _next();
+    _changed();
+  }
+
+  /// The person's second try of one that was not sent.
+  void again(BoxAttachment item, Future<UploadEnd> Function() paste) {
+    if (!_isNotSent(item)) return;
+    item
+      .._paste = paste
+      .._state = AttachedState.onItsWay;
+    _next();
+    _changed();
+  }
+
+  /// Takes one that was not sent off the box: any other is in the agent's prompt, or may be.
+  void remove(BoxAttachment item) {
+    if (_isNotSent(item)) leave([item]);
+  }
+
+  bool _isNotSent(BoxAttachment item) =>
+      item._state == AttachedState.notSent && _items.contains(item);
+
+  void _next() {
+    if (_going != null || _reading != null) return;
+    final next = _items
+        .where((item) => item._state == AttachedState.onItsWay)
+        .firstOrNull;
+    if (next == null) {
+      _endPress(true);
+    } else {
+      unawaited(_go(next));
+    }
+  }
+
+  Future<void> _go(BoxAttachment item) async {
+    _going = item;
+    var end = UploadEnd.unknown;
+    try {
+      end = await item._paste();
+    } catch (_) {
+      // Nobody can say how far it came.
+    }
+    if (_closed) return;
+    _going = null;
+    item._state = switch (end) {
+      UploadEnd.pasted => AttachedState.there,
+      UploadEnd.notSent => AttachedState.notSent,
+      UploadEnd.unknown => AttachedState.unknown,
+    };
+    if (end != UploadEnd.pasted && _items.contains(item)) _endPress(false);
+    if (end == UploadEnd.notSent) {
+      _next();
+    } else {
+      _reading = Timer(_read, () {
+        _reading = null;
+        _next();
+        _changed();
+      });
+    }
+    _changed();
+  }
+
+  /// Send was pressed in the box [by]: true once all that is on its way is there; false when one of them isn't, or the
+  /// press was taken back.
+  Future<bool> there(Object by) {
+    if (!busy) return Future.value(true);
+    _endPress(false);
+    final there = Completer<bool>();
+    _press = (by: by, there: there);
+    return there.future;
+  }
+
+  void takeBack(Object by) {
+    if (_press?.by == by) _endPress(false);
+  }
+
+  void _endPress(bool there) {
+    final press = _press;
+    _press = null;
+    press?.there.complete(there);
+  }
+
+  /// [gone] are no longer to be shown.
+  void leave(Iterable<BoxAttachment> gone) {
+    final before = _items.length;
+    gone.toList().forEach(_items.remove);
+    if (_items.length != before) _changed();
+  }
+
+  /// [line] is somebody else's message to the agent. With a picture's mark in it, or the name of a file from here, it took
+  /// what the prompt had: those of [among] that were pasted, all of them where it isn't told.
+  void takenBy(String line, [Iterable<BoxAttachment>? among]) {
+    final had = pasted.where((item) => among?.contains(item) ?? true).toList();
+    if (pictureMark.hasMatch(line) || had.any((item) => _names(line, item))) {
+      leave(had);
+    }
+  }
+
+  /// A file is pasted as its path on the computer: `…/0a1b2c3d-notes.md` (`dropPath`, cli/src/lib/pasteDropFiles.ts).
+  static bool _names(String line, BoxAttachment item) {
+    if (item.what != Attached.file) return false;
+    var name = item.name.replaceAll(RegExp(r'[/\\\x00]'), '_').trim();
+    name = name.substring(name.length > 120 ? name.length - 120 : 0);
+    return RegExp('[0-9a-f]{8}-${RegExp.escape(name)}(?![\\w.])')
+        .hasMatch(line);
+  }
+
+  /// The agent is in the conversation [session], null while it has none: a new one has nothing of what was pasted before.
+  void follow(String? session) {
+    if (session == null || session == _session) return;
+    final another = _session != null;
+    _session = session;
+    if (!another || _items.isEmpty) return;
+    _items.clear();
+    _endPress(false);
+    _changed();
+  }
+
+  /// Their agent is gone: what ends from here on is nobody's.
+  void close() {
+    _closed = true;
+    _items.clear();
+    _reading?.cancel();
+    _endPress(false);
+  }
+}

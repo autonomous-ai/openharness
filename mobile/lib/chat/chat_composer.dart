@@ -1,13 +1,16 @@
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import 'package:harness_mobile/chat/chat_attached.dart';
 import 'package:harness_mobile/chat/command_list.dart';
 import 'package:harness_mobile/core/agent_command.dart';
 import 'package:harness_mobile/shared/theme/app_space.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/app_type.dart';
+import 'package:harness_mobile/state/box_attachments.dart';
 import 'package:harness_mobile/state/sent_messages.dart';
 
 /// Whose message box a composer is, among the [sent] messages.
@@ -28,6 +31,9 @@ class ChatComposer extends StatefulWidget {
     this.enabled = true,
     this.maxLines = 6,
     this.onAttach,
+    this.onAttached,
+    this.onRemoveAttached,
+    this.clearAbove = 0,
     this.model,
     this.onModel,
     this.mic,
@@ -54,6 +60,12 @@ class ChatComposer extends StatefulWidget {
 
   /// A picture or a file for the agent; null leaves the `+` out.
   final VoidCallback? onAttach;
+
+  /// A tap on one of the pictures and files in [agent]'s box, and on its cross.
+  final ValueChanged<BoxAttachment>? onAttached, onRemoveAttached;
+
+  /// The height they leave free over the box, of the height it is given.
+  final double clearAbove;
 
   /// The agent and the model it is running, as the chip says it (`Claude Opus 5.5 · Medium`);
   /// null leaves the chip out.
@@ -113,6 +125,11 @@ class _ChatComposerState extends State<ChatComposer> {
 
   void _follow() => _box.follow(widget.agent.machineId, widget.agent.agentId);
 
+  BoxAttachments get _attached => widget.agent.sent.attachments(
+    widget.agent.machineId,
+    widget.agent.agentId,
+  );
+
   void _askCommands() {
     final ask = widget.commands;
     if (ask == null || _askedCommands) return;
@@ -141,6 +158,7 @@ class _ChatComposerState extends State<ChatComposer> {
       text: text,
       selection: TextSelection.collapsed(offset: text.length),
     );
+    widget.onTyped?.call();
   }
 
   @override
@@ -193,7 +211,9 @@ class _ChatComposerState extends State<ChatComposer> {
                 CommandList(commands: shown, onPick: _pick),
                 const SizedBox(height: AppSpace.s),
               ],
-              _card(canSend: canSend, stops: stops),
+              Flexible(
+                child: _card(canSend: canSend, stops: stops),
+              ),
             ],
           ),
         ),
@@ -218,6 +238,22 @@ class _ChatComposerState extends State<ChatComposer> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_attached.items.isNotEmpty)
+            Flexible(
+              child: ConstraintsTransformBox(
+                constraintsTransform: (room) => room.copyWith(
+                  maxHeight: max(0, room.maxHeight - widget.clearAbove),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: AppSpace.xs),
+                  child: ChatAttached(
+                    items: _attached.items,
+                    onTap: widget.onAttached,
+                    onRemove: widget.onRemoveAttached,
+                  ),
+                ),
+              ),
+            ),
           TextField(
             controller: _text,
             focusNode: widget.focusNode,
@@ -296,6 +332,8 @@ class _ChatComposerState extends State<ChatComposer> {
                   icon: LucideIcons.arrowUp,
                   filled: canSend ? AppPalette.accent : null,
                   foreground: canSend ? Colors.white : AppPalette.textFaint,
+                  // Pressed, and waiting for a picture or a file on its way.
+                  turns: _sending && _attached.busy,
                   onPressed: canSend ? () => unawaited(_send()) : null,
                 ),
             ],
@@ -315,6 +353,7 @@ class _RoundButton extends StatelessWidget {
     this.filled,
     this.foreground,
     this.outlined = false,
+    this.turns = false,
   });
 
   final String tooltip;
@@ -323,6 +362,9 @@ class _RoundButton extends StatelessWidget {
   final Color? filled;
   final Color? foreground;
   final bool outlined;
+
+  /// A spinner in the place of [icon].
+  final bool turns;
 
   @override
   Widget build(BuildContext context) => Tooltip(
@@ -342,11 +384,13 @@ class _RoundButton extends StatelessWidget {
             color: filled ?? AppSurface.recess,
             border: outlined ? Border.all(color: AppPalette.divider) : null,
           ),
-          child: Icon(
-            icon,
-            size: 18,
-            color: foreground ?? AppPalette.textPrimary,
-          ),
+          child: turns
+              ? Center(child: SmallSpinner(color: AppPalette.textPrimary))
+              : Icon(
+                  icon,
+                  size: 18,
+                  color: foreground ?? AppPalette.textPrimary,
+                ),
         ),
       ),
     ),

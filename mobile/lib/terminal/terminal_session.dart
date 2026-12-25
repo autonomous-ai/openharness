@@ -1450,6 +1450,8 @@ class TerminalSession extends ChangeNotifier {
       terminal.keyInput(TerminalKey.keyU, ctrl: true);
     }
     resetInputBuffer();
+    final box = sent?.attachments(machineId, agentId);
+    box?.leave(box.inPrompt);
   }
 
   /// Empties the keyboard's own buffer after a key sent from outside it — Tab
@@ -1799,6 +1801,8 @@ class TerminalSession extends ChangeNotifier {
     // Taken now: what lands while this is on its way out goes with the next one.
     final attached = _attached;
     _attached = null;
+    final box = sent?.attachments(machineId, agentId);
+    final shown = box?.inPrompt;
     final messageId = sent?.begin(
       machineId,
       agentId,
@@ -1817,6 +1821,7 @@ class TerminalSession extends ChangeNotifier {
     } finally {
       if (left) {
         typedTask = null;
+        if (shown != null) box!.leave(shown);
         onLineSent?.call();
       } else {
         _attached ??= attached;
