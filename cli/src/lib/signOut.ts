@@ -13,6 +13,8 @@ import { execFileSync } from 'child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readlinkSync } from 'fs'
 import { dirname, join } from 'path'
 import { env } from '../config/env.js'
+import { accountHome } from './accountHome.js'
+import { blankHome } from './blankHome.js'
 import { redactSecretsInText } from './redactSecrets.js'
 import { clearAuthSession } from './authSession.js'
 import { SecretNotDeleted } from './deleteSecretFile.js'
@@ -108,8 +110,8 @@ function readProcess(pid: number): { parent: number; command: string } | null {
 const PROGRAM = /^\s*("(?:\\\\\?\\)?(?:[A-Za-z]:(?=[\\/]))?[^":=?\p{Cc}\p{Zl}\p{Zp}]+"|(?:\\\\\?\\)?(?:[A-Za-z]:(?=[\\/]))?[^\s":=?\p{Cc}]+:?)(?=\s|$)/u
 /** A first word that is a name: a subcommand, a file, a short path. */
 const NAME = /^[\p{L}_.][\p{L}\p{M}\p{N}_.\\/-]{0,30}$/u
-/** A first word that is a path from the root, a drive, home or here. */
-const PATH = /^(?:[A-Za-z]:|~|\.{1,2})?[\\/][\p{L}\p{M}\p{N}_.@+~\\/-]*$/u
+/** A first word that is a path from the root, a drive, home or here, or the home itself. */
+const PATH = /^(?:~|(?:[A-Za-z]:|~|\.{1,2})?[\\/][\p{L}\p{M}\p{N}_.@+~\\/-]*)$/u
 /** A key or an id, in a path that is a first word or in a program that is no path: 32 such characters in a row. [NAME] is
  *  shorter. */
 const KEY = /[\w+-]{32}/
@@ -118,9 +120,11 @@ const KEY = /[\w+-]{32}/
  * What harness.log says of a command line: its program, and its first word when that is a plain name or path and no
  * option. That names who signed the computer out. The rest is left out, and in doubt these are too: the processes above
  * are anybody's programs, and no list knows which of their words are private. `ps` gives no quotes, so of a program's
- * path with spaces its first two words are said at most.
+ * path with spaces its first two words are said at most. The home is written `~` first: cut at a space in its name, a path
+ * would say the start of that name and no program.
  */
-function programAndWord(command: string): string {
+function programAndWord(commandLine: string): string {
+  const command = blankHome(commandLine, accountHome())
   const found = PROGRAM.exec(command)
   if (!found) return 'unknown'
   const [start, program] = found
@@ -205,10 +209,15 @@ function keptLine(line: string): string {
   return Buffer.byteLength(said) > REMOVAL_LINE_MAX ? cutTo(said, REMOVAL_LINE_MAX) : said
 }
 
-/** How each removal's line starts. A line that doesn't is the rest of a command line that had a line break. */
-const REMOVAL = /^\d{4}-\d\d-\d\d [\d:.]{12} \[auth\] /
+/** How each removal's line starts. In the kept file a line that doesn't is the rest of a command line that had a line break. */
+const REMOVAL = /^\d{4}-\d\d-\d\d [\d:.]{12} \[auth\] sign-in (?:not )?removed /
 /** A command in a removal's line: from after its pid to the next process, or the end. */
 const COMMAND = /(?<=(?:pid|parent|above)=\d+ \()[^]*?(?=\)? · (?:(?:parent|above)=\d+ \(|parent=unknown$)|\)?$)/g
+
+/** A removal's line as it is written now: one from before #6214 held whole command lines. Any other line as it is. */
+export function shortRemoval(line: string): string {
+  return REMOVAL.test(line) ? line.replace(COMMAND, (command) => programAndWord(command)) : line
+}
 
 /** [line] cut on a whole character to at most [max] bytes, its ellipsis counted. */
 function cutTo(line: string, max: number): string {
@@ -230,8 +239,8 @@ function keepRemoval(line: string): void {
   try {
     const before = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((old) => REMOVAL.test(old)) : []
     // Every line kept, those from before too: no secret a command line carried, and at most [REMOVAL_LINE_MAX] bytes (the third
-    // review of #4221: the file has no age limit). Before #6214 a line held whole command lines.
-    const earlier = before.slice(-(REMOVALS_KEPT - 1)).map((old) => old.replace(COMMAND, (command) => programAndWord(command)))
+    // review of #4221: the file has no age limit).
+    const earlier = before.slice(-(REMOVALS_KEPT - 1)).map(shortRemoval)
     const kept = [...earlier, line].map(keptLine)
     atomicWriteFile(file, kept.join('\n') + '\n', 'cache')
   } catch { /* a record, not a gate, as harness.log's line is */ }
