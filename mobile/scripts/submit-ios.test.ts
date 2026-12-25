@@ -997,6 +997,21 @@ test('pictures: the new go in and read COMPLETE before any old one goes, no set 
   assert.match(res.reqs[Math.max(...removals)].path, /^\/v1\/appScreenshotSets\//);
 });
 
+test('pictures go in the order a person sees in a folder, 2 before 10, and the dry run names them in that order', async (t) => {
+  const r = await rig(t);
+  const shots = Object.fromEntries(['1', '2', '10'].map((n) => [`APP_IPHONE_67/${n}.png`, png(1290, 2796, `numbered ${n}`)]));
+  const pictures = writeFolder(path.join(r.work, 'pictures-numbered'), shots);
+  const withPictures = (...extra: string[]) => [...args(r).map((a) => (a === r.pictures ? pictures : a)), ...extra];
+  const dry = await go(r, withPictures('--dry-run'));
+  assert.equal(dry.code, 0, dry.out);
+  assert.match(dry.out, /9 pictures: APP_IPHONE_67 in this order: 1\.png, 2\.png, 10\.png/);
+  const res = await go(r, withPictures());
+  assert.equal(res.code, 0, res.out);
+  const v = record(r.store);
+  assert.ok(v);
+  assert.deepEqual(picturesOf(r.store, v).APP_IPHONE_67, ['1', '2', '10'].map((n) => md5(shots[`APP_IPHONE_67/${n}.png`])));
+});
+
 test('a set that would hold more than ten pictures before its old ones go is refused before any picture is written, in a dry run too', async (t) => {
   const r = await rig(t, (s) => {
     const set = s.sets.find((x) => x.localizationId === 'loc-live' && x.displayType === 'APP_IPHONE_67');
