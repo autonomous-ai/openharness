@@ -5215,14 +5215,16 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       })
 
       // Typed in the terminal, its words are not known: the engine puts them back in its box, and there they stay.
-      it('is told ended when it was typed in the terminal, only with its words back in the box', async () => {
-        for (const [after, told] of [['words-in-box-interrupted', 1], ['interrupted-command-left', 0]] as const) {
-          const t = late((_ms, keys) => keys.length ? screen(after) : screen('working-command'))
+      it('is told ended when it was typed in the terminal, only with those very words back in the box', async () => {
+        for (const [after, box, told] of [['words-in-box-interrupted', 'own', 1], ['words-in-box-interrupted', 'other', 0], ['words-in-box-interrupted', 'maybe', 0], ['interrupted-command-left', 'empty', 0]] as const) {
+          const read = vi.fn(async () => ({ draft: box !== 'empty', composer: true, nativeDraft: 'pending' as const, box }))
+          const t = late((_ms, keys) => keys.length ? screen(after) : screen('working-command'), { submission: { ...inlineSubmission, read } })
           expect(await settle(t.controller.cancelConfirmed('s1'))).toBe(true)
           expect(t.keys).toEqual(['Escape'])
           t.controller.onTurnStarted('s1', 'typed by hand')
           await vi.advanceTimersByTimeAsync(4_000)
-          expect(t.restop, after).toHaveBeenCalledTimes(told)
+          expect(t.restop, box).toHaveBeenCalledTimes(told)
+          if (told) expect(read).toHaveBeenLastCalledWith(expect.anything(), screen(after), 'typed by hand')
           t.controller.forget('s1')
         }
       })

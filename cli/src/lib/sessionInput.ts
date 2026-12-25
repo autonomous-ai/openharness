@@ -2207,12 +2207,22 @@ export class SessionInputController {
       }
       // Ended by the Stop, it is told so once the screen says it. One of the same words that runs is a later one.
       if (goesOn) return
-      // Of words not known, it is the one stopped where the engine put them back in its box.
-      if (screen && typed === null && !screen.pane.draft) return
-      if (screen && (stop.byBusy || screen.turn?.drawn === false || screen.turn?.gone)) { this.deps.restop(sessionId, true); return }
+      if (screen && (stop.byBusy || screen.turn?.drawn === false || screen.turn?.gone)) {
+        // Of words not known, it is the one stopped where the engine put those very words back in its box.
+        if (typed === null && !await this.inBox(session, started)) return
+        if (state.sends === sends && state.ends === ends && this.states.get(sessionId) === state) this.deps.restop(sessionId, true)
+        return
+      }
       if (reads === STOP_REDRAW_READS) return
       await this.pause(STOP_REDRAW_MS)
     }
+  }
+
+  /** Whether [session]'s box holds [text] and nothing else, as its engine reads it now. */
+  private async inBox(session: RegisteredSession, text: string): Promise<boolean> {
+    const until = this.now() + STOP_READ_MS
+    const capture = await this.by(until, this.deps.capture?.(session.agentId) ?? Promise.resolve(null))
+    return capture !== null && (await this.by(until, this.deps.submission.read(this.readingSession(session), capture, text)))?.box === 'own'
   }
 
   /** Presses [key] in [agentId]'s pane, unless [allowed] says no more by the time the pane takes it. It may wait seconds for
