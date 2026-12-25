@@ -139,6 +139,14 @@ enum UploadEnd {
 /// Completers rather than one, since "the daemon accepted the announcement" and "the transfer is
 /// over (however it ended)" are resolved at different points and by different frames.
 class _ActiveUpload {
+  _ActiveUpload(this.totalBytes);
+
+  final int totalBytes;
+
+  /// Bytes on their way or there. The daemon names no upload in its answers: one it can't be giving yet, to more than
+  /// this or to all of an upload that isn't all sent, is a late one about the upload before.
+  int sent = 0;
+
   Completer<bool> beginAccepted = Completer<bool>();
   final Completer<bool> finished = Completer<bool>();
 
@@ -1072,10 +1080,14 @@ class TerminalSession extends ChangeNotifier {
         if (!_matchesStream(payload)) return true;
         final bytesWritten = (payload['bytesWritten'] as num?)?.toInt();
         final totalBytes = (payload['totalBytes'] as num?)?.toInt();
-        if (bytesWritten != null) _activeUpload?.ack(bytesWritten);
-        if (bytesWritten != null &&
-            totalBytes != null &&
-            uploadProgress != null) {
+        final upload = _activeUpload;
+        if (upload == null ||
+            bytesWritten == null ||
+            bytesWritten > upload.sent) {
+          return true;
+        }
+        upload.ack(bytesWritten);
+        if (totalBytes != null && uploadProgress != null) {
           uploadProgress = uploadProgress!.copyWith(
             bytesWritten: bytesWritten,
             totalBytes: totalBytes,
@@ -1086,8 +1098,10 @@ class TerminalSession extends ChangeNotifier {
       case 'terminal_paste_image_result':
       case 'terminal_paste_file_result':
         if (!_matchesStream(payload)) return true;
-        if (_activeUpload?.finished.isCompleted == false) {
-          _activeUpload!.finished.complete(true);
+        if (_activeUpload case final upload?
+            when upload.sent == upload.totalBytes &&
+                !upload.finished.isCompleted) {
+          upload.finished.complete(true);
         }
         return true;
       case 'terminal_link_mode':
@@ -1983,7 +1997,7 @@ class TerminalSession extends ChangeNotifier {
     final currentStreamId = streamId;
     if (currentStreamId == null) return UploadEnd.notSent;
 
-    final upload = _ActiveUpload();
+    final upload = _ActiveUpload(bytes.length);
     final generation = _generation;
     bool current() =>
         _isCurrent(generation) && identical(_activeUpload, upload);
@@ -2062,6 +2076,7 @@ class TerminalSession extends ChangeNotifier {
         bytes: Uint8List.sublistView(bytes, offset, end),
         compressed: false,
       );
+      upload.sent = end;
       final sentChunk = await sendBinary(frame);
       if (sentChunk) offset = end;
       if (!current()) return over();
