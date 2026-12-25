@@ -38,6 +38,28 @@ class ChatViewStore extends ChangeNotifier {
   /// Whether agents open as chat unless switched one by one.
   bool get chatByDefault => _chatByDefault;
 
+  /// Whether choices are kept for this run only (see [holdUnsaved]).
+  bool _held = false;
+
+  /// From now on, choices last only until the returned call, which puts back the ones made before
+  /// and writes nothing: the sample (`demo/sample_mode.dart`) holds it while it is open, so what is
+  /// chosen there never reaches the state file, and the app closed with the sample open still
+  /// starts on the real choice.
+  VoidCallback holdUnsaved() {
+    assert(!_held, 'one hold at a time');
+    _held = true;
+    final chatByDefault = _chatByDefault;
+    final overrides = Map.of(_overrides);
+    return () {
+      _held = false;
+      _chatByDefault = chatByDefault;
+      _overrides
+        ..clear()
+        ..addAll(overrides);
+      notifyListeners();
+    };
+  }
+
   static String _key(String machineId, String agentId) =>
       '$machineId\u0000$agentId';
 
@@ -89,9 +111,13 @@ class ChatViewStore extends ChangeNotifier {
   }
 
   Future<void> _save() async {
+    if (_held) return;
+    // Both read now: a hold that starts while the first write waits must not reach the second.
+    final chatDefault = _chatByDefault ? 'chat' : 'terminal';
+    final overrides = jsonEncode(_overrides);
     try {
-      await _storage.write(_defaultKey, _chatByDefault ? 'chat' : 'terminal');
-      await _storage.write(_overridesKey, jsonEncode(_overrides));
+      await _storage.write(_defaultKey, chatDefault);
+      await _storage.write(_overridesKey, overrides);
     } on Exception {
       // Kept in memory for this run.
     }

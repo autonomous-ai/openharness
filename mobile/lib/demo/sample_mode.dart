@@ -21,11 +21,15 @@
 ///    search history, machine cache — remembers for this visit only;
 ///  - its session, device keys and counters in memory ([SampleMemoryStore]);
 ///  - a microphone that records nothing ([SampleVoiceRecorder]);
-///  - the New form's draft, which is a global, put back as it was when the sample is left.
+///  - the New form's draft, which is a global, put back as it was when the sample is left;
+///  - Settings ▸ Chat UI and Show chat, held unsaved and put back as they were however it goes.
 library;
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/phone/new_agent_draft.dart';
 import 'package:harness_mobile/phone/phone_shell.dart';
 import 'package:harness_mobile/phone/voice_input_scope.dart';
@@ -113,6 +117,10 @@ class _SampleModeScreenState extends State<SampleModeScreen>
   /// open on it nor leave its own behind.
   NewAgentDraft? _realDraft;
 
+  /// Puts back the real app's Settings ▸ Chat UI and Show chat choices: the sample's last only while
+  /// it is open, and are never saved.
+  late final VoidCallback _releaseChatView;
+
   bool _leaving = false;
 
   @override
@@ -126,6 +134,7 @@ class _SampleModeScreenState extends State<SampleModeScreen>
     super.initState();
     _realDraft = newAgentDraft;
     newAgentDraft = null;
+    _releaseChatView = chatViewStore.holdUnsaved();
     SampleMode._open[_runtime.notifier] = this;
   }
 
@@ -147,6 +156,9 @@ class _SampleModeScreenState extends State<SampleModeScreen>
     SampleMode._open[_runtime.notifier] = null;
     _runtime.dispose();
     newAgentDraft = _realDraft;
+    // After this frame's unmount: the release tells its listeners, and a widget marked to rebuild
+    // while the tree is locked throws. Nothing is built before it runs.
+    scheduleMicrotask(_releaseChatView);
     super.dispose();
   }
 
