@@ -73,6 +73,22 @@ void main() {
     });
   }
 
+  test('a chat whose first read went with a dial that failed goes on loading, '
+      'and is owed on the next line', () {
+    _onPhone((phone) {
+      phone.status(ConnectionStatus.reconnecting);
+      final page = phone.holds('session_get');
+      final chat = phone.opens('b');
+      page.single.completeError(StateError('WS disconnected'));
+      phone.status(ConnectionStatus.reconnecting);
+      expect(chat.load, ChatLoad.loading);
+
+      phone.status(ConnectionStatus.connected);
+      phone.async.elapse(ChatConversation.tryAgainAfter);
+      expect(chat.owesRead, isTrue);
+    });
+  });
+
   for (final (name, ends) in <(String, _Way)>[
     (
       'its computer went off, on a line that stays',

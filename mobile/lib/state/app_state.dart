@@ -3287,7 +3287,8 @@ class AppNotifier extends ChangeNotifier {
       // Pushes sent while this socket is down reach nobody: the list is no longer current.
       machine.agentsListedAt = null;
       _stopAgentSyncTimer(machineId);
-      // Said here too: a refused select sets the status with no word to the chats.
+      // Said here too: a dial that fails takes a chat's first read with it, which the next line owes, and a refused
+      // select sets the status with no word to the chats.
       chatConversations.outOfHearing(machineId);
       // The marks of who works stand as they stood, each until its clock runs out, for the next line's
       // first list to confirm or end ([_readWork]). What an agent asks stands too, until that line says
