@@ -473,10 +473,12 @@ async function versionsOf(ctx: Ctx, appId: string): Promise<Resource[]> {
   return (await ctx.api.all(`/v1/apps/${appId}/appStoreVersions?filter[platform]=IOS&limit=200`)).data;
 }
 
+async function localizations(ctx: Ctx, versionId: string | undefined): Promise<Resource[]> {
+  return versionId ? (await ctx.api.all(`/v1/appStoreVersions/${versionId}/appStoreVersionLocalizations?limit=200`)).data : [];
+}
+
 async function localization(ctx: Ctx, versionId: string | undefined): Promise<Resource | undefined> {
-  if (!versionId) return undefined;
-  const all = (await ctx.api.all(`/v1/appStoreVersions/${versionId}/appStoreVersionLocalizations?limit=200`)).data;
-  return all.find((l) => l.attributes.locale === LOCALE);
+  return (await localizations(ctx, versionId)).find((l) => l.attributes.locale === LOCALE);
 }
 
 async function setsOf(ctx: Ctx, localizationId: string): Promise<Resource[]> {
@@ -760,11 +762,19 @@ async function buildOnRecordStep(ctx: Ctx, versionId: string | undefined, buildI
 // its texts, so none of them is said to be as given.
 async function textsStep(ctx: Ctx, versionId: string | undefined, fromLive: boolean, texts: Partial<Record<TextKey, string>> | undefined): Promise<void> {
   ctx.at.step = '8 texts';
+  // Texts in another language would go to review as they stand, What's New empty: only en-US is filled.
+  const all = await localizations(ctx, versionId);
+  const locales: string[] = all.map((l) => l.attributes.locale);
+  if (locales.length) ctx.log(`8 texts: languages: ${locales.join(', ')}`);
+  const others = locales.filter((l) => l !== LOCALE);
+  if (locales.includes(LOCALE) && others.length) {
+    problem(ctx, `the record also has texts in ${others.join(', ')}, which this script doesn't fill: remove them on the website, then run again`);
+  }
   if (!texts) return ctx.log('8 texts: none given');
   const keys = Object.keys(texts) as TextKey[];
   for (const k of Object.keys(TEXT_FILES) as TextKey[]) if (!keys.includes(k)) ctx.log(`8 texts: ${k}: no file, stays`);
   if (!keys.length) return;
-  const loc = await localization(ctx, versionId);
+  const loc = all.find((l) => l.attributes.locale === LOCALE);
   if (!loc) stop(`the record has no ${LOCALE} texts`);
   const stands = (k: TextKey): string => loc.attributes[k] ?? '';
   const differ = keys.filter((k) => fromLive || stands(k) !== texts[k]);
