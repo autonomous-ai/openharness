@@ -1858,6 +1858,25 @@ describe('a message with pictures going into its agent (#6162)', () => {
     expect(agent.did.at(-1)).toBe(enters ? 'Enter' : `paste ${words}`)
   })
 
+  it.each<[string, string, (string | number)[], string, 'in_prompt' | 'waiting']>([
+    // A picture named under Files, made a mark by itself: nobody changed it, but its one mark more is not proved ours there.
+    ['a picture under Files alone made a mark', '', [1, 2], messageChangedText('claude'), 'in_prompt'],
+    ['a mark changed for another', 'Compare them', [9, 'Compare them'], messageChangedText('claude'), 'in_prompt'],
+    ['the marks gone, the words left', 'Compare them', ['Compare them'], messageStillWaitsText('claude'), 'waiting'],
+  ])('Claude Code asks for permission over the box before Enter: %s: none is pressed, and it is never told that it will be sent', async (_what, words, cells, told, state) => {
+    const logo = await keepFile('logo.png', new Uint8Array([3])), { agent, send, heard, errors } = phone()
+    agent.whilePasting = () => { agent.holds(...cells); agent.asks = true }
+    send(words ? `${words}\n${first}` : `${first}\n${logo}`)
+    await pass(10_000)
+    expect(agent.sent).toEqual([])
+    expect(heard()).toEqual([{ state: 'waiting' }])
+    agent.asks = false
+    await pass(5_000)
+    expect(agent.did).not.toContain('Enter')
+    expect(heard()).toEqual([{ state: 'waiting' }, { state, message: told }])
+    expect(errors()).toEqual([told])
+  })
+
   // Its first rows out of sight, such a box looks the same with a draft above the marks and with none.
   it.each<[string, string, boolean]>([['it was empty before the first picture', '', true], ['the person began a draft while another agent had the clipboard', 'my draft ', false]])(
     'Claude Code asks for permission over a box that long words cut short: %s', async (_what, draft, enters) => {
