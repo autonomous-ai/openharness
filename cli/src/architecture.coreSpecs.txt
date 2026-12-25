@@ -824,6 +824,7 @@ lib/registryPersistence.heldLoop.spec.ts
 lib/registryPersistence.read.spec.ts
 lib/registryPersistence.spec.ts
 lib/remoteRelay.spec.ts
+lib/remoteRelayLateFrames.spec.ts
 lib/remoteRelayRefusal.spec.ts
 lib/remoteRelayRestart.spec.ts
 lib/remoteViewerRelay.spec.ts
