@@ -88,7 +88,17 @@ type Shot = {
   file: string | null;
   parts: Record<string, string>;
 };
-type Build = { id: string; version: string; processingState: string; preReleaseVersionId: string };
+type Build = {
+  id: string;
+  version: string;
+  processingState: string;
+  preReleaseVersionId: string;
+  expired?: boolean;
+  // buildAudienceType: APP_STORE_ELIGIBLE unless a case says otherwise.
+  audience?: string;
+  // usesNonExemptEncryption: false unless a case says otherwise; null is no answer on the build.
+  encryption?: boolean | null;
+};
 type Submission = { id: string; state: string };
 type Item = { id: string; submissionId: string; versionId: string };
 type Store = {
@@ -442,7 +452,8 @@ function route(srv: StandIn, s: Store, method: string, url: URL, body: any): Rep
     type: 'builds', id: x.id,
     attributes: {
       version: x.version, uploadedDate: '2026-12-24T00:00:00.000-08:00', expirationDate: '2027-03-24T00:00:00.000-08:00',
-      expired: false, minOsVersion: '15.0', processingState: x.processingState, usesNonExemptEncryption: false,
+      expired: x.expired ?? false, minOsVersion: '15.0', processingState: x.processingState,
+      usesNonExemptEncryption: x.encryption === undefined ? false : x.encryption, buildAudienceType: x.audience ?? 'APP_STORE_ELIGIBLE',
     },
     relationships: {
       preReleaseVersion: withVersion
@@ -857,6 +868,24 @@ test('a build that is not VALID is refused', async (t) => {
   assert.equal(res.code, 1, res.out);
   assert.match(res.out, /stopped at 2 build: .*PROCESSING/);
   assert.equal(res.writes.length, 0);
+});
+
+test('a build that has expired or is for internal testing only is refused; whether it carries the export answer is said', async (t) => {
+  for (const [edit, why] of [
+    [(b: Build) => { b.expired = true; }, /stopped at 2 build: build 106 has expired/],
+    [(b: Build) => { b.audience = 'INTERNAL_ONLY'; }, /stopped at 2 build: build 106 is for internal testing only/],
+  ] as const) {
+    const r = await rig(t, (s) => edit(s.builds[1]));
+    const res = await go(r, args(r, '--dry-run'));
+    assert.equal(res.code, 1, res.out);
+    assert.match(res.out, why);
+  }
+  for (const [encryption, said] of [[false, 'no non-exempt encryption'], [true, 'non-exempt encryption'], [null, 'none on the build']] as const) {
+    const r = await rig(t, (s) => { s.builds[1].encryption = encryption; });
+    const res = await go(r, args(r, '--dry-run'));
+    assert.equal(res.code, 0, res.out);
+    assert.match(res.out, new RegExp(`2 build: 106 of 1\\.0\\.16, VALID; export answer: ${said}\n`));
+  }
 });
 
 test('a build of another version is refused', async (t) => {
