@@ -922,9 +922,9 @@ test('an open review submission holding another version stops the run, and is le
   assert.equal(r.store.submissions[0].state, 'READY_FOR_REVIEW');
 });
 
-test('what stands is saved before the first write: texts, release choice, pictures and their order; no notes, no secret', async (t) => {
+test('what stands is saved before the first write: the record, its locale, build, texts, release choice, pictures and their order; no notes, no secret', async (t) => {
   const r = await rig(t, (s) => {
-    prepared(s);
+    prepared(s).buildId = 'build-107';
     const set = s.sets.find((x) => x.localizationId === 'loc-1016');
     assert.ok(set);
     addShot(s, set, 'prepared-67-b.png', PREPARED_67B);
@@ -941,8 +941,10 @@ test('what stands is saved before the first write: texts, release choice, pictur
   const dir = path.join(saved, '1.0.16-20261225T080000Z');
   const text = readFileSync(path.join(dir, 'state.json'), 'utf8');
   const state = JSON.parse(text);
+  assert.deepEqual([state.id, state.version, state.locale, state.build], ['ver-1016', '1.0.16', 'en-US', '107']);
   assert.deepEqual(state.texts, PREPARED);
   assert.equal(state.releaseType, 'AFTER_APPROVAL');
+  assert.match(res.out, /\n4 saved: not the notes: copy them on the website first to keep them\n/);
   assert.deepEqual(state.pictures, { APP_IPHONE_67: ['APP_IPHONE_67/01-prepared-67.png', 'APP_IPHONE_67/02-prepared-67-b.png'] });
   assert.deepEqual(readFileSync(path.join(dir, 'APP_IPHONE_67', '01-prepared-67.png')), PREPARED_67);
   assert.deepEqual(readFileSync(path.join(dir, 'APP_IPHONE_67', '02-prepared-67-b.png')), PREPARED_67B);
