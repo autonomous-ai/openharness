@@ -572,9 +572,14 @@ async function buildStep(ctx: Ctx, appId: string, version: string, number: strin
   const mine = numbered.filter((b) => versionOf(b) === version);
   if (!mine.length) stop(numbered.length ? `build ${number} is ${numbered.map(versionOf).join(', ')}'s, not ${version}'s` : `no build ${number} of ${version}`);
   if (mine.length > 1) stop(`${mine.length} builds ${number} of ${version}; which one goes is not for this script to pick`);
-  const state = mine[0].attributes.processingState;
-  if (state !== 'VALID') stop(`build ${number} is ${state}, not VALID`);
-  ctx.log(`2 build: ${number} of ${version}, VALID`);
+  const b = mine[0].attributes;
+  if (b.processingState !== 'VALID') stop(`build ${number} is ${b.processingState}, not VALID`);
+  // Either is VALID and still can't go to review.
+  if (b.expired === true) stop(`build ${number} has expired`);
+  if (b.buildAudienceType === 'INTERNAL_ONLY') stop(`build ${number} is for internal testing only`);
+  // Without the export answer the version waits for it after submission (WAITING_FOR_EXPORT_COMPLIANCE).
+  const exportAnswer = b.usesNonExemptEncryption == null ? 'none on the build' : b.usesNonExemptEncryption ? 'non-exempt encryption' : 'no non-exempt encryption';
+  ctx.log(`2 build: ${number} of ${version}, VALID; export answer: ${exportAnswer}`);
   return mine[0].id;
 }
 
