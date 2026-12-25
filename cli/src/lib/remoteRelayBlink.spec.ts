@@ -26,6 +26,7 @@ async function world() {
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   let off = false
+  let going = 0
   let dials = 0
   const sockets = new Set<WebSocket>()
   const self = newIdentity()
@@ -43,6 +44,8 @@ async function world() {
     manager.trustPeer({ pub: b64e(self.pub), kind: 'machine', machineId: '12341234123412341234123412341234', label: 'test client' })
     managers.set(connId, manager)
     ws.on('close', () => { sockets.delete(ws); manager.dropSession(connId) })
+    // The server itself is going, as in a deploy: it closes the socket as restarting before it answers anything.
+    if (going > 0) { going--; ws.close(1012); return }
     ws.send(JSON.stringify({ type: 'connected', payload: { userId: 'user-1' } }))
     ws.on('message', (raw, isBinary) => {
       if (isBinary) return
@@ -79,6 +82,8 @@ async function world() {
       await vi.waitFor(() => expect(closed).toBeGreaterThan(0))
     },
     back() { off = false },
+    /** The next [n] dials meet the server itself going (a deploy), not the machine's word. */
+    serverGoing(n: number) { going = n },
   }
 }
 
@@ -96,6 +101,39 @@ describe('a computer gone for a few seconds (#6196)', () => {
     await again
     const backAfter = Date.now() - goneAt - awayMs
     expect(backAfter).toBeLessThan(300)
+  })
+
+  it('a deploy: the server refuses once, then the machine is offline twice, then back: selected under 3 s (here 0.3 s)', async () => {
+    const w = await world()
+    const first = await w.window()
+    await w.goAway()
+    first.detach()
+    const before = w.dials()
+    w.serverGoing(1)
+    const goneAt = Date.now()
+    const again = w.window()
+    // Asks at 0 (the server going), 100 and 300 ms (offline), then back before the fourth at 500 ms.
+    setTimeout(() => w.back(), 400)
+    await again
+    expect(Date.now() - goneAt - 400).toBeLessThan(300)
+    expect(w.dials() - before).toBe(4)
+  })
+
+  it('the server going through the whole hold forgets nothing: the next select is held again', async () => {
+    const w = await world()
+    const first = await w.window()
+    await w.goAway()
+    first.detach()
+    w.serverGoing(1 + STEPS.length)
+    await expect(w.window()).rejects.toBeTruthy()
+    // A second later the server is up and says the machine is offline: it is asked again, not refused for 30 s.
+    w.advance(1_000)
+    const before = w.dials()
+    const again = w.window()
+    // Offline at once, back before the next ask at 100 ms: two dials, where a refusal would have been none.
+    setTimeout(() => w.back(), 50)
+    await again
+    expect(w.dials() - before).toBe(2)
   })
 
   it('stays refused after the hold, and the next ask is the backend\'s 30 s, as before', async () => {
