@@ -107,6 +107,20 @@ void main() {
             'In pots by the door',
           ]),
         ),
+        // The computer's own read of the screen, where the hook's words aren't matched to it, is cut as the screen's.
+        (
+          'words cut as the screen\'s',
+          _asked(['In the greenhouse', cut, 'In pots by the door']),
+        ),
+        // A question asked after it, still on the computer's word a moment after the screen moved on.
+        (
+          'the words of the question before',
+          _asked([
+            'In the greenhouse',
+            '$cut north fence',
+            'In pots by the door',
+          ], prompt: 'Where should the beans go?'),
+        ),
       ]) {
         testWidgets('with $without, the screen\'s cut answer ends in "…", and '
             'is pressed by its number', (tester) async {
@@ -127,38 +141,46 @@ void main() {
     });
   }
 
-  testWidgets('two cut answers that read alike are answered in the terminal', (
-    tester,
-  ) async {
-    final chat = await openChat(
-      tester,
-      question: QuestionPaneView(
-        question: 'Which one?',
-        rows: const [
-          QuestionPaneRow(
-            number: '1',
-            label: 'Plant along the',
-            checked: false,
-            cut: true,
-          ),
-          QuestionPaneRow(
-            number: '2',
-            label: 'Plant along the',
-            checked: false,
-            cut: true,
-          ),
-        ],
-        multi: false,
-        enterSubmits: false,
-        partial: false,
-      ),
-      phone: _phone61,
-    );
-    expect(find.byType(OutlinedButton), findsNothing);
-    expect(find.text('Answer in terminal'), findsOneWidget);
-    expect(find.text('Which one?'), findsOneWidget);
-    await chat.close();
-  });
+  for (final (words, asked) in [
+    ('without the computer\'s words', null),
+    (
+      'with the computer\'s words cut the same',
+      _asked(['Plant along the', 'Plant along the'], prompt: 'Which one?'),
+    ),
+  ]) {
+    testWidgets('two cut answers that read alike are answered in the terminal, '
+        '$words', (tester) async {
+      final chat = await openChat(
+        tester,
+        question: QuestionPaneView(
+          question: 'Which one?',
+          rows: const [
+            QuestionPaneRow(
+              number: '1',
+              label: 'Plant along the',
+              checked: false,
+              cut: true,
+            ),
+            QuestionPaneRow(
+              number: '2',
+              label: 'Plant along the',
+              checked: false,
+              cut: true,
+            ),
+          ],
+          multi: false,
+          enterSubmits: false,
+          partial: false,
+        ),
+        asked: asked,
+        phone: _phone61,
+      );
+      expect(find.byType(OutlinedButton), findsNothing);
+      expect(find.text('Answer in terminal'), findsOneWidget);
+      expect(find.text('Which one?'), findsOneWidget);
+      await chat.close();
+    });
+  }
 
   for (final (name, columns, phone) in [
     ('ticks-asked-2.1.358-42x39', 42, _phone61),
