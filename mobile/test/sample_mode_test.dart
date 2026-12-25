@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_composer.dart' show ChatComposer;
@@ -21,6 +23,8 @@ import 'package:harness_mobile/terminal/terminal_prompt_zone.dart';
 import 'package:xterm/xterm.dart'
     show CellOffset, TerminalView, TerminalViewState;
 
+import 'phone_edge/edge_fixture.dart'
+    show EdgeConn, edgeAgent, edgeApp, edgeVoice;
 import 'viewer_app_fixture.dart' show viewerApp;
 
 import 'voice_fakes.dart';
@@ -926,9 +930,9 @@ void main() {
     await closeDown(tester);
   });
 
-  // The sample's Chat UI lasts only while it is open, however it goes: here it is taken away
-  // without Leave, as a sign-in or a replaced route does (#6230).
-  testWidgets('Chat UI set in the sample is put back however the sample goes', (
+  // The sample's Chat UI is its own (#6230): the real app's choice is never touched, however the
+  // sample goes. Here it is taken away without Leave, as a sign-in or a replaced route does.
+  testWidgets('Chat UI set in the sample leaves the real choice as it was', (
     tester,
   ) async {
     final storage = MemoryKeyValueStore();
@@ -941,12 +945,96 @@ void main() {
 
     await openSample(tester);
     await flipChatUi(tester);
-    expect(chatViewStore.chatByDefault, isTrue);
+    expect(
+      tester.widget<Switch>(find.byType(Switch).last).value,
+      isTrue,
+      reason: "the sample's Settings shows its own choice",
+    );
+    expect(chatViewStore.chatByDefault, isFalse);
+    expect(storage.values, saved);
     await closeDown(tester);
 
     expect(chatViewStore.chatByDefault, isFalse);
     expect(storage.values, saved);
   });
+
+  // The real app's pages stay mounted under the sample (#6230). Chat UI turned on in the sample must
+  // neither turn them to chat nor have them read their real computer's conversations.
+  testWidgets(
+    "Chat UI set in the sample leaves the real app's pages under it as they were",
+    (tester) async {
+      final storage = MemoryKeyValueStore();
+      chatViewStore.storageForTest = storage;
+      await chatViewStore.setChatByDefault(true);
+      await chatViewStore.setChatByDefault(false);
+      addTearDown(() => chatViewStore.setChatByDefault(false));
+      final saved = Map.of(storage.values);
+      tester.view.physicalSize = const Size(1170, 2532);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final conn = EdgeConn();
+      final app = edgeApp(agents: [edgeAgent('a')], conn: conn);
+      final realPage = find.byWidgetPredicate(
+        (widget) => widget is TerminalPage && widget.notifier == app,
+        skipOffstage: false,
+      );
+      final realChat = find.descendant(
+        of: realPage,
+        matching: find.byType(ChatTranscriptView, skipOffstage: false),
+        skipOffstage: false,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: grid.buildAppTheme(brightness: Brightness.dark),
+          home: TerminalPage(
+            notifier: app,
+            machineId: 'm',
+            agentId: 'a',
+            voice: edgeVoice().voice,
+          ),
+        ),
+      );
+      await settle(tester, const Duration(seconds: 1));
+      expect(realPage, findsOneWidget);
+      expect(realChat, findsNothing);
+
+      unawaited(openSampleMode(tester.element(realPage)));
+      await settle(tester, const Duration(seconds: 2));
+      await tester.tap(find.text('fix-login', findRichText: true).first);
+      await settle(tester, const Duration(seconds: 2));
+      conn.requests.clear();
+      await flipChatUi(tester);
+      await tester.tap(find.byType(TtyBackButton).last);
+      await settle(tester, const Duration(seconds: 1));
+      await open(tester, 'sample-fix-login');
+      expect(
+        find.byType(ChatTranscriptView),
+        findsOneWidget,
+        reason: "the sample's own agents open as chat",
+      );
+
+      expect(realChat, findsNothing, reason: 'the real page stays a terminal');
+      expect(conn.requests, isNot(contains('session_get')));
+
+      await tester.tap(find.byKey(const ValueKey('terminal-title')).first);
+      await settle(tester, const Duration(milliseconds: 500));
+      await tester.tap(find.text('Settings'));
+      await settle(tester, const Duration(seconds: 1));
+      await tester.tap(find.text('Leave the sample'));
+      await settle(tester, const Duration(seconds: 2));
+
+      expect(find.byType(PhoneShell), findsNothing);
+      expect(realChat, findsNothing);
+      expect(conn.requests, isNot(contains('session_get')));
+      expect(chatViewStore.chatByDefault, isFalse);
+      expect(storage.values, saved);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 3));
+      app.dispose();
+      await tester.pump(const Duration(seconds: 30));
+    },
+  );
 
   testWidgets(
     'Settings ▸ Chat UI in the sample opens its agents as chat, and leaving puts the choice back',
@@ -960,7 +1048,7 @@ void main() {
 
       await openSample(tester);
       await flipChatUi(tester);
-      expect(chatViewStore.chatByDefault, isTrue);
+      expect(chatViewStore.chatByDefault, isFalse);
       await tester.tap(find.byType(TtyBackButton).last);
       await settle(tester, const Duration(seconds: 1));
       await open(tester, 'sample-fix-login');
