@@ -141,6 +141,13 @@ private extension SwarmTabStrip {
     ]])
     let tab = tabs[0]
     try checkTitlebar(activityTimer == nil, "A hidden native strip runs no animation timer")
+    // Stand in for a running timer without activating the test application.
+    let running = Timer(timeInterval: 0.1, repeats: true) { _ in }
+    activityTimer = running
+    isHidden = true
+    try checkTitlebar(activityTimer == nil && !running.isValid,
+      "Hiding the strip stops its timer even without a window notification")
+    isHidden = false
     try tab.checkActivityDrawing(states: states)
     try tab.checkShortNamesFit()
     update(["enabled": true, "reduceMotion": true, "activeId": "activity", "tabs": [
