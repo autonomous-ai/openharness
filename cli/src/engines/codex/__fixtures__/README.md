@@ -321,3 +321,13 @@ Codex draws that bullet as `•` or `◦`, whichever it is at a redraw; it stays
 |---|---|
 | `approval-live-bullet-0.175.0-178x39.txt` | the approval of `touch /etc/made.txt` under its live line, `• Running touch /etc/made.txt` |
 | `approval-live-bullet-hollow-0.175.0-178x39.txt` | the same approval after a redraw, the bullet drawn `◦` |
+
+## Codex 0.180.0, its turn over (#6127)
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| `background-waiting-0.180.0-{130x40,42x24,24x24}.txt` | 130 × 40, 42 × 24, 24 × 24 | an ended turn whose command still runs, `1 background terminal running` over the box: cut after `/ps to v` at 42 columns, and after `terminal` at 24 |
+| `background-one-left-0.180.0-130x40.txt` | 130 × 40 | two such turns, the first one's command ended since |
+
+Real captures (`tmux capture-pane -e`) of Codex in a container, in `/tmp/work` on a stand-in model, with no account. Nothing in them is
+written over.

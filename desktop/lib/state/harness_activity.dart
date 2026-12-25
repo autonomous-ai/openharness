@@ -13,6 +13,9 @@ enum HarnessActivity {
   working('⠋', 'Working'),
   starting('◌', 'Starting'),
   unknown('◌', 'Status unavailable'),
+
+  /// The turn is over and only its commands still run. The look of Idle.
+  background('', 'Background'),
   idle('', 'Idle'),
   paused('■', 'Stopped'),
   offline('⊘', 'Offline');
@@ -83,7 +86,12 @@ HarnessActivity? harnessActivity(
   if (machine.blockedAgents.containsKey(agentId)) {
     return HarnessActivity.needsInput;
   }
-  if (machine.processingAgentIds.contains(agentId)) {
+  // Another account's agents are told working or idle only.
+  final background = machine.belongsToOtherAccount ? null : agent.background;
+  // `waits`: the engine holds the turn open for its commands alone. A count
+  // without it beside a turn at work is a command that runs along.
+  if (machine.processingAgentIds.contains(agentId) &&
+      background?.waits != true) {
     return HarnessActivity.working;
   }
   if (machine.failedTurnAgents.contains(agentId)) return HarnessActivity.failed;
@@ -93,7 +101,28 @@ HarnessActivity? harnessActivity(
   if (machine.unknownActivityAgentIds.contains(agentId)) {
     return HarnessActivity.unknown;
   }
-  return HarnessActivity.idle;
+  return background == null ? HarnessActivity.idle : HarnessActivity.background;
+}
+
+/// [harnessActivity] for a tab's people, Tab Activity and a viewer's header,
+/// which know `working`, `background` and `idle` only: a turn that waits on the
+/// person is still working there.
+HarnessActivity tabMemberActivity(
+  AppNotifier app,
+  String machineId,
+  String agentId,
+) {
+  final processing =
+      app.stateOf(machineId)?.processingAgentIds.contains(agentId) ?? false;
+  return switch (harnessActivity(app, machineId, agentId)) {
+    HarnessActivity.background => HarnessActivity.background,
+    // Its turn is over, though its engine may still hold it open.
+    HarnessActivity.failed ||
+    HarnessActivity.done ||
+    HarnessActivity.unknown => HarnessActivity.idle,
+    _ when processing => HarnessActivity.working,
+    _ => HarnessActivity.idle,
+  };
 }
 
 /// A viewer refers to its owner; showing the same harness twice adds no vote.

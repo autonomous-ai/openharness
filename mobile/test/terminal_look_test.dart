@@ -31,9 +31,11 @@ class _Probe extends StatefulWidget {
 
 class _ProbeState extends State<_Probe> {
   Color? ground;
+  int builds = 0;
 
   @override
   Widget build(BuildContext context) {
+    builds++;
     ground = Tty.of(context).ground;
     return const SizedBox.expand();
   }
@@ -178,6 +180,42 @@ void main() {
     await tester.pump();
     expect(tester.state(find.byType(_Probe)), same(state));
     expect(state.ground, paper.background);
+  });
+
+  testWidgets(
+    'a page that goes from its chat to its terminal and back repaints '
+    'what stays the same widget in it, and never remounts it',
+    (tester) async {
+      themeLight();
+      Future<void> show({required bool chat}) => tester.pumpWidget(
+        app(
+          TerminalLook(
+            child: AppLook(applies: chat, child: const _Probe()),
+          ),
+        ),
+      );
+      await show(chat: true);
+      final state = tester.state<_ProbeState>(find.byType(_Probe));
+      expect(state.ground, paper.background);
+      for (final chat in [false, true]) {
+        await show(chat: chat);
+        expect(tester.state(find.byType(_Probe)), same(state));
+        expect(state.ground, (chat ? paper : graphite).background);
+      }
+    },
+  );
+
+  testWidgets('a Theme switched, which the app fades to over many frames, '
+      'builds a terminal once', (tester) async {
+    const page = TerminalLook(child: AppLook(applies: false, child: _Probe()));
+    await tester.pumpWidget(app(page));
+    final state = tester.state<_ProbeState>(find.byType(_Probe));
+
+    themeLight();
+    state.builds = 0;
+    await tester.pumpWidget(app(page));
+    expect(await tester.pumpAndSettle(), greaterThan(1), reason: 'the fade');
+    expect(state.builds, 1);
   });
 
   testWidgets("a sheet opened from the page is the app's, not the page's", (

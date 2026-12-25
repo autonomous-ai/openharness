@@ -4,15 +4,18 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:xterm/xterm.dart' show TerminalKey, TerminalView;
+import 'package:xterm/xterm.dart'
+    show Buffer, Terminal, TerminalKey, TerminalView;
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
+import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/first_task_suggestion.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/phone/voice_mic_button.dart';
 import 'package:harness_mobile/phone/voice_mic_face.dart';
 import 'package:harness_mobile/phone/welcome/onboarding_copy.dart';
+import 'package:harness_mobile/widgets/terminal_panel.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
@@ -111,6 +114,13 @@ void main() {
     for (final (type, payload) in sent)
       if (type == 'message') (payload as Map)['content'],
   ];
+
+  /// The keys typed before the first message.
+  String keysBeforeMessage() => sent
+      .takeWhile((e) => e.$1 != 'message')
+      .where((e) => e.$1 == 'keys')
+      .map((e) => e.$2)
+      .join();
 
   /// Lets the send's awaited steps (clear, flush, message frame) run.
   Future<void> settleSend(WidgetTester tester) async {
@@ -302,6 +312,30 @@ void main() {
     expect(find.text('Say what to build, or send this:'), findsOneWidget);
   });
 
+  testWidgets('a new OpenCode, its box empty, offers the first task, and still '
+      'does once words typed there are taken out again', (tester) async {
+    void drawBox(String words) => session.terminal.write(
+      '\x1b[H\x1b[2J       ┃\r\n       ┃  $words\r\n       ┃'
+      '\x1b[2;${11 + words.length}H',
+    );
+    session.terminal.resize(88, 30);
+    drawBox('');
+    await open(tester, line: OnboardingCopy.micSendIt);
+    expect(find.text(ideas.first), findsOneWidget);
+    expect(sendButton, findsOneWidget);
+
+    for (final words in ['ma', '']) {
+      drawBox(words);
+      session.notifyListeners();
+      await tester.pump();
+    }
+    await tester.tap(sendButton);
+    await settleSend(tester);
+    expect(messages(), [ideas.first]);
+    await tester.pump(const Duration(seconds: 1));
+    await leave(tester);
+  });
+
   group('a starter Desktop typed into OpenCode', () {
     testWidgets(
       'is the one suggestion, and Send clears the box before sending it',
@@ -346,9 +380,11 @@ void main() {
       (tester) async {
         typeStarter();
         await open(tester, line: OnboardingCopy.micSendIt);
+        session.outputTicks.value++;
         session.terminal.write(
           '\x1b[2;1H\x1b[2K       ┃  read [Pasted text #1 +12 lines]\x1b[2;43H',
         );
+        await settleSend(tester);
         await tester.tap(sendButton);
         await settleSend(tester);
         expect(messages(), isEmpty);
@@ -363,69 +399,26 @@ void main() {
       },
     );
 
-    testWidgets('a pretend take does not follow a swipe to another page', (
-      tester,
-    ) async {
-      typeStarter();
-      await open(tester, line: OnboardingCopy.micSendIt);
-      await tester.tap(find.byType(VoiceMicButton));
-      await settleSend(tester);
-      expect(voice.pretending, isTrue);
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: TerminalPage(
-            notifier: app,
-            machineId: 'm',
-            agentId: 'a',
-            voice: voice,
-            isActive: false,
-          ),
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(voice.pretending, isFalse);
-      expect(voice.isIdle, isTrue);
-      await leave(tester);
-    });
-
     testWidgets('Send sends the box as it was last changed', (tester) async {
       typeStarter();
       await open(tester, line: OnboardingCopy.micSendIt);
-      // Changed on the keyboard since the suggestion was drawn.
+      session.outputTicks.value++;
       session.terminal.write(
         '\x1b[2;1H\x1b[2K       ┃  make a clock\x1b[2;23H',
       );
+      await settleSend(tester);
+      expect(find.text('make a clock'), findsOneWidget);
       await tester.tap(sendButton);
       await settleSend(tester);
       expect(messages(), ['make a clock']);
       await leave(tester);
     });
 
-    testWidgets('a take over it records nothing, and sends the box as it '
-        'stands, replacing it', (tester) async {
+    testWidgets('a take replaces it with what was said, whatever the box holds '
+        'by then', (tester) async {
       typeStarter();
       await open(tester, line: OnboardingCopy.micSendIt);
-      await speak(tester, 'add a login page');
-      final message = sent.indexWhere((e) => e.$1 == 'message');
-      expect(message, greaterThan(0));
-      expect(
-        sent.take(message).where((e) => e.$1 == 'keys').map((e) => e.$2).join(),
-        contains('\x15'),
-      );
-      expect(messages(), [typed]);
-      expect(recorder.starts, 0, reason: 'no microphone is opened');
-      expect(transcriber.calls, isEmpty);
-      expect(sendButton, findsNothing);
-      await tester.pump(const Duration(seconds: 1));
-      await leave(tester);
-    });
-
-    testWidgets('a take is heard as the box when it ends, changes included', (
-      tester,
-    ) async {
-      typeStarter();
-      await open(tester, line: OnboardingCopy.micSendIt);
+      transcriber.replies.add('add a login page');
       await tester.tap(find.byType(VoiceMicButton));
       await settleSend(tester);
       expect(voice.status, VoiceInputStatus.listening);
@@ -436,7 +429,10 @@ void main() {
       for (var i = 0; i < 4; i++) {
         await settleSend(tester);
       }
-      expect(messages(), ['make a clock']);
+      expect(messages(), ['add a login page']);
+      expect(keysBeforeMessage(), contains('\x15'));
+      expect(sendButton, findsNothing);
+      await tester.pump(const Duration(seconds: 1));
       await leave(tester);
     });
   });
@@ -619,13 +615,34 @@ void main() {
 
     String keys() => sent.where((e) => e.$1 == 'keys').map((e) => e.$2).join();
 
+    /// Its computer lists it: a new session, which names no conversation.
+    void listIt() {
+      const machine = Machine(
+        machineId: 'm',
+        authMode: MachineAuthMode.remote,
+        name: 'studio',
+      );
+      app.machineStates['m'] = MachineState(machine)
+        ..nodeOnline = true
+        ..connectionStatus = ConnectionStatus.connected
+        ..agents = [
+          const Agent(
+            id: 'c',
+            name: 'c',
+            engine: 'claude',
+            terminalAvailable: true,
+          ),
+        ];
+    }
+
     /// Claude Code's prompt between its rules, with [typed] in it and the cursor after it — written
-    /// as the session writes output: the tick first, then the text.
+    /// as the session writes output: the tick first, then the text. Its glyph is followed by a
+    /// no-break space, as Claude Code draws it.
     void drawPrompt([String typed = '']) {
       claude.terminal.resize(60, 20);
       claude.outputTicks.value++;
       claude.terminal.write(
-        '\x1b[H\x1b[2J${'─' * 60}\r\n❯ $typed\r\n${'─' * 60}'
+        '\x1b[H\x1b[2J${'─' * 60}\r\n❯\u00a0$typed\r\n${'─' * 60}'
         '\x1b[2;${3 + typed.length}H',
       );
     }
@@ -655,7 +672,7 @@ void main() {
 
       // A keyframe swaps the screen and notifies the session; no output tick.
       claude.terminal.resize(60, 20);
-      claude.terminal.write('${'─' * 60}\r\n❯ \r\n${'─' * 60}\x1b[2;3H');
+      claude.terminal.write('${'─' * 60}\r\n❯\u00a0\r\n${'─' * 60}\x1b[2;3H');
       claude.notifyListeners();
       await settleSend(tester);
       expect(keys(), contains(ideas.first));
@@ -680,7 +697,7 @@ void main() {
       await tester.tap(find.byType(VoiceMicButton));
       await settleSend(tester);
       expect(voice.status, VoiceInputStatus.listening);
-      expect(recorder.starts, 1, reason: 'an answer is spoken, not pretended');
+      expect(recorder.starts, 1, reason: 'an answer is spoken');
       voice.clear();
       await settleSend(tester);
 
@@ -690,6 +707,25 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(keys(), contains(ideas.first));
       expect(tester.testTextInput.isVisible, isTrue);
+      await leave(tester);
+    });
+
+    testWidgets('a question drawn as Send is tapped gets neither the task nor '
+        'the keys that clear a prompt', (tester) async {
+      await open(
+        tester,
+        line: OnboardingCopy.micSayWhat,
+        agent: 'c',
+        page: 'c',
+      );
+      // Not drawn on the page yet: Send is still under the finger.
+      drawQuestion();
+      await tester.tap(sendButton);
+      await settleSend(tester);
+      expect(messages(), isEmpty);
+      expect(keys(), isEmpty);
+      expect(app.firstSessionLine, isNotNull);
+      await tester.pump(const Duration(milliseconds: 300));
       await leave(tester);
     });
 
@@ -728,9 +764,7 @@ void main() {
       await leave(tester);
     });
 
-    testWidgets('Send and the mic send its prompt as last changed', (
-      tester,
-    ) async {
+    testWidgets('Send sends its prompt as last changed', (tester) async {
       drawPrompt();
       await open(
         tester,
@@ -741,48 +775,387 @@ void main() {
       await settleSend(tester);
       // Claude Code echoes the idea, and it is changed on the keyboard.
       drawPrompt('Explain this repo');
-      await tester.tap(find.byType(VoiceMicButton));
       await settleSend(tester);
-      await tester.tap(find.byType(VoiceMicButton));
+      await tester.tap(sendButton);
+      await settleSend(tester);
+      expect(messages(), ['Explain this repo']);
+      await leave(tester);
+    });
+
+    testWidgets('the offer reads what the prompt holds as it changes, whoever '
+        'types, and Send sends that', (tester) async {
+      drawPrompt();
+      await open(
+        tester,
+        line: OnboardingCopy.micSayWhat,
+        agent: 'c',
+        page: 'c',
+      );
+      await settleSend(tester);
+      drawPrompt(ideas.first);
+      await settleSend(tester);
+      final offer = find.byType(FirstSessionSuggestion);
+      final page = tester.widget(find.byType(TerminalPanel));
+
+      // Someone at the computer: only the terminal's text changes.
+      drawPrompt('Fix the footer');
+      await settleSend(tester);
+      expect(find.text('Fix the footer'), findsOneWidget);
+      expect(find.text(ideas.first), findsNothing);
+      expect(
+        tester.widget(find.byType(TerminalPanel)),
+        same(page),
+        reason: "only the offer's row is drawn again",
+      );
+
+      // Output that leaves the prompt as it is.
+      final drawn = tester.widget(offer);
+      for (final tip in ['one', 'two']) {
+        claude.outputTicks.value++;
+        claude.terminal.write('\x1b7\x1b[8;1H\x1b[2K$tip\x1b8');
+        await settleSend(tester);
+      }
+      expect(tester.widget(offer), same(drawn));
+
+      // The screen cleared, its prompt still on the way: what is offered stands.
+      claude.outputTicks.value++;
+      claude.terminal.write('\x1b[H\x1b[2J');
+      await settleSend(tester);
+      expect(find.text('Fix the footer'), findsOneWidget);
+
+      drawPrompt();
+      await settleSend(tester);
+      expect(find.text(ideas.first), findsOneWidget);
+
+      drawPrompt('Fix the footer');
+      await settleSend(tester);
+      // Changed since the last frame: what goes is what the offer shows.
+      drawPrompt('Fix the footer and');
+      await tester.tap(sendButton);
       for (var i = 0; i < 4; i++) {
         await settleSend(tester);
       }
-      expect(messages(), ['Explain this repo']);
-      expect(recorder.starts, 0);
+      expect(messages(), ['Fix the footer']);
+      await tester.pump(const Duration(seconds: 1));
+      await leave(tester);
+    });
+
+    testWidgets('a screen half drawn is not read: the offer stands until its '
+        'frame is whole', (tester) async {
+      drawPrompt('Fix the footer');
+      await open(
+        tester,
+        line: OnboardingCopy.micSayWhat,
+        agent: 'c',
+        page: 'c',
+      );
+      await settleSend(tester);
+      expect(find.text('Fix the footer'), findsOneWidget);
+
+      claude.outputTicks.value++;
+      claude.terminal.write('\x1b[?2026h\x1b[2;1H\x1b[2K❯\u00a0');
+      await settleSend(tester);
+      expect(find.text('Fix the footer'), findsOneWidget);
+
+      claude.outputTicks.value++;
+      claude.terminal.write('Fix the header\x1b[?2026l');
+      await settleSend(tester);
+      expect(find.text('Fix the header'), findsOneWidget);
+      await leave(tester);
+    });
+
+    testWidgets('output that comes many times a frame is read once a frame', (
+      tester,
+    ) async {
+      final terminal = claude.terminal = _ReadCounter();
+      drawPrompt('Fix the footer');
+      await open(
+        tester,
+        line: OnboardingCopy.micSayWhat,
+        agent: 'c',
+        page: 'c',
+      );
+      await settleSend(tester);
+
+      for (var i = 0; i < 20; i++) {
+        drawPrompt('Fix the header $i');
+        terminal.reads = 0;
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        expect(terminal.reads, 0, reason: 'nothing is drawn yet');
+      }
+      await tester.pump();
+      expect(terminal.reads, greaterThan(0));
+      expect(find.text('Fix the header 19'), findsOneWidget);
+      await leave(tester);
+    });
+
+    testWidgets('a paste goes by Return only while the prompt still holds it, '
+        'never into what is drawn over it', (tester) async {
+      const paste = 'read [Pasted text #1 +12 lines]';
+      drawPrompt(paste);
+      await open(
+        tester,
+        line: OnboardingCopy.micSayWhat,
+        agent: 'c',
+        page: 'c',
+      );
+      await settleSend(tester);
+      expect(find.text(paste), findsOneWidget);
+
+      // A menu opened at the computer: Return there would pick what it points at.
+      claude.outputTicks.value++;
+      claude.terminal.write('\x1b[H\x1b[2J Select model\r\n  Opus\r\n  Haiku');
+      await settleSend(tester);
+      await tester.tap(sendButton);
+      await settleSend(tester);
+      expect(keys(), isEmpty);
+      expect(messages(), isEmpty);
+
+      drawPrompt(paste);
+      await settleSend(tester);
+      await tester.tap(sendButton);
+      await settleSend(tester);
+      expect(keys(), '\r');
+      expect(messages(), isEmpty);
+      await tester.pump(const Duration(seconds: 4));
+      await leave(tester);
+    });
+
+    testWidgets("another terminal in the page's place: its own prompt is "
+        "offered, never the last one's", (tester) async {
+      drawPrompt('Fix the footer');
+      await open(
+        tester,
+        line: OnboardingCopy.micSayWhat,
+        agent: 'c',
+        page: 'c',
+      );
+      await settleSend(tester);
+      expect(find.text('Fix the footer'), findsOneWidget);
+
+      app.panes.removeWhere((pane) => pane.agentId == 'c');
+      claude =
+          TerminalSession(
+              machineId: 'm',
+              agentId: 'c',
+              agentName: 'Agent',
+              engineId: 'claude',
+              send: (type, payload) async => true,
+              sendBinary: (frame) async => true,
+            )
+            ..status = TerminalSessionStatus.controlling
+            ..streamId = 'stream';
+      app.adoptSessionForTest(claude);
+      claude.notifyListeners();
+      await settleSend(tester);
+      expect(find.text('Fix the footer'), findsNothing);
+      expect(find.text(ideas.first), findsOneWidget);
+
+      drawPrompt('Fix the header');
+      await settleSend(tester);
+      expect(find.text('Fix the header'), findsOneWidget);
+      await leave(tester);
+    });
+
+    testWidgets('what is said replaces the task typed there', (tester) async {
+      drawPrompt();
+      await open(
+        tester,
+        line: OnboardingCopy.micSayWhat,
+        agent: 'c',
+        page: 'c',
+      );
+      await settleSend(tester);
+      drawPrompt(ideas.first);
+      await speak(tester, 'add a login page');
+      expect(messages(), ['add a login page']);
+      // The task, typed as the page opened, is cleared before the words go.
+      expect(
+        keysBeforeMessage(),
+        matches(RegExp('^${ideas.first}\x0b+\x15+\$')),
+      );
+      expect(app.firstSessionLine, isNull);
+      await tester.pump(const Duration(seconds: 1));
+      await leave(tester);
+    });
+
+    testWidgets('its page gone before the words are heard out, they still '
+        'replace the task left there', (tester) async {
+      listIt();
+      drawPrompt();
+      await open(
+        tester,
+        line: OnboardingCopy.micSayWhat,
+        agent: 'c',
+        page: 'c',
+      );
+      await settleSend(tester);
+      drawPrompt(ideas.first);
+      final words = transcriber.pending = Completer<String>();
+      await tester.tap(find.byType(VoiceMicButton));
+      await settleSend(tester);
+      await tester.tap(find.byType(VoiceMicButton));
+      await settleSend(tester);
+      expect(voice.status, VoiceInputStatus.transcribing);
+      await leave(tester);
+
+      words.complete('add a login page');
+      for (var i = 0; i < 4; i++) {
+        await settleSend(tester);
+      }
+      expect(messages(), ['add a login page']);
+      expect(keysBeforeMessage(), contains('\x15'));
+    });
+
+    for (final left in [ideas.first, 'in the web folder,']) {
+      testWidgets('left and come back to with "$left" in its prompt: what is '
+          'said replaces the task alone', (tester) async {
+        drawPrompt();
+        await open(
+          tester,
+          line: OnboardingCopy.micSayWhat,
+          agent: 'c',
+          page: 'c',
+        );
+        await settleSend(tester);
+        drawPrompt(left);
+        await leave(tester);
+        sent.clear();
+
+        await open(tester, page: 'c');
+        expect(app.firstSessionLine, isNull);
+        await speak(tester, 'add a login page');
+        expect(messages(), ['add a login page']);
+        expect(
+          keysBeforeMessage(),
+          left == ideas.first ? contains('\x15') : isEmpty,
+        );
+        await tester.pump(const Duration(seconds: 1));
+        await leave(tester);
+      });
+    }
+
+    testWidgets('words said on top of an answer replace the task that came as '
+        'the question went', (tester) async {
+      listIt();
+      drawQuestion();
+      await open(
+        tester,
+        line: OnboardingCopy.micSayWhat,
+        agent: 'c',
+        page: 'c',
+      );
+      await settleSend(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      await speak(tester, 'yes and build a login page');
+      expect(keys(), '1');
+
+      drawPrompt();
+      await settleSend(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(keys(), '1${ideas.first}');
+      drawPrompt(ideas.first);
+      await tester.pump(const Duration(seconds: 1));
+      await settleSend(tester);
+      expect(messages(), ['build a login page']);
+      expect(keysBeforeMessage(), contains('\x15'));
+      expect(app.firstSessionLine, isNull);
+      await tester.pump(const Duration(seconds: 1));
+      await leave(tester);
+    });
+
+    testWidgets('the microphone refused: its task stands, with its Send, and '
+        'typing goes on', (tester) async {
+      recorder.permitted = false;
+      drawPrompt();
+      await open(
+        tester,
+        line: OnboardingCopy.micSayWhat,
+        agent: 'c',
+        page: 'c',
+      );
+      await settleSend(tester);
+      drawPrompt(ideas.first);
+      await tester.tap(find.byType(VoiceMicButton));
+      await settleSend(tester);
+      // As anywhere the microphone is refused, and for as long.
+      await tester.pump(const Duration(seconds: 10));
+      expect(find.text('no mic access · allow it in settings'), findsOneWidget);
+      expect(find.text(ideas.first), findsOneWidget);
+      expect(keys(), ideas.first, reason: 'nothing cleared');
+      expect(messages(), isEmpty);
+
+      claude.terminal.textInput(' now');
+      drawPrompt('${ideas.first} now');
+      await settleSend(tester);
+      expect(find.text('${ideas.first} now'), findsOneWidget);
+      await tester.tap(sendButton);
+      await settleSend(tester);
+      expect(messages(), ['${ideas.first} now']);
+      expect(app.firstSessionLine, isNull);
+      await tester.pump(const Duration(seconds: 1));
       await leave(tester);
     });
   });
 
   group('the mic stays the other way in', () {
     testWidgets(
-      'a take sends the task, asks for no microphone, and the suggestion goes',
+      'it listens: what is said goes, once, in place of the task, and '
+      'the suggestion goes',
       (tester) async {
-        recorder.permitted = false;
         await open(tester, line: OnboardingCopy.micSayWhat);
+        await tester.pump(const Duration(seconds: 5));
+        expect(
+          recorder.asks,
+          0,
+          reason: 'the microphone is asked for at a tap',
+        );
         await speak(tester, 'add a login page');
-        expect(messages(), [ideas.first]);
-        expect(recorder.starts, 0);
-        expect(transcriber.calls, isEmpty);
+        expect(recorder.asks, 1);
+        expect(messages(), ['add a login page']);
         expect(app.firstSessionLine, isNull);
         expect(sendButton, findsNothing);
         expect(find.text(ideas.first), findsNothing);
+        await tester.pump(const Duration(seconds: 3));
+
+        await speak(tester, 'now add a test');
+        expect(messages(), ['add a login page', 'now add a test']);
         await tester.pump(const Duration(seconds: 1));
         await leave(tester);
       },
     );
 
-    testWidgets('after the first send, a take is a recording again', (
-      tester,
-    ) async {
+    testWidgets('no words heard: the task stands as it was', (tester) async {
       await open(tester, line: OnboardingCopy.micSayWhat);
-      await speak(tester, 'add a login page');
-      expect(messages(), [ideas.first]);
-      await tester.pump(const Duration(seconds: 3));
-      transcriber.replies.clear();
-
-      await speak(tester, 'now add a test');
+      await speak(tester, '');
       expect(recorder.starts, 1);
-      expect(messages(), [ideas.first, 'now add a test']);
+      expect(messages(), isEmpty);
+      expect(find.text('no words heard'), findsOneWidget);
+      expect(find.text(ideas.first), findsOneWidget);
+      expect(sendButton, findsOneWidget);
+      await tester.pump(VoiceInputController.noticeLinger);
+      await tester.pump();
+      expect(find.text(OnboardingCopy.micSayWhat), findsOneWidget);
+      await tester.tap(sendButton);
+      await settleSend(tester);
+      expect(messages(), [ideas.first]);
+      await tester.pump(const Duration(seconds: 1));
+      await leave(tester);
+    });
+
+    testWidgets('a take whose words cannot be had is kept, as in any session, '
+        'and a tap sends it', (tester) async {
+      await open(tester, line: OnboardingCopy.micSayWhat);
+      transcriber.fails = true;
+      await speak(tester, 'add a login page');
+      expect(messages(), isEmpty);
+      expect(find.text("couldn't transcribe · tap the mic"), findsOneWidget);
+      transcriber.fails = false;
+      await tester.tap(find.byType(VoiceMicButton));
+      for (var i = 0; i < 4; i++) {
+        await settleSend(tester);
+      }
+      expect(messages(), ['add a login page']);
       await tester.pump(const Duration(seconds: 1));
       await leave(tester);
     });
@@ -815,4 +1188,15 @@ void main() {
       });
     }
   });
+}
+
+/// Counts the reads of its screen.
+class _ReadCounter extends Terminal {
+  int reads = 0;
+
+  @override
+  Buffer get buffer {
+    reads++;
+    return super.buffer;
+  }
 }

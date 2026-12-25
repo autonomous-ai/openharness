@@ -31,6 +31,10 @@ export interface SubmissionPolicy {
   readonly opensList?: RegExp
   /** How the app's Stop ends a turn, where Ctrl-C does not; absent, Ctrl-C, whatever the screen shows. */
   readonly stop?: StopPolicy
+  /** Without [stop], the key that ends a turn whose permission or question is open, its view scrolled over it or not
+   *  (#6144), where Ctrl-C leaves it asking: the screen is read once for it first. Only an engine measured so declares
+   *  it; absent, Ctrl-C there too. */
+  readonly askedKey?: 'Escape'
 }
 
 /**

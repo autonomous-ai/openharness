@@ -180,6 +180,40 @@ void main() {
     );
   });
 
+  test('a harness that only waits for its commands reads Background, and can do what it could (#6127)', () {
+    final machine = app.machineStates['m']!;
+    machine.processingAgentIds.add('a0');
+    HarnessSession session(Object? background) {
+      machine.agents = [
+        Agent.fromJson({
+          'id': 'a0',
+          'name': 'Font styling review',
+          'engine': 'claude',
+          'sessionId': 'conversation',
+          'terminal': {'available': true},
+          'background': ?background,
+        }),
+      ];
+      return harnessSessions(app).single;
+    }
+
+    final working = session({'count': 1});
+    expect((working.status, working.working), ('Working', true));
+    final waiting = session({'count': 1, 'waits': true});
+    expect((waiting.status, waiting.working), ('Background', false));
+    (bool, bool, bool, bool, String?) can(HarnessSession row) => (
+      row.running,
+      row.live,
+      row.canOpen,
+      row.canControl,
+      row.controlUnavailable,
+    );
+    expect(can(waiting), can(working));
+    machine.processingAgentIds.clear();
+    expect(session({'count': 1}).status, 'Background');
+    expect(session(null).status, 'Ready');
+  });
+
   test('search finds a dialog by its line (#5694)', () {
     app.machineStates['m']!.blockedAgents['a0'] = PendingQuestion(
       machineId: 'm',

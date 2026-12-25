@@ -66,6 +66,35 @@ void main() {
     );
   });
 
+  // The first session asks what its folder holds (#6137): the answer carries the
+  // folder's path, its README and its last commit.
+  test('what a folder holds never reaches the log', () async {
+    const private = 'someone.example.invalid';
+    final lines = <String>[];
+    final conn = await _connected(lines, (type, payload, send) {
+      final answer = {
+        'requestId': payload['requestId'],
+        'path': '/home/$private/harnesses/work',
+        'readme': 'Notes of $private',
+        'files': ['README.md'],
+        'commit': {'subject': 's', 'author': private, 'date': 'd'},
+      };
+      send('${type}_result', answer);
+      // Late: nobody waits for it any more.
+      send('${type}_result', answer);
+    });
+    await conn.request('project_preview', payload: {'path': '/home/$private'});
+    await conn.request('agents_list');
+    expect(lines.where((line) => line.contains('agents_list')), isNotEmpty);
+    expect(lines.where((line) => line.contains('project_preview')), isEmpty);
+    expect(
+      lines.where(
+        (line) => line.contains(private) && !line.contains('agents_list'),
+      ),
+      isEmpty,
+    );
+  });
+
   // A sign-in's frames carry its page, its redirect and its code (#5910), as
   // the Desktop's do (#5722): no request, answer, refusal or late answer of
   // one is written.

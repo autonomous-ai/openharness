@@ -61,6 +61,9 @@ export interface QuestionView {
   /** The footer says a digit only highlights and Enter commits (`enter to submit answer` — Codex's
    *  request_user_input). Absent where one digit selects and submits, which is every other dialog. */
   enterSubmits?: boolean
+  /** A question with boxes to tick, asked alone, its cursor on its own unnumbered Submit row: Enter there sends the boxes
+   *  as they stand (Claude Code 2.1.339 on, #6158). */
+  atSubmit?: true
   question: string
   rows: QuestionRow[]
   multi: boolean
@@ -78,6 +81,8 @@ export interface QuestionView {
 export interface ReviewView {
   kind: 'review'
   submitRow: string
+  /** Its tab bar draws a question not answered: pressed, the form would go in with a gap (#6158). */
+  unanswered?: true
 }
 
 export type PaneView = QuestionView | ReviewView | null
@@ -93,6 +98,8 @@ export interface PaneInspection {
 export type ComposerState = 'ready' | 'popup' | 'absent'
 export type PaneTakeover = 'rewind' | 'transcript' | 'search' | 'trust' | 'update' | 'model' | 'sign_in' | 'account'
   | 'bypass' | 'api_key' | 'org_settings' | 'held_message' | 'mcp_input' | 'resume' | 'credits' | 'auto_mode' | 'renderer'
+  // Claude Code's own view scrolled up over its permission or question (#6144).
+  | 'scrolled'
   // Codex's own screens that wait on the person (#5623).
   | 'daemon' | 'sandbox' | 'verify'
   // Codex's safety stops (#5653).
@@ -103,6 +110,8 @@ export type PaneTakeover = 'rewind' | 'transcript' | 'search' | 'trust' | 'updat
  *  never its words. */
 export type PersonDialog = 'account' | 'trust' | 'sign_in' | 'update' | 'model'
   | 'bypass' | 'api_key' | 'org_settings' | 'held_message' | 'mcp_input' | 'resume' | 'credits' | 'auto_mode' | 'renderer'
+  // Claude Code's own view scrolled up over its permission or question (#6144).
+  | 'scrolled'
   // Codex's own screens that wait on the person (#5623).
   | 'daemon' | 'sandbox' | 'verify'
   // Codex's safety stops (#5653).
@@ -114,7 +123,7 @@ export type MessageHold = 'permission_open' | 'question_open' | 'menu_open' | 'r
   | 'search_open' | 'trust_open' | 'update_prompt_open' | 'model_prompt_open' | 'sign_in_open' | 'popup_open'
   | 'prompt_hidden' | 'screen_unreadable' | 'account_open'
   | 'bypass_open' | 'api_key_open' | 'org_settings_open' | 'held_message_open' | 'mcp_input_open' | 'resume_open' | 'credits_open'
-  | 'auto_mode_open' | 'renderer_open'
+  | 'auto_mode_open' | 'renderer_open' | 'scrolled_open'
   // Codex's own screens that wait on the person (#5623).
   | 'daemon_open' | 'sandbox_open' | 'verify_open'
   // Codex's safety stops (#5653).
@@ -159,8 +168,12 @@ export interface ScreenReading {
    *  submitted after next tool call`): a Stop presses its [StopPolicy.waitingKey] then (#6069). Absent otherwise. */
   waiting?: true
   /** How many commands the engine runs in the background, as it counts them, the command the turn waits on among them
-   *  (Codex's `1 background terminal running`): what a Stop leaves running (#6069). Absent when it shows none. */
+   *  (Codex's `1 background terminal running`): what a Stop leaves running (#6069). Claude Code's and Antigravity's is
+   *  what a turn left running, never given while a turn or a sub-agent is at work (#6127). Absent when it shows none. */
   background?: number
+  /** Present, and `true`, only where the pane is [busy] because commands run in the background and nothing else is at
+   *  work (Antigravity's tray): with it, [background] is what the ended turn left running (#6127). Absent otherwise. */
+  waits?: true
   /** Present, and `true`, while the turn waits on a command it runs, drawn as the engine draws a command's cell: with
    *  [background] 1, the one a Stop leaves running is this turn's (#6069). Absent otherwise. */
   commandRunning?: true

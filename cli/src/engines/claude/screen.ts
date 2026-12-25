@@ -1,7 +1,7 @@
-import { activity } from './activity.js'
+import { activity, backgroundCommands } from './activity.js'
 import type { EngineScreen, FoundDialog, PaneTakeover, PaneView } from '../facets/screen.js'
 import { claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
-import { locateQuestionPane, parseRow } from '../kit/questionPane.js'
+import { askBar, locateQuestionPane, parseRow } from '../kit/questionPane.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
 import { maskPaneView } from '../../lib/paneQuestionMask.js'
@@ -27,7 +27,35 @@ export function questionPane(capture: string): PaneView {
   // A walked screen's title and rows are fixed, none of the pane's words, so there is nothing to mask. Masked, a pane
   // whose widest line was a row, its title and rule pushed out by computer use's apps, cut that row as a broken key
   // (`Deny, and tell Claude what to do…`, 2.1.351, #5640).
-  return walked ? view : maskPaneView(view, capture, questionTab(capture, found.at))
+  if (walked) return view
+  const masked = maskPaneView(view, capture, questionTab(capture, found.at))
+  if (masked?.kind === 'review') return unansweredTab(capture, found.at) ? { ...masked, unanswered: true } : masked
+  return masked?.kind === 'question' && masked.multi && onSubmitRow(capture, found.at) ? { ...masked, atSubmit: true } : masked
+}
+
+// A question with boxes to tick, asked alone, draws its Submit as an unnumbered row under its choices, and with the cursor
+// on it the footer asks for Enter (2.1.339 on, __fixtures__/ticks-*): the answer is sent there (#6158).
+const SUBMIT_ROW_RE = /^\s*❯\s+Submit\s*$/ // the cursor as 2.1.339 on draws it, dark and light
+const CONFIRM_FOOTER_RE = /\benter to confirm\b/i // `Enter to confirm` on 2.1.339
+
+/** Whether the tab bar over the review at [at] draws a question unanswered: no ` ✔` on its tab from 2.1.339 (askBar), a `☐`
+ *  until 2.1.337 (__fixtures__/gap-*). A header's own `☐` only keeps the form from going in. */
+function unansweredTab(capture: string, at: number): boolean {
+  const bar = askBar(capture.split('\n'), at)
+  if (bar) return bar.answered.includes(false)
+  const lines = stripAnsi(capture).split('\n')
+  for (let i = Math.min(at, lines.length - 1); i >= 0 && !ruled(lines[i]); i--) {
+    if (/^\s*←.*→\s*$/.test(lines[i])) return lines[i].includes('☐')
+  }
+  return false
+}
+
+/** Whether the cursor stands on that Submit row: the row right over the dialog's footer at [at]. */
+function onSubmitRow(capture: string, at: number): boolean {
+  const lines = stripAnsi(capture).split('\n')
+  if (!CONFIRM_FOOTER_RE.test(lines[at] ?? '')) return false
+  const above = lines.slice(0, at).findLast((line) => line.trim())
+  return above !== undefined && SUBMIT_ROW_RE.test(above)
 }
 
 /** A Claude Code question whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640). */
@@ -286,12 +314,50 @@ export const screen: EngineScreen = {
     // A dialog that waits on the person is never a question to offer a dial, a window or the phone, however its rows are
     // drawn: the account dialog's rows name the person's accounts (#5479), and numbered over a select footer, the shared
     // parser read the fullscreen offer's last bullet as a question (2.1.351, #5622).
-    return assembleScreen('claude', capture, inspectRuntimePane(capture), personDialogOf(modal) ? null : questionPane(capture),
+    const reading = assembleScreen('claude', capture, inspectRuntimePane(capture), personDialogOf(modal) ? null : questionPane(capture),
       modal, composerState(capture), activity(capture), false, policy.typesWhileBusy)
+    // Busy, a turn or a sub-agent is at work, and what runs beside it is not all that goes on (#6127).
+    const background = reading.busy ? 0 : backgroundCommands(capture)
+    return { ...reading, ...(background > 0 && { background }) }
   },
 }
 
+/**
+ * Claude Code's view scrolled up over its permission or question (2.1.358, #6144), the dialog below the edge: its last row
+ * says it waits, in its own colours on its own background, drawn over that row's middle. `(click) ↓` once it has seen the
+ * mouse, else the key that scrolls (`fn+↓` on a Mac). By a background in effect at the words and the last row only: the
+ * agent's words carry no escape and draw on none. Over one of the person's own message rows the notice takes that row's
+ * background, set before its words, with no escape of its own (Builder04). Any colour of 256 or of true colour: a light
+ * theme and Windows draw others. The row's codes are walked as a terminal does, a colour's numbers skipped: a black
+ * foreground (`38;5;0`, `38;2;0;0;0`) is no reset, and a reset with more after it (`0;1`) is one (Builder07).
+ */
+const SCROLLED_AWAY = / Waiting for your answer (?:\(click\) ↓|· \S{1,12} to scroll) /
+function scrolledAway(capture: string): boolean {
+  const row = capture.replace(/\n+$/, '').split('\n').at(-1) ?? ''
+  const words = SCROLLED_AWAY.exec(row)
+  return words !== null && backgroundAt(row.slice(0, words.index))
+}
+
+/** Whether the SGR codes of [drawn] leave a background set at its end. */
+function backgroundAt(drawn: string): boolean {
+  let set = false
+  for (const [, codes] of drawn.matchAll(/\u001b\[([0-9;]*)m/g)) {
+    const params = codes!.split(';')
+    for (let index = 0; index < params.length; index += 1) {
+      const code = params[index]!
+      if (code === '38' || code === '48' || code === '58') {
+        if (code === '48') set = true
+        const kind = params[index + 1]
+        index += kind === '5' ? 2 : kind === '2' ? 4 : 1
+      } else if (code === '' || code === '0' || code === '49') set = false
+      else if (/^(?:4[0-7]|10[0-7])$/.test(code)) set = true
+    }
+  }
+  return set
+}
+
 function takeover(capture: string): PaneTakeover | null {
+  if (scrolledAway(capture)) return 'scrolled'
   const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
   const bottom = lines.filter(line => line.trim()).slice(-3)
   // Below the prompt box's bottom rule, as kit/pane.ts reads Claude Code's other dialogs: with the box not found, under a

@@ -219,6 +219,9 @@ interface Entry {
    *  cannot arrive on the next, whose clients must not read it. */
   replies: ReplyRoutes<AttachedClient>
   sink: LocalClientSink | null
+  /** What the machine sent right behind its welcome, read before the clients that waited on the dial are attached
+   *  (`acquire`): the rest of that one read of the socket. Null once every one is. */
+  early: Frame[] | null
   onClosed: ((code: number, reason: string) => void) | null
   lingerTimer: ReturnType<typeof setTimeout> | null
   heartbeat: LivenessWatch | null
@@ -357,6 +360,8 @@ const DENIED_WINDOW_MS = 60_000
 export class RemoteRelayPool {
   private entries = new Map<string, Entry>()
   private pending = new Map<string, Promise<Entry>>()
+  /** How many clients wait on each dial: what came behind its welcome goes on once the last of them is attached. */
+  private readonly waiting = new WeakMap<Promise<Entry>, number>()
   /** Last failed dial per machine, for the cooldown. Cleared by the next successful dial. */
   private readonly lastDialFailure: Map<string, { at: number; error: unknown }>
   private readonly p2pEnabled: boolean
@@ -580,14 +585,22 @@ export class RemoteRelayPool {
       sink.sendFrame({ type: 'connected', payload: { machineId, e2ee: false } })
       return this.sessionFor(machineId, existing, client)
     }
-    const inFlight = this.pending.get(machineId)
-    const entry = await (inFlight ?? this.connect(machineId, autonomousEnv, selectFrame))
+    const dial = this.pending.get(machineId) ?? this.connect(machineId, autonomousEnv, selectFrame)
+    this.waiting.set(dial, (this.waiting.get(dial) ?? 0) + 1)
+    const entry = await dial
     entry.attached.add(client)
     bindAttached(entry)
     // The real backend `connected{machineId}` ack that resolved the connect above was consumed
     // internally by dial()'s handshake logic, not forwarded — this local client (whether it triggered
     // the dial or joined one already in flight) still needs its own ack to know the select succeeded.
     sink.sendFrame({ type: 'connected', payload: { machineId, e2ee: false } })
+    const waiting = this.waiting.get(dial)! - 1
+    this.waiting.set(dial, waiting)
+    if (waiting === 0) {
+      const early = entry.early ?? []
+      entry.early = null
+      for (const frame of early) this.forward(entry, frame)
+    }
     return this.sessionFor(machineId, entry, client)
   }
 
@@ -679,6 +692,7 @@ export class RemoteRelayPool {
       crypto,
       attached: new Set(),
       sink: null,
+      early: [],
       onClosed: null,
       lingerTimer: null,
       heartbeat: null,
@@ -894,15 +908,8 @@ export class RemoteRelayPool {
           }
           return
         }
-        // Forward the real frame FIRST: for `terminal_ready`, the Desktop app's TerminalSession learns
-        // its streamId from THIS frame — noteTerminalResponse's own terminal_link_mode frame (sent
-        // synchronously inside it) must arrive after, or the app-side stream-id match silently drops it
-        // (streamId is still null at that point, since terminal_ready — the thing that sets it — has
-        // not been delivered yet).
-        if (entry.sink && entry.viewers?.receive(plain)) return
-        entry.sink?.sendFrame(plain)
-        this.noteTerminalResponse(entry, plain, 'relay')
-        this.noteBrowserResponse(entry, plain)
+        if (entry.early) entry.early.push(plain)
+        else this.forward(entry, plain)
       })
       ws.once('close', (code) => {
         if (!settled) {
@@ -977,6 +984,19 @@ export class RemoteRelayPool {
     })
     this.entries.set(machineId, entry)
     return entry
+  }
+
+  /** One opened frame from the machine, over the relay, to the clients attached. */
+  private forward(entry: Entry, plain: Frame): void {
+    // Forward the real frame FIRST: for `terminal_ready`, the Desktop app's TerminalSession learns
+    // its streamId from THIS frame — noteTerminalResponse's own terminal_link_mode frame (sent
+    // synchronously inside it) must arrive after, or the app-side stream-id match silently drops it
+    // (streamId is still null at that point, since terminal_ready — the thing that sets it — has
+    // not been delivered yet).
+    if (entry.sink && entry.viewers?.receive(plain)) return
+    entry.sink?.sendFrame(plain)
+    this.noteTerminalResponse(entry, plain, 'relay')
+    this.noteBrowserResponse(entry, plain)
   }
 
   private sessionFor(machineId: string, entry: Entry, client: AttachedClient | null = null): RelaySession {

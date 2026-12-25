@@ -2,6 +2,7 @@
 # relative to cli/src: the specs beside each listed file and those that import one directly for its code.
 # The core's gate (npm run test:core) runs them. Generated: run `npx tsx scripts/gen-core-specs.ts` in cli/;
 # the gate and src/testing/coreSpecs.spec.ts fail while it is out of date.
+accounts/autoSwitchBackground.spec.ts
 accounts/choices.spec.ts
 accounts/claudeSetup.spec.ts
 accounts/codexUpdateHost.spec.ts
@@ -131,8 +132,10 @@ core/agents/paneOperations.spec.ts
 core/agents/pendingLaunches.spec.ts
 core/agents/quietTitles.spec.ts
 core/agents/restart.spec.ts
+core/agents/restartBackground.spec.ts
 core/agents/restartHome.spec.ts
 core/agents/restartHome.trust.spec.ts
+core/agents/restartKeepsAgent.spec.ts
 core/agents/restoreLaunch.spec.ts
 core/agents/retarget.spec.ts
 core/agents/swap.spec.ts
@@ -381,6 +384,7 @@ engines/kit/pane.spec.ts
 engines/kit/processFacts.spec.ts
 engines/kit/projectFolder.spec.ts
 engines/kit/questionPane.spec.ts
+engines/kit/requestMark.spec.ts
 engines/kit/resumeRepair.spec.ts
 engines/kit/runningSubagents.spec.ts
 engines/kit/runtime.spec.ts
@@ -529,7 +533,10 @@ lib/apiInstructions.spec.ts
 lib/apiModels.spec.ts
 lib/appModels.spec.ts
 lib/appProductUsageReport.spec.ts
+lib/askQuestion.gap.spec.ts
 lib/askQuestion.scrollback.spec.ts
+lib/askQuestion.spec.ts
+lib/askQuestion.ticks.spec.ts
 lib/askShell.spec.ts
 lib/attachTracker.spec.ts
 lib/attachTranscript.real.spec.ts
@@ -1049,6 +1056,7 @@ services/agentBrowser/streams.spec.ts
 services/agentBrowserProcess.spec.ts
 services/agentCleanup.spec.ts
 services/agentUsage.spec.ts
+services/background.spec.ts
 services/cloud.spec.ts
 services/connectors.spec.ts
 services/devices.spec.ts

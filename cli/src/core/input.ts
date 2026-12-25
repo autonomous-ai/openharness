@@ -49,7 +49,7 @@ export interface InputDeps {
   submission: SubmissionReader
   resolve: (id: string) => RegisteredSession | undefined
   byAgent: (agentId: string) => RegisteredSession | undefined
-  terminal: Pick<TerminalControl, 'captureTerminal' | 'validateTerminal' | 'submitTerminalAction' | 'keyTerminalAction' | 'pinTerminalControl' | 'terminalShell'>
+  terminal: Pick<TerminalControl, 'captureTerminal' | 'validateTerminal' | 'terminalGone' | 'submitTerminalAction' | 'keyTerminalAction' | 'pinTerminalControl' | 'terminalShell'>
   /** The turns delivered under a caller's own id (core/deliveries.ts): the Wi-Fi device's, Agent Messages', the orchestrator's. */
   deliveries: {
     /** A delivery settled: its caller hears of it. */
@@ -358,6 +358,7 @@ export function sessionInputDeps(
       return hold === 'team_waiting_draft' && left.hasBack(session.agentId) ? null : hold
     },
     validateRuntime: validateTerminal,
+    terminalGone: terminal.terminalGone,
     // Under the pane's write lock, typed into a running turn (an OpenClaw's, only once it can send): a person's message into
     // the box as it stands, their own draft included; a delivery only into an empty box, read in the lock.
     inject: (id, text, delivery, typing) => {

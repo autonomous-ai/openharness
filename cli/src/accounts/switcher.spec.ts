@@ -119,6 +119,8 @@ let screenGone: SwitchDeps['screenGone']
  *  there, as on Windows. */
 let commands: Map<string, number | null>
 let surviving: number
+/** How many an idle agent's screen alone counts, as Codex's does: a look says them where it is asked for them. */
+let screens: Map<string, number>
 /** What each agent's commands are, as the reader names them. Unset: `job 1`, `job 2` and on. */
 let namedLines: Map<string, (string | null)[]>
 
@@ -226,12 +228,18 @@ async function restartAsTheCore({ row: { agentId }, sessionId, home: into, bytes
   return { ran: 'new', sessionId }
 }
 
-/** The first look of the agent that [is] so, as the door follows it. One that is gone is `unknown`. */
-async function follow({ agentId }: AgentView, signal: AbortSignal, is: (look: Look) => boolean): Promise<Look> {
+/** What a look says of an agent, [drawn] with what its screen alone counts. One that is gone is `unknown`. */
+function lookAt(agentId: string, drawn: boolean): Look {
+  const doing = agents.get(agentId)?.doing ?? { state: 'unknown', dialog: null, commands: 0 }
+  return drawn && doing.state === 'idle' ? { ...doing, commands: screens.get(agentId) ?? doing.commands } : doing
+}
+
+/** The first look of the agent that [is] so, as the door follows it. */
+async function follow({ agentId }: AgentView, signal: AbortSignal, is: (look: Look) => boolean, drawn = false): Promise<Look> {
   watching++
   try {
     for (;;) {
-      const doing = agents.get(agentId)?.doing ?? { state: 'unknown', dialog: null, commands: 0 }
+      const doing = lookAt(agentId, drawn)
       if (is(doing)) return doing
       // It may have ended as the last change was heard.
       signal.throwIfAborted()
@@ -259,17 +267,17 @@ async function stopsTurn(agentId: string): Promise<'taken'> {
 }
 
 const door: SwitchDeps['door'] = {
-  look: async ({ agentId }) => {
+  look: async ({ agentId }, drawn = true) => {
     // The last one before it is told to go on.
     const isLast = saved.at(-1)?.step === 'saying'
     if (isLast && held instanceof Error) throw held
     if (isLast && held) return held === 'begun' ? WORKING : { ...IDLE, coming: true }
     did.calls.push('look')
-    return agents.get(agentId)?.doing ?? { state: 'unknown', dialog: null, commands: 0 }
+    return lookAt(agentId, drawn)
   },
-  settled: async (row, signal) => {
+  settled: async (row, signal, drawn) => {
     did.calls.push('settled')
-    return follow(row, signal, ({ state }) => !['working', 'unreadable'].includes(state))
+    return follow(row, signal, ({ state }) => !['working', 'unreadable'].includes(state), drawn)
   },
   rested: (row, signal) => follow(row, signal, ({ state }) => state === 'idle' || state === 'draft'),
   closeLimitMenu: async () => { did.calls.push('closeLimitMenu'); return null },
@@ -458,7 +466,7 @@ beforeEach(() => {
     heard.add(wake)
     wake()
   })
-  pressed = []; escaping = []; menus = 0; commands = new Map(); surviving = 0; namedLines = new Map()
+  pressed = []; escaping = []; menus = 0; commands = new Map(); surviving = 0; namedLines = new Map(); screens = new Map()
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {})
   // The disk keeps its own time: no test waits for the clock.
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -3796,6 +3804,137 @@ describe('an agent at work that was picked an account for', () => {
     expect(await switched(pick('b'))).toBe('done')
     expect(await switched(pick('default'))).toBe('refused')
     expect(switcher.state('agent-1')).toMatchObject({ why: 'no_room' })
+  })
+})
+
+// Codex says on its screen alone how many commands run, once its turn is over (#6127).
+describe('a Codex with two background commands', () => {
+  const picked = (over: Partial<Want> = {}): Partial<Want> => ({ to: account('b', 'codex'), named: true, stop: null, ...over })
+  beforeEach(async () => {
+    await codex()
+    screens.set('agent-1', 2)
+    commands.set('agent-1', null)
+  })
+  /** At work, and picked by name: the switch waits for its turn, and its row says that a Now stops its commands. */
+  const parked = async (over: Partial<Want> = {}): Promise<{ ended: Promise<string> }> => {
+    does(WORKING)
+    const { ended } = take(picked(over))
+    await until(() => switcher.state('agent-1')?.show === 'waiting' && switcher.waits('agent-1') === 'turn')
+    expect(switcher.state('agent-1')).toMatchObject({ uncounted: true })
+    return { ended }
+  }
+  /** Its turn ends, and that is heard before any look sees it at rest. */
+  const turnEnds = (): void => {
+    agents.get('agent-1')!.doing = IDLE
+    switcher.turnEnded(rowOf(), false)
+  }
+
+  it('picked by name at work, is held once its turn ends, and goes once two may end', async () => {
+    const { ended } = await parked()
+    turnEnds()
+    expect(await ended).toBe('refused')
+    expect([restarts, said]).toEqual([[], []])
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'commands', commands: 2 })
+    expect(await switched(picked({ mayEnd: 2 }))).toBe('done')
+    expect(restarts).toMatchObject([{ commandsMayEnd: 2 }])
+  })
+
+  it('tapped on a choice from before its screen said so, is held, and goes once two may end', async () => {
+    const stop = codexStop()
+    expect(await switched({ stop })).toBe('refused')
+    expect([restarts, said]).toEqual([[], []])
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'commands', commands: 2, stop: stop.id })
+    expect(await switched({ stop, mayEnd: 2 })).toBe('done')
+    expect(restarts).toMatchObject([{ commandsMayEnd: 2 }])
+  })
+
+  it('by the automatic switch goes without asking, and its restart is asked to end none', async () => {
+    expect(await switched({ by: 'auto', stop: codexStop() })).toBe('done')
+    expect(restarts).toMatchObject([{ commandsMayEnd: 0 }])
+    expect(said.map(({ text }) => text)).toEqual([MESSAGE])
+  })
+
+  // The person's yes to a number ended them, and Move all's words say that each agent is told to start them again.
+  describe('ended with the person\'s yes to their number', () => {
+    it('is told that they may have stopped, at no limit too', async () => {
+      write(codexTurn(NOW - SECOND))
+      expect(await switched(picked({ mayEnd: 2 }))).toBe('done')
+      expect(said.map(({ text }) => text)).toEqual([MAY_HAVE_STOPPED])
+    })
+
+    it('is told so with the message to go on, at its limit', async () => {
+      expect(await switched({ stop: codexStop(), mayEnd: 2 })).toBe('done')
+      expect(said.map(({ text }) => text)).toEqual([`${MESSAGE} ${MAY_HAVE_STOPPED}`])
+    })
+
+    it('is told nothing where none ran', async () => {
+      screens.set('agent-1', 0)
+      write(codexTurn(NOW - SECOND))
+      expect(await switched(picked())).toBe('done')
+      expect(said).toEqual([])
+    })
+  })
+
+  // The button said that it stops the commands, with no number: that is the consent, however often the agent is looked at after.
+  describe('told Now', () => {
+    it('goes, also where its conversation grew as it was copied and it is looked at again', async () => {
+      const { ended } = await parked()
+      did.copying = () => {
+        did.copying = () => undefined
+        write(line('system', 'written late', now))
+      }
+      await switcher.hurry('agent-1', 0)
+      expect(await ended).toBe('done')
+      expect([copies(), pressed, restarts.map(({ commandsMayEnd }) => commandsMayEnd)]).toEqual([2, ['agent-1'], [0]])
+    })
+
+    // The end of its turn is heard while its screen still draws the work, so the look then on its way counts what the screen
+    // draws. `harness switch --now` joins the switch that waits by the same Now.
+    it.each(['tap', 'agent'] as const)('goes where it came while its agent was looked at already, asked for by %s', async (by) => {
+      const { ended } = await parked({ by })
+      switcher.turnEnded(rowOf(), false)
+      await until(() => did.calls.at(-1) === 'settled' && watching === 1)
+      expect(switcher.meets('agent-1', { to: account('b', 'codex'), by: 'agent', named: true, now: true })).toBe('same')
+      expect(await switcher.hurry('agent-1', 0)).toBe('ok')
+      does(IDLE)
+      expect(await ended).toBe('done')
+      expect([pressed, restarts.map(({ commandsMayEnd }) => commandsMayEnd)]).toEqual([[], [0]])
+    })
+
+    it('stops the turn of one that is at work again by then', async () => {
+      const { ended } = await parked()
+      switcher.turnEnded(rowOf(), false)
+      await until(() => did.calls.at(-1) === 'settled' && watching === 1)
+      await switcher.hurry('agent-1', 0)
+      // At rest for that look alone.
+      const look = door.look
+      vi.spyOn(door, 'look').mockImplementationOnce(async (...asked) => { does(WORKING); return look(...asked) })
+      does(IDLE)
+      expect(await ended).toBe('done')
+      expect([pressed, restarts.length]).toEqual([['agent-1'], 1])
+    })
+
+    it('goes with a service that starts again after its Esc', async () => {
+      await parked()
+      escaping = [() => new Promise(() => {})]
+      void switcher.hurry('agent-1', 0)
+      await until(() => pressed.length === 1)
+      await open()
+      agents.get('agent-1')!.doing = IDLE
+      await switcher.resume([rowOf()])
+      await until(() => ['moved', 'refused'].includes(switcher.state('agent-1')?.show ?? ''))
+      expect(switcher.state('agent-1')).toMatchObject({ show: 'moved' })
+    })
+
+    it('goes at its turn\'s end where the pane did not take the Esc', async () => {
+      const { ended } = await parked()
+      escaping = [async () => 'rejected']
+      await switcher.hurry('agent-1', 0)
+      await until(() => pressed.length === 1 && switcher.waits('agent-1') === 'turn')
+      turnEnds()
+      expect(await ended).toBe('done')
+      expect(restarts).toMatchObject([{ commandsMayEnd: 0 }])
+    })
   })
 })
 

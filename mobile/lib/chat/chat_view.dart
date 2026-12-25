@@ -561,7 +561,8 @@ class _ToolLine extends StatelessWidget {
   }
 }
 
-/// "Working… 12s" while a turn runs; "Worked for 12s" once it ends.
+/// "Working… 12s" while a turn runs; "Worked for 12s" once it ends. One whose beginning was not heard has no time, and
+/// says nothing at its end.
 class _TurnStatus extends StatefulWidget {
   const _TurnStatus({required this.conversation});
 

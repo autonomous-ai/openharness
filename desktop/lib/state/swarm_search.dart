@@ -27,6 +27,7 @@ import '../core/relative_time.dart';
 
 import 'account_devices.dart' show AccountDevice;
 import 'app_state.dart';
+import 'harness_activity.dart';
 import '../core/first_task.dart';
 import 'harness_placement.dart';
 import 'pane_arrangement.dart';
@@ -2469,7 +2470,11 @@ class SwarmSearchController extends ChangeNotifier {
                     machine: machine,
                     agent: agent,
                     open: destination.hasView,
-                    working: machine.processingAgentIds.contains(agent.id),
+                    activity: harnessActivity(
+                      app,
+                      machine.machine.machineId,
+                      agent.id,
+                    ),
                     question: machine.blockedAgents[agent.id],
                   ),
       ];

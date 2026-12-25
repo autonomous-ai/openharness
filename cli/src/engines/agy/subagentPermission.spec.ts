@@ -100,7 +100,7 @@ describe('an agy whose sub-agent waits for a permission', () => {
   })
 
   it('is one request while it is redrawn, drafted under or a message goes in, and the next one is another', () => {
-    const id = (name: string) => questionRequestId('s', asked(name))
+    const id = (name: string) => questionRequestId('s', asked(name), '1|a')
     expect(id('permission-draft-110x32')).toBe(id('permission-110x32'))
     expect(id('permission-messaged-110x32')).toBe(id('permission-110x32'))
     expect(asked('permission-two-110x40').question).toContain('echo one')

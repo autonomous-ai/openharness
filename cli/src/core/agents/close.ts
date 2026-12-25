@@ -6,7 +6,7 @@ import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
  *
  * Moved verbatim out of `runForeground` (the core boundary, step 11: docs/design/2026-10-03-harnessd.md).
  */
-import { CloseAgentService, inspectCloseActivity, type CloseActivity, type CloseAgentServiceDeps, type CloseMode } from '../../lib/closeAgentService.js'
+import { CloseAgentService, inspectCloseActivity, type CloseActivity, type CloseAgentServiceDeps, type CloseMode, type Inspected } from '../../lib/closeAgentService.js'
 import type { OpenTabProtection } from '../../lib/openTabProtection.js'
 import { sid } from '../../lib/log.js'
 import { openclawUserRowSince } from '../../lib/openclawStore.js'
@@ -39,12 +39,17 @@ export interface ClosingDeps {
   /** How many background commands an idle agent still runs, as core/main.ts hands it in; absent, none is read. */
   backgroundCommands?: CloseAgentServiceDeps['backgroundCommands']
   inputUnderWay?: CloseAgentServiceDeps['inputUnderWay']
+  /** Whether a turn is held open only because its engine said it still waits (core/turns/waitBackstop.ts). */
+  waits?: (sessionId: string) => boolean
 }
 
 /** Close's own idle check, for another caller that stops an engine only while it is idle. */
 export interface IdleCheck {
-  /** [refusesConversation]: the dialog is one by which the engine refused to open its conversation (#5900). */
-  activity(s: RegisteredSession): Promise<{ activity: CloseActivity; dialog: string | null; refusesConversation?: true }>
+  /** [refusesConversation]: the dialog is one by which the engine refused to open its conversation (#5900). `over`, only
+   *  with [asksOver]: the turn is over, or only waits, and this is the reading, off the same capture, that says what
+   *  still runs. */
+  activity(s: RegisteredSession, asksOver?: true): Promise<{ activity: CloseActivity; dialog: string | null; refusesConversation?: true
+    over?: Inspected['over'] }>
   /** Cheap, for each step after the last `activity` read: false once a turn, a question or a hold began. [refusing]: the
    *  read was a refusal of the conversation, whose dialog is the question open (#5900). */
   current(s: RegisteredSession, refusing?: boolean): boolean
@@ -65,6 +70,7 @@ export const CLOSE_READ_RECONNECT_MS = 10_000
 export function createAgentClosing({
   readScreen, registry, cleanupTabs, watcher, captureTerminal, sessionTurnState, openQuestions, terminals, sessionCheckpoints,
   stopAgent, announceSession, engineReady, stoppedAgents, nativeRecoveryReady = () => true, backgroundCommands, inputUnderWay,
+  waits = () => false,
 }: ClosingDeps): {
   closeAgentService: CloseAgentService
   cleanupPreview: () => Promise<Record<string, unknown>>
@@ -96,7 +102,7 @@ export function createAgentClosing({
     }
   }
   const idle: IdleCheck & Pick<CloseAgentServiceDeps, 'activity'> = {
-    activity: async s => {
+    activity: async (s, asksOver) => {
       // Automatic cleanup can see an old idle parser while native admission or
       // recovery deliberately holds its reader. Keep that work through every
       // await; a fresh empty composer alone does not make it safe to close.
@@ -113,10 +119,15 @@ export function createAgentClosing({
       if (!current()) return unknown
       const reading = await readScreen(s, screen)
       if (!current()) return unknown
-      const activity = inspectCloseActivity(s, reading, sessionTurnState(s.sessionId), openQuestions.has(s.sessionId))
+      const turnOpen = sessionTurnState(s.sessionId)
+      const activity = inspectCloseActivity(s, reading, turnOpen, openQuestions.has(s.sessionId))
       // The dialog's kind, a code and never its words, for `harness show` and `ps` to say needs you (#5479).
       const dialog = activity === 'needs_input' ? reading?.dialog ?? null : null
-      return { activity, dialog, ...dialog && reading?.refusesConversation ? { refusesConversation: true } : {} }
+      const waiting = activity === 'working' && waits(s.sessionId)
+      // With no turn held open the screen alone tells a turn at work, which its count is not said for (backgroundCount).
+      const over = activity === 'idle' || waiting || (turnOpen === false && (activity === 'working' || activity === 'draft'))
+      return { activity, dialog, ...dialog && reading?.refusesConversation ? { refusesConversation: true } : {},
+        ...asksOver && over ? { over: { screen: reading, ...waiting && { waits: true } } } : {} }
     },
     current: (s, refusing) => ready(s) && (!s.sessionId || sessionTurnState(s.sessionId) === false)
       && (refusing === true || !openQuestions.has(s.sessionId)),

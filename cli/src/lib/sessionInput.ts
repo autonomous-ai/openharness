@@ -402,6 +402,9 @@ export interface SessionInputDeps {
   onDelivery?: (event: SessionInputDelivery) => void
   getSession: (sessionId: string) => RegisteredSession | undefined
   validateRuntime: (session: RegisteredSession) => Promise<boolean>
+  /** Whether the session's terminal is known to be gone (core/terminals/control.ts `terminalGone`): a probe that could not
+   *  answer says no. Absent, none is known gone. */
+  terminalGone?: (session: RegisteredSession) => Promise<boolean>
   /** Boolean is retained for direct controller tests and legacy embedders. Production returns dispatch evidence. A
    *  [delivery] that is not Agent Messages' is typed only into an empty box, else refused, nothing written ([BOX_NOT_EMPTY]);
    *  a person's message into the box as it stands. */
@@ -592,6 +595,9 @@ export function fingerprint(content: string): string {
 function turnKey(content: string): string {
   return fingerprint(content.replace(/[\s\x00-\x1f\x7f]+/g, ''))
 }
+
+/** The holds of an ask open, at which a Stop takes the engine's own key (SubmissionPolicy.askedKey, #6141, #6144). */
+const ASKED: ReadonlySet<MessageHold | null> = new Set<MessageHold>(['permission_open', 'question_open', 'scrolled_open'])
 
 /** Engine-aware prompt injection. Terminal TUIs get a bounded per-session FIFO while a turn is busy. */
 export class SessionInputController {
@@ -1718,7 +1724,12 @@ export class SessionInputController {
       if (this.stopping && !keyWentIn(result)) throw new StopUnsure()
       return result
     }
-    if (!policy || !stop) return press('C-c')
+    if (!policy || !stop) {
+      // A permission or a question open takes the engine's own key, where it declares one; read once, within a declared
+      // Stop's bound. Unreadable, it is Ctrl-C, as before. Claude Code's view scrolled up over its ask takes it too (#6144).
+      const asked = policy?.askedKey && await this.stopRead(session, Math.min(this.now() + STOP_READ_MS, holdEnd))
+      return press(asked && ASKED.has(asked.messageHold) ? policy!.askedKey! : 'C-c')
+    }
     if (state.stopping) {
       // Not stopped by the first, so not by this one, in its words: said once, by the first where it tells the person.
       const firstTells = state.stoppingTells === true
@@ -1743,6 +1754,8 @@ export class SessionInputController {
       const result = await press(key)
       if (!keyWentIn(result)) return result
       const after = await this.stopShown(session, stop, holdEnd + STOP_HOLD_SPARE_MS)
+      // Gone with it, it left nothing running and no words in a box.
+      if (after === null) return result
       // Ctrl-C put the waiting message back in the box: the person's, which no command is typed behind.
       if (key === stop.key) await this.leftRunning(id, session, stop, before, after, holdEnd)
       // The person's own among them, typed since the turn began, its Enter in and no turn of it recorded, is theirs: they are
@@ -1825,12 +1838,16 @@ export class SessionInputController {
 
   /** The screen once it shows the turn ended, read for [STOP_SHOWN_MS] after the key; still going on, the person is told
    *  the engine didn't stop, and nothing is settled. Read past [released], when the held messages go on, a turn going on
-   *  may be theirs: nothing is known then, and nothing said or settled. */
-  private async stopShown(session: RegisteredSession, stop: StopPolicy, released: number): Promise<ScreenReading> {
+   *  may be theirs: nothing is known then, and nothing said or settled. Null when the engine ended after the key, before
+   *  its screen could say so: the Stop ended it, as its end after the person's Stop is no stop of its own (#6135). Only a
+   *  terminal known gone, and known so a read's spare before [released], says that: a probe that times out on a busy
+   *  computer is no end, and its wait leaves the person told the engine didn't stop. */
+  private async stopShown(session: RegisteredSession, stop: StopPolicy, released: number): Promise<ScreenReading | null> {
     const deadline = this.now() + STOP_SHOWN_MS
     for (;;) {
       const screen = await this.stopRead(session, deadline)
       if (screen && !stopGoesOn(stop, screen)) return screen
+      if (!screen && await this.by(released - STOP_HOLD_SPARE_MS, this.deps.terminalGone?.(session) ?? Promise.resolve(null))) return null
       if (!screen || this.now() >= deadline) throw new StopUnsure(this.now() < released ? stop.notStoppedText : undefined, this.now() >= released, true)
       await this.pause(STOP_REDRAW_MS)
     }

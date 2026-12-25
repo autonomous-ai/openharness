@@ -8,10 +8,12 @@ const P = '/u/.nvm/versions/node/v24', MODULES = `${P}/lib/node_modules`
 const TARGET = `${MODULES}/@openai/codex`, STAGED = `${MODULES}/.harness-codex-update/lib/node_modules/@openai/codex`
 const STAGING = `${MODULES}/.harness-codex-update`, ASIDE = `${MODULES}/@openai/.harness-codex-before-update`
 const CLI = `${MODULES}/npm/bin/npm-cli.js`
+/** Harness's own Node and its npm. */
+const OWN = { node: '/h/runtime/node-v24.22.3/bin/node', cli: '/h/runtime/node-v24.22.3/lib/node_modules/npm/bin/npm-cli.js' }
 
 /** A computer with one Codex, a stand-in npm, folders by what they answer to `--version`, and a record of its own.
  *  [staged]: what npm leaves in the staging folder; [answers]: what the package in place answers once swapped. */
-function setup(over: Partial<UpdateDeps> & { staged?: string | null; answers?: (dirs: Map<string, string | null>) => string | null; real?: string; held?: boolean } = {}) {
+function setup(over: Partial<UpdateDeps> & { staged?: string | null; answers?: (dirs: Map<string, string | null>) => string | null; real?: string; held?: boolean; gone?: readonly string[] } = {}) {
   const lines: string[] = [], runs: { command: string; args: readonly string[]; env: Record<string, string> }[] = [], steps: string[] = []
   const dirs = new Map<string, string | null>([[TARGET, 'codex-cli 0.175.0']])
   let entries: UpdateEntry[] = []
@@ -27,7 +29,9 @@ function setup(over: Partial<UpdateDeps> & { staged?: string | null; answers?: (
       return dir === TARGET && over.answers && steps.includes(`move ${STAGED} ${TARGET}`) ? over.answers(dirs) : dirs.get(dir) ?? null
     },
     writable: async () => true,
-    exists: async (path) => path === '/u/.nvm/versions/node/v24/bin/node' || path === CLI || [...dirs.keys()].some((dir) => under(dir, path)),
+    exists: async (path) => !over.gone?.includes(path) && (path === `${P}/bin/node` || path === CLI || path === OWN.node || path === OWN.cli
+      || [...dirs.keys()].some((dir) => under(dir, path))),
+    runtime: async () => OWN,
     run: async (command, args, env, _ms, started) => {
       runs.push({ command, args, env })
       await started(4321, 'Wed Dec 24 09:00:00 2026')
@@ -75,6 +79,34 @@ describe('Codex is updated behind Skip, at most once a day for each program (#61
     expect(t.steps).toEqual(['hold', `move ${TARGET} ${ASIDE}`, `move ${STAGED} ${TARGET}`, `remove ${ASIDE}`, 'release'])
     expect(t.lines).toEqual(['[codex-update] update · npm · 0.175.0 → 0.180.0 · worked'])
     expect([[...t.dirs], t.entries()]).toEqual([[[TARGET, 'codex-cli 0.180.0']], []])
+  })
+
+  it('updates a Codex with no node and npm beside it, as Harness puts one in ~/.local, by Harness\'s own: both of them, never one of each', async () => {
+    // Gone from beside it: both, its npm (its node alone is there), its node (its npm alone is there).
+    for (const gone of [[`${P}/bin/node`, CLI], [CLI], [`${P}/bin/node`]]) {
+      const t = setup({ gone })
+      await t.update.skipped()
+      expect(t.runs).toEqual([{ command: OWN.node, args: [OWN.cli, 'install', '-g', `--prefix=${STAGING}`, '@openai/codex@latest'],
+        env: { npm_config_fund: 'false', npm_config_audit: 'false', npm_config_update_notifier: 'false' } }])
+      expect(t.lines).toEqual(['[codex-update] update · npm · 0.175.0 → 0.180.0 · worked'])
+    }
+  })
+
+  it('says once a start why a Codex is left out, by a reason and no path', async () => {
+    const cases = [
+      [{ real: '/u/.local/bin/codex' }, 'not installed with npm'],
+      [{ real: BREW_REAL }, 'not installed with npm'],
+      // Neither beside it nor Harness's own: no npm for it.
+      [{ gone: [`${P}/bin/node`, OWN.cli] }, 'no node and npm to run'],
+      [{ gone: [CLI], runtime: async () => null }, 'no node and npm to run'],
+      [{ version: async () => null }, 'its version not read'],
+    ] as const
+    for (const [over, why] of cases) {
+      const t = setup(over as Partial<UpdateDeps>)
+      await t.update.skipped()
+      await t.update.skipped()
+      expect([t.runs, t.lines]).toEqual([[], [`[codex-update] update · left out · ${why}`]])
+    }
   })
 
   it('updates nothing on Windows, nor a Codex installed another way or by Homebrew, nor one whose npm is not there', async () => {

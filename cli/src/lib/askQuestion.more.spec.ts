@@ -33,8 +33,10 @@ const asQuestion = (view: ReturnType<typeof parseQuestionPane>): QuestionView =>
   expect(view?.kind).toBe('question')
   return view as QuestionView
 }
+/** The asking every approval here is (#6147): with none known its id is another each time. */
+const ASKING = '1766538000000|toolu_1'
 const idOf = (capture: string, engine: AgentEngine = 'claude'): string =>
-  questionRequestId('s1', asQuestion(parseEngineQuestionPane(engine, capture)))
+  questionRequestId('s1', asQuestion(parseEngineQuestionPane(engine, capture)), ASKING)
 
 const CLOSED = '❯ \n  ⏸ plan mode on (shift+tab to cycle)'
 const FOOTER = 'Enter to select · ↑/↓ to navigate · Esc to cancel'
@@ -358,6 +360,7 @@ function rig(captures: Array<string | null>, opts: {
   const texts: string[] = []
   let i = 0
   const controller = new AskQuestionController({
+    asking: () => ASKING,
     getSession: () => ({ sessionId: 's1', tmuxPane: '%1', engine: opts.engine ?? 'claude' } as unknown as RegisteredSession),
     capture: async () => captures[Math.min(i++, captures.length - 1)],
     sendText: async (_pane, text) => { texts.push(text); return opts.sendText?.(text) ?? true },
@@ -716,7 +719,7 @@ describe('QuestionWatcher — polling', () => {
     let i = 0
     const seen: string[] = [], gone: string[] = []
     const w = new QuestionWatcher({
-      getSession: () => session({ engine }), capture: async () => captures[i++] ?? CLOSED, hasDevice: () => true,
+      getSession: () => session({ engine }), capture: async () => captures[i++] ?? CLOSED, hasDevice: () => true, asking: () => ASKING,
       onQuestion: (_s, id) => { seen.push(id) }, onQuestionGone: (_s, id) => { gone.push(id) },
     })
     const tick = (): Promise<void> => (w as unknown as { tick: (s: string) => Promise<void> }).tick('s1')

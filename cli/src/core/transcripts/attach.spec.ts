@@ -2127,7 +2127,7 @@ it.each(['inline', 'worker'] as const)('preserves eager cancel while the %s reco
   await vi.waitFor(() => expect(run.deps.watcher.addSession).toHaveBeenCalledOnce())
   const cancel = createCancel({ resolve: () => row, normalizers: run.normalizers,
     input: { cancel: vi.fn(async () => true), cancelConfirmed: vi.fn(async () => true), stopReadsScreen: () => false },
-    device: () => undefined, stopHeartbeat: vi.fn(), questionWatcher: { stop: vi.fn() }, mirror: { cancel: vi.fn() },
+    device: () => undefined, stopHeartbeat: vi.fn(), questionWatcher: { stop: vi.fn(), linger: vi.fn() }, mirror: { cancel: vi.fn() },
     turnActivity: { observe: vi.fn() }, turnStartedAt: new Map(), tell: vi.fn(),
   })
   await cancel(row.agentId)

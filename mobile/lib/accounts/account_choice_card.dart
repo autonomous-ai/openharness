@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import '../core/models.dart';
 import '../phone/accounts_page.dart';
 import '../phone/phone_navigation.dart';
+import '../phone/terminal_title.dart' show TerminalTitle;
 import '../phone/tty.dart';
 import '../phone/tty_controls.dart';
 import '../state/app_state.dart';
@@ -90,7 +91,7 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
       onPointerCancel: (_) => _pressed = null,
       child: ColoredBox(
         key: const ValueKey('account-choice'),
-        color: tty.ground,
+        color: TerminalTitle.groundOf(context, tty),
         child: ConstrainedBox(
           // At the largest text on the smallest phone it scrolls, rather than take the page.
           constraints: BoxConstraints(

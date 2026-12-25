@@ -148,7 +148,9 @@ describe('answers', () => {
   describe('through the real AskQuestionController', () => {
     const permission = (): string => readFileSync(join(__dirname, '../../../cli/src/lib/__fixtures__/permission-claude.txt'), 'utf8')
     const changed = (): string => permission().replaceAll('curl -s https://api.coingecko.com/api/v3/simple/price?ids=bitcoin', 'npm run build')
-    const idOf = (capture: string): string => questionRequestId('s1', parseEngineQuestionPane('claude', capture) as QuestionView)
+    // One asking throughout, as the core gives it (#6147): only a dialog's own words tell the two apart.
+    const ASKING = '1|a'
+    const idOf = (capture: string): string => questionRequestId('s1', parseEngineQuestionPane('claude', capture) as QuestionView, ASKING)
 
     function paneWorld(captures: string[]) {
       const keys: string[] = []
@@ -159,6 +161,7 @@ describe('answers', () => {
         sendText: async () => true,
         sendKey: async (_pane, key) => { keys.push(key); return true },
         wait: async () => {},
+        asking: () => ASKING,
       })
       const w = world({
         keyAnswer: ({ agentId, requestId, question, option }) => controller.answer({ agentId, requestId, answers: { [question]: option } })

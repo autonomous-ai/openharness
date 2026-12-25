@@ -1598,6 +1598,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     // Declared further down: read when a question is shown, never now.
     agentIdFor: (sessionId) => agentIdFor(sessionId),
     sessionTurnOpen,
+    liveTurn: (sessionId) => normalizers.liveParsers.get(sessionId),
+    subagentsRun: (sessionId) => turnHooksRef?.atWork(sessionId) ?? false,
     someoneCanAnswer,
     followedByTool: (agentId) => backend.followedByTool(agentId),
     deviceInput,
@@ -1946,6 +1948,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   if (!outOfProcess.has('homeBridge')) serviceHost.serve('homeBridge', inline!.startHomeBridgeInCore, coreApi, [])
   // The person's Claude Code and Codex accounts (services/accounts.ts): here, or in the edge host.
   if (!outOfProcess.has('accounts')) serviceHost.serve('accounts', inline!.startAccounts, frameParts.scope('accounts', coreApi), ACCOUNTS_REQUESTS)
+  if (!outOfProcess.has('background')) serviceHost.serve('background', inline!.startBackground, frameParts.scope('background', coreApi), [])
   if (!outOfProcess.has('memory')) serviceHost.serve('memory', inline!.startMemory, coreApi, MEMORY_REQUESTS)
   if (!outOfProcess.has('router')) serviceHost.serve('router', inline!.startRouter, coreApi, ROUTER_REQUESTS)
   if (!outOfProcess.has('handoff')) serviceHost.serve('handoff', (core) => inline!.startHandoff(core), coreApi, HANDOFF_REQUESTS)
@@ -3140,6 +3143,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     stoppedAgents,
     backgroundCommands: (s) => backgroundCommands(s),
     inputUnderWay,
+    waits: waitBackstop.waits,
   })
   backend.closeAgentService = closing.closeAgentService
   backend.closeAgentService.start()

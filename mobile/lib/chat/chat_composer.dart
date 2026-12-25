@@ -14,7 +14,7 @@ import 'package:harness_mobile/state/sent_messages.dart';
 typedef ComposerAgent = ({SentMessages sent, String machineId, String agentId});
 
 /// Chat UI's input: one rounded card with the message on top and a row of controls under it —
-/// attach, the agent's model, the turn's spinner, the mic, and Send (Stop while the agent works and
+/// attach, the agent's model, the turn's spinner, the mic, and Send (Stop while the turn is open and
 /// nothing is typed).
 ///
 /// A message goes as the daemon's `message` (`TerminalSession.sendComposerText`), which types it into
@@ -41,10 +41,11 @@ class ChatComposer extends StatefulWidget {
   /// Sends the text, and takes it out of [agent]'s box as it goes; false when it did not go, and the text is kept.
   final Future<bool> Function(String text) onSend;
 
-  /// Esc to the agent: what stops a turn in every agent's own terminal. Null leaves Stop out (a shared agent's
-  /// guest, who cannot key Esc into it), and Send stays in its place while the agent works.
+  /// Esc to the agent: what stops a turn in every agent's own terminal. Null leaves Stop out, and Send stays in
+  /// its place: no turn is open, or a shared agent's guest, who cannot key Esc into it.
   final VoidCallback? onStop;
 
+  /// Turns the spinner. Not Stop, which a turn held open for its commands alone still has.
   final bool working;
   final bool enabled;
 
@@ -171,7 +172,7 @@ class _ChatComposerState extends State<ChatComposer> {
     AppTheme.watch(context);
     final typed = _text.text.trim().isNotEmpty;
     final canSend = widget.enabled && !_sending && typed;
-    final stops = widget.onStop != null && widget.working && !typed;
+    final stops = widget.onStop != null && !typed;
     final shown = _shown;
     return ColoredBox(
       color: AppPalette.windowBg,

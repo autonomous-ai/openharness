@@ -1144,7 +1144,8 @@ describe('the two routes into one box', () => {
     r.input.onTurnEnded('a1')
     await pass(1_000)
     expect(r.said.slice(3)).toEqual([messageBehindText('claude')])
-    expect(r.t).toMatchObject({ box: 'the first ask', sent: [], keys: ['C-c'] })
+    // Its Stop is Esc, as the person would press at the dialog (#6141); the words stay in the box (a real Claude Code 2.1.358).
+    expect(r.t).toMatchObject({ box: 'the first ask', sent: [], keys: ['Escape'] })
     r.input.forget('a1'); r.deviceInput.forget('a1')
   })
 

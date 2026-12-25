@@ -521,16 +521,24 @@ stopped (exit 4). Only an agent has harnesses of its own: anyone else is refused
 the background (a build, a test suite, a dev server). Its engine tells it when such a command ends, and it usually
 starts a turn to read it, so it is not done yet. When a harness here reads idle, `inspect` also answers how many it
 still runs, read only then: `backgroundCommands`, a number, or `null` when Harness cannot know (never `0` then). `null`
-blocks nothing and is read as before. `show` says `N background commands running` above its `Next:` and offers `wait`
-instead of `close`; its JSON carries `backgroundCommands` whenever it reads idle. `wait` does not return on such a
-harness until none runs; a timeout meanwhile says the count (`<name>: timeout · 2 background commands running; …`, and
-`backgroundCommands` in JSON). `watch` says `background` instead of `done`, and `done` once none runs; `done` and
+blocks nothing and is read as before. `show` says `N background commands running` above its `Next:` and, by that number,
+offers `wait` instead of `close`; its JSON carries `backgroundCommands` whenever it reads idle. `wait` does not return on
+such a harness until none runs; a timeout meanwhile says the count (`<name>: timeout · 2 background commands running;
+…`, and `backgroundCommands` in JSON). `watch` says `background` instead of `done`, and `done` once none runs; `done` and
 `idle` carry the count (`0` or `null`). `close` without `--now` looks first and refuses such a harness (`<name>: 2
 background commands running; --now closes anyway`, exit 1) without closing it; `--now` closes it, and the commands with
 it. What is counted: Hermes's own list of the background processes it runs, on every platform; Claude Code's Bash tool
-commands, on macOS and Linux. Every other engine, a cloud harness and Claude Code on Windows are not known (`null`,
-shown as nothing). Never counted: MCP servers, language servers and an engine's other helpers, and a command that left
-its engine (`nohup … &` whose shell exits, `setsid`, a double fork).
+commands, on macOS and Linux. Every other engine, a cloud harness and Claude Code on Windows are not known (`null`);
+Codex, Antigravity and Claude Code on Windows have the count under **Background** below. Never counted: MCP servers,
+language servers and an engine's other helpers, and a command that left its engine (`nohup … &` whose shell exits,
+`setsid`, a double fork).
+
+**Background.** `ps` and `show` say `background` for a Claude Code, Codex or Antigravity agent whose turn is over while
+commands it started still run, and `show` says how many. In `--json` the `state` stays `idle` (Antigravity's: `working`)
+with `background` beside it: `{"count": 2}`, and `"waits": true` beside `working`. The field is there only then, so
+`working` with a count means that the turn is over and only commands run. Antigravity's Background can come and go up to
+a minute late. `wait`, `watch` and `close` don't read it: `wait` still returns for an idle Codex with commands running,
+so `show` offers neither `wait` nor `close` for one.
 
 `harness whoami` says, for an agent, where it is and what it may do before it acts (`--json` gives the same as
 `context`); the top of an agent's `harness ps` begins with it, and `harness mcp` puts it in its instructions:
@@ -556,10 +564,11 @@ The person sees it in Harness, beside you.
 Next: harness wait <name>  (until it has answered; then read it: harness show <name>)
 ```
 
-`show` names `close` for an idle harness of the agent's own, `wait` for a working one or one still running background
-commands, and the person for one that needs the person; `close` says how many of the agent's own are still open; an
-agent's `ps` ends with its idle one to read, its busy ones to wait for, or a start, and shows its own first and at
-most 15 rows (`--all` shows every one).
+`show` names `close` for an idle harness of the agent's own that runs no background commands, `wait` for a working one or
+one whose `backgroundCommands` still run, and the person for one that needs the person; `close` says how many of the
+agent's own are still open; an agent's `ps` ends with its idle one to read (first one not in Background, the only one it
+says to close), its busy ones to wait for, or a start, and shows its own first and at most 15 rows (`--all` shows every
+one).
 A harness waiting on a question or a permission is shown as `needs the person` (JSON keeps `needs-input` and adds
 `needsPerson: true`). One waiting on a dialog its engine draws for the person (Claude Code's account, a folder's trust,
 a sign-in, Codex's update prompt or its model prompt, which also covers its required model switch and its rate-limit
@@ -589,7 +598,8 @@ commands, states, exit codes and rules on one screen, and `harness --help` start
 A Codex agent that starts or resumes with no task can stop at Codex's own "Update available" screen, which waits for a
 key. Harness answers it with **Skip** (Esc: this launch only), so the agent goes on, on the version it has. Then, on macOS
 and Linux, where that Codex is an npm global install (`<prefix>/lib/node_modules/@openai/codex`), Harness updates it behind
-the agent: the `npm` beside it, run by the `node` beside it, installs `@openai/codex@latest` into a folder of Harness's own
+the agent: the `npm` beside it, run by the `node` beside it (for one with neither beside it, such as the Codex Harness
+itself puts in `~/.local`, both of Harness's own Node), installs `@openai/codex@latest` into a folder of Harness's own
 beside the package (`lib/node_modules/.harness-codex-update`), with no shell, its input closed, 5 minutes at most, one at a
 time. After a failed try, Harness tries again a day later at the earliest. Only a newer Codex that answers there takes the old one's place, by two renames;
 the old one waits in `lib/node_modules/@openai/.harness-codex-before-update` until the new one answers, else goes back.
@@ -602,6 +612,9 @@ Nothing is updated:
 - where Codex showed no screen: after **Skip until next version**, or with its update check turned off
   (`check_for_update_on_startup = false` in Codex's `config.toml`). That setting is how to keep Harness from updating Codex;
 - where that npm can't write its folders.
+
+Each Codex left out says why once a start, with no path: `[codex-update] update · left out · not installed with npm`,
+`· no node and npm to run` or `· its version not read`.
 
 ## Accounts
 
@@ -702,7 +715,8 @@ The agent stays the same one, in its pane, with its conversation:
 3. The engine starts again there, in the same conversation. If it doesn't come back, the core starts it again on the old
    account.
 4. After a limit it is told to go on, once, unless a message of the person's is already on its way. An agent moved at no
-   limit is told nothing.
+   limit is told only which background commands stopped, or, switched with a yes to their number, that they may have
+   where Harness can't read them (Codex, and Claude Code on Windows).
 
 A switch that a restart of Harness cut off goes on from its last step, and nothing is said twice.
 

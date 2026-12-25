@@ -9,24 +9,35 @@ import 'package:harness_mobile/chat/chat_mic_button.dart';
 import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/core/first_task.dart';
+import 'package:harness_mobile/core/models.dart' show ConnectionStatus;
 import 'package:harness_mobile/phone/agent_swipe.dart';
 import 'package:harness_mobile/phone/agent_index.dart';
 import 'package:harness_mobile/phone/agent_swipe_list.dart';
+import 'package:harness_mobile/phone/daemon_scope.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/phone/terminal_search.dart';
+import 'package:harness_mobile/phone/terminal_title.dart';
 import 'package:harness_mobile/phone/tty_controls.dart' show TtyFieldMic;
 import 'package:harness_mobile/phone/voice_mic_button.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/phone/voice_input_scope.dart';
 import 'package:harness_mobile/phone/welcome/onboarding_copy.dart';
+import 'package:harness_mobile/shared/theme/app_theme.dart';
+import 'package:harness_mobile/shared/theme/appearance_prefs_store.dart';
+import 'package:harness_mobile/shared/theme/color_palette.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/state/pending_question.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
+import 'package:harness_mobile/terminal/terminal_look.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
+import 'package:harness_mobile/terminal/terminal_theme.dart';
+import 'package:harness_mobile/terminal/terminal_theme_store.dart';
 import 'package:harness_mobile/ws/ws_conn.dart' show WsRequestFailure;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:xterm/xterm.dart' show TerminalView;
 
 import '../agent_pager_fixture.dart' show goLive;
+import '../daemons/zoo_fixture.dart' show FakeZooBackend, ZooApi;
 import '../phone_edge/edge_fixture.dart';
 import '../sharing/fake_shared_dial.dart' as shared;
 import '../sharing/shared_tab_fixture.dart' as tab;
@@ -161,13 +172,22 @@ class _Glass extends ChatGlass {
 
 /// The phone's own page over agents `a` and `b` of the computer `m`.
 class _Phone extends _Glass {
-  _Phone(super.tester, {required this.events, this.engine = 'claude'}) {
+  _Phone(
+    super.tester, {
+    required this.events,
+    this.engine = 'claude',
+    bool firstTask = false,
+  }) {
     conn = EdgeConn(
       {
         'agents_list': {
           'agents': [
             for (final id in ['a', 'b'])
-              agentJson(id, engine: engine, sessionId: 'session-$id'),
+              agentJson(
+                id,
+                engine: engine,
+                sessionId: firstTask && id == 'a' ? null : 'session-$id',
+              ),
           ],
         },
       },
@@ -177,7 +197,8 @@ class _Phone extends _Glass {
     (conn.capabilities['features']! as Map)['messageOutcome'] = true;
     app = edgeApp(
       agents: [
-        edgeAgent('a', engine: engine),
+        // A new session has no conversation yet.
+        edgeAgent('a', engine: engine, conversation: !firstTask),
         edgeAgent('b', engine: engine),
       ],
       conn: conn,
@@ -366,6 +387,7 @@ void main() {
       tester,
       events: events ?? chatRows(rows),
       engine: engine,
+      firstTask: firstTask,
     );
     for (final id in ['b', 'a']) {
       await phone.openTerminal(id);
@@ -761,6 +783,259 @@ void main() {
     }
     expect(around<ChatComposer>(), isNotNull);
     await phone.close();
+  });
+
+  testWidgets('a Theme switched while a message is typed keeps its words, the '
+      'cursor, the keyboard and the lines being read', (tester) async {
+    final phone = await open(tester);
+    final look = lookStore(themeLight);
+    await tester.pumpWidget(lookApp(look, phone.pager));
+    await frames(tester);
+    await phone.up(900);
+    await phone.write('half a tho');
+    final field = tester.state<EditableTextState>(_box);
+    const caret = TextSelection.collapsed(offset: 4);
+    field.widget.controller.selection = caret;
+    await tester.pump();
+    final was = phone.lines;
+
+    for (final prefs in [themeDark, themeLight]) {
+      look.value = prefs;
+      await frames(tester);
+      expect(tester.state(_box), same(field));
+      expect(phone.typed, 'half a tho');
+      expect(field.widget.controller.selection, caret);
+      expect(phone.holder, _Holder.messageBox);
+      phone.still(was);
+      expect(field.widget.keyboardAppearance, AppTheme.brightness.value);
+      await expectReadable(tester, wordsIn(find.byType(ChatComposer)));
+    }
+
+    // The terminal is dark in the light app, and the chat is as it was after it.
+    await phone.showsChat(false);
+    await frames(tester);
+    final terminal = tester.element(find.byType(TerminalView));
+    expect(TerminalLook.on(terminal), isTrue);
+    expect(Theme.of(terminal).brightness, Brightness.dark);
+    await phone.showsChat(true);
+    await frames(tester);
+    expect(phone.typed, 'half a tho');
+    expect(
+      tester.widget<EditableText>(_box).controller.selection,
+      caret,
+      reason: 'where it was left',
+    );
+    await expectReadable(tester, wordsIn(find.byType(ChatComposer)));
+    await phone.close();
+  });
+
+  testWidgets("in a light app the mic's words over the message box are the "
+      "chat's", (tester) async {
+    final phone = await open(tester);
+    await tester.pumpWidget(lookApp(lookStore(themeLight), phone.pager));
+    await frames(tester);
+    await phone.speak('');
+    final said = find.byKey(const ValueKey('voice-status'));
+    expect(TerminalLook.on(tester.element(said)), isFalse);
+    await expectReadable(tester, said);
+    await phone.close();
+  });
+
+  group('the header', () {
+    final title = find.byKey(const ValueKey('terminal-title'));
+
+    /// What the header over agent [id]'s page is drawn in, and the page's own ground round it.
+    ({Color? page, Color? title, Color? name, Color? fade, Color? fadesTo})
+    header(WidgetTester tester, [String id = 'a']) {
+      Finder within(Finder of, Finder matching) => find
+          .descendant(of: of, matching: matching, skipOffstage: false)
+          .first;
+      final page = find
+          .byWidgetPredicate(
+            (widget) => widget is TerminalPage && widget.agentId == id,
+            skipOffstage: id == 'a',
+          )
+          .first;
+      Finder all<T extends Widget>() => find.byType(T, skipOffstage: false);
+      final header = within(page, all<TerminalTitle>());
+      final names = within(
+        header,
+        find.byKey(const ValueKey('terminal-title'), skipOffstage: false),
+      );
+      BoxDecoration drawn(Finder box) =>
+          tester.widget<DecoratedBox>(box).decoration as BoxDecoration;
+      final fade = drawn(
+        within(
+          header,
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is DecoratedBox &&
+                (widget.decoration as BoxDecoration).gradient != null,
+            skipOffstage: false,
+          ),
+        ),
+      ).gradient!.colors;
+      return (
+        page: tester
+            .widget<Scaffold>(within(page, all<Scaffold>()))
+            .backgroundColor,
+        title: drawn(within(names, all<DecoratedBox>())).color,
+        name: tester.widget<Text>(within(names, all<Text>())).style!.color,
+        fade: fade.first,
+        fadesTo: fade.last,
+      );
+    }
+
+    /// The header all in [palette], as a terminal's page is in it.
+    Matcher allIn(HarnessPalette palette) => equals((
+      page: palette.background,
+      title: palette.background,
+      name: palette.foreground,
+      fade: palette.background,
+      fadesTo: palette.background.withValues(alpha: 0),
+    ));
+
+    /// The phone's clock, signal and battery, and its navigation bar, as last asked of it.
+    Matcher barsOver(Brightness ground) => isA<SystemUiOverlayStyle>()
+        .having((bars) => bars.statusBarBrightness, 'iOS', ground)
+        .having(
+          (bars) => {
+            bars.statusBarIconBrightness,
+            bars.systemNavigationBarIconBrightness,
+          },
+          'Android',
+          {ground == Brightness.dark ? Brightness.light : Brightness.dark},
+        );
+
+    void useScheme(TerminalThemeChoice scheme) {
+      terminalThemeStore.value = scheme;
+      addTearDown(
+        () => terminalThemeStore.value = TerminalThemeChoice.fallback,
+      );
+    }
+
+    testWidgets("over a chat in a light app is the app's, down to the chat's "
+        'ground, whatever scheme the terminal has', (tester) async {
+      // A white ground, which no palette of the app has.
+      useScheme(TerminalThemeChoice.light);
+      final phone = await open(tester);
+      final machine = phone.app.stateOf('m')!;
+      machine.blockedAgents['b'] = PendingQuestion(
+        machineId: 'm',
+        agentId: 'b',
+        requestId: 'q',
+        answerKey: 'q',
+        prompt: 'Proceed?',
+        options: const [],
+        multi: false,
+        since: DateTime.now(),
+      );
+      final look = lookStore(themeLight);
+      await tester.pumpWidget(lookApp(look, phone.pager));
+      await frames(tester);
+
+      final ground = AppPalette.windowBg;
+      final now = header(tester);
+      expect(
+        [now.page, now.title, now.fade, now.fadesTo],
+        [ground, ground, ground, ground.withValues(alpha: 0)],
+      );
+      expect(SystemChrome.latestStyle, barsOver(Brightness.light));
+      Future<void> readable(String words) => expectReadable(
+        tester,
+        find.descendant(of: title, matching: find.text(words)),
+      );
+      await readable('a');
+      await readable('studio:web');
+      await readable('main');
+      await readable('b asking');
+      machine
+        ..nodeOnline = false
+        ..connectionStatus = ConnectionStatus.disconnected;
+      await tester.pumpWidget(lookApp(look, phone.pager));
+      await frames(tester);
+      await readable('computer offline');
+      await phone.close();
+    });
+
+    testWidgets('goes from a chat to its terminal and back with the page, in '
+        'one frame, and keeps what it holds', (tester) async {
+      final phone = await open(tester);
+      phone.app
+        ..api = ZooApi(FakeZooBackend())
+        ..zoo.ensure();
+      // The page beside it stays on its terminal.
+      await chatViewStore.setShowsChat('m', 'b', false);
+      await tester.pumpWidget(
+        lookApp(
+          lookStore(themeLight),
+          DaemonHost(notifier: phone.app, child: phone.pager),
+        ),
+      );
+      await frames(tester);
+      Element chip() =>
+          tester.element(find.byKey(const ValueKey('daemon-chip')));
+      final held = chip();
+
+      for (final chat in [true, false, true]) {
+        unawaited(chatViewStore.setShowsChat('m', 'a', chat));
+        await tester.pump();
+        expect(find.byType(ChatTranscriptView), findsNWidgets(chat ? 1 : 0));
+        expect(
+          header(tester),
+          allIn(chat ? HarnessPalette.paper : HarnessPalette.graphite),
+        );
+        expect(
+          SystemChrome.latestStyle,
+          barsOver(chat ? Brightness.light : Brightness.dark),
+        );
+        expect(header(tester, 'b'), allIn(HarnessPalette.graphite));
+        if (!chat) {
+          final terminal = find.byType(TerminalView);
+          expect(
+            tester.widget<TerminalView>(terminal).theme.background,
+            HarnessPalette.graphite.background,
+          );
+        }
+        expect(chip(), same(held));
+      }
+      await phone.close();
+    });
+
+    for (final (look, prefs, scheme) in [
+      ('Theme on Dark', themeDark, TerminalThemeChoice.matchApp),
+      (
+        'Theme on Dark, the terminal on Tango',
+        themeDark,
+        TerminalThemeChoice.tango,
+      ),
+      (
+        'a light palette from App colors, the terminal on Light',
+        const AppearancePrefs(palette: HarnessPalette.mist),
+        TerminalThemeChoice.light,
+      ),
+    ]) {
+      testWidgets("$look: is the terminal's over a chat too", (tester) async {
+        useScheme(scheme);
+        final phone = await open(tester);
+        await tester.pumpWidget(lookApp(lookStore(prefs), phone.pager));
+        await frames(tester);
+        final palette = AppTheme.palette.value;
+        final colors = terminalThemeFor(palette, scheme);
+        for (final chat in [true, false]) {
+          await phone.showsChat(chat);
+          expect(header(tester), (
+            page: palette.background,
+            title: colors.background,
+            name: colors.foreground,
+            fade: colors.background,
+            fadesTo: colors.background.withValues(alpha: 0),
+          ));
+          expect(SystemChrome.latestStyle, barsOver(palette.brightness));
+        }
+        await phone.close();
+      });
+    }
   });
 
   group('what the mic has', () {
@@ -1666,20 +1941,20 @@ void main() {
       await phone.close();
     });
 
-    testWidgets('a take begun in the terminal is still the ready task as it '
-        'ends here', (tester) async {
+    testWidgets('a take begun in the terminal is what was said as it ends '
+        'here', (tester) async {
       final phone = await open(tester, firstTask: true);
       await phone.showsChat(false);
+      phone.mic.stt.replies.add('add a login page');
       await tester.tap(find.byType(VoiceMicButton));
       await tester.pump();
-      expect(phone.voice.pretending, isTrue);
       phone.drawPrompt(ready);
       await frames(tester);
       await phone.showsChat(true);
       await tester.tap(find.byType(ChatMicButton));
       await frames(tester);
-      expect(phone.mic.recorder.starts, 0);
-      expect(phone.sent, [ready]);
+      expect(phone.mic.recorder.starts, 1);
+      expect(phone.sent, ['add a login page']);
       expect(phone.keysBefore, [cleared]);
       await phone.close();
     });
@@ -1848,12 +2123,22 @@ void main() {
       'a take carried over from another agent goes as it opens: no mic '
       'is here to end it',
       (tester) async {
+        // The microphone question stays open: the take is on its way.
+        const microphone = MethodChannel('com.llfbandit.record/messages');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(
+          microphone,
+          (call) => call.method == 'hasPermission'
+              ? Completer<bool>().future
+              : Future.value(),
+        );
+        addTearDown(() => messenger.setMockMethodCallHandler(microphone, null));
         final (phone, glass) = await openShared(tester);
         final voice = tester
             .widget<TerminalPage>(find.byType(TerminalPage).hitTestable())
             .voice;
-        await voice.startListening(pretend: () => 'run the tests');
-        expect(voice.status, VoiceInputStatus.listening);
+        unawaited(voice.startListening());
+        expect(voice.status, VoiceInputStatus.starting);
         await glass.openKeyboard();
         expect(voice.isIdle, isTrue);
         await phone.shutDown(tester);
@@ -1868,6 +2153,8 @@ void main() {
       await frames(tester);
       expect(find.byType(ChatComposer), findsNothing);
       expect(glass.holder, _Holder.nobody);
+      final waits = find.byType(CircularProgressIndicator).hitTestable();
+      expect(TerminalLook.on(tester.element(waits)), isFalse);
       await phone.carried(tester);
       await phone.ownerAnswers(tester);
       await frames(tester);
@@ -1924,6 +2211,7 @@ void main() {
 
       final line = tester.getRect(find.byType(ChatFlash));
       expect(find.text('✗ View only'), findsOneWidget);
+      expect(TerminalLook.on(tester.element(find.byType(ChatFlash))), isFalse);
       expect(toEnd, findsOneWidget);
       expect(find.text('Proceed?'), findsOneWidget);
       expect(line.top, tester.getRect(find.byType(ChatTranscriptView)).bottom);

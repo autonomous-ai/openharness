@@ -88,7 +88,7 @@ export const HOLD_MS = 10 * 60_000
 /** Who goes first. */
 const RANK: Record<SwitchBy, number> = { tap: 0, agent: 1, auto: 2 }
 const MESSAGE = 'Continue where you left off. Use the same models as before, subagents too.'
-/** Where the background commands a restart ended can't be read, as on Windows: said to one told to go on (#5926). */
+/** Where the background commands a restart ended can't be read, as a Codex's or on Windows (#5926, #6127). */
 const MAY_HAVE_STOPPED = 'Your background commands may have stopped with the switch; start again the ones you still need.'
 /** The most background commands one message names; the rest are counted. */
 const NAMED_MAX = 5
@@ -199,6 +199,9 @@ interface Job {
   /** Its agent's background commands as it was last parked, or as a Now found more than it may stop. Null: they can't be counted
    *  here, so its row says a Now stops them rather than a count. */
   commands?: number | null
+  /** A Now that stops nothing yet, as the pane didn't take its Esc, was the consent to end commands nobody could count. In
+   *  memory alone: a service that starts again asks once more, and ends nothing unasked. */
+  mayEndAny?: boolean
   /** How many turns had ended as Esc was pressed: the one it stopped ends after. */
   pressed?: number
   /** What a Now stopped besides the turn: the background commands, and those of them that still ran after. */
@@ -881,9 +884,10 @@ export function createSwitcher(deps: SwitchDeps): {
   const mayEndOf = ({ record: { by, mayEnd } }: Job, read: number): number => by === 'auto' ? read : mayEnd
 
   /** What [job]'s agent is told of the background commands its restart ended (#5926): each named, NAMED_MAX at most, then how
-   *  many more. Where they couldn't be read, that they may have stopped, only to one [told] to go on. */
-  function commandsLine({ ended, record: { engine } }: Job, told: boolean): string | null {
-    if (!ended) return told && engine === 'claude' ? MAY_HAVE_STOPPED : null
+   *  many more. Where they couldn't be read, that they may have stopped: to one switched with a yes to their number (#6127),
+   *  which an automatic switch never has, and to a Claude Code [told] to go on. */
+  function commandsLine({ ended, record: { engine, mayEnd } }: Job, told: boolean): string | null {
+    if (!ended) return mayEnd > 0 || told && engine === 'claude' ? MAY_HAVE_STOPPED : null
     if (!ended.lines.length) return null
     const named = ended.lines.flatMap((line, at) => line === null ? [] : [`\`${line}\`${ended.still[at] ? ' (still running)' : ''}`])
       .slice(0, NAMED_MAX)
@@ -1172,16 +1176,16 @@ export function createSwitcher(deps: SwitchDeps): {
   /** Waits until the agent is idle. Its unsent text is never thrown away, nor more of its background commands than may end. One
    *  picked by name for an agent at work waits for the turn's end outside the queue. */
   async function isIdle(job: Job): Promise<void> {
-    const { record: { named }, turns, seen } = job
+    const { record: { named }, turns, seen } = job, drawn = countsDrawn(job)
     job.seen = turns
     job.stirred = job.away = false
     await here(job)
     const { row } = job
     await closeMenu(job)
     const doing = async (): Promise<Look | null> => {
-      const look = named && turns === seen ? await door.look(row) : null
+      const look = named && turns === seen ? await door.look(row, drawn) : null
       // It stands at its limit, or its turn is over: it only has to come to rest. Or the core has only just started.
-      return !look || look.state === 'unreadable' ? atRest(job) : look
+      return !look || look.state === 'unreadable' ? atRest(job, drawn) : look
     }
     let look = await doing()
     if (look?.state === 'draft') {
@@ -1210,6 +1214,8 @@ export function createSwitcher(deps: SwitchDeps): {
     }
     job.rested = now()
     if (look && look.commands > mayEndOf(job, look.commands)) {
+      // A Now came as it was looked at: it is looked at again, as a Now looks.
+      if (drawn && !countsDrawn(job)) return isIdle(job)
       // That line asks again, so it says the limit as the first one did.
       const resetsAt = job.stop?.resetsAt ?? null
       throw refused(job, 'commands', { commands: look.commands, ...(resetsAt === null ? {} : { resetsAt }) })
@@ -1263,6 +1269,7 @@ export function createSwitcher(deps: SwitchDeps): {
     const { now: _, interrupted: __, ...before } = job.record
     job.record = before
     job.commands = commands
+    if (commands === null) job.mayEndAny = true
     job.pressed = undefined
     await save(job, 'waiting', { at: job.asked })
     return park(job, state)
@@ -1289,8 +1296,13 @@ export function createSwitcher(deps: SwitchDeps): {
     return null
   })
 
-  /** The agent once it doesn't work and can be read. Null: not in SETTLE_MS. */
-  const atRest = (job: Job): Promise<Look | null> => inTime(SETTLE_MS, (signal) => door.settled(job.row, signal), job.gone.signal)
+  /** Whether [job] is held for commands that the agent's screen alone counts, as Codex's (#6127): one somebody asked for is, as
+   *  for those the core counts. Not the automatic one, nor a Now: its button said it stops them, with no number. */
+  const countsDrawn = ({ record: { by, now: hurried }, mayEndAny }: Job): boolean => by !== 'auto' && !hurried && !mayEndAny
+
+  /** The agent once it doesn't work and can be read. Null: not in SETTLE_MS. [drawn]: as the door's `settled` has it. */
+  const atRest = (job: Job, drawn = false): Promise<Look | null> =>
+    inTime(SETTLE_MS, (signal) => door.settled(job.row, signal, drawn), job.gone.signal)
 
   /** Once a message that is being typed has reached the engine. */
   const typed = (job: Job): Promise<unknown> => inTime(TYPED_MS, () => new Promise(() => {}), job.gone.signal)

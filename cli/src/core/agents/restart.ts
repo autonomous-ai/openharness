@@ -337,7 +337,7 @@ export function createAgentRestarter({
       // accepts either an agentId or a bare sessionId, but `setActive`/`byAgent` only ever key on the
       // real agentId.
       const refreshed = await commitRelaunchedEngine({ registry, announceSession, refreshGridAssignment }, session.agentId, outcome.processIdentity,
-        launchedGrid(built.overrides.gridLaunchRecord?.override), place, dispatchCurrent,
+        launchedGrid(built.overrides.gridLaunchRecord?.override), place, current,
         { launchArgs, ...(built.overrides.gridLaunchRecord ? { gridLaunchRecord: built.overrides.gridLaunchRecord } : {}),
           // And the row learns the home it came back in.
           ...(source !== session ? { home: { home: source.claudeHome!, transcriptPath: source.transcriptPath!, resumeOnly: session.resumeOnly === true } } : {}) }, operation)

@@ -241,18 +241,4 @@ void main() {
       expect(voice.notice, VoiceNotice.noSound);
     });
   });
-
-  test('a pretend take dials nothing', () {
-    fakeAsync((async) {
-      unawaited(voice.startListening(pretend: () => 'fix the login bug'));
-      async.elapse(const Duration(seconds: 3));
-
-      expect(backend.sockets, isEmpty);
-
-      unawaited(voice.submit(deliver));
-      async.flushMicrotasks();
-      expect(delivered, ['fix the login bug']);
-      expect(batch.calls, isEmpty);
-    });
-  });
 }

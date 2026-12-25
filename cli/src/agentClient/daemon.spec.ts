@@ -6,7 +6,9 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { waitCommand, watchCommand, type ClientDeps } from './commands.js'
 import { connectSocket, openDaemon, whereFor, type ClientSocket } from './daemon.js'
+import { Ledger, ledgerPath } from './ledger.js'
 import { writeDaemonRecord } from '../lib/daemonRecord.js'
 import { WebSocketServer } from 'ws'
 import { listenLocalSocket } from '../lib/localSocket.js'
@@ -14,6 +16,7 @@ import { attachLocalWsServer } from '../localWsServer.js'
 import { localSocketPath } from '../lib/localSocket.js'
 import { NOT_RUNNING, SANDBOXED } from '../lib/unreachable.js'
 import { newPipePath } from '../lib/windows/pipeAuth.js'
+import { relaySocket } from '../testing/relaySocket.js'
 
 // A folder too long for a socket now has one under the home folder: only a home too long as well is left on the port.
 beforeEach(() => { vi.stubEnv('HOME', `/${'h'.repeat(120)}`) })
@@ -412,5 +415,67 @@ describe('a watch whose line ends', () => {
     daemon.close()
     await closed
     expect(lost).not.toHaveBeenCalled()
+  })
+})
+
+// Following a harness has the core read its pane for a question every 1.5 s of a turn (core/questions.ts). Who only wants to
+// know when turns start and end says so, and no pane is read for it. These lines end in the daemon's own socket.
+describe('what a watch has the daemon look for', () => {
+  let dir: string
+  let backend: ReturnType<typeof relaySocket>
+  let asked: Array<Record<string, unknown>>
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'agent-daemon-turns-'))
+    backend = relaySocket('fixture')
+    asked = []
+    backend.agentsProvider = async (_payload, _role, answer) => {
+      answer({ agents: [{ id: 'kid', sessionId: 's-kid', name: 'kid', engine: 'codex', status: 'active', activity: { state: 'working' }, tmuxPane: '%1' }] })
+    }
+  })
+  afterEach(async () => {
+    await backend.unregisterLocalClient('local:tool')
+    await backend.stop()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const where = () => ({ port: 1, dataDir: dir, machineId: 'm1' })
+  const open = () => openDaemon(where(), 'm1', () => {
+    const socket = new EventEmitter() as unknown as ClientSocket & EventEmitter
+    const push = (frame: unknown) => { socket.emit('message', Buffer.from(JSON.stringify(frame)), false); return true }
+    Object.assign(socket, {
+      send: (text: string) => {
+        const frame = JSON.parse(text)
+        if (frame.type === 'agents_watch') asked.push(frame.payload)
+        if (frame.type !== 'machine_select') { backend.handleLocalFrame('local:tool', frame); return }
+        backend.registerLocalClient('local:tool', { sendFrame: push, sendBinary: () => true }, { tool: true })
+        setImmediate(() => push({ type: 'connected', payload: {} }))
+      },
+      close: () => {},
+    })
+    setImmediate(() => socket.emit('open'))
+    return socket
+  })
+
+  it('is its turns alone when it says so, and it hears them', async () => {
+    const daemon = await open(), heard: string[] = []
+    expect(await daemon.watch!(['kid'], (_, { type }) => heard.push(type), undefined, { turnsOnly: true })).toBe(true)
+    expect(asked).toEqual([{ agentIds: ['kid'], turnsOnly: true, requestId: expect.any(String) }])
+    expect(backend.followedByTool('kid')).toBe(false)
+    backend.send({ type: 'turn_heartbeat', agentId: 'kid', payload: { agentId: 'kid', activity: { state: 'working' } } })
+    backend.send({ type: 'turn_ended', agentId: 'kid', payload: { agentId: 'kid', activity: { state: 'idle' } } })
+    expect(heard).toEqual(['agent_activity', 'turn_ended'])
+    daemon.close()
+  })
+
+  it.each([['wait', waitCommand], ['watch', watchCommand]])('is its questions too for `harness %s`', async (_, command) => {
+    let clock = Date.parse('2026-12-24T12:00:00Z')
+    const followed: boolean[] = [], said: string[] = []
+    const deps: ClientDeps = {
+      pane: '%lead', env: {}, where, open, ledger: (data) => new Ledger(ledgerPath(data)),
+      out: (line) => said.push(line), err: (line) => said.push(line), now: () => clock, intervalMs: 1_000,
+      sleep: async (ms) => { followed.push(backend.followedByTool('kid')); clock += ms },
+    }
+    await command(['kid', '--timeout', '1s'], deps)
+    expect(followed, said.join('\n')).toContain(true)
+    expect(asked).toEqual([{ agentIds: ['kid'], requestId: expect.any(String) }])
   })
 })

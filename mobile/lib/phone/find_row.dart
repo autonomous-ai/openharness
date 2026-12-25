@@ -28,6 +28,7 @@ class FindRow extends StatelessWidget {
     this.state,
     this.stateColor,
     this.stateTail,
+    this.stateYields = false,
     this.terms = const [],
     this.selected = false,
     this.enabled = true,
@@ -71,6 +72,11 @@ class FindRow extends StatelessWidget {
   /// After [state] on line 1, behind a `·`: the age, or `current` — or on its own where there is
   /// no [state]. On line 1 rather than as [tail], where a long folder and branch cut it off.
   final String? stateTail;
+
+  /// Whether [state] gives way to the name: where the two of them and [stateTail] would leave the
+  /// name less than half of line 1, [stateTail] stands alone. For a word that asks nothing of the
+  /// person (`background`); every other word is drawn whatever room it takes.
+  final bool stateYields;
 
   /// A control at the end of line 1, beside [state], centred on that line. No row passes one today
   /// — Find's recap toggle, its one user, was removed (2026-09-30) — but the slot stays for the next.
@@ -125,10 +131,95 @@ class FindRow extends StatelessWidget {
     hit: tty.style(color: tty.green, size: TtySize.meta),
   );
 
+  /// Between the name and what ends line 1.
+  static const double _endGap = 12;
+
+  /// What ends line 1: [state] and [stateTail], or [stateTail] alone.
+  List<TextSpan> _end(Tty tty, {bool word = true}) {
+    final state = word ? this.state : null;
+    return [
+      if (state != null)
+        TextSpan(
+          text: state,
+          style: tty.style(color: stateColor ?? tty.faint, size: TtySize.meta),
+        ),
+      if (stateTail case final tail? when tail.isNotEmpty)
+        TextSpan(
+          // Alone, without the `·` that joins it to a word — see [state].
+          text: state == null ? tail : ' · $tail',
+          style: tty.style(color: tty.faint, size: TtySize.meta),
+        ),
+    ];
+  }
+
+  /// Whether [state] and [stateTail] leave the name half of a line 1 that is [width] wide.
+  bool _wordFits(BuildContext context, Tty tty, double width) {
+    final painter = TextPainter(
+      text: TextSpan(
+        style: DefaultTextStyle.of(context).style,
+        children: _end(tty),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final taken = _endGap + painter.width + accessoryRoom;
+    painter.dispose();
+    return taken <= width / 2;
+  }
+
+  /// The name, and what ends its line. Not [wordFits]: [state] is left out, and still said by a
+  /// screen reader.
+  Widget _lineOne(Tty tty, {bool wordFits = true}) {
+    final ink = enabled ? tty.text : tty.faint;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        Expanded(
+          child: Text.rich(
+            TextSpan(
+              children: fzfHighlight(
+                title,
+                terms,
+                strict: strict,
+                base: tty.style(
+                  color: ink,
+                  size: TtySize.row,
+                  weight: FontWeight.w600,
+                ),
+                hit: tty.style(
+                  color: tty.green,
+                  size: TtySize.row,
+                  weight: FontWeight.w600,
+                ),
+              ),
+            ),
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        if (state != null || (stateTail ?? '').isNotEmpty) ...[
+          const SizedBox(width: _endGap),
+          Text.rich(
+            TextSpan(children: _end(tty, word: wordFits)),
+            semanticsLabel: wordFits
+                ? null
+                : TextSpan(children: _end(tty)).toPlainText(),
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.clip,
+          ),
+        ],
+        if (accessoryRoom > 0) SizedBox(width: accessoryRoom),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final tty = Tty.of(context);
-    final ink = enabled ? tty.text : tty.faint;
     final held = onLongPress;
     final tapped = TtyTap(
       minHeight: minHeight,
@@ -154,66 +245,15 @@ class FindRow extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  Expanded(
-                    child: Text.rich(
-                      TextSpan(
-                        children: fzfHighlight(
-                          title,
-                          terms,
-                          strict: strict,
-                          base: tty.style(
-                            color: ink,
-                            size: TtySize.row,
-                            weight: FontWeight.w600,
-                          ),
-                          hit: tty.style(
-                            color: tty.green,
-                            size: TtySize.row,
-                            weight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+              if (stateYields && state != null)
+                LayoutBuilder(
+                  builder: (context, line) => _lineOne(
+                    tty,
+                    wordFits: _wordFits(context, tty, line.maxWidth),
                   ),
-                  if (state != null || (stateTail ?? '').isNotEmpty) ...[
-                    const SizedBox(width: 12),
-                    Text.rich(
-                      TextSpan(
-                        children: [
-                          if (state case final state?)
-                            TextSpan(
-                              text: state,
-                              style: tty.style(
-                                color: stateColor ?? tty.faint,
-                                size: TtySize.meta,
-                              ),
-                            ),
-                          if (stateTail case final tail? when tail.isNotEmpty)
-                            TextSpan(
-                              // Alone, without the `·` that joins it to a word — see [state].
-                              text: state == null ? tail : ' · $tail',
-                              style: tty.style(
-                                color: tty.faint,
-                                size: TtySize.meta,
-                              ),
-                            ),
-                        ],
-                      ),
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.clip,
-                    ),
-                  ],
-                  if (accessoryRoom > 0) SizedBox(width: accessoryRoom),
-                ],
-              ),
+                )
+              else
+                _lineOne(tty),
               if (said case final said?) ...[
                 const SizedBox(height: _gap),
                 Text.rich(

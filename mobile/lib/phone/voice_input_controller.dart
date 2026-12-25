@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math';
 
 import 'package:dio/dio.dart' show CancelToken, DioException, DioExceptionType;
 import 'package:flutter/foundation.dart';
@@ -188,16 +187,6 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// [clear], where words arriving late would bring back what was dropped.
   int _take = 0;
 
-  /// The take in progress is a pretend one ([startListening]'s `pretend`), and this is what it will
-  /// be heard as.
-  String? Function()? _pretending;
-  final ValueNotifier<double> _pretendLevel = ValueNotifier(0);
-  Timer? _pretendMeter;
-  final Random _pretendRandom = Random(7);
-
-  /// Whether the take in progress is a pretend one: listening, with no microphone open.
-  bool get pretending => _pretending != null;
-
   bool get isSending => _isSending;
 
   VoiceInputStatus get status => _status;
@@ -224,18 +213,10 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// How loud the microphone is right now, 0…1 — what the waveform beside the
   /// mic draws while a take is recorded. Silence from a recorder that has no
   /// meter (see [VoiceLevelMeter]).
-  ///
-  /// ⚠️ **One object for the controller's life.** A widget adds its listener here as it mounts and
-  /// takes it off as it goes, and the take may have changed from recorded to pretend in between:
-  /// handing out whichever meter was live left the listener on the other.
-  late final ValueListenable<double> level = _TakeLevel(
-    recorded: switch (_recorder) {
-      final VoiceLevelMeter meter => meter.level,
-      _ => _silence,
-    },
-    pretended: _pretendLevel,
-    pretending: () => _pretending != null,
-  );
+  late final ValueListenable<double> level = switch (_recorder) {
+    final VoiceLevelMeter meter => meter.level,
+    _ => _silence,
+  };
 
   static final ValueListenable<double> _silence = ValueNotifier(0);
 
@@ -358,10 +339,6 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// taken away. What was heard and the audio stay as the kept take; nothing is sent by itself.
   void _endFromOutside() {
     if (_status != VoiceInputStatus.listening) return;
-    if (_pretending != null) {
-      clear();
-      return;
-    }
     _report(_stream, 'interrupted', _takeClock?.elapsed);
     _abandonTake(stopMic: false);
     _heard = '';
@@ -378,15 +355,9 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// Starts a take.
-  ///
-  /// With [pretend], and while it has something to say, the take opens no microphone and asks for no
-  /// permission: it shows as listening, its meter moving as if somebody spoke, and when it ends it is
-  /// heard as what [pretend] says then. The mic of the first session's terminal (owner, 2026-10-23), not
-  /// of its chat: speaking there sends the task in the prompt, whatever was said — a microphone
-  /// permission prompt in the middle of the onboarding costs it more than the words are worth. [pretend] saying null — the first
-  /// send has gone, or a question is open — makes it an ordinary recording.
-  Future<void> startListening({String? Function()? pretend}) async {
+  /// Starts a take. The phone's microphone question comes here, at the tap, and nowhere before it:
+  /// the first session's terminal mic too listens like any other (owner, 2026-12-24).
+  Future<void> startListening() async {
     if (_isSending || _disposed) return;
     if (_status != VoiceInputStatus.idle &&
         _status != VoiceInputStatus.unavailable) {
@@ -396,10 +367,6 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     _dead = true;
     // A new take replaces the kept one: one take is kept at most.
     _kept = null;
-    if (pretend != null && pretend() != null) {
-      _startPretending(pretend);
-      return;
-    }
     _setStatus(VoiceInputStatus.starting);
     if (!await _micAllowed()) {
       if (take != _take) return;
@@ -485,12 +452,9 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// So the hold is a fact of its own, held here, and the release is applied to
   /// whatever state the start has reached by then — including a start that has
   /// not finished yet, which [_holdReleased] makes it check for itself.
-  Future<void> startHold(
-    Future<bool> Function(String text) deliver, {
-    String? Function()? pretend,
-  }) async {
+  Future<void> startHold(Future<bool> Function(String text) deliver) async {
     _holdReleased = false;
-    await startListening(pretend: pretend);
+    await startListening();
     // Let go while the microphone was still opening: the take that just became
     // live has no thumb on it, so it is ended and sent from here — the release
     // could not do it itself, because at that moment there was no take to end.
@@ -530,16 +494,12 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   bool _holdReleased = false;
 
   /// A first-task chip takes the same send and feedback path as spoken words.
-  /// Never replaces an unfinished voice take.
+  /// Never replaces an unfinished voice take. A refused microphone is no take: the chip still sends.
   Future<void> submitText(
     String text,
     Future<bool> Function(String) deliver,
   ) async {
-    if (_isSending ||
-        _status != VoiceInputStatus.idle ||
-        transcript.isNotEmpty) {
-      return;
-    }
+    if (!isIdle) return;
     _heard = text;
     await submit(deliver);
   }
@@ -589,15 +549,8 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   ///
   /// Nothing while a send is on its way: those words are already the message,
   /// and handing them to the keyboard too would put them in the prompt twice.
-  ///
-  /// Nothing for a pretend take either: nothing was said in it, and what it stands for is the
-  /// prompt's own text, already there.
   Future<String> takeTranscript() async {
     if (_isSending) return '';
-    if (_pretending != null) {
-      clear();
-      return '';
-    }
     if (_status == VoiceInputStatus.listening) await _transcribeTake();
     final text = transcript;
     clear();
@@ -611,7 +564,6 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     _kept = null;
     _abandonTake();
     _noticeLimit?.cancel();
-    _pretendLevel.dispose();
     _disposed = true;
     unawaited(_recorder.dispose());
     super.dispose();
@@ -622,30 +574,6 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     final take = _take;
     _takeLimit?.cancel();
     _takeClock?.stop();
-    if (_pretending case final heard?) {
-      final length = _takeClock?.elapsed ?? Duration.zero;
-      _stopPretending();
-      // A brushed button, as with a recording: nothing to send.
-      if (length < minTake) {
-        _setStatus(VoiceInputStatus.idle);
-        return _Take.tap;
-      }
-      String words;
-      try {
-        words = (heard() ?? '').trim();
-      } catch (error) {
-        appLog.warn('voice', 'pretend take unread', error: error);
-        words = '';
-      }
-      // The prompt as it stands, and nothing held from an earlier send that failed: that was the same
-      // task, and joined it would be sent twice.
-      _heard = words;
-      _setStatus(
-        VoiceInputStatus.idle,
-        notice: words.isEmpty ? VoiceNotice.nothingHeard : null,
-      );
-      return words.isEmpty ? _Take.failed : _Take.heard;
-    }
     _setStatus(VoiceInputStatus.transcribing);
     final stream = _stream;
     _stall?.cancel();
@@ -838,29 +766,6 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// A pretend take: listening at once, with no microphone to open, and a meter shaped like speech —
-  /// a syllable's rise and fall, with some breath in it.
-  void _startPretending(String? Function() heard) {
-    _pretending = heard;
-    var beats = 0;
-    _pretendMeter = Timer.periodic(const Duration(milliseconds: 90), (_) {
-      beats++;
-      final syllable = (sin(beats * 0.9) + 1) / 2;
-      _pretendLevel.value =
-          0.15 + 0.6 * syllable * (0.6 + 0.4 * _pretendRandom.nextDouble());
-    });
-    _takeLimit = Timer(maxTake, _reachLimit);
-    _takeClock = Stopwatch()..start();
-    _setStatus(VoiceInputStatus.listening);
-  }
-
-  void _stopPretending() {
-    _pretending = null;
-    _pretendMeter?.cancel();
-    _pretendMeter = null;
-    _pretendLevel.value = 0;
-  }
-
   /// Ends the take in progress, whatever it was doing. [stopMic] false leaves the microphone to the
   /// caller, which stops it to keep the audio.
   void _abandonTake({bool stopMic = true}) {
@@ -872,10 +777,6 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     _upload = null;
     _takeLimit?.cancel();
     _takeClock?.stop();
-    if (_pretending != null) {
-      _stopPretending();
-      return;
-    }
     if (stopMic &&
         (_status == VoiceInputStatus.starting ||
             _status == VoiceInputStatus.listening)) {
@@ -929,35 +830,6 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
 
   void _notify() {
     if (!_disposed) notifyListeners();
-  }
-}
-
-/// [VoiceInputController.level]: the recorder's meter, or the pretend one while a pretend take is on —
-/// one listenable whichever it is, so a listener added and taken off lands on the same two.
-class _TakeLevel implements ValueListenable<double> {
-  _TakeLevel({
-    required this.recorded,
-    required this.pretended,
-    required this.pretending,
-  });
-
-  final ValueListenable<double> recorded;
-  final ValueListenable<double> pretended;
-  final bool Function() pretending;
-
-  @override
-  double get value => pretending() ? pretended.value : recorded.value;
-
-  @override
-  void addListener(VoidCallback listener) {
-    recorded.addListener(listener);
-    pretended.addListener(listener);
-  }
-
-  @override
-  void removeListener(VoidCallback listener) {
-    recorded.removeListener(listener);
-    pretended.removeListener(listener);
   }
 }
 
