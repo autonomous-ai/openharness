@@ -2312,7 +2312,7 @@ describe('a lead that works on after a subagent ends', () => {
     // R5's one exception: a turn its engine failed, or the person stopped from Harness, reads Idle though its subagents run, or a
     // switch of its model or its account waited for them.
     describe.each<[string, (run: Lead) => void, LiveEvent[]]>([
-      ['its engine failed it', run => { run.refused(); run.fails() }, ABORT],
+      ['its engine failed it', run => { run.refused(); run.fails() }, FAILED],
       ['a usage limit ended it', run => { run.refused(); run.fails('rate_limit') }, END],
       // Told by the cancel itself (core/turns/cancel.ts).
       ['Harness\'s own Stop ended it', run => run.cancel(), []],

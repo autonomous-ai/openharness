@@ -1486,6 +1486,7 @@ export class BackendSocket {
       activity: () => this.activityFrameProvider?.(s) ?? null,
       waitingFor: () => this.waitingForProvider?.(s) ?? null,
       starting: () => this.startingProvider?.(s) ?? false,
+      lastTurnFailed: () => this.monitorCompletions.lastTurnFailed(s),
       gridAnnotation: this.gridAnnotation,
     })
   }

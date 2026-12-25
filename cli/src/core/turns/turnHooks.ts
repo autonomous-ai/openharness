@@ -138,7 +138,7 @@ export function createTurnHooks({
    *  already would ring that turn twice. */
   const failedEnd = (sessionId: string, { engine, card }: Failure): LiveEvent => {
     announceTurnAborted(sessionId, engine, card)
-    return abortedEnd()
+    return { type: 'turn_ended', payload: { aborted: true, error: true } }
   }
   /** The held end goes to the funnel, its turn closed and its wait over before: what the funnel runs on it reads so. */
   const deliver = (sessionId: string, failure?: Failure): boolean => {
@@ -385,7 +385,11 @@ export function createTurnHooks({
       const closing = await others.close(sessionId, { abort: error && !!rule.error, error, stop: true })
       afterStop?.(session)
       log(`[turn] ${sid(sessionId)} closed by its ${session.engine} Stop hook${rule.grace ? ' (after grace)' : ''}`)
-      emit(sessionId, rule.plainEnd ? [{ type: 'turn_ended', payload: {} }] : closing)
+      const ends: LiveEvent[] = rule.plainEnd ? [{ type: 'turn_ended', payload: {} }] : closing
+      // A failure its card told: its end says so too (#6170).
+      emit(sessionId, error && rule.error
+        ? ends.map(event => event.type === 'turn_ended' ? { ...event, payload: { ...event.payload, error: true as const } } : event)
+        : ends)
       if (error && rule.errorIfSilent && !closing.length) announceTurnAborted(sessionId, session.engine, rule.errorIfSilent)
     })().catch((err) => {
       console.error(`[hooks] ${session.engine} stop hook failed:`, errorKind(err))

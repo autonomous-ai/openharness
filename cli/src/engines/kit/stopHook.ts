@@ -86,6 +86,6 @@ export async function closeTurnOnStop(
   if (st?.turnOpen && ofIt(st) && closeTurn(sessionId, st.identity)) {
     console.log(`[turn] ${sid(sessionId)} force-closed by ${hook} hook (after grace)`)
     if (card !== undefined) announceTurnAborted(sessionId, card)
-    emit(sessionId, [{ type: 'turn_ended', payload: card === undefined ? {} : { aborted: true } }])
+    emit(sessionId, [{ type: 'turn_ended', payload: card === undefined ? {} : { aborted: true, error: true } }])
   } else leftAsLater(st)
 }
