@@ -154,9 +154,12 @@ describe("harness.log's line for a removal", () => {
     ['win32', '"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\Some One\\build.mjs"', '"C:\\Program Files\\nodejs\\node.exe"'],
     ['win32', 'powershell.exe "C:\\work\\run.ps1 -Fig plum"', 'powershell.exe'],
     ['win32', 'C:\\tools\\node.exe C:\\work\\build.mjs all', 'C:\\tools\\node.exe C:\\work\\build.mjs'],
+    ['win32', '\\\\?\\C:\\tools\\node.exe C:\\work\\build.mjs all', '\\\\?\\C:\\tools\\node.exe C:\\work\\build.mjs'],
+    ['win32', '"\\\\?\\C:\\Program Files\\nodejs\\node.exe" build.mjs', '"\\\\?\\C:\\Program Files\\nodejs\\node.exe" build.mjs'],
     ['win32', 'cmd.exe /c harness logout', 'cmd.exe'],
     ['win32', 'tool.exe "/fig:plum pear"', 'tool.exe'],
     ['linux', 'tmux: server', 'tmux: server'],
+    ['linux', 'fig-token: plumpearplum', 'fig-token:'],
     ['win32', '', 'unknown'],
   ] as const)('on %s, names a process by its program and its first word (%#)', (platform, command, expected) => {
     expect(said(platform, command)).toBe(expected)
@@ -165,12 +168,13 @@ describe("harness.log's line for a removal", () => {
   it.each([
     'FIG=plum', '--fig', '"--fig plum"', '"plum pear"', '"plum', '"plum"pear', "'plum", '{"fig":"plum"}', 'fig:plum', 'https://h.invalid/plum', 'h.invalid?plum',
     'me@h.invalid', '20261225', 'plum'.repeat(8), 'plum/'.repeat(7), `/srv/${'plum'.repeat(8)}/run.py`, `/srv/${'plum+'.repeat(7)}`,
+    'sk-plumpearplum', '/srv/sk-plumpearplum/run.py',
   ])('leaves out a first word that is no plain name (%#)', (word) => {
     for (const platform of ['darwin', 'linux', 'win32'] as const) expect(said(platform, `tool ${word} pear`)).toBe('tool')
   })
 
   it.each([
-    'FIG=plum', 'FIG=plum tool', '/srv/fig=plum/tool pear', 'https://h.invalid/plum pear', 'h.invalid?plum pear', '"plum pear', '"C:\\pear\nplum.exe" pear', 'pear\u001bplum pear',
+    'FIG=plum', 'FIG=plum tool', '/srv/fig=plum/tool pear', 'https://h.invalid/plum pear', 'h.invalid?plum pear', '"plum pear', '"C:\\pear\nplum.exe" pear', '"C:\\pear\u2028plum.exe" pear', 'pear\u001bplum pear',
   ])('leaves out a program that is no plain name (%#)', (command) => {
     for (const platform of ['darwin', 'linux', 'win32'] as const) expect(said(platform, command)).toBe('unknown')
   })
@@ -204,6 +208,8 @@ describe("harness.log's line for a removal", () => {
 // anh Dee's Mac, 2026-11-12: the session went at 04:58, and a flood of "Not signed in" lines filled harness.log to its cap, whose
 // trim took this line with it: nobody could tell what had signed the person out. Each removal is kept apart too, never trimmed.
 describe('the removals kept apart from harness.log', () => {
+  const EARLIER = '2026-11-20 04:58:09.000 [auth] sign-in removed · reason=logout · asked=terminal'
+
   it('keeps each removal\'s line in a file of its own, the last 20 of them', () => {
     const kept = join(env.ADAPTER_DATA_DIR, REMOVALS_FILE)
     rmSync(kept, { force: true })
@@ -224,11 +230,11 @@ describe('the removals kept apart from harness.log', () => {
   it('cuts a line to 2 KB, keeps the file to its person alone, and writes it whole or not at all', () => {
     const kept = join(env.ADAPTER_DATA_DIR, REMOVALS_FILE)
     rmSync(kept, { force: true })
-    writeFileSync(kept, 'an earlier removal\n')
+    writeFileSync(kept, `${EARLIER}\n`)
     chmodSync(kept, 0o644)
     removeSignIn('logout', 'terminal', () => [{ pid: 2, command: 'x'.repeat(10_000) }])
     const lines = readFileSync(kept, 'utf8').trimEnd().split('\n')
-    expect(lines[0]).toBe('an earlier removal')
+    expect(lines[0]).toBe(EARLIER)
     expect(Buffer.byteLength(lines[1]!)).toBeLessThanOrEqual(2_048)
     // Cut on a character, never inside one: a command of four-byte characters keeps whole ones, and stays within 2 KB.
     removeSignIn('logout', 'terminal', () => [{ pid: 2, command: '\u{1F98A}'.repeat(2_000) }])
@@ -245,11 +251,11 @@ describe('the removals kept apart from harness.log', () => {
   it('keeps no secret a command line carried, in the new line or the ones kept before', () => {
     const kept = join(env.ADAPTER_DATA_DIR, REMOVALS_FILE)
     rmSync(kept, { force: true })
-    writeFileSync(kept, `an earlier removal · pid=4 (node cli.js --api-key=sk-live1234567890abcdef) · ${'y'.repeat(5_000)}\n`)
+    writeFileSync(kept, `${EARLIER} · pid=4 (node cli.js --api-key=sk-live1234567890abcdef) · ${'y'.repeat(5_000)}\n`)
     removeSignIn('logout', 'terminal', () => [{ pid: 2, command: 'curl -H "Authorization: Bearer abcdefghijklmnop" --token 0123456789abcdef0123456789abcdef' }])
     const text = readFileSync(kept, 'utf8')
     for (const secret of ['sk-live1234567890abcdef', 'abcdefghijklmnop', '0123456789abcdef0123456789abcdef']) expect(text).not.toContain(secret)
-    expect(text).toMatch(/^an earlier removal · pid=4 \(node cli\.js\b/)
+    expect(text.startsWith(`${EARLIER} · pid=4 (node cli.js`)).toBe(true)
     expect(text).toMatch(/ · parent=2 \(curl\)\n$/)
     for (const line of text.trimEnd().split('\n')) expect(Buffer.byteLength(line)).toBeLessThanOrEqual(2_048)
   })
@@ -260,7 +266,7 @@ describe('the removals kept apart from harness.log', () => {
     'tool --token "plum pear" now', "tool --token='plum pear' now", 'tool "--token" "plum -pear"', 'tool "--token=plum pear" now', 'tool -tokenplum',
     'tool -pplum pear', 'tool --token -plum', 'tool --token plum --token pear', 'tool --token', 'tool --TOKEN plum', 'tool --unheard-of plum',
     'tool TOKEN=plum pear', 'tool https://h.invalid/?token=plum', 'tool {"token":"plum pear"}', 'tool -H Authorization: Basic plum', 'tool plum:pear',
-    'tool sub-is-not-a-command-but-a-long-plum pear', 'tool --fig · parent=plum',
+    'tool sub-is-not-a-command-but-a-long-plum pear', 'tool --fig · parent=plum', 'tool --fig · above=9 plum', 'tool --fig · parent=unknown plum',
   ]
 
   it('says the same in harness.log, the kept file and Export logs, with no private value however it is written', async () => {
@@ -288,16 +294,24 @@ describe('the removals kept apart from harness.log', () => {
     const kept = join(env.ADAPTER_DATA_DIR, REMOVALS_FILE)
     for (const command of PRIVATE) {
       writeFileSync(kept, [
-        `an earlier removal · reason=logout · asked=terminal · pid=4 (node cli.js logout) · parent=3 (${command}) · above=2 (-zsh)`,
-        `another · pid=4 (node cli.js logout) · parent=3 (${command} · above=2 (${command}…`, '',
+        `${EARLIER} · pid=4 (node cli.js logout) · parent=3 (${command}) · above=2 (-zsh)`,
+        `${EARLIER} · pid=4 (node cli.js logout) · parent=3 (${command} · above=2 (${command}…`, '',
       ].join('\n'))
       for (let run = 0; run < 2; run++) {
         removeSignIn('logout', 'terminal', () => [])
         const [first, second] = readFileSync(kept, 'utf8').split('\n')
-        expect(first, command).toBe('an earlier removal · reason=logout · asked=terminal · pid=4 (node cli.js) · parent=3 (tool) · above=2 (-zsh)')
-        expect(second, command).toMatch(/^another · pid=4 \(node cli\.js\) · parent=3 \(tool · above=2 \(tool\)?$/)
+        expect(first, command).toBe(`${EARLIER} · pid=4 (node cli.js) · parent=3 (tool) · above=2 (-zsh)`)
+        expect(second?.replace(/\)$/, ''), command).toBe(`${EARLIER} · pid=4 (node cli.js) · parent=3 (tool · above=2 (tool`)
       }
     }
+  })
+
+  it('says no more of one from before whose command line had several lines', () => {
+    const kept = join(env.ADAPTER_DATA_DIR, REMOVALS_FILE)
+    writeFileSync(kept, `pear) · above=2 (-zsh)\n${EARLIER} · pid=4 (node cli.js logout) · parent=3 (tool --fig\nplum\n\npear) · above=2 (-zsh)\n${EARLIER}\n`)
+    removeSignIn('logout', 'terminal', () => [])
+    const lines = readFileSync(kept, 'utf8').trimEnd().split('\n')
+    expect(lines).toEqual([`${EARLIER} · pid=4 (node cli.js) · parent=3 (tool`, EARLIER, expect.stringMatching(/ · parent=unknown$/)])
   })
 
   it('the save goes through a temporary file renamed onto the target', () => {
