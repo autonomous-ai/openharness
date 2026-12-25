@@ -164,6 +164,44 @@ void main() {
       });
     });
 
+    test('that talks all the time and never answers is dialled anew once, by '
+        'the first question that runs out 20 s after the return', () {
+      onPhone((phone) {
+        phone.unanswered('terminal_capabilities');
+        final dialled = <Duration>[];
+        final back = phone.async.elapsed;
+        phone.line().onRedial = () => dialled.add(phone.async.elapsed - back);
+        phone.awayAndBack();
+        for (var beat = 0; beat < 40; beat++) {
+          phone.async.elapse(const Duration(milliseconds: 900));
+          phone.beats();
+        }
+
+        // Asked every 3 s, for the last time at 18.
+        expect(dialled, const [Duration(seconds: 21)]);
+      });
+    });
+
+    test('that talks and answers 15 s after the return is not dialled '
+        'anew', () {
+      onPhone((phone) {
+        phone.unanswered('terminal_capabilities');
+        phone.awayAndBack();
+        for (var beat = 0; beat < 40; beat++) {
+          if (beat == 16) {
+            // 14.4 s; asked again at 15.
+            phone.line().answers['terminal_capabilities'] = (_) =>
+                capabilities();
+          }
+          phone.async.elapse(const Duration(milliseconds: 900));
+          phone.beats();
+        }
+
+        expect(phone.app.lineProved('m'), isTrue);
+        expect(phone.line().redials, 0);
+      });
+    });
+
     // The computer answers one line's requests in order, so the question waits behind them.
     test('that was asked for a restart before the look away is given the time '
         'for it, and the restart is not lost', () {
