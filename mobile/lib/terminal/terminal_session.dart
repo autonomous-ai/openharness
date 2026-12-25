@@ -1867,6 +1867,13 @@ class TerminalSession extends ChangeNotifier {
     return left;
   }
 
+  /// Ends the agent's turn by the computer's own `cancel`: it presses that engine's own key there, and nothing when no
+  /// turn runs. So a chat that only watches its terminal ([watchOnly]) stops a turn without a key of its own.
+  Future<bool> cancelTurn() async {
+    if (!acceptsMessages) return false;
+    return send('cancel', {'agentId': agentId});
+  }
+
   /// First-task suggestions replace the prompt rather than appending to it.
   /// Wait for the clear's ordered input queue before the separate message frame:
   /// otherwise a fast message could arrive before its clear. These are the

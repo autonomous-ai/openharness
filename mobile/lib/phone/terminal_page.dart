@@ -5488,7 +5488,8 @@ class _TerminalPageState extends State<TerminalPage>
     );
   }
 
-  /// The sheet's Interrupt and the chat's Stop: Esc, on a terminal taken back first when another client holds it.
+  /// The sheet's Interrupt and the chat's Stop: Esc, on a terminal taken back first when another client holds it. A chat
+  /// that only watches its terminal ([AppNotifier.chatWatches]) sends its computer `cancel` instead.
   ///
   /// ⚠️ **Offered while the terminal is only watched, so it takes it.** The row shows whenever the
   /// agent works, and a terminal held by the computer drops a key the phone sends — so Interrupt,
@@ -5507,6 +5508,19 @@ class _TerminalPageState extends State<TerminalPage>
     }
     _interruptWaiting = true;
     try {
+      // A chat that only watches its terminal has its computer end the turn, and takes nothing from whoever works there
+      // (#6210).
+      if (widget.notifier.chatWatches(widget.machineId, widget.agentId)) {
+        final session = widget.notifier
+            .paneOfAgent(widget.machineId, widget.agentId)
+            ?.session;
+        if (session == null || !await session.cancelTurn()) {
+          if (mounted) _flash('✗ not sent', error: true);
+          return;
+        }
+        _interruptedAt = widget.notifier.syncClock();
+        return;
+      }
       final session = await _sessionForInput(why: 'interrupt');
       if (!mounted) return;
       if (session == null) {
