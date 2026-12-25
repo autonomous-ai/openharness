@@ -134,6 +134,23 @@ void main() {
       expect(wire.last('terminal_open')['takeover'], isFalse);
     });
 
+    test(
+      'a chat\'s open asks to watch, and its stream takes messages but no keys',
+      () async {
+        final s = session()..watchOnly = true;
+
+        await s.open();
+        final open = wire.last('terminal_open');
+        expect(open['watch'], isTrue);
+        expect(open['takeover'], isFalse);
+        final streamId = await ready(s, readOnly: true);
+        await s.handleBinary(_keyframe(streamId));
+
+        expect(s.acceptsMessages, isTrue);
+        expect(s.acceptsInput, isFalse);
+      },
+    );
+
     test('waits for the panel\'s own measurement', () async {
       final s = session();
 
