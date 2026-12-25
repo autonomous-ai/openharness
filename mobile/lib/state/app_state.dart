@@ -3876,12 +3876,7 @@ class AppNotifier extends ChangeNotifier {
         machine.connectionStatus != ConnectionStatus.connected) {
       return;
     }
-    // Slow, not gone: the relay carried a frame from the machine after the probe went, so its
-    // session is alive and the answer is only behind the rest of its traffic.
-    final heard = connection.lastHeardOverRelayAt;
-    final heardSince =
-        heard != null && heard.isAfter(sent) && !heard.isAfter(syncClock());
-    if (!timedOut || heardSince) {
+    if (!timedOut || _heardOverRelaySince(connection, sent)) {
       _staleProbeTimeouts.remove(machineId);
       return;
     }
@@ -3899,6 +3894,13 @@ class AppNotifier extends ChangeNotifier {
       '${_shortId(machineId)}: $missed probes of a quiet relay timed out — redialling',
     );
     _recoverStaleSession(machine, connection);
+  }
+
+  /// Slow, not gone: whether the relay carried a frame from the machine after [asked], so its
+  /// session is alive and the answer is only behind the rest of its traffic.
+  bool _heardOverRelaySince(WsConn connection, DateTime asked) {
+    final heard = connection.lastHeardOverRelayAt;
+    return heard != null && heard.isAfter(asked) && !heard.isAfter(syncClock());
   }
 
   /// Silent safety-net reconciliation, ticked every [agentSyncInterval] while a machine is connected.
@@ -13524,9 +13526,15 @@ class AppNotifier extends ChangeNotifier {
   /// Asks [machine] whether it is still there, for this return alone: its line is proved by an
   /// answer, and dialled again without one. `terminal_capabilities`, for the reasons the silence
   /// watch asks it ([_probeStaleSession]).
+  ///
+  /// ⚠️ **A machine that talks meanwhile is asked again, not dialled again.** It answers one line's
+  /// requests in order, so a restart or a long list holds the answer up, and a new dial would throw
+  /// those requests away. What it said is no answer either: the system may have kept a frame from
+  /// before the line died, which costs one question more.
   Future<void> _proveLine(MachineState machine, WsConn connection) async {
     final question = machine._unproved;
     final revision = _authRevision;
+    final asked = syncClock();
     var answered = true;
     try {
       await connection.request(
@@ -13549,11 +13557,15 @@ class AppNotifier extends ChangeNotifier {
       return;
     }
     if (!answered) {
-      _redialStaleTransport(
-        machine,
-        connection,
-        why: 'back, and no answer from it in ${lineAnswersWithin.inSeconds}s',
-      );
+      if (_heardOverRelaySince(connection, asked)) {
+        unawaited(_proveLine(machine, connection));
+      } else {
+        _redialStaleTransport(
+          machine,
+          connection,
+          why: 'back, and no answer from it in ${lineAnswersWithin.inSeconds}s',
+        );
+      }
       return;
     }
     machine._unproved = null;
