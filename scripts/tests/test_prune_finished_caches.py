@@ -305,12 +305,14 @@ class TheWorkflow(unittest.TestCase):
         self.assertEqual(re.findall(r'(?m)^  ([a-z_]+):', on), ['delete', 'schedule'])
         self.assertIn('\npermissions:\n  contents: read\n  actions: write\n  pull-requests: read\n\n', self.text)
         # The token is the one value a run is given: no event field reaches a shell, a checkout or a condition.
-        self.assertEqual(re.findall(r'\$\{\{.*?\}\}', self.text), ['${{ github.token }}'])
-        # The checkout is the run's own commit, and it holds the script alone.
+        self.assertEqual({value.strip() for value in re.findall(r'\$\{\{(.*?)\}\}', self.text, re.S)}, {'github.token'})
+        # The checkout is the run's own commit, and it holds the script alone; other inputs, such as
+        # persist-credentials, are free.
         checkout = self.text.split('- uses: actions/checkout@', 1)[1].split('\n      - ', 1)[0]
-        self.assertEqual(re.findall(r'(?m)^          ([\w-]+): (.*)$', checkout),
-                         [('sparse-checkout', '/scripts/prune-finished-caches.py'),
-                          ('sparse-checkout-cone-mode', 'false')])
+        inputs = dict(re.findall(r'(?m)^          ([\w-]+): (.*)$', checkout))
+        self.assertFalse({'ref', 'repository'} & set(inputs))
+        self.assertEqual((inputs.get('sparse-checkout'), inputs.get('sparse-checkout-cone-mode')),
+                         ('/scripts/prune-finished-caches.py', 'false'))
 
     def test_every_run_sweeps_so_a_newer_waiting_run_drops_none(self):
         # GitHub keeps one waiting run per group and cancels an older waiting one: a run that skipped its sweep, a tag's
