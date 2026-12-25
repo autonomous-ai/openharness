@@ -16,7 +16,7 @@ function backend() {
     acquire: true,
     valid: true,
     action: ok,
-    captured: { state: 'succeeded', value: 'screen' } as { state: 'succeeded'; value: string } | { state: 'failed'; reason: string },
+    captured: { state: 'succeeded', value: 'screen' } as { state: 'succeeded'; value: string; pane?: { cols: number; rows: number; alternate: boolean } } | { state: 'failed'; reason: string },
     alive: true,
   }
   const terminals = {
@@ -50,6 +50,19 @@ const resolve = (target: string): RegisteredSession | undefined =>
   target === 'agent-1' || target === 'session-1' ? session : undefined
 
 describe('terminal control', () => {
+  it('a sized capture asks how the pane is drawn and gives it with the text; a plain one asks for none', async () => {
+    const { fake, terminals } = backend()
+    const control = createTerminalControl({ resolve, terminals })
+    const pane = { cols: 43, rows: 40, alternate: true }
+    fake.captured = { state: 'succeeded', value: 'screen', pane }
+    expect(await control.captureSized('agent-1', 60)).toEqual({ text: 'screen', pane })
+    expect(terminals.capture).toHaveBeenLastCalledWith(session, { historyLines: 60, sized: true })
+    expect(await control.captureTerminal('agent-1', 60)).toBe('screen')
+    expect(terminals.capture).toHaveBeenLastCalledWith(session, { historyLines: 60 })
+    fake.captured = { state: 'failed', reason: 'gone' }
+    expect(await control.captureSized('agent-1', 60)).toBeNull()
+  })
+
   it('refuses new control immediately while an uncertain move holds the agent', async () => {
     const { terminals } = backend()
     const control = createTerminalControl({ resolve, terminals, refused: () => true })

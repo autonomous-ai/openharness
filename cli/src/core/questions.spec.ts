@@ -89,6 +89,17 @@ describe('questions', () => {
     expect(asking.openRequestId('a7')).toBe('r7')
   })
 
+  it('reads how a pane is drawn where its terminal says it, and an answer asks the watcher of it', () => {
+    const { deps } = setup(), captureSized = vi.fn(async () => ({ text: 'pane' }))
+    const { asking } = setup({ terminal: { ...deps.terminal, captureSized } })
+    const controller = given(asking.questions), watcher = given(asking.questionWatcher)
+    expect(controller.captureSized).toBe(captureSized)
+    expect(watcher.captureSized).toBe(captureSized)
+    const isDrawn = vi.spyOn(asking.questionWatcher, 'isDrawn').mockReturnValue(false)
+    expect(controller.isDrawn('s1', { text: 'pane', at: 1 }, null)).toBe(false)
+    expect(isDrawn).toHaveBeenCalledExactlyOnceWith('s1', { text: 'pane', at: 1 }, null)
+  })
+
   it('drives the pane through the terminal it was given, holding it for the whole answer', () => {
     const { deps, asking } = setup()
     const controller = given(asking.questions)

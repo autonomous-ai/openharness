@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { captureTmuxPane, TmuxCaptureBatcher, tmuxCaptureArgs } from './tmuxCapture.js'
+import { captureTmuxPane, captureTmuxPaneSized, TmuxCaptureBatcher, tmuxCaptureArgs } from './tmuxCapture.js'
 
 const childProcess = vi.hoisted(() => ({ execFile: vi.fn() }))
 vi.mock('node:child_process', () => childProcess)
@@ -41,6 +41,19 @@ describe('fresh tmux capture batching', () => {
     expect(childProcess.execFile.mock.calls[0].slice(0, 3)).toEqual([
       'tmux', tmuxCaptureArgs('%7', 40, { ansi: false }), { maxBuffer: 1024 * 1024, encoding: 'utf8' },
     ])
+  })
+
+  it('a sized capture asks how the pane is drawn in the same call, and gives the text without it', async () => {
+    childProcess.execFile.mockClear()
+    childProcess.execFile.mockImplementation((_file, _args, _options, done) => done(null, 'a row\n\n43 40 1\n'))
+    expect(await captureTmuxPaneSized('%7', 40, { ansi: false })).toEqual({ text: 'a row\n\n', pane: { cols: 43, rows: 40, alternate: true } })
+    expect(childProcess.execFile).toHaveBeenCalledOnce()
+    expect(childProcess.execFile.mock.calls[0][1]).toEqual([...tmuxCaptureArgs('%7', 40, { ansi: false }),
+      ';', 'display-message', '-p', '-t', '%7', '#{pane_width} #{pane_height} #{alternate_on}'])
+    childProcess.execFile.mockImplementation((_file, _args, _options, done) => done(null, '80 24 0\n'))
+    expect(await captureTmuxPaneSized('%7')).toEqual({ text: '', pane: { cols: 80, rows: 24, alternate: false } })
+    childProcess.execFile.mockImplementation((_file, _args, _options, done) => done(new Error('missing pane'), ''))
+    expect(await captureTmuxPaneSized('%7')).toBeNull()
   })
 
   it('reads concurrent panes in one process without mixing ANSI, empty, or multiline captures', async () => {

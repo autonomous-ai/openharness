@@ -110,6 +110,13 @@ describe('read-only engine screen workers', () => {
     for (const value of [null, 0, 1, 2.5, 100, '2']) expect(screenReading(asked(value)), String(value)).toBe(false)
   })
   // A permission as its pane draws it, to be known again at another width (#6172): how wide and its rows, together.
+  it('accepts the width a permission is drawn for only as a width, and that it is still to be drawn anew only as that (#6247)', () => {
+    const asked = (more: object) => ({ ...answer, messageHold: 'permission_open', question: { kind: 'question', permission: true, question: 'Approve Bash command: ls',
+      multi: false, rows: [{ number: '1', label: 'Yes', checked: false }], typeRow: null, ...more } })
+    for (const more of [{}, { frame: 43 }, { frame: 43, undrawn: true }]) expect(screenReading(asked(more))).toBe(true)
+    for (const more of [{ frame: 0 }, { frame: 4.5 }, { frame: '43' }, { undrawn: false }, { undrawn: 1 }]) expect(screenReading(asked(more))).toBe(false)
+  })
+
   it('accepts a permission as drawn only with its width and its rows', () => {
     const asked = (drawn: unknown) => ({ ...answer, messageHold: 'permission_open', question: { kind: 'question', permission: true, question: 'Approve Bash command: ls',
       multi: false, rows: [{ number: '1', label: 'Yes', checked: false }], typeRow: null, drawn } })

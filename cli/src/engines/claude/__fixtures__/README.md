@@ -669,6 +669,17 @@ again at each width, back at 100 columns as at first.
 | permission-subagent-width-2.1.358-{100x40,60x40,43x40}.txt | a background subagent's command: at 43 its heading stands in two columns over two rows |
 | permission-subagent-edit-2.1.358-{100x40,43x40}.txt | a background subagent's Edit: at 43 `Edit file · from the general-purpose` stands whole and `agent` under its `·`. Its work folder's name was put for another of the same length |
 
+## A pane made narrower, not drawn anew yet (#6247)
+
+A dialog of 2.1.358 as captured at the first width, printed into a pane of that width on tmux 3.8's alternate screen, the pane
+then resized with nothing drawing it anew. A card waits until the pane is drawn anew.
+
+| File | Shows |
+|---|---|
+| permission-redraw-row-2.1.358-120to43x40.txt | a command on one row |
+| permission-redraw-rows-2.1.358-100to43x40.txt | a command behind its gutter; its project folder's name was put for another of the same length |
+| permission-redraw-edit-2.1.358-100to43x40.txt | the Edit of `permission-width-edit-2.1.358-100x40.txt` |
+
 ## Claude Code 2.1.358 MCP elicitation (form, choice, URL)
 
 Real captures of Claude Code 2.1.358 (linux-arm64, from its npm package) in a container with no network: a throwaway
