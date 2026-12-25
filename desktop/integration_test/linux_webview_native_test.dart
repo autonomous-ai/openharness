@@ -131,6 +131,19 @@ void main() {
     await desk.type('b');
     await desk.until(() => desk.heard.contains('b'), 'another viewer');
   });
+
+  // GTK once gave it its whole page's size: it covered the pane below, and kept
+  // its width as its pane shrank, over the divider (#6245).
+  testWidgets('a viewer is as large as its pane, not its page', (tester) async {
+    final desk = await _Desk.open(tester);
+    await desk.show(viewer: true);
+    await desk.fits('its first showing');
+    await desk.show(viewer: false);
+    await desk.show(viewer: true, another: true);
+    await desk.fits('coming back to half the width');
+    await desk.show(viewer: true);
+    await desk.fits('having the width again');
+  });
 }
 
 /// The app's own window over another program's, a field above a viewer in it,
@@ -238,6 +251,22 @@ class _Desk {
           'After $what: the page heard $heard, the field holds "${text.text}", '
           'the window behind got $pressedBehind.',
         );
+      }
+      await _tester.pump(const Duration(milliseconds: 50));
+    }
+  }
+
+  Future<void> fits(String what) async {
+    final pane = _tester.getSize(find.byType(WebViewWidget).first);
+    final want = '${pane.width.truncate()}x${pane.height.truncate()}';
+    final giveUp = DateTime.now().add(const Duration(seconds: 10));
+    while (true) {
+      final page = await _controller.runJavaScriptReturningResult(
+        "innerWidth + 'x' + innerHeight",
+      );
+      if ('$page'.contains(want)) return;
+      if (DateTime.now().isAfter(giveUp)) {
+        fail('After $what: the viewer is $page in a pane of $want.');
       }
       await _tester.pump(const Duration(milliseconds: 50));
     }
