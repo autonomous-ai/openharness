@@ -11,10 +11,7 @@ import 'package:harness_mobile/phone/phone_shell.dart';
 import 'package:harness_mobile/phone/phone_shell_scope.dart';
 import 'package:harness_mobile/phone/welcome/phone_welcome.dart';
 import 'package:harness_mobile/state/app_state.dart';
-import 'package:xterm/xterm.dart' show Terminal, TerminalView;
-// The mirror is not exported; what it knows of the rows above is read off it.
-// ignore: implementation_imports
-import 'package:xterm/src/ui/render.dart' show RenderTerminal;
+import 'package:xterm/xterm.dart' show Terminal;
 
 import 'claude_scroll/bench.dart';
 import 'perf/frames.dart';
@@ -43,7 +40,9 @@ void main() {
   final binding = PerfBinding()
     ..framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.benchmarkLive;
   final options = ClaudeScrollOptions.fromEnvironment();
-  // Tried in turn: the first with a long enough transcript is measured.
+  // The first of them found on this phone's computers is measured: name
+  // agents with hundreds of rows above their screen, or the flicks measure
+  // the top of a short transcript.
   const agentNames = String.fromEnvironment(
     'CLAUDE_AGENT_NAME',
     defaultValue: 'Mobile features',
@@ -69,11 +68,7 @@ void main() {
   }, timeout: const Timeout(Duration(minutes: 15)));
 }
 
-/// The rows above the screen a measured agent must have — known, fetched
-/// ahead — for flicks to measure more than the top of its transcript.
-const _rowsWanted = 300;
-
-/// The agent measured, and what each one tried had above its screen.
+/// The agent measured.
 Map<String, Object?> _chosen = {};
 
 /// The app, computer and agent [_openAgent] opened.
@@ -122,10 +117,9 @@ Future<T> _until<T extends Object>(
   throw StateError('never got $what in ${seconds}s');
 }
 
-/// The app started as on a tap of its icon; each of [agentNames] on this
-/// phone's computers opened in turn on the home screen and left to fetch
-/// ahead, until one has [_rowsWanted] rows above its screen — else the one
-/// with most. Answers how to read the chosen agent's emulator.
+/// The app started as on a tap of its icon, and the first of [agentNames]
+/// found on this phone's computers opened on the home screen. Answers how to
+/// read its emulator.
 Future<Terminal Function()> _openAgent(List<String> agentNames) async {
   unawaited(app.main());
   final shell = await _until('the app signed in', () {
@@ -135,40 +129,22 @@ Future<Terminal Function()> _openAgent(List<String> agentNames) async {
     return findElement((w) => w is PhoneShell);
   });
   final notifier = (shell.widget as PhoneShell).notifier;
-  final tried = <String, int>{};
-  (String, String, String)? chosen;
-  var chosenRows = -1;
-  for (final name in agentNames.map((n) => n.trim())) {
-    final (machineId, agentId) = await _until('agent "$name"', () {
+  final names = [for (final name in agentNames) name.trim()];
+  final (name, machineId, agentId) = await _until('one of $names', () {
+    for (final name in names) {
       for (final entry in notifier.machineStates.entries) {
         for (final agent in entry.value.agents) {
           if (agent.name == name && agent.engine == 'claude') {
-            return (entry.key, agent.id);
+            return (name, entry.key, agent.id);
           }
         }
       }
-      return null;
-    }, seconds: 60);
-    final terminal = await _show(notifier, name, machineId, agentId);
-    // Time to fetch the rows above, as it does for anyone who opens it.
-    await _wait(8000);
-    final above = _rowsAbove(terminal());
-    tried[name] = above;
-    print('[scroll] "$name" · $above rows known above the screen');
-    if (above > chosenRows) {
-      chosenRows = above;
-      chosen = (name, machineId, agentId);
     }
-    if (above >= _rowsWanted) break;
-  }
-  final (name, machineId, agentId) = chosen!;
-  _chosen = {'name': name, 'rowsAbove': chosenRows, 'tried': tried};
-  final (_, heldMachine, heldAgent) = _held!;
-  final terminal = heldMachine == machineId && heldAgent == agentId
-      ? () => notifier.paneOfAgent(machineId, agentId)!.session!.terminal
-      : await _show(notifier, name, machineId, agentId);
-  print('[scroll] measuring "$name" · tried $tried');
-  return terminal;
+    return null;
+  }, seconds: 60);
+  _chosen = {'name': name};
+  print('[scroll] measuring "$name"');
+  return _show(notifier, name, machineId, agentId);
 }
 
 /// [agentId] opened on the home screen, as a tap on it does, its terminal
@@ -207,36 +183,4 @@ Future<Terminal Function()> _show(
     ' · ${status?.name}',
   );
   return terminal;
-}
-
-/// Rows of [terminal]'s agent the mirror knows above the screen.
-int _rowsAbove(Terminal terminal) {
-  RenderTerminal? render;
-  void visit(Element element) {
-    if (render != null) return;
-    if (element.widget case TerminalView(:final terminal)
-        when identical(terminal, terminal)) {}
-    final object = element.renderObject;
-    if (object is RenderTerminal) {
-      render = object;
-      return;
-    }
-    element.visitChildElements(visit);
-  }
-
-  final view = findElement(
-    (w) => w is TerminalView && identical(w.terminal, terminal),
-  );
-  view?.visitChildElements(visit);
-  final mirror = render?.debugRemoteScrollMirror;
-  if (mirror == null) return 0;
-  var rows = 0;
-  for (
-    var row = mirror.display.round() + mirror.top - 1;
-    mirror.rowAt(row) != null;
-    row--
-  ) {
-    rows++;
-  }
-  return rows;
 }
