@@ -1443,6 +1443,35 @@ void main() {
       expect(red(second), [(b64e(box2.pub), true)]);
     });
 
+    for (final more in [32, 70]) {
+      test(
+        'a red removal stays red when its new signer signs out and $more more come and go',
+        () async {
+          await backend.add(box2, 'machine', _mid2, 'box2');
+          final first = await launch();
+          await backend.add(box3, 'machine', _mid3, 'box3');
+          await first.deviceLog!.refresh();
+          // box3, new here, takes box2 out and then signs itself out: still the device nobody looked at.
+          await backend.removeBy(b64e(box2.pub), box3);
+          await backend.removeBy(b64e(box3.pub), box3);
+          for (var i = 0; i < more; i++) {
+            final b = await E2eeIdentity.fromSeed(List.filled(32, 100 + i));
+            await backend.add(b, 'viewer', '', 'phone $i');
+            await backend.removeBy(b64e(b.pub), b);
+          }
+          await first.deviceLog!.refresh();
+          await settle();
+          List<(String, bool)> red(AppNotifier app) => [
+            for (final r in NewDeviceBanner.removalsShown(app))
+              if (r.pub == b64e(box2.pub)) (r.pub, r.red),
+          ];
+          expect(red(first), [(b64e(box2.pub), true)]);
+          final second = await restart(first);
+          expect(red(second), [(b64e(box2.pub), true)]);
+        },
+      );
+    }
+
     test('each band keeps its own closing, also when it cannot be saved', () async {
       final app = await launch();
       await backend.add(box2, 'machine', _mid2, 'box2');
