@@ -44,6 +44,12 @@ const Phone _iPhone15 = (
   bottom: 34,
   keyboard: 336,
 );
+const Phone _iPhone15OnItsSide = (
+  size: Size(852, 393),
+  top: 0,
+  bottom: 21,
+  keyboard: 209,
+);
 
 final _arrow = find.byIcon(LucideIcons.rotateCcw);
 
@@ -1648,35 +1654,70 @@ void main() {
     }
   }
 
-  for (final (what, size, lines) in [
-    ('two of them on a large phone', largePhone, 2),
-    ('one of them on the smallest phone', smallestPhone, 1),
+  // Six, as ever, and fewer only where the room between the title and the keyboard ends.
+  for (final (where, size, scale, alone, beside) in [
+    ('the smallest phone', smallestPhone, 1.0, 6, 2),
+    ('the smallest phone, the largest text', smallestPhone, 19 / 14, 4, 1),
+    ('an iPhone SE', smallPhone, 1.0, 6, 6),
+    ('an iPhone SE, the largest text', smallPhone, 19 / 14, 6, 4),
+    ('an iPhone 15', _iPhone15, 1.0, 6, 6),
+    ('a large phone, the largest text', largePhone, 19 / 14, 6, 6),
+    ('an iPhone 15 on its side', _iPhone15OnItsSide, 1.0, 1, 1),
   ]) {
-    testWidgets('words of several lines keep them beside one not sent, with '
-        '$what in sight', (tester) async {
-      final phone = await open(tester, size: size);
-      await phone.putNotSent();
-      raiseKeyboard(tester);
-      await frames(tester);
-      final box = find.byType(TextField);
-      await phone.type('one\ntwo\nthree');
-      expect(phone.boxText, 'one\ntwo\nthree');
-      final words = tester
-          .state<EditableTextState>(
-            find.descendant(of: box, matching: find.byType(EditableText)),
-          )
-          .renderEditable;
-      expect(words.size.height, closeTo(lines * words.preferredLineHeight, 3));
-      expect(
-        tester
-            .state<ScrollableState>(
-              find.descendant(of: box, matching: find.byType(Scrollable)),
+    for (final (what, act, lines) in <(String, _Step, int)>[
+      ('alone', (_) async {}, alone),
+      ('under one not sent', (phone) => phone.putNotSent(), beside),
+    ]) {
+      testWidgets('with the keyboard up $lines of the words\' lines show on '
+          '$where, $what', (tester) async {
+        final phone = await open(tester, size: _iPhone15);
+        await act(phone);
+        setPhone(tester, size);
+        phone.textScale = scale;
+        await phone.show('a');
+        raiseKeyboard(tester);
+        await phone.typeAt('one\ntwo\nthree\nfour\nfive\nsix\nseven');
+        final box = find.byType(TextField);
+        final words = tester
+            .state<EditableTextState>(
+              find.descendant(of: box, matching: find.byType(EditableText)),
             )
-            .axisDirection,
-        AxisDirection.down,
-      );
-      await phone.close();
-    });
+            .renderEditable;
+        expect(
+          words.size.height,
+          closeTo(lines * words.preferredLineHeight, 3),
+        );
+        expect(
+          tester
+              .state<ScrollableState>(
+                find.descendant(of: box, matching: find.byType(Scrollable)),
+              )
+              .axisDirection,
+          AxisDirection.down,
+        );
+        final (cursor, height) = phone.cursor;
+        expect(cursor.bottom, lessThanOrEqualTo(height + 1));
+        Rect at(Finder finder) => tester.getRect(finder);
+        expect(
+          at(find.byTooltip('Send')).bottom,
+          lessThanOrEqualTo(size.size.height - size.keyboard),
+        );
+        if (what != 'alone') {
+          expect(
+            at(find.text('Not sent')).bottom,
+            lessThanOrEqualTo(at(box).top),
+          );
+        }
+        // On its side the phone has no room for both the title and the row.
+        if (size != _iPhone15OnItsSide) {
+          expect(
+            at(_card).top,
+            greaterThanOrEqualTo(at(find.text('main')).bottom),
+          );
+        }
+        await phone.close();
+      });
+    }
   }
 
   void expectCursorInSight(AttachPhone phone, String when) {
@@ -1713,12 +1754,12 @@ void main() {
   }, variant: phoneSystems);
 
   testWidgets('the cursor\'s line stays in sight as the box gets lower: a '
-      'picture fails on an iPhone SE', (tester) async {
-    final phone = await open(tester, size: smallPhone);
+      'picture fails on the smallest phone', (tester) async {
+    final phone = await open(tester, size: smallestPhone);
     await phone.pickPicture();
     await phone.begins(1);
     raiseKeyboard(tester);
-    await phone.typeAt('one\ntwo');
+    await phone.typeAt('one\ntwo\nthree');
     final (_, before) = phone.cursor;
     expectCursorInSight(phone, 'on its way');
     await phone.refuses();
