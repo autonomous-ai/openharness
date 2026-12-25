@@ -71,7 +71,7 @@ import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/termi
 import { accountTabsOf, type Directory, type DirectoryTab, inAccount, keysTab, MessageDirectory, type Member, OUTSIDE_ANY_TAB } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
-import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, deliveryLine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, isMessageId, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, ownReason, parseFileHeader, parseMessage, type Recipient, rendered, SEND_TIMEOUT_MS, sentStatus, shownReason, shownStatus, tabLabel, type TabNote, type Teammate, why, type Why } from './model.js'
+import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, deliveryLine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, header, isMessageId, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, ownReason, parseFileHeader, parseMessage, type Recipient, rendered, SEND_TIMEOUT_MS, sentStatus, shown, shownReason, shownStatus, tabLabel, type TabNote, type Teammate, why, type Why } from './model.js'
 import { type LogTab, logTabsFor } from './logTabs.js'
 import { kindOfCode, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { FileSpool } from './fileSpool.js'
@@ -219,6 +219,8 @@ const ACCOUNT_REFUSALS = new Map<string, typeof AGENT_MESSAGES_REFUSALS[number]>
   ['AMBIGUOUS_RECIPIENT', 'ambiguous'], ['OTHER_ACCOUNT', 'other_account'], ['NOT_YOURS', 'not_yours'], ['TOO_OLD', 'too_old']])
 /** How old an inbox file nothing here waits on must be before a start sweeps it away. */
 export const SWEEP_AFTER_MS = 10 * 60_000
+/** The ids one `delivered` ask is read for (#6168): a chat's page is well under this. */
+export const DELIVERED_IDS = 50
 /** How long a delivery no tab carries (Agent Messages turned off, or the tab left) is held, given to no one, before
  *  it fails. */
 export const HELD_OUTSIDE_MS = 5 * 60_000
@@ -2959,6 +2961,29 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   }
 
   /**
+   * Which of [payload]'s ids are messages this computer delivered to its agent `agentId`, for the owner's phone to tell a
+   * row of that agent's chat as a teammate's (#6168): each with its head as it was drawn for that agent, its sender, and
+   * the hash of the text typed into it, when it was typed; and in `others`, those it knows as messages that never went to
+   * that agent, so a row heading one is the person's. At most `DELIVERED_IDS` an ask.
+   */
+  function delivered(payload: Record<string, unknown>): Record<string, unknown> {
+    const agentId = typeof payload.agentId === 'string' ? payload.agentId : ''
+    const ids = agentId && Array.isArray(payload.ids) ? payload.ids.filter(isMessageId).slice(0, DELIVERED_IDS) : []
+    const messages: Array<Record<string, unknown>> = [], others: string[] = []
+    for (const id of ids) {
+      const entry = store.entry(id)
+      if (!entry) continue
+      const { message } = entry
+      if (!message.to.some((to) => to.machineId === self() && to.agentId === agentId)) { others.push(id); continue }
+      if (!entry.statuses.some((s) => s.machineId === self() && s.agentId === agentId && s.state === 'delivered')) continue
+      const typed = entry.typed?.[agentId]
+      messages.push({ id, head: header(message, account?.accountId, fromTabOf(message, agentId)), from: shown(message.from.name), fyi: !!message.fyi,
+        ...(typed ? { typed } : {}) })
+    }
+    return { messages, others }
+  }
+
+  /**
    * Inbox files nothing here is waiting to deliver, from a service that stopped or a daemon long gone (the inboxes
    * are every daemon's on this computer): removed once they are old enough not to be another live daemon's
    * delivery in the making, which that daemon puts back anyway.
@@ -3348,6 +3373,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           // A program acting for the person, here or on another of the owner's machines (replyLocal.ts).
           case 'reply_local': return replyLocal(payload)
           case 'history': return history(payload)
+          case 'delivered': return delivered(payload)
           // The windows' sidebar: every harness of a desk tab, shared or not, with its state and one line on what it does.
           case 'tab_activity': return tabActivity(String(payload.tabId))
           case 'tab_pub': return { pub: await core.account.tabKey.publicKey() }
