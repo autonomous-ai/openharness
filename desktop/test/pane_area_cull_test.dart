@@ -299,6 +299,17 @@ void main() {
         expect(frame.width, closeTo(latest.width, 0.001));
         expect(frame.height, closeTo(latest.height, 0.001));
         expect(frame.intersect(area).height, closeTo(frame.height / 2, 1));
+
+        // No new canvas build between scrolls. Each tile keeps the size it
+        // took on screen, even if it goes offstage before the drag settles.
+        final near = tab.panes[1];
+        expect(_painted(near), isFalse);
+        expect(near.lastViewSize, latest);
+        await _wheel(tester, mouse, -scroll.offset);
+        expect(_painted(far), isFalse);
+        expect(far.lastViewSize, frame.size);
+        await _wheel(tester, mouse, target);
+        expect(_rect(tester, far), frame);
       } finally {
         await _close(tester, tab.app);
       }
