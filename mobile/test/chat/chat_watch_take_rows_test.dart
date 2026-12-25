@@ -579,6 +579,36 @@ void main() {
     },
   );
 
+  testWidgets("Stop while a picture's take is on its way leaves it the take", (
+    tester,
+  ) async {
+    final phone = _Phone(tester);
+    await phone.open();
+    await phone.chat.starts();
+    await phone.chat.beats();
+    expect(stopButton, findsOneWidget);
+    phone.computer.holdsTakes = true;
+
+    await phone.openLibrary();
+    await phone.picked('assets/app_icon.png', () => phone.computer.takeHeld);
+    await tester.tap(stopButton);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await phone.computer.answersTakes();
+    await phone.until(
+      () => phone.attached.single.state != AttachedState.onItsWay,
+    );
+    await phone.until(() => phone.computer.steps.last == 'watch');
+
+    expect(phone.computer.cancels, [
+      {'agentId': 'a'},
+    ]);
+    expect(phone.attached.single.state, AttachedState.there);
+    expect(phone.computer.steps, ['watch', 'take', 'paste', 'watch']);
+    phone.watchedAgain();
+    await phone.close();
+  });
+
   testWidgets(
     'a picture whose turn comes while its page is away is not sent, and goes '
     'again from the page',
