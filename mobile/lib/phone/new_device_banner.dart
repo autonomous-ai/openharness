@@ -33,6 +33,7 @@ class NewDeviceBanner extends StatelessWidget {
   /// not take it again.
   static bool showing(AppNotifier notifier) =>
       notifier.deviceRemovals.isNotEmpty ||
+      notifier.deviceRemovalsOver > 0 ||
       notifier.departedDevices.isNotEmpty ||
       notifier.newDevices.isNotEmpty;
 
@@ -79,6 +80,18 @@ class NewDeviceBanner extends StatelessWidget {
           more: removed.length - 1 + notifier.deviceRemovalsOver,
           onGotIt: () => notifier.dismissDeviceRemoval(removal.pub),
           onReview: removal.red ? () => _reviewSigner(removal) : null,
+        )
+      // Only the count of those pushed out is left: it has a band of its own.
+      else if (notifier.deviceRemovalsOver > 0)
+        _RemovedCountBand(
+          count: notifier.deviceRemovalsOver,
+          onGotIt: notifier.dismissDeviceRemovalsOver,
+          onReview: () => unawaited(
+            navigator.currentState?.push(
+                  phoneRoute((_) => DeviceHistoryPage(notifier: notifier)),
+                ) ??
+                Future<void>.value(),
+          ),
         ),
       if (departedShown != null)
         _DepartedBand(
@@ -226,6 +239,56 @@ class _RemovalBand extends StatelessWidget {
             TextButton(onPressed: onGotIt, child: const Text('Got it')),
             if (onReview != null)
               TextButton(onPressed: onReview, child: const Text('Review')),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// "Devices removed": more removals than the phone keeps, the ones it no longer holds, by their number.
+/// "History" names each.
+class _RemovedCountBand extends StatelessWidget {
+  const _RemovedCountBand({
+    required this.count,
+    required this.onGotIt,
+    required this.onReview,
+  });
+
+  final int count;
+  final VoidCallback onGotIt;
+  final VoidCallback onReview;
+
+  @override
+  Widget build(BuildContext context) {
+    AppTheme.watch(context);
+    final tty = Tty.of(context);
+    return Material(
+      color: Color.alphaBlend(tty.dim.withValues(alpha: 0.12), tty.ground),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(Tty.origin, 8, 8, 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                key: const Key('device-removed-count-banner'),
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Devices removed',
+                    style: tty.style(weight: FontWeight.w600),
+                  ),
+                  Text(
+                    count == 1
+                        ? '1 more device was removed from your account.'
+                        : '$count more devices were removed from your account.',
+                    style: tty.style(),
+                  ),
+                ],
+              ),
+            ),
+            TextButton(onPressed: onGotIt, child: const Text('Got it')),
+            TextButton(onPressed: onReview, child: const Text('History')),
           ],
         ),
       ),

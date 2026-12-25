@@ -1405,6 +1405,19 @@ void main() {
       expect(third.deviceRemovals, isEmpty);
       expect(third.deviceRemovalsOver, 1);
       expect(NewDeviceBanner.showing(third), isTrue);
+      // Closed while it cannot be saved: the next read does not bring it back.
+      disk.failDevLogWrites = true;
+      third.dismissDeviceRemovalsOver();
+      await settle();
+      disk.failDevLogWrites = false;
+      await third.deviceLog!.refresh();
+      await settle();
+      expect(NewDeviceBanner.showing(third), isFalse);
+      third.dismissDeviceRemovalsOver();
+      await settle();
+      final fourth = await restart(third);
+      expect(fourth.deviceRemovalsOver, 0);
+      expect(NewDeviceBanner.showing(fourth), isFalse);
     });
 
     test('a red removal is the last to leave the list', () async {

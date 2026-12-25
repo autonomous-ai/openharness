@@ -2903,6 +2903,8 @@ class AppNotifier extends ChangeNotifier {
     deviceRemovals.clear();
     deviceRemovalsOver = 0;
     _failedDismissals.clear();
+    _failedRemovalCloses.clear();
+    _failedOverClose = false;
     _deviceListFrozen = false;
     _deviceListTooMany = false;
   }
@@ -4498,7 +4500,7 @@ class AppNotifier extends ChangeNotifier {
     if (deviceRemovals.any((r) => r.pub == n.pub)) return;
     // A read of the log under way may predate it: the next one has it.
     _pendingSyncGen++;
-    _failedDismissals.remove(n.pub);
+    _failedRemovalCloses.remove(n.pub);
     deviceRemovals.add(n);
     devicesRevision++;
     if (!_disposed) notifyListeners();
@@ -4510,10 +4512,29 @@ class AppNotifier extends ChangeNotifier {
   void dismissDeviceRemoval(String pub) {
     _pendingSyncGen++;
     deviceRemovals.removeWhere((r) => r.pub == pub);
-    if (deviceRemovals.isEmpty) deviceRemovalsOver = 0;
     unawaited(_seeRemovalInLog(pub));
     notifyListeners();
   }
+
+  /// The band of the removals pushed out unseen closed ([deviceRemovalsOver]): saved, as a removal's.
+  void dismissDeviceRemovalsOver() {
+    _pendingSyncGen++;
+    deviceRemovalsOver = 0;
+    unawaited(() async {
+      try {
+        await _deviceLog?.seeRemovedOver();
+      } catch (error) {
+        debugPrint('devices: could not save the closed count: $error');
+        _failedOverClose = true;
+      }
+    }());
+    notifyListeners();
+  }
+
+  /// Removals closed here whose save failed: the next read of the log must not bring their band back.
+  /// A set of their own, so another band of the same key is left as the file has it.
+  final Set<String> _failedRemovalCloses = {};
+  bool _failedOverClose = false;
 
   Future<void> _seeRemovalInLog(String pub) async {
     final log = _deviceLog;
@@ -4522,7 +4543,7 @@ class AppNotifier extends ChangeNotifier {
       await log.seeRemoval(pub);
     } catch (error) {
       debugPrint('devices: could not save the closed removal: $error');
-      _failedDismissals.add(pub);
+      _failedRemovalCloses.add(pub);
     }
   }
 
@@ -4581,14 +4602,15 @@ class AppNotifier extends ChangeNotifier {
     );
     final nextRemoved = [
       for (final r in listing.removed)
-        if (!_failedDismissals.contains(r.pub)) r,
+        if (!_failedRemovalCloses.contains(r.pub)) r,
     ];
+    final nextOver = _failedOverClose ? 0 : listing.removedOver;
     final sameRemoved =
         listEquals(
           [for (final r in nextRemoved) (r.pub, r.red)],
           [for (final r in deviceRemovals) (r.pub, r.red)],
         ) &&
-        listing.removedOver == deviceRemovalsOver;
+        nextOver == deviceRemovalsOver;
     if (same && sameDeparted && sameRemoved && !frozenChanged) return;
     newDevices
       ..clear()
@@ -4599,7 +4621,7 @@ class AppNotifier extends ChangeNotifier {
     deviceRemovals
       ..clear()
       ..addAll(nextRemoved);
-    deviceRemovalsOver = listing.removedOver;
+    deviceRemovalsOver = nextOver;
     notifyListeners();
   }
 

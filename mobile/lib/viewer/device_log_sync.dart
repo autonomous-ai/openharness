@@ -954,8 +954,9 @@ class ViewerDeviceLog {
     return all.skip(max(0, all.length - _departedKept)).toList();
   }
 
-  /// [file]'s unseen removals plus [more] (a key once, at its newest); the oldest go first past
-  /// [_departedKept], counted in [_File.removedOver].
+  /// [file]'s unseen removals plus [more] (a key once, at its newest). Past [_departedKept] the first
+  /// out is one its departed band tells (it signed itself out), then a neutral one, a red one last,
+  /// each the oldest of its kind. Only those no other band tells are counted in [_File.removedOver].
   void _keepRemoved(_File file, List<DeviceRemovalNotice> more) {
     if (more.isEmpty) return;
     final pubs = {for (final n in more) n.pub};
@@ -964,10 +965,28 @@ class ViewerDeviceLog {
         if (!pubs.contains(r.pub)) r,
       ...more,
     ];
-    final over = max(0, all.length - _departedKept);
+    final over = all.length - _departedKept;
+    if (over <= 0) {
+      file.removed = all;
+      return;
+    }
+    final departed = {for (final d in file.departed) d.pub};
+    final pending = {...file.pending, ...departed};
+    bool ghost(DeviceRemovalNotice r) =>
+        r.selfRemoved && departed.contains(r.pub);
+    bool red(DeviceRemovalNotice r) =>
+        !r.selfRemoved && pending.contains(r.signer);
+    final out = [
+      ...all.where(ghost),
+      ...all.where((r) => !ghost(r) && !red(r)),
+      ...all.where((r) => !ghost(r) && red(r)),
+    ].take(over).toSet();
     file
-      ..removed = all.skip(over).toList()
-      ..removedOver = file.removedOver + over;
+      ..removed = [
+        for (final r in all)
+          if (!out.contains(r)) r,
+      ]
+      ..removedOver = file.removedOver + out.where((r) => !ghost(r)).length;
   }
 
   /// The kept log of [acct], left in the archive; null when there is none.
@@ -2010,14 +2029,15 @@ class ViewerDeviceLog {
   }
 
   /// The removal of [pub] was seen (its band closed): it is not told again, here or after a restart.
-  /// The last one seen takes the count of those pushed out unseen with it.
   Future<void> seeRemoval(String pub) => _change((file) {
     file.removed = [
       for (final r in file.removed)
         if (r.pub != pub) r,
     ];
-    if (file.removed.isEmpty) file.removedOver = 0;
   });
+
+  /// The count of removals pushed out unseen was seen (its band closed).
+  Future<void> seeRemovedOver() => _change((file) => file.removedOver = 0);
 
   /// The "Already on your account" list was acknowledged: the first read is over, whatever comes after
   /// is news — or a backend that stalls that read could add a key to a list nobody looks at again.
