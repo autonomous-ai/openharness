@@ -20,7 +20,7 @@ import { hostname } from 'os'
 import { backendName, env } from '../config/env.js'
 import { tuiPresence, WINDOW_SURFACES, type LocalWindows, type WindowSurface } from '../lib/windowSurfaces.js'
 import { AuthSessionError } from '../lib/authSession.js'
-import { AuthSessionManager } from '../lib/authRefresh.js'
+import { AuthSessionManager, renewalReason } from '../lib/authRefresh.js'
 import { backendHttpBase } from '../lib/backendHttpBase.js'
 import { BACKEND_IDLE_DEADLINE_MS, watchSocketLiveness, type LivenessWatch } from '../lib/wsLiveness.js'
 import { decodeTerminalHop, TerminalHopDirection } from '../lib/terminalBinary.js'
@@ -112,6 +112,13 @@ export class UpstreamLink {
   private connecting = false
   /** A 401 on the upgrade is being answered with a token refresh; that refresh owns the next connect. */
   private retryingAuth = false
+  /** Why the sign-in is not renewed, as the log last said it: forgotten once a token is had. */
+  private notRenewed: string | null = null
+  /** The token the backend last refused: read again from disk, it is not a token had. */
+  private refusedToken: string | null = null
+  /** When the link was lost or its first try failed; null while it is up. By `Date`, the one clock that counts a sleep
+   *  on every platform. */
+  private awaySince: number | null = null
   private readonly auth: Pick<AuthSessionManager, 'accessToken'>
   /** Constructor-without-auth is retained for isolated unit tests only. */
   private readonly testToken?: string
@@ -182,15 +189,18 @@ export class UpstreamLink {
       token = this.testToken ?? await this.auth.accessToken()
     } catch (err) {
       this.connecting = false
+      this.awaySince ??= Date.now()
       this.events.status(false)
       // Anything but a rejected refresh token (the backend down, another process refreshing) re-enters
       // the backoff: a flat second had every signed-in machine asking /api/auth/refresh once a second
       // for as long as the backend was away.
       // Nor does one SSO has stopped confirming ("sign in again"): it waits the longest, until the person signs in.
       const delay = err instanceof AuthSessionError && (err.code === 'INVALID_REFRESH' || err.code === 'SIGN_IN_AGAIN') ? MAX_DELAY_MS : reconnectDelay(this.attempts++)
+      this.sayNotRenewed(err, delay)
       if (!this.closed) this.redialIn(delay)
       return
     }
+    if (token !== this.refusedToken) this.notRenewed = null
     if (this.closed) { this.connecting = false; return }
     // On timeout `ws` emits 'error' ("Opening handshake has timed out") then 'close', which lands in
     // onGone below and re-enters the ordinary backoff — the same path a refused connection takes.
@@ -201,7 +211,9 @@ export class UpstreamLink {
     ws.on('open', () => {
       this.openedAt = Date.now()
       // `harness start` waits for the marker (lib/daemonLaunch.ts); the URL names this computer's hostname.
-      console.log(`[backend] connected · ${backendName(this.url)}`)
+      const away = this.awaySince === null ? '' : ` · back after ${Math.round(Math.max(0, Date.now() - this.awaySince) / 1000)}s`
+      this.awaySince = null
+      console.log(`[backend] connected · ${backendName(this.url)}${away}`)
       this.events.status(true)
       this.drainQueue()
       this.events.up()
@@ -248,6 +260,7 @@ export class UpstreamLink {
     const onGone = (why: string): void => {
       if (this.ws !== ws) return
       this.ws = null
+      this.awaySince ??= Date.now()
       if (this.openedAt && Date.now() - this.openedAt >= STABLE_MS) this.attempts = 0
       this.openedAt = 0
       if (this.heartbeat) { this.heartbeat.stop(); this.heartbeat = null }
@@ -282,9 +295,11 @@ export class UpstreamLink {
       // session is over; everything else is a transient and re-enters the backoff.
       if (/Unexpected server response: 401\b/.test(msg) && !this.retryingAuth) {
         this.retryingAuth = true
+        this.refusedToken = token
         void this.auth.accessToken({ force: true, failedToken: token })
           .then(() => {
             this.retryingAuth = false
+            this.notRenewed = null
             if (this.closed) return
             // onGone has normally run by now (the close lands long before a network round trip
             // returns); if this socket is somehow still ours, let go of it before dialing again.
@@ -300,6 +315,7 @@ export class UpstreamLink {
             this.retryingAuth = false
             // No session to refresh, or a refresh token the backend rejects: the session is over.
             if (error instanceof AuthSessionError && (error.code === 'INVALID_REFRESH' || error.code === 'MISSING')) {
+              this.sayNotRenewed(error)
               this.closed = true
               this.events.revoked()
               return
@@ -307,7 +323,7 @@ export class UpstreamLink {
             if (this.closed) return
             if (this.ws === ws) { this.ws = null; try { ws.terminate() } catch { /* ignore */ } }
             const delay = reconnectDelay(this.attempts++)
-            console.log(`[backend] token refresh failed (${errorKind(error)}) — retrying in ${Math.round(delay / 1000)}s (attempt ${this.attempts})`)
+            this.sayNotRenewed(error, delay)
             this.redialIn(delay)
           })
       } else if (/Unexpected server response: 40[13]\b/.test(msg)) {
@@ -322,6 +338,15 @@ export class UpstreamLink {
       }
       try { ws.close() } catch { /* ignore */ }
     })
+  }
+
+  /** Say why the sign-in was not renewed, once for each change of reason: the tries go on for as long as it lasts. With
+   *  no [delay] the link stops here. A link stopped already says nothing. */
+  private sayNotRenewed(error: unknown, delay?: number): void {
+    const reason = renewalReason(error)
+    if (this.closed || reason === this.notRenewed) return
+    this.notRenewed = reason // fixed words, never the error's own
+    console.log(`[backend] sign-in not renewed (${this.notRenewed})${delay === undefined ? '' : ` — next try in ${Math.round(delay / 1000)}s`}`)
   }
 
   private redialIn(delay: number): void {
