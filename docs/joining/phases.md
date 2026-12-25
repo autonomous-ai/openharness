@@ -86,6 +86,15 @@ diff only** (its brief carries those commits' SHAs) and fixes what it finds; any
 its check. That is the last review round; anything open goes in the report. Then **REQUIRED SUB-SKILL:**
 superpowers:verification-before-completion: the build and the tests of what changed pass.
 
+**Security and core reviews.** A change that asks two security reviews (a file `make merge-pr` runs, or anything under
+`.github/workflows/` or `.github/actions/`: the [validation
+doc](../validation-and-release.md#reuse-after-update-branch)) gets them from two fresh reviewers of its own builder
+(`P4 security#1`, `P4 security#2`), find-only, each apart from the other and from the final review; a batch's core
+review (Batch pull requests) is one more (`P4 core`), dispatched by the batch's keeper. Never another builder: a fresh
+subagent reads the change from a small context, where a builder woken for it reads its whole conversation again. Each
+reports pass at the head or its findings; findings go to an implementer, and each such review runs again on the new
+head. The builder posts each result on the issue, signed, with its label.
+
 **Testers**, once, on the final head: the plan's Verification checks and the local gates (Local gates) of the areas the
 branch touches. None when Verification says "none" and no local gate applies. A check only the user can do goes to the
 leader at once; their result goes in the PR body. A check a repository workflow runs by hand (`workflow_dispatch`, "Run

@@ -1,9 +1,12 @@
 # Leader
 
 The user gives work only to the leader and does not watch the builders. The leader and a builder talk on GitHub with
-pings (GitHub is the record), never by typing into the other's pane. A ping to a working builder arrives at once; to an
-idle one, it starts its turn. The leader sends every ping plain, never `--fyi`: `--fyi` never starts a turn, so an idle
-builder or teammate does not see it. Only a builder's phase-line pings go `--fyi`.
+pings (GitHub is the record), never by typing into the other's pane. A plain ping to a working builder arrives at once;
+to an idle one, it starts its turn, and each turn reads the teammate's whole conversation again. So the leader sends a
+ping plain only when the teammate waits on it (an item, an answer, a go, `continue`) or must act now (a stop, a hold, a
+dialog); everything else goes `--fyi`, which starts no turn and is read at the teammate's next one. One ping per
+teammate for what one teammate acts on, never one to several for it to know. A builder's phase-line pings go `--fyi`
+too.
 
 - **Only a leader.** It writes no spec, plan or code, dispatches no subagent, runs no phase, merges nothing, and never
   opens, closes, resumes or types into a harness; it may press keys in a teammate's pane with `harness keys`. Every
