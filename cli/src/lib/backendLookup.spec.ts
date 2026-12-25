@@ -174,21 +174,26 @@ it('a server\'s connection that goes wrong after its certificate was let through
   expect(lines).toEqual([USING])
 })
 
-it.each(['fetch', 'ws'] as const)('%s: with the line away, a last known address that does not answer costs 3 seconds, not the connection\'s own limit, and is then left alone for 10', async (way) => {
+it('with the line away, a last known address that does not answer costs 3 seconds, not the connection\'s own limit, and is then left alone for 10', async () => {
   const { backend, lines, lose } = await started()
   lose()
   const line = backend.silent()
   const since = performance.now()
   // Several at once, as a window asks: none waits for longer than one would. The answer is the name's own failure.
-  expect(await Promise.all([reach(backend.port, way), reach(backend.port, 'fetch')])).toEqual(['ENOTFOUND', 'ENOTFOUND'])
+  expect(await Promise.all([reach(backend.port, 'ws'), reach(backend.port, 'fetch')])).toEqual(['ENOTFOUND', 'ENOTFOUND'])
   expect(performance.now() - since).toBeLessThan(6_000)
   const tried = line.taken()
-  for (const next of ['fetch', 'ws'] as const) expect(await reach(backend.port, next), next).toBe('ENOTFOUND')
-  expect(line.taken()).toBe(tried)
-  // The line is back: tried again once the 10 seconds are over, and by whoever asks.
-  line.back()
   const now = performance.now.bind(performance)
-  vi.spyOn(performance, 'now').mockImplementation(() => now() + 10_000)
+  let later = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => now() + later)
+  // Asking meanwhile makes the 10 seconds no longer, or a window that keeps asking would keep the link away.
+  for (later of [0, 5_000]) {
+    for (const next of ['fetch', 'ws'] as const) expect(await reach(backend.port, next), next).toBe('ENOTFOUND')
+  }
+  expect(line.taken()).toBe(tried)
+  // The line is back: tried again once they are over, and by whoever asks.
+  line.back()
+  later = 10_000
   for (const next of ['fetch', 'ws'] as const) expect(await reach(backend.port, next), next).toBe('connected')
   expect(lines).toEqual([USING])
 })
@@ -216,6 +221,20 @@ it('a connection lost while the line was away leaves nothing alone once another 
   limit.abort()
   expect(await lost).toBe('ENOTFOUND')
   expect(await reach(backend.port, 'fetch')).toBe('connected')
+})
+
+it('a connection by the last known address that worked goes on past the 3 seconds', async () => {
+  const { backend, lose } = await started()
+  lose()
+  const limit = new AbortController()
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(limit.signal)
+  const ws = new WebSocket(`wss://${BACKEND}:${backend.port}/api/asked`, ['secret'])
+  await once(ws, 'open')
+  limit.abort()
+  const next = Promise.race(['pong', 'close'].map((event) => once(ws, event).then(() => event)))
+  ws.ping()
+  expect(await next).toBe('pong')
+  ws.terminate()
 })
 
 it('a connection refused at once is not one that does not answer: the next is made', async () => {
@@ -247,6 +266,10 @@ it('a name found one time and not the next is said once in 10 minutes, and stood
   vi.setSystemTime(Date.now() + 10 * 60_000)
   await flap()
   expect(lines).toEqual([USING, USING])
+  // A clock set back does not hold the next one for as long.
+  vi.setSystemTime(Date.now() - 60 * 60_000)
+  await flap()
+  expect(lines).toEqual([USING, USING, USING])
 })
 
 it('stands in for no backend reached without TLS: nothing there would prove who answers', async () => {

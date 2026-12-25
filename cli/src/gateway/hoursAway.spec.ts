@@ -45,7 +45,10 @@ async function linkedComputer() {
   // `fetch` starts one timer at its first request and keeps it for all its limits: started under the test's clock, a limit
   // would run out while a connection is being made.
   await (await fetch(`https://${BACKEND}:${backend.port}/`)).text()
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  // `performance` too: a connection a loaded machine held up for 3 seconds leaves the address alone for 10 of the test's
+  // own seconds, not for 10 real ones, in which its clock goes on for hours.
+  const real = performance.now.bind(performance)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
   // The waits fall evenly between the shortest and the longest, the same in every run.
   let last = 0
   vi.spyOn(Math, 'random').mockImplementation(() => (last = (last + 0.618) % 1))
@@ -61,9 +64,9 @@ async function linkedComputer() {
 
   /** Until [done] or the link waits for its next try: a try under way ends in its own time, the clock standing still. */
   const tried = async (done: () => boolean): Promise<void> => {
-    const stuck = performance.now() + 20_000
+    const stuck = real() + 20_000
     while (!done() && !vi.getTimerCount()) {
-      if (performance.now() > stuck) throw new Error('neither a try nor a wait: the link is stuck')
+      if (real() > stuck) throw new Error('neither a try nor a wait: the link is stuck')
       await new Promise((resolve) => { setImmediate(resolve) })
     }
   }

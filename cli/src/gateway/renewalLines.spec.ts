@@ -182,6 +182,29 @@ describe('a sign-in that is not renewed', () => {
     await tries(10)
     expect(renewals()).toHaveLength(3)
     expect(renewals()[2]).toContain(backend === 'no name' ? 'ENOTFOUND' : 'HTTP_503')
+    // A clock set back an hour does not hold the next one for that hour.
+    vi.setSystemTime(Date.now() - 3600_000)
+    backend = backend === 'no name' ? 'unavailable' : 'no name'
+    await tries(1)
+    expect(renewals()).toHaveLength(4)
+  })
+
+  it('says a reason not said yet on its own try, also while one it goes back to is held back', async () => {
+    const said: string[] = []
+    backend = 'no name'
+    link.connect()
+    for (const next of ['no name', 'unavailable', 'no name', 'unavailable', 'no name', 'sign in again'] as const) {
+      backend = next
+      const before = renewals().length
+      await tries(1)
+      said.push(renewals().slice(before).join() || 'nothing')
+    }
+    expect(said).toEqual([
+      '[backend] sign-in not renewed (TypeError ENOTFOUND) — next try in 2s',
+      '[backend] sign-in not renewed (HTTP_503) — next try in 3s',
+      'nothing', 'nothing', 'nothing',
+      '[backend] sign-in not renewed (AuthSessionError SIGN_IN_AGAIN) — next try in 30s',
+    ])
   })
 
   it('says the same reason again once a token was had in between', async () => {
