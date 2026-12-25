@@ -188,11 +188,13 @@ class ChatPage extends StatefulWidget {
     super.key,
     this.question,
     this.readOnly = false,
+    this.reconnects = false,
   });
 
   final ChatConversation conversation;
   final QuestionPaneView? question;
   final bool readOnly;
+  final bool reconnects;
 
   @override
   State<ChatPage> createState() => ChatPageState();
@@ -221,6 +223,7 @@ class ChatPageState extends State<ChatPage> {
               topInset: titleRoom,
               question: question,
               questionReadOnly: widget.readOnly,
+              reconnects: widget.reconnects,
               waiting: waiting,
               onAnswer: (_, number) => pressed.add(number),
               onAnswerInTerminal: () => inTerminal++,

@@ -35,13 +35,22 @@ typedef _Events = List<Map<String, dynamic>>;
 
 /// A chat of [read], then [heard] live. [taps] come one after the other, each on the first it finds, if any: the same
 /// scenes can then be drawn on a commit from before the folds.
-typedef _Scene = ({_Events read, _Events heard, List<Finder> taps});
+///
+/// With [reconnects] the chat then isn't up to date, its reader that far from the end, a message waiting where the
+/// agent is at work.
+typedef _Scene = ({
+  _Events read,
+  _Events heard,
+  List<Finder> taps,
+  double? reconnects,
+});
 
 _Scene _scene(
   _Events read, {
   _Events heard = const [],
   List<Finder> taps = const [],
-}) => (read: read, heard: heard, taps: taps);
+  double? reconnects,
+}) => (read: read, heard: heard, taps: taps, reconnects: reconnects);
 
 final _asked = chatEvent('user_message', {
   'content': 'Sort the notes by date, newest first.',
@@ -173,6 +182,18 @@ final Map<String, _Scene> _scenes = {
   'message-open': _scene([_long, _begins], taps: [find.text('Show more')]),
   'code': _scene(_code),
   'code-wrapped': _scene(_code, taps: [find.byIcon(LucideIcons.textWrap)]),
+  'reconnecting': _scene([_long, ..._code, ..._eleven(), _done], reconnects: 0),
+  'reconnecting-at-work': _scene(
+    [_long, ..._code],
+    heard: [chatEvent('turn_started', {}), ..._eleven(ends: false)],
+    reconnects: 0,
+  ),
+  'reconnecting-further-up': _scene([
+    _long,
+    ..._code,
+    ..._eleven(),
+    _done,
+  ], reconnects: 120),
 };
 
 final _boundary = GlobalKey();
@@ -221,7 +242,10 @@ void main() {
             await tester.pumpWidget(
               RepaintBoundary(
                 key: _boundary,
-                child: phoneApp(ChatPage(conversation), brightness: brightness),
+                child: phoneApp(
+                  ChatPage(conversation, reconnects: true),
+                  brightness: brightness,
+                ),
               ),
             );
             final chat = OpenChat(tester, conversation)..hear(scene.heard);
@@ -233,6 +257,20 @@ void main() {
             }
             // What opened stays under the finger, and its end may be out of sight.
             await chat.down();
+            if (scene.reconnects case final up?) {
+              if (conversation.working) {
+                chat.page.change(
+                  () => chat.page.waiting = const [
+                    (id: 'w', text: 'Then the search.', says: true),
+                  ],
+                );
+              }
+              await chat.up(up);
+              conversation.fallBehind();
+              await tester.pump(const Duration(milliseconds: 1100));
+              await tester.pump();
+              expect(find.text('Reconnecting…'), findsOneWidget);
+            }
             await _write(tester, '$name-${brightness.name}-$on');
             await chat.close();
           },
