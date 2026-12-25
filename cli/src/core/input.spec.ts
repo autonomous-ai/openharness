@@ -1550,6 +1550,8 @@ class PictureAgent {
   screen: string | null = null
   unread = 0
   throws = 0
+  /** How long a Ctrl+V takes to its mark. */
+  takes = 45
   /** The step the pane refuses once, as with no lease on it, and how many Enters the agent doesn't hear. */
   refuses: 'C-v' | 'Enter' | 'paste' | null = null
   deaf = 0
@@ -1601,7 +1603,7 @@ class PictureAgent {
   key(key: string): TerminalActionResult {
     this.log.push(key)
     if (this.dialogHasKeys) this.answered.push(key)
-    else if (key === 'C-v') setTimeout(() => { const mark = ++this.marks; this.add({ text: `[Image #${mark}]`, mark }) }, 45)
+    else if (key === 'C-v') setTimeout(() => { const mark = ++this.marks; this.add({ text: `[Image #${mark}]`, mark }) }, this.takes)
     else if (key === 'BSpace') this.cells.pop()
     else if (this.deaf-- <= 0 && this.cells.length) { this.sent.push(this.text); this.cells = []; this.onEnter(this.sent.at(-1)!) }
     return ok
@@ -1777,6 +1779,9 @@ describe('a message with pictures going into its agent (#6162)', () => {
       expect(performance.now() - began).toBeLessThan(63_000)
       expect(agent.did).toEqual([`copy ${first}`, 'C-v'])
       expect(counted()).toEqual(['too_long', 'left_in_box'])
+      const slow = writer()
+      slow.agent.takes = 8_000
+      expect(await slow.write(Array.from({ length: 10 }, (_, i) => `${i}`), '')).toMatchObject({ state: 'failed', pictures: { end: 'too_long', left: true } })
     })
 
     it.each<[string, number[]]>([['one is gone', [2]], ['one more is there', [1, 2, 3]], ['one is another', [1, 3]], ['they changed places', [2, 1]]])(
@@ -1838,14 +1843,18 @@ describe('a message with pictures going into its agent (#6162)', () => {
     expect(agent.did.at(-1)).toBe(enters ? 'Enter' : `paste ${words}`)
   })
 
-  it('that label over a draft the person began while another agent had the clipboard: Enter is held back', async () => {
-    const { agent, write } = writer()
-    void clipboardTurn(() => new Promise((settle) => { setTimeout(settle, 500) }), { until: Infinity })
-    setTimeout(() => agent.holds('my draft '), 200)
-    agent.whilePasting = () => { agent.asks = true }
-    expect(await write([first], paragraphs)).toEqual(terminalEnterWithheld('draft_open'))
-    expect(agent.text).toMatch(/^my draft \[Image #1\] \[Pasted text/)
-  })
+  // Its first rows out of sight, such a box looks the same with a draft above the marks and with none.
+  it.each<[string, string, boolean]>([['it was empty before the first picture', '', true], ['the person began a draft while another agent had the clipboard', 'my draft ', false]])(
+    'Claude Code asks for permission over a box that long words cut short: %s', async (_what, draft, enters) => {
+      const { agent, write } = writer(), words = 'a made-up line of fifty letters, one after another. '.repeat(20)
+      void clipboardTurn(() => new Promise((settle) => { setTimeout(settle, 500) }), { until: Infinity })
+      setTimeout(() => agent.holds(...draft ? [draft] : []), 200)
+      agent.whilePasting = () => {
+        const rows = PICTURE_SCREENS.claude.over.split('\n'), box = rows.findIndex((row) => row.includes('[Image #1]'))
+        agent.screen = rows.with(box - 1, `─── ↑ 17 more ${'─'.repeat(66)}`).with(box, '  after another. a made-up line of fifty letters, one after another.').join('\n')
+      }
+      expect(await write([first], words)).toEqual(enters ? ok : terminalEnterWithheld('draft_open'))
+    })
 
   it('a picture named under Files alone becomes a mark by itself, and Enter goes in; under words one more is not ours', async () => {
     const logo = await keepFile('logo.png', new Uint8Array([3])), alone = phone()
