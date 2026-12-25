@@ -441,6 +441,18 @@ describe('a card waits until the pane is drawn anew', () => {
     t.watcher.stopAll()
   })
 
+  it('a read that missed a card says nothing of it while the records say its asking', async () => {
+    const state: State = { pane: CODEX.wide, cols: 100, engine: 'codex' }, t = daemon(state)
+    await t.after(POLL_MS)
+    state.pane = EMPTY
+    await t.after(POLL_MS)
+    Object.assign(state, { pane: CODEX.narrow, cols: 80 })
+    await t.after(POLL_MS + LOOK_MS)
+    whole(t)
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    t.watcher.stopAll()
+  })
+
   it('a card whose call no record names keeps its Yes at the new width', async () => {
     const state: State = { pane: WIDE, cols: 100, call: null }, t = daemon(state)
     await t.after(POLL_MS)
