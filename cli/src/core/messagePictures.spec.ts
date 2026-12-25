@@ -173,8 +173,9 @@ class Agent {
 
 let clipboard: Clipboard
 let agents: Agent[]
+const POLICY = { claude: { apartMs: 0, dropsKeys: false }, codex: { apartMs: 300, dropsKeys: true } }
 const put = (agent: Agent, files: string[], hands: Partial<PictureHands> = {}) =>
-  putPictures(files, agent.engine === 'codex' ? 300 : 0, { ...agent.hands, ...hands })
+  putPictures(files, POLICY[agent.engine], { ...agent.hands, ...hands })
 const count = (agent: Agent, key: string): number => agent.log.filter((step) => step === key).length
 const free = (): boolean => {
   let mine = false
@@ -291,13 +292,60 @@ describe('pictures going in', () => {
     expect(late.did).toEqual(['copy b.png', 'going in', 'C-v', 'mark 1', 'BSpace'])
   })
 
-  // An agent slower than a try gets two keys for one picture. The first mark alone would pass for right, and the second come
-  // behind the words, or into the person's next message.
-  it('shown twice: both taken out', async () => {
-    const agent = new Agent('claude')
-    agent.takes = 1_300
+  // An agent that may drop a key gets a second one, and a slow one then has two for one picture. The first mark alone would
+  // pass for right, and the second come behind the words, or into the person's next message.
+  it('a mark 1.5 s after its key, from an agent that may drop one: shown twice, both taken out', async () => {
+    const agent = new Agent('codex')
+    agent.takes = 1_500
     expect(await ended(put(agent, ['a.png', 'b.png']))).toEqual({ end: 'shown_twice', left: false })
-    expect(agent.did).toEqual(['copy a.png', 'going in', 'C-v', 'copy a.png', 'C-v', 'mark 1', 'mark 2', 'BSpace', 'BSpace', 'BSpace'])
+    expect(agent.did).toEqual(['copy a.png', 'going in', 'C-v', 'copy a.png', 'C-v', 'mark 1', 'mark 2', 'BSpace', 'BSpace'])
+  })
+
+  it.each([1_500, 14_500])('a mark %i ms after its key, from an agent that drops none: one key a picture, taken', async (takes) => {
+    const agent = new Agent('claude')
+    agent.takes = takes
+    expect(await ended(put(agent, ['a.png', 'b.png']))).toEqual({ end: 'taken', marks: [1, 2], clean: true })
+    expect(agent.did).toEqual(['copy a.png', 'going in', 'C-v', 'mark 1', 'copy b.png', 'C-v', 'mark 2'])
+    expect(now() - began).toBeLessThan(2 * takes + 300)
+  })
+
+  it('an agent that drops no key shows no mark in 15 s: not_taken after that one key, left false', async () => {
+    const agent = new Agent('claude')
+    agent.starts = Infinity
+    expect(await ended(put(agent, ['a.png']))).toEqual({ end: 'not_taken', left: false })
+    expect(agent.did).toEqual(['copy a.png', 'going in', 'C-v'])
+    expect(Math.round((now() - began) / 1_000)).toBe(15)
+  })
+
+  it('its 15 s are the key\'s: a long wait for the turn takes nothing off them', async () => {
+    const agent = new Agent('claude')
+    agent.takes = 5_000
+    void clipboardTurn(() => ms(14_000), inTime())
+    expect(await ended(put(agent, ['a.png']))).toEqual({ end: 'taken', marks: [1], clean: true })
+    expect(count(agent, 'C-v')).toBe(1)
+  })
+
+  // Another agent's pictures would stand still for as long as this one is slow.
+  it('a mark later than a second is waited for outside the turn', async () => {
+    const agent = new Agent('claude')
+    agent.takes = 5_000
+    let other = 0
+    at(500, () => { void clipboardTurn(async () => { other = now() - began }, inTime()) })
+    expect(await ended(put(agent, ['a.png']))).toEqual({ end: 'taken', marks: [1], clean: true })
+    expect(other).toBeGreaterThanOrEqual(1_000)
+    expect(other).toBeLessThan(1_200)
+  })
+
+  it.each<[string, (agent: Agent) => void, PutPictures]>([
+    ['a question opens', (agent) => agent.ask('permission_open'), { end: 'question_open', left: true, hold: 'permission_open' }],
+    ['a Stop comes', (agent) => { agent.goes = false }, { end: 'stopped', left: true }],
+  ])('%s while that mark is waited for: ended at once, no key', async (_, happens, end) => {
+    const agent = new Agent('claude')
+    agent.takes = 5_000
+    at(3_000, () => happens(agent))
+    expect(await ended(put(agent, ['a.png']))).toEqual(end)
+    expect(agent.did).toEqual(['copy a.png', 'going in', 'C-v'])
+    expect(now() - began).toBeLessThan(3_200)
   })
 
   it('something new without a mark, words Codex gave back too: unknown_mark, no key, left true', async () => {
@@ -480,7 +528,7 @@ describe('pictures going in', () => {
   it.each<[string, (agent: Agent) => void, PutPictures]>([
     ['a question opens', (agent) => agent.ask('permission_open'), { end: 'question_open', left: true, hold: 'permission_open' }],
     ['a Stop comes', (agent) => { agent.goes = false }, { end: 'stopped', left: true }],
-    ['the person takes the first out',(agent) => { agent.cells = []; agent.draw() }, { end: 'unknown_mark', left: true }],
+    ['the person takes the first out', (agent) => { agent.cells = []; agent.draw() }, { end: 'unknown_mark', left: true }],
     ['the screen is not read any more', (agent) => { agent.hidden = true }, { end: 'taken', marks: [1], clean: true }],
   ])('two keys for one picture, and %s while the second mark may still come', async (_, happens, end) => {
     const agent = new Agent('codex')
@@ -532,6 +580,18 @@ describe('pictures going in', () => {
     const press: PictureHands['press'] = async (key, allowed) => { await agent.hands.press(key, allowed); throw new Error('no answer') }
     expect(await ended(put(agent, ['b.png'], { press }))).toEqual({ end: 'taken', marks: [1, 2], clean: false })
     expect(await ended(put(agent, ['c.png'], { copy: throwsOnce(agent.hands.copy, 1) }))).toEqual({ end: 'clipboard_failed', left: false })
+  })
+
+  it('nor does a clipboard that throws as a late mark is asked about', async () => {
+    const agent = new Agent('claude')
+    agent.takes = 1_500
+    const stillOurs = async (): Promise<boolean> => { if (agent.cells.length) throw new Error('no answer'); return true }
+    const copy: PictureHands['copy'] = async (path) => {
+      const copied = await agent.hands.copy(path)
+      return copied.state === 'written' ? { ...copied, stillOurs } : copied
+    }
+    expect(await ended(put(agent, ['a.png'], { copy }))).toEqual({ end: 'clipboard_failed', left: false })
+    expect(agent.did).toEqual(['copy a.png', 'going in', 'C-v', 'mark 1', 'BSpace'])
   })
 })
 
@@ -726,6 +786,7 @@ describe('whatever a screen, a stranger and a person do', () => {
       if ((result.end === 'untouched' || (result.end !== 'taken' && !result.left)) && pictures.length) wrong.push(`${result.end}, nothing left, with ${pictures.join()}`)
       if (agent.answered.length) wrong.push(`a key where none belongs: ${agent.answered.join()}`)
       if (agent.pressed.some((time) => time > stoppedAt)) wrong.push('a key after the Stop')
+      if (engine === 'claude' && count(agent, 'C-v') > files.length) wrong.push('a second key into an agent that drops none')
     })
     for (let strangers = upTo(3); strangers; strangers--) at(upTo(2_500), () => clipboard.put(chance(0.5) ? 'stranger.png' : 'their words'))
     await ended(Promise.all(going))
@@ -743,6 +804,6 @@ describe('whatever a screen, a stranger and a person do', () => {
     }
     expect(wrong).toEqual([])
     // It met them all, or it shows nothing.
-    expect([...ends].sort()).toEqual(['Backspaces', 'not_ours', 'question_open', 'shown_twice', 'stopped', 'taken', 'unknown_mark'])
+    expect([...ends].sort()).toEqual(['Backspaces', 'not_ours', 'not_taken', 'question_open', 'shown_twice', 'stopped', 'taken', 'unknown_mark'])
   })
 })
