@@ -507,8 +507,9 @@ function takeover(capture: string): PaneTakeover | null {
   // prompt, whose rows it then dropped (#5622).
   const below = lines.slice(Math.max(claudeBoxBottom(lines), lines.findLastIndex(ruled)) + 1)
   // A row Claude Code wrapped is read whole: with the one or two rows under it, as 28 columns wrap them (#6250).
+  // Of the last rows only: a dialog is no taller than the pane, and what stands there with no box found may be long.
   const rows = below.flatMap((line, index) => {
-    const [next, last] = [below[index + 1]?.trim(), below[index + 2]?.trim()]
+    const [next, last] = index < below.length - WRAPPED_REACH ? [] : [below[index + 1]?.trim(), below[index + 2]?.trim()]
     if (!line.trim() || !next) return [line]
     const two = `${line.trimEnd()} ${next}`
     return last ? [line, two, `${two} ${last}`] : [line, two]
@@ -532,10 +533,8 @@ function takeover(capture: string): PaneTakeover | null {
   // Any two of its own lines: under 40 columns its title wraps, and a pane too short cuts it off, and either way the
   // shared parser read its rows as a question, the accounts on them.
   if (anyTwo(ACCOUNT_LINES)) return 'account'
-  // Its Yes row, and any one line over it: a pane too short cuts the title off.
-  if (shown(TRUST_YES) && TRUST_LINES.some(line => shown(line))) return 'trust'
-  // A folder added to the session, at the launch (`--add-dir`) or by `/add-dir`: the same question of another folder.
-  if (shown(ADDED_FOLDER_YES) && ADDED_FOLDER_LINES.some(line => shown(line))) return 'trust'
+  // Its two rows, the screen's last: the title and the lines over them are cut off in a pane too short.
+  if (TRUST_ROWS.test(below.filter(line => line.trim()).slice(-TRUST_ROWS_REACH).join('\n'))) return 'trust'
   // Whether to trust the MCP servers of a `.mcp.json` the folder brings (one, or several to pick from; 2.1.310): its
   // highlighted `❯ Continue without using this MCP server` was read as a draft in the composer, and `harness wait`
   // waited on it as on an agent about to work (2026-10-26). It is the person's to answer, as the folder's trust is.
@@ -563,23 +562,21 @@ function takeover(capture: string): PaneTakeover | null {
   if (anyTwo(BILLING_NOTICE_LINES)) return 'credits'
   return null
 }
-/** The folder's trust: the question before 2.1.358, by its start, and 2.1.358's (#6250), which asks it of a folder, of a
- *  repository or worktree opened below its top, of the home folder with either, and again of a folder whose settings an
- *  earlier Yes doesn't cover. Its No row says what goes on without it, so it never counts. No row of it is numbered: the
- *  agent's own question in the same words is, and stays a question. */
-const TRUST_YES = /^\s*(?:❯\s*)?Yes, (?:I trust this (?:folder|repository)(?: and (?:its repository|my home folder))?|trust every listed worktree)\s*$/
-const TRUST_LINES = [
-  /^\s*Quick safety check: Is this a project\b/,
-  /^\s*Trust (?:this (?:folder|repository)(?: and your home folder)?|every worktree listed in this folder, now or later)\?\s*$/,
-  /^\s*Files here can run code (?:and change settings )?without asking\./,
-]
-/** A folder added to the session (2.1.358, #6250). */
-const ADDED_FOLDER_YES = /^\s*(?:❯\s*)?Yes, add it\s*$/
-const ADDED_FOLDER_LINES = [
-  /^\s*Adding a new directory:/,
-  /^\s*Add and trust this folder\?/,
-  /^\s*This session hasn['’]t worked here before\./,
-]
+/** How far up from the screen's end a wrapped row is joined. */
+const WRAPPED_REACH = 80
+/** The folder's trust, by its No row and its Yes row right under it, then its footer, at the screen's end (#6250). The
+ *  title and body have been in other words since 2.1.358, and it asks the same of a repository or worktree, of the home
+ *  folder with either, of a folder whose settings an earlier Yes doesn't cover, and of one added to the session, at the
+ *  launch (`--add-dir`) or by `/add-dir`. Neither row is numbered and nothing of a question's stands under them, so the
+ *  agent's own question in the same words, its options' descriptions too, stays a question. The marker is `>` on Windows,
+ *  and a narrow pane wraps a row. */
+const TRUST_ROWS = new RegExp([
+  /(?:^|\n)\s*(?:[❯>]\s*)?No, (?:exit|continue without|start without it|leave it out)\b[^\n]*(?:\n[^\n]*){0,3}/,
+  /\n\s*(?:[❯>]\s*)?Yes, (?:I\s+trust\s+this\s+(?:folder|repository)(?:\s+and\s+(?:its\s+repository|my\s+home\s+folder))?|trust\s+every\s+listed\s+worktree|add it)/,
+  /\s*(?:\n\s*enter\s+to\s+confirm\b[^\n]*(?:\n[^\n]*){0,2}|\n\s*press\s+\S+\s+again\b[^\n]*(?:\n[^\n]*)?)?$/,
+].map(part => part.source).join(''), 'i')
+/** The most rows it takes: at 28 columns, four of No, three of Yes and three of the footer. */
+const TRUST_ROWS_REACH = 10
 /** The account dialog's title, by its start, and its three rows no other dialog draws, numbered or not (#5479). */
 const ACCOUNT_LINES = [
   /^\s*This session belongs\b/,

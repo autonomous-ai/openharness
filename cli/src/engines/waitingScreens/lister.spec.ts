@@ -10,6 +10,7 @@ import { fetchClaudeBinary, main, type Run } from '../../../scripts/list-waiting
 import { CLAUDE_SCREENS } from './claude.js'
 import { claudeBinarySources } from './claudeWaitLines.js'
 import { snapshotFile } from './snapshot.js'
+import { rewordedScreens } from './verify.js'
 
 type Call = { command: string; args: readonly string[]; timeoutMs: number }
 
@@ -90,11 +91,21 @@ describe('fetchClaudeBinary', () => {
   })
 })
 
+it('finds a screen\'s words in one byte a letter or two, at any offset (#6250)', () => {
+  const screens = CLAUDE_SCREENS.filter((screen) => screen.id === 'trust')
+  const words = 'Yes, I trust this folder'
+  for (const lead of ['', 'x', 'xx', 'xxx']) {
+    expect(rewordedScreens(screens, Buffer.concat([Buffer.from(lead), Buffer.from(words, 'utf16le')]))).toEqual([])
+    expect(rewordedScreens(screens, Buffer.from(lead + words))).toEqual([])
+  }
+  expect(rewordedScreens(screens, Buffer.from('Yes, go on'))).toEqual(['trust'])
+})
+
 describe('main', () => {
   it('writes no snapshot of a version that draws a read screen in other words, and names it (#6250)', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     const words = CLAUDE_SCREENS.flatMap((screen) => screen.words?.at(-1) ?? [])
-    const old = 'Quick safety check: Is this a project'
+    const old = 'Yes, I trust this folder'
     expect(words).toContain(old)
     const runIn = (dir: string): Run => (command, args) => {
       if (command === 'npm') return PACKED

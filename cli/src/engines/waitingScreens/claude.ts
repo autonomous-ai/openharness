@@ -54,7 +54,7 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     id: 'trust',
     since: '2.1.347',
     sources: [],
-    words: ['Trust this folder?', 'Quick safety check: Is this a project'],
+    words: ['Yes, I trust this folder'],
     outcome: { read: 'trust', captures: [...sizes('trust', '2.1.347', ['100x30', '80x24', '60x20']),
       ...['trust', 'trust-repository', 'trust-worktree', 'trust-home-repository'].flatMap((name) => sizes(name, '2.1.358', ['220x50', '80x24', '28x60'])),
       ...['trust-home', 'trust-permissions', 'trust-worktree-permissions'].flatMap((name) => sizes(name, '2.1.358', ['80x24']))] },
@@ -63,7 +63,7 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     id: 'added-folder-trust',
     since: '2.1.358',
     sources: [],
-    words: ['Adding a new directory:'],
+    words: ['Yes, add it'],
     outcome: { read: 'trust', captures: [...sizes('add-dir', '2.1.358', ['220x50', '80x24', '28x60']), ...sizes('add-dir-typed', '2.1.358', ['80x24'])] },
   },
   {
@@ -197,6 +197,7 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     id: 'mcp-elicitation',
     since: '2.1.76',
     sources: [],
+    words: ['requests your input'],
     outcome: {
       read: 'mcp_input',
       captures: [...sizes('mcp-elicitation-form', '2.1.351', SHAPES), ...sizes('mcp-elicitation-url', '2.1.351', SHAPES),
@@ -244,6 +245,7 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     id: 'auto-mode-cant-check',
     since: '2.1.351',
     sources: [],
+    words: ['You can stay in auto mode and approve each action'],
     outcome: { read: 'auto_mode', captures: [capture(`${ENG}/auto-mode-cant-check-2.1.351-100x30.txt`, '2.1.351')] },
   },
   {

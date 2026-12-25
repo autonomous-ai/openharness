@@ -12,7 +12,8 @@ const label = (capture: Capture) =>
  */
 export function rewordedScreens(ledger: readonly Screen[], binary: Uint8Array): string[] {
   const bytes = Buffer.from(binary.buffer, binary.byteOffset, binary.byteLength)
-  const holds = (words: string) => bytes.includes(words, 0, 'latin1') || bytes.includes(words, 0, 'utf16le')
+  // As bytes: a search in UTF-16LE looks at even offsets only.
+  const holds = (words: string) => bytes.includes(Buffer.from(words, 'latin1')) || bytes.includes(Buffer.from(words, 'utf16le'))
   return ledger.filter((screen) => screen.words && !screen.words.some(holds)).map((screen) => screen.id)
 }
 

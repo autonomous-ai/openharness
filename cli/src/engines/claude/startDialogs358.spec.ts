@@ -39,11 +39,31 @@ describe('Claude Code 2.1.358\'s start screens', () => {
     })
   })
 
-  // A pane too short cuts the top off: the title goes, and the question's rows stay.
-  it.each(TRUST)('reads %s with its title cut off as the trust dialog', (name) => {
-    const lines = own(name).split('\n'), title = rows(name).findIndex(row => /^\s*Trust this /.test(row))
-    expect(title).toBeGreaterThan(0)
-    expect(screen.inspect(lines.slice(title + 1).join('\n'))).toMatchObject({ dialog: 'trust', messageHold: 'trust_open' })
+  // A pane too short cuts the top off: the title and the body go, and the rows stay.
+  it.each([...TRUST, ...ADDED])('reads %s cut to its rows as the trust dialog', (name) => {
+    const lines = own(name).split('\n'), no = rows(name).findIndex(row => /^\s*❯ No, /.test(row))
+    expect(no).toBeGreaterThan(0)
+    expect(screen.inspect(lines.slice(no).join('\n'))).toMatchObject({ dialog: 'trust', messageHold: 'trust_open' })
+  })
+
+  // Claude Code draws `>` for its marker in the Harness terminal on Windows, and says so in the footer's place at a Ctrl-C.
+  it.each([
+    ['marked as on Windows', (row: string) => row.replace('❯', '>')],
+    ['after one Ctrl-C', (row: string) => row.replace(/enter to confirm.*/, 'Press Ctrl-C again to exit')],
+  ])('reads the trust question %s as the dialog', (_how, change) => {
+    const changed = rows('trust-2.1.358-80x24').map(change)
+    expect(changed).not.toEqual(rows('trust-2.1.358-80x24'))
+    expect(screen.inspect(changed.join('\n'))).toMatchObject({ dialog: 'trust', messageHold: 'trust_open' })
+  })
+
+  // From the binary's strings: forms no capture reached.
+  it.each([
+    ['No, exit', 'Yes, trust every listed worktree'], ['No, exit', 'Yes, I trust this folder and its repository'],
+    ['No, continue without this folder\'s plugins and agent hooks', 'Yes, I trust this folder'],
+    ['No, continue without trusting the repository', 'Yes, I trust this repository'],
+  ])('reads %s over %s as the trust dialog', (no, yes) => {
+    const changed = rows('trust-2.1.358-80x24').map(row => row.replace('No, exit', no).replace('Yes, I trust this folder', yes))
+    expect(screen.inspect(changed.join('\n'))).toMatchObject({ dialog: 'trust', messageHold: 'trust_open' })
   })
 
   it.each([...TRUST, ...ADDED])('reads %s with Yes marked as the same dialog', (name) => {
@@ -66,13 +86,28 @@ describe('Claude Code 2.1.358\'s start screens', () => {
     expect(screen.inspect(typed).messageHold).not.toBe('trust_open')
   })
 
-  // The agent's own question may ask the same: its rows are numbered, and stay offered.
-  it('reads the agent\'s own question in the trust question\'s words as the question', () => {
-    const asked = own('question-2opt-2.1.339-60x13').split('\n')
-    const first = asked.findIndex(line => /❯ 1\. /.test(stripAnsi(line)))
-    expect(first).toBeGreaterThan(0)
-    const title = asked.findLastIndex((line, index) => index < first && stripAnsi(line).trim() !== '')
-    const changed = asked.map((line, index) => index === title ? ' Trust this folder?' : index === first ? ' ❯ 1. Yes, I trust this folder' : line)
+  // Under a dialog of another kind, which a `▔` rule stands over, the conversation is on the screen with no box.
+  it('reads the words over another dialog as that dialog', () => {
+    const menu = ['⏺ The screen says:', ...words('trust-2.1.358-80x24'), '', '▔'.repeat(80), '  Select model', '', '  ❯ 1. Default', '    2. Opus', '', '  enter to confirm · esc to cancel']
+    expect(screen.inspect(menu.join('\n')).dialog).toBeNull()
+  })
+
+  // The agent's own question may ask the same, in its rows or in what it says under one: it stays a question.
+  it.each([
+    ['in its rows', 'Trust this folder?', 'Yes, I trust this folder', 'No, exit'],
+    ['under a row', 'Trust this folder?', 'Yes', 'Yes, I trust this folder'],
+    ['of an added folder', 'Adding a new directory: src/api. OK?', 'Yes', 'Yes, add it'],
+  ])('reads the agent\'s own question in the same words, %s, as the question', (_where, title, label, description) => {
+    const asked = own('ask-one-2.1.357-80x24').split('\n'), plain = asked.map(line => stripAnsi(line))
+    const first = plain.findIndex(line => /❯ 1\. /.test(line)), ask = plain.findLastIndex((line, index) => index < first && line.trim() !== '')
+    expect(ask).toBeGreaterThan(0)
+    const changed = asked.with(ask, ` ${title}`).with(first, ` ❯ 1. ${label}`).with(first + 1, `      ${description}`)
     expect(screen.inspect(changed.join('\n'))).toMatchObject({ dialog: null, question: { kind: 'question' } })
+  })
+
+  it('reads a fetch permission whose prompt says the words as the permission', () => {
+    const asked = own('permission-fetch-long-2.1.357-80x24').split('\n'), first = asked.findIndex(line => /❯ 1\. /.test(stripAnsi(line)))
+    const changed = asked.toSpliced(first - 3, 0, ' Trust this folder?', '   No, exit', '   Yes, I trust this folder')
+    expect(screen.inspect(changed.join('\n'))).toMatchObject({ dialog: null, question: { kind: 'question', command: expect.stringContaining('example.invalid') } })
   })
 })

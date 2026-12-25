@@ -695,8 +695,9 @@ The folder's trust has new words: `Trust this folder?`, the folder, `Files here 
 
 From the binary's strings alone: `Trust every worktree listed in this folder, now or later?`, `Yes, I trust this folder
 and its repository`, `Add and trust this folder?` and `Files here can run code and change settings without asking.`, none
-of them reached. The theme picker (`Choose the text style that looks best with your terminal`), before the sign-in in a
-home with nothing set up, is read as no dialog.
+of them reached. Two start screens are not read: the costly resume, whose title and row (`Continue this conversation?`,
+`Compact, then continue`) are gone from 2.1.358 for words no capture has, as the lister says; and the theme picker
+(`Choose the text style that looks best with your terminal`), before the sign-in in a home with nothing set up.
 
 ## Claude Code 2.1.358 MCP elicitation (form, choice, URL)
 
