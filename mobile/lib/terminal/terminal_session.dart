@@ -122,10 +122,31 @@ class UploadProgress {
       );
 }
 
+/// How an upload ended ([TerminalSession.pasteImage], [TerminalSession.pasteFile]).
+enum UploadEnd {
+  /// The computer pressed the paste key.
+  pasted,
+
+  /// It surely isn't in the prompt: it was never begun, or it ended before its last piece had left the phone.
+  notSent,
+
+  /// Its last piece had left the phone, and then came an error, a lost line, or no answer. An error too: the computer
+  /// may have failed after the paste.
+  unknown,
+}
+
 /// Internal bookkeeping for one in-flight upload — see [TerminalSession._uploadBytes]. Two
 /// Completers rather than one, since "the daemon accepted the announcement" and "the transfer is
 /// over (however it ended)" are resolved at different points and by different frames.
 class _ActiveUpload {
+  _ActiveUpload(this.totalBytes);
+
+  final int totalBytes;
+
+  /// Bytes on their way or there. The daemon names no upload in its answers: one it can't be giving yet, to more than
+  /// this or to all of an upload that isn't all sent, is a late one about the upload before.
+  int sent = 0;
+
   Completer<bool> beginAccepted = Completer<bool>();
   final Completer<bool> finished = Completer<bool>();
 
@@ -1060,10 +1081,14 @@ class TerminalSession extends ChangeNotifier {
         if (!_matchesStream(payload)) return true;
         final bytesWritten = (payload['bytesWritten'] as num?)?.toInt();
         final totalBytes = (payload['totalBytes'] as num?)?.toInt();
-        if (bytesWritten != null) _activeUpload?.ack(bytesWritten);
-        if (bytesWritten != null &&
-            totalBytes != null &&
-            uploadProgress != null) {
+        final upload = _activeUpload;
+        if (upload == null ||
+            bytesWritten == null ||
+            bytesWritten > upload.sent) {
+          return true;
+        }
+        upload.ack(bytesWritten);
+        if (totalBytes != null && uploadProgress != null) {
           uploadProgress = uploadProgress!.copyWith(
             bytesWritten: bytesWritten,
             totalBytes: totalBytes,
@@ -1074,8 +1099,10 @@ class TerminalSession extends ChangeNotifier {
       case 'terminal_paste_image_result':
       case 'terminal_paste_file_result':
         if (!_matchesStream(payload)) return true;
-        if (_activeUpload?.finished.isCompleted == false) {
-          _activeUpload!.finished.complete(true);
+        if (_activeUpload case final upload?
+            when upload.sent == upload.totalBytes &&
+                !upload.finished.isCompleted) {
+          upload.finished.complete(true);
         }
         return true;
       case 'terminal_link_mode':
@@ -1440,6 +1467,9 @@ class TerminalSession extends ChangeNotifier {
       terminal.keyInput(TerminalKey.keyU, ctrl: true);
     }
     resetInputBuffer();
+    _attached = null;
+    final box = sent?.attachments(machineId, agentId);
+    box?.leave(box.inPrompt);
   }
 
   /// Empties the keyboard's own buffer after a key sent from outside it — Tab
@@ -1789,6 +1819,8 @@ class TerminalSession extends ChangeNotifier {
     // Taken now: what lands while this is on its way out goes with the next one.
     final attached = _attached;
     _attached = null;
+    final box = sent?.attachments(machineId, agentId);
+    final shown = box?.inPrompt;
     final messageId = sent?.begin(
       machineId,
       agentId,
@@ -1807,6 +1839,7 @@ class TerminalSession extends ChangeNotifier {
     } finally {
       if (left) {
         typedTask = null;
+        if (shown != null) box!.leave(shown);
         onLineSent?.call();
       } else {
         _attached ??= attached;
@@ -1817,20 +1850,25 @@ class TerminalSession extends ChangeNotifier {
   }
 
   /// First-task suggestions replace the prompt rather than appending to it.
-  /// Wait for the clear's ordered input queue before the separate message frame:
-  /// otherwise a fast message could arrive before its clear. These are the
-  /// engines whose clear-prompt keys we support; never guess for another TUI.
   Future<bool> sendFirstTask(String text) async {
+    final engine = engineId;
+    if (!await clearFirstTask()) return false;
+    return sendComposerText(text, engine: engine);
+  }
+
+  /// Clears the prompt for what is to take the first task's place there. Waits
+  /// for the clear's ordered input queue before the separate frames of a message
+  /// or an upload: otherwise a fast one could arrive before its clear. These are
+  /// the engines whose clear-prompt keys we support; never guess for another TUI.
+  Future<bool> clearFirstTask() async {
     if (!acceptsInput ||
         !const ['claude', 'codex', 'opencode'].contains(engineId)) {
       return false;
     }
-    final engine = engineId;
     clearPrompt();
     await _flushInput();
     await _inputSendTail;
-    if (!acceptsInput) return false;
-    return sendComposerText(text, engine: engine);
+    return acceptsInput;
   }
 
   /// A clipboard paste made directly into this pane, delivered as one atomic unit instead of going
@@ -1882,16 +1920,16 @@ class TerminalSession extends ChangeNotifier {
   /// The caller must check [MachineState.terminalImagePasteAvailable] first, same reason
   /// [pasteText] checks `terminalPasteRawAvailable`: an older CLI does not know this binary kind
   /// at all, so sending it there would silently go nowhere.
-  Future<bool> pasteImage(Uint8List pngBytes) async {
-    if (pngBytes.isEmpty) return false;
-    final pasted = await _uploadBytes(
+  Future<UploadEnd> pasteImage(Uint8List pngBytes) async {
+    if (pngBytes.isEmpty) return UploadEnd.notSent;
+    final end = await _uploadBytes(
       uploadKind: 'image',
       filename: null,
       bytes: pngBytes,
       binaryKind: TerminalBinaryKind.imagePaste,
     );
-    if (pasted) _attached = Attached.picture;
-    return pasted;
+    if (end == UploadEnd.pasted) _attached = Attached.picture;
+    return end;
   }
 
   /// A dropped (non-image) FILE — sent as a chunked upload (see [_uploadBytes]) so the daemon can
@@ -1903,16 +1941,16 @@ class TerminalSession extends ChangeNotifier {
   /// The caller must check [MachineState.terminalPasteFileAvailable] first, same reason
   /// [pasteImage] checks `terminalImagePasteAvailable`: an older CLI does not know this binary kind
   /// at all, so sending it there would silently go nowhere.
-  Future<bool> pasteFile(String filename, Uint8List content) async {
-    if (filename.isEmpty || content.isEmpty) return false;
-    final pasted = await _uploadBytes(
+  Future<UploadEnd> pasteFile(String filename, Uint8List content) async {
+    if (filename.isEmpty || content.isEmpty) return UploadEnd.notSent;
+    final end = await _uploadBytes(
       uploadKind: 'file',
       filename: filename,
       bytes: content,
       binaryKind: TerminalBinaryKind.pasteFile,
     );
-    if (pasted) _attached = Attached.file;
-    return pasted;
+    if (end == UploadEnd.pasted) _attached = Attached.file;
+    return end;
   }
 
   /// Cancels whatever image/file upload is currently in flight on this pane, if any — the user's
@@ -1952,18 +1990,18 @@ class TerminalSession extends ChangeNotifier {
   /// [uploadStallTimeout], the upload is given up rather than left showing its last percentage.
   /// Every upload given up is cancelled on the daemon too: one it still held refused every later
   /// upload on the pane.
-  Future<bool> _uploadBytes({
+  Future<UploadEnd> _uploadBytes({
     required String uploadKind,
     required String? filename,
     required Uint8List bytes,
     required TerminalBinaryKind binaryKind,
   }) async {
-    if (!acceptsInput) return false;
-    if (_activeUpload != null) return false;
+    if (!acceptsInput) return UploadEnd.notSent;
+    if (_activeUpload != null) return UploadEnd.notSent;
     final currentStreamId = streamId;
-    if (currentStreamId == null) return false;
+    if (currentStreamId == null) return UploadEnd.notSent;
 
-    final upload = _ActiveUpload();
+    final upload = _ActiveUpload(bytes.length);
     final generation = _generation;
     bool current() =>
         _isCurrent(generation) && identical(_activeUpload, upload);
@@ -1985,7 +2023,7 @@ class TerminalSession extends ChangeNotifier {
         await send('terminal_chunked_upload_cancel', {
           'streamId': currentStreamId,
         });
-        if (!current()) return false;
+        if (!current()) return UploadEnd.notSent;
       }
       final sentBegin = await send('terminal_chunked_upload_begin', {
         'streamId': currentStreamId,
@@ -1993,26 +2031,27 @@ class TerminalSession extends ChangeNotifier {
         'totalBytes': bytes.length,
         'filename': ?filename,
       });
-      if (!current()) return false;
+      if (!current()) return UploadEnd.notSent;
       if (!sentBegin) {
         transportLost('Terminal upload request was not sent');
         _clearUpload();
-        return false;
+        return UploadEnd.notSent;
       }
       accepted = await upload.beginAccepted.future.timeout(
         const Duration(seconds: 10),
         onTimeout: () => false,
       );
-      if (!current()) return false;
+      if (!current()) return UploadEnd.notSent;
       // An unanswered begin may still have been accepted.
       if (!accepted && !upload.beginAccepted.isCompleted) {
-        return _abandonUpload(currentStreamId);
+        await _abandonUpload(currentStreamId);
+        return UploadEnd.notSent;
       }
       if (upload.refusal != _uploadAlreadyInProgress) break;
     }
     if (!accepted) {
       _clearUpload();
-      return false;
+      return UploadEnd.notSent;
     }
 
     final window = guest
@@ -2020,11 +2059,17 @@ class TerminalSession extends ChangeNotifier {
         : terminalUploadWindowBytes;
     var offset = 0;
     var seq = 0;
+    // What it is as it ends unpasted: [offset] counts what the line has taken.
+    UploadEnd over() =>
+        offset < bytes.length ? UploadEnd.notSent : UploadEnd.unknown;
     while (offset < bytes.length && !upload.finished.isCompleted) {
       while (offset - upload.acked >= window && !upload.finished.isCompleted) {
         final moved = await _awaitUploadAck(upload);
-        if (!current()) return false;
-        if (!moved) return _abandonUpload(currentStreamId, stalled: true);
+        if (!current()) return over();
+        if (!moved) {
+          await _abandonUpload(currentStreamId, stalled: true);
+          return over();
+        }
       }
       if (upload.finished.isCompleted) break;
       final end = min(offset + terminalUploadChunkBytes, bytes.length);
@@ -2035,31 +2080,38 @@ class TerminalSession extends ChangeNotifier {
         bytes: Uint8List.sublistView(bytes, offset, end),
         compressed: false,
       );
+      upload.sent = end;
       final sentChunk = await sendBinary(frame);
-      if (!current()) return false;
+      if (sentChunk) offset = end;
+      if (!current()) return over();
       if (!sentChunk) {
         transportLost('Terminal upload chunk was not sent');
         _clearUpload();
-        return false;
+        return over();
       }
-      offset = end;
       seq++;
     }
 
     while (upload.acked < bytes.length && !upload.finished.isCompleted) {
       final moved = await _awaitUploadAck(upload);
-      if (!current()) return false;
-      if (!moved) return _abandonUpload(currentStreamId, stalled: true);
+      if (!current()) return over();
+      if (!moved) {
+        await _abandonUpload(currentStreamId, stalled: true);
+        return over();
+      }
     }
     // Every byte is there: what remains is the daemon's own paste (a clipboard write, a file).
     final finished = await upload.finished.future.timeout(
       const Duration(minutes: 2),
       onTimeout: () => false,
     );
-    if (!current()) return false;
-    if (!finished) return _abandonUpload(currentStreamId);
+    if (!current()) return over();
+    if (!finished) {
+      await _abandonUpload(currentStreamId);
+      return over();
+    }
     _clearUpload();
-    return true;
+    return UploadEnd.pasted;
   }
 
   /// True once the daemon confirms more of [upload] or it ends; false after [uploadStallTimeout]
@@ -2076,7 +2128,7 @@ class TerminalSession extends ChangeNotifier {
 
   /// Gives up the active upload here and on the daemon. The cancel is queued before the upload is
   /// cleared, so it reaches the daemon ahead of any upload this pane starts next.
-  Future<bool> _abandonUpload(
+  Future<void> _abandonUpload(
     String uploadStreamId, {
     bool stalled = false,
   }) async {
@@ -2093,7 +2145,6 @@ class TerminalSession extends ChangeNotifier {
     });
     _clearUpload();
     await cancelled;
-    return false;
   }
 
   void _clearUpload() {
@@ -2760,6 +2811,7 @@ class TerminalSession extends ChangeNotifier {
     _generation++;
     scrollMemory?.handedOver();
     _cancelTimers();
+    _abortActiveUpload();
     outputTicks.dispose();
     super.dispose();
   }

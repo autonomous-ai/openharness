@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show ZLibEncoder;
 import 'dart:typed_data';
@@ -1718,7 +1719,7 @@ void main() {
         expect(s.uploadProgress!.percent, closeTo(100 / image.length, 1e-9));
 
         await answer(s, 'terminal_paste_image_result');
-        expect(await pasting, isTrue);
+        expect(await pasting, UploadEnd.pasted);
         expect(s.uploadProgress, isNull);
       },
     );
@@ -1739,10 +1740,10 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       await answer(s, 'terminal_paste_file_result');
 
-      expect(await pasting, isTrue);
-      expect(await s.pasteFile('', Uint8List(1)), isFalse);
-      expect(await s.pasteFile('x', Uint8List(0)), isFalse);
-      expect(await s.pasteImage(Uint8List(0)), isFalse);
+      expect(await pasting, UploadEnd.pasted);
+      expect(await s.pasteFile('', Uint8List(1)), UploadEnd.notSent);
+      expect(await s.pasteFile('x', Uint8List(0)), UploadEnd.notSent);
+      expect(await s.pasteImage(Uint8List(0)), UploadEnd.notSent);
     });
 
     test('a refused announcement ends it', () async {
@@ -1754,7 +1755,7 @@ void main() {
         'accepted': false,
       });
 
-      expect(await pasting, isFalse);
+      expect(await pasting, UploadEnd.notSent);
       expect(s.uploadProgress, isNull);
     });
 
@@ -1795,7 +1796,7 @@ void main() {
           ...refusal,
         });
 
-        expect(await pasting, isFalse);
+        expect(await pasting, UploadEnd.notSent);
         expect(wire.of('terminal_open'), hasLength(opens + 1));
         expect(wire.last('terminal_close')['streamId'], streamId);
         expect(screenOf(s), contains('kept screen'));
@@ -1814,7 +1815,7 @@ void main() {
         'code': 'TERMINAL_UPLOAD_TOO_LARGE',
       });
 
-      expect(await pasting, isFalse);
+      expect(await pasting, UploadEnd.notSent);
       expect(wire.of('terminal_open'), hasLength(opens));
       expect(s.streamId, streamId);
     });
@@ -1824,11 +1825,11 @@ void main() {
 
       final first = s.pasteImage(Uint8List(3));
       await Future<void>.delayed(Duration.zero);
-      expect(await s.pasteImage(Uint8List(3)), isFalse);
+      expect(await s.pasteImage(Uint8List(3)), UploadEnd.notSent);
 
       await s.cancelUpload();
 
-      expect(await first, isFalse);
+      expect(await first, UploadEnd.notSent);
       expect(wire.last('terminal_chunked_upload_cancel'), {
         'streamId': streamId,
       });
@@ -1850,14 +1851,14 @@ void main() {
         });
         s.handleBinary(_keyframe(s.streamId!));
         async.flushMicrotasks();
-        bool? result;
+        UploadEnd? result;
         s.pasteImage(Uint8List(3)).then((value) => result = value);
         async.flushMicrotasks();
 
         s.cancelUpload();
         async.flushMicrotasks();
 
-        expect(result, isFalse);
+        expect(result, UploadEnd.notSent);
         expect(wire.of('terminal_chunked_upload_cancel'), hasLength(1));
         s.dispose();
       });
@@ -1870,7 +1871,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       s.transportLost('gone');
 
-      expect(await pasting, isFalse);
+      expect(await pasting, UploadEnd.notSent);
     });
 
     test(
@@ -1885,7 +1886,7 @@ void main() {
           'code': 'TERMINAL_CHUNKED_UPLOAD_INVALID',
         });
 
-        expect(await pasting, isFalse);
+        expect(await pasting, UploadEnd.notSent);
         expect(s.status, TerminalSessionStatus.controlling);
       },
     );
@@ -1895,7 +1896,7 @@ void main() {
       () async {
         final (s, _) = await live();
         wire.sends = false;
-        expect(await s.pasteImage(Uint8List(3)), isFalse);
+        expect(await s.pasteImage(Uint8List(3)), UploadEnd.notSent);
         expect(s.errorMessage, 'Terminal upload request was not sent');
 
         wire.sends = true;
@@ -1907,7 +1908,7 @@ void main() {
           'streamId': t.streamId,
           'accepted': true,
         });
-        expect(await pasting, isFalse);
+        expect(await pasting, UploadEnd.notSent);
         expect(t.errorMessage, 'Terminal upload chunk was not sent');
       },
     );
@@ -1925,12 +1926,12 @@ void main() {
         });
         s.handleBinary(_keyframe(s.streamId!));
         async.flushMicrotasks();
-        bool? result;
+        UploadEnd? result;
         s.pasteImage(Uint8List(3)).then((value) => result = value);
 
         async.elapse(const Duration(seconds: 11));
 
-        expect(result, isFalse);
+        expect(result, UploadEnd.notSent);
         // It may have been accepted all the same: the daemon is told to drop it.
         expect(wire.last('terminal_chunked_upload_cancel'), {
           'streamId': s.streamId,
@@ -1974,7 +1975,7 @@ void main() {
 
         await confirm(image.length);
         await answer(s, 'terminal_paste_image_result');
-        expect(await pasting, isTrue);
+        expect(await pasting, UploadEnd.pasted);
         expect(wire.of('terminal_chunked_upload_cancel'), isEmpty);
       },
     );
@@ -2001,7 +2002,11 @@ void main() {
           'totalBytes': image.length,
         });
 
-        expect(await pasting, isFalse);
+        // All of it had left the phone, or not.
+        expect(
+          await pasting,
+          waitingForRoom ? UploadEnd.notSent : UploadEnd.unknown,
+        );
         expect(
           wire.binaries.where((f) => f.kind == TerminalBinaryKind.imagePaste),
           hasLength(waitingForRoom ? window + 1 : 3),
@@ -2018,7 +2023,7 @@ void main() {
         expect(wire.of('terminal_chunked_upload_begin'), hasLength(2));
         expect(s.lastStalledUpload, isNull);
         await s.cancelUpload();
-        expect(await next, isFalse);
+        expect(await next, UploadEnd.notSent);
       });
     }
 
@@ -2043,7 +2048,7 @@ void main() {
       });
       await Future<void>.delayed(Duration.zero);
       await answer(s, 'terminal_paste_image_result');
-      expect(await pasting, isTrue);
+      expect(await pasting, UploadEnd.pasted);
 
       // Only once: a daemon that refuses again ends it.
       final again = s.pasteImage(Uint8List(3));
@@ -2051,8 +2056,200 @@ void main() {
         await Future<void>.delayed(Duration.zero);
         await answer(s, 'terminal_chunked_upload_begin_result', stale);
       }
-      expect(await again, isFalse);
+      expect(await again, UploadEnd.notSent);
       expect(wire.of('terminal_chunked_upload_begin'), hasLength(4));
+    });
+
+    // Until its last piece has left the phone it surely isn't there; from then on nobody can say (#6162).
+    for (final (how, end)
+        in <(String, FutureOr<void> Function(TerminalSession))>[
+          ('the line is cut', (s) => s.transportLost('gone')),
+          (
+            'the computer answers with an error',
+            (s) => s.handleFrame('terminal_error', {
+              'streamId': s.streamId,
+              'code': 'TERMINAL_CHUNKED_UPLOAD_INVALID',
+            }),
+          ),
+          (
+            'the stream fails',
+            (s) => s.handleFrame('terminal_error', {
+              'streamId': s.streamId,
+              'code': 'TERMINAL_PROTOCOL_ERROR',
+            }),
+          ),
+          (
+            'another app takes the terminal',
+            (s) => s.handleFrame('terminal_closed', {
+              'streamId': s.streamId,
+              'code': 'TERMINAL_TAKEN_OVER',
+              'takenBy': {'kind': 'desktop', 'name': 'Mac'},
+            }),
+          ),
+          ('it is cancelled', (s) => s.cancelUpload()),
+          ('the pane is closed', (s) => s.close()),
+        ]) {
+      for (final (moment, allOut, wanted) in [
+        ('with a piece still here', false, UploadEnd.notSent),
+        ('after the last piece', true, UploadEnd.unknown),
+      ]) {
+        test('$how $moment: ${wanted.name}', () async {
+          final (s, _) = await live();
+          final window = terminalUploadWindowBytes ~/ terminalUploadChunkBytes;
+          final chunks = allOut ? window : window + 1;
+
+          final pasting = s.pasteImage(
+            Uint8List(terminalUploadChunkBytes * chunks),
+          );
+          await Future<void>.delayed(Duration.zero);
+          await answer(s, 'terminal_chunked_upload_begin_result', {
+            'accepted': true,
+          });
+          await Future<void>.delayed(Duration.zero);
+          expect(wire.binaries, hasLength(window));
+          await end(s);
+
+          expect(await pasting, wanted);
+          expect(s.uploadProgress, isNull);
+        });
+      }
+    }
+
+    for (final (moment, pieces, wanted) in [
+      ('before it is accepted', null, UploadEnd.notSent),
+      ('with a piece still here', 5, UploadEnd.notSent),
+      ('after the last piece', 1, UploadEnd.unknown),
+    ]) {
+      test('the session is let go $moment: ${wanted.name}, at once', () async {
+        final s = session(disposeAtEnd: false);
+        await s.open();
+        await s.handleBinary(_keyframe(await ready(s)));
+
+        UploadEnd? end;
+        unawaited(
+          s
+              .pasteImage(Uint8List(terminalUploadChunkBytes * (pieces ?? 1)))
+              .then((value) => end = value),
+        );
+        await Future<void>.delayed(Duration.zero);
+        if (pieces != null) {
+          await answer(s, 'terminal_chunked_upload_begin_result', {
+            'accepted': true,
+          });
+          await Future<void>.delayed(Duration.zero);
+        }
+        expect(end, isNull);
+        s.dispose();
+        await Future<void>.delayed(Duration.zero);
+        expect(end, wanted);
+      });
+    }
+
+    test('what is answered late of the one before says nothing of the next, '
+        'which ends by its own answer', () async {
+      final (s, _) = await live();
+      Future<void> hears(
+        String type, [
+        Map<String, dynamic> extra = const {},
+      ]) async {
+        await answer(s, type, extra);
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      final before = s.pasteImage(Uint8List(3));
+      await Future<void>.delayed(Duration.zero);
+      await hears('terminal_chunked_upload_begin_result', {'accepted': true});
+      await s.cancelUpload();
+      expect(await before, UploadEnd.unknown);
+      wire.binaries.clear();
+
+      final window = terminalUploadWindowBytes ~/ terminalUploadChunkBytes;
+      final image = Uint8List(terminalUploadChunkBytes * (window + 1));
+      UploadEnd? end;
+      unawaited(s.pasteImage(image).then((value) => end = value));
+      await hears('terminal_paste_image_result');
+      await hears('terminal_chunked_upload_begin_result', {'accepted': true});
+      expect(wire.binaries, hasLength(window));
+      await hears('terminal_paste_image_result');
+      expect(end, isNull);
+      await hears('terminal_chunked_upload_progress', {
+        'bytesWritten': image.length,
+        'totalBytes': image.length,
+      });
+      expect(wire.binaries, hasLength(window));
+      expect(s.uploadProgress!.bytesWritten, 0);
+
+      await hears('terminal_chunked_upload_progress', {
+        'bytesWritten': terminalUploadChunkBytes,
+        'totalBytes': image.length,
+      });
+      expect(wire.binaries, hasLength(window + 1));
+      await hears('terminal_paste_image_result');
+      expect(end, UploadEnd.pasted);
+    });
+
+    test('the line cut as it takes the last piece: nobody can say', () async {
+      final (s, _) = await live();
+      wire.onBinary = () => s.transportLost('gone');
+
+      final pasting = s.pasteImage(Uint8List(3));
+      await Future<void>.delayed(Duration.zero);
+      await answer(s, 'terminal_chunked_upload_begin_result', {
+        'accepted': true,
+      });
+
+      expect(await pasting, UploadEnd.unknown);
+    });
+
+    test(
+      'every byte confirmed and no answer for two minutes: nobody can say',
+      () {
+        fakeAsync((async) {
+          final s = session(disposeAtEnd: false);
+          final streamId = _streamId();
+          s.open();
+          async.flushMicrotasks();
+          s.handleFrame('terminal_ready', {
+            'requestId': wire.last('terminal_open')['requestId'],
+            'agentId': 'a',
+            'protocolVersion': TerminalSession.protocolVersion,
+            'streamId': streamId,
+          });
+          s.handleBinary(_keyframe(streamId));
+          async.flushMicrotasks();
+          UploadEnd? result;
+          s.pasteImage(Uint8List(3)).then((value) => result = value);
+          async.flushMicrotasks();
+          answer(s, 'terminal_chunked_upload_begin_result', {'accepted': true});
+          async.flushMicrotasks();
+          answer(s, 'terminal_chunked_upload_progress', {
+            'bytesWritten': 3,
+            'totalBytes': 3,
+          });
+
+          // The stream itself stays well, by the sync frames an idle one sends.
+          for (var seq = 1; seq < 24; seq++) {
+            async.elapse(const Duration(seconds: 5));
+            s.handleBinary(_sync(streamId, seq));
+            async.flushMicrotasks();
+          }
+          async.elapse(const Duration(seconds: 4));
+          expect(result, isNull);
+          async.elapse(const Duration(seconds: 1));
+
+          expect(result, UploadEnd.unknown);
+          s.dispose();
+        });
+      },
+    );
+
+    test('with a terminal that takes no input nothing is begun', () async {
+      final s = session();
+      await s.open();
+      await ready(s, readOnly: true);
+
+      expect(await s.pasteImage(Uint8List(3)), UploadEnd.notSent);
+      expect(wire.of('terminal_chunked_upload_begin'), isEmpty);
     });
 
     test('frames about an upload on another stream are ignored', () async {
@@ -2318,6 +2515,9 @@ class _Wire {
   bool sends = true;
   bool binarySends = true;
 
+  /// What happens as a binary frame is taken.
+  void Function()? onBinary;
+
   Future<bool> send(String type, Map<String, dynamic> payload) async {
     frames.add((type, payload));
     return sends;
@@ -2325,6 +2525,7 @@ class _Wire {
 
   Future<bool> sendBinary(TerminalBinaryFrame frame) async {
     binaries.add(frame);
+    onBinary?.call();
     return binarySends;
   }
 
