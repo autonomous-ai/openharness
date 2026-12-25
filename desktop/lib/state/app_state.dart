@@ -682,6 +682,10 @@ class MachineState {
   /// ends well: the daemon's `fail` face while it lasts.
   final failedTurnAgents = <String>{};
 
+  /// Live turn starts and ends read: a list asked before one is older than it
+  /// on whose last turn failed (#6170).
+  int _turnsRead = 0;
+
   /// Paused harnesses this window resumed: the daemon's `resume` habit.
   int resumedHarnesses = 0;
 
@@ -11135,6 +11139,7 @@ class AppNotifier extends ChangeNotifier {
     final connection = _conn(machine.machine.machineId);
     final nameRevision = machine._agentRevision;
     final listRevision = machine.agentsRevision;
+    final turnsRead = machine._turnsRead;
     try {
       final response = await connection.request(
         'agents_list',
@@ -11143,6 +11148,9 @@ class AppNotifier extends ChangeNotifier {
       );
       if (!_machineDiscoveryCurrent(machine, revision, discoveryRevision)) {
         return;
+      }
+      if (_lastTurnsListed(machine, response['agents'], turnsRead)) {
+        notifyListeners();
       }
       // A push that landed while this was asked is newer than the answer.
       if (machine.agentsRevision != listRevision) return;
@@ -11171,6 +11179,25 @@ class AppNotifier extends ChangeNotifier {
     } catch (_) {
       // Silent by design — see doc comment above.
     }
+  }
+
+  /// The computer's word on each listed agent's last turn (`lastTurn`,
+  /// #6170): Failed while it says so, until the next turn, so a window that
+  /// was away reads what one that was there read. A list asked before a live
+  /// turn start or end ([turnsRead]) is older than it, and says nothing.
+  /// Whether it changed anything.
+  bool _lastTurnsListed(MachineState machine, Object? rows, int turnsRead) {
+    if (rows is! List || machine._turnsRead != turnsRead) return false;
+    var changed = false;
+    for (final row in rows) {
+      if (row is! Map || row['id'] is! String) continue;
+      final id = row['id'] as String;
+      if (isTerminalEngine('${row['engine']}')) continue;
+      changed |= row['lastTurn'] == 'failed'
+          ? machine.failedTurnAgents.add(id)
+          : machine.failedTurnAgents.remove(id);
+    }
+    return changed;
   }
 
   /// Order-insensitive value equality for [Agent] lists — [Agent] has no operator== override, and a
@@ -13467,6 +13494,7 @@ class AppNotifier extends ChangeNotifier {
         revision,
         discoveryRevision,
       );
+      final turnsRead = machine._turnsRead;
       final response = await connection.request(
         'agents_list',
         payload: const {'includeStopped': true},
@@ -13475,6 +13503,7 @@ class AppNotifier extends ChangeNotifier {
       if (!_machineDiscoveryCurrent(machine, revision, discoveryRevision)) {
         return;
       }
+      _lastTurnsListed(machine, response['agents'], turnsRead);
       final agents = _agentSnapshot(
         machine,
         (response['agents'] as List<dynamic>? ?? [])
@@ -24370,6 +24399,7 @@ class AppNotifier extends ChangeNotifier {
         final agentId = _eventAgentId(machine, event, payload);
         if (agentId != null) {
           if (type == 'turn_started' && event['replay'] != true) {
+            machine._turnsRead++;
             machine.liveTurnAgents.add(agentId);
             machine._accountStops[agentId]?.turnStarted();
             sentMessages.turnStarted(machineId, agentId);
@@ -24466,8 +24496,11 @@ class AppNotifier extends ChangeNotifier {
           // project of four specialists put one row on the dial and five marks
           // here. Same predicate now, asked on the daemon: `isSubagentSession`.
           if (event['subagent'] != true) {
-            final failed = event['error'] != null || payload['error'] != null;
+            // The computer's flag, never words (#6170): a failure's end is
+            // aborted too where no recap follows it.
+            final failed = payload['error'] == true;
             if (event['replay'] != true) {
+              machine._turnsRead++;
               machine._accountStops[agentId]?.turnEnded(
                 well: !failed && payload['aborted'] != true,
               );
@@ -24487,9 +24520,13 @@ class AppNotifier extends ChangeNotifier {
                 );
             // Activity belongs to the harness, even if its pane is currently
             // detached. The zoo counters below still count only our own work.
-            if (agent != null && !isTerminalEngine(agent.engine)) {
-              // A turn the person stopped did not fail (#6170).
-              if (failed && payload['aborted'] != true) {
+            // As the computer's own count has it (cli/src/lib/harnessMonitor.ts):
+            // a replayed end says nothing of this turn; a stopped one is not
+            // failed, as it carries no flag.
+            if (agent != null &&
+                !isTerminalEngine(agent.engine) &&
+                event['replay'] != true) {
+              if (failed) {
                 machine.failedTurnAgents.add(agentId);
               } else {
                 machine.failedTurnAgents.remove(agentId);

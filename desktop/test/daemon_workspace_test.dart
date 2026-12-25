@@ -749,7 +749,7 @@ void main() {
     await app.handleMachineEventForTest('m', {
       'type': 'turn_ended',
       'agentId': 'a0',
-      'payload': {'error': 'exit 1'},
+      'payload': {'error': true},
     });
     await tester.pump();
     expect(glyph(tester), '(x x)');
