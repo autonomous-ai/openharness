@@ -241,7 +241,7 @@ describe('the removals kept apart from harness.log', () => {
     expect(readdirSync(env.ADAPTER_DATA_DIR).filter(name => name.startsWith(`${REMOVALS_FILE}.`))).toEqual([])
   })
 
-  // The third review of #4221: the file keeps process command lines with no age limit, so what a command line carried stays.
+  // The third review of #4221: the file has no age limit, so what a command line carried would stay.
   it('keeps no secret a command line carried, in the new line or the ones kept before', () => {
     const kept = join(env.ADAPTER_DATA_DIR, REMOVALS_FILE)
     rmSync(kept, { force: true })
