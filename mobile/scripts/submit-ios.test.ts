@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -206,7 +206,7 @@ function startFromLive(s: Store, v: Version): void {
 
 // -- the stand-in ---------------------------------------------------------------------------------
 
-type Entry = { method: string; path: string; api: boolean; auth: string | null; body: any };
+type Entry = { method: string; host: string; path: string; api: boolean; auth: string | null; body: any };
 type Reply = { status: number; body?: unknown; type?: string; unknown?: boolean };
 type StandIn = {
   url: string;
@@ -221,6 +221,8 @@ type StandIn = {
   before: Store;
   dropAnswer: ((e: Entry) => boolean) | null;
   failOn: ((e: Entry) => Reply | null) | null;
+  // Another address for the same server, put in place of its own in every next link.
+  nextBase: string | null;
   failFiles: Set<string>;
   misreportSize: boolean;
   beforeWrite: ((e: Entry) => void) | null;
@@ -231,7 +233,7 @@ type StandIn = {
 async function standIn(t: TestContext, store: Store, publicKey: KeyObject, clock: { t: number }): Promise<StandIn> {
   const srv: StandIn = {
     url: '', store, requests: [], violations: [], unknown: [], tokens: new Set(), lagLooks: 0, lagLeft: 0, before: store,
-    dropAnswer: null, failOn: null, failFiles: new Set(), misreportSize: false, beforeWrite: null, afterRequest: null,
+    dropAnswer: null, failOn: null, nextBase: null, failFiles: new Set(), misreportSize: false, beforeWrite: null, afterRequest: null,
     hadFinished: new Set(),
   };
   const server = http.createServer((req, res) => {
@@ -258,16 +260,16 @@ async function serve(srv: StandIn, publicKey: KeyObject, clock: { t: number }, r
   const method = req.method ?? 'GET';
   const api = /^\/v[12]\//.test(url.pathname);
   const entry: Entry = {
-    method, path: url.pathname, api, auth: req.headers.authorization ?? null,
+    method, host: req.headers.host ?? '', path: url.pathname, api, auth: req.headers.authorization ?? null,
     body: api && raw.length ? JSON.parse(raw.toString('utf8')) : null,
   };
   srv.requests.push(entry);
   let reply: Reply;
+  const failed = srv.failOn?.(entry) ?? null;
   if (!api) {
-    reply = fileServer(srv, method, url, req, raw);
+    reply = failed ?? fileServer(srv, method, url, req, raw);
   } else {
     const refused = tokenProblem(srv, publicKey, clock, req.headers.authorization);
-    const failed = refused ? null : srv.failOn?.(entry) ?? null;
     if (refused) {
       reply = { status: 401, body: apiError('401', 'NOT_AUTHORIZED', refused) };
     } else if (failed) {
@@ -281,15 +283,17 @@ async function serve(srv: StandIn, publicKey: KeyObject, clock: { t: number }, r
       srv.before = structuredClone(srv.store);
       srv.lagLeft = srv.lagLooks;
       reply = route(srv, srv.store, method, url, entry.body);
-      if (srv.dropAnswer?.(entry)) {
-        // The write is applied and its answer never sent, as when a connection drops mid-answer.
-        srv.dropAnswer = null;
-        check(srv, entry);
-        req.socket.destroy();
-        return;
-      }
     }
   }
+  if (srv.dropAnswer?.(entry)) {
+    // The request is served and its answer never sent, as when a connection drops mid-answer.
+    srv.dropAnswer = null;
+    check(srv, entry);
+    req.socket.destroy();
+    return;
+  }
+  const next = (reply.body as Page | undefined)?.links?.next;
+  if (srv.nextBase && next) (reply.body as Page).links.next = next.replace(srv.url, srv.nextBase);
   if (reply.unknown) srv.unknown.push(`${method} ${url.pathname}`);
   const body = reply.body === undefined ? undefined : Buffer.isBuffer(reply.body) ? reply.body : Buffer.from(JSON.stringify(reply.body));
   res.writeHead(reply.status, body ? { 'content-type': reply.type ?? 'application/json' } : {});
@@ -307,9 +311,10 @@ function check(srv: StandIn, e: Entry | null): void {
   }
 }
 
-// A picture goes only when no new one is still on its way.
+// A picture goes only when no new one is still being processed. One reserved and never committed is
+// a run's leftover, not a picture on its way; that old ones wait for every commit is a case's check.
 function checkNoneUnfinished(srv: StandIn, what: string): void {
-  const unfinished = Object.values(srv.store.shots).filter((x) => x.state === 'AWAITING_UPLOAD' || x.state === 'UPLOAD_COMPLETE');
+  const unfinished = Object.values(srv.store.shots).filter((x) => x.state === 'UPLOAD_COMPLETE');
   if (unfinished.length) srv.violations.push(`${what} went while ${unfinished.length} new pictures were unfinished`);
 }
 
@@ -725,13 +730,13 @@ type Result = { code: number; out: string; reqs: Entry[]; writes: Entry[] };
 // throw; no secret in what it prints; the token sent to the store only; nothing asked of the store
 // that Apple doesn't have; and the stand-in's own checks (no set ever empty, nothing cancelled, the
 // demo sign-in never written) clean.
-async function go(r: Rig, argv: string[]): Promise<Result> {
+async function go(r: Rig, argv: string[], env: Record<string, string> = {}): Promise<Result> {
   const lines: string[] = [];
   const from = r.srv.requests.length;
   let code: number;
   try {
     code = await run(argv, {
-      baseUrl: r.srv.url, home: r.home, env: {}, log: (line: string) => { lines.push(line); }, now: () => r.clock.t,
+      baseUrl: r.srv.url, home: r.home, env, log: (line: string) => { lines.push(line); }, now: () => r.clock.t,
       wait: { intervalMs: 1, limitMs: 40 },
     });
   } catch (e) {
@@ -876,6 +881,11 @@ test('what stands is saved before the first write: texts, release choice, pictur
   assert.deepEqual(readFileSync(path.join(dir, 'APP_IPHONE_67', '01-prepared-67.png')), PREPARED_67);
   assert.deepEqual(readFileSync(path.join(dir, 'APP_IPHONE_67', '02-prepared-67-b.png')), PREPARED_67B);
   assert.match(state.notes, /not saved/);
+  // Only its owner can read what was saved.
+  assert.equal(statSync(dir).mode & 0o777, 0o700);
+  assert.equal(statSync(path.join(dir, 'APP_IPHONE_67')).mode & 0o777, 0o700);
+  assert.equal(statSync(path.join(dir, 'state.json')).mode & 0o777, 0o600);
+  assert.equal(statSync(path.join(dir, 'APP_IPHONE_67', '01-prepared-67.png')).mode & 0o777, 0o600);
   for (const secret of [DEMO_NAME, DEMO_PASSWORD, KEY_ID, ISSUER_ID, NOTES_PHRASE, ...r.srv.tokens]) {
     assert.ok(!text.includes(secret), `the saved state holds a secret (${secret.slice(0, 12)})`);
   }
@@ -1115,4 +1125,287 @@ test("Apple's errors are printed as status, code and title only", async (t) => {
   assert.match(res.out, /stopped at 8 texts/);
   for (const part of ['409', 'ENTITY_ERROR.ATTRIBUTE.INVALID', 'An attribute value is invalid.']) assert.ok(res.out.includes(part), `${part}:\n${res.out}`);
   assert.ok(!res.out.includes('SECRET') && !res.out.includes('Rejected'), res.out);
+});
+
+// -- what the run refuses to take as given --------------------------------------------------------
+
+test('a command line without --version, --build or --countries, or with a version or build of another shape, gets the usage and asks nothing', async (t) => {
+  const r = await rig(t);
+  const without = (flag: string) => args(r).filter((a, i, all) => a !== flag && all[i - 1] !== flag);
+  const swapped = (from: string, to: string) => args(r).map((a) => (a === from ? to : a));
+  for (const argv of [without('--version'), without('--build'), without('--countries'), swapped('1.0.16', '1.0.16&filter[app]=x'), swapped('106', 'latest')]) {
+    const res = await go(r, argv);
+    assert.equal(res.code, 2, res.out);
+    assert.match(res.out, /--version 1\.0\.16 --build 106/);
+    assert.equal(res.reqs.length, 0);
+  }
+});
+
+test('a countries file with a row that is not "<territory> <true|false>", a territory twice, no territory, or none at all is refused before the store is asked', async (t) => {
+  const r = await rig(t);
+  for (const [text, why] of [
+    ['# territories\nXAA true\nFrance yes\n', /line 3 .*is not "<territory> <true\|false>"/],
+    ['XAA true\nXAA false\n', /XAA is twice/],
+    ['# nothing here\n\n', /names no territory/],
+  ] as const) {
+    writeFileSync(r.countries, text);
+    const res = await go(r, args(r));
+    assert.equal(res.code, 1, res.out);
+    assert.match(res.out, /stopped at 1 countries/);
+    assert.match(res.out, why);
+    assert.equal(res.reqs.length, 0);
+  }
+  const gone = await go(r, args(r).map((a) => (a === r.countries ? path.join(r.work, 'no-countries.txt') : a)));
+  assert.equal(gone.code, 1, gone.out);
+  assert.match(gone.out, /stopped at 1 countries: can't read/);
+  assert.equal(gone.reqs.length, 0);
+});
+
+test('a pictures folder of no display type, a file that is no PNG, an empty set, more than ten pictures or a folder that is not there is refused before the store is asked', async (t) => {
+  const r = await rig(t);
+  const eleven = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`APP_IPHONE_67/${String(i).padStart(2, '0')}.png`, png(1290, 2796, `eleven ${i}`)]));
+  const folders: [Record<string, Buffer>, RegExp][] = [
+    [{ 'APP_IPHONE_58/01.png': png(1125, 2436, 'old phone') }, /APP_IPHONE_58 is not a display type/],
+    [{ 'APP_IPHONE_67/01.jpg': P67_HOME }, /APP_IPHONE_67\/01\.jpg is not a PNG/],
+    [{ 'APP_IPHONE_67/01.png': Buffer.from('words, not a picture') }, /APP_IPHONE_67\/01\.png is not a PNG/],
+    [{ 'APP_IPHONE_67/.keep': Buffer.from('') }, /APP_IPHONE_67 holds no picture/],
+    [{ '.keep': Buffer.from('') }, /holds no display type folder/],
+    [eleven, /APP_IPHONE_67 holds 11 pictures/],
+  ];
+  for (const [i, [files, why]] of folders.entries()) {
+    const pictures = writeFolder(path.join(r.work, `pictures-${i}`), files);
+    const res = await go(r, args(r).map((a) => (a === r.pictures ? pictures : a)));
+    assert.equal(res.code, 1, res.out);
+    assert.match(res.out, /stopped at 9 pictures/);
+    assert.match(res.out, why);
+    assert.equal(res.reqs.length, 0);
+  }
+  for (const flag of ['--texts', '--pictures']) {
+    const res = await go(r, args(r).map((a, i, all) => (all[i - 1] === flag ? path.join(r.work, 'not-there') : a)));
+    assert.equal(res.code, 1, res.out);
+    assert.match(res.out, /can't read/);
+    assert.equal(res.reqs.length, 0);
+  }
+});
+
+test("the key's ids come from the environment before the release .env; with neither, or a key file that is no key, the run is refused before the store is asked", async (t) => {
+  const r = await rig(t);
+  const envFile = path.join(r.home, '.appstoreconnect', 'harness-release.env');
+  writeFileSync(envFile, 'ASC_KEY_ID=WRONGKEY99\nASC_ISSUER_ID=wrong-issuer\n');
+  const fromEnv = await go(r, args(r, '--dry-run'), { ASC_KEY_ID: KEY_ID, ASC_ISSUER_ID: ISSUER_ID });
+  assert.equal(fromEnv.code, 0, fromEnv.out);
+  writeFileSync(envFile, '# no ids here\n');
+  const neither = await go(r, args(r));
+  assert.equal(neither.code, 1, neither.out);
+  assert.match(neither.out, /stopped at key: ASC_KEY_ID and ASC_ISSUER_ID/);
+  assert.equal(neither.reqs.length, 0);
+  writeFileSync(r.keyPath, 'not a key');
+  const noKey = await go(r, args(r), { ASC_KEY_ID: KEY_ID, ASC_ISSUER_ID: ISSUER_ID });
+  assert.equal(noKey.code, 1, noKey.out);
+  assert.match(noKey.out, /stopped at key: the key file is not a private key/);
+  assert.equal(noKey.reqs.length, 0);
+});
+
+test('a version of that name already on sale is refused, not filled again', async (t) => {
+  const r = await rig(t);
+  const res = await go(r, args(r).map((a) => (a === '1.0.16' ? '1.0.15' : a === '106' ? '97' : a)));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 3 in flight: 1\.0\.15 is READY_FOR_DISTRIBUTION/);
+  assert.equal(res.writes.length, 0);
+});
+
+test('two builds of the same number and version are refused, not one of them picked', async (t) => {
+  const r = await rig(t, (s) => { s.builds.push({ id: 'build-106b', version: '106', processingState: 'VALID', preReleaseVersionId: 'prv-1016' }); });
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 2 build: 2 builds 106 of 1\.0\.16/);
+  assert.equal(res.writes.length, 0);
+});
+
+test('a record with no en-US texts stops the run at its texts, or at its pictures when no texts are given', async (t) => {
+  const r = await rig(t, (s) => {
+    prepared(s);
+    const l = s.localizations.find((x) => x.id === 'loc-1016');
+    assert.ok(l);
+    l.locale = 'en-GB';
+  });
+  const texts = await go(r, args(r));
+  assert.equal(texts.code, 1, texts.out);
+  assert.match(texts.out, /stopped at 8 texts: the record has no en-US texts/);
+  r.clock.t += 60_000;
+  const pictures = await go(r, ['--version', '1.0.16', '--build', '106', '--countries', r.countries, '--key', r.keyPath, '--pictures', r.pictures]);
+  assert.equal(pictures.code, 1, pictures.out);
+  assert.match(pictures.out, /stopped at 9 pictures: the record has no en-US texts/);
+  assert.equal(pictures.writes.length, 0);
+});
+
+test('a dry run with no record yet reads the live version and makes nothing', async (t) => {
+  const r = await rig(t);
+  const res = await go(r, args(r, '--dry-run', '--submit'));
+  assert.equal(res.code, 0, res.out);
+  assert.deepEqual(res.reqs.filter((q) => q.method !== 'GET').map((q) => `${q.method} ${q.path}`), []);
+  assert.match(res.out, /5 record: would make 1\.0\.16/);
+  assert.ok(res.out.includes(OLD.description) && res.out.includes(NEW.description), res.out);
+  assert.equal(record(r.store), undefined);
+});
+
+// -- what the run does with the store's answers ---------------------------------------------------
+
+test('an answer that is not JSON, or of a shape the script does not know, stops the run without quoting it', async (t) => {
+  const secret = 'sk-live-7Hq2SECRETx9';
+  const r = await rig(t);
+  r.srv.failOn = (e) => (e.path.endsWith('/appAvailabilityV2') ? { status: 200, body: Buffer.from(`<html>${secret}</html>`), type: 'text/html' } : null);
+  const page = await go(r, args(r));
+  assert.equal(page.code, 1, page.out);
+  assert.match(page.out, /stopped at 1 countries: GET \/v1\/apps\/app-1\/appAvailabilityV2: the answer is not JSON/);
+  r.srv.failOn = (e) => (e.path.endsWith('/appAvailabilityV2') ? { status: 200, body: { data: null, meta: { note: secret } } } : null);
+  const shape = await go(r, args(r));
+  assert.equal(shape.code, 1, shape.out);
+  assert.match(shape.out, /stopped at 1 countries: unexpected TypeError/);
+  assert.ok(!page.out.includes(secret) && !shape.out.includes(secret));
+});
+
+test('a next link to another address is not followed: the token goes to the store only', async (t) => {
+  const r = await rig(t);
+  r.srv.nextBase = r.srv.url.replace('127.0.0.1', 'localhost');
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 1 countries: .*another address/);
+  assert.deepEqual(res.reqs.filter((q) => !q.host.startsWith('127.0.0.1:')).map((q) => q.host), []);
+});
+
+test('a read with no answer stops the run, naming it', async (t) => {
+  const r = await rig(t);
+  r.srv.dropAnswer = (e) => e.method === 'GET' && e.path.endsWith('/appAvailabilityV2');
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 1 countries: no answer to GET \/v1\/apps\/app-1\/appAvailabilityV2/);
+  assert.equal(res.writes.length, 0);
+});
+
+test('a write answered with a server error is looked for, never sent again', async (t) => {
+  const r = await rig(t);
+  r.srv.failOn = (e) => (e.method === 'POST' && e.path === '/v1/appStoreVersions'
+    ? { status: 503, body: { errors: [{ id: 'e-1', status: '503', code: 'UNAVAILABLE', title: 'Try again later.', detail: '' }] } }
+    : null);
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 5 record: waited .* for a new record 1\.0\.16/);
+  assert.equal(count(res, 'POST', '/v1/appStoreVersions'), 1);
+});
+
+test('a list longer than its bound stops the run instead of reading on', async (t) => {
+  const r = await rig(t, (s) => {
+    s.territories = Array.from({ length: 2100 }, (_, i) => {
+      const code = `${LETTERS[Math.floor(i / 676) % 26]}${LETTERS[Math.floor(i / 26) % 26]}${LETTERS[i % 26]}`;
+      return { id: `ta-${code}`, territory: code, available: true };
+    });
+  });
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 1 countries: more than 40 pages/);
+  assert.equal(count(res, 'GET', /\/territoryAvailabilities$/), 40);
+});
+
+test('an upload part the store refuses stops the run, the old pictures still there', async (t) => {
+  const r = await rig(t);
+  r.srv.failOn = (e) => (e.method === 'PUT' ? { status: 503, body: Buffer.from('busy'), type: 'text/plain' } : null);
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 9 pictures: uploading APP_IPHONE_61\/01-home\.png: status 503/);
+  assert.equal(count(res, 'DELETE', /./), 0);
+});
+
+test('a picture that cannot be fetched for the saved state stops the run before any write', async (t) => {
+  const r = await rig(t);
+  r.srv.failOn = (e) => (e.path.startsWith('/image/') ? { status: 404, body: Buffer.from('gone'), type: 'text/plain' } : null);
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 4 save: fetching APP_IPHONE_67\/01-old-67-a\.png: status 404/);
+  assert.equal(res.writes.length, 0);
+});
+
+// The writes a run makes, in order: a run that lost an answer makes the same ones, none twice.
+function writesOf(res: Result): string[] {
+  return res.writes.map((q) => `${q.method} ${q.path}`);
+}
+
+// The record as a run that went through leaves it.
+function assertFilled(s: Store, state: string): void {
+  const v = record(s);
+  assert.ok(v);
+  assert.deepEqual([v.state, v.releaseType, v.buildId], [state, 'MANUAL', 'build-106']);
+  assert.deepEqual(textsOf(s, v), NEW);
+  assert.deepEqual(picturesOf(s, v), { APP_IPHONE_67: [md5(P67_HOME), md5(P67_CHAT)], APP_IPHONE_61: [md5(P61_HOME)] });
+  assert.equal(s.reviewDetails.find((d) => d.versionId === v.id)?.notes, NOTES);
+}
+
+// A record being prepared as 1.0.17 that needs the writes a new record's run doesn't make: a rename,
+// a release choice, a new set and a new order.
+function preparedForEveryWrite(s: Store): void {
+  const v = prepared(s);
+  v.versionString = '1.0.17';
+  const set = s.sets.find((x) => x.localizationId === 'loc-1016');
+  assert.ok(set);
+  for (const id of set.shotIds) delete s.shots[id];
+  set.shotIds = [];
+  addShot(s, set, '02-chat.png', P67_CHAT);
+  addShot(s, set, 'old-67-a.png', OLD_67A);
+  addShot(s, set, '01-home.png', P67_HOME);
+}
+
+test('a lost answer to any write is looked for, and nothing is sent twice', async (t) => {
+  type Drop = [string, RegExp, ((e: Entry) => boolean)?];
+  const worlds: { edit: (s: Store) => unknown; extra: string[]; state: string; drops: Drop[] }[] = [
+    {
+      edit: () => {}, extra: ['--submit'], state: 'WAITING_FOR_REVIEW',
+      drops: [
+        ['POST', /^\/v1\/appStoreVersions$/], ['PATCH', /\/relationships\/build$/], ['PATCH', /^\/v1\/appStoreVersionLocalizations\//],
+        ['PATCH', /^\/v1\/appScreenshots\//], ['DELETE', /^\/v1\/appScreenshots\//], ['DELETE', /^\/v1\/appScreenshotSets\//],
+        ['PATCH', /^\/v1\/appStoreReviewDetails\//], ['POST', /^\/v1\/reviewSubmissions$/], ['POST', /^\/v1\/reviewSubmissionItems$/],
+        ['PATCH', /^\/v1\/reviewSubmissions\//],
+      ],
+    },
+    {
+      edit: preparedForEveryWrite, extra: [], state: 'PREPARE_FOR_SUBMISSION',
+      drops: [
+        ['PATCH', /^\/v1\/appStoreVersions\/[^/]+$/, (e) => 'versionString' in e.body.data.attributes],
+        ['PATCH', /^\/v1\/appStoreVersions\/[^/]+$/, (e) => 'releaseType' in e.body.data.attributes],
+        ['POST', /^\/v1\/appScreenshotSets$/], ['PATCH', /\/relationships\/appScreenshots$/],
+      ],
+    },
+  ];
+  for (const w of worlds) {
+    const clean = await rig(t, w.edit);
+    const want = await go(clean, args(clean, ...w.extra));
+    assert.equal(want.code, 0, want.out);
+    assertFilled(clean.store, w.state);
+    for (const [method, where, also] of w.drops) {
+      const r = await rig(t, w.edit);
+      r.srv.dropAnswer = (e) => e.method === method && where.test(e.path) && (!also || also(e));
+      const res = await go(r, args(r, ...w.extra));
+      assert.equal(res.code, 0, `${method} ${where}:\n${res.out}`);
+      assert.match(res.out, /no answer to/);
+      assert.deepEqual(writesOf(res), writesOf(want), `${method} ${where}`);
+      assertFilled(r.store, w.state);
+    }
+  }
+});
+
+test('a lost answer while a picture is reserved or uploaded stops the run; the next run removes the half-made one and finishes', async (t) => {
+  for (const [method, where, why] of [
+    ['POST', /^\/v1\/appScreenshots$/, /stopped at 9 pictures: no answer while reserving APP_IPHONE_61\/01-home\.png/],
+    ['PUT', /^\/upload\//, /stopped at 9 pictures: no answer uploading APP_IPHONE_61\/01-home\.png/],
+  ] as const) {
+    const r = await rig(t);
+    r.srv.dropAnswer = (e) => e.method === method && where.test(e.path);
+    const first = await go(r, args(r));
+    assert.equal(first.code, 1, first.out);
+    assert.match(first.out, why);
+    assert.equal(count(first, 'DELETE', /./), 0);
+    r.clock.t += 60_000;
+    const again = await go(r, args(r));
+    assert.equal(again.code, 0, again.out);
+    assertFilled(r.store, 'PREPARE_FOR_SUBMISSION');
+  }
 });
