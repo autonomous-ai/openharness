@@ -518,6 +518,28 @@ void main() {
     await closeDown(tester);
   });
 
+  // The sample's Chat UI lasts only while it is open, however it goes: here it is taken away
+  // without Leave, as a sign-in or a replaced route does (#6230).
+  testWidgets('Chat UI set in the sample is put back however the sample goes', (
+    tester,
+  ) async {
+    final storage = MemoryKeyValueStore();
+    chatViewStore.storageForTest = storage;
+    await chatViewStore.setChatByDefault(true);
+    await chatViewStore.setChatByDefault(false);
+    addTearDown(() => chatViewStore.setChatByDefault(false));
+    final saved = Map.of(storage.values);
+    expect(saved['chat_ui_default'], 'terminal');
+
+    await openSample(tester);
+    await chatViewStore.setChatByDefault(true);
+    expect(chatViewStore.chatByDefault, isTrue);
+    await closeDown(tester);
+
+    expect(chatViewStore.chatByDefault, isFalse);
+    expect(storage.values, saved);
+  });
+
   testWidgets('Leave sample in Settings goes back and ends it', (tester) async {
     final notifier = await openSample(tester);
 
