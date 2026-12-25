@@ -58,7 +58,7 @@ void main() {
   /// Every request to `m` runs out its clock, as on a stale session.
   void stale(ScriptedConn conn) {
     Future<Map<String, dynamic>> timesOut(String type) async {
-      await Future<void>.delayed(AppNotifier.staleProbeTimeout);
+      await Future<void>.delayed(conn.timeouts[type]!);
       throw WsRequestTimeout(type);
     }
 
@@ -297,12 +297,14 @@ void main() {
         expect(probes(), 1);
         expect(conn.redials, 0);
 
-        // The pocket's timeout still counts: the first check back needs one more.
+        // Back, the line is asked at once, and dialled anew as it does not answer: long before the
+        // watch's first look.
         rig.app.handleAppResumed();
-        at(async, minutes(64, 9));
+        at(async, minutes(63, 2));
         expect(probes(), 2);
         expect(conn.redials, 0);
-        at(async, minutes(64, 10));
+        at(async, minutes(63, 3));
+        expect(probes(), 2);
         expect(conn.redials, 1);
 
         rig.app.dispose();
@@ -317,7 +319,13 @@ void main() {
         final before = conn.payloadsOf('terminal_capabilities').length;
         int probes() =>
             conn.payloadsOf('terminal_capabilities').length - before;
-        final outcomes = [_Probe.timesOut, _Probe.timesOut, _Probe.answered];
+        // The second is the return's own question.
+        final outcomes = [
+          _Probe.timesOut,
+          _Probe.answered,
+          _Probe.timesOut,
+          _Probe.answered,
+        ];
         probesGo(conn, outcomes);
 
         // The first probe times out in a pocket: one counted.
@@ -332,11 +340,11 @@ void main() {
         at(async, minutes(10, 30));
         pushFrom(rig);
         at(async, minutes(12, 59));
-        expect(probes(), 1);
+        expect(probes(), 2);
 
         // The relay goes quiet; one slow probe is one timeout, not the second of two.
         at(async, minutes(13, 10));
-        expect(probes(), 3, reason: 'the timeout sends a second probe');
+        expect(probes(), 4, reason: 'the timeout sends a second probe');
         expect(outcomes, isEmpty);
         expect(conn.redials, 0);
         expect(rig.app.stateOf('m')!.nodeOnline, isTrue);
@@ -490,6 +498,9 @@ class _P2pConn extends ScriptedConn {
   _P2pConn({super.clock});
 
   DateTime? heardOverP2p;
+
+  @override
+  bool get canForceReconnect => true;
 
   @override
   DateTime? get lastHeardFromMachineAt {

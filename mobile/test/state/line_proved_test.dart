@@ -1,0 +1,646 @@
+import 'dart:async';
+
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/ws/ws_conn.dart';
+
+import '../viewer_app_fixture.dart';
+
+/// Which line to a computer the phone may go by, and what it knows of who works there: nothing from
+/// the moment the app goes into a pocket until the line is proved on the way back, and nothing on a
+/// new line until its computer listed its agents (#6179).
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  /// A signed-in phone whose computers, [ids], are connected, each running agent `a`, which rests.
+  _Phone phone(FakeAsync async, {List<String> ids = const ['m']}) {
+    final rig = viewerApp();
+    for (final id in ids) {
+      rig.conns[id] = _Line();
+    }
+    rig.api.onMachines = () async => [for (final id in ids) remoteMachine(id)];
+    final phone = _Phone(async, rig);
+    for (final id in ids) {
+      phone.line(id).answers['terminal_capabilities'] = (_) => capabilities();
+      phone.lists('idle', id);
+    }
+    unawaited(rig.app.bootstrap());
+    async.flushMicrotasks();
+    for (final id in ids) {
+      phone.status(ConnectionStatus.connected, id);
+    }
+    return phone;
+  }
+
+  /// [body] with a [phone], whose app is gone after it.
+  void onPhone(
+    void Function(_Phone phone) body, {
+    List<String> ids = const ['m'],
+  }) => fakeAsync((async) {
+    final its = phone(async, ids: ids);
+    body(its);
+    its.app.dispose();
+  });
+
+  group('the line', () {
+    test('is proved as it comes up, not in a pocket, and by an answer on the '
+        'way back, which is told', () {
+      onPhone((phone) {
+        expect(phone.app.lineProved('m'), isTrue);
+        expect(phone.app.lineProved('ghost'), isFalse);
+
+        phone.app.handleAppPaused();
+        expect(phone.app.lineProved('m'), isFalse);
+
+        final asked = phone.holds('terminal_capabilities');
+        phone.app.handleAppResumed();
+        phone.async.flushMicrotasks();
+        expect(phone.app.lineProved('m'), isFalse);
+
+        final told = <bool>[];
+        phone.app.addListener(() => told.add(phone.app.lineProved('m')));
+        asked.single.complete(capabilities());
+        phone.async.flushMicrotasks();
+        expect(phone.app.lineProved('m'), isTrue);
+        expect(told, contains(true));
+      });
+    });
+
+    test("is proved by an older computer's error", () {
+      onPhone((phone) {
+        phone.line().answers['terminal_capabilities'] = (_) =>
+            throw refusal('UNSUPPORTED');
+        phone.awayAndBack();
+
+        expect(phone.app.lineProved('m'), isTrue);
+      });
+    });
+
+    test('is not proved by the answer to the return before', () {
+      onPhone((phone) {
+        final asked = phone.holds('terminal_capabilities');
+        phone.awayAndBack();
+        phone.awayAndBack();
+        expect(asked, hasLength(2));
+
+        asked.first.complete(capabilities());
+        phone.async.flushMicrotasks();
+        expect(phone.app.lineProved('m'), isFalse);
+
+        asked.last.complete(capabilities());
+        phone.async.flushMicrotasks();
+        expect(phone.app.lineProved('m'), isTrue);
+      });
+    });
+
+    test('is not proved by an answer that comes in a pocket', () {
+      onPhone((phone) {
+        final asked = phone.holds('terminal_capabilities');
+        phone.awayAndBack();
+        phone.app.handleAppPaused();
+        asked.single.complete(capabilities());
+        phone.async.flushMicrotasks();
+        expect(phone.app.lineProved('m'), isFalse);
+
+        phone.app.handleAppResumed();
+        phone.async.flushMicrotasks();
+        expect(asked, hasLength(2));
+        expect(phone.app.lineProved('m'), isFalse);
+      });
+    });
+
+    test('unanswered is dialled anew, and proved as the new one is up', () {
+      onPhone((phone) {
+        phone.unanswered('terminal_capabilities');
+        phone.awayAndBack();
+        phone.async.elapse(const Duration(seconds: 3));
+        expect(phone.line().redials, 1);
+        expect(phone.app.lineProved('m'), isFalse);
+
+        phone.dialledAnew();
+        expect(phone.app.lineProved('m'), isTrue);
+      });
+    });
+
+    test('in the middle of a dial is left to it, and proved as it '
+        'connects', () {
+      onPhone((phone) {
+        phone.app.handleAppPaused();
+        phone.line().ready = false;
+        phone.status(ConnectionStatus.reconnecting);
+        final asked = phone.holds('terminal_capabilities');
+        phone.app.handleAppResumed();
+        phone.async.elapse(const Duration(seconds: 10));
+        expect(asked, isEmpty);
+        expect(phone.line().redials, 0);
+        expect(phone.app.lineProved('m'), isFalse);
+
+        phone.line().ready = true;
+        phone.status(ConnectionStatus.connected);
+        expect(phone.app.lineProved('m'), isTrue);
+      });
+    });
+
+    test('that came up in a pocket is asked on the way back', () {
+      onPhone((phone) {
+        phone.app.handleAppPaused();
+        phone.dialledAnew();
+        expect(phone.app.lineProved('m'), isFalse);
+
+        final asked = phone.holds('terminal_capabilities');
+        phone.app.handleAppResumed();
+        phone.async.flushMicrotasks();
+        expect(asked, hasLength(1));
+        expect(phone.app.lineProved('m'), isFalse);
+
+        asked.single.complete(capabilities());
+        phone.async.flushMicrotasks();
+        expect(phone.app.lineProved('m'), isTrue);
+      });
+    });
+
+    test('to a computer first seen in a pocket is asked on the way back', () {
+      onPhone((phone) {
+        phone.app.handleAppPaused();
+        phone.rig.conns['n'] = _Line();
+        phone.rig.api.onMachines = () async => [
+          remoteMachine('m'),
+          remoteMachine('n'),
+        ];
+        unawaited(phone.app.refreshMachines());
+        phone.async.flushMicrotasks();
+        phone.status(ConnectionStatus.connected, 'n');
+        expect(phone.app.lineProved('n'), isFalse);
+
+        final asked = phone.holds('terminal_capabilities', 'n');
+        phone.app.handleAppResumed();
+        phone.async.flushMicrotasks();
+        expect(phone.app.lineProved('n'), isFalse);
+        asked.single.complete(capabilities());
+        phone.async.flushMicrotasks();
+        expect(phone.app.lineProved('n'), isTrue);
+      });
+    });
+
+    test('lost is not proved; nor is one the app dials anew, from that '
+        'moment', () {
+      onPhone((phone) {
+        phone.status(ConnectionStatus.reconnecting);
+        expect(phone.app.lineProved('m'), isFalse);
+        phone.status(ConnectionStatus.connected);
+        expect(phone.app.lineProved('m'), isTrue);
+
+        unawaited(phone.app.selectAgent('m', 'a'));
+        phone.async.flushMicrotasks();
+        final session = phone.app.paneOfAgent('m', 'a')!.session!;
+        expect(session.onTransportSilent!(), isTrue);
+        expect(phone.app.lineProved('m'), isFalse);
+        phone.dialledAnew();
+        expect(phone.app.lineProved('m'), isTrue);
+      });
+    });
+
+    test("is each computer's own: one that answers proves no other", () {
+      onPhone(ids: ['m', 'n'], (phone) {
+        phone.unanswered('terminal_capabilities', 'n');
+        phone.awayAndBack();
+        expect(phone.app.lineProved('m'), isTrue);
+        expect(phone.app.lineProved('n'), isFalse);
+
+        phone.async.elapse(const Duration(seconds: 3));
+        expect(phone.line().redials, 0);
+        expect(phone.line('n').redials, 1);
+      });
+    });
+  });
+
+  group('who works is known', () {
+    test('on a new line once its list is answered', () {
+      onPhone((phone) {
+        expect(phone.app.workKnown('m'), isTrue);
+
+        final lists = phone.holds('agents_list');
+        phone.dialledAnew();
+        expect(phone.app.lineProved('m'), isTrue);
+        expect(phone.app.workKnown('m'), isFalse);
+
+        lists.single.complete(_agents('idle'));
+        phone.async.flushMicrotasks();
+        expect(phone.app.workKnown('m'), isTrue);
+      });
+    });
+
+    test('on a line that was kept, with its proof', () {
+      onPhone((phone) {
+        final asked = phone.holds('terminal_capabilities');
+        phone.awayAndBack();
+        expect(phone.app.workKnown('m'), isFalse);
+
+        asked.single.complete(capabilities());
+        phone.async.flushMicrotasks();
+        expect(phone.app.workKnown('m'), isTrue);
+      });
+    });
+
+    test('though the list times out on a computer that is only slow', () {
+      onPhone((phone) {
+        phone.line().answers['agents_list'] = (_) async {
+          await Future<void>.delayed(const Duration(seconds: 5));
+          phone.line().heard = DateTime.now();
+          await Future<void>.delayed(const Duration(seconds: 5));
+          throw const WsRequestTimeout('agents_list');
+        };
+        phone.dialledAnew();
+        phone.async.elapse(const Duration(seconds: 9));
+        expect(phone.app.workKnown('m'), isFalse);
+
+        phone.async.elapse(const Duration(seconds: 1));
+        expect(phone.line().redials, 0);
+        expect(phone.app.workKnown('m'), isTrue);
+      });
+    });
+
+    test('though the computer refuses its list', () {
+      onPhone((phone) {
+        phone.line().answers['agents_list'] = (_) =>
+            throw refusal('UNAVAILABLE');
+        phone.dialledAnew();
+
+        expect(phone.app.workKnown('m'), isTrue);
+      });
+    });
+
+    test('not by a list asked on the line before, whose end lets the new '
+        'line ask its own', () {
+      for (final end in <void Function(Completer<Map<String, dynamic>>)>[
+        (asked) => asked.complete(_agents('working')),
+        (asked) => asked.completeError(Exception('WS disconnected')),
+      ]) {
+        onPhone((phone) {
+          final lists = phone.holds('agents_list');
+          unawaited(phone.app.reloadMachineData('m'));
+          phone.async.flushMicrotasks();
+          phone.dialledAnew();
+          expect(lists, hasLength(1), reason: 'one list at a time');
+
+          end(lists.first);
+          phone.async.flushMicrotasks();
+          expect(phone.app.workKnown('m'), isFalse);
+          expect(phone.app.agentIsProcessing('m', 'a'), isFalse);
+          expect(lists, hasLength(2));
+
+          lists.last.complete(_agents('working'));
+          phone.async.flushMicrotasks();
+          expect(phone.app.workKnown('m'), isTrue);
+          expect(phone.app.agentIsProcessing('m', 'a'), isTrue);
+          expect(lists, hasLength(2));
+        });
+      }
+    });
+
+    test('not of a computer that went off, until it is back and has listed '
+        'them, on a line that stayed', () {
+      onPhone((phone) {
+        phone.says('node_status', {'online': false});
+        expect(phone.app.workKnown('m'), isFalse);
+
+        final lists = phone.holds('agents_list');
+        phone.says('node_status', {'online': true});
+        expect(phone.app.lineProved('m'), isTrue);
+        expect(phone.app.workKnown('m'), isFalse);
+        lists.single.complete(_agents('working'));
+        phone.async.flushMicrotasks();
+        expect(phone.app.workKnown('m'), isTrue);
+        expect(phone.app.agentIsProcessing('m', 'a'), isTrue);
+      });
+    });
+
+    test('though it went off and came back under a list being read', () {
+      onPhone((phone) {
+        final lists = phone.holds('agents_list');
+        unawaited(phone.app.reloadMachineData('m'));
+        phone.async.flushMicrotasks();
+        phone
+          ..says('node_status', {'online': false})
+          ..says('node_status', {'online': true});
+        lists.first.complete(_agents('idle'));
+        phone.async.flushMicrotasks();
+        expect(phone.app.workKnown('m'), isFalse);
+
+        lists.last.complete(_agents('idle'));
+        phone.async.flushMicrotasks();
+        expect(phone.app.workKnown('m'), isTrue);
+      });
+    });
+  });
+
+  group('a new line', () {
+    test('ends the turn the phone knew', () {
+      onPhone((phone) {
+        phone.says('turn_started');
+        expect(phone.works, isTrue);
+
+        final lists = phone.holds('agents_list');
+        phone.dialledAnew();
+        expect(phone.works, isFalse, reason: 'before any list');
+        lists.single.complete(_agents('idle'));
+        phone.async.flushMicrotasks();
+        expect(phone.works, isFalse);
+      });
+    });
+
+    test('ends one of an agent the phone could not name yet', () {
+      onPhone((phone) {
+        phone.says('turn_started', {'agentId': null, 'sessionId': 's-b'});
+        phone.line().answers['agents_list'] = (_) => {
+          'agents': [agentJson('b', sessionId: 's-b')],
+        };
+        phone.dialledAnew();
+
+        expect(phone.app.agentIsProcessing('m', 'b'), isFalse);
+      });
+    });
+
+    test('says who works by its list, with no beat, and the beats go on from '
+        'there', () {
+      onPhone((phone) {
+        phone
+          ..lists('working')
+          ..dialledAnew();
+        expect(phone.works, isTrue);
+
+        phone.async.elapse(const Duration(seconds: 11));
+        phone.says('turn_heartbeat');
+        phone.async.elapse(const Duration(seconds: 11));
+        expect(phone.works, isTrue);
+        phone.async.elapse(const Duration(seconds: 1));
+        expect(phone.works, isFalse, reason: 'no beat for 12 s');
+      });
+    });
+
+    test('says no work of an agent whose activity is another, or none', () {
+      for (final state in ['idle', 'unknown', null]) {
+        onPhone((phone) {
+          phone
+            ..lists(state)
+            ..dialledAnew();
+          expect(phone.works, isFalse, reason: '$state');
+        });
+      }
+    });
+
+    for (final (name, end) in <(String, void Function(_Phone))>[
+      ("a turn's end", (phone) => phone.says('turn_ended')),
+      (
+        'a cancel, told by the word idle alone',
+        (phone) => phone.says('agent_activity', {
+          'activity': {'state': 'idle'},
+        }),
+      ),
+    ]) {
+      test('$name that overtakes the list wins over it', () {
+        onPhone((phone) {
+          final lists = phone.holds('agents_list');
+          phone.dialledAnew();
+          end(phone);
+          lists.single.complete(_agents('working'));
+          phone.async.flushMicrotasks();
+
+          expect(phone.works, isFalse);
+          expect(phone.app.workKnown('m'), isTrue);
+        });
+      });
+    }
+
+    test('goes by its first list alone', () {
+      onPhone((phone) {
+        phone
+          ..dialledAnew()
+          ..lists('working');
+        unawaited(phone.app.reloadMachineData('m'));
+        phone.async.flushMicrotasks();
+        unawaited(phone.app.syncAgentsForTest('m'));
+        phone.async.flushMicrotasks();
+
+        expect(phone.works, isFalse);
+      });
+    });
+
+    test("goes by the safety net's list where that is the first, and tells "
+        'it', () {
+      onPhone((phone) {
+        phone.line().answers['agents_list'] = (_) =>
+            throw refusal('UNAVAILABLE');
+        phone.dialledAnew();
+        phone.lists('working');
+        var told = 0;
+        phone.app.addListener(() => told++);
+        unawaited(phone.app.syncAgentsForTest('m'));
+        phone.async.flushMicrotasks();
+
+        expect(phone.works, isTrue);
+        expect(told, 1);
+      });
+    });
+  });
+
+  group('in a pocket', () {
+    test('a turn stands still, and has its full time once the line that was '
+        'kept is proved', () {
+      onPhone((phone) {
+        phone.says('turn_started');
+        phone.async.elapse(const Duration(seconds: 11));
+        phone.app.handleAppPaused();
+        phone.async.elapse(const Duration(hours: 1));
+        expect(phone.works, isTrue);
+
+        final asked = phone.holds('terminal_capabilities');
+        phone.app.handleAppResumed();
+        phone.async.elapse(const Duration(milliseconds: 2900));
+        asked.single.complete(capabilities());
+        phone.async.elapse(const Duration(milliseconds: 11900));
+        expect(phone.works, isTrue);
+        phone.async.elapse(const Duration(milliseconds: 100));
+        expect(phone.works, isFalse, reason: 'no beat for 12 s');
+      });
+    });
+
+    test('a beat keeps the turn and starts no clock, and its end ends '
+        'it', () {
+      onPhone((phone) {
+        phone.app.handleAppPaused();
+        phone.says('turn_heartbeat');
+        expect(phone.works, isTrue);
+        phone.async.elapse(const Duration(hours: 1));
+        expect(phone.works, isTrue);
+
+        phone.says('turn_ended');
+        expect(phone.works, isFalse);
+      });
+    });
+
+    test('a turn on a line nothing asks has its time from the return', () {
+      onPhone((phone) {
+        phone.says('turn_started');
+        phone.app.handleAppPaused();
+        // Being dialled anew, which says only that it connects.
+        phone.line().ready = false;
+        phone.status(ConnectionStatus.connecting);
+        phone.app.handleAppResumed();
+        phone.async.elapse(const Duration(seconds: 11));
+        expect(phone.works, isTrue);
+        phone.async.elapse(const Duration(seconds: 1));
+        expect(phone.works, isFalse);
+      });
+    });
+  });
+
+  // The computer tells a line that came up each question still open, then which are open at all
+  // (cli/src/core/questions.ts `reannounceRemote`); down a line that was kept, each as it comes.
+  group('the open question', () {
+    test('that opened while away, on a new line', () {
+      onPhone((phone) {
+        phone
+          ..dialledAnew()
+          ..asks('q1')
+          ..stillOpen(['q1']);
+
+        expect(phone.question, 'q1');
+      });
+    });
+
+    test('that was answered elsewhere, on a new line', () {
+      onPhone((phone) {
+        phone
+          ..asks('q1')
+          ..dialledAnew();
+        expect(phone.question, 'q1', reason: 'the computer has yet to say');
+
+        phone.stillOpen([]);
+        expect(phone.question, isNull);
+      });
+    });
+
+    test('that took the place of one answered elsewhere, on a new line', () {
+      onPhone((phone) {
+        phone
+          ..asks('q1')
+          ..dialledAnew()
+          ..asks('q2')
+          ..stillOpen(['q2']);
+
+        expect(phone.question, 'q2');
+      });
+    });
+
+    test('that opened, and that was answered, on a line that was kept', () {
+      onPhone((phone) {
+        phone
+          ..awayAndBack()
+          ..asks('q1');
+        expect(phone.question, 'q1');
+
+        phone.awayAndBack();
+        expect(phone.question, 'q1');
+        phone.says('commander_question_close', {'requestId': 'q1'});
+        expect(phone.question, isNull);
+      });
+    });
+  });
+}
+
+/// A computer's list: agent `a`, whose row says [state], or no activity at all.
+Map<String, dynamic> _agents(String? state) => {
+  'agents': [
+    agentJson(
+      'a',
+      extra: {
+        'activity': state == null ? null : {'state': state},
+      },
+    ),
+  ],
+};
+
+/// A computer's socket that may dial again, which is counted and never done.
+class _Line extends ScriptedConn {
+  /// When it last heard its machine ([WsConn.lastHeardFromMachineAt]).
+  DateTime? heard;
+
+  @override
+  DateTime? get lastHeardFromMachineAt => heard;
+
+  @override
+  bool get canForceReconnect => true;
+}
+
+/// The phone, its computers' lines, and what they say.
+class _Phone {
+  _Phone(this.async, this.rig);
+
+  final FakeAsync async;
+  final ViewerRig rig;
+
+  AppNotifier get app => rig.app;
+
+  _Line line([String id = 'm']) => rig.conns[id]! as _Line;
+
+  bool get works => app.agentIsProcessing('m', 'a');
+  String? get question => app.questionFor('m', 'a')?.requestId;
+
+  void status(ConnectionStatus status, [String id = 'm']) {
+    app.connectionStatusForTest(id, status);
+    async.flushMicrotasks();
+  }
+
+  /// A forced dial, which says only that it connects (`WsConn.forceReconnect`), and is up.
+  void dialledAnew() {
+    status(ConnectionStatus.connecting);
+    status(ConnectionStatus.connected);
+  }
+
+  void awayAndBack() {
+    app.handleAppPaused();
+    app.handleAppResumed();
+    async.flushMicrotasks();
+  }
+
+  /// Each [type] from now on waits for the test's own answer.
+  List<Completer<Map<String, dynamic>>> holds(String type, [String id = 'm']) {
+    final asked = <Completer<Map<String, dynamic>>>[];
+    line(id).answers[type] = (_) {
+      asked.add(Completer());
+      return asked.last.future;
+    };
+    return asked;
+  }
+
+  /// Each [type] from now on runs out its time.
+  void unanswered(String type, [String id = 'm']) =>
+      line(id).answers[type] = (_) async {
+        await Future<void>.delayed(line(id).timeouts[type]!);
+        throw WsRequestTimeout(type);
+      };
+
+  void lists(String? state, [String id = 'm']) =>
+      line(id).answers['agents_list'] = (_) => _agents(state);
+
+  void says(String type, [Map<String, dynamic> payload = const {}]) {
+    unawaited(push(rig, 'm', type, {'agentId': 'a', ...payload}));
+    async.flushMicrotasks();
+  }
+
+  void asks(String requestId) => says('commander_question', {
+    'requestId': requestId,
+    'questions': [
+      {
+        'q': 'Proceed?',
+        'options': ['Yes', 'No'],
+      },
+    ],
+  });
+
+  void stillOpen(List<String> requestIds) =>
+      says('commander_questions_open', {'requestIds': requestIds});
+}
