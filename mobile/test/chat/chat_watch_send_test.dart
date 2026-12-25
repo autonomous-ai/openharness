@@ -3,13 +3,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
+import 'package:harness_mobile/chat/chat_mic_button.dart';
 import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 
 import '../phone_edge/edge_fixture.dart';
-import '../voice_fakes.dart' show MemoryKeyValueStore;
+import '../voice_fakes.dart';
 import 'chat_phone.dart';
 import 'watch_computer.dart';
 
@@ -31,6 +33,7 @@ final _box = find.descendant(
   of: find.byType(ChatComposer),
   matching: find.byType(TextField),
 );
+final _mic = find.byType(ChatMicButton);
 
 Finder _bubble(String text) => find.descendant(
   of: find.byType(ChatTranscriptView),
@@ -59,7 +62,8 @@ class _Computer extends WatchComputer {
   }
 }
 
-/// Agent `a`'s chat, opened by the app itself on a computer that lets a chat only watch.
+/// Agent `a`'s chat, opened by the app itself on a computer that lets a chat only watch, with a microphone the test
+/// talks into.
 class _Phone {
   _Phone(this.tester)
     : chat = ChatPhone(
@@ -69,7 +73,12 @@ class _Phone {
 
   final WidgetTester tester;
   final ChatPhone chat;
-  final voice = edgeVoice().voice;
+  final ({
+    VoiceInputController voice,
+    FakeVoiceRecorder recorder,
+    FakeTranscriber stt,
+  })
+  rig = edgeVoice();
 
   _Computer get computer => chat.conn as _Computer;
   TerminalSession get session => chat.app.paneOfAgent('m', 'a')!.session!;
@@ -86,7 +95,7 @@ class _Phone {
           notifier: chat.app,
           machineId: 'm',
           agentId: 'a',
-          voice: voice,
+          voice: rig.voice,
         ),
       ),
     );
@@ -108,6 +117,15 @@ class _Phone {
     await frames(tester);
   }
 
+  Future<void> speak(String words) async {
+    rig.stt.replies.add(words);
+    await tester.tap(_mic);
+    await tester.pump();
+    expect(rig.voice.status, VoiceInputStatus.listening);
+    await tester.tap(_mic);
+    await frames(tester);
+  }
+
   Future<void> outcome(String state, [String? words]) =>
       chat.hear('message_outcome', {
         'messageId': messages.last['messageId'],
@@ -126,7 +144,7 @@ class _Phone {
   Future<void> close() => chat.close();
 }
 
-/// A chat that only watches the computer's terminal sends what is typed as the computer's own `message`
+/// A chat that only watches the computer's terminal sends what is typed and said as the computer's own `message`
 /// (#6210): it takes nothing from whoever works there.
 void main() {
   setUp(() => chatViewStore.storageForTest = MemoryKeyValueStore());
@@ -147,6 +165,48 @@ void main() {
       expect(_bubble(_note), findsOneWidget);
       expect(phone.boxText, isEmpty);
       phone.sentOnce(_note);
+      await phone.close();
+    },
+  );
+
+  testWidgets('a message said to the mic goes the same way', (tester) async {
+    final phone = _Phone(tester);
+    await phone.open();
+    await phone.chat.starts();
+
+    await phone.speak(_note);
+    phone.sentOnce(_note);
+    await phone.outcome('sent');
+    await frames(tester);
+
+    expect(_bubble(_note), findsOneWidget);
+    phone.sentOnce(_note);
+    await phone.close();
+  });
+
+  testWidgets(
+    'a stream the computer closed is watched again at a send, and the message goes on it',
+    (tester) async {
+      final phone = _Phone(tester);
+      await phone.open();
+      final computer = phone.computer;
+      await phone.chat.hear('terminal_closed', {
+        'streamId': computer.streamId,
+        'reason': 'shutdown',
+      });
+      expect(phone.session.acceptsMessages, isFalse);
+      final before = computer.frames.length;
+
+      await phone.send(_note);
+
+      final after = [
+        for (final (type, payload) in computer.frames.skip(before))
+          if (type == 'terminal_open' || type == 'message') (type, payload),
+      ];
+      expect(after.map((frame) => frame.$1), ['terminal_open', 'message']);
+      expect(after.first.$2['watch'], isTrue);
+      phone.sentOnce(_note);
+      expect(phone.boxText, isEmpty);
       await phone.close();
     },
   );
