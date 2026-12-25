@@ -905,7 +905,7 @@ may still be in the agent's prompt. Check before adding it again.` (or `The file
 corner with the look of ↓, which takes one out of the box and nothing else. Its
 touch area of 44 points keeps a place of its own in the row: it reaches 12
 points in over its own picture and lies over no other, so the next one stands 32
-points off. One sent again keeps all of its room until that ends, so that
+points off. One sent again keeps all of its room while it is in the box, so that
 nothing slides under a finger; and for half a second after a tap, one that moved
 or changed takes no other. A tap on a picture that isn't `Not sent` opens it
 large; a file has no page. Send pressed while one is on its way turns until that

@@ -25,8 +25,8 @@ const _crossSize = 20.0, _iconSize = 18.0;
 /// The most a file's name is given of a line.
 const _nameWidth = 118.0;
 
-/// One of the row: as it is drawn, which is not as it is while a finger scrolls the row. [again]: on its way once more, and
-/// it keeps the room of its cross and its words, or the next one's cross would slide under the finger that sent this one.
+/// One of the row: as it is drawn, which is not as it is while a finger scrolls the row. [again]: sent once more, or there
+/// by that: it keeps the room of its cross and its words, or the next one's cross would slide under a finger.
 typedef _Shown = ({
   BoxAttachment item,
   AttachedState state,
@@ -75,8 +75,8 @@ class _ChatAttachedState extends State<ChatAttached> {
           item: item,
           state: item.state,
           again:
-              item.state == AttachedState.onItsWay &&
               was != null &&
+              !item.state.failed &&
               (was.again || was.state.failed),
           key: was?.key ?? GlobalKey(),
         ),
@@ -85,16 +85,16 @@ class _ChatAttachedState extends State<ChatAttached> {
   /// This chat is the one in front: those beside it are mounted too, and a page may open over it.
   bool _front = false;
 
-  /// One of them was opened to be looked at: back from it, the row is where it was.
-  bool _looking = false;
+  /// It isn't, for a page over it, as that of a picture opened to be looked at: back from that, the row is where it was.
+  bool _covered = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final front = TickerMode.valuesOf(context).enabled;
-    final back = front && !_front;
-    if (_shown.isEmpty || back && !_looking) _follow(opened: true);
-    if (back) _looking = false;
+    final onTop = ModalRoute.isCurrentOf(context) ?? true;
+    if (_shown.isEmpty || front && !_front && !_covered) _follow(opened: true);
+    if (front != _front) _covered = !front && !onTop;
     _front = front;
   }
 
@@ -427,10 +427,7 @@ class _ChatAttachedState extends State<ChatAttached> {
 
   VoidCallback? _tapOn(BoxAttachment item) => switch (widget.onTap) {
     null => null,
-    final onTap => () {
-      _looking = item.state != AttachedState.notSent;
-      onTap(item);
-    },
+    final onTap => () => onTap(item),
   };
 
   /// [child] as [item] itself: what it is and where it is, read aloud in one.
