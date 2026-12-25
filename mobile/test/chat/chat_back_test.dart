@@ -535,19 +535,17 @@ void main() {
     await phone.close();
   });
 
-  testWidgets('hidden, it is not read, and it is once in sight', (
-    tester,
-  ) async {
+  testWidgets('hidden, how a tool ended is not read, and it is once the app is '
+      'in sight', (tester) async {
     final phone = await open(tester);
     lifecycleTo(AppLifecycleState.hidden);
-    await phone.drops();
-    phone.page = [...had, ...missed];
-    await phone.returns();
+    await phone.turn(['t']);
     expect(phone.newestRead, 1);
 
     lifecycleTo(AppLifecycleState.inactive);
     await frames(tester);
-    phone.shows([...hadWords, ...missedWords]);
+    expect(phone.newestRead, 2);
+    await phone.comesBack();
     expect(phone.newestRead, 2);
     await phone.close();
   });
