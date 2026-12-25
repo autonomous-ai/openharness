@@ -17,7 +17,7 @@ import type { TerminalBackend } from '../lib/terminalBackend.js'
 import { TerminalBackendCoordinator } from '../lib/terminalBackendCoordinator.js'
 import { terminalRouteKey } from '../lib/terminalRuntime.js'
 import { createTerminalControl } from './terminals/control.js'
-import type { SubmissionPolicy } from '../engines/facets/submission.js'
+import type { SubmissionPolicy, SubmissionReading } from '../engines/facets/submission.js'
 import { CLAUDE_REWIND_LIST, CODEX_BROWSING_SCROLLBACK } from '../lib/__fixtures__/rewindPickers.js'
 import { createCloudMessage, createInput, createKeyRequest, createMessageRequest, deviceInputDeps, messageWriter, sessionInputDeps, type InputDeps, type KeyRequestDeps } from './input.js'
 import { createShortTurnGuard } from './turns/shortTurnGuard.js'
@@ -28,7 +28,7 @@ import { screenFor } from '../engines/screens.js'
 import { readerEngine } from '../engines/worker/protocol.js'
 import { agentStarting } from '../lib/agentFrame.js'
 import { clipboardTurn } from '../lib/clipboardTurn.js'
-import { messageBehindText, messageChangedText, messageStillWaitsText, NOT_DELIVERED, pictureFailedText } from '../lib/messageHolds.js'
+import { messageBehindText, messageChangedText, messageStillWaitsText, messageWaitsText, NOT_DELIVERED, pictureFailedText } from '../lib/messageHolds.js'
 import { picturesProved, writeImageToOsClipboard, type OsClipboardImageResult } from '../lib/osClipboard.js'
 import { keepFile, keepPicture, sweepPasteDrops } from '../lib/pasteDropFiles.js'
 import { withPictures } from '../engines/kit/submission.js'
@@ -1800,15 +1800,30 @@ describe('a message with pictures going into its agent (#6162)', () => {
     // The words alone may be the rest of it (engines/kit/nativeSubmission.ts): they wait for the person's own Enter.
     ['all gone', ['Compare them']],
   ])('before Enter exactly the marks that were seen stand there: %s, and none is pressed', async (what, cells) => {
-    const { agent, send, last, counted } = phone()
+    const { agent, send, heard, errors, counted } = phone()
     agent.whilePasting = () => { agent.holds(...cells) }
     send(`Compare them\n${first}\n${second}`)
     await pass(10_000)
     expect(agent.did.at(-1)).toBe('paste Compare them')
-    expect(last()).toEqual(what === 'all gone' ? { state: 'waiting', message: messageStillWaitsText('claude') }
-      : cells.length ? { state: 'in_prompt', message: messageChangedText('claude') } : { state: 'unknown' })
+    // Told once, and never that the screen could not be read: it was.
+    const told = what === 'all gone' ? messageStillWaitsText('claude') : cells.length ? messageChangedText('claude') : null
+    expect(heard()).toEqual([{ state: 'waiting' }, told ? { state: what === 'all gone' ? 'waiting' : 'in_prompt', message: told } : { state: 'unknown' }])
+    expect(errors()).toEqual(told ? [told] : [])
     expect(counted()).toEqual(['taken'])
   })
+
+  it.each<[string, SubmissionReading | null]>([
+    ['does not answer', null], ['cannot say what it holds', { draft: false, composer: false, nativeDraft: 'unreadable', box: 'unreadable', pictures: null }],
+  ])(
+    'its engine\'s reader %s before Enter, for as long as it is asked: not read, and never told as changed', async (_what, answer) => {
+      const read = vi.fn(inlineSubmission.read), { agent, send, heard, errors } = phone('claude', { submission: { ...inlineSubmission, read } })
+      agent.whilePasting = () => { read.mockResolvedValue(answer) }
+      send(`Compare them\n${first}`)
+      await pass(8_000)
+      expect(agent.did.at(-1)).toBe('paste Compare them')
+      expect(heard()).toEqual([{ state: 'waiting' }, { state: 'waiting', message: messageWaitsText('claude', 'screen_unreadable') }])
+      expect(errors()).toEqual([messageWaitsText('claude', 'screen_unreadable')])
+    })
 
   it.each<[string, boolean]>([['caught between two frames', true], ['its engine\'s reader did not answer for', false]])(
     'a box %s before Enter is looked at again', async (_what, caught) => {
@@ -1899,8 +1914,7 @@ describe('a message with pictures going into its agent (#6162)', () => {
     send(`Compare them\n${first}`)
     await pass(8_000)
     expect(agent.did.at(-1)).toBe('paste Compare them')
-    expect(heard()).toHaveLength(2)
-    expect(last()).toMatchObject({ state: 'waiting', message: expect.any(String) })
+    expect(heard()).toEqual([{ state: 'waiting' }, { state: 'waiting', message: messageWaitsText(engine, engine === 'codex' ? 'permission_open' : 'prompt_hidden') }])
     if (cells) agent.holds(...cells)
     agent.asks = engine === 'claude'
     agent.screen = null
@@ -1961,7 +1975,7 @@ describe('a message with pictures going into its agent (#6162)', () => {
     expect(refused.left.has('a1')).toBe(true)
     const changed = writer(), { captureTerminal } = changed.agent.terminal
     changed.agent.terminal.captureTerminal = async (id) => { if (changed.steps.at(-1) === 'pasted') changed.agent.holds(4); return captureTerminal(id) }
-    expect(await changed.write([second], '')).toEqual(terminalEnterWithheld('screen_unreadable'))
+    expect(await changed.write([second], '')).toEqual(terminalEnterWithheld('marks_changed'))
     expect(changed.agent.did.at(-1)).toBe('C-v')
     expect(changed.counted()).toEqual(['taken'])
   })
