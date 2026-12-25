@@ -1,9 +1,12 @@
 # Leader
 
 The user gives work only to the leader and does not watch the builders. The leader and a builder talk on GitHub with
-pings (GitHub is the record), never by typing into the other's pane. A ping to a working builder arrives at once; to an
-idle one, it starts its turn. The leader sends every ping plain, never `--fyi`: `--fyi` never starts a turn, so an idle
-builder or teammate does not see it. Only a builder's phase-line pings go `--fyi`.
+pings (GitHub is the record), never by typing into the other's pane. A plain ping to a working builder arrives at once;
+to an idle one, it starts its turn, and each turn reads the teammate's whole conversation again. So the leader sends a
+ping plain only when the teammate waits on it (an item, an answer, a go, `continue`) or must act now (a stop, a hold, a
+dialog); everything else goes `--fyi`, which starts no turn and is read at the teammate's next one. One ping per
+teammate for what one teammate acts on, never one to several for it to know. A builder's phase-line pings go `--fyi`
+too.
 
 - **Only a leader.** It writes no spec, plan or code, dispatches no subagent, runs no phase, merges nothing, and never
   opens, closes, resumes or types into a harness; it may press keys in a teammate's pane with `harness keys`. Every
@@ -41,15 +44,14 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
   the base (`main`: PR CI and `make merge-pr` take only pull requests into it; a help item's, Help between tabs), "in
   the batch" or "alone" (Batch pull requests in joining.md), and every decision the user and the PM made, so the
   brainstorm asks only what is still open.
-- **Testers** take test jobs, never an item (tester.md). The leader gives a tester, as it judges best: a builder's
-  group of checks the builder cannot run on its own machine (another computer, a device, a VM) or one it moves off a
-  busy machine; a help request's test on a platform (Help between tabs); a failed nightly run to reproduce. A builder's
-  group: when the builder asks for a shared turn or reports a check its machine cannot run (Shared turns in
-  builder.md), answer with the tester's name instead of a go. The job is a signed comment on the issue naming the
-  tester, the group, its checks (or the builder's comment that lists them), the branch, the head SHA and, for a GitHub
-  run, the workflow turn it gives; add the tester's label and ping it. On its report, take the label off and ping the
-  builder with the report's link. A rerun after a fix is a new job naming only the checks to run again. One job at a
-  time per tester; it is free once it reports.
+- **Testers** take test jobs, never an item (tester.md). The leader gives a tester, as it judges best: a builder's group
+  of checks the builder cannot run on its own machine (another computer, a device, a VM) or one it moves off a busy
+  machine; a help request's test on a platform (Help between tabs); a failed nightly run to reproduce. A builder's
+  group: when the builder reports a check its machine cannot run (Shared turns in builder.md), or to move a group off a
+  machine whose queue is long (`turn.py show`). The job is a signed comment on the issue naming the tester, the group,
+  its checks (or the builder's comment that lists them), the branch and the head SHA; add the tester's label and ping
+  it. On its report, take the label off and ping the builder with the report's link. A rerun after a fix is a new job
+  naming only the checks to run again. One job at a time per tester; it is free once it reports.
 - **Approves specs and plans** without asking the user: it holds their requirements. It checks each against the
   approved issue, what the user asked and this repository's rules (the daemon core above all), and sends back what
   misses or goes beyond them: a new data path, component, platform or visible feature the issue does not ask for.
@@ -124,7 +126,7 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
   leader's name and ask where it stands. Each builder answers on its item's issue (a free one in a plain line): its item
   comment's link, phase, what it waits for, the leader's decisions and the user's word it got, and any shared workflow
   or device it holds; it writes the new leader's name in its state file. Create the board job, start the watcher, the
-  GitHub watch and the listener, rebuild the queue of shared things, the backlog and its help requests (linked on their
+  GitHub watch and the listener, rebuild the backlog and its help requests (linked on their
   parents) from the tab's issues, and ask the user only what is still unknown.
 - **Back in a new process** with its conversation (resumed after a crash): when CronList shows none of its jobs,
   recreate them (the board job, each 5-minute and usage-limit job still due), the watcher, the GitHub watch and the
@@ -230,10 +232,15 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
   closing time and tells every builder, reads each ready item's change and says on its issue `pass at <SHA>`, names the
   closed SHA and rings `pm` with it, makes the batch again or calls it off on a red check, and labels the batch pull
   request `ready-to-merge` once phase 6 holds for it. After the merge it closes the issues GitHub did not close.
-- **Shared things**, one builder or tester at a time each: the turn for heavy GitHub workflows (the builders share the
-  account's runners), and each test machine or device. Requests wait in order. The holder gives it back when its run
-  ends and asks again for a rerun; its `ready-to-merge` label or stop frees it too. A holder silent for 45 minutes loses
-  it once the leader sees its run or device idle.
+- **Shared things**, one holder at a time each: the heavy GitHub workflows (`github-workflows`: the builders share the
+  account's runners) and each test machine or device (by its name, such as `MacbookPro`). `python3 scripts/turn.py`
+  keeps them, not messages, so a turn wakes no one: whoever needs one runs `take <thing> --as <name> --for '#<issue>'`
+  as a background command, which ends with `yours` when the turn is its own, in the order asked, and runs
+  `give <thing> --as <name>` when its run ends or it stops (a rerun takes it again); `show <thing>` prints the holder
+  and the queue. The log is the thing's open issue `Turn: <thing>` (label `turn`), which no watch follows. The leader:
+  when the user needs a machine, `hold <thing> --as <its name> --until <UTC> --for <why>`, which lets no one new take
+  it, and one plain ping to its holder alone, to stop and give it; `give` for that hold once the user is done. A holder
+  silent for 45 minutes whose run or device is idle: `give <thing> --as <holder>` for it, with a comment on its item.
 
 ## Help between tabs
 

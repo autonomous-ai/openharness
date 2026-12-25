@@ -106,17 +106,18 @@ the signed comment of the same step.
   leader.md).
 
 **The GitHub watch.** The PM and each leader wait on GitHub without spending a turn:
-`python3 scripts/watch-github.py [--since <t>] [--skip <label>]... <label>...`, a background command from its clone,
-asks GitHub every 5 minutes for the issues and PRs of each label changed since `<t>` (UTC; an unchanged answer costs
-nothing) and ends at the first change, printing one line per item (`#<n>`, `issue` or `pr`, its update time, its labels)
-and `since <t>`; an item with a `--skip` label wakes no one. The role wakes on its end, reads what changed (the labels,
-the comments others signed), acts, and starts it again with that `since`; its own changes come back once and need
-nothing. The PM runs two: `--skip approved --skip rejected proposal`, and `waiting:pm ready-to-merge`. A leader: its
-tab's label and `'help wanted'` (one label, quoted). A builder or tester runs none: its leader's ping wakes
-it. Three failed asks
-in a row end it with exit 1 and the reason on stderr: start it again once; failing again, tell the user once, and the
-2-hour scheduled runs still cover the role. At start it needs no `--since`; at Restarted and Back in a new process,
-when none runs, start it with `--since` two hours back.
+`python3 scripts/watch-github.py [--since <t>] [--skip <label>]... [--quiet-tab <tab id>] <label>...`, a background
+command from its clone, asks GitHub every 5 minutes for the issues and PRs of each label changed since `<t>` (UTC; an
+unchanged answer costs nothing) and ends at the first change, printing one line per item (`#<n>`, `issue` or `pr`, its
+update time, its labels) and `since <t>`; an item with a `--skip` label wakes no one. The role wakes on its end, reads
+what changed (the labels, the comments others signed), acts, and starts it again with that `since`; its own changes come
+back once and need nothing. The PM runs two: `--skip approved --skip rejected proposal`, and
+`waiting:pm ready-to-merge`. A leader: its tab's label and `'help wanted'` (one label, quoted), with
+`--quiet-tab <tab id>`: an item changed only by comments its own tab signed (its own, its builders' and testers') wakes
+no one, as their pings carry what needs it and the board run reads the rest. A builder or tester runs none: its leader's
+ping wakes it. Three failed asks in a row end it with exit 1 and the reason on stderr: start it again once; failing
+again, tell the user once, and the 2-hour scheduled runs still cover the role. At start it needs no `--since`; at
+Restarted and Back in a new process, when none runs, start it with `--since` two hours back.
 
 **The bell between tabs.** One encrypted `pmchat` channel for the PM and every leader, the main channel beside
 GitHub: GitHub holds every decision, `pmchat` tells the other side at once. Builders never use it. The user makes one
@@ -247,11 +248,11 @@ approval, and only the PM merges. The steps are in [phases.md](joining/phases.md
   tester.md). A recurring job ends 30 days after it is made, and its last run says so: the user's standing word is to
   create it again then, the same. A job may run late, a recurring one by up to half its period (at most 30 minutes): no
   step counts on a job's minute.
--  **Waiting.** Never `sleep` in the foreground or in a loop (the watcher, the GitHub watch and a Codex builder's timer
-  excepted). Wait for an event with a background command that ends when it does (`gh run watch`, `gh pr checks --watch`)
-  or with the message itself; wait for a time with a timed check (Team in builder.md). A GitHub run a tester could not
-  find gets a fresh tester for that group (`P<phase> e2e-rerun#n <group>`), its brief naming the workflow, the head SHA
-  and the first tester's start time. Still missing after that: a blocker for the leader.
+-  **Waiting.** Never `sleep` in the foreground or in a loop (the watcher, the GitHub watch, a turn's `take` and a Codex
+  builder's timer excepted). Wait for an event with a background command that ends when it does (`gh run watch`,
+  `gh pr checks --watch`) or with the message itself; wait for a time with a timed check (Team in builder.md). A GitHub
+  run a tester could not find gets a fresh tester for that group (`P<phase> e2e-rerun#n <group>`), its brief naming the
+  workflow, the head SHA and the first tester's start time. Still missing after that: a blocker for the leader.
 - **Machine gate**, checked by each builder on its own machine before starting tasks or testers: at least a tenth of
   memory free (`memory_pressure | tail -1` on macOS; `MemAvailable` against `MemTotal` in `/proc/meminfo` on Linux;
   the system's equivalent elsewhere). CPU load never gates. Gate shut: start nothing new, and check again when a task

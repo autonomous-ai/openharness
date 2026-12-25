@@ -1,12 +1,12 @@
 /// One agent's stop at its account's usage limit, as the phone tells of it: the Desktop's rule (`_AccountStop` in
 /// `desktop/lib/state/app_state.dart`). Kept once it is over, so that the same limit, told again by a service that
-/// restarted or by the next turn that it refuses, rings nobody twice.
+/// restarted or by the next turn that it refuses, marks nobody twice.
 library;
 
 class LimitStop {
   LimitStop(this.id, this.limit, {this.menuId});
 
-  /// What a notice about it is known by, beside the questions' own ids.
+  /// What it is known by, beside the questions' own ids.
   static String requestIdOf(String stop) => 'limit/$stop';
   String get requestId => requestIdOf(id);
 

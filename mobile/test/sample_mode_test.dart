@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/chat/chat_view.dart' show ChatTranscriptView;
 import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/demo/sample_mode.dart';
@@ -7,10 +8,12 @@ import 'package:harness_mobile/demo/sample_screen.dart' show SayEntry;
 import 'package:harness_mobile/phone/agent_home.dart';
 import 'package:harness_mobile/phone/phone_shell.dart';
 import 'package:harness_mobile/phone/phone_shell_scope.dart';
+import 'package:harness_mobile/phone/settings_page.dart';
 import 'package:harness_mobile/phone/voice_mic_face.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart' as grid;
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/sent_messages.dart';
+import 'package:harness_mobile/terminal/terminal_prompt_zone.dart';
 
 import 'viewer_app_fixture.dart' show viewerApp;
 
@@ -173,6 +176,82 @@ void main() {
     await closeDown(tester);
   });
 
+  /// Whether a tap on [agentId]'s prompt line raises the keyboard: the line its box starts the
+  /// prompt on (`> `, Claude Code) or its composer (`› `, Codex), the newest one on screen.
+  bool promptTapRaises(AppNotifier notifier, String machineId, String agentId) {
+    final buffer = notifier
+        .paneOfAgent(machineId, agentId)!
+        .session!
+        .terminal
+        .buffer;
+    final prompt = RegExp(r'^(?:│ > |› )');
+    for (var row = buffer.height - 1; row >= 0; row--) {
+      if (prompt.hasMatch(buffer.lines[row].toString())) {
+        return isPromptTap(buffer, row);
+      }
+    }
+    fail('$agentId shows no prompt line');
+  }
+
+  // A tap on the prompt box is how a phone raises the keyboard (#6226): the sample left its cursor
+  // two rows under the box, where the app looks for a real agent's, so only the row below it did.
+  testWidgets(
+    'a tap on every sample harness\'s prompt box raises the keyboard',
+    (tester) async {
+      final notifier = await openSample(tester);
+      for (final (machine, agent) in const [
+        (_studio, 'sample-fix-login'),
+        (_studio, 'sample-api-tests'),
+        ('sample-laptop', 'sample-docs-site'),
+        ('sample-laptop', 'sample-mobile-ui'),
+      ]) {
+        await open(tester, agent, machine);
+        expect(
+          promptTapRaises(notifier, machine, agent),
+          isTrue,
+          reason: agent,
+        );
+      }
+      // After an answer, and after a sent message.
+      await open(tester, 'sample-refactor-db');
+      tester.semantics.tap(find.semantics.byLabel(RegExp('^Answer 1 ')));
+      await settle(tester, const Duration(seconds: 12));
+      expect(promptTapRaises(notifier, _studio, 'sample-refactor-db'), isTrue);
+      await open(tester, 'sample-docs-site', 'sample-laptop');
+      final session = notifier
+          .paneOfAgent('sample-laptop', 'sample-docs-site')!
+          .session!;
+      expect(await session.sendComposerText('add a search box'), isTrue);
+      await settle(tester, const Duration(seconds: 8));
+      expect(
+        promptTapRaises(notifier, 'sample-laptop', 'sample-docs-site'),
+        isTrue,
+      );
+      await closeDown(tester);
+    },
+  );
+
+  /// Starts a harness of one's own the way a person does: New at Find's foot (Find is a swipe right
+  /// from the terminal), a project, and a first task typed into New's task field, with Start.
+  Future<void> startOwn(WidgetTester tester) async {
+    await tester.dragFrom(
+      tester.getCenter(find.byType(TerminalPage).first) - const Offset(120, 0),
+      const Offset(300, 0),
+    );
+    await settle(tester, const Duration(milliseconds: 600));
+    await tester.tap(find.byKey(const ValueKey('find-new-harness')));
+    await settle(tester, const Duration(seconds: 1));
+    await tester.tap(find.text('project'));
+    await settle(tester, const Duration(milliseconds: 500));
+    await tester.tap(
+      find.textContaining('studio:~/code/web', findRichText: true),
+    );
+    await settle(tester, const Duration(milliseconds: 500));
+    await tester.enterText(find.byType(TextField), 'fix the flaky test');
+    await tester.tap(find.text('Start'));
+    await settle(tester, const Duration(seconds: 3));
+  }
+
   testWidgets('text sent to a harness gets a reply in its terminal', (
     tester,
   ) async {
@@ -254,25 +333,7 @@ void main() {
     tester,
   ) async {
     final notifier = await openSample(tester);
-
-    // New is the button at Find's foot, and Find a swipe right from the terminal.
-    await tester.dragFrom(
-      tester.getCenter(find.byType(TerminalPage).first) - const Offset(120, 0),
-      const Offset(300, 0),
-    );
-    await settle(tester, const Duration(milliseconds: 600));
-    await tester.tap(find.byKey(const ValueKey('find-new-harness')));
-    await settle(tester, const Duration(seconds: 1));
-    await tester.tap(find.text('project'));
-    await settle(tester, const Duration(milliseconds: 500));
-    await tester.tap(
-      find.textContaining('studio:~/code/web', findRichText: true),
-    );
-    await settle(tester, const Duration(milliseconds: 500));
-    // The first task, typed into New's task field, goes with Start.
-    await tester.enterText(find.byType(TextField), 'fix the flaky test');
-    await tester.tap(find.text('Start'));
-    await settle(tester, const Duration(seconds: 3));
+    await startOwn(tester);
 
     final made = notifier
         .stateOf(_studio)!
@@ -308,22 +369,93 @@ void main() {
     await closeDown(tester);
   });
 
-  testWidgets('in chat, Stop shows while a harness works, and stops it', (
-    tester,
-  ) async {
-    chatViewStore.storageForTest = MemoryKeyValueStore();
-    await chatViewStore.setChatByDefault(true);
-    addTearDown(() => chatViewStore.setChatByDefault(false));
-    final notifier = await openSample(tester);
-    expect(notifier.agentIsProcessing(_studio, 'sample-fix-login'), isTrue);
+  // The sample has no chat yet (#6230): choosing it showed "Couldn't load the chat.". Until it has
+  // one, its harnesses offer only their terminal, whatever Settings ▸ Chat UI says.
+  testWidgets(
+    'the sample offers no chat, and opens terminals with Chat UI on',
+    (tester) async {
+      chatViewStore.storageForTest = MemoryKeyValueStore();
+      await chatViewStore.setChatByDefault(true);
+      addTearDown(() => chatViewStore.setChatByDefault(false));
+      await openSample(tester);
+      for (final (machine, agent) in const [
+        (_studio, 'sample-fix-login'),
+        (_studio, 'sample-refactor-db'),
+        (_studio, 'sample-api-tests'),
+        ('sample-laptop', 'sample-docs-site'),
+        ('sample-laptop', 'sample-mobile-ui'),
+      ]) {
+        await open(tester, agent, machine);
+        expect(find.byType(ChatTranscriptView), findsNothing, reason: agent);
+        expect(
+          find.text("Couldn't load the chat."),
+          findsNothing,
+          reason: agent,
+        );
+      }
+      await chatViewStore.setChatByDefault(false);
+      await settle(tester, const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const ValueKey('terminal-title')).first);
+      await settle(tester, const Duration(milliseconds: 500));
+      expect(find.text('Rename'), findsOneWidget);
+      expect(find.text('Show chat'), findsNothing);
+      // Nor in its Settings, where the switch would do nothing.
+      await tester.tap(find.text('Settings'));
+      await settle(tester, const Duration(seconds: 1));
+      expect(find.text('Leave the sample'), findsOneWidget);
+      // Where it stands in the real app: between Terminal's rows and Voice (captions are lowercase).
+      await tester.scrollUntilVisible(
+        find.text('voice'),
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byType(SettingsPage),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(find.text('chat ui'), findsNothing);
+      expect(find.text('Open agents in Chat UI'), findsNothing);
+      await closeDown(tester);
+    },
+  );
 
-    await tester.tap(find.byTooltip('Stop'));
-    await settle(tester, const Duration(seconds: 1));
+  // The closing card's green button leads to the page that says how to set a computer up, not
+  // back to Settings, where the sample was opened from (#6230).
+  testWidgets(
+    'Set up my computer on the closing card opens the way to set one up',
+    (tester) async {
+      tester.view.physicalSize = const Size(1170, 2532);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final real = viewerApp().app;
+      addTearDown(real.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: grid.buildAppTheme(brightness: Brightness.dark),
+          home: SettingsPage(notifier: real, large: false),
+        ),
+      );
+      await tester.scrollUntilVisible(find.text('Try the sample'), 200);
+      await tester.tap(find.text('Try the sample'));
+      await settle(tester, const Duration(seconds: 2));
+      await tester.tap(find.text('fix-login', findRichText: true).first);
+      await settle(tester, const Duration(seconds: 2));
+      await startOwn(tester);
+      // The card comes a while after one's own harness is running.
+      await settle(tester, const Duration(seconds: 10));
+      await tester.tap(find.text('Set up my computer'));
+      await settle(tester, const Duration(seconds: 2));
 
-    expect(notifier.agentIsProcessing(_studio, 'sample-fix-login'), isFalse);
-    expect(find.byTooltip('Stop'), findsNothing);
-    await closeDown(tester);
-  });
+      expect(
+        find.byType(PhoneShell),
+        findsNothing,
+        reason: 'the sample is left',
+      );
+      expect(find.text('On your computer, go to'), findsOneWidget);
+      await closeDown(tester);
+    },
+  );
 
   testWidgets('Rename and Stop in the … menu work', (tester) async {
     final notifier = await openSample(tester);

@@ -30,13 +30,22 @@ const codexLabel = (prompt: string): string => `[PastedContent${[...prompt].leng
 /** Text compared without spaces: a row wraps inside a word too. */
 const bare = (text: string): string => visibleTerminal(text).replace(/\s+/g, '')
 
+/** What a connected IDE has open or selected, which Claude Code draws at the start of its box (kit/pane.ts `IDE_CONTEXT_CHIPS`):
+ *  nothing the box holds, and another as the person selects something else. */
+const IDE_CHIPS = /^(?:\[⧉[^\]]+\])+/
+/** What [rows] of a box hold, every space out: such a chip is a part of it only where the [prompt] begins with one too. */
+function heldIn(engine: AgentEngine, rows: string[], prompt: string): string {
+  const drawn = bare(rows.join(''))
+  return engine === 'claude' && !IDE_CHIPS.test(bare(prompt)) ? drawn.replace(IDE_CHIPS, '') : drawn
+}
+
 /**
  * The box's rows against the prompt, compared without spaces. Codex's label counts the characters, which is its own;
  * Claude Code's counts lines only, and a person's paste of as many draws the same one.
  */
 function readBox(engine: AgentEngine, capture: string, rows: string[] | null, prompt: string): SubmissionReading['box'] {
   if (!rows) return 'unreadable'
-  const shown = bare(rows.join('')), typed = bare(prompt)
+  const shown = heldIn(engine, rows, prompt), typed = bare(prompt)
   if (!shown || (rows.slice(1).every((row) => !row.trim()) && !inspectPane(engine, capture).draft)) return 'empty'
   if (!typed) return 'other'
   if (shown === typed) return 'own'
@@ -65,7 +74,7 @@ export function nativeSubmission(engine: AgentEngine, composerRows: (capture: st
   return (capture: string, prompt: string): SubmissionReading => {
     const found = composerRows(capture), box = readBox(engine, capture, found?.rows ?? null, prompt), composer = composerShown(capture)
     if (!found) return { draft: composerHolds(capture, prompt), composer, nativeDraft: nativeDraft(capture, prompt), box }
-    const shown = bare(found.rows.join('')), typed = bare(prompt), held = bare([...found.rows, ...found.under].join(''))
+    const shown = heldIn(engine, found.rows, prompt), typed = bare(prompt), held = heldIn(engine, [...found.rows, ...found.under], prompt)
     const holds = !!typed && box !== 'empty' && (held.includes(typed) || (engine === 'codex' && held.includes(codexLabel(prompt))))
     const end = !holds && box === 'maybe' && typed.endsWith(shown)
     return { draft: holds, composer, nativeDraft: holds ? 'pending' : end ? 'unreadable' : 'clear', box }

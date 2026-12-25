@@ -47,6 +47,40 @@ void main() {
     expect(parse(2500.4).openWaitMs, 2500);
   });
 
+  test(
+    'a credential ends by this phone\'s clock, and is left out once it has',
+    () {
+      final now = DateTime.utc(2026, 12, 25, 12);
+      TerminalP2pPolicy parse(Object? left) => TerminalP2pPolicy.parse({
+        'enabled': true,
+        'protocolVersion': 1,
+        'stunUrls': ['stun:x'],
+        'turn': {
+          'urls': ['turn:x'],
+          'username': 'u',
+          'credential': 'c',
+          'expiresInMs': left,
+        },
+      }, now: now)!;
+      final policy = parse(60000);
+      final end = now.add(const Duration(minutes: 1));
+      expect(policy.turn!.endsAt, end);
+      expect(policy.turn!.handedAt, now);
+      // The peer is told what it was: the offer carries no clock.
+      expect(policy.turn!.toJson().keys, {'urls', 'username', 'credential'});
+      final before = end.subtract(const Duration(milliseconds: 1));
+      expect(policy.usableAt(before).turn, isNotNull);
+      expect(policy.usableAt(end).turn, isNull);
+      expect(policy.usableAt(end).stunUrls, ['stun:x']);
+      // No longer than a credential can be; and one that says nothing readable has no known end.
+      expect(parse(1e15).turn!.endsAt, now.add(const Duration(hours: 48)));
+      for (final left in [null, 'soon', -1, double.nan, double.infinity]) {
+        expect(parse(left).turn!.endsAt, isNull);
+        expect(parse(left).usableAt(DateTime.utc(2100)).turn, isNotNull);
+      }
+    },
+  );
+
   test('a malformed turn block degrades to stun-only', () {
     TerminalP2pTurn? turn(Object? raw) => TerminalP2pPolicy.parse({
       'enabled': true,

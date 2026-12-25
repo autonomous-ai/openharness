@@ -12,8 +12,9 @@ A **small** item runs the phases with these changes:
   the code it touches and posts 3 to 5 lines for the leader: what, why, where, the test that must fail first (or "no
   behavior change"), and the effort (`medium` or `high`). The leader approves it or sends it back; its approval is the
   go. The design goes in the PR body (an item in a batch: on its issue).
-- Phase 3: one implementer (`P3 T1 <few words>`, the design's effort) whose brief carries the design instead of a
-  plan; test-first as always; no behavior change is one commit.
+- Phase 3: the builder writes it itself when it is a small change by [builder.md](builder.md#models-and-effort); else
+  one implementer (`P3 T1 <few words>`, the design's effort) whose brief carries the design instead of a plan.
+  Test-first either way; no behavior change is one commit.
 - Phase 4: one reviewer (small diff) with the design in its brief, when the change touches logic; docs, copy or config
   get no review. Testers only for the local gates of its area.
 
@@ -39,14 +40,12 @@ other computers, and what cannot, with why (AGENTS.md 14). Whatever size that sk
 a plan. Where it says to invoke superpowers:writing-plans, go to phase 2. End with the leader's approval of the
 spec, posted whole in a comment (the leader may be on another machine, and nothing is pushed yet).
 
-**2. Plan.** A plan is **hard** when the spec touches two or more components; stores, syncs or exposes data; touches
-security, migration or concurrency; or needs six tasks or more by the spec's estimate. A hard plan's dispatch passes
-`xhigh`, any other plan and every update `high`; the phase line says which and why. The planner's brief carries the
-spec's path, every decision the user, the PM and the leader made, and the main checkout's path. The planner never
-guesses what the spec leaves open: it returns those questions with the draft. The main session asks the leader in one
-comment, updates the spec, and dispatches a fresh planner with the draft's path and the answers. Stop for the leader's
-go on the plan, sent as the spec was: no code before it. On the go, commit the spec and the plan together as the
-branch's first commit (after a step-up, on top of what landed).
+**2. Plan.** The planner's dispatch passes `high`, for the plan and every update. Its brief carries the spec's path,
+every decision the user, the PM and the leader made, and the main checkout's path. The planner never guesses what the
+spec leaves open: it returns those questions with the draft. The main session asks the leader in one comment, updates
+the spec, and dispatches a fresh planner with the draft's path and the answers. Stop for the leader's go on the plan,
+sent as the spec was: no code before it. On the go, commit the spec and the plan together as the branch's first commit
+(after a step-up, on top of what landed).
 
 **3. Implement from a queue.** No waves: a long task never holds back the tasks that do not need it.
 - Every task follows **REQUIRED SUB-SKILL:** superpowers:test-driven-development: the failing test is committed, then
@@ -77,14 +76,24 @@ just fixed. Size the diff with `git diff --stat <base>...HEAD -- . ':!docs/plans
 - **Small** (under about 1,500 changed lines): one reviewer reviews the whole branch against the base and the spec and
   fixes every finding on the feature branch.
 - **Large**: split it into areas that share no file (a component each, or folders of one), each a few hundred to about
-  1,500 lines; one find-only reviewer per area, all at once. Merge their findings and drop duplicates; two that
-  contradict are settled by the spec, else by the leader. Each area's findings go to one implementer, all at once in
-  their own worktrees, at the effort of the riskiest finding; a fix that needs two areas' files goes to one more once
-  those land. Each lands as in phase 3.
+  1,500 lines; one reviewer per area, all at once, each in its own worktree at the feature branch's head, reviews its
+  area and fixes what it finds there, so no second agent reads the findings again. Each lands as in phase 3. A finding
+  that needs two areas' files goes to one implementer once those land (`P4 review-fix seams`); two that contradict are
+  settled by the spec, else by the leader.
 
-When a fix touches logic, security or data, a fresh fix-reviewer reviews **the fix diff only** (its brief carries those
-commits' SHAs) and fixes what it finds. That is the last review round; anything open goes in the report. Then
-**REQUIRED SUB-SKILL:** superpowers:verification-before-completion: the build and the tests of what changed pass.
+When a fix touches the daemon core, security, data, migration or concurrency, a fresh fix-reviewer reviews **the fix
+diff only** (its brief carries those commits' SHAs) and fixes what it finds; any other fix's red-then-green test is
+its check. That is the last review round; anything open goes in the report. Then **REQUIRED SUB-SKILL:**
+superpowers:verification-before-completion: the build and the tests of what changed pass.
+
+**Security and core reviews.** A change that asks two security reviews (a file `make merge-pr` runs, or anything under
+`.github/workflows/` or `.github/actions/`: the [validation
+doc](../validation-and-release.md#reuse-after-update-branch)) gets them from two fresh reviewers of its own builder
+(`P4 security#1`, `P4 security#2`), find-only, each apart from the other and from the final review; a batch's core
+review (Batch pull requests) is one more (`P4 core`), dispatched by the batch's keeper. Never another builder: a fresh
+subagent reads the change from a small context, where a builder woken for it reads its whole conversation again. Each
+reports pass at the head or its findings; findings go to an implementer, and each such review runs again on the new
+head. The builder posts each result on the issue, signed, with its label.
 
 **Testers**, once, on the final head: the plan's Verification checks and the local gates (Local gates) of the areas the
 branch touches. None when Verification says "none" and no local gate applies. A check only the user can do goes to the
@@ -99,7 +108,15 @@ One or two checks, or all on one machine: one tester. Local groups start under t
 device holds one tester at a time. A group the leader gives a tester of the tab (Shared turns in builder.md) runs there,
 and its report on the issue stands for that group's. Each brief names its group, its checks, the group's name as its
 isolation slot, the head SHA and the main checkout's path. Each tester runs in its own worktree at that head, so landing
-fixes and a rebase never change code under a running check; remove it when the tester reports.
+fixes and a rebase never change code under a running check; remove it once its group's report is in.
+
+**A long wait is the builder's, never a tester's.** A subagent's cache lives 5 minutes, so one that waits on a run reads
+its whole conversation again at each look, while the main session waits in a background command for nothing. A check
+that runs longer than about 4 minutes (the local gates, a long end-to-end suite, a workflow run) the tester prepares but
+does not wait on: it reports it ready to run (the command, its folder, its environment and a log file in its worktree)
+or the workflow run it started. The builder runs that command as a background command writing to that log (a workflow
+run: `gh run watch <id> --exit-status` as a background command); on its end, a fresh tester of the group
+(`P4 e2e-read <group>`) reads the log or the run and reports as a tester does.
 
 **The pull request beside the testers** (an item in a batch has none: Batch pull requests). Before they start: fetch the
 base; if the branch conflicts, rebase first (below). Push (`git push -u origin <branch>`) and open the PR as a draft,

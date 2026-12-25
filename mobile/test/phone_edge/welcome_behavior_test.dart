@@ -403,13 +403,8 @@ void main() {
       (tester) async {
         setPhone(tester, largePhone);
         final storage = MemoryKeyValueStore();
-        var done = 0;
         Widget hints() => phoneApp(
-          FocusHints(
-            micBottom: 60,
-            store: FocusHintsSeen(storage: storage),
-            onDone: () => done++,
-          ),
+          FocusHints(micBottom: 60, store: FocusHintsSeen(storage: storage)),
         );
         // A first terminal: nothing over it (owner, 2026-10-12).
         await tester.pumpWidget(hints());
@@ -425,7 +420,6 @@ void main() {
         await tester.tapAt(const Offset(200, 400));
         await tester.pump();
         expect(find.text('→ swipe right'), findsNothing);
-        expect(done, 1);
         expect(storage.values.values, contains('yes'));
 
         // The next Focus, on the same install: nothing.
@@ -436,41 +430,24 @@ void main() {
       },
     );
 
-    // ⚠️ The OS's notification prompt follows them, so they say what a notice is for — and only what
-    // reaches a phone: a question does since 2026-10-21 (`commander_question` over the relay).
-    testWidgets(
-      'before the notification prompt: a harness finishing or needing you, a new device',
-      (tester) async {
-        setPhone(tester, largePhone);
-        Widget hints({VoidCallback? onDone}) => phoneApp(
+    // The phone tells of nothing outside the app (#6195): the tips promise no notices.
+    testWidgets('they promise no notifications', (tester) async {
+      setPhone(tester, largePhone);
+      await tester.pumpWidget(
+        phoneApp(
           FocusHints(
             micBottom: 60,
             store: FocusHintsSeen(
               storage: MemoryKeyValueStore()
                 ..values['phone_focus_hints_v1'] = 'again',
             ),
-            onDone: onDone,
           ),
-        );
-        await tester.pumpWidget(hints(onDone: () {}));
-        await frames(tester);
-        expect(find.text('→ swipe right'), findsOneWidget);
-        expect(
-          find.text(
-            'Notifications tell you when a harness finishes or needs you, or a new device joins your account.',
-          ),
-          findsOneWidget,
-        );
-        expect(find.textContaining('needs you'), findsOneWidget);
-
-        // No prompt after them: no line about notices either.
-        await tester.pumpWidget(const SizedBox());
-        await tester.pumpWidget(hints());
-        await frames(tester);
-        expect(find.text('→ swipe right'), findsOneWidget);
-        expect(find.textContaining('Notifications'), findsNothing);
-      },
-    );
+        ),
+      );
+      await frames(tester);
+      expect(find.text('→ swipe right'), findsOneWidget);
+      expect(find.textContaining('Notifications'), findsNothing);
+    });
 
     test('nothing stored is put away; asked for, they come back; a store that fails never nags', () async {
       final storage = MemoryKeyValueStore();

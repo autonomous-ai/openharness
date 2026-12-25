@@ -51,6 +51,31 @@ describe.each(['claude', 'codex'] as const)('%s: the box against the words typed
   })
 })
 
+// Nobody typed it, and it changes as they open or select something else (real screens: lib/__fixtures__/claude-ide-chip-*).
+describe('what a connected IDE has open, drawn first in Claude Code\'s box', () => {
+  const idle = readFileSync(new URL('../../lib/__fixtures__/claude-ide-chip-idle.txt', import.meta.url), 'utf8')
+  const beside = (text: string, prompt = text) => holding(claude.read(idle.replace('[⧉ In .env]', `[⧉ In .env] ${text}`), prompt))
+  const own = { draft: true, nativeDraft: 'pending', box: 'own' }
+
+  it('is no part of the words typed behind it', () => {
+    expect(beside('fix the login bug')).toEqual(own)
+    expect(holding(claude.read(claudeBox('[⧉ In .env] [⧉ 3 lines selected] fix the', 'login bug'), 'fix the login bug'))).toEqual(own)
+    expect(beside('[Pasted text #1 +4 lines]', 'one\ntwo\nthree\nfour\nfive').box).toBe('maybe')
+    expect(beside('', 'fix the login bug')).toEqual({ draft: false, nativeDraft: 'clear', box: 'empty' })
+    expect(holding(claude.read(claudeBox('[⧉ In a-long-', 'name.md]'), 'fix the login bug'))).toEqual({ draft: false, nativeDraft: 'clear', box: 'empty' })
+  })
+
+  it('leaves the person\'s own words theirs', () => {
+    expect(beside('something else', 'fix the login bug')).toEqual({ draft: false, nativeDraft: 'clear', box: 'other' })
+    expect(beside('fix the login bug please', 'fix the login bug').box).toBe('other')
+  })
+
+  // Copied from a screen, say.
+  it('is a part of a message that begins so itself', () => {
+    expect(holding(claude.read(claudeBox('[⧉ In .env] fix the login bug'), '[⧉ In .env] fix the login bug'))).toEqual(own)
+  })
+})
+
 describe('a folded message', () => {
   const lines = ['one', 'two', 'three', 'four', 'five'].join('\n')
 

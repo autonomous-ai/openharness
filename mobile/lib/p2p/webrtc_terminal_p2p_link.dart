@@ -96,6 +96,9 @@ class WebRtcTerminalP2pLink implements TerminalP2pLink {
   bool _starting = false;
   bool _finished = false;
   bool _sawAnswer = false;
+
+  @override
+  bool answersProbe = false;
   Timer? _timeout;
   Timer? _disconnectGrace;
   TerminalP2pTransport? _transport;
@@ -234,6 +237,7 @@ class WebRtcTerminalP2pLink implements TerminalP2pLink {
           final sdp = payload['sdp'];
           if (sdp is! String) return true;
           _sawAnswer = true;
+          answersProbe = payload['probe'] == true;
           _step('answer-in');
           await pc.setRemoteDescription(RTCSessionDescription(sdp, 'answer'));
           _flushLateCandidates();

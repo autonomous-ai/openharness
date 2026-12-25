@@ -30,7 +30,7 @@ const permissionOf = (engine: string): string => engine === 'agy'
 
 /** An agent whose box is what is typed into it: an Enter sends it, as an engine's does, or queues it behind the turn it works on. */
 function agent(engine: 'claude' | 'codex' | 'agy') {
-  const t = { box: '', dialog: null as string | null, readable: true, sent: [] as string[], keys: [] as string[], captures: 0,
+  const t = { box: '', /** What a connected IDE has open, drawn before what the box holds. */ chip: '', dialog: null as string | null, readable: true, sent: [] as string[], keys: [] as string[], captures: 0,
     working: false, queue: [] as string[], began: undefined as ((text: string) => void) | undefined, stopped: undefined as ((key: string) => void) | undefined,
     session: { agentId: 'a1', engine, sessionId: 's1', boundAt: 1, processIdentity: { pid: 1, startMarker: 'one' }, runtimes: [] } as unknown as RegisteredSession,
     enterLease: true, deaf: false, leased: undefined as (() => void) | undefined,
@@ -44,7 +44,7 @@ function agent(engine: 'claude' | 'codex' | 'agy') {
     else if (box) { t.sent.push(box); t.began?.(box) }
   }
   const drawn = (): string => {
-    const screen = screens[engine](...t.box.split('\n'))
+    const screen = screens[engine](...(t.chip + t.box).split('\n'))
     // Between what it said and its box: its Stop reads up from the box, and a row of the conversation ends that read.
     return engine === 'codex' && t.working ? screen.replace('• Done.\n\n', (said) => said + codexAtWork(t.queue)) : screen
   }
@@ -139,6 +139,18 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
     a.t.dialog = over('the first ask')
     expect(await a.left.look('a1')).toEqual({ end: 'sent', result: ok })
     expect(a.t.keys).toEqual(['Enter'])
+  })
+
+  // The person was told that it had been changed, and what they sent next went in behind it.
+  it.runIf(engine === 'claude')('is sent beside what an IDE has open, whatever that says by then, and is the person\'s once they changed it there', async () => {
+    const a = await leave()
+    Object.assign(a.t, { readable: true, chip: '[⧉ In notes.md] ' })
+    expect(await a.write('a1', 'the second ask')).toMatchObject({ dispatch: 'not_started', reason: LEFT_IN_BOX })
+    expect(a.t).toMatchObject({ box: '', sent: ['the first ask'] })
+    const b = await leave()
+    Object.assign(b.t, { readable: true, chip: '[⧉ 3 lines selected] ', box: 'the first ask, and mine' })
+    expect(await b.left.look('a1')).toEqual({ end: 'theirs' })
+    expect(b.t.keys).toEqual([])
   })
 
   it('is the person\'s once they changed it: never sent, never cleared', async () => {
