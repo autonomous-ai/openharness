@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { askedSince, endedInError, isLoginExpired, lastAsked, modelIs, stopIn, type FoundStop } from './stops.js'
+import { askedSince, endedInError, failedAs, isLoginExpired, lastAsked, modelIs, stopIn, type FoundStop } from './stops.js'
 
 /**
  * The fixtures in `__fixtures__/stops/`: captured lines, with every id, path and text made up.
@@ -18,6 +18,9 @@ import { askedSince, endedInError, isLoginExpired, lastAsked, modelIs, stopIn, t
  * In `login-expired` the stand-in refused the renewal itself (`invalid_grant`); in `login-401` it answered the renewal with a
  * 500, as a good login meets for a moment. From `claude -p` both, and `login-expired-pane` the same refusal in a Harness pane,
  * whose words differ: the check reads the line's fields, never its words.
+ *
+ * `claude-2.1.358-not-logged-in.jsonl`: the end of the turn Claude Code 2.1.358 for macOS wrote on 2026-12-25 from
+ * `claude -p` in an empty home, with no account signed in (#6228), and the lines it writes after it.
  *
  * `codex-five-hour.jsonl`: the last turn Codex 0.178.0 wrote on 2026-12-18 against a loopback stand-in that answered 429
  * `usage_limit_reached`, under a made-up login.
@@ -280,6 +283,64 @@ describe('a login that can no longer be renewed (#6030)', () => {
     expect(isLoginExpired([...EXPIRED, claudeAsked('go on', Date.now())])).toBe(false)
     expect(isLoginExpired([...EXPIRED, claudeSays('Done.')])).toBe(false)
     expect(isLoginExpired([])).toBe(false)
+  })
+})
+
+describe('what a last turn failed of (#6228)', () => {
+  const NOT_LOGGED_IN = fixture('claude-2.1.358-not-logged-in')
+  const refused = (error: string, more: Json = {}): string[] => [claudeAsked('go on', CLAUDE_AT - MINUTE), claudeSays('API Error', { isApiErrorMessage: true, error, ...more })]
+  const codexEnd = (error?: object, type = 'task_complete'): string => JSON.stringify({ timestamp: iso(CODEX_AT), type: 'event_msg', payload: { type, turn_id: 't', ...(error ? { error } : {}) } })
+  const SIGNED_OUT = codexEnd({ message: 'Your access token could not be refreshed.', codex_error_info: 'unauthorized' })
+
+  it('Claude Code signed out: no login at all, or one that could not be renewed', () => {
+    // What it writes after the turn's end is no message, and hides nothing.
+    expect(NOT_LOGGED_IN.map((line) => JSON.parse(line).type)).toEqual(['assistant', 'last-prompt', 'atis-latch', 'api-request-route', 'cost-state'])
+    for (const name of ['claude-2.1.358-not-logged-in', 'claude-2.1.357-login-expired', 'claude-2.1.357-login-expired-pane']) {
+      expect(failedAs('claude', fixture(name)), name).toEqual({ reason: 'signed_out' })
+    }
+  })
+
+  it('Claude Code\'s server overloaded or down', () => {
+    expect(failedAs('claude', refused('server_error', { apiErrorStatus: 529 }))).toEqual({ reason: 'overloaded' })
+  })
+
+  it('no reason for a 401 with a login that may be good, nor for any other error', () => {
+    expect(failedAs('claude', fixture('claude-2.1.357-login-401'))).toEqual({})
+    expect(failedAs('claude', refused('unknown'))).toEqual({})
+    expect(failedAs('claude', refused('oauth_org_not_allowed'))).toEqual({})
+    expect(failedAs('codex', [codexEnd({ message: 'stream disconnected', codex_error_info: 'other' })])).toEqual({})
+    expect(failedAs('codex', [codexEnd({ message: 'stream disconnected' })])).toEqual({})
+  })
+
+  it('Codex signed out, by its code and not its words', () => {
+    expect(failedAs('codex', [SIGNED_OUT])).toEqual({ reason: 'signed_out' })
+    expect(failedAs('codex', [codexEnd({ message: 'unauthorized', codex_error_info: { unauthorized: {} } })])).toEqual({})
+  })
+
+  it('none at a limit: that turn did not fail', () => {
+    for (const name of ['five-hour', 'week', 'opus-week', 'sonnet-week', 'fable-week', 'unknown-type', 'credits', 'spend', 'five-hour-and-spend']) {
+      expect(failedAs('claude', fixture(`claude-${name}`)), name).toBeNull()
+    }
+    expect(failedAs('claude', refused('rate_limit'))).toBeNull()
+    expect(failedAs('claude', olderClaude('You\'ve hit your session limit'))).toBeNull()
+    expect(failedAs('codex', CODEX)).toBeNull()
+    expect(failedAs('codex', codexStop('You\'ve hit your usage limit.', null, null))).toBeNull()
+  })
+
+  it('none once a turn ended well, the person wrote or stopped it, or the next one runs', () => {
+    expect(failedAs('claude', [...NOT_LOGGED_IN, claudeAsked('go on', Date.now())])).toBeNull()
+    expect(failedAs('claude', [...NOT_LOGGED_IN, claudeAsked('go on', Date.now()), claudeSays('Done.')])).toBeNull()
+    expect(failedAs('claude', [...NOT_LOGGED_IN, claudeAsked('go on', Date.now()), claudeAsked('[Request interrupted by user]', Date.now())])).toBeNull()
+    expect(failedAs('claude', [claudeSays('Done.')])).toBeNull()
+    expect(failedAs('codex', [SIGNED_OUT, codexEnd(undefined, 'task_started')])).toBeNull()
+    expect(failedAs('codex', [SIGNED_OUT, codexEnd()])).toBeNull()
+    expect(failedAs('codex', [SIGNED_OUT, codexEnd(undefined, 'turn_aborted')])).toBeNull()
+  })
+
+  it('none of a subagent\'s, of lines cut short or of no lines', () => {
+    expect(failedAs('claude', edited(NOT_LOGGED_IN, refusal, (row) => { row.isSidechain = true }))).toBeNull()
+    for (const engine of ['claude', 'codex'] as const) for (const lines of [[], ['half a li']]) expect(failedAs(engine, lines)).toBeNull()
+    expect(failedAs('claude', ['half a li', ...NOT_LOGGED_IN])).toEqual({ reason: 'signed_out' })
   })
 })
 
