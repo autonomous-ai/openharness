@@ -40,7 +40,7 @@ it.runIf(process.platform === 'win32')('a message to a Terminal under PowerShell
     // nothing: a slow start has its time, and an Enter lost there still fails.
     const from = Date.now(), first = "Get-Command Read-Host | Out-Null; Add-Content ready 'ready'"
     await Promise.all([asked, byHand, sent].map(async (terminal, i) => {
-      if (terminal === asked) await terminal.send(first)
+      if (terminal === asked) expect((await terminal.send(first))()).toEqual([['message_outcome', 'sent', undefined]])
       else terminal.type(`${first}\r`)
       await until(`PowerShell ${i + 1} to run its first command`, () => terminal.lines('ready').length > 0, SHELL_READY_MS)
         .catch((error: unknown) => { console.log(`---- PowerShell ${i + 1} shows\n${terminal.shown()}`); throw error })
