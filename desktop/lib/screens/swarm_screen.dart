@@ -1699,16 +1699,27 @@ class _SwarmScreenState extends State<SwarmScreen> {
         paneListClock.now(),
       );
 
-  /// What the footer says of the subscriptions and the focused pane's account, as it was last drawn: set wherever they
-  /// are taken for a draw, so that no change has to tell it.
+  /// What the footer says of the subscriptions and the focused pane's account, and in which colours, as it was last
+  /// drawn: set wherever they are taken for a draw, so that no change has to tell it.
   String? _usageSaid;
 
   static String _usageWords(
     WorkspaceSubscriptionUsage usage,
     PaneAccount? account,
-  ) => '${usage.text}\n${account?.label}';
+  ) => [
+    usage.text,
+    for (final each in usage.accounts) ...[
+      each.tone.name,
+      for (final other in each.others) other.tone.name,
+    ],
+    if (account != null) ...[
+      account.usage.name,
+      account.figure,
+      account.usage.tone.name,
+    ],
+  ].join('\n');
 
-  /// Its ages move, and a figure goes at its reset, with nothing read.
+  /// Its ages move, a figure goes at its reset and a limit lifts, with nothing read.
   void _usageAged() {
     if (_usageWords(_subscriptionUsage, _focusedAccount) == _usageSaid) return;
     _subscriptionUsageChanged();
