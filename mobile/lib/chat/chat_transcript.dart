@@ -270,6 +270,14 @@ class ChatConversation extends ChangeNotifier {
   /// new too, if none does ([_endUntold]).
   final List<(String, Map<String, dynamic>, Set<int>)> _taken = [];
 
+  /// Ends the wait of [_taken] once [lateFor] is past, as nothing more may be told: the agent thinks, or is done.
+  Timer? _takenEnds;
+
+  void _clearTaken() {
+    _taken.clear();
+    _takenEnds?.cancel();
+  }
+
   /// When the newest page last landed.
   DateTime? _landed;
 
@@ -558,7 +566,7 @@ class ChatConversation extends ChangeNotifier {
       // Any number of the page's last rows, back to the last that was told before the read began. Where that one isn't
       // found, one from before it says nothing: it may be a new row in the same words.
       _untold = _upTo(rows.length - 1 - places.indexOf(told - 1));
-      _taken.clear();
+      _clearTaken();
       // One heard before the chat fell behind again may be further back too.
       if (own < before.length &&
           !places.any((at) => at != null && at >= own) &&
@@ -852,7 +860,7 @@ class ChatConversation extends ChangeNotifier {
     _own = null;
     _streamed = null;
     _untold = const {};
-    _taken.clear();
+    _clearTaken();
     _endWait();
     _changed();
   }
@@ -865,9 +873,11 @@ class ChatConversation extends ChangeNotifier {
       // Cancelled through Harness, a turn ends with this word alone (cli/src/core/turns/cancel.ts). Its time is kept for
       // a `turn_ended` that comes right after it.
       _heardWorking = false;
-      final runs = _running.isNotEmpty, tries = _endTried();
+      // What was taken for rows of the page gets its own now ([_isInPage]).
+      final ends = _running.isNotEmpty || _taken.isNotEmpty;
+      final tries = _endTried();
       _hear(type, payload);
-      if (runs || tries) _changed();
+      if (ends || tries) _changed();
       workingChanged();
       return;
     }
@@ -946,7 +956,7 @@ class ChatConversation extends ChangeNotifier {
     _hole ??= (after: items.lastOrNull);
     // On another line only what is said from then on is told.
     _untold = const {};
-    _taken.clear();
+    _clearTaken();
   }
 
   /// Rows may be missing from now on, whatever is being read: a page has to go out after this ([owesRead]), and its
@@ -1116,11 +1126,20 @@ class ChatConversation extends ChangeNotifier {
         tool.toolOver = false;
       }
       if (_reachEnd(_untold)) {
-        _taken.clear();
+        _clearTaken();
         return true;
       }
     } else if (_taken.isEmpty) {
       return false;
+    }
+    if (_taken.isEmpty) {
+      _takenEnds = Timer(lateFor - now().difference(_landed!), () {
+        // The line may be gone, with the rest of the page's rows: the read that the chat owes brings what is new.
+        if (behind) return;
+        _endUntold();
+        _trim();
+        _changed();
+      });
     }
     _taken.add((type, payload, before));
     return row != null;
@@ -1161,7 +1180,7 @@ class ChatConversation extends ChangeNotifier {
   /// its rows.
   void _endUntold() {
     final taken = [..._taken];
-    _taken.clear();
+    _clearTaken();
     _untold = const {};
     for (final (type, payload, _) in taken) {
       _apply(type, payload, live: true);
@@ -1255,6 +1274,7 @@ class ChatConversation extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _endWait();
+    _takenEnds?.cancel();
     super.dispose();
   }
 }
