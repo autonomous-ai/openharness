@@ -224,6 +224,9 @@ describe('Claude Code\'s own turn, as a Stop reads it', () => {
     ['its spinner wrapped in a narrow pane', spun('✻ Fixing the made-up', '  thing… (12s)')],
     ['its spinner over a long list of steps', spun('✻ Fixing lib/foo.ts… (12s)', ...Array.from({ length: 20 }, (_, n) => `  ◻ step ${n}`))],
     ['a tall window', DRAFTED + '\n'.repeat(60)],
+    ['a step named like a finished turn', spun('✻ Brewed for 5s · tidying… (4s · ↓ 5 tokens)')],
+    ['a step\'s name wrapped onto a row that starts as a step does', spun('✻ Tidying the made-up list of', '  ☐ boxes… (4s)')],
+    ['a step named like both, wrapped so', spun('✻ Brewed for 5s · tidying the', '  ☐ boxes… (4s)')],
   ])('drawn with a draft in the box: %s', (_what, capture) => {
     expect(screen.inspect(capture).turn).toEqual({ drawn: true })
   })
@@ -231,8 +234,18 @@ describe('Claude Code\'s own turn, as a Stop reads it', () => {
   it.each([
     ['an answer after an earlier row that reads as a spinner', spun('✻ Thinking…', '', '● Done.')],
     ['a compacted conversation', spun('✻ Conversation compacted (ctrl+o for history)')],
+    ['a finished turn', spun('✻ Brewed for 1m 9s · done 8:41 AM · 1 shell', '  still running')],
   ])('not drawn with a draft in the box: %s', (_what, capture) => {
     expect(screen.inspect(capture).turn).toEqual({ drawn: false })
+  })
+
+  // Words take the hint from the footer, and the view scrolled up shows no spinner: at work or not, it looks the same.
+  it.each(['scrolled', 'scrolled-ended'])('%s: not told with words in the box', (name) => {
+    const drafted = redrawn(stop(name), (rows, at) => {
+      rows[at(BOX)] = '❯\u00a0half a made-up sentence'
+      rows[at(FOOTER)] = '  ⏸ manual mode on'
+    })
+    expect(screen.inspect(drafted).turn).toBeUndefined()
   })
 
   it('says nothing where its box is not on the screen, under a permission say', () => {

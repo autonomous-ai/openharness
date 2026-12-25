@@ -38,16 +38,19 @@ export function backgroundCommands(capture: string): number {
 /** A row Claude Code itself or the person's message starts at the screen's edge, what a Stop ended among them (`∷ Background
  *  agents stopped`). */
 const AT_EDGE = /^[⏺●•❯✢✳✶✻✽·*∷]/u
-/** A spinner's words end so, or name the key that ends the turn. */
-const WORKING = /…|\.{3}|\besc to interrupt\b/
+/** What else a spinner's row says at work, on older versions: `...` for `…`, or the key that ends the turn. */
+const WORKING = /\.{3}|\besc to interrupt\b/
 const AGENTS = /^\S Waiting for [1-9]\d* background agents?\b/u
 /** The row picked in a list over the box, as 2.1.358 draws the `/` list; indented, as no message of the person's is. */
 const PICKED = /^ +❯ \S/
+/** The row over the box while its view is scrolled up (`Jump to bottom (ctrl+end) ↓`). */
+const SCROLLED = /^ +(?:Jump to bottom|\d+ new messages?) \(.+\) ↓$/
 
 /**
  * Claude Code's own turn as a Stop reads it (ScreenReading.turn, #6216): its spinner is the last row at the edge over its box,
- * or its footer has the hint, which leaves it once the box holds a word. Its view scrolled up shows the hint alone. Not by
- * [activity], which misses a name with a path in it and a row that wraps. None where its box isn't found, a dialog in its place.
+ * or its footer has the hint, which leaves it once the box holds a word. Its view scrolled up shows the hint alone, and with
+ * words in the box neither: not known then. Not by [activity], which misses a name with a path in it and a row that wraps.
+ * None where its box isn't found, a dialog in its place.
  */
 export function ownTurn(capture: string): ScreenReading['turn'] {
   const { lines, raw } = screenLines(capture)
@@ -59,11 +62,14 @@ export function ownTurn(capture: string): ScreenReading['turn'] {
   const list = /^[/@]/.test(typedToken(lines.slice(top + 1, bottom).join(' ').trim()))
     && over.slice(over.lastIndexOf('') + 1).some((line) => PICKED.test(line))
   const last = Math.max(over.findLastIndex((line) => AT_EDGE.test(line)), 0)
-  // With the rows a narrow pane wraps it onto, and none of what is drawn under it.
-  const under = over.slice(last + 1), ends = under.findIndex((line) => !line || /^ +[⎿◻◼✔☐☒]/u.test(line))
-  const said = [over[last] ?? '', ...under.slice(0, ends < 0 ? under.length : ends)].join(' ').replace(/ {2,}/g, ' ')
+  // With the rows a narrow pane wraps it onto, and none of what is drawn under it. Its `…` is looked for in all of them: a
+  // step's name can wrap onto a row that starts as those do, or read as a finished turn's, which has none.
+  const rows = [over[last] ?? '', ...over.slice(last + 1)], blank = rows.findIndex((line, index) => index > 0 && !line)
+  const whole = blank < 0 ? rows : rows.slice(0, blank), under = whole.findIndex((line) => /^ +[⎿◻◼✔☐☒]/u.test(line))
+  const said = whole.slice(0, under < 0 ? whole.length : under).join(' ').replace(/ {2,}/g, ' ')
   const hint = lines.slice(bottom + 1).findLast((line) => FOOTER.test(line))?.trim().split(' · ').some((part) => INTERRUPT.test(part))
-  const drawn = hint === true || (SPINNER.test(said) && !DONE.test(said) && WORKING.test(said))
+  if (!hint && box.typed && SCROLLED.test(over.findLast((line) => line) ?? '')) return undefined
+  const drawn = hint === true || (SPINNER.test(said) && (whole.join('').includes('…') || (!DONE.test(said) && WORKING.test(said))))
   const agents = !drawn && AGENTS.test(said)
   return { drawn, ...(list && { list }), ...(agents && { agents }), ...(agents && !box.typed && { empty: true as const }) }
 }
