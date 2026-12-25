@@ -458,7 +458,14 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     channel.setMethodCallHandler { call, result in
       switch call.method {
       case "readImagePng":
-        result(MainFlutterWindow.readClipboardImagePng())
+        ClipboardPicture.read(.general, includeText: call.arguments as? Bool == true) { answer in
+          switch answer {
+          case .text(let text): result(text)
+          case .png(let bytes): result(FlutterStandardTypedData(bytes: bytes))
+          case .empty: result(nil)
+          case .failed: result(FlutterError(code: "CLIPBOARD_READ_FAILED", message: nil, details: nil))
+          }
+        }
       case "writeImagePng":
         guard let bytes = (call.arguments as? FlutterStandardTypedData)?.data else {
           result(FlutterError(code: "INVALID_ARGUMENT", message: "expected PNG bytes", details: nil))
@@ -482,25 +489,6 @@ class MainFlutterWindow: NSWindow, InstantResizing {
       }
     }
     clipboardImageChannel = channel
-  }
-
-  /// Reads the general pasteboard for image data, returned as PNG bytes — or `nil` when the
-  /// clipboard holds no image (the normal case for a plain-text paste, which the caller is
-  /// expected to fall back to). Prefers an existing PNG representation; falls back to TIFF (what
-  /// "Copy Image" from Safari, Preview, and many other apps actually put on the pasteboard),
-  /// re-encoded to PNG since the terminal wire protocol only carries one image format.
-  private static func readClipboardImagePng() -> FlutterStandardTypedData? {
-    let pasteboard = NSPasteboard.general
-    if let pngData = pasteboard.data(forType: .png) {
-      return FlutterStandardTypedData(bytes: pngData)
-    }
-    guard let tiffData = pasteboard.data(forType: .tiff),
-      let bitmap = NSBitmapImageRep(data: tiffData),
-      let pngData = bitmap.representation(using: .png, properties: [:])
-    else {
-      return nil
-    }
-    return FlutterStandardTypedData(bytes: pngData)
   }
 
   /// Writes PNG bytes onto the general pasteboard, replacing whatever was there — the LOCAL half
@@ -577,6 +565,63 @@ enum HarnessAppMenu {
     for group in groups.map({ $0.compactMap { $0 } }) where !group.isEmpty {
       if menu.numberOfItems > 0 { menu.addItem(.separator()) }
       for item in group { menu.addItem(item) }
+    }
+  }
+}
+
+/// Capture now, even if an earlier TIFF is still converting. Only the owned
+/// data crosses to the converter, so a later Copy cannot replace it there.
+enum ClipboardPicture {
+  enum Answer {
+    case text(String), png(Data), empty, failed
+  }
+
+  private enum Snapshot {
+    case ready(Answer), tiff(Data)
+  }
+
+  private static let worker = DispatchQueue(label: "harness.clipboard.png", qos: .userInitiated)
+  private static var converting = 0
+
+  static func read(_ board: NSPasteboard, includeText: Bool, reply: @escaping (Answer) -> Void) {
+    let revision = board.changeCount
+    ClipboardReader.read(board, body: { items -> Snapshot in
+      if includeText, let text = ClipboardReader.text(items), !text.isEmpty {
+        return .ready(.text(text))
+      }
+      for item in items {
+        if let png = item.data(.png) { return .ready(.png(png)) }
+      }
+      for item in items {
+        if let tiff = item.data(.tiff) { return .tiff(tiff) }
+      }
+      return .ready(.empty)
+    }, done: { result in
+      guard case .value(let snapshot) = result, board.changeCount == revision else {
+        reply(.failed)
+        return
+      }
+      switch snapshot {
+      case .ready(let answer): reply(answer)
+      case .tiff(let data): convert(data, reply: reply)
+      }
+    })
+  }
+
+  static func convert(_ tiff: Data, reply: @escaping (Answer) -> Void) {
+    guard converting < 2 else {
+      reply(.failed)
+      return
+    }
+    converting += 1
+    worker.async {
+      let png = autoreleasepool {
+        NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+      }
+      DispatchQueue.main.async {
+        converting -= 1
+        reply(png.map(Answer.png) ?? .failed)
+      }
     }
   }
 }

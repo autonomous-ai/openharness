@@ -26,9 +26,10 @@ private func fixture(_ width: Int, _ height: Int) -> Data {
 }
 
 private func read(_ reply: @escaping (Data?) -> Void) {
-  ClipboardPicture.read(data: { type in
-    return board.data(forType: type)
-  }, reply: reply)
+  ClipboardPicture.read(board, includeText: false) { answer in
+    if case .png(let png) = answer { reply(png) }
+    else { reply(nil) }
+  }
 }
 
 private var received: [Data] = []
@@ -37,9 +38,9 @@ let second = fixture(5120, 2880)
 for tiff in [first, second, first] {
   board.clearContents()
   check(board.setData(tiff, forType: .tiff), "private board write")
-  read { data in
+  ClipboardPicture.convert(board.data(forType: .tiff)!) { answer in
     check(Thread.isMainThread, "reply off main")
-    if let data { received.append(data) }
+    if case .png(let data) = answer { received.append(data) }
   }
 }
 check(received.isEmpty, "TIFF conversion held the caller")

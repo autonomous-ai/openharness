@@ -458,6 +458,9 @@ class TerminalSession extends ChangeNotifier {
   final Completer<({int cols, int rows})> _viewportSize = Completer();
   Future<void> _renderTail = Future<void>.value();
   Future<void> _inputSendTail = Future<void>.value();
+  int _pendingPastes = 0;
+  Future<bool>? _pictureUpload;
+  int _picturesWaiting = 0;
 
   bool get acceptsInput =>
       !readOnly &&
@@ -558,6 +561,9 @@ class TerminalSession extends ChangeNotifier {
     _inputUnanswered('reopen');
     _renderTail = Future<void>.value();
     _inputSendTail = Future<void>.value();
+    _pendingPastes = 0;
+    _pictureUpload = null;
+    _picturesWaiting = 0;
     _endStream();
     errorCode = null;
     errorMessage = null;
@@ -1303,6 +1309,11 @@ class TerminalSession extends ChangeNotifier {
   /// a terminal runs what it is sent. Empty where that isn't known; a terminal refuses a message that names none.
   Future<bool> sendComposerText(String text, {String? engine}) async {
     if (!acceptsInput) return false;
+    if (_pendingPastes != 0) {
+      final generation = _generation;
+      await _inputSendTail;
+      if (!_isCurrent(generation) || !acceptsInput) return false;
+    }
     final named = engine ?? engineId;
     final content = text.trimRight();
     if (content.trim().isEmpty) return false;
@@ -1402,6 +1413,70 @@ class TerminalSession extends ChangeNotifier {
     );
     if (pasted) _attached = true;
     return pasted;
+  }
+
+  /// Start the read at the chord, but deliver it in the same order as keys.
+  /// Only the preparation holds the input tail. A slow upload can continue
+  /// alongside typing, while the next picture waits for the upload slot.
+  Future<void> orderPaste(
+    Future<Object?> Function() capture,
+    void Function(Object? value) deliver,
+    VoidCallback failed,
+  ) {
+    if (_pendingPastes + _picturesWaiting >= 2) {
+      failed();
+      return Future<void>.value();
+    }
+    final generation = _generation;
+    final stream = streamId;
+    unawaited(_flushInput());
+    _pendingPastes++;
+    final read = capture()
+        .timeout(const Duration(seconds: 5))
+        .then(
+          (value) => (ok: true, value: value),
+          onError: (Object _) => (ok: false, value: null),
+        );
+    final ordered = _inputSendTail
+        .then((_) async {
+          final result = await read;
+          if (!_isCurrent(generation) ||
+              !acceptsInput ||
+              stream != streamId ||
+              !result.ok) {
+            failed();
+            return;
+          }
+          deliver(result.value);
+        })
+        .whenComplete(() {
+          if (_isCurrent(generation)) _pendingPastes--;
+        });
+    _inputSendTail = ordered;
+    return ordered;
+  }
+
+  Future<bool> pasteClipboardPicture(Uint8List bytes) async {
+    final generation = _generation;
+    final previous = _pictureUpload;
+    Future<bool> sendPicture() async {
+      if (previous != null) {
+        _picturesWaiting++;
+        await previous;
+        if (!_isCurrent(generation)) return false;
+        _picturesWaiting--;
+      }
+      if (!acceptsInput) return false;
+      return pasteImage(bytes);
+    }
+
+    final upload = sendPicture();
+    _pictureUpload = upload;
+    try {
+      return await upload;
+    } finally {
+      if (identical(_pictureUpload, upload)) _pictureUpload = null;
+    }
   }
 
   /// A dropped (non-image) FILE — sent as a chunked upload (see [_uploadBytes]) so the daemon can
@@ -1599,8 +1674,7 @@ class TerminalSession extends ChangeNotifier {
       lastStalledUpload = progress;
       appLog.warn(
         'terminal',
-        'upload stalled machine=$machineId agent=$agentId '
-            'confirmed=${progress?.bytesWritten}/${progress?.totalBytes}',
+        'upload stalled machine=$machineId agent=$agentId',
       );
     }
     final cancelled = send('terminal_chunked_upload_cancel', {

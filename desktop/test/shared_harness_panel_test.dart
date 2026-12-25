@@ -1011,16 +1011,13 @@ void main() {
         }
         return null;
       });
-      messenger.setMockMethodCallHandler(
-        images,
-        (call) async {
-          if (call.method != 'readImagePng') return null;
-          if (call.arguments == true && clipboardText != null) {
-            return clipboardText;
-          }
-          return clipboardImage;
-        },
-      );
+      messenger.setMockMethodCallHandler(images, (call) async {
+        if (call.method != 'readImagePng') return null;
+        if (call.arguments == true && clipboardText != null) {
+          return clipboardText;
+        }
+        return clipboardImage;
+      });
       addTearDown(() {
         messenger.setMockMethodCallHandler(SystemChannels.platform, null);
         messenger.setMockMethodCallHandler(images, null);

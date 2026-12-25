@@ -58,6 +58,13 @@ class NativeClipboard {
     }
   }
 
+  /// The Mac runner takes a single snapshot. A String wins over a picture,
+  /// PNG bytes mean a picture, and null means neither.
+  static Future<Object?> readTerminalPaste() => _logTimeout(
+    'paste',
+    () => _channel.invokeMethod<Object>('readImagePng', true),
+  );
+
   /// Reads the system clipboard for an image, returned as PNG bytes.
   ///
   /// Returns `null` on any platform without a native handler for this channel (a browser) or when the
