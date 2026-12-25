@@ -3783,6 +3783,20 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(t.onError).not.toHaveBeenCalled()
     })
 
+    // Made from the capture: the last row at the edge is a turn's that ended before. A notice stands over the box (#6218).
+    it('ends the turn at a permission over words, whatever its notice row says', async () => {
+      const rows = shot('claude', 'draft-permission-effort-2.1.358-80x24.txt').split('\n'), foot = rows.findIndex((row) => row.includes('Send or clear your message'))
+      for (const notice of [rows[foot + 1]!, '']) {
+        const before = rows.with(4, '\u001b[38;5;246m✻\u001b[39m \u001b[38;5;246mCooked for 3s\u001b[39m').with(foot + 1, notice).join('\n')
+        const t = stopping('claude', before, (pane) => { pane.screen = claude('stop-draft-permission-ended') })
+        t.controller.setTurnOpen('s1', true)
+        expect(await t.stop()).toBe(true)
+        expect(t.keys).toEqual(['Escape'])
+        expect(t.ended).toHaveBeenCalledExactlyOnceWith({ read: true })
+        expect(t.onError).not.toHaveBeenCalled()
+      }
+    })
+
     // Made from the capture: the answer ends with the form's last row, in a colour as a code span is.
     it('presses nothing at rest under an answer that ends with that form\'s words', async () => {
       const said = '  \u001b[38;5;153mSend or clear your message to answer · ctrl+s to stash · esc to decline\u001b[39m'

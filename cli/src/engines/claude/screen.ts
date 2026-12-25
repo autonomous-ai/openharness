@@ -427,7 +427,8 @@ export const screen: EngineScreen = {
       modal, composerState(capture), activity(capture), false, policy.typesWhileBusy)
     // Busy, a turn or a sub-agent is at work, and what runs beside it is not all that goes on (#6127).
     const background = reading.busy ? 0 : backgroundCommands(capture)
-    const turn = overDraft(capture) === 'form' ? { drawn: true } : ownTurn(capture)
+    // At a permission over words the turn is what waits, and the dialog tells it: a row of one before it can stand at the edge.
+    const over = overDraft(capture), turn = over === 'form' ? { drawn: true } : over === 'draft' ? undefined : ownTurn(capture)
     return { ...reading, ...(background > 0 && { background }), ...(turn && { turn }) }
   },
 }
