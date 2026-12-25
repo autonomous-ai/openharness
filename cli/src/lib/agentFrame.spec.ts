@@ -120,6 +120,14 @@ describe('agentFrame', () => {
     expect((await agentFrame(session(null), { selectedModel: null, terminalAvailable: true })).waitingFor).toBeNull()
     expect((await agentFrame(session(null), { selectedModel: null, terminalAvailable: true, waitingFor: () => 'engine' })).waitingFor).toBe('engine')
   })
+  // #6170: the list says a turn ended failed, so an app that was away reads what one that was there does.
+  it('says its last turn failed while the context says so, and nothing otherwise', async () => {
+    expect(await agentFrame(session(null), { selectedModel: null, terminalAvailable: true, lastTurnFailed: () => true }))
+      .toMatchObject({ lastTurn: 'failed' })
+    for (const lastTurnFailed of [undefined, () => false]) {
+      expect(await agentFrame(session(null), { selectedModel: null, terminalAvailable: true, lastTurnFailed })).not.toHaveProperty('lastTurn')
+    }
+  })
   // Absent is a real answer here: an agent without Browser has no browser, and the panel draws nothing for it.
   it('browser field present only when the context has it', async () => {
     expect(await agentFrame(session(null), { selectedModel: null, terminalAvailable: true })).not.toHaveProperty('browser')

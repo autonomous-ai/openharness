@@ -21,6 +21,8 @@ import { createHeartbeats } from './heartbeats.js'
 
 const END: LiveEvent[] = [{ type: 'turn_ended', payload: {} }]
 const ABORT: LiveEvent[] = [{ type: 'turn_ended', payload: { aborted: true } }]
+/** A failed turn's end: aborted, so no recap follows, and failed, so the apps say so (#6170). A stopped one is ABORT. */
+const FAILED: LiveEvent[] = [{ type: 'turn_ended', payload: { aborted: true, error: true } }]
 
 /** Another engine's parser, in its worker, with the turn calls the hooks make of its stream (core/engines/otherStreams.ts). */
 const engineState = (turnOpen = true) => {
@@ -350,7 +352,7 @@ describe('turn hooks', () => {
         run.hooks.onTurnStop({ sessionId: 's1', status: 'error' })
         await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
         expect(run.deps.announceTurnAborted).toHaveBeenCalledWith('s1', engine, expect.stringContaining('ended the turn early'))
-        expect(run.deps.emit).toHaveBeenCalledWith('s1', ABORT)
+        expect(run.deps.emit).toHaveBeenCalledWith('s1', FAILED)
       })
     }
 
@@ -419,7 +421,7 @@ describe('turn hooks', () => {
       run.hooks.onTurnStop({ sessionId: 's1', status: 'error' })
       await vi.advanceTimersByTimeAsync(0)
       expect(run.deps.announceTurnAborted).toHaveBeenCalledWith('s1', 'grok', 'Grok ended the turn with an error')
-      expect(run.deps.emit).toHaveBeenCalledWith('s1', ABORT)
+      expect(run.deps.emit).toHaveBeenCalledWith('s1', FAILED)
       // With no stream there is nothing of it to close.
       run.states.delete('s1')
       run.hooks.onTurnStop({ sessionId: 's1', status: 'error' })
@@ -554,7 +556,7 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
     expect(run.hooks.held('s1')).toBe(true)
     run.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'authentication_failed', firedAt: 2_000 })
     await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
-    expect(vi.mocked(run.deps.emit).mock.calls).toEqual([['s1', [...START, ...TEXT]], ['s1', ABORT]])
+    expect(vi.mocked(run.deps.emit).mock.calls).toEqual([['s1', [...START, ...TEXT]], ['s1', FAILED]])
     expect(run.deps.announceTurnAborted).toHaveBeenCalledExactlyOnceWith('s1', 'claude', 'Signed out: run /login')
     expect(vi.mocked(run.deps.announceTurnAborted).mock.invocationCallOrder[0])
       .toBeLessThan(vi.mocked(run.deps.emit).mock.invocationCallOrder[1])
@@ -862,7 +864,7 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
     held.hooks.transcript('s1', END, { turn: turnOf('t1') })
     held.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'server_error' })
     await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
-    expect(held.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', ABORT)
+    expect(held.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', FAILED)
     cardThenEnd(held, 'API overloaded or down')
     // Its end read after it, by the turn open as it came.
     const late = await hookDriven()
@@ -871,14 +873,14 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
     await vi.advanceTimersByTimeAsync(200)
     end(late, turn)
     await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
-    expect(late.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', ABORT)
+    expect(late.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', FAILED)
     cardThenEnd(late, 'Signed out: run /login')
     // Its end read after it, by the time it ran, when none of its turn was read yet.
     const unread = await hookDriven()
     unread.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'server_error', firedAt: 3_000 })
     await vi.advanceTimersByTimeAsync(0)
     unread.hooks.transcript('s1', [...START, ...TEXT, ...END], { turn: turnOf('t1', 2_000) })
-    expect(unread.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', [...START, ...TEXT, ...ABORT])
+    expect(unread.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', [...START, ...TEXT, ...FAILED])
     cardThenEnd(unread, 'API overloaded or down')
     // A later turn's end is not that failure's: it is held for its own Stop.
     unread.hooks.transcript('s1', [...START, ...END], { turn: turnOf('t2', 4_000) })
@@ -890,7 +892,7 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
     wedged.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'model_not_found' })
     await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
     expect(open.turnOpen).toBe(false)
-    expect(wedged.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', ABORT)
+    expect(wedged.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', FAILED)
     cardThenEnd(wedged, 'API error')
     // Subagents run: a failure ends the turn all the same.
     const lead = await hookDriven()
@@ -898,7 +900,7 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
     lead.hooks.transcript('s1', END, { turn: turnOf('t1') })
     lead.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'server_error' })
     await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
-    expect(lead.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', ABORT)
+    expect(lead.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', FAILED)
     cardThenEnd(lead, 'API overloaded or down')
   })
 
@@ -2268,7 +2270,7 @@ describe('a lead that works on after a subagent ends', () => {
         expect([run.turns(), run.ends().length, run.cards.length]).toEqual([turns, turns, turns])
       }
       await run.after(600)
-      expect(run.ends()).toEqual([...ABORT, ...ABORT, ...ABORT]); expect([run.state(), run.look()]).toEqual(['idle', 'unknown'])
+      expect(run.ends()).toEqual([...FAILED, ...FAILED, ...FAILED]); expect([run.state(), run.look()]).toEqual(['idle', 'unknown'])
     })
 
     it('an Esc with nothing of the lead\'s open or held: the same, told nothing', async () => {

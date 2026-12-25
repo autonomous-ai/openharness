@@ -26,6 +26,20 @@ describe('the Codex live parser', () => {
 
   // Codex runs its Stop and waits for it before it writes the end, and an errored or prompt-hook-stopped
   // turn ends the same with no Stop: the core must never hold a Codex end for one (facts-codex §5).
+  // #6170: a turn the account's limit refused keeps its card but is not failed: the row's limit says Needs you.
+  it('a turn its limit refused ends with no failure, by its kind or by its words', () => {
+    const parser = live.create({ engine: 'codex', codexHome: undefined })
+    for (const [at, error] of [
+      ['2026-11-17T01:02:04.000Z', { message: 'Usage limit reached', codex_error_info: 'usage_limit_exceeded' }],
+      ['2026-11-17T01:02:06.000Z', { message: "You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at Aug 5th, 2026 11:09 AM." }],
+    ] as const) {
+      parser.ingest(line(at, { type: 'user_message', message: 'go' }))
+      const refused = parser.ingest(line(at, { type: 'task_complete', turn_id: at, error }))
+      expect(refused.failure).toBe(error.message)
+      expect(refused.events.at(-1)).toEqual({ type: 'turn_ended', payload: {} })
+    }
+  })
+
   it('every turn end is marked over: finished, errored, aborted, or closed by the next prompt', () => {
     const parser = live.create({ engine: 'codex', codexHome: undefined })
     const opened = parser.ingest(line('2026-11-17T01:02:03.000Z', { type: 'user_message', message: 'go' }))
@@ -36,8 +50,8 @@ describe('the Codex live parser', () => {
     expect(finished.over).toBe(true)
 
     parser.ingest(line('2026-11-17T01:02:06.000Z', { type: 'user_message', message: 'fail' }))
-    const errored = parser.ingest(line('2026-11-17T01:02:07.000Z', { type: 'task_complete', turn_id: 't2', error: { message: 'usage limit' } }))
-    expect(errored.events.at(-1)).toEqual({ type: 'turn_ended', payload: {} })
+    const errored = parser.ingest(line('2026-11-17T01:02:07.000Z', { type: 'task_complete', turn_id: 't2', error: { message: 'stream disconnected before completion' } }))
+    expect(errored.events.at(-1)).toEqual({ type: 'turn_ended', payload: { error: true } })
     expect(errored.over).toBe(true)
 
     parser.ingest(line('2026-11-17T01:02:08.000Z', { type: 'user_message', message: 'stop me' }))
