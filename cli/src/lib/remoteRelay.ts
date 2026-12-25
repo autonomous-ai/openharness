@@ -168,6 +168,9 @@ const P2P_RENEW_RETRY_MS = 60_000
 const P2P_RENEW_HAND_MS = 30_000
 const P2P_RENEW_HAND_RECHECK_MS = 5_000
 const P2P_RENEW_LAST_MS = 45_000
+// One credential asked for twice ends at the same moment but for how long each answer took: an answer is a newer
+// credential when it ends later than the link's by more than this.
+const P2P_RENEW_NEWER_MS = 5_000
 // Agent browser opens in flight on one machine: four viewers a browser, with room. The machine answers every one.
 const BROWSER_OPENS_MAX = 32
 
@@ -1366,8 +1369,7 @@ export class RemoteRelayPool {
       this.armRenewal(machineId, entry, P2P_RENEW_HAND_RECHECK_MS)
       return
     }
-    // Newer by more than the two clocks' reading of one end can differ.
-    const newer = (): boolean => (entry.p2pPolicy?.turnLife?.endsAt ?? 0) > life.endsAt + 60_000
+    const newer = (): boolean => (entry.p2pPolicy?.turnLife?.endsAt ?? 0) > life.endsAt + P2P_RENEW_NEWER_MS
     if (!newer()) {
       await this.askPolicy(entry)
       if (this.entries.get(machineId) !== entry || entry.p2p !== link) return
